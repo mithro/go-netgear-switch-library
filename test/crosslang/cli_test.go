@@ -393,7 +393,11 @@ func TestCLIArguments(t *testing.T) {
 	compare := func(t *testing.T, name, stdin string, argv []string) {
 		t.Helper()
 		goRes, pyRes, found := runBoth(t,
-			contender[cliResult]{"Go", f, func() cliResult { return runProgram(t, goProgram("gngsw"), stdin, argv) }},
+			contender[cliResult]{"Go", f, func() cliResult {
+				res := runProgram(t, goProgram("gngsw"), stdin, argv)
+				res.Stderr = withoutGoWarning(res.Stderr)
+				return res
+			}},
 			contender[cliResult]{"Python", f, func() cliResult { return runPythonCLI(t, w, stdin, argv) }})
 		cliArgumentDifferences.check(t, name, compareCLI(found, goRes, pyRes), nil)
 		if mustWork[name] && (goRes.Exit != 0 || goRes.Stdout == "") {
