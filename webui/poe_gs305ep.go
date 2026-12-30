@@ -32,94 +32,9 @@ const (
 	gs305epPoEDone = "SUCCESS"
 )
 
-var (
-	gs305epLabelRE = regexp.MustCompile(`^ml\d+$`)
-	gs305epClassRE = regexp.MustCompile(`^ml003@(\d)@$`)
-)
+var gs305epClassRE = regexp.MustCompile(`^ml003@(\d)@$`)
 
-// gs305epPoEItem is one port of either page.
-type gs305epPoEItem struct {
-	page   string
-	port   int
-	values map[string]string // what the page carries or shows, by name
-}
-
-// gs305epPoEItems splits a page into its ports. kind is the class of their list
-// items.
-func gs305epPoEItems(page, html, kind string) ([]gs305epPoEItem, error) {
-	var parts [][]htmlTag
-	for _, tag := range htmlTags(html) {
-		switch {
-		case tag.name == "li" && tag.hasClass(kind):
-			parts = append(parts, nil)
-		case len(parts) > 0:
-			parts[len(parts)-1] = append(parts[len(parts)-1], tag)
-		}
-	}
-	if len(parts) == 0 {
-		return nil, errUnexpectedPage("%s: no PoE port (list item of class %s)", page, kind)
-	}
-	out := make([]gs305epPoEItem, 0, len(parts))
-	seen := map[int]bool{}
-	for _, part := range parts {
-		values, err := gs305epValues(part)
-		if err != nil {
-			return nil, errUnexpectedPage("%s: a PoE port %v", page, err)
-		}
-		port, err := strconv.Atoi(values["port"])
-		if err != nil {
-			return nil, errUnexpectedPage("%s: a PoE port with the number %q", page, values["port"])
-		}
-		if seen[port] {
-			return nil, errUnexpectedPage("%s: PoE port %d occurs more than once", page, port)
-		}
-		seen[port] = true
-		out = append(out, gs305epPoEItem{page: page, port: port, values: values})
-	}
-	return out, nil
-}
-
-// gs305epValues returns what the tags of one port carry or show. The name of a
-// value is a class of its tag, the ml number shown before it, or "header" for the
-// word beside the port: the state on one page, the power mode on the other.
-func gs305epValues(tags []htmlTag) (map[string]string, error) {
-	values := map[string]string{}
-	for i, tag := range tags {
-		value, ok := tag.attrs["value"]
-		switch {
-		case tag.name == "input" && ok:
-		case tag.name == "span" && tag.plain:
-			value = tag.text
-		default:
-			continue
-		}
-		plainSpan := func(at int) bool { return at < len(tags) && tags[at].name == "span" && tags[at].plain }
-		if i > 0 && tags[i-1].hasClass("poe-power-mode") && plainSpan(i) {
-			values["header"] = value
-		}
-		if gs305epLabelRE.MatchString(tag.text) && plainSpan(i+2) && tags[i+1].name == "div" {
-			values[tag.text] = tags[i+2].text
-		}
-		for _, class := range tag.classes() {
-			if old, ok := values[class]; ok && tag.name == "input" && old != value {
-				return nil, fmt.Errorf("has two values of %s, %q and %q", class, old, value)
-			}
-			values[class] = strings.TrimSpace(value)
-		}
-	}
-	return values, nil
-}
-
-func (i gs305epPoEItem) needs(names ...string) error {
-	for _, name := range names {
-		if _, ok := i.values[name]; !ok {
-			return errUnexpectedPage("%s: PoE port %d has no %s", i.page, i.port, name)
-		}
-	}
-	return nil
-}
-
-func (i gs305epPoEItem) power(name string, on bool) (*int, error) {
+func (i gs305epItem) power(name string, on bool) (*int, error) {
 	mw, err := poe.PortPower(on, i.values[name], "W")
 	if err != nil {
 		return nil, errUnexpectedPage("%s: PoE port %d, %s: %v", i.page, i.port, name, err)
@@ -132,7 +47,7 @@ func (i gs305epPoEItem) power(name string, on bool) (*int, error) {
 // another page, see [Reader.GetPoE]. A state text that is not known becomes
 // [model.PoEDetectUnknown]. AdminEnabled is false only when the state is disabled.
 func ParsePoEStatus(html string) ([]model.PoEStatus, error) {
-	items, err := gs305epPoEItems("getPoePortStatus.cgi", html, gs305epStatusItem)
+	items, err := gs305epItems("getPoePortStatus.cgi", html, gs305epStatusItem)
 	if err != nil {
 		return nil, err
 	}
@@ -155,7 +70,7 @@ func ParsePoEStatus(html string) ([]model.PoEStatus, error) {
 
 // gs305epPoEConfig is the configuration of one port, as PoEPortConfig.cgi has it.
 type gs305epPoEConfig struct {
-	item gs305epPoEItem
+	item gs305epItem
 	on   bool
 }
 
@@ -188,7 +103,7 @@ const gs305epLongerDetect = "longerDetect"
 const gs305epLimitByClass = "1"
 
 func parseGS305EPPoEConfig(html string) ([]gs305epPoEConfig, error) {
-	items, err := gs305epPoEItems("PoEPortConfig.cgi", html, gs305epConfigItem)
+	items, err := gs305epItems("PoEPortConfig.cgi", html, gs305epConfigItem)
 	if err != nil {
 		return nil, err
 	}

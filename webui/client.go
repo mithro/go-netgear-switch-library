@@ -1236,8 +1236,7 @@ func isGambitBounce(text string) bool {
 // counts too. A GS308EP answers with one, so its sister gs305ep is taken to. What
 // the gs105pe sends is not known.
 //
-// Not measured: the login pages of the M4300 and Plus models
-// (gs305ep_login.html is synthetic), and what any other switch but the GS110EMX
+// Not measured: the M4300 login page, and what any other switch but the GS110EMX
 // and GS728TPP sends for a dead session.
 func isLoginPage(spec *HTTPModelSpec, text string) bool {
 	if spec.Scheme == LoginSchemeXMLAPI {

@@ -138,8 +138,8 @@ func wantUnsupported(t *testing.T, err error, what string) {
 func gs305epPages(t *testing.T) map[string]any {
 	t.Helper()
 	return map[string]any{
-		"/dashboard.cgi":        readFixture(t, "gs305ep_dashboard.html"),
-		"/portStatistics.cgi":   readFixture(t, "gs305ep_portstats.html"),
+		"/dashboard.cgi":        readFixture(t, "py-netgear-plus/gs308ep_dashboard.html"),
+		"/portStatistics.cgi":   readFixture(t, "py-netgear-plus/gs308ep_portStatistics.html"),
 		"/getPoePortStatus.cgi": readFixture(t, "ntgrrc/gs305ep_getPoePortStatus.html"),
 		"/PoEPortConfig.cgi":    readFixture(t, "ntgrrc/gs305ep_PoEPortConfig.html"),
 		"/portPVID.cgi":         readFixture(t, "gs305ep_pvid.html"),
@@ -238,8 +238,8 @@ func TestGS305EPGetStats(t *testing.T) {
 			t.Errorf("stats[%d].RxErrors = %v, want %d", port, s.RxErrors, rxErr)
 		}
 	}
-	check(1, 1000000, 2000000, 0)
-	check(2, 500, 750, 3)
+	check(1, 125<<32|3349161166, 58<<32|35078204, 0)
+	check(8, 147<<32|2274983312, 81<<32|3658408547, 0)
 }
 
 // TestGS305EPGetVLANs mirrors test_http_read.py::test_get_vlans.
