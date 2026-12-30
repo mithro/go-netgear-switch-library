@@ -881,7 +881,6 @@ var osFanInventory = osField{name: "number of fans in the inventory",
 var oneStateExceptions = map[string]string{
 	"nsdp get_ports/on or off":                "NSDP has no port on/off value, so the reader says on for every port",
 	"gs728tpp snmp get_poe/PoE priority=high": "no capture shows which number is High over SNMP, so the library returns the number",
-	"gs110emx http get_ports/description":     "a fault in the library, as in Python: this reader returns the page's Port Description column as Name",
 }
 
 // osNoPoEValue says which PoE values an answer does not have, and why. The keys

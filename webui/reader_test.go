@@ -574,8 +574,8 @@ func TestGS110EMXHTTPPortsGroundedInRealCapture(t *testing.T) {
 	if p := byPort[1]; p.LinkUp || p.SpeedMbps != nil {
 		t.Errorf("ports[1] = (link_up=%v, speed=%v), want (false, nil)", p.LinkUp, p.SpeedMbps)
 	}
-	if byPort[8].Name == nil || *byPort[8].Name != "rumpus" {
-		t.Errorf("ports[8].Name = %v, want \"rumpus\"", byPort[8].Name)
+	if d := byPort[8].Description; d == nil || *d != "rumpus" {
+		t.Errorf("ports[8].Description = %v, want rumpus", d)
 	}
 }
 

@@ -49,8 +49,8 @@ var gs105peDescribedRE = regexp.MustCompile(`>Port</td>\s*<td[^>]*>Port Descript
 // SpeedMbps is nil on a port that is down.
 //
 // Firmware V1.6.0.17 has a column with the port's description that V1.6.0.4 does
-// not have. Name is that description. It is nil where the port or the page has
-// none. Any other set of columns is an error.
+// not have. Description is nil where the port or the page has none. The page has no
+// names, so Name is nil. Any other set of columns is an error.
 //
 // No capture has a disabled port, so its status word is not known. Any is
 // accepted if the port is disabled and its linked speed is "No Speed".
@@ -71,11 +71,9 @@ func ParseGS105PEPortStatus(html string) ([]model.PortStatus, error) {
 		if len(c) != columns {
 			return nil, errUnexpectedPage("status.cgi: expected %d <td> columns per portID row (port description: %v), got %d", columns, described, len(c))
 		}
-		var name *string
+		var description *string
 		if described {
-			if strings.TrimSpace(c[2]) != "" { // also a lone &nbsp;
-				name = model.Ptr(c[2])
-			}
+			description = plusDescription(c[2])
 			c = append(c[:2:2], c[3:]...)
 		}
 		port, ok := parseIntCell(c[1])
@@ -103,7 +101,7 @@ func ParseGS105PEPortStatus(html string) ([]model.PortStatus, error) {
 		}
 		out = append(out, model.PortStatus{
 			Port:         port,
-			Name:         name,
+			Description:  description,
 			AdminEnabled: mode != "disable",
 			LinkUp:       link == "up",
 			SpeedMbps:    speed,

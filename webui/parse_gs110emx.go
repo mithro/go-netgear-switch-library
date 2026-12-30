@@ -123,8 +123,8 @@ func speedTextToMbps(text string) (int, bool) {
 }
 
 // ParseGS110EMXPortStatus parses the gs110emx port page (port_settings.html).
-// SpeedMbps is nil on a port that is down, and 2500 and 5000 are possible. Name
-// is the description of the port, or nil. Unlike NSDP, this page shows whether
+// SpeedMbps is nil on a port that is down, and 2500 and 5000 are possible. The
+// page has a description but no name, so Name is nil. Unlike NSDP, this page shows whether
 // a port is administratively disabled.
 func ParseGS110EMXPortStatus(html string) ([]model.PortStatus, error) {
 	rows := splitOpenRows(html, gs110emxRowStartRE)
@@ -148,23 +148,28 @@ func ParseGS110EMXPortStatus(html string) ([]model.PortStatus, error) {
 				speed = model.Ptr(v)
 			}
 		}
-		var name *string
-		if c[2] != "" {
-			name = model.Ptr(c[2])
-		}
 		mode := strings.ToLower(strings.TrimSpace(c[4]))
 		if !plusSpeedSettings[mode] {
 			return nil, errUnexpectedPage("port_settings.html: port %d has Physical Mode %q, which the page does not offer", port, c[4])
 		}
 		out = append(out, model.PortStatus{
 			Port:         port,
-			Name:         name,
+			Description:  plusDescription(c[2]),
 			AdminEnabled: mode != "disable",
 			LinkUp:       linkUp,
 			SpeedMbps:    speed,
 		})
 	}
 	return out, nil
+}
+
+// plusDescription is the text an operator gave a port, or nil for none, which can
+// also be a lone &nbsp;.
+func plusDescription(text string) *string {
+	if strings.TrimSpace(text) == "" {
+		return nil
+	}
+	return &text
 }
 
 // plusSpeedSettings is what the port pages of the gs110emx, gs105pe and gs305ep

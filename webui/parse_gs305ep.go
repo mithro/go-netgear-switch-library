@@ -30,8 +30,8 @@ var (
 )
 
 // ParsePortStatus parses the gs305ep port status page (dashboard.cgi).
-// SpeedMbps is nil on a port that is down, and Name is nil on one without a
-// name.
+// SpeedMbps is nil on a port that is down. The name that an operator gave the port
+// is its Description, as over NSDP, and Name is nil.
 //
 // A port is disabled by its speed setting. No capture has a disabled port; the
 // word Disable is from the list that the page offers.
@@ -50,10 +50,8 @@ func ParsePortStatus(html string) ([]model.PortStatus, error) {
 		if !plusSpeedSettings[setting] {
 			return nil, errUnexpectedPage("dashboard.cgi: port %d has the speed setting %q, which the page does not offer", item.port, v[gs305epSpeedLabel])
 		}
-		s := model.PortStatus{Port: item.port, AdminEnabled: setting != "disable"}
-		if name := htmlpkg.UnescapeString(v["portName"]); strings.TrimSpace(name) != "" { // also a lone &nbsp;
-			s.Name = &name
-		}
+		// The page calls it a name, but an operator types it in.
+		s := model.PortStatus{Port: item.port, AdminEnabled: setting != "disable", Description: plusDescription(htmlpkg.UnescapeString(v["portName"]))}
 		speed := gs305epLinkSpeedRE.FindStringSubmatch(v["LinkedSpeed"])
 		switch {
 		case v["header"] == "UP" && speed != nil:

@@ -207,16 +207,8 @@ func TestFacadeHTTPIntegration_GS305EPUnsupportedHTTPOpsRaise(t *testing.T) {
 // --- gs110emx (GAMBIT dialect, backends {NSDP, HTTP}) -----------------------
 
 // TestFacadeHTTPIntegration_GS110EMXReadsNonVacuousAndSetPortEnabledRoundTrip
-// proves GetPorts' port-8 row differs genuinely from what
-// facade_nsdp_integration_test.go pinned for the SAME seed over NSDP (Name
-// "g8", never populated with the seed's Description at all): gs110emx's
-// port_settings.html renders its "description" into the SAME visual column
-// webui.ParseGS110EMXPortStatus maps onto Name (this dialect's parser never
-// populates PortStatus.Description at all), so over HTTP port 8's Name
-// becomes "rumpus", overwriting NSDP's "g8" -- proving HTTP is genuinely
-// being used, not merely a relabelled NSDP result. It also proves
-// SetPortEnabled reaches gs110emx's own port_settings.html mechanism (a
-// genuinely different write path from the FASTPATH grid) and verifies.
+// reads the ports and address over the web and turns a port off, which only that
+// backend can.
 func TestFacadeHTTPIntegration_GS110EMXReadsNonVacuousAndSetPortEnabledRoundTrip(t *testing.T) {
 	vsw := startVirtualSwitch(t, "gs110emx")
 	sw := httpFacadeFor(t, vsw, "gs110emx")
@@ -233,12 +225,12 @@ func TestFacadeHTTPIntegration_GS110EMXReadsNonVacuousAndSetPortEnabledRoundTrip
 	}
 	foundRumpus := false
 	for _, p := range ports {
-		if p.Port == 8 && p.Name != nil && *p.Name == "rumpus" {
+		if p.Port == 8 && p.Description != nil && *p.Description == "rumpus" && p.Name == nil {
 			foundRumpus = true
 		}
 	}
 	if !foundRumpus {
-		t.Error("GetPorts() over HTTP: no port 8 with Name \"rumpus\" (NSDP always reports \"g8\" for this port; proves HTTP is genuinely being used)")
+		t.Error("GetPorts() over HTTP: no port 8 with the description \"rumpus\" and no name")
 	}
 
 	mgmt, err := sw.GetMgmtIP(ctx, overHTTP())

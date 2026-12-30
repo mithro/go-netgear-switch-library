@@ -27,8 +27,8 @@ func TestParseGS105PEPortStatus(t *testing.T) {
 	got := map[int]want{}
 	for _, p := range ports {
 		got[p.Port] = want{p.LinkUp, p.SpeedMbps}
-		if p.Name != nil {
-			t.Errorf("port %d Name = %v, want nil (no description column)", p.Port, p.Name)
+		if p.Name != nil || p.Description != nil {
+			t.Errorf("port %d has the name %v and description %v, want neither", p.Port, p.Name, p.Description)
 		}
 	}
 	if len(got) != 5 {
@@ -378,13 +378,16 @@ func portLines(ports []model.PortStatus) string {
 	lines := make([]string, 0, len(ports))
 	for _, p := range ports {
 		name, speed := "-", "-"
-		if p.Name != nil {
-			name = *p.Name
+		if p.Description != nil {
+			name = *p.Description
 		}
 		if p.SpeedMbps != nil {
 			speed = fmt.Sprint(*p.SpeedMbps)
 		}
 		on := map[bool]string{true: "on", false: "off"}[p.AdminEnabled]
+		if p.Name != nil {
+			on = "with the name " + *p.Name
+		}
 		link := map[bool]string{true: "up", false: "down"}[p.LinkUp]
 		lines = append(lines, fmt.Sprintf("%d %s %s %s %s", p.Port, name, on, link, speed))
 	}

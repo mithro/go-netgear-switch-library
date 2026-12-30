@@ -121,8 +121,8 @@ func TestParsePortStatusTakesABlankForNoName(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, p := range ports {
-		if p.Name != nil {
-			t.Errorf("port %d has the name %q", p.Port, *p.Name)
+		if p.Description != nil {
+			t.Errorf("port %d has the description %q", p.Port, *p.Description)
 		}
 	}
 }

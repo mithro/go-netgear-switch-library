@@ -679,12 +679,8 @@ func TestHTTPFaceGS110EMXReadPortsMatchesSeed(t *testing.T) {
 				t.Errorf("port %d SpeedMbps = %v, want %d", p.Port, p.SpeedMbps, want.Speed)
 			}
 		}
-		wantName := want.Name
-		if want.Description != nil {
-			wantName = *want.Description
-		}
-		if p.Name == nil || *p.Name != wantName {
-			t.Errorf("port %d Name = %v, want %q", p.Port, p.Name, wantName)
+		if p.Name != nil || !reflect.DeepEqual(p.Description, want.Description) {
+			t.Errorf("port %d has the name %v and description %v, want none and %v", p.Port, p.Name, p.Description, want.Description)
 		}
 	}
 }

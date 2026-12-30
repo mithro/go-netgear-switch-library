@@ -7,6 +7,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/mithro/go-netgear-switch-library/model"
 	"github.com/mithro/go-netgear-switch-library/webui"
 )
 
@@ -99,9 +100,9 @@ func TestGS305EPPoERefusals(t *testing.T) {
 func TestGS305EPPortNameIsEscaped(t *testing.T) {
 	state := SeedGS305EP()
 	const name = `a "b" & <c>`
-	state.Ports[1].Name = name
+	state.Ports[1].Description = model.Ptr(name)
 	ports, err := webui.ParsePortStatus(renderGS305EPDashboard(state))
-	if err != nil || ports[0].Name == nil || *ports[0].Name != name {
+	if err != nil || ports[0].Description == nil || *ports[0].Description != name || ports[0].Name != nil || ports[1].Description != nil {
 		t.Errorf("port 1 = %+v, %v, want the name %s", ports, err, name)
 	}
 }
