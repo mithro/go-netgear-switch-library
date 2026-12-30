@@ -195,6 +195,8 @@ has what it rests on.
 10. **Turning on a GS110EMX port that is plainly on already** sends nothing in Go, so
    a port with a fixed speed keeps it. Python always sends the form, which sets the
    speed to auto (`_set_gs110emx_port_enabled`). For a port that is off both send it.
+   Go's form has the port's description, if there is one, as that of the page's own
+   script does, and Go checks that it stays. Python's leaves it out.
 11. **The 10G ports of the fakes** have their speed fixed at "10G Full", as in the
    captures: 49 to 52 on the GSM7252PS, 51 and 52 on the S3300, 21 to 24 on the
    M4300-24X. Python's fakes have them on auto. The crosslang

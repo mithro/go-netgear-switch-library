@@ -680,9 +680,9 @@ speed. Every one but NSDP says whether a port is on. What a page does not say is
 - **GS110EMX:** the request that turns a port on or off, which was measured. The page
   shows a fixed speed as one code (`PHYSICAL_MODE`) and sends three others, which only
   `function.js` tells. So a fixed speed cannot be set, and flow control not on a port that
-  has one. The port's description goes with it, as in the py-netgear-plus project, which
-  says that the page's script does so. The request of `set_port_enabled` leaves the
-  description out; whether the switch then clears it was not measured.
+  has one. The port's description goes with it, as in that script (`sendPortStatusForm()`,
+  quoted in the Python project's `endpoints.py`). `set_port_enabled` left it out until
+  now. It was tried on a port without one, so whether the switch clears it is not known.
 - **GS305EP:** the ntgrrc and py-netgear-plus projects both send this request, with these
   codes, and want the answer `SUCCESS`. The rate limits, the description and the setting
   that is not to change are sent back from the page, which is read as that of a GS308EP.
@@ -744,7 +744,8 @@ speed. Every one but NSDP says whether a port is on. What a page does not say is
 2. GS110EMX: `/function.js`, the function `sendPortStatusForm()`. It turns the choices
    of the port page into the request. The codes for Auto and Disable were taken from it
    on 2026-07-31, but not those for the fixed speeds, and the file was not kept; of a
-   later fetch there is only the checksum.
+   later fetch there is only the checksum. Also the port page with a description that has
+   a space, `&` or `%`, to see how it is written there.
 3. SNMP walks for the set speed and flow control: `1.3.6.1.4.1.4526.10.1.2.13` on the
    GSM7252PS and an M4300, `1.3.6.1.4.1.4526.11.1.2.13` on the S3300 (the number is
    assumed), and `1.3.6.1.2.1.26` (MAU) on every model. Netgear's MIB has columns there

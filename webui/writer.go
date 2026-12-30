@@ -1781,7 +1781,13 @@ func (w *Writer) setGS110EMXPortEnabled(ctx context.Context, path string, port i
 		flow = "0"
 	}
 	what := fmt.Sprintf("port %d admin mode -> %v", port, enabled)
-	if err := w.applyGS110EMXPort(ctx, path, GS110EMXPortAdminForm(port, enabled, flow), what); err != nil {
+	form := GS110EMXPortAdminForm(port, enabled, flow)
+	if before.Description != nil {
+		// The page's own script sends it. The request was tried without it on a port
+		// that has none, so whether the switch would clear one is not known.
+		form["PORT_DESCRIPTION"] = *before.Description
+	}
+	if err := w.applyGS110EMXPort(ctx, path, form, what); err != nil {
 		return err
 	}
 	afterHTML, err := w.session.GetPage(ctx, path)
@@ -1801,6 +1807,13 @@ func (w *Writer) setGS110EMXPortEnabled(ctx context.Context, path string, port i
 			Msg:    fmt.Sprintf("port %d admin mode did not read back as %v on %s%s", port, enabled, path, adminmode.Said(after)),
 			Before: adminmode.Seen(before),
 			After:  adminmode.Seen(after),
+		}
+	}
+	if !strPtrEqual(before.Description, after.Description) {
+		return &model.WriteVerificationError{
+			Msg:    what + " was made, but the port's description changed too",
+			Before: before.Description,
+			After:  after.Description,
 		}
 	}
 	return nil
