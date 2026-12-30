@@ -20,7 +20,7 @@ import (
 // numbers from the GS105PE's status.cgi.
 func renderGS305EPDashboard(state *State) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "    <input type=hidden name='hash' id='hash' value=\"%s\">\n<ul class=\"list_css\">\n", virtualHTTPCSRFHash)
+	fmt.Fprintf(&b, "<html><body>\n    <input type=hidden name='hash' id='hash' value=\"%s\">\n<ul class=\"list_css\">\n", virtualHTTPCSRFHash)
 	for _, port := range sortedIntKeys(state.Ports) {
 		sim := state.Ports[port]
 		link, speed := "<span>AVAILABLE</span>", "No Speed"
@@ -60,7 +60,7 @@ func renderGS305EPDashboard(state *State) string {
 		}
 		b.WriteString("</div>\n</li>\n")
 	}
-	b.WriteString("</ul>\n")
+	b.WriteString("</ul>\n</body>\n </html>\n")
 	return b.String()
 }
 

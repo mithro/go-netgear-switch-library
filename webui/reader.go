@@ -517,8 +517,9 @@ func NewReader(session Session, m *model.SwitchModel) (*Reader, error) {
 }
 
 // GetPorts reads the link, speed and administrative state of every port. All
-// models support it. SpeedMbps is nil on a port that is down. A page with fewer
-// ports than the model has is an error wrapping [model.ErrHTTPUnexpectedPage].
+// models support it. SpeedMbps is nil on a port that is down. A page without its
+// end is an error wrapping [model.ErrHTTPUnexpectedPage], and so is one of a Plus
+// model with fewer ports than that has.
 func (r *Reader) GetPorts(ctx context.Context) ([]model.PortStatus, error) {
 	path, err := requirePath(r.model.Key, r.spec.DashboardPath, "port status")
 	if err != nil {
@@ -532,11 +533,14 @@ func (r *Reader) GetPorts(ctx context.Context) ([]model.PortStatus, error) {
 	if err != nil {
 		return nil, err
 	}
-	want := r.model.PortCount
-	if r.model.Key == "m4300-24x" {
-		want = 24 // the model's 28 is nominal, and its captured page has 24
+	// Every captured port page has this end. On the gs728tpp the parser needs the end
+	// of the XML instead.
+	if r.spec.Scheme != LoginSchemeXMLAPI && !strings.Contains(strings.ToLower(html), "</html>") {
+		return nil, errUnexpectedPage("%s: no </html> after %d ports; the page was cut short, or is not the one expected", path, len(ports))
 	}
-	if len(ports) < want { // the page may have been cut short
+	// The key of a Plus model means one product. Another key can stand for a family
+	// with smaller switches, such as gsm7228ps for the S3300s.
+	if want := r.model.PortCount; r.model.Class == model.ClassPlus && len(ports) < want {
 		return nil, errUnexpectedPage("%s: %d ports, but a %s has %d", path, len(ports), r.model.Key, want)
 	}
 	return ports, nil

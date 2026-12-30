@@ -224,6 +224,7 @@ func TestGetPortsRefusesACutPage(t *testing.T) {
 		"gs305ep":   {"/dashboard.cgi", "py-netgear-plus/gs308ep_dashboard.html", `<li class="list_item`, 4},
 		"gs105pe":   {"/status.cgi", "gs105pe_status.html", `<tr class="portID">`, 4},
 		"m4300-24x": {"/v1/portsConfiguration.html", "m4300_ports.html", `<TR p="1.23.240"`, 0},
+		"gs728tpp":  {"wcd?{file=/Switching/Ports/portConfiguration_master_jq.htm}{Standard802_3List}", "gs728tpp_ports.xml", `</Entry>`, 9},
 	} {
 		page := readFixture(t, tc.file)
 		parts := strings.SplitAfterN(page, tc.start, tc.keep+2)
@@ -231,12 +232,32 @@ func TestGetPortsRefusesACutPage(t *testing.T) {
 			t.Fatalf("%s: the page has no %s", key, tc.start)
 		}
 		cut := strings.TrimSuffix(strings.Join(parts[:tc.keep+1], ""), tc.start)
-		for page, whole := range map[string]bool{page: true, cut: false} {
+		pages := map[string]bool{page: true, cut: false}
+		if tc.keep == 4 { // a Plus model, which has 5 ports
+			pages[cut+"</html>"] = false
+		}
+		for page, whole := range pages {
 			_, err := mustNewReader(t, newFakeSession(map[string]any{tc.path: page}), key).GetPorts(context.Background())
 			if whole && err != nil || !whole && !errors.Is(err, model.ErrHTTPUnexpectedPage) {
 				t.Errorf("%s, whole = %v: err = %v", key, whole, err)
 			}
 		}
+	}
+}
+
+// The key gsm7228ps also stands for smaller S3300s, so fewer ports on a whole page
+// are what that switch has.
+func TestGetPortsOfASmallerS3300(t *testing.T) {
+	page := readFixture(t, "gsm7228ps_portsConfiguration.html")
+	from, to := strings.Index(page, `<TR p="1.28.520"`), strings.Index(page, `<TR p="1.51.520"`)
+	if from < 0 || to < 0 {
+		t.Fatal("the page has no such rows")
+	}
+	end := to + strings.Index(page[to:], "</TR>") + len("</TR>")
+	smaller := page[:from] + page[end:]
+	ports, err := mustNewReader(t, newFakeSession(map[string]any{"/portsConfiguration.html": smaller}), "gsm7228ps").GetPorts(context.Background())
+	if err != nil || len(ports) != 28 {
+		t.Errorf("%d ports, %v, want 28", len(ports), err)
 	}
 }
 
