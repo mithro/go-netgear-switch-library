@@ -211,22 +211,6 @@ func (r *Reader) GetLLDP(ctx context.Context) ([]model.LLDPNeighbor, error) {
 	return parseLLDP(text), nil
 }
 
-// GetPoE returns the PoE state of each PoE port, with one command. The switch
-// prints no on/off setting here, so AdminEnabled is derived: it is false only
-// when the port's status is "Disabled". On a model without PoE ports
-// (m4300-24x) the error wraps [model.ErrUnsupportedCapability] and nothing is
-// sent.
-func (r *Reader) GetPoE(ctx context.Context) ([]model.PoEStatus, error) {
-	if r.model.PoEPortCount == 0 {
-		return nil, unsupportedReadOp(r.model.Key, "PoE (model has no PSE ports)")
-	}
-	text, err := r.show(ctx, r.spec.PoeCmd, hasPoETable)
-	if err != nil {
-		return nil, err
-	}
-	return parsePoE(text), nil
-}
-
 // GetSensors returns temperatures in degrees Celsius, then fan speeds in RPM,
 // then power supplies, with one command. A power supply's Value is 1 when the
 // switch calls it operational and 0 otherwise. A fan without a speed reading is

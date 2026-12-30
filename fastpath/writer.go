@@ -704,7 +704,7 @@ func (w *Writer) requirePoE() error {
 // nil if the port is absent from the table, mirroring Python
 // CliWriter._poe_status (cli_write.py:414-416).
 func (w *Writer) poeStatus(ctx context.Context, port int) (*model.PoEStatus, error) {
-	statuses, err := w.reader.GetPoE(ctx)
+	statuses, err := w.reader.poeState(ctx)
 	if err != nil {
 		return nil, err
 	}
