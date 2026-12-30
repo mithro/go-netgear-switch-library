@@ -49,34 +49,43 @@ import "fmt"
 //     (case-sensitively, before the canonical-key lookup) without adding
 //     alias keys to the models slice/Models() output.
 
-// Backend is a protocol/transport this library can use to talk to a
-// switch, mirroring Python registry.Backend.
+// Backend names a protocol for talking to a switch.
 type Backend string
 
-// Backend values, mirroring Python registry.Backend. BackendConsole exists
-// as a named value (the FASTPATH CLI reachable over a physical serial
-// line) but -- as in Python -- is not registered as a Backends member on
-// any model in this registry: it is a transport option on an already-
-// registered CLI backend (SSH/Telnet), not an independently network-
-// reachable backend.
+// The backends. [SwitchModel.Backends] lists the ones a model speaks.
 const (
-	BackendSNMP    Backend = "snmp"
-	BackendNSDP    Backend = "nsdp"
-	BackendHTTP    Backend = "http"
-	BackendSSH     Backend = "ssh"
-	BackendTelnet  Backend = "telnet"
+	// BackendSNMP is SNMPv2c. The managed and Smart Managed Pro models speak
+	// it.
+	BackendSNMP Backend = "snmp"
+	// BackendNSDP is NETGEAR's Switch Discovery Protocol over UDP. The Plus
+	// models speak it.
+	BackendNSDP Backend = "nsdp"
+	// BackendHTTP is the switch's web UI, over HTTP or HTTPS.
+	BackendHTTP Backend = "http"
+	// BackendSSH is the FASTPATH command line over SSH.
+	BackendSSH Backend = "ssh"
+	// BackendTelnet is the FASTPATH command line over telnet.
+	BackendTelnet Backend = "telnet"
+	// BackendConsole names the FASTPATH command line over a serial port. No
+	// registered model lists it, so asking a Switch for it returns
+	// [ErrUnsupportedCapability]. To use a serial port, inject a serial session
+	// as the command-line client of an SSH or telnet backend.
 	BackendConsole Backend = "console"
 )
 
-// SwitchClass is the product line a switch model belongs to, mirroring
-// Python registry.SwitchClass.
+// SwitchClass is the NETGEAR product line a model belongs to.
 type SwitchClass string
 
-// SwitchClass values, mirroring Python registry.SwitchClass.
+// The product lines in the registry.
 const (
-	ClassFullyManaged    SwitchClass = "fully_managed"
+	// ClassFullyManaged is the Fully Managed line: M4300, GSM7252PS, M7300.
+	ClassFullyManaged SwitchClass = "fully_managed"
+	// ClassSmartManagedPro is the Smart Managed Pro line: S3300, GS728TPP,
+	// XS748T.
 	ClassSmartManagedPro SwitchClass = "smart_managed_pro"
-	ClassPlus            SwitchClass = "plus"
+	// ClassPlus is the Plus line: GS110EMX, GS305EP, GS105PE. These have no
+	// SNMP and no command line.
+	ClassPlus SwitchClass = "plus"
 )
 
 // Vendor SNMP OID subtrees, mirroring Python registry._FM / _SMP. These
@@ -87,118 +96,90 @@ const (
 	vendorBaseSmartManagedPro = "1.3.6.1.4.1.4526.11" // Smart Managed Pro (S3300/GSM7228PS)
 )
 
-// SnmpVlanWrite values, mirroring the two strings Python's
-// SwitchModel.snmp_vlan_write ever holds (registry.py's own field docstring,
-// reproduced on SwitchModel.SnmpVlanWrite below).
+// Values of [SwitchModel.SnmpVlanWrite].
 const (
-	// SNMPVlanWriteQBridge is the default: a membership change is a
-	// read-modify-write of the standard Q-BRIDGE
-	// dot1qVlanStaticEgress/UntaggedPorts PortLists.
+	// SNMPVlanWriteQBridge means VLAN membership is written to the standard
+	// Q-BRIDGE port lists.
 	SNMPVlanWriteQBridge = "qbridge"
-	// SNMPVlanWriteFastpathSwitchport is FASTPATH 12.x's dialect (both
-	// M4300 SKUs): the Q-BRIDGE PortLists are read-only mirrors, so
-	// membership writes go through the vendor switchport table instead
-	// (see package snmp's FASTPATH_SWITCHPORT_* OIDs and
-	// snmp.PlanSwitchportMembership).
+	// SNMPVlanWriteFastpathSwitchport means VLAN membership is written to
+	// NETGEAR's vendor switchport table, as both M4300 models need. Their
+	// Q-BRIDGE port lists are not usable for writing.
 	SNMPVlanWriteFastpathSwitchport = "fastpath_switchport"
 )
 
-// SwitchModel describes one known Netgear switch model, mirroring Python
-// registry.SwitchModel. Values obtained from Models() or GetModel are
-// canonical registry data; treat them as read-only (see each function's
-// doc comment for the exact aliasing/copying contract).
+// SwitchModel describes one switch model: what it is called, how many ports it
+// has and which backends it speaks. Get one from [GetModel] or [Models] and
+// treat it as read-only.
 type SwitchModel struct {
-	Key            string
-	DisplayName    string
-	Class          SwitchClass
-	PortCount      int // an upper bound: the M4300-24X has 24 ports, not 28
-	PoEPortCount   int
-	Backends       []Backend
-	SNMPVendorBase string // "" means Python's None (no vendor OID family)
-	// Verified is true (the default) for every model with a real device
-	// capture or other hardware-validated prior art backing its fields.
-	// False marks a model registered from spec sheets/product briefs
-	// alone, with NO capture -- its port/PoE counts and (for SNMP models)
-	// vendor OID family are a best-effort guess, and vendor-specific reads
-	// are unverified-pending-capture even though model-agnostic
-	// standard-MIB/CGI reads should still work. Mirrors Python
-	// SwitchModel.verified; do not flip to true without a real capture.
+	// Key is the registry key, such as "gsm7252ps". It is what an inventory
+	// file and the --model flag take.
+	Key string
+	// DisplayName is the name for people, such as "GSM7228PS (S3300)".
+	DisplayName string
+	// Class is the product line.
+	Class SwitchClass
+	// PortCount is the nominal number of ports. A switch may report fewer: the
+	// M4300-24X is registered with 28.
+	PortCount int
+	// PoEPortCount is the number of ports that can supply power; 0 means the
+	// model has no PoE.
+	PoEPortCount int
+	// Backends lists the protocols the model speaks. The order has no meaning;
+	// use [SwitchModel.HasBackend] to test for one.
+	Backends []Backend
+	// SNMPVendorBase is the full OID prefix of the model's NETGEAR vendor MIB.
+	// It is empty for a model without one. That does not mean the model has no
+	// SNMP: the GS728TPP serves only standard MIBs.
+	SNMPVendorBase string
+	// Verified reports whether the entry rests on more than a data sheet. It is
+	// false for the M7300-24XF and XS748T, which no one has captured: their
+	// port counts and vendor OIDs are a best guess. True does not mean every
+	// operation was run on hardware.
 	Verified bool
-	// SNMPCanCreateVLAN reports whether this model's SNMP agent can CREATE a
-	// VLAN (a dot1qVlanStaticTable row), mirroring Python
-	// SwitchModel.snmp_can_create_vlan. True (the default -- set explicitly
-	// on every model below, so a future addition cannot silently inherit
-	// Go's zero-value false) for every model except gs728tpp: every
-	// documented RowStatus creation mechanism against its real agent
-	// (createAndGo alone; createAndGo+name in one PDU; createAndWait->
-	// name->active; the name column alone; createAndGo+an empty egress
-	// PortList) is answered inconsistentValue -- measured 2026-08-03 on
-	// sw-netgear-gs728tpp.monarto.mithis.com/10.2.5.10, firmware 6.0.1.30.
-	// Membership, PVID and delete all DO work over SNMP on that same
-	// switch; only row CREATION is refused, which is exactly why the
-	// capabilities oracle routes create_vlan to the HTTP backend there
-	// instead (support_snmp.go) rather than treating this as "no SNMP VLAN
-	// support" wholesale.
+	// SNMPCanCreateVLAN reports whether the model's SNMP agent can create a
+	// VLAN. It is false only for the GS728TPP, whose agent answered
+	// inconsistentValue to every documented way of creating the row (measured
+	// 2026-08-03, firmware 6.0.1.30). Membership, PVID and deletion do work
+	// over SNMP there, and creation works over the web UI. The field has no
+	// meaning for a model without SNMP.
 	SNMPCanCreateVLAN bool
-	// SNMPEventLog reports whether a capture of this model's SNMP agent
-	// proves the vendor event-log table (snmp.VendorOids.EventLog*),
-	// mirroring Python SwitchModel.snmp_event_log. True only for the two
-	// models captured on 12 December 2026, the GSM7252PS and the S3300. The
-	// M4300s share the GSM7252PS's OID family, but firmware differs between
-	// SKUs of one family, so they stay false until one is captured.
+	// SNMPEventLog reports whether a capture of this model proves the vendor
+	// event-log table. It is true for the GSM7252PS and the S3300, both
+	// captured on 12 December 2026. The M4300s share the GSM7252PS's OID
+	// family, but firmware differs within a family, so they stay false until
+	// one is captured.
 	SNMPEventLog bool
 	// SNMPReportsMgmtIP reports whether a capture of this model's SNMP agent
-	// shows the management address, netmask and gateway, all three of which
-	// SetMgmtIP has to read back. Only the M4300-24X does: compared with each
-	// switch's own CLI, the M4300-16X reports no netmask or gateway, and the
-	// GSM7252PS and S3300 no gateway. Python has no such field; see
-	// docs/cross-language-divergences.md.
+	// shows the management address, netmask and gateway, all of which must be
+	// read back after setting them. Only the M4300-24X does. Compared with each
+	// switch's own command line, the M4300-16X reports no netmask or gateway,
+	// and the GSM7252PS and S3300 no gateway.
 	SNMPReportsMgmtIP bool
-	// SnmpVlanWrite says how this model's SNMP agent accepts a VLAN
-	// port-membership WRITE, mirroring Python SwitchModel.snmp_vlan_write
-	// (registry.py:59-82, pin b26eb1f). One of the SNMPVlanWrite* constants
-	// above.
+	// SnmpVlanWrite says how the SNMP agent accepts a VLAN membership write. It
+	// is one of the SNMPVlanWrite constants.
 	//
-	// SNMPVlanWriteQBridge (the default): the standard Q-BRIDGE
-	// dot1qVlanStaticEgressPorts/UntaggedPorts PortLists are read-WRITE, so a
-	// membership change is a read-modify-write of those bitmaps. VERIFIED
-	// live on the GSM7252PS (10.1.5.22) and the S3300-52X (10.1.5.11) -- and
-	// it is the ONLY membership mechanism either publishes: a walk of the
-	// vendor switchport table 1.3.6.1.4.1.4526.10.1.2.8.37 returned ZERO
-	// rows on both (2026-07-30, community "public"), versus 1520 rows on
-	// the m4300-24x and 1440 on the m4300-16x.
+	// With [SNMPVlanWriteQBridge], the writer changes the standard Q-BRIDGE
+	// port lists. The Python project confirmed this on the GSM7252PS and the
+	// S3300-52X, which publish no vendor switchport table (0 rows on both,
+	// 2026-07-30).
 	//
-	// SNMPVlanWriteFastpathSwitchport: on FASTPATH 12.x (VERIFIED live on
-	// BOTH M4300 SKUs) membership is owned by the per-port SWITCHPORT MODE,
-	// so writes go to the vendor switchport table (see package snmp's
-	// FASTPATH_SWITCHPORT_* OIDs and PlanSwitchportMembership, which
-	// documents the full derivation and the live evidence).
-	// dot1qVlanStaticEgressPorts is writable ONLY while no interface on the
-	// switch is in access mode -- and since an UNTAGGED write is expressed
-	// as access mode, the qbridge dialect cannot be used here at all.
-	// dot1qVlanStaticUntaggedPorts is worse than read-only: a SET returns
-	// noError and is then silently discarded (proved on the -24X).
+	// With [SNMPVlanWriteFastpathSwitchport], the writer sets the per-port
+	// switchport mode in the vendor table. The Python project confirmed this on
+	// both M4300 models, FASTPATH 12.x. There the egress port list is writable
+	// only while no interface on the whole switch is in access mode, and a
+	// write to the untagged port list returns noError and is then discarded.
 	SnmpVlanWrite string
-	// SnmpVlanSplitMembershipWrites, when true, means the writer must send
-	// the egress and untagged PortLists in SEPARATE PDUs, egress first,
-	// instead of one atomic multi-varbind SET, mirroring Python
-	// SwitchModel.snmp_vlan_split_membership_writes (registry.py:83-93).
-	//
-	// VERIFIED live on the S3300-52X-PoE+ (10.1.5.11, Smart firmware):
-	// setting a port's egress bit has a side effect -- the firmware makes
-	// that port an UNTAGGED member -- and when both columns travel in ONE
-	// PDU that side effect wins, so a TAGGED request silently comes back
-	// untagged:
-	//
-	//	one PDU  : egress=[1] untagged=[1]  <- untagged intent lost
-	//	two PDUs : egress=[1] untagged=[]   <- correct, CLI confirms "Tagged"
-	//
-	// The GSM7252PS applies a single combined PDU correctly, so this stays
-	// opt-in per model rather than changing that verified path.
+	// SnmpVlanSplitMembershipWrites reports whether the egress and untagged
+	// port lists must be sent in separate SNMP requests, egress first. It is
+	// true for the S3300. The Python project measured on the S3300-52X-PoE+ that
+	// setting a port's egress bit also makes the port an untagged member, and
+	// that in a single request that side effect wins, so a request for tagged
+	// membership ends up untagged. The GSM7252PS applies one combined request
+	// correctly.
 	SnmpVlanSplitMembershipWrites bool
 }
 
-// HasBackend reports whether m supports the given backend.
+// HasBackend reports whether the model speaks b.
 func (m *SwitchModel) HasBackend(b Backend) bool {
 	for _, have := range m.Backends {
 		if have == b {
@@ -208,9 +189,8 @@ func (m *SwitchModel) HasBackend(b Backend) bool {
 	return false
 }
 
-// HasMACTable reports whether m exposes a MAC/FDB table. Mirrors Python
-// SwitchModel.has_mac_table: the MAC table is only reachable via SNMP
-// (managed switches); Plus-class NSDP-only models never expose one.
+// HasMACTable reports whether the model exposes its MAC address table. The
+// models with SNMP do; the Plus models do not, over any backend.
 func (m *SwitchModel) HasMACTable() bool {
 	return m.HasBackend(BackendSNMP)
 }
@@ -450,12 +430,8 @@ func init() {
 	}
 }
 
-// Models returns the registry in canonical order (matching Python's
-// _MODELS table order). The returned slice and its *SwitchModel elements
-// are an independent, fully-detached copy -- including a copy of each
-// entry's Backends slice -- so callers may freely mutate what they get
-// back (append, reassign fields, etc.) without affecting the package's
-// canonical registry state or any pointer returned by GetModel.
+// Models returns every registered model, always in the same order. The result
+// is a copy that the caller may change. Aliases are not listed.
 func Models() []*SwitchModel {
 	out := make([]*SwitchModel, len(models))
 	for i, m := range models {
@@ -466,13 +442,12 @@ func Models() []*SwitchModel {
 	return out
 }
 
-// GetModel looks up a switch model by its canonical registry key or by a
-// known alias (see modelAliases; resolution is an exact, case-sensitive
-// match, mirroring Python's MODEL_ALIASES.get(key, key)). On a miss it
-// returns an error wrapping ErrUnknownModel (match with errors.Is). The
-// returned pointer references the canonical registry entry directly (not a
-// copy, unlike Models()) and must be treated as read-only -- mutating it
-// corrupts shared package state.
+// GetModel returns the model with the given registry key, or the alias "s3300"
+// for "gsm7228ps". The match is exact, including case. An unknown key returns
+// an error wrapping [ErrUnknownModel].
+//
+// The result points at the shared registry entry. Do not modify it; use
+// [Models] for a copy.
 func GetModel(key string) (*SwitchModel, error) {
 	canonical := key
 	if alias, ok := modelAliases[key]; ok {
