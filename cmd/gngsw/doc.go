@@ -65,6 +65,9 @@
 //	pvid PORT VLAN                        set a port's default VLAN
 //	save-config                           save the running configuration over
 //	                                      SNMP; GSM7252PS and S3300 only
+//	set-service SERVICE on|off            http, https, ssh or telnet access;
+//	                                      GSM7252PS and M4300 only, over
+//	                                      the ssh or telnet backend
 //	speed PORT RATE                       fix the speed in Mbit/s, or auto;
 //	                                      --duplex (default full)
 //	syslog add ADDRESS                    add a collector; --port (default 514),
@@ -88,8 +91,9 @@
 //
 //	--dry-run   print what would be done and send nothing
 //	--force     allow a write that disturbs a protected port, "pvid" and
-//	            "vlan set" on a trunk port (see below), and the few that
-//	            always need it, such as "ip set"
+//	            "vlan set" on a trunk port and "set-service" where it
+//	            could lock you out (see below), and the few that always
+//	            need it, such as "ip set"
 //	-y, --yes   do not ask
 //
 // For upload-certificate-scp, put BASE-server.pem in the remote directory first,
@@ -105,6 +109,11 @@
 // On the S3300 that is every port that is tagged in a VLAN. A trunk that carries only
 // its native VLAN, and a member of a LAG, are not recognised and not refused.
 // A dry run contacts no switch, so it only prints a warning about this.
+//
+// set-service refuses without --force to turn off the service it goes over itself,
+// and the last one that is on. Its commands come from NETGEAR's manuals and nobody
+// has recorded them on a switch. It prints what else the service needs and what is
+// not known.
 //
 // Changes are lost when the switch restarts unless they are saved. save-config
 // does that on two models, and upload-certificate-scp as part of its work. Both
@@ -140,7 +149,8 @@
 //	2  wrong usage
 //	3  the switch did not read back as requested; for save-config also that
 //	   nothing showed that the switch saved
-//	4  refused to protect a port, or a trunk; see --force
+//	4  refused to protect a port, a trunk, or your access to the switch;
+//	   see --force
 //
 // The completion command writes shell completion scripts.
 package main

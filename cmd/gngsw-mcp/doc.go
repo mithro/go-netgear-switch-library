@@ -65,8 +65,8 @@
 //	add_syslog_collector, clear_poe_fault, create_vlan, cycle_poe, delete_vlan,
 //	remove_syslog_collector, save_config, set_flow_control, set_hostname,
 //	set_mgmt_ip, set_poe, set_port_description, set_port_enabled, set_port_speed,
-//	set_pvid, set_syslog_enabled, set_vlan_membership, upload_certificate,
-//	upload_certificate_scp
+//	set_pvid, set_service, set_syslog_enabled, set_vlan_membership,
+//	upload_certificate, upload_certificate_scp
 //
 // Writes follow the protected-port rules of the netgearswitch package; the
 // force argument overrides them. set_pvid and set_vlan_membership also need it for
@@ -83,6 +83,10 @@
 // backend does not support returns an object with "unsupported", "op" and
 // "detail" in place of the data; one this library does not implement has
 // "not_implemented", and any other failure "error".
+//
+// set_service needs force to turn off the service it goes over itself, or the last
+// one that is on. Its commands come from NETGEAR's manuals and nobody has recorded
+// them on a switch.
 //
 // save_config works on the GSM7252PS and S3300 only. Its "ok" is true only if the
 // switch was seen to save. Nobody has yet restarted a switch to check the saved

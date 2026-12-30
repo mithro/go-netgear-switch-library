@@ -360,6 +360,93 @@ func newFlowControlCmd(cc *cmdContext) *cobra.Command {
 	return cmd
 }
 
+// --- set-service SERVICE on|off -----------------------------------------
+
+func newSetServiceCmd(cc *cmdContext) *cobra.Command {
+	cmd := &cobra.Command{
+		Use: "set-service SERVICE on|off",
+		Short: "turn http, https, ssh or telnet access on or off " +
+			"(ssh or telnet backend; GSM7252PS and M4300 only; commands from NETGEAR's manuals, never recorded on a switch)",
+		Long: `Turn http, https, ssh or telnet access to the switch on or off, and read the
+state back. It needs the ssh or telnet backend, and works on the
+GSM7252PS, M4300-24X and M4300-16X.
+
+The commands come from NETGEAR's manuals: version 10.0 for the GSM7252PS, and
+12.0.15 and earlier for the M4300s. Nobody has recorded them on a switch, and our
+M4300-16X has newer firmware than the manual.
+
+Without --force it refuses (exit code 4) to turn off the service that the command
+itself goes over, and the last one that is on. A service counts as a way in
+because it is on, or for telnet unless the switch says that it lets nobody in.
+Nobody tries to log in, so check that yourself first.
+
+With --force the switch may end the session before the state is read back. The
+outcome is then not known, which is an error (exit code 1); read it back with
+"services" over another backend.
+
+Turning a service on creates no certificate or host keys and changes no user.
+Nothing is saved, so a restart of the switch brings the old state back.
+
+SNMP cannot be turned on or off: no command for it is known.`,
+		Args: cobra.ExactArgs(2),
+	}
+	wf := addWriteFlags(cmd)
+	cmd.RunE = func(_ *cobra.Command, args []string) error {
+		service, state := model.Service(args[0]), args[1]
+		if err := service.CheckSwitchable(); errors.Is(err, model.ErrConfig) {
+			return cc.usageError("%s", err)
+		} else if err != nil {
+			return cc.libraryError(err)
+		}
+		if state != "on" && state != "off" {
+			return cc.usageError("invalid state %q: must be 'on' or 'off'", state)
+		}
+		sw, err := cc.getSwitch()
+		if err != nil {
+			return cc.libraryError(err)
+		}
+		defer cc.closeSwitch(sw)
+		warning := "WARNING: the change is not saved, so a restart of the switch undoes it."
+		if state == "off" {
+			warning = "WARNING: this can cut off access to the switch. It is not saved, so a restart of the switch undoes it."
+		}
+		approved, code, err := safety.Approve(cc.streams(), safety.WriteRequest{
+			DryRun:      wf.dryRun,
+			AssumeYes:   wf.yes,
+			Host:        sw.Host(),
+			Description: fmt.Sprintf("turn %s %s", service, state),
+			Warning:     warning,
+		})
+		if err != nil {
+			return cc.libraryError(err)
+		}
+		if !approved {
+			cc.code = code
+			return nil
+		}
+		var result model.SetServiceResult
+		interrupted, err := interruptible(cc.app.Stderr, func(ctx context.Context) (err error) {
+			result, err = sw.SetService(ctx, service, state == "on", netgearswitch.Write{Force: wf.force})
+			return err
+		})
+		if err != nil {
+			if interrupted {
+				err = safety.CancelledWrite(err)
+			}
+			return cc.libraryError(err)
+		}
+		if err := fmtx.Emit(cc.app.Stdout, result, cc.flags.asJSON, fmtx.SetServiceText); err != nil {
+			return cc.libraryError(err)
+		}
+		if interrupted { // the report above is the outcome
+			return cc.libraryError(errors.New("interrupted, but the service had been set"))
+		}
+		cc.code = safety.ExitOK
+		return nil
+	}
+	return cmd
+}
+
 // --- save-config --------------------------------------------------------
 
 // newSaveConfigCmd does not use runWrite, which prints "ok: ..." once the call
