@@ -233,7 +233,8 @@ func (s *Switch) guardVLANDeleteMembers(ctx context.Context, vlanID int, force b
 		return nil
 	}
 	if err != nil {
-		return fmt.Errorf("cannot tell whether a protected port is in VLAN %d, so nothing was changed; pass force=true to delete it anyway: %w", vlanID, err)
+		// No advice to use force: most writers read the VLAN too, whatever force says.
+		return fmt.Errorf("cannot tell whether a protected port is in VLAN %d, so nothing was changed: %w", vlanID, err)
 	}
 	var clash []int
 	for _, p := range vlan.MemberPorts {

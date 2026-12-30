@@ -194,9 +194,15 @@ func errSentUnverified(what string, err error) error {
 // DIFFERENT VLAN than requested (see reader.go's checkFastpathMembershipIsFor,
 // which this duplicates for the write path's own error wording -- Python
 // keeps two near-identical checks too, _check_fastpath_membership_is_for on
-// the read side and _require_fastpath_membership_for on the write side).
+// the read side and _require_fastpath_membership_for on the write side). Unlike
+// Python, it also refuses a page that names no VLAN: the write sends the whole port
+// list, so it would give vlan the members of whichever VLAN that is.
 func requireFastpathMembershipFor(page FastpathMembership, vlan int, path string) error {
-	if page.VlanID != nil && *page.VlanID != vlan {
+	if page.VlanID == nil {
+		return errUnexpectedPage(
+			"%s: asked for VLAN %d but the page does not say which VLAN it shows -- refusing to edit its membership", path, vlan)
+	}
+	if *page.VlanID != vlan {
 		return errUnexpectedPage(
 			"%s: asked for VLAN %d but the page shows VLAN %d -- refusing to write to the wrong VLAN", path, vlan, *page.VlanID)
 	}

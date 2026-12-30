@@ -711,6 +711,7 @@ func TestVLANReadBackOfAnotherVLANIsNotTrusted(t *testing.T) {
 			return w.SetVLANMembership(context.Background(), 90, 1, model.VlanTagged, false)
 		},
 		"create": func(w *Writer) error { return w.CreateVLAN(context.Background(), 91, "new") },
+		"delete": func(w *Writer) error { return w.DeleteVLAN(context.Background(), 90, false) },
 	} {
 		wrote := false
 		sess := &scriptedSession{}
@@ -729,7 +730,7 @@ func TestVLANReadBackOfAnotherVLANIsNotTrusted(t *testing.T) {
 					return vlanDetailFixture(1, "default", vlanDetailRow(1, "Include", "Include", "Tagged")), nil
 				}
 				return vlanDetailFixture(90, "iot", vlanDetailRow(1, "Exclude", "Exclude", "Untagged")), nil
-			case spec.VlanParticipation(90, true), spec.VlanName(91, "new"):
+			case spec.VlanParticipation(90, true), spec.VlanName(91, "new"), spec.VlanDelete(90):
 				wrote = true
 			}
 			return "", nil
