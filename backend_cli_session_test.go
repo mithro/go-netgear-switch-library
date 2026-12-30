@@ -7,12 +7,18 @@ import (
 	"bufio"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net"
+	"runtime"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/mithro/go-netgear-switch-library/model"
+	"github.com/mithro/go-netgear-switch-library/virtual"
 )
 
 // startEnablePasswordTelnet serves telnet logins whose "enable" asks for a
@@ -90,5 +96,66 @@ func TestCLIPassword_ExplicitOptionWinsAndNoneIsACredentialError(t *testing.T) {
 	_, err := newCLISwitch(t, "gsm7252ps", WithBackend(model.BackendSSH)).GetPorts(context.Background())
 	if !errors.Is(err, model.ErrCredential) {
 		t.Errorf("GetPorts with no password: %v, want ErrCredential", err)
+	}
+}
+
+// modeTrackingSession fails the test if two operations overlap, which it sees
+// as a command arriving in the wrong mode or while another is running.
+type modeTrackingSession struct {
+	*virtual.CliFace
+	t    *testing.T
+	busy atomic.Int32
+}
+
+func (m *modeTrackingSession) Run(ctx context.Context, command string) (string, error) {
+	if m.busy.Add(1) != 1 {
+		m.t.Errorf("%q sent while another command was running", command)
+	}
+	defer m.busy.Add(-1)
+	if strings.HasPrefix(command, "show ") && m.Mode() != "exec" {
+		m.t.Errorf("%q sent in %s mode, inside another operation", command, m.Mode())
+	}
+	runtime.Gosched()
+	return m.CliFace.Run(ctx, command)
+}
+
+func TestCLIOperations_AreQueued(t *testing.T) {
+	vsw, err := virtual.NewVirtualSwitch("gsm7252ps")
+	if err != nil {
+		t.Fatal(err)
+	}
+	face, err := vsw.CliSession()
+	if err != nil {
+		t.Fatal(err)
+	}
+	sw := newCLISwitch(t, "gsm7252ps", WithBackend(model.BackendSSH),
+		WithCLIClient(&modeTrackingSession{CliFace: face.(*virtual.CliFace), t: t}))
+	ctx := context.Background()
+	var wg sync.WaitGroup
+	for i := range 4 {
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			if err := sw.CreateVlan(ctx, 3000+i, fmt.Sprintf("queue%d", i), Write{}); err != nil {
+				t.Errorf("CreateVlan: %v", err)
+			}
+		}()
+		go func() {
+			defer wg.Done()
+			if ports, err := sw.GetPorts(ctx); err != nil || len(ports) == 0 {
+				t.Errorf("GetPorts = %d ports, %v", len(ports), err)
+			}
+		}()
+	}
+	wg.Wait()
+}
+
+func TestCLIOperations_WaitingEndsWithTheContext(t *testing.T) {
+	sw := newCLISwitch(t, "gsm7252ps", WithBackend(model.BackendSSH), WithCLIClient(&recordingCLISession{}))
+	sw.cliTurn <- struct{}{} // another operation is running
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Millisecond)
+	defer cancel()
+	if _, err := sw.GetPorts(ctx); !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("GetPorts while waiting = %v, want DeadlineExceeded", err)
 	}
 }

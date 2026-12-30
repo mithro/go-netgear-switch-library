@@ -252,3 +252,7 @@ Each is a bug Python main still has; the file and line are at `2b56b7d`.
    (`cmd/internal/resolve/resolve.go` usesSNMP): Python asks for a community
    whenever the model has SNMP, even with `--backend http`
    (`cli/resolve.py:115`, `:166`).
+2. **Command-line operations on one Switch are queued** (`backend_cli.go`
+   runCLI): Python lets two threads write to one shell at once
+   (`transport/cli/session.py:136`). Go also leaves a configuration mode when
+   the caller's context ends during a write.

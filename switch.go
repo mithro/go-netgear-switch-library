@@ -201,6 +201,10 @@ type Switch struct {
 	// Python's SyncSwitch._built_cli_client. Closed by Close().
 	cliSessionCache map[cliTransportKind]*lazyCLISession
 
+	// cliTurn has room for one operation: the one now using a CLI session.
+	// See runCLI.
+	cliTurn chan struct{}
+
 	// protectedPorts is stored sorted ascending with duplicates removed
 	// (this codebase's canonical form for Python's frozenset[int]; see
 	// config.go's protectedPorts helper for the same convention).
@@ -427,6 +431,7 @@ func New(m *model.SwitchModel, host string, opts ...SwitchOption) (*Switch, erro
 		httpPassword:       newResolveOnce(nil),
 		cliUsername:        "admin",
 		cliSessionCache:    make(map[cliTransportKind]*lazyCLISession),
+		cliTurn:            make(chan struct{}, 1),
 		protectedPorts:     []int{},
 		readerCache:        make(map[model.Backend]BackendReader),
 		writerCache:        make(map[model.Backend]BackendWriter),

@@ -67,6 +67,14 @@ func (k cliTransportKind) String() string {
 	return "ssh"
 }
 
+// backend is the model.Backend that names this transport.
+func (k cliTransportKind) backend() model.Backend {
+	if k == cliTransportTelnet {
+		return model.BackendTelnet
+	}
+	return model.BackendSSH
+}
+
 func buildCLIReaderSSH(sw *Switch) (BackendReader, error) {
 	return buildCLIReader(sw, cliTransportSSH)
 }
@@ -206,6 +214,23 @@ func (s *Switch) cliSession(kind cliTransportKind) (fastpath.Session, error) {
 	})
 	s.cliSessionCache[kind] = lazy
 	return lazy, nil
+}
+
+// runCLI runs op, one whole read or write, once no other command-line
+// operation is using this Switch. A shell has one input and one output, and a
+// write leaves it in a configuration mode between its commands, so operations
+// must not overlap. On another backend op just runs. Waiting ends with ctx.
+func (s *Switch) runCLI(ctx context.Context, backend model.Backend, op func() error) error {
+	if backend != model.BackendSSH && backend != model.BackendTelnet {
+		return op()
+	}
+	select {
+	case s.cliTurn <- struct{}{}:
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	defer func() { <-s.cliTurn }()
+	return op()
 }
 
 // buildDefaultCLISession resolves sw's OWN cliPassword cell, dials the
@@ -461,10 +486,13 @@ func (s *Switch) UploadCertificateSCP(ctx context.Context, scpSource, scpPasswor
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	session, err := s.cliSession(defaultCLITransportKind(s.model))
+	kind := defaultCLITransportKind(s.model)
+	session, err := s.cliSession(kind)
 	if err != nil {
 		return err
 	}
 	base := strings.ReplaceAll(s.host, ".", "-")
-	return fastpath.DeployCertificateSCP(ctx, session, s.model, scpSource, scpPassword, remoteDir, base, chain)
+	return s.runCLI(ctx, kind.backend(), func() error {
+		return fastpath.DeployCertificateSCP(ctx, session, s.model, scpSource, scpPassword, remoteDir, base, chain)
+	})
 }

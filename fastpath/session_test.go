@@ -736,3 +736,25 @@ func TestShellDriverRunFailsFastOnCanceledContext(t *testing.T) {
 
 // interfaceCompileChecks statically asserts *ShellDriver satisfies Session.
 var _ Session = (*ShellDriver)(nil)
+
+// TestInModeUnwindsAfterTheContextEnds: a caller that gives up during a write
+// must not leave the shared shell in configuration mode.
+func TestInModeUnwindsAfterTheContextEnds(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	exits := 0
+	sess := &scriptedSession{runFn: func(runCtx context.Context, command string) (string, error) {
+		if command == "exit" && runCtx.Err() == nil {
+			exits++
+		}
+		if command == "vlan pvid 5" {
+			cancel()
+		}
+		return "", runCtx.Err()
+	}}
+	if err := inMode(ctx, sess, []string{"configure", "interface 1/0/1"}, []string{"vlan pvid 5"}, "exit"); err == nil {
+		t.Error("inMode with a cancelled context = nil, want an error")
+	}
+	if exits != 2 {
+		t.Errorf("%d exits were sent, want 2", exits)
+	}
+}

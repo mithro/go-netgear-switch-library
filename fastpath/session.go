@@ -120,6 +120,10 @@ var ErrCliCommandRejected = errors.New("fastpath: cli command rejected")
 // telnet.go/serial.go, Tasks 6-7) -- by the time a Session is handed to a
 // caller, ShellDriver.Setup has already run once; nothing in this
 // interface's contract requires calling it again.
+//
+// A Session is one shell, so it is not safe for concurrent use: the caller must
+// finish one operation, not only one command, before starting the next. The
+// root package's Switch does.
 type Session interface {
 	// Run issues one command and returns its output text with the echoed
 	// command line and the trailing prompt removed.
@@ -495,7 +499,9 @@ func inMode(ctx context.Context, sess Session, enter, body []string, exitCmd str
 	entered := 0
 	defer func() {
 		for i := 0; i < entered; i++ {
-			_, _ = sess.Run(ctx, exitCmd) // errors intentionally discarded
+			// Leave the mode even if ctx has ended, or the next command
+			// would run in it.
+			_, _ = sess.Run(context.WithoutCancel(ctx), exitCmd) // errors intentionally discarded
 		}
 	}()
 	for _, cmd := range enter {
