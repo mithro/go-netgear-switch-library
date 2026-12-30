@@ -86,8 +86,8 @@ Early development. What has been checked:
   commit
   [`8128311`](https://github.com/mithro/python-netgear-switch-library/commit/812831147d7bda40861eb21c22e051966faf9bf8).
   They differ on purpose in nine places, where this library refuses a write that
-  cannot work or cannot be checked. This library also has `save_config`, which
-  that version of the Python library does not.
+  cannot work or cannot be checked. This library also has `save_config` and
+  `get_poe_budget`, which that version of the Python library does not.
 - **Each library against the other's simulated switches.** This runs in CI, over
   the protocols the simulations share. The known differences are listed in
   [docs/cross-language-divergences.md](docs/cross-language-divergences.md) and in

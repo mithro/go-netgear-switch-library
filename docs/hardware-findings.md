@@ -226,8 +226,10 @@ run against a real switch. Still open:
   30000.
 - **Priority over SNMP:** only code 4 (low) has been seen on the FASTPATH
   switches.
-- **Power row of a port with PoE off:** not seen on the S3300 and M4300-16X, so a
-  missing one is accepted there, and refused for a port with PoE on.
+- **A port with PoE off:** no command output shows one, and over SNMP only a
+  GSM7252PS did, with a power row. What the others give for its power is not
+  known ("N/A", "-" or no row are possible). So on every model an unreadable or
+  missing power is nil for a port with PoE off, and an error for one with PoE on.
 - **Stacks, and a power supply that is off or faulty:** never captured.
 - **Budget pages:** none saved from the M4300-16X (nor its `show poe`), the
   GS728TPP or a GS305EP.

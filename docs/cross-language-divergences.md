@@ -430,11 +430,14 @@ open).
 
 1. **A power or limit that is not a number is an error.** Python reports None for
    such a cell in the command-line port table and in the GS728TPP's page.
-2. **Changing PoE does not need the configuration.** The writes read back only
-   the state (`poeState`), so an unknown priority word cannot fail a write.
+   On a port with PoE off, Go gives nil as well: no capture shows what a switch
+   prints there.
+2. **A PoE write reads only the state of its own port** over the web UI and the
+   command line. Python reads and checks the whole table, so a value it does not
+   understand, or a port the switch leaves out, fails the write or its
+   verification. Over SNMP neither reads the configuration for a write, but
+   Python fails if the answer lacks any PoE port and Go does not.
 3. **The fake has one budget** (`virtual.State.PoeBudget`), shown over every
    protocol. Python's keeps one for SNMP and one for the web UI and command line,
    each with the numbers of its own capture, so three consumed powers differ:
    the GSM7252PS over SNMP, and the S3300 over SNMP and the web UI.
-4. **The support table marks an unconfirmed unit** (`capabilities.Capability`
-   Caveat, an asterisk in the README's table); the values are the same.
