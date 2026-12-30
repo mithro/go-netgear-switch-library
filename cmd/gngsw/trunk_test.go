@@ -7,6 +7,8 @@ import (
 
 	netgearswitch "github.com/mithro/go-netgear-switch-library"
 	"github.com/mithro/go-netgear-switch-library/cmd/internal/safety"
+	"github.com/mithro/go-netgear-switch-library/fastpath"
+	"github.com/mithro/go-netgear-switch-library/model"
 )
 
 func TestWriteOnATrunkPort(t *testing.T) {
@@ -39,37 +41,46 @@ func TestWriteOnATrunkPort(t *testing.T) {
 	}
 }
 
+// The warning is there over each command line that sends the command, and nowhere else.
 func TestGeneralModeWarning(t *testing.T) {
 	const refused, unchecked = "is refused without --force.", "With --force that is not checked"
-	for _, tc := range []struct {
-		model      string
-		cli, force bool
-		want       string // "" for no warning
-	}{
-		{"m4300-24x", true, false, "known to be a trunk " + refused},
-		{"m4300-24x", true, true, unchecked},
-		{"gsm7228ps", true, false, "tagged in a VLAN " + refused},
-		{"gsm7228ps", true, true, unchecked},
-		{"m4300-24x", false, false, ""},
-		{"gsm7252ps", true, false, ""}, // no switchport modes
-		{"gsm7252ps", true, true, ""},
-	} {
-		m, err := netgearswitch.GetModel(tc.model)
-		if err != nil {
-			t.Fatal(err)
+	warned := 0
+	for _, m := range model.Models() {
+		for _, backend := range m.Backends {
+			want := ""
+			if backend == model.BackendSSH || backend == model.BackendTelnet {
+				spec, err := fastpath.CLISpec(m)
+				if err != nil {
+					t.Fatal(err)
+				}
+				switch {
+				case spec.SwitchportGeneralCmd == "":
+				case spec.FilteringShowsTrunk:
+					want = "known to be a trunk " + refused
+				default:
+					want = "tagged in a VLAN " + refused
+				}
+			}
+			sw, err := netgearswitch.New(m, "192.0.2.1", netgearswitch.WithBackend(backend))
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, force := range []bool{false, true} {
+				if want != "" {
+					warned++
+					if force {
+						want = unchecked
+					}
+				}
+				got := generalModeWarning(sw, force)
+				if (got == "") != (want == "") || !strings.Contains(got, want) || (strings.Contains(got, refused) && force) {
+					t.Errorf("%s over %s, force %t: warning %q, want %q", m.Key, backend, force, got, want)
+				}
+			}
 		}
-		backend := netgearswitch.BackendSNMP
-		if tc.cli {
-			backend = netgearswitch.BackendTelnet
-		}
-		sw, err := netgearswitch.New(m, "192.0.2.1", netgearswitch.WithBackend(backend))
-		if err != nil {
-			t.Fatal(err)
-		}
-		got := generalModeWarning(sw, tc.force)
-		if (got == "") != (tc.want == "") || !strings.Contains(got, tc.want) || (strings.Contains(got, refused) && tc.force) {
-			t.Errorf("%+v: warning %q", tc, got)
-		}
+	}
+	if warned != 10 { // the M4300s over ssh and telnet, and the S3300 over telnet
+		t.Errorf("%d warnings, want 10", warned)
 	}
 }
 
