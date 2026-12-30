@@ -558,8 +558,44 @@ HTTPS is left as it was, or the error says that it is off or not known.`,
 
 // --- pvid PORT VLAN ------------------------------------------------------
 
+const trunkHelp = `Over ssh and telnet on the M4300s and S3300, this puts the port in switchport
+mode general, which can take it out of its other VLANs. A trunk port, such as an
+uplink, is refused without --force.`
+
+// runPortVlanWrite is runWrite for the writes that can put the port in general
+// mode. Where they do, it warns before the question and in a dry run.
+func (cc *cmdContext) runPortVlanWrite(wf *writeFlags, description string, action func(ctx context.Context, sw *netgearswitch.Switch) error) error {
+	sw, err := cc.getSwitch()
+	if err != nil {
+		return cc.libraryError(err)
+	}
+	defer cc.closeSwitch(sw)
+	warning := generalModeWarning(sw, wf.force)
+	if wf.dryRun && warning != "" {
+		_, _ = fmt.Fprintln(cc.app.Stderr, warning)
+	}
+	return cc.runWriteWithSwitch(sw, wf, description, warning, action)
+}
+
+// generalModeWarning returns "" if sw's backend leaves the port's mode alone.
+func generalModeWarning(sw *netgearswitch.Switch, force bool) string {
+	backend, err := sw.ResolveBackend()
+	if err != nil || (backend != model.BackendSSH && backend != model.BackendTelnet) {
+		return "" // the write itself reports err
+	}
+	spec, err := fastpath.CLISpec(sw.Model())
+	if err != nil || spec.SwitchportGeneralCmd == "" {
+		return ""
+	}
+	trunk := "A trunk port is refused without --force."
+	if force {
+		trunk = "With --force that is not checked, even for an uplink."
+	}
+	return fmt.Sprintf("WARNING: over %s this puts the port in switchport mode general, which can take it out of its other VLANs. %s", backend, trunk)
+}
+
 func newPVIDCmd(cc *cmdContext) *cobra.Command {
-	cmd := &cobra.Command{Use: "pvid PORT VLAN", Short: "set a port's PVID", Args: cobra.ExactArgs(2)}
+	cmd := &cobra.Command{Use: "pvid PORT VLAN", Short: "set a port's PVID", Long: "Set a port's PVID.\n\n" + trunkHelp, Args: cobra.ExactArgs(2)}
 	wf := addWriteFlags(cmd)
 	cmd.RunE = func(_ *cobra.Command, args []string) error {
 		port, err := parseIntArg(args[0], "port")
@@ -571,7 +607,7 @@ func newPVIDCmd(cc *cmdContext) *cobra.Command {
 			return cc.usageError("%s", err)
 		}
 		description := fmt.Sprintf("set PVID port %d -> VLAN %d", port, vlan)
-		return cc.runWrite(wf, description, "", func(ctx context.Context, sw *netgearswitch.Switch) error {
+		return cc.runPortVlanWrite(wf, description, func(ctx context.Context, sw *netgearswitch.Switch) error {
 			return sw.SetPVID(ctx, port, vlan, netgearswitch.Write{Force: wf.force})
 		})
 	}
@@ -597,7 +633,12 @@ func newVlanCmd(cc *cmdContext) *cobra.Command {
 }
 
 func newVlanSetCmd(cc *cmdContext) *cobra.Command {
-	cmd := &cobra.Command{Use: "set VLAN PORT MODE", Short: "set port VLAN membership", Args: cobra.ExactArgs(3)}
+	cmd := &cobra.Command{
+		Use:   "set VLAN PORT MODE",
+		Short: "set port VLAN membership",
+		Long:  "Set port VLAN membership. MODE is untagged, tagged or excluded.\n\n" + trunkHelp,
+		Args:  cobra.ExactArgs(3),
+	}
 	wf := addWriteFlags(cmd)
 	cmd.RunE = func(_ *cobra.Command, args []string) error {
 		vlan, err := parseIntArg(args[0], "vlan")
@@ -614,7 +655,7 @@ func newVlanSetCmd(cc *cmdContext) *cobra.Command {
 			return cc.usageError("invalid mode %q: must be one of untagged, tagged, excluded", mode)
 		}
 		description := fmt.Sprintf("set VLAN %d port %d -> %s", vlan, port, mode)
-		return cc.runWrite(wf, description, "", func(ctx context.Context, sw *netgearswitch.Switch) error {
+		return cc.runPortVlanWrite(wf, description, func(ctx context.Context, sw *netgearswitch.Switch) error {
 			return sw.SetVlanMembership(ctx, vlan, port, modeVal, netgearswitch.Write{Force: wf.force})
 		})
 	}

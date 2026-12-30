@@ -86,7 +86,8 @@
 // Each of them asks before it changes anything, and takes these flags:
 //
 //	--dry-run   print what would be done and send nothing
-//	--force     allow a write that disturbs a protected port, and the few that
+//	--force     allow a write that disturbs a protected port, "pvid" and
+//	            "vlan set" on a trunk port (see below), and the few that
 //	            always need it, such as "ip set"
 //	-y, --yes   do not ask
 //
@@ -96,6 +97,11 @@
 // off before.
 //
 // Protected ports come from the inventory, so with --host there are none.
+//
+// Over ssh and telnet on the M4300s and S3300, "pvid" and "vlan set" put the port
+// in switchport mode general, which can take it out of its other VLANs. A trunk
+// port, such as an uplink, is therefore refused without --force, protected or not.
+// A dry run contacts no switch, so it only prints a warning about this.
 //
 // Changes are lost when the switch restarts unless they are saved. save-config
 // does that on two models, and upload-certificate-scp as part of its work. Both
@@ -131,7 +137,7 @@
 //	2  wrong usage
 //	3  the switch did not read back as requested; for save-config also that
 //	   nothing showed that the switch saved
-//	4  refused to protect a port; see --force
+//	4  refused to protect a port, or a trunk; see --force
 //
 // The completion command writes shell completion scripts.
 package main

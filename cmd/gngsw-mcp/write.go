@@ -108,6 +108,12 @@ const (
 	protectedOffDoc = " Turning off a protected port needs force=true, and over HTTP so does turning it on."
 )
 
+// trunkDoc is protectedDoc for the two writes that can put a port in general mode.
+const trunkDoc = " A protected port needs force=true. So does a trunk port over ssh or telnet on the M4300s and " +
+	"S3300: there the write puts the port in switchport mode general, which can take it out of its other VLANs " +
+	"and cut off the network behind it. Over ssh and telnet, an access port can also leave its old VLAN. " +
+	"Do not use force=true on a trunk unless the user has agreed to that."
+
 // --- set_pvid ---------------------------------------------------------
 
 type setPVIDIn struct {
@@ -121,7 +127,7 @@ type setPVIDIn struct {
 func registerSetPVID(s *mcp.Server, env EnvFunc) {
 	mcp.AddTool(s, &mcp.Tool{
 		Name:        "set_pvid",
-		Description: "Set a port's PVID (native VLAN). Disruptive." + protectedDoc,
+		Description: "Set a port's PVID (native VLAN). Disruptive." + trunkDoc,
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in setPVIDIn) (*mcp.CallToolResult, any, error) {
 		return runWrite(ctx, env, in.selectorFields, in.Backend, "set_pvid", func(ctx context.Context, sw *netgearswitch.Switch, backend *model.Backend) error {
 			return sw.SetPVID(ctx, in.Port, in.Vlan, netgearswitch.Write{Force: in.Force, Backend: backend})
@@ -417,7 +423,7 @@ func registerSetVlanMembership(s *mcp.Server, env EnvFunc) {
 	mcp.AddTool(s, &mcp.Tool{
 		Name: "set_vlan_membership",
 		Description: "Set a port's membership in a VLAN (mode: tagged|untagged|excluded). " +
-			"Disruptive." + protectedDoc,
+			"Disruptive." + trunkDoc,
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in setVlanMembershipIn) (*mcp.CallToolResult, any, error) {
 		// Mirrors server.py: the mode is validated BEFORE resolving the
 		// switch, and an invalid mode returns `_write`'s own {"error":...,

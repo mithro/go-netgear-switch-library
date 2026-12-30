@@ -68,7 +68,9 @@
 //	upload_certificate_scp
 //
 // Writes follow the protected-port rules of the netgearswitch package; the
-// force argument overrides them. The server does not ask for confirmation. That
+// force argument overrides them. set_pvid and set_vlan_membership also need it for
+// a trunk port over ssh and telnet on the M4300s and S3300, since they can take the
+// port out of its other VLANs there. The server does not ask for confirmation. That
 // is up to the client.
 //
 // A tool returns the same JSON as "gngsw --json". An operation the switch or
