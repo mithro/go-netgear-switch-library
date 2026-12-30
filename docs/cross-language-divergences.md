@@ -18,7 +18,9 @@ goes away or becomes another. Those that no other section describes:
    Go over SSH, and `TestPythonTakesTelnetForSSH` fails once Python is fixed.
 2. **Text that is not ASCII**, on a command line: Python sends Latin-1 and Go
    refuses it, see "Command-line backend and gngsw". No capture shows what a
-   switch does with it.
+   switch does with it. Where a switch answers with such a byte, Python reads it
+   as Latin-1 and gets "Büro", while Go passes it on and gets text that is not
+   valid UTF-8. Python is right that the caller should get readable text.
 3. **Quotes and newlines in SNMP text**: Python reads `snmpwalk`'s output, takes
    only the first line of a value and keeps the backslash before a quote. So it
    reports a port description with either as failed, though it was written.
@@ -28,6 +30,11 @@ goes away or becomes another. Those that no other section describes:
 5. **MCP text blocks**: the Python SDK sends a list as one text block for each
    item (a PVID as two, the port and the VLAN) and a string as it is. Go sends
    every result as one block of JSON. `TestMCPTextBlocks` pins it.
+
+6. **`show users` and `show ip http`** are missing in Python's fake, so Go's
+   `get_users` and `get_services` fail there over SSH and telnet
+   (`notInPythonFake` in `test/crosslang/pending.go`). Go's fake is right: the
+   switches have both commands.
 
 Not compared:
 

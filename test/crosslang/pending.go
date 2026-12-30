@@ -15,3 +15,12 @@ type pendingRead struct {
 // pendingInPython is keyed "model/backend/operation". Once the fix is in
 // PYTHON_COMMIT the suites fail until the entry is removed.
 var pendingInPython = map[string]pendingRead{}
+
+// notInPythonFake are the reads whose command Python's fake does not have, with
+// what this library then says. Go's fake has them, in the form that Python's own
+// parsers document and read (see renderUsers in virtual/cliface_render.go and
+// referenceUnavailableInPythonFake).
+var notInPythonFake = map[string]string{
+	"get_users":    `"show users" did not return the expected output`,
+	"get_services": `"show ip http" did not return the expected output`,
+}

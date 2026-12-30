@@ -139,7 +139,7 @@ var writeDifferences = known(
 	difference{"m4300*/snmp/create_vlan/name-*", byFakeRead("get_vlans"), trunkJoins},
 	difference{"m4300*/*[ht]/create_vlan/new", byFakeRead("get_vlans"), trunkJoins},
 	// Go refuses this text (see checkedText), so only Python's library writes it.
-	difference{"m4300*/*[ht]/create_vlan/name-not-ascii", byLibrary(cliRejected, ok).onlyPython().with("get_vlans", "abcc"), checkedText + "; " + trunkJoins},
+	difference{"m4300*/*[ht]/create_vlan/name-not-ascii", byLibrary(cliRejected, ok).onlyPython().with("get_vlans", "abcd"), checkedText + "; " + trunkJoins},
 	difference{"m4300-16x/http/set_vlan_membership/trunk-to-untagged", byFake("HttpError", ok), trunkRefusedOnWeb},
 	difference{"m4300-16x/http/set_vlan_membership/trunk-to-excluded", byFake("HttpError", ok), trunkRefusedOnWeb},
 	// The write puts the port in general mode first.
@@ -204,19 +204,16 @@ var writeDifferences = known(
 	// Go sends a command line nothing but printable ASCII without quotes, and no
 	// space where one word is expected; Python sends what it is given. See
 	// "Command-line backend and gngsw" in docs/cross-language-divergences.md.
-	// Python sends other text as Latin-1, which both fakes take.
-	difference{"gs*/ssh/create_vlan/name-not-ascii", byLibrary(cliRejected, ok).onlyPython().with("get_vlans", "abbb"), checkedText},
-	difference{"gs*/telnet/create_vlan/name-not-ascii", byLibrary(cliRejected, ok).onlyPython().with("get_vlans", "abbb"), checkedText},
-	difference{"*/ssh/set_hostname/not-ascii", byLibrary(cliRejected, ok).onlyPython().with("get_hostname", "abbb"), checkedText},
-	difference{"*/telnet/set_hostname/not-ascii", byLibrary(cliRejected, ok).onlyPython().with("get_hostname", "abbb"), checkedText},
+	// Python sends other text as Latin-1, which both fakes take, and reads it back;
+	// Go passes the bytes on as they come, which is not valid UTF-8.
+	difference{"gs*/ssh/create_vlan/name-not-ascii", byLibrary(cliRejected, ok).onlyPython().with("get_vlans", "abab"), checkedText},
+	difference{"gs*/telnet/create_vlan/name-not-ascii", byLibrary(cliRejected, ok).onlyPython().with("get_vlans", "abab"), checkedText},
+	difference{"*/ssh/set_hostname/not-ascii", byLibrary(cliRejected, ok).onlyPython().with("get_hostname", "abab"), checkedText},
+	difference{"*/telnet/set_hostname/not-ascii", byLibrary(cliRejected, ok).onlyPython().with("get_hostname", "abab"), checkedText},
 	difference{"*/ssh/set_hostname/space", byLibrary(cliRejected, ok).onlyPython(), checkedText},
 	difference{"*/telnet/set_hostname/space", byLibrary(cliRejected, ok).onlyPython(), checkedText},
 	difference{"*/ssh/set_port_description/not-ascii", byLibrary(cliRejected, ok).onlyPython(), checkedText},
 	difference{"*/telnet/set_port_description/not-ascii", byLibrary(cliRejected, ok).onlyPython(), checkedText},
-	// Go's fake runs the second line as a command and refuses it; Python's is
-	// called without a terminal and takes both lines as one command.
-	difference{"*/ssh/set_port_description/newline", outcomes(cliRejected, cliRejected, cliRejected, unverified).with(pythonFake, "Python"), checkedText},
-	difference{"*/telnet/set_port_description/newline", outcomes(cliRejected, cliRejected, cliRejected, unverified).with(pythonFake, "Python"), checkedText},
 	// Both report a failure, but Python's comes after half the write.
 	difference{"*/ssh/create_vlan/name-with-space", parts{}.onlyPython(), halfWritten},
 	difference{"*/telnet/create_vlan/name-with-space", parts{}.onlyPython(), halfWritten},

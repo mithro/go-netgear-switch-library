@@ -17,20 +17,10 @@ package crosslang
 // hand-authored seeds -- transcribed independently from the SAME real
 // hardware captures (principle 5) -- genuinely agree.
 //
-// FASTPATH (SSH/Telnet) triples are structurally absent here, not skipped:
-// TestPythonFakeProvider_ExactBoundBackends asserts PythonFakeProvider's own
-// Endpoints report SSHPort==0/TelnetPort==0 for every model (the
-// provider does not use them -- see python_provider.go's own doc comment), and
-// servedBackends (provider.go) already treats those as "not served" so
-// triples() never generates an SSH/Telnet triple against this provider in
-// the first place. That same test also asserts the EXACT set of {SNMP,
-// NSDP, HTTP} backends each model's Python fake binds, and a running total
-// of read triples exercised across all models -- see its own doc comment
-// for why a merely-nonempty-per-model check (runReadSuite's own
-// len(trips)==0 guard) is not enough to catch a PARTIAL Python-fake startup
-// (e.g. a regression that bound SNMP but silently not HTTP for a
-// multi-backend model), which would otherwise shrink this suite's total
-// coverage silently, with an all-green result.
+// TestPythonFakeProvider_ExactBoundBackends asserts the exact set of backends that
+// each model's Python fake binds, and the total number of read triples: a fake that
+// lost one of its listeners would otherwise only shrink this suite, and it would
+// still pass.
 
 import (
 	"context"
@@ -40,14 +30,10 @@ import (
 	"github.com/mithro/go-netgear-switch-library/model"
 )
 
-// pythonBoundBackends is the exact, fixed set of backend faces that the
-// provider takes from Python's fake (the pinned virtual/server.py's
-// VirtualSwitch.start(): SNMP, NSDP and HTTP each in their own independent
-// `if Backend.X in self._model_info.backends` block). It does not use the SSH
-// and telnet listeners, which is why SSHPort/TelnetPort are asserted 0 for
-// every model unconditionally below rather than derived from
-// expectedPythonBoundBackends.
-var pythonBoundBackends = []model.Backend{model.BackendSNMP, model.BackendNSDP, model.BackendHTTP}
+// pythonBoundBackends are the backends that the pinned virtual/server.py's
+// VirtualSwitch.start() binds, each if the model has it. SSH needs paramiko, which
+// scripts/python-reference.sh installs.
+var pythonBoundBackends = []model.Backend{model.BackendSNMP, model.BackendNSDP, model.BackendHTTP, model.BackendSSH, model.BackendTelnet}
 
 // expectedPythonBoundBackends returns the exact set of backends
 // PythonFakeProvider's Endpoints must report a nonzero port for, given m:
@@ -77,22 +63,20 @@ func expectedPythonBoundBackends(m *model.SwitchModel) map[model.Backend]bool {
 // wantPythonReadTripleCount is the total number of (model, backend, op)
 // READ triples this suite exercises across all suite1Models entries and
 // every backend PythonFakeProvider actually serves for each -- measured
-// directly (a live run while building this suite: 140) and asserted below
+// directly (232, of which 92 over SSH and telnet) and asserted below
 // as a second, coarser net alongside the per-model exact-bound-backend
 // check: a regression that silently dropped an entire model's or backend's
 // worth of triples would shrink this total even if every triple that DID
 // still run kept passing -- exactly the quietly-shrinking-coverage-with-a-
 // green-result failure mode this harness exists to catch (see this file's
 // own doc comment).
-const wantPythonReadTripleCount = 140
+const wantPythonReadTripleCount = 232
 
 // TestPythonFakeProvider_ExactBoundBackends is the POSITIVE, explicit
 // per-model assertion that PythonFakeProvider's announced Endpoints bind
 // EXACTLY the backend set the model's own registry entry says Python's fake
 // should bind (expectedPythonBoundBackends): a nonzero port for each
-// backend in that set, a zero port for every other backend of {SNMP, NSDP,
-// HTTP}, and SSHPort/TelnetPort always 0 (the provider does not use Python's
-// CLI listeners -- see this file's own doc comment).
+// backend in that set, and a zero port for every other one.
 //
 // This is strictly stronger than checking "at least one triple ran"
 // (runReadSuite's own len(trips)==0 guard): that guard only catches a model
@@ -103,10 +87,7 @@ const wantPythonReadTripleCount = 140
 // provider.go) while its SNMP triples kept passing -- total exercised
 // coverage would silently shrink below wantPythonReadTripleCount with an
 // otherwise all-green result, exactly the vacuity this harness exists to
-// prevent. Folding in what was formerly a separate SSH/Telnet-only test
-// also halves the number of `ngsw serve` subprocesses this file starts
-// just to prove the FASTPATH exclusion, since the same StartModel call now
-// proves both facts at once.
+// prevent.
 //
 // The running total of read triples across all models is checked against
 // wantPythonReadTripleCount once every subtest has completed, as the
@@ -131,9 +112,11 @@ func TestPythonFakeProvider_ExactBoundBackends(t *testing.T) {
 
 			want := expectedPythonBoundBackends(m)
 			got := map[model.Backend]int{
-				model.BackendSNMP: ep.SnmpPort,
-				model.BackendNSDP: ep.NsdpPort,
-				model.BackendHTTP: ep.HTTPPort,
+				model.BackendSNMP:   ep.SnmpPort,
+				model.BackendNSDP:   ep.NsdpPort,
+				model.BackendHTTP:   ep.HTTPPort,
+				model.BackendSSH:    ep.SSHPort,
+				model.BackendTelnet: ep.TelnetPort,
 			}
 			for _, b := range pythonBoundBackends {
 				bound := got[b] != 0
@@ -144,13 +127,6 @@ func TestPythonFakeProvider_ExactBoundBackends(t *testing.T) {
 					t.Errorf("%s port = %d, want 0 -- %s's registry Backends does not include %s", b, got[b], modelKey, b)
 				}
 			}
-			if ep.SSHPort != 0 {
-				t.Errorf("SSHPort = %d, want 0 -- Python's fake's FASTPATH/CLI face is in-process with no socket (virtual/faces/cli.py)", ep.SSHPort)
-			}
-			if ep.TelnetPort != 0 {
-				t.Errorf("TelnetPort = %d, want 0 -- Python's fake's FASTPATH/CLI face is in-process with no socket (virtual/faces/cli.py)", ep.TelnetPort)
-			}
-
 			served := servedBackends(modelKey, ep)
 			trips, err := triples(modelKey, capabilities.ReadOperations, served)
 			if err != nil {
@@ -166,9 +142,8 @@ func TestPythonFakeProvider_ExactBoundBackends(t *testing.T) {
 }
 
 // TestGoLibVsPythonFake_AllBackends drives runReadSuite for every model in
-// suite1Models against a live PythonFakeProvider -- across SNMP/NSDP/HTTP
-// (whichever backends that model's Python fake actually binds; SSH/Telnet
-// never run at all, per this file's own doc comment).
+// suite1Models against a live PythonFakeProvider, over every backend that the
+// model's Python fake binds.
 func TestGoLibVsPythonFake_AllBackends(t *testing.T) {
 	provider := &PythonFakeProvider{}
 	t.Cleanup(func() { _ = provider.CloseAll() })
@@ -181,13 +156,8 @@ func TestGoLibVsPythonFake_AllBackends(t *testing.T) {
 }
 
 // TestGoLibVsPythonFake_WriteRoundTripPerBackend proves a write op reaches
-// Python's fake and verifies, for every backend this provider addresses:
-// SNMP, NSDP and HTTP (mirrors TestGoLibVsGoFake_WriteRoundTripPerBackend in
-// go_fake_test.go minus its SSH/Telnet cases, which have no Python-fake
-// analogue at all). Same (model, backend) pairings Suite 1 uses where
-// Python's fake serves them too, so this is a direct, symmetric proof that
-// Go's WRITERS -- not just its readers -- work unchanged against real
-// Python-fake wire protocol.
+// Python's fake and verifies, for every backend this provider addresses, with
+// the (model, backend) pairs of TestGoLibVsGoFake_WriteRoundTripPerBackend.
 func TestGoLibVsPythonFake_WriteRoundTripPerBackend(t *testing.T) {
 	provider := &PythonFakeProvider{}
 	t.Cleanup(func() { _ = provider.CloseAll() })
@@ -202,6 +172,8 @@ func TestGoLibVsPythonFake_WriteRoundTripPerBackend(t *testing.T) {
 	}{
 		{"gsm7252ps", model.BackendSNMP},
 		{"gs728tpp", model.BackendHTTP},
+		{"gsm7252ps", model.BackendSSH},
+		{"gsm7228ps", model.BackendTelnet},
 	}
 	for _, tc := range cases {
 		t.Run(string(tc.backend), func(t *testing.T) {
