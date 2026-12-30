@@ -68,8 +68,8 @@ func cycle(t *testing.T, sess *breakAt, wasOn bool) (on bool, err error) {
 	return st.Poe[cyclePort].Admin, err
 }
 
-// The requests of a cycle: state, state, OFF, state, state, ON, state, state.
-const cycleRequests, onRequest = 8, 6
+// The requests of a cycle: state, OFF, state, ON, state, state.
+const cycleRequests, onRequest = 6, 4
 
 func TestPoECycleLeavesThePortAsItWas(t *testing.T) {
 	for _, wasOn := range []bool{true, false} {
@@ -91,7 +91,7 @@ func TestPoECycleLeavesThePortAsItWas(t *testing.T) {
 				switch {
 				case n == 1:
 					want = "" // nothing was sent yet
-				case !wasOn && n < onRequest-1: // the ON step starts with a read
+				case !wasOn && n < onRequest:
 					want = "PoE on port 17 was already off before this call and was not turned on"
 				case !wasOn:
 					want = "PoE on port 17 is off, as before this call"

@@ -167,7 +167,7 @@ func TestSetPoERefusesAPortWithoutPoE(t *testing.T) {
 			if err == nil || !strings.Contains(err.Error(), fmt.Sprint(port)) {
 				t.Errorf("%s port %d on=%v: err = %v, want a refusal naming the port", key, port, on, err)
 			}
-			if key != "gsm7252ps" && !errors.Is(err, model.ErrConfig) {
+			if !errors.Is(err, model.ErrConfig) {
 				t.Errorf("%s port %d on=%v: err = %v, want ErrConfig", key, port, on, err)
 			}
 			if settings(t, st) != before {
@@ -343,4 +343,82 @@ func TestWriteErrorsSayWhetherTheSwitchChanged(t *testing.T) {
 			}
 		}
 	}
+}
+
+// A port the switch does not have is refused by every write, before anything is
+// sent. What is written here is what a missing port reads as anyway, so
+// verification would not catch it.
+func TestWritesRefuseAPortTheSwitchLacks(t *testing.T) {
+	type write struct {
+		name string
+		run  func(ctx context.Context, w *webui.Writer, port int) error
+	}
+	poeOff := write{"SetPoE", func(ctx context.Context, w *webui.Writer, p int) error { return w.SetPoE(ctx, p, false, false) }}
+	cycle := write{"CyclePoE", func(ctx context.Context, w *webui.Writer, p int) error { return w.CyclePoE(ctx, p, false) }}
+	clearFault := write{"ClearPoEFault", func(ctx context.Context, w *webui.Writer, p int) error { return w.ClearPoEFault(ctx, p, false) }}
+	pvid := write{"SetPVID", func(ctx context.Context, w *webui.Writer, p int) error { return w.SetPVID(ctx, p, 1, false) }}
+	exclude := write{"SetVlanMembership", func(ctx context.Context, w *webui.Writer, p int) error {
+		return w.SetVlanMembership(ctx, 90, p, model.VlanExcluded, false)
+	}}
+	disable := write{"SetPortEnabled", func(ctx context.Context, w *webui.Writer, p int) error { return w.SetPortEnabled(ctx, p, false, false) }}
+	describe := write{"SetPortDescription", func(ctx context.Context, w *webui.Writer, p int) error {
+		return w.SetPortDescription(ctx, p, "", false)
+	}}
+	speed := write{"SetPortSpeed", func(ctx context.Context, w *webui.Writer, p int) error {
+		return w.SetPortSpeed(ctx, p, model.AutoPortSpeed(), false)
+	}}
+	for key, writes := range map[string][]write{
+		"gs305ep":   {poeOff, cycle, clearFault, pvid, exclude},
+		"gs105pe":   {pvid, exclude},
+		"gs110emx":  {pvid, exclude, disable},
+		"gsm7252ps": {poeOff, cycle, clearFault, exclude, disable},
+		"m4300-24x": {exclude, disable},
+		"gs728tpp":  {poeOff, cycle, clearFault, pvid, exclude, disable, describe, speed},
+	} {
+		for _, op := range writes {
+			for _, port := range noSuchPorts(key, op.name) {
+				st := newState(t, key)
+				before := settings(t, st)
+				_, addr := startFace(t, key, st)
+				sess := &applyCounter{Session: webui.NewHTTPClient(addr, "password", webui.HTTPSpecs[key])}
+				err := op.run(context.Background(), mustNewWriter(t, sess, key), port)
+				if !errors.Is(err, model.ErrConfig) || !strings.Contains(err.Error(), fmt.Sprintf("port %d is not", port)) {
+					t.Errorf("%s %s port %d: err = %v, want ErrConfig naming the port", key, op.name, port, err)
+				}
+				if sess.applies != 0 || settings(t, st) != before {
+					t.Errorf("%s %s port %d: %d writes were sent", key, op.name, port, sess.applies)
+				}
+			}
+		}
+	}
+}
+
+// noSuchPorts are ports key lacks for op; the GS305EP has PoE on four of five.
+func noSuchPorts(key, op string) []int {
+	ports := []int{-1, 0, 99}
+	if key == "gs305ep" && strings.Contains(op, "PoE") {
+		ports = append(ports, 5)
+	}
+	return ports
+}
+
+// applyCounter counts the writes; choosing the VLAN to show is not one.
+type applyCounter struct {
+	webui.Session
+	applies int
+}
+
+func (s *applyCounter) PostForm(ctx context.Context, path string, data map[string]string) (string, error) {
+	_, vlanPage := data["VLAN_ID"]
+	_, apply := data["hiddenMem"]
+	reply, err := s.Session.PostForm(ctx, path, data)
+	if !strings.Contains(path, "vlan_port_cfg") && !strings.Contains(path, "vlanMembership") && (!vlanPage || apply) {
+		s.applies++
+	}
+	return reply, err
+}
+
+func (s *applyCounter) PostXML(ctx context.Context, path, body string) (string, error) {
+	s.applies++
+	return s.Session.PostXML(ctx, path, body)
 }

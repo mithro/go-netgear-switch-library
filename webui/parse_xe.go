@@ -1278,8 +1278,7 @@ func FastpathHiddenMemWith(page FastpathMembership, port int, mode model.VlanMod
 			ports = append(ports, p)
 		}
 		sort.Ints(ports)
-		return "", errUnexpectedPage(
-			"vlan_port_cfg.html: port %d is not on this switch's membership grid (it renders ports %v)", port, ports)
+		return "", errNoPort("vlan_port_cfg.html", port, ports)
 	}
 	codes := strings.Split(page.HiddenMem, ",")
 	codes[slot] = modeToFastpathMem[mode]

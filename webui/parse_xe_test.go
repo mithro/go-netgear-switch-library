@@ -789,8 +789,8 @@ func TestHiddenMemEditRefusesPortTheGridNeverShowed(t *testing.T) {
 		t.Fatalf("error = %v", err)
 	}
 	_, err = webui.FastpathHiddenMemWith(page, 99, model.VlanTagged)
-	if !errors.Is(err, model.ErrHTTPUnexpectedPage) || !strings.Contains(err.Error(), "not on this switch") {
-		t.Errorf("error = %v, want an ErrHTTPUnexpectedPage mentioning \"not on this switch\"", err)
+	if !errors.Is(err, model.ErrConfig) || !strings.Contains(err.Error(), "port 99 is not on this page") {
+		t.Errorf("error = %v, want ErrConfig naming the port", err)
 	}
 }
 

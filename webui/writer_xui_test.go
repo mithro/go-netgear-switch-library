@@ -202,9 +202,8 @@ func TestFastpathSetPortEnabledRejectsAPortThePageDoesNotRender(t *testing.T) {
 	})
 	w := mustNewWriter(t, sess, "gsm7252ps")
 	err := w.SetPortEnabled(context.Background(), 99, false, false)
-	wantUnsupported(t, err, "SetPortEnabled(99)")
-	if !strings.Contains(err.Error(), "not on this page") {
-		t.Errorf("error = %q, want it to contain \"not on this page\"", err.Error())
+	if !errors.Is(err, model.ErrConfig) || !strings.Contains(err.Error(), "not on this page") {
+		t.Errorf("SetPortEnabled(99): error = %v, want ErrConfig mentioning \"not on this page\"", err)
 	}
 }
 
@@ -1032,9 +1031,8 @@ func TestGS110EMXPortNoMustBeSemicolonTerminatedAtTheWriterLevel(t *testing.T) {
 func TestGS110EMXRejectsAPortItDoesNotRender(t *testing.T) {
 	w := mustNewWriter(t, newGS110EMXFakeSession(), "gs110emx")
 	err := w.SetPortEnabled(context.Background(), 99, false, false)
-	wantUnsupported(t, err, "SetPortEnabled(99) on gs110emx")
-	if !strings.Contains(err.Error(), "not on this page") {
-		t.Errorf("error = %q, want it to contain \"not on this page\"", err.Error())
+	if !errors.Is(err, model.ErrConfig) || !strings.Contains(err.Error(), "not on this page") {
+		t.Errorf("SetPortEnabled(99) on gs110emx: error = %v, want ErrConfig mentioning \"not on this page\"", err)
 	}
 }
 
