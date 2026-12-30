@@ -22,6 +22,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/mithro/go-netgear-switch-library/capabilities"
 	"github.com/mithro/go-netgear-switch-library/fastpath"
 	"github.com/mithro/go-netgear-switch-library/model"
 	"github.com/mithro/go-netgear-switch-library/snmp"
@@ -72,6 +73,52 @@ func cycleTimeoutsFromOptions(opts []CycleOption) snmp.PoeCycleTimeouts {
 func (s *Switch) SetPoE(ctx context.Context, port int, on bool, o Write) error {
 	return s.writeVia(ctx, o.Backend, func(w BackendWriter) error {
 		return w.SetPoE(ctx, port, on, o.Force)
+	})
+}
+
+// SetPoEConfig changes the PoE configuration of a port: its priority, power mode,
+// limit type, power limit and detection type. Only the settings that c names
+// change. The words and the unit are those of [Switch.GetPoE], so what that read
+// can be written back.
+//
+// The web UI of the GSM7252PS, S3300, M4300-16X and GS305EP changes all of them,
+// and that of the GS728TPP the priority. SNMP, the default backend of the managed
+// models, changes the priority of the first three alone. For everything else the
+// error wraps [ErrUnsupportedCapability] and names the backend to use, if there is
+// one; no other backend is tried. It does so too for a value that the switch does
+// not offer, such as the priority medium on a GSM7252PS.
+//
+// A power limit counts only with the limit type [PoELimitTypeUser]. It must be at
+// least 3000 mW, no more than the port can deliver, and a number that the switch
+// can store: in steps of 10 mW on the M4300-16X, and of 100 mW on the GS305EP.
+//
+// No such change was ever sent to a real switch by this library;
+// docs/hardware-findings.md says what each rests on. A change can cost a device
+// its power. That is plain for a lower limit, or for a mode or detection type that
+// the device does not suit. A port with a higher priority also goes before the
+// others when power runs short, and a protected port may then lose its power. Whether
+// a switch takes the power off the port for a moment, to apply a change, is not
+// known. So look at [Switch.GetPoE] some seconds later. A protected port needs
+// Force for every change.
+func (s *Switch) SetPoEConfig(ctx context.Context, port int, c PoEConfig, o Write) error {
+	requested := o.Backend
+	if requested == nil {
+		requested = s.backend
+	}
+	chosen, err := resolveBackend(s.model, requested, backendPreference)
+	if err != nil {
+		return err
+	}
+	// Refuse before a password is asked for.
+	able, err := capabilities.ForKey(s.model.Key, chosen, "set_poe_config")
+	if err != nil {
+		return err
+	}
+	if !able.Supported() {
+		return s.cannotServe(chosen, requested, fmt.Errorf("%s: %w", able.Reason, model.ErrUnsupportedCapability))
+	}
+	return s.writeVia(ctx, o.Backend, func(w BackendWriter) error {
+		return w.SetPoEConfig(ctx, port, c, o.Force)
 	})
 }
 

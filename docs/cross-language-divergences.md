@@ -46,8 +46,8 @@ Not compared:
 - Go's descriptions of single MCP arguments, which Python's server does not have,
   and the `structuredContent` that Python's SDK sends beside the text;
 - Python's asynchronous API: the tests drive the synchronous one;
-- `save_config`, until Python has it, and `set_service`, which Python leaves out
-  on purpose (both in `pendingWrites`), and the serial console,
+- `save_config` and `set_poe_config`, until Python has them, and `set_service`, which
+  Python leaves out on purpose (all in `pendingWrites`), and the serial console,
   see "Reboots and the serial console";
 - what a client does about lost packets, slow answers, cancelling and dropped
   connections, which each library's own tests cover;
@@ -786,6 +786,18 @@ compare both reads through the libraries, the CLIs and the MCP servers.
    the GSM7252PS over SNMP, and the S3300 over SNMP and the web UI
    (`_KNOWN_POE_CONSUMED_DIVERGENCE` in `crosstest/python/cc3_read_diff.py`, and
    `powerInUse` in `test/crosslang/known.go` for the reads after a write).
+
+4. **Three more priorities over SNMP.** On the FASTPATH switches Go reads the codes
+   1, 2 and 3 as critical, high and medium, as Netgear's PoE MIB for the M4300 says.
+   Python gives the numbers. Neither names 1 or 2 on the GS728TPP.
+5. **`set_poe_config` is only in Go** (`docs/hardware-findings.md`, POE-2). For the
+   same function Python needs: `set_poe_config(port, *, priority, power_mode,
+   limit_type, power_limit_mw, detection_type, force, backend)`, a CLI command
+   `set-poe-config` with `--priority`, `--power-mode`, `--limit-type`, `--limit-mw`
+   and `--detection`, an MCP tool with the library's argument names, and the operation
+   in its capability table with the same refusals and caveats. Its fake must keep the
+   columns that a row of the PoE page carries, which it now ignores, and the priority
+   column over SNMP. Its GS305EP page is invented and has to be replaced first.
 
 ## One state behind every protocol of the fake (December 2026)
 

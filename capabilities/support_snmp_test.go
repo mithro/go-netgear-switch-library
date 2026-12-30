@@ -21,7 +21,7 @@ func mustModelSnmp(t *testing.T, key string) *model.SwitchModel {
 func TestSNMPSupportNoPSE(t *testing.T) {
 	// m4300-24x: SNMP model with PoEPortCount == 0.
 	m := mustModelSnmp(t, "m4300-24x")
-	for _, opName := range []string{"get_poe", "set_poe", "cycle_poe", "clear_poe_fault"} {
+	for _, opName := range []string{"get_poe", "set_poe", "set_poe_config", "cycle_poe", "clear_poe_fault"} {
 		op, err := OperationByName(opName)
 		if err != nil {
 			t.Fatalf("OperationByName(%q): %v", opName, err)

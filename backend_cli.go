@@ -40,6 +40,7 @@ import (
 	"sync"
 
 	"github.com/mithro/go-netgear-switch-library/fastpath"
+	"github.com/mithro/go-netgear-switch-library/internal/poe"
 	"github.com/mithro/go-netgear-switch-library/model"
 )
 
@@ -175,7 +176,7 @@ func buildCLIWriter(sw *Switch, kind cliTransportKind) (BackendWriter, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &cliWriterAdapter{Writer: writer, noSaveConfig: noSaveConfig{sw.model.Key}}, nil
+	return &cliWriterAdapter{Writer: writer, noSaveConfig: noSaveConfig{sw.model.Key}, noPoEConfig: noPoEConfig{poe.NoConfigByCLI(sw.model)}}, nil
 }
 
 // requireCLIPassword rejects a nil (unresolved/unconfigured) CLI login
@@ -388,6 +389,7 @@ func buildDefaultCLISession(ctx context.Context, sw *Switch, kind cliTransportKi
 type cliWriterAdapter struct {
 	*fastpath.Writer
 	noSaveConfig
+	noPoEConfig
 }
 
 var _ BackendWriter = (*cliWriterAdapter)(nil)

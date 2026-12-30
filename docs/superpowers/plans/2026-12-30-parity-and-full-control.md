@@ -25,6 +25,9 @@ Baseline: Go `ce90e06`, Python `8128311`.
       Switched off in both until it has been run on a real switch: VLAN-2 in
       `docs/hardware-findings.md`
 
+- [ ] Python lacks `set_poe_config`, which Go has (see POE-2 in
+      `docs/hardware-findings.md`)
+
 ## 2. Close the gaps both libraries share
 
 Each needs a captured page, command or OID before it is written, and lands in
@@ -33,9 +36,11 @@ both libraries. The support table is the list of what is missing.
 - [ ] Port: speed over SNMP, description over HTTP, event log over CLI and HTTP
 - [x] PoE, reading: configured mode, priority, limits and class (Python #39), and
       the power budget (Python #44)
-- [ ] PoE, writing the configuration: neither library can. The budget of the
-      M4300-16X over its web UI and command line, and of the GS728TPP and GS305EP
-      over their web UIs, needs a captured page or command output
+- [x] PoE, writing the configuration: Go's `set_poe_config`, over the web and in
+      part over SNMP. What is missing needs the recordings of POE-2
+- [ ] PoE, reading the rest: the budget of the M4300-16X over its web UI and command
+      line, and of the GS728TPP and GS305EP over their web UIs, needs a captured page
+      or command output
 - [ ] Management interfaces: turn HTTP, HTTPS, SSH, telnet and SNMP on and off.
       Today they can only be read, and SNMP is not listed
 - [ ] SSH host keys and login keys; SNMP communities and users

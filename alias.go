@@ -37,6 +37,9 @@ type (
 	// PoEDetectionType is how a port looks for a powered device. See
 	// [model.PoEDetectionType].
 	PoEDetectionType = model.PoEDetectionType
+	// PoEConfig is a change to the PoE configuration of a port, for
+	// [Switch.SetPoEConfig]. See [model.PoEConfig].
+	PoEConfig = model.PoEConfig
 	// PoEClass is the class of a powered device. See [model.PoEClass].
 	PoEClass = model.PoEClass
 	// PoEBudget is the PoE power available and in use, from

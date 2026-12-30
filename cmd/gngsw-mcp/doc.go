@@ -64,8 +64,8 @@
 //
 //	add_syslog_collector, clear_poe_fault, create_vlan, cycle_poe, delete_vlan,
 //	remove_syslog_collector, save_config, set_flow_control, set_hostname,
-//	set_mgmt_ip, set_poe, set_port_description, set_port_enabled, set_port_speed,
-//	set_pvid, set_service, set_syslog_enabled, set_vlan_membership,
+//	set_mgmt_ip, set_poe, set_poe_config, set_port_description, set_port_enabled,
+//	set_port_speed, set_pvid, set_service, set_syslog_enabled, set_vlan_membership,
 //	upload_certificate, upload_certificate_scp
 //
 // Writes follow the protected-port rules of the netgearswitch package; the

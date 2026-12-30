@@ -126,6 +126,9 @@ func For(m *model.SwitchModel, backend model.Backend, op Operation) Capability {
 	if out.Supported() && backend == model.BackendHTTP {
 		out.Caveat = webCaveat(m, op)
 	}
+	if out.Supported() && op.Name == "set_poe_config" {
+		out.Caveat = poeConfigCaveat(m, backend)
+	}
 	if out.Supported() && op.Name == "set_service" {
 		if spec, err := fastpath.CLISpec(m); err == nil {
 			out.Caveat = "the commands come from a manual and were never recorded on a switch: " + spec.ServiceWriteSource
