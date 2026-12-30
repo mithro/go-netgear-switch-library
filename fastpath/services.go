@@ -92,6 +92,7 @@ type entry struct {
 	label, said string
 	closed      bool // nobody gets in
 	unclear     bool // a word or number that is not known
+	overruled   bool // closed or unclear, but this session got in; see letIn
 }
 
 func (e entry) String() string { return fmt.Sprintf("%q is %q", e.label, e.said) }
@@ -127,13 +128,14 @@ type serviceStates struct {
 	entries map[model.Service][]entry
 }
 
-// letIn notes that this session goes over service, so that somebody did get in,
-// whatever the host keys or the number of sessions are said to be. Whether telnet
-// takes new logins is another question.
+// letIn notes that this session goes over service. Over SSH that shows that the switch
+// has a host key, whatever it says of them. It shows nothing about new logins, so the
+// lines about the number of sessions and about new telnet logins stay as they are.
 func (s serviceStates) letIn(service model.Service) {
 	for i, e := range s.entries[service] {
-		if e.label != telnetLoginsLabel {
-			s.entries[service][i].closed, s.entries[service][i].unclear = false, false
+		if e.label == hostKeysLabel && (e.closed || e.unclear) {
+			e.closed, e.unclear, e.overruled = false, false, true
+			s.entries[service][i] = e
 		}
 	}
 }
@@ -294,10 +296,9 @@ func (s serviceStates) offAfter(service model.Service) string {
 //     see [CarriedBy]. Over a serial console neither SSH nor telnet is in use.
 //   - No other of the four would be left on. One that is on does not count if the
 //     same pages say that nobody gets in: no sessions allowed, no certificate, no
-//     host keys, or no new telnet logins. If they do not say, it counts. The one
-//     that this session goes over counts too, unless it is telnet without new
-//     logins. Whether a firewall, an access list or a password keeps you out is not
-//     known.
+//     host keys, or no new telnet logins. If they do not say, it counts. If this
+//     session goes over SSH, there is a host key, so that line does not matter.
+//     Whether a firewall, an access list or a password keeps you out is not known.
 //
 // The check and the command are two steps. Two callers that each turn off the other
 // one's service at the same time can so close every way in without force. Nothing
@@ -416,6 +417,9 @@ func (w *Writer) serviceWarnings(service model.Service, on bool, before, after s
 		for _, e := range after.entries[open] {
 			if e.unclear {
 				out = append(out, fmt.Sprintf("whether %s lets anybody in is not known: %s, which this library does not know", open, e))
+			}
+			if e.overruled {
+				out = append(out, fmt.Sprintf("the switch says that %s, although this session goes over %s; a new login may fail", e, open))
 			}
 		}
 	}
