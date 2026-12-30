@@ -728,30 +728,44 @@ func checkVLANCount(brief string) error {
 	return nil
 }
 
-// taggedInVLAN returns whether port is tagged on the page of "show vlan <vlan>",
+// taggedInVLAN returns whether a port is tagged on the page of "show vlan <vlan>",
 // now or as configured. Unlike parseVLANDetail, which skips what it does not
 // understand, it returns an error for anything but the captured format. Python has
 // no counterpart.
-func taggedInVLAN(text string, vlan, port int) (bool, error) {
-	ids := vlanHeaderRE.FindAllStringSubmatch(text, -1)
-	if len(ids) != 1 || ids[0][1] != strconv.Itoa(vlan) {
+//
+// iface is the port's full name, because in a stack 2/0/1 is another port than
+// 1/0/1. ASSUMED: that a stack lists its ports so; none was captured.
+func taggedInVLAN(text string, vlan int, iface string) (bool, error) {
+	lines := splitLines(text)
+	var ids []string
+	for _, line := range lines {
+		// A name can hold "VLAN ID: 7" itself.
+		if m := vlanHeaderRE.FindStringSubmatch(line); m != nil && !strings.HasPrefix(line, "VLAN Name:") {
+			ids = append(ids, m[1])
+		}
+	}
+	if len(ids) != 1 || ids[0] != strconv.Itoa(vlan) {
 		return false, errCliCommand("the answer for VLAN %d is not the page of that VLAN", vlan)
 	}
+	// All lines count: iterTableRows would stop at a blank one.
 	var found [][]string
-	for _, cells := range iterTableRows(text, "") {
-		if p, ok := physPort(cells[vlanDIface]); ok && p == port {
-			found = append(found, cells)
+	if ruler, ok := findAfterAndRuler(lines, ""); ok {
+		spans := rulerSpans(lines[ruler])
+		for _, line := range lines[ruler+1:] {
+			if cells := sliceRow(spans, line); cells[vlanDIface] == iface {
+				found = append(found, cells)
+			}
 		}
 	}
 	if len(found) != 1 {
-		return false, errCliCommand("port %d has %d rows on the page of VLAN %d, not 1", port, len(found), vlan)
+		return false, errCliCommand("port %s has %d rows on the page of VLAN %d, not 1", iface, len(found), vlan)
 	}
 	cells := found[0]
 	if len(cells) != vlanDTagging+1 ||
 		!slices.Contains([]string{"Include", "Exclude"}, cells[vlanDCurrent]) ||
 		!slices.Contains([]string{"Include", "Exclude", "Autodetect"}, cells[vlanDConfigured]) ||
 		!slices.Contains([]string{"Tagged", "Untagged"}, cells[vlanDTagging]) {
-		return false, errCliCommand("the row of port %d on the page of VLAN %d is not understood: %q", port, vlan, cells)
+		return false, errCliCommand("the row of port %s on the page of VLAN %d is not understood: %q", iface, vlan, cells)
 	}
 	member := cells[vlanDCurrent] == "Include" || cells[vlanDConfigured] == "Include"
 	return member && cells[vlanDTagging] == "Tagged", nil
@@ -801,16 +815,16 @@ func parsePVIDs(text string) []model.Pvid {
 	return out
 }
 
-// parseIngressFiltering returns whether port filters incoming frames now, from
+// parseIngressFiltering returns whether a port filters incoming frames now, from
 // "show vlan port all". Python has no counterpart. Anything but the captured
-// format is an error.
-func parseIngressFiltering(text string, port int) (bool, error) {
+// format is an error. iface is the port's full name, as for taggedInVLAN.
+func parseIngressFiltering(text, iface string) (bool, error) {
 	for _, cells := range iterTableRows(text, "") {
-		if p, ok := physPort(cells[pvidIface]); !ok || p != port {
+		if cells[pvidIface] != iface {
 			continue
 		}
 		if len(cells) != pvidColumns {
-			return false, errCliCommand("port %d has %d columns in the port VLAN table, not %d", port, len(cells), pvidColumns)
+			return false, errCliCommand("port %s has %d columns in the port VLAN table, not %d", iface, len(cells), pvidColumns)
 		}
 		switch cells[pvidIngressCurrent] {
 		case "Enable":
@@ -818,9 +832,9 @@ func parseIngressFiltering(text string, port int) (bool, error) {
 		case "Disable":
 			return false, nil
 		}
-		return false, errCliCommand("port %d has ingress filtering %q, not Enable or Disable", port, cells[pvidIngressCurrent])
+		return false, errCliCommand("port %s has ingress filtering %q, not Enable or Disable", iface, cells[pvidIngressCurrent])
 	}
-	return false, errCliCommand("port %d is not in the port VLAN table", port)
+	return false, errCliCommand("port %s is not in the port VLAN table", iface)
 }
 
 // ---------------------------------------------------------------------

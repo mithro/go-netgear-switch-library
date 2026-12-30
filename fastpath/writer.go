@@ -227,7 +227,7 @@ func (w *Writer) guardTrunk(ctx context.Context, port int, tagged []int) error {
 		text, err := w.reader.show(ctx, w.spec.PvidCmd, hasTable)
 		var filters bool
 		if err == nil {
-			filters, err = parseIngressFiltering(text, port)
+			filters, err = parseIngressFiltering(text, w.spec.Iface(port))
 		}
 		if err != nil {
 			return cannotTellTrunk(port, err)
@@ -256,7 +256,7 @@ func (w *Writer) taggedVLANs(port int, output vlanOutput, force bool) ([]int, er
 	}
 	var tagged []int
 	for _, page := range output.pages {
-		is, err := taggedInVLAN(page.text, page.asked, port)
+		is, err := taggedInVLAN(page.text, page.asked, w.spec.Iface(port))
 		if err != nil {
 			return nil, cannotTellTrunk(port, err)
 		}

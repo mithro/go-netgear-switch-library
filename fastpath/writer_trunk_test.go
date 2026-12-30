@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -25,7 +26,7 @@ func TestIngressFilteringTellsGeneralPortsApart(t *testing.T) {
 	} {
 		text := readCLIFixture(t, tc.file)
 		for port := 1; port <= tc.ports; port++ {
-			got, err := parseIngressFiltering(text, port)
+			got, err := parseIngressFiltering(text, "1/0/"+strconv.Itoa(port))
 			if err != nil || got != (port > tc.general) {
 				t.Errorf("%s port %d = %v, %v", tc.file, port, got, err)
 			}
@@ -111,7 +112,7 @@ func TestIngressFilteringIsTheCurrentOne(t *testing.T) {
 	if changed == text {
 		t.Fatal("the capture has another layout")
 	}
-	if got, err := parseIngressFiltering(changed, 1); err != nil || got {
+	if got, err := parseIngressFiltering(changed, "1/0/1"); err != nil || got {
 		t.Errorf("filtering = %v, %v, want off", got, err)
 	}
 }
@@ -130,10 +131,11 @@ func TestDamagedVLANOutputIsNotTrusted(t *testing.T) {
 		spec := mustCLISpec(t, m)
 		trunk := portRow(spec, 1, "Include", "Include", "Tagged")
 		other := portRow(spec, 2, "Exclude", "Autodetect", "Untagged")
+		excluded := portRow(spec, 1, "Exclude", "Autodetect", "Untagged")
 		list := "VLAN Entries Currently in Use.................. 2\n\n" +
 			vlanBriefFixture([2]string{"5", "net"}, [2]string{"90", "iot"})
 		page := func(vlan int, rows ...string) string { return vlanDetailFixture(vlan, "x", rows...) }
-		page5 := page(5, portRow(spec, 1, "Exclude", "Autodetect", "Untagged"), other)
+		page5 := page(5, excluded, other)
 
 		for _, tc := range []struct {
 			name, list, page90 string
@@ -143,20 +145,26 @@ func TestDamagedVLANOutputIsNotTrusted(t *testing.T) {
 			{"configured but not current", list, page(90, portRow(spec, 1, "Exclude", "Include", "Tagged"), other), ""},
 			{"current but not configured", list, page(90, portRow(spec, 1, "Include", "Autodetect", "Tagged"), other), ""},
 			{"no in-use line", strings.SplitAfterN(list, "\n", 3)[2], page(90, trunk, other), ""},
-			{"no row for the port", list, page(90, other), "port 1 has 0 rows on the page of VLAN 90, not 1"},
-			{"no rows", list, page(90), "port 1 has 0 rows on the page of VLAN 90, not 1"},
-			{"two rows for the port", list, page(90, portRow(spec, 1, "Exclude", "Autodetect", "Untagged"), trunk), "port 1 has 2 rows on the page of VLAN 90, not 1"},
-			{"blank line in the page", list, page(90, other, "\n", trunk), "port 1 has 0 rows on the page of VLAN 90, not 1"},
-			{"row one character to the left", list, page(90, trunk[1:], other), "port 1 has 0 rows on the page of VLAN 90, not 1"},
-			{"cells one character to the left", list, page(90, strings.Replace(trunk, "  Include", " Include", 1), other), "port 1 has 0 rows on the page of VLAN 90, not 1"},
-			{"cells six characters to the right", list, page(90, strings.Replace(trunk, "  Include", "        Include", 1), other), "the row of port 1 on the page of VLAN 90 is not understood: "},
-			{"pager text before the row", list, page(90, "--More-- or (q)uit"+trunk, other), "port 1 has 0 rows on the page of VLAN 90, not 1"},
-			{"pager text after the row", list, page(90, strings.TrimSuffix(trunk, "\n")+"--More-- or (q)uit\n", other), "the row of port 1 on the page of VLAN 90 is not understood: "},
-			{"unknown current state", list, page(90, portRow(spec, 1, "Dynamic", "Autodetect", "Tagged"), other), "the row of port 1 on the page of VLAN 90 is not understood: "},
-			{"unknown configured state", list, page(90, portRow(spec, 1, "Exclude", "Static", "Tagged"), other), "the row of port 1 on the page of VLAN 90 is not understood: "},
-			{"cut off row", list, page(90, trunk[:len(trunk)-3], other), "the row of port 1 on the page of VLAN 90 is not understood: "},
+			{"no row for the port", list, page(90, other), "port " + spec.Iface(1) + " has 0 rows on the page of VLAN 90, not 1"},
+			{"no rows", list, page(90), "port " + spec.Iface(1) + " has 0 rows on the page of VLAN 90, not 1"},
+			{"two rows for the port", list, page(90, excluded, trunk), "port " + spec.Iface(1) + " has 2 rows on the page of VLAN 90, not 1"},
+			{"blank line before the row", list, page(90, other, "\n", trunk), ""},
+			{"blank line between two rows for the port", list, page(90, excluded, "\n", trunk), "port " + spec.Iface(1) + " has 2 rows on the page of VLAN 90, not 1"},
+			{"ruler between two rows for the port", list, page(90, excluded, "----------  --------  -----------  --------\n", trunk), "port " + spec.Iface(1) + " has 2 rows on the page of VLAN 90, not 1"},
+			{"header text in the name", list, vlanDetailFixture(90, "VLAN ID: 7", trunk, other), ""},
+			{"port of another stack unit", list, page(90, "2"+excluded[1:], trunk, other), ""},
+			{"only the port of another stack unit", list, page(90, "2"+excluded[1:], other), "port " + spec.Iface(1) + " has 0 rows on the page of VLAN 90, not 1"},
+			{"row one character to the left", list, page(90, trunk[1:], other), "port " + spec.Iface(1) + " has 0 rows on the page of VLAN 90, not 1"},
+			{"cells one character to the left", list, page(90, strings.Replace(trunk, "  Include", " Include", 1), other), "port " + spec.Iface(1) + " has 0 rows on the page of VLAN 90, not 1"},
+			{"cells six characters to the right", list, page(90, strings.Replace(trunk, "  Include", "        Include", 1), other), "the row of port " + spec.Iface(1) + " on the page of VLAN 90 is not understood: "},
+			{"pager text before the row", list, page(90, "--More-- or (q)uit"+trunk, other), "port " + spec.Iface(1) + " has 0 rows on the page of VLAN 90, not 1"},
+			{"pager text after the row", list, page(90, strings.TrimSuffix(trunk, "\n")+"--More-- or (q)uit\n", other), "the row of port " + spec.Iface(1) + " on the page of VLAN 90 is not understood: "},
+			{"unknown current state", list, page(90, portRow(spec, 1, "Dynamic", "Autodetect", "Tagged"), other), "the row of port " + spec.Iface(1) + " on the page of VLAN 90 is not understood: "},
+			{"unknown configured state", list, page(90, portRow(spec, 1, "Exclude", "Static", "Tagged"), other), "the row of port " + spec.Iface(1) + " on the page of VLAN 90 is not understood: "},
+			{"cut off row", list, page(90, trunk[:len(trunk)-3], other), "the row of port " + spec.Iface(1) + " on the page of VLAN 90 is not understood: "},
 			{"page of another VLAN", list, page5, "the answer for VLAN 90 is not the page of that VLAN"},
-			{"two pages", list, page(90, portRow(spec, 1, "Exclude", "Autodetect", "Untagged"), other) + page(90, trunk, other), "the answer for VLAN 90 is not the page of that VLAN"},
+			{"two pages", list, page(90, excluded, other) + page(90, trunk, other), "the answer for VLAN 90 is not the page of that VLAN"},
+			{"second page glued to a line", list, strings.TrimSuffix(page(90, other), "\n") + strings.TrimPrefix(page5, "\n"), "the answer for VLAN 90 is not the page of that VLAN"},
 			{"VLAN not in the list", strings.Replace(list, "90 ", "xx ", 1), page(90, trunk, other), "the VLAN list has 1 VLANs, but its in-use line says \"2\""},
 			{"VLAN twice in the list", strings.Replace(list, "90 ", "5  ", 1), page(90, trunk, other), "the VLAN list has 1 VLANs, but its in-use line says \"2\""},
 			{"blank line in the list", strings.Replace(list, "90 ", "\n90 ", 1), page(90, trunk, other), "the VLAN list has 1 VLANs, but its in-use line says \"2\""},
@@ -223,7 +231,7 @@ func TestVLANCapturesPassTheTrunkChecks(t *testing.T) {
 		text := readCLIFixture(t, tc.file)
 		want := parseVLANDetail(text, nil).TaggedPorts
 		for port := 1; port <= tc.ports; port++ {
-			got, err := taggedInVLAN(text, tc.vlan, port)
+			got, err := taggedInVLAN(text, tc.vlan, "1/0/"+strconv.Itoa(port))
 			if err != nil || got != slices.Contains(want, port) {
 				t.Errorf("%s port %d = %v, %v", tc.file, port, got, err)
 			}
@@ -277,7 +285,7 @@ func TestS3300UplinksNeedForce(t *testing.T) {
 		answers[spec.VlanDetail(v.ID)] = vlanDetailFixture(v.ID, "x", rows...)
 	}
 	for port := 49; port <= 52; port++ {
-		if filters, err := parseIngressFiltering(answers[spec.PvidCmd], port); err != nil || filters {
+		if filters, err := parseIngressFiltering(answers[spec.PvidCmd], spec.Iface(port)); err != nil || filters {
 			t.Errorf("port %d filters = %v, %v; the capture has it off", port, filters, err)
 		}
 		for _, write := range []func(*Writer) error{
@@ -311,5 +319,35 @@ func TestNoTrunkGuardOnGSM7252PS(t *testing.T) {
 	}
 	if slices.Contains(sess.calls, spec.PvidCmd) || !slices.Contains(sess.calls, spec.ConfigureCmd) {
 		t.Errorf("sent %q", sess.calls)
+	}
+}
+
+// Assumed layout: no stack was captured. Port 5 of unit 1 is an access port and may
+// be written, though port 5 of unit 2 is a trunk.
+func TestTrunkGuardLooksAtTheUnit(t *testing.T) {
+	m := mustGetModel(t, "m4300-24x")
+	spec := mustCLISpec(t, m)
+	excluded := vlanDetailRow(5, "Exclude", "Autodetect", "Untagged")
+	unit2 := "2" + vlanDetailRow(5, "Include", "Include", "Tagged")[1:]
+	sess := &scriptedSession{runFn: func(_ context.Context, command string) (string, error) {
+		switch command {
+		case spec.VlanBriefCmd:
+			return vlanBriefFixture([2]string{"90", "iot"}), nil
+		case spec.VlanDetail(90):
+			return vlanDetailFixture(90, "iot", excluded, unit2), nil
+		case spec.PvidCmd:
+			return pvidFixture(pvidRow(5, 90)), nil
+		}
+		return "", nil
+	}}
+	err := mustNewWriter(t, sess, m).SetPVID(context.Background(), 5, 90, false)
+	if err != nil || !slices.Contains(sess.calls, spec.SwitchportGeneralCmd) {
+		t.Errorf("error = %v, sent %q", err, sess.calls)
+	}
+
+	table := readCLIFixture(t, "m4300_24x_show_vlan_port_all.txt")
+	other := strings.ReplaceAll(table, "1/0/", "2/0/")
+	if _, err := parseIngressFiltering(other, "1/0/5"); !errors.Is(err, ErrCliCommandRejected) {
+		t.Errorf("filtering of unit 2 taken for unit 1: %v", err)
 	}
 }
