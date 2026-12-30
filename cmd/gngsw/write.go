@@ -330,7 +330,7 @@ nothing is sent and a fixed speed stays.`}
 		}
 		enabled := state == "up"
 		description := fmt.Sprintf("set port %d %s", port, state)
-		warn := func(sw *netgearswitch.Switch) string { return portUpWarning(sw.Model(), enabled) }
+		warn := func(sw *netgearswitch.Switch) string { return portUpWarning(sw, enabled) }
 		return cc.runWarnedWrite(wf, description, warn, func(ctx context.Context, sw *netgearswitch.Switch) error {
 			return sw.SetPortEnabled(ctx, port, enabled, netgearswitch.Write{Force: wf.force})
 		})
@@ -339,11 +339,12 @@ nothing is sent and a fixed speed stays.`}
 }
 
 // portUpWarning returns "" if turning on a port leaves its speed alone.
-func portUpWarning(m *model.SwitchModel, enabled bool) string {
-	if !enabled || m.Key != "gs110emx" {
-		return ""
+func portUpWarning(sw *netgearswitch.Switch, enabled bool) string {
+	backend, err := sw.ResolveBackend()
+	if !enabled || sw.Model().Key != "gs110emx" || err != nil || backend != model.BackendHTTP {
+		return "" // the write itself reports err
 	}
-	return "WARNING: if the port is off, this also sets its speed to auto."
+	return "WARNING: unless the port is on already, this also sets its speed to auto."
 }
 
 // --- describe PORT DESCRIPTION -----------------------------------------
@@ -757,8 +758,9 @@ func (cc *cmdContext) runPortVlanWrite(wf *writeFlags, description string, actio
 	return cc.runWarnedWrite(wf, description, warn, action)
 }
 
-// runWarnedWrite is runWrite with a warning that depends on the switch. A dry run
-// prints it too.
+// runWarnedWrite is runWrite with a warning that depends on the switch, so the help
+// alone does not tell whether it applies. It is also printed if nothing is asked: in a
+// dry run, and with --yes.
 func (cc *cmdContext) runWarnedWrite(wf *writeFlags, description string, warn func(*netgearswitch.Switch) string, action func(ctx context.Context, sw *netgearswitch.Switch) error) error {
 	sw, err := cc.getSwitch()
 	if err != nil {
@@ -766,7 +768,7 @@ func (cc *cmdContext) runWarnedWrite(wf *writeFlags, description string, warn fu
 	}
 	defer cc.closeSwitch(sw)
 	warning := warn(sw)
-	if wf.dryRun && warning != "" {
+	if (wf.dryRun || wf.yes) && warning != "" {
 		_, _ = fmt.Fprintln(cc.app.Stderr, warning)
 	}
 	return cc.runWriteWithSwitch(sw, wf, description, warning, action)
