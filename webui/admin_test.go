@@ -156,8 +156,3 @@ func TestSetPortEnabledNeedsAnAnswer(t *testing.T) {
 		}
 	}
 }
-
-func notVerified(err error) bool {
-	var mismatch *model.WriteVerificationError
-	return errors.As(err, &mismatch)
-}
