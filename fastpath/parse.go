@@ -1424,7 +1424,8 @@ func serviceFields(text string) map[string]string {
 
 // serviceState reads whether the service that label stands for is on, and the
 // switch's own word for it. Only "Enabled" and "Enable" have been captured. The
-// words for off are ASSUMED to be their opposites.
+// words for off are ASSUMED to be their opposites; the captured port and VLAN
+// tables do print "Disable".
 func serviceState(text, label string) (on bool, shown string, err error) {
 	shown = serviceFields(text)[label]
 	if enabledText(shown) {
@@ -1433,6 +1434,9 @@ func serviceState(text, label string) (on bool, shown string, err error) {
 	switch strings.ToLower(strings.TrimSpace(shown)) {
 	case "disabled", "disable":
 		return false, shown, nil
+	}
+	if shown != "" { // the word itself, which a user needs to report
+		return false, "", errCliCommand("the switch says %q for %q, which is neither on nor off", truncateWords(shown, 200), label)
 	}
 	return false, "", errCliCommand("the switch does not say whether %q is on or off: %s", label, truncateWords(text, 200))
 }

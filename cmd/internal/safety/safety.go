@@ -24,6 +24,7 @@ import (
 	"io"
 	"strings"
 
+	"github.com/mithro/go-netgear-switch-library/fastpath"
 	"github.com/mithro/go-netgear-switch-library/model"
 )
 
@@ -72,9 +73,10 @@ func ExitCodeFor(err error) int {
 }
 
 // CancelledWrite adds to err, the error of a write whose context was cancelled,
-// that the change may have been made, unless err says so already.
+// that the change may have been made, unless err says so already or says that
+// nothing was changed.
 func CancelledWrite(err error) error {
-	if strings.Contains(err.Error(), "read the setting back") {
+	if errors.Is(err, fastpath.ErrNothingChanged) || strings.Contains(err.Error(), "read the setting back") {
 		return err
 	}
 	return fmt.Errorf("the write was interrupted, but the change may have been made in part or in full; read the setting back: %w", err)

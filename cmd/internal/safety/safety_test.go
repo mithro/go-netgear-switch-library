@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/mithro/go-netgear-switch-library/fastpath"
 	"github.com/mithro/go-netgear-switch-library/model"
 )
 
@@ -439,5 +440,9 @@ func TestCancelledWrite(t *testing.T) {
 	}
 	if again := CancelledWrite(err); again.Error() != err.Error() {
 		t.Errorf("the advice is given twice: %v", again)
+	}
+	unchanged := fmt.Errorf("%w: %w", fastpath.ErrNothingChanged, context.Canceled)
+	if got := CancelledWrite(unchanged); got.Error() != unchanged.Error() {
+		t.Errorf("CancelledWrite of a write that changed nothing = %v", got)
 	}
 }

@@ -509,6 +509,27 @@ func TestUploadCertificateSCP_FirstReadFails(t *testing.T) {
 	}
 }
 
+// cancelledSession is an injected session whose caller gives up as it runs.
+type cancelledSession struct {
+	fastpath.Session
+	cancel context.CancelFunc
+}
+
+func (s cancelledSession) Run(ctx context.Context, _ string) (string, error) {
+	s.cancel()
+	return "", ctx.Err()
+}
+
+func TestUploadCertificateSCP_InjectedSessionCancelledAtFirstRead(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	sw := newCLISwitch(t, "m4300-16x", WithCLIClient(cancelledSession{cancel: cancel}))
+	err := sw.UploadCertificateSCP(ctx, "user@host", "pw", "/staging", false)
+	if !errors.Is(err, context.Canceled) || !strings.HasPrefix(err.Error(), "nothing was copied or changed") {
+		t.Errorf("UploadCertificateSCP = %v, want only that nothing was changed", err)
+	}
+}
+
 // lostAfterSave is a session that ends once the switch has saved.
 type lostAfterSave struct{ fastpath.Session }
 
