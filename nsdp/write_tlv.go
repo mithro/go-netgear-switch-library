@@ -11,8 +11,9 @@ import "encoding/binary"
 
 // VLANDestroyTLV returns the entry that deletes a VLAN. A number outside 0 to
 // 65535 gives an error wrapping [model.ErrNSDP]; whether the VLAN exists is not
-// checked. The tag comes from the ngadmin program and has not been tried on a
-// real switch.
+// checked. The tag comes from the ngadmin program. The Python project deleted a VLAN
+// with it on a GS110EMX (firmware 1.0.2.8, 14 October 2026); it was not tried on the
+// other models.
 func VLANDestroyTLV(vlan int) (TLVEntry, error) {
 	if vlan < 0 || vlan > 0xFFFF {
 		return TLVEntry{}, errNSDP("NSDP VLAN_DESTROY vlan must fit a uint16 (0-65535), got %d", vlan)
