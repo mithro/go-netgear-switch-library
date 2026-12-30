@@ -781,7 +781,7 @@ needs --force.`,
 // the question, and returns its error.
 func (cc *cmdContext) warnAboutCertificate(warnings []string, err error) error {
 	for _, warning := range warnings {
-		_, _ = fmt.Fprintln(cc.app.Stderr, "warning: "+warning)
+		say(cc.app.Stderr, "warning: ", warning)
 	}
 	return err
 }
