@@ -225,7 +225,7 @@ func (l *lazyHTTPSession) resolve() (webui.Session, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.retired {
-		return nil, errRetiredSession
+		return nil, fmt.Errorf("%w: %w", errRetiredSession, model.ErrHTTP)
 	}
 	if l.session != nil {
 		return l.session, nil

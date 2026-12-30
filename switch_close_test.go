@@ -74,8 +74,8 @@ func TestCallOverlappingCloseOpensNoSession(t *testing.T) {
 	if err := sw.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := reader.GetPVIDs(context.Background()); !errors.Is(err, errRetiredSession) {
-		t.Errorf("error = %v, want errRetiredSession", err)
+	if _, err := reader.GetPVIDs(context.Background()); !errors.Is(err, errRetiredSession) || !errors.Is(err, model.ErrHTTP) {
+		t.Errorf("error = %v, want errRetiredSession and ErrHTTP", err)
 	}
 	if n := face.HeldSessions(); n != 0 {
 		t.Errorf("%d sessions held", n)
