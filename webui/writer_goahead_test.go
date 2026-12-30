@@ -18,6 +18,7 @@ import (
 	"encoding/xml"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"strconv"
 	"strings"
@@ -768,13 +769,20 @@ func TestCyclePoEGoAheadPropagatesReadErrorOnBeforeSnapshot(t *testing.T) {
 	}
 }
 
-func TestSetPortSpeedGoAheadAlreadyRightSendsNothing(t *testing.T) {
-	for _, speed := range []model.PortSpeed{model.AutoPortSpeed(), model.ForcedPortSpeed(1000, true)} {
+// Only a forced speed that is there is not sent. The link runs at 1000 full in all of
+// these, which is not the setting.
+func TestSetPortSpeedGoAheadSendsWhatIsNotThere(t *testing.T) {
+	auto, full := model.AutoPortSpeed(), model.ForcedPortSpeed(1000, true)
+	for _, tt := range []struct {
+		is, want model.PortSpeed
+		posts    int
+	}{{full, full, 0}, {auto, auto, 1}, {auto, full, 1}, {full, auto, 1}} {
 		state := newGoAheadPortState(5, true)
-		state.speed = speed
+		state.speed = tt.is
 		w := newGoAheadWriter(t, &goAheadPortSession{state})
-		if err := w.SetPortSpeed(context.Background(), 5, speed, false); err != nil || len(state.posts) != 0 {
-			t.Errorf("%v: %d posts, %v", speed, len(state.posts), err)
+		err := w.SetPortSpeed(context.Background(), 5, tt.want, false)
+		if err != nil || len(state.posts) != tt.posts || !state.speed.Equal(tt.want) {
+			t.Errorf("%v to %v: %d posts, want %d, now %v: %v", tt.is, tt.want, len(state.posts), tt.posts, state.speed, err)
 		}
 	}
 }
@@ -806,6 +814,7 @@ func TestSetPortSpeedWaitsForTheLink(t *testing.T) {
 		works        bool
 	}{
 		{"comes back", 5, 6, gone, true},
+		{"dropped", 2, 3, fmt.Errorf("GET: %w: %w", model.ErrHTTP, io.EOF), true},
 		{"stays down", 1000, 21, gone, false}, // for 40 s, every 2 s
 		{"another error", 1, 1, model.ErrHTTP, false},
 	} {

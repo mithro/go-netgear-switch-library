@@ -229,8 +229,12 @@ func TestPortSettingsOnTheFakes(t *testing.T) {
 				if strings.HasPrefix(change, "flow") {
 					got = "flow " + map[bool]string{true: "on", false: "off"}[p.FlowControl]
 				}
-				if got != change || s.posts != 1 {
-					t.Errorf("%s: the fake has %q after %d requests, want 1", change, got, s.posts)
+				requests := 1
+				if change == "auto" {
+					requests = 2 // it may hide a limited list, so it is always sent
+				}
+				if got != change || s.posts != requests {
+					t.Errorf("%s: the fake has %q after %d requests, want %d", change, got, s.posts, requests)
 				}
 				if p.Description == nil || *p.Description != "keep" || !p.Admin {
 					t.Errorf("%s: description %v, on %v", change, p.Description, p.Admin)

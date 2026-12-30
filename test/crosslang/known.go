@@ -155,8 +155,6 @@ var writeDifferences = known(
 	// libraries agree with each other on each fake. See "One state behind every
 	// protocol of the fake" in docs/cross-language-divergences.md. *[ht] is ssh
 	// and telnet.
-	difference{"*/*[ht]/set_port_speed/auto", parts{}.with(goFake, "Python"), autoAlready},
-	difference{"gs728tpp/http/set_port_speed/auto", parts{}.with(goFake, "Python"), autoAlready},
 	difference{"gsm7252ps/http/set_port_enabled/off", byFakeRead("get_ports"), offHasNoLink},
 	difference{"gsm7252ps/http/set_port_enabled/protected-forced", byFakeRead("get_ports"), offHasNoLink},
 	difference{"m4300-24x/http/set_port_enabled/off", byFakeRead("get_ports"), offHasNoLink},
@@ -362,8 +360,7 @@ const (
 	notALibraryError = "Python lets a plain OSError, ValueError or UnicodeEncodeError out where Go returns an NSDP error"
 	inventedPage     = "Go and its fake follow captures of a real GS305EP or GS308EP, and Python and its fake an invented page"
 	everyVLANIsAPVID = "Go does not delete the VLAN of a PVID, and on this fake every VLAN is one"
-	autoAlready      = "Go sends nothing for a port that is set to auto, and Go's fake keeps no record of auto until it is sent"
-	linkDrops        = "Go's says that the link drops, and that nothing is sent for a setting that is there"
+	linkDrops        = "Go's says that the link drops, and when a setting that is there is not sent again"
 	noWebPort        = "Go refuses the port before it sends the write"
 	bothRefuse       = "both refuse the port, and Python with a plain ValueError"
 	bothRefuseVLAN   = "both refuse what the page does not take, and Python with a plain ValueError"

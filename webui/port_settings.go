@@ -117,12 +117,19 @@ func (c portChange) String() string {
 	return fmt.Sprintf("flow control -> %v", *c.flow)
 }
 
-// isIn reports whether p plainly has the setting.
+// isIn reports whether p shows the setting.
 func (c portChange) isIn(p model.PortStatus) bool {
 	if c.speed != nil {
 		return p.SpeedConfig != nil && p.SpeedConfig.Equal(*c.speed)
 	}
 	return p.FlowControl != nil && *p.FlowControl == *c.flow
+}
+
+// needless reports whether p plainly has the setting, so that it need not be sent. Auto
+// does not say that: a port that is limited to some speeds may show it too.
+func (c portChange) needless(p model.PortStatus) bool {
+	auto := c.speed != nil && c.speed.Autonegotiate
+	return !auto && c.isIn(p)
 }
 
 // check compares a port before and after the change, which must be in it, and
@@ -166,14 +173,13 @@ type portPage struct {
 	request func(portChange) (path string, form map[string]string, err error)
 }
 
-// changePort makes one change of a port. It sends nothing if the port plainly has
-// the setting already.
+// changePort makes one change of a port. It sends nothing if that is needless.
 func (w *Writer) changePort(ctx context.Context, port int, change portChange) error {
 	before, err := w.readPortPage(ctx, port)
 	if err != nil {
 		return err
 	}
-	if change.isIn(before.port) {
+	if change.needless(before.port) {
 		return nil
 	}
 	path, form, err := before.request(change)

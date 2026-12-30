@@ -175,10 +175,8 @@ const (
 // full-duplex" with cliInvalid and left Physical Mode UNCHANGED.
 // 1000BASE-T requires auto-negotiation, so the firmware keeps 1000 out of
 // the forced grammar while offering it in "speed auto [10] [100] [1000]
-// [10G]". NOT modelled, and deliberately so: which OTHER rates a port will
-// force is a property of its PHY, not of the firmware, so no per-model rate
-// table is kept here -- this mock and the real library agree on exactly the
-// one rule that was measured.
+// [10G]". Which other rates a port will force is a property of its PHY, not of
+// the firmware, so this mock takes them all, but for those of offersRate.
 const cliNoForcedRate = "1000"
 
 // cliHTTPSMustBeOff is what a switch answers to a certificate copy while HTTPS is
@@ -289,6 +287,13 @@ func (f *CliFace) hasSwitchportModes() bool {
 // _uses_ip_management_dialect, dossier §3.6).
 func (f *CliFace) usesIPManagementDialect() bool {
 	return strings.HasPrefix(f.state.ModelKey, "m4300")
+}
+
+// offersRate reports whether a port can be forced to rate. Real ports offered 10, 100
+// and 10G (gsm7252ps 1/0/8) and 100 and 10G (m4300-24x 1/0/15). ASSUMED: those of an
+// M4300-16X also have the 2.5G and 5G of the M4300's manual.
+func (f *CliFace) offersRate(rate string) bool {
+	return rate != "2.5G" && rate != "5G" || f.state.ModelKey == "m4300-16x"
 }
 
 // poeCapable reports whether this SKU has PSE hardware at all -- the
@@ -472,7 +477,7 @@ func (f *CliFace) interfaceCommand(c string, port int) (string, bool) {
 	}
 	if m := cliSpeedForcedRE.FindStringSubmatch(c); m != nil {
 		rate, duplex := m[1], m[2]
-		if rate == cliNoForcedRate {
+		if rate == cliNoForcedRate || !f.offersRate(rate) {
 			return cliInvalid, true // measured: the switch has no forced 1000
 		}
 		// Physical Mode ONLY. The negotiated rate (Speed, rendered in the

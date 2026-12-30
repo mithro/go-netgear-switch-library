@@ -157,6 +157,9 @@ func (s *Switch) SetPortDescription(ctx context.Context, port int, description s
 // line and the web UIs serve it; name the backend, since neither is the default.
 // Which speeds can be fixed depends on the model and the backend: see
 // fastpath.Writer.SetPortSpeed and webui.Writer.SetPortSpeed.
+//
+// A fixed speed that the port has already is not sent again. AutoPortSpeed is always
+// sent, since a port limited to some speeds looks the same.
 func (s *Switch) SetPortSpeed(ctx context.Context, port int, speed PortSpeed, o Write) error {
 	return s.writeVia(ctx, o.Backend, func(w BackendWriter) error {
 		return w.SetPortSpeed(ctx, port, speed, o.Force)

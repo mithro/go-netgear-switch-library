@@ -169,9 +169,9 @@
 // A port has a configured speed and a negotiated one. [Writer.SetPortSpeed]
 // changes and verifies the configured speed ([model.PortStatus].SpeedConfig),
 // which can be read while the link is down. SpeedMbps and FullDuplex describe
-// the negotiated link and are nil on a down port. If the port is set so already,
-// nothing is sent. Forcing 1000 Mbit/s is
-// refused, because this command line offers that rate only through
+// the negotiated link and are nil on a down port. If the port has the
+// forced speed already, nothing is sent; auto-negotiation is always sent. Forcing
+// 1000 Mbit/s is refused, because this command line offers that rate only through
 // auto-negotiation.
 //
 // Text from the caller is checked before anything is sent, since this command

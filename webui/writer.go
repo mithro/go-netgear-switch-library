@@ -1901,7 +1901,8 @@ func (w *Writer) SetPortDescription(ctx context.Context, port int, description s
 }
 
 // linkWait is how long a read is tried again after a change that drops the link,
-// which may be the one to the switch, and linkPoll how often. How long a link takes
+// which may be the one to the switch, and linkPoll how often. The last read may
+// start just before the end, so all of it can take about 50 s. How long a link takes
 // to come back was not measured. A few seconds are usual, and 30 are what the old
 // spanning tree protocol waits.
 const (
@@ -1916,7 +1917,8 @@ func (w *Writer) readAfterLinkDrop(ctx context.Context, read func() error) error
 	for {
 		err := read()
 		var noAnswer net.Error
-		if err == nil || !errors.As(err, &noAnswer) || !w.clock().Before(deadline) {
+		again := errors.As(err, &noAnswer) || isDroppedConnection(err)
+		if !again || !w.clock().Before(deadline) {
 			return err
 		}
 		if w.sleep(ctx, linkPoll) != nil { // ctx has ended
@@ -1926,8 +1928,10 @@ func (w *Writer) readAfterLinkDrop(ctx context.Context, read func() error) error
 }
 
 // SetPortSpeed sets the speed and duplex of port, which interrupts its link, for
-// good if the other end does not match. If the port plainly has this setting
-// already, nothing is sent.
+// good if the other end does not match. A forced speed that the port plainly has
+// already is not sent again. Auto-negotiation is always sent, since a port limited to
+// some speeds may look the same. The page of the gs728tpp has codes for the speeds that
+// a port offers, but what they mean is not known, and the request does not have them.
 //
 // Every model can be set to auto-negotiation. The fixed speeds are:
 //   - gs728tpp: 10 and 100 Mbps half or full duplex, 1000 Mbps full duplex;
@@ -1937,8 +1941,7 @@ func (w *Writer) readAfterLinkDrop(ctx context.Context, read func() error) error
 //   - gsm7252ps: 10 Gbps full duplex;
 //   - gs110emx: none.
 //
-// Any other returns an error wrapping [model.ErrUnsupportedCapability]. A list of
-// speeds to negotiate, which an M4300 can have, is replaced by all of them.
+// Any other returns an error wrapping [model.ErrUnsupportedCapability].
 //
 // On the gs305ep, gs105pe and gs110emx a port that is turned off has no speed, so
 // it is refused with an error wrapping [model.ErrConfig]. On the gs305ep the change
@@ -1971,7 +1974,7 @@ func (w *Writer) SetPortSpeed(ctx context.Context, port int, speed model.PortSpe
 	if err != nil {
 		return err
 	}
-	if before := beforeRow.SpeedConfig; before != nil && before.Equal(speed) {
+	if before := beforeRow.SpeedConfig; !speed.Autonegotiate && before != nil && before.Equal(speed) {
 		return nil
 	}
 	body := portSpeedBody(portInterfaceName(port), port, speed)

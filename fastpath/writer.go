@@ -697,9 +697,10 @@ func (w *Writer) speedConfig(ctx context.Context, port int) (*model.PortSpeed, e
 // briefly, or for good if the other end does not match. A protected port needs
 // force.
 //
-// If the port plainly has this setting already, nothing is sent. A port that
-// negotiates from a limited list, as after "speed auto 100", also reads as Auto, so
-// [model.AutoPortSpeed] leaves its list alone.
+// A forced speed that the port plainly has already is not sent again.
+// [model.AutoPortSpeed] is always sent: a port that negotiates from a limited list
+// reads as Auto too, as a GSM7252PS did after "speed auto 1000". So the check
+// afterwards does not show that the list is gone.
 //
 // Build speed with [model.AutoPortSpeed] or [model.ForcedPortSpeed]. The zero
 // PortSpeed, and a forced speed without a rate or duplex, are refused with an
@@ -729,7 +730,7 @@ func (w *Writer) SetPortSpeed(ctx context.Context, port int, speed model.PortSpe
 	if err != nil {
 		return err
 	}
-	if before != nil && before.Equal(speed) {
+	if !speed.Autonegotiate && before != nil && before.Equal(speed) {
 		return nil
 	}
 	if err := inMode(
