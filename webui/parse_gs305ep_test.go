@@ -57,7 +57,6 @@ func TestParsePortStatusOfOtherPorts(t *testing.T) {
 	}
 	for name, changed := range map[string]string{
 		"another page":        malformedPage,
-		"unknown setting":     replace("<span>Auto</span>", "<span>Sometimes</span>"),
 		"unknown state":       replace(up, "<span>MAYBE</span>"),
 		"unknown state, down": replace(up, "<span>MAYBE</span>", speed, noSpeed),
 		"up without speed":    replace(speed, noSpeed),
@@ -121,8 +120,8 @@ func TestParsePortStatusTakesABlankForNoName(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, p := range ports {
-		if p.Name != nil {
-			t.Errorf("port %d has the name %q", p.Port, *p.Name)
+		if p.Description != nil {
+			t.Errorf("port %d has the description %q", p.Port, *p.Description)
 		}
 	}
 }

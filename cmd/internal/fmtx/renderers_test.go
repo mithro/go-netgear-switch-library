@@ -28,6 +28,21 @@ func TestPortsTableMatchesPython(t *testing.T) {
 	}
 }
 
+func TestPortsTableSaysUnknown(t *testing.T) {
+	want := "Port  Name  Link  Admin                 Speed  Description\n" +
+		"1     -     up    unknown               -      -          \n" +
+		"2     -     down  unknown (NA)          -      -          \n" +
+		"3     -     down  disabled (D-Disable)  -      -          "
+	ports := []model.PortStatus{
+		{Port: 1, AdminEnabled: true, AdminUnknown: true, LinkUp: true},
+		{Port: 2, AdminEnabled: true, AdminUnknown: true, AdminText: "NA"},
+		{Port: 3, AdminText: "D-Disable"},
+	}
+	if got := PortsTable(ports); got != want {
+		t.Errorf("PortsTable() =\n%q\nwant\n%q", got, want)
+	}
+}
+
 func TestVlansTableMatchesPython(t *testing.T) {
 	vlans := []model.VLANInfo{
 		{VlanID: 1, Name: model.Ptr("default"), MemberPorts: []int{1, 2, 3}, TaggedPorts: []int{}, UntaggedPorts: []int{1, 2, 3}},

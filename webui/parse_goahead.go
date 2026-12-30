@@ -42,6 +42,7 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/mithro/go-netgear-switch-library/internal/adminmode"
 	"github.com/mithro/go-netgear-switch-library/model"
 )
 
@@ -193,17 +194,27 @@ func goaheadSpeedConfig(e *xmlNode) *model.PortSpeed {
 // port that is down. A duplex or flow control code of unknown meaning gives
 // nil.
 func ParseGoAheadPorts(body string) ([]model.PortStatus, error) {
+	return allLinksKnown(parseGoAheadPortRows(body))
+}
+
+func parseGoAheadPortRows(body string) (portRows, error) {
 	sec, err := goaheadSection(body, "Standard802_3List")
 	if err != nil {
-		return nil, err
+		return portRows{}, err
 	}
-	out := make([]model.PortStatus, 0)
+	var out portRows
 	for _, e := range sec.findAll("Entry") {
 		port, ok := goaheadPortNum(gtext(e, "interfaceName"))
 		if !ok {
 			continue // a LAG/aggregation row, not a physical port
 		}
-		linkUp := gtext(e, "linkState") == "1"
+		// The capture has 1 and 2, and 6 on LAGs without ports, as ifOperStatus has
+		// them: 1 is up and 2 to 7 are not.
+		state, ok := parseIntCell(gtext(e, "linkState"))
+		if !ok || state < 1 || state > 7 {
+			out.oddLink(port, errUnexpectedPage("port %d: linkState is %q, want 1 to 7", port, gtext(e, "linkState")))
+		}
+		linkUp := state == 1
 		var speed *int
 		if linkUp {
 			if v, ok := parseIntCell(gtext(e, "speedOper")); ok {
@@ -225,24 +236,28 @@ func ParseGoAheadPorts(body string) ([]model.PortStatus, error) {
 		if v, ok := goaheadFlowControl[gtext(e, "flowControlOperType")]; ok {
 			flowControl = model.Ptr(v)
 		}
-		admin, err := goaheadOnOff(e, "adminState", fmt.Sprintf("port %d", port))
-		if err != nil {
-			return nil, err
+		mode := adminmode.Mode{Text: gtext(e, "adminState")}
+		if mode.Text == "1" || mode.Text == "2" {
+			mode = adminmode.Mode{On: model.Ptr(mode.Text == "1")}
 		}
-		out = append(out, model.PortStatus{
-			Port:         port,
-			Name:         name,
-			AdminEnabled: admin,
-			LinkUp:       linkUp,
-			SpeedMbps:    speed,
-			Description:  desc,
-			FullDuplex:   fullDuplex,
-			FlowControl:  flowControl,
-			SpeedConfig:  goaheadSpeedConfig(e),
-		})
+		status := model.PortStatus{
+			Port:        port,
+			Name:        name,
+			LinkUp:      linkUp,
+			SpeedMbps:   speed,
+			Description: desc,
+			FullDuplex:  fullDuplex,
+			FlowControl: flowControl,
+			SpeedConfig: goaheadSpeedConfig(e),
+		}
+		adminmode.Set(&status, mode)
+		out.ports = append(out.ports, status)
 	}
-	if len(out) == 0 {
-		return nil, errUnexpectedPage("Standard802_3List: no physical-port Entry rows found")
+	if len(out.ports) == 0 {
+		return portRows{}, errUnexpectedPage("Standard802_3List: no physical-port Entry rows found")
+	}
+	if err := adminmode.Check(out.ports); err != nil {
+		return portRows{}, errUnexpectedPage("Standard802_3List: %v", err)
 	}
 	return out, nil
 }

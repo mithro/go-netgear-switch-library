@@ -14,6 +14,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/mithro/go-netgear-switch-library/internal/adminmode"
 	"github.com/mithro/go-netgear-switch-library/model"
 )
 
@@ -223,6 +224,8 @@ var dot3DuplexStatus = map[int64]bool{2: false, 3: true}
 //   - FullDuplex and FlowControl are nil where the agent does not have the
 //     column. The GS728TPP has both; the GSM7252PS has neither.
 //   - SpeedConfig is always nil.
+//   - AdminUnknown is set for a port without an ifAdminStatus that is known. If no
+//     port has one, that is an error.
 //
 // A malformed row gives an error wrapping [model.ErrSNMP].
 func ParsePortStatus(admin, oper, speed, names, aliases, ifTypes, duplex, pause []Row) ([]model.PortStatus, error) {
@@ -293,17 +296,25 @@ func ParsePortStatus(admin, oper, speed, names, aliases, ifTypes, duplex, pause 
 		if v, ok := operMap[p]; ok {
 			operStatus = model.Ptr(int(v))
 		}
-		result = append(result, model.PortStatus{
-			Port:         p,
-			Name:         name,
-			AdminEnabled: adminMap[p] == 1,
-			LinkUp:       linkUp,
-			SpeedMbps:    speedMbps,
-			Description:  description,
-			FullDuplex:   fullDuplex,
-			FlowControl:  flowControl,
-			OperStatus:   operStatus,
-		})
+		status := model.PortStatus{
+			Port:        p,
+			Name:        name,
+			LinkUp:      linkUp,
+			SpeedMbps:   speedMbps,
+			Description: description,
+			FullDuplex:  fullDuplex,
+			FlowControl: flowControl,
+			OperStatus:  operStatus,
+		}
+		var mode adminmode.Mode
+		if v, ok := adminMap[p]; ok {
+			mode = adminmode.Number(v)
+		}
+		adminmode.Set(&status, mode)
+		result = append(result, status)
+	}
+	if err := adminmode.Check(result); err != nil {
+		return nil, errSNMP("ifAdminStatus: %v", err)
 	}
 	return result, nil
 }
@@ -1010,6 +1021,7 @@ var DetectMap = map[int64]model.PoEDetect{
 	2: model.PoEDetectSearching,
 	3: model.PoEDetectDelivering,
 	4: model.PoEDetectFault,
+	6: model.PoEDetectFault, // otherFault; 5 is test
 }
 
 // poeKey groups pethPsePortTable rows by their (group, port)

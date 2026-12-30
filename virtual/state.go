@@ -1750,6 +1750,9 @@ func setDifference(a, b map[int]bool) map[int]bool {
 // this fake's raw NsdpDevice) caught it by comparing this fake's
 // nsdp_device reading against Python's own already-corrected fake for the
 // same seeded gs110emx ports.
+//
+// Any other speed, such as 2500, gives a code that nobody has seen: what a switch
+// sends for it is not known, but it is not that of a port without link.
 func mbpsToSpeedByte(mbps int) byte {
 	switch mbps {
 	case 10:
@@ -1761,7 +1764,7 @@ func mbpsToSpeedByte(mbps int) byte {
 	case 10000:
 		return byte(model.LinkSpeedTenGigabit)
 	default:
-		return 0x00
+		return 0x7f
 	}
 }
 

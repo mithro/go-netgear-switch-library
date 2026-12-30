@@ -155,6 +155,31 @@ The crosslang test therefore uses the writers. Points 2 and 3 above hold here to
    error if the switch then shows another VLAN than the one asked for. Neither
    library compares the numbers when it reads every VLAN over the command line.
 
+## Port status (December 2026)
+
+Python main (`23af0e1`) still behaves the other way in each of these. The rule for
+whether a port is on is in `internal/adminmode`, and PORT-1 in `hardware-findings.md`
+has what it rests on.
+
+1. **A port that does not say whether it is on** has `admin_unknown`, a field that
+   Python does not have, and `gngsw ports` prints "unknown". That is every port over
+   NSDP, which Python reports as on, and one whose word or number is not known, such as
+   `NA`. Python takes anything but the word for on as off, or on the Plus switches'
+   pages anything but Disable as on. If no port has a known word, Go's read fails.
+   The switch's own word is in `admin_text`, for `D-Disable` too. The crosslang tests
+   leave both fields out (`onlyInGo`).
+2. **An unknown word or number for the link** is an error, except when a write or the
+   counters need only another port. Python takes it for no link. A write that turns a
+   port on or off is confirmed by the plain word only, not by `D-Disable`.
+3. **An unknown NSDP speed code** is a link of unknown speed. Python reports no link.
+4. **The text that an operator gave a port** is its `description` on the web pages of
+   the GS110EMX, GS105PE and GS305EP too, and `name` is null. Python gives it as the
+   name on the GS110EMX and GS305EP, and does not read the GS105PE's.
+5. **PoE detection status 6, `otherFault`,** is a fault over SNMP. Python reports it as
+   unknown.
+6. **A flow-control word** that is neither Enable nor Disable gives null on the command
+   line. Python takes it for off.
+
 ## Slice 02 (SNMP read core + virtual substrate)
 
 1. **Truncated-multibyte UTF-8 replacement** (`snmp/parse.go` decodeUTF8Replace):
@@ -491,7 +516,7 @@ Go is right and Python main (`23af0e1`) wrong in each of these.
     and does not print a host that is not a string; Python's prints both.
 13. **A GS105PE with firmware V1.6.0.17** has a column with the port's description
     on `status.cgi`. Go reads both forms (`ParseGS105PEPortStatus`), gives the
-    description as the port's name, and refuses other columns and a status or speed
+    description as such, and refuses other columns and a status or speed
     that it does not know. Python's `parse_gs105pe_port_status` reads one column too
     early there: it reports every port as down and enabled, without an error.
 14. **Logins that do not hold are limited** (`webui/client.go` requestDone): after
@@ -811,10 +836,5 @@ Some protocols of a real switch do disagree, and the fake keeps that: the
 configured and current members of VLAN 1 on the GSM7252PS, the sensors of its
 web page, and the CLI's PoE status, which lags behind by one read.
 
-Two faults that the test found are in both libraries and are not fixed here,
-because both must change together:
-
-- `snmp.DetectMap` has no 6, `otherFault`, so SNMP reports such a port's PoE as
-  unknown where the CLI and the web pages report a fault.
-- The GS110EMX web reader returns the page's Port Description column as `Name`;
-  NSDP returns the same text as `Description`.
+Two faults that the test found were in both libraries. Go has fixed them, see "Port
+status".

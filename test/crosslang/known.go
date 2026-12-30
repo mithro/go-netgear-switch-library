@@ -233,6 +233,11 @@ var writeDifferences = known(
 	difference{"gsm72*/ssh/set_mgmt_ip/no-gateway", byLibrary(cliRejected, unverified).onlyPython(), halfWritten},
 	difference{"gsm72*/telnet/set_mgmt_ip/no-gateway", byLibrary(cliRejected, unverified).onlyPython(), halfWritten},
 
+	difference{"gsm7252ps/snmp/*_poe*/[^np]*", parts{"get_poe": "abababab"}, otherFault},
+	difference{"gsm7252ps/snmp/*_poe*/protected-forced", parts{"get_poe": "abababab"}, otherFault},
+	difference{"gs110emx/http/set_port_enabled/o*", parts{"get_ports": "ababcdcd"}, notItsName},
+	difference{"gs110emx/http/set_port_enabled/protected-forced", parts{"get_ports": "ababcdcd"}, notItsName},
+
 	// Each library knows only its own fake's PoE pages of the GS305EP, except that
 	// Python presses the reset button without reading one.
 	difference{"gs305ep/http/set_poe/o*", outcomes(ok, unexpected, unexpected, ok).with("get_poe", "abbc"), inventedPage},
@@ -340,6 +345,9 @@ const (
 	moreExact         = "Go says more exactly what both do"
 	moreBackends      = "Python names only the command line, but SNMP and some web pages have it too"
 	valueErrorEscapes = "both libraries raise a plain argument error, which only Python's server passes on as a failed call"
+	onUnknown         = "Go says that NSDP does not tell whether a port is on; Python says that it is on"
+	notItsName        = "Go reports the text that an operator gave a port as its description, as over NSDP; Python, from this page, as its name"
+	otherFault        = "port 6 has the detection status otherFault, which Go reports as a fault and Python over SNMP as unknown"
 	noSensors         = "nobody has captured this model's sensors, so its fake has none"
 	noWebServices     = "nobody has captured this model's page, so its fake answers 404"
 	noWebUsers        = "the fake serves the page without a row, because nobody has captured this model's users"
@@ -357,6 +365,10 @@ var mcpDifferences = known(
 	difference{"m4300-24x/http/set_vlan_membership/tagged", parts{success: "switch refused VLAN 4 port 7"}, accessRefusedOnWeb},
 	difference{"m4300-16x/http/get_users", parts{success: "no user rows on page"}, noWebUsers},
 	difference{"m4300-16x/http/get_services", parts{success: "returned HTTP 404"}, noWebServices},
+	difference{"gs110emx/http/get_ports", parts{"result": "value | value"}, notItsName},
+	difference{"gs110emx/http/snapshot", parts{"result": "value | value"}, notItsName},
+	difference{"gsm7252ps/snmp/get_poe", parts{"result": "value | value"}, otherFault},
+	difference{"gsm7252ps/snmp/snapshot", parts{"result": "value | value"}, otherFault},
 	difference{"gs305ep/http/get_ports", parts{"result": "value | error"}, inventedPage},
 	difference{"gs305ep/http/get_poe", parts{"result": "value | error"}, inventedPage},
 	difference{"gs305ep/http/get_stats", parts{"result": "value | error"}, inventedPage},
@@ -380,6 +392,7 @@ var mcpToolDifferences = known(
 	difference{"clear_poe_fault", parts{"description": "8a0814bb"}, forceWhen},
 	difference{"create_vlan", parts{"description": "8e20e229"}, forceWhen},
 	difference{"cycle_poe", parts{"description": "81791295"}, forceWhen},
+	difference{"get_ports", parts{"description": "93b2ab93"}, onUnknown},
 	difference{"delete_vlan", parts{"description": "2d1294be"}, forceWhen},
 	difference{"set_poe", parts{"description": "d51fa338"}, forceWhen},
 	difference{"set_port_enabled", parts{"description": "2ba18417"}, forceWhen},
@@ -420,6 +433,13 @@ var cliDifferences = known(
 	difference{"gs305ep/http/delete_vlan/existing-forced", parts{success: "set another PVID first"}, everyVLANIsAPVID},
 	difference{"gs305ep/http/poe", parts{"stderr": "nothing | text", "exit": "0 | 1", "stdout": "text | nothing"}, inventedPage},
 	difference{"gs305ep/http/poe --json", parts{"stderr": "nothing | text", "exit": "0 | 1", "stdout": "text | nothing"}, inventedPage},
+	difference{"gs*/nsdp/ports", parts{"stdout": "text | text"}, onUnknown},
+	difference{"gs*/nsdp/show", parts{"stdout": "text | text"}, onUnknown},
+	difference{"gs110emx/http/ports*", parts{"stdout": "text | text"}, notItsName},
+	difference{"gs110emx/http/show*", parts{"stdout": "text | text"}, notItsName},
+	difference{"gsm7252ps/snmp/poe", parts{"stdout": "text | text"}, otherFault},
+	difference{"gsm7252ps/snmp/poe --json", parts{"stdout": "text | text"}, otherFault},
+	difference{"gsm7252ps/snmp/show*", parts{"stdout": "text | text"}, otherFault},
 	difference{"gs305ep/http/show*", parts{"stderr": "nothing | text", "exit": "0 | 1", "stdout": "text | nothing"}, inventedPage},
 )
 

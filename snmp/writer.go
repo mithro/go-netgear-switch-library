@@ -21,6 +21,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mithro/go-netgear-switch-library/internal/adminmode"
 	"github.com/mithro/go-netgear-switch-library/model"
 )
 
@@ -224,11 +225,11 @@ func (w *Writer) SetPortEnabled(ctx context.Context, port int, enabled bool, for
 	if err != nil {
 		return err
 	}
-	if after == nil || after.AdminEnabled != enabled {
+	if !adminmode.Confirms(after, enabled) {
 		return &model.WriteVerificationError{
-			Msg:    fmt.Sprintf("admin state for port %d did not read back as %v", port, enabled),
-			Before: before,
-			After:  after,
+			Msg:    fmt.Sprintf("admin state for port %d did not read back as %v%s", port, enabled, adminmode.Said(after)),
+			Before: adminmode.Seen(before),
+			After:  adminmode.Seen(after),
 		}
 	}
 	return nil

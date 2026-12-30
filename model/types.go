@@ -137,10 +137,19 @@ type PortStatus struct {
 	Port int `json:"port"`
 	// Name is the switch's own name for the port, such as "1/0/12" or "1/g14".
 	Name *string `json:"name"`
-	// AdminEnabled is whether the port is enabled in the configuration. Over
-	// NSDP it is always true, since the protocol does not tell a disabled port
-	// from one without link.
+	// AdminEnabled is whether the port is turned on. A port that the switch turned
+	// off itself is not. If AdminUnknown is set, AdminEnabled is true but says
+	// nothing.
 	AdminEnabled bool `json:"admin_enabled"`
+	// AdminUnknown is whether the switch did not say if the port is turned on.
+	// That is so for every port over NSDP, which does not tell a disabled port
+	// from one without link. Another backend sets it only for a port whose value
+	// is missing or not known.
+	AdminUnknown bool `json:"admin_unknown"`
+	// AdminText is the switch's own word, if it says more than AdminEnabled: a word
+	// or number that is not known, such as "NA", or "D-Disable" for a port that the
+	// switch turned off itself, or "testing" for ifAdminStatus 3. Otherwise it is "".
+	AdminText string `json:"admin_text,omitempty"`
 	// LinkUp is whether the port has link.
 	LinkUp bool `json:"link_up"`
 	// SpeedMbps is the rate the link is running at, in Mbit/s. The configured
@@ -296,11 +305,13 @@ type PortStats struct {
 	RxBytes *uint64 `json:"rx_bytes"`
 	// TxBytes counts bytes sent.
 	TxBytes *uint64 `json:"tx_bytes"`
-	// RxPackets counts packets received. SNMP and the command line count
-	// unicast packets only. It is nil over NSDP.
+	// RxPackets counts packets received, but not the same ones on every backend,
+	// so compare it only with the same backend's. SNMP and the command line count
+	// unicast packets. The web pages of the managed switches count all packets
+	// without errors, broadcast and multicast included. It is nil over NSDP and
+	// on the Plus switches' web pages.
 	RxPackets *uint64 `json:"rx_packets"`
-	// TxPackets counts packets sent. SNMP and the command line count unicast
-	// packets only. It is nil over NSDP.
+	// TxPackets counts packets sent, with the same differences as RxPackets.
 	TxPackets *uint64 `json:"tx_packets"`
 	// RxErrors counts receive errors. Over NSDP it is the CRC error count.
 	RxErrors *uint64 `json:"rx_errors"`

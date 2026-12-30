@@ -906,10 +906,8 @@ var osFanInventory = osField{name: "number of fans in the inventory",
 // "=text" behind it, only while the switch has that value. The test fails for one
 // that is not needed.
 var oneStateExceptions = map[string]string{
-	"nsdp get_ports/on or off":                "NSDP has no port on/off value, so the reader says on for every port",
-	"snmp get_poe/PoE otherFault":             "a fault in the library, as in Python: snmp.DetectMap has no 6, so SNMP says unknown where the other protocols say fault",
+	"nsdp get_ports/on or off":                "NSDP has no port on/off value, so it is unknown for every port",
 	"gs728tpp snmp get_poe/PoE priority=high": "no capture shows which number is High over SNMP, so the library returns the number",
-	"gs110emx http get_ports/description":     "a fault in the library, as in Python: this reader returns the page's Port Description column as Name",
 }
 
 // osNoPoEValue says which PoE values an answer does not have, and why. The keys

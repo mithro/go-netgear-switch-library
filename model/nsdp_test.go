@@ -41,9 +41,9 @@ func TestLinkSpeedFromByte(t *testing.T) {
 		{0x05, model.LinkSpeedGigabit},
 		{0x06, model.LinkSpeedTenGigabit},
 		{0xFF, model.LinkSpeedTenGigabitPriorArt},
-		// Unknown/undocumented bytes (e.g. unassigned 2.5G/5G codes) must
-		// report Down, never error.
-		{0x77, model.LinkSpeedDown},
+		// Unknown/undocumented bytes (e.g. unassigned 2.5G/5G codes) are
+		// kept: Down would say that there is no link.
+		{0x77, 0x77},
 	}
 	for _, c := range cases {
 		if got := model.LinkSpeedFromByte(c.in); got != c.want {
