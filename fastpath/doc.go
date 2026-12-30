@@ -138,6 +138,10 @@
 // restarted, and [DeployCertificateSCP] checks that HTTPS is on, but not the
 // certificate.
 //
+// A VLAN ID outside 1 to 4094, or a port outside 1 to the model's PortCount,
+// changes nothing and gives an error that also wraps [ErrCliCommandRejected],
+// although the switch was not asked.
+//
 // If the session fails or the context ends after a command was sent, the change
 // may have been made. Read the setting back on a new session.
 //

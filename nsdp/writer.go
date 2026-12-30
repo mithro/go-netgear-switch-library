@@ -126,15 +126,6 @@ func (w *Writer) guard(port int, force bool) error {
 	return nil
 }
 
-// checkVLANID refuses a VLAN id outside 1-4094, the range 802.1Q allows,
-// before anything is sent.
-func checkVLANID(vlanID int) error {
-	if vlanID < 1 || vlanID > 4094 {
-		return errNSDP("VLAN id must be 1-4094, got %d", vlanID)
-	}
-	return nil
-}
-
 // checkPort refuses a port above the model's PortCount, before anything is
 // sent.
 func (w *Writer) checkPort(port int) error {
@@ -190,7 +181,7 @@ func (w *Writer) SetPVID(ctx context.Context, port, vlan int, force bool) error 
 	if err := w.checkPort(port); err != nil {
 		return err
 	}
-	if err := checkVLANID(vlan); err != nil {
+	if err := model.CheckVLANID(vlan, model.ErrNSDP); err != nil {
 		return err
 	}
 	if err := w.guard(port, force); err != nil {
@@ -338,7 +329,7 @@ func membershipOK(after *model.VLANInfo, port int, mode model.VlanMode) bool {
 // The Python project confirmed this write on a GS110EMX (firmware 1.0.2.8), for a
 // port changed between tagged and excluded in an existing VLAN.
 func (w *Writer) SetVlanMembership(ctx context.Context, vlanID, port int, mode model.VlanMode, force bool) error {
-	if err := checkVLANID(vlanID); err != nil {
+	if err := model.CheckVLANID(vlanID, model.ErrNSDP); err != nil {
 		return err
 	}
 	if err := w.checkPort(port); err != nil {
@@ -594,7 +585,7 @@ func vlanIDs(vlans []model.VLANInfo) []int {
 //
 // Creating a VLAN this way has not been confirmed on a real switch.
 func (w *Writer) CreateVlan(ctx context.Context, vlanID int, name string) error {
-	if err := checkVLANID(vlanID); err != nil {
+	if err := model.CheckVLANID(vlanID, model.ErrNSDP); err != nil {
 		return err
 	}
 	_ = name // see doc comment: no name tag exists; silently unstorable.
@@ -632,7 +623,7 @@ func (w *Writer) CreateVlan(ctx context.Context, vlanID int, name string) error 
 //
 // The tag has not been tried on a real switch; see [VLANDestroyTLV].
 func (w *Writer) DeleteVlan(ctx context.Context, vlanID int, force bool) error {
-	if err := checkVLANID(vlanID); err != nil {
+	if err := model.CheckVLANID(vlanID, model.ErrNSDP); err != nil {
 		return err
 	}
 	if !force {

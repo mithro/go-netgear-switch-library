@@ -126,7 +126,7 @@ func (w *Writer) physical(ctx context.Context) (map[int]bool, error) {
 // afterwards covers every physical port of that VLAN. On gsm7228ps the bitmaps
 // go in two requests; elsewhere one request sets both or neither.
 func (w *Writer) SetVlanMembership(ctx context.Context, vlanID, port int, mode model.VlanMode, force bool) error {
-	if err := checkVLANID(vlanID); err != nil {
+	if err := model.CheckVLANID(vlanID, model.ErrSNMP); err != nil {
 		return err
 	}
 	if err := w.checkPort(port); err != nil {
@@ -285,7 +285,7 @@ func (w *Writer) CreateVlan(ctx context.Context, vlanID int, name string) error 
 	if err := requireSNMPVLANCreation(w.model); err != nil {
 		return err
 	}
-	if err := checkVLANID(vlanID); err != nil {
+	if err := model.CheckVLANID(vlanID, model.ErrSNMP); err != nil {
 		return err
 	}
 	before, err := w.vlan(ctx, vlanID)
@@ -321,7 +321,7 @@ func (w *Writer) CreateVlan(ctx context.Context, vlanID int, name string) error 
 // if any member is a protected port. If the VLAN does not exist it returns an
 // error wrapping [model.ErrSNMP] and writes nothing.
 func (w *Writer) DeleteVlan(ctx context.Context, vlanID int, force bool) error {
-	if err := checkVLANID(vlanID); err != nil {
+	if err := model.CheckVLANID(vlanID, model.ErrSNMP); err != nil {
 		return err
 	}
 	before, err := w.vlan(ctx, vlanID)
