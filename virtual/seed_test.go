@@ -550,7 +550,7 @@ func TestSeedGSM7252PSEmitsNonemptyStatsMacsLldp(t *testing.T) {
 		t.Errorf("len(macs) = %d, want >= 2", len(macs))
 	}
 
-	lldp, err := snmp.ParseLldp(rowsFor(m, snmp.LldpRemTable))
+	lldp, err := snmp.ParseLldp(rowsFor(m, snmp.LldpRemTable), rowsFor(m, snmp.LldpRemManAddrTable))
 	if err != nil {
 		t.Fatalf("ParseLldp: %v", err)
 	}

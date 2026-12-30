@@ -102,7 +102,7 @@ func (cc *cmdContext) runWriteWithSwitch(sw *netgearswitch.Switch, wf *writeFlag
 		if cc.flags.verbose {
 			printVerboseChain(cc.app.Stderr, err)
 		}
-		_, _ = fmt.Fprintf(cc.app.Stderr, "error: %s\n", err) // see cmdContext.fail's own doc comment on discarding this write's error.
+		say(cc.app.Stderr, "error: ", err.Error())
 	}
 	return nil
 }
@@ -777,7 +777,7 @@ needs --force.`,
 // the question, and returns its error.
 func (cc *cmdContext) warnAboutCertificate(warnings []string, err error) error {
 	for _, warning := range warnings {
-		_, _ = fmt.Fprintln(cc.app.Stderr, "warning: "+warning)
+		say(cc.app.Stderr, "warning: ", warning)
 	}
 	return err
 }

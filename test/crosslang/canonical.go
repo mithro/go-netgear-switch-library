@@ -50,15 +50,23 @@ func fromJSON(raw json.RawMessage) (any, error) {
 // field that both have and only such rows have. They are left out of every
 // comparison. TestFieldsOnlyInGo fails when Python has one.
 var onlyInGo = map[string][]string{
-	"link_up": {"admin_unknown", "admin_text", "flow_control_active"},
+	"link_up":           {"admin_unknown", "admin_text", "flow_control_active"},
+	"remote_chassis_id": lldpOnlyInGo,
 }
+
+var lldpOnlyInGo = []string{
+	"remote_chassis_id_kind", "remote_port_id_kind", "remote_sys_name_cut", "remote_chassis_id_cut", "remote_port_id_cut",
+	"remote_sys_desc", "remote_capabilities", "remote_capabilities_enabled", "remote_mgmt_addresses",
+}
+
+// lldpJSONOnlyInGo is such a field in a program's JSON. They are the last ones of a
+// neighbour, so the comma before each goes too.
+var lldpJSONOnlyInGo = regexp.MustCompile(`,\s*"(?:` + strings.Join(lldpOnlyInGo, "|") + `)": ?(?:null|true|false|"(?:[^"\\]|\\.)*"|\[[^\]]*\])`)
 
 // jsonLineOnlyInGo is a line of a program's JSON with such a field.
 var jsonLineOnlyInGo = func() *regexp.Regexp {
 	var fields []string
-	for _, f := range onlyInGo {
-		fields = append(fields, f...)
-	}
+	fields = append(fields, onlyInGo["link_up"]...)
 	return regexp.MustCompile(`(?m)^ *"(` + strings.Join(fields, "|") + `)": .*\n`)
 }()
 
@@ -108,6 +116,7 @@ func (f *fake) withoutOnlyGo(text string, python bool) string {
 	if !python {
 		text = f.printCountersAsPython(text)
 	}
+	text = lldpJSONOnlyInGo.ReplaceAllString(text, "")
 	fields := f.readOnlyByGo()
 	if len(fields) == 0 || !strings.Contains(text, "link_up") {
 		return text
