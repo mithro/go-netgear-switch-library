@@ -310,3 +310,19 @@ func TestAWriteDuringTheSaveIsNotSaved(t *testing.T) {
 		t.Errorf("status %s, unsaved %v; want complete with the late write unsaved", got, st.SaveConfig.Unsaved())
 	}
 }
+
+// SnmpFace undoes a rejected multi-varbind SET with Snapshot and Restore; a
+// save in it must be undone too.
+func TestRestoreUndoesASaveRequest(t *testing.T) {
+	st := NewState("gsm7252ps")
+	clock := newSaveClock(st)
+	st.ApplyWrite(snmp.SysName, "changed")
+	view := NewMibView(st)
+	snap := view.SnapshotState()
+	view.ApplyWrite(saveTestOids["gsm7252ps"].save, 1)
+	view.RestoreState(snap)
+	clock.at(time.Minute)
+	if got := st.SaveConfig.StatusNow(); got != model.SaveComplete || st.SaveConfig.Requests != 0 || !st.SaveConfig.Unsaved() {
+		t.Errorf("after Restore: status %s, %+v; want no save", got, st.SaveConfig)
+	}
+}
