@@ -103,8 +103,8 @@ const (
 
 // DialectHasCSRFHash reports whether the pages of dialect carry the CSRF input
 // named "hash". Only the gs305ep and gs105pe dialects do. [Writer.CreateVlan]
-// and [Writer.DeleteVlan] are refused on the other HTML dialects for this
-// reason; the gs728tpp writes XML and needs no token.
+// and [Writer.DeleteVlan] need it there. The gsm7252ps and gs728tpp have writes of
+// their own, without a token; see [VLANWriteRefusal] for the other models.
 //
 // Measured on 2026-08-02: no such input on any write page of a gsm7252ps
 // (10.1.5.22) or a gs110emx (10.1.5.25).
@@ -202,6 +202,10 @@ type HTTPModelSpec struct {
 	PoEBudgetPath string
 	// VlanConfigPath is the page listing the VLANs.
 	VlanConfigPath string
+	// VlanRowsPath is the page that creates and deletes VLANs, where that is a
+	// table with a row for each VLAN. Set for the gsm7252ps only; the gs305ep and
+	// gs105pe use VlanConfigPath for it.
+	VlanRowsPath string
 	// VlanMembershipPath is the page showing the ports of one VLAN. It is empty
 	// for the gs728tpp, where membership is on the PVID page.
 	VlanMembershipPath string
@@ -672,6 +676,8 @@ var gsm7252psSpec = HTTPModelSpec{
 	PoEStatusPath:  fastpathPoEConfig,
 	PoEBudgetPath:  "/poeConfiguration.html",
 	VlanConfigPath: "/vlanStatus.html",
+	// Written on 10.1.5.23 on 2026-12-30, see fastpath_vlan.go.
+	VlanRowsPath: "/vlanConfiguration.html",
 	// LIVE-DISCOVERED 2026-07-30 -- see fastpathVlanMembership.
 	VlanMembershipPath:     fastpathVlanMembership,
 	VlanMembershipPostPath: fastpathVlanMembershipRW,
