@@ -479,6 +479,8 @@ var refusesDryRun = parts{"stderr": "text | nothing", "stdout": "nothing | text"
 
 // cliArgumentDifferences are the command lines the CLIs take differently.
 var cliArgumentDifferences = known(
+	difference{"secret-in-file", parts{"stderr": "nothing | text", "exit": "0 | 2", "stdout": "text | nothing"},
+		"only Go has --community-file, --write-community-file and --http-password-file"},
 	difference{"dry-run/upload_certificate/forced", parts{"stderr": "text | nothing"}, warnsOfName},
 	difference{"dry-run/upload_certificate/not-forced", parts{"stderr": "text | nothing"}, warnsOfName},
 	difference{"dry-run/upload_certificate/bad-key", refusesDryRun, checksFiles},
