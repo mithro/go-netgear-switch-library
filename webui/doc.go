@@ -179,7 +179,8 @@
 // connection does not show whether the switch applied it. For the same reason a POST
 // does not follow a redirect: it is an error that says so, and wraps
 // [model.ErrHTTPAuth] if the redirect leads to the login page. Only the login follows
-// a 301, 302 or 303, with a GET and on the same host. The password is sent once.
+// a 301, 302 or 303, with a GET and on the same host. The password is sent once. A
+// read follows a redirect on the same host only.
 //
 // # Writes
 //

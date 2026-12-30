@@ -117,6 +117,8 @@ func TestLoginRedirects(t *testing.T) {
 			{302, self + ":81/next", false, 0, false},
 			{302, "/far", false, 1, false}, // which goes to another host
 			{302, "/loop", false, 9, false},
+			{302, "https://switch.invalid/port", false, 1, false}, // which goes to another port
+			{307, "/next?Gambit=SECRET", false, 0, false},
 			{302, far + "/next", true, 0, true},
 			{307, "/next", true, 0, true},
 		} {
@@ -151,6 +153,8 @@ func TestLoginRedirects(t *testing.T) {
 					redirect(302, "/loop")
 				case "/far":
 					redirect(302, far+"/next")
+				case "/port":
+					redirect(302, "https://switch.invalid:444/next")
 				case "/down":
 					redirect(302, self+"/next")
 				}
@@ -165,6 +169,9 @@ func TestLoginRedirects(t *testing.T) {
 			}
 			if !c.ok && c.to != "/loop" && !strings.Contains(err.Error(), "not followed") {
 				t.Errorf("%s: %v does not name the redirect", name, err)
+			}
+			if err != nil && strings.Contains(err.Error(), "SECRET") {
+				t.Errorf("%s: the error shows the query: %v", name, err)
 			}
 		}
 	}
@@ -189,5 +196,87 @@ func TestPostRedirectedToTheLoginPageEndsTheSession(t *testing.T) {
 	}
 	if _, err := c.GetPage(ctx, "/x.html"); err != nil || logins != 2 {
 		t.Errorf("then %v after %d logins, want a second login", err, logins)
+	}
+}
+
+// The GS728TPP's login has the password in the URL of a GET.
+func TestXMLLoginIsNotRedirected(t *testing.T) {
+	for _, to := range []string{"/next?t=SECRET", "http://other.invalid/next?t=SECRET", "http://other.invalid/%zz?t=SECRET"} {
+		var sent []string
+		c := webui.NewHTTPClient("switch.invalid", "SECRET", webui.HTTPSpecs["gs728tpp"], webui.WithTransport(roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			sent = append(sent, r.URL.Path)
+			at := "/cs5f72b8e1/"
+			if strings.Contains(r.URL.RawQuery, "action=login") {
+				at = to
+			}
+			return &http.Response{StatusCode: http.StatusFound, Header: http.Header{"Location": {at}}, Body: http.NoBody, Request: r}, nil
+		})))
+		err := c.Login(context.Background())
+		if !errors.Is(err, model.ErrHTTP) || !strings.Contains(err.Error(), "redirect") || strings.Contains(err.Error(), "SECRET") || len(sent) != 2 {
+			t.Errorf("to %q: %v, sent %v", to, err, sent)
+		}
+	}
+}
+
+// A read follows a redirect on the same switch only, and tells no page where it came
+// from: the GS110EMX's session token is in that URL.
+func TestReadIsRedirectedOnTheSwitchOnly(t *testing.T) {
+	const token = "SECRET"
+	for _, c := range []struct {
+		to string
+		ok bool
+	}{
+		{"/next", true},
+		{"https://switch.invalid/next", true},
+		{"http://other.invalid/next", false},
+		{"http://switch.invalid:81/next", false},
+		{"/loop", false},
+		{"http://switch.invalid/%zz?Gambit=" + token, false},
+	} {
+		var after []string
+		client := webui.NewHTTPClient("switch.invalid", "password", webui.HTTPSpecs["gs110emx"], webui.WithTransport(roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			resp := &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Request: r}
+			body := `<input id="rand" value="1">`
+			switch {
+			case r.Method == http.MethodPost:
+				body = `<input type="hidden" name="Gambit" value="` + token + `">`
+			case r.URL.Path == "/x.html", r.URL.Path == "/loop":
+				resp.StatusCode = http.StatusFound
+				resp.Header.Set("Location", c.to)
+			}
+			if r.URL.Path == "/next" || r.URL.Path == "/loop" {
+				after = append(after, r.URL.Host)
+				body = "<html></html>"
+				if from := r.Header.Get("Referer"); strings.Contains(from, token) {
+					t.Errorf("to %q: Referer is %q", c.to, from)
+				}
+			}
+			resp.Body = io.NopCloser(strings.NewReader(body))
+			return resp, nil
+		})))
+		_, err := client.GetPage(context.Background(), "/x.html")
+		if (err == nil) != c.ok || c.ok != (len(after) == 1) || err != nil && (!errors.Is(err, model.ErrHTTP) || strings.Contains(err.Error(), token)) {
+			t.Errorf("to %q: %v, then asked %v", c.to, err, after)
+		}
+	}
+}
+
+// net/http itself refuses an address that it cannot parse, and quotes it.
+func TestPostRedirectedToAnUnreadableAddress(t *testing.T) {
+	posts := 0
+	c := webui.NewHTTPClient("switch.invalid", "password", webui.HTTPSpecs["gsm7252ps"], webui.WithTransport(roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		resp := &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: http.NoBody, Request: r}
+		if r.URL.Path == "/x.html" {
+			posts++
+			resp.StatusCode = http.StatusFound
+			resp.Header.Set("Location", "http://h/%zz?t=SECRET")
+		} else if r.Method == http.MethodPost {
+			resp.Header.Set("Set-Cookie", "SID=abc; Path=/")
+		}
+		return resp, nil
+	})))
+	_, err := c.PostForm(context.Background(), "/x.html", nil)
+	if !errors.Is(err, model.ErrHTTP) || posts != 1 || strings.Contains(err.Error(), "SECRET") || !strings.Contains(err.Error(), "it is not known whether the request was applied") {
+		t.Errorf("%v after %d posts", err, posts)
 	}
 }
