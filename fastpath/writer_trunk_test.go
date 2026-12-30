@@ -142,7 +142,9 @@ func TestDamagedVLANOutputIsNotTrusted(t *testing.T) {
 
 		for _, tc := range []struct {
 			name, list, page90 string
-			want               string // after cannotTell; empty if port 1 is refused as a trunk
+			// After cannotTell, or all of it for a page that is not VLAN 90's, which no
+			// read accepts. Empty if port 1 is refused as a trunk.
+			want string
 		}{
 			{"nothing wrong", list, page(90, trunk, other), ""},
 			{"configured but not current", list, page(90, portRow(spec, 1, "Exclude", "Include", "Tagged"), other), ""},
@@ -165,11 +167,11 @@ func TestDamagedVLANOutputIsNotTrusted(t *testing.T) {
 			{"unknown current state", list, page(90, portRow(spec, 1, "Dynamic", "Autodetect", "Tagged"), other), "the row of port " + spec.Iface(1) + " on the page of VLAN 90 is not understood: "},
 			{"unknown configured state", list, page(90, portRow(spec, 1, "Exclude", "Static", "Tagged"), other), "the row of port " + spec.Iface(1) + " on the page of VLAN 90 is not understood: "},
 			{"cut off row", list, page(90, trunk[:len(trunk)-3], other), "the row of port " + spec.Iface(1) + " on the page of VLAN 90 is not understood: "},
-			{"page of another VLAN", list, page5, "the answer for VLAN 90 is not the page of that VLAN"},
-			{"two pages", list, page(90, excluded, other) + page(90, trunk, other), "the answer for VLAN 90 is not the page of that VLAN"},
-			{"second page glued to a line", list, strings.TrimSuffix(page(90, other), "\n") + strings.TrimPrefix(page5, "\n"), "the answer for VLAN 90 is not the page of that VLAN"},
-			{"second page glued to the ID", list, cutAfter(page(90, trunk), "VLAN ID: 90") + strings.TrimPrefix(page5, "\n"), "the answer for VLAN 90 is not the page of that VLAN"},
-			{"second page glued to the name", list, cutAfter(page(90, trunk), "VLAN Name: ") + strings.TrimPrefix(page5, "\n"), "the answer for VLAN 90 is not the page of that VLAN"},
+			{"page of another VLAN", list, page5, "asked for VLAN 90, but the switch showed VLAN 5"},
+			{"two pages", list, page(90, excluded, other) + page(90, trunk, other), "asked for VLAN 90, but the switch showed VLAN 90 and 90"},
+			{"second page glued to a line", list, strings.TrimSuffix(page(90, other), "\n") + strings.TrimPrefix(page5, "\n"), "asked for VLAN 90, but the switch showed VLAN 90 and 5"},
+			{"second page glued to the ID", list, cutAfter(page(90, trunk), "VLAN ID: 90") + strings.TrimPrefix(page5, "\n"), "asked for VLAN 90, but the switch showed VLAN 90 and 5"},
+			{"second page glued to the name", list, cutAfter(page(90, trunk), "VLAN Name: ") + strings.TrimPrefix(page5, "\n"), "the page of VLAN 90 has 2 name lines, not 1"},
 			{"VLAN not in the list", strings.Replace(list, "90 ", "xx ", 1), page(90, trunk, other), "the VLAN list has 1 VLANs, but its in-use line says \"2\""},
 			{"VLAN twice in the list", strings.Replace(list, "90 ", "5  ", 1), page(90, trunk, other), "the VLAN list has 1 VLANs, but its in-use line says \"2\""},
 			{"blank line in the list", strings.Replace(list, "90 ", "\n90 ", 1), page(90, trunk, other), "the VLAN list has 1 VLANs, but its in-use line says \"2\""},
@@ -189,13 +191,14 @@ func TestDamagedVLANOutputIsNotTrusted(t *testing.T) {
 						spec.PvidCmd:        readCLIFixture(t, "m4300_24x_show_vlan_port_all.txt"),
 					}
 					sess := &scriptedSession{runFn: func(_ context.Context, command string) (string, error) { return answers[command], nil }}
+					wrongPage := strings.HasPrefix(tc.want, "asked for VLAN 90") || strings.HasPrefix(tc.want, "the page of VLAN 90 has")
 					err := write(mustNewWriter(t, sess, m), false)
 					if tc.want == "" {
 						if !errors.Is(err, model.ErrProtectedPort) || !strings.Contains(err.Error(), "tagged in VLANs [90]") {
 							t.Errorf("error = %v, want a refusal", err)
 						}
 					} else if !errors.Is(err, ErrCliCommandRejected) || errors.Is(err, model.ErrProtectedPort) ||
-						!strings.HasPrefix(err.Error(), cannotTell) || !strings.Contains(err.Error(), tc.want) {
+						strings.HasPrefix(err.Error(), cannotTell) == wrongPage || !strings.Contains(err.Error(), tc.want) {
 						t.Errorf("error = %v\nwant    %s... %s", err, cannotTell, tc.want)
 					}
 					if slices.Contains(sess.calls, spec.ConfigureCmd) {
@@ -206,6 +209,12 @@ func TestDamagedVLANOutputIsNotTrusted(t *testing.T) {
 					// after the write may fail.
 					sess.calls = nil
 					err = write(mustNewWriter(t, sess, m), true)
+					if wrongPage {
+						if !errors.Is(err, ErrCliCommandRejected) || !strings.Contains(err.Error(), tc.want) || slices.Contains(sess.calls, spec.ConfigureCmd) {
+							t.Errorf("with force: %v, sent %q, want a refusal", err, sess.calls)
+						}
+						return
+					}
 					if errors.Is(err, model.ErrProtectedPort) || !slices.Contains(sess.calls, spec.SwitchportGeneralCmd) {
 						t.Errorf("with force: %v, sent %q", err, sess.calls)
 					}

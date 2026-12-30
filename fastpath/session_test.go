@@ -855,3 +855,42 @@ func TestAnswersAreReadAsLatin1(t *testing.T) {
 		}
 	}
 }
+
+// One extra prompt before the answer to "interface": "shutdown" then gets the answer
+// to "interface", or a refusal of it, although the switch carried it out.
+func TestALateAnswerIsNotTakenForTheChangeBeingRefused(t *testing.T) {
+	const config, port = "\r\n(M4300) (Config)#", "\r\n(M4300) (Interface 1/0/2)#"
+	for _, tc := range []struct {
+		late  string
+		wrong bool
+		says  string
+	}{
+		{"", true, `not a known answer to this command: "shutdown": interface 1/0/2; the change may have been made, so read the setting back`},
+		{"\r\n% Invalid input detected at '^' marker.", false, "; if this answer came late, the change may have been made, so read the setting back"},
+	} {
+		s := &scriptedReads{reads: []any{"configure" + config, config, "interface 1/0/2" + tc.late + port, "shutdown" + port, "exit" + config}}
+		err := inMode(context.Background(), NewShellDriver(s, ShellDriverConfig{}), []string{"configure", "interface 1/0/2"}, []string{"shutdown"}, "exit")
+		if !errors.Is(err, ErrCliCommandRejected) || errors.Is(err, ErrCliWrongAnswer) != tc.wrong || !strings.Contains(err.Error(), tc.says) {
+			t.Errorf("late %q: %v, want %q", tc.late, err, tc.says)
+		}
+	}
+}
+
+// A refusal before anything that changes a setting says no more than that.
+func TestARefusalStaysReadable(t *testing.T) {
+	const refusal = "% Invalid input detected at '^' marker."
+	for refused, want := range map[string]string{
+		"interface 1/0/2": `fastpath: cli command rejected: "interface 1/0/2": ` + refusal,
+		"shutdown":        `fastpath: cli command rejected: "shutdown": ` + refusal + "; if this answer came late, the change may have been made, so read the setting back",
+	} {
+		sess := &scriptedSession{runFn: func(_ context.Context, command string) (string, error) {
+			if command == refused {
+				return refusal, nil
+			}
+			return "", nil
+		}}
+		if err := inMode(context.Background(), sess, []string{"configure", "interface 1/0/2"}, []string{"shutdown"}, "exit"); err == nil || err.Error() != want {
+			t.Errorf("%q refused: %v, want %q", refused, err, want)
+		}
+	}
+}

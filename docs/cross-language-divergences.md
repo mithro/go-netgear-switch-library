@@ -541,6 +541,35 @@ Each is a bug Python main (`d4e885d`) still has.
     `cmd/gngsw-mcp/doc.go`. Python
     installs no handler for either command, so a signal can leave a PoE port off.
 
+## Pages that show another item (December 2026)
+
+A command line that has got out of step gives the answer to an earlier command. Go
+refuses, with `ErrCliWrongAnswer` (also an `ErrCliCommandRejected`), a page that
+names another item than the one asked for, or none; Python takes it (`cli_read.py`
+get_vlans, `cli_write.py` set_port_description).
+
+- `show vlan <id>`: the page must name that VLAN and no other, and have one name
+  line. All reads of VLANs use it, and so do the checks around a write. ASSUMED for
+  the S3300, whose page was never captured. Python reports the VLAN under the
+  number on the page, with the name from the list.
+- `show port description <port>`: its `Interface` line must have that port. ASSUMED
+  for the M4300s and the S3300: only the GSM7252PS's output was seen.
+- Every table must have the header of its command, and the lists of ports, PVIDs and
+  VLANs at least one row. Python gives an empty list for another command's page, and
+  for a MAC, LLDP or collector table that is missing. Go refuses that as well, since
+  every capture has the header. No capture shows a MAC or LLDP table without rows.
+- After such an answer Go closes its session and opens a new one for the next
+  operation. It repeats nothing. Python goes on with the same session.
+- A configuration command answered with text that is not a known refusal counts as such
+  an answer too: a late echo of `interface 1/0/2` does not mean that `shutdown` was
+  refused. Once a command that changes something was sent, Go's error says to read the
+  setting back, even after a refusal, which can be late as well. Python calls all of
+  these rejected commands.
+- A stray prompt between two rows of a table is not noticed by either library. The rows
+  before it look like a whole table, and to wait for more would slow every command.
+- `show interface ethernet <port>` names no port in any capture, so neither library
+  can notice counters of another port. No other command names an item.
+
 ## Numbers out of range (December 2026)
 
 Python main (`d4e885d`) checks none of these.
@@ -574,10 +603,12 @@ Python main (`8128311`) does not have this.
    - On the S3300 the column is Disable for all 52 ports, also for the uplinks, whose
      mode was never read. So every port that is tagged in a VLAN is refused there.
    - Output that could hide a tagged VLAN is refused as well, with
-     `ErrCliCommandRejected`: every `show vlan <id>` page must be of the VLAN asked
-     for and have exactly one row for the port, with only the captured words, and the
-     list must have as many VLANs as its "VLAN Entries Currently in Use" line says.
-     Only the guard checks this; reading VLANs skips such rows, as in Python.
+     `ErrCliCommandRejected`: every `show vlan <id>` page must have exactly one row
+     for the port, with only the captured words, and the list must have as many VLANs
+     as its "VLAN Entries Currently in Use" line says. A page of another VLAN is
+     refused by every read, so also with force.
+     Reading VLANs checks only the VLAN's number and that there is one name line, and
+     skips such rows, as in Python.
      Without that line the number is not compared. All three captures have it, but
      Python's fake does not print it.
    - ASSUMED: that a stack names its ports `1/0/1`, `2/0/1` and so on in these

@@ -52,7 +52,8 @@ func unsupportedReadOp(modelKey, op string) error {
 //
 // Errors from the session are returned unchanged. If the switch refuses a
 // command or its output is not what the command is known to print, the error
-// wraps [ErrCliCommandRejected] and quotes the switch.
+// wraps [ErrCliCommandRejected] and quotes the switch. If it is not a refusal, the
+// error also wraps [ErrCliWrongAnswer], and the session should be replaced.
 type Reader struct {
 	session Session
 	spec    *CliModelSpec
@@ -71,10 +72,6 @@ func NewReader(session Session, m *model.SwitchModel) (*Reader, error) {
 	return &Reader{session: session, spec: spec, model: m}, nil
 }
 
-// notRefused is what show expects of a table that may have no rows. No capture
-// shows what a switch then prints, so a missing table is not taken as a refusal.
-func notRefused(text string) bool { return !rejectionRE.MatchString(text) }
-
 // show runs a read command and returns its output, which must have the shape
 // this package parses. What does not is most likely a refusal such as "% Invalid
 // input", and must not be read as a switch that has nothing to report. The
@@ -85,16 +82,60 @@ func (r *Reader) show(ctx context.Context, command string, expected func(text st
 		return "", err
 	}
 	if !expected(text) {
-		return "", errCliCommand("%q did not return the expected output; the switch said: %q", command, truncateWords(text, 200))
+		return "", errAnswer(text, "%q did not return the expected output; the switch said: %q", command, truncateWords(text, 200))
 	}
 	return text, nil
 }
 
-// hasTable reports whether text has a table, with or without rows: every
-// captured one has a "-----" line under its header.
-func hasTable(text string) bool {
-	_, ok := findAfterAndRuler(splitLines(text), "")
-	return ok
+// hasColumns returns a check for a table, with or without rows, whose header names
+// all of columns. The names are those that no table of another command has together,
+// and that every capture spells alike.
+func hasColumns(columns ...string) func(text string) bool {
+	return func(text string) bool {
+		names := headerColumns(text, "")
+		return !slices.ContainsFunc(columns, func(c string) bool { return !slices.Contains(names, c) })
+	}
+}
+
+// The tables that show expects. Every switch has ports and VLAN 1, so a list
+// without any is refused too. The MAC and LLDP tables have rows in every capture,
+// the switch's own address and all its ports; ASSUMED: that they print their header
+// also when they have none. "show logging hosts" was seen to do so.
+var (
+	hasPortColumns     = hasColumns("Intf", "Type")
+	hasPVIDColumns     = hasColumns("Interface", "GVRP")
+	hasVLANListColumns = hasColumns("VLAN ID", "VLAN Name")
+	isVLANPage         = hasColumns("Interface", "Current", "Configured", "Tagging")
+	isMACTable         = hasColumns("MAC Address", "IfIndex")
+	isLLDPTable        = hasColumns("RemID", "Chassis ID")
+	isSyslogHosts      = hasColumns("Index", "IP Address/Hostname")
+)
+
+func isPortTable(text string) bool { return hasPortColumns(text) && len(parsePortStatus(text)) > 0 }
+
+func isPVIDTable(text string) bool { return hasPVIDColumns(text) && len(parsePVIDs(text)) > 0 }
+
+func isVLANList(text string) bool { return hasVLANListColumns(text) && len(parseVLANBrief(text)) > 0 }
+
+// isLogging looks for the lines that parseSyslog needs.
+func isLogging(text string) bool {
+	fields := colonFields(text)
+	_, hasEnabled := fields["Syslog Logging"]
+	_, hasPort := fields["Logging Client Local Port"]
+	return hasEnabled && hasPort
+}
+
+// isUserTable looks for a part of the first column's name, which has two header
+// lines. No output of "show users" was saved, only quoted in the Python library.
+func isUserTable(text string) bool {
+	names := headerColumns(text, "")
+	return len(names) > 1 && strings.Contains(names[0], "User Name")
+}
+
+// isEnvironment looks for the title of the first table, since the title runs into
+// the header.
+func isEnvironment(text string) bool {
+	return len(headerColumns(text, "Temperature Sensors:")) > 0
 }
 
 // hasLabel returns a check for a "Label..... value" line with one of labels. A
@@ -116,7 +157,7 @@ func hasLabel(labels ...string) func(text string) bool {
 // SpeedConfig and FlowControl are settings and are reported either way.
 // Description is always nil, because this command does not show it.
 func (r *Reader) GetPorts(ctx context.Context) ([]model.PortStatus, error) {
-	text, err := r.show(ctx, r.spec.PortStatusCmd, hasTable)
+	text, err := r.show(ctx, r.spec.PortStatusCmd, isPortTable)
 	if err != nil {
 		return nil, err
 	}
@@ -130,6 +171,8 @@ func (r *Reader) GetPorts(ctx context.Context) ([]model.PortStatus, error) {
 //
 // RxPackets and TxPackets count unicast packets only. A counter the switch does
 // not show is nil. If a command fails, the counters already read are discarded.
+// The switch does not say which port its counters belong to, so an answer that
+// belongs to another port cannot be noticed.
 func (r *Reader) GetStats(ctx context.Context) ([]model.PortStats, error) {
 	ports, err := r.GetPorts(ctx)
 	if err != nil {
@@ -150,7 +193,8 @@ func (r *Reader) GetStats(ctx context.Context) ([]model.PortStats, error) {
 
 // GetVLANs returns all VLANs with their names and member ports. It sends one
 // command to list the VLANs and one more for each. Membership is the current
-// state, and only physical ports are listed, not link aggregation groups.
+// state, and only physical ports are listed, not link aggregation groups. It
+// fails if the switch answers with another VLAN than the one asked for.
 func (r *Reader) GetVLANs(ctx context.Context) ([]model.VLANInfo, error) {
 	vlans, _, err := r.readVLANs(ctx)
 	return vlans, err
@@ -159,7 +203,7 @@ func (r *Reader) GetVLANs(ctx context.Context) ([]model.VLANInfo, error) {
 // GetVLAN is [Reader.GetVLANs] for one VLAN, with two commands. It returns nil if
 // the switch does not have the VLAN, and an error if it shows another one.
 func (r *Reader) GetVLAN(ctx context.Context, vlan int) (*model.VLANInfo, error) {
-	brief, err := r.show(ctx, r.spec.VlanBriefCmd, hasTable)
+	brief, err := r.show(ctx, r.spec.VlanBriefCmd, isVLANList)
 	if err != nil {
 		return nil, err
 	}
@@ -172,18 +216,23 @@ func (r *Reader) GetVLAN(ctx context.Context, vlan int) (*model.VLANInfo, error)
 			return nil, err
 		}
 		info := parseVLANDetail(detail, &row.name)
-		if info.VlanID != vlan {
-			return nil, errCliCommand("asked for VLAN %d, but the switch showed VLAN %d", vlan, info.VlanID)
-		}
 		return &info, nil
 	}
 	return nil, nil
 }
 
+// showVLAN returns the page of vlan, and an error if the switch shows another one.
 func (r *Reader) showVLAN(ctx context.Context, vlan int) (string, error) {
-	return r.show(ctx, r.spec.VlanDetail(vlan), func(text string) bool {
-		return vlanHeaderRE.MatchString(text) && hasTable(text)
+	text, err := r.show(ctx, r.spec.VlanDetail(vlan), func(text string) bool {
+		return vlanHeaderRE.MatchString(text) && isVLANPage(text)
 	})
+	if err != nil {
+		return "", err
+	}
+	if err := checkVLANPage(text, vlan); err != nil {
+		return "", err
+	}
+	return text, nil
 }
 
 // vlanOutput is the switch's own text behind a VLAN table. The parsers skip what
@@ -202,7 +251,7 @@ type vlanPage struct {
 // readVLANs is GetVLANs that also returns the text.
 func (r *Reader) readVLANs(ctx context.Context) ([]model.VLANInfo, vlanOutput, error) {
 	var output vlanOutput
-	briefText, err := r.show(ctx, r.spec.VlanBriefCmd, hasTable)
+	briefText, err := r.show(ctx, r.spec.VlanBriefCmd, isVLANList)
 	if err != nil {
 		return nil, output, err
 	}
@@ -223,7 +272,7 @@ func (r *Reader) readVLANs(ctx context.Context) ([]model.VLANInfo, vlanOutput, e
 
 // GetPVIDs returns the configured PVID of each physical port, with one command.
 func (r *Reader) GetPVIDs(ctx context.Context) ([]model.Pvid, error) {
-	text, err := r.show(ctx, r.spec.PvidCmd, hasTable)
+	text, err := r.show(ctx, r.spec.PvidCmd, isPVIDTable)
 	if err != nil {
 		return nil, err
 	}
@@ -233,8 +282,7 @@ func (r *Reader) GetPVIDs(ctx context.Context) ([]model.Pvid, error) {
 // GetMACs returns the MAC address table, with one command. Port is the switch's
 // interface index. That equals the port number for physical ports; higher
 // values are link aggregation groups and the switch's own CPU. Addresses are in
-// upper case. Output that is neither an address table nor a known error message
-// gives an empty result.
+// upper case. Output without the table's header is an error.
 //
 // A model without a MAC table would give an error wrapping
 // [model.ErrUnsupportedCapability]; all models with a command line have one.
@@ -242,7 +290,7 @@ func (r *Reader) GetMACs(ctx context.Context) ([]model.MacEntry, error) {
 	if !r.model.HasMACTable() {
 		return nil, unsupportedReadOp(r.model.Key, "a MAC/FDB table")
 	}
-	text, err := r.show(ctx, r.spec.MacTableCmd, notRefused)
+	text, err := r.show(ctx, r.spec.MacTableCmd, isMACTable)
 	if err != nil {
 		return nil, err
 	}
@@ -251,10 +299,9 @@ func (r *Reader) GetMACs(ctx context.Context) ([]model.MacEntry, error) {
 
 // GetLLDP returns the LLDP neighbours seen on physical ports, with one command.
 // RemotePortDesc is always nil, because this command does not show it; SNMP
-// does. Output that is neither a neighbour table nor a known error message
-// gives an empty result.
+// does. Output without the table's header is an error.
 func (r *Reader) GetLLDP(ctx context.Context) ([]model.LLDPNeighbor, error) {
-	text, err := r.show(ctx, r.spec.LldpCmd, notRefused)
+	text, err := r.show(ctx, r.spec.LldpCmd, isLLDPTable)
 	if err != nil {
 		return nil, err
 	}
@@ -266,7 +313,7 @@ func (r *Reader) GetLLDP(ctx context.Context) ([]model.LLDPNeighbor, error) {
 // switch calls it operational and 0 otherwise. A fan without a speed reading is
 // left out.
 func (r *Reader) GetSensors(ctx context.Context) ([]model.Sensor, error) {
-	text, err := r.show(ctx, r.spec.EnvironmentCmd, hasTable)
+	text, err := r.show(ctx, r.spec.EnvironmentCmd, isEnvironment)
 	if err != nil {
 		return nil, err
 	}
@@ -289,7 +336,7 @@ func (r *Reader) GetMgmtIP(ctx context.Context) (model.MgmtIPConfig, error) {
 // "Read/Write"). Privileged is the normalised form, nil if the wording is not
 // known.
 func (r *Reader) GetUsers(ctx context.Context) ([]model.SwitchUser, error) {
-	text, err := r.show(ctx, r.spec.UsersCmd, hasTable)
+	text, err := r.show(ctx, r.spec.UsersCmd, isUserTable)
 	if err != nil {
 		return nil, err
 	}
@@ -332,11 +379,11 @@ func (r *Reader) GetHostname(ctx context.Context) (string, error) {
 // Unrecognised "show logging" output gives an error wrapping
 // [ErrCliCommandRejected]; an unknown severity word is an error too.
 func (r *Reader) GetSyslog(ctx context.Context) (model.SyslogConfig, error) {
-	loggingText, err := r.session.Run(ctx, r.spec.LoggingCmd)
+	loggingText, err := r.show(ctx, r.spec.LoggingCmd, isLogging)
 	if err != nil {
 		return model.SyslogConfig{}, err
 	}
-	hostsText, err := r.show(ctx, r.spec.LoggingHostsCmd, notRefused)
+	hostsText, err := r.show(ctx, r.spec.LoggingHostsCmd, isSyslogHosts)
 	if err != nil {
 		return model.SyslogConfig{}, err
 	}

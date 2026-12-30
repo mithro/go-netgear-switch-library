@@ -259,20 +259,24 @@ func TestReaderGetStatsGSM7228PSUplinkIface(t *testing.T) {
 // OVERRIDING the detail page's own name.
 // ---------------------------------------------------------------------
 
+// asPageOf returns a captured page with the VLAN number of command.
+func asPageOf(page, command string) string {
+	return vlanHeaderRE.ReplaceAllString(page, "VLAN ID: "+command[strings.LastIndex(command, " ")+1:])
+}
+
 func TestReaderGetVLANs(t *testing.T) {
 	m := mustGetModel(t, "gsm7252ps")
 	briefText := readCLIFixture(t, "gsm7252ps_show_vlan_brief.txt")
 	// Only one real per-VLAN detail capture exists for gsm7252ps (VLAN 90);
-	// reused as the canned response for every "show vlan <id>" command --
-	// see the file-level doc comment for why that's still a real fixture,
-	// not hand-crafted text.
+	// reused for every "show vlan <id>" command, with the number that was
+	// asked for.
 	detailText := readCLIFixture(t, "gsm7252ps_show_vlan_90.txt")
 	session := &fakeCliSession{
 		respond: func(command string) (string, error) {
 			if command == "show vlan brief" {
 				return briefText, nil
 			}
-			return detailText, nil
+			return asPageOf(detailText, command), nil
 		},
 	}
 	r := mustNewReader(t, session, m)
@@ -291,7 +295,7 @@ func TestReaderGetVLANs(t *testing.T) {
 	for _, row := range brief {
 		wantCmds = append(wantCmds, r.spec.VlanDetail(row.vlan))
 		name := row.name
-		want = append(want, parseVLANDetail(detailText, &name))
+		want = append(want, parseVLANDetail(asPageOf(detailText, r.spec.VlanDetail(row.vlan)), &name))
 	}
 
 	if !reflect.DeepEqual(got, want) {
@@ -315,7 +319,7 @@ func TestReaderGetVLANsM4300Rename(t *testing.T) {
 			if command == "show vlan" {
 				return briefText, nil
 			}
-			return detailText, nil
+			return asPageOf(detailText, command), nil
 		},
 	}
 	r := mustNewReader(t, session, m)
@@ -333,7 +337,7 @@ func TestReaderGetVLANsM4300Rename(t *testing.T) {
 	for _, row := range brief {
 		wantCmds = append(wantCmds, r.spec.VlanDetail(row.vlan))
 		name := row.name
-		want = append(want, parseVLANDetail(detailText, &name))
+		want = append(want, parseVLANDetail(asPageOf(detailText, r.spec.VlanDetail(row.vlan)), &name))
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("GetVLANs() = %+v, want %+v", got, want)
@@ -822,31 +826,68 @@ func TestReadsReportARefusedCommand(t *testing.T) {
 			return good[command], nil
 		}}
 		err := tc.read(mustNewReader(t, session, m))
-		if !errors.Is(err, ErrCliCommandRejected) || !strings.Contains(err.Error(), "Invalid input") {
+		if !errors.Is(err, ErrCliCommandRejected) || errors.Is(err, ErrCliWrongAnswer) || !strings.Contains(err.Error(), "Invalid input") {
 			t.Errorf("%q refused: err = %v, want ErrCliCommandRejected with the switch's words", tc.refused, err)
 		}
 	}
 }
 
-// No capture shows what these commands print when there is nothing to list, so
-// output without a table is an empty answer, not a refusal.
-func TestReadsAcceptAMissingTableThatMayBeEmpty(t *testing.T) {
+// Every capture has these tables, so an answer without one is not an empty table.
+func TestReadsRefuseAMissingTable(t *testing.T) {
 	ctx := context.Background()
-	r := mustNewReader(t, &fakeCliSession{respond: func(string) (string, error) { return "", nil }}, mustGetModel(t, "gsm7252ps"))
-	for name, read := range map[string]func() (int, error){
-		"MACs": func() (int, error) { v, err := r.GetMACs(ctx); return len(v), err },
-		"LLDP": func() (int, error) { v, err := r.GetLLDP(ctx); return len(v), err },
-	} {
-		if n, err := read(); n != 0 || err != nil {
-			t.Errorf("%s = %d rows, %v; want none and no error", name, n, err)
+	for _, answer := range []string{"", "Nothing to show."} {
+		r := mustNewReader(t, &fakeCliSession{respond: func(string) (string, error) { return answer, nil }}, mustGetModel(t, "gsm7252ps"))
+		for name, read := range map[string]func() error{
+			"MACs":    func() error { _, err := r.GetMACs(ctx); return err },
+			"LLDP":    func() error { _, err := r.GetLLDP(ctx); return err },
+			"users":   func() error { _, err := r.GetUsers(ctx); return err },
+			"sensors": func() error { _, err := r.GetSensors(ctx); return err },
+			"PVIDs":   func() error { _, err := r.GetPVIDs(ctx); return err },
+			"VLANs":   func() error { _, err := r.GetVLANs(ctx); return err },
+			"ports":   func() error { _, err := r.GetPorts(ctx); return err },
+		} {
+			if err := read(); !errors.Is(err, ErrCliWrongAnswer) || !errors.Is(err, ErrCliCommandRejected) {
+				t.Errorf("%s with the answer %q: %v, want ErrCliWrongAnswer", name, answer, err)
+			}
 		}
 	}
-	// A switch one can log in to has a user, and every capture of "show
-	// environment" has its tables.
-	if _, err := r.GetUsers(ctx); !errors.Is(err, ErrCliCommandRejected) {
-		t.Errorf("GetUsers without a table = %v, want an error", err)
+}
+
+// Every switch has ports and VLAN 1, so these lists cannot be empty.
+func TestReadsRefuseAListWithoutRows(t *testing.T) {
+	ctx := context.Background()
+	for file, read := range map[string]func(*Reader) error{
+		"show_port_all":      func(r *Reader) error { _, err := r.GetPorts(ctx); return err },
+		"show_vlan_brief":    func(r *Reader) error { _, err := r.GetVLANs(ctx); return err },
+		"show_vlan_port_all": func(r *Reader) error { _, err := r.GetPVIDs(ctx); return err },
+	} {
+		text := readCLIFixture(t, "gsm7252ps_"+file+".txt")
+		lines := splitLines(text)
+		ruler, _ := findAfterAndRuler(lines, "")
+		text = strings.Join(lines[:ruler+1], "\n")
+		r := mustNewReader(t, &fakeCliSession{respond: func(string) (string, error) { return text, nil }}, mustGetModel(t, "gsm7252ps"))
+		if err := read(r); !errors.Is(err, ErrCliWrongAnswer) {
+			t.Errorf("%s without rows: %v, want ErrCliWrongAnswer", file, err)
+		}
 	}
-	if _, err := r.GetSensors(ctx); !errors.Is(err, ErrCliCommandRejected) {
-		t.Errorf("GetSensors without a table = %v, want an error", err)
+}
+
+func TestPortDescriptionIsOfThePortAsked(t *testing.T) {
+	const page = "Interface....... 1/0/1\nifIndex......... 1\nDescription..... text\n"
+	if got, err := parsePortDescription(page, "1/0/1"); err != nil || *got != "text" {
+		t.Errorf("description = %v, %v", got, err)
+	}
+	for name, tt := range map[string]struct{ page, says string }{
+		"no Interface line":   {strings.Replace(page, "Interface....... 1/0/1\n", "", 1), "the answer names no port"},
+		"another port":        {strings.Replace(page, "1/0/1", "1/0/11", 1), `showed port "1/0/11"`},
+		"another unit":        {strings.Replace(page, "1/0/1", "2/0/1", 1), `showed port "2/0/1"`},
+		"no Description line": {"Interface....... 1/0/1\n", "no 'Description' field"},
+	} {
+		if _, err := parsePortDescription(tt.page, "1/0/1"); !errors.Is(err, ErrCliWrongAnswer) || !strings.Contains(err.Error(), tt.says) {
+			t.Errorf("%s: %v, want %q", name, err, tt.says)
+		}
+	}
+	if _, err := parsePortDescription("% Invalid input", "1/0/1"); !errors.Is(err, ErrCliCommandRejected) || errors.Is(err, ErrCliWrongAnswer) {
+		t.Errorf("a refusal: %v, want only ErrCliCommandRejected", err)
 	}
 }

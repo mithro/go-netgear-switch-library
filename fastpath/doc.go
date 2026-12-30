@@ -138,7 +138,10 @@
 // # Writing
 //
 // An accepted configuration command prints nothing, so any output is treated as
-// a rejection and returned in an error wrapping [ErrCliCommandRejected].
+// a rejection and returned in an error wrapping [ErrCliCommandRejected]. Text that
+// is not a known refusal also wraps [ErrCliWrongAnswer]: it may be the late answer to
+// an earlier command. Even a refusal can be late, so after a command that changes
+// something the error says to read the setting back.
 // Configuration modes are left again even when a command fails. After the
 // change, the value is read back; a mismatch is a
 // [*model.WriteVerificationError]. [DeployCertificateSCP] checks that HTTPS is
