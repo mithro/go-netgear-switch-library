@@ -58,7 +58,8 @@
 // [GetVendorOids]. The gs728tpp has no vendor subtree. There GetSensors lists
 // the fans and power supplies from ENTITY-MIB without values, the delivered PoE
 // power is nil, and GetSyslog, GetEventLog, SetSyslogEnabled,
-// RemoveSyslogCollector, SetMgmtIP and SaveConfig are refused.
+// RemoveSyslogCollector, SetMgmtIP, SaveConfig and the operations on communities are
+// refused.
 //
 // A model's sysObjectID is a product identifier, not the root of its vendor
 // data. The S3300 reports 4526.100.10.19 while its data is under 4526.11.
@@ -74,7 +75,14 @@
 //   - gs728tpp: the vendor operations listed above, and CreateVlan, because its
 //     agent refuses to create a VLAN row
 //   - every model except gsm7252ps and gsm7228ps: GetEventLog, SaveConfig
+//   - m7300 and xs748t: GetSNMPAccess and the writes of communities
 //   - every model except m4300-24x: SetMgmtIP
+//
+// # Communities
+//
+// [Reader.GetSNMPAccess] and the Writer's AddSNMPCommunity, ChangeSNMPCommunity and
+// RemoveSNMPCommunity follow the text of NETGEAR's MIB; nobody has used that table on a
+// real switch. The names of communities are secrets, and no error contains one.
 //
 // # Writes
 //

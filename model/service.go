@@ -35,7 +35,7 @@ func (s Service) CheckSwitchable() error {
 	}
 	if s == ServiceSNMP {
 		return fmt.Errorf("the SNMP commands in NETGEAR's manuals for the M4300 (12.0.15) and GSM7252PS (10.0) "+
-			"have none that turns SNMP on or off, only settings for who may use it, which this library cannot change yet: %w",
+			"have none that turns SNMP on or off, only settings for who may use it: see add_snmp_community, change_snmp_community and remove_snmp_community: %w",
 			ErrUnsupportedCapability)
 	}
 	return fmt.Errorf("unknown service %q: it must be one of %s: %w", string(s), strings.Join(names, ", "), ErrConfig)

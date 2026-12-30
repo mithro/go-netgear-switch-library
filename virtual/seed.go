@@ -617,6 +617,10 @@ func SeedGSM7228PS() *State {
 
 	s.EventLog = s3300EventLog.clone()
 
+	// The real switch has one SNMPv3 user. Its name and methods were not kept, so these
+	// are made up.
+	s.SNMPv3Users = []SNMPv3UserSim{{Name: "test-v3", AuthProtocol: 2, PrivProtocol: 1}}
+
 	return s
 }
 

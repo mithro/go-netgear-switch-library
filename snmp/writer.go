@@ -51,6 +51,7 @@ type Writer struct {
 	model          *model.SwitchModel
 	protectedPorts map[int]bool
 	reader         *Reader
+	readsWith      func(name model.SNMPCommunityName) *bool // see WithReadCommunity
 
 	// clock/sleep are the injectable time seam CyclePoE/ClearPoEFault's
 	// poll loops use (see writer_cycle.go's WithClock); they default to

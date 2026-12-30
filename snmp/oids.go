@@ -312,6 +312,13 @@ type VendorOids struct {
 	EventLogTime string
 	// EventLogMessage is the column of event messages.
 	EventLogMessage string
+	// CommunityCreate is the scalar that adds an SNMP community when its name is
+	// written to it (agentSnmpCommunityCreate). This and the next are from NETGEAR's MIB
+	// and have not been read on a real switch.
+	CommunityCreate string
+	// CommunityTable is the table of the SNMP communities
+	// (agentSnmpCommunityConfigTable). It holds their names, which are secrets.
+	CommunityTable string
 	// MgmtWriteAddrUnverified is where [Writer.SetMgmtIP] writes the address.
 	// It is a placeholder, not confirmed on a real switch.
 	MgmtWriteAddrUnverified string
@@ -343,6 +350,8 @@ func vendorOidsFor(base string) VendorOids {
 		EventLogTotal:              base + ".1.1.2.1.0",
 		EventLogTime:               base + ".1.1.2.4.1.2",
 		EventLogMessage:            base + ".1.1.2.4.1.3",
+		CommunityCreate:            base + ".1.2.6.1.0",
+		CommunityTable:             base + ".1.2.6.2",
 		MgmtWriteAddrUnverified:    base + ".98.1",
 		MgmtWriteNetmaskUnverified: base + ".98.2",
 		MgmtWriteGatewayUnverified: base + ".98.3",
