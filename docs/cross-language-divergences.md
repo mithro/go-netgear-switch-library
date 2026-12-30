@@ -213,7 +213,7 @@ These are deliberate, not gaps to close here.
 Python main (`2b56b7d`) still behaves the other way in each of these.
 
 1. **VLAN ids and ports are checked before anything is sent**
-   (`checkVLANID`/`checkPort` in `nsdp/writer.go` and `snmp/writer.go`): Go
+   (`model.CheckVLANID`, and `checkPort` in `nsdp/writer.go` and `snmp/writer.go`): Go
    refuses ids outside 1-4094 and ports above the registry's port count. That
    count is an upper bound: it is 28 for the M4300-24X, which has 24 ports, so
    25-28 are not caught. A LAG's interface number is refused too.
@@ -380,6 +380,20 @@ Each is a bug Python main still has; the file and line are at `2b56b7d`.
     waits up to 75 s. Python
     installs no handler for either command (`cli/main.py:1112`,
     `mcp/server.py:1022`), so a signal can leave a PoE port off.
+
+## Numbers out of range (December 2026)
+
+Python main (`8128311`) checks none of these.
+
+1. **The web UI and command-line writers refuse a VLAN id outside 1-4094 before
+   sending anything**, as SNMP and NSDP do (`model.CheckVLANID`). Python sends it
+   (`cli_write.py:294`, `http_write.py:1088`), or reads the VLAN table and says
+   that the VLAN does not exist. The GS728TPP's own page allows PVID 4095; both
+   libraries refuse it, as the switch does not list such a VLAN. It allows no VLAN
+   4094, which is left to the switch to refuse.
+2. **The command-line writer also refuses** a port outside 1 to the registry's port
+   count, a syslog port outside 1-65535 and a forced speed below 1
+   (`fastpath/writer.go`).
 
 ## Saving the configuration (December 2026)
 

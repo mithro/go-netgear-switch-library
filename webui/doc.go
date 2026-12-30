@@ -183,6 +183,9 @@
 // accepted it. An accepted change has probably been made. In both cases read the
 // setting again before repeating the write.
 //
+// A VLAN ID outside 1 to 4094 gives an error wrapping [model.ErrHTTP], and
+// nothing is sent.
+//
 // Pages are checked before they are used for a write. A port that is not on the
 // page gives an error wrapping [model.ErrConfig], and a page for another VLAN, or
 // with a state this package does not know, one wrapping

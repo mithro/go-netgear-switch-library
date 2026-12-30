@@ -303,8 +303,9 @@ func vlanDeleteBody(vlan int) string {
 // side already parses PVIDs and per-port membership out of (see
 // ParseGoAheadPVIDs/ParseGoAheadPortVlanMembership, parse_goahead.go). The
 // page's own validation allows 1-4093 or 4095, and rejects 4094 explicitly
-// (PortPVID.Apply) -- not enforced here; the switch's own statusCode is
-// what a caller sees.
+// (PortPVID.Apply) -- not enforced here. SetPVID refuses 4095, as it does any
+// VLAN the switch does not have; for 4094 the caller sees the switch's own
+// statusCode.
 func pvidBody(portName string, vlan int) string {
 	entry := goaheadWrapped("Interface", []keyValue{
 		{"interfaceName", portName},

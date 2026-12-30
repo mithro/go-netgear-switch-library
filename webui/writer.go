@@ -980,6 +980,9 @@ func (w *Writer) SetPVID(ctx context.Context, port, vlan int, force bool) error 
 	if reason := PVIDWriteRefusal(w.spec); reason != "" {
 		return fmt.Errorf("%s: %w", reason, model.ErrUnsupportedCapability)
 	}
+	if err := model.CheckVLANID(vlan, model.ErrHTTP); err != nil {
+		return err
+	}
 	if err := w.guard(port, force); err != nil {
 		return err
 	}
@@ -1113,6 +1116,9 @@ func (w *Writer) setGoAheadPVID(ctx context.Context, path string, port, vlan int
 // VLAN, or one that does not say which VLAN it shows, the error wraps
 // [model.ErrHTTPUnexpectedPage] and nothing is changed.
 func (w *Writer) SetVlanMembership(ctx context.Context, vlanID, port int, mode model.VlanMode, force bool) error {
+	if err := model.CheckVLANID(vlanID, model.ErrHTTP); err != nil {
+		return err
+	}
 	if err := w.guard(port, force); err != nil {
 		return err
 	}
@@ -1355,6 +1361,9 @@ func (w *Writer) readFastpathMembership(ctx context.Context, vlan int, getPath, 
 // CreateVlan creates a VLAN. Supported by gs305ep, gs105pe and gs728tpp. name
 // is used by the gs728tpp only, since the others have no field for it.
 func (w *Writer) CreateVlan(ctx context.Context, vlanID int, name string) error {
+	if err := model.CheckVLANID(vlanID, model.ErrHTTP); err != nil {
+		return err
+	}
 	if isGoAheadDialect(w.spec) {
 		return w.goaheadCreateVlan(ctx, vlanID, name)
 	}
@@ -1401,6 +1410,9 @@ func (w *Writer) CreateVlan(ctx context.Context, vlanID int, name string) error 
 // wrapping [model.ErrHTTPUnexpectedPage].
 func (w *Writer) DeleteVlan(ctx context.Context, vlanID int, force bool) error {
 	_ = force
+	if err := model.CheckVLANID(vlanID, model.ErrHTTP); err != nil {
+		return err
+	}
 	if isGoAheadDialect(w.spec) {
 		return w.goaheadDeleteVlan(ctx, vlanID)
 	}
