@@ -72,6 +72,12 @@ func (f *accessFake) dial(community string) *snmp.GoSNMPClient {
 	return snmp.NewGoSNMPClient(fmt.Sprintf("%s:%d", f.Host, f.SnmpPort), community, snmp.WithTimeout(400*time.Millisecond), snmp.WithRetries(0))
 }
 
+func (f *accessFake) unsaved() bool {
+	f.State.LockState()
+	defer f.State.UnlockState()
+	return f.State.Unsaved()
+}
+
 func (f *accessFake) list() []SNMPCommunitySim {
 	f.State.LockState()
 	defer f.State.UnlockState()
@@ -138,7 +144,7 @@ func TestSNMPAccessOnEveryModel(t *testing.T) {
 			if all := strings.Join(added.Warnings, "\n"); !strings.Contains(all, "open to every address") || !strings.Contains(all, "without encryption") || !strings.Contains(all, "not saved") {
 				t.Errorf("add warns %q", all)
 			}
-			if !f.State.Unsaved() {
+			if !f.unsaved() {
 				t.Error("the fake counts the new community as saved")
 			}
 			changed, err := f.writer.ChangeSNMPCommunity(ctx, model.SNMPCommunityRef{Position: 2},
@@ -155,7 +161,7 @@ func TestSNMPAccessOnEveryModel(t *testing.T) {
 			if err != nil || removed.After != nil || removed.Before.Position != 2 || removed.Before.NameLength != 8 || len(f.list()) != 2 {
 				t.Errorf("remove: %v, %v", removed, err)
 			}
-			if f.State.Unsaved() {
+			if f.unsaved() {
 				t.Error("the fake is not as it was at the start")
 			}
 			namesHidden(t, "a result", added, changed, removed)
