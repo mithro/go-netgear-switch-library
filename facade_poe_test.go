@@ -183,3 +183,95 @@ func TestFacadeGetPoEBudgetRefusals(t *testing.T) {
 		}
 	}
 }
+
+// changedPages rewrites the pages of a web client from the given read on.
+type changedPages struct {
+	webui.Session
+	from, reads int
+	change      *strings.Replacer
+}
+
+func (s *changedPages) GetPage(ctx context.Context, path string) (string, error) {
+	page, err := s.Session.GetPage(ctx, path)
+	if s.reads++; s.reads >= s.from {
+		page = s.change.Replace(page)
+	}
+	return page, err
+}
+
+// A setting that GetPoE refuses, on any port, before or after a write, must not
+// stop turning PoE off or on, nor make the result look unverified.
+func TestPoEWebWritesDoNotNeedTheConfiguration(t *testing.T) {
+	for key, change := range map[string]*strings.Replacer{
+		"gs728tpp": strings.NewReplacer("<powerPriority>3<", "<powerPriority>4<",
+			"<powerClassification>1<", "<powerClassification>6<", "<powerLimit>30000<", "<powerLimit>max<"),
+		"gsm7252ps": strings.NewReplacer(`VALUE="Low"`, `VALUE="Urgent"`, `VALUE="Class4"`, `VALUE="Class9"`,
+			`VALUE="15400"`, `VALUE="max"`, "Detection Type", "Detection"),
+		"gsm7228ps": strings.NewReplacer(`VALUE="30000"`, `VALUE="max"`),
+		"m4300-16x": strings.NewReplacer(`VALUE="30.00"`, `VALUE="max"`),
+	} {
+		for from := 1; from <= 6; from++ {
+			vsw := startVirtualSwitch(t, key)
+			m, err := netgearswitch.GetModel(key)
+			if err != nil {
+				t.Fatal(err)
+			}
+			spec, err := webui.HTTPSpec(m)
+			if err != nil {
+				t.Fatal(err)
+			}
+			plain := *spec
+			plain.Secure = false
+			pages := &changedPages{from: from, change: change,
+				Session: webui.NewHTTPClient(fmt.Sprintf("%s:%d", vsw.Host, vsw.HTTPPort), "password", &plain)}
+			w, err := webui.NewWriter(pages, m)
+			if err != nil {
+				t.Fatal(err)
+			}
+			ctx := context.Background()
+			if err := w.CyclePoE(ctx, 1, false); err != nil {
+				t.Errorf("%s from read %d: CyclePoE: %v", key, from, err)
+			}
+			for _, on := range []bool{false, true} {
+				if err := w.SetPoE(ctx, 1, on, false); err != nil {
+					t.Errorf("%s from read %d: SetPoE(%t): %v", key, from, on, err)
+				}
+			}
+			r, err := webui.NewReader(pages, m)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := r.GetPoE(ctx); pages.reads >= from && !errors.Is(err, netgearswitch.ErrHTTPUnexpectedPage) {
+				t.Errorf("%s: GetPoE: %v, want ErrHTTPUnexpectedPage", key, err)
+			}
+		}
+	}
+}
+
+func TestAFakePortWithPoEOffReportsNoPower(t *testing.T) {
+	for _, m := range netgearswitch.Models() {
+		if m.PoEPortCount == 0 {
+			continue
+		}
+		vsw, err := virtual.NewVirtualSwitch(m.Key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		*vsw.State.Poe[1] = virtual.PoeSim{Admin: false, Detect: 1, PowerMw: 5000}
+		if err := vsw.Start(); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = vsw.Stop() })
+		for _, b := range capabilities.BackendsFor(m) {
+			if c, err := capabilities.ForKey(m.Key, b, "get_poe"); err != nil || !c.Supported() {
+				continue
+			}
+			poe, err := facadeOver(t, vsw, m, b).GetPoE(context.Background(), netgearswitch.WithReadBackend(b))
+			if err != nil {
+				t.Errorf("%s over %s: %v", m.Key, b, err)
+			} else if poe[0].AdminEnabled || (poe[0].PowerMw != nil && *poe[0].PowerMw != 0) {
+				t.Errorf("%s over %s: port 1 = %s, enabled %t", m.Key, b, poeWords(poe[0]), poe[0].AdminEnabled)
+			}
+		}
+	}
+}

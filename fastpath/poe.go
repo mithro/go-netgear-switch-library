@@ -10,7 +10,7 @@ import (
 	"github.com/mithro/go-netgear-switch-library/model"
 )
 
-// The columns of "show poe port info all" that parsePoE reads. It finds them by
+// The columns of "show poe port info all" that poeRows reads. It finds them by
 // name, because the M4300 leaves out the Temperature column of the GSM7252PS.
 //
 // "High Power" says whether the port supports high power. It is not the
@@ -37,7 +37,7 @@ var poeDetectText = []struct {
 	{"fault", model.PoEDetectFault},
 }
 
-// hasPoETable reports whether text has the table parsePoE reads.
+// hasPoETable reports whether text has the table poeRows reads.
 func hasPoETable(text string) bool {
 	names := headerColumns(text, "")
 	for _, name := range poeColumns {
@@ -48,9 +48,8 @@ func hasPoETable(text string) bool {
 	return true
 }
 
-// parsePoE parses "show poe port info all". The switch prints no admin column, so
-// AdminEnabled is inferred: a port that is searching or delivering is on.
-func parsePoE(text string) ([]model.PoEStatus, error) {
+// poeRows finds the ports in "show poe port info all".
+func poeRows(text string) ([]poe.Row, error) {
 	column := map[string]int{}
 	last := 0
 	names := headerColumns(text, "")
@@ -62,7 +61,7 @@ func parsePoE(text string) ([]model.PoEStatus, error) {
 		column[name] = i
 		last = max(last, i)
 	}
-	var out []model.PoEStatus
+	var out []poe.Row
 	for _, cells := range iterTableRows(text, "") {
 		if len(cells) <= last {
 			continue
@@ -72,27 +71,41 @@ func parsePoE(text string) ([]model.PoEStatus, error) {
 		if !ok {
 			continue
 		}
-		p := model.PoEStatus{Port: port, Detect: model.PoEDetectUnknown, PdClass: poe.Class(cell(poeClassHdr))}
-		for _, d := range poeDetectText {
-			if strings.Contains(strings.ToLower(cell(poeStatusHdr)), d.substr) {
-				p.Detect = d.detect
-				break
-			}
-		}
-		p.AdminEnabled = p.Detect != model.PoEDetectDisabled
-		var err error
-		if p.PowerMw, err = poe.Milliwatts(cell(poePowerHdr), "mW"); err != nil {
-			return nil, errCliCommand("PoE port %d: %v", port, err)
-		}
-		if p.MaxPowerMw, err = poe.Milliwatts(cell(poeMaxHdr), "mW"); err != nil {
-			return nil, errCliCommand("PoE port %d: %v", port, err)
-		}
-		out = append(out, p)
+		out = append(out, poe.Row{
+			Port:  port,
+			State: func() (model.PoEStatus, error) { return poeRowState(port, cell(poeStatusHdr), cell(poePowerHdr)) },
+			Config: func(s *model.PoEStatus) error {
+				s.PdClass = poe.Class(cell(poeClassHdr))
+				var err error
+				if s.MaxPowerMw, err = poe.PortPower(s.AdminEnabled, cell(poeMaxHdr), "mW"); err != nil {
+					return errCliCommand("PoE port %d: %v", port, err)
+				}
+				return nil
+			},
+		})
 	}
 	if len(out) == 0 {
 		return nil, errCliCommand("the PoE table has no port")
 	}
 	return out, nil
+}
+
+// poeRowState reads the state of a port. The switch prints no admin column, so
+// AdminEnabled is inferred: a port that is searching or delivering is on.
+func poeRowState(port int, status, power string) (model.PoEStatus, error) {
+	s := model.PoEStatus{Port: port, Detect: model.PoEDetectUnknown}
+	for _, d := range poeDetectText {
+		if strings.Contains(strings.ToLower(status), d.substr) {
+			s.Detect = d.detect
+			break
+		}
+	}
+	s.AdminEnabled = s.Detect != model.PoEDetectDisabled
+	var err error
+	if s.PowerMw, err = poe.PortPower(s.AdminEnabled, power, "mW"); err != nil {
+		return s, errCliCommand("PoE port %d: %v", port, err)
+	}
+	return s, nil
 }
 
 // GetPoE returns the state of each PoE port, with the most it can deliver and the
@@ -101,7 +114,11 @@ func parsePoE(text string) ([]model.PoEStatus, error) {
 // "Disabled". On a model without PoE ports (m4300-24x) the error wraps
 // [model.ErrUnsupportedCapability] and nothing is sent.
 func (r *Reader) GetPoE(ctx context.Context) ([]model.PoEStatus, error) {
-	statuses, err := r.poeState(ctx)
+	rows, err := r.poeRows(ctx)
+	if err != nil {
+		return nil, err
+	}
+	statuses, err := poe.Statuses(rows)
 	if err != nil {
 		return nil, err
 	}
@@ -111,9 +128,7 @@ func (r *Reader) GetPoE(ctx context.Context) ([]model.PoEStatus, error) {
 	return statuses, nil
 }
 
-// poeState is GetPoE without the check that every port is there. A write needs
-// only its own port.
-func (r *Reader) poeState(ctx context.Context) ([]model.PoEStatus, error) {
+func (r *Reader) poeRows(ctx context.Context) ([]poe.Row, error) {
 	if r.model.PoEPortCount == 0 {
 		return nil, unsupportedReadOp(r.model.Key, "PoE (model has no PSE ports)")
 	}
@@ -121,7 +136,7 @@ func (r *Reader) poeState(ctx context.Context) ([]model.PoEStatus, error) {
 	if err != nil {
 		return nil, err
 	}
-	return parsePoE(text)
+	return poeRows(text)
 }
 
 // PoEBudgetRefusal returns why the command line of model m cannot show the PoE

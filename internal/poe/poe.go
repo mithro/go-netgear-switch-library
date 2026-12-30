@@ -86,6 +86,45 @@ func Milliwatts(number, unit string) (*int, error) {
 	return model.Ptr(int(math.Round(v * scale))), nil
 }
 
+// PortPower is [Milliwatts] for a port. No capture shows a port with PoE off, so a
+// text such as "N/A" is no error there, but nil.
+func PortPower(on bool, number, unit string) (*int, error) {
+	if !on && !numberRE.MatchString(number) {
+		return nil, nil
+	}
+	return Milliwatts(number, unit)
+}
+
+// Row is one port of a PoE table. It is read in two steps, because a write needs
+// only the state of its own port: a setting that is not understood must not stop
+// it, nor make its result look unverified.
+type Row struct {
+	// Port is the port number.
+	Port int
+	// State reads whether PoE is on, what the port is doing, and its power.
+	State func() (model.PoEStatus, error)
+	// Config adds the configuration. It is nil for a table that has none.
+	Config func(*model.PoEStatus) error
+}
+
+// Statuses reads the state and configuration of every row.
+func Statuses(rows []Row) ([]model.PoEStatus, error) {
+	out := make([]model.PoEStatus, 0, len(rows))
+	for _, row := range rows {
+		s, err := row.State()
+		if err != nil {
+			return nil, err
+		}
+		if row.Config != nil {
+			if err := row.Config(&s); err != nil {
+				return nil, err
+			}
+		}
+		out = append(out, s)
+	}
+	return out, nil
+}
+
 // CheckEveryPort returns an error unless statuses is ports 1 to m.PoEPortCount,
 // once each.
 //

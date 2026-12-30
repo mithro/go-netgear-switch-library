@@ -1024,7 +1024,8 @@ type poeKey struct{ group, port int }
 //
 // powerMw is a walk of the vendor power column (PoEPowerMw of [VendorOids]),
 // matched by the last component of its OID. A row there that is not a number is
-// an error too. PowerMw is nil, not 0, for a port with no reading, which is every
+// an error too, unless PoE is off on that port: no capture shows what a switch
+// reports then. PowerMw is nil, not 0, for a port with no reading, which is every
 // port of a model with no vendor subtree. The configuration fields are nil.
 func ParsePoe(status, powerMw []Row) ([]model.PoEStatus, error) {
 	prefix := PethPsePortTable + "."
@@ -1065,14 +1066,13 @@ func ParsePoe(status, powerMw []Row) ([]model.PoEStatus, error) {
 	}
 
 	// The power may arrive as a number or as text; see parseSensorReading.
-	mw := make(map[int]int64)
+	power := make(map[int]Row)
 	for _, row := range powerMw {
 		port, err := strconv.Atoi(row.OID[strings.LastIndex(row.OID, ".")+1:])
-		v, ok := parseSensorReading(row.Value)
-		if err != nil || !ok {
-			return nil, errOID(row.OID, "non-integer PoE power %s", formatValue(row.Value))
+		if err != nil {
+			return nil, errOID(row.OID, "no port number in the PoE power column")
 		}
-		mw[port] = v
+		power[port] = row
 	}
 
 	keys := make([]poeKey, 0, len(cols))
@@ -1102,8 +1102,12 @@ func ParsePoe(status, powerMw []Row) ([]model.PoEStatus, error) {
 			detect = model.PoEDetectUnknown
 		}
 		var powerMwPtr *int
-		if v, ok := mw[k.port]; ok {
-			powerMwPtr = model.Ptr(int(v))
+		if row, ok := power[k.port]; ok {
+			if v, ok := parseSensorReading(row.Value); ok {
+				powerMwPtr = model.Ptr(int(v))
+			} else if admin == 1 {
+				return nil, errOID(row.OID, "non-integer PoE power %s", formatValue(row.Value))
+			}
 		}
 		result = append(result, model.PoEStatus{
 			Port:         k.port,

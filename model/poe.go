@@ -31,8 +31,8 @@ type PoEPriority string
 
 // The PoE priorities, lowest first.
 const (
-	// PoEPriorityLow loses its power first. It is the only one that has been
-	// seen on a real switch.
+	// PoEPriorityLow loses its power first. Over SNMP it is the only one that has
+	// been seen on a real switch.
 	PoEPriorityLow PoEPriority = "low"
 	// PoEPriorityMedium comes after low. The GS728TPP has it, but no critical.
 	PoEPriorityMedium PoEPriority = "medium"

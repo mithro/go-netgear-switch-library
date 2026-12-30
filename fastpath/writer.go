@@ -700,17 +700,20 @@ func (w *Writer) requirePoE() error {
 	return nil
 }
 
-// poeStatus returns port's current PoE status via w's internal reader, or
-// nil if the port is absent from the table, mirroring Python
-// CliWriter._poe_status (cli_write.py:414-416).
+// poeStatus returns the state of port without its configuration, or nil if the
+// port is absent from the table. The values of other ports are not read.
 func (w *Writer) poeStatus(ctx context.Context, port int) (*model.PoEStatus, error) {
-	statuses, err := w.reader.poeState(ctx)
+	rows, err := w.reader.poeRows(ctx)
 	if err != nil {
 		return nil, err
 	}
-	for i := range statuses {
-		if statuses[i].Port == port {
-			return &statuses[i], nil
+	for _, row := range rows {
+		if row.Port == port {
+			status, err := row.State()
+			if err != nil {
+				return nil, err
+			}
+			return &status, nil
 		}
 	}
 	return nil, nil

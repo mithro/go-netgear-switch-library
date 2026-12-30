@@ -197,7 +197,10 @@ func TestGetPoERefusesAnIncompleteAnswer(t *testing.T) {
 			tables := captureTables(t, m, tc.key+"_poe.txt")
 			tc.change(tables)
 			r, _ := poeReader(t, tc.key, tables)
-			_, err := r.GetPoE(context.Background())
+			got, err := r.GetPoE(context.Background())
+			if got != nil {
+				t.Errorf("%d ports with the error", len(got))
+			}
 			if !errors.Is(err, model.ErrSNMP) || !strings.Contains(err.Error(), tc.want) {
 				t.Errorf("error = %v, want ErrSNMP with %q", err, tc.want)
 			}
@@ -205,18 +208,101 @@ func TestGetPoERefusesAnIncompleteAnswer(t *testing.T) {
 	}
 }
 
-func TestGetPoEAllowsAPortThatIsOffToLackAPower(t *testing.T) {
-	tables := captureTables(t, mustModel(t, "gsm7252ps"), "gsm7252ps_poe.txt")
-	power := "1.3.6.1.4.1.4526.10.15.1.1.1.2"
-	tables[power] = tables[power][:47]
-	tables[PethPsePortAdmin][47].Value = int64(2)
-	r, _ := poeReader(t, "gsm7252ps", tables)
-	poe, err := r.GetPoE(context.Background())
+func TestOnlyAPortThatIsOffMayLackAPower(t *testing.T) {
+	const power = "1.3.6.1.4.1.4526.10.15.1.1.1.2"
+	for name, change := range map[string]func([]Row) []Row{
+		"no row": func(rows []Row) []Row { return rows[:47] },
+		"a text": func(rows []Row) []Row { rows[47].Value = "N/A"; return rows },
+	} {
+		tables := captureTables(t, mustModel(t, "gsm7252ps"), "gsm7252ps_poe.txt")
+		tables[power] = change(tables[power])
+		r, _ := poeReader(t, "gsm7252ps", tables)
+		if poe, err := r.GetPoE(context.Background()); !errors.Is(err, model.ErrSNMP) || poe != nil {
+			t.Errorf("%s, PoE on: %v, %v", name, poe, err)
+		}
+		tables[PethPsePortAdmin][47].Value = int64(2)
+		poe, err := r.GetPoE(context.Background())
+		if err != nil || poe[47].PowerMw != nil {
+			t.Errorf("%s, PoE off: %v", name, err)
+		}
+	}
+}
+
+// The codes of RFC 3621, and the only priority that is known on each family. A
+// FASTPATH switch has four levels, so its 3 is not known to be medium.
+func TestPoECodes(t *testing.T) {
+	for _, tc := range []struct {
+		key, column string
+		want        map[int64]string
+	}{
+		{"gsm7252ps", PethPsePortClass, map[int64]string{1: "0", 2: "1", 3: "2", 4: "3", 5: "4"}},
+		{"gsm7252ps", PethPsePortPriority, map[int64]string{1: "1", 2: "2", 3: "3", 4: "low"}},
+		{"gs728tpp", PethPsePortPriority, map[int64]string{1: "1", 2: "2", 3: "low"}},
+	} {
+		for code, want := range tc.want {
+			tables := captureTables(t, mustModel(t, tc.key), tc.key+"_poe.txt")
+			tables[tc.column][0].Value = code
+			r, _ := poeReader(t, tc.key, tables)
+			poe, err := r.GetPoE(context.Background())
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := string(*poe[0].Priority)
+			if tc.column == PethPsePortClass {
+				got = string(*poe[0].PdClass)
+			}
+			if got != want {
+				t.Errorf("%s, %s code %d = %q, want %q", tc.key, tc.column, code, got, want)
+			}
+		}
+	}
+}
+
+// bulkClient records how many rows each walk asks for at a time.
+type bulkClient struct {
+	*fakeReaderClient
+	repetitions []uint32
+}
+
+func (c *bulkClient) WalkBulk(ctx context.Context, base string, n uint32) ([]Row, error) {
+	c.repetitions = append(c.repetitions, n)
+	return c.Walk(ctx, base)
+}
+
+// A GS728TPP takes about 0.35 s a row. An answer must come well within the
+// client's 10 s.
+func TestPoEWalksAskForFewRowsAtATime(t *testing.T) {
+	m := mustModel(t, "gs728tpp")
+	tables := captureTables(t, m, "gs728tpp_poe.txt")
+	tables[PethMainPseTable] = under(readWalk(t, "gs728tpp_poe.txt"), PethMainPseTable)
+	c := &bulkClient{fakeReaderClient: newFakeReaderClient(tables)}
+	r, err := NewReader(c, m)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if poe[47].PowerMw != nil {
-		t.Errorf("power = %d, want nil", *poe[47].PowerMw)
+	if _, err := r.GetPoE(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.GetPoEBudget(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(c.repetitions) != 5 || len(c.walked) != 5 {
+		t.Errorf("%d of %d walks chose a size, want 5 of 5", len(c.repetitions), len(c.walked))
+	}
+	for _, n := range c.repetitions {
+		if float64(n)*0.35*2 > 10 {
+			t.Errorf("a walk asks for %d rows at a time", n)
+		}
+	}
+}
+
+// Only the M4300-16X has a threshold for groups that do not exist.
+func TestAGroupWithOnlyAThresholdIsALostRowElsewhere(t *testing.T) {
+	for _, key := range []string{"gsm7252ps", "gsm7228ps", "gs728tpp"} {
+		rows := append(under(readWalk(t, key+"_poe.txt"), PethMainPseTable), NewIntRow(PethMainPseThreshold+".2", 90))
+		if got, err := ParsePoEBudget(rows, *mustModel(t, key).SNMPPoEBudget); !errors.Is(err, model.ErrSNMP) {
+			t.Errorf("%s: %+v, %v", key, got, err)
+		}
 	}
 }
 

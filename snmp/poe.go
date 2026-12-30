@@ -13,7 +13,7 @@ import (
 )
 
 // poeMaxRepetitions is the GETBULK max-repetitions for the PoE walks. A GS728TPP
-// takes about half a second a row, so 25 rows would run past the client's 10 s.
+// takes about 0.35 s a row, so 25 rows would come close to the client's 10 s.
 const poeMaxRepetitions = 10
 
 // fastpathPoEPriority and standardPoEPriority name the priority codes. Only one
@@ -78,7 +78,10 @@ func (r *Reader) poeWithConfig(ctx context.Context) ([]model.PoEStatus, error) {
 	if err != nil {
 		return nil, err
 	}
-	return statuses, addPoEConfig(r.model, statuses, priority, class)
+	if err := addPoEConfig(r.model, statuses, priority, class); err != nil {
+		return nil, err
+	}
+	return statuses, nil
 }
 
 // poeState reads whether PoE is on, what each port is doing, and the power where

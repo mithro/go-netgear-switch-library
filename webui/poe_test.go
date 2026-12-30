@@ -119,6 +119,9 @@ func TestParseXEPoERefusesWhatItCannotRead(t *testing.T) {
 			t.Errorf("error = %v, want %q", err, want)
 		}
 	}
+	if _, err := webui.ParseXEPoE(&webui.HTTPModelSpec{ModelKey: "gsm7228ps"}, page); err != nil {
+		t.Errorf("a spec made by the caller: %v", err)
+	}
 	if _, err := webui.ParseXEPoE(mustSpec(t, "gs305ep"), page); !errors.Is(err, model.ErrUnsupportedCapability) {
 		t.Errorf("a model without this page: %v", err)
 	}
@@ -260,6 +263,65 @@ func TestGetPoEBudgetRefusesBeforeAnyRequest(t *testing.T) {
 		_, err := mustNewReader(t, newFakeSession(nil), key).GetPoEBudget(context.Background())
 		if !errors.Is(err, model.ErrUnsupportedCapability) || !strings.Contains(err.Error(), want) {
 			t.Errorf("%s: error = %v, want %q", key, err, want)
+		}
+	}
+}
+
+// The codes in the source are the ones that the page lists.
+func TestGoAheadPoECodesAreTheOnesOfThePage(t *testing.T) {
+	page := readFixture(t, "gs728tpp_poe.xml")
+	detects := map[string]model.PoEDetect{"Disabled": model.PoEDetectDisabled, "Searching": model.PoEDetectSearching,
+		"DeliveringPower": model.PoEDetectDelivering, "Fault": model.PoEDetectFault, "OtherFault": model.PoEDetectFault,
+		"Test": model.PoEDetectUnknown}
+	_, enums, _ := strings.Cut(page, "<ENUM>")
+	node := regexp.MustCompile(`<NODE VALUE="(\d)">(\w+)</NODE>`)
+	for tag, want := range map[string]int{"powerPriority": 3, "powerClassification": 5, "detectionStatus": 6} {
+		_, list, _ := strings.Cut(enums, "<"+tag+">")
+		list, _, _ = strings.Cut(list, "</"+tag+">")
+		nodes := node.FindAllStringSubmatch(list, -1)
+		if len(nodes) != want {
+			t.Fatalf("%s: the page lists %d codes, want %d", tag, len(nodes), want)
+		}
+		value := regexp.MustCompile(`<` + tag + `>\d</` + tag + `>`)
+		for _, n := range nodes {
+			got, err := webui.ParseGoAheadPoE(value.ReplaceAllString(page, "<"+tag+">"+n[1]+"</"+tag+">"))
+			if err != nil {
+				t.Errorf("%s %s: %v", tag, n[1], err)
+				continue
+			}
+			read, shown := string(got[0].Detect), string(detects[n[2]])
+			switch tag {
+			case "powerPriority":
+				read, shown = string(*got[0].Priority), strings.ToLower(n[2])
+			case "powerClassification":
+				read, shown = string(*got[0].PdClass), n[2]
+			}
+			if read != shown {
+				t.Errorf("%s %s reads as %q, but the page shows %q", tag, n[1], read, n[2])
+			}
+		}
+	}
+}
+
+// No capture shows a port with PoE off, so nobody knows what it has for a power.
+func TestAPoEPowerMayBeUnreadableOnAPortThatIsOff(t *testing.T) {
+	xe := readFixture(t, "gsm7252ps_poeInterfaceConfiguration.html")
+	xe = regexp.MustCompile(`(NAME=1\.0\.48\.v_1_2_(?:15|8|4) VALUE=")[^"]*"`).ReplaceAllString(xe, `${1}N/A"`)
+	xeOff := strings.Replace(xe, `NAME=1.0.48.v_1_2_2 VALUE="Enable"`, `NAME=1.0.48.v_1_2_2 VALUE="Disable"`, 1)
+	goahead := strings.Replace(readFixture(t, "gs728tpp_poe.xml"), "<outputPower>0<", "<outputPower>-<", 1)
+	goaheadOff := strings.Replace(goahead, "<adminEnable>1<", "<adminEnable>2<", 1)
+	parseXE := func(page string) ([]model.PoEStatus, error) { return webui.ParseXEPoE(mustSpec(t, "gsm7252ps"), page) }
+	for _, tc := range []struct {
+		name    string
+		on, off string
+		parse   func(string) ([]model.PoEStatus, error)
+	}{{"FASTPATH", xe, xeOff, parseXE}, {"GS728TPP", goahead, goaheadOff, webui.ParseGoAheadPoE}} {
+		if _, err := tc.parse(tc.on); !errors.Is(err, model.ErrHTTPUnexpectedPage) {
+			t.Errorf("%s, PoE on: error = %v", tc.name, err)
+		}
+		got, err := tc.parse(tc.off)
+		if err != nil || got[0].AdminEnabled || got[0].PowerMw != nil {
+			t.Errorf("%s, PoE off: %v", tc.name, err)
 		}
 	}
 }

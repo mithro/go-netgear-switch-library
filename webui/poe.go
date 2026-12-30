@@ -3,9 +3,9 @@ package webui
 import (
 	"context"
 	"fmt"
+	"maps"
 	"regexp"
 	"slices"
-	"sort"
 	"strconv"
 	"strings"
 
@@ -60,6 +60,18 @@ var (
 	m430016xPoEPage = &xePoEPage{headings: xePoEHeadings("Port Power", "Power Mode", "Output Power", "(W)")}
 )
 
+// xePoEPages has the page of each model that serves it, by [HTTPModelSpec]
+// ModelKey.
+var xePoEPages = map[string]*xePoEPage{
+	"gsm7252ps": gsm7252psPoEPage, "gsm7228ps": gsm7228psPoEPage, "m4300-16x": m430016xPoEPage,
+}
+
+// The columns of the state of a port, and those of its configuration.
+var (
+	xePoEStateColumns  = []string{xePoePort, xePoeAdmin, xePoeOutput, xePoeStatus}
+	xePoEConfigColumns = []string{xePoeMax, xePoePriority, xePoeMode, xePoeLimitType, xePoeLimit, xePoeDetection, xePoeClass}
+)
+
 var (
 	xeHeadingRE = regexp.MustCompile(`(?s)<TD class="def_TH[^"]*" id=(\d+_\d+_\d+)>(.*?)</T[DH]>`)
 	xeLabelRE   = regexp.MustCompile(`xeData\["xew_(\d+_\d+_\d+)_([^"]+)"\]\s*=\s*"([^"]*)"`)
@@ -74,89 +86,133 @@ func xeHeadings(html string) map[string]string {
 	return out
 }
 
-// ParseXEPoE parses the PoE page (poeInterfaceConfiguration.html) of the
-// gsm7252ps, gsm7228ps or m4300-16x that spec describes. Powers are in
+// ParseXEPoE parses the PoE page (poeInterfaceConfiguration.html) of the model
+// that spec.ModelKey names: gsm7252ps, gsm7228ps or m4300-16x. Powers are in
 // milliwatts, although the m4300-16x shows watts: the unit is taken from the
 // column heading. A state that is not known becomes [model.PoEDetectUnknown].
 //
 // A page whose headings are not the ones of the model's capture, or a port
-// without one of the values, is an error. A value that is there and empty is nil.
+// without one of the values, is an error. A value that is there and empty is nil,
+// and so is a power that is not a number on a port with PoE off.
 func ParseXEPoE(spec *HTTPModelSpec, html string) ([]model.PoEStatus, error) {
-	if spec.poePage == nil {
+	rows, err := xePoERows(spec, html)
+	if err != nil {
+		return nil, err
+	}
+	return poe.Statuses(rows)
+}
+
+func xePoERows(spec *HTTPModelSpec, html string) ([]poe.Row, error) {
+	page, ok := xePoEPages[spec.ModelKey]
+	if !ok {
 		return nil, fmt.Errorf("model %q has no known PoE page: %w", spec.ModelKey, model.ErrUnsupportedCapability)
 	}
 	headings := xeHeadings(html)
-	columns := make([]string, 0, len(spec.poePage.headings))
-	for column := range spec.poePage.headings {
-		columns = append(columns, column)
+	if err := page.checkHeadings(headings, xePoEStateColumns); err != nil {
+		return nil, err
 	}
-	sort.Strings(columns)
-	for _, column := range columns {
-		if want := spec.poePage.headings[column]; headings[column] != want {
-			return nil, errUnexpectedPage("poeInterfaceConfiguration.html: column %s is headed %q, want %q", column, headings[column], want)
-		}
-	}
-	labels := map[[2]string]string{}
-	for key, label := range spec.poePage.labels {
-		labels[key] = label
+	labels := maps.Clone(page.labels)
+	if labels == nil {
+		labels = map[[2]string]string{}
 	}
 	for _, m := range xeLabelRE.FindAllStringSubmatch(html, -1) {
 		labels[[2]string{m[1], m[2]}] = m[3]
 	}
-
-	var out []model.PoEStatus
-	for _, row := range ParseXERows(html) {
-		port, ok := xePortFromIface(row[xePoePort])
-		if !ok {
-			continue
+	var out []poe.Row
+	for _, cells := range ParseXERows(html) {
+		if port, ok := xePortFromIface(cells[xePoePort]); ok {
+			r := xePoERow{port: port, cells: cells, headings: headings, labels: labels}
+			out = append(out, poe.Row{Port: port, State: r.state, Config: func(s *model.PoEStatus) error {
+				if err := page.checkHeadings(headings, xePoEConfigColumns); err != nil {
+					return err
+				}
+				return r.addConfig(s)
+			}})
 		}
-		for _, column := range columns {
-			if _, ok := row[column]; !ok {
-				return nil, errUnexpectedPage("poeInterfaceConfiguration.html: PoE port %d has no %q (v_%s)", port, headings[column], column)
-			}
-		}
-		// The words that the page shows, not the ones it carries, for the two
-		// columns where they differ in meaning. A GSM7252PS carries and shows
-		// "Disable" as its mode, an S3300 shows 802.3af for the same word.
-		shown := func(column string) string {
-			if label, ok := labels[[2]string{column, row[column]}]; ok {
-				return label
-			}
-			return row[column]
-		}
-		// The page's two values. Another one read as off made turning PoE off
-		// look verified.
-		admin := strings.ToLower(row[xePoeAdmin])
-		if admin != "enable" && admin != "disable" {
-			return nil, errUnexpectedPage("poeInterfaceConfiguration.html: PoE port %d admin mode is %q, want Enable or Disable", port, row[xePoeAdmin])
-		}
-		s := model.PoEStatus{
-			Port:          port,
-			AdminEnabled:  admin == "enable",
-			Detect:        poeDetect(row[xePoeStatus]),
-			PowerMode:     poe.PowerMode(shown(xePoeMode)),
-			Priority:      poe.Priority(row[xePoePriority]),
-			LimitType:     poe.LimitType(shown(xePoeLimitType)),
-			DetectionType: poe.DetectionType(row[xePoeDetection]),
-			PdClass:       poe.Class(row[xePoeClass]),
-		}
-		for _, power := range []struct {
-			column string
-			to     **int
-		}{{xePoeOutput, &s.PowerMw}, {xePoeLimit, &s.PowerLimitMw}, {xePoeMax, &s.MaxPowerMw}} {
-			heading := headings[power.column]
-			unit := strings.TrimSuffix(heading[strings.LastIndex(heading, "(")+1:], ")")
-			var err error
-			if *power.to, err = poe.Milliwatts(row[power.column], unit); err != nil {
-				return nil, errUnexpectedPage("poeInterfaceConfiguration.html: PoE port %d, %q: %v", port, heading, err)
-			}
-		}
-		out = append(out, s)
 	}
 	if len(out) == 0 {
 		return nil, errUnexpectedPage("poeInterfaceConfiguration.html: no PoE port row (v_%s)", xePoePort)
 	}
 	return out, nil
+}
+
+func (page *xePoEPage) checkHeadings(headings map[string]string, columns []string) error {
+	for _, column := range columns {
+		if want := page.headings[column]; headings[column] != want {
+			return errUnexpectedPage("poeInterfaceConfiguration.html: column %s is headed %q, want %q", column, headings[column], want)
+		}
+	}
+	return nil
+}
+
+// xePoERow is one port of the page.
+type xePoERow struct {
+	port     int
+	cells    map[string]string // by column
+	headings map[string]string // by column
+	labels   map[[2]string]string
+}
+
+func (r *xePoERow) state() (model.PoEStatus, error) {
+	if err := r.needs(xePoEStateColumns); err != nil {
+		return model.PoEStatus{}, err
+	}
+	// The page's two values. Another one read as off made turning PoE off
+	// look verified.
+	admin := strings.ToLower(r.cells[xePoeAdmin])
+	if admin != "enable" && admin != "disable" {
+		return model.PoEStatus{}, errUnexpectedPage("poeInterfaceConfiguration.html: PoE port %d admin mode is %q, want Enable or Disable", r.port, r.cells[xePoeAdmin])
+	}
+	s := model.PoEStatus{Port: r.port, AdminEnabled: admin == "enable", Detect: poeDetect(r.cells[xePoeStatus])}
+	var err error
+	s.PowerMw, err = r.power(xePoeOutput, s.AdminEnabled)
+	return s, err
+}
+
+func (r *xePoERow) addConfig(s *model.PoEStatus) error {
+	if err := r.needs(xePoEConfigColumns); err != nil {
+		return err
+	}
+	s.PowerMode = poe.PowerMode(r.shown(xePoeMode))
+	s.Priority = poe.Priority(r.cells[xePoePriority])
+	s.LimitType = poe.LimitType(r.shown(xePoeLimitType))
+	s.DetectionType = poe.DetectionType(r.cells[xePoeDetection])
+	s.PdClass = poe.Class(r.cells[xePoeClass])
+	var err error
+	if s.PowerLimitMw, err = r.power(xePoeLimit, s.AdminEnabled); err != nil {
+		return err
+	}
+	s.MaxPowerMw, err = r.power(xePoeMax, s.AdminEnabled)
+	return err
+}
+
+func (r *xePoERow) needs(columns []string) error {
+	for _, column := range columns {
+		if _, ok := r.cells[column]; !ok {
+			return errUnexpectedPage("poeInterfaceConfiguration.html: PoE port %d has no %q (v_%s)", r.port, r.headings[column], column)
+		}
+	}
+	return nil
+}
+
+// shown is the word that the page shows, not the one it carries, for the two
+// columns where they differ in meaning. A GSM7252PS carries and shows "Disable" as
+// its mode, an S3300 shows 802.3af for the same word.
+func (r *xePoERow) shown(column string) string {
+	if label, ok := r.labels[[2]string{column, r.cells[column]}]; ok {
+		return label
+	}
+	return r.cells[column]
+}
+
+func (r *xePoERow) power(column string, on bool) (*int, error) {
+	heading := r.headings[column]
+	unit := strings.TrimSuffix(heading[strings.LastIndex(heading, "(")+1:], ")")
+	mw, err := poe.PortPower(on, r.cells[column], unit)
+	if err != nil {
+		return nil, errUnexpectedPage("poeInterfaceConfiguration.html: PoE port %d, %q: %v", r.port, heading, err)
+	}
+	return mw, nil
 }
 
 // poeDetect finds a known state in the text of a status cell.
@@ -192,49 +248,87 @@ var (
 // milliwatts is inferred: the page accepts 0 to 30000, for ports of 30 W.
 //
 // A port without one of the values is an error. A value that is there and empty
-// is nil.
+// is nil, and so is a power that is not a number on a port with PoE off.
 func ParseGoAheadPoE(body string) ([]model.PoEStatus, error) {
+	rows, err := goaheadPoERows(body)
+	if err != nil {
+		return nil, err
+	}
+	return poe.Statuses(rows)
+}
+
+func goaheadPoERows(body string) ([]poe.Row, error) {
 	sec, err := goaheadSection(body, "PoEPSEInterfaceList")
 	if err != nil {
 		return nil, err
 	}
-	var out []model.PoEStatus
+	var out []poe.Row
 	for _, iface := range sec.findAll("Interface") {
-		port, ok := goaheadPortNum(gtext(iface, "interfaceName"))
-		if !ok {
-			continue
+		if port, ok := goaheadPortNum(gtext(iface, "interfaceName")); ok {
+			out = append(out, poe.Row{
+				Port:   port,
+				State:  func() (model.PoEStatus, error) { return goaheadPoEState(iface, port) },
+				Config: func(s *model.PoEStatus) error { return addGoaheadPoEConfig(iface, s) },
+			})
 		}
-		where := fmt.Sprintf("PoE port %d", port)
-		for _, tag := range []string{"detectionStatus", "outputPower", "powerPriority", "powerLimit", "powerClassification"} {
-			if len(iface.findAll(tag)) == 0 {
-				return nil, errUnexpectedPage("%s has no %s", where, tag)
-			}
-		}
-		s := model.PoEStatus{Port: port, Detect: model.PoEDetectUnknown}
-		if detect, ok := goaheadPoeDetect[gtext(iface, "detectionStatus")]; ok {
-			s.Detect = detect
-		}
-		if s.AdminEnabled, err = goaheadOnOff(iface, "adminEnable", where); err != nil {
-			return nil, err
-		}
-		if s.PowerMw, err = poe.Milliwatts(gtext(iface, "outputPower"), "mW"); err != nil {
-			return nil, errUnexpectedPage("%s, outputPower: %v", where, err)
-		}
-		if s.PowerLimitMw, err = poe.Milliwatts(gtext(iface, "powerLimit"), "mW"); err != nil {
-			return nil, errUnexpectedPage("%s, powerLimit: %v", where, err)
-		}
-		if s.Priority, err = goaheadCode(iface, "powerPriority", where, goaheadPoEPriority); err != nil {
-			return nil, err
-		}
-		if s.PdClass, err = goaheadCode(iface, "powerClassification", where, goaheadPoEClass); err != nil {
-			return nil, err
-		}
-		out = append(out, s)
 	}
 	if len(out) == 0 {
 		return nil, errUnexpectedPage("PoEPSEInterfaceList: no PoE port row could be parsed")
 	}
 	return out, nil
+}
+
+func goaheadPoEState(iface *xmlNode, port int) (model.PoEStatus, error) {
+	s := model.PoEStatus{Port: port, Detect: model.PoEDetectUnknown}
+	where := fmt.Sprintf("PoE port %d", port)
+	if err := goaheadNeeds(iface, where, "detectionStatus"); err != nil {
+		return s, err
+	}
+	if detect, ok := goaheadPoeDetect[gtext(iface, "detectionStatus")]; ok {
+		s.Detect = detect
+	}
+	var err error
+	if s.AdminEnabled, err = goaheadOnOff(iface, "adminEnable", where); err != nil {
+		return s, err
+	}
+	s.PowerMw, err = goaheadPower(iface, "outputPower", where, s.AdminEnabled)
+	return s, err
+}
+
+func addGoaheadPoEConfig(iface *xmlNode, s *model.PoEStatus) error {
+	where := fmt.Sprintf("PoE port %d", s.Port)
+	if err := goaheadNeeds(iface, where, "powerPriority", "powerClassification"); err != nil {
+		return err
+	}
+	var err error
+	if s.PowerLimitMw, err = goaheadPower(iface, "powerLimit", where, s.AdminEnabled); err != nil {
+		return err
+	}
+	if s.Priority, err = goaheadCode(iface, "powerPriority", where, goaheadPoEPriority); err != nil {
+		return err
+	}
+	s.PdClass, err = goaheadCode(iface, "powerClassification", where, goaheadPoEClass)
+	return err
+}
+
+func goaheadNeeds(e *xmlNode, where string, tags ...string) error {
+	for _, tag := range tags {
+		if len(e.findAll(tag)) == 0 {
+			return errUnexpectedPage("%s has no %s", where, tag)
+		}
+	}
+	return nil
+}
+
+func goaheadPower(e *xmlNode, tag, where string, on bool) (*int, error) {
+	if err := goaheadNeeds(e, where, tag); err != nil {
+		return nil, err
+	}
+	mw, err := poe.PortPower(on, gtext(e, tag), "mW")
+	if err != nil {
+		return nil, errUnexpectedPage("%s, %s: %v", where, tag, err)
+	}
+	return mw, nil
 }
 
 // goaheadCode returns what the code in field means, or nil if field is empty.
@@ -250,15 +344,23 @@ func goaheadCode[T any](e *xmlNode, field, where string, codes map[string]T) (*T
 	return &v, nil
 }
 
-func parsePoE(spec *HTTPModelSpec, html string) ([]model.PoEStatus, error) {
+// poeRows finds the ports on the PoE page of the model that spec describes.
+func poeRows(spec *HTTPModelSpec, html string) ([]poe.Row, error) {
 	switch {
 	case isGoAheadDialect(spec):
-		return ParseGoAheadPoE(html)
-	case spec.poePage != nil:
-		return ParseXEPoE(spec, html)
-	default:
-		return ParsePoEStatus(html)
+		return goaheadPoERows(html)
+	case xePoEPages[spec.ModelKey] != nil:
+		return xePoERows(spec, html)
 	}
+	statuses, err := ParsePoEStatus(html)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]poe.Row, 0, len(statuses))
+	for _, s := range statuses {
+		out = append(out, poe.Row{Port: s.Port, State: func() (model.PoEStatus, error) { return s, nil }})
+	}
+	return out, nil
 }
 
 // GetPoE reads the PoE state of every PoE port, with powers in milliwatts, and
@@ -277,7 +379,11 @@ func (r *Reader) GetPoE(ctx context.Context) ([]model.PoEStatus, error) {
 	if err != nil {
 		return nil, err
 	}
-	statuses, err := parsePoE(r.spec, html)
+	rows, err := poeRows(r.spec, html)
+	if err != nil {
+		return nil, err
+	}
+	statuses, err := poe.Statuses(rows)
 	if err != nil {
 		return nil, err
 	}

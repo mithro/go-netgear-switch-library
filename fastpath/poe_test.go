@@ -5,9 +5,11 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/go-cmp/cmp"
 
+	"github.com/mithro/go-netgear-switch-library/internal/poe"
 	"github.com/mithro/go-netgear-switch-library/model"
 )
 
@@ -50,7 +52,7 @@ func TestParsePoE(t *testing.T) {
 		"m4300_16x_show_poe_port_info_all.txt": m4300, // no Temperature column
 		"gsm7228ps_poe.txt":                    gsm7228ps,
 	} {
-		got, err := parsePoE(readCLIFixture(t, file))
+		got, err := parsePoETable(readCLIFixture(t, file))
 		if err != nil {
 			t.Errorf("%s: %v", file, err)
 		}
@@ -69,13 +71,13 @@ func TestParsePoERefusesWhatItCannotRead(t *testing.T) {
 		`"n/a"`:             strings.Replace(good, "  400  ", "  n/a  ", 1),
 		`"30 W"`:            strings.Replace(good, "30000", "30 W ", 1),
 	} {
-		got, err := parsePoE(text)
+		got, err := parsePoETable(text)
 		if !errors.Is(err, ErrCliCommandRejected) || !strings.Contains(err.Error(), want) {
 			t.Errorf("%s: %+v, %v", want, got, err)
 		}
 	}
 	// An empty cell is not a zero.
-	got, err := parsePoE(strings.Replace(good, "  400  ", "       ", 1))
+	got, err := parsePoETable(strings.Replace(good, "  400  ", "       ", 1))
 	if err != nil || got[43].PowerMw != nil {
 		t.Errorf("empty power: %+v, %v", got, err)
 	}
@@ -184,5 +186,55 @@ func TestParsePoEBudgetRefusesWhatItCannotMean(t *testing.T) {
 		if got, err := parsePoEBudget(text); !errors.Is(err, ErrCliCommandRejected) {
 			t.Errorf("%s: %+v, %v; want ErrCliCommandRejected", name, got, err)
 		}
+	}
+}
+
+func parsePoETable(text string) ([]model.PoEStatus, error) {
+	rows, err := poeRows(text)
+	if err != nil {
+		return nil, err
+	}
+	return poe.Statuses(rows)
+}
+
+// offPort is the table of a GSM7228PS on which port 44 is off and shows no
+// number. No capture has such a port.
+func offPort(t *testing.T) string {
+	t.Helper()
+	lines := strings.Split(readCLIFixture(t, "gsm7228ps_poe.txt"), "\n")
+	for i, line := range lines {
+		if strings.Contains(line, "1/g44 ") {
+			line = strings.Replace(line, " 400 ", " N/A ", 1)
+			line = strings.Replace(line, "30000", "N/A  ", 1)
+			lines[i] = strings.Replace(line, "Delivering Power", "Disabled        ", 1)
+		}
+	}
+	return strings.Join(lines, "\n")
+}
+
+func TestAPoEPowerMayBeUnreadableOnAPortThatIsOff(t *testing.T) {
+	got, err := parsePoETable(offPort(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p := got[43]; p.AdminEnabled || p.PowerMw != nil || p.MaxPowerMw != nil {
+		t.Errorf("port 44 = %+v", p)
+	}
+}
+
+// A write needs the state of its own port only.
+func TestAPoEWriteIgnoresWhatItDoesNotNeed(t *testing.T) {
+	m := mustGetModel(t, "gsm7228ps")
+	on := readCLIFixture(t, "gsm7228ps_poe.txt")
+	before, line, _ := strings.Cut(on, "1/g44 ")
+	on = before + "1/g44 " + strings.Replace(line, "30000", "lots ", 1)
+	on = strings.Replace(on, " 700 ", " ??? ", 1) // port 48
+	w := mustNewWriter(t, newQueuedSession(ok(on), ok(""), ok(""), ok(""), ok(""), ok(""), ok(offPort(t))), m,
+		WithClock(time.Now, noSleep))
+	if err := w.SetPoE(context.Background(), 44, false, false); err != nil {
+		t.Errorf("SetPoE: %v", err)
+	}
+	if _, err := parsePoETable(on); err == nil {
+		t.Error("GetPoE accepts the same table")
 	}
 }
