@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -47,7 +48,7 @@ func TestServeHTTP(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
-	go func() { done <- serveHTTP(ctx, BuildServer(mapEnv(nil)), ln) }()
+	go func() { done <- serveHTTP(ctx, BuildServer(mapEnv(nil)), ln, time.Minute) }()
 
 	// Two clients at once is the point of this transport.
 	for i := range 2 {
@@ -102,7 +103,7 @@ func TestServeHTTPRefusesForeignOrigin(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
-	go func() { done <- serveHTTP(ctx, BuildServer(mapEnv(nil)), ln) }()
+	go func() { done <- serveHTTP(ctx, BuildServer(mapEnv(nil)), ln, time.Minute) }()
 	t.Cleanup(func() { cancel(); <-done })
 
 	const initialize = `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"0"}}}`
@@ -170,7 +171,58 @@ func TestRun(t *testing.T) {
 	if err := <-done; err != nil {
 		t.Errorf("run = %v", err)
 	}
+
+	// A server other machines can reach says so. It is stopped before it serves.
+	stopped, stop := context.WithCancel(context.Background())
+	stop()
+	var out strings.Builder
+	ln, err := net.Listen("tcp", "0.0.0.0:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := serveOn(stopped, ln, mapEnv(nil), &out); err != nil || !strings.Contains(out.String(), "WARNING") {
+		t.Errorf("serving on every interface: %v, output %q", err, out.String())
+	}
 	if err := run(context.Background(), options{transport: transportHTTP, host: "not an address"}, mapEnv(nil), io.Discard); err == nil {
 		t.Error("a bad bind address was accepted")
+	}
+}
+
+func TestServeHTTPEndsIdleSessions(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- serveHTTP(ctx, BuildServer(mapEnv(nil)), ln, 50*time.Millisecond) }()
+	t.Cleanup(func() { cancel(); <-done })
+
+	post := func(session, body string) *http.Response {
+		t.Helper()
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://"+ln.Addr().String()+httpPath, strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Accept", "application/json, text/event-stream")
+		if session != "" {
+			req.Header.Set("Mcp-Session-Id", session)
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _ = io.Copy(io.Discard, resp.Body)
+		_ = resp.Body.Close()
+		return resp
+	}
+	id := post("", `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"0"}}}`).Header.Get("Mcp-Session-Id")
+	if id == "" {
+		t.Fatal("no session was opened")
+	}
+	time.Sleep(500 * time.Millisecond)
+	if got := post(id, `{"jsonrpc":"2.0","id":2,"method":"ping"}`).StatusCode; got != http.StatusNotFound {
+		t.Errorf("an idle session answered %d, want 404", got)
 	}
 }

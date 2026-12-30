@@ -77,9 +77,6 @@ import (
 	"github.com/mithro/go-netgear-switch-library/virtual"
 )
 
-// cc4PythonNgsw is the reference Python library's `ngsw` entry point.
-var cc4PythonNgsw = pythonBin("ngsw")
-
 // cc4Timeout bounds StartModel plus every CLI invocation one top-level CC4
 // test issues. A single model's subtest fans out to ~22 comparisons, each
 // spawning TWO fresh CLI subprocesses (gngsw + a net-snmp-backed ngsw) over
@@ -302,7 +299,7 @@ func TestCLIByteDiff_SNMPReads(t *testing.T) {
 					}
 					t.Run(label, func(t *testing.T) {
 						goRes := runCLIBinary(ctx, t, bin, args...)
-						pyRes := runCLIBinary(ctx, t, cc4PythonNgsw, args...)
+						pyRes := runCLIBinary(ctx, t, needPython(t, "ngsw"), args...)
 
 						// Non-vacuity guard: both CLIs must actually have
 						// run a SUCCESSFUL read (exit 0, non-empty
@@ -375,7 +372,7 @@ func TestCLIByteDiff_DryRunWrite(t *testing.T) {
 		"--dry-run",
 	}
 	goRes := runCLIBinary(ctx, t, bin, args...)
-	pyRes := runCLIBinary(ctx, t, cc4PythonNgsw, args...)
+	pyRes := runCLIBinary(ctx, t, needPython(t, "ngsw"), args...)
 
 	if goRes.exitCode != 0 {
 		t.Fatalf("gngsw %s: nonzero exit %d\nstderr:\n%s", strings.Join(args, " "), goRes.exitCode, goRes.stderr)

@@ -23,3 +23,19 @@ func TestParseGS110EMXErrMsgBoundsDeviceText(t *testing.T) {
 		t.Errorf("a page with no errMsg gave %q", got)
 	}
 }
+
+// A late reply about an old session must not discard the one that replaced it.
+func TestSessionLostIgnoresAnOldSession(t *testing.T) {
+	c := NewHTTPClient("switch.invalid", "", HTTPSpecs["gs110emx"])
+	c.setLoggedIn("old", "")
+	old := c.sessionGeneration()
+	c.setLoggedIn("new", "")
+	c.sessionLost(old)
+	if !c.isLoggedIn() {
+		t.Error("the newer session was discarded")
+	}
+	c.sessionLost(c.sessionGeneration())
+	if c.isLoggedIn() {
+		t.Error("the lost session was kept")
+	}
+}

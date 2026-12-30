@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"testing"
 )
 
 // pythonBinEnvVar names the directory holding the Python library's installed
@@ -17,15 +18,26 @@ const pythonBinEnvVar = "NGSW_PYTHON_BIN"
 // pythonBin returns the path of an executable of the reference Python library:
 // from $NGSW_PYTHON_BIN, or the environment scripts/python-reference.sh builds
 // at the commit named in PYTHON_COMMIT.
-func pythonBin(name string) string {
+func pythonBin(name string) (string, error) {
 	if dir := os.Getenv(pythonBinEnvVar); dir != "" {
-		return filepath.Join(dir, name)
+		return filepath.Join(dir, name), nil
 	}
 	dir, err := referenceDir()
 	if err != nil {
-		panic(err)
+		return "", err
 	}
-	return filepath.Join(dir, ".venv", "bin", name)
+	return filepath.Join(dir, ".venv", "bin", name), nil
+}
+
+// needPython is pythonBin for a test, which fails if there is no usable
+// reference.
+func needPython(t *testing.T, name string) string {
+	t.Helper()
+	path, err := pythonBin(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return path
 }
 
 // referenceDir returns the reference checkout, refusing one that is not at

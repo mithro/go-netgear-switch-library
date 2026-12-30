@@ -125,9 +125,11 @@ type HTTPClient struct {
 
 	client *http.Client
 
-	// loginMu serialises logging in and out, so that goroutines starting
-	// together share one of the switch's few sessions. Always taken before mu.
-	loginMu sync.Mutex
+	// loginGate serialises logging in and out, so that goroutines starting
+	// together share one of the switch's few sessions. It is a one-slot channel,
+	// not a mutex, so that a caller can stop waiting at its deadline. Always
+	// taken before mu.
+	loginGate chan struct{}
 
 	mu          sync.Mutex
 	generation  int // counts logins; see sessionLost
@@ -184,6 +186,7 @@ func NewHTTPClient(host, password string, spec *HTTPModelSpec, opts ...ClientOpt
 		baseURL:       scheme + "://" + host,
 		refererHeader: referer,
 		originHeader:  origin,
+		loginGate:     make(chan struct{}, 1),
 		client: &http.Client{
 			Timeout:   httpClientTimeout,
 			Transport: transport,
@@ -197,8 +200,11 @@ func NewHTTPClient(host, password string, spec *HTTPModelSpec, opts ...ClientOpt
 // session is forgotten here whatever the switch answers, so a failed logout is
 // not retried with a token that may be dead.
 func (c *HTTPClient) Logout(ctx context.Context) error {
-	c.loginMu.Lock()
-	defer c.loginMu.Unlock()
+	release, err := c.lockLogin(ctx)
+	if err != nil {
+		return err
+	}
+	defer release()
 	return c.logoutLocked(ctx)
 }
 
@@ -208,35 +214,49 @@ func (c *HTTPClient) logoutLocked(ctx context.Context) error {
 		return nil
 	}
 	reqPath := c.sessionURL(path)
+	c.setLoggedOut() // first, so that no new call picks up the dying session
 	status, text, err := c.attemptGet(ctx, reqPath)
-	c.setLoggedOut()
-	if c.spec.CookieName != "" {
-		c.deleteCookie(c.spec.CookieName)
-	}
 	if err != nil {
 		return wrapTransportErr("GET", path, err)
 	}
 	return validateResponse(status, text, fmt.Sprintf("GET %s", path), "")
 }
 
-// Close logs out and releases idle connections. The client cannot be used
-// afterwards. On the models with no known logout page (the GS728TPP and the
-// managed models) the session stays open until the switch drops it.
+// Close logs out and releases idle connections. The client refuses every later
+// call. On the models with no known logout page (the GS728TPP and the managed
+// models) the switch keeps the session until it drops it itself.
 //
-// An error means the logout failed, so the session may still hold one of the
-// switch's few slots: a GS110EMX refuses every new login once about five have
-// piled up.
+// Close takes at most httpClientTimeout, including waiting for a login already
+// under way. An error means the session may still hold one of the switch's few
+// slots: a GS110EMX refuses every new login once about five have piled up.
 func (c *HTTPClient) Close() error {
 	defer c.client.CloseIdleConnections()
-	c.loginMu.Lock()
-	defer c.loginMu.Unlock()
 	c.mu.Lock()
 	c.closed = true
 	c.mu.Unlock()
 	ctx, cancel := context.WithTimeout(context.Background(), httpClientTimeout)
 	defer cancel()
-	if err := c.logoutLocked(ctx); err != nil {
+	if err := c.Logout(ctx); err != nil {
 		return fmt.Errorf("%s: the web session was left open on the switch: logout failed: %w", c.spec.ModelKey, err)
+	}
+	return nil
+}
+
+// lockLogin waits for its turn to log in or out, or for ctx to end.
+func (c *HTTPClient) lockLogin(ctx context.Context) (release func(), err error) {
+	select {
+	case c.loginGate <- struct{}{}:
+		return func() { <-c.loginGate }, nil
+	case <-ctx.Done():
+		return nil, errHTTPCause(ctx.Err(), "waiting for another web-UI login or logout")
+	}
+}
+
+func (c *HTTPClient) refuseClosed() error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.closed {
+		return errHTTP("%s: this web client has been closed", c.spec.ModelKey)
 	}
 	return nil
 }
@@ -299,22 +319,23 @@ func (c *HTTPClient) getSessionPath() string {
 // Login (dossier §1.1/§6.2/§6.3/§6.8)
 // ---------------------------------------------------------------------
 
-// Login performs this model's login handshake, mirroring Python
-// HttpClient.login (source lines 333-350) dispatching to _xml_api_login
-// for LoginSchemeXMLAPI and the shared GET-then-POST flow for the other
-// four schemes.
+// Login performs this model's login handshake. If the client already holds a
+// session it is logged out first, so that it is not left behind on the switch.
 func (c *HTTPClient) Login(ctx context.Context) error {
-	c.loginMu.Lock()
-	defer c.loginMu.Unlock()
+	release, err := c.lockLogin(ctx)
+	if err != nil {
+		return err
+	}
+	defer release()
+	if err := c.logoutLocked(ctx); err != nil {
+		return err
+	}
 	return c.loginLocked(ctx)
 }
 
 func (c *HTTPClient) loginLocked(ctx context.Context) error {
-	c.mu.Lock()
-	closed := c.closed
-	c.mu.Unlock()
-	if closed {
-		return errHTTP("%s: this web client has been closed", c.spec.ModelKey)
+	if err := c.refuseClosed(); err != nil {
+		return err
 	}
 	if c.spec.Scheme == LoginSchemeXMLAPI {
 		return c.loginXMLAPI(ctx)
@@ -325,11 +346,17 @@ func (c *HTTPClient) loginLocked(ctx context.Context) error {
 // ensureLoggedIn mirrors every Session method's own "if not self._logged_in:
 // self.login()" guard (source lines 366-367 etc.).
 func (c *HTTPClient) ensureLoggedIn(ctx context.Context) error {
+	if err := c.refuseClosed(); err != nil {
+		return err
+	}
 	if c.isLoggedIn() {
 		return nil
 	}
-	c.loginMu.Lock()
-	defer c.loginMu.Unlock()
+	release, err := c.lockLogin(ctx)
+	if err != nil {
+		return err
+	}
+	defer release()
 	if c.isLoggedIn() { // another goroutine got there first
 		return nil
 	}

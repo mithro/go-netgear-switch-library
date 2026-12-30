@@ -197,7 +197,7 @@ compare.
 
 ## GS110EMX web session and names (December 2026)
 
-Both are better than Python main, not gaps to close here.
+These are deliberate, not gaps to close here.
 
 1. **A lost web session is replaced** (`webui/client.go` sessionLost): the call
    that finds the session gone fails, and the next one logs in. Python PR #18

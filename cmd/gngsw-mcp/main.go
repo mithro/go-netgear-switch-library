@@ -28,7 +28,8 @@ const (
 	transportHTTP  = "streamable-http"
 	// httpPath is where the Python SDK serves streamable HTTP too.
 	httpPath = "/mcp"
-	// sessionIdle ends the session of a client that went away without closing it.
+	// sessionIdle ends the session of a client that has sent nothing for this
+	// long, whether it went away or is only quiet. A quiet one must start again.
 	sessionIdle = time.Hour
 )
 
@@ -76,13 +77,15 @@ func parseOptions(args []string, env EnvFunc, stderr io.Writer) (options, error)
 	return options{transport: *transport, host: *host, port: int(n)}, nil
 }
 
-// serveHTTP serves server over streamable HTTP on ln until ctx is done.
-func serveHTTP(ctx context.Context, server *mcp.Server, ln net.Listener) error {
+// serveHTTP serves server over streamable HTTP on ln until ctx is done, ending
+// sessions that have been silent for idle.
+func serveHTTP(ctx context.Context, server *mcp.Server, ln net.Listener, idle time.Duration) error {
 	mux := http.NewServeMux()
 	handler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server },
-		&mcp.StreamableHTTPOptions{SessionTimeout: sessionIdle})
-	// The SDK refuses a foreign Host on loopback; this refuses a foreign Origin,
-	// so that no web page can drive the server through a local browser.
+		&mcp.StreamableHTTPOptions{SessionTimeout: idle})
+	// This refuses a foreign Origin. On loopback the SDK refuses a foreign Host
+	// too, and together they keep web pages out. On any other address a page can
+	// still get in by DNS rebinding.
 	mux.Handle(httpPath, http.NewCrossOriginProtection().Handler(handler))
 	srv := &http.Server{Handler: mux, ReadHeaderTimeout: 10 * time.Second}
 	done := make(chan error, 1)
@@ -116,20 +119,24 @@ func exposureWarning(addr net.Addr, writes bool) string {
 }
 
 func run(ctx context.Context, opts options, env EnvFunc, stderr io.Writer) error {
-	server := BuildServer(env)
 	if opts.transport == transportStdio {
-		return server.Run(ctx, &mcp.StdioTransport{})
+		return BuildServer(env).Run(ctx, &mcp.StdioTransport{})
 	}
 	var lc net.ListenConfig
 	ln, err := lc.Listen(ctx, "tcp", net.JoinHostPort(opts.host, strconv.Itoa(opts.port)))
 	if err != nil {
 		return err
 	}
+	return serveOn(ctx, ln, env, stderr)
+}
+
+// serveOn announces ln, warns if other machines can reach it, and serves.
+func serveOn(ctx context.Context, ln net.Listener, env EnvFunc, stderr io.Writer) error {
 	_, _ = fmt.Fprintf(stderr, "gngsw-mcp: serving on http://%s%s\n", ln.Addr(), httpPath)
 	if warning := exposureWarning(ln.Addr(), writesEnabled(env)); warning != "" {
 		_, _ = fmt.Fprintf(stderr, "gngsw-mcp: %s\n", warning)
 	}
-	return serveHTTP(ctx, server, ln)
+	return serveHTTP(ctx, BuildServer(env), ln, sessionIdle)
 }
 
 // main runs the server over stdio by default, or over streamable HTTP for a

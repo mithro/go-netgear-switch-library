@@ -15,6 +15,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/mithro/go-netgear-switch-library/model"
 	"github.com/mithro/go-netgear-switch-library/virtual"
@@ -408,6 +409,12 @@ func TestCloseIsCleanOnEveryModel(t *testing.T) {
 			if err := c.Close(); err != nil {
 				t.Errorf("Close() = %v", err)
 			}
+			if _, err := c.GetPage(context.Background(), spec.DashboardPath); err == nil || !strings.Contains(err.Error(), "has been closed") {
+				t.Errorf("a read after Close: error = %v", err)
+			}
+			if _, err := c.PostForm(context.Background(), spec.DashboardPath, nil); err == nil || !strings.Contains(err.Error(), "has been closed") {
+				t.Errorf("a write after Close: error = %v", err)
+			}
 		})
 	}
 }
@@ -477,5 +484,64 @@ func TestRefusedLoginAfterLogout(t *testing.T) {
 	refuse = true
 	if err := c.Login(ctx); !errors.Is(err, model.ErrHTTPAuth) {
 		t.Errorf("a refused login returned %v", err)
+	}
+}
+
+// A caller waiting for another's slow login must still return at its deadline.
+func TestLoginWaitHonoursDeadline(t *testing.T) {
+	_, client := emxFace(t, slots(5))
+	started, finish := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	c := client(webui.WithTransport(roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		once.Do(func() { close(started); <-finish })
+		return http.DefaultTransport.RoundTrip(r)
+	})))
+	slow := make(chan error, 1)
+	go func() { slow <- c.Login(context.Background()) }()
+	<-started
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancel()
+	waited := make(chan error, 1)
+	go func() {
+		_, err := c.GetPage(ctx, emxSysinfo)
+		waited <- err
+	}()
+	select {
+	case err := <-waited:
+		if !errors.Is(err, context.DeadlineExceeded) || !errors.Is(err, model.ErrHTTP) {
+			t.Errorf("error = %v, want the deadline", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Error("the caller was still waiting long after its deadline")
+	}
+	close(finish)
+	if err := <-slow; err != nil {
+		t.Error(err)
+	}
+}
+
+func TestSecondLoginGivesBackTheFirstSession(t *testing.T) {
+	face, client := emxFace(t, slots(5))
+	c := client()
+	for range 3 {
+		if err := c.Login(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n := face.HeldSessions(); n != 1 {
+		t.Errorf("%d sessions held after three logins, want 1", n)
+	}
+}
+
+func TestGS110EMXEmptyPVIDReplyIsAFailure(t *testing.T) {
+	_, client := emxFace(t, emxState(t))
+	_, w := emxOver(t, client(webui.WithTransport(roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		if r.Method == http.MethodPost && r.URL.Path == emxPVID {
+			return &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: http.NoBody, Request: r}, nil
+		}
+		return http.DefaultTransport.RoundTrip(r)
+	}))))
+	if err := w.SetPVID(context.Background(), 2, 90, false); !errors.Is(err, model.ErrHTTP) || !strings.Contains(err.Error(), "applied nothing") {
+		t.Errorf("error = %v", err)
 	}
 }

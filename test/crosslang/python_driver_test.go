@@ -62,10 +62,6 @@ import (
 	"github.com/mithro/go-netgear-switch-library/virtual"
 )
 
-// cc3PythonInterpreter is the reference Python library's own interpreter:
-// netgear_switch is installed there, so the driver must run under it.
-var cc3PythonInterpreter = pythonBin("python3")
-
 // cc3DriverScript is committed IN THIS REPO, referenced relative to this
 // package's own directory (go test's working directory for a package is
 // always that package's directory, so this resolves the same way regardless
@@ -245,7 +241,7 @@ func runCC3Driver(ctx context.Context, t *testing.T, payload cc3Payload) []cc3Re
 	runCtx, cancel := context.WithTimeout(ctx, cc3DriverTimeout)
 	defer cancel()
 
-	cmd := exec.CommandContext(runCtx, cc3PythonInterpreter, cc3DriverScript)
+	cmd := exec.CommandContext(runCtx, needPython(t, "python3"), cc3DriverScript)
 	cmd.Stdin = bytes.NewReader(body)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout

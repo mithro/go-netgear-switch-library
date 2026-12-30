@@ -40,9 +40,6 @@ import (
 	"github.com/mithro/go-netgear-switch-library/virtual"
 )
 
-// pythonNgswPath is the reference Python library's `ngsw` entry point.
-var pythonNgswPath = pythonBin("ngsw")
-
 // pythonServeCommunity/pythonServeHTTPPassword are the SNMP community and
 // HTTP admin password every `ngsw serve` subprocess this provider starts is
 // asked (via --community/--http-password) to accept, deliberately spelled
@@ -149,6 +146,10 @@ type pythonProc struct {
 // exactly one pythonAnnounce once its stdout has been scanned far enough to
 // know the outcome either way.
 func startPythonServe(modelKey string) (*pythonProc, <-chan pythonAnnounce, error) {
+	pythonNgswPath, err := pythonBin("ngsw")
+	if err != nil {
+		return nil, nil, err
+	}
 	cmd := exec.Command(pythonNgswPath, "serve",
 		"--model", modelKey,
 		"--host", "127.0.0.1",

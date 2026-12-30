@@ -500,13 +500,28 @@ func FromConfig(cfg SwitchConfig, opts ...SwitchOption) (*Switch, error) {
 // never used. Models with no known logout page (the GS728TPP and the managed
 // models) keep the web session until they drop it themselves.
 //
+// The Switch can be used again afterwards: the next call opens new sessions, so
+// Close must be called again. A call still running when Close is called may
+// fail.
+//
 // An error means a web session may still be open on the switch, holding one of
 // its few slots until it idles out.
 func (s *Switch) Close() error {
+	// Taken in the order the backend builders take them. The cached readers and
+	// writers hold the sessions about to be closed, so they go too.
+	s.mu.Lock()
+	s.readerCache = make(map[model.Backend]BackendReader)
+	s.writerCache = make(map[model.Backend]BackendWriter)
 	s.httpSessionMu.Lock()
 	cache := s.httpSessionCache
 	s.httpSessionCache = nil
 	s.httpSessionMu.Unlock()
+	s.cliSessionMu.Lock()
+	cliCaches := s.cliSessionCache
+	s.cliSessionCache = make(map[cliTransportKind]*lazyCLISession)
+	s.cliSessionMu.Unlock()
+	s.mu.Unlock()
+
 	var err error
 	if cache != nil {
 		if closable, ok := cache.builtSession().(io.Closer); ok {
@@ -520,10 +535,6 @@ func (s *Switch) Close() error {
 	// this (a real socket leak, transport dossier §0/§4.3); the Go port
 	// deliberately does NOT reproduce that bug. An INJECTED cliClient
 	// (WithCLIClient) is never closed here -- this Switch does not own it.
-	s.cliSessionMu.Lock()
-	cliCaches := s.cliSessionCache
-	s.cliSessionCache = make(map[cliTransportKind]*lazyCLISession)
-	s.cliSessionMu.Unlock()
 	for _, c := range cliCaches {
 		if built := c.builtSession(); built != nil {
 			_ = built.Close()

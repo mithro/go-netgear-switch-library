@@ -277,6 +277,9 @@ func (w *Writer) setGS110EMXPVID(ctx context.Context, path string, port, vlan in
 	if err != nil {
 		return err
 	}
+	if strings.TrimSpace(reply) == "" {
+		return errHTTP("%s: the switch answered the port %d PVID %d apply with an empty body; it applied nothing", name, port, vlan)
+	}
 	if msg := ParseGS110EMXErrMsg(reply); msg != "" {
 		return errHTTP("%s: switch refused PVID for port %d -> %d; it said: %q", name, port, vlan, msg)
 	}
