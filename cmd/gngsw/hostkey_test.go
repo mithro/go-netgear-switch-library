@@ -1,0 +1,74 @@
+package main
+
+import (
+	"encoding/json"
+	"strings"
+	"testing"
+
+	netgearswitch "github.com/mithro/go-netgear-switch-library"
+	"github.com/mithro/go-netgear-switch-library/cmd/internal/resolve"
+	"github.com/mithro/go-netgear-switch-library/virtual"
+)
+
+func TestHostKeyCommands(t *testing.T) {
+	vsw := startVirtualSwitch(t, "m4300-24x")
+	set := func(ssh virtual.ServiceSim) {
+		vsw.State.LockState()
+		defer vsw.State.UnlockState()
+		vsw.State.Services["ssh"] = ssh
+	}
+	keys := func() string {
+		vsw.State.LockState()
+		defer vsw.State.UnlockState()
+		return vsw.State.Services["ssh"].Present
+	}
+	run := func(stdin string, args ...string) (int, string, string) {
+		return runCLI(args, stdin, func(resolve.Params) (*netgearswitch.Switch, error) {
+			return cliBackedSwitch(t, vsw, "m4300-24x"), nil
+		})
+	}
+
+	if code, out, _ := run("", "ssh-host-key-status"); code != 0 || out != "SSH: on\nhost keys: rsa, dsa\nbeing generated: none\n" {
+		t.Errorf("status: exit %d, %q", code, out)
+	}
+	if code, _, errOut := run("", "delete-ssh-host-key", "rsa", "--yes", "--force"); code != 1 || !strings.Contains(errOut, "SSH is on") {
+		t.Errorf("SSH on: exit %d, %q", code, errOut)
+	}
+	set(virtual.ServiceSim{Present: "RSA"})
+	if code, out, errOut := run("", "delete-ssh-host-key", "rsa", "--dry-run"); code != 0 || !strings.HasPrefix(out, "DRY-RUN: would delete the SSH host key of type rsa on ") || keys() != "RSA" {
+		t.Errorf("dry run: exit %d, %q, %q", code, out, errOut)
+	}
+	code, _, errOut := run("n\n", "delete-ssh-host-key", "rsa", "--force")
+	if code != 1 || !strings.Contains(errOut, "cannot be brought back") || !strings.Contains(errOut, "Telnet sends the password unencrypted") || keys() != "RSA" {
+		t.Errorf("declined: exit %d, %q", code, errOut)
+	}
+	if code, _, errOut := run("y\n", "delete-ssh-host-key", "rsa"); code != 4 || !strings.Contains(errOut, "could lock you out") || keys() != "RSA" {
+		t.Errorf("without force: exit %d, %q", code, errOut)
+	}
+	if code, out, _ := run("", "delete-ssh-host-key", "rsa", "--yes", "--force"); code != 0 || !strings.HasPrefix(out, "ok: the switch now has these host keys: none\nwarning: the switch has no host key now") || keys() != "None" {
+		t.Errorf("delete: exit %d, %q", code, out)
+	}
+	if code, out, _ := run("", "delete-ssh-host-key", "rsa", "--yes"); code != 0 || out != "ok: there was no such host key; nothing was sent. The switch has these: none\n" {
+		t.Errorf("again: exit %d, %q", code, out)
+	}
+	code, _, errOut = run("n\n", "generate-ssh-host-key", "rsa")
+	if code != 1 || !strings.Contains(errOut, "12.0.19.24") || !strings.Contains(errOut, "Telnet sends the password unencrypted") || keys() != "None" {
+		t.Errorf("declined: exit %d, %q", code, errOut)
+	}
+	code, out, errOut := run("", "generate-ssh-host-key", "rsa", "--yes", "--json")
+	var got netgearswitch.SSHHostKeyResult
+	if err := json.Unmarshal([]byte(out), &got); err != nil || code != 0 || !got.Changed || len(got.After.Present) != 1 || len(got.Warnings) == 0 || keys() != "RSA" {
+		t.Errorf("generate: exit %d, %v, %q, %q", code, err, out, errOut)
+	}
+	if code, _, errOut := run("", "generate-ssh-host-key", "ecdsa", "--yes"); code != 2 || !strings.Contains(errOut, "must be rsa or dsa") {
+		t.Errorf("ecdsa: exit %d, %q", code, errOut)
+	}
+}
+
+func TestInterruptedHostKeyCommandSaysWhetherAnythingWasSent(t *testing.T) {
+	for changed, want := range map[bool]string{true: "had been made", false: "nothing was sent"} {
+		if got := interruptedHostKey(netgearswitch.SSHHostKeyResult{Changed: changed}).Error(); !strings.Contains(got, want) {
+			t.Errorf("changed %v: %q", changed, got)
+		}
+	}
+}

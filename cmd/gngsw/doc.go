@@ -53,6 +53,7 @@
 //	services           whether HTTP, HTTPS, SSH and telnet are on
 //	show               ports, VLANs, PoE and more in one snapshot
 //	ssh-host-key       the host key the switch presents over SSH
+//	ssh-host-key-status  which types of SSH host key the switch has
 //	stats              port counters
 //	support MODEL      what a model can do over each backend, and why not, or
 //	                   over the chosen backend only; needs no switch
@@ -70,8 +71,11 @@
 //
 //	clear-poe-fault PORT                  restart PoE on a port in fault
 //	cycle-poe PORT                        turn PoE off and on
+//	delete-ssh-host-key rsa|dsa           delete the switch's SSH host key; always
+//	                                      needs --force
 //	describe PORT DESCRIPTION             set a port's description; '' clears it
 //	flow-control PORT on|off              802.3x flow control
+//	generate-ssh-host-key rsa|dsa         make the switch generate an SSH host key
 //	hostname set NAME                     set the host name
 //	ip set ADDRESS NETMASK GATEWAY        set the management address
 //	poe PORT on|off|cycle|clear-fault     control PoE
@@ -110,7 +114,8 @@
 //	--dry-run   print what would be done and send nothing
 //	--force     allow a write that disturbs a protected port, "pvid" and
 //	            "vlan set" on a trunk port and "set-service" where it
-//	            could lock you out (see below), and the few that always
+//	            could lock you out (see below), "generate-ssh-host-key"
+//	            on a stack, and the few that always
 //	            need it, such as "ip set"
 //	-y, --yes   do not ask
 //
