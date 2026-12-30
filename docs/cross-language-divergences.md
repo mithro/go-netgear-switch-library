@@ -396,8 +396,8 @@ Known gaps, in both languages. Each needs a capture from a real switch:
   page is recognised, so a reboot that they refuse in another way succeeds.
 - The login pages of the M4300s, GS305EP and GS105PE, and what they and the other
   FASTPATH models send for a session that has expired. A GS308EP in py-netgear-plus
-  sends a script that opens `/login.cgi`, which `isLoginPage` does not recognise: a
-  read then fails with an unexpected page instead of logging in again.
+  sends a script that opens `/login.cgi`. Both libraries take the same answer from a
+  GS305EP or GS105PE for the login page.
 - A refusal from the GS110EMX's port and name pages, and its reply to a rename.
 
 ## Command-line backend and gngsw (December 2026)

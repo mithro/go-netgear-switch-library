@@ -62,24 +62,47 @@ func TestGoaheadPoECycleCompleteNilStatus(t *testing.T) {
 	}
 }
 
+// A page that opens the login page counts as one only if it does nothing else, and
+// only for a model that logs in there.
+func TestIsLoginPageOnARedirect(t *testing.T) {
+	raw, err := os.ReadFile("testdata/http/py-netgear-plus/gs308ep_unauthenticated.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	page := string(raw)
+	for key, spec := range HTTPSpecs {
+		if got, want := isLoginPage(spec, page), key == "gs305ep" || key == "gs105pe"; got != want {
+			t.Errorf("%s: isLoginPage = %v, want %v", key, got, want)
+		}
+	}
+	for name, changed := range map[string]string{
+		"has a body":        strings.Replace(page, "<body>", "<body>port 1", 1),
+		"opens another one": strings.Replace(page, "/login.cgi", "/dashboard.cgi", 1),
+		"goes on":           page + "<p>port 1</p>",
+	} {
+		if changed == page || isLoginPage(HTTPSpecs["gs305ep"], changed) {
+			t.Errorf("a page that %s is taken for the login page, or was not changed", name)
+		}
+	}
+}
+
 // Of all the captures, only the login pages may be taken for one, and every
 // FASTPATH page carries the err_flag that apply requires of a reply.
 func TestIsLoginPageOnTheCaptures(t *testing.T) {
 	login := map[string]string{ // file: the model it is for
-		"gs305ep_login.html": "gs305ep", "gsm7252ps_login.html": "gsm7252ps", "gs110emx_login.html": "gs110emx",
+		"gs305ep_login.html": "gs305ep", "py-netgear-plus/gs308ep_unauthenticated.html": "gs305ep", "gsm7252ps_login.html": "gsm7252ps", "gs110emx_login.html": "gs110emx",
 		"gs110emx_fw1028_login_sessions_full.html": "gs110emx",
 	}
-	files, err := filepath.Glob("testdata/http/*.html")
-	if err != nil || len(files) == 0 {
-		t.Fatalf("no captures: %v", err)
+	var files []string
+	for _, dir := range []string{"", "ntgrrc/", "py-netgear-plus/"} {
+		found, err := filepath.Glob("testdata/http/" + dir + "*.html")
+		if err != nil || len(found) == 0 {
+			t.Fatalf("no captures in %q: %v", dir, err)
+		}
+		files = append(files, found...)
 	}
-	others, err := filepath.Glob("testdata/http/ntgrrc/*.html")
-	if err != nil || len(others) == 0 {
-		t.Fatalf("no captures of ntgrrc: %v", err)
-	}
-	files = append(files, others...)
 	for _, file := range files {
-		name := filepath.Base(file)
+		name := strings.TrimPrefix(filepath.ToSlash(file), "testdata/http/")
 		page, err := os.ReadFile(file)
 		if err != nil {
 			t.Fatal(err)
