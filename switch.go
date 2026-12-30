@@ -171,10 +171,11 @@ type Switch struct {
 	// read/write field is drawn -- exactly like NSDP/HTTP.
 	cliClient fastpath.Session
 
-	// cliPassword resolves the FASTPATH-CLI login password lazily, INDEPENDENT
-	// of the other password cells (mirroring nsdpPassword/httpPassword's own
-	// independence -- see nsdpPassword's doc comment). Consumed by
-	// backend_cli.go's default-session builder.
+	// cliPassword resolves the FASTPATH-CLI login password lazily, and is
+	// also the answer to an enable-password prompt. Unless one of the
+	// WithCLIPassword options sets it, it IS the httpPassword cell: the switch
+	// has one admin account for both, as in Python (sync_api.py's
+	// _cli_session). Consumed by backend_cli.go's default-session builder.
 	cliPassword *resolveOnce
 
 	// cliUsername is the FASTPATH-CLI login username (default "admin"). The
@@ -332,8 +333,7 @@ func WithHTTPClient(session webui.Session) SwitchOption {
 }
 
 // WithCLIPassword sets the FASTPATH-CLI login password literally (a plain
-// string), mirroring WithHTTPPassword/WithNSDPPassword. INDEPENDENT of the
-// other password cells -- see Switch.cliPassword's doc comment.
+// string). Without it the web-admin password (WithHTTPPassword) is used.
 func WithCLIPassword(s string) SwitchOption {
 	return func(sw *Switch) {
 		sw.cliPassword = newResolveOnce(func() (*string, error) { return &s, nil })
@@ -425,7 +425,6 @@ func New(m *model.SwitchModel, host string, opts ...SwitchOption) (*Switch, erro
 		snmpWriteCommunity: newResolveOnce(nil),
 		nsdpPassword:       newResolveOnce(nil),
 		httpPassword:       newResolveOnce(nil),
-		cliPassword:        newResolveOnce(nil),
 		cliUsername:        "admin",
 		cliSessionCache:    make(map[cliTransportKind]*lazyCLISession),
 		protectedPorts:     []int{},
@@ -434,6 +433,9 @@ func New(m *model.SwitchModel, host string, opts ...SwitchOption) (*Switch, erro
 	}
 	for _, opt := range opts {
 		opt(sw)
+	}
+	if sw.cliPassword == nil {
+		sw.cliPassword = sw.httpPassword
 	}
 	return sw, nil
 }
@@ -461,6 +463,7 @@ func New(m *model.SwitchModel, host string, opts ...SwitchOption) (*Switch, erro
 //     (unlike a FromConfig caller) CAN supply a different NSDP password via
 //     WithNSDPPassword/WithNSDPPasswordResolver, since nothing here forces
 //     the two cells to share a value, only FromConfig's shared spec does.
+//     The CLI password is the HTTP one unless an option sets it (see New).
 //   - cfg.ProtectedPorts maps to WithProtectedPorts.
 //
 // opts, if given, are applied AFTER the config-derived options, so a caller

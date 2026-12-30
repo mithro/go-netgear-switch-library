@@ -67,7 +67,7 @@ type selectorFields struct {
 	Model         string `json:"model,omitempty"         jsonschema:"switch model key (with host)"`
 	Config        string `json:"config,omitempty"        jsonschema:"path to a TOML inventory file"`
 	Community     string `json:"community,omitempty"     jsonschema:"SNMP read community"`
-	HTTPPassword  string `json:"http_password,omitempty" jsonschema:"web-admin / NSDP write password"`
+	HTTPPassword  string `json:"http_password,omitempty" jsonschema:"admin password for the web UI, SSH, telnet and NSDP writes"`
 	NSDPInterface string `json:"nsdp_interface,omitempty" jsonschema:"network interface a default-built NSDP client should bind to"`
 }
 

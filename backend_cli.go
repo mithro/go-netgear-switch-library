@@ -264,8 +264,9 @@ func buildDefaultCLISession(ctx context.Context, sw *Switch, kind cliTransportKi
 	}
 
 	driver := fastpath.NewShellDriver(transport, fastpath.ShellDriverConfig{
-		EnableCmd:    spec.EnableCmd,
-		PagingOffCmd: spec.PagingOffCmd,
+		EnableCmd:      spec.EnableCmd,
+		PagingOffCmd:   spec.PagingOffCmd,
+		EnablePassword: required,
 	})
 	if err := driver.Setup(ctx); err != nil {
 		_ = transport.Close()

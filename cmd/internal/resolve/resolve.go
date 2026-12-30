@@ -68,7 +68,8 @@ type Params struct {
 	// the inventory's http.password secret spec, and -- mirroring
 	// resolve.py's shared-secret comment -- feeds BOTH the HTTP and NSDP
 	// v1 write-auth password cells: Plus-class models share one
-	// web-admin secret across both protocols.
+	// web-admin secret across both protocols. It is also the SSH and
+	// telnet login and enable password (netgearswitch.New's default).
 	HTTPPassword string
 }
 
