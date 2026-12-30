@@ -256,6 +256,19 @@ func TestModelsReturnsFreshCopy(t *testing.T) {
 	}
 }
 
+func TestModelsCopiesThePoEBudgetRules(t *testing.T) {
+	for _, m := range model.Models() {
+		if m.SNMPPoEBudget == nil {
+			continue
+		}
+		m.SNMPPoEBudget.UnitMw = -1
+		if shared, err := model.GetModel(m.Key); err != nil || shared.SNMPPoEBudget.UnitMw == -1 {
+			t.Errorf("%s: a change to the copy reached the registry (%v)", m.Key, err)
+			shared.SNMPPoEBudget.UnitMw = 1
+		}
+	}
+}
+
 func TestGetModelGS305EP(t *testing.T) {
 	m, err := model.GetModel("gs305ep")
 	if err != nil {

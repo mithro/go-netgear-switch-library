@@ -12,12 +12,12 @@ func TestPoe(t *testing.T) {
 	poe := []model.PoEStatus{
 		{Port: 1, AdminEnabled: true, Detect: model.PoEDetectDelivering, PowerMw: model.Ptr(15400),
 			PowerMode: model.Ptr(model.PoEPowerModeDot3AT), Priority: model.Ptr(model.PoEPriorityLow),
-			LimitType: model.Ptr(model.PoELimitTypeUser), PowerLimitMw: model.Ptr(30000), MaxPowerMw: model.Ptr(30000),
+			LimitType: model.Ptr(model.PoELimitTypeUser), PowerLimitMw: model.Ptr(15400), MaxPowerMw: model.Ptr(30000),
 			DetectionType: model.Ptr(model.PoEDetectionTypeDot3AF4Point), PdClass: model.Ptr(model.PoEClass4)},
 		{Port: 2, Detect: model.PoEDetectDisabled},
 	}
 	want := "Port  Admin     Detect      Power(mW)  Class  Priority  Mode     LimitType  Limit(mW)  Max(mW)  Detection          \n" +
-		"1     enabled   delivering  15400      4      low       802.3at  user       30000      30000    802.3af 4point only\n" +
+		"1     enabled   delivering  15400      4      low       802.3at  user       15400      30000    802.3af 4point only\n" +
 		"2     disabled  disabled    -          -      -         -        -          -          -        -                  "
 	if got := PoeTable(poe); got != want {
 		t.Errorf("PoeTable() =\n%s\nwant\n%s", got, want)
@@ -35,7 +35,7 @@ func TestPoe(t *testing.T) {
     "power_mode": "802.3at",
     "priority": "low",
     "limit_type": "user",
-    "power_limit_mw": 30000,
+    "power_limit_mw": 15400,
     "max_power_mw": 30000,
     "detection_type": "802.3af 4point only",
     "pd_class": "4"
