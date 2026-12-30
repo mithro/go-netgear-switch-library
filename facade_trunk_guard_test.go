@@ -13,8 +13,8 @@ import (
 	"github.com/mithro/go-netgear-switch-library/virtual"
 )
 
-// trunkGuardCase is a fake whose port `trunk` carries VLAN 5 tagged. The seed of
-// the S3300 has no trunk, so the test makes one.
+// trunkGuardCase is a fake whose port `trunk` carries VLAN 5 tagged. The mode of
+// the S3300's uplink was not read, and its seed has it in general mode.
 type trunkGuardCase struct {
 	model string
 	trunk int
@@ -26,19 +26,12 @@ var trunkGuardCases = map[string]trunkGuardCase{
 	"m4300-24x/telnet": {"m4300-24x", 1, cliFacadeOverTelnet},
 	"m4300-16x/ssh":    {"m4300-16x", 9, cliFacadeOverSSH},
 	"m4300-16x/telnet": {"m4300-16x", 9, cliFacadeOverTelnet},
-	"gsm7228ps/telnet": {"gsm7228ps", 7, cliFacadeOverTelnet},
+	"gsm7228ps/telnet": {"gsm7228ps", 49, cliFacadeOverTelnet},
 }
 
 func (c trunkGuardCase) start(t *testing.T) (*virtual.VirtualSwitch, *netgearswitch.Switch) {
 	t.Helper()
 	vsw := startCLICapstoneVSW(t, c.model)
-	if c.model == "gsm7228ps" {
-		vsw.State.LockState()
-		vsw.State.SwitchportMode[c.trunk] = snmp.SwitchportModeTrunk
-		vsw.State.Vlans[5].Member[c.trunk] = true
-		delete(vsw.State.Vlans[5].Untagged, c.trunk)
-		vsw.State.UnlockState()
-	}
 	return vsw, c.open(t, vsw, mustCapstoneModel(t, c.model))
 }
 
@@ -84,7 +77,7 @@ func TestTrunkPortNeedsForceOverTheCommandLine(t *testing.T) {
 				if !errors.Is(err, netgearswitch.ErrProtectedPort) {
 					t.Fatalf("without Force: error = %v, want ErrProtectedPort", err)
 				}
-				for _, want := range []string{"looks like a trunk", "switchport mode general", "other VLANs", "force=true"} {
+				for _, want := range []string{"a trunk", "switchport mode general", "other VLANs", "force=true"} {
 					if !strings.Contains(err.Error(), want) {
 						t.Errorf("error %q does not say %q", err, want)
 					}
@@ -115,7 +108,6 @@ func TestAccessAndGeneralPortsNeedNoForce(t *testing.T) {
 	}{
 		"access":  {trunkGuardCases["m4300-24x/ssh"], 3},
 		"general": {trunkGuardCases["m4300-16x/ssh"], 1},
-		"S3300":   {trunkGuardCases["gsm7228ps/telnet"], 3},
 	} {
 		t.Run(name, func(t *testing.T) {
 			ctx := context.Background()
@@ -131,6 +123,21 @@ func TestAccessAndGeneralPortsNeedNoForce(t *testing.T) {
 				t.Errorf("port %d is %+v, want VLAN 5 tagged and as PVID", tc.port, got)
 			}
 		})
+	}
+}
+
+// On the S3300 a port may be a trunk as soon as it is tagged in a VLAN.
+func TestS3300PortNeedsForceOnceItIsTagged(t *testing.T) {
+	ctx := context.Background()
+	_, sw := trunkGuardCases["gsm7228ps/telnet"].start(t)
+	if err := sw.SetPVID(ctx, 3, 5, netgearswitch.Write{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := sw.SetVlanMembership(ctx, 5, 3, netgearswitch.VlanTagged, netgearswitch.Write{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := sw.SetPVID(ctx, 3, 21, netgearswitch.Write{}); !errors.Is(err, netgearswitch.ErrProtectedPort) {
+		t.Errorf("error = %v, want ErrProtectedPort", err)
 	}
 }
 

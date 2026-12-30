@@ -159,6 +159,11 @@ type CliModelSpec struct {
 	// and PVID commands need to take effect. It is empty on gsm7252ps, whose
 	// firmware has no switchport modes and rejects the command.
 	SwitchportGeneralCmd string
+	// FilteringShowsTrunk reports whether captures show that PvidCmd tells a
+	// trunk from a general-mode port: ingress filtering is on for the one and off
+	// for the other. Where it is false, a port with tagged VLANs may be a trunk.
+	// Python has no such field.
+	FilteringShowsTrunk bool
 	// VlanParticipationCmd adds a port to {vlan} or removes it, with {action}
 	// "include" or "exclude".
 	VlanParticipationCmd string
@@ -610,6 +615,7 @@ var gsm7252psSpec = func() CliModelSpec {
 var m430024xSpec = func() CliModelSpec {
 	s := newCliModelSpec("m4300-24x", true, true)
 	applyM4300Overrides(&s)
+	s.FilteringShowsTrunk = true
 	return s
 }()
 
@@ -618,6 +624,7 @@ var m430024xSpec = func() CliModelSpec {
 var m430016xSpec = func() CliModelSpec {
 	s := newCliModelSpec("m4300-16x", true, true)
 	applyM4300Overrides(&s)
+	s.FilteringShowsTrunk = true
 	return s
 }()
 
@@ -633,6 +640,9 @@ var m430016xSpec = func() CliModelSpec {
 // "1/xg49".."1/xg52" (10G uplinks, ports 49-52) -- commands.py:341-351.
 var gsm7228psSpec = func() CliModelSpec {
 	s := newCliModelSpec("gsm7228ps", true, true)
+	// FilteringShowsTrunk stays false: the capture has filtering off on all 52
+	// ports, also on 49 to 52, which are tagged in VLANs 5 and 121 and of which
+	// 49 and 51 lead to other switches. Their mode was not read.
 	s.TelnetPort = 60000
 	s.VlanBriefCmd = "show vlan"
 	// NetworkCmd deliberately left at its base default "show network" --

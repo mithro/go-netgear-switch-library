@@ -560,7 +560,9 @@ HTTPS is left as it was, or the error says that it is off or not known.`,
 
 const trunkHelp = `Over ssh and telnet on the M4300s and S3300, this puts the port in switchport
 mode general, which can take it out of its other VLANs. A trunk port, such as an
-uplink, is refused without --force.`
+uplink, is refused without --force; on the S3300, so is every port that is tagged
+in a VLAN. Not recognised, and so not refused: a trunk that carries only its native
+VLAN, and a member of a LAG.`
 
 // runPortVlanWrite is runWrite for the writes that can put the port in general
 // mode. Where they do, it warns before the question and in a dry run.
@@ -587,7 +589,10 @@ func generalModeWarning(sw *netgearswitch.Switch, force bool) string {
 	if err != nil || spec.SwitchportGeneralCmd == "" {
 		return ""
 	}
-	trunk := "A trunk port is refused without --force."
+	trunk := "A port that is known to be a trunk is refused without --force."
+	if !spec.FilteringShowsTrunk {
+		trunk = "A port that is tagged in a VLAN is refused without --force."
+	}
 	if force {
 		trunk = "With --force that is not checked, even for an uplink."
 	}
