@@ -345,3 +345,30 @@ func TestEMXVlanWriteAnsweredByTheLoginPage(t *testing.T) {
 		}
 	}
 }
+
+// loginReply is a session that does not notice a login page itself.
+type loginReply struct {
+	webui.Session
+	page string
+}
+
+func (l loginReply) PostForm(context.Context, string, map[string]string) (string, error) {
+	return l.page, nil
+}
+
+func TestEMXVlanWriterNoticesTheLoginPage(t *testing.T) {
+	_, client := emxFace(t, emxState(t))
+	m, err := model.GetModel("gs110emx")
+	if err != nil {
+		t.Fatal(err)
+	}
+	w, err := webui.NewWriter(loginReply{client(), readFixture(t, "gs110emx_login.html")}, m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for op, write := range emxVlanWrites {
+		if err := write(w); !errors.Is(err, model.ErrHTTPAuth) || !strings.Contains(err.Error(), "login page") {
+			t.Errorf("%s: %v", op, err)
+		}
+	}
+}
