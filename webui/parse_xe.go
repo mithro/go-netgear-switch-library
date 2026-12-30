@@ -208,6 +208,10 @@ const (
 	xeStatsRxErrs = "1_1_3"
 	xeStatsTxPkts = "1_1_5"
 	xeStatsTxErrs = "1_1_6"
+
+	xeStatsBroadcast  = "1_1_4"
+	xeStatsCollisions = "1_1_7"
+	xeStatsLinkDown   = "1_1_19" // not on the gsm7252ps
 )
 
 // ParseXEStats parses the gsm7252ps or gsm7228ps counter page
@@ -239,6 +243,10 @@ func ParseXEStats(htmlStr string) ([]model.PortStats, error) {
 			TxPackets: uint64CellPtr(r[xeStatsTxPkts]),
 			RxErrors:  uint64CellPtr(r[xeStatsRxErrs]),
 			TxErrors:  uint64CellPtr(r[xeStatsTxErrs]),
+
+			RxBroadcast:    uint64CellPtr(r[xeStatsBroadcast]),
+			Collisions:     uint64CellPtr(r[xeStatsCollisions]),
+			LinkDownEvents: uint64CellPtr(r[xeStatsLinkDown]),
 		})
 	}
 	if len(out) == 0 {

@@ -156,7 +156,7 @@ func RenderGS105PEPortStatistics(state *State) string {
 	var rows strings.Builder
 	for _, port := range sortedIntKeys(state.Ports) {
 		sim := state.Ports[port]
-		rx, tx, crc := u64OrZero(sim.RxOctets), u64OrZero(sim.TxOctets), u64OrZero(sim.RxErrors)
+		rx, tx, crc := u64OrZero(sim.RxOctets), u64OrZero(sim.TxOctets), u64OrZero(sim.RxFCSErrors)
 		rows.WriteString(`<tr class="portID" name="portID">` + "\n")
 		fmt.Fprintf(&rows, "<td class=\"def firstCol\" sel=\"text\">%d</td>\n", port)
 		rows.WriteString("<td class=\"def\" sel=\"text\">\n</td>\n")

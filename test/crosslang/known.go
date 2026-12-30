@@ -31,6 +31,7 @@ var pendingWrites = map[string]string{
 var goOnlyReads = map[string]string{
 	"get_https_certificate": "none: Python does not look at certificates",
 	"get_ssh_host_key":      "none: Python does not show host keys",
+	"get_support":           "none: Python keeps the reasons in its library",
 }
 
 // sharedWrites are the write operations that both libraries have.
@@ -412,6 +413,8 @@ var mcpToolDifferences = known(
 	difference{"create_vlan", parts{"description": "8e20e229"}, forceWhen},
 	difference{"cycle_poe", parts{"description": "81791295"}, forceWhen},
 	difference{"get_ports", parts{"description": "93b2ab93"}, onUnknown},
+	difference{"get_stats", parts{"description": "f50d1ec9"},
+		"Go says which counter to watch on which model; see the counters in docs/cross-language-divergences.md"},
 	difference{"delete_vlan", parts{"description": "2d1294be"}, forceWhen},
 	difference{"set_poe", parts{"description": "d51fa338"}, forceWhen},
 	difference{"set_port_enabled", parts{"description": "2ba18417"}, forceWhen},

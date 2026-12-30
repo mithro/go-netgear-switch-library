@@ -30,21 +30,29 @@ import (
 // a backend lacks must be backed by captured device output, never presumed):
 // an exhaustive NSDP tag sweep of a real GS110EMX covering the entire 16-bit
 // tag space found no tag for MAC/FDB, LLDP, sensors or PoE.
-const nsdpSweepEvidence = "measured by an exhaustive NSDP tag sweep of a real GS110EMX " +
-	"(10.1.5.25, firmware 1.0.2.8, 2026-07-30) covering every tag in the 16-bit space; " +
-	"see the nsdp package for the full tag inventory"
+const nsdpSweepEvidence = "a sweep of every tag of a real GS110EMX, firmware 1.0.2.8, found none"
 
 // NoMACsMsg is the reason [Reader.GetMACs] gives for refusing.
-const NoMACsMsg = "NSDP has no MAC/FDB table tag (" + nsdpSweepEvidence + ")"
+const NoMACsMsg = "NSDP has no MAC/FDB table tag: " + nsdpSweepEvidence
 
 // NoLLDPMsg is the reason [Reader.GetLLDP] gives for refusing.
-const NoLLDPMsg = "NSDP has no LLDP neighbour tag (" + nsdpSweepEvidence + ")"
+const NoLLDPMsg = "NSDP has no LLDP neighbour tag: " + nsdpSweepEvidence
 
 // NoSensorsMsg is the reason [Reader.GetSensors] gives for refusing.
-const NoSensorsMsg = "NSDP has no environmental-sensor tag (" + nsdpSweepEvidence + ")"
+const NoSensorsMsg = "NSDP has no environmental-sensor tag: " + nsdpSweepEvidence
 
-// NoPoEReadMsg is the reason [Reader.GetPoE] gives for refusing.
-const NoPoEReadMsg = "NSDP has no PoE status tag (" + nsdpSweepEvidence + "); use the HTTP backend for PoE"
+// NoPoEReadMsg is the reason [Reader.GetPoE] gives for refusing, on a model with
+// PoE. See [PoERefusal].
+const NoPoEReadMsg = "NSDP has no PoE status tag: " + nsdpSweepEvidence + "; use the HTTP backend for PoE"
+
+// PoERefusal returns why NSDP does not read or change the PoE of m: that the model
+// has none, or else msg, which is [NoPoEReadMsg] or [NoPoEWriteMsg].
+func PoERefusal(m *model.SwitchModel, msg string) string {
+	if m.PoEPortCount == 0 {
+		return poe.NoPoE(m)
+	}
+	return msg
+}
 
 // fullDeviceTags is every tag ParseDevice knows how to decode, requested
 // together so GetDevice returns the COMPLETE NsdpDevice in one round trip --
@@ -193,21 +201,15 @@ func mapPorts(dev model.NsdpDevice) []model.PortStatus {
 	return out
 }
 
-// mapStats maps dev.PortStatistics onto []model.PortStats, mirroring
-// Python's module-level _stats: NSDP PORT_STATISTICS has no packet
-// counters (RxPackets/TxPackets always nil) and no separate TX error
-// counter (TxErrors always nil); RxErrors reports the CRC-error counter.
+// mapStats maps dev.PortStatistics. NSDP counts bytes and CRC errors only.
 func mapStats(dev model.NsdpDevice) []model.PortStats {
 	out := make([]model.PortStats, 0, len(dev.PortStatistics))
 	for _, s := range dev.PortStatistics {
 		out = append(out, model.PortStats{
-			Port:      s.PortID,
-			RxBytes:   model.Ptr(s.BytesReceived),
-			TxBytes:   model.Ptr(s.BytesSent),
-			RxPackets: nil,
-			TxPackets: nil,
-			RxErrors:  model.Ptr(s.CrcErrors),
-			TxErrors:  nil,
+			Port:        s.PortID,
+			RxBytes:     model.Ptr(s.BytesReceived),
+			TxBytes:     model.Ptr(s.BytesSent),
+			RxFCSErrors: model.Ptr(s.CrcErrors),
 		})
 	}
 	return out
@@ -271,8 +273,7 @@ func (r *Reader) GetPorts(ctx context.Context) ([]model.PortStatus, error) {
 }
 
 // GetStats reads the traffic counters of every port: bytes received and sent,
-// with CRC errors as RxErrors. RxPackets, TxPackets and TxErrors are always
-// nil.
+// and CRC errors as RxFCSErrors. All other counters are nil.
 func (r *Reader) GetStats(ctx context.Context) ([]model.PortStats, error) {
 	dev, err := r.device(ctx, []Tag{TagPortStatistics})
 	if err != nil {
@@ -351,7 +352,7 @@ func (r *Reader) GetMACs(_ context.Context) ([]model.MacEntry, error) {
 // GetPoE always returns an error wrapping [model.ErrUnsupportedCapability]:
 // NSDP has no PoE information. Read it over HTTP.
 func (r *Reader) GetPoE(_ context.Context) ([]model.PoEStatus, error) {
-	return nil, unsupportedRead(NoPoEReadMsg)
+	return nil, unsupportedRead(PoERefusal(r.model, NoPoEReadMsg))
 }
 
 // PoEBudgetRefusal returns why NSDP does not give the PoE power budget of model

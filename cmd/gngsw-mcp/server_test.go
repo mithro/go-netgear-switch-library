@@ -34,13 +34,13 @@ func sortedCopy(s []string) []string {
 	return out
 }
 
-func TestBuildServer_WritesDisabled_Registers21Tools(t *testing.T) {
+func TestBuildServer_WritesDisabled_Registers22Tools(t *testing.T) {
 	srv := BuildServer(mapEnv(nil))
 	got := sortedCopy(toolNames(t, srv))
 
-	want := sortedCopy(slices.Concat([]string{"list_switches", "identify"}, readToolNames, presentedToolNames))
-	if len(got) != 21 {
-		t.Fatalf("len(tools) = %d, want 21: %v", len(got), got)
+	want := sortedCopy(slices.Concat([]string{"list_switches", "get_support", "identify"}, readToolNames, presentedToolNames))
+	if len(got) != 22 {
+		t.Fatalf("len(tools) = %d, want 22: %v", len(got), got)
 	}
 	if !slices.Equal(got, want) {
 		t.Fatalf("tool names = %v, want %v", got, want)
@@ -52,15 +52,15 @@ func TestBuildServer_WritesDisabled_Registers21Tools(t *testing.T) {
 	}
 }
 
-func TestBuildServer_WritesEnabled_Registers42Tools(t *testing.T) {
+func TestBuildServer_WritesEnabled_Registers43Tools(t *testing.T) {
 	for _, truthy := range []string{"1", "true", "yes", "on", "TRUE", "Yes", " on "} {
 		t.Run(truthy, func(t *testing.T) {
 			srv := BuildServer(mapEnv(map[string]string{writeEnvVar: truthy}))
 			got := sortedCopy(toolNames(t, srv))
 
-			want := sortedCopy(slices.Concat([]string{"list_switches", "identify"}, readToolNames, presentedToolNames, writeToolNames))
-			if len(got) != 42 {
-				t.Fatalf("len(tools) = %d, want 42: %v", len(got), got)
+			want := sortedCopy(slices.Concat([]string{"list_switches", "get_support", "identify"}, readToolNames, presentedToolNames, writeToolNames))
+			if len(got) != 43 {
+				t.Fatalf("len(tools) = %d, want 43: %v", len(got), got)
 			}
 			if !slices.Equal(got, want) {
 				t.Fatalf("tool names = %v, want %v", got, want)
@@ -88,8 +88,8 @@ func TestBuildServer_NilEnvDefaultsToRealEnvironment(t *testing.T) {
 	t.Setenv(writeEnvVar, "")
 	srv := BuildServer(nil)
 	got := toolNames(t, srv)
-	if len(got) != 21 {
-		t.Fatalf("len(tools) with nil env = %d, want 21 (write gate closed): %v", len(got), got)
+	if len(got) != 22 {
+		t.Fatalf("len(tools) with nil env = %d, want 22 (write gate closed): %v", len(got), got)
 	}
 }
 

@@ -18,24 +18,6 @@ func mustModelSnmp(t *testing.T, key string) *model.SwitchModel {
 	return m
 }
 
-func TestSNMPSupportNoPSE(t *testing.T) {
-	// m4300-24x: SNMP model with PoEPortCount == 0.
-	m := mustModelSnmp(t, "m4300-24x")
-	for _, opName := range []string{"get_poe", "set_poe", "set_poe_config", "cycle_poe", "clear_poe_fault"} {
-		op, err := OperationByName(opName)
-		if err != nil {
-			t.Fatalf("OperationByName(%q): %v", opName, err)
-		}
-		support, reason := snmpSupport(m, op)
-		if support != SupportUnsupported {
-			t.Errorf("snmpSupport(m4300-24x, %s) = %v, want SupportUnsupported", opName, support)
-		}
-		if reason == "" {
-			t.Errorf("snmpSupport(m4300-24x, %s) reason is empty", opName)
-		}
-	}
-}
-
 func TestSNMPSupportSetMgmtIP(t *testing.T) {
 	op, err := OperationByName("set_mgmt_ip")
 	if err != nil {

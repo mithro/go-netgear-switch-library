@@ -1,0 +1,108 @@
+package capabilities
+
+import (
+	"regexp"
+	"strings"
+	"testing"
+
+	"github.com/mithro/go-netgear-switch-library/model"
+)
+
+var (
+	// pointer is the part of a reason that sends the reader to something else.
+	pointer = regexp.MustCompile(`(?i)\b(?:use|create a VLAN over) ([^;.]*)`)
+	target  = regexp.MustCompile(`SNMP|NSDP|HTTP|CLI|upload_certificate_scp`)
+)
+
+// A reason names another backend or operation only if that one works on the model.
+func TestReasonsPointToWhatWorks(t *testing.T) {
+	caps, err := Matrix(nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	works := func(m *model.SwitchModel, name string, op Operation) bool {
+		backends := map[string][]model.Backend{
+			"SNMP": {model.BackendSNMP}, "NSDP": {model.BackendNSDP}, "HTTP": {model.BackendHTTP},
+		}[name]
+		if name == "upload_certificate_scp" {
+			op = byName[name]
+		}
+		if backends == nil {
+			backends = []model.Backend{model.BackendSSH, model.BackendTelnet}
+		}
+		for _, b := range backends {
+			if For(m, b, op).Supported() {
+				return true
+			}
+		}
+		return false
+	}
+	checked := 0
+	for _, c := range caps {
+		m, err := model.GetModel(c.ModelKey)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, to := range pointer.FindAllStringSubmatch(c.Reason, -1) {
+			names := target.FindAllString(to[1], -1)
+			if len(names) == 0 {
+				t.Errorf("%s/%s/%s: this test does not know what %q points to", c.ModelKey, c.Backend, c.Operation.Name, to[0])
+			}
+			for _, name := range names {
+				checked++
+				if !works(m, name, c.Operation) {
+					t.Errorf("%s/%s/%s points to %s, which does not do it: %s", c.ModelKey, c.Backend, c.Operation.Name, name, c.Reason)
+				}
+			}
+		}
+	}
+	if checked < 10 {
+		t.Errorf("only %d pointers found", checked)
+	}
+}
+
+// Every PoE operation says of a model without PoE that it has none, over each backend.
+func TestNoPoEIsTheReason(t *testing.T) {
+	for _, m := range model.Models() {
+		if m.PoEPortCount > 0 {
+			continue
+		}
+		for name := range poeOps {
+			for _, b := range m.Backends {
+				if c := For(m, b, byName[name]); c.Supported() || !strings.Contains(c.Reason, "no PoE") {
+					t.Errorf("%s/%s/%s: %s %q", m.Key, b, name, c.Support, c.Reason)
+				}
+			}
+		}
+	}
+}
+
+func TestReasonsDoNotRepeatTheVerdict(t *testing.T) {
+	caps, err := Matrix(nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range caps {
+		if strings.Contains(c.Reason, model.ErrUnsupportedCapability.Error()) {
+			t.Errorf("%s/%s/%s: %s", c.ModelKey, c.Backend, c.Operation.Name, c.Reason)
+		}
+	}
+}
+
+// Everything that a model registered from data sheets is said to do has a caveat,
+// and so has saving the configuration.
+func TestUntriedModelsAndSaveHaveACaveat(t *testing.T) {
+	caps, err := Matrix(nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range caps {
+		m, err := model.GetModel(c.ModelKey)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if c.Supported() && (!m.Verified || c.Operation.Name == "save_config") && c.Caveat == "" {
+			t.Errorf("%s/%s/%s has no caveat", c.ModelKey, c.Backend, c.Operation.Name)
+		}
+	}
+}

@@ -308,8 +308,9 @@ func (c *GoSNMPClient) Set(ctx context.Context, vb SetVarbind) error {
 // refusal names the OID the agent blamed. A nil error means the agent accepted
 // the request; SetMany does not read the value back.
 //
-// A request without an answer is sent once more, so the switch may get it twice.
-// Without an answer to either, it is not known whether the values were set.
+// A request without an answer is sent again, by default once, if ctx leaves time for
+// it; see [WithRetries]. So the switch may get it more than once. If no answer comes,
+// it is not known whether the values were set.
 func (c *GoSNMPClient) SetMany(ctx context.Context, vbs []SetVarbind) error {
 	if len(vbs) == 0 {
 		return nil

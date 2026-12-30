@@ -53,7 +53,7 @@ func registerReadTools(s *mcp.Server, env EnvFunc) {
 		func(ctx context.Context, sw *netgearswitch.Switch, opts ...netgearswitch.ReadOption) ([]netgearswitch.PortStatus, error) {
 			return sw.GetPorts(ctx, opts...)
 		})
-	registerRead(s, env, "get_stats", "Per-port byte/packet counters.",
+	registerRead(s, env, "get_stats", "Per-port byte, packet and error counters. rx_packets and tx_packets are all packets without errors; rx_unicast and the like are their parts. Over SNMP, by the standard, the tx_ ones include packets that were discarded or not sent, and the rx_ ones leave out dropped packets. To watch for receive errors, use rx_errors on the managed models (any error), and rx_fcs_errors on the Plus models GS110EMX, GS105PE and GS305EP, which count only wrong checksums (CRC) and have null in rx_errors. rx_fcs_errors is packets with a wrong checksum and a normal length: the command line counts fragments, jabbers and alignment errors apart from it, and whether the Plus models include those is not known. null means that the switch does not tell, never zero.",
 		func(ctx context.Context, sw *netgearswitch.Switch, opts ...netgearswitch.ReadOption) ([]netgearswitch.PortStats, error) {
 			return sw.GetStats(ctx, opts...)
 		})

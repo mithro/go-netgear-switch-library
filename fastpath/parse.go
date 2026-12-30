@@ -40,6 +40,7 @@ import (
 	"strings"
 
 	"github.com/mithro/go-netgear-switch-library/internal/adminmode"
+	"github.com/mithro/go-netgear-switch-library/internal/counters"
 	"github.com/mithro/go-netgear-switch-library/model"
 	"github.com/mithro/go-netgear-switch-library/snmp"
 )
@@ -1310,27 +1311,34 @@ func parseUint64(text string) (uint64, bool) {
 	return v, true
 }
 
-// interfaceCounterLabels are the "show interface ethernet <iface>" label
-// lines parseInterfaceCounters reads, mirroring Python's inline label
-// strings (parse.py:968-985), aligned to the SNMP backend's GetStats
-// fields (ifHCInOctets, ifHCOutOctets, ifHCInUcastPkts, ifHCOutUcastPkts,
-// ifInErrors, ifOutErrors respectively).
+// The labels of "show interface ethernet <iface>" that parseInterfaceCounters reads.
 const (
-	counterRxBytesLabel   = "Total Packets Received (Octets)"
-	counterTxBytesLabel   = "Total Packets Transmitted (Octets)"
-	counterRxPacketsLabel = "Unicast Packets Received"
-	counterTxPacketsLabel = "Unicast Packets Transmitted"
-	counterRxErrorsLabel  = "Total Packets Received with MAC Errors"
-	counterTxErrorsLabel  = "Total Transmit Errors"
+	counterRxBytesLabel      = "Total Packets Received (Octets)"
+	counterTxBytesLabel      = "Total Packets Transmitted (Octets)"
+	counterRxPacketsLabel    = "Total Packets Received Without Errors"
+	counterTxPacketsLabel    = "Total Packets Transmitted Successfully"
+	counterRxErrorsLabel     = "Total Packets Received with MAC Errors"
+	counterTxErrorsLabel     = "Total Transmit Errors"
+	counterRxUnicastLabel    = "Unicast Packets Received"
+	counterRxMulticastLabel  = "Multicast Packets Received"
+	counterRxBroadcastLabel  = "Broadcast Packets Received"
+	counterTxUnicastLabel    = "Unicast Packets Transmitted"
+	counterTxMulticastLabel  = "Multicast Packets Transmitted"
+	counterTxBroadcastLabel  = "Broadcast Packets Transmitted"
+	counterRxDiscardsLabel   = "Receive Packets Discarded"
+	counterTxDiscardsLabel   = "Transmit Packets Discarded"
+	counterJabbersLabel      = "Jabbers Received"
+	counterFragmentsLabel    = "Fragments Received"
+	counterUndersizeLabel    = "Undersize Received"
+	counterAlignmentLabel    = "Alignment Errors"
+	counterFCSLabel          = "FCS Errors"
+	counterOneCollisionLabel = "Single Collision Frames"
+	counterCollisionsLabel   = "Multiple Collision Frames"
 )
 
-// parseInterfaceCounters parses "show interface ethernet <iface>" into a
-// model.PortStats, mirroring Python parse_interface_counters
-// (parse.py:976-986) EXACTLY. port is a CALLER-SUPPLIED parameter, not
-// derived from the text -- "the command output carries no interface
-// number" (the caller is CliReader.GetStats, a later task, which already
-// knows the physical port it queried this text for). Any missing/
-// unparseable field yields nil, never a fabricated 0.
+// parseInterfaceCounters parses "show interface ethernet <iface>". The output does
+// not say which port it is of, so the caller does. A counter that is missing, or no
+// number, is nil.
 func parseInterfaceCounters(text string, port int) model.PortStats {
 	fields := labelledValues(text)
 	get := func(label string) *uint64 {
@@ -1340,13 +1348,27 @@ func parseInterfaceCounters(text string, port int) model.PortStats {
 		return nil
 	}
 	return model.PortStats{
-		Port:      port,
-		RxBytes:   get(counterRxBytesLabel),
-		TxBytes:   get(counterTxBytesLabel),
-		RxPackets: get(counterRxPacketsLabel),
-		TxPackets: get(counterTxPacketsLabel),
-		RxErrors:  get(counterRxErrorsLabel),
-		TxErrors:  get(counterTxErrorsLabel),
+		Port:              port,
+		RxBytes:           get(counterRxBytesLabel),
+		TxBytes:           get(counterTxBytesLabel),
+		RxPackets:         get(counterRxPacketsLabel),
+		TxPackets:         get(counterTxPacketsLabel),
+		RxErrors:          get(counterRxErrorsLabel),
+		TxErrors:          get(counterTxErrorsLabel),
+		RxUnicast:         get(counterRxUnicastLabel),
+		RxMulticast:       get(counterRxMulticastLabel),
+		RxBroadcast:       get(counterRxBroadcastLabel),
+		TxUnicast:         get(counterTxUnicastLabel),
+		TxMulticast:       get(counterTxMulticastLabel),
+		TxBroadcast:       get(counterTxBroadcastLabel),
+		RxDiscards:        get(counterRxDiscardsLabel),
+		TxDiscards:        get(counterTxDiscardsLabel),
+		RxFCSErrors:       get(counterFCSLabel),
+		RxAlignmentErrors: get(counterAlignmentLabel),
+		RxTooShort:        get(counterUndersizeLabel),
+		RxFragments:       get(counterFragmentsLabel),
+		RxJabbers:         get(counterJabbersLabel),
+		Collisions:        counters.Sum(get(counterOneCollisionLabel), get(counterCollisionsLabel)),
 	}
 }
 
