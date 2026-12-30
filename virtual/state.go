@@ -423,6 +423,8 @@ type VlanMembershipPageSim struct {
 // The methods, LockState apart, take no lock. While a switch is running, hold
 // LockState around any use of the fields or the other methods.
 type State struct {
+	received received
+
 	// ModelKey is the registered model key. SNMP serving panics if it is
 	// unknown.
 	ModelKey string

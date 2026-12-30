@@ -29,6 +29,7 @@ package virtual
 // preference is load-bearing rather than merely offered-but-unused.
 import (
 	"bufio"
+	"crypto"
 	"crypto/rand"
 	"crypto/rsa"
 	"fmt"
@@ -59,6 +60,7 @@ type SSHFace struct {
 	host     string
 	username string
 	password string
+	hostKey  crypto.Signer // from WithSSHHostKey, or nil
 
 	mu       sync.Mutex // guards srv/listener/conns (Start/Stop lifecycle only)
 	srv      *gliderssh.Server
@@ -87,7 +89,7 @@ func NewSSHFace(state *State, spec *fastpath.CliModelSpec, username, password, h
 }
 
 // Start begins listening on a free port and returns it. Each call makes a new
-// RSA host key. Calling it again without a Stop is an error.
+// RSA host key, unless WithSSHHostKey gave one. Calling it again without a Stop is an error.
 func (f *SSHFace) Start() (port int, err error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -95,11 +97,13 @@ func (f *SSHFace) Start() (port int, err error) {
 		return 0, fmt.Errorf("virtual: SSHFace.Start: already started")
 	}
 
-	rsaKey, err := rsa.GenerateKey(rand.Reader, 2048)
-	if err != nil {
-		return 0, fmt.Errorf("virtual: SSHFace.Start: generate host key: %w", err)
+	hostKey := f.hostKey
+	if hostKey == nil {
+		if hostKey, err = rsa.GenerateKey(rand.Reader, 2048); err != nil {
+			return 0, fmt.Errorf("virtual: SSHFace.Start: generate host key: %w", err)
+		}
 	}
-	signer, err := gossh.NewSignerFromKey(rsaKey)
+	signer, err := gossh.NewSignerFromSigner(hostKey)
 	if err != nil {
 		return 0, fmt.Errorf("virtual: SSHFace.Start: %w", err)
 	}
@@ -113,7 +117,15 @@ func (f *SSHFace) Start() (port int, err error) {
 		// real old FASTPATH firmware offers, exactly like
 		// fastpath/ssh_test.go's newLegacySSHTestServer.
 		ServerConfigCallback: func(gliderssh.Context) *gossh.ServerConfig {
-			return &gossh.ServerConfig{Config: gossh.Config{KeyExchanges: []string{sshLegacyKeyExchange}}}
+			return &gossh.ServerConfig{
+				Config: gossh.Config{KeyExchanges: []string{sshLegacyKeyExchange}},
+				AuthLogCallback: func(_ gossh.ConnMetadata, method string, _ error) {
+					f.state.received.userNames.Add(1) // every attempt has one
+					if method == "password" {
+						f.state.received.passwords.Add(1)
+					}
+				},
+			}
 		},
 		// ConnCallback -- see trackConn's own doc comment for why Stop's
 		// force-close needs this hook rather than trusting gliderlabs' own

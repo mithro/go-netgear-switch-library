@@ -473,7 +473,7 @@ var cliDifferences = known(
 	difference{"gs728tpp/http/upload_certificate/forced", parts{"stderr": "text | nothing"}, warnsOfName},
 )
 
-// refusesDryRun is when Go refuses what Python only says it would do.
+// refusesDryRun is when Go refuses what Python does, or only says it would do.
 var refusesDryRun = parts{"stderr": "text | nothing", "stdout": "nothing | text", "exit": "1 | 0"}
 
 // cliArgumentDifferences are the command lines the CLIs take differently.
@@ -484,6 +484,8 @@ var cliArgumentDifferences = known(
 	difference{"dry-run/upload_certificate/not-forced", parts{"stderr": "text | nothing"}, warnsOfName},
 	difference{"dry-run/upload_certificate/bad-key", refusesDryRun, checksFiles},
 	difference{"dry-run/upload_certificate/bad-cert", refusesDryRun, checksFiles},
+	difference{"inventory-with-a-useless-pin", refusesDryRun,
+		"deliberate, see docs/cross-language-divergences.md: Python ignores the pinned key or certificate; Go refuses one that could never be checked"},
 	difference{"backend-upper-case", parts{"stderr": "nothing | text", "exit": "0 | 2", "stdout": "text | nothing"},
 		"deliberate, see backendFlag in cmd/gngsw/root.go: Go takes a backend's name in any case, argparse only in lower case"},
 	difference{"port-999", parts{"exit": "1 | 3"}, checkedFirst},

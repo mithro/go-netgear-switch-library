@@ -97,7 +97,7 @@ func TestCertificateOverEveryVersionOfTLS(t *testing.T) {
 		tls.VersionTLS10: "TLS 1.0", tls.VersionTLS11: "TLS 1.1", tls.VersionTLS12: "TLS 1.2", tls.VersionTLS13: "TLS 1.3",
 	} {
 		address, said := tlsServer(t, &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: version, MaxVersion: version}) //nolint:gosec // on purpose
-		got, err := Certificate(t.Context(), address)
+		got, err := Certificate(t.Context(), address, nil)
 		if err != nil {
 			t.Errorf("%s: %v", name, err)
 			continue
@@ -129,7 +129,7 @@ func TestCertificateOverAnInsecureCipher(t *testing.T) {
 			CipherSuites: []uint16{tls.TLS_RSA_WITH_RC4_128_SHA},
 		}).Handshake()
 	})
-	if got, err := Certificate(t.Context(), address); err != nil || !got.KeyProven {
+	if got, err := Certificate(t.Context(), address, nil); err != nil || !got.KeyProven {
 		t.Errorf("%+v, %v", got, err)
 	}
 }
@@ -174,7 +174,7 @@ func TestCertificateWarnings(t *testing.T) {
 func TestCertificateNamesArePrintable(t *testing.T) {
 	cert := newCertificate(t, 1024, func(c *x509.Certificate) { c.Subject.CommonName = "a\x1b[2Jb\nc\u202ed" })
 	address, _ := tlsServer(t, &tls.Config{Certificates: []tls.Certificate{cert}}) //nolint:gosec // a test server
-	got, err := Certificate(t.Context(), address)
+	got, err := Certificate(t.Context(), address, nil)
 	if err != nil || got.Subject != got.Issuer || strings.ContainsAny(got.Subject, "\x1b\n\u202e") || !strings.Contains(got.Subject, "?[2Jb") {
 		t.Errorf("%q, %v", got.Subject, err)
 	}
@@ -203,7 +203,7 @@ func TestCertificateWithoutItsKey(t *testing.T) {
 					Certificates: []tls.Certificate{cert}, MinVersion: tt.version, MaxVersion: tt.version, CipherSuites: []uint16{tt.cipher},
 				}).Handshake()
 			})
-			got, err := Certificate(t.Context(), address)
+			got, err := Certificate(t.Context(), address, nil)
 			text := strings.Join(got.Warnings, "\n")
 			isHonest := cert.PrivateKey == honest.PrivateKey
 			if err != nil || got.SHA256 != Fingerprint(honest.Certificate[0]) || got.KeyProven != isHonest ||
@@ -279,7 +279,7 @@ func TestCertificateWhenTheConnectionEndsAfterIt(t *testing.T) {
 
 	for name, address := range map[string]string{"stalls": server(stall), "hangs up": server(func(conn net.Conn) { _ = conn.Close() })} {
 		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
-		got, err := Certificate(ctx, address)
+		got, err := Certificate(ctx, address, nil)
 		cancel()
 		if err != nil || got.KeyProven || got.SHA256 != Fingerprint(cert.Certificate[0]) || len(got.Warnings) != 1 || !strings.Contains(got.Warnings[0], ended) {
 			t.Errorf("%s: %+v, %v; want the certificate and %q", name, got, err, ended)
@@ -292,7 +292,7 @@ func TestCertificateWhenTheConnectionEndsAfterIt(t *testing.T) {
 		time.AfterFunc(200*time.Millisecond, cancel)
 		stall(conn)
 	})
-	if got, err := Certificate(ctx, address); !errors.Is(err, context.Canceled) || !errors.Is(err, model.ErrCouldNotRead) || got.SHA256 != "" {
+	if got, err := Certificate(ctx, address, nil); !errors.Is(err, context.Canceled) || !errors.Is(err, model.ErrCouldNotRead) || got.SHA256 != "" {
 		t.Errorf("cancelled: %+v, %v; want an error", got, err)
 	}
 }
@@ -302,7 +302,7 @@ func TestCertificateOfAServerThatWantsOne(t *testing.T) {
 	address, _ := tlsServer(t, &tls.Config{
 		Certificates: []tls.Certificate{newCertificate(t, 2048, nil)}, MaxVersion: tls.VersionTLS12, ClientAuth: tls.RequireAnyClientCert,
 	})
-	got, err := Certificate(t.Context(), address)
+	got, err := Certificate(t.Context(), address, nil)
 	if err != nil || got.KeyProven || len(got.Warnings) != 1 || !strings.Contains(got.Warnings[0], "the connection ended before") {
 		t.Errorf("%+v, %v", got, err)
 	}
@@ -344,12 +344,12 @@ func signed(t *testing.T, key crypto.PublicKey) [][]byte {
 func TestKeysTooSmallToCheck(t *testing.T) {
 	key := newSmallKey()
 	address, _ := tlsServer(t, &tls.Config{Certificates: []tls.Certificate{{Certificate: signed(t, key.Public()), PrivateKey: key}}, MaxVersion: tls.VersionTLS12})
-	got, err := Certificate(t.Context(), address)
+	got, err := Certificate(t.Context(), address, nil)
 	if err != nil || got.KeyProven || got.KeyBits != 768 || !strings.Contains(got.Warnings[0], "does not check RSA keys below 1024 bits") {
 		t.Errorf("HTTPS: %+v, %v", got, err)
 	}
 	address, _ = sshServer(t, &ssh.ServerConfig{}, key)
-	if got, err := HostKey(t.Context(), address); !errors.Is(err, model.ErrCouldNotRead) || !strings.Contains(err.Error(), "does not check keys this small") || strings.Contains(err.Error(), "may offer") {
+	if got, err := HostKey(t.Context(), address, nil); !errors.Is(err, model.ErrCouldNotRead) || !strings.Contains(err.Error(), "does not check keys this small") || strings.Contains(err.Error(), "may offer") {
 		t.Errorf("SSH: %+v, %v", got, err)
 	}
 }
@@ -361,7 +361,7 @@ func TestCertificateSignedByAnother(t *testing.T) {
 	}
 	chain := signed(t, key.Public())
 	address, _ := tlsServer(t, &tls.Config{Certificates: []tls.Certificate{{Certificate: chain, PrivateKey: key}}}) //nolint:gosec // a test server
-	got, err := Certificate(t.Context(), address)
+	got, err := Certificate(t.Context(), address, nil)
 	if err != nil || got.Subject != "CN=switch.example" || got.Issuer != "CN=ca.example" || got.SelfSigned || !got.KeyProven ||
 		got.SHA256 != Fingerprint(chain[0]) || !slices.Equal(got.ChainSHA256, []string{Fingerprint(chain[1])}) {
 		t.Errorf("%+v, %v", got, err)
@@ -380,7 +380,7 @@ func TestLongAnswersAreCut(t *testing.T) {
 		cert.Certificate = append(cert.Certificate, cert.Certificate[0])
 	}
 	address, _ := tlsServer(t, &tls.Config{Certificates: []tls.Certificate{cert}}) //nolint:gosec // a test server
-	got, err := Certificate(t.Context(), address)
+	got, err := Certificate(t.Context(), address, nil)
 	if err != nil || len(got.Names) != 20 || len(got.ChainSHA256) != 10 || len(got.Subject) > 310 {
 		t.Errorf("%d names, %d more certificates, %d characters, %v", len(got.Names), len(got.ChainSHA256), len(got.Subject), err)
 	}
@@ -408,7 +408,7 @@ func sshOffering(t *testing.T, text string) (address string) {
 
 // An SSH server's list of algorithms ends up in the error.
 func TestHostileSSHServerCannotWriteToTheTerminal(t *testing.T) {
-	_, err := HostKey(t.Context(), sshOffering(t, "\x1b[2Jevil\r\n"+strings.Repeat("x", 2000)))
+	_, err := HostKey(t.Context(), sshOffering(t, "\x1b[2Jevil\r\n"+strings.Repeat("x", 2000)), nil)
 	if !errors.Is(err, model.ErrCouldNotRead) || !strings.Contains(err.Error(), "?[2Jevil") || strings.ContainsAny(err.Error(), "\x1b\r\n") || len(err.Error()) > 900 {
 		t.Errorf("%d characters: %q", len(err.Error()), err)
 	}
@@ -419,7 +419,7 @@ func TestHostileSSHServerCannotWriteToTheTerminal(t *testing.T) {
 }
 
 func TestSSHServerWithoutAlgorithms(t *testing.T) {
-	if _, err := HostKey(t.Context(), sshOffering(t, "")); !errors.Is(err, model.ErrCouldNotRead) || !strings.Contains(err.Error(), "but only an empty list:") {
+	if _, err := HostKey(t.Context(), sshOffering(t, ""), nil); !errors.Is(err, model.ErrCouldNotRead) || !strings.Contains(err.Error(), "but only an empty list:") {
 		t.Errorf("%v", err)
 	}
 }
@@ -432,7 +432,7 @@ func TestFirstMessageFitsInOnePacket(t *testing.T) {
 		_, _ = io.ReadFull(conn, header)
 		size <- 5 + int(header[3])<<8 + int(header[4])
 	})
-	_, _ = Certificate(t.Context(), address)
+	_, _ = Certificate(t.Context(), address, nil)
 	if got := <-size; got < 100 || got > 1200 {
 		t.Errorf("the first message has %d bytes, want at most 1200", got)
 	}
@@ -490,8 +490,8 @@ func TestWhatCannotBeReadIsNotCalledMissing(t *testing.T) {
 		"no common version": {listen(t, answer("\x15\x03\x00\x00\x02\x02\x46")), "SSL 3"},
 	} {
 		for what, read := range map[string]func(context.Context, string) error{
-			"HTTPS": func(ctx context.Context, a string) error { _, err := Certificate(ctx, a); return err },
-			"SSH":   func(ctx context.Context, a string) error { _, err := HostKey(ctx, a); return err },
+			"HTTPS": func(ctx context.Context, a string) error { _, err := Certificate(ctx, a, nil); return err },
+			"SSH":   func(ctx context.Context, a string) error { _, err := HostKey(ctx, a, nil); return err },
 		} {
 			limit := Timeout
 			if what == "SSH" || name == "silent" {
@@ -523,8 +523,8 @@ func TestWhatCannotBeReadIsNotCalledMissing(t *testing.T) {
 func TestCancelledRead(t *testing.T) {
 	address := listen(t, func(conn net.Conn) { _, _ = io.Copy(io.Discard, conn) })
 	for name, read := range map[string]func(context.Context) error{
-		"HTTPS": func(ctx context.Context) error { _, err := Certificate(ctx, address); return err },
-		"SSH":   func(ctx context.Context) error { _, err := HostKey(ctx, address); return err },
+		"HTTPS": func(ctx context.Context) error { _, err := Certificate(ctx, address, nil); return err },
+		"SSH":   func(ctx context.Context) error { _, err := HostKey(ctx, address, nil); return err },
 	} {
 		ctx, cancel := context.WithCancel(t.Context())
 		time.AfterFunc(100*time.Millisecond, cancel)
@@ -588,7 +588,7 @@ func TestHostKey(t *testing.T) {
 		"only ECDSA":          {&ssh.ServerConfig{}, []any{ec}, ssh.KeyAlgoECDSA256, 256, 0},
 	} {
 		address, login := sshServer(t, tt.cfg, tt.keys...)
-		got, err := HostKey(t.Context(), address)
+		got, err := HostKey(t.Context(), address, nil)
 		if err != nil {
 			t.Errorf("%s: %v", name, err)
 			continue

@@ -9,8 +9,13 @@ package webui
 // -- see xmlAPIQuote's own doc comment, and [HTTP-QUOTE]).
 
 import (
+	"errors"
+	"fmt"
+	"io"
 	"strings"
 	"testing"
+
+	"github.com/mithro/go-netgear-switch-library/model"
 )
 
 // TestXMLAPIQuoteMatchesPythonQuoteDefaultSafeSlash pins xmlAPIQuote's
@@ -61,5 +66,17 @@ func TestXMLAPIQuoteDiffersFromNetURLEscapers(t *testing.T) {
 	}
 	if strings.Contains(got, "+") {
 		t.Errorf("xmlAPIQuote(%q) = %q, want no '+' for space (url.QueryEscape would use '+', not %%20)", password, got)
+	}
+}
+
+// Nothing was sent to a server with another certificate, and it is not asked again.
+func TestMismatchIsNeitherRetriedNorUnknown(t *testing.T) {
+	mismatch := fmt.Errorf("post: %w: %w", model.ErrIdentityMismatch, io.EOF)
+	if isDroppedConnection(mismatch) {
+		t.Error("it would be sent again")
+	}
+	var notSent *notSentError
+	if err := postTransportErr("/x", mismatch); !errors.As(err, &notSent) || !errors.Is(err, model.ErrIdentityMismatch) {
+		t.Errorf("a POST: %T %v, want that it was not sent", err, err)
 	}
 }

@@ -225,9 +225,10 @@ func (s *Switch) cliSession(kind cliTransportKind) (fastpath.Session, error) {
 // must not overlap. On another backend op just runs. Waiting ends with ctx.
 //
 // A session this Switch opened may have died since it was last used. A read is
-// then done once more on a new one. A write is not: the switch may have acted
-// on the command that failed. So a write first checks an old session with the
-// command that ended its login, and replaces it before sending anything.
+// then done once more on a new one, unless its host key changed. A write is not:
+// the switch may have acted on the command that failed. So a write first checks an
+// old session with the command that ended its login, and replaces it before sending
+// anything.
 //
 // A session that gave a wrong answer ([fastpath.ErrCliWrongAnswer]) may be one
 // answer behind, so it is closed and the next operation gets a new one. The one that
@@ -263,8 +264,11 @@ func (s *Switch) runCLI(ctx context.Context, backend model.Backend, write bool, 
 		if err != nil {
 			return err
 		}
-		// Only a dead session matters here, and Run has dropped it.
-		_, _ = session.Run(ctx, spec.PagingOffCmd)
+		// Only a dead session matters here, and Run has dropped it. But if its host key
+		// changed, a new session would hide that.
+		if _, err := session.Run(ctx, spec.PagingOffCmd); errors.Is(err, model.ErrIdentityMismatch) {
+			return fmt.Errorf("%w: %w", fastpath.ErrNothingChanged, err)
+		}
 	}
 	run := func() error {
 		session.begin()
@@ -289,7 +293,7 @@ func (s *Switch) runCLI(ctx context.Context, backend model.Backend, write bool, 
 		return err
 	case write:
 		return fmt.Errorf("the command-line session failed during this write, so the switch may have done all, part or none of it; read the setting back before trying again: %w", err)
-	case replaceable:
+	case replaceable && !errors.Is(err, model.ErrIdentityMismatch):
 		return run()
 	}
 	return err
@@ -338,6 +342,10 @@ func buildDefaultCLISession(ctx context.Context, sw *Switch, kind cliTransportKi
 	var transport fastpath.Transport
 	switch kind {
 	case cliTransportSSH:
+		var hostKeys []string
+		if sw.sshHostKeyList != nil {
+			hostKeys = sw.sshHostKeyList.Fingerprints()
+		}
 		port := 22
 		if sw.sshPort != nil {
 			port = *sw.sshPort
@@ -347,6 +355,8 @@ func buildDefaultCLISession(ctx context.Context, sw *Switch, kind cliTransportKi
 			Port:     port,
 			Username: sw.cliUsername,
 			Password: required,
+
+			HostKeySHA256: hostKeys,
 		})
 	case cliTransportTelnet:
 		port := spec.TelnetPort
@@ -620,6 +630,10 @@ func defaultCLITransportKind(m *model.SwitchModel) cliTransportKind {
 // more is known. Give from.CertPEM, or the library cannot tell the new certificate
 // from any other.
 //
+// With [WithHTTPSCertificate] the new certificate must be in that list already. If it is
+// not, or from.CertPEM is empty, the error wraps [ErrConfig] and nothing is sent, with
+// force too.
+//
 // It was tested against recorded output and the simulated switch, not against a
 // real one.
 func (s *Switch) UploadCertificateSCP(ctx context.Context, from SCPCertificate, force bool) error {
@@ -631,6 +645,9 @@ func (s *Switch) UploadCertificateSCP(ctx context.Context, from SCPCertificate, 
 	}
 	want, err := from.check()
 	if err != nil {
+		return err
+	}
+	if err := s.checkNewCertificate(want); err != nil {
 		return err
 	}
 	if !force {

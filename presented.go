@@ -23,7 +23,8 @@ const defaultHTTPSPort = 443
 //
 // Any certificate is accepted, and TLS versions down to 1.0, for this one
 // connection only. Nothing shows that the switch sent it: compare the fingerprint
-// with a value from elsewhere.
+// with a value from elsewhere. With [WithHTTPSCertificate] too it returns what it finds,
+// with a warning if that is not a pinned one.
 //
 // It connects to port 443, or on the M4300-16X to the port of its web UI, which is
 // 49152 unless the host names another. For a switch that was set to a different
@@ -41,7 +42,7 @@ func (s *Switch) GetHTTPSCertificate(ctx context.Context) (model.PresentedCertif
 	if err != nil {
 		return model.PresentedCertificate{}, err
 	}
-	return presented.Certificate(ctx, address)
+	return presented.Certificate(ctx, address, s.httpsCertificateList)
 }
 
 // GetSSHHostKey returns the host key that the switch's SSH server presents. It uses
@@ -49,7 +50,8 @@ func (s *Switch) GetHTTPSCertificate(ctx context.Context) (model.PresentedCertif
 // or sent. A context without a deadline gets 20 s.
 //
 // Nothing shows that the key is the switch's: compare the fingerprint with a value
-// from elsewhere. A switch can have several keys. This is the one that the library's
+// from elsewhere. With [WithSSHHostKey] too it returns what it finds, with a warning if
+// that is not a pinned one. A switch can have several keys. This is the one that the library's
 // SSH connections get, an RSA key if there is one.
 //
 // The port is 22, or the one from [WithSSHPort]. An error wrapping [ErrCouldNotRead]
@@ -65,7 +67,7 @@ func (s *Switch) GetSSHHostKey(ctx context.Context) (model.PresentedHostKey, err
 		port = *s.sshPort
 	}
 	name, _ := splitHost(s.host)
-	return presented.HostKey(ctx, net.JoinHostPort(name, strconv.Itoa(port)))
+	return presented.HostKey(ctx, net.JoinHostPort(name, strconv.Itoa(port)), s.sshHostKeyList)
 }
 
 // httpsAddress is the host and port of the switch's HTTPS server.
