@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"os/signal"
 	"strconv"
@@ -150,6 +151,9 @@ func parseRate(text string) (int, error) {
 		n, err := strconv.Atoi(strings.TrimSuffix(token, "G"))
 		if err != nil {
 			return 0, err
+		}
+		if n < 1 || n > math.MaxInt/1000 {
+			return 0, strconv.ErrRange
 		}
 		return n * 1000, nil
 	}

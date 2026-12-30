@@ -168,8 +168,12 @@ func errCliCommand(format string, a ...any) error {
 
 // guard is the single protected-port gate several write ops call: it
 // refuses port when port is protected and force is false, mirroring Python
-// CliWriter._guard (cli_write.py:235-239, dossier §6.1).
+// CliWriter._guard (cli_write.py:235-239, dossier §6.1). It also refuses a port
+// above the model's PortCount, an upper bound, whatever force says.
 func (w *Writer) guard(port int, force bool) error {
+	if port < 1 || port > w.model.PortCount {
+		return errCliCommand("port %d is outside 1-%d, the port range of model %q", port, w.model.PortCount, w.model.Key)
+	}
 	if w.protectedPorts[port] && !force {
 		return fmt.Errorf("port %d is protected; pass force=true to override: %w", port, model.ErrProtectedPort)
 	}
@@ -272,6 +276,9 @@ func formatIntList(ports []int) string {
 // wraps [ErrCliCommandRejected] and nothing is sent. The VLAN table is read in
 // full before and after.
 func (w *Writer) CreateVLAN(ctx context.Context, vlan int, name string) error {
+	if err := model.CheckVLANID(vlan, ErrCliCommandRejected); err != nil {
+		return err
+	}
 	if err := checkWord("VLAN name", name); err != nil {
 		return err
 	}
@@ -306,6 +313,9 @@ func (w *Writer) CreateVLAN(ctx context.Context, vlan int, name string) error {
 // protected and force is false, the error wraps [model.ErrProtectedPort].
 // Nothing is changed in either case.
 func (w *Writer) DeleteVLAN(ctx context.Context, vlan int, force bool) error {
+	if err := model.CheckVLANID(vlan, ErrCliCommandRejected); err != nil {
+		return err
+	}
 	before, err := w.vlan(ctx, vlan)
 	if err != nil {
 		return err
@@ -359,6 +369,9 @@ func (w *Writer) DeleteVLAN(ctx context.Context, vlan int, force bool) error {
 // mode. That mode stays in place and can change the port's membership of other
 // VLANs. Only the requested VLAN is checked afterwards.
 func (w *Writer) SetVLANMembership(ctx context.Context, vlan, port int, mode model.VlanMode, force bool) error {
+	if err := model.CheckVLANID(vlan, ErrCliCommandRejected); err != nil {
+		return err
+	}
 	if err := w.guard(port, force); err != nil {
 		return err
 	}
@@ -416,6 +429,9 @@ func (w *Writer) SetVLANMembership(ctx context.Context, vlan, port int, mode mod
 // On every model except gsm7252ps the port is first put in "switchport mode
 // general"; see [Writer.SetVLANMembership].
 func (w *Writer) SetPVID(ctx context.Context, port, vlan int, force bool) error {
+	if err := model.CheckVLANID(vlan, ErrCliCommandRejected); err != nil {
+		return err
+	}
 	if err := w.guard(port, force); err != nil {
 		return err
 	}
@@ -571,6 +587,9 @@ func (w *Writer) SetPortSpeed(ctx context.Context, port int, speed model.PortSpe
 	if !speed.Autonegotiate && (speed.SpeedMbps == nil || speed.FullDuplex == nil) {
 		return errCliCommand("a forced speed needs both a rate and a duplex; use model.ForcedPortSpeed or model.AutoPortSpeed")
 	}
+	if !speed.Autonegotiate && *speed.SpeedMbps < 1 {
+		return errCliCommand("a forced speed must be positive, got %d Mbit/s", *speed.SpeedMbps)
+	}
 	if !speed.Autonegotiate && *speed.SpeedMbps == 1000 {
 		return errCliCommand(
 			"1000 Mbit/s cannot be FORCED on this firmware -- 1000BASE-T " +
@@ -725,10 +744,8 @@ func (w *Writer) SetPoE(ctx context.Context, port int, on bool, force bool) erro
 	if err := w.requirePoE(); err != nil {
 		return err
 	}
-	if !on {
-		if err := w.guard(port, force); err != nil {
-			return err
-		}
+	if err := w.guard(port, force || on); err != nil {
+		return err
 	}
 	before, err := w.poeStatus(ctx, port)
 	if err != nil {
@@ -868,10 +885,8 @@ func (w *Writer) ClearPoEFault(ctx context.Context, port int, timeouts PoeCycleT
 // the setting. Taking down a protected port needs force; bringing it up does
 // not.
 func (w *Writer) SetPortEnabled(ctx context.Context, port int, enabled bool, force bool) error {
-	if !enabled {
-		if err := w.guard(port, force); err != nil {
-			return err
-		}
+	if err := w.guard(port, force || enabled); err != nil {
+		return err
 	}
 	before, err := w.portStatus(ctx, port)
 	if err != nil {
@@ -986,6 +1001,9 @@ func (w *Writer) SetSyslogEnabled(ctx context.Context, enabled bool, _ bool) err
 func (w *Writer) AddSyslogCollector(ctx context.Context, host string, port, severity int, _ bool) error {
 	if err := checkWord("syslog collector", host); err != nil {
 		return err
+	}
+	if port < 1 || port > 65535 {
+		return errCliCommand("syslog port must be 1-65535, got %d", port)
 	}
 	before, err := w.reader.GetSyslog(ctx)
 	if err != nil {

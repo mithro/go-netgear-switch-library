@@ -105,15 +105,6 @@ func (w *Writer) guard(port int, force bool) error {
 	return nil
 }
 
-// checkVLANID refuses a VLAN id outside 1-4094, the range 802.1Q allows,
-// before anything is sent.
-func checkVLANID(vlanID int) error {
-	if vlanID < 1 || vlanID > 4094 {
-		return errSNMP("VLAN id must be 1-4094, got %d", vlanID)
-	}
-	return nil
-}
-
 // checkPort refuses a port above the model's PortCount, before anything is
 // sent. PortCount is an upper bound: the M4300-24X has 24 ports, but 25-28
 // pass. A LAG's interface number is refused too: the reader leaves LAGs out,
@@ -497,7 +488,7 @@ func (w *Writer) SetPVID(ctx context.Context, port, vlan int, force bool) error 
 	if err := w.checkPort(port); err != nil {
 		return err
 	}
-	if err := checkVLANID(vlan); err != nil {
+	if err := model.CheckVLANID(vlan, model.ErrSNMP); err != nil {
 		return err
 	}
 	if err := w.guard(port, force); err != nil {

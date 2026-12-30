@@ -16,6 +16,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
 
@@ -169,7 +170,7 @@ func parsePortRate(rate string) (mbps int, ok bool) {
 	token := strings.ToUpper(strings.TrimSpace(rate))
 	if strings.HasSuffix(token, "G") {
 		n, err := strconv.Atoi(strings.TrimSuffix(token, "G"))
-		if err != nil {
+		if err != nil || n < 1 || n > math.MaxInt/1000 {
 			return 0, false
 		}
 		return n * 1000, true

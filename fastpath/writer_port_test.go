@@ -264,9 +264,9 @@ func TestWriterSetPortSpeedNoSuchPortIsPrecondition(t *testing.T) {
 	sess := newQueuedSession(ok(before))
 	w := mustNewWriter(t, sess, m)
 
-	err := w.SetPortSpeed(context.Background(), 99, model.ForcedPortSpeed(100, true), false)
+	err := w.SetPortSpeed(context.Background(), 52, model.ForcedPortSpeed(100, true), false)
 	if !errors.Is(err, ErrCliCommandRejected) {
-		t.Fatalf("SetPortSpeed(port 99) error = %v, want ErrCliCommandRejected", err)
+		t.Fatalf("SetPortSpeed(port 52) error = %v, want ErrCliCommandRejected", err)
 	}
 	if len(sess.calls) != 1 {
 		t.Fatalf("commands = %v, want exactly the one read (no write attempted)", sess.calls)
@@ -370,9 +370,9 @@ func TestWriterSetFlowControlNoSuchPortIsPrecondition(t *testing.T) {
 	sess := newQueuedSession(ok(before))
 	w := mustNewWriter(t, sess, m)
 
-	err := w.SetFlowControl(context.Background(), 99, true, false)
+	err := w.SetFlowControl(context.Background(), 52, true, false)
 	if !errors.Is(err, ErrCliCommandRejected) {
-		t.Fatalf("SetFlowControl(port 99) error = %v, want ErrCliCommandRejected", err)
+		t.Fatalf("SetFlowControl(port 52) error = %v, want ErrCliCommandRejected", err)
 	}
 	if len(sess.calls) != 1 {
 		t.Fatalf("commands = %v, want exactly the one read (no write attempted)", sess.calls)

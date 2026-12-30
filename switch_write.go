@@ -188,7 +188,7 @@ func readOptsForBackend(b *model.Backend) []ReadOption {
 // duplicate of the snmp package's private helper of the same name, per D-WR
 // trap #10 -- both copies must stay in sync).
 func (s *Switch) guardVLANDeleteMembers(ctx context.Context, vlanID int, force bool, backend *model.Backend) error {
-	if force {
+	if force || model.CheckVLANID(vlanID, model.ErrConfig) != nil { // the writer refuses such an id
 		return nil
 	}
 	vlans, err := s.GetVLANs(ctx, readOptsForBackend(backend)...)

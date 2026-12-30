@@ -358,7 +358,7 @@ func TestSetPVIDRefusesAVlanThatDoesNotExist(t *testing.T) {
 // that shared-but-imperfect verify path).
 func TestSetPVIDRefusesNonexistentVlanOnGoAheadDialect(t *testing.T) {
 	w := mustNewWriter(t, newFakeSession(gs728tppPages(t)), "gs728tpp")
-	const nonexistentVlan = 999999
+	const nonexistentVlan = 4000
 	err := w.SetPVID(context.Background(), 2, nonexistentVlan, false)
 	if err == nil {
 		t.Fatal("SetPVID() with a nonexistent VLAN error = nil, want a refusal")
