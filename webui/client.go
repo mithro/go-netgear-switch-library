@@ -216,8 +216,7 @@ func checkWebHost(host string) error {
 	if ok {
 		return nil
 	}
-	shown := host[strings.LastIndex(host, "@")+1:] // what comes before an @ may be a password
-	return fmt.Errorf("%q is not a web-UI host: want a name or address, with :port if needed and an IPv6 address in brackets: %w", shown, model.ErrConfig)
+	return fmt.Errorf("%q is not a web-UI host: want a name or address, with :port if needed and an IPv6 address in brackets: %w", model.HostForDisplay(host), model.ErrConfig)
 }
 
 // Logout ends this session on the switch, freeing the slot it holds. It does

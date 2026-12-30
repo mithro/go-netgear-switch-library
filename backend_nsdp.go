@@ -89,7 +89,7 @@ func buildNSDPReader(sw *Switch) (BackendReader, error) {
 // would silently diverge from the pinned source.
 func requireNSDPPassword(host string, password *string) (string, error) {
 	if password == nil {
-		return "", fmt.Errorf("no NSDP admin password configured for %q: %w", host, model.ErrCredential)
+		return "", fmt.Errorf("no NSDP admin password configured for %q: %w", model.HostForDisplay(host), model.ErrCredential)
 	}
 	return *password, nil
 }
@@ -109,7 +109,7 @@ func buildNSDPWriteClient(sw *Switch) (nsdp.WriteClient, error) {
 	}
 	wc, ok := client.(nsdp.WriteClient)
 	if !ok {
-		return nil, fmt.Errorf("nsdp client for %q does not support writes: %w", sw.host, model.ErrUnsupportedCapability)
+		return nil, fmt.Errorf("nsdp client for %q does not support writes: %w", model.HostForDisplay(sw.host), model.ErrUnsupportedCapability)
 	}
 	return wc, nil
 }
