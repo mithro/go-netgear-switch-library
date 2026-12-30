@@ -359,6 +359,18 @@ func TestTheServiceInUseIsAWayIn(t *testing.T) {
 	}
 }
 
+// "Every user can now log in" would contradict that a new login may fail.
+func TestTurningOnSSHOverSSHWithoutAKnownHostKey(t *testing.T) {
+	for line, all := range map[string]bool{"Keys Present: ..... None": false, "Keys Present: ..... Both": true} {
+		sess := &serviceSwitch{carrier: model.BackendSSH, on: servicesOn("http"), lines: map[string]string{"show ip ssh": "\n" + line}}
+		got, err := mustNewWriter(t, sess, mustGetModel(t, "m4300-24x")).SetService(context.Background(), "ssh", true, false)
+		text := strings.Join(got.Warnings, "\n")
+		if err != nil || strings.Contains(text, "every user") != all || strings.Contains(text, "a new login may fail") == all {
+			t.Errorf("%s: %v, warnings:\n%s", line, err, text)
+		}
+	}
+}
+
 func TestTurningOnQuotesWhatTheSwitchHas(t *testing.T) {
 	for _, tc := range []struct {
 		service       model.Service

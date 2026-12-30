@@ -374,6 +374,8 @@ func mcpArguments(op string, args arguments) map[string]any {
 		out["rate"], out["duplex"] = rateText(args)
 		delete(out, "mbps")
 		delete(out, "full_duplex")
+	case "upload_certificate_scp":
+		out["force"] = true // which only Go's tool has; Python's drops it
 	}
 	return out
 }

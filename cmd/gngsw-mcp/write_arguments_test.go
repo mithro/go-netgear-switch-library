@@ -25,7 +25,7 @@ func useCommandLineOf(t *testing.T, vsw *virtual.VirtualSwitch, modelKey string)
 			return nil, err
 		}
 		return netgearswitch.New(m, vsw.Host,
-			netgearswitch.WithCLIClient(session), netgearswitch.WithBackend(netgearswitch.BackendSSH))
+			netgearswitch.WithCLIClient(session), netgearswitch.WithHTTPSPort(vsw.HTTPSPort), netgearswitch.WithBackend(netgearswitch.BackendSSH))
 	}
 }
 
@@ -135,10 +135,10 @@ func TestWriteTools_ArgumentsReachTheSwitch(t *testing.T) {
 			return out
 		}, []step{
 			{"upload_certificate_scp", map[string]any{
-				"scp_source": "certs@192.0.2.5", "scp_password": "staging-password", "remote_dir": "/here",
+				"scp_source": "certs@192.0.2.5", "scp_password": "staging-password", "remote_dir": "/here", "force": true,
 			}, "scp://certs@192.0.2.5/here/127-0-0-1-server.pem;"},
 			{"upload_certificate_scp", map[string]any{
-				"scp_source": "certs@192.0.2.5", "scp_password": "staging-password", "remote_dir": "/there", "chain": true,
+				"scp_source": "certs@192.0.2.5", "scp_password": "staging-password", "remote_dir": "/there", "chain": true, "force": true,
 			}, "scp://certs@192.0.2.5/here/127-0-0-1-server.pem;" +
 				"scp://certs@192.0.2.5/there/127-0-0-1-server.pem;scp://certs@192.0.2.5/there/127-0-0-1-root.pem;"},
 		}},

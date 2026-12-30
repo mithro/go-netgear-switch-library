@@ -29,11 +29,14 @@ package netgearswitch
 
 import (
 	"context"
+	"crypto/x509"
+	"errors"
 	"fmt"
 	"net/netip"
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/mithro/go-netgear-switch-library/capabilities"
 	"github.com/mithro/go-netgear-switch-library/model"
@@ -398,7 +401,7 @@ func (l *lazyHTTPSession) GetPage(ctx context.Context, path string) (string, err
 func (l *lazyHTTPSession) PostForm(ctx context.Context, path string, data map[string]string) (string, error) {
 	s, err := l.resolve()
 	if err != nil {
-		return "", err
+		return "", webui.NotSent(err)
 	}
 	return s.PostForm(ctx, path, data)
 }
@@ -407,7 +410,7 @@ func (l *lazyHTTPSession) PostForm(ctx context.Context, path string, data map[st
 func (l *lazyHTTPSession) PostMultipart(ctx context.Context, path string, data map[string]string, file webui.MultipartFile) (string, error) {
 	s, err := l.resolve()
 	if err != nil {
-		return "", err
+		return "", webui.NotSent(err)
 	}
 	return s.PostMultipart(ctx, path, data, file)
 }
@@ -416,7 +419,7 @@ func (l *lazyHTTPSession) PostMultipart(ctx context.Context, path string, data m
 func (l *lazyHTTPSession) PostXML(ctx context.Context, path, body string) (string, error) {
 	s, err := l.resolve()
 	if err != nil {
-		return "", err
+		return "", webui.NotSent(err)
 	}
 	return s.PostXML(ctx, path, body)
 }
@@ -427,12 +430,25 @@ func (l *lazyHTTPSession) PostXML(ctx context.Context, path, body string) (strin
 // error wrapping [ErrKnownUnimplemented]; use [Switch.UploadCertificateSCP]
 // there. Other models return one wrapping [ErrUnsupportedCapability].
 //
-// Without force it always refuses, with an error wrapping [ErrProtectedPort],
-// since a bad certificate can lock everyone out of the web UI. Success means
-// that the switch accepted the upload; the certificate is not read back.
+// The files are checked first, see [Switch.CheckCertificateAndKey]; the error wraps
+// [ErrConfig]. If either file holds both the certificate and the key, only what belongs
+// in it is sent. Chain certificates must be in certPEM: those that are only in keyPEM are
+// not sent.
+// Without force it then always refuses, with an error wrapping [ErrProtectedPort]:
+// a bad certificate can lock everyone out of the web UI, and both models serve it
+// over plain HTTP, so the private key crosses the network unencrypted.
 //
-// Both models serve their web UI over plain HTTP, so the private key crosses the
-// network unencrypted.
+// NETGEAR's manuals for both models say that a certificate can be loaded only while
+// HTTPS is off. This does not look whether it is, nor turn it off or on. So the usual
+// way is to turn HTTPS off, upload, take the error below that wraps [ErrCouldNotRead],
+// turn HTTPS on and compare [Switch.GetHTTPSCertificate].
+//
+// Success means that the switch presents the new certificate, as
+// [Switch.GetHTTPSCertificate] shows it. An error wrapping [ErrCertificateNotInUse]
+// means that the switch accepted the upload but still presents another one after
+// 15 s. One wrapping [ErrCouldNotRead] means that it accepted the upload and nothing
+// more is known, which is always so while HTTPS is off. If the reply was lost or not
+// recognised, the error says so, and what the switch then presents.
 func (s *Switch) UploadCertificate(ctx context.Context, certPEM, keyPEM string, force bool) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -448,5 +464,21 @@ func (s *Switch) UploadCertificate(ctx context.Context, certPEM, keyPEM string, 
 	if err != nil {
 		return err
 	}
-	return writer.UploadCertificate(ctx, certPEM, keyPEM, force)
+	var want *x509.Certificate
+	if spec.CertUploadPath != "" {
+		if want, err = s.checkPair(certPEM, keyPEM, time.Now()); err != nil {
+			return err
+		}
+		if !force {
+			return errNeedsForce("this model's web UI is plain HTTP, so the private key crosses the network unencrypted")
+		}
+	}
+	err = writer.UploadCertificate(ctx, certPEM, keyPEM, force)
+	if errors.Is(err, webui.ErrUploadNotKnown) {
+		return s.lookAfterUnknown(ctx, err, want)
+	}
+	if err != nil {
+		return err
+	}
+	return s.confirmCertificate(ctx, "the switch accepted the certificate", want, nil)
 }

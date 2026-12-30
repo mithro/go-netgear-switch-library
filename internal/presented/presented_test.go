@@ -452,6 +452,11 @@ func closedPort(t *testing.T) string {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = conn.Close() })
+	accepted, err := ln.Accept() // otherwise closing the listener resets the connection
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = accepted.Close() })
 	return conn.LocalAddr().String()
 }
 

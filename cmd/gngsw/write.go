@@ -680,11 +680,24 @@ func newUploadCertificateCmd(cc *cmdContext) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "upload-certificate",
 		Short: "upload an HTTPS SSL certificate + private key",
-		Args:  cobra.NoArgs,
+		Long: `Upload an HTTPS SSL certificate + private key over the web UI (S3300, GS728TPP).
+
+The files are checked before anything is sent. If one file holds both the
+certificate and the key, give it as --cert and as --key. Chain certificates must be
+in the file given as --cert, after the switch's own: any that are only in the file
+given as --key are not sent, with a warning.
+
+NETGEAR's manuals say that these switches take a certificate only while HTTPS is
+off; this command does not look whether it is. Afterwards it compares the
+certificate that the switch presents, for up to 15 s, and fails if that is another
+one or could not be read. While HTTPS is off that failure is EXPECTED: if it says
+that the switch accepted the certificate, turn HTTPS on and compare what
+"gngsw https-certificate" shows. It always needs --force.`,
+		Args: cobra.NoArgs,
 	}
 	var certPath, keyPath string
 	cmd.Flags().StringVar(&certPath, "cert", "", "PEM certificate file")
-	cmd.Flags().StringVar(&keyPath, "key", "", "PEM private-key file")
+	cmd.Flags().StringVar(&keyPath, "key", "", "PEM private-key file; can be the same as --cert")
 	_ = cmd.MarkFlagRequired("cert")
 	_ = cmd.MarkFlagRequired("key")
 	wf := addWriteFlags(cmd)
@@ -711,7 +724,11 @@ func newUploadCertificateCmd(cc *cmdContext) *cobra.Command {
 			return cc.fail(safety.ExitError, "%s", err)
 		}
 		description := fmt.Sprintf("upload SSL certificate (%s) + key (%s)", certPath, keyPath)
-		warning := "WARNING: uploading a certificate replaces the switch's running certificate and restarts its web server."
+		warning := "WARNING: uploading a certificate replaces the switch's running certificate and restarts its web server. " +
+			"The private key crosses the network unencrypted."
+		if err := cc.warnAboutCertificate(sw.CheckCertificateAndKey(certPEM, keyPEM)); err != nil {
+			return cc.libraryError(err)
+		}
 		return cc.runWriteWithSwitch(sw, wf, description, warning, func(ctx context.Context, sw *netgearswitch.Switch) error {
 			return sw.UploadCertificate(ctx, certPEM, keyPEM, wf.force)
 		})
@@ -727,15 +744,21 @@ func newUploadCertificateSCPCmd(cc *cmdContext) *cobra.Command {
 
 HTTPS is turned off for the copy. Once the certificate is copied, HTTPS is on and
 the configuration is saved, even if HTTPS was off before. If the copy fails,
-HTTPS is left as it was, or the error says that it is off or not known.`,
+HTTPS is left as it was, or the error says that it is off or not known.
+
+Afterwards the certificate that the switch presents is compared with --cert, a local
+copy of the staged one, which is also checked before anything is sent. Without
+--cert the switch only has to present another certificate than before. It always
+needs --force.`,
 		Args: cobra.NoArgs,
 	}
-	var scpSource, scpPasswordFile, remoteDir string
+	var scpSource, scpPasswordFile, remoteDir, certPath string
 	var chain bool
 	cmd.Flags().StringVar(&scpSource, "scp-source", "", "SCP source the switch pulls the staged PEM from")
 	cmd.Flags().StringVar(&scpPasswordFile, "scp-password-file", "", "file holding the SCP source password")
 	cmd.Flags().StringVar(&remoteDir, "remote-dir", "/var/lib/switchcert/staging", "directory on the SCP source holding the staged PEM(s)")
 	cmd.Flags().BoolVar(&chain, "chain", false, "also copy the CA-chain PEM to nvram:sslpem-root")
+	cmd.Flags().StringVar(&certPath, "cert", "", "local copy of the staged PEM certificate, to compare with")
 	_ = cmd.MarkFlagRequired("scp-source")
 	_ = cmd.MarkFlagRequired("scp-password-file")
 	wf := addWriteFlags(cmd)
@@ -757,14 +780,34 @@ HTTPS is left as it was, or the error says that it is off or not known.`,
 		if scpPassword == "" {
 			return cc.fail(safety.ExitError, "--scp-password-file is empty")
 		}
+		var certPEM string
+		if certPath != "" {
+			if certPEM, err = readTextFile(certPath); err != nil {
+				return cc.fail(safety.ExitError, "%s", err)
+			}
+			if err := cc.warnAboutCertificate(netgearswitch.CheckCertificate(certPEM, sw.Host())); err != nil {
+				return cc.libraryError(err)
+			}
+		}
 		from := strings.TrimPrefix(fastpath.HideSCPPassword("scp://"+scpSource), "scp://") + remoteDir
 		description := "deploy SSL certificate over SCP from " + from
 		warning := "WARNING: this replaces the switch's running HTTPS certificate (disables + re-enables the secure web server); stage the PEM on the SCP source first."
 		return cc.runWriteWithSwitch(sw, wf, description, warning, func(ctx context.Context, sw *netgearswitch.Switch) error {
-			return sw.UploadCertificateSCP(ctx, scpSource, scpPassword, remoteDir, chain)
+			return sw.UploadCertificateSCP(ctx, netgearswitch.SCPCertificate{
+				Source: scpSource, Password: scpPassword, RemoteDir: remoteDir, Chain: chain, CertPEM: certPEM,
+			}, wf.force)
 		})
 	}
 	return cmd
+}
+
+// warnAboutCertificate prints the warnings of a check, so that they are seen before
+// the question, and returns its error.
+func (cc *cmdContext) warnAboutCertificate(warnings []string, err error) error {
+	for _, warning := range warnings {
+		_, _ = fmt.Fprintln(cc.app.Stderr, "warning: "+warning)
+	}
+	return err
 }
 
 // --- pvid PORT VLAN ------------------------------------------------------
