@@ -1579,13 +1579,14 @@ func (w *Writer) Reboot(ctx context.Context, force bool) error {
 	if err != nil {
 		return err
 	}
+	const notRebooted = "reboot: the switch was not rebooted: %w"
 	page, err := w.session.GetPage(ctx, landingPath)
 	if err != nil {
-		return err
+		return fmt.Errorf(notRebooted, err)
 	}
 	csrf, err := requireCSRF(w.spec, page)
 	if err != nil {
-		return err
+		return fmt.Errorf(notRebooted, err)
 	}
 	reply, err := w.session.PostForm(ctx, rebootPath, RebootForm(csrf))
 	if err == nil && isLoginPage(w.spec, reply) {

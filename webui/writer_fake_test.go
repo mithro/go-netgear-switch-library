@@ -254,6 +254,18 @@ func TestRebootAnsweredByTheLoginPage(t *testing.T) {
 }
 
 // No other model has a web reboot, and those say so before they ask for force.
+func TestRebootThatWasNotRequestedSaysSo(t *testing.T) {
+	st := newState(t, "gs305ep")
+	_, addr := startFace(t, "gs305ep", st)
+	for _, page := range []string{loginPage(t, "gs305ep"), "<html></html>"} {
+		sess := &failNth{Session: webui.NewHTTPClient(addr, "password", webui.HTTPSpecs["gs305ep"]), n: 1, page: page}
+		err := mustNewWriter(t, sess, "gs305ep").Reboot(context.Background(), true)
+		if err == nil || !strings.Contains(err.Error(), "the switch was not rebooted") || strings.Contains(err.Error(), "may be") || st.Reboots != 0 {
+			t.Errorf("Reboot = %v with %d reboots, want it to say that nothing was sent", err, st.Reboots)
+		}
+	}
+}
+
 func TestRebootIsUnsupportedElsewhere(t *testing.T) {
 	for key := range webui.HTTPSpecs {
 		if key == "gs305ep" || key == "gs105pe" {
