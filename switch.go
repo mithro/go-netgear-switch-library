@@ -616,7 +616,8 @@ func resolveReadOptions(opts []ReadOption) readOptions {
 }
 
 // GetPorts reads per-port administrative/operational status, speed, name and
-// description via the resolved backend (see readOptions above).
+// description via the resolved backend (see readOptions above). A stack of
+// M4300s is not supported: port numbers repeat, see model.PortStatus.
 func (s *Switch) GetPorts(ctx context.Context, opts ...ReadOption) ([]model.PortStatus, error) {
 	o := resolveReadOptions(opts)
 	var out []model.PortStatus

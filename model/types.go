@@ -139,6 +139,12 @@ func (p PortSpeed) Equal(o PortSpeed) bool {
 // PortStatus mirrors Python models.PortStatus. Name is ifName; Description
 // is ifAlias — a backend that cannot read a field leaves it nil rather than
 // fabricating a value.
+//
+// Port is a number on ONE switch, here and in every other type of this package.
+// Known limit: on a stack of M4300s the HTTP, SSH and Telnet backends read port
+// N of every unit (1/0/N, 2/0/N, ...) as port N, so a number repeats and only
+// Name, where there is one, tells the units apart. Those backends write to unit
+// 1. No stack has been captured to number them from.
 type PortStatus struct {
 	Port         int     `json:"port"`
 	Name         *string `json:"name"`
