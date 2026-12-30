@@ -212,18 +212,23 @@ func TestGS305EPPoEWritesNothingItCannotSendBack(t *testing.T) {
 		write func(*webui.Writer) error
 		want  error
 	}{
-		"no priority":        {strings.Replace(page, `class="portPrio"`, `class="x"`, 1), set, model.ErrHTTPUnexpectedPage},
-		"no mode":            {strings.Replace(page, `class="pwrMode"`, `class="x"`, 1), set, model.ErrHTTPUnexpectedPage},
-		"no limit type":      {strings.Replace(page, `class="pwrLimitType"`, `class="x"`, 1), set, model.ErrHTTPUnexpectedPage},
-		"empty limit":        {strings.Replace(page, `value="30.0"`, `value=""`, 1), set, model.ErrHTTPUnexpectedPage},
-		"no detection type":  {strings.Replace(page, `class="detecType"`, `class="x"`, 1), set, model.ErrHTTPUnexpectedPage},
-		"no hash":            {strings.Replace(page, `name='hash'`, `name='x'`, 1), set, model.ErrHTTPUnexpectedPage},
-		"no list":            {`<input name='hash' value="h">`, set, model.ErrHTTPUnexpectedPage},
-		"another port twice": {strings.Replace(page, `class="port" value="3"`, `class="port" value="2"`, 1), set, model.ErrHTTPUnexpectedPage},
-		"login page":         {gs305epLoginPage, set, model.ErrHTTPAuth},
-		"cycle, no hash":     {strings.Replace(page, `name='hash'`, `name='x'`, 1), cycle, model.ErrHTTPUnexpectedPage},
-		"cycle, no list":     {`<input name='hash' value="h">`, cycle, model.ErrHTTPUnexpectedPage},
-		"cycle, login page":  {gs305epLoginPage, cycle, model.ErrHTTPAuth},
+		"no priority":                      {strings.Replace(page, `class="portPrio"`, `class="x"`, 1), set, model.ErrHTTPUnexpectedPage},
+		"no mode":                          {strings.Replace(page, `class="pwrMode"`, `class="x"`, 1), set, model.ErrHTTPUnexpectedPage},
+		"no limit type":                    {strings.Replace(page, `class="pwrLimitType"`, `class="x"`, 1), set, model.ErrHTTPUnexpectedPage},
+		"empty limit":                      {strings.Replace(page, `value="30.0"`, `value=""`, 1), set, model.ErrHTTPUnexpectedPage},
+		"no detection type":                {strings.Replace(page, `class="detecType"`, `class="x"`, 1), set, model.ErrHTTPUnexpectedPage},
+		"longer detection shown, not sent": {strings.Replace(page, `<span class="detecTypeShow"`, `<span class="longerDetectShow">Enable</span><span class="detecTypeShow"`, 1), set, model.ErrHTTPUnexpectedPage},
+		"longer detection empty":           {strings.Replace(page, `<span class="detecTypeShow"`, `<input class="longerDetect" value=""><span class="detecTypeShow"`, 1), set, model.ErrHTTPUnexpectedPage},
+		"mode twice, span last":            {strings.Replace(page, `<span class="detecTypeShow"`, `<span class="pwrMode">9</span><span class="detecTypeShow"`, 1), set, model.ErrHTTPUnexpectedPage},
+		"mode twice, span first":           {strings.Replace(page, `<input type="hidden" class="pwrMode"`, `<span class="pwrMode">9</span><input type="hidden" class="pwrMode"`, 1), set, model.ErrHTTPUnexpectedPage},
+		"detection word twice":             {strings.Replace(page, `<span class="detecTypeShow"`, `<span class="detecTypeShow"></span><span class="detecTypeShow"`, 1), set, model.ErrHTTPUnexpectedPage},
+		"no hash":                          {strings.Replace(page, `name='hash'`, `name='x'`, 1), set, model.ErrHTTPUnexpectedPage},
+		"no list":                          {`<input name='hash' value="h">`, set, model.ErrHTTPUnexpectedPage},
+		"another port twice":               {strings.Replace(page, `class="port" value="3"`, `class="port" value="2"`, 1), set, model.ErrHTTPUnexpectedPage},
+		"login page":                       {gs305epLoginPage, set, model.ErrHTTPAuth},
+		"cycle, no hash":                   {strings.Replace(page, `name='hash'`, `name='x'`, 1), cycle, model.ErrHTTPUnexpectedPage},
+		"cycle, no list":                   {`<input name='hash' value="h">`, cycle, model.ErrHTTPUnexpectedPage},
+		"cycle, login page":                {gs305epLoginPage, cycle, model.ErrHTTPAuth},
 	} {
 		sess := &gs305epPoESession{pages: []string{tc.page}, reply: "SUCCESS"}
 		if err := tc.write(mustNewWriter(t, sess, "gs305ep")); !errors.Is(err, tc.want) || len(sess.posts) != 0 {
@@ -273,8 +278,8 @@ func TestGS305EPPoEQuotesTheAnswer(t *testing.T) {
 	page := readFixture(t, gs305epConfig)
 	sess := &gs305epPoESession{pages: []string{page}, reply: "<html><script>var a = 1;</script>\n<b>Busy</b> 0123456789abcdef0123 " + strings.Repeat("word ", 99)}
 	err := mustNewWriter(t, sess, "gs305ep").CyclePoE(context.Background(), 2, false)
-	if err == nil || !strings.Contains(err.Error(), `it answered "Busy ... word`) || !strings.Contains(err.Error(), "(shortened)") ||
-		strings.Contains(err.Error(), "0123") || strings.Contains(err.Error(), "var a") || len(err.Error()) > 400 {
+	if err == nil || !strings.Contains(err.Error(), `it answered "Busy [hidden] word`) || !strings.Contains(err.Error(), "(shortened)") ||
+		strings.Contains(err.Error(), "0123") || strings.Contains(err.Error(), "var a") || len(err.Error()) > 500 {
 		t.Errorf("err = %v", err)
 	}
 }

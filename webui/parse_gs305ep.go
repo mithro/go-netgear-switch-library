@@ -109,6 +109,7 @@ type gs305epItem struct {
 	page   string
 	port   int
 	values map[string]string // what the page carries or shows, by name
+	twice  map[string]bool   // shown with two different texts, as layout classes are
 }
 
 var gs305epLabelRE = regexp.MustCompile(`^ml\d+$`)
@@ -131,7 +132,7 @@ func gs305epItems(page, html, kind string) ([]gs305epItem, error) {
 	out := make([]gs305epItem, 0, len(parts))
 	seen := map[int]bool{}
 	for _, part := range parts {
-		values, err := gs305epValues(part)
+		values, twice, err := gs305epValues(part)
 		if err != nil {
 			return nil, errUnexpectedPage("%s: a port %v", page, err)
 		}
@@ -143,7 +144,7 @@ func gs305epItems(page, html, kind string) ([]gs305epItem, error) {
 			return nil, errUnexpectedPage("%s: port %d occurs more than once", page, port)
 		}
 		seen[port] = true
-		out = append(out, gs305epItem{page: page, port: port, values: values})
+		out = append(out, gs305epItem{page: page, port: port, values: values, twice: twice})
 	}
 	return out, nil
 }
@@ -151,38 +152,59 @@ func gs305epItems(page, html, kind string) ([]gs305epItem, error) {
 // gs305epValues returns what the tags of one port carry or show. The name of a
 // value is a class of its tag, the ml number shown before it, or "header" for the
 // word beside the port: the link, the PoE state or the PoE mode.
-func gs305epValues(tags []htmlTag) (map[string]string, error) {
-	values := map[string]string{}
+//
+// The page keeps a setting in one hidden input. An input that disagrees with
+// another tag of its name is an error.
+func gs305epValues(tags []htmlTag) (map[string]string, map[string]bool, error) {
+	values, twice, hidden := map[string]string{}, map[string]bool{}, map[string]bool{}
+	put := func(name, value string, input bool) error {
+		old, seen := values[name]
+		hidden[name] = hidden[name] || input
+		if seen && old != value {
+			if hidden[name] {
+				return fmt.Errorf("has two values of %s, %q and %q", name, old, value)
+			}
+			twice[name] = true
+		}
+		values[name] = value
+		return nil
+	}
 	for i, tag := range tags {
+		input := tag.name == "input"
 		value, ok := tag.attrs["value"]
-		switch {
-		case tag.name == "input" && ok:
-		case tag.name == "span" && tag.plain:
-			value = tag.text
-		default:
+		if tag.name == "span" && tag.plain {
+			value, ok = tag.text, true
+		} else if !input {
+			ok = false
+		}
+		if !ok {
 			continue
 		}
-		plainSpan := func(at int) bool { return at < len(tags) && tags[at].name == "span" && tags[at].plain }
-		if i > 0 && (tags[i-1].hasClass("poe-power-mode") || tags[i-1].hasClass("padding_r_18")) && plainSpan(i) {
-			values["header"] = value
+		names := tag.classes()
+		if i > 0 && !input && (tags[i-1].hasClass("poe-power-mode") || tags[i-1].hasClass("padding_r_18")) {
+			names = append(names, "header")
 		}
-		if gs305epLabelRE.MatchString(tag.text) && plainSpan(i+2) && tags[i+1].name == "div" {
-			values[tag.text] = tags[i+2].text
-		}
-		for _, class := range tag.classes() {
-			if old, ok := values[class]; ok && tag.name == "input" && old != value {
-				return nil, fmt.Errorf("has two values of %s, %q and %q", class, old, value)
+		for _, name := range names {
+			if err := put(name, strings.TrimSpace(value), input); err != nil {
+				return nil, nil, err
 			}
-			values[class] = strings.TrimSpace(value)
+		}
+		if gs305epLabelRE.MatchString(tag.text) && i+2 < len(tags) && tags[i+1].name == "div" && tags[i+2].name == "span" && tags[i+2].plain {
+			if err := put(tag.text, tags[i+2].text, false); err != nil {
+				return nil, nil, err
+			}
 		}
 	}
-	return values, nil
+	return values, twice, nil
 }
 
 func (i gs305epItem) needs(names ...string) error {
 	for _, name := range names {
 		if _, ok := i.values[name]; !ok {
 			return errUnexpectedPage("%s: port %d has no %s", i.page, i.port, name)
+		}
+		if i.twice[name] {
+			return errUnexpectedPage("%s: port %d shows two different values of %s", i.page, i.port, name)
 		}
 	}
 	return nil

@@ -525,3 +525,19 @@ func TestPrincipleOne_ExplicitHTTPRequestNeverInvokesSNMPBuilder(t *testing.T) {
 		t.Fatal("readVia(requested=HTTP) invoked the SNMP builder -- an explicit backend=HTTP request must NEVER fall back to (or even touch) another backend, even one the model declares and that would have happily served the op")
 	}
 }
+
+func TestLazyHTTPSessionHidesSecrets(t *testing.T) {
+	l := newLazyHTTPSession(func() (webui.Session, error) {
+		return webui.NewHTTPClient("192.0.2.1", "hunter2", webui.HTTPSpecs["gs305ep"]), nil
+	})
+	const text = "you sent hunter2"
+	if got := l.HideSecrets(text); got != text {
+		t.Errorf("without a session: %q", got)
+	}
+	if _, err := l.resolve(); err != nil {
+		t.Fatal(err)
+	}
+	if got := l.HideSecrets(text); got != "you sent [hidden]" {
+		t.Errorf("got %q", got)
+	}
+}

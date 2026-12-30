@@ -171,6 +171,9 @@ func (c gs305epPoEConfig) addTo(s *model.PoEStatus) error {
 // field in the request. A setting that the page does not have, or that the switch
 // could not read, is an error, since the change might reset it.
 func (c gs305epPoEConfig) settings() (map[string]string, error) {
+	if err := c.item.needs("detecTypeShow"); err != nil {
+		return nil, err
+	}
 	if c.unread() {
 		return nil, errUnexpectedPage("PoEPortConfig.cgi: the switch could not read the settings of PoE port %d itself, and a change of the port must send them back", c.item.port)
 	}
@@ -181,7 +184,12 @@ func (c gs305epPoEConfig) settings() (map[string]string, error) {
 		}
 		out[gs305epPoEFields[name]] = c.item.values[name]
 	}
-	// Where the page does not have it, ntgrrc sends the field empty. A GS305EP took
+	_, has := c.item.values[gs305epLongerDetect]
+	_, shows := c.item.values[gs305epLongerDetect+"Show"]
+	if (has || shows) && c.item.values[gs305epLongerDetect] == "" {
+		return nil, errUnexpectedPage("PoEPortConfig.cgi: PoE port %d has a longer detection setting without a value, and a change of the port must send it back", c.item.port)
+	}
+	// Where the page does not have it at all, ntgrrc sends the field empty. A GS305EP took
 	// that, but if it keeps such a setting without showing it, this may change it,
 	// and nobody would see. py-netgear-plus sends 2, and does not send POW_LIMT.
 	out["DISCONNECT_TYP"] = c.item.values[gs305epLongerDetect]
@@ -349,26 +357,7 @@ func (w *Writer) applyGS305EPPoE(ctx context.Context, path string, form map[stri
 		return errLoginReply(what)
 	}
 	if strings.TrimSpace(reply) != gs305epPoEDone {
-		return fmt.Errorf("%w; it answered %s", errUnknownReply(what), quoteReply(reply))
+		return fmt.Errorf("%w; it answered %s", errUnknownReply(what), w.quoteReply(reply, form))
 	}
 	return nil
-}
-
-var (
-	// Scripts and tags say little to a reader.
-	replyMarkupRE = regexp.MustCompile(`(?is)<(script|style)\b.*?</(script|style)>|<[^>]*>`)
-	// A long word may be the hash or the session, in a form not foreseen.
-	replyTokenRE = regexp.MustCompile(`\w{16,}`)
-)
-
-// quoteReply returns the start of the text in reply, in quotes, for an error
-// message.
-func quoteReply(reply string) string {
-	const most = 100
-	text := replyTokenRE.ReplaceAllString(replyMarkupRE.ReplaceAllString(reply, " "), "...")
-	runes := []rune(strings.Join(strings.Fields(text), " "))
-	if len(runes) > most {
-		return fmt.Sprintf("%q (shortened)", string(runes[:most]))
-	}
-	return fmt.Sprintf("%q", string(runes))
 }

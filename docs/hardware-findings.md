@@ -281,6 +281,7 @@ watts too.
   field empty, and so does this library. If the switch has the setting and does not
   show it, that might change it, and reading the page back would not tell.
   py-netgear-plus sends 2 (Disable), and leaves out the power limit.
+  If a page shows the setting without a value to send back, `SetPoE` refuses.
 - **Settings that the switch could not read:** port 7 of the GS308EP has the
   number 0 for each choice, no word for the detection type, and "Get Value Fault"
   for longer detection. 0 also stands for 802.3af and for the limit type None, which

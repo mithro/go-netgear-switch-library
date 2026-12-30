@@ -281,6 +281,17 @@ func (l *lazyHTTPSession) Login(ctx context.Context) error {
 	return s.Login(ctx)
 }
 
+// HideSecrets hides the secrets of the session, if there is one, in what a switch
+// answered. See [webui.HTTPClient.HideSecrets].
+func (l *lazyHTTPSession) HideSecrets(text string) string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if s, ok := l.session.(interface{ HideSecrets(string) string }); ok {
+		return s.HideSecrets(text)
+	}
+	return text
+}
+
 // GetPage implements webui.Session by resolving then delegating.
 func (l *lazyHTTPSession) GetPage(ctx context.Context, path string) (string, error) {
 	s, err := l.resolve()
