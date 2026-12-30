@@ -152,9 +152,26 @@ func lldpEntries(ws []wantLLDP) []model.LLDPNeighbor {
 			RemotePortDesc:  nil, // no port-description column on this command
 			RemoteChassisID: &chassisID,
 			RemotePortID:    &portID,
+			// The captures cut names only.
+			RemoteSysNameCut: strings.HasSuffix(sysName, " ..."),
 		}
 	}
 	return out
+}
+
+// A neighbour that puts line breaks in its name must not hide the others.
+func TestParseLLDPAfterLineBreaks(t *testing.T) {
+	const row = "1/0/1      1       62:C0:EB:01:59:14     eth0                evil\n\n------- -----\n1/0/x 9 b\n" +
+		"1/0/2      2       interface-name-th ... a-long-port-na ...  ok\n"
+	const head = "Local\nInterface  RemID   Chassis ID            Port ID             System Name\n" +
+		"--------- -------  --------------------  ------------------  ------------------\n"
+	got := parseLLDP(head + row)
+	if len(got) != 2 || got[0].LocalPort != 1 || *got[0].RemoteSysName != "evil" || got[1].LocalPort != 2 || *got[1].RemoteSysName != "ok" {
+		t.Fatalf("got %+v, want ports 1 and 2", got)
+	}
+	if n := got[1]; !n.RemoteChassisIDCut || !n.RemotePortIDCut || n.RemoteSysNameCut || *n.RemoteChassisID != "interface-name-th ..." {
+		t.Errorf("got %+v, want a cut chassis ID in its own case and a cut port ID", n)
+	}
 }
 
 func TestParseLLDP(t *testing.T) {

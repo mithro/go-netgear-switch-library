@@ -21,6 +21,7 @@ import (
 	"os"
 
 	netgearswitch "github.com/mithro/go-netgear-switch-library"
+	"github.com/mithro/go-netgear-switch-library/cmd/internal/fmtx"
 	"github.com/mithro/go-netgear-switch-library/cmd/internal/resolve"
 	"github.com/mithro/go-netgear-switch-library/cmd/internal/safety"
 )
@@ -135,6 +136,12 @@ func (cc *cmdContext) streams() safety.Streams {
 	return safety.Streams{Out: cc.app.Stdout, Err: cc.app.Stderr, In: bufio.NewReader(cc.app.Stdin)}
 }
 
+// say prints a message with text that may come from a switch or its neighbours. If it
+// cannot be written, there is nowhere left to report that.
+func say(w io.Writer, lead, text string) {
+	_, _ = fmt.Fprintf(w, "%s%s\n", lead, fmtx.Message(text))
+}
+
 // fail records a plain "error: <message>" outcome at the given exit code
 // -- used for CLI-shape problems this package detects itself (a bad
 // positional argument, a missing file) rather than an error the library
@@ -143,10 +150,7 @@ func (cc *cmdContext) streams() safety.Streams {
 // dump cobra's own usage text -- this package handles all its own error
 // reporting, see root.go's SilenceErrors/SilenceUsage).
 func (cc *cmdContext) fail(code int, format string, args ...any) error {
-	// A write failure here (a broken stderr pipe) has nowhere left to be
-	// reported -- this function's whole job IS the error report -- so its
-	// own write error is deliberately discarded, not propagated.
-	_, _ = fmt.Fprintf(cc.app.Stderr, "error: "+format+"\n", args...)
+	say(cc.app.Stderr, "error: ", fmt.Sprintf(format, args...))
 	cc.code = code
 	return nil
 }
@@ -171,7 +175,7 @@ func (cc *cmdContext) libraryError(err error) error {
 	if cc.flags.verbose {
 		printVerboseChain(cc.app.Stderr, err)
 	}
-	_, _ = fmt.Fprintf(cc.app.Stderr, "error: %s\n", err) // see fail's own doc comment on discarding this write's error.
+	say(cc.app.Stderr, "error: ", err.Error())
 	cc.code = safety.ExitCodeFor(err)
 	return nil
 }
@@ -187,7 +191,7 @@ func (cc *cmdContext) libraryError(err error) error {
 // literal port -- there is no Go stdlib feature to port faithfully here.
 func printVerboseChain(w io.Writer, err error) {
 	for e := err; e != nil; e = errors.Unwrap(e) {
-		_, _ = fmt.Fprintf(w, "  %v\n", e) // see cmdContext.fail's own doc comment on discarding this write's error.
+		say(w, "  ", e.Error())
 	}
 }
 
@@ -201,7 +205,7 @@ func Run(argv []string, app *App) int {
 	root.SetErr(app.Stderr)
 
 	if err := root.Execute(); err != nil {
-		_, _ = fmt.Fprintf(app.Stderr, "error: %s\n", err) // see cmdContext.fail's own doc comment on discarding this write's error.
+		say(app.Stderr, "error: ", err.Error())
 		return safety.ExitUsage
 	}
 	return cc.code

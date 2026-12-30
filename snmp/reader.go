@@ -141,11 +141,11 @@ func (r *Reader) GetPVIDs(ctx context.Context) ([]model.Pvid, error) {
 
 // GetLLDP reads the LLDP neighbours, sorted by local port. See [ParseLldp].
 func (r *Reader) GetLLDP(ctx context.Context) ([]model.LLDPNeighbor, error) {
-	rows, err := r.client.Walk(ctx, LldpRemTable)
+	tables, err := walkAll(ctx, r.client, LldpRemTable, LldpRemManAddrTable)
 	if err != nil {
 		return nil, err
 	}
-	return ParseLldp(rows)
+	return ParseLldp(tables[0], tables[1])
 }
 
 // GetMACs reads the MAC address table, sorted by port. See [ParseMacs].

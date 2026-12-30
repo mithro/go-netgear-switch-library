@@ -48,6 +48,10 @@ all be Latin-1-printable. Verified live: telnet into a running
 now renders `88:A2:9E:80:87:01` / `E4:5F:01:8D:F4:FD`, not raw bytes;
 `gngsw identify` unaffected.
 
+(Since December 2026 the kind of an ID decides, in the fake and in
+`snmp/parse.go`, see LLDP-1. `isMACShapedLLDPID` is only for a neighbour in
+the fake that names no kind, and the other helpers named here are gone.)
+
 ### Fix 2 -- sysObjectID: fake values were unverified placeholders
 
 `virtual/seed.go`'s `SeedM4300_24X`/`SeedGSM7252PS` carried sysObjectID
@@ -687,3 +691,38 @@ them.
    `1.3.6.1.2.1.16.1` (RMON: too short, fragments, jabbers) on one of each model.
 3. `show interface ethernet <port>` on the S3300.
 4. NSDP port statistics together with the web page on a Plus switch with traffic.
+
+## LLDP-1 (open): what each backend says about a neighbour
+
+| Backend | Kinds of the IDs | Description, capabilities | Management addresses | Names |
+|---|---|---|---|---|
+| SNMP, all managed models | both | yes | all | whole |
+| Web: GSM7252PS, S3300, M4300, captured | chassis | no | one | whole |
+| Web: GS728TPP, captured | both | yes | no | whole |
+| Command line, captured (GSM7252PS, S3300, M4300) | no | no | no | cut at 18 characters |
+
+The Plus switches have no list of neighbours.
+
+- **Measured:** all 52 neighbours on the captured web pages have a MAC address as chassis
+  ID. The page of the GS728TPP has the numbers of both kinds with their names. Its
+  capabilities are 16 digits, `0011100100000000` for a Raspberry Pi, which fits bridge,
+  WLAN access point, router and station in the order of IEEE 802.1AB.
+- **Assumed over SNMP,** by the standard: the kinds (columns 4 and 6), the description,
+  the capabilities and the table of management addresses. No walk with them is in the
+  repository. An address whose index does not fit the standard is an error.
+- **The command line cuts names,** as in `sw-netgear-gsm ...`. That it cuts IDs the same
+  way is assumed. The flag follows the dots, not the length, so a name that itself ends in
+  `...` is taken for a cut one.
+- **Not told apart:** a neighbour with a line break in a text can add a row to the table of
+  the command line. The page of the GSM7252PS does not write a slash as an entity, as the
+  other models do, so a quote could add a row there. Whether a switch passes such texts on
+  is not known. SNMP keeps each text apart.
+- **Left out:** the vendors' additions (OUI) that the M4300-16X lists, power over MDI, VLANs
+  and the time to live.
+
+**To record,** all of it by reading only:
+
+1. SNMP walks of `1.0.8802.1.1.2.1.4` on one of each managed model.
+2. `show lldp remote-device detail <port>` on one of each.
+3. A neighbour whose chassis or port ID is not a MAC address, with its row over SNMP, on
+   the web page and on the command line.

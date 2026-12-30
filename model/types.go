@@ -255,6 +255,11 @@ type VLANInfo struct {
 
 // LLDPNeighbor is a device that announced itself over LLDP on one port. A nil
 // field was not announced or not reported.
+//
+// The neighbour chooses all of this, so do not trust it. On the command line, and on
+// the web page of the GSM7252PS, one that puts a line break or a quote in a text can
+// also make up further neighbours, on any port. They cannot be told from true ones.
+// SNMP does not have that fault.
 type LLDPNeighbor struct {
 	// LocalPort is the port of this switch the neighbour is on.
 	LocalPort int `json:"local_port"`
@@ -266,6 +271,39 @@ type LLDPNeighbor struct {
 	RemoteChassisID *string `json:"remote_chassis_id"`
 	// RemotePortID is the neighbour's port ID.
 	RemotePortID *string `json:"remote_port_id"`
+
+	// RemoteChassisIDKind is what the chassis ID is, by its LLDP subtype:
+	// "chassis-component", "interface-alias", "port-component", "mac-address",
+	// "network-address", "interface-name" or "local". The command line does not tell.
+	// Over SNMP, an ID whose kind is not known, such as "unknown (9)", is given as its
+	// octets, "XX:XX:XX", and so is one that is not what its kind promises.
+	RemoteChassisIDKind *string `json:"remote_chassis_id_kind"`
+	// RemotePortIDKind is the same for the port ID, which has "agent-circuit-id" too
+	// but no "chassis-component". Only SNMP and the GS728TPP's web page tell.
+	RemotePortIDKind *string `json:"remote_port_id_kind"`
+	// RemoteSysNameCut is whether the switch cut the end off the name, as the command
+	// line does, and put "..." there. RemoteSysName keeps the dots. A name that itself
+	// ends in "..." cannot be told apart on the command line.
+	RemoteSysNameCut bool `json:"remote_sys_name_cut"`
+	// RemoteChassisIDCut is the same for the chassis ID.
+	RemoteChassisIDCut bool `json:"remote_chassis_id_cut"`
+	// RemotePortIDCut is the same for the port ID.
+	RemotePortIDCut bool `json:"remote_port_id_cut"`
+	// RemoteSysDesc is the neighbour's description of itself, often its operating
+	// system. Only SNMP and the GS728TPP's web page have it.
+	RemoteSysDesc *string `json:"remote_sys_desc"`
+	// RemoteCapabilities is what the neighbour can be: "other", "repeater", "bridge",
+	// "wlan-access-point", "router", "telephone", "docsis-cable-device",
+	// "station-only", "c-vlan", "s-vlan" or "two-port-mac-relay". It is empty for a
+	// neighbour that has none, and nil where it is not reported. Only SNMP and the
+	// GS728TPP's web page have it.
+	RemoteCapabilities []string `json:"remote_capabilities" nil:"null"`
+	// RemoteCapabilitiesEnabled is which of them are turned on.
+	RemoteCapabilitiesEnabled []string `json:"remote_capabilities_enabled" nil:"null"`
+	// RemoteMgmtAddresses are the addresses to manage the neighbour at. It is nil if
+	// none was announced or the backend does not tell. SNMP gives all of them, and the
+	// web pages of the FASTPATH models one.
+	RemoteMgmtAddresses []string `json:"remote_mgmt_addresses" nil:"null"`
 }
 
 // MacEntry is one row of the MAC address table: an address the switch learned

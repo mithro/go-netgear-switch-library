@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/google/go-cmp/cmp"
+
 	"github.com/mithro/go-netgear-switch-library/model"
 )
 
@@ -25,9 +27,10 @@ func TestParseLldpGroupsColumnsByLocalPort(t *testing.T) {
 	rows := []Row{
 		NewStrRow(lldpBase+".9.75.49.7", "sw-cisco-shed"),
 		NewStrRow(lldpBase+".8.75.49.7", "eth0"),
+		NewIntRow(lldpBase+".6.75.49.7", 5),
 		NewStrRow(lldpBase+".7.75.49.7", "1/xg51"),
 	}
-	n, err := ParseLldp(rows)
+	n, err := ParseLldp(rows, nil)
 	if err != nil {
 		t.Fatalf("ParseLldp: %v", err)
 	}
@@ -56,7 +59,7 @@ func TestParseLldpGroupsColumnsByLocalPort(t *testing.T) {
 // no col-7 value yields RemotePortID == nil, not a fabricated "".
 func TestParseLldpRemotePortIDAbsentIsNone(t *testing.T) {
 	rows := []Row{NewStrRow(lldpBase+".9.75.49.7", "sw-cisco-shed")}
-	n, err := ParseLldp(rows)
+	n, err := ParseLldp(rows, nil)
 	if err != nil {
 		t.Fatalf("ParseLldp: %v", err)
 	}
@@ -77,7 +80,7 @@ func TestParseLldpRemotePortIDBinaryMacFormatsAsHex(t *testing.T) {
 	rows := []Row{
 		NewBytesRow(lldpBase+".7.75.49.7", []byte{0x0c, 0xc4, 0x7a, 0x16, 0x3b, 0x4a}),
 	}
-	n, err := ParseLldp(rows)
+	n, err := ParseLldp(rows, nil)
 	if err != nil {
 		t.Fatalf("ParseLldp: %v", err)
 	}
@@ -94,8 +97,8 @@ func TestParseLldpRemotePortIDBinaryMacFormatsAsHex(t *testing.T) {
 // interface-name-subtype portId (e.g. "gi24") is plain text and must NOT
 // be reinterpreted as MAC bytes.
 func TestParseLldpRemotePortIDAsciiStaysText(t *testing.T) {
-	rows := []Row{NewStrRow(lldpBase+".7.75.49.7", "gi24")}
-	n, err := ParseLldp(rows)
+	rows := []Row{NewIntRow(lldpBase+".6.75.49.7", 5), NewStrRow(lldpBase+".7.75.49.7", "gi24")}
+	n, err := ParseLldp(rows, nil)
 	if err != nil {
 		t.Fatalf("ParseLldp: %v", err)
 	}
@@ -118,7 +121,7 @@ func TestParseLldpRemotePortIDNonPrintableSixCharIsMac(t *testing.T) {
 	// is non-printable, so this must be treated as MAC-shaped, unlike the
 	// printable "1/xg51" case above.
 	rows := []Row{NewStrRow(lldpBase+".7.75.49.7", string([]byte{0x00, 0xc4, 0x7a, 0x16, 0x3b, 0x4a}))}
-	n, err := ParseLldp(rows)
+	n, err := ParseLldp(rows, nil)
 	if err != nil {
 		t.Fatalf("ParseLldp: %v", err)
 	}
@@ -144,7 +147,7 @@ func TestParseLldpSameLocalPortPreservesFirstAppearanceOrder(t *testing.T) {
 		NewStrRow(lldpBase+".9.75.49.8", "first"),
 		NewStrRow(lldpBase+".9.76.49.7", "second"),
 	}
-	n, err := ParseLldp(rows)
+	n, err := ParseLldp(rows, nil)
 	if err != nil {
 		t.Fatalf("ParseLldp: %v", err)
 	}
@@ -161,7 +164,7 @@ func TestParseLldpSameLocalPortPreservesFirstAppearanceOrder(t *testing.T) {
 // present with a non-empty sysName column but a non-integer local port.
 func TestParseLldpRaisesOnPresentButMalformedLocalPort(t *testing.T) {
 	rows := []Row{NewStrRow(lldpBase+".9.75.xx.7", "sw-cisco-shed")}
-	_, err := ParseLldp(rows)
+	_, err := ParseLldp(rows, nil)
 	if !errors.Is(err, model.ErrSNMP) {
 		t.Fatalf("ParseLldp error = %v, want wrap of model.ErrSNMP", err)
 	}
@@ -173,7 +176,7 @@ func TestParseLldpRaisesOnPresentButMalformedLocalPort(t *testing.T) {
 func TestParseLldpRaisesOnWrongIndexArity(t *testing.T) {
 	oid := lldpBase + ".9.75.49.7.extra"
 	rows := []Row{NewStrRow(oid, "sw-cisco-shed")}
-	_, err := ParseLldp(rows)
+	_, err := ParseLldp(rows, nil)
 	if !errors.Is(err, model.ErrSNMP) {
 		t.Fatalf("ParseLldp error = %v, want wrap of model.ErrSNMP", err)
 	}
@@ -188,7 +191,7 @@ func TestParseLldpRaisesOnWrongIndexArity(t *testing.T) {
 func TestParseLldpRaisesOnNonIntegerColumn(t *testing.T) {
 	oid := lldpBase + ".xx.75.49.7"
 	rows := []Row{NewStrRow(oid, "sw-cisco-shed")}
-	_, err := ParseLldp(rows)
+	_, err := ParseLldp(rows, nil)
 	if !errors.Is(err, model.ErrSNMP) {
 		t.Fatalf("ParseLldp error = %v, want wrap of model.ErrSNMP", err)
 	}
@@ -403,4 +406,64 @@ func deref(s *string) string {
 		return ""
 	}
 	return *s
+}
+
+// lldpRow is a row of neighbour 7 on port 49.
+func lldpRow(column int, value any) Row {
+	return Row{OID: fmt.Sprintf("%s.%d.75.49.7", lldpBase, column), Value: value}
+}
+
+func addressRow(index string) Row {
+	return NewIntRow(LldpRemManAddrTable+".1.3.75.49."+index, 2)
+}
+
+func TestParseLldpEverything(t *testing.T) {
+	n, err := ParseLldp([]Row{
+		lldpRow(4, int64(4)), lldpRow(5, "abcdef"), // a MAC address of six letters
+		lldpRow(6, int64(7)), lldpRow(7, "port-a"),
+		lldpRow(10, "Linux"), lldpRow(11, []byte{0x39, 0x00}), lldpRow(12, "("),
+		{OID: lldpBase + ".5.75.50.8", Value: "1/0/2"},
+	}, []Row{
+		addressRow("7.1.4.10.1.5.22"), {OID: LldpRemManAddrTable + ".1.4.75.49.7.1.4.10.1.5.22", Value: int64(1)},
+		addressRow("7.2.16.254.128.0.0.0.0.0.0.0.0.0.0.0.0.0.1"), addressRow("7.6.2.171.205"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []model.LLDPNeighbor{{
+		LocalPort:           49,
+		RemoteChassisID:     model.Ptr("61:62:63:64:65:66"),
+		RemoteChassisIDKind: model.Ptr("mac-address"),
+		RemotePortID:        model.Ptr("port-a"),
+		RemotePortIDKind:    model.Ptr("local"),
+		RemoteSysDesc:       model.Ptr("Linux"),
+		RemoteCapabilities:  []string{"bridge", "wlan-access-point", "router", "station-only"},
+		// 0x28
+		RemoteCapabilitiesEnabled: []string{"bridge", "router"},
+		RemoteMgmtAddresses:       []string{"10.1.5.22", "fe80::1", "AB:CD"},
+	}, {
+		LocalPort:       50,
+		RemoteChassisID: model.Ptr("31:2F:30:2F:32"), // its kind is missing
+	}}
+	if diff := cmp.Diff(want, n); diff != "" {
+		t.Errorf("-want +got:\n%s", diff)
+	}
+}
+
+func TestParseLldpRefuses(t *testing.T) {
+	for name, rows := range map[string][2][]Row{
+		"kind of chassis":  {{lldpRow(4, "4"), lldpRow(5, "a")}},
+		"kind of port ID":  {{lldpRow(6, "4"), lldpRow(7, "a")}},
+		"number as ID":     {{lldpRow(5, int64(5))}},
+		"capabilities":     {{lldpRow(9, "a"), lldpRow(11, int64(5))}},
+		"enabled":          {{lldpRow(9, "a"), lldpRow(12, int64(5))}},
+		"short index":      {nil, {addressRow("7.1")}},
+		"word in address":  {nil, {addressRow("7.1.4.10.1.5.x")}},
+		"address octet":    {nil, {addressRow("7.1.4.10.1.5.256")}},
+		"address too long": {nil, {addressRow("7.1.4.10.1.5.22.1")}},
+	} {
+		if _, err := ParseLldp(rows[0], rows[1]); !errors.Is(err, model.ErrSNMP) {
+			t.Errorf("%s: %v, want an SNMP error", name, err)
+		}
+	}
 }

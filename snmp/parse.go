@@ -13,11 +13,11 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"unicode"
 	"unicode/utf8"
 
 	"github.com/mithro/go-netgear-switch-library/internal/adminmode"
 	"github.com/mithro/go-netgear-switch-library/internal/counters"
+	"github.com/mithro/go-netgear-switch-library/internal/lldp"
 	"github.com/mithro/go-netgear-switch-library/model"
 )
 
@@ -740,28 +740,6 @@ func macFromASCIIText(value any) (string, bool) {
 	return formatMacBytesRaw(octets), true
 }
 
-// isPrintableLatin1 reports whether every byte of s is "printable",
-// mirroring Python's str.isprintable() as applied to a
-// latin-1-normalized OCTET STRING (or plain ASCII text): each byte is
-// treated as its own Unicode code point (0-255), matching how the Python
-// reference's string values arise -- either genuine ASCII text, or a
-// transport that maps raw octets 1:1 onto Latin-1 chr() values.
-// Crucially this is NOT a UTF-8 decode of s (which could combine bytes
-// into different code points and diverge from Python's per-character
-// check). Go's unicode.IsPrint uses the same definition of "printable" as
-// Python's str.isprintable() for this purpose: both admit the L/M/N/P/S
-// categories plus the ASCII space (0x20), and both reject other Unicode
-// separators/control characters (e.g. U+00A0 NBSP, U+007F DEL, or a NUL
-// byte) -- so space IS printable here, but \x00 is not.
-func isPrintableLatin1(s string) bool {
-	for i := 0; i < len(s); i++ {
-		if !unicode.IsPrint(rune(s[i])) {
-			return false
-		}
-	}
-	return true
-}
-
 // columnText renders a non-chassis, non-port-id LLDP column
 // (portDesc/sysName) as text: []byte is UTF-8-decoded (replacing invalid
 // bytes), string is returned as-is, anything else falls back to fmt's
@@ -777,60 +755,16 @@ func columnText(value any) string {
 	}
 }
 
-// formatChassisID formats an lldpRemChassisId value: the MAC-address
-// chassis subtype (a 6-byte/6-char MAC-shaped OCTET STRING) formats as
-// colon-hex; any other chassis-id subtype (e.g. a chassis component name)
-// falls back to formatValue rather than columnText's UTF-8 decode -- a
-// literal port of a "latent oddity" in the Python source
-// (_format_chassis_id's non-MAC fallback calls Python's str() on a bytes
-// value, producing its b'...' repr, rather than decoding it as UTF-8 text
-// like _column_text does). No test in the ported suite exercises a
-// non-MAC-shaped bytes chassis-id, so this divergence from columnText is
-// preserved exactly as documented rather than "fixed".
-func formatChassisID(value any) string {
-	if mac, ok := formatMacOctetString(value); ok {
-		return mac
-	}
-	if s, ok := value.(string); ok {
-		return s
-	}
-	return formatValue(value)
-}
-
-// formatPortID formats an lldpRemPortId value. Consistent with
-// formatChassisID, a MAC-address port-id subtype (lldpPortIdSubtype 3) is
-// raw binary and formats as colon-hex, instead of being UTF-8-decoded
-// (with replacement) into garbled U+FFFD text.
-//
-// THE trickiest asymmetry in this file (D-SNMP §3.11): a 6-byte []byte
-// value is ALWAYS MAC-hex -- a genuinely binary portId only ever arrives
-// as []byte (the transport's own printable-ASCII heuristic only emits
-// string for values that decode cleanly as text). A 6-char string,
-// however, is treated as raw MAC bytes ONLY when it is NOT printable text
-// (isPrintableLatin1): this guards a real, everyday ASCII interface-name
-// portId that happens to be exactly 6 characters (e.g. "1/xg51") from
-// being mistaken for a MAC and corrupted into hex -- unlike chassis-id,
-// port-id routinely carries short human-readable interface names, so a
-// bare length-6 check on string is unsafe here. Get this check backwards
-// and interface-name portIds corrupt silently. Any other value (a
-// printable 6-char string, or any non-MAC-shaped value) is plain text,
-// per columnText.
-func formatPortID(value any) string {
-	switch v := value.(type) {
+// lldpOctets are the octets of an ID or of capabilities. The transport gives them as a
+// string if all are printable.
+func lldpOctets(row Row) ([]byte, error) {
+	switch v := row.Value.(type) {
 	case []byte:
-		if len(v) == 6 {
-			if mac, ok := formatMacOctetString(v); ok {
-				return mac
-			}
-		}
+		return v, nil
 	case string:
-		if len(v) == 6 && !isPrintableLatin1(v) {
-			if mac, ok := formatMacOctetString(v); ok {
-				return mac
-			}
-		}
+		return []byte(v), nil
 	}
-	return columnText(value)
+	return nil, errOID(row.OID, "LLDP value %s is not a text", formatValue(row.Value))
 }
 
 // ParseBaseMac returns the switch's base MAC address from a walk of
@@ -864,45 +798,17 @@ type lldpKey struct {
 	timeMark, localPort, remIndex string
 }
 
-// lldpValueEmpty reports whether an LLDP column value counts as "no data"
-// for the purposes of skipping an all-empty neighbor group, mirroring
-// Python truthiness: an empty string or []byte, or an int64 zero, are all
-// falsy; anything else (including a non-empty string of any content, e.g.
-// a single NUL byte) is not.
-func lldpValueEmpty(v any) bool {
-	switch t := v.(type) {
-	case nil:
-		return true
-	case string:
-		return t == ""
-	case []byte:
-		return len(t) == 0
-	case int64:
-		return t == 0
-	default:
-		return false
-	}
-}
-
-// colOrEmpty returns cols[col], or "" (a string, never Go's untyped nil)
-// when col isn't in cols -- mirroring Python's dict.get(col, "").
-func colOrEmpty(cols map[int]any, col int) any {
-	if v, ok := cols[col]; ok {
-		return v
-	}
-	return ""
-}
-
-// ParseLldp builds the neighbour list from a walk of [LldpRemTable], sorted by
-// local port. Neighbours on the same port keep the order of the walk.
+// ParseLldp builds the neighbour list from walks of [LldpRemTable] and
+// [LldpRemManAddrTable], sorted by local port. Neighbours on the same port keep the
+// order of the walk.
 //
-// An absent or empty value is nil. A chassis or port ID holding a 6-byte MAC
-// address is returned as upper-case "XX:XX:XX:XX:XX:XX" and any other as text.
-// A neighbour with no values at all is left out. A malformed index gives an
-// error wrapping [model.ErrSNMP].
-func ParseLldp(rows []Row) ([]model.LLDPNeighbor, error) {
+// An absent or empty value is nil. The kind of a chassis or port ID says whether it is
+// text; without a kind it is given as its octets. A neighbour with neither an ID nor a
+// name or port description is left out. A malformed index or value gives an error
+// wrapping [model.ErrSNMP].
+func ParseLldp(rows, addresses []Row) ([]model.LLDPNeighbor, error) {
 	prefix := LldpRemTable + ".1."
-	grouped := make(map[lldpKey]map[int]any)
+	grouped := make(map[lldpKey]map[int]Row)
 	order := make([]lldpKey, 0)
 	for _, row := range rows {
 		if !strings.HasPrefix(row.OID, prefix) {
@@ -918,48 +824,132 @@ func ParseLldp(rows []Row) ([]model.LLDPNeighbor, error) {
 		}
 		key := lldpKey{parts[1], parts[2], parts[3]}
 		if grouped[key] == nil {
-			grouped[key] = make(map[int]any)
+			grouped[key] = make(map[int]Row)
 			order = append(order, key)
 		}
-		grouped[key][column] = row.Value
+		grouped[key][column] = row
+	}
+	managed, err := lldpAddresses(addresses)
+	if err != nil {
+		return nil, err
 	}
 
 	result := make([]model.LLDPNeighbor, 0, len(order))
 	for _, key := range order {
 		cols := grouped[key]
-		// An absent column defaults to "" (mirroring Python's
-		// cols.get(col, "")), not Go's nil zero value: nil would render as
-		// the literal text "<nil>" through columnText's fmt fallback
-		// instead of being recognized as empty by lldpValueEmpty/the
-		// formatters' "" checks below.
-		chassis := colOrEmpty(cols, 5)
-		portID := colOrEmpty(cols, 7)
-		portDesc := colOrEmpty(cols, 8)
-		sysName := colOrEmpty(cols, 9)
-		if lldpValueEmpty(chassis) && lldpValueEmpty(portID) && lldpValueEmpty(portDesc) && lldpValueEmpty(sysName) {
+		n := model.LLDPNeighbor{RemoteMgmtAddresses: managed[key]}
+		if n.RemoteChassisID, n.RemoteChassisIDKind, err = lldpID(cols, 4, 5, lldp.ChassisKind); err != nil {
+			return nil, err
+		}
+		if n.RemotePortID, n.RemotePortIDKind, err = lldpID(cols, 6, 7, lldp.PortKind); err != nil {
+			return nil, err
+		}
+		n.RemotePortDesc, n.RemoteSysName, n.RemoteSysDesc = lldpText(cols, 8), lldpText(cols, 9), lldpText(cols, 10)
+		if n.RemoteChassisID == nil && n.RemotePortID == nil && n.RemotePortDesc == nil && n.RemoteSysName == nil {
 			continue
 		}
-		lp, err := strconv.Atoi(key.localPort)
-		if err != nil {
+		if n.RemoteCapabilities, err = lldpCapabilities(cols, 11); err != nil {
+			return nil, err
+		}
+		if n.RemoteCapabilitiesEnabled, err = lldpCapabilities(cols, 12); err != nil {
+			return nil, err
+		}
+		if n.LocalPort, err = strconv.Atoi(key.localPort); err != nil {
 			return nil, errOID(fmt.Sprintf("%s...%s", prefix, key.localPort), "non-integer LLDP local port %q", key.localPort)
 		}
-		neighbor := model.LLDPNeighbor{LocalPort: lp}
-		if t := columnText(sysName); t != "" {
-			neighbor.RemoteSysName = model.Ptr(t)
-		}
-		if t := columnText(portDesc); t != "" {
-			neighbor.RemotePortDesc = model.Ptr(t)
-		}
-		if t := formatChassisID(chassis); t != "" {
-			neighbor.RemoteChassisID = model.Ptr(t)
-		}
-		if t := formatPortID(portID); t != "" {
-			neighbor.RemotePortID = model.Ptr(t)
-		}
-		result = append(result, neighbor)
+		result = append(result, n)
 	}
 	sort.SliceStable(result, func(i, j int) bool { return result[i].LocalPort < result[j].LocalPort })
 	return result, nil
+}
+
+func lldpText(cols map[int]Row, column int) *string {
+	row, ok := cols[column]
+	if !ok {
+		return nil
+	}
+	if t := columnText(row.Value); t != "" {
+		return &t
+	}
+	return nil
+}
+
+// lldpID is the ID in column, and its kind from the column kindColumn.
+func lldpID(cols map[int]Row, kindColumn, column int, name func(int64) string) (id, kind *string, err error) {
+	word := "unknown"
+	if row, ok := cols[kindColumn]; ok {
+		subtype, ok := row.Value.(int64)
+		if !ok {
+			return nil, nil, errOID(row.OID, "LLDP subtype %s is not a number", formatValue(row.Value))
+		}
+		word = name(subtype)
+		kind = &word
+	}
+	if row, ok := cols[column]; ok {
+		octets, err := lldpOctets(row)
+		if err != nil {
+			return nil, nil, err
+		}
+		if t := lldp.ID(word, octets); t != "" {
+			id = &t
+		}
+	}
+	return id, kind, nil
+}
+
+func lldpCapabilities(cols map[int]Row, column int) ([]string, error) {
+	row, ok := cols[column]
+	if !ok {
+		return nil, nil
+	}
+	octets, err := lldpOctets(row)
+	if err != nil || len(octets) == 0 {
+		return nil, err
+	}
+	return lldp.Capabilities(8*len(octets), func(bit int) bool { return octets[bit/8]&(0x80>>(bit%8)) != 0 }), nil
+}
+
+// lldpAddresses are the management addresses of each neighbour, in the order of the
+// walk. Each address has a row for every column.
+func lldpAddresses(rows []Row) (map[lldpKey][]string, error) {
+	prefix := LldpRemManAddrTable + ".1."
+	out := make(map[lldpKey][]string)
+	for _, row := range rows {
+		if !strings.HasPrefix(row.OID, prefix) {
+			continue
+		}
+		parts := strings.Split(row.OID[len(prefix):], ".")
+		if len(parts) < 6 {
+			return nil, errOID(row.OID, "malformed index of an LLDP management address")
+		}
+		numbers := make([]int, 0, len(parts)-4)
+		for _, part := range parts[4:] {
+			n, err := strconv.Atoi(part)
+			if err != nil {
+				return nil, errOID(row.OID, "malformed index of an LLDP management address")
+			}
+			numbers = append(numbers, n)
+		}
+		octets := make([]byte, 0, len(numbers))
+		for _, n := range numbers[2:] {
+			if n < 0 || n > 255 {
+				return nil, errOID(row.OID, "%d in an LLDP management address is not an octet", n)
+			}
+			octets = append(octets, byte(n))
+		}
+		if numbers[1] != len(octets) {
+			return nil, errOID(row.OID, "an LLDP management address of %d octets has %d", numbers[1], len(octets))
+		}
+		address, ok := lldp.Address(numbers[0], octets)
+		if !ok {
+			address = lldp.Hex(octets)
+		}
+		key := lldpKey{parts[1], parts[2], parts[3]}
+		if !slices.Contains(out[key], address) {
+			out[key] = append(out[key], address)
+		}
+	}
+	return out, nil
 }
 
 // ParseMacs builds the MAC address table from walks of [Dot1qTpFdbPort] and

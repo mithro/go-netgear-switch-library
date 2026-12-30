@@ -78,6 +78,17 @@ func harmless(r rune) rune {
 	return r
 }
 
+// Message makes the text of an error safe to print: it may quote the switch or one of
+// its neighbours. Further lines are indented, so that none looks like a message of its
+// own.
+func Message(s string) string {
+	lines := strings.Split(strings.TrimRight(s, "\r\n"), "\n")
+	for i, line := range lines {
+		lines[i] = strings.Map(harmless, line)
+	}
+	return strings.Join(lines, "\n  ")
+}
+
 // ljust left-justifies s to width RUNES by appending ASCII spaces,
 // mirroring Python's str.ljust (which also counts code points, not
 // bytes). A string already at or past width is returned unchanged

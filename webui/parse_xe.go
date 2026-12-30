@@ -41,6 +41,7 @@ import (
 	"strings"
 
 	"github.com/mithro/go-netgear-switch-library/internal/adminmode"
+	"github.com/mithro/go-netgear-switch-library/internal/lldp"
 	"github.com/mithro/go-netgear-switch-library/model"
 )
 
@@ -519,15 +520,18 @@ func ParseS3300Mgmt(htmlStr string) (model.MgmtIPConfig, error) {
 // lldpRemoteInventory.html column map, from the capture's own header row.
 // Shared unchanged by gsm7252ps, gsm7228ps and both M4300 SKUs.
 const (
-	xeLLDPLocalIface = "1_1_1"
-	xeLLDPChassis    = "1_1_7"
-	xeLLDPSysName    = "1_1_8"
-	xeLLDPPortID     = "1_1_9"
+	xeLLDPLocalIface  = "1_1_1"
+	xeLLDPChassisKind = "1_1_6" // hidden, as in "MAC Address"
+	xeLLDPChassis     = "1_1_7"
+	xeLLDPSysName     = "1_1_8"
+	xeLLDPPortID      = "1_1_9"
+	xeLLDPMgmtAddress = "1_1_15"
 )
 
 // ParseXELLDP parses the LLDP neighbour page (lldpRemoteInventory.html) of any
-// of the four managed models. RemotePortDesc is always nil, because the page
-// does not show it. Having no neighbours is not an error.
+// of the four managed models. The page has no port description, no kind of port ID, no
+// system description and no capabilities, so those are nil. Having no neighbours is not
+// an error.
 func ParseXELLDP(htmlStr string) ([]model.LLDPNeighbor, error) {
 	rows := ParseXERows(htmlStr)
 	var neighbours []map[string]string
@@ -545,12 +549,22 @@ func ParseXELLDP(htmlStr string) ([]model.LLDPNeighbor, error) {
 		if !ok {
 			continue
 		}
-		var sysName, chassis, portID *string
+		var sysName, chassis, chassisKind, portID *string
+		var addresses []string
 		if v := r[xeLLDPSysName]; v != "" {
 			sysName = model.Ptr(v)
 		}
 		if v := r[xeLLDPChassis]; v != "" {
-			chassis = model.Ptr(strings.ToUpper(v))
+			chassis = model.Ptr(v)
+		}
+		if v := r[xeLLDPChassisKind]; v != "" {
+			chassisKind = model.Ptr(lldp.KindFromWords(v))
+			if lldp.IsMAC(*chassisKind) && chassis != nil {
+				chassis = model.Ptr(strings.ToUpper(*chassis))
+			}
+		}
+		if v := r[xeLLDPMgmtAddress]; v != "" {
+			addresses = []string{v}
 		}
 		if v := r[xeLLDPPortID]; v != "" {
 			portID = model.Ptr(v)
@@ -561,6 +575,9 @@ func ParseXELLDP(htmlStr string) ([]model.LLDPNeighbor, error) {
 			RemotePortDesc:  nil, // no such column on this page
 			RemoteChassisID: chassis,
 			RemotePortID:    portID,
+
+			RemoteChassisIDKind: chassisKind,
+			RemoteMgmtAddresses: addresses,
 		})
 	}
 	return out, nil

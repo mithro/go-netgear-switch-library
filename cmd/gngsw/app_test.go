@@ -1,9 +1,13 @@
 package main
 
 import (
+	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
+	netgearswitch "github.com/mithro/go-netgear-switch-library"
+	"github.com/mithro/go-netgear-switch-library/cmd/internal/resolve"
 	"github.com/mithro/go-netgear-switch-library/cmd/internal/safety"
 )
 
@@ -55,5 +59,18 @@ func TestVerboseFlag_PrintsExtraDiagnostic(t *testing.T) {
 	}
 	if !strings.HasSuffix(verboseErrOut, quietErrOut) {
 		t.Errorf("-v stderr = %q, want it to END with the same \"error: ...\" line non-verbose prints (%q)", verboseErrOut, quietErrOut)
+	}
+}
+
+// An error can quote a switch or a neighbour of it.
+func TestErrorsAreSafeToPrint(t *testing.T) {
+	broken := func(resolve.Params) (*netgearswitch.Switch, error) {
+		return nil, fmt.Errorf("outer: %w", errors.New("bad\x1b[2J\u202e\nok: done"))
+	}
+	for _, args := range [][]string{{"-v", "ports"}, {"-v", "port", "1", "up", "-y"}} {
+		_, _, stderr := runCLI(args, "", broken)
+		if want := "  outer: bad?[2J?\n  ok: done\n  bad?[2J?\n  ok: done\nerror: outer: bad?[2J?\n  ok: done\n"; stderr != want {
+			t.Errorf("%q: got %q, want %q", args, stderr, want)
+		}
 	}
 }

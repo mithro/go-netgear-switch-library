@@ -452,3 +452,36 @@ func TestEmitWriteErrorPropagates(t *testing.T) {
 type failingWriter struct{}
 
 func (failingWriter) Write([]byte) (int, error) { return 0, errors.New("write failed") }
+
+func TestToJSONNullWhereNotKnown(t *testing.T) {
+	got, err := ToJSON([]model.LLDPNeighbor{{RemoteCapabilities: []string{}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`"remote_capabilities": []`, `"remote_capabilities_enabled": null`, `"remote_mgmt_addresses": null`} {
+		if !strings.Contains(got, want) {
+			t.Errorf("no %s in\n%s", want, got)
+		}
+	}
+}
+
+func TestToJSONEscapesInvisible(t *testing.T) {
+	const text = "é\u200d\x7f\u009b\u202e\U000e0041\x1b\n"
+	got, err := ToJSON(text)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "\"é\u200d" + `\u007f\u009b\u202e\udb40\udc41\u001b\n"`; got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+	var back string
+	if err := json.Unmarshal([]byte(got), &back); err != nil || back != text {
+		t.Errorf("reads back as %q, %v", back, err)
+	}
+}
+
+func TestMessage(t *testing.T) {
+	if got, want := Message("a\x1b[2J\u202e\nok: b\r\n"), "a?[2J?\n  ok: b"; got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}

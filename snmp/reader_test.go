@@ -110,6 +110,7 @@ func fullReaderTables(t *testing.T) map[string][]Row {
 		LldpRemTable: {
 			NewStrRow(lldpBase+".9.75.1.7", "sw-cisco-shed"),
 			NewStrRow(lldpBase+".8.75.1.7", "1/xg1.uplink"),
+			NewIntRow(lldpBase+".6.75.1.7", 5),
 			NewStrRow(lldpBase+".7.75.1.7", "1/xg1"),
 		},
 		Dot1qTpFdbPort:       {NewIntRow(Dot1qTpFdbPort+".5.200.0.132.137.113.112", 1)},
@@ -320,7 +321,7 @@ func TestGetPVIDsWalksTwoOIDsInOrderAndJoinsFields(t *testing.T) {
 
 // --- GetLLDP / GetMACs ---------------------------------------------------
 
-func TestGetLLDPWalksOneOIDAndJoinsColumns(t *testing.T) {
+func TestGetLLDPWalksTwoOIDsAndJoinsColumns(t *testing.T) {
 	fc := newFakeReaderClient(fullReaderTables(t))
 	r, err := NewReader(fc, mustModel(t, "gsm7252ps"))
 	if err != nil {
@@ -330,7 +331,7 @@ func TestGetLLDPWalksOneOIDAndJoinsColumns(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetLLDP: %v", err)
 	}
-	if diff := cmp.Diff([]string{LldpRemTable}, fc.walked); diff != "" {
+	if diff := cmp.Diff([]string{LldpRemTable, LldpRemManAddrTable}, fc.walked); diff != "" {
 		t.Errorf("walked OIDs mismatch (-want +got):\n%s", diff)
 	}
 	if len(neighbors) != 1 {

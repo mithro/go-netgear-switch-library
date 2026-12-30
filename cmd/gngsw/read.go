@@ -9,7 +9,6 @@ package main
 
 import (
 	"context"
-	"fmt"
 
 	netgearswitch "github.com/mithro/go-netgear-switch-library"
 	"github.com/mithro/go-netgear-switch-library/cmd/internal/events"
@@ -120,6 +119,7 @@ func newPvidsCmd(cc *cmdContext) *cobra.Command {
 func newLLDPCmd(cc *cmdContext) *cobra.Command {
 	return &cobra.Command{
 		Use: "lldp", Short: "show LLDP neighbours", Args: cobra.NoArgs,
+		Long: "Show the LLDP neighbours.\n\nThe command line of a switch cuts long names and puts \"...\" there; SNMP and the web\npages give all of it. In JSON, remote_sys_name_cut is then true.\n\nJSON also has the kinds of the chassis and port ID, the neighbour's description of\nitself, its capabilities and its management addresses, or null where the switch does not\ntell. SNMP is the only backend with all of them.\n\nA neighbour chooses what it says, so do not trust it.",
 		RunE: func(*cobra.Command, []string) error {
 			return runRead(cc, func(ctx context.Context, sw *netgearswitch.Switch) ([]netgearswitch.LLDPNeighbor, error) {
 				return sw.GetLLDP(ctx)
@@ -250,6 +250,6 @@ func newEventsCmd(cc *cmdContext) *cobra.Command {
 // result: the operation itself has already succeeded or been reported.
 func (cc *cmdContext) closeSwitch(sw *netgearswitch.Switch) {
 	if err := sw.Close(); err != nil {
-		_, _ = fmt.Fprintf(cc.app.Stderr, "warning: %s\n", err)
+		say(cc.app.Stderr, "warning: ", err.Error())
 	}
 }

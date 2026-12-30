@@ -102,7 +102,7 @@ func (cc *cmdContext) runWriteWithSwitch(sw *netgearswitch.Switch, wf *writeFlag
 		if cc.flags.verbose {
 			printVerboseChain(cc.app.Stderr, err)
 		}
-		_, _ = fmt.Fprintf(cc.app.Stderr, "error: %s\n", err) // see cmdContext.fail's own doc comment on discarding this write's error.
+		say(cc.app.Stderr, "error: ", err.Error())
 	}
 	return nil
 }
