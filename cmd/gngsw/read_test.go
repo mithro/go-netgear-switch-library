@@ -2,9 +2,13 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"strconv"
 	"strings"
 	"testing"
+
+	netgearswitch "github.com/mithro/go-netgear-switch-library"
+	"github.com/mithro/go-netgear-switch-library/cmd/internal/resolve"
 )
 
 // --- models: no switch touched at all -----------------------------------
@@ -286,5 +290,17 @@ func TestBareInvocation_PrintsHelpToStderr_ExitsUsage(t *testing.T) {
 	}
 	if !strings.Contains(errOut, "gngsw") {
 		t.Errorf("stderr = %q, want cobra help text mentioning \"gngsw\"", errOut)
+	}
+}
+
+// identify uses SNMP whatever --backend says, so it must ask for a community.
+func TestIdentifyNeedsSNMP(t *testing.T) {
+	for command, want := range map[string]bool{"identify": true, "ports": false} {
+		var got resolve.Params
+		_, _, _ = runCLI([]string{"--host", "192.0.2.1", "--model", "gsm7252ps", "--backend", "http", command}, "",
+			func(p resolve.Params) (*netgearswitch.Switch, error) { got = p; return nil, errors.New("stop") })
+		if got.Backend != "http" || got.NeedsSNMP != want {
+			t.Errorf("%s: backend %q, NeedsSNMP %v; want http, %v", command, got.Backend, got.NeedsSNMP, want)
+		}
 	}
 }

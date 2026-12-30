@@ -887,6 +887,18 @@ host = "10.0.0.5"
 			if prompted != want {
 				t.Errorf("%s, backend %q: prompted = %v, want %v", name, backend, prompted, want)
 			}
+			p.NeedsSNMP = true
+			prompted = false
+			if sw, err = Resolve(p, WithEnv(mapEnv(nil)), WithPrompt(func(string) (string, error) {
+				prompted = true
+				return "typed", nil
+			})); err != nil {
+				t.Fatal(err)
+			}
+			_ = sw.Close()
+			if !prompted {
+				t.Errorf("%s, backend %q: no prompt for a command that needs SNMP", name, backend)
+			}
 		}
 	}
 }

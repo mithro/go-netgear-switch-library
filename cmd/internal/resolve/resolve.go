@@ -60,6 +60,9 @@ type Params struct {
 	// values model.Backend uses). Empty leaves the model's own
 	// highest-preference backend in force.
 	Backend string
+	// NeedsSNMP says that the command uses SNMP whatever Backend says, as
+	// identify does, so an unknown read community is asked for.
+	NeedsSNMP bool
 	// NSDPInterface names the network interface a default-built NSDP
 	// client should bind to (--nsdp-interface). Wins over the inventory's
 	// nsdp.interface.
@@ -178,7 +181,7 @@ func fromInventory(p Params, o options) (*netgearswitch.Switch, error) {
 	if err != nil {
 		return nil, err
 	}
-	community, err := readCommunity(p.Community, o.env, cfg.SNMPCommunity, o.prompt, usesSNMP(cfg.Model, backend))
+	community, err := readCommunity(p.Community, o.env, cfg.SNMPCommunity, o.prompt, usesSNMP(cfg.Model, backend, p.NeedsSNMP))
 	if err != nil {
 		return nil, err
 	}
@@ -234,7 +237,7 @@ func fromHostModel(p Params, o options) (*netgearswitch.Switch, error) {
 	if err != nil {
 		return nil, err
 	}
-	community, err := readCommunity(p.Community, o.env, nil, o.prompt, usesSNMP(m, backend))
+	community, err := readCommunity(p.Community, o.env, nil, o.prompt, usesSNMP(m, backend, p.NeedsSNMP))
 	if err != nil {
 		return nil, err
 	}
@@ -262,9 +265,9 @@ func fromHostModel(p Params, o options) (*netgearswitch.Switch, error) {
 }
 
 // usesSNMP reports whether operations on m will go over SNMP: it has SNMP, and
-// --backend does not name another protocol.
-func usesSNMP(m *model.SwitchModel, backend *model.Backend) bool {
-	return m.HasBackend(model.BackendSNMP) && (backend == nil || *backend == model.BackendSNMP)
+// --backend does not name another protocol or the command ignores it (always).
+func usesSNMP(m *model.SwitchModel, backend *model.Backend, always bool) bool {
+	return m.HasBackend(model.BackendSNMP) && (always || backend == nil || *backend == model.BackendSNMP)
 }
 
 // readCommunity resolves the SNMP read community by precedence CLI flag ->
