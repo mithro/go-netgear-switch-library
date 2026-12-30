@@ -695,8 +695,8 @@ speed. Every one but NSDP says whether a port is on. What a page does not say is
 - **GS105PE:** the codes are the places in the page's own lists (V1.6.0.4). The request
   with the port, speed, flow control and description is the one that py-netgear-plus
   sends to turn a port on or off. It knows two answers, `SUCCESS` and a page that says
-  `Please wait...` and for how long. If that names no
-  time, it waits 4 s, and so does this library.
+  `Please wait...` and for how long. If that names no time, it waits
+  4 s, and so does this library.
 - **On the last three a port is off by its speed setting.** Setting a speed would turn it
   on, so that is refused.
 - **After a change** the library reads the page again. The setting must be there, and all
@@ -714,8 +714,8 @@ speed. Every one but NSDP says whether a port is on. What a page does not say is
 
 - **`flowcontrol symmetric`:** the manual of the M4300 (202-11997-09) has
   `flowcontrol {symmetric | asymmetric}`. On the command line this library sent the bare
-  word, which may never have worked there. Neither form was recorded. The manual of an older line
-  (M5300, version 10) demands the word too, and yet the GSM7252PS took the bare one, so
+  word, which may never have worked there. Neither form was recorded. The manual of an
+  older line (M5300, version 10) demands the word too, and yet the GSM7252PS took the bare one, so
   that may have worked as well. If the switch refuses, the error has its words. On the
   GSM7252PS the help of `flowcontrol` offered no word at all, only the end of the line.
 - **Symmetric** means that the port sends pause frames and obeys them. An asymmetric
