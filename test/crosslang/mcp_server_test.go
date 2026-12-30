@@ -108,13 +108,41 @@ func (s *mcpServer) stuck(t *testing.T, done <-chan struct{}) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	const most = 64 << 10
-	text := string(raw[before.Size():])
-	if cut := len(text) - most; cut > 0 {
-		// Go writes the newest goroutines last, and the call is one of those.
-		text = fmt.Sprintf("(%d bytes not shown) ...%s", cut, text[cut:])
+	if int64(len(raw)) == before.Size() {
+		return "not known: it wrote nothing"
 	}
-	return text
+	return shortened(string(raw[before.Size():]))
+}
+
+// lastWords is the end of what a server that died has written.
+func (s *mcpServer) lastWords(t *testing.T) string {
+	t.Helper()
+	raw, err := os.ReadFile(s.stderr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return shortened(string(raw))
+}
+
+// shortened leaves out the middle of a long text. The call can be anywhere among Go's
+// goroutines, but is most likely at an end.
+func shortened(text string) string {
+	const each = 32 << 10
+	cut := len(text) - 2*each
+	if cut <= 0 {
+		return text
+	}
+	return fmt.Sprintf("%s\n... (%d bytes not shown) ...\n%s", text[:each], cut, text[each+cut:])
+}
+
+func TestShortened(t *testing.T) {
+	half := strings.Repeat("x", 32<<10)
+	if got := shortened(half + half); got != half+half {
+		t.Error("64 KiB are cut")
+	}
+	if got := shortened("first" + half + half + "last"); !strings.HasPrefix(got, "first") || !strings.HasSuffix(got, "last") || !strings.Contains(got, "(9 bytes not shown)") {
+		t.Errorf("%d bytes, not both ends and the number", len(got))
+	}
 }
 
 // TestMCPStall has each server wait for a switch that never answers, for longer
@@ -132,7 +160,7 @@ func TestMCPStall(t *testing.T) {
 			if !errors.Is(err, context.DeadlineExceeded) {
 				t.Fatalf("got %v, want a missed deadline", err)
 			}
-			if !strings.Contains(stacks, "nsdp") {
+			if !strings.Contains(stacks, map[string]string{"Go": "UDPClient", "Python": "nsdp_udp.py"}[name]) {
 				t.Errorf("no NSDP request in what the server was doing:\n%s", stacks)
 			}
 			for _, secret := range []string{fakePassword, fakeCommunity} {

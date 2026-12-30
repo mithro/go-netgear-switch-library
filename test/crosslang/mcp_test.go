@@ -6,7 +6,9 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"os"
 	"os/exec"
@@ -214,8 +216,12 @@ func callMCP(t *testing.T, server *mcpServer, tool string, args map[string]any) 
 	t.Helper()
 	res, stacks, err := server.call(t, 2*suiteTimeout, tool, args)
 	if err != nil {
-		if stacks != "" {
-			t.Logf("%s gave no answer to %s. It was doing this:\n%s", filepath.Base(server.cmd.Path), tool, stacks)
+		// Neither is ever right, also if it happens to both servers.
+		switch program := filepath.Base(server.cmd.Path); {
+		case errors.Is(err, context.DeadlineExceeded):
+			t.Errorf("%s gave no answer to %s. It was doing this:\n%s", program, tool, stacks)
+		case errors.Is(err, io.EOF), errors.Is(err, mcp.ErrConnectionClosed):
+			t.Errorf("%s ended during %s: %v. It wrote:\n%s", program, tool, err, server.lastWords(t))
 		}
 		return mcpResult{kind: "protocol error", texts: []string{err.Error()}}
 	}
