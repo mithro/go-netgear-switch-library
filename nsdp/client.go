@@ -516,8 +516,8 @@ var (
 // exchange's doc comment).
 //
 // Socket options (dossier §5.3/§5.4) are applied via the platform-specific
-// controlFunc: SO_REUSEADDR except on Windows, and -- on linux only, via a
-// build-tagged file -- best-effort SO_BINDTODEVICE to iface, suppressing
+// controlFunc: SO_REUSEADDR for a fixed port except on Windows, and -- on
+// linux only, via a build-tagged file -- best-effort SO_BINDTODEVICE to iface, suppressing
 // any error (needs CAP_NET_RAW/root; an unprivileged caller must still
 // attempt the query rather than crash).
 //
@@ -532,7 +532,7 @@ var (
 func realTransceive(ctx context.Context, payload []byte, host string, serverPort, clientPort int, iface string) ([]byte, error) {
 	dialer := &net.Dialer{
 		LocalAddr: &net.UDPAddr{Port: clientPort},
-		Control:   controlFunc(iface),
+		Control:   controlFunc(iface, clientPort == 0),
 	}
 
 	conn, err := dialer.DialContext(ctx, "udp4", net.JoinHostPort(host, strconv.Itoa(serverPort)))

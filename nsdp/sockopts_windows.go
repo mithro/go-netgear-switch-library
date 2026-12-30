@@ -7,6 +7,6 @@ import "syscall"
 // Without it, the bind fails if another program holds the port on all
 // addresses, which includes a second request from this library. Windows has no
 // SO_BINDTODEVICE, so iface is unused.
-func controlFunc(_ string) func(string, string, syscall.RawConn) error {
+func controlFunc(_ string, _ bool) func(string, string, syscall.RawConn) error {
 	return nil
 }

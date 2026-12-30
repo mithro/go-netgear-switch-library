@@ -255,6 +255,13 @@ Python main (`2b56b7d`) still behaves the other way in each of these.
 4. **A cancelled context ends a pending NSDP request** (`nsdp/client.go`
    realTransceive). Python's async client does this through asyncio; its sync
    client has nothing to cancel with.
+5. **A client port chosen by the system is not shared** (`controlFunc` in
+   `nsdp/sockopts_linux.go`): Python sets SO_REUSEADDR for client port 0 too
+   (`transport/sync/nsdp_udp.py:79`, `transport/aio/nsdp_udp.py:67`), so Linux
+   may choose the port of its own fake, which sets it as well. The fake then
+   answers itself and the request times out, about once in 28,000 requests.
+   The default client port, 63321, is not affected.
+   `crosstest/python/own_port_socket.py` keeps our drivers clear of it.
 
 ## HTTP writes (December 2026)
 
