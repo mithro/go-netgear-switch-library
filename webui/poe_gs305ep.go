@@ -2,6 +2,7 @@ package webui
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"regexp"
@@ -351,7 +352,11 @@ func (w *Writer) setGS305EPPoE(ctx context.Context, path string, port int, on bo
 		return err
 	}
 	what := fmt.Sprintf("PoE port %d", port)
-	if err := w.applyGS305EPPoE(ctx, path, form, fmt.Sprintf("%s admin -> %v", what, on)); err != nil {
+	err = w.applyGS305EPPoE(ctx, path, form, fmt.Sprintf("%s admin -> %v", what, on))
+	if errors.Is(err, model.ErrHTTPUnexpectedPage) {
+		return fmt.Errorf("%w; %s", err, w.gs305epPoENow(ctx, path, port))
+	}
+	if err != nil {
 		return err
 	}
 	if page, err = w.session.GetPage(ctx, path); err != nil {
@@ -385,6 +390,22 @@ func (w *Writer) setGS305EPPoE(ctx context.Context, path string, port int, on bo
 	return nil
 }
 
+// gs305epPoENow says whether PoE is on for port, for an error message.
+func (w *Writer) gs305epPoENow(ctx context.Context, path string, port int) string {
+	page, err := w.session.GetPage(ctx, path)
+	if err != nil {
+		return fmt.Sprintf("the page could not be read again: %v", err)
+	}
+	now, err := findGS305EPPoEConfig(page, port)
+	if err != nil {
+		return fmt.Sprintf("the page could not be read again: %v", err)
+	}
+	if now.unread() {
+		return "the switch could not read the port's settings afterwards"
+	}
+	return fmt.Sprintf("the page now has PoE on=%v for port %d", now.on, port)
+}
+
 // resetGS305EPPoE presses the button for a power cycle. path is
 // PoEPortConfig.cgi.
 func (w *Writer) resetGS305EPPoE(ctx context.Context, path string, port int) error {
@@ -413,7 +434,26 @@ func (w *Writer) applyGS305EPPoE(ctx context.Context, path string, form map[stri
 		return errLoginReply(what)
 	}
 	if strings.TrimSpace(reply) != gs305epPoEDone {
-		return errUnknownReply(what)
+		return fmt.Errorf("%w; it answered %s", errUnknownReply(what), quoteReply(reply))
 	}
 	return nil
+}
+
+var (
+	// Scripts and tags say little to a reader.
+	replyMarkupRE = regexp.MustCompile(`(?is)<(script|style)\b.*?</(script|style)>|<[^>]*>`)
+	// A long word may be the hash or the session, in a form not foreseen.
+	replyTokenRE = regexp.MustCompile(`\w{16,}`)
+)
+
+// quoteReply returns the start of the text in reply, in quotes, for an error
+// message.
+func quoteReply(reply string) string {
+	const most = 100
+	text := replyTokenRE.ReplaceAllString(replyMarkupRE.ReplaceAllString(reply, " "), "...")
+	runes := []rune(strings.Join(strings.Fields(text), " "))
+	if len(runes) > most {
+		return fmt.Sprintf("%q (shortened)", string(runes[:most]))
+	}
+	return fmt.Sprintf("%q", string(runes))
 }
