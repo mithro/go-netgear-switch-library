@@ -7,6 +7,8 @@ import (
 
 	netgearswitch "github.com/mithro/go-netgear-switch-library"
 	"github.com/mithro/go-netgear-switch-library/cmd/internal/safety"
+	"github.com/mithro/go-netgear-switch-library/fastpath"
+	"github.com/mithro/go-netgear-switch-library/model"
 )
 
 func TestWriteOnATrunkPort(t *testing.T) {
@@ -39,37 +41,46 @@ func TestWriteOnATrunkPort(t *testing.T) {
 	}
 }
 
+// The warning is there over each command line that sends the command, and nowhere else.
 func TestGeneralModeWarning(t *testing.T) {
 	const refused, unchecked = "is refused without --force.", "With --force that is not checked"
-	for _, tc := range []struct {
-		model      string
-		cli, force bool
-		want       string // "" for no warning
-	}{
-		{"m4300-24x", true, false, "known to be a trunk " + refused},
-		{"m4300-24x", true, true, unchecked},
-		{"gsm7228ps", true, false, "tagged in a VLAN " + refused},
-		{"gsm7228ps", true, true, unchecked},
-		{"m4300-24x", false, false, ""},
-		{"gsm7252ps", true, false, ""}, // no switchport modes
-		{"gsm7252ps", true, true, ""},
-	} {
-		m, err := netgearswitch.GetModel(tc.model)
-		if err != nil {
-			t.Fatal(err)
+	warned := 0
+	for _, m := range model.Models() {
+		for _, backend := range m.Backends {
+			want := ""
+			if backend == model.BackendSSH || backend == model.BackendTelnet {
+				spec, err := fastpath.CLISpec(m)
+				if err != nil {
+					t.Fatal(err)
+				}
+				switch {
+				case spec.SwitchportGeneralCmd == "":
+				case spec.FilteringShowsTrunk:
+					want = "known to be a trunk " + refused
+				default:
+					want = "tagged in a VLAN " + refused
+				}
+			}
+			sw, err := netgearswitch.New(m, "192.0.2.1", netgearswitch.WithBackend(backend))
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, force := range []bool{false, true} {
+				if want != "" {
+					warned++
+					if force {
+						want = unchecked
+					}
+				}
+				got := generalModeWarning(sw, force)
+				if (got == "") != (want == "") || !strings.Contains(got, want) || (strings.Contains(got, refused) && force) {
+					t.Errorf("%s over %s, force %t: warning %q, want %q", m.Key, backend, force, got, want)
+				}
+			}
 		}
-		backend := netgearswitch.BackendSNMP
-		if tc.cli {
-			backend = netgearswitch.BackendTelnet
-		}
-		sw, err := netgearswitch.New(m, "192.0.2.1", netgearswitch.WithBackend(backend))
-		if err != nil {
-			t.Fatal(err)
-		}
-		got := generalModeWarning(sw, tc.force)
-		if (got == "") != (tc.want == "") || !strings.Contains(got, tc.want) || (strings.Contains(got, refused) && tc.force) {
-			t.Errorf("%+v: warning %q", tc, got)
-		}
+	}
+	if warned != 10 { // the M4300s over ssh and telnet, and the S3300 over telnet
+		t.Errorf("%d warnings, want 10", warned)
 	}
 }
 
@@ -117,6 +128,34 @@ func TestPortUpWarnsOfSpeed(t *testing.T) {
 			got := strings.Count(stderr, "WARNING: unless the port is on already, this also sets its speed to auto.")
 			if want := map[bool]int{true: 1}[tc.want]; got != want {
 				t.Errorf("%s, port %s: stderr %q, want the warning: %v", tc.model, tc.state, stderr, tc.want)
+			}
+		}
+	}
+}
+
+// Speed and flow control interrupt the link, which is always said.
+func TestPortSettingsWarnOfTheLink(t *testing.T) {
+	m, err := netgearswitch.GetModel("gsm7252ps")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"speed", "3", "100"}, "WARNING: the link of port 3 drops, and stays down if the other end does not match. If you reach the switch through this port, you may lock yourself out."},
+		{[]string{"flow-control", "3", "on"}, "WARNING: the link of port 3 may drop for a moment."},
+	} {
+		sw, err := netgearswitch.New(m, "127.0.0.1:1", netgearswitch.WithBackend(netgearswitch.BackendHTTP), netgearswitch.WithHTTPPassword("x"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _, asked := runCLI(tc.args, "n\n", snmpSwitchFactory(sw))
+		_, _, dry := runCLI(append(tc.args, "--dry-run"), "", snmpSwitchFactory(sw))
+		_, _, yes := runCLI(append(tc.args, "--yes"), "", snmpSwitchFactory(sw)) // nothing listens there
+		for _, stderr := range []string{asked, dry, yes} {
+			if strings.Count(stderr, tc.want) != 1 {
+				t.Errorf("%v: stderr %q, want %q once", tc.args, stderr, tc.want)
 			}
 		}
 	}

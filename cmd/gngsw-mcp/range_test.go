@@ -21,6 +21,7 @@ func TestNumbersOutOfRangeAreRefused(t *testing.T) {
 		{"set_pvid", `"port":1,"vlan":1.5`, "vlan"},
 		{"set_pvid", `"port":53,"vlan":1`, "port 53 is outside 1-52"},
 		{"set_port_speed", `"port":1,"rate":"2305843009213693962G"`, "not a port rate"}, // 10000 if it wrapped round
+		{"set_port_speed", `"port":1,"rate":"0"`, "not a port rate"},
 	} {
 		args := json.RawMessage(`{"host":"192.0.2.1","model":"gsm7252ps","http_password":"p","backend":"ssh",` + tt.args + `}`)
 		res, err := session.CallTool(context.Background(), &mcp.CallToolParams{Name: tt.tool, Arguments: args})
