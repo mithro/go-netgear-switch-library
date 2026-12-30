@@ -45,9 +45,9 @@
 // # Commands that read
 //
 //	capture OUTPUT     save a snapshot and an SNMP walk to a JSON file;
-//	                   --snapshot-only leaves out the walk, which can
-//	                   hold secrets of the switch, though its SNMP
-//	                   settings with the communities are left out
+//	                   --snapshot-only leaves out the walk. Known
+//	                   secrets are left out of it, but read the file
+//	                   before you share it
 //	events             the switch's own log, newest first; --limit N (default
 //	                   50), --port N
 //	hostname           host name

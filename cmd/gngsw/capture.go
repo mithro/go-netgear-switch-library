@@ -13,9 +13,12 @@ package main
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
+	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -108,7 +111,11 @@ func runCapture(ctx context.Context, sw *netgearswitch.Switch, outPath string, s
 			base = "1.3.6.1.2.1"
 		}
 		request := "walk " + base
+		dropped := 0
 		lines, walkErr := rawWalk(ctx, sw.Host(), base)
+		if walkErr == nil {
+			lines, dropped, walkErr = withoutSecrets(lines, sw.Model().SNMPVendorBase)
+		}
 		if walkErr != nil {
 			errText := fmt.Sprintf("%T: %v", walkErr, walkErr)
 			record.RawExchanges = append(record.RawExchanges, map[string]any{
@@ -116,13 +123,12 @@ func runCapture(ctx context.Context, sw *netgearswitch.Switch, outPath string, s
 			})
 			record.Notes = append(record.Notes, "raw protocol walk failed: "+errText)
 		} else {
-			lines, dropped := withoutSNMPSettings(lines, sw.Model().SNMPVendorBase)
 			record.RawExchanges = append(record.RawExchanges, map[string]any{
 				"protocol": "snmp", "request": request, "response": lines,
 			})
 			if dropped > 0 {
 				record.Notes = append(record.Notes, fmt.Sprintf(
-					"left out %d values of the switch's SNMP settings, which hold its communities", dropped))
+					"values left out of the walk because they can hold communities, passwords or keys: %d", dropped))
 			}
 		}
 	}
@@ -141,32 +147,64 @@ func runCapture(ctx context.Context, sw *netgearswitch.Switch, outPath string, s
 	return record, nil
 }
 
-// snmpSettings is agentSnmpConfigGroup in NETGEAR's MIB, below the vendor's base. It has
-// the communities (.2) and the trap receivers (.4).
-const snmpSettings = ".1.2.6"
+// vendorGroups are the groups below the vendor's base that are kept: switching, logging,
+// PoE and box services. The library reads values of all four, and no secrets are known in
+// the last three. Others, such as RADIUS and TACACS, may hold keys.
+var vendorGroups = []string{".1.", ".14.", ".15.", ".43."}
 
-// withoutSNMPSettings returns the lines of a walk without the switch's SNMP settings,
-// and how many values it left out. A long value goes on in lines that have no OID.
-func withoutSNMPSettings(lines []string, vendorBase string) (kept []string, dropped int) {
+// secretOIDs are parts of these groups that hold secrets, by NETGEAR's published MIBs,
+// below the vendor's base.
+var secretOIDs = []string{
+	".1.2.1.7.", // IAS users, with their passwords
+	".1.2.6.",   // SNMP: communities and trap receivers
+	".1.2.9.1.", // uploads, with user and password
+	".1.2.9.2.", // downloads, the same
+	".1.2.28.",  // RADIUS dynamic authorization, with its keys
+}
+
+// rmonEventCommunity is a trap community in the standard RMON MIB (RFC 2819).
+const rmonEventCommunity = "1.3.6.1.2.1.16.9.1.1.4."
+
+// startsValue matches the first line of a value in a walk. A long value can go on in
+// further lines.
+var startsValue = regexp.MustCompile(`^\.(1(?:\.\d+)+) = `)
+
+// withoutSecrets returns the lines of a walk without the values that hold secrets or may
+// do so, and how many it left out. If a walk has no numeric OIDs, that cannot be told, and
+// it is an error.
+func withoutSecrets(lines []string, vendorBase string) (kept []string, dropped int, err error) {
 	kept = []string{}
 	secret := false
-	for _, line := range lines {
-		oid, _, _ := strings.Cut(line, " ")
-		if strings.HasPrefix(oid, ".1.") {
-			secret = vendorBase != "" && strings.HasPrefix(oid+".", "."+vendorBase+snmpSettings+".")
-			if secret {
+	for i, line := range lines {
+		if m := startsValue.FindStringSubmatch(line); m != nil {
+			if secret = maySecret(m[1]+".", vendorBase); secret {
 				dropped++
 			}
+		} else if i == 0 {
+			return nil, 0, errors.New("the walk does not start with a numeric OID, so its secrets cannot be left out")
 		}
 		if !secret {
 			kept = append(kept, line)
 		}
 	}
-	return kept, dropped
+	return kept, dropped, nil
+}
+
+func maySecret(oid, vendorBase string) bool {
+	if strings.HasPrefix(oid, rmonEventCommunity) {
+		return true
+	}
+	below, ok := strings.CutPrefix(oid, vendorBase)
+	if vendorBase == "" || !ok {
+		return false
+	}
+	in := func(prefix string) bool { return strings.HasPrefix(below, prefix) }
+	return !slices.ContainsFunc(vendorGroups, in) || slices.ContainsFunc(secretOIDs, in)
 }
 
 // writePrivately writes text to a file that its owner alone may read, also if the file
-// was there before with other permissions.
+// was there before with other permissions. It writes in place, so that a symbolic link is
+// followed. If the disk is full, what was there before is lost.
 func writePrivately(path, text string) error {
 	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE, 0o600)
 	if err != nil {
@@ -228,7 +266,7 @@ func defaultRawWalk(ctx context.Context, host, base string) ([]string, error) {
 	wctx, cancel := context.WithTimeout(ctx, captureWalkTimeout)
 	defer cancel()
 
-	cmd := exec.CommandContext(wctx, "snmpbulkwalk", "-v2c", "-c", "public", "-On", host, base) // -On: withoutSNMPSettings needs numbers
+	cmd := exec.CommandContext(wctx, "snmpbulkwalk", "-v2c", "-c", "public", "-On", host, base) // -On: withoutSecrets needs numbers
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
@@ -247,9 +285,10 @@ func newCaptureCmd(cc *cmdContext) *cobra.Command {
 		Use:   "capture OUTPUT",
 		Short: "record a real switch's state + protocol exchanges (opt-in, live)",
 		Long: "Write a snapshot of the switch and an SNMP walk of its vendor data to a file, as JSON.\n\n" +
-			"The walk's SNMP settings are left out, as they hold the communities. The file can still\n" +
-			"hold secrets, so it is readable by you alone (except on Windows, where that is not done).\n" +
-			"Read it before you give it to others.",
+			"Values that hold SNMP communities, passwords or keys are left out of the walk, as far as\n" +
+			"NETGEAR's published MIBs tell, and so is vendor data that this program does not know. The\n" +
+			"file can still hold secrets, so it is readable by you alone (except on Windows, where\n" +
+			"that is not done). Read it before you give it to others.",
 		Args: cobra.ExactArgs(1),
 	}
 	var snapshotOnly bool

@@ -138,7 +138,7 @@ func TestRunCapture_RawWalkSuccess(t *testing.T) {
 	outPath := filepath.Join(t.TempDir(), "capture.json")
 
 	fakeWalk := func(_ context.Context, host, base string) ([]string, error) {
-		return []string{host + " " + base + " line1", "line2"}, nil
+		return []string{"." + base + ".1.1.0 = STRING: \"" + host, "line2"}, nil
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), cliTestTimeout)
 	defer cancel()
@@ -269,20 +269,40 @@ func TestCaptureNotesAreSafeToPrint(t *testing.T) {
 	}
 }
 
-func TestCaptureLeavesOutSNMPSettings(t *testing.T) {
+func TestCaptureLeavesOutSecrets(t *testing.T) {
 	const base = "1.3.6.1.4.1.4526.10"
 	lines := []string{
 		"." + base + ".1.2.5.1.0 = INTEGER: 1",
 		"." + base + ".1.2.6.2.1.2.1 = STRING: \"hunter2",
-		"second line of hunter2\"",
+		"second line of hunter2",
+		".1.hunter2\"",
 		"." + base + ".1.2.6.4.1.2.1 = STRING: \"hunter3\"",
 		"." + base + ".1.2.60.1.0 = STRING: \"two",
 		"lines\"",
 	}
-	want := []string{lines[0], lines[4], lines[5]}
-	kept, dropped := withoutSNMPSettings(lines, base)
-	if !slices.Equal(kept, want) || dropped != 2 {
-		t.Errorf("kept %q and dropped %d, want %q and 2", kept, dropped, want)
+	want := []string{lines[0], lines[5], lines[6]}
+	kept, dropped, err := withoutSecrets(lines, base)
+	if !slices.Equal(kept, want) || dropped != 2 || err != nil {
+		t.Errorf("kept %q and dropped %d, %v, want %q and 2", kept, dropped, err, want)
+	}
+	for oid, leftOut := range map[string]bool{
+		base + ".1.2.9.1.12.0": true, base + ".1.2.9.2.12.0": true, base + ".1.2.9.3.1.0": false,
+		base + ".1.2.1.7.2.1.3.1": true, base + ".1.2.1.3.2.1.2.1": false, base + ".1.2.28.8.1.2.1": true,
+		base + ".8.1.0": true, base + ".14.1.4.1.0": false, base + ".15.1.1.1.2.1.1": false, base + ".43.1.8.1.5.0": false,
+		"1.3.6.1.2.1.16.9.1.1.4.1": true, "1.3.6.1.2.1.16.9.1.1.2.1": false,
+	} {
+		for _, vendorBase := range []string{base, ""} {
+			want := leftOut && (vendorBase != "" || strings.HasPrefix(oid, "1.3.6.1.2.1."))
+			if kept, _, err := withoutSecrets([]string{"." + oid + " = x"}, vendorBase); err != nil || (len(kept) == 0) != want {
+				t.Errorf("%s below %q: kept %q, %v, want it left out: %v", oid, vendorBase, kept, err, want)
+			}
+		}
+	}
+	if kept, _, err := withoutSecrets(nil, base); kept == nil || err != nil {
+		t.Errorf("an empty walk: %v, %v", kept, err)
+	}
+	if kept, _, err := withoutSecrets([]string{"iso.3.6.1.4.1.4526.10.1.2.6.2.1.2.1 = hunter2"}, base); kept != nil || err == nil {
+		t.Errorf("a walk without numbers: %v, %v, want an error", kept, err)
 	}
 
 	vsw := startVirtualSwitch(t, "gsm7252ps")
@@ -295,7 +315,7 @@ func TestCaptureLeavesOutSNMPSettings(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(record.Notes) != 1 || !strings.Contains(record.Notes[0], "left out 2 values") {
+	if len(record.Notes) != 1 || !strings.Contains(record.Notes[0], "passwords or keys: 2") {
 		t.Errorf("notes %q", record.Notes)
 	}
 	raw, err := os.ReadFile(outPath)
@@ -304,5 +324,25 @@ func TestCaptureLeavesOutSNMPSettings(t *testing.T) {
 	}
 	if info, err := os.Stat(outPath); err != nil || runtime.GOOS != "windows" && info.Mode().Perm() != 0o600 {
 		t.Errorf("mode %v, %v, want 0600 for a file that was there", info.Mode(), err)
+	}
+}
+
+// Without -On the names of the OIDs depend on the computer's MIB files.
+func TestDefaultRawWalkAsksForNumbers(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("needs a shell script")
+	}
+	dir := t.TempDir()
+	script := "#!/bin/sh\ncase \" $* \" in *' -On '*) echo '.1.3.6.1.4 = 1' ;; *) echo 'iso.3.6.1.4 = 1' ;; esac\n"
+	if err := os.WriteFile(filepath.Join(dir, "snmpbulkwalk"), []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir)
+	lines, err := defaultRawWalk(t.Context(), "192.0.2.1", "1.3.6.1.4")
+	if err != nil || !slices.Equal(lines, []string{".1.3.6.1.4 = 1"}) {
+		t.Errorf("%q, %v", lines, err)
+	}
+	if err := writePrivately(os.DevNull, "x"); err != nil {
+		t.Errorf("%s: %v, but it is no file to protect", os.DevNull, err)
 	}
 }
