@@ -51,7 +51,8 @@ func TestToJSONIndentTwoSpaces(t *testing.T) {
   "description": null,
   "full_duplex": null,
   "flow_control": null,
-  "speed_config": null
+  "speed_config": null,
+  "oper_status": null
 }`
 	if got != want {
 		t.Errorf("ToJSON() =\n%s\nwant\n%s", got, want)

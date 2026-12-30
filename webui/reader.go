@@ -1009,3 +1009,13 @@ func (r *Reader) GetSyslog(ctx context.Context) (model.SyslogConfig, error) {
 // itoa is a tiny local alias so membershipForm doesn't need a second
 // stdlib import purely for one-line int->string conversions.
 func itoa(v int) string { return fmt.Sprintf("%d", v) }
+
+// GetEventLog always returns an error wrapping model.ErrUnsupportedCapability:
+// this backend does not serve the switch's own event log. It is refused by
+// name because an empty answer would look like a switch that has logged
+// nothing. No page has been captured for it, so this is a missing
+// implementation, not a proven device limit.
+func (r *Reader) GetEventLog(_ context.Context) (model.EventLog, error) {
+	return model.EventLog{}, fmt.Errorf("model %q: this backend does not expose the switch's own event log: %w",
+		r.model.Key, model.ErrUnsupportedCapability)
+}

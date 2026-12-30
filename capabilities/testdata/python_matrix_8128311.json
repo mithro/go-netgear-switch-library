@@ -37,6 +37,13 @@
   {
     "model_key": "gs105pe",
     "backend": "http",
+    "operation": "get_event_log",
+    "support": "unsupported",
+    "reason_nonempty": true
+  },
+  {
+    "model_key": "gs105pe",
+    "backend": "http",
     "operation": "get_hostname",
     "support": "supported",
     "reason_nonempty": false
@@ -261,6 +268,13 @@
   {
     "model_key": "gs105pe",
     "backend": "nsdp",
+    "operation": "get_event_log",
+    "support": "unsupported",
+    "reason_nonempty": true
+  },
+  {
+    "model_key": "gs105pe",
+    "backend": "nsdp",
     "operation": "get_hostname",
     "support": "supported",
     "reason_nonempty": false
@@ -485,6 +499,13 @@
   {
     "model_key": "gs110emx",
     "backend": "http",
+    "operation": "get_event_log",
+    "support": "unsupported",
+    "reason_nonempty": true
+  },
+  {
+    "model_key": "gs110emx",
+    "backend": "http",
     "operation": "get_hostname",
     "support": "supported",
     "reason_nonempty": false
@@ -709,6 +730,13 @@
   {
     "model_key": "gs110emx",
     "backend": "nsdp",
+    "operation": "get_event_log",
+    "support": "unsupported",
+    "reason_nonempty": true
+  },
+  {
+    "model_key": "gs110emx",
+    "backend": "nsdp",
     "operation": "get_hostname",
     "support": "supported",
     "reason_nonempty": false
@@ -933,6 +961,13 @@
   {
     "model_key": "gs305ep",
     "backend": "http",
+    "operation": "get_event_log",
+    "support": "unsupported",
+    "reason_nonempty": true
+  },
+  {
+    "model_key": "gs305ep",
+    "backend": "http",
     "operation": "get_hostname",
     "support": "unsupported",
     "reason_nonempty": true
@@ -1157,6 +1192,13 @@
   {
     "model_key": "gs305ep",
     "backend": "nsdp",
+    "operation": "get_event_log",
+    "support": "unsupported",
+    "reason_nonempty": true
+  },
+  {
+    "model_key": "gs305ep",
+    "backend": "nsdp",
     "operation": "get_hostname",
     "support": "supported",
     "reason_nonempty": false
@@ -1381,6 +1423,13 @@
   {
     "model_key": "gs728tpp",
     "backend": "http",
+    "operation": "get_event_log",
+    "support": "unsupported",
+    "reason_nonempty": true
+  },
+  {
+    "model_key": "gs728tpp",
+    "backend": "http",
     "operation": "get_hostname",
     "support": "supported",
     "reason_nonempty": false
@@ -1605,6 +1654,13 @@
   {
     "model_key": "gs728tpp",
     "backend": "snmp",
+    "operation": "get_event_log",
+    "support": "unsupported",
+    "reason_nonempty": true
+  },
+  {
+    "model_key": "gs728tpp",
+    "backend": "snmp",
     "operation": "get_hostname",
     "support": "supported",
     "reason_nonempty": false
@@ -1829,6 +1885,13 @@
   {
     "model_key": "gsm7228ps",
     "backend": "http",
+    "operation": "get_event_log",
+    "support": "unsupported",
+    "reason_nonempty": true
+  },
+  {
+    "model_key": "gsm7228ps",
+    "backend": "http",
     "operation": "get_hostname",
     "support": "unsupported",
     "reason_nonempty": true
@@ -2053,6 +2116,13 @@
   {
     "model_key": "gsm7228ps",
     "backend": "snmp",
+    "operation": "get_event_log",
+    "support": "supported",
+    "reason_nonempty": false
+  },
+  {
+    "model_key": "gsm7228ps",
+    "backend": "snmp",
     "operation": "get_hostname",
     "support": "supported",
     "reason_nonempty": false
@@ -2277,6 +2347,13 @@
   {
     "model_key": "gsm7228ps",
     "backend": "telnet",
+    "operation": "get_event_log",
+    "support": "unsupported",
+    "reason_nonempty": true
+  },
+  {
+    "model_key": "gsm7228ps",
+    "backend": "telnet",
     "operation": "get_hostname",
     "support": "supported",
     "reason_nonempty": false
@@ -2501,6 +2578,13 @@
   {
     "model_key": "gsm7252ps",
     "backend": "http",
+    "operation": "get_event_log",
+    "support": "unsupported",
+    "reason_nonempty": true
+  },
+  {
+    "model_key": "gsm7252ps",
+    "backend": "http",
     "operation": "get_hostname",
     "support": "unsupported",
     "reason_nonempty": true
@@ -2725,6 +2809,13 @@
   {
     "model_key": "gsm7252ps",
     "backend": "snmp",
+    "operation": "get_event_log",
+    "support": "supported",
+    "reason_nonempty": false
+  },
+  {
+    "model_key": "gsm7252ps",
+    "backend": "snmp",
     "operation": "get_hostname",
     "support": "supported",
     "reason_nonempty": false
@@ -2949,6 +3040,13 @@
   {
     "model_key": "gsm7252ps",
     "backend": "ssh",
+    "operation": "get_event_log",
+    "support": "unsupported",
+    "reason_nonempty": true
+  },
+  {
+    "model_key": "gsm7252ps",
+    "backend": "ssh",
     "operation": "get_hostname",
     "support": "supported",
     "reason_nonempty": false
@@ -3173,6 +3271,13 @@
   {
     "model_key": "gsm7252ps",
     "backend": "telnet",
+    "operation": "get_event_log",
+    "support": "unsupported",
+    "reason_nonempty": true
+  },
+  {
+    "model_key": "gsm7252ps",
+    "backend": "telnet",
     "operation": "get_hostname",
     "support": "supported",
     "reason_nonempty": false
@@ -3397,6 +3502,13 @@
   {
     "model_key": "m4300-16x",
     "backend": "http",
+    "operation": "get_event_log",
+    "support": "unsupported",
+    "reason_nonempty": true
+  },
+  {
+    "model_key": "m4300-16x",
+    "backend": "http",
     "operation": "get_hostname",
     "support": "unsupported",
     "reason_nonempty": true
@@ -3621,6 +3733,13 @@
   {
     "model_key": "m4300-16x",
     "backend": "snmp",
+    "operation": "get_event_log",
+    "support": "unverified",
+    "reason_nonempty": true
+  },
+  {
+    "model_key": "m4300-16x",
+    "backend": "snmp",
     "operation": "get_hostname",
     "support": "supported",
     "reason_nonempty": false
@@ -3845,6 +3964,13 @@
   {
     "model_key": "m4300-16x",
     "backend": "ssh",
+    "operation": "get_event_log",
+    "support": "unsupported",
+    "reason_nonempty": true
+  },
+  {
+    "model_key": "m4300-16x",
+    "backend": "ssh",
     "operation": "get_hostname",
     "support": "supported",
     "reason_nonempty": false
@@ -4069,6 +4195,13 @@
   {
     "model_key": "m4300-16x",
     "backend": "telnet",
+    "operation": "get_event_log",
+    "support": "unsupported",
+    "reason_nonempty": true
+  },
+  {
+    "model_key": "m4300-16x",
+    "backend": "telnet",
     "operation": "get_hostname",
     "support": "supported",
     "reason_nonempty": false
@@ -4293,6 +4426,13 @@
   {
     "model_key": "m4300-24x",
     "backend": "http",
+    "operation": "get_event_log",
+    "support": "unsupported",
+    "reason_nonempty": true
+  },
+  {
+    "model_key": "m4300-24x",
+    "backend": "http",
     "operation": "get_hostname",
     "support": "unsupported",
     "reason_nonempty": true
@@ -4517,6 +4657,13 @@
   {
     "model_key": "m4300-24x",
     "backend": "snmp",
+    "operation": "get_event_log",
+    "support": "unverified",
+    "reason_nonempty": true
+  },
+  {
+    "model_key": "m4300-24x",
+    "backend": "snmp",
     "operation": "get_hostname",
     "support": "supported",
     "reason_nonempty": false
@@ -4741,6 +4888,13 @@
   {
     "model_key": "m4300-24x",
     "backend": "ssh",
+    "operation": "get_event_log",
+    "support": "unsupported",
+    "reason_nonempty": true
+  },
+  {
+    "model_key": "m4300-24x",
+    "backend": "ssh",
     "operation": "get_hostname",
     "support": "supported",
     "reason_nonempty": false
@@ -4961,6 +5115,13 @@
     "operation": "delete_vlan",
     "support": "supported",
     "reason_nonempty": false
+  },
+  {
+    "model_key": "m4300-24x",
+    "backend": "telnet",
+    "operation": "get_event_log",
+    "support": "unsupported",
+    "reason_nonempty": true
   },
   {
     "model_key": "m4300-24x",
@@ -5185,6 +5346,13 @@
     "operation": "delete_vlan",
     "support": "supported",
     "reason_nonempty": false
+  },
+  {
+    "model_key": "m7300",
+    "backend": "snmp",
+    "operation": "get_event_log",
+    "support": "unverified",
+    "reason_nonempty": true
   },
   {
     "model_key": "m7300",
@@ -5409,6 +5577,13 @@
     "operation": "delete_vlan",
     "support": "supported",
     "reason_nonempty": false
+  },
+  {
+    "model_key": "xs748t",
+    "backend": "snmp",
+    "operation": "get_event_log",
+    "support": "unverified",
+    "reason_nonempty": true
   },
   {
     "model_key": "xs748t",

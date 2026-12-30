@@ -821,6 +821,72 @@ func (s *Switch) GetSyslog(ctx context.Context, opts ...ReadOption) (model.Syslo
 	return out, err
 }
 
+// GetEventLog reads the switch's own event log, newest event first: link
+// up/down, PoE power and spanning-tree events from the last 256 the switch
+// keeps. GetSyslog, by contrast, says only where the switch sends its log.
+//
+// It is served over SNMP for the GSM7252PS and the S3300, the two models a
+// capture proves; others refuse by name. The read takes about 5 s.
+func (s *Switch) GetEventLog(ctx context.Context, opts ...ReadOption) (model.EventLog, error) {
+	o := resolveReadOptions(opts)
+	if err := s.requireEventLogBackend(o.backend); err != nil {
+		return model.EventLog{}, err
+	}
+	var out model.EventLog
+	err := s.readVia(ctx, o.backend, func(r BackendReader) error {
+		v, err := r.GetEventLog(ctx)
+		if err != nil {
+			return err
+		}
+		out = v
+		return nil
+	})
+	return out, err
+}
+
+// EventLogPortName returns the switch's own name for port, as event-log
+// messages spell it, for use with EventLog.ForPort. It is a narrow read over
+// the backend GetEventLog would use, much faster than GetPorts.
+func (s *Switch) EventLogPortName(ctx context.Context, port int, opts ...ReadOption) (string, error) {
+	o := resolveReadOptions(opts)
+	if err := s.requireEventLogBackend(o.backend); err != nil {
+		return "", err
+	}
+	var out string
+	err := s.readVia(ctx, o.backend, func(r BackendReader) error {
+		named, ok := r.(interface {
+			GetPortName(ctx context.Context, port int) (string, error)
+		})
+		if !ok {
+			return fmt.Errorf("this backend cannot name a port for the event log: %w", model.ErrUnsupportedCapability)
+		}
+		v, err := named.GetPortName(ctx, port)
+		if err != nil {
+			return err
+		}
+		out = v
+		return nil
+	})
+	return out, err
+}
+
+// requireEventLogBackend refuses a backend other than SNMP before its reader
+// is built, so a backend that would first need a credential never asks for it.
+func (s *Switch) requireEventLogBackend(requested *model.Backend) error {
+	if requested == nil {
+		requested = s.backend
+	}
+	chosen, err := resolveBackend(s.model, requested, backendPreference)
+	if err != nil {
+		return err
+	}
+	if chosen != model.BackendSNMP {
+		return s.cannotServe(chosen, requested, fmt.Errorf(
+			"this backend cannot serve the event log (it is read over SNMP only): %w", model.ErrUnsupportedCapability))
+	}
+	return nil
+}
+
 // GetMgmtIP reads the switch's own management IP configuration.
 func (s *Switch) GetMgmtIP(ctx context.Context, opts ...ReadOption) (model.MgmtIPConfig, error) {
 	o := resolveReadOptions(opts)

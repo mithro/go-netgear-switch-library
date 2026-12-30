@@ -1,0 +1,46 @@
+# Parity with Python, then full control over every interface
+
+Goal, as set on 30 December 2026: monitor and control everything over every
+interface, develop it against accurate emulators, keep the Go and Python
+libraries functionally identical, document both, and verify on real hardware.
+
+Baseline: Go `ce90e06`, Python `8128311`.
+
+## 1. Bring Go level with Python main
+
+- [x] `PortStatus.OperStatus`
+- [x] `GetEventLog`: library, fake switch, CLI `events`, MCP tool
+- [x] MCP streamable HTTP transport; `identify` by inventory name
+- [x] Support table regenerated from Python main (825 entries, all equal)
+- [x] Cross-language suites runnable from a clean checkout, and a CI job
+- [ ] GS110EMX over HTTP: VLAN read and write (Python #17), PVID (Python #19)
+- [ ] HTTP logout on close (Python #18)
+- [ ] `save_config` (Python #35), once it lands there
+- [ ] HTML entities in GS110EMX port names (Python #23)
+
+## 2. Close the gaps both libraries share
+
+Each needs a captured page, command or OID before it is written, and lands in
+both libraries. The support table is the list of what is missing.
+
+- [ ] VLAN: create and delete on GS110EMX over HTTP
+- [ ] Port: speed over SNMP, description over HTTP, event log over CLI and HTTP
+- [ ] PoE: configured mode and limits, beside today's status and power
+- [ ] Management interfaces: turn HTTP, HTTPS, SSH, telnet and SNMP on and off.
+      Today they can only be read, and SNMP is not listed
+- [ ] SSH host keys and login keys; SNMP communities and users
+- [ ] HTTPS certificates on the models that lack upload
+
+## 3. Keep the libraries equal
+
+- [ ] The same CI job in the Python repository, and a nightly run of each
+      against the other's main
+- [ ] Every write operation, MCP tools and results, and all models' CLI output
+      in the cross-language suites
+- [ ] Emulators for M7300 and XS748T
+
+## 4. Documentation and hardware
+
+- [ ] Runnable godoc examples for each group of operations
+- [ ] A hardware conformance suite. Read-only checks run freely; any write to a
+      switch in use needs the owner's agreement, naming the switch and change

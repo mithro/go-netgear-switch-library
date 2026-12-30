@@ -43,6 +43,10 @@ type (
 	SyslogServer = model.SyslogServer
 	// SyslogConfig is aliased from model.SyslogConfig.
 	SyslogConfig = model.SyslogConfig
+	// Event is aliased from model.Event.
+	Event = model.Event
+	// EventLog is aliased from model.EventLog.
+	EventLog = model.EventLog
 	// DetectedModel is aliased from model.DetectedModel.
 	DetectedModel = model.DetectedModel
 	// Pvid is aliased from model.Pvid.

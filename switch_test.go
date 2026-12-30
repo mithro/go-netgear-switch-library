@@ -1267,3 +1267,7 @@ func TestResolveOnce_NilResolverResolvesToNil(t *testing.T) {
 		t.Fatalf("resolve() = (%v, %v), want (nil, nil)", got, err)
 	}
 }
+
+func (f *fakeReader) GetEventLog(context.Context) (model.EventLog, error) {
+	return model.EventLog{}, nil
+}

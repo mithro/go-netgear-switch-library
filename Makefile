@@ -2,7 +2,7 @@ JAIL := ./scripts/jail.sh
 GOLANGCI_VERSION := v2.12.2
 GOLANGCI := ./bin/golangci-lint
 
-.PHONY: fmt-check vet lint test cover tools crosslang
+.PHONY: fmt-check vet lint test cover tools python-reference crosslang
 
 fmt-check:
 	@out=$$(gofmt -l .); if [ -n "$$out" ]; then echo "gofmt needed:"; echo "$$out"; exit 1; fi
@@ -26,10 +26,13 @@ cover:
 	$(JAIL) go test -race -coverprofile=coverage.out ./...
 	$(JAIL) go run ./scripts/coveragegate -profile coverage.out -min 90
 
-# crosslang runs the cross-language conformance-harness suites
-# (test/crosslang/...), build-tag-gated (see //go:build crosslang on every
-# file in that package) so it is excluded from `test`/`cover`/CI's default
-# gate: it starts real loopback network listeners per subtest, a different
-# resource/latency profile than the always-on unit-test suite.
+# python-reference installs the Python library at test/crosslang/PYTHON_COMMIT
+# into tmp/python-reference, for crosslang. Needs git, uv and net-snmp.
+python-reference:
+	./scripts/python-reference.sh
+
+# crosslang runs each library against the other's fake switches. It is behind a
+# build tag because it needs the Python library: run python-reference first, or
+# set NGSW_PYTHON_BIN to the bin directory of another installed checkout.
 crosslang:
 	$(JAIL) go test -tags crosslang ./test/crosslang/...

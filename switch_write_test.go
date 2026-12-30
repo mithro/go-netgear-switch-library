@@ -1228,3 +1228,7 @@ func TestBuildSNMPWriter_NoSNMPBackendModelErrors(t *testing.T) {
 		t.Fatalf("buildSNMPWriter() error = %v, want wrapping ErrUnsupportedCapability", err)
 	}
 }
+
+func (f *fakeVLANReader) GetEventLog(context.Context) (model.EventLog, error) {
+	return model.EventLog{}, nil
+}

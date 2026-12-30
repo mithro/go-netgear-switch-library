@@ -76,6 +76,7 @@ type BackendReader interface {
 	GetServices(ctx context.Context) ([]model.ServiceStatus, error)
 	GetHostname(ctx context.Context) (string, error)
 	GetSyslog(ctx context.Context) (model.SyslogConfig, error)
+	GetEventLog(ctx context.Context) (model.EventLog, error)
 }
 
 // BackendBuilder constructs the BackendReader for one backend, given the

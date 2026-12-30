@@ -52,11 +52,7 @@ func registerMetaTools(s *mcp.Server, env EnvFunc) {
 		Name:        "identify",
 		Description: "Detect a switch's model over SNMP (sysDescr matching).",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in identifyIn) (*mcp.CallToolResult, any, error) {
-		// Mirrors server.py's `identify`: switch/http_password/
-		// nsdp_interface are ALWAYS empty on this path -- identify's whole
-		// point is probing a switch whose real model isn't trusted yet, so
-		// it only ever resolves via host+model, never an inventory entry.
-		sel := selectorFields{Host: in.Host, Model: in.Model, Config: in.Config, Community: in.Community}
+		sel := selectorFields{Switch: in.Switch, Host: in.Host, Model: in.Model, Config: in.Config, Community: in.Community}
 		sw, err := resolveSwitch(env, sel)
 		if err != nil {
 			return nil, nil, err
@@ -68,16 +64,15 @@ func registerMetaTools(s *mcp.Server, env EnvFunc) {
 	})
 }
 
-// identifyIn is identify's input -- deliberately NARROWER than every other
-// tool's: host and model are REQUIRED (no inventory `switch` lookup, no
-// http_password/nsdp_interface/backend at all), mirroring server.py's
-// `identify(host: str, model: str, config: str | None = None, community:
-// str | None = None)` exactly.
+// identifyIn is identify's input: an inventory switch name, or host and model.
+// It is narrower than the read tools' because identify runs over SNMP only, so
+// it takes no other credential and no backend.
 type identifyIn struct {
-	Host      string `json:"host"                jsonschema:"switch host or IP address"`
-	Model     string `json:"model"                jsonschema:"switch model key"`
-	Config    string `json:"config,omitempty"    jsonschema:"path to a TOML inventory file (unused on this host/model-only resolution path; accepted for signature parity)"`
+	Host      string `json:"host,omitempty"      jsonschema:"switch host or IP address (with model)"`
+	Model     string `json:"model,omitempty"     jsonschema:"switch model key (with host)"`
+	Config    string `json:"config,omitempty"    jsonschema:"path to a TOML inventory file"`
 	Community string `json:"community,omitempty" jsonschema:"SNMP read community"`
+	Switch    string `json:"switch,omitempty"    jsonschema:"inventory switch name (with config or $NGSW_INVENTORY)"`
 }
 
 // listInventorySwitches reads path's [switches.*] table entries directly

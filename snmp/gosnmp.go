@@ -202,6 +202,13 @@ func (c *GoSNMPClient) Get(ctx context.Context, oids []string) ([]Row, error) {
 // OID, exactly like every other drifted-response case in this package,
 // instead of looping forever.
 func (c *GoSNMPClient) Walk(ctx context.Context, baseOID string) ([]Row, error) {
+	return c.WalkBulk(ctx, baseOID, bulkMaxRepetitions)
+}
+
+// WalkBulk is Walk with the GETBULK max-repetitions chosen by the caller. A
+// larger value is faster but some agents answer it with truncated rows and no
+// error, so use it only where the result can be checked for completeness.
+func (c *GoSNMPClient) WalkBulk(ctx context.Context, baseOID string, maxRepetitions uint32) ([]Row, error) {
 	g := c.session(ctx)
 	if err := g.Connect(); err != nil {
 		return nil, fmt.Errorf("connect to %s for WALK %s: %w: %w", c.target(), baseOID, err, model.ErrSNMP)
@@ -219,7 +226,7 @@ func (c *GoSNMPClient) Walk(ctx context.Context, baseOID string) ([]Row, error) 
 
 	var rows []Row
 	for {
-		pkt, err := g.GetBulk([]string{oid}, 0, bulkMaxRepetitions)
+		pkt, err := g.GetBulk([]string{oid}, 0, maxRepetitions)
 		if err != nil {
 			return nil, fmt.Errorf("WALK %s on %s: %w: %w", baseOID, c.target(), err, model.ErrSNMP)
 		}

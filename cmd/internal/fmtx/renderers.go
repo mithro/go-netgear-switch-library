@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"unicode"
 
 	"github.com/mithro/go-netgear-switch-library/model"
 )
@@ -160,6 +161,25 @@ func SyslogText(cfg model.SyslogConfig) string {
 	}
 	rendered := table([]string{"collector", "port", "severity", "active"}, rows)
 	return strings.Join(append(head, "collectors:", rendered), "\n")
+}
+
+// EventLogText renders the event log, newest first, mirroring format.py's
+// event_log_text. The age is "-" where the switch's own time text cannot be
+// turned into one; the text is shown as it stands.
+func EventLogText(log model.EventLog) string {
+	head := fmt.Sprintf("events logged since the switch started: %d", log.Total)
+	if len(log.Events) == 0 {
+		return head + "\nno events"
+	}
+	rows := make([][]string, len(log.Events))
+	for i, e := range log.Events {
+		age := "-"
+		if e.AgeSeconds != nil {
+			age = strconv.FormatInt(*e.AgeSeconds, 10)
+		}
+		rows[i] = []string{age, e.TimeText, strings.TrimRightFunc(e.Message, unicode.IsSpace)}
+	}
+	return head + "\n" + table([]string{"age (s)", "time (as the switch states it)", "event"}, rows)
 }
 
 // DetectedModelText renders an SNMP model-detection result, mirroring

@@ -525,6 +525,11 @@ type State struct {
 	// collectors), not Go's struct zero value.
 	Syslog SyslogSim
 
+	// EventLog is the switch's own event log plus the sysUpTime it is read
+	// against. nil for a model with no capture of the table: it then serves
+	// neither, so the fake claims no more than the captures prove.
+	EventLog *EventLogSim
+
 	ModelName    string
 	Serial       string
 	Firmware     string
@@ -776,6 +781,7 @@ func (s *State) Snapshot() *State {
 		Users:                     cloneUsersSlice(s.Users),
 		Services:                  cloneServicesMap(s.Services),
 		Syslog:                    cloneSyslogSim(s.Syslog),
+		EventLog:                  s.EventLog.clone(),
 		ModelName:                 s.ModelName,
 		Serial:                    s.Serial,
 		Firmware:                  s.Firmware,
@@ -855,6 +861,7 @@ func (s *State) Restore(snap *State) {
 	s.Users = snap.Users
 	s.Services = snap.Services
 	s.Syslog = snap.Syslog
+	s.EventLog = snap.EventLog
 	s.ModelName = snap.ModelName
 	s.Serial = snap.Serial
 	s.Firmware = snap.Firmware

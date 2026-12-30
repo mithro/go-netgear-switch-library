@@ -22,10 +22,8 @@ package crosslang
 // TelnetPort==0 EXPLICITLY (a positive check of this structural exclusion,
 // not just the mechanical silent skip).
 //
-// pythonNgswPath is an ABSOLUTE path into a READ-ONLY pinned snapshot of the
-// Python repo (a sibling worktree, never this repo) -- this package never
-// cds into it and never imports anything from it; the only contact surface
-// is this one subprocess invocation and its stdout announcement.
+// The only contact with the Python library is one `ngsw serve` subprocess and
+// its stdout announcement; see python_reference.go for which one is run.
 
 import (
 	"bufio"
@@ -42,11 +40,8 @@ import (
 	"github.com/mithro/go-netgear-switch-library/virtual"
 )
 
-// pythonNgswPath is the pinned Python reference implementation's `ngsw` CLI
-// entry point -- see the package doc comment above (D-VIRT §5/slice
-// CC2's brief): a Python 3.12 venv with pysnmp+httpx already installed,
-// NO paramiko needed (this slice never touches SSH/Telnet).
-const pythonNgswPath = "/home/tim/github/mithro/python-netgear-switch-library/.claude/worktrees/go-port-pin-b26eb1f/.venv/bin/ngsw"
+// pythonNgswPath is the reference Python library's `ngsw` entry point.
+var pythonNgswPath = pythonBin("ngsw")
 
 // pythonServeCommunity/pythonServeHTTPPassword are the SNMP community and
 // HTTP admin password every `ngsw serve` subprocess this provider starts is

@@ -1,4 +1,4 @@
-// read.go: the 15 read tools, mirroring server.py's `_register_read` calls
+// read.go: the 16 read tools, mirroring server.py's `_register_read` calls
 // one-for-one -- 14 of them (every op except get_device) share the exact
 // same generic shape server.py's `_register_read` helper gives them:
 // resolve the switch, parse `backend`, call exactly one facade method with
@@ -11,10 +11,11 @@ import (
 	"context"
 
 	netgearswitch "github.com/mithro/go-netgear-switch-library"
+	"github.com/mithro/go-netgear-switch-library/cmd/internal/events"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-// readIn is the shared input every one of the 15 read tools accepts,
+// readIn is the shared input every read tool but get_event_log accepts,
 // mirroring server.py's `_register_read`-generated tool signature exactly:
 // the 7 selector params plus `backend`.
 type readIn struct {
@@ -44,7 +45,7 @@ func registerRead[T any](s *mcp.Server, env EnvFunc, name, description string, c
 		})
 }
 
-// registerReadTools registers all 15 read tools, in server.py's own
+// registerReadTools registers all 16 read tools, in server.py's own
 // registration order.
 func registerReadTools(s *mcp.Server, env EnvFunc) {
 	registerRead(s, env, "get_ports", "Per-port link status and speed.",
@@ -110,6 +111,7 @@ func registerReadTools(s *mcp.Server, env EnvFunc) {
 			return sw.Snapshot(ctx, opts...)
 		})
 
+	registerGetEventLog(s, env)
 	registerGetDevice(s, env)
 }
 
@@ -170,6 +172,53 @@ func registerGetDevice(s *mcp.Server, env EnvFunc) {
 			}
 
 			v, opErr := sw.NSDPDevice(ctx)
+			return jsonResult(readResult(name, v, opErr))
+		})
+}
+
+// eventLogIn is get_event_log's input: every read tool's, plus the selection.
+type eventLogIn struct {
+	readIn
+	Port  *int `json:"port,omitempty"  jsonschema:"keep only events whose message names this port number"`
+	Limit *int `json:"limit,omitempty" jsonschema:"keep at most this many of the newest events (default 50)"`
+}
+
+// registerGetEventLog registers get_event_log, mirroring server.py's own
+// hand-written tool: it selects and trims what the library returns, and takes
+// the port by number while the switch's messages name it by interface name.
+func registerGetEventLog(s *mcp.Server, env EnvFunc) {
+	const name = "get_event_log"
+	description := "The switch's own event log: link up/down, PoE power and " +
+		"spanning-tree events from the last 256 it keeps, newest first " +
+		"(same-second events too). Served over SNMP for the GSM7252PS and " +
+		"S3300 only; other models say so. Not the remote-logging " +
+		"configuration (see get_syslog). 'port' (a port number) keeps only " +
+		"events whose message names that port; 'limit' (default 50) then " +
+		"keeps the newest that many of those. 'total' counts every event " +
+		"the switch has logged since it started, read before the table, " +
+		"NOT the selection returned. Events the switch logged during the " +
+		"read overwrite rows, and those are left out rather than guessed. " +
+		"Each event has the message, the switch's own time text (its zone " +
+		"is not stated) and age_seconds, which is null unless the switch " +
+		"has no clock set. The read takes about 5 s, with port up to 20 s." + backendDoc
+
+	mcp.AddTool(s, &mcp.Tool{Name: name, Description: description},
+		func(ctx context.Context, _ *mcp.CallToolRequest, in eventLogIn) (*mcp.CallToolResult, any, error) {
+			sw, err := resolveSwitch(env, in.selectorFields)
+			if err != nil {
+				return nil, nil, err
+			}
+			defer func() { _ = sw.Close() }()
+
+			backend, err := parseBackendName(in.Backend)
+			if err != nil {
+				return nil, nil, err
+			}
+			limit := 50
+			if in.Limit != nil {
+				limit = *in.Limit
+			}
+			v, opErr := events.Read(ctx, sw, backend, in.Port, limit)
 			return jsonResult(readResult(name, v, opErr))
 		})
 }

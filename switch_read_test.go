@@ -832,3 +832,7 @@ func mustSwitch(t *testing.T, m *model.SwitchModel, host string, opts ...SwitchO
 	}
 	return sw
 }
+
+func (s *stubReader) GetEventLog(context.Context) (model.EventLog, error) {
+	return model.EventLog{}, nil
+}

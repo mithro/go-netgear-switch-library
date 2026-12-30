@@ -36,6 +36,7 @@ var operationFacadeMethod = map[string]string{
 	"get_users":               "GetUsers",
 	"get_services":            "GetServices",
 	"get_syslog":              "GetSyslog",
+	"get_event_log":           "GetEventLog",
 	"nsdp_device":             "NSDPDevice",
 	"set_port_enabled":        "SetPortEnabled",
 	"set_poe":                 "SetPoE",

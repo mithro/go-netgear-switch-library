@@ -1,5 +1,5 @@
 // types.go: the capability data model -- Support/OperationKind/Operation/
-// Capability plus the fixed 32-entry Operations table, ported field-for-
+// Capability plus the fixed 33-entry Operations table, ported field-for-
 // field from capabilities.py lines 62-372. See package capabilities' doc
 // comment (doc.go) for the package overview.
 
@@ -99,6 +99,11 @@ var ReadOperations = []Operation{
 	// capabilities.py:162-179.
 	{Name: "get_syslog", Kind: OperationKindRead, Summary: "Remote-logging configuration and collectors",
 		Backends: []model.Backend{model.BackendSNMP, model.BackendHTTP, model.BackendSSH, model.BackendTelnet, model.BackendConsole}},
+	// get_event_log: SNMP only, and only the two models a capture proves. No
+	// CLI command or web page for it has been captured, so those backends
+	// refuse by name; that is a missing implementation, not a device limit.
+	{Name: "get_event_log", Kind: OperationKindRead, Summary: "The switch's own event log (link up/down, PoE, spanning tree)",
+		Backends: []model.Backend{model.BackendSNMP}},
 	{Name: "nsdp_device", Kind: OperationKindRead, Summary: "Full NSDP device record", Backends: []model.Backend{model.BackendNSDP}},
 }
 

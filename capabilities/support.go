@@ -168,3 +168,19 @@ func Matrix(modelKeys []string, operations []Operation) ([]Capability, error) {
 	}
 	return out, nil
 }
+
+// RequireSupported returns an error wrapping model.ErrUnsupportedCapability
+// unless backend serves the named operation on m. It is for a caller that
+// wants the refusal before doing other work on that backend, such as a lookup
+// that would ask for a credential.
+func RequireSupported(m *model.SwitchModel, backend model.Backend, opName string) error {
+	c, err := ForKey(m.Key, backend, opName)
+	if err != nil {
+		return err
+	}
+	if c.Support != SupportSupported {
+		return fmt.Errorf("model %q: the %s backend cannot serve %s (%s): %s: %w",
+			c.ModelKey, backend, c.Operation.Name, c.Operation.Summary, c.Reason, model.ErrUnsupportedCapability)
+	}
+	return nil
+}
