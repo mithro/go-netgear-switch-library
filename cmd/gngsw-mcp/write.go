@@ -79,6 +79,14 @@ func registerWriteTools(s *mcp.Server, env EnvFunc) {
 	registerUploadCertificateSCP(s, env)
 }
 
+// protectedDoc ends the description of a write that is refused on a protected
+// port, and protectedOffDoc that of one which most backends refuse only when it
+// turns the port, or its PoE, off.
+const (
+	protectedDoc    = " A protected port needs force=true; other ports do not."
+	protectedOffDoc = " Turning off a protected port needs force=true, and over HTTP so does turning it on."
+)
+
 // --- set_pvid ---------------------------------------------------------
 
 type setPVIDIn struct {
@@ -92,7 +100,7 @@ type setPVIDIn struct {
 func registerSetPVID(s *mcp.Server, env EnvFunc) {
 	mcp.AddTool(s, &mcp.Tool{
 		Name:        "set_pvid",
-		Description: "Set a port's PVID (native VLAN). Disruptive: needs force=true.",
+		Description: "Set a port's PVID (native VLAN). Disruptive." + protectedDoc,
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in setPVIDIn) (*mcp.CallToolResult, any, error) {
 		return runWrite(ctx, env, in.selectorFields, in.Backend, "set_pvid", func(ctx context.Context, sw *netgearswitch.Switch, backend *model.Backend) error {
 			return sw.SetPVID(ctx, in.Port, in.Vlan, netgearswitch.Write{Force: in.Force, Backend: backend})
@@ -253,7 +261,7 @@ type removeSyslogCollectorIn struct {
 func registerRemoveSyslogCollector(s *mcp.Server, env EnvFunc) {
 	mcp.AddTool(s, &mcp.Tool{
 		Name:        "remove_syslog_collector",
-		Description: "Remove a remote syslog collector (FASTPATH CLI only).",
+		Description: "Remove a remote syslog collector. Served over the FASTPATH CLI, SNMP, and HTTP on the M4300 only.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in removeSyslogCollectorIn) (*mcp.CallToolResult, any, error) {
 		return runWrite(ctx, env, in.selectorFields, in.Backend, "remove_syslog_collector", func(ctx context.Context, sw *netgearswitch.Switch, backend *model.Backend) error {
 			return sw.RemoveSyslogCollector(ctx, in.HostAddress, netgearswitch.Write{Force: in.Force, Backend: backend})
@@ -336,7 +344,7 @@ type setPortEnabledIn struct {
 func registerSetPortEnabled(s *mcp.Server, env EnvFunc) {
 	mcp.AddTool(s, &mcp.Tool{
 		Name:        "set_port_enabled",
-		Description: "Administratively enable/disable a port. Disruptive: needs force=true.",
+		Description: "Administratively enable/disable a port. Disabling is disruptive." + protectedOffDoc,
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in setPortEnabledIn) (*mcp.CallToolResult, any, error) {
 		return runWrite(ctx, env, in.selectorFields, in.Backend, "set_port_enabled", func(ctx context.Context, sw *netgearswitch.Switch, backend *model.Backend) error {
 			return sw.SetPortEnabled(ctx, in.Port, in.Enabled, netgearswitch.Write{Force: in.Force, Backend: backend})
@@ -357,7 +365,7 @@ type setPoEIn struct {
 func registerSetPoE(s *mcp.Server, env EnvFunc) {
 	mcp.AddTool(s, &mcp.Tool{
 		Name:        "set_poe",
-		Description: "Turn a port's PoE on/off. Disruptive: needs force=true.",
+		Description: "Turn a port's PoE on/off. Turning it off is disruptive." + protectedOffDoc,
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in setPoEIn) (*mcp.CallToolResult, any, error) {
 		return runWrite(ctx, env, in.selectorFields, in.Backend, "set_poe", func(ctx context.Context, sw *netgearswitch.Switch, backend *model.Backend) error {
 			return sw.SetPoE(ctx, in.Port, in.On, netgearswitch.Write{Force: in.Force, Backend: backend})
@@ -388,7 +396,7 @@ func registerSetVlanMembership(s *mcp.Server, env EnvFunc) {
 	mcp.AddTool(s, &mcp.Tool{
 		Name: "set_vlan_membership",
 		Description: "Set a port's membership in a VLAN (mode: tagged|untagged|excluded). " +
-			"Disruptive: needs force=true.",
+			"Disruptive." + protectedDoc,
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in setVlanMembershipIn) (*mcp.CallToolResult, any, error) {
 		// Mirrors server.py: the mode is validated BEFORE resolving the
 		// switch, and an invalid mode returns `_write`'s own {"error":...,
@@ -419,7 +427,7 @@ type createVlanIn struct {
 func registerCreateVlan(s *mcp.Server, env EnvFunc) {
 	mcp.AddTool(s, &mcp.Tool{
 		Name:        "create_vlan",
-		Description: "Create a VLAN. Disruptive: needs force=true.",
+		Description: "Create a VLAN with no member ports. Never needs force.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in createVlanIn) (*mcp.CallToolResult, any, error) {
 		return runWrite(ctx, env, in.selectorFields, in.Backend, "create_vlan", func(ctx context.Context, sw *netgearswitch.Switch, backend *model.Backend) error {
 			return sw.CreateVlan(ctx, in.Vlan, in.Name, netgearswitch.Write{Force: in.Force, Backend: backend})
@@ -437,7 +445,7 @@ type deleteVlanIn struct {
 func registerDeleteVlan(s *mcp.Server, env EnvFunc) {
 	mcp.AddTool(s, &mcp.Tool{
 		Name:        "delete_vlan",
-		Description: "Delete a VLAN. Disruptive: needs force=true.",
+		Description: "Delete a VLAN. Disruptive. Needs force=true if a protected port is a member, and always over NSDP.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in deleteVlanIn) (*mcp.CallToolResult, any, error) {
 		return runWrite(ctx, env, in.selectorFields, in.Backend, "delete_vlan", func(ctx context.Context, sw *netgearswitch.Switch, backend *model.Backend) error {
 			return sw.DeleteVlan(ctx, in.Vlan, netgearswitch.Write{Force: in.Force, Backend: backend})
@@ -458,7 +466,7 @@ func registerCyclePoE(s *mcp.Server, env EnvFunc) {
 	mcp.AddTool(s, &mcp.Tool{
 		Name: "cycle_poe",
 		Description: "Power-cycle a port's PoE (off, wait, on) -- reboots the attached powered device. " +
-			"Disruptive: needs force=true.",
+			"Disruptive." + protectedDoc,
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in cyclePoEIn) (*mcp.CallToolResult, any, error) {
 		return runWrite(ctx, env, in.selectorFields, in.Backend, "cycle_poe", func(ctx context.Context, sw *netgearswitch.Switch, backend *model.Backend) error {
 			return sw.CyclePoE(ctx, in.Port, netgearswitch.Write{Force: in.Force, Backend: backend})
@@ -476,7 +484,7 @@ type clearPoEFaultIn struct {
 func registerClearPoEFault(s *mcp.Server, env EnvFunc) {
 	mcp.AddTool(s, &mcp.Tool{
 		Name:        "clear_poe_fault",
-		Description: "Clear a port's latched PoE fault by cycling its power. Disruptive: needs force=true.",
+		Description: "Clear a port's latched PoE fault by cycling its power. Disruptive." + protectedDoc,
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in clearPoEFaultIn) (*mcp.CallToolResult, any, error) {
 		return runWrite(ctx, env, in.selectorFields, in.Backend, "clear_poe_fault", func(ctx context.Context, sw *netgearswitch.Switch, backend *model.Backend) error {
 			return sw.ClearPoEFault(ctx, in.Port, netgearswitch.Write{Force: in.Force, Backend: backend})

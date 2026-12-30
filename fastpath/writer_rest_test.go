@@ -1430,3 +1430,18 @@ func TestDeployCertificateSCPLeavesHTTPSOffIfItWasOff(t *testing.T) {
 		t.Errorf("last call = %+v, want nothing after the failed copy", last)
 	}
 }
+
+func TestRefusalsAreWordedForGo(t *testing.T) {
+	ctx := context.Background()
+	w := mustNewWriter(t, &restSession{}, mustGetModel(t, "gsm7252ps"), WithProtectedPorts(5))
+	for want, err := range map[string]error{
+		"port 5 is protected; pass force=true": w.SetPVID(ctx, 5, 1, false),
+		"over); pass force=true":               w.SetMgmtIP(ctx, "192.0.2.2", "255.255.255.0", "192.0.2.1", false),
+		"disruptive; pass force=true":          w.Reboot(ctx, false),
+		"Use model.AutoPortSpeed()":            w.SetPortSpeed(ctx, 6, model.ForcedPortSpeed(1000, true), true),
+	} {
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("error %v does not say %q", err, want)
+		}
+	}
+}

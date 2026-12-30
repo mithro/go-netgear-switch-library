@@ -282,3 +282,8 @@ Each is a bug Python main still has; the file and line are at `2b56b7d`.
 8. **`Reboot` fails when the switch was not reached** (`fastpath/writer.go`):
    Python takes every transport error, a failed login included, for a reboot
    (`cli_write.py:842`).
+9. **MCP tool descriptions say when force is needed** (`cmd/gngsw-mcp`):
+   Python's say every disruptive write needs `force=true`, that `snapshot`
+   picks a backend per field and that `remove_syslog_collector` is command-line
+   only (`mcp/server.py:471`, `:343`, `:599`). None of that is what either
+   library does.

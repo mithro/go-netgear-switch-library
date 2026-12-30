@@ -105,8 +105,9 @@ func registerReadTools(s *mcp.Server, env EnvFunc) {
 			return sw.GetSyslog(ctx, opts...)
 		})
 	registerRead(s, env, "snapshot",
-		"Every read op at once (ports, stats, VLANs, PVIDs, mgmt-IP, PoE, LLDP, sensors), each routed to the first "+
-			"backend that serves it. Fields no backend can serve come back empty rather than failing the whole call.",
+		"The main reads at once (ports, stats, VLANs, PVIDs, mgmt-IP, PoE, LLDP, MACs, sensors), all over one backend. "+
+			"Fields that backend cannot serve come back empty rather than failing the whole call; ask for them with "+
+			"their own tool and another backend.",
 		func(ctx context.Context, sw *netgearswitch.Switch, opts ...netgearswitch.ReadOption) (netgearswitch.SwitchData, error) {
 			return sw.Snapshot(ctx, opts...)
 		})

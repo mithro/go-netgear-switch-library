@@ -356,7 +356,7 @@ func TestReadVia_UnregisteredBackendTreatedAsUnsupported(t *testing.T) {
 	if !strings.Contains(err.Error(), "the default backend nsdp cannot serve") {
 		t.Fatalf("readVia() error = %q, want it to name nsdp as the (only) chosen backend", err.Error())
 	}
-	if !strings.Contains(err.Error(), "backend=Backend.<http>") {
+	if !strings.Contains(err.Error(), "request another backend (http)") {
 		t.Fatalf("readVia() error = %q, want the hint hint to suggest http as an alternate", err.Error())
 	}
 }

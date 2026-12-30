@@ -195,13 +195,10 @@ func errCliCommand(format string, a ...any) error {
 
 // guard is the single protected-port gate several write ops call: it
 // refuses port when port is protected and force is false, mirroring Python
-// CliWriter._guard (cli_write.py:235-239, dossier §6.1) verbatim, including
-// the message text ("force=True" preserved even though Go's parameter is a
-// plain bool, not a keyword argument -- matches snmp.Writer.guard's own
-// preserved wording).
+// CliWriter._guard (cli_write.py:235-239, dossier §6.1).
 func (w *Writer) guard(port int, force bool) error {
 	if w.protectedPorts[port] && !force {
-		return fmt.Errorf("port %d is protected; pass force=True to override: %w", port, model.ErrProtectedPort)
+		return fmt.Errorf("port %d is protected; pass force=true to override: %w", port, model.ErrProtectedPort)
 	}
 	return nil
 }
@@ -374,7 +371,7 @@ func (w *Writer) DeleteVLAN(ctx context.Context, vlan int, force bool) error {
 		if len(clash) > 0 {
 			sort.Ints(clash)
 			return fmt.Errorf(
-				"VLAN %d includes protected port(s) %s; pass force=True to delete it anyway: %w",
+				"VLAN %d includes protected port(s) %s; pass force=true to delete it anyway: %w",
 				vlan, formatIntList(clash), model.ErrProtectedPort,
 			)
 		}
@@ -651,11 +648,7 @@ func (w *Writer) speedConfig(ctx context.Context, port int) (*model.PortSpeed, e
 // detected at '^' marker." and left Physical Mode untouched. This refusal
 // wraps ErrCliCommandRejected (mirroring Python's CliCommandError), NOT
 // model.ErrUnsupportedCapability -- the OP is supported, this one rate
-// simply is not. The message text, including "Use PortSpeed.auto()
-// instead", is preserved verbatim from the Python source even though this
-// package's equivalent constructor is model.AutoPortSpeed() -- see
-// guard's own doc comment for the same verbatim-preservation convention
-// this codebase already uses for "force=True".
+// simply is not.
 //
 // Every OTHER rate is sent unchecked, deliberately: the forced rates a port
 // offers follow its PHY rather than the firmware, so the switch is the only
@@ -672,7 +665,7 @@ func (w *Writer) SetPortSpeed(ctx context.Context, port int, speed model.PortSpe
 		return errCliCommand(
 			"1000 Mbit/s cannot be FORCED on this firmware -- 1000BASE-T " +
 				"requires auto-negotiation, so the CLI offers 1000 only as an " +
-				"advertised rate. Use PortSpeed.auto() instead.",
+				"advertised rate. Use model.AutoPortSpeed() instead.",
 		)
 	}
 	before, err := w.speedConfig(ctx, port)
@@ -1249,7 +1242,7 @@ func (w *Writer) RemoveSyslogCollector(ctx context.Context, host string, _ bool)
 // force=true IS UNCONDITIONALLY REQUIRED -- refused REGARDLESS of
 // protectedPorts membership (this op ignores protectedPorts entirely and
 // always demands force): "set_mgmt_ip can strand the switch (and drops the
-// CLI session it is issued over); pass force=True to proceed" -- unlike the
+// CLI session it is issued over); pass force=true to proceed" -- unlike the
 // SNMP path's placeholder OIDs, these commands are the switch's real
 // documented ones, but the op can still strand the switch issuing it, and
 // is deliberately NOT live-tested for that reason.
@@ -1263,7 +1256,7 @@ func (w *Writer) RemoveSyslogCollector(ctx context.Context, host string, _ bool)
 // multi-field report.
 func (w *Writer) SetMgmtIP(ctx context.Context, address, netmask, gateway string, force bool) error {
 	if !force {
-		return fmt.Errorf("set_mgmt_ip can strand the switch (and drops the CLI session it is issued over); pass force=True to proceed: %w", model.ErrProtectedPort)
+		return fmt.Errorf("set_mgmt_ip can strand the switch (and drops the CLI session it is issued over); pass force=true to proceed: %w", model.ErrProtectedPort)
 	}
 	if err := cmp.Or(checkIPv4("address", address), checkIPv4("netmask", netmask), checkIPv4("gateway", gateway)); err != nil {
 		return err
@@ -1326,7 +1319,7 @@ func formatStrPtr(p *string) string {
 // (cli_write.py:646-666, dossier §4.9).
 //
 // force=true IS UNCONDITIONALLY REQUIRED (same pattern as SetMgmtIP):
-// "reboot is disruptive; pass force=True". Command: ReloadCmd ("reload",
+// "reboot is disruptive; pass force=true". Command: ReloadCmd ("reload",
 // privileged EXEC), issued via session.RunWriteMemory (reused because
 // `reload` ALSO prompts a (y/n) confirm, the same interactive shape as
 // `write memory`) with prestuff ALWAYS true, regardless of this model's own
@@ -1345,7 +1338,7 @@ func formatStrPtr(p *string) string {
 // login, is then an error and not a reboot.
 func (w *Writer) Reboot(ctx context.Context, force bool) error {
 	if !force {
-		return fmt.Errorf("reboot is disruptive; pass force=True: %w", model.ErrProtectedPort)
+		return fmt.Errorf("reboot is disruptive; pass force=true: %w", model.ErrProtectedPort)
 	}
 	if _, err := w.session.Run(ctx, w.spec.VersionCmd); err != nil {
 		return fmt.Errorf("the switch was not rebooted: %w", err)

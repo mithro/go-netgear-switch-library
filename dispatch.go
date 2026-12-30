@@ -290,7 +290,7 @@ func (s *Switch) cannotServe(chosen model.Backend, requested *model.Backend, exc
 		sort.Strings(others)
 		hint := ""
 		if len(others) > 0 {
-			hint = fmt.Sprintf("; pass backend=Backend.<%s> to use another backend", strings.Join(others, "|"))
+			hint = fmt.Sprintf("; request another backend (%s)", strings.Join(others, ", "))
 		}
 		return fmt.Errorf("model %q: the default backend %s cannot serve this operation: %w%s",
 			s.model.Key, chosen, exc, hint)
