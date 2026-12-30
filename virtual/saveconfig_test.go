@@ -65,7 +65,7 @@ func startSaveFake(t *testing.T, modelKey string, prepare func(*SaveConfigSim)) 
 func saveSim(vsw *VirtualSwitch) (SaveConfigSim, bool) {
 	vsw.State.LockState()
 	defer vsw.State.UnlockState()
-	unsaved := vsw.State.SaveConfig.Unsaved()
+	unsaved := vsw.State.Unsaved()
 	return vsw.State.SaveConfig, unsaved
 }
 
@@ -106,7 +106,7 @@ func TestDestructiveNeighboursOfSaveAreNotWritable(t *testing.T) {
 				t.Errorf("%s: SET %s = %v, want it rejected", key, vb.OID, err)
 			}
 		}
-		if sim, _ := saveSim(vsw); sim.Requests != 0 || sim.RunningGeneration != 0 {
+		if sim, unsaved := saveSim(vsw); sim.Requests != 0 || unsaved {
 			t.Errorf("%s: a rejected SET changed the save state: %+v", key, sim)
 		}
 	}
@@ -134,7 +134,7 @@ func TestSaveConfigSavesTheRunningConfiguration(t *testing.T) {
 			if _, unsaved := saveSim(vsw); unsaved {
 				t.Fatal("a fresh switch has unsaved changes")
 			}
-			if err := w.SetSyslogEnabled(ctx, true, false); err != nil {
+			if err := w.SetHostname(ctx, "changed", false); err != nil {
 				t.Fatal(err)
 			}
 			if _, unsaved := saveSim(vsw); !unsaved {
@@ -150,11 +150,11 @@ func TestSaveConfigSavesTheRunningConfiguration(t *testing.T) {
 				t.Errorf("result %+v", got)
 			}
 			sim, unsaved := saveSim(vsw)
-			if unsaved || sim.Requests != 1 || sim.SavedGeneration == 0 {
+			if unsaved || sim.Requests != 1 {
 				t.Errorf("after the save: unsaved %v, %+v", unsaved, sim)
 			}
 
-			if err := w.SetSyslogEnabled(ctx, false, false); err != nil {
+			if err := w.SetHostname(ctx, "changed again", false); err != nil {
 				t.Fatal(err)
 			}
 			if _, unsaved := saveSim(vsw); !unsaved {
@@ -225,7 +225,7 @@ func TestSaveConfigFailuresLeaveTheChangeUnsaved(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			vsw, _, w := startSaveFake(t, tt.model, tt.prepare)
-			if err := w.SetSyslogEnabled(ctx, true, false); err != nil {
+			if err := w.SetHostname(ctx, "changed", false); err != nil {
 				t.Fatal(err)
 			}
 			_, err := w.SaveConfig(ctx, quickSave(), false)
@@ -251,10 +251,17 @@ func TestSaveConfigRefusedOnOtherModels(t *testing.T) {
 		if _, err := w.SaveConfig(context.Background(), quickSave(), false); !errors.Is(err, model.ErrUnsupportedCapability) {
 			t.Errorf("%s: error = %v, want ErrUnsupportedCapability", key, err)
 		}
-		if sim, _ := saveSim(vsw); sim.Requests != 0 || sim.RunningGeneration != 0 {
+		if sim, unsaved := saveSim(vsw); sim.Requests != 0 || unsaved {
 			t.Errorf("%s: the refusal reached the switch: %+v", key, sim)
 		}
 	}
+}
+
+// savedState is a switch whose configuration is saved.
+func savedState(modelKey string) *State {
+	st := BuildState(modelKey)
+	st.saveNow()
+	return st
 }
 
 // saveClock is a clock the test moves by hand.
@@ -273,7 +280,7 @@ func newSaveClock(st *State) *saveClock {
 // configuration counts as saved only when the save ends.
 func TestSaveStatusGoesCompleteInProcessCompleteOverTime(t *testing.T) {
 	for key, window := range map[string]time.Duration{"gsm7252ps": 5800 * time.Millisecond, "gsm7228ps": 440 * time.Millisecond} {
-		st := NewState(key)
+		st := savedState(key)
 		clock := newSaveClock(st)
 		view := NewMibView(st)
 		status, _ := oidToInts(saveTestOids[key].status)
@@ -296,7 +303,7 @@ func TestSaveStatusGoesCompleteInProcessCompleteOverTime(t *testing.T) {
 			if !ok || next.Value != step.value || !slices.Equal(next.OID, status) {
 				t.Errorf("%s GETNEXT at %s = %+v, want %s", key, step.at, next, step.value)
 			}
-			if saved := step.at > end; st.SaveConfig.Unsaved() == saved {
+			if saved := step.at > end; st.Unsaved() == saved {
 				t.Errorf("%s at %s: unsaved = %v", key, step.at, !saved)
 			}
 		}
@@ -304,7 +311,7 @@ func TestSaveStatusGoesCompleteInProcessCompleteOverTime(t *testing.T) {
 }
 
 func TestAWriteDuringTheSaveIsNotSaved(t *testing.T) {
-	st := NewState("gsm7228ps")
+	st := savedState("gsm7228ps")
 	clock := newSaveClock(st)
 	st.ApplyWrite(saveTestOids["gsm7228ps"].save, 1)
 	clock.at(200 * time.Millisecond)
@@ -313,15 +320,15 @@ func TestAWriteDuringTheSaveIsNotSaved(t *testing.T) {
 	}
 	st.ApplyWrite(snmp.SysName, "changed")
 	clock.at(5 * time.Second)
-	if got := st.SaveConfig.StatusNow(); got != model.SaveComplete || !st.SaveConfig.Unsaved() {
-		t.Errorf("status %s, unsaved %v; want complete with the late write unsaved", got, st.SaveConfig.Unsaved())
+	if got := st.SaveConfig.StatusNow(); got != model.SaveComplete || !st.Unsaved() {
+		t.Errorf("status %s, unsaved %v; want complete with the late write unsaved", got, st.Unsaved())
 	}
 }
 
 // SnmpFace undoes a rejected multi-varbind SET with Snapshot and Restore; a
 // save in it must be undone too.
 func TestRestoreUndoesASaveRequest(t *testing.T) {
-	st := NewState("gsm7252ps")
+	st := savedState("gsm7252ps")
 	clock := newSaveClock(st)
 	st.ApplyWrite(snmp.SysName, "changed")
 	view := NewMibView(st)
@@ -329,7 +336,7 @@ func TestRestoreUndoesASaveRequest(t *testing.T) {
 	view.ApplyWrite(saveTestOids["gsm7252ps"].save, 1)
 	view.RestoreState(snap)
 	clock.at(time.Minute)
-	if got := st.SaveConfig.StatusNow(); got != model.SaveComplete || st.SaveConfig.Requests != 0 || !st.SaveConfig.Unsaved() {
+	if got := st.SaveConfig.StatusNow(); got != model.SaveComplete || st.SaveConfig.Requests != 0 || !st.Unsaved() {
 		t.Errorf("after Restore: status %s, %+v; want no save", got, st.SaveConfig)
 	}
 }
@@ -476,4 +483,71 @@ func TestSaveConfigGoodSaveAfterAnOldFailure(t *testing.T) {
 		vsw, w := startLossyFake(t, failedBefore, nil)
 		check(t, vsw, w)
 	})
+}
+
+// A change over any protocol has to be saved, and a save over the CLI counts
+// for the change made over SNMP.
+func TestUnsavedCountsEveryProtocol(t *testing.T) {
+	st := savedState("gsm7252ps")
+	face, _ := newTestCliFace(t, "gsm7252ps", st)
+	if st.Unsaved() {
+		t.Fatal("a fresh switch has unsaved changes")
+	}
+	cliRun(t, face, "configure", "interface 1/0/6", "shutdown", "end")
+	if !st.Unsaved() {
+		t.Error("a CLI write left nothing unsaved")
+	}
+	if _, err := face.RunWriteMemory(context.Background(), "write memory", false); err != nil {
+		t.Fatal(err)
+	}
+	if st.Unsaved() {
+		t.Error("write memory did not save the configuration")
+	}
+	st.Mgmt.Address = "192.0.2.9" // as an HTTP or direct change would
+	if !st.Unsaved() {
+		t.Error("a direct change left nothing unsaved")
+	}
+}
+
+// A change that is undone leaves nothing to save, whichever way it was undone.
+func TestUndoneChangeIsNotUnsaved(t *testing.T) {
+	const port = 5 // in no VLAN 4, and without its untagged bit
+	st := savedState("gsm7252ps")
+	face, _ := newTestCliFace(t, "gsm7252ps", st)
+	if st.Vlans[4].Untagged[port] || st.Vlans[4].Member[port] {
+		t.Fatal("port 5 is in VLAN 4")
+	}
+	cliRun(t, face, "configure", "interface 1/0/5", "vlan participation include 4", "end")
+	if !st.Unsaved() {
+		t.Error("the membership left nothing unsaved")
+	}
+	cliRun(t, face, "configure", "interface 1/0/5", "vlan participation exclude 4", "end")
+	if !st.Vlans[4].Untagged[port] {
+		t.Error("excluding the port cleared its untagged bit")
+	}
+	if st.Unsaved() {
+		t.Error("the membership is still unsaved after it was undone")
+	}
+	st.Vlans[4].Member[port] = false
+	st.Syslog.Collectors = append([]SyslogCollectorSim{}, st.Syslog.Collectors...)
+	if st.Unsaved() {
+		t.Error("false and a missing entry count as different")
+	}
+}
+
+// The slow SNMP save must not finish by storing what it saw before the CLI
+// saved something newer.
+func TestWriteMemoryDuringAnSNMPSave(t *testing.T) {
+	st := savedState("gsm7252ps")
+	clock := newSaveClock(st)
+	face, _ := newTestCliFace(t, "gsm7252ps", st)
+	st.ApplyWrite(saveTestOids["gsm7252ps"].save, 1)
+	st.ApplyWrite(snmp.SysName, "changed")
+	if _, err := face.RunWriteMemory(context.Background(), "write memory", false); err != nil {
+		t.Fatal(err)
+	}
+	clock.at(time.Minute)
+	if st.Unsaved() {
+		t.Error("the SNMP save replaced the newer one")
+	}
 }

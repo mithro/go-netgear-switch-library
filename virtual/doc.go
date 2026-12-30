@@ -88,12 +88,13 @@
 // The lock is not reentrant. A client call to the same switch made while
 // holding it waits for a reply that cannot be sent.
 //
-// HTTP, NSDP and the command line read State at each request. SNMP does not: it
-// serves a sorted copy that is rebuilt only by Start, by a successful SNMP SET
-// and by [VirtualSwitch.LogEvent]. A direct edit made after Start, or a write
-// made over HTTP, NSDP or the command line, is not visible over SNMP until one
-// of those happens. For an SNMP test, edit State before Start, or Stop and
-// Start again after the edit.
+// There is one State behind every protocol, as in a real switch. A change made
+// over one protocol, or directly while holding the lock, is in the next answer
+// over all the others. An edit made without the lock while the switch is running
+// is a data race, and SNMP may not show it.
+//
+// [State.Unsaved] says whether the configuration has changed, over any
+// protocol, since it was last saved.
 //
 // # Provoking refusals and failures
 //
@@ -108,8 +109,9 @@
 //     started.
 //   - State.HTTPMaxSessions set to 0 on gs110emx, which refuses every login as
 //     a switch with no free session does.
-//   - State.VlanMembershipLockedPorts, which makes the FASTPATH VLAN membership
-//     page refuse those ports.
+//   - An M4300 port in access or trunk mode, whose membership the VLAN
+//     membership page refuses to change. See State.SwitchportMode, also for
+//     what is assumed about trunk mode.
 //   - An SNMP SET the real model refuses, such as creating a VLAN on gs728tpp,
 //     writing an M4300 egress port list while a port is in access mode, or
 //     adding a syslog collector.
@@ -123,7 +125,7 @@
 //   - Stop, after which nothing answers.
 //
 // A VLAN command for a port in access mode is accepted and ignored by the
-// command line, as on the hardware. See PortSim.SwitchportMode.
+// command line, as on the hardware. See State.SwitchportMode.
 //
 // # Where the seed data comes from
 //
@@ -149,9 +151,10 @@
 // OIDs this library uses; other paths answer 404 and other commands are
 // rejected. Writing "reload" on the command line only adds to State.Reboots. An
 // SCP copy command is refused while HTTPS is on; otherwise it is recorded in
-// State.ScpCertDeploy and nothing is fetched. A configuration
-// save over SNMP takes about as long as on the real switch, but nothing is
-// stored. The idle timeout of web sessions is not modelled.
+// State.ScpCertDeploy and nothing is fetched. A configuration save over SNMP
+// takes about as long as on the real switch. It matters only to State.Unsaved:
+// nothing brings the saved configuration back. The idle timeout of web sessions
+// is not modelled.
 //
 // # Concurrency
 //

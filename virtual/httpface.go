@@ -852,10 +852,7 @@ func applyGoAheadStandard802_3List(state *State, entries []goaheadStandard802_3E
 			continue
 		}
 		if admin := strings.TrimSpace(entry.AdminState); admin == "1" || admin == "2" {
-			sim.Admin = admin == "1"
-			if admin == "2" {
-				sim.Link = false
-			}
+			sim.setAdmin(admin == "1")
 		}
 		if entry.InterfaceDescription != nil {
 			if desc := strings.TrimSpace(*entry.InterfaceDescription); desc != "" {
@@ -998,19 +995,14 @@ func applyGoAheadVLANList(state *State, action string, vlans []goaheadVLANEntry)
 			return vidText, false
 		}
 		if action == "delete" {
-			delete(state.Vlans, vid)
+			state.deleteVlan(vid)
 			continue
 		}
 		name := strings.TrimSpace(v.VLANName)
 		if sim, exists := state.Vlans[vid]; exists {
 			sim.Name = name
 		} else {
-			// Member/Untagged non-nil: a switchport-model port write
-			// (state_switchport.go's applySwitchport) mutates every VLAN's
-			// Member/Untagged INCREMENTALLY, which panics on a nil map --
-			// see state.go's matching SNMP-creation fix for the full
-			// rationale.
-			state.Vlans[vid] = &VlanSim{Name: name, Member: map[int]bool{}, Untagged: map[int]bool{}}
+			state.createVlan(vid, name)
 		}
 	}
 	return "", true
@@ -1096,19 +1088,13 @@ func applyGoAheadPoE(state *State, interfaces []goaheadPoEInterface) {
 		if !ok {
 			continue
 		}
-		sim, exists := state.Poe[port]
-		if !exists {
-			continue
-		}
 		admin := strings.TrimSpace(iface.AdminEnable)
 		if admin != "1" && admin != "2" {
 			continue
 		}
-		sim.Admin = admin == "1"
-		if admin == "1" {
-			sim.Detect = 2
-		} else {
-			sim.Detect = 1
+		state.ApplyPoeAdmin(port, admin == "1")
+		if sim, exists := state.Poe[port]; exists && admin == "1" {
+			sim.Detect = 2 // searching: this fake has nothing attached to the port
 		}
 	}
 }
@@ -1399,7 +1385,7 @@ func (f *HTTPFace) renderFastpathVlanPage(path string, form map[string]string) (
 	}
 	// Resolve the refusal BEFORE applying: a refused apply must change
 	// nothing and come back as err_flag=1 + err_msg on a 200 page, exactly
-	// as the M4300 firmware answers a port that is not in general mode.
+	// as the M4300 firmware answered a port in access mode.
 	errMsg := FastpathVlanRefusal(f.state, form)
 	ApplyFastpathVlanMembership(f.state, form)
 	return RenderFastpathVlanMembership(f.state, f.spec, form, errMsg), true
@@ -1806,8 +1792,9 @@ func (f *HTTPFace) renderStats() string {
 }
 
 // standardPoEDetectText is the page's word for a PoeSim.Detect code, which is
-// pethPsePortDetectionStatus: 1 disabled, 2 searching, 3 delivering, 4 fault.
-var standardPoEDetectText = map[int]string{1: "Disabled", 2: "Searching", 3: "Delivering", 4: "Fault"}
+// pethPsePortDetectionStatus: 1 disabled, 2 searching, 3 delivering, 4 fault, 6
+// other fault. That the page has one word for both faults is an assumption.
+var standardPoEDetectText = map[int]string{1: "Disabled", 2: "Searching", 3: "Delivering", 4: "Fault", 6: "Fault"}
 
 func (f *HTTPFace) renderPoEStatus() string {
 	var b strings.Builder
@@ -1918,17 +1905,7 @@ func (f *HTTPFace) applyPoE(form map[string]string) {
 		if err != nil {
 			return
 		}
-		sim, exists := f.state.Poe[portID+1]
-		if !exists {
-			return
-		}
-		on := form["ADMIN_MODE"] == "1"
-		sim.Admin = on
-		if on {
-			sim.Detect = 3
-		} else {
-			sim.Detect = 1
-		}
+		f.state.ApplyPoeAdmin(portID+1, form["ADMIN_MODE"] == "1")
 	case "Reset":
 		for key := range form {
 			m := standardPortFormKeyRE.FindStringSubmatch(key)
@@ -2006,9 +1983,7 @@ func (f *HTTPFace) applyVlanConfig(form map[string]string) {
 			return
 		}
 		if _, exists := f.state.Vlans[vid]; !exists {
-			// Member/Untagged non-nil -- see the other VLAN-creation sites'
-			// matching comment (state.go) for why.
-			f.state.Vlans[vid] = &VlanSim{Name: "", Member: map[int]bool{}, Untagged: map[int]bool{}}
+			f.state.createVlan(vid, "")
 		}
 	case "Delete":
 		for key, val := range form {
@@ -2016,7 +1991,7 @@ func (f *HTTPFace) applyVlanConfig(form map[string]string) {
 				continue
 			}
 			if vid, err := strconv.Atoi(val); err == nil {
-				delete(f.state.Vlans, vid)
+				f.state.deleteVlan(vid)
 			}
 		}
 	}

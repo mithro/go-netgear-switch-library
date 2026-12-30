@@ -828,14 +828,9 @@ func TestCliFaceWriterSetFlowControlRoundTrips(t *testing.T) {
 // comment -- so driving through Writer here would never be able to
 // observe the inert path at all), verified via the REAL fastpath.Reader.
 //
-// Uses m4300-24x port 3, whose default switchport mode is NOT explicitly
-// seeded ("" -- PortSim.SwitchportMode's Go zero value) but resolves to
-// "locked" (not general) via the MEASURED VlanMembershipLockedPorts set
-// seed.go populates for every one of that model's 24 ports, citing a live
-// probe: "EVERY port on this switch is switchport mode access or trunk"
-// (seed.go's own doc comment on SeedM4300_24X). This is the SAME live
-// finding CliFace.general() falls back to, so this test exercises measured
-// per-model data, not a fabricated port state.
+// Uses m4300-24x port 3, which the real switch has in access mode
+// (switchportSeedM4300_24X), so this test exercises measured per-model data,
+// not a fabricated port state.
 func TestCliFaceAccessModeInertness(t *testing.T) {
 	st := SeedM4300_24X()
 	face, m := newTestCliFace(t, "m4300-24x", st)
@@ -845,8 +840,8 @@ func TestCliFaceAccessModeInertness(t *testing.T) {
 	if st.Vlans[vid].Member[port] {
 		t.Fatalf("test setup: port %d already a member of VLAN %d", port, vid)
 	}
-	if !st.VlanMembershipLockedPorts[port] {
-		t.Fatalf("test setup: port %d not locked in seed (measured access/trunk default)", port)
+	if st.switchportMode(port) == snmp.SwitchportModeGeneral {
+		t.Fatalf("test setup: port %d is seeded in general mode, want access or trunk", port)
 	}
 
 	reader, err := fastpath.NewReader(face, m)
@@ -928,8 +923,8 @@ func TestCliFaceWriterBypassesInertnessViaMandatoryGeneralMode(t *testing.T) {
 	ctx := context.Background()
 
 	const port, vid = 3, 4
-	if !st.VlanMembershipLockedPorts[port] {
-		t.Fatalf("test setup: port %d not locked in seed", port)
+	if st.switchportMode(port) == snmp.SwitchportModeGeneral {
+		t.Fatalf("test setup: port %d is seeded in general mode, want access or trunk", port)
 	}
 
 	writer, err := fastpath.NewWriter(face, m)
@@ -942,8 +937,8 @@ func TestCliFaceWriterBypassesInertnessViaMandatoryGeneralMode(t *testing.T) {
 	if !st.Vlans[vid].Member[port] {
 		t.Fatalf("port %d not a member of VLAN %d after Writer.SetVLANMembership (mandatory general-mode prelude should have made this succeed)", port, vid)
 	}
-	if st.Ports[port].SwitchportMode != "general" {
-		t.Errorf("PortSim.SwitchportMode = %q, want \"general\" (Writer's mandatory prelude)", st.Ports[port].SwitchportMode)
+	if got := st.switchportMode(port); got != snmp.SwitchportModeGeneral {
+		t.Errorf("switchport mode = %d, want general (Writer's mandatory prelude)", got)
 	}
 }
 
