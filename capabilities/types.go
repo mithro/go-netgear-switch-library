@@ -12,65 +12,54 @@ import (
 	"github.com/mithro/go-netgear-switch-library/model"
 )
 
-// Support is how a (model, backend, operation) triple is served -- or
-// refused. Values are chosen to equal Python's Support enum's .value
-// strings byte-for-byte (load-bearing for the golden-fixture cross-check in
-// capabilities/matrix_parity_test.go).
+// Support is the verdict on one model, backend and operation. The zero value is
+// not a verdict.
 type Support string
 
+// The verdicts.
 const (
-	// SupportSupported means the backend implements this operation for this model.
+	// SupportSupported means the operation is implemented for this model and
+	// backend.
 	SupportSupported Support = "supported"
-	// SupportNoBackend means the model does not have this backend at all --
-	// what dispatch.go's resolveBackend refuses before any operation is
-	// considered.
+	// SupportNoBackend means the model does not have the backend at all.
 	SupportNoBackend Support = "no-backend"
-	// SupportUnsupported means the model has the backend, but that backend
-	// cannot serve this operation -- either the protocol has no such notion
-	// (NSDP has no PoE tag) or the device genuinely lacks the hardware (no
-	// PSE ports). Never a stand-in for "not implemented yet" (principle 2).
+	// SupportUnsupported means the model has the backend, but the backend
+	// cannot do the operation there. The protocol may lack it, the switch may
+	// lack the hardware, or the switch may refuse it.
 	SupportUnsupported Support = "unsupported"
-	// SupportUnverified means the operation is implemented, but gated off
-	// because the backend's per-model spec is not yet cross-verified against
-	// live hardware (HTTPModelSpec.ReadsVerified /
-	// CliModelSpec.ReadsVerified/WritesVerified).
+	// SupportUnverified means the library has the code, but refuses to run it
+	// because nothing captured from this model shows that it is right.
 	SupportUnverified Support = "unverified"
 )
 
-// OperationKind is whether an Operation reads or writes device state.
+// OperationKind says whether an operation reads or writes.
 type OperationKind string
 
-// OperationKind values, mirroring Python's OperationKind enum.
+// The kinds of operation.
 const (
-	OperationKindRead  OperationKind = "read"
+	// OperationKindRead is an operation that only reads.
+	OperationKindRead OperationKind = "read"
+	// OperationKindWrite is an operation that changes the switch.
 	OperationKindWrite OperationKind = "write"
 )
 
-// Operation is one facade operation, as exposed by *netgearswitch.Switch.
-// Name is the operation's Python-derived snake_case identifier (e.g.
-// "get_ports"), NOT the Go facade method name (e.g. GetPorts) -- see this
-// plan's "Deliberate divergences" note 3 for why: it keeps this table a
-// stable doc/lookup key independent of Go naming, and keeps the golden-
-// fixture cross-check (capabilities/matrix_parity_test.go) a trivial exact
-// string match against the pinned Python's own Operation.name values.
+// Operation is one read or write operation of the root package's Switch.
 type Operation struct {
-	Name    string
-	Kind    OperationKind
+	// Name is the operation's name in snake case, such as "get_ports" for
+	// Switch.GetPorts.
+	Name string
+	// Kind says whether it reads or writes.
+	Kind OperationKind
+	// Summary is a short description.
 	Summary string
-	// Backends restricts which backends can EVER serve this operation,
-	// for the few that bypass normal per-model backend membership
-	// (nsdp_device is NSDP-only; certificate upload is HTTP or CLI-over-SCP).
-	// nil means "any backend the model has". A non-nil Backends is always
-	// non-empty in practice -- treat nil and non-nil-empty as the same
-	// "unrestricted" state only via the nil check, never len() == 0, since
-	// this codebase never constructs the latter.
+	// Backends lists the only backends that can ever serve the operation, such
+	// as NSDP alone for "nsdp_device". Nil means there is no such limit.
 	Backends []model.Backend
 }
 
 var cliBackends = []model.Backend{model.BackendSSH, model.BackendTelnet, model.BackendConsole}
 
-// ReadOperations are the 14 read-kind operations, in the pinned Python
-// source's exact order (capabilities.py:114-186).
+// ReadOperations lists the operations that read. Treat it as read-only.
 var ReadOperations = []Operation{
 	{Name: "get_ports", Kind: OperationKindRead, Summary: "Per-port link/admin status"},
 	{Name: "get_stats", Kind: OperationKindRead, Summary: "Per-port octet/packet counters"},
@@ -107,9 +96,7 @@ var ReadOperations = []Operation{
 	{Name: "nsdp_device", Kind: OperationKindRead, Summary: "Full NSDP device record", Backends: []model.Backend{model.BackendNSDP}},
 }
 
-// WriteOperations are the 19 write-kind operations, in the pinned Python
-// source's exact order (capabilities.py:188-372). save_config is not in Python
-// main yet; it is placed where Python PR #35 puts it.
+// WriteOperations lists the operations that write. Treat it as read-only.
 var WriteOperations = []Operation{
 	{Name: "set_port_enabled", Kind: OperationKindWrite, Summary: "Bring a port up or down"},
 	{Name: "set_poe", Kind: OperationKindWrite, Summary: "Enable or disable PoE on a port"},
@@ -170,8 +157,7 @@ var WriteOperations = []Operation{
 	{Name: "upload_certificate_scp", Kind: OperationKindWrite, Summary: "Deploy an HTTPS certificate via FASTPATH copy scp://", Backends: cliBackends},
 }
 
-// Operations is ReadOperations followed by WriteOperations, 34 entries
-// total, mirroring Python's OPERATIONS = READ_OPERATIONS + WRITE_OPERATIONS.
+// Operations lists the reads, then the writes. Treat it as read-only.
 var Operations = append(append([]Operation{}, ReadOperations...), WriteOperations...)
 
 var byName = func() map[string]Operation {
@@ -182,15 +168,12 @@ var byName = func() map[string]Operation {
 	return m
 }()
 
-// ErrUnknownOperation is wrapped by OperationByName's error on a miss; match
-// with errors.Is.
+// ErrUnknownOperation is wrapped by the error for an operation name that does
+// not exist.
 var ErrUnknownOperation = errors.New("unknown operation")
 
-// OperationByName looks an Operation up by its facade method name (e.g.
-// "get_ports"), mirroring Python's operation(name). On a miss it returns an
-// error wrapping ErrUnknownOperation, matching model.GetModel's own
-// lookup-miss convention (fmt.Errorf("%s: %w", key, Err...)) rather than
-// Python's KeyError.
+// OperationByName returns the operation with the given name, such as
+// "get_ports". An unknown name returns an error wrapping [ErrUnknownOperation].
 func OperationByName(name string) (Operation, error) {
 	op, ok := byName[name]
 	if !ok {
@@ -199,23 +182,22 @@ func OperationByName(name string) (Operation, error) {
 	return op, nil
 }
 
-// Capability is the verdict for one (model, backend, operation) triple,
-// mirroring Python's frozen Capability dataclass. Not ==-comparable (see
-// this plan's "Deliberate divergences" note 4) because Operation.Backends is
-// a slice; use reflect.DeepEqual in tests that compare two Capability values.
+// Capability is the verdict on one model, backend and operation, with the
+// reason. It cannot be compared with ==.
 type Capability struct {
-	ModelKey  string
-	Backend   model.Backend
+	// ModelKey is the registry key of the model.
+	ModelKey string
+	// Backend is the backend asked about.
+	Backend model.Backend
+	// Operation is the operation asked about.
 	Operation Operation
-	Support   Support
-	// Reason is empty when Support == SupportSupported; otherwise the
-	// reason, phrased the way the corresponding reader/writer phrases its
-	// own refusal (see this plan's "Deliberate divergences" note 2 for why
-	// this text is NOT byte-identical to Python's).
+	// Support is the verdict.
+	Support Support
+	// Reason says why the operation is not supported. It is empty when it is.
 	Reason string
 }
 
-// Supported reports whether c.Support == SupportSupported.
+// Supported reports whether the verdict is [SupportSupported].
 func (c Capability) Supported() bool {
 	return c.Support == SupportSupported
 }

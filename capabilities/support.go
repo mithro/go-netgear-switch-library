@@ -35,8 +35,8 @@ var backendOrder = []model.Backend{
 	model.BackendSSH, model.BackendTelnet, model.BackendConsole,
 }
 
-// BackendsFor returns m's backends in the facade's default-preference
-// order, mirroring Python's backends_for.
+// BackendsFor returns the backends m speaks, in the order a Switch prefers
+// them. The first is the model's default.
 func BackendsFor(m *model.SwitchModel) []model.Backend {
 	out := make([]model.Backend, 0, len(backendOrder))
 	for _, b := range backendOrder {
@@ -75,11 +75,8 @@ func sortedBackendNames(backends []model.Backend) string {
 	return strings.Join(names, ", ")
 }
 
-// For is the verdict for one (model, backend, operation) triple, mirroring
-// Python's support(). Never errors: m and op are already-resolved concrete
-// values, so there is nothing left to look up that can fail -- unlike
-// Python's support(), which accepts raw string keys and can raise. Use
-// ForKey for the string-based entry point.
+// For returns the verdict on one operation of m over backend. It cannot fail; a
+// backend that m does not have gives [SupportNoBackend].
 func For(m *model.SwitchModel, backend model.Backend, op Operation) Capability {
 	if !m.HasBackend(backend) {
 		reason := fmt.Sprintf("model %q has no %s backend (it has: %s)", m.Key, backend, sortedBackendNames(m.Backends))
@@ -123,9 +120,9 @@ func For(m *model.SwitchModel, backend model.Backend, op Operation) Capability {
 	return Capability{ModelKey: m.Key, Backend: backend, Operation: op, Support: support, Reason: reason}
 }
 
-// ForKey is For's string-keyed convenience entry point, mirroring Python's
-// support() accepting a model key or an Operation name interchangeably.
-// Unlike For, ForKey can fail (an unknown model key or operation name).
+// ForKey is [For] with the model and operation given by name. An unknown model
+// returns an error wrapping model.ErrUnknownModel, and an unknown operation one
+// wrapping [ErrUnknownOperation].
 func ForKey(modelKey string, backend model.Backend, opName string) (Capability, error) {
 	m, err := model.GetModel(modelKey)
 	if err != nil {
@@ -138,11 +135,10 @@ func ForKey(modelKey string, backend model.Backend, opName string) (Capability, 
 	return For(m, backend, op), nil
 }
 
-// Matrix returns every verdict for modelKeys x their backends x operations.
-// modelKeys == nil defaults to every registered model (model.Models()'s
-// canonical order); operations == nil defaults to Operations (all 34). Only
-// backends a model actually has are included (via BackendsFor), so the
-// result never carries a SupportNoBackend row. Mirrors Python's matrix().
+// Matrix returns the verdict for each combination of model, backend and
+// operation. Nil modelKeys means every model and nil operations every
+// operation. Only backends that a model has are included. An unknown model
+// returns an error wrapping model.ErrUnknownModel.
 func Matrix(modelKeys []string, operations []Operation) ([]Capability, error) {
 	keys := modelKeys
 	if keys == nil {
@@ -169,10 +165,9 @@ func Matrix(modelKeys []string, operations []Operation) ([]Capability, error) {
 	return out, nil
 }
 
-// RequireSupported returns an error wrapping model.ErrUnsupportedCapability
-// unless backend serves the named operation on m. It is for a caller that
-// wants the refusal before doing other work on that backend, such as a lookup
-// that would ask for a credential.
+// RequireSupported returns nil if m supports the operation over backend, and
+// otherwise an error wrapping model.ErrUnsupportedCapability that says why. Use
+// it to refuse early, before asking for a password.
 func RequireSupported(m *model.SwitchModel, backend model.Backend, opName string) error {
 	c, err := ForKey(m.Key, backend, opName)
 	if err != nil {
