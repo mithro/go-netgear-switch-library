@@ -760,13 +760,37 @@ need:
 
 Not excluded in Go: if the switch prints a line break inside a name, which nobody has
 tried, a neighbour can copy the whole prompt line. A read that ends just there gives a
-list that is too short, without an error; the next command on that session fails. Without
-an echo, a write that needs no mode first, such as `write memory`, is protected less.
+list that is too short, without an error. What is left of it then stands before the echo
+of the next command, which usually fails for that. It does not if the name also copies
+that command and an answer to it. That is why Go looks before each write on an older
+session, after a command of its own, whether anything still comes within 0.2 s. If so, it
+takes a new session. Text that comes later than that, or in the middle of a write, is not
+caught by this.
+
+A switch that echoes nothing gives Go much less to go by. An answer then is whatever comes
+before the next prompt, so one left over is taken for the next command's. Only these
+checks remain: the 0.2 s of silence, the prompt with a mode after `configure` and `vlan
+database`, the text that `write memory` must print, and what a parser notices in a table.
+
+Whatever a switch prints before the "(" of its prompt, other than one `*` or `!`, is not
+known to Go. If it is there from the start, the login fails with an error that quotes what
+came. If it appears later, the command that it follows times out, and if that was a write,
+the error says that its outcome is not known.
+
+If the echo of a `show` command is not recognised, but its answer ends in the exact prompt
+and nothing more comes for a second, Go takes it, unless there is another prompt in it or
+the echo of an earlier command. A long command could be drawn again at column 80. A write
+fails then, with an unknown outcome.
 
 Measured: the whole prompt of the S3300, that it is not cut at 25 characters, and that
 the command stands right after it. Not captured: the echo itself on any model, how a long
-command is broken, the prompt after `hostname`, and the words for the VLAN and interface
-modes. So Go finds out about the echo in each session and accepts any mode in brackets.
+command is broken, the prompt after `hostname`, a mark for unsaved changes before the
+prompt, and the words for the VLAN and interface modes. So Go finds out about the echo in
+each session, and accepts any mode in brackets and a mark that comes and goes. The 0.2 s
+and the second are chosen, not measured.
+
+Go hangs up without `logout`, as Python does. A switch may ask about unsaved changes at a
+`logout`, and nobody has recorded what it does when the connection just ends.
 
 ## Numbers out of range (December 2026)
 

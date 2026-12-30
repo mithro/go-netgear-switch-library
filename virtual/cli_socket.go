@@ -48,6 +48,10 @@ import (
 func cliPrompt(face *CliFace, modelKey string) string {
 	face.state.LockState()
 	shell, hostname := face.state.Shell, face.state.Hostname
+	mark := shell.PromptMark
+	if mark != "" && shell.MarkOnlyUnsaved && !face.state.Unsaved() {
+		mark = ""
+	}
 	face.state.UnlockState()
 	name := modelKey
 	if shell.PromptName != "" {
@@ -59,6 +63,11 @@ func cliPrompt(face *CliFace, modelKey string) string {
 	if n := shell.PromptNameLength; n > 0 && len(name) > n {
 		name = name[:n]
 	}
+	return mark + cliPlainPrompt(face, name)
+}
+
+// cliPlainPrompt is the prompt without a mark.
+func cliPlainPrompt(face *CliFace, name string) string {
 	switch face.Mode() {
 	case cliModeConfig:
 		return "(" + name + ") (Config)#"
@@ -84,6 +93,14 @@ type ShellSim struct {
 	NoEcho bool
 	// PromptName is the name in the prompt instead of the model key.
 	PromptName string
+	// PromptMark stands before the prompt, such as "*" or "!". Some FASTPATH firmware is
+	// said to mark unsaved changes so. Not captured.
+	PromptMark string
+	// MarkOnlyUnsaved leaves the mark out while there are no unsaved changes.
+	MarkOnlyUnsaved bool
+	// LogAtLogin is printed after the prompt that follows "enable", as a log line on a
+	// console can be. Not captured.
+	LogAtLogin string
 	// PromptIsHostname makes it the host name, so that "hostname" changes the prompt at
 	// once. Not captured.
 	PromptIsHostname bool
@@ -166,7 +183,11 @@ func cliServe(ctx context.Context, w io.Writer, in *cliInput, face *CliFace, mod
 				return
 			}
 		}
-		if !write(cliPrompt(face, modelKey)) {
+		prompt := cliPrompt(face, modelKey)
+		if command == "enable" {
+			prompt += shell.LogAtLogin
+		}
+		if !write(prompt) {
 			return
 		}
 		if err != nil {

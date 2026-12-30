@@ -274,3 +274,62 @@ func TestHostnameInThePrompt(t *testing.T) {
 		}
 	})
 }
+
+// Some firmware is said to mark unsaved changes before the prompt.
+func TestMarkBeforeThePrompt(t *testing.T) {
+	eachShell(t, func(t *testing.T, how delivery, shell ShellSim) {
+		for _, mark := range []string{"*", "!", "* "} {
+			for _, when := range []string{"always", "at login, until saved", "after the first change"} {
+				st := SeedGSM7252PS()
+				st.Shell = shell
+				st.Shell.PromptMark, st.Shell.MarkOnlyUnsaved = mark, when != "always"
+				if when == "after the first change" {
+					st.saveNow()
+				}
+				driver := slicedShell(t, st, how)
+				m, err := model.GetModel("gsm7252ps")
+				if err != nil {
+					t.Fatal(err)
+				}
+				writer, err := fastpath.NewWriter(driver, m)
+				if err != nil {
+					t.Fatal(err)
+				}
+				for _, vlan := range []int{3998, 3999} {
+					if err := writer.CreateVLAN(context.Background(), vlan, "new"); err != nil || st.Vlans[vlan] == nil {
+						t.Errorf("%q %s: creating VLAN %d: %v", mark, when, vlan, err)
+					}
+				}
+				inStep(t, driver, mark)
+				if _, err := driver.RunWriteMemory(context.Background(), "write memory", true); err != nil {
+					t.Errorf("%q %s: saving: %v", mark, when, err)
+				}
+				inStep(t, driver, mark+" saved")
+			}
+		}
+	})
+}
+
+// On a console a log line can come at any time.
+func TestLogLineAtLogin(t *testing.T) {
+	eachShell(t, func(t *testing.T, how delivery, shell ShellSim) {
+		for _, line := range []string{"\r\n<189> Link up: 1/0/7\r\n", "<189> Link up: 1/0/7\r\n"} {
+			st := SeedGSM7252PS()
+			st.Shell = shell
+			st.Shell.LogAtLogin = line
+			inStep(t, slicedShell(t, st, how), line)
+		}
+	})
+}
+
+// A banner can hold the exact prompt too.
+func TestBannerWithTheExactPrompt(t *testing.T) {
+	eachShell(t, func(t *testing.T, how delivery, shell ShellSim) {
+		for _, banner := range []string{"(gsm7252ps) >\r\n", "(gsm7252ps) >\r\n(gsm7252ps) >\r\n"} {
+			st := SeedGSM7252PS()
+			st.Shell = shell
+			st.Shell.Banner = banner
+			inStep(t, slicedShell(t, st, how), banner)
+		}
+	})
+}

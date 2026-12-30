@@ -106,6 +106,8 @@ func TestPromptRE(t *testing.T) {
 		"(GSM7252PS) (Config-if-1/0/7)#",
 		"(name (with) brackets) #",
 		"(two words) (Interface 1/0/1) #",
+		"*(GSM7252PS) #",
+		"! (GSM7252PS) (Config)#",
 	}
 	for _, s := range matches {
 		if !promptRE.MatchString(s) {
@@ -119,6 +121,7 @@ func TestPromptRE(t *testing.T) {
 		"Password:",
 		"1/0/3 x) #",
 		"x (y) #",
+		"**(y) #",
 		"junk\r\n(M4300-24X) #", // it is compared with the last line alone
 	}
 	for _, s := range nonMatches {

@@ -140,7 +140,7 @@ func (d *ShellDriver) RunReload(ctx context.Context, command string) error {
 	}
 	chunk := make([]byte, recvChunkSize)
 	for range maxReads {
-		n, err := d.transport.Read(chunk)
+		n, err := d.read(chunk)
 		if n == 0 {
 			silent := err == nil || errors.Is(err, os.ErrDeadlineExceeded)
 			question := pendingLine(text)

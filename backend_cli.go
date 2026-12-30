@@ -227,8 +227,8 @@ func (s *Switch) cliSession(kind cliTransportKind) (fastpath.Session, error) {
 // A session this Switch opened may have died since it was last used. A read is
 // then done once more on a new one, unless its host key changed. A write is not:
 // the switch may have acted on the command that failed. So a write first checks an
-// old session with the command that ended its login, and replaces it before sending
-// anything.
+// old session with the command that ended its login, and that nothing more comes after
+// the answer, and replaces it before sending anything.
 //
 // A session that gave a wrong answer ([fastpath.ErrCliWrongAnswer]) may be one
 // answer behind, so it is closed and the next operation gets a new one. A read is
@@ -268,10 +268,13 @@ func (s *Switch) runCLI(ctx context.Context, backend model.Backend, write bool, 
 		// Only a session that is dead or out of step matters here. Run has dropped a dead
 		// one. But if its host key changed, a new session would hide that.
 		_, err = session.Run(ctx, spec.PagingOffCmd)
+		if err == nil {
+			err = session.checkQuiet()
+		}
 		switch {
 		case errors.Is(err, model.ErrIdentityMismatch):
 			return fmt.Errorf("%w: %w", fastpath.ErrNothingChanged, err)
-		case errors.Is(err, fastpath.ErrCliWrongAnswer):
+		case errors.Is(err, fastpath.ErrCliWrongAnswer), errors.Is(err, fastpath.ErrCliTransport):
 			session.drop()
 		}
 	}
@@ -530,6 +533,16 @@ func (l *lazyCLISession) resolve(ctx context.Context) (fastpath.Session, error) 
 	}
 	l.session, l.sent = s, true
 	return s, nil
+}
+
+// checkQuiet is [fastpath.ShellDriver.CheckQuiet], for a session that has it.
+func (l *lazyCLISession) checkQuiet() error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if driver, ok := l.session.(interface{ CheckQuiet() error }); ok {
+		return driver.CheckQuiet()
+	}
+	return nil
 }
 
 // drop closes the session. The next command opens another.

@@ -18,14 +18,18 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"regexp"
+	"slices"
 	"strings"
+	"time"
 )
 
 // promptRE matches a line that is a prompt, by its look: "(name) #", "(name) >",
 // "(name) (Config)#". The first group is the part with the name, which can contain
-// brackets and spaces.
-var promptRE = regexp.MustCompile(`^(\(.+?\)) ?(?:\([^()]*\) ?)*[#>]$`)
+// brackets and spaces. A "*" or "!" before it is said to mark unsaved changes on some
+// firmware; no capture has one. It may come and go within a session.
+var promptRE = regexp.MustCompile(`^[*!]? ?(\(.+?\)) ?(?:\([^()]*\) ?)*[#>]$`)
 
 // promptLikeRE matches anything at the end of text that could be taken for a prompt.
 var promptLikeRE = regexp.MustCompile(`\)\s*(?:\([^)]*\)\s*)?[#>]\s*$`)
@@ -43,7 +47,7 @@ type shell struct {
 // learn adds a name to those that the prompt may have.
 func (s *shell) learn(name string) {
 	s.names = append(s.names, regexp.QuoteMeta(name))
-	s.prompt = regexp.MustCompile(`^(?:` + strings.Join(s.names, "|") + `) ?(?:\([^()]*\) ?)*[#>]$`)
+	s.prompt = regexp.MustCompile(`^[*!]? ?(?:` + strings.Join(s.names, "|") + `) ?(?:\([^()]*\) ?)*[#>]$`)
 }
 
 func (s *shell) isPrompt(line string) bool {
@@ -162,6 +166,38 @@ func (s *shell) answer(text, command string) (body string, done bool, err error)
 	return strings.Trim(body, "\n"), true, nil
 }
 
+// isUnclear reports whether text ends in the prompt and has something before it, but no
+// echo of command: that of a long command may have been drawn again, or an earlier answer
+// came late.
+func (s *shell) isUnclear(text, command string) bool {
+	if !s.echoes || !s.atPrompt(text) || plainLine(text[:strings.LastIndexByte(text, '\n')+1]) == "" {
+		return false
+	}
+	_, _, found := typed(text, command)
+	return !found
+}
+
+// judge decides about an answer that isUnclear when nothing more came. That of a "show"
+// command is taken, unless there is another prompt in it, or the echo of an earlier
+// command. The rest of the line in which the command was typed is its echo.
+func (s *shell) judge(text, command string, earlier []string) (string, error) {
+	came := "in place of the command the switch repeated " + quoteStart(text)
+	if !strings.HasPrefix(command, "show ") {
+		return "", fmt.Errorf("%w: %q was sent, but %s, so whether it was carried out is not known; %s", ErrCliTransport, HideSCPPassword(command), came, howToReport)
+	}
+	first, rest, _ := strings.Cut(text, "\n")
+	body := rest[:strings.LastIndexByte(rest, '\n')+1]
+	if plainLine(first) == "" {
+		body = text[:strings.LastIndexByte(text, '\n')+1]
+	}
+	old := func(command string) bool { _, _, found := typed(text, command); return found }
+	if s.hasPrompt(body) || slices.ContainsFunc(earlier, old) {
+		return "", errOutOfStep(command, came+"; if that is only another form of the command, "+howToReport)
+	}
+	body = strings.ReplaceAll(strings.ReplaceAll(body, "\r\n", "\n"), "\r", "\n")
+	return strings.Trim(body, "\n"), nil
+}
+
 func errStale(command string) error {
 	return errOutOfStep(command, "the switch was still answering an earlier command")
 }
@@ -170,14 +206,125 @@ func errOutOfStep(command, why string) error {
 	return fmt.Errorf("%w: %q: %s; the command was sent, but do not trust this session", ErrCliWrongAnswer, HideSCPPassword(command), why)
 }
 
+// quietTime is how long nothing may come before a session counts as in step, and
+// unclearTime how long before an answer that cannot be told for sure is judged. Both are
+// chosen, not measured.
+const (
+	quietTime   = 200 * time.Millisecond
+	unclearTime = time.Second
+)
+
+// howToReport ends the errors about a prompt or echo that this package does not know.
+const howToReport = "please report this to github.com/mithro/go-netgear-switch-library with a copy of a session typed by hand, for example from the program \"script\": the login, enable, terminal length 0 and one show command, without the passwords"
+
+// received is what one read of the transport gave.
+type received struct {
+	data []byte
+	err  error
+}
+
+// startRead makes sure that a read of the transport is under way. It may outlast the
+// command, and then the next one gets what it finds.
+func (d *ShellDriver) startRead() {
+	if d.pending != nil {
+		return
+	}
+	pending := make(chan received, 1)
+	d.pending = pending
+	go func() {
+		buf := make([]byte, recvChunkSize)
+		n, err := d.transport.Read(buf)
+		pending <- received{buf[:n], err}
+	}()
+}
+
+// read is Read of the transport.
+func (d *ShellDriver) read(p []byte) (int, error) {
+	for d.pending != nil {
+		got := <-d.pending
+		d.pending = nil
+		if len(got.data) > 0 || !errors.Is(got.err, os.ErrDeadlineExceeded) {
+			return copy(p, got.data), got.err // both have recvChunkSize
+		}
+		// That time began before this command, so it says nothing.
+	}
+	return d.transport.Read(p)
+}
+
+// readWithin is read, but gives up after limit, and then silent is true. So it is if the
+// transport says that nothing more is coming.
+func (d *ShellDriver) readWithin(p []byte, limit time.Duration) (n int, silent bool, err error) {
+	d.startRead()
+	timer := time.NewTimer(limit)
+	defer timer.Stop()
+	select {
+	case got := <-d.pending:
+		d.pending = nil
+		if len(got.data) == 0 && (got.err == nil || errors.Is(got.err, io.EOF) || errors.Is(got.err, os.ErrDeadlineExceeded)) {
+			return 0, true, nil
+		}
+		return copy(p, got.data), false, got.err
+	case <-timer.C:
+		return 0, true, nil
+	}
+}
+
+// unread returns what still comes until nothing does for quietTime.
+func (d *ShellDriver) unread() (string, error) {
+	var all strings.Builder
+	chunk := make([]byte, recvChunkSize)
+	for range maxReads {
+		n, silent, err := d.readWithin(chunk, quietTime)
+		all.WriteString(decodeLatin1(chunk[:n]))
+		if silent || err != nil {
+			return all.String(), err
+		}
+	}
+	return all.String(), nil
+}
+
+// CheckQuiet returns an error wrapping [ErrCliWrongAnswer] if the switch still sends
+// something although the last command has its answer. The session is then out of step, or
+// something else writes to it, and the driver takes no more commands. It takes 0.2 s.
+//
+// A text that others chose can hold copies of the prompt and of whole commands with their
+// answers. Use this before a command that changes something, so that such a copy cannot
+// answer for it.
+func (d *ShellDriver) CheckQuiet() error {
+	text, err := d.unread()
+	if err != nil {
+		d.waiting = true
+		return fmt.Errorf("%w: read failed: %w", ErrCliTransport, err)
+	}
+	if text != "" {
+		d.waiting = true
+		return fmt.Errorf("%w: nothing was asked, but the switch sent %s", ErrCliWrongAnswer, quoteStart(text))
+	}
+	return nil
+}
+
+// errUnclear is returned by readOn if nothing more came after a text that is unclear.
+var errUnclear = errors.New("nothing more came")
+
 // readOn reads until done accepts what came so far, beginning with text. It returns an
-// error wrapping [ErrCliTransport] if the stream ends first, with the text so far.
-func (d *ShellDriver) readOn(text string, done func(text string) (bool, error)) (string, error) {
+// error wrapping [ErrCliTransport] if the stream ends first, with the text so far. If
+// unclear, which may be nil, is true for the text and nothing more comes for
+// unclearTime, it returns errUnclear.
+func (d *ShellDriver) readOn(text string, done func(text string) (bool, error), unclear func(text string) bool) (string, error) {
 	var all strings.Builder
 	all.WriteString(text)
 	chunk := make([]byte, recvChunkSize)
 	for range maxReads {
-		n, err := d.transport.Read(chunk)
+		var n int
+		var err error
+		if unclear != nil && unclear(text) {
+			var silent bool
+			if n, silent, err = d.readWithin(chunk, unclearTime); silent {
+				return text, errUnclear
+			}
+		} else {
+			n, err = d.read(chunk)
+		}
 		if n > 0 {
 			all.WriteString(decodeLatin1(chunk[:n]))
 			text = all.String()
@@ -194,11 +341,62 @@ func (d *ShellDriver) readOn(text string, done func(text string) (bool, error)) 
 	return text, fmt.Errorf("%w: no CLI prompt seen before end of stream", ErrCliTransport)
 }
 
+// readPrompt reads until something that looks like a prompt comes after from, or the
+// question for a password. command is what was sent. A log line may follow the prompt at
+// once, so then it waits a little.
+func (d *ShellDriver) readPrompt(all string, from int, command string) (string, error) {
+	all, err := d.readOn(all, func(text string) (bool, error) {
+		return promptRE.MatchString(pendingLine(text[from:])) || command != "" && passwordRE.MatchString(text[from:]), nil
+	}, promptBeforeLog(from, command))
+	if errors.Is(err, errUnclear) {
+		return all, nil
+	}
+	return all, err
+}
+
+// promptStartRE matches a prompt with anything after it.
+var promptStartRE = regexp.MustCompile(`^[*!]? ?\(.+?\) ?(?:\([^()]*\) ?)*[#>]`)
+
+// promptBeforeLog says whether something that looks like a prompt came after from, with a
+// log line after it, on the same line or the next, and not the echo of command. Only the
+// end of the text is looked at, or a switch that keeps sending would make this slow.
+func promptBeforeLog(from int, command string) func(text string) bool {
+	const most = 2000
+	return func(text string) bool {
+		for line := range strings.Lines(text[max(from, len(text)-most):]) {
+			line = plainLine(line)
+			if prompt := promptStartRE.FindString(line); prompt != "" && (command == "" || strings.TrimSpace(line[len(prompt):]) != command) {
+				return true
+			}
+		}
+		return false
+	}
+}
+
+// withoutLog is text up to the end of the last prompt that starts a line.
+func withoutLog(text string) string {
+	for start := len(text); start > 0; {
+		start = strings.LastIndexByte(text[:max(0, start-1)], '\n') + 1
+		line, _, _ := strings.Cut(text[start:], "\n")
+		if at := promptStartRE.FindStringIndex(line); at != nil {
+			return text[:start+at[1]]
+		}
+	}
+	return text
+}
+
 // learnPrompt is done for the answer to the last command of Setup. all is what came since
 // the login, and last what came since that command.
 func (d *ShellDriver) learnPrompt(all, last string) bool {
+	nameBefore := func(text string) []string { return promptRE.FindStringSubmatch(pendingLine(text)) }
 	if before, after, found := typed(all, d.cfg.PagingOffCmd); found {
-		if name := promptRE.FindStringSubmatch(pendingLine(before)); name != nil {
+		name := nameBefore(before)
+		if name == nil { // a log line came between
+			if start, _, ok := typed(all, d.cfg.EnableCmd); ok {
+				name = nameBefore(start)
+			}
+		}
+		if name != nil {
 			sh := shell{echoes: true}
 			if sh.learn(name[1]); sh.atPrompt(all[after:]) {
 				d.shell = sh
@@ -207,21 +405,35 @@ func (d *ShellDriver) learnPrompt(all, last string) bool {
 			return false
 		}
 	}
-	if before, _, found := typed(all, d.cfg.EnableCmd); found && promptRE.MatchString(pendingLine(before)) {
-		return false // this switch echoes, so what is there answers something else
-	}
-	name := promptRE.FindStringSubmatch(pendingLine(last))
+	name := nameBefore(last)
 	if name == nil {
 		return false
 	}
-	// Without an echo only the number of prompts tells: after the login, after "enable"
-	// and now. A banner that looks like a prompt has another name.
+	// Without an echo that is known, only the number of prompts tells: after the login,
+	// after "enable" and now. A banner that looks like a prompt has another name.
 	if strings.Count(plainLine(all), name[1]) < 3 {
 		return false
 	}
 	d.shell = shell{}
 	d.shell.learn(name[1])
 	return true
+}
+
+// settle ends Setup: it reads what else comes, and learns again if that was the end of
+// the answer. A log line does no harm.
+func (d *ShellDriver) settle(all string, from int) (string, error) {
+	more, err := d.unread()
+	if err != nil {
+		return all, fmt.Errorf("%w: read failed: %w", ErrCliTransport, err)
+	}
+	all += more
+	if more == "" || !(&shell{}).hasPrompt(more) {
+		return all, nil
+	}
+	if cut := withoutLog(all); len(cut) >= from && d.learnPrompt(cut, cut[from:]) {
+		return all, nil
+	}
+	return all, fmt.Errorf("%w: the switch went on after its last prompt", ErrCliTransport)
 }
 
 // inAMode reports whether the prompt at the end of text names a mode: "(name) (Config)#".

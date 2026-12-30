@@ -991,3 +991,71 @@ func TestReadOnASessionOutOfStepIsRepeatedOnce(t *testing.T) {
 		}
 	}
 }
+
+// turningSession gives a wrong answer to the command that starts with at.
+type turningSession struct {
+	fastpath.Session
+	at     string
+	noise  error // what CheckQuiet returns
+	sent   []string
+	closed bool
+}
+
+func (s *turningSession) Run(ctx context.Context, command string) (string, error) {
+	s.sent = append(s.sent, command)
+	out, err := s.Session.Run(ctx, command)
+	if s.at != "" && strings.HasPrefix(command, s.at) {
+		return "", fmt.Errorf("%w: late", fastpath.ErrCliWrongAnswer)
+	}
+	return out, err
+}
+func (s *turningSession) CheckQuiet() error { return s.noise }
+func (s *turningSession) Close() error      { s.closed = true; return nil }
+
+func switchWithTurningSessions(t *testing.T) (*Switch, *[]*turningSession) {
+	t.Helper()
+	vsw, err := virtual.NewVirtualSwitch("gsm7252ps")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sw := newCLISwitch(t, "gsm7252ps", WithBackend(model.BackendSSH))
+	opened := &[]*turningSession{}
+	sw.openCLISession = func(context.Context, *Switch, cliTransportKind) (fastpath.Session, error) {
+		face, err := vsw.CliSession()
+		*opened = append(*opened, &turningSession{Session: face})
+		return (*opened)[len(*opened)-1], err
+	}
+	if _, err := sw.GetPorts(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	return sw, opened
+}
+
+// An old session passes the check and goes wrong in the middle of the write.
+func TestWriteThatGoesWrongOnAnOldSessionIsNotRepeated(t *testing.T) {
+	sw, opened := switchWithTurningSessions(t)
+	(*opened)[0].at = "vlan 3000"
+	err := sw.CreateVlan(t.Context(), 3000, "new", Write{})
+	if !errors.Is(err, ErrCliWrongAnswer) || !strings.Contains(err.Error(), "the change may have been made") {
+		t.Errorf("CreateVlan: %v", err)
+	}
+	if len(*opened) != 1 || !(*opened)[0].closed {
+		t.Errorf("%d sessions, want one, closed", len(*opened))
+	}
+}
+
+// Text that comes unasked before a write costs only the session.
+func TestNoisySessionIsReplacedBeforeAWrite(t *testing.T) {
+	for _, noise := range []error{fastpath.ErrCliWrongAnswer, fastpath.ErrCliTransport} {
+		sw, opened := switchWithTurningSessions(t)
+		first := (*opened)[0]
+		first.noise = noise
+		before := len(first.sent)
+		if err := sw.CreateVlan(t.Context(), 3000, "new", Write{}); err != nil {
+			t.Errorf("%v: CreateVlan: %v", noise, err)
+		}
+		if len(*opened) != 2 || !first.closed || len(first.sent) != before+1 {
+			t.Errorf("%v: %d sessions, the first was sent %q", noise, len(*opened), first.sent[before:])
+		}
+	}
+}
