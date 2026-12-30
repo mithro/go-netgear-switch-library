@@ -813,7 +813,8 @@ func latin1(bytes string) string {
 }
 
 // RunSCPCopy records a `copy <source> <dest>` command in State.ScpCertDeploy
-// and reports success. Nothing is transferred and the password is ignored.
+// and reports success. The HTTPS server then presents the file, see State.ScpFiles.
+// The password is ignored.
 // While the switch's HTTPS service is on, or if the command is malformed, it
 // returns an error wrapping [fastpath.ErrCliCommandRejected]. It takes the
 // State lock.
@@ -835,6 +836,13 @@ func (f *CliFace) RunSCPCopy(ctx context.Context, command, _ string) (string, er
 	d := f.deploy()
 	d.Commands = append(d.Commands, trimmed)
 	d.Copies = append(d.Copies, ScpCopy{Source: source, Dest: dest})
+	if dest == "nvram:sslpem-server" {
+		if file, ok := f.state.ScpFiles[source]; ok {
+			f.state.installCertificate(file, file)
+		} else if made, err := selfSigned("copied by SCP"); err == nil {
+			f.state.webCertificate = made
+		}
+	}
 	return fmt.Sprintf("Data transfer complete. bytes transferred to %s", dest), nil
 }
 
