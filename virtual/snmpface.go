@@ -430,6 +430,12 @@ func toWireValue(snmpType, value string) (any, gosnmp.Asn1BER) {
 			panic(fmt.Sprintf("virtual: toWireValue: Counter64 value %q not a uint64", value))
 		}
 		return n, gosnmp.Counter64
+	case "TimeTicks":
+		n, err := strconv.ParseUint(value, 10, 32)
+		if err != nil {
+			panic(fmt.Sprintf("virtual: toWireValue: TimeTicks value %q not a uint32", value))
+		}
+		return uint32(n), gosnmp.TimeTicks //nolint:gosec // bounds-checked by ParseUint(..., 32)
 	case "OCTETSTR":
 		return []byte(value), gosnmp.OctetString
 	case "IPADDR":

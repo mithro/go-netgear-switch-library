@@ -63,6 +63,20 @@ type Client interface {
 	Walk(ctx context.Context, baseOID string) ([]Row, error)
 }
 
+// BulkWalker is an optional extension of Client for a transport that lets the
+// caller choose the GETBULK max-repetitions of a walk. The event-log read uses
+// it when the client has it, and Client.Walk otherwise.
+type BulkWalker interface {
+	WalkBulk(ctx context.Context, baseOID string, maxRepetitions uint32) ([]Row, error)
+}
+
+func walkBulk(ctx context.Context, c Client, baseOID string, maxRepetitions uint32) ([]Row, error) {
+	if b, ok := c.(BulkWalker); ok {
+		return b.WalkBulk(ctx, baseOID, maxRepetitions)
+	}
+	return c.Walk(ctx, baseOID)
+}
+
 // SetVarbind represents one SNMP SET varbind: full numeric OID, value,
 // and net-snmp type letter (i/u/s/x/a).
 //

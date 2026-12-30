@@ -370,6 +370,8 @@ func SeedGSM7252PS() *State {
 		Collectors: []SyslogCollectorSim{{Host: "10.1.5.1", Port: 514, Severity: 6, Status: 1, Index: 1}},
 	}
 
+	s.EventLog = gsm7252psEventLog.clone()
+
 	return s
 }
 
@@ -609,6 +611,8 @@ func SeedGSM7228PS() *State {
 	// SyslogSim's own NewState default, to keep this measurement pinned
 	// rather than silently implicit.
 	s.Syslog = SyslogSim{AdminMode: 2, LocalPort: 514}
+
+	s.EventLog = s3300EventLog.clone()
 
 	return s
 }

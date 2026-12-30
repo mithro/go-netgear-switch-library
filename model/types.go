@@ -175,6 +175,13 @@ type PortStatus struct {
 	// decoding autoNegotiationAdminEnabled/speedAdmin/duplexAdminMode
 	// exactly as that page's own JS does for display.
 	SpeedConfig *PortSpeed `json:"speed_config"`
+	// OperStatus is the port's IF-MIB ifOperStatus as the agent reports it
+	// (RFC 2863): 1 up, 2 down, 3 testing, 4 unknown, 5 dormant, 6
+	// notPresent, 7 lowerLayerDown. LinkUp is OperStatus == 1; this keeps the
+	// states that are neither up nor down, which LinkUp folds into false. nil
+	// where the backend cannot tell: every backend but SNMP, and an SNMP
+	// agent with no ifOperStatus row for the port.
+	OperStatus *int `json:"oper_status"`
 }
 
 // PoEStatus is the Power-over-Ethernet state of a single port, mirroring

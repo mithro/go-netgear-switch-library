@@ -525,6 +525,11 @@ type State struct {
 	// collectors), not Go's struct zero value.
 	Syslog SyslogSim
 
+	// EventLog is the switch's own event log plus the sysUpTime it is read
+	// against. nil for a model with no capture of the table: it then serves
+	// neither, so the fake claims no more than the captures prove.
+	EventLog *EventLogSim
+
 	ModelName    string
 	Serial       string
 	Firmware     string
@@ -538,6 +543,13 @@ type State struct {
 	// is transient per-connection challenge state, so it lives on NsdpFace, not
 	// here (Snapshot copies logical switch state, not a serving session).
 	NsdpAuthV2 bool
+
+	// HTTPMaxSessions is how many web sessions a GS110EMX holds before it
+	// refuses a login. One client was seen to log in five times and be refused
+	// the sixth (14 Oct 2026, firmware 1.0.2.8). Other clients share the table
+	// and could not be ruled out, so five is the most ever seen held, not a
+	// proven ceiling.
+	HTTPMaxSessions int
 
 	SysDescr          string
 	SysObjectID       string
@@ -696,6 +708,7 @@ func NewState(modelKey string) *State {
 		Services:                  map[string]ServiceSim{},
 		Syslog:                    SyslogSim{AdminMode: 2, LocalPort: 514},
 		NsdpPassword:              "password",
+		HTTPMaxSessions:           5,
 		NsdpMac:                   [6]byte{0x28, 0xc6, 0x8e, 0x00, 0x00, 0x01},
 		NsdpPortMirroringSources:  map[int]bool{},
 		VlanMembershipLockedPorts: map[int]bool{},
@@ -762,6 +775,7 @@ func (s *State) Snapshot() *State {
 	s.PDUEgressWrites = map[int]bool{}
 	cp := &State{
 		ModelKey:                  s.ModelKey,
+		HTTPMaxSessions:           s.HTTPMaxSessions,
 		Ports:                     clonePortsMap(s.Ports),
 		Vlans:                     cloneVlansMap(s.Vlans),
 		Pvids:                     cloneIntIntMap(s.Pvids),
@@ -776,6 +790,7 @@ func (s *State) Snapshot() *State {
 		Users:                     cloneUsersSlice(s.Users),
 		Services:                  cloneServicesMap(s.Services),
 		Syslog:                    cloneSyslogSim(s.Syslog),
+		EventLog:                  s.EventLog.clone(),
 		ModelName:                 s.ModelName,
 		Serial:                    s.Serial,
 		Firmware:                  s.Firmware,
@@ -855,6 +870,7 @@ func (s *State) Restore(snap *State) {
 	s.Users = snap.Users
 	s.Services = snap.Services
 	s.Syslog = snap.Syslog
+	s.EventLog = snap.EventLog
 	s.ModelName = snap.ModelName
 	s.Serial = snap.Serial
 	s.Firmware = snap.Firmware

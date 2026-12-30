@@ -343,6 +343,20 @@ func (s *State) OIDMap() map[string]OIDEntry {
 		}
 	}
 
+	// The switch's own event log, with the sysUpTime it is read against. Only
+	// for a model with a captured table.
+	if v != nil && s.EventLog != nil {
+		log := s.EventLog
+		out[snmp.SysUpTime] = entry("TimeTicks", strconv.Itoa(log.UpTimeTicks))
+		out[v.EventLogTotal] = entry("INTEGER", strconv.Itoa(log.Total))
+		out[v.Base+".1.1.2.3.0"] = entry("INTEGER", strconv.Itoa(log.Unviewed))
+		for i, row := range log.Rows {
+			out[colKey(v.Base+".1.1.2.4.1.1", i)] = entry("INTEGER", strconv.Itoa(i))
+			out[colKey(v.EventLogTime, i)] = entry("OCTETSTR", row.TimeText)
+			out[colKey(v.EventLogMessage, i)] = entry("OCTETSTR", row.Message)
+		}
+	}
+
 	return out
 }
 

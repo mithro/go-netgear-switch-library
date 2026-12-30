@@ -156,7 +156,7 @@ func TestPortStatusMarshalJSON(t *testing.T) {
 		t.Fatalf("Marshal: %v", err)
 	}
 
-	want := `{"port":1,"name":"1/0/1","admin_enabled":true,"link_up":false,"speed_mbps":null,"description":null,"full_duplex":null,"flow_control":null,"speed_config":null}`
+	want := `{"port":1,"name":"1/0/1","admin_enabled":true,"link_up":false,"speed_mbps":null,"description":null,"full_duplex":null,"flow_control":null,"speed_config":null,"oper_status":null}`
 	if string(b) != want {
 		t.Errorf("got  %s\nwant %s", string(b), want)
 	}
@@ -182,7 +182,7 @@ func TestPortStatusSpeedConfigMarshalJSON(t *testing.T) {
 		t.Fatalf("Marshal: %v", err)
 	}
 
-	want := `{"port":2,"name":"1/0/2","admin_enabled":true,"link_up":true,"speed_mbps":100,"description":null,"full_duplex":true,"flow_control":false,"speed_config":{"autonegotiate":false,"speed_mbps":100,"full_duplex":true}}`
+	want := `{"port":2,"name":"1/0/2","admin_enabled":true,"link_up":true,"speed_mbps":100,"description":null,"full_duplex":true,"flow_control":false,"speed_config":{"autonegotiate":false,"speed_mbps":100,"full_duplex":true},"oper_status":null}`
 	if string(b) != want {
 		t.Errorf("got  %s\nwant %s", string(b), want)
 	}

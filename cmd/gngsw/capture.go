@@ -200,7 +200,7 @@ func newCaptureCmd(cc *cmdContext) *cobra.Command {
 		if err != nil {
 			return cc.libraryError(err)
 		}
-		defer func() { _ = sw.Close() }()
+		defer cc.closeSwitch(sw)
 
 		var walk rawWalkFunc
 		if !snapshotOnly {

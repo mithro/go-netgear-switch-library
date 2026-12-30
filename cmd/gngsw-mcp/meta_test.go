@@ -3,6 +3,10 @@ package main
 import (
 	"context"
 	"fmt"
+	"maps"
+	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -28,51 +32,36 @@ func TestListSwitchesTool_ViaInMemorySession(t *testing.T) {
 	}
 }
 
-// TestIdentifyTool_NarrowSignature proves identify's input schema is
-// EXACTLY {host, model, config, community} -- no switch/http_password/
-// nsdp_interface/backend fields exist at all, matching server.py's
-// narrower `identify(host, model, config=None, community=None)` signature
-// (unlike every other read tool's generic 8-field selector+backend).
-func TestIdentifyTool_NarrowSignature(t *testing.T) {
-	srv := BuildServer(mapEnv(nil))
-	session := newTestSession(t, srv)
-
-	tools := listToolDefs(t, session)
-	tool, ok := tools["identify"]
+// TestIdentifyTool_Schema proves identify takes an inventory switch name or
+// host and model, and nothing it could not honour: it runs over SNMP only.
+func TestIdentifyTool_Schema(t *testing.T) {
+	session := newTestSession(t, BuildServer(mapEnv(nil)))
+	schema, ok := listToolDefs(t, session)["identify"].InputSchema.(map[string]any)
 	if !ok {
-		t.Fatal("identify tool not registered")
-	}
-	schema, ok := tool.InputSchema.(map[string]any)
-	if !ok {
-		t.Fatalf("identify InputSchema = %T, want map[string]any", tool.InputSchema)
+		t.Fatal("identify has no object input schema")
 	}
 	props, _ := schema["properties"].(map[string]any)
-	gotFields := make(map[string]bool, len(props))
-	for k := range props {
-		gotFields[k] = true
+	want := []string{"community", "config", "host", "model", "switch"}
+	if got := slices.Sorted(maps.Keys(props)); !slices.Equal(got, want) {
+		t.Errorf("identify fields = %v, want %v", got, want)
 	}
-	wantFields := map[string]bool{"host": true, "model": true, "config": true, "community": true}
-	if len(gotFields) != len(wantFields) {
-		t.Fatalf("identify fields = %v, want exactly %v", gotFields, wantFields)
+	if schema["required"] != nil {
+		t.Errorf("identify required = %v, want none", schema["required"])
 	}
-	for k := range wantFields {
-		if !gotFields[k] {
-			t.Errorf("identify missing field %q", k)
-		}
-	}
-	for _, forbidden := range []string{"switch", "http_password", "nsdp_interface", "backend"} {
-		if gotFields[forbidden] {
-			t.Errorf("identify has forbidden field %q (narrower signature must omit it)", forbidden)
-		}
-	}
+}
 
-	required, _ := schema["required"].([]any)
-	reqSet := map[string]bool{}
-	for _, r := range required {
-		reqSet[fmt.Sprint(r)] = true
+// TestIdentifyTool_ByInventoryName proves identify finds a switch by name.
+func TestIdentifyTool_ByInventoryName(t *testing.T) {
+	vsw := startVirtualSwitch(t, "gsm7228ps")
+	path := filepath.Join(t.TempDir(), "inventory.toml")
+	inventory := fmt.Sprintf("[switches.lab]\nmodel = \"gsm7228ps\"\nhost = \"%s:%d\"\n[switches.lab.snmp]\ncommunity = \"public\"\n", vsw.Host, vsw.SnmpPort)
+	if err := os.WriteFile(path, []byte(inventory), 0o600); err != nil {
+		t.Fatal(err)
 	}
-	if !reqSet["host"] || !reqSet["model"] {
-		t.Errorf("identify required = %v, want host and model required", required)
+	session := newTestSession(t, BuildServer(mapEnv(map[string]string{inventoryEnvVar: path})))
+	res := callTool(t, session, "identify", map[string]any{"switch": "lab"})
+	if res.IsError || jsonObjectOf(t, res)["key"] != "gsm7228ps" {
+		t.Errorf("identify = %s, want key gsm7228ps", textOf(t, res))
 	}
 }
 

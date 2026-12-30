@@ -140,6 +140,13 @@ type SwitchModel struct {
 	// instead (support_snmp.go) rather than treating this as "no SNMP VLAN
 	// support" wholesale.
 	SNMPCanCreateVLAN bool
+	// SNMPEventLog reports whether a capture of this model's SNMP agent
+	// proves the vendor event-log table (snmp.VendorOids.EventLog*),
+	// mirroring Python SwitchModel.snmp_event_log. True only for the two
+	// models captured on 12 December 2026, the GSM7252PS and the S3300. The
+	// M4300s share the GSM7252PS's OID family, but firmware differs between
+	// SKUs of one family, so they stay false until one is captured.
+	SNMPEventLog bool
 	// SnmpVlanWrite says how this model's SNMP agent accepts a VLAN
 	// port-membership WRITE, mirroring Python SwitchModel.snmp_vlan_write
 	// (registry.py:59-82, pin b26eb1f). One of the SNMPVlanWrite* constants
@@ -257,6 +264,7 @@ var models = []SwitchModel{
 		SNMPVendorBase:    vendorBaseFullyManaged,
 		Verified:          true,
 		SNMPCanCreateVLAN: true,
+		SNMPEventLog:      true, // capture of 12 Dec 2026: the full 256-entry table
 		SnmpVlanWrite:     SNMPVlanWriteQBridge,
 	},
 	{
@@ -297,6 +305,7 @@ var models = []SwitchModel{
 		SNMPVendorBase:                vendorBaseSmartManagedPro,
 		Verified:                      true,
 		SNMPCanCreateVLAN:             true,
+		SNMPEventLog:                  true, // capture of 12 Dec 2026: the full 256-entry table
 		SnmpVlanWrite:                 SNMPVlanWriteQBridge,
 		SnmpVlanSplitMembershipWrites: true,
 	},

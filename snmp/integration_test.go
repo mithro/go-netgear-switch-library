@@ -367,3 +367,35 @@ func derefInt(p *int) string {
 	}
 	return fmt.Sprintf("%d", *p)
 }
+
+// TestGetEventLogOverSNMP reads the whole ring from each captured switch.
+func TestGetEventLogOverSNMP(t *testing.T) {
+	for key, total := range map[string]int64{"gsm7252ps": 12137, "gsm7228ps": 3773} {
+		t.Run(key, func(t *testing.T) {
+			vsw := startSwitch(t, key)
+			ctx, cancel := context.WithTimeout(context.Background(), testTimeout)
+			defer cancel()
+			m, err := model.GetModel(key)
+			if err != nil {
+				t.Fatal(err)
+			}
+			r, err := snmp.NewReader(snmp.NewGoSNMPClient(fmt.Sprintf("%s:%d", vsw.Host, vsw.SnmpPort), "public"), m)
+			if err != nil {
+				t.Fatal(err)
+			}
+			log, err := r.GetEventLog(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if log.Total != total || len(log.Events) != snmp.EventLogCapacity {
+				t.Errorf("total %d with %d events, want %d with %d", log.Total, len(log.Events), total, snmp.EventLogCapacity)
+			}
+			if name, err := r.GetPortName(ctx, 1); err != nil || name == "" {
+				t.Errorf("GetPortName(1) = %q, %v", name, err)
+			}
+			if _, err := r.GetPortName(ctx, 9999); !errors.Is(err, model.ErrConfig) {
+				t.Errorf("GetPortName(9999) error = %v, want ErrConfig", err)
+			}
+		})
+	}
+}

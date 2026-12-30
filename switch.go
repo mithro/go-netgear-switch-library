@@ -11,7 +11,9 @@ package netgearswitch
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"sort"
 	"sync"
@@ -493,40 +495,57 @@ func FromConfig(cfg SwitchConfig, opts ...SwitchOption) (*Switch, error) {
 	return New(cfg.Model, cfg.Host, configOpts...)
 }
 
-// Close releases the HTTP client THIS Switch built for itself (never one
-// injected via WithHTTPClient) -- the "sole persistent connection worth
-// closing" D-FAC §2.15 anticipated. SNMP/NSDP clients (injected or default-
-// built) are still never closed (mirroring Python: they are built fresh per
-// call and need no teardown). Safe to call at any time, including on a
-// Switch that never dispatched a single HTTP op (or any op at all).
+// errRetiredSession is what a call gets if the Switch was closed under it. The
+// next call opens a new session.
+var errRetiredSession = errors.New("the switch was closed during this call")
+
+// Close logs out of the switch's web UI and closes the CLI shells this Switch
+// opened. It never touches a client that was injected, and SNMP and NSDP need no
+// teardown. It is safe to call at any time, including on a Switch that was
+// never used. Models with no known logout page (the GS728TPP and the managed
+// models) keep the web session until they drop it themselves.
+//
+// The Switch can be used again afterwards: the next call opens new sessions, so
+// Close must be called again. A call still running when Close is called may
+// fail.
+//
+// An error means a web session may still be open on the switch, holding one of
+// its few slots until it idles out.
 func (s *Switch) Close() error {
+	// Taken in the order the backend builders take them. The cached readers and
+	// writers hold the sessions about to be closed, so they go too.
+	s.mu.Lock()
+	s.readerCache = make(map[model.Backend]BackendReader)
+	s.writerCache = make(map[model.Backend]BackendWriter)
 	s.httpSessionMu.Lock()
 	cache := s.httpSessionCache
 	s.httpSessionCache = nil
 	s.httpSessionMu.Unlock()
-	if cache != nil {
-		if closable, ok := cache.builtSession().(interface{ Close() }); ok {
-			closable.Close()
-		}
-	}
-
-	// Release every FASTPATH-CLI shell this Switch built for itself (one per
-	// transport kind). Unlike an HTTP session (a cookie jar with nothing to
-	// close on the wire), a CLI session is a live SSH/telnet connection whose
-	// socket MUST be closed -- Python's own SyncSwitch.close() forgets to do
-	// this (a real socket leak, transport dossier §0/§4.3); the Go port
-	// deliberately does NOT reproduce that bug. An INJECTED cliClient
-	// (WithCLIClient) is never closed here -- this Switch does not own it.
 	s.cliSessionMu.Lock()
 	cliCaches := s.cliSessionCache
 	s.cliSessionCache = make(map[cliTransportKind]*lazyCLISession)
 	s.cliSessionMu.Unlock()
+	s.mu.Unlock()
+
+	var err error
+	if cache != nil {
+		if closable, ok := cache.retire().(io.Closer); ok {
+			err = closable.Close()
+		}
+	}
+
+	// Release every FASTPATH-CLI shell this Switch built for itself (one per
+	// transport kind). A CLI session is a live SSH/telnet connection whose
+	// socket MUST be closed -- Python's own SyncSwitch.close() forgets to do
+	// this (a real socket leak, transport dossier §0/§4.3); the Go port
+	// deliberately does NOT reproduce that bug. An INJECTED cliClient
+	// (WithCLIClient) is never closed here -- this Switch does not own it.
 	for _, c := range cliCaches {
-		if built := c.builtSession(); built != nil {
+		if built := c.retire(); built != nil {
 			_ = built.Close()
 		}
 	}
-	return nil
+	return err
 }
 
 // Model returns the model.SwitchModel this Switch was constructed with,
@@ -819,6 +838,72 @@ func (s *Switch) GetSyslog(ctx context.Context, opts ...ReadOption) (model.Syslo
 		return nil
 	})
 	return out, err
+}
+
+// GetEventLog reads the switch's own event log, newest event first: link
+// up/down, PoE power and spanning-tree events from the last 256 the switch
+// keeps. GetSyslog, by contrast, says only where the switch sends its log.
+//
+// It is served over SNMP for the GSM7252PS and the S3300, the two models a
+// capture proves; others refuse by name. The read takes about 5 s.
+func (s *Switch) GetEventLog(ctx context.Context, opts ...ReadOption) (model.EventLog, error) {
+	o := resolveReadOptions(opts)
+	if err := s.requireEventLogBackend(o.backend); err != nil {
+		return model.EventLog{}, err
+	}
+	var out model.EventLog
+	err := s.readVia(ctx, o.backend, func(r BackendReader) error {
+		v, err := r.GetEventLog(ctx)
+		if err != nil {
+			return err
+		}
+		out = v
+		return nil
+	})
+	return out, err
+}
+
+// EventLogPortName returns the switch's own name for port, as event-log
+// messages spell it, for use with EventLog.ForPort. It is a narrow read over
+// the backend GetEventLog would use, much faster than GetPorts.
+func (s *Switch) EventLogPortName(ctx context.Context, port int, opts ...ReadOption) (string, error) {
+	o := resolveReadOptions(opts)
+	if err := s.requireEventLogBackend(o.backend); err != nil {
+		return "", err
+	}
+	var out string
+	err := s.readVia(ctx, o.backend, func(r BackendReader) error {
+		named, ok := r.(interface {
+			GetPortName(ctx context.Context, port int) (string, error)
+		})
+		if !ok {
+			return fmt.Errorf("this backend cannot name a port for the event log: %w", model.ErrUnsupportedCapability)
+		}
+		v, err := named.GetPortName(ctx, port)
+		if err != nil {
+			return err
+		}
+		out = v
+		return nil
+	})
+	return out, err
+}
+
+// requireEventLogBackend refuses a backend other than SNMP before its reader
+// is built, so a backend that would first need a credential never asks for it.
+func (s *Switch) requireEventLogBackend(requested *model.Backend) error {
+	if requested == nil {
+		requested = s.backend
+	}
+	chosen, err := resolveBackend(s.model, requested, backendPreference)
+	if err != nil {
+		return err
+	}
+	if chosen != model.BackendSNMP {
+		return s.cannotServe(chosen, requested, fmt.Errorf(
+			"this backend cannot serve the event log (it is read over SNMP only): %w", model.ErrUnsupportedCapability))
+	}
+	return nil
 }
 
 // GetMgmtIP reads the switch's own management IP configuration.

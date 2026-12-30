@@ -38,7 +38,7 @@ package crosslang
 // is still fully exercised for every FASTPATH model here -- only the
 // transport differs, and that is recorded, not hidden.
 //
-// Ten of the 183 triples this suite compares are NOT a plain Go-fake-vs-
+// Ten of the 185 triples this suite compares are NOT a plain Go-fake-vs-
 // Python-fake differential: TestPythonLibVsGoFake_AllBackends' own doc
 // comment, referenceUnavailableInPythonFake's doc comment, and
 // cc3_read_diff.py's _KNOWN_LLDP_PORT_ID_DIVERGENCE/
@@ -52,6 +52,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os/exec"
+	"strings"
 	"testing"
 	"time"
 
@@ -61,18 +62,10 @@ import (
 	"github.com/mithro/go-netgear-switch-library/virtual"
 )
 
-// cc3PythonInterpreter is the pinned Python reference implementation's own
-// venv interpreter -- see crosstest/python/cc3_read_diff.py's own doc
-// comment for why this driver must run under it (netgear_switch is
-// installed there, nowhere else) and never under system Python.
-const cc3PythonInterpreter = "/home/tim/github/mithro/python-netgear-switch-library/.claude/worktrees/go-port-pin-b26eb1f/.venv/bin/python3"
-
 // cc3DriverScript is committed IN THIS REPO, referenced relative to this
 // package's own directory (go test's working directory for a package is
 // always that package's directory, so this resolves the same way regardless
-// of which absolute path this worktree happens to be checked out at --
-// unlike cc3PythonInterpreter above, which necessarily names a sibling
-// worktree outside this repo and so cannot be relative).
+// of which absolute path this worktree happens to be checked out at.
 const cc3DriverScript = "../../crosstest/python/cc3_read_diff.py"
 
 // cc3DriverTimeout bounds one `cc3_read_diff.py` invocation, which covers
@@ -248,7 +241,7 @@ func runCC3Driver(ctx context.Context, t *testing.T, payload cc3Payload) []cc3Re
 	runCtx, cancel := context.WithTimeout(ctx, cc3DriverTimeout)
 	defer cancel()
 
-	cmd := exec.CommandContext(runCtx, cc3PythonInterpreter, cc3DriverScript)
+	cmd := exec.CommandContext(runCtx, needPython(t, "python3"), cc3DriverScript)
 	cmd.Stdin = bytes.NewReader(body)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
@@ -351,7 +344,7 @@ func buildCC3Payload(ctx context.Context, t *testing.T, modelKey string, m *mode
 // suite's coverage (a model losing a backend, a backend losing its triples)
 // would still show green per-model if every triple that DID run kept
 // passing, exactly the vacuity this number exists to catch.
-const wantCC3TripleCount = 183
+const wantCC3TripleCount = 185
 
 // TestPythonLibVsGoFake_AllBackends is CC3's own deliverable: for every
 // model in suite1Models, starts a real Go fake (virtual.GoFakeProvider,
@@ -360,7 +353,7 @@ const wantCC3TripleCount = 183
 // Python's library reads the SAME thing from the Go fake as it does from its
 // own in-process Python reference fake for every one of them -- except the
 // four documented, self-verifying substitutions below, applied to exactly
-// ten triples out of 183 (the first four discovered, root-caused and
+// ten triples out of 185 (the first four discovered, root-caused and
 // reported by this suite's own first run; the LLDP triples grown from two to
 // three, joined by the sys-name substitution, and joined by the three
 // get_stats substitutions, during gate-2 hardware verification (2026-08-20)
@@ -455,6 +448,12 @@ func TestPythonLibVsGoFake_AllBackends(t *testing.T) {
 				r, ok := gotByKey[key]
 				if !ok {
 					t.Errorf("%s: driver returned no result for this triple", tr)
+					continue
+				}
+				if want, pending := pendingInPython[modelKey+"/"+key]; pending {
+					if r.Equal || r.Error == nil || !strings.Contains(*r.Error, want.pythonError) {
+						t.Errorf("%s: %+v, want an error containing %q; if Python %s is in, remove it from pendingInPython", tr, r, want.pythonError, want.pr)
+					}
 					continue
 				}
 				if !r.Equal {

@@ -438,3 +438,13 @@ func (r *Reader) GetServices(_ context.Context) ([]model.ServiceStatus, error) {
 func (r *Reader) GetSyslog(_ context.Context) (model.SyslogConfig, error) {
 	return model.SyslogConfig{}, fmt.Errorf("model %q: %s: %w", r.model.Key, NoSyslogMsg, model.ErrUnsupportedCapability)
 }
+
+// GetEventLog always returns an error wrapping model.ErrUnsupportedCapability:
+// this backend does not serve the switch's own event log. It is refused by
+// name because an empty answer would look like a switch that has logged
+// nothing. No tag has been captured for it, so this is a missing
+// implementation, not a proven device limit.
+func (r *Reader) GetEventLog(_ context.Context) (model.EventLog, error) {
+	return model.EventLog{}, fmt.Errorf("model %q: this backend does not expose the switch's own event log: %w",
+		r.model.Key, model.ErrUnsupportedCapability)
+}

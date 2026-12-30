@@ -311,6 +311,12 @@ func ParsePortStatus(admin, oper, speed, names, aliases, ifTypes, duplex, pause 
 		if mode, ok := pauseMap[p]; ok {
 			flowControl = model.Ptr(mode != 1)
 		}
+		// The raw code, so a caller can tell a link fault (testing, dormant,
+		// lowerLayerDown, ...) from a link that is just down.
+		var operStatus *int
+		if v, ok := operMap[p]; ok {
+			operStatus = model.Ptr(int(v))
+		}
 		result = append(result, model.PortStatus{
 			Port:         p,
 			Name:         name,
@@ -320,6 +326,7 @@ func ParsePortStatus(admin, oper, speed, names, aliases, ifTypes, duplex, pause 
 			Description:  description,
 			FullDuplex:   fullDuplex,
 			FlowControl:  flowControl,
+			OperStatus:   operStatus,
 		})
 	}
 	return result, nil

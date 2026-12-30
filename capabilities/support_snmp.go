@@ -55,5 +55,13 @@ func snmpSupport(m *model.SwitchModel, op Operation) (Support, string) {
 			"model %q registers no Netgear vendor OID subtree, and the logging columns are vendor-only",
 			m.Key)
 	}
+	if op.Name == "get_event_log" {
+		// The reader's own refusal, so the table and the code cannot drift.
+		if reason, unverified := snmp.EventLogRefusal(m); unverified {
+			return SupportUnverified, reason
+		} else if reason != "" {
+			return SupportUnsupported, reason
+		}
+	}
 	return SupportSupported, ""
 }

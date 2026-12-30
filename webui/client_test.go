@@ -1478,5 +1478,31 @@ func TestCloseIsSafeToCall(t *testing.T) {
 	if err := client.Login(context.Background()); err != nil {
 		t.Fatalf("Login() = %v, want nil", err)
 	}
-	client.Close()
+	_ = client.Close() // this server has no logout page
+}
+
+// TestCloseReportsAFailedLogout: a session left open holds one of the switch's
+// few slots, so Close must say so rather than hide it.
+func TestCloseReportsAFailedLogout(t *testing.T) {
+	const password, rand = "secret", "abc"
+	logouts := 0
+	mux := http.NewServeMux()
+	mux.HandleFunc("/login.cgi", gs305epLoginHandler(password, rand, "SID", "sesh"))
+	mux.HandleFunc("/logout.cgi", func(w http.ResponseWriter, _ *http.Request) {
+		logouts++
+		w.WriteHeader(http.StatusInternalServerError)
+	})
+	server := httptest.NewServer(mux)
+	defer server.Close()
+
+	client := webui.NewHTTPClient(trimScheme(server.URL), password, webui.HTTPSpecs["gs305ep"])
+	if err := client.Login(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if err := client.Close(); !errors.Is(err, model.ErrHTTP) || !strings.Contains(err.Error(), "left open on the switch") {
+		t.Errorf("Close() = %v, want a failed logout", err)
+	}
+	if err := client.Close(); err != nil || logouts != 1 {
+		t.Errorf("second Close() = %v after %d logouts, want nil and no second logout", err, logouts)
+	}
 }

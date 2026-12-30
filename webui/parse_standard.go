@@ -83,12 +83,13 @@ var detectText = map[string]model.PoEDetect{
 }
 
 // cells mirrors Python parse._cells: every `<td>`'s inner HTML in rowHTML,
-// tags stripped and whitespace trimmed, in document order.
+// tags stripped, whitespace trimmed and entities decoded, in document order.
+// The GS110EMX sends a port named "Nicole's Room" as "Nicole&#39;s Room".
 func cells(rowHTML string) []string {
 	matches := tdRE.FindAllStringSubmatch(rowHTML, -1)
 	out := make([]string, len(matches))
 	for i, m := range matches {
-		out[i] = strings.TrimSpace(tagRE.ReplaceAllString(m[1], ""))
+		out[i] = unescapeHTML(strings.TrimSpace(tagRE.ReplaceAllString(m[1], "")))
 	}
 	return out
 }
@@ -377,30 +378,43 @@ var (
 	hiddenMemByNameRE = regexp.MustCompile(`name="hiddenMem"[^>]*value="([^"]*)"`)
 )
 
-// ParseMembership parses 8021qMembe.cgi's `hiddenMem` input value: one WIRE
-// CODE character per port, 1=Untagged/2=Tagged/3=Excluded (wireToMode).
-// Tries `id="hiddenMem"` first, falls back to `name="hiddenMem"`. Mirrors
-// Python parse.parse_membership (source lines 1674-1698). Requires
-// len(raw) >= portCount; an unknown code character is an error naming the
-// offending port. Returns {port: VlanMode} for 1..portCount.
-func ParseMembership(html string, portCount int) (map[int]model.VlanMode, error) {
+// parseHiddenMem returns a membership page's hiddenMem exactly as the device
+// sent it. page names the page in errors. An empty body is reported as such: it
+// is what a GS110EMX answers a request it refuses.
+func parseHiddenMem(html, page string) (string, error) {
+	if strings.TrimSpace(html) == "" {
+		return "", errUnexpectedPage("%s: the switch answered with an empty body (%d bytes) where a VLAN membership page was expected", page, len(html))
+	}
 	m := hiddenMemByIDRE.FindStringSubmatch(html)
 	if m == nil {
 		m = hiddenMemByNameRE.FindStringSubmatch(html)
 	}
 	if m == nil {
-		return nil, errUnexpectedPage("8021qMembe.cgi: expected a hiddenMem input with the per-port wire codes, found none")
+		return "", errUnexpectedPage("%s: expected a hiddenMem input with the per-port wire codes, found none", page)
 	}
-	raw := m[1]
+	return m[1], nil
+}
+
+// ParseMembership parses 8021qMembe.cgi's hiddenMem input: one wire code per
+// port, 1 untagged, 2 tagged, 3 excluded. It returns the mode of ports
+// 1..portCount. Too few codes, or an unknown one, is an error.
+func ParseMembership(html string, portCount int) (map[int]model.VlanMode, error) {
+	return parseMembership(html, portCount, "8021qMembe.cgi")
+}
+
+func parseMembership(html string, portCount int, page string) (map[int]model.VlanMode, error) {
+	raw, err := parseHiddenMem(html, page)
+	if err != nil {
+		return nil, err
+	}
 	if len(raw) < portCount {
-		return nil, errUnexpectedPage("8021qMembe.cgi: hiddenMem value %q has fewer than port_count=%d codes", raw, portCount)
+		return nil, errUnexpectedPage("%s: hiddenMem value %q has fewer than port_count=%d codes", page, raw, portCount)
 	}
 	result := make(map[int]model.VlanMode, portCount)
 	for i := range portCount {
-		ch := raw[i]
-		mode, ok := wireToMode[ch]
+		mode, ok := wireToMode[raw[i]]
 		if !ok {
-			return nil, errUnexpectedPage("8021qMembe.cgi: unknown VLAN wire code %q at port %d", string(ch), i+1)
+			return nil, errUnexpectedPage("%s: unknown VLAN wire code %q at port %d", page, raw[i:i+1], i+1)
 		}
 		result[i+1] = mode
 	}

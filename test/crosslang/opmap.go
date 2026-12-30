@@ -52,20 +52,21 @@ type readCheck func(ctx context.Context, t *testing.T, sw *netgearswitch.Switch,
 // readOps maps every one of capabilities.ReadOperations' 14 Name values to
 // its readCheck.
 var readOps = map[string]readCheck{
-	"get_ports":    checkGetPorts,
-	"get_stats":    checkGetStats,
-	"get_vlans":    checkGetVLANs,
-	"get_pvids":    checkGetPVIDs,
-	"get_lldp":     checkGetLLDP,
-	"get_macs":     checkGetMACs,
-	"get_poe":      checkGetPoE,
-	"get_sensors":  checkGetSensors,
-	"get_mgmt_ip":  checkGetMgmtIP,
-	"get_hostname": checkGetHostname,
-	"get_users":    checkGetUsers,
-	"get_services": checkGetServices,
-	"get_syslog":   checkGetSyslog,
-	"nsdp_device":  checkNsdpDevice,
+	"get_ports":     checkGetPorts,
+	"get_stats":     checkGetStats,
+	"get_vlans":     checkGetVLANs,
+	"get_pvids":     checkGetPVIDs,
+	"get_lldp":      checkGetLLDP,
+	"get_macs":      checkGetMACs,
+	"get_poe":       checkGetPoE,
+	"get_sensors":   checkGetSensors,
+	"get_mgmt_ip":   checkGetMgmtIP,
+	"get_hostname":  checkGetHostname,
+	"get_users":     checkGetUsers,
+	"get_services":  checkGetServices,
+	"get_syslog":    checkGetSyslog,
+	"get_event_log": checkGetEventLog,
+	"nsdp_device":   checkNsdpDevice,
 }
 
 // expectedPortRows is the number of GetPorts()/GetPVIDs() rows this Go
@@ -732,5 +733,19 @@ func checkNsdpDevice(ctx context.Context, t *testing.T, sw *netgearswitch.Switch
 	}
 	if dev.Model == "" || dev.Mac == "" {
 		t.Errorf("NSDPDevice() = %+v, want non-empty Model and Mac (NsdpDevice's own two required fields)", dev)
+	}
+}
+
+// eventLogTotals are the event counts the two captured switches reported.
+var eventLogTotals = map[string]int64{"gsm7252ps": 12137, "gsm7228ps": 3773}
+
+func checkGetEventLog(ctx context.Context, t *testing.T, sw *netgearswitch.Switch, backend model.Backend, m *model.SwitchModel) {
+	t.Helper()
+	log, err := sw.GetEventLog(ctx, netgearswitch.WithReadBackend(backend))
+	if err != nil {
+		t.Fatalf("GetEventLog() over %s error = %v", backend, err)
+	}
+	if want := eventLogTotals[m.Key]; log.Total != want || len(log.Events) != 256 {
+		t.Errorf("GetEventLog() over %s: total %d with %d events, want %d with 256", backend, log.Total, len(log.Events), want)
 	}
 }

@@ -40,6 +40,7 @@ package virtual
 
 import (
 	"fmt"
+	"html"
 	"strconv"
 	"strings"
 )
@@ -208,7 +209,7 @@ func RenderGS105PESwitchInfo(state *State) string {
 	fmt.Fprintf(&b, "<tr><td>MAC Address</td><td>%s</td></tr>\n", mac)
 	fmt.Fprintf(&b, "<tr><td>Firmware Version</td><td>%s</td></tr>\n", state.Firmware)
 	b.WriteString("</table>\n")
-	fmt.Fprintf(&b, "<input type=\"text\" name=\"switch_name\" value=\"%s\">\n", state.Hostname)
+	fmt.Fprintf(&b, "<input type=\"text\" name=\"switch_name\" value=\"%s\">\n", html.EscapeString(state.Hostname))
 	b.WriteString("<select name=\"dhcpMode\" id=\"dhcpMode\">\n")
 	fmt.Fprintf(&b, "<option value=\"0\"%s>Disable</option>\n", disableSelected)
 	fmt.Fprintf(&b, "<option value=\"1\"%s>Enable</option>\n", enableSelected)

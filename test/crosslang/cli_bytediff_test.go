@@ -77,16 +77,6 @@ import (
 	"github.com/mithro/go-netgear-switch-library/virtual"
 )
 
-// cc4PythonNgsw is the pinned Python reference implementation's own venv
-// console-script entry point for `ngsw` -- see cc3PythonInterpreter's doc
-// comment (python_driver_test.go) for why THIS worktree specifically
-// (netgear_switch is installed there, nowhere else) and never a system
-// `ngsw`. Unlike CC3's driver (a Python script this repo ships, shelled via
-// the venv's raw python3 interpreter), CC4 drives ngsw's own CLI entry
-// point directly: its shebang already names the venv's python3
-// absolutely, so no separate interpreter argument is needed here.
-const cc4PythonNgsw = "/home/tim/github/mithro/python-netgear-switch-library/.claude/worktrees/go-port-pin-b26eb1f/.venv/bin/ngsw"
-
 // cc4Timeout bounds StartModel plus every CLI invocation one top-level CC4
 // test issues. A single model's subtest fans out to ~22 comparisons, each
 // spawning TWO fresh CLI subprocesses (gngsw + a net-snmp-backed ngsw) over
@@ -109,17 +99,18 @@ var cc4Models = []string{"gsm7252ps", "gs728tpp"}
 // both files while building this suite. get_users/get_services/nsdp_device
 // are deliberately absent -- see this file's own doc comment.
 var cc4ReadCmd = map[string]string{
-	"get_ports":    "ports",
-	"get_stats":    "stats",
-	"get_vlans":    "vlans",
-	"get_pvids":    "pvids",
-	"get_lldp":     "lldp",
-	"get_macs":     "macs",
-	"get_poe":      "poe",
-	"get_sensors":  "sensors",
-	"get_mgmt_ip":  "ip",
-	"get_hostname": "hostname",
-	"get_syslog":   "syslog",
+	"get_ports":     "ports",
+	"get_stats":     "stats",
+	"get_vlans":     "vlans",
+	"get_pvids":     "pvids",
+	"get_lldp":      "lldp",
+	"get_macs":      "macs",
+	"get_poe":       "poe",
+	"get_sensors":   "sensors",
+	"get_mgmt_ip":   "ip",
+	"get_hostname":  "hostname",
+	"get_syslog":    "syslog",
+	"get_event_log": "events",
 }
 
 // buildGngsw compiles cmd/gngsw fresh into a directory scoped to t's own
@@ -243,16 +234,16 @@ func compareCLIOutputs(t *testing.T, desc string, goRes, pyRes cliResult) {
 
 // wantCC4ReadComparisons is the total number of (model, op, format) stdout
 // comparisons TestCLIByteDiff_SNMPReads runs -- measured directly against a
-// live pair of runs: 11 SNMP-Supported read ops for gsm7252ps (including
-// get_syslog) plus 10 for gs728tpp (get_syslog excluded -- see cc4Models'
+// live pair of runs: 12 SNMP-Supported read ops for gsm7252ps (including
+// get_syslog and get_event_log) plus 10 for gs728tpp (neither -- see cc4Models'
 // own doc comment), each compared in BOTH text and --json form:
-// (11 + 10) * 2 = 42. Asserted as an EXACT count (the check is `!=`, so it
+// (12 + 10) * 2 = 44. Asserted as an EXACT count (the check is `!=`, so it
 // catches silent shrinkage -- a model losing a backend, an op dropped from
 // cc4ReadCmd, triples() changing -- AND unexplained growth) exactly like
 // wantCC3TripleCount/wantPythonReadTripleCount elsewhere in this package: a
 // regression that silently shrank coverage would otherwise still show green
 // as long as every comparison that DID run kept passing.
-const wantCC4ReadComparisons = 42
+const wantCC4ReadComparisons = 44
 
 // TestCLIByteDiff_SNMPReads is CC4's own deliverable: for every model in
 // cc4Models, starts a real Go SNMP fake, enumerates its Supported SNMP read
@@ -308,7 +299,7 @@ func TestCLIByteDiff_SNMPReads(t *testing.T) {
 					}
 					t.Run(label, func(t *testing.T) {
 						goRes := runCLIBinary(ctx, t, bin, args...)
-						pyRes := runCLIBinary(ctx, t, cc4PythonNgsw, args...)
+						pyRes := runCLIBinary(ctx, t, needPython(t, "ngsw"), args...)
 
 						// Non-vacuity guard: both CLIs must actually have
 						// run a SUCCESSFUL read (exit 0, non-empty
@@ -381,7 +372,7 @@ func TestCLIByteDiff_DryRunWrite(t *testing.T) {
 		"--dry-run",
 	}
 	goRes := runCLIBinary(ctx, t, bin, args...)
-	pyRes := runCLIBinary(ctx, t, cc4PythonNgsw, args...)
+	pyRes := runCLIBinary(ctx, t, needPython(t, "ngsw"), args...)
 
 	if goRes.exitCode != 0 {
 		t.Fatalf("gngsw %s: nonzero exit %d\nstderr:\n%s", strings.Join(args, " "), goRes.exitCode, goRes.stderr)

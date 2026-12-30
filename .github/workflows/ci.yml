@@ -23,3 +23,16 @@ jobs:
       - run: make lint JAIL=
       - run: go test -race -coverprofile=coverage.out ./...
       - run: go run ./scripts/coveragegate -profile coverage.out -min 90
+  # Each library against the other's fake switches, at the pinned Python commit.
+  crosslang:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.x'
+      - uses: astral-sh/setup-uv@v6
+      - run: sudo apt-get update && sudo apt-get install -y snmp
+      - run: make python-reference
+      - run: make crosslang JAIL=

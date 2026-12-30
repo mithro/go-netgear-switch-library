@@ -8,8 +8,10 @@ package main
 
 import (
 	"context"
+	"fmt"
 
 	netgearswitch "github.com/mithro/go-netgear-switch-library"
+	"github.com/mithro/go-netgear-switch-library/cmd/internal/events"
 	"github.com/mithro/go-netgear-switch-library/cmd/internal/fmtx"
 	"github.com/mithro/go-netgear-switch-library/cmd/internal/safety"
 	"github.com/spf13/cobra"
@@ -26,7 +28,7 @@ func runRead[T any](cc *cmdContext, get func(ctx context.Context, sw *netgearswi
 	if err != nil {
 		return cc.libraryError(err)
 	}
-	defer func() { _ = sw.Close() }()
+	defer cc.closeSwitch(sw)
 
 	v, err := get(context.Background(), sw)
 	if err != nil {
@@ -64,7 +66,7 @@ func newModelsCmd(cc *cmdContext) *cobra.Command {
 // newRootCmd in this exact order.
 var readCommands = []func(cc *cmdContext) *cobra.Command{
 	newPortsCmd, newStatsCmd, newVlansCmd, newPvidsCmd, newLLDPCmd, newMacsCmd,
-	newSensorsCmd, newUsersCmd, newServicesCmd, newShowCmd, newIdentifyCmd, newNSDPDeviceCmd,
+	newSensorsCmd, newUsersCmd, newServicesCmd, newEventsCmd, newShowCmd, newIdentifyCmd, newNSDPDeviceCmd,
 }
 
 func newPortsCmd(cc *cmdContext) *cobra.Command {
@@ -196,5 +198,39 @@ func newNSDPDeviceCmd(cc *cmdContext) *cobra.Command {
 				return sw.NSDPDevice(ctx)
 			}, fmtx.NsdpDeviceText)
 		},
+	}
+}
+
+// newEventsCmd is `gngsw events`, mirroring main.py's _cmd_events.
+func newEventsCmd(cc *cmdContext) *cobra.Command {
+	var port, limit int
+	cmd := &cobra.Command{
+		Use: "events",
+		Short: "show the switch's own event log (link, PoE, spanning tree), " +
+			"newest first; takes about 5 s, with --port up to 20 s",
+		Args: cobra.NoArgs,
+	}
+	cmd.Flags().IntVar(&port, "port", 0, "only events whose message names this port number")
+	cmd.Flags().IntVar(&limit, "limit", 50, "show at most N events")
+	cmd.RunE = func(*cobra.Command, []string) error {
+		if limit < 1 {
+			return cc.usageError("argument --limit: '%d' is not at least 1", limit)
+		}
+		var selected *int
+		if cmd.Flags().Changed("port") {
+			selected = &port
+		}
+		return runRead(cc, func(ctx context.Context, sw *netgearswitch.Switch) (netgearswitch.EventLog, error) {
+			return events.Read(ctx, sw, nil, selected, limit)
+		}, fmtx.EventLogText)
+	}
+	return cmd
+}
+
+// closeSwitch ends sw's sessions. A failure is a warning, not the command's
+// result: the operation itself has already succeeded or been reported.
+func (cc *cmdContext) closeSwitch(sw *netgearswitch.Switch) {
+	if err := sw.Close(); err != nil {
+		_, _ = fmt.Fprintf(cc.app.Stderr, "warning: %s\n", err)
 	}
 }

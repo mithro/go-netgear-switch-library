@@ -125,8 +125,18 @@ type HTTPClient struct {
 
 	client *http.Client
 
+	// loginGate serialises logging in and out, so that goroutines starting
+	// together share one of the switch's few sessions. It is a one-slot channel,
+	// not a mutex, so that a caller can stop waiting at its deadline. Always
+	// taken before mu.
+	loginGate chan struct{}
+	// closeTimeout bounds Close, waiting included.
+	closeTimeout time.Duration
+
 	mu          sync.Mutex
+	generation  int // counts logins; see sessionLost
 	loggedIn    bool
+	closed      bool
 	token       string // Gambit session token (LoginSchemeGambit only)
 	sessionPath string // GoAhead per-session URL path (LoginSchemeXMLAPI only)
 }
@@ -178,6 +188,8 @@ func NewHTTPClient(host, password string, spec *HTTPModelSpec, opts ...ClientOpt
 		baseURL:       scheme + "://" + host,
 		refererHeader: referer,
 		originHeader:  origin,
+		loginGate:     make(chan struct{}, 1),
+		closeTimeout:  httpClientTimeout,
 		client: &http.Client{
 			Timeout:   httpClientTimeout,
 			Transport: transport,
@@ -186,13 +198,70 @@ func NewHTTPClient(host, password string, spec *HTTPModelSpec, opts ...ClientOpt
 	}
 }
 
-// Close releases idle connections. Not part of the Session interface (Go's
-// http.Client needs no explicit close the way httpx.Client does), but
-// provided for callers that want to be tidy -- mirrors client.py's
-// close()/__exit__, which is "just self._client.close(); no other
-// teardown".
-func (c *HTTPClient) Close() {
-	c.client.CloseIdleConnections()
+// Logout ends this session on the switch, freeing the slot it holds. It does
+// nothing when not logged in, or when the model has no known logout page. The
+// session is forgotten here whatever the switch answers, so a failed logout is
+// not retried with a token that may be dead.
+func (c *HTTPClient) Logout(ctx context.Context) error {
+	release, err := c.lockLogin(ctx)
+	if err != nil {
+		return err
+	}
+	defer release()
+	return c.logoutLocked(ctx)
+}
+
+func (c *HTTPClient) logoutLocked(ctx context.Context) error {
+	path := c.spec.LogoutPath
+	if path == "" || !c.isLoggedIn() {
+		return nil
+	}
+	reqPath := c.sessionURL(path)
+	c.setLoggedOut() // first, so that no new call picks up the dying session
+	status, text, err := c.attemptGet(ctx, reqPath)
+	if err != nil {
+		return wrapTransportErr("GET", path, err)
+	}
+	return validateResponse(status, text, fmt.Sprintf("GET %s", path), "")
+}
+
+// Close logs out and releases idle connections. The client refuses every later
+// call. On the models with no known logout page (the GS728TPP and the managed
+// models) the switch keeps the session until it drops it itself.
+//
+// Close takes at most httpClientTimeout, including waiting for a login already
+// under way. An error means the session may still hold one of the switch's few
+// slots: a GS110EMX refuses every new login once about five have piled up.
+func (c *HTTPClient) Close() error {
+	defer c.client.CloseIdleConnections()
+	c.mu.Lock()
+	c.closed = true
+	c.mu.Unlock()
+	ctx, cancel := context.WithTimeout(context.Background(), c.closeTimeout)
+	defer cancel()
+	if err := c.Logout(ctx); err != nil {
+		return fmt.Errorf("%s: the web session was left open on the switch: logout failed: %w", c.spec.ModelKey, err)
+	}
+	return nil
+}
+
+// lockLogin waits for its turn to log in or out, or for ctx to end.
+func (c *HTTPClient) lockLogin(ctx context.Context) (release func(), err error) {
+	select {
+	case c.loginGate <- struct{}{}:
+		return func() { <-c.loginGate }, nil
+	case <-ctx.Done():
+		return nil, errHTTPCause(ctx.Err(), "waiting for another web-UI login or logout")
+	}
+}
+
+func (c *HTTPClient) refuseClosed() error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.closed {
+		return errHTTP("%s: this web client has been closed", c.spec.ModelKey)
+	}
+	return nil
 }
 
 // ---------------------------------------------------------------------
@@ -209,19 +278,32 @@ func (c *HTTPClient) setLoggedIn(token, sessionPath string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.loggedIn = true
+	c.generation++
 	c.token = token
 	c.sessionPath = sessionPath
 }
 
-// setLoggedOut mirrors GetPage's Python counterpart's bare
-// `self._logged_in = False` assignment (parity commit 64ac7c7): forces the
-// next ensureLoggedIn (or the immediate explicit c.Login call GetPage makes
-// right after) to actually re-authenticate rather than trusting a session
-// the switch has just said is dead.
 func (c *HTTPClient) setLoggedOut() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.loggedIn = false
+}
+
+func (c *HTTPClient) sessionGeneration() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.generation
+}
+
+// sessionLost records that the switch no longer holds the session numbered
+// generation, so that the next call logs in again. A late reply about an old
+// session does not discard a newer one. (Python keeps using the dead session.)
+func (c *HTTPClient) sessionLost(generation int) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.generation == generation {
+		c.loggedIn = false
+	}
 }
 
 func (c *HTTPClient) getToken() string {
@@ -240,11 +322,25 @@ func (c *HTTPClient) getSessionPath() string {
 // Login (dossier §1.1/§6.2/§6.3/§6.8)
 // ---------------------------------------------------------------------
 
-// Login performs this model's login handshake, mirroring Python
-// HttpClient.login (source lines 333-350) dispatching to _xml_api_login
-// for LoginSchemeXMLAPI and the shared GET-then-POST flow for the other
-// four schemes.
+// Login performs this model's login handshake. If the client already holds a
+// session it is logged out first, so that it is not left behind on the switch;
+// the models with no known logout page keep the old one until they drop it.
 func (c *HTTPClient) Login(ctx context.Context) error {
+	release, err := c.lockLogin(ctx)
+	if err != nil {
+		return err
+	}
+	defer release()
+	if err := c.logoutLocked(ctx); err != nil {
+		return err
+	}
+	return c.loginLocked(ctx)
+}
+
+func (c *HTTPClient) loginLocked(ctx context.Context) error {
+	if err := c.refuseClosed(); err != nil {
+		return err
+	}
 	if c.spec.Scheme == LoginSchemeXMLAPI {
 		return c.loginXMLAPI(ctx)
 	}
@@ -254,10 +350,21 @@ func (c *HTTPClient) Login(ctx context.Context) error {
 // ensureLoggedIn mirrors every Session method's own "if not self._logged_in:
 // self.login()" guard (source lines 366-367 etc.).
 func (c *HTTPClient) ensureLoggedIn(ctx context.Context) error {
+	if err := c.refuseClosed(); err != nil {
+		return err
+	}
 	if c.isLoggedIn() {
 		return nil
 	}
-	return c.Login(ctx)
+	release, err := c.lockLogin(ctx)
+	if err != nil {
+		return err
+	}
+	defer release()
+	if c.isLoggedIn() { // another goroutine got there first
+		return nil
+	}
+	return c.loginLocked(ctx)
 }
 
 // loginStandard is the shared MERGE_HASH_CGI/GAMBIT/CHEETAH_FORM/CHEETAH_V1
@@ -266,6 +373,11 @@ func (c *HTTPClient) ensureLoggedIn(ctx context.Context) error {
 // body from that page's HTML, POST it to (LoginPostPath or LoginPath), then
 // check for a session cookie or a Gambit token depending on the scheme.
 func (c *HTTPClient) loginStandard(ctx context.Context) error {
+	if c.spec.CookieName != "" {
+		// Success is judged by this cookie, so an old one must not be left to
+		// make a refused login look accepted.
+		c.deleteCookie(c.spec.CookieName)
+	}
 	resp, err := c.doRequest(ctx, http.MethodGet, c.spec.LoginPath, nil, "")
 	if err != nil {
 		return errHTTPCause(err, "web-UI login transport error")
@@ -305,6 +417,10 @@ func (c *HTTPClient) loginStandard(ctx context.Context) error {
 	if c.spec.SessionTokenField != "" {
 		token, ok := ParseGambitToken(respText)
 		if !ok || token == "" {
+			// If the switch explained itself, quote it instead of guessing.
+			if said := ParseLoginErrMsg(respText); said != "" {
+				return errHTTPAuth("web-UI login refused for %s; the switch said: %q", c.spec.ModelKey, said)
+			}
 			return errHTTPAuth("web-UI login failed for %s -- no %s token returned (check password, or switch may be locked out)",
 				c.spec.ModelKey, c.spec.SessionTokenField)
 		}
@@ -571,6 +687,7 @@ func (c *HTTPClient) GetPage(ctx context.Context, path string) (string, error) {
 	if err := c.ensureLoggedIn(ctx); err != nil {
 		return "", err
 	}
+	generation := c.sessionGeneration()
 	text, err := c.getPageOnce(ctx, path)
 	if err != nil {
 		return "", err
@@ -578,8 +695,8 @@ func (c *HTTPClient) GetPage(ctx context.Context, path string) (string, error) {
 	if !xmlAPISessionLost(c.spec, text) {
 		return text, nil
 	}
-	c.setLoggedOut()
-	if err := c.Login(ctx); err != nil {
+	c.sessionLost(generation)
+	if err := c.ensureLoggedIn(ctx); err != nil {
 		return "", err
 	}
 	text, err = c.getPageOnce(ctx, path)
@@ -597,13 +714,13 @@ func (c *HTTPClient) GetPage(ctx context.Context, path string) (string, error) {
 // (once, see GetPage's own doc comment) can share it without duplicating
 // the session-path prefix / Gambit token query param logic.
 func (c *HTTPClient) getPageOnce(ctx context.Context, path string) (string, error) {
-	reqPath := c.readURL(path)
-	if c.spec.SessionTokenField != "" {
-		reqPath = appendQueryParam(reqPath, c.spec.SessionTokenField, c.getToken())
-	}
-	status, text, err := c.getWithRetry(ctx, reqPath, path)
+	generation := c.sessionGeneration()
+	status, text, err := c.getWithRetry(ctx, c.sessionURL(path), path)
 	if err != nil {
 		return "", err
+	}
+	if isGambitBounce(text) {
+		c.sessionLost(generation)
 	}
 	if err := validateResponse(status, text, fmt.Sprintf("GET %s", path), path); err != nil {
 		return "", err
@@ -619,6 +736,7 @@ func (c *HTTPClient) PostForm(ctx context.Context, path string, data map[string]
 	if err := c.ensureLoggedIn(ctx); err != nil {
 		return "", err
 	}
+	generation := c.sessionGeneration()
 	body := mergeTokenField(c.spec, c.getToken(), data)
 	status, text, err := c.postOnce(ctx, path, strings.NewReader(encodeForm(body)), "application/x-www-form-urlencoded")
 	if err != nil {
@@ -626,6 +744,12 @@ func (c *HTTPClient) PostForm(ctx context.Context, path string, data map[string]
 	}
 	if err := validateResponse(status, text, fmt.Sprintf("POST %s", path), ""); err != nil {
 		return "", err
+	}
+	if isGambitBounce(text) {
+		// The switch does not act for a session it does not hold. Report it and
+		// do not send it again: the caller decides whether to repeat a write.
+		c.sessionLost(generation)
+		return "", &postBouncedError{path: path}
 	}
 	return text, nil
 }
@@ -728,6 +852,16 @@ func mergeTokenField(spec *HTTPModelSpec, token string, data map[string]string) 
 		merged[spec.SessionTokenField] = token
 	}
 	return merged
+}
+
+// sessionURL is the URL a GET of path must use, carrying the session token on
+// the models that keep one.
+func (c *HTTPClient) sessionURL(path string) string {
+	reqPath := c.readURL(path)
+	if c.spec.SessionTokenField != "" {
+		reqPath = appendQueryParam(reqPath, c.spec.SessionTokenField, c.getToken())
+	}
+	return reqPath
 }
 
 // appendQueryParam adds key=value to path's query string, mirroring Python
@@ -924,6 +1058,18 @@ func (c *HTTPClient) postOnce(ctx context.Context, path string, body io.Reader, 
 // Shared response validation + cookie helpers
 // ---------------------------------------------------------------------
 
+// gambitBounceMax bounds the size of the GS110EMX's login-redirect page, which
+// is 298 bytes. A full page that merely contains the words, say in a port
+// description, is far larger.
+const gambitBounceMax = 1024
+
+// isGambitBounce reports whether text is the page a GS110EMX answers any
+// request with when it does not hold the request's token. It decides whether a
+// write is reported as not applied, so it matches the body tag and the size.
+func isGambitBounce(text string) bool {
+	return len(text) <= gambitBounceMax && strings.Contains(text, `<body onLoad="RedirectToLoginPage()">`)
+}
+
 // validateResponse mirrors Python _validate_response (source lines
 // 268-283): status>=400 is always an error wrapping model.ErrHTTP; a
 // non-empty path ALSO checks bodyText for a case-insensitive "redirect to
@@ -935,7 +1081,7 @@ func validateResponse(status int, bodyText, context, path string) error {
 	if status >= 400 {
 		return errHTTP("%s returned HTTP %d", context, status)
 	}
-	if path != "" && strings.Contains(strings.ToLower(bodyText), "redirect to login") {
+	if path != "" && (isGambitBounce(bodyText) || strings.Contains(strings.ToLower(bodyText), "redirect to login")) {
 		return errHTTPAuth("session lost fetching %s", path)
 	}
 	return nil
@@ -954,7 +1100,14 @@ func errHTTPAuth(format string, a ...any) error {
 // for every genuine net/http (or stdlib encoding) failure client.go wraps;
 // contrast types.go's errHTTP, used for logical/structural failures (a bad
 // status code, a missing cookie) with no underlying Go error to preserve.
+//
+// net/http puts the request URL in its errors. Ours can carry the session token
+// or, on the GS728TPP's login, the password, so only the reason is kept.
 func errHTTPCause(cause error, format string, a ...any) error {
+	var urlErr *url.Error
+	if errors.As(cause, &urlErr) {
+		cause = urlErr.Err
+	}
 	return fmt.Errorf("%s: %w: %w", fmt.Sprintf(format, a...), model.ErrHTTP, cause)
 }
 
@@ -997,3 +1150,13 @@ func (c *HTTPClient) setCookie(name, value string) {
 func (c *HTTPClient) deleteCookie(name string) {
 	c.client.Jar.SetCookies(c.cookieURL(), []*http.Cookie{{Name: name, MaxAge: -1}})
 }
+
+// postBouncedError is a POST that was answered with the login redirect: the
+// session is gone and the switch did not act on the request.
+type postBouncedError struct{ path string }
+
+func (e *postBouncedError) Error() string {
+	return fmt.Sprintf("POST %s: the switch answered with its login redirect; the session is gone, and this request was NOT applied and NOT re-sent: %s", e.path, model.ErrHTTPAuth)
+}
+
+func (e *postBouncedError) Unwrap() error { return model.ErrHTTPAuth }

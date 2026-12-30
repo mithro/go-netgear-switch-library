@@ -51,6 +51,10 @@ const (
 	// two backends cannot disagree.
 	SysName = "1.3.6.1.2.1.1.5.0"
 
+	// SysUpTime is sysUpTime (TimeTicks, 1/100 s). The event log reads it to
+	// work out an event's age on a switch with no clock set.
+	SysUpTime = "1.3.6.1.2.1.1.3.0"
+
 	// IfType is ifType (6 = ethernetCsmacd = physical port); see
 	// EthernetCsmacd. Filters LAG(161)/CPU(1)/l2vlan(135) pseudo-interfaces
 	// out of ports/stats/pvids.
@@ -336,6 +340,14 @@ type VendorOids struct {
 	// independently reads 3 against a CLI "error", matching the same
 	// syslog scale.
 	SyslogHostStatus string
+	// EventLogTotal is {Base}.1.1.2.1.0: events logged since the switch
+	// started. EventLogTime and EventLogMessage are columns 2 and 3 of the
+	// table of the last 256, {Base}.1.1.2.4.1. Read off two captures taken
+	// 12 December 2026, a GSM7252PS (4526.10) and an S3300 (4526.11); see
+	// model.SwitchModel.SNMPEventLog.
+	EventLogTotal   string
+	EventLogTime    string
+	EventLogMessage string
 	// MgmtWriteAddrUnverified is {Base}.98.1.
 	MgmtWriteAddrUnverified string
 	// MgmtWriteNetmaskUnverified is {Base}.98.2.
@@ -370,6 +382,9 @@ func vendorOidsFor(base string) VendorOids {
 		SyslogHostPort:             base + ".14.1.4.5.1.4",
 		SyslogHostSeverity:         base + ".14.1.4.5.1.5",
 		SyslogHostStatus:           base + ".14.1.4.5.1.7",
+		EventLogTotal:              base + ".1.1.2.1.0",
+		EventLogTime:               base + ".1.1.2.4.1.2",
+		EventLogMessage:            base + ".1.1.2.4.1.3",
 		MgmtWriteAddrUnverified:    base + ".98.1",
 		MgmtWriteNetmaskUnverified: base + ".98.2",
 		MgmtWriteGatewayUnverified: base + ".98.3",

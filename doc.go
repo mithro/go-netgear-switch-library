@@ -138,8 +138,8 @@
 //   - gngsw -- an interactive command-line client over this facade: read
 //     and write a switch's configuration from a shell or a script.
 //   - gngsw-mcp -- an MCP (Model Context Protocol) server exposing this
-//     facade's read/write API as tools over stdio, for driving a switch
-//     from an LLM agent.
+//     facade's read/write API as tools, over stdio or streamable HTTP, for
+//     driving a switch from an LLM agent.
 //   - gngsw-virtual -- a standalone binary that runs the virtual package's
 //     fake switches on real loopback sockets, so an external tool (a
 //     cross-language conformance harness, or a human with snmpwalk/curl/

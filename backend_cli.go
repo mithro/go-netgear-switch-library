@@ -318,6 +318,7 @@ type lazyCLISession struct {
 	mu      sync.Mutex
 	build   func(ctx context.Context) (fastpath.Session, error)
 	session fastpath.Session
+	retired bool // set by Switch.Close; see retire
 }
 
 func newLazyCLISession(build func(ctx context.Context) (fastpath.Session, error)) *lazyCLISession {
@@ -329,6 +330,9 @@ func newLazyCLISession(build func(ctx context.Context) (fastpath.Session, error)
 func (l *lazyCLISession) resolve(ctx context.Context) (fastpath.Session, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	if l.retired {
+		return nil, errRetiredSession
+	}
 	if l.session != nil {
 		return l.session, nil
 	}
@@ -340,12 +344,13 @@ func (l *lazyCLISession) resolve(ctx context.Context) (fastpath.Session, error) 
 	return s, nil
 }
 
-// builtSession returns the already-built session, if any, WITHOUT triggering
-// a build -- used only by Switch.Close to release a live shell, never to
-// force one into existence just to close it.
-func (l *lazyCLISession) builtSession() fastpath.Session {
+// retire returns the session, if one was built, for Switch.Close to end, and
+// refuses to build one later. A call that overlaps Close would otherwise open a
+// session that nothing can close.
+func (l *lazyCLISession) retire() fastpath.Session {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	l.retired = true
 	return l.session
 }
 
