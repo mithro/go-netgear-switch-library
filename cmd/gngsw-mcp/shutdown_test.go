@@ -258,6 +258,13 @@ func stoppedContext() context.Context {
 	return ctx
 }
 
+// lateSignal is a signal that comes just as the time after a hang-up runs out: the
+// context is done, but a select has not seen it yet. With a real one it would be
+// chance which of the two a select takes.
+type lateSignal struct{ context.Context }
+
+func (lateSignal) Done() <-chan struct{} { return nil }
+
 // A write that puts something back is cancelled while there is time for that. Any
 // other goes on until nearly the end, and longer still if only its client is gone.
 func TestTimeLeftForAWrite(t *testing.T) {
@@ -303,6 +310,9 @@ func TestTimeLeftForAWrite(t *testing.T) {
 		ctx := context.Background()
 		if c.signal {
 			ctx = stoppedContext()
+			if c.gone > c.hungUp {
+				ctx = lateSignal{ctx}
+			}
 		}
 		drained := make(chan error, 1)
 		go func() { drained <- writes.drain(ctx, io.Discard, time.Now().Add(-c.gone)) }()

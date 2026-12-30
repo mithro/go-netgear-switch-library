@@ -30,12 +30,13 @@ const (
 	xeNewVLAN  = 4007
 )
 
-// xeVlanWire carries the requests to the fake. It records those for the VLAN page
-// and can change what comes back.
+// xeVlanWire carries the requests to the fake. It records those for the VLAN page,
+// path, and can change what comes back.
 type xeVlanWire struct {
+	path  string
 	log   []string // "GET" or "POST"
 	forms []map[string]string
-	left  map[string]time.Duration // time limit, by path
+	left  map[string]time.Duration // time limit, by method and path
 	edit  func(method, html string) string
 	// answer, if any, is what a write gets instead of being carried out.
 	answer     string
@@ -45,9 +46,9 @@ type xeVlanWire struct {
 
 func (w *xeVlanWire) RoundTrip(r *http.Request) (*http.Response, error) {
 	if deadline, ok := r.Context().Deadline(); ok {
-		w.left[r.URL.Path] = time.Until(deadline)
+		w.left[r.Method+" "+r.URL.Path] = time.Until(deadline)
 	}
-	if !strings.HasPrefix(r.URL.Path, xeVlanPath) {
+	if !strings.HasPrefix(r.URL.Path, w.path) {
 		return http.DefaultTransport.RoundTrip(r)
 	}
 	w.log = append(w.log, r.Method)
@@ -97,7 +98,7 @@ func xeVlanWriter(t *testing.T) (*virtual.State, *webui.Writer, *xeVlanWire) {
 	t.Helper()
 	st := virtual.SeedGSM7252PS()
 	_, addr := startFace(t, "gsm7252ps", st)
-	wire := &xeVlanWire{left: map[string]time.Duration{}}
+	wire := &xeVlanWire{path: xeVlanPath, left: map[string]time.Duration{}}
 	client := webui.NewHTTPClient(addr, "password", webui.HTTPSpecs["gsm7252ps"], webui.WithTransport(wire))
 	m, err := model.GetModel("gsm7252ps")
 	if err != nil {
@@ -391,13 +392,14 @@ func TestXEVlanPageHasMoreTime(t *testing.T) {
 	if len(wire.left) < 3 {
 		t.Fatalf("requests with a time limit: %v", wire.left)
 	}
-	for path, left := range wire.left {
+	for request, left := range wire.left {
+		_, path, _ := strings.Cut(request, " ")
 		limit := 15 * time.Second
 		if strings.HasPrefix(path, xeVlanPath) {
 			limit = time.Minute
 		}
 		if left > limit || left < limit-10*time.Second {
-			t.Errorf("%s has %v left, want about %v", path, left, limit)
+			t.Errorf("%s has %v left, want about %v", request, left, limit)
 		}
 	}
 }

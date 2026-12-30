@@ -103,8 +103,8 @@ const (
 
 // DialectHasCSRFHash reports whether the pages of dialect carry the CSRF input
 // named "hash". Only the gs305ep and gs105pe dialects do. [Writer.CreateVlan]
-// and [Writer.DeleteVlan] need it there. The gsm7252ps and gs728tpp have writes of
-// their own, without a token; see [VLANWriteRefusal] for the other models.
+// and [Writer.DeleteVlan] need it there. The gsm7252ps, gs110emx and gs728tpp have
+// writes of their own, without a token; see [VLANWriteRefusal] for the other models.
 //
 // Measured on 2026-08-02: no such input on any write page of a gsm7252ps
 // (10.1.5.22) or a gs110emx (10.1.5.25).
@@ -203,9 +203,13 @@ type HTTPModelSpec struct {
 	// VlanConfigPath is the page listing the VLANs.
 	VlanConfigPath string
 	// VlanRowsPath is the page that creates and deletes VLANs, where that is a
-	// table with a row for each VLAN. Set for the gsm7252ps only; the gs305ep and
-	// gs105pe use VlanConfigPath for it.
+	// table with a row for each VLAN. Set for the gsm7252ps and gs110emx; the gs305ep
+	// and gs105pe use VlanConfigPath for it.
 	VlanRowsPath string
+	// VlanRowsVerified says that a create and a delete through VlanRowsPath have been
+	// run on a real switch. While it is false the root package refuses both. [Writer]
+	// does not check it.
+	VlanRowsVerified bool
 	// VlanMembershipPath is the page showing the ports of one VLAN. It is empty
 	// for the gs728tpp, where membership is on the PVID page.
 	VlanMembershipPath string
@@ -419,6 +423,7 @@ var gs110emxSpec = HTTPModelSpec{
 	// poe_config_path / poe_status_path: confirmed 404 -- no PoE on this
 	// model.
 	VlanConfigPath:     "/iss/specific/Cf8021q.html",
+	VlanRowsPath:       "/iss/specific/Cf8021q.html", // never run on a switch
 	VlanMembershipPath: "/iss/specific/vlanMembership.html",
 	PvidPath:           "/iss/specific/vlan_pvidsetting.html",
 	// LIVE-DISCOVERED 2026-07-31, by harvesting the firmware's own page
@@ -668,7 +673,8 @@ var gsm7252psSpec = HTTPModelSpec{
 	PoEBudgetPath:  "/poeConfiguration.html",
 	VlanConfigPath: "/vlanStatus.html",
 	// Written on 10.1.5.23 on 2026-12-30, see fastpath_vlan.go.
-	VlanRowsPath: "/vlanConfiguration.html",
+	VlanRowsPath:     "/vlanConfiguration.html",
+	VlanRowsVerified: true,
 	// LIVE-DISCOVERED 2026-07-30 -- see fastpathVlanMembership.
 	VlanMembershipPath:     fastpathVlanMembership,
 	VlanMembershipPostPath: fastpathVlanMembershipRW,

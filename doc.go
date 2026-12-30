@@ -233,7 +233,7 @@
 //
 // Tests run each operation against the simulated switches. The capability table
 // is tested against the Python library's at commit
-// d4e885db4478e83c32537667b410d63c75fab0bd. It differs in nine verdicts, where
+// 23af0e1119b277defd88f52578aaeba4429299f1. It differs in nine verdicts, where
 // this library refuses a write that cannot work or cannot be checked. This library
 // has one more operation, save_config. In CI each library also runs against the
 // other's simulated switches. The known differences are listed in

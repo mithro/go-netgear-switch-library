@@ -1304,14 +1304,21 @@ func (w *Writer) readFastpathMembership(ctx context.Context, vlan int, getPath, 
 	return page2, nil
 }
 
-// CreateVlan creates a VLAN without ports. Supported by gs305ep, gs105pe, gs728tpp
-// and gsm7252ps; for the others [VLANWriteRefusal] gives the reason. The gs105pe has
-// no field for name and ignores it.
+// CreateVlan creates a VLAN without ports. Supported by gs305ep, gs105pe, gs728tpp,
+// gsm7252ps and gs110emx; for the others [VLANWriteRefusal] gives the reason. The
+// gs105pe and gs110emx have no field for name and ignore it.
 //
 // On the gs305ep the name must have 1 to 14 printable ASCII characters, without
-// < > & quotes and spaces at the ends, and a VLAN that exists is refused, both with an error wrapping [model.ErrConfig]. While that switch has a
-// voice VLAN, or is not in the VLAN mode "advanced 802.1Q", it is refused with one
-// wrapping [model.ErrUnsupportedCapability].
+// < > & quotes and spaces at the ends, and a VLAN that exists is refused, both with
+// an error wrapping [model.ErrConfig]. While that switch has a voice VLAN, or is not
+// in the VLAN mode "advanced 802.1Q", it is refused with one wrapping
+// [model.ErrUnsupportedCapability].
+//
+// On the gs110emx this was NEVER RUN ON A REAL SWITCH, and this package does not hold
+// it back; see [VLANWriteUnverified]. The page also turns 802.1Q VLANs on and off,
+// which erases every VLAN, and that setting has to be sent with each request. The
+// writer sends nothing unless they are on, and reports any other change to the VLANs
+// afterwards. If somebody turns them off at that moment, everything may be erased.
 //
 // The gsm7252ps takes the numbers 1 to 4093 and names of up to 32 letters,
 // digits, dashes, spaces and underscores; anything else gives an error wrapping
@@ -1329,6 +1336,9 @@ func (w *Writer) CreateVlan(ctx context.Context, vlanID int, name string) error 
 	}
 	if isStandardDialect(w.spec) {
 		return w.createGS305EPVLAN(ctx, vlanID, name)
+	}
+	if isGS110EMXDialect(w.spec) {
+		return w.writeEMXVlan(ctx, vlanID, true)
 	}
 	if w.spec.VlanRowsPath != "" {
 		return w.xuiCreateVlan(ctx, vlanID, name)
@@ -1380,6 +1390,12 @@ func (w *Writer) CreateVlan(ctx context.Context, vlanID int, name string) error 
 // the VLAN by its place in the table as well as by its number. If the table changes
 // just before, another VLAN may be deleted; the error then names it. Deleting a VLAN
 // that has ports was not tried on a real switch.
+//
+// The gs110emx does not delete VLAN 1, nor a VLAN that is a port's PVID. As with
+// [Writer.CreateVlan], this was never run on a real switch, and the request also
+// carries the setting that turns 802.1Q VLANs on and off, a change of which erases
+// every VLAN. Nothing is sent unless they are on; if somebody turns them off at that
+// moment, everything may be erased.
 func (w *Writer) DeleteVlan(ctx context.Context, vlanID int, force bool) error {
 	_ = force
 	if err := model.CheckVLANID(vlanID, model.ErrHTTP); err != nil {
@@ -1390,6 +1406,9 @@ func (w *Writer) DeleteVlan(ctx context.Context, vlanID int, force bool) error {
 	}
 	if isStandardDialect(w.spec) {
 		return w.deleteGS305EPVLAN(ctx, vlanID)
+	}
+	if isGS110EMXDialect(w.spec) {
+		return w.writeEMXVlan(ctx, vlanID, false)
 	}
 	if w.spec.VlanRowsPath != "" {
 		return w.xuiDeleteVlan(ctx, vlanID)
