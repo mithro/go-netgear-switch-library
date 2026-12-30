@@ -9,7 +9,10 @@ import (
 )
 
 func TestVLANDestroyTLV(t *testing.T) {
-	tlv := VLANDestroyTLV(0x0139) // vlan 313
+	tlv, err := VLANDestroyTLV(0x0139) // vlan 313
+	if err != nil {
+		t.Fatalf("VLANDestroyTLV: %v", err)
+	}
 	if tlv.Tag != TagVLANDestroy {
 		t.Fatalf("tag = %#x, want TagVLANDestroy (%#x)", tlv.Tag, TagVLANDestroy)
 	}
@@ -19,7 +22,10 @@ func TestVLANDestroyTLV(t *testing.T) {
 }
 
 func TestPortNameTLV(t *testing.T) {
-	tlv := PortNameTLV(5, "uplink")
+	tlv, err := PortNameTLV(5, "uplink")
+	if err != nil {
+		t.Fatalf("PortNameTLV: %v", err)
+	}
 	if tlv.Tag != TagPortName {
 		t.Fatalf("tag = %#x, want TagPortName (%#x)", tlv.Tag, TagPortName)
 	}
@@ -124,5 +130,24 @@ func TestBuildWriteRequestV2_TokenFirst(t *testing.T) {
 	}
 	if pkt.TLVs[1].Tag != TagPortPVID {
 		t.Fatalf("TLVs[1].Tag = %#x, want the config TLV (PVID) after the token", pkt.TLVs[1].Tag)
+	}
+}
+
+// TestTLVsRefuseValuesTooWideForTheWire: a number cut to its field's width
+// would name a different VLAN or port.
+func TestTLVsRefuseValuesTooWideForTheWire(t *testing.T) {
+	for _, vlan := range []int{-1, 65536 + 90} {
+		if tlv, err := VLANDestroyTLV(vlan); !errors.Is(err, model.ErrNSDP) {
+			t.Errorf("VLANDestroyTLV(%d) = % x, %v, want model.ErrNSDP", vlan, tlv.Value, err)
+		}
+	}
+	for _, port := range []int{-1, 257} {
+		if tlv, err := PortNameTLV(port, "x"); !errors.Is(err, model.ErrNSDP) {
+			t.Errorf("PortNameTLV(%d) = % x, %v, want model.ErrNSDP", port, tlv.Value, err)
+		}
+	}
+	pkt := Packet{Op: OpWriteRequest, TLVs: []TLVEntry{{Tag: TagHostname, Value: make([]byte, 0x10000)}}}
+	if _, err := pkt.Encode(); !errors.Is(err, model.ErrNSDP) {
+		t.Errorf("Encode with a 65536-byte value error = %v, want model.ErrNSDP", err)
 	}
 }

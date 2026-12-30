@@ -28,7 +28,9 @@ package snmp
 import (
 	"context"
 	"fmt"
+	"math"
 	"net"
+	"net/netip"
 	"slices"
 	"strconv"
 	"strings"
@@ -359,21 +361,32 @@ func oidsOf(vbs []SetVarbind) []string {
 func toSetPDU(vb SetVarbind) (gosnmp.SnmpPDU, error) {
 	switch vb.TypeLetter {
 	case "i":
-		v, ok := pduIntValue(vb.Value)
+		v, ok := setIntValue(vb.Value)
 		if !ok {
 			return gosnmp.SnmpPDU{}, errOID(vb.OID, "non-integer value %v for SET type 'i'", vb.Value)
 		}
+		if v < math.MinInt32 || v > math.MaxInt32 {
+			return gosnmp.SnmpPDU{}, errOID(vb.OID, "value %v does not fit the 32 bits of SET type 'i'", vb.Value)
+		}
 		return gosnmp.SnmpPDU{Name: vb.OID, Type: gosnmp.Integer, Value: int(v)}, nil
 	case "u":
-		v, ok := pduIntValue(vb.Value)
+		v, ok := setIntValue(vb.Value)
 		if !ok {
 			return gosnmp.SnmpPDU{}, errOID(vb.OID, "non-integer value %v for SET type 'u'", vb.Value)
 		}
-		return gosnmp.SnmpPDU{Name: vb.OID, Type: gosnmp.Gauge32, Value: uint32(v)}, nil //nolint:gosec // SET values are switch config knobs, not attacker-controlled wire input
+		if v < 0 || v > math.MaxUint32 {
+			return gosnmp.SnmpPDU{}, errOID(vb.OID, "value %v does not fit the 32 bits of SET type 'u'", vb.Value)
+		}
+		return gosnmp.SnmpPDU{Name: vb.OID, Type: gosnmp.Gauge32, Value: uint32(v)}, nil
 	case "a":
 		s, ok := vb.Value.(string)
 		if !ok {
 			return gosnmp.SnmpPDU{}, errOID(vb.OID, "non-string value %v for SET type 'a'", vb.Value)
+		}
+		// gosnmp sends the last four bytes of an IPv6 address, and answers
+		// text that is not an address with a recovered panic.
+		if ip, err := netip.ParseAddr(s); err != nil || !ip.Is4() {
+			return gosnmp.SnmpPDU{}, errOID(vb.OID, "%q is not an IPv4 address", s)
 		}
 		return gosnmp.SnmpPDU{Name: vb.OID, Type: gosnmp.IPAddress, Value: s}, nil
 	case "s", "x":
@@ -402,6 +415,22 @@ func toOctetBytes(v any) ([]byte, bool) {
 	default:
 		return nil, false
 	}
+}
+
+// setIntValue is pduIntValue for a value about to be sent. It refuses an
+// unsigned value above the int64 range, which pduIntValue wraps to a negative.
+func setIntValue(v any) (int64, bool) {
+	switch n := v.(type) {
+	case uint:
+		if uint64(n) > math.MaxInt64 {
+			return 0, false
+		}
+	case uint64:
+		if n > math.MaxInt64 {
+			return 0, false
+		}
+	}
+	return pduIntValue(v)
 }
 
 // pduIntValue widens any of gosnmp's integer-family Go types (as produced

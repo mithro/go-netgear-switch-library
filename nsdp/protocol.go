@@ -317,6 +317,11 @@ func (p Packet) Encode() ([]byte, error) {
 
 	out := header
 	for _, t := range p.TLVs {
+		// The length field is 16 bits; a longer value would be sent with a
+		// length that does not match it.
+		if len(t.Value) > 0xFFFF {
+			return nil, errNSDP("NSDP TLV 0x%04x value is %d bytes, more than its 16-bit length field holds", uint16(t.Tag), len(t.Value))
+		}
 		out = append(out, t.Encode()...)
 	}
 	out = append(out, EndMarker...)

@@ -138,6 +138,12 @@ func (w *Writer) physical(ctx context.Context) (map[int]bool, error) {
 // not re-derived from mode); (3) untagged_ports likewise -- catching a
 // device that silently drops just one of the two SETs.
 func (w *Writer) SetVlanMembership(ctx context.Context, vlanID, port int, mode model.VlanMode, force bool) error {
+	if err := checkVLANID(vlanID); err != nil {
+		return err
+	}
+	if err := w.checkPort(port); err != nil {
+		return err
+	}
 	if err := w.guard(port, force); err != nil {
 		return err
 	}
@@ -306,6 +312,9 @@ func (w *Writer) CreateVlan(ctx context.Context, vlanID int, name string) error 
 	if err := requireSNMPVLANCreation(w.model); err != nil {
 		return err
 	}
+	if err := checkVLANID(vlanID); err != nil {
+		return err
+	}
 	before, err := w.vlan(ctx, vlanID)
 	if err != nil {
 		return err
@@ -351,6 +360,9 @@ func (w *Writer) CreateVlan(ctx context.Context, vlanID int, name string) error 
 // "i"). Verify: after MUST be nil (VLAN gone); if it still exists, raises
 // *model.WriteVerificationError.
 func (w *Writer) DeleteVlan(ctx context.Context, vlanID int, force bool) error {
+	if err := checkVLANID(vlanID); err != nil {
+		return err
+	}
 	before, err := w.vlan(ctx, vlanID)
 	if err != nil {
 		return err

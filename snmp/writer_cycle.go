@@ -177,6 +177,9 @@ func (w *Writer) poeRearm(
 // judge recovery relative to the port's PRIOR state; see
 // model.PoeCycleComplete's doc comment for the measurement that isolated it.
 func (w *Writer) CyclePoE(ctx context.Context, port int, timeouts PoeCycleTimeouts, force bool) error {
+	if err := w.checkPort(port); err != nil {
+		return err
+	}
 	if err := w.guard(port, force); err != nil {
 		return err
 	}
@@ -196,6 +199,9 @@ func (w *Writer) CyclePoE(ctx context.Context, port int, timeouts PoeCycleTimeou
 //
 // The guard fires UNCONDITIONALLY, exactly like CyclePoE's.
 func (w *Writer) ClearPoEFault(ctx context.Context, port int, timeouts PoeCycleTimeouts, force bool) error {
+	if err := w.checkPort(port); err != nil {
+		return err
+	}
 	if err := w.guard(port, force); err != nil {
 		return err
 	}

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/mithro/go-netgear-switch-library/model"
 )
@@ -804,4 +805,48 @@ func setVarbindsEqual(a, b []SetVarbind) bool {
 		}
 	}
 	return true
+}
+
+// TestWriterRefusesOutOfRangeVLANAndPort: an id or port outside the range is
+// refused before anything is sent.
+func TestWriterRefusesOutOfRangeVLANAndPort(t *testing.T) {
+	ctx := context.Background()
+	timeouts := PoeCycleTimeouts{Off: time.Second, On: time.Second}
+	check := func(name, want string, op func(*Writer) error) {
+		t.Helper()
+		client := newFakeWriteClient(nil, true)
+		w, err := NewWriter(client, mustModel(t, "gsm7252ps"))
+		if err != nil {
+			t.Fatalf("NewWriter: %v", err)
+		}
+		if err := op(w); !errors.Is(err, model.ErrSNMP) || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s error = %v, want model.ErrSNMP mentioning %q", name, err, want)
+		}
+		if len(client.sets) != 0 {
+			t.Errorf("%s sent %v, want nothing sent", name, client.sets)
+		}
+	}
+	for _, vlan := range []int{-1, 0, 4095, 65536 + 90} {
+		for name, op := range map[string]func(*Writer) error{
+			"CreateVlan":        func(w *Writer) error { return w.CreateVlan(ctx, vlan, "x") },
+			"DeleteVlan":        func(w *Writer) error { return w.DeleteVlan(ctx, vlan, true) },
+			"SetVlanMembership": func(w *Writer) error { return w.SetVlanMembership(ctx, vlan, 1, model.VlanTagged, true) },
+			"SetPVID":           func(w *Writer) error { return w.SetPVID(ctx, 1, vlan, true) },
+		} {
+			check(fmt.Sprintf("%s(vlan %d)", name, vlan), "VLAN id must be 1-4094", op)
+		}
+	}
+	for _, port := range []int{-1, 0, 53, 257} {
+		for name, op := range map[string]func(*Writer) error{
+			"SetPoE":             func(w *Writer) error { return w.SetPoE(ctx, port, true, true) },
+			"CyclePoE":           func(w *Writer) error { return w.CyclePoE(ctx, port, timeouts, true) },
+			"ClearPoEFault":      func(w *Writer) error { return w.ClearPoEFault(ctx, port, timeouts, true) },
+			"SetPortEnabled":     func(w *Writer) error { return w.SetPortEnabled(ctx, port, true, true) },
+			"SetPortDescription": func(w *Writer) error { return w.SetPortDescription(ctx, port, "x", true) },
+			"SetVlanMembership":  func(w *Writer) error { return w.SetVlanMembership(ctx, 1, port, model.VlanTagged, true) },
+			"SetPVID":            func(w *Writer) error { return w.SetPVID(ctx, port, 1, true) },
+		} {
+			check(fmt.Sprintf("%s(port %d)", name, port), "has ports 1-52", op)
+		}
+	}
 }

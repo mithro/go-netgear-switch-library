@@ -469,20 +469,10 @@ func TestFacadeWriteIntegration_SetHostnameNotForceGatedRoundTrip(t *testing.T) 
 }
 
 // TestFacadeWriteIntegration_WriteVerificationFailureOnAbsentInstancePort
-// mirrors the Python-pinned write-verification-failure scenario (D-WR §5.2/
-// task brief): ifAdminStatus.<port> is a recognized WRITABLE COLUMN
-// (virtual/state.go's IsWritableOID matches by OID prefix, never checking
-// whether the port instance actually exists -- see
-// TestIsWritableOIDRecognizesKnownColumnsAndScalars/
-// TestApplyWriteUnhandledOIDIsSilentNoOp in virtual/mutable_state_test.go),
-// so a SET against a port number with no row in the mock's state (gsm7252ps
-// has 52 physical ports; port 9999 has none) is ACCEPTED at the wire level
-// (no notWritable error) and silently no-ops (ApplyWrite's existence check
-// finds nothing to mutate) -- exactly the "face accepts, state no-ops"
-// shape only a verify-after-write re-read can catch. SetPortEnabled's own
-// verify (D-WR §2.8) does precisely that: after == nil (the port never
-// existed to read back) raises *model.WriteVerificationError, never a
-// silent false-success.
+// covers a write the switch accepts and ignores. Port 50 of a gsm7252ps
+// exists but has no PoE, so the fake accepts the SET (IsWritableOID matches
+// by column, not by instance) and changes nothing. Only the read-back can
+// catch that, and it must be a *model.WriteVerificationError.
 func TestFacadeWriteIntegration_WriteVerificationFailureOnAbsentInstancePort(t *testing.T) {
 	vsw := startVirtualSwitch(t, "gsm7252ps")
 	sw := writableFacadeFor(t, vsw, "gsm7252ps")
@@ -490,16 +480,16 @@ func TestFacadeWriteIntegration_WriteVerificationFailureOnAbsentInstancePort(t *
 	ctx, cancel := context.WithTimeout(context.Background(), facadeTestTimeout)
 	defer cancel()
 
-	const absentPort = 9999
+	const absentPort = 50
 
-	err := sw.SetPortEnabled(ctx, absentPort, false, netgearswitch.Write{})
+	err := sw.SetPoE(ctx, absentPort, false, netgearswitch.Write{})
 	if err == nil {
-		t.Fatal("SetPortEnabled() on an absent-instance port error = nil, want a WriteVerificationError")
+		t.Fatal("SetPoE() on a port without PoE error = nil, want a WriteVerificationError")
 	}
 
 	var verr *netgearswitch.WriteVerificationError
 	if !errors.As(err, &verr) {
-		t.Fatalf("SetPortEnabled() error = %v (%T), want errors.As to succeed against *netgearswitch.WriteVerificationError", err, err)
+		t.Fatalf("SetPoE() error = %v (%T), want errors.As to succeed against *netgearswitch.WriteVerificationError", err, err)
 	}
 	if !strings.Contains(verr.Error(), "did not read back as false") {
 		t.Errorf("WriteVerificationError.Error() = %q, want it to mention the requested state", verr.Error())
