@@ -605,6 +605,31 @@ func TestClientRecoversEverySessionThatExpires(t *testing.T) {
 	}
 }
 
+// A refused GS728TPP write must not count as a request that worked, or writes
+// between the reads would keep the logins going.
+func TestRefusedXMLWritesDoNotKeepTheLoginsGoing(t *testing.T) {
+	face, addr := startFace(t, "gs728tpp", newState(t, "gs728tpp"))
+	face.SimulateGoAheadSessionExpiry(1000)
+	spec := webui.HTTPSpecs["gs728tpp"]
+	logins := 0
+	c := webui.NewHTTPClient(addr, "password", spec, webui.WithTransport(roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		if strings.Contains(r.URL.RawQuery, "action=login") {
+			logins++
+		}
+		return http.DefaultTransport.RoundTrip(r)
+	})))
+	for range 10 {
+		_, readErr := c.GetPage(context.Background(), spec.VlanConfigPath)
+		_, writeErr := c.PostXML(context.Background(), spec.VlanConfigPath, "<x/>")
+		if !errors.Is(readErr, model.ErrHTTPAuth) || !errors.Is(writeErr, model.ErrHTTPAuth) {
+			t.Errorf("read: %v; write: %v; want both refused", readErr, writeErr)
+		}
+	}
+	if logins != 4 { // three for the reads, one for a write
+		t.Errorf("%d logins, want 4", logins)
+	}
+}
+
 // textReply answers every form with one text and changes nothing.
 type textReply struct {
 	webui.Session
