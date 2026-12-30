@@ -135,6 +135,9 @@ var writeDifferences = known(
 	// libraries agree with each other on each fake. See "One state behind every
 	// protocol of the fake" in docs/cross-language-divergences.md. *[ht] is ssh
 	// and telnet.
+	// The port is on already.
+	difference{"gs110emx/http/set_port_enabled/on", parts{}.with(goFake, "Python"),
+		"Go sends nothing for a port that is on, so a fixed speed stays, and Python sets it to auto"},
 	difference{"gsm7252ps/http/set_port_enabled/off", byFakeRead("get_ports"), offHasNoLink},
 	difference{"gsm7252ps/http/set_port_enabled/protected-forced", byFakeRead("get_ports"), offHasNoLink},
 	difference{"m4300-24x/http/set_port_enabled/off", byFakeRead("get_ports"), offHasNoLink},
