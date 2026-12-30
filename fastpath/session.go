@@ -144,6 +144,10 @@ var ErrCliCommandRejected = errors.New("fastpath: cli command rejected")
 //
 // A command that was refused or could not be sent must give an error wrapping
 // [ErrNotSent].
+//
+// Output must hold one character for each byte that the switch sent, as from
+// [ShellDriver]. An implementation that plays back saved output must decode it as
+// Latin-1 too, or a name that is not ASCII shifts the columns after it.
 type Session interface {
 	// Run sends one command and returns its output without the echoed command
 	// line and the trailing prompt. A command the switch rejects is not an
@@ -282,9 +286,13 @@ func (d *ShellDriver) begin(ctx context.Context, command string) error {
 
 // decodeLatin1 makes one character of each byte, as Python does. No capture shows
 // a switch sending anything but ASCII, so the encoding is ASSUMED. Bytes that are
-// also valid UTF-8 are no exception: guessing would give two names that differ on
+// also valid UTF-8 are no exception: guessing could give two names that differ on
 // the switch the same text, and would move the columns of a table, which the
 // switch lines up by bytes. So "ü" that somebody stored as UTF-8 reads as "Ã¼".
+//
+// Names can still read the same: the bytes 0x85 and 0xa0 count as spaces and are
+// trimmed at either end of a table cell. A name stored as UTF-8 that ends in "à"
+// or "Å" ends in "Ã" here.
 func decodeLatin1(data []byte) string {
 	out := make([]rune, len(data))
 	for i, b := range data {

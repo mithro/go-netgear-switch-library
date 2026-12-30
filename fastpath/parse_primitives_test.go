@@ -388,8 +388,8 @@ func TestParsePhysPort(t *testing.T) {
 // A cell is found by characters: the switch lines its columns up by bytes, and
 // each of those is one character here.
 func TestParseSliceRowCountsCharacters(t *testing.T) {
-	got := sliceRow(rulerSpans("----- ------- ------"), "77    Bü\u0080ro   Static")
-	if want := []string{"77", "Bü\u0080ro", "Static"}; !slices.Equal(got, want) {
+	got := sliceRow(rulerSpans("----- ------- ------"), "77    üäößéàè Static")
+	if want := []string{"77", "üäößéàè", "Static"}; !slices.Equal(got, want) {
 		t.Errorf("sliceRow() = %q, want %q", got, want)
 	}
 }
