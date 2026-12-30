@@ -308,7 +308,7 @@ func (w *Writer) xuiDeleteVlan(ctx context.Context, vlan int) error {
 func (w *Writer) applyXUIVlan(ctx context.Context, action string, form map[string]string, what string, vlan int, before, want vlanTable) error {
 	reply, err := w.session.PostForm(ctx, action, form)
 	if err != nil {
-		return fmt.Errorf("%s: the request failed, and it is not known whether the change was applied: %w", what, err)
+		return errWrite(what, err)
 	}
 	if isLoginPage(w.spec, reply) {
 		return errLoginReply(what)

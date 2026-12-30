@@ -344,7 +344,10 @@ These are deliberate, not gaps to close here.
 1. **Names are decoded** (`webui/parse_standard.go` cells): Go decodes HTML
    entities in table cells and input values. Python main returns them encoded
    (its issue #23).
-2. **The MCP server checks Origin itself and ends idle HTTP sessions after an
+2. **A POST never follows a redirect** (`postOnce` in `webui/client.go`), a login
+   included. Python refuses only one that asks for the POST again (307, 308) and
+   follows the others with a GET (`_check_redirected_post`). No capture has either.
+3. **The MCP server checks Origin itself and ends idle HTTP sessions after an
    hour** (`cmd/gngsw-mcp/main.go`). Python relies on its SDK's checks.
 
 ## SNMP and NSDP writes (December 2026)

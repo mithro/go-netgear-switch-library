@@ -19,9 +19,10 @@ package webui
 //   - TLS verification off by default (self-signed switch certs).
 //   - A fresh cookiejar.Jar PER CLIENT INSTANCE (never shared across
 //     switches -- that would leak SID cookies between hosts).
-//   - follow_redirects=True by default, except the XML_API login's first
-//     GET, which uses CheckRedirect: http.ErrUseLastResponse to read the
-//     302's Location header itself (doGoAheadRedirectGET).
+//   - follow_redirects=True for a GET, except the XML_API login's first
+//     one, which uses CheckRedirect: http.ErrUseLastResponse to read the
+//     302's Location header itself (doRequestNoRedirect). A POST never
+//     follows one: see postOnce.
 //
 // Login dispatch (Login): every scheme except LoginSchemeXMLAPI shares one
 // GET-then-POST flow (loginStandard) -- even LoginSchemeCheetahForm, whose
@@ -567,6 +568,10 @@ func (c *HTTPClient) loginStandard(ctx context.Context) error {
 	if err := validateResponse(resp2.StatusCode, respText, fmt.Sprintf("POST %s", postPath), ""); err != nil {
 		return err
 	}
+	redirect := "" // the login's own cookie counts even so; no captured login answers with one
+	if resp2.StatusCode >= 300 {
+		redirect = fmt.Sprintf("; the switch answered HTTP %d, a redirect to %q, which is not followed", resp2.StatusCode, redirected(c.spec, postPath, resp2).to)
+	}
 
 	if c.spec.SessionTokenField != "" {
 		token, ok := ParseGambitToken(respText)
@@ -575,16 +580,16 @@ func (c *HTTPClient) loginStandard(ctx context.Context) error {
 			if said := ParseLoginErrMsg(respText); said != "" {
 				return errHTTPAuth("web-UI login refused for %s; the switch said: %q", c.spec.ModelKey, said)
 			}
-			return errHTTPAuth("web-UI login failed for %s -- no %s token returned (check password, or switch may be locked out)",
-				c.spec.ModelKey, c.spec.SessionTokenField)
+			return errHTTPAuth("web-UI login failed for %s -- no %s token returned (check password, or switch may be locked out)%s",
+				c.spec.ModelKey, c.spec.SessionTokenField, redirect)
 		}
 		c.setLoggedIn(token, "")
 		return nil
 	}
 
 	if !c.hasCookie(c.spec.CookieName) {
-		return errHTTPAuth("web-UI login failed for %s -- no %s cookie (check password, or switch may be locked out)",
-			c.spec.ModelKey, c.spec.CookieName)
+		return errHTTPAuth("web-UI login failed for %s -- no %s cookie (check password, or switch may be locked out)%s",
+			c.spec.ModelKey, c.spec.CookieName, redirect)
 	}
 	c.setLoggedIn("", "")
 	return nil
@@ -889,14 +894,13 @@ func (c *HTTPClient) getPageOnce(ctx context.Context, path string) (string, erro
 // models that is not known.
 func (c *HTTPClient) PostForm(ctx context.Context, path string, data map[string]string) (string, error) {
 	if err := c.ensureLoggedIn(ctx); err != nil {
-		return "", err
+		return "", &notSentError{err}
 	}
 	generation := c.sessionGeneration()
 	body := mergeTokenField(c.spec, c.getToken(), data)
 	status, text, err := c.postOnce(ctx, path, strings.NewReader(encodeForm(body)), "application/x-www-form-urlencoded")
 	if err != nil {
-		_ = c.requestDone(ctx, generation, sessionUnknown)
-		return "", err
+		return "", c.postFailed(ctx, generation, err)
 	}
 	bounced, login := isGambitBounce(text), isLoginPage(c.spec, text)
 	stopped := c.requestDone(ctx, generation, endOf(bounced || login, status))
@@ -920,7 +924,7 @@ func (c *HTTPClient) PostForm(ctx context.Context, path string, data map[string]
 // [HTTPClient.PostForm].
 func (c *HTTPClient) PostMultipart(ctx context.Context, path string, data map[string]string, file MultipartFile) (string, error) {
 	if err := c.ensureLoggedIn(ctx); err != nil {
-		return "", err
+		return "", &notSentError{err}
 	}
 	generation := c.sessionGeneration()
 	body := mergeTokenField(c.spec, c.getToken(), data)
@@ -958,8 +962,7 @@ func (c *HTTPClient) PostMultipart(ctx context.Context, path string, data map[st
 
 	status, text, err := c.postOnce(ctx, path, &buf, mw.FormDataContentType())
 	if err != nil {
-		_ = c.requestDone(ctx, generation, sessionUnknown)
-		return "", err
+		return "", c.postFailed(ctx, generation, err)
 	}
 	login := isLoginPage(c.spec, text)
 	stopped := c.requestDone(ctx, generation, endOf(login, status))
@@ -979,19 +982,19 @@ func (c *HTTPClient) PostMultipart(ctx context.Context, path string, data map[st
 // PostXML does not replace the lost session itself.
 func (c *HTTPClient) PostXML(ctx context.Context, path string, body string) (string, error) {
 	if err := c.ensureLoggedIn(ctx); err != nil {
-		return "", err
+		return "", &notSentError{err}
 	}
 	generation := c.sessionGeneration()
 	reqPath := c.readURL(path)
 	status, text, err := c.postOnce(ctx, reqPath, strings.NewReader(body), "application/xml; charset=utf-8")
+	if err != nil {
+		return "", c.postFailed(ctx, generation, err)
+	}
 	end := sessionUnknown // a lost session is left for the next read to find
-	if err == nil && !xmlAPISessionLost(c.spec, text) {
+	if !xmlAPISessionLost(c.spec, text) {
 		end = endOf(false, status)
 	}
 	_ = c.requestDone(ctx, generation, end)
-	if err != nil {
-		return "", err
-	}
 	if err := validateResponse(status, text, fmt.Sprintf("POST %s", path), ""); err != nil {
 		return "", err
 	}
@@ -1075,19 +1078,21 @@ func (c *HTTPClient) newRequest(ctx context.Context, method, path string, body i
 	return req, nil
 }
 
-// doRequest sends one request via c.client (following redirects, per the
-// default -- see doRequestNoRedirect for the one exception).
+// doRequest sends one request via c.client. A GET follows redirects; see
+// doRequestNoRedirect for the one exception. A POST does not: net/http would send
+// it again after a 307 or 308, up to ten times.
 func (c *HTTPClient) doRequest(ctx context.Context, method, path string, body io.Reader, contentType string) (*http.Response, error) {
 	req, err := c.newRequest(ctx, method, path, body, contentType)
 	if err != nil {
 		return nil, err
 	}
-	client := c.client
+	client := *c.client
+	if method == http.MethodPost {
+		client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	}
 	page, _, _ := strings.Cut(path, "?") // the GS110EMX's token follows
 	if rows := c.spec.VlanRowsPath; rows != "" && (page == rows || page == rows+"/a1") {
-		slow := *c.client
-		slow.Timeout = vlanRowsTimeout
-		client = &slow
+		client.Timeout = vlanRowsTimeout
 	}
 	return client.Do(req) //nolint:bodyclose // callers close resp.Body themselves (they need it before closing, to read the body).
 }
@@ -1210,6 +1215,7 @@ func (c *HTTPClient) getWithRetry(ctx context.Context, reqPath, displayPath stri
 
 // postOnce performs exactly one POST+body-read attempt, wrapping any
 // transport failure immediately -- POST is NEVER retried (dossier §6.4).
+// A redirect is an error too, a redirectedError.
 func (c *HTTPClient) postOnce(ctx context.Context, path string, body io.Reader, contentType string) (int, string, error) {
 	resp, err := c.doRequest(ctx, http.MethodPost, path, body, contentType)
 	if err != nil {
@@ -1220,7 +1226,58 @@ func (c *HTTPClient) postOnce(ctx context.Context, path string, body io.Reader, 
 	if err != nil {
 		return 0, "", wrapTransportErr("POST", path, err)
 	}
+	if resp.StatusCode >= 300 && resp.StatusCode < 400 {
+		return 0, "", redirected(c.spec, path, resp)
+	}
 	return resp.StatusCode, text, nil
+}
+
+// postFailed ends a POST for which postOnce returned err.
+func (c *HTTPClient) postFailed(ctx context.Context, generation int, err error) error {
+	end := sessionUnknown
+	var redirect *redirectedError
+	if errors.As(err, &redirect) && redirect.login {
+		end = sessionLost
+	}
+	if stopped := c.requestDone(ctx, generation, end); stopped != nil {
+		return fmt.Errorf("%w; %w", err, stopped)
+	}
+	return err
+}
+
+// redirectedError is a POST answered with a redirect, which was not followed. No
+// capture has one. It says nothing of whether the switch acted on the request.
+type redirectedError struct {
+	path   string
+	status int
+	to     string // without the query, which can hold a session token
+	login  bool   // to is the login page: the session is gone
+}
+
+func redirected(spec *HTTPModelSpec, path string, resp *http.Response) *redirectedError {
+	e := &redirectedError{path: path, status: resp.StatusCode}
+	if to, err := resp.Location(); err == nil {
+		e.to = to.Path
+		e.login = to.Path == spec.LoginPath || strings.Contains(strings.ToLower(to.Path), "login")
+	}
+	return e
+}
+
+func (e *redirectedError) Error() string {
+	to := "to no address"
+	if e.login {
+		to = fmt.Sprintf("to its login page %q, so the session is gone", e.to)
+	} else if e.to != "" {
+		to = fmt.Sprintf("to %q", e.to)
+	}
+	return fmt.Sprintf("POST %s: the request was sent, but the switch answered HTTP %d, a redirect %s; it is not known whether the request was applied, and it was NOT re-sent: %s", e.path, e.status, to, e.Unwrap())
+}
+
+func (e *redirectedError) Unwrap() error {
+	if e.login {
+		return model.ErrHTTPAuth
+	}
+	return model.ErrHTTP
 }
 
 // ---------------------------------------------------------------------
@@ -1384,3 +1441,21 @@ func (e *postBouncedError) Error() string {
 }
 
 func (e *postBouncedError) Unwrap() error { return model.ErrHTTPAuth }
+
+// notSentError is a POST that was not sent, because there was no session for it.
+type notSentError struct{ error }
+
+func (e *notSentError) Unwrap() error { return e.error }
+
+// errWrite is the error for the write what, whose request failed with err.
+func errWrite(what string, err error) error {
+	var bounced *postBouncedError
+	var notSent *notSentError
+	switch {
+	case errors.As(err, &bounced):
+		return fmt.Errorf("%s: %w", what, err)
+	case errors.As(err, &notSent):
+		return fmt.Errorf("%s: nothing was sent: %w", what, err)
+	}
+	return fmt.Errorf("%s: the request failed, and it is not known whether the change was applied: %w", what, err)
+}
