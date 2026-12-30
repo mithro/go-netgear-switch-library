@@ -136,6 +136,24 @@ func (w *Writer) guard(port int, force bool) error {
 	return nil
 }
 
+// checkVLANID refuses a VLAN id outside 1-4094, the range 802.1Q allows,
+// before anything is sent.
+func checkVLANID(vlanID int) error {
+	if vlanID < 1 || vlanID > 4094 {
+		return errNSDP("VLAN id must be 1-4094, got %d", vlanID)
+	}
+	return nil
+}
+
+// checkPort refuses a port above the model's PortCount, before anything is
+// sent.
+func (w *Writer) checkPort(port int) error {
+	if port < 1 || port > w.model.PortCount {
+		return errNSDP("port %d is outside 1-%d, the port range of model %q", port, w.model.PortCount, w.model.Key)
+	}
+	return nil
+}
+
 // vlan returns vlanID's current VLANInfo via the internal reader, or nil if
 // absent from the device's VLAN table. Mirrors Python's NsdpWriter._vlan.
 func (w *Writer) vlan(ctx context.Context, vlanID int) (*model.VLANInfo, error) {
@@ -196,6 +214,12 @@ func pvidLookup(m map[int]int, port int) any {
 // list via the internal reader's GetPVIDs and check the exact (port, vlan)
 // pair is present.
 func (w *Writer) SetPVID(ctx context.Context, port, vlan int, force bool) error {
+	if err := w.checkPort(port); err != nil {
+		return err
+	}
+	if err := checkVLANID(vlan); err != nil {
+		return err
+	}
 	if err := w.guard(port, force); err != nil {
 		return err
 	}
@@ -350,6 +374,12 @@ func membershipOK(after *model.VLANInfo, port int, mode model.VlanMode) bool {
 // VlanMembersTLV. Verify: re-read vlanID via the internal reader's
 // GetVLANs and check port's membership matches mode (via membershipOK).
 func (w *Writer) SetVlanMembership(ctx context.Context, vlanID, port int, mode model.VlanMode, force bool) error {
+	if err := checkVLANID(vlanID); err != nil {
+		return err
+	}
+	if err := w.checkPort(port); err != nil {
+		return err
+	}
 	if err := w.guard(port, force); err != nil {
 		return err
 	}
@@ -500,6 +530,9 @@ func descriptionLookup(m map[int]*string, port int) any {
 // the guard that makes that safe to ship -- a wrong shape cannot pass
 // silently.
 func (w *Writer) SetPortDescription(ctx context.Context, port int, description string, force bool) error {
+	if err := w.checkPort(port); err != nil {
+		return err
+	}
 	if err := w.guard(port, force); err != nil {
 		return err
 	}
@@ -509,7 +542,10 @@ func (w *Writer) SetPortDescription(ctx context.Context, port int, description s
 	}
 	before := descriptionMap(beforeStatuses)
 
-	tlv := PortNameTLV(port, description)
+	tlv, err := PortNameTLV(port, description)
+	if err != nil {
+		return err
+	}
 	if _, err := w.client.Write(ctx, []TLVEntry{tlv}, w.password); err != nil {
 		return err
 	}
@@ -648,6 +684,9 @@ func vlanIDs(vlans []model.VLANInfo) []int {
 // protect). An id already present is a no-op return (no write, no error),
 // exactly like Python's early `return`.
 func (w *Writer) CreateVlan(ctx context.Context, vlanID int, name string) error {
+	if err := checkVLANID(vlanID); err != nil {
+		return err
+	}
 	_ = name // see doc comment: no name tag exists; silently unstorable.
 	existing, err := w.reader.GetVLANs(ctx)
 	if err != nil {
@@ -688,6 +727,9 @@ func (w *Writer) CreateVlan(ctx context.Context, vlanID int, name string) error 
 // protected -- the whole VLAN is the blast radius. verify-after-write is the
 // runtime guard.
 func (w *Writer) DeleteVlan(ctx context.Context, vlanID int, force bool) error {
+	if err := checkVLANID(vlanID); err != nil {
+		return err
+	}
 	if !force {
 		return fmt.Errorf(
 			"deleting VLAN %d removes every member port from it; pass force=True to override: %w",
@@ -697,7 +739,11 @@ func (w *Writer) DeleteVlan(ctx context.Context, vlanID int, force bool) error {
 	if err != nil {
 		return err
 	}
-	if _, err := w.client.Write(ctx, []TLVEntry{VLANDestroyTLV(vlanID)}, w.password); err != nil {
+	tlv, err := VLANDestroyTLV(vlanID)
+	if err != nil {
+		return err
+	}
+	if _, err := w.client.Write(ctx, []TLVEntry{tlv}, w.password); err != nil {
 		return err
 	}
 	after, err := w.reader.GetVLANs(ctx)

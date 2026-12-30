@@ -117,8 +117,8 @@ func TestWrite_Speed_BadDuplex_ExitsUsage(t *testing.T) {
 }
 
 func TestWrite_IPSet_RequiresForce(t *testing.T) {
-	vsw := startVirtualSwitch(t, "gsm7252ps")
-	sw := snmpSwitch(t, vsw, "gsm7252ps")
+	vsw := startVirtualSwitch(t, "m4300-24x")
+	sw := snmpSwitch(t, vsw, "m4300-24x")
 	factory := snmpSwitchFactory(sw)
 
 	// SetMgmtIP's unconditional force-gate refuses without --force,

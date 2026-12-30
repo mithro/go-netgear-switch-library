@@ -20,6 +20,7 @@ type wantModel struct {
 	verified          bool
 	hasMACTable       bool
 	snmpCanCreateVLAN bool
+	snmpReportsMgmtIP bool
 }
 
 // wantModelsInOrder mirrors the exact order and every field of Python's
@@ -37,6 +38,7 @@ var wantModelsInOrder = []wantModel{
 		verified:          true,
 		hasMACTable:       true,
 		snmpCanCreateVLAN: true,
+		snmpReportsMgmtIP: true,
 	},
 	{
 		key:               "m4300-16x",
@@ -201,6 +203,9 @@ func TestModelsOrderAndFields(t *testing.T) {
 		}
 		if m.SNMPCanCreateVLAN != want.snmpCanCreateVLAN {
 			t.Errorf("%s: SNMPCanCreateVLAN = %v, want %v", want.key, m.SNMPCanCreateVLAN, want.snmpCanCreateVLAN)
+		}
+		if m.SNMPReportsMgmtIP != want.snmpReportsMgmtIP {
+			t.Errorf("%s: SNMPReportsMgmtIP = %v, want %v", want.key, m.SNMPReportsMgmtIP, want.snmpReportsMgmtIP)
 		}
 	}
 }

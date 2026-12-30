@@ -86,7 +86,7 @@ func clearBackendRegistry(t *testing.T) {
 }
 
 func fakeModel(key string, backends ...model.Backend) *model.SwitchModel {
-	return &model.SwitchModel{Key: key, Backends: backends}
+	return &model.SwitchModel{Key: key, PortCount: 8, Backends: backends}
 }
 
 // --- New()/construction: no I/O, no secret resolution -------------------

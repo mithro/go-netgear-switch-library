@@ -532,12 +532,9 @@ func TestSwitchportEndToEndGS728TPPStillDeletesAndRewritesMembership(t *testing.
 		t.Fatalf("GetVLANs() = %+v, %v, want at least one seeded VLAN", vlans, err)
 	}
 	existing := vlans[0].VlanID
-	var port int
-	for p := range st.Ports {
-		port = p
-		break
-	}
-	if err := h.writer.SetVlanMembership(ctx, existing, port, model.VlanTagged, true); err != nil {
+	// Port 1, not any key of st.Ports: that also holds the LAG "po 1" (1000),
+	// which the writer refuses.
+	if err := h.writer.SetVlanMembership(ctx, existing, 1, model.VlanTagged, true); err != nil {
 		t.Fatalf("SetVlanMembership on an EXISTING VLAN: %v", err)
 	}
 	if err := h.writer.DeleteVlan(ctx, existing, true); err != nil {

@@ -609,7 +609,7 @@ func TestDeleteVlanMissingVlanIsPreconditionNotVerifyError(t *testing.T) {
 
 func TestSetMgmtIPRequiresForce(t *testing.T) {
 	client := newScriptedWriteClient(mgmtIPTables("10.1.5.20", "255.255.255.0", "10.1.5.1"), nil)
-	w, err := NewWriter(client, mustModel(t, "gsm7252ps"))
+	w, err := NewWriter(client, mustModel(t, "m4300-24x"))
 	if err != nil {
 		t.Fatalf("NewWriter: %v", err)
 	}
@@ -623,7 +623,7 @@ func TestSetMgmtIPRequiresForce(t *testing.T) {
 }
 
 func TestSetMgmtIPEmitsThreeIPAddressSets(t *testing.T) {
-	m := mustModel(t, "gsm7252ps")
+	m := mustModel(t, "m4300-24x")
 	vo, err := GetVendorOids(m)
 	if err != nil {
 		t.Fatalf("GetVendorOids: %v", err)
@@ -651,7 +651,7 @@ func TestSetMgmtIPEmitsThreeIPAddressSets(t *testing.T) {
 func TestSetMgmtIPVerifiesGatewayNotJustAddress(t *testing.T) {
 	// Device accepts address+netmask but drops the gateway write; verify
 	// must catch it and name the gateway field (review item 2).
-	m := mustModel(t, "gsm7252ps")
+	m := mustModel(t, "m4300-24x")
 	vo, err := GetVendorOids(m)
 	if err != nil {
 		t.Fatalf("GetVendorOids: %v", err)
@@ -668,6 +668,73 @@ func TestSetMgmtIPVerifiesGatewayNotJustAddress(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "gateway") {
 		t.Errorf("error = %q, want it to mention %q", err.Error(), "gateway")
+	}
+}
+
+// TestSetMgmtIPWritesWhenNoGatewayIsConfigured: on a model that reports its
+// gateway, a missing one means none is configured, not that it is unreadable.
+func TestSetMgmtIPWritesWhenNoGatewayIsConfigured(t *testing.T) {
+	m := mustModel(t, "m4300-24x")
+	vo, err := GetVendorOids(m)
+	if err != nil {
+		t.Fatalf("GetVendorOids: %v", err)
+	}
+	tables := mgmtIPTables("10.1.5.13", "255.255.255.0", "")
+	delete(tables, IPRouteNextHop)
+	w, err := NewWriter(newScriptedWriteClient(tables, newMgmtApply(vo, "")), m)
+	if err != nil {
+		t.Fatalf("NewWriter: %v", err)
+	}
+	if err := w.SetMgmtIP(context.Background(), "10.9.9.9", "255.255.255.0", "10.9.9.1", true); err != nil {
+		t.Errorf("SetMgmtIP: %v", err)
+	}
+}
+
+// countingClient counts everything sent to the switch, reads included.
+type countingClient struct {
+	*scriptedWriteClient
+	requests int
+}
+
+func (c *countingClient) Get(ctx context.Context, oids []string) ([]Row, error) {
+	c.requests++
+	return c.scriptedWriteClient.Get(ctx, oids)
+}
+
+func (c *countingClient) Walk(ctx context.Context, base string) ([]Row, error) {
+	c.requests++
+	return c.scriptedWriteClient.Walk(ctx, base)
+}
+
+func (c *countingClient) SetMany(ctx context.Context, vbs []SetVarbind) error {
+	c.requests++
+	return c.scriptedWriteClient.SetMany(ctx, vbs)
+}
+
+// TestSetMgmtIPRefusedWhenItCannotBeVerified covers the models whose agent
+// was measured not to report all three fields, and those never captured.
+func TestSetMgmtIPRefusedWhenItCannotBeVerified(t *testing.T) {
+	for key, want := range map[string]string{
+		"m4300-16x": "does not report all of its management address",
+		"gsm7252ps": "does not report all of its management address",
+		"gsm7228ps": "does not report all of its management address",
+		"m7300":     "no capture shows",
+		"xs748t":    "no capture shows",
+	} {
+		t.Run(key, func(t *testing.T) {
+			client := &countingClient{scriptedWriteClient: newScriptedWriteClient(mgmtIPTables("10.1.5.20", "255.255.255.0", "10.1.5.1"), nil)}
+			w, err := NewWriter(client, mustModel(t, key))
+			if err != nil {
+				t.Fatalf("NewWriter: %v", err)
+			}
+			err = w.SetMgmtIP(context.Background(), "10.9.9.9", "255.255.255.0", "10.9.9.1", true)
+			if !errors.Is(err, model.ErrUnsupportedCapability) || !strings.Contains(err.Error(), want) {
+				t.Errorf("SetMgmtIP error = %v, want model.ErrUnsupportedCapability saying %q", err, want)
+			}
+			if client.requests != 0 {
+				t.Errorf("%d requests sent, want none", client.requests)
+			}
+		})
 	}
 }
 

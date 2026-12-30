@@ -207,3 +207,39 @@ These are deliberate, not gaps to close here.
    (its issue #23).
 3. **The MCP server checks Origin itself and ends idle HTTP sessions after an
    hour** (`cmd/gngsw-mcp/main.go`). Python relies on its SDK's checks.
+
+## SNMP and NSDP writes (December 2026)
+
+Python main (`2b56b7d`) still behaves the other way in each of these.
+
+1. **VLAN ids and ports are checked before anything is sent**
+   (`checkVLANID`/`checkPort` in `nsdp/writer.go` and `snmp/writer.go`): Go
+   refuses ids outside 1-4094 and ports above the registry's port count. That
+   count is an upper bound: it is 28 for the M4300-24X, which has 24 ports, so
+   25-28 are not caught. A LAG's interface number is refused too.
+   `set_vlan_membership` in Python writes it. On the models written through
+   Q-BRIDGE its verification then skips LAGs, so it passes whatever happened;
+   on the M4300s the switchport check always fails. Python only
+   fails when a number does not fit its NSDP field, so it still sends VLAN 0 or
+   4095. NSDP port 0 is worse: `ports_to_bitmap`
+   (`protocols/nsdp/parsers.py:108`) then sets the bitmap's last bit, a port
+   nobody asked for.
+2. **A PoE cycle that fails puts the port back as it was**
+   (`snmp/writer_cycle.go` restorePoE), also after a cancelled context, and the
+   error says whether PoE is on. Python leaves the port off without saying so
+   (`snmp_write.py:446` and `:1082`). Go also refuses to cycle a port that has
+   no PoE status.
+3. **`SetMgmtIP` over SNMP is refused when it could not be verified**
+   (`MgmtIPWriteRefusal` in `snmp/writer_vlan.go`, from the registry's
+   `SNMPReportsMgmtIP`): the M4300-16X does not report its netmask, and the
+   M4300-16X, GSM7252PS and S3300-52X do not report their gateway. Python
+   sends the write and then always fails verification (`snmp_write.py:1008`
+   and `:1527`). The capability tables differ to match: Go says unsupported for
+   these three and unverified for the never captured M7300 and XS748T, where
+   Python says supported (`deliberateDifferences` in
+   `capabilities/matrix_parity_test.go`). Python's fakes still serve the
+   missing fields (`_KNOWN_MGMT_IP_DIVERGENCE` in
+   `crosstest/python/cc3_read_diff.py`).
+4. **A cancelled context ends a pending NSDP request** (`nsdp/client.go`
+   realTransceive). Python's async client does this through asyncio; its sync
+   client has nothing to cancel with.

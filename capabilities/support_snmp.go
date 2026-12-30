@@ -28,14 +28,15 @@ func snmpSupport(m *model.SwitchModel, op Operation) (Support, string) {
 		// _NO_VLAN_CREATE from snmp_write.py rather than duplicating it.
 		return SupportUnsupported, fmt.Sprintf("model %q: %s", m.Key, snmp.NoVLANCreateMsg)
 	}
-	if op.Name == "set_mgmt_ip" && !snmp.HasVendorOids(m) {
-		// SNMP writer's set_mgmt_ip writes the vendor mgmt-IP columns, so a
-		// model whose agent registers no 4526 subtree at all has nothing to
-		// write. The READ path has a standard-MIB fallback; the write does
-		// not.
-		return SupportUnsupported, fmt.Sprintf(
-			"model %q registers no Netgear vendor OID subtree, and the management-IP write columns are vendor-only",
-			m.Key)
+	if op.Name == "set_mgmt_ip" {
+		// The writer's own refusal, so the table and the code cannot drift.
+		// Python's table differs for the models whose agent does not report
+		// all three fields; see docs/cross-language-divergences.md.
+		if reason, unverified := snmp.MgmtIPWriteRefusal(m); unverified {
+			return SupportUnverified, reason
+		} else if reason != "" {
+			return SupportUnsupported, reason
+		}
 	}
 	if op.Name == "get_macs" && !m.HasMACTable() {
 		// Unreachable today: HasMACTable() IS "has an SNMP backend", and this

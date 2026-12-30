@@ -541,9 +541,18 @@ func realTransceive(ctx context.Context, payload []byte, host string, serverPort
 		}
 	}
 
+	// A blocked Read does not watch ctx, so cancelling ctx ends it by moving
+	// its deadline into the past. Registered after the deadline above is set,
+	// so that one cannot overwrite it.
+	stop := context.AfterFunc(ctx, func() { _ = conn.SetReadDeadline(time.Unix(1, 0)) })
+	defer stop()
+
 	buf := make([]byte, recvBufferSize)
 	n, err := conn.Read(buf)
 	if err != nil {
+		if ctxErr := ctx.Err(); errors.Is(ctxErr, context.Canceled) {
+			return nil, errNSDPCause(ctxErr, "NSDP request to %s cancelled before the switch answered", host)
+		}
 		var netErr net.Error
 		if errors.As(err, &netErr) && netErr.Timeout() {
 			return nil, errNSDPCause(err, "NSDP request to %s timed out", host)

@@ -24,7 +24,7 @@
 // registry.go declares the fixed set of NETGEAR switch models this library
 // knows about (Models, GetModel) as SwitchModel values: each names the
 // model's product line (SwitchClass), port/PoE-port counts, which
-// Backend(s) it speaks, and (SNMPVendorBase/SNMPCanCreateVLAN) a couple of
+// Backend(s) it speaks, and (SNMPVendorBase/SNMPCanCreateVLAN and others) some
 // SNMP-specific capability flags the capabilities package's oracle reads
 // directly. Backend is the shared enum naming a wire protocol (BackendSNMP,
 // BackendNSDP, BackendHTTP, BackendSSH, BackendTelnet, BackendConsole);

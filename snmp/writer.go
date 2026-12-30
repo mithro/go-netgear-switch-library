@@ -102,6 +102,26 @@ func (w *Writer) guard(port int, force bool) error {
 	return nil
 }
 
+// checkVLANID refuses a VLAN id outside 1-4094, the range 802.1Q allows,
+// before anything is sent.
+func checkVLANID(vlanID int) error {
+	if vlanID < 1 || vlanID > 4094 {
+		return errSNMP("VLAN id must be 1-4094, got %d", vlanID)
+	}
+	return nil
+}
+
+// checkPort refuses a port above the model's PortCount, before anything is
+// sent. PortCount is an upper bound: the M4300-24X has 24 ports, but 25-28
+// pass. A LAG's interface number is refused too: the reader leaves LAGs out,
+// so a write to one could not be verified.
+func (w *Writer) checkPort(port int) error {
+	if port < 1 || port > w.model.PortCount {
+		return errSNMP("port %d is outside 1-%d, the port range of model %q", port, w.model.PortCount, w.model.Key)
+	}
+	return nil
+}
+
 // poeStatus returns port's current PoE status via the internal reader, or
 // nil if the port is absent from the walk. Mirrors Python's
 // SnmpWriter._poe_status.
@@ -144,6 +164,9 @@ func (w *Writer) portStatus(ctx context.Context, port int) (*model.PortStatus, e
 // reader's GetPoE; fail if the port vanished from the walk OR its
 // AdminEnabled doesn't match the requested on.
 func (w *Writer) SetPoE(ctx context.Context, port int, on bool, force bool) error {
+	if err := w.checkPort(port); err != nil {
+		return err
+	}
 	if !on {
 		if err := w.guard(port, force); err != nil {
 			return err
@@ -188,6 +211,9 @@ func (w *Writer) SetPoE(ctx context.Context, port int, on bool, force bool) erro
 // reader's GetPorts; fail if the port vanished from the walk OR its
 // AdminEnabled doesn't match the requested enabled.
 func (w *Writer) SetPortEnabled(ctx context.Context, port int, enabled bool, force bool) error {
+	if err := w.checkPort(port); err != nil {
+		return err
+	}
 	if !enabled {
 		if err := w.guard(port, force); err != nil {
 			return err
@@ -245,6 +271,9 @@ func (w *Writer) SetPortEnabled(ctx context.Context, port int, enabled bool, for
 // empty alias to nil, so compare on that footing (want is nil when
 // description == "").
 func (w *Writer) SetPortDescription(ctx context.Context, port int, description string, force bool) error {
+	if err := w.checkPort(port); err != nil {
+		return err
+	}
 	if err := w.guard(port, force); err != nil {
 		return err
 	}
@@ -569,6 +598,12 @@ func (w *Writer) SetFlowControl(_ context.Context, _ int, _ bool, _ bool) error 
 // the exact (port, vlan) pair is a member -- not just that port's own row
 // changed.
 func (w *Writer) SetPVID(ctx context.Context, port, vlan int, force bool) error {
+	if err := w.checkPort(port); err != nil {
+		return err
+	}
+	if err := checkVLANID(vlan); err != nil {
+		return err
+	}
 	if err := w.guard(port, force); err != nil {
 		return err
 	}

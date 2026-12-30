@@ -18,6 +18,7 @@ package snmp
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -88,16 +89,23 @@ func poeRecovered(_, status *model.PoEStatus) bool {
 // with zero sleeps/deadline checks) and re-read fresh status on every
 // iteration via the Writer's internal reader (never cached), so a
 // mid-poll state change is observed on the very next iteration.
+//
+// Any failure after the off SET, a cancelled ctx included, goes through
+// restorePoE, so the port is not silently left without power.
 func (w *Writer) poeRearm(
 	ctx context.Context,
 	port int,
 	timeouts PoeCycleTimeouts,
 	onRecovered func(before, now *model.PoEStatus) bool,
 	onTimeoutMessage func(timeout time.Duration) string,
-) error {
+) (retErr error) {
 	before, err := w.poeStatus(ctx, port)
 	if err != nil {
 		return err
+	}
+	if before == nil {
+		// Without the state before there is nothing to restore on failure.
+		return errSNMP("port %d has no PoE status, so its PoE was not changed", port)
 	}
 
 	// Phase 1: off, poll until unused/searching + link down.
@@ -105,6 +113,14 @@ func (w *Writer) poeRearm(
 	if err != nil {
 		return err
 	}
+	onSet := onNotSent
+	defer func() {
+		if retErr != nil {
+			retErr = w.restorePoE(ctx, port, before, onSet, retErr)
+		}
+	}()
+	// A failed SET is restored too: the switch may have acted on it and only
+	// its answer been lost.
 	if err := w.client.Set(ctx, offVb); err != nil {
 		return err
 	}
@@ -139,9 +155,11 @@ func (w *Writer) poeRearm(
 	if err != nil {
 		return err
 	}
+	onSet = onUnanswered
 	if err := w.client.Set(ctx, onVb); err != nil {
 		return err
 	}
+	onSet = onAccepted
 	deadline = w.clock().Add(timeouts.On)
 	for {
 		status, err := w.poeStatus(ctx, port)
@@ -164,6 +182,71 @@ func (w *Writer) poeRearm(
 	}
 }
 
+// poeRestoreTimeout bounds restorePoE. One PoE read took 23s on a GS728TPP
+// (see PethPsePortAdmin), so it has to be well above that.
+const poeRestoreTimeout = 60 * time.Second
+
+// onSetState is how far poeRearm's on SET got.
+type onSetState int
+
+const (
+	onNotSent    onSetState = iota
+	onUnanswered            // sent, but it failed: the switch may still have acted on it
+	onAccepted
+)
+
+// restorePoE runs after poeRearm failed with cause. It puts port's PoE admin
+// back to what it was before the cycle, reads the port back, and returns cause
+// with the outcome added. It ignores ctx's cancellation, so a cancelled cycle
+// returns only after the port has been dealt with.
+func (w *Writer) restorePoE(ctx context.Context, port int, before *model.PoEStatus, onSet onSetState, cause error) error {
+	if !before.AdminEnabled && onSet == onNotSent {
+		return addToError(cause, fmt.Sprintf("PoE on port %d was already off before this call and was not turned on", port))
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), poeRestoreTimeout)
+	defer cancel()
+
+	admin, state, wrong := 1, "on", "OFF"
+	if !before.AdminEnabled {
+		admin, state, wrong = 2, "off", "ON"
+	}
+	var setErr error
+	if !before.AdminEnabled || onSet != onAccepted {
+		vb, err := NewSetVarbind(poeAdminOID(port), admin, "i")
+		if err != nil {
+			return err
+		}
+		setErr = w.client.Set(ctx, vb)
+	}
+	// The read decides, not setErr: a refused off SET leaves the port on.
+	status, readErr := w.poeStatus(ctx, port)
+	known := readErr == nil && status != nil
+	if known && status.AdminEnabled == before.AdminEnabled {
+		return addToError(cause, fmt.Sprintf("PoE on port %d is %s, as before this call", port, state))
+	}
+	note := fmt.Sprintf("PoE ON PORT %d WAS LEFT %s", port, wrong)
+	if !known {
+		note = fmt.Sprintf("PoE ON PORT %d MAY HAVE BEEN LEFT %s", port, wrong)
+	}
+	if setErr != nil {
+		note += fmt.Sprintf(": turning it back %s failed: %v", state, setErr)
+	}
+	if readErr != nil {
+		note += fmt.Sprintf(": its state could not be read: %v", readErr)
+	}
+	return addToError(cause, note)
+}
+
+// addToError adds note to err's message, keeping its type and chain.
+func addToError(err error, note string) error {
+	var verr *model.WriteVerificationError
+	if errors.As(err, &verr) {
+		verr.Msg += "; " + note
+		return err
+	}
+	return fmt.Errorf("%w; %s", err, note)
+}
+
 // CyclePoE power-cycles port's PoE: off, poll until it actually turns off,
 // on, poll until model.PoeCycleComplete says it has come back. Ported from
 // Python's SnmpWriter.cycle_poe -- see D-WR §2.7.
@@ -177,6 +260,9 @@ func (w *Writer) poeRearm(
 // judge recovery relative to the port's PRIOR state; see
 // model.PoeCycleComplete's doc comment for the measurement that isolated it.
 func (w *Writer) CyclePoE(ctx context.Context, port int, timeouts PoeCycleTimeouts, force bool) error {
+	if err := w.checkPort(port); err != nil {
+		return err
+	}
 	if err := w.guard(port, force); err != nil {
 		return err
 	}
@@ -196,6 +282,9 @@ func (w *Writer) CyclePoE(ctx context.Context, port int, timeouts PoeCycleTimeou
 //
 // The guard fires UNCONDITIONALLY, exactly like CyclePoE's.
 func (w *Writer) ClearPoEFault(ctx context.Context, port int, timeouts PoeCycleTimeouts, force bool) error {
+	if err := w.checkPort(port); err != nil {
+		return err
+	}
 	if err := w.guard(port, force); err != nil {
 		return err
 	}

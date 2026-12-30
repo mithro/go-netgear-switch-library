@@ -13,6 +13,7 @@ package snmp
 import (
 	"context"
 	"errors"
+	"math"
 	"net"
 	"sort"
 	"strings"
@@ -819,6 +820,13 @@ func TestGoSNMPClient_SetMany_InvalidValueType(t *testing.T) {
 		{"a with int value", 42, "a"},
 		{"s with int value", 42, "s"},
 		{"x with int value", 42, "x"},
+		// These used to be cut to the wire width and sent, or to panic in gosnmp.
+		{"u above 32 bits", 1<<32 + 90, "u"},
+		{"u negative", -1, "u"},
+		{"i above 32 bits", 1<<32 + 1, "i"},
+		{"i uint64 that wraps to -1", uint64(math.MaxUint64), "i"},
+		{"a with IPv6 text", "2001:db8::a01:501", "a"},
+		{"a with text that is no address", "nonsense", "a"},
 	}
 	client := NewGoSNMPClient("256.256.256.256:161", "public", WithTimeout(50*time.Millisecond))
 	for _, tt := range tests {
@@ -833,6 +841,9 @@ func TestGoSNMPClient_SetMany_InvalidValueType(t *testing.T) {
 			}
 			if !errors.Is(err, model.ErrSNMP) {
 				t.Errorf("error %v does not wrap model.ErrSNMP", err)
+			}
+			if strings.Contains(err.Error(), "connect to") {
+				t.Errorf("error %v came from connecting, want the value refused first", err)
 			}
 		})
 	}

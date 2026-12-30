@@ -9,6 +9,7 @@ package nsdp_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -541,15 +542,15 @@ func TestWriter_SetPortDescriptionClearingVerificationFailureRaises(t *testing.T
 // reports (absent from PORT_STATUS/PORT_NAME entirely) yields a
 // WriteVerificationError with Before/After both nil, not a lookup panic.
 func TestWriter_SetPortDescriptionUnknownPortMismatch(t *testing.T) {
-	client := newFakeNsdpWriteClient(true) // client.ports has NO entry for port 99
+	client := newFakeNsdpWriteClient(true) // client.ports has NO entry for port 9
 	w := newTestWriter(t, client)
-	err := w.SetPortDescription(context.Background(), 99, "uplink", false)
+	err := w.SetPortDescription(context.Background(), 9, "uplink", false)
 	var verr *model.WriteVerificationError
 	if !errors.As(err, &verr) {
-		t.Fatalf("SetPortDescription(port 99) error = %v, want *model.WriteVerificationError", err)
+		t.Fatalf("SetPortDescription(port 9) error = %v, want *model.WriteVerificationError", err)
 	}
 	if verr.Before != nil || verr.After != nil {
-		t.Errorf("SetPortDescription(port 99) verr = %+v, want Before/After both nil (port never reported)", verr)
+		t.Errorf("SetPortDescription(port 9) verr = %+v, want Before/After both nil (port never reported)", verr)
 	}
 }
 
@@ -773,8 +774,8 @@ func TestWriter_SetVlanMembershipExcludedOnMissingVlanIsOK(t *testing.T) {
 	}
 }
 
-// TestWriter_SetVlanMembershipRejectsOutOfRangeVlan covers
-// VlanMembersTLV's error-propagation branch.
+// TestWriter_SetVlanMembershipRejectsOutOfRangeVlan refuses an id the wire
+// field cannot hold.
 func TestWriter_SetVlanMembershipRejectsOutOfRangeVlan(t *testing.T) {
 	client := newFakeNsdpWriteClient(true)
 	w := newTestWriter(t, client)
@@ -783,7 +784,7 @@ func TestWriter_SetVlanMembershipRejectsOutOfRangeVlan(t *testing.T) {
 		t.Fatalf("SetVlanMembership error = %v, want to wrap model.ErrNSDP", err)
 	}
 	if len(client.writes) != 0 {
-		t.Errorf("writes = %v, want none sent (TLV build failed before any write)", client.writes)
+		t.Errorf("writes = %v, want none sent", client.writes)
 	}
 }
 
@@ -842,8 +843,8 @@ func TestWriter_WriteCallErrorPropagates(t *testing.T) {
 	}
 }
 
-// TestWriter_SetPVIDRejectsOutOfRangePort covers PvidTLV's
-// error-propagation branch inside SetPVID.
+// TestWriter_SetPVIDRejectsOutOfRangePort refuses a port the wire field
+// cannot hold.
 func TestWriter_SetPVIDRejectsOutOfRangePort(t *testing.T) {
 	client := newFakeNsdpWriteClient(true)
 	w := newTestWriter(t, client)
@@ -852,7 +853,7 @@ func TestWriter_SetPVIDRejectsOutOfRangePort(t *testing.T) {
 		t.Fatalf("SetPVID error = %v, want to wrap model.ErrNSDP", err)
 	}
 	if len(client.writes) != 0 {
-		t.Errorf("writes = %v, want none sent (TLV build failed before any write)", client.writes)
+		t.Errorf("writes = %v, want none sent", client.writes)
 	}
 }
 
@@ -877,5 +878,47 @@ func TestWriter_SetVlanMembershipRMWUntagged(t *testing.T) {
 func TestExportedNoPortAdminMsg(t *testing.T) {
 	if nsdp.NoPortAdminMsg == "" {
 		t.Error("NoPortAdminMsg is empty")
+	}
+}
+
+// TestWriter_RefusesOutOfRangeVLANAndPort: an id or port outside the range is
+// refused before anything is sent. 65626 and 257 are the cases that used to be
+// cut to VLAN 90 and port 1; deleting "VLAN 65626" destroyed VLAN 90 and
+// returned nil.
+func TestWriter_RefusesOutOfRangeVLANAndPort(t *testing.T) {
+	ctx := context.Background()
+	for _, vlan := range []int{-1, 0, 4095, 65536 + 90} {
+		for name, op := range map[string]func(*nsdp.Writer) error{
+			"CreateVlan":        func(w *nsdp.Writer) error { return w.CreateVlan(ctx, vlan, "") },
+			"DeleteVlan":        func(w *nsdp.Writer) error { return w.DeleteVlan(ctx, vlan, true) },
+			"SetVlanMembership": func(w *nsdp.Writer) error { return w.SetVlanMembership(ctx, vlan, 1, model.VlanExcluded, true) },
+			"SetPVID":           func(w *nsdp.Writer) error { return w.SetPVID(ctx, 1, vlan, true) },
+		} {
+			checkRefused(t, fmt.Sprintf("%s(vlan %d)", name, vlan), "VLAN id must be 1-4094", op)
+		}
+	}
+	for _, port := range []int{-1, 0, 11, 257} { // a gs110emx has 10 ports
+		for name, op := range map[string]func(*nsdp.Writer) error{
+			"SetPortDescription": func(w *nsdp.Writer) error { return w.SetPortDescription(ctx, port, "x", true) },
+			"SetVlanMembership":  func(w *nsdp.Writer) error { return w.SetVlanMembership(ctx, 90, port, model.VlanExcluded, true) },
+			"SetPVID":            func(w *nsdp.Writer) error { return w.SetPVID(ctx, port, 90, true) },
+		} {
+			checkRefused(t, fmt.Sprintf("%s(port %d)", name, port), "outside 1-10", op)
+		}
+	}
+}
+
+func checkRefused(t *testing.T, name, want string, op func(*nsdp.Writer) error) {
+	t.Helper()
+	client := newFakeNsdpWriteClient(true)
+	err := op(newTestWriter(t, client))
+	if !errors.Is(err, model.ErrNSDP) || !strings.Contains(err.Error(), want) {
+		t.Errorf("%s error = %v, want model.ErrNSDP mentioning %q", name, err, want)
+	}
+	if len(client.writes) != 0 {
+		t.Errorf("%s sent %v, want nothing sent", name, client.writes)
+	}
+	if client.vlans[90] == nil {
+		t.Errorf("%s deleted VLAN 90", name)
 	}
 }
