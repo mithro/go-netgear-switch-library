@@ -243,6 +243,7 @@ func newIdentifyCmd(cc *cmdContext) *cobra.Command {
 		Use: "identify", Short: "detect the switch's real model over SNMP", Args: cobra.NoArgs,
 		RunE: func(*cobra.Command, []string) error {
 			cc.flags.needsSNMP = true
+			cc.uses = netgearswitch.BackendSNMP
 			return runRead(cc, func(ctx context.Context, sw *netgearswitch.Switch) (netgearswitch.DetectedModel, error) {
 				return sw.Identify(ctx)
 			}, fmtx.DetectedModelText)
