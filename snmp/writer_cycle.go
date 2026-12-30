@@ -227,7 +227,7 @@ func (w *Writer) restorePoE(ctx context.Context, port int, before *model.PoEStat
 		case !before.AdminEnabled:
 		case onSet == onNotSent:
 			note += ", but it may have been off in between"
-		default: // the port was seen off
+		default: // poeIsOff: PoE was disabled, or searching without a link
 			note += ", but it was off in between"
 		}
 		return addToError(cause, note)

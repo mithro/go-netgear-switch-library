@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"net/http"
 	"reflect"
 	"strings"
 	"testing"
@@ -259,6 +260,29 @@ func TestSetPoEConfigRefusesBeforeItSends(t *testing.T) {
 	if err := mustNewWriter(t, unreadable, "gsm7228ps").SetPoEConfig(context.Background(), 1, poeConfigOf("high", "", "", 0, ""), false); err == nil || !strings.Contains(err.Error(), "lots") || len(unreadable.forms) != 0 {
 		t.Errorf("an unreadable limit: %v after %d requests", err, len(unreadable.forms))
 	}
+	// The stored limit would count from now on, and it is no limit to have.
+	for key, replace := range map[string][]string{
+		"gsm7252ps": {`NAME=1.0.48.v_1_2_7 VALUE="User"`, `NAME=1.0.48.v_1_2_7 VALUE="Dot3AF"`, `NAME=1.0.48.v_1_2_8 VALUE="15400"`, `NAME=1.0.48.v_1_2_8 VALUE="0"`},
+		"gsm7228ps": {`NAME=1.0.48.v_1_2_7 VALUE="User"`, `NAME=1.0.48.v_1_2_7 VALUE="Dot3AF"`, `NAME=1.0.48.v_1_2_8 VALUE="30000"`, `NAME=1.0.48.v_1_2_8 VALUE="0"`},
+		"gs305ep":   {">User<", ">Class<", `id="hidLimitType" value="2"`, `id="hidLimitType" value="1"`, ">30.0<", ">0.0<", `class="pwrLimit" value="30.0"`, `class="pwrLimit" value="0.0"`},
+	} {
+		page := readFixture(t, pages[key])
+		for i := 0; i < len(replace); i += 2 {
+			if !strings.Contains(page, replace[i]) {
+				t.Fatalf("%s: the capture has no %q", key, replace[i])
+			}
+			page = strings.Replace(page, replace[i], replace[i+1], 1)
+		}
+		sess := &changeSession{page: page}
+		err := mustNewWriter(t, sess, key).SetPoEConfig(context.Background(), 1, poeConfigOf("", "", "user", 0, ""), false)
+		if !errors.Is(err, model.ErrConfig) || !strings.Contains(err.Error(), "name a limit too") || len(sess.forms) != 0 {
+			t.Errorf("%s, stored limit 0: %v after %d requests", key, err, len(sess.forms))
+		}
+		_ = mustNewWriter(t, sess, key).SetPoEConfig(context.Background(), 1, poeConfigOf("", "", "user", 7000, ""), false)
+		if len(sess.forms) != 1 {
+			t.Errorf("%s, with a limit: %d requests, want 1", key, len(sess.forms))
+		}
+	}
 	for key, page := range pages {
 		sess := &changeSession{page: readFixture(t, page)}
 		w := mustNewWriter(t, sess, key, webui.WithProtectedPorts(1))
@@ -311,6 +335,54 @@ func TestSetPoEConfigReadsAllBack(t *testing.T) {
 		}
 		if len(sess.forms) != 1 {
 			t.Errorf("%s, %s: %d requests, want 1", tc.key, tc.name, len(sess.forms))
+		}
+	}
+}
+
+// With another limit type than user the limit that the page shows may change by itself.
+func TestSetPoEConfigIgnoresALimitThatDoesNotCount(t *testing.T) {
+	page := readFixture(t, gs305epConfig)
+	for word, code := range map[string]string{"None": "0", "Class": "1"} {
+		after := strings.NewReplacer(">User<", ">"+word+"<", `id="hidLimitType" value="2"`, `id="hidLimitType" value="`+code+`"`,
+			">30.0<", ">16.2<", `class="pwrLimit" value="30.0"`, `class="pwrLimit" value="16.2"`).Replace(page)
+		sess := &changeSession{page: page, after: after, reply: "SUCCESS"}
+		if err := mustNewWriter(t, sess, "gs305ep").SetPoEConfig(context.Background(), 1, poeConfigOf("", "", strings.ToLower(word), 0, ""), false); err != nil {
+			t.Errorf("%s: %v", word, err)
+		}
+	}
+}
+
+// An HTTP error to the change says which change it was, and that it may have been made.
+func TestSetPoEConfigAnsweredByAnHTTPError(t *testing.T) {
+	for _, key := range []string{"gsm7252ps", "gsm7228ps", "m4300-16x", "gs305ep", "gs728tpp"} {
+		vsw, err := virtual.NewVirtualSwitch(key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, addr := startFace(t, key, vsw.State)
+		spec := *webui.HTTPSpecs[key]
+		spec.Secure = false
+		changes, posts := false, 0
+		c := webui.NewHTTPClient(addr, "password", &spec, webui.WithTransport(roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			if changes && r.Method == http.MethodPost {
+				posts++
+				return &http.Response{StatusCode: http.StatusInternalServerError, Header: http.Header{}, Body: http.NoBody, Request: r}, nil
+			}
+			return http.DefaultTransport.RoundTrip(r)
+		})))
+		if err := c.Login(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		changes = true
+		err = mustNewWriter(t, c, key).SetPoEConfig(context.Background(), 2, poeConfigOf("high", "", "", 0, ""), false)
+		if !errors.Is(err, model.ErrHTTP) || posts != 1 {
+			t.Errorf("%s: %v after %d requests", key, err, posts)
+			continue
+		}
+		for _, want := range []string{"port 2", "it is not known whether the change was applied", "HTTP 500"} {
+			if strings.Count(err.Error(), want) != 1 {
+				t.Errorf("%s: %v, want %q once", key, err, want)
+			}
 		}
 	}
 }

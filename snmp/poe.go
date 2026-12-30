@@ -19,9 +19,9 @@ const poeMaxRepetitions = 10
 
 // fastpathPoEPriority and standardPoEPriority name the priority codes. Only one
 // code was seen on each family (2026-12-30), and the web page of the same switch
-// calls it Low. The other FASTPATH codes are from the copy of the PoE MIB that
-// Netgear ships with its M4300 firmware, which has four levels where RFC 3621 has
-// three. Which list the gs728tpp follows is not known, so its other codes stay
+// calls it Low. The other FASTPATH codes are from the PoE MIB in Netgear's archive
+// for the M4300, which has four levels where RFC 3621 and Netgear's older copies have
+// three; see POE-2 in docs/hardware-findings.md. Which list the gs728tpp follows is not known, so its other codes stay
 // numbers.
 var (
 	fastpathPoEPriority = map[int64]model.PoEPriority{
@@ -217,8 +217,10 @@ func poePriorityCodes(m *model.SwitchModel) map[int64]model.PoEPriority {
 // give an error wrapping [model.ErrUnsupportedCapability], and nothing is sent. A
 // protected port needs force.
 //
-// This was never tried on a real switch. The codes are from Netgear's MIB, and
-// only the one for low has been seen on one. That the change does not interrupt
+// This was never tried on a real switch. The codes are from Netgear's MIB for the
+// M4300, and only the one for low has been seen on a switch. If the switch does not
+// answer, the client sends the request once more, and the error says that it is not
+// known whether the priority was changed. That the change does not interrupt
 // the power of the port is not known either.
 func (w *Writer) SetPoEConfig(ctx context.Context, port int, c model.PoEConfig, force bool) error {
 	if reason := PoEConfigRefusal(w.model); reason != "" {
@@ -250,7 +252,7 @@ func (w *Writer) SetPoEConfig(ctx context.Context, port int, c model.PoEConfig, 
 		return err
 	}
 	if err := w.client.Set(ctx, vb); err != nil {
-		return err
+		return fmt.Errorf("PoE priority of port %d: %w", port, err)
 	}
 	after, err := w.poePriority(ctx, port)
 	if err != nil {

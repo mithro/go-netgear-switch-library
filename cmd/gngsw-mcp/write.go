@@ -410,7 +410,7 @@ type setPoEConfigIn struct {
 	Port          int                             `json:"port" jsonschema:"port number"`
 	Priority      *netgearswitch.PoEPriority      `json:"priority,omitempty" jsonschema:"low|medium|high|critical"`
 	PowerMode     *netgearswitch.PoEPowerMode     `json:"power_mode,omitempty" jsonschema:"such as 802.3af|legacy|pre-802.3at|802.3at"`
-	LimitType     *netgearswitch.PoELimitType     `json:"limit_type,omitempty" jsonschema:"none|class|user"`
+	LimitType     *netgearswitch.PoELimitType     `json:"limit_type,omitempty" jsonschema:"none|class|user; name power_limit_mw too when changing to user"`
 	PowerLimitMw  *int                            `json:"power_limit_mw,omitempty" jsonschema:"power limit in milliwatts; needs the limit type user"`
 	DetectionType *netgearswitch.PoEDetectionType `json:"detection_type,omitempty" jsonschema:"such as 802.3af 4point only"`
 	Force         bool                            `json:"force,omitempty" jsonschema:"override protected-port and other force-gates"`

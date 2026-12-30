@@ -274,8 +274,9 @@ var (
 	}
 )
 
-// gs305epMaxLimitMw is the highest limit that ntgrrc sends and the page shows. The
-// page does not say how much a port can deliver.
+// gs305epMaxLimitMw is the highest limit that this library sends. The page does not
+// say how much a port can deliver. ntgrrc takes the limit that the first port shows
+// for the maximum, which is 30.0 W on its saved page.
 const gs305epMaxLimitMw = 30000
 
 // changes puts the settings of c into form, the request that would leave them all
@@ -443,7 +444,7 @@ func (w *Writer) resetGS305EPPoE(ctx context.Context, path string, port int) err
 func (w *Writer) applyGS305EPPoE(ctx context.Context, path string, form map[string]string, what string) error {
 	reply, err := w.session.PostForm(ctx, path, form)
 	if err != nil {
-		return err
+		return errWrite(what, err)
 	}
 	if isLoginPage(w.spec, reply) {
 		return errLoginReply(what)

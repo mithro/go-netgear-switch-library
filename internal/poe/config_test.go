@@ -54,6 +54,21 @@ func TestCheckLimitNeedsTheMostThePortCanDeliver(t *testing.T) {
 	if err := poe.CheckLimit(model.PoEConfig{Priority: model.Ptr(model.PoEPriorityLow)}, before, 1); err != nil {
 		t.Errorf("no limit in the change: %v", err)
 	}
+	class := func(limit *int) model.PoEStatus {
+		return configured(func(s *model.PoEStatus) { s.LimitType, s.PowerLimitMw = model.Ptr(model.PoELimitTypeClass), limit })
+	}
+	user := model.PoEConfig{LimitType: model.Ptr(model.PoELimitTypeUser)}
+	for _, limit := range []*int{nil, model.Ptr(0), model.Ptr(2999), model.Ptr(30001), model.Ptr(7005)} {
+		if err := poe.CheckLimit(user, class(limit), 10); !errors.Is(err, model.ErrConfig) || !strings.Contains(err.Error(), "name a limit too") {
+			t.Errorf("the stored limit would count: %v", err)
+		}
+	}
+	if err := poe.CheckLimit(user, class(model.Ptr(7000)), 10); err != nil {
+		t.Errorf("a good stored limit: %v", err)
+	}
+	if err := poe.CheckLimit(user, configured(func(s *model.PoEStatus) { s.PowerLimitMw = model.Ptr(0) }), 10); err != nil {
+		t.Errorf("the limit counted before: %v", err)
+	}
 	unknown := configured(func(s *model.PoEStatus) { s.LimitType = nil })
 	if err := poe.CheckLimit(model.PoEConfig{PowerLimitMw: model.Ptr(5000)}, unknown, 1); !errors.Is(err, model.ErrConfig) {
 		t.Errorf("no limit type: %v", err)

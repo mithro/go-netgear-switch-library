@@ -765,7 +765,7 @@ compare both reads through the libraries, the CLIs and the MCP servers.
    `powerInUse` in `test/crosslang/known.go` for the reads after a write).
 
 4. **Three more priorities over SNMP.** On the FASTPATH switches Go reads the codes
-   1, 2 and 3 as critical, high and medium, as Netgear's copy of the PoE MIB says.
+   1, 2 and 3 as critical, high and medium, as Netgear's PoE MIB for the M4300 says.
    Python gives the numbers. Neither names 1 or 2 on the GS728TPP.
 5. **`set_poe_config` is only in Go** (`docs/hardware-findings.md`, POE-2). For the
    same function Python needs: `set_poe_config(port, *, priority, power_mode,

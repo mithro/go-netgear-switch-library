@@ -258,7 +258,8 @@ Over SNMP, the default backend of the managed models, only the priority can be
 changed, and not on the GS728TPP. Add --backend http for the others, and for the
 GS728TPP and GS305EP. On the GS728TPP only the priority can be changed.
 
---limit-mw needs the limit type user, which the port must have or be given.
+--limit-mw needs the limit type user, which the port must have or be given. With
+--limit-type user alone the limit counts that the switch has stored.
 
 None of this was ever tried on a real switch. A device on the port can lose its
 power, for example if the limit is too low. Whether a switch interrupts the power

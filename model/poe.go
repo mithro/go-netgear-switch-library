@@ -84,7 +84,9 @@ type PoEConfig struct {
 	Priority *PoEPriority
 	// PowerMode is the power-up mode.
 	PowerMode *PoEPowerMode
-	// LimitType says where the port's power limit comes from.
+	// LimitType says where the port's power limit comes from. With
+	// [PoELimitTypeUser] the limit that the switch has stored counts, if
+	// PowerLimitMw is nil. If that is not a valid one, the change is refused.
 	LimitType *PoELimitType
 	// PowerLimitMw is the power limit, in milliwatts. It counts only with the limit
 	// type [PoELimitTypeUser], so the port must have that type or be given it.

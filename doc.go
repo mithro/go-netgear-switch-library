@@ -241,8 +241,8 @@
 // is tested against the Python library's at commit
 // 23af0e1119b277defd88f52578aaeba4429299f1. It differs in nine verdicts, where
 // this library refuses a write that cannot work or cannot be checked. This library
-// has two more operations, save_config and set_poe_config. In CI each library also
-// runs against the other's simulated switches. The known differences are listed in
+// also has save_config, set_poe_config and set_service. In CI each library also runs
+// against the other's simulated switches. The known differences are listed in
 // docs/cross-language-divergences.md and in the tests.
 //
 // On real switches, this library's reads were run on 20 August 2026 over SNMP
