@@ -99,18 +99,19 @@ var cc4Models = []string{"gsm7252ps", "gs728tpp"}
 // both files while building this suite. get_users/get_services/nsdp_device
 // are deliberately absent -- see this file's own doc comment.
 var cc4ReadCmd = map[string]string{
-	"get_ports":     "ports",
-	"get_stats":     "stats",
-	"get_vlans":     "vlans",
-	"get_pvids":     "pvids",
-	"get_lldp":      "lldp",
-	"get_macs":      "macs",
-	"get_poe":       "poe",
-	"get_sensors":   "sensors",
-	"get_mgmt_ip":   "ip",
-	"get_hostname":  "hostname",
-	"get_syslog":    "syslog",
-	"get_event_log": "events",
+	"get_ports":      "ports",
+	"get_stats":      "stats",
+	"get_vlans":      "vlans",
+	"get_pvids":      "pvids",
+	"get_lldp":       "lldp",
+	"get_macs":       "macs",
+	"get_poe":        "poe",
+	"get_poe_budget": "poe-budget",
+	"get_sensors":    "sensors",
+	"get_mgmt_ip":    "ip",
+	"get_hostname":   "hostname",
+	"get_syslog":     "syslog",
+	"get_event_log":  "events",
 }
 
 // buildGngsw compiles cmd/gngsw fresh into a directory scoped to t's own
@@ -234,16 +235,16 @@ func compareCLIOutputs(t *testing.T, desc string, goRes, pyRes cliResult) {
 
 // wantCC4ReadComparisons is the total number of (model, op, format) stdout
 // comparisons TestCLIByteDiff_SNMPReads runs -- measured directly against a
-// live pair of runs: 12 SNMP-Supported read ops for gsm7252ps (including
-// get_syslog and get_event_log) plus 10 for gs728tpp (neither -- see cc4Models'
+// live pair of runs: 13 SNMP-Supported read ops for gsm7252ps (including
+// get_syslog and get_event_log) plus 11 for gs728tpp (neither -- see cc4Models'
 // own doc comment), each compared in BOTH text and --json form:
-// (12 + 10) * 2 = 44. Asserted as an EXACT count (the check is `!=`, so it
+// (13 + 11) * 2 = 48, of which pendingOutput has 8. Asserted as an EXACT count (the check is `!=`, so it
 // catches silent shrinkage -- a model losing a backend, an op dropped from
 // cc4ReadCmd, triples() changing -- AND unexplained growth) exactly like
 // wantCC3TripleCount/wantPythonReadTripleCount elsewhere in this package: a
 // regression that silently shrank coverage would otherwise still show green
 // as long as every comparison that DID run kept passing.
-const wantCC4ReadComparisons = 44
+const wantCC4ReadComparisons = 48
 
 // TestCLIByteDiff_SNMPReads is CC4's own deliverable: for every model in
 // cc4Models, starts a real Go SNMP fake, enumerates its Supported SNMP read
@@ -300,6 +301,17 @@ func TestCLIByteDiff_SNMPReads(t *testing.T) {
 					t.Run(label, func(t *testing.T) {
 						goRes := runCLIBinary(ctx, t, bin, args...)
 						pyRes := runCLIBinary(ctx, t, needPython(t, "ngsw"), args...)
+
+						if pr, pending := pendingOutput[tr.Op.Name]; pending {
+							if goRes.exitCode != 0 || goRes.stdout == "" {
+								t.Errorf("gngsw %s: %+v, want a successful read", strings.Join(args, " "), goRes)
+							}
+							if !diffCLIOutputs(goRes, pyRes).any() {
+								t.Errorf("%s: the outputs are the same; Python %s is in, remove it from pendingOutput", label, pr)
+							}
+							compared++
+							return
+						}
 
 						// Non-vacuity guard: both CLIs must actually have
 						// run a SUCCESSFUL read (exit 0, non-empty

@@ -38,7 +38,7 @@ package crosslang
 // is still fully exercised for every FASTPATH model here -- only the
 // transport differs, and that is recorded, not hidden.
 //
-// Ten of the 185 triples this suite compares are NOT a plain Go-fake-vs-
+// Ten of the 193 triples this suite compares are NOT a plain Go-fake-vs-
 // Python-fake differential: TestPythonLibVsGoFake_AllBackends' own doc
 // comment, referenceUnavailableInPythonFake's doc comment, and
 // cc3_read_diff.py's _KNOWN_LLDP_PORT_ID_DIVERGENCE/
@@ -344,7 +344,7 @@ func buildCC3Payload(ctx context.Context, t *testing.T, modelKey string, m *mode
 // suite's coverage (a model losing a backend, a backend losing its triples)
 // would still show green per-model if every triple that DID run kept
 // passing, exactly the vacuity this number exists to catch.
-const wantCC3TripleCount = 185
+const wantCC3TripleCount = 193
 
 // TestPythonLibVsGoFake_AllBackends is CC3's own deliverable: for every
 // model in suite1Models, starts a real Go fake (virtual.GoFakeProvider,
@@ -353,7 +353,7 @@ const wantCC3TripleCount = 185
 // Python's library reads the SAME thing from the Go fake as it does from its
 // own in-process Python reference fake for every one of them -- except the
 // four documented, self-verifying substitutions below, applied to exactly
-// ten triples out of 185 (the first four discovered, root-caused and
+// ten triples out of 193 (the first four discovered, root-caused and
 // reported by this suite's own first run; the LLDP triples grown from two to
 // three, joined by the sys-name substitution, and joined by the three
 // get_stats substitutions, during gate-2 hardware verification (2026-08-20)
@@ -450,7 +450,7 @@ func TestPythonLibVsGoFake_AllBackends(t *testing.T) {
 					t.Errorf("%s: driver returned no result for this triple", tr)
 					continue
 				}
-				if want, pending := pendingInPython[modelKey+"/"+key]; pending {
+				if want, pending := pendingInPython[modelKey+"/"+key]; pending && want.pythonError != "" {
 					if r.Equal || r.Error == nil || !strings.Contains(*r.Error, want.pythonError) {
 						t.Errorf("%s: %+v, want an error containing %q; if Python %s is in, remove it from pendingInPython", tr, r, want.pythonError, want.pr)
 					}

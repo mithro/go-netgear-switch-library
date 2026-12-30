@@ -78,14 +78,14 @@ func expectedPythonBoundBackends(m *model.SwitchModel) map[model.Backend]bool {
 // wantPythonReadTripleCount is the total number of (model, backend, op)
 // READ triples this suite exercises across all suite1Models entries and
 // every backend PythonFakeProvider actually serves for each -- measured
-// directly (a live run while building this suite: 134) and asserted below
+// directly (a live run while building this suite: 140) and asserted below
 // as a second, coarser net alongside the per-model exact-bound-backend
 // check: a regression that silently dropped an entire model's or backend's
 // worth of triples would shrink this total even if every triple that DID
 // still run kept passing -- exactly the quietly-shrinking-coverage-with-a-
 // green-result failure mode this harness exists to catch (see this file's
 // own doc comment).
-const wantPythonReadTripleCount = 134
+const wantPythonReadTripleCount = 140
 
 // TestPythonFakeProvider_ExactBoundBackends is the POSITIVE, explicit
 // per-model assertion that PythonFakeProvider's announced Endpoints bind
