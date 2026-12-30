@@ -333,8 +333,9 @@ Exit codes:
      run but nothing showed it; or the switch reported a failure, did not
      finish in time, or was already saving
 
-After exit code 3, or a request that failed, the configuration may or may not
-have been saved. The command does not start a save while one is running.`,
+After exit code 3, or an error once the request was sent, the configuration may
+or may not have been saved. The command does not start a save while one is
+running.`,
 		Args: cobra.NoArgs,
 	}
 	wf := addWriteFlags(cmd)
