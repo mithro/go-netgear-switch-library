@@ -123,6 +123,8 @@ What has not:
   simulated GS305EP follows the same pages, with invented values.
 
 [docs/hardware-findings.md](docs/hardware-findings.md) has the details.
+[docs/recording.md](docs/recording.md) says how to record what is missing from a switch
+that you own, by reading only.
 
 ## Development
 

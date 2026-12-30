@@ -49,6 +49,9 @@
 //	poe-budget         PoE power the switch can supply and is supplying
 //	ports              port state
 //	pvids              default VLAN of each port
+//	record DIRECTORY   record what nobody has seen of a switch yet, for the
+//	                   authors; see below; --dry-run, --port N,
+//	                   --hide-names, --yes
 //	sensors            temperature, fans and power supplies
 //	services           whether HTTP, HTTPS, SSH and telnet are on
 //	show               ports, VLANs, PoE and more in one snapshot
@@ -65,6 +68,18 @@
 // one you trust. If they fail, nothing is known about the certificate or key. That
 // does not mean that there is none, or that HTTPS or SSH is off. HTTPS is looked
 // for on port 443, on the M4300-16X on 49152, and SSH on port 22.
+//
+// record is slow and careful: some web pages, "show" commands and SNMP tables, one
+// after the other, on every interface that the model has, except that telnet needs
+// --backend telnet, because it sends the password unencrypted. It prints what it will
+// do and asks first; without a terminal it needs --yes. With --dry-run it prints
+// everything that it would send, sends nothing and needs no password. It logs in at most
+// once on each interface, and stops when a switch does not answer or asks something
+// unexpected. --port says which port the commands for one port are about, and can be
+// repeated. Known passwords, communities and sessions, and what looks like a password,
+// key or hash, are taken out before anything is written. Read all of it before you give
+// it to anybody. --hide-names also replaces host names, descriptions and neighbours'
+// names, as far as they are recognised.
 //
 // # Commands that write
 //

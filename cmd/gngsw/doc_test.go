@@ -164,7 +164,7 @@ func commandFlags(set *pflag.FlagSet, skip map[string]string) map[string]string 
 			return
 		}
 		flags[f.Name] = f.DefValue
-		if f.DefValue == "false" || f.DefValue == "0" {
+		if f.DefValue == "false" || f.DefValue == "0" || f.DefValue == "[]" {
 			flags[f.Name] = ""
 		}
 	})

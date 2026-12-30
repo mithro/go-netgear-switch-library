@@ -19,6 +19,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"time"
 
 	netgearswitch "github.com/mithro/go-netgear-switch-library"
 	"github.com/mithro/go-netgear-switch-library/cmd/internal/fmtx"
@@ -47,6 +48,8 @@ type App struct {
 	// SwitchFactory builds the Switch in place of the resolve package; nil
 	// means use that package. When it is set, Env and Prompt are not used.
 	SwitchFactory func(p resolve.Params) (*netgearswitch.Switch, error)
+	// RecordPause is the pause between two requests of "record"; zero means the usual.
+	RecordPause time.Duration
 }
 
 // defaultApp returns the production App: the process's real stdio streams,
