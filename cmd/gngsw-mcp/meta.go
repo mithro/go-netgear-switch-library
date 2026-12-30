@@ -23,9 +23,8 @@ type listSwitchesIn struct {
 // mirroring server.py's `{"name": name, "model": spec.get("model"), "host":
 // spec.get("host")}` dict exactly -- Model/Host are `any` (not `string`) so
 // a switch entry missing either key serializes as JSON null (Python's
-// Mapping.get default), the same as a present-but-non-string TOML value
-// serializing as whatever type it actually is, rather than this package
-// silently coercing either case into an empty string.
+// Mapping.get default). A model that is not a string is shown as it is; for
+// the host see shownHost.
 type inventoryEntry struct {
 	Name  string `json:"name"`
 	Model any    `json:"model"`
@@ -75,6 +74,17 @@ type identifyIn struct {
 	Switch    string `json:"switch,omitempty"    jsonschema:"inventory switch name (with config or $NGSW_INVENTORY)"`
 }
 
+// shownHost is an inventory entry's host without what may be a password in it.
+func shownHost(host any) any {
+	switch host := host.(type) {
+	case nil:
+		return nil
+	case string:
+		return model.HostForDisplay(host)
+	}
+	return "(not a string)"
+}
+
 // listInventorySwitches reads path's [switches.*] table entries directly
 // (name/model/host only, in that order), mirroring server.py's
 // `list_inventory_switches` exactly: NO model-key validation (an entry
@@ -82,8 +92,8 @@ type identifyIn struct {
 // unchanged) and NO permission/secure-file check -- deliberately NOT the
 // same code path as netgearswitch.LoadInventory (used by the read/write
 // tools' own resolveSwitch), which performs both and would abort listing
-// the ENTIRE inventory over one bad entry. A host with an "@" does abort the
-// listing: it may hold a password, which must not be shown. path falls back to
+// the ENTIRE inventory over one bad entry. A host may wrongly hold a password,
+// so it is listed as shownHost gives it. path falls back to
 // $NGSW_INVENTORY when empty, mirroring `config or env.get(_INVENTORY_ENV)`.
 //
 // Entries are returned SORTED BY NAME for determinism: Go's decoded
@@ -121,15 +131,10 @@ func listInventorySwitches(configArg string, env EnvFunc) ([]inventoryEntry, err
 	entries := make([]inventoryEntry, 0, len(names))
 	for _, name := range names {
 		spec, _ := switchesRaw[name].(map[string]any)
-		if host, ok := spec["host"].(string); ok {
-			if err := model.CheckHost(host); err != nil {
-				return nil, fmt.Errorf("switch %q: %w", name, err)
-			}
-		}
 		entries = append(entries, inventoryEntry{
 			Name:  name,
 			Model: spec["model"],
-			Host:  spec["host"],
+			Host:  shownHost(spec["host"]),
 		})
 	}
 	return entries, nil
