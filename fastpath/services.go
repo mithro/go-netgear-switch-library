@@ -290,7 +290,11 @@ func (s serviceStates) offAfter(service model.Service) string {
 	var parts []string
 	for _, other := range s.on() {
 		if e, closed := s.noWayIn(other); closed && other != service {
-			parts = append(parts, fmt.Sprintf("%s is on but may let nobody in (%s)", other, e))
+			lets := "lets"
+			if !e.closed { // the switch says nothing after "Keys Present"
+				lets = "may let"
+			}
+			parts = append(parts, fmt.Sprintf("%s is on but %s nobody in (%s)", other, lets, e))
 		}
 	}
 	if len(parts) == 0 {
