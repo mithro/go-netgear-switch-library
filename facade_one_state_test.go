@@ -741,14 +741,14 @@ func osHostKeys(present string) func(*virtual.State) {
 	}
 }
 
-var osHostKeyTypes = osField{name: "SSH host keys",
+var osHostKeyTypes = osField{name: "SSH on or off, and its host keys",
 	state: func(st *virtual.State) string {
 		types, _ := model.ParseSSHKeyTypes(st.Services["ssh"].Present)
-		return fmt.Sprint(types)
+		return fmt.Sprint(st.Services["ssh"].Enabled, types)
 	},
 	reads: map[string]osRead{"get_ssh_host_key_status": func(ctx context.Context, sw *netgearswitch.Switch) (*string, error) {
 		s, err := sw.GetSSHHostKeyStatus(ctx)
-		return osText(&s.Present), err
+		return model.Ptr(fmt.Sprint(s.SSHEnabled, s.Present)), err
 	}}}
 
 func osServiceField(name string) osField {
