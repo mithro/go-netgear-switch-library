@@ -29,7 +29,7 @@ type readIn struct {
 // server.py's `_register_read(name, method, doc)` -- description gets
 // backendDoc appended, exactly like server.py's `doc + _BACKEND_DOC`.
 func registerRead[T any](s *mcp.Server, env EnvFunc, name, description string, call func(ctx context.Context, sw *netgearswitch.Switch, opts ...netgearswitch.ReadOption) (T, error)) {
-	mcp.AddTool(s, &mcp.Tool{Name: name, Description: description + backendDoc},
+	addTool(s, &mcp.Tool{Name: name, Description: description + backendDoc},
 		func(ctx context.Context, _ *mcp.CallToolRequest, in readIn) (*mcp.CallToolResult, any, error) {
 			sw, err := resolveSwitch(env, in.selectorFields)
 			if err != nil {
@@ -117,61 +117,20 @@ func registerReadTools(s *mcp.Server, env EnvFunc) {
 	registerGetDevice(s, env)
 }
 
-// registerGetDevice registers get_device, mirroring server.py's
-// `_register_read("get_device", "nsdp_device", ...)` -- WITH ONE DELIBERATE
-// CORRECTION. server.py's generic `_register_read` wrapper always invokes
-// `getattr(sw, method)(backend=chosen)`; but `SyncSwitch.nsdp_device(self)`
-// (sync_api.py) takes NO backend parameter at all -- so on the pinned
-// Python reference, EVERY call to the get_device tool raises a bare
-// TypeError ("nsdp_device() got an unexpected keyword argument 'backend'"),
-// regardless of whether a caller ever supplies `backend`. This is a real
-// bug in server.py's tool wiring, not a documented, intentional
-// restriction: nsdp_device's own docstring says it "deliberately bypasses"
-// backend dispatch (exactly like identify(), which server.py registers
-// SEPARATELY with no backend param at all, and which this port mirrors
-// faithfully via meta.go's own identify handler) -- the intent is clearly
-// that get_device never takes a functioning backend override, not that
-// calling it should always crash.
-//
-// netgearswitch.Switch.NSDPDevice(ctx) mirrors that same documented intent
-// at the Go facade layer: it has no ReadOption parameter at all (switch.go),
-// so there is no way to literally reproduce server.py's crash here even if
-// this port wanted to (Go's static typing forecloses passing an option the
-// method signature doesn't accept). Rather than silently dropping a
-// `backend` argument a caller passed (a quiet lie: "your override did
-// nothing" -- exactly what _BACKEND_DOC's own text forbids: "the chosen
-// backend either serves the operation or the call fails -- it is NEVER
-// quietly run over a different protocol"), this handler treats a `backend`
-// naming anything other than "nsdp" as a genuine unsupported-capability
-// refusal (the same structured shape any other read tool reports for a
-// backend that cannot serve it), and otherwise (omitted, or explicitly
-// "nsdp") calls NSDPDevice normally. The `backend` field stays in the input
-// schema for structural parity with every other read tool's uniform
-// signature.
+// registerGetDevice registers get_device. Like identify, and unlike the other
+// reads, it takes no backend: the NSDP record is what it is.
 func registerGetDevice(s *mcp.Server, env EnvFunc) {
 	const name = "get_device"
 	description := "The complete raw NSDP device record (model, MAC, firmware, DHCP mode, serial, per-port " +
-		"status/statistics, VLAN membership, PVIDs, QoS, mirroring, IGMP snooping). NSDP-capable models only." + backendDoc
+		"status/statistics, VLAN membership, PVIDs, QoS, mirroring, IGMP snooping). NSDP-capable models only."
 
-	mcp.AddTool(s, &mcp.Tool{Name: name, Description: description},
-		func(ctx context.Context, _ *mcp.CallToolRequest, in readIn) (*mcp.CallToolResult, any, error) {
-			sw, err := resolveSwitch(env, in.selectorFields)
+	addTool(s, &mcp.Tool{Name: name, Description: description},
+		func(ctx context.Context, _ *mcp.CallToolRequest, in selectorFields) (*mcp.CallToolResult, any, error) {
+			sw, err := resolveSwitch(env, in)
 			if err != nil {
 				return nil, nil, err
 			}
 			defer closeSwitch(sw)
-
-			backend, err := parseBackendName(in.Backend)
-			if err != nil {
-				return nil, nil, err
-			}
-			if backend != nil && *backend != netgearswitch.BackendNSDP {
-				return jsonResult(map[string]any{
-					"unsupported": true,
-					"op":          name,
-					"detail":      "get_device is served over NSDP only; backend " + in.Backend + " cannot serve it",
-				})
-			}
 
 			v, opErr := sw.NSDPDevice(ctx)
 			return jsonResult(readResult(name, v, opErr))
@@ -182,7 +141,7 @@ func registerGetDevice(s *mcp.Server, env EnvFunc) {
 type eventLogIn struct {
 	readIn
 	Port  *int `json:"port,omitempty"  jsonschema:"keep only events whose message names this port number"`
-	Limit *int `json:"limit,omitempty" jsonschema:"keep at most this many of the newest events (default 50)"`
+	Limit *int `json:"limit,omitempty" default:"50" jsonschema:"keep at most this many of the newest events (default 50)"`
 }
 
 // registerGetEventLog registers get_event_log, mirroring server.py's own
@@ -204,7 +163,7 @@ func registerGetEventLog(s *mcp.Server, env EnvFunc) {
 		"is not stated) and age_seconds, which is null unless the switch " +
 		"has no clock set. The read takes about 5 s, with port up to 20 s." + backendDoc
 
-	mcp.AddTool(s, &mcp.Tool{Name: name, Description: description},
+	addTool(s, &mcp.Tool{Name: name, Description: description},
 		func(ctx context.Context, _ *mcp.CallToolRequest, in eventLogIn) (*mcp.CallToolResult, any, error) {
 			sw, err := resolveSwitch(env, in.selectorFields)
 			if err != nil {

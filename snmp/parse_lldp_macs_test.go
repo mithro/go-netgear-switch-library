@@ -266,6 +266,23 @@ func TestParseMacsSortedByPortThenMac(t *testing.T) {
 	}
 }
 
+// Enough rows that an unstable sort would reorder the equal ones.
+func TestParseMacsKeepsWalkOrderForOneAddressOnTwoVLANs(t *testing.T) {
+	var fdb []Row
+	for vlan := 40; vlan > 0; vlan-- {
+		fdb = append(fdb, NewIntRow(fmt.Sprintf("%s.%d.1.1.1.1.1.1", Dot1qTpFdbPort, vlan), 1))
+	}
+	macs, err := ParseMacs(fdb, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, m := range macs {
+		if *m.VlanID != 40-i {
+			t.Fatalf("macs[%d] is on VLAN %d, want %d", i, *m.VlanID, 40-i)
+		}
+	}
+}
+
 // TestParseMacsRaisesOnNonIntegerPort mirrors
 // test_parse_macs_raises_on_non_integer_port.
 func TestParseMacsRaisesOnNonIntegerPort(t *testing.T) {

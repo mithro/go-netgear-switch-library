@@ -31,8 +31,15 @@ cover:
 python-reference:
 	./scripts/python-reference.sh
 
-# crosslang runs each library against the other's fake switches. It is behind a
-# build tag because it needs the Python library: run python-reference first, or
-# set NGSW_PYTHON_BIN to the bin directory of another installed checkout.
+# crosslang runs each library, CLI and MCP server against the other's, or
+# against the same fake switch, in a network namespace with nothing outside it.
+# Only some tests, or fewer at once: CROSSLANG_FLAGS="-run ^TestWrites -parallel 2".
+# It is behind a build tag because it needs the Python library: run
+# python-reference first, or set NGSW_PYTHON_BIN to the bin directory of another
+# installed checkout.
+# The flags reach go test as they are, so a pattern may have any character but
+# a space in it. -count=1 because go test does not see it when gngsw or worker.py
+# changes, which the tests run as programs of their own.
+override export CROSSLANG_FLAGS := $(value CROSSLANG_FLAGS)
 crosslang:
-	$(JAIL) go test -tags crosslang ./test/crosslang/...
+	set -f; $(JAIL) go test -count=1 -timeout 15m -tags crosslang $$CROSSLANG_FLAGS ./test/crosslang/...

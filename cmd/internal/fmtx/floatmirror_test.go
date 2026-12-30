@@ -107,11 +107,8 @@ func TestMirrorSequenceMixedNilAndNonNilPointers(t *testing.T) {
 	}
 }
 
-// TestMirrorValueNilSliceStaysNull confirms a nil []float64 field still
-// marshals as JSON null (Go's ordinary nil-slice behaviour), not "[]" --
-// mirrorValue's short-circuit for a nil slice must not accidentally
-// force it non-nil.
-func TestMirrorValueNilSliceStaysNull(t *testing.T) {
+// A nil []float64 is "[]", as every other empty collection (withEmptySlices).
+func TestMirrorValueNilSlice(t *testing.T) {
 	type sliceHolder struct {
 		V []float64 `json:"v"`
 	}
@@ -120,7 +117,7 @@ func TestMirrorValueNilSliceStaysNull(t *testing.T) {
 		t.Fatalf("ToJSON() error = %v, want nil", err)
 	}
 	want := `{
-  "v": null
+  "v": []
 }`
 	if got != want {
 		t.Errorf("ToJSON(sliceHolder{nil}) =\n%s\nwant\n%s", got, want)
