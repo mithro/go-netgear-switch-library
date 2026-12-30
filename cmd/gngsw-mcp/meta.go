@@ -52,7 +52,9 @@ func registerMetaTools(s *mcp.Server, env EnvFunc) {
 	addTool(s, &mcp.Tool{
 		Name: "get_support",
 		Description: "Show which operations a switch model supports over each backend, why not where it does not, " +
-			"and what a supported one rests on. Needs no switch.",
+			"and what is known about the others (caveat). Needs no switch. " +
+			"\"supported\" means that this library does it, not that it was tried on a real switch; " +
+			"\"unverified\" that it refuses, because nothing captured from a switch shows that it would be right.",
 	}, func(_ context.Context, _ *mcp.CallToolRequest, in supportIn) (*mcp.CallToolResult, any, error) {
 		only, err := parseBackendName(in.Backend)
 		if err != nil {

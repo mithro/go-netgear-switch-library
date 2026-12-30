@@ -74,9 +74,10 @@ and in another terminal:
 The M4300-24X is registered with 28 ports, but the real switch reports 24, and
 that is how many a read returns.
 
-`gngsw support MODEL` shows what a model can do over each backend, why not where it
-cannot, and what a supported operation rests on. `go doc ./capabilities` has a table
-of all models.
+`gngsw support MODEL` shows what this library does with a model over each backend, and
+why not where it refuses. A "yes" does not mean that it was tried on a real switch, and
+no write is known to have been: see [Status](#status). `go doc ./capabilities` has a
+table of all models.
 
 ## Status
 

@@ -9,7 +9,10 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io"
+	"os"
 
 	netgearswitch "github.com/mithro/go-netgear-switch-library"
 	"github.com/mithro/go-netgear-switch-library/cmd/internal/events"
@@ -66,7 +69,14 @@ func newSupportCmd(cc *cmdContext) *cobra.Command {
 	return &cobra.Command{
 		Use:   "support MODEL",
 		Short: "show what a model can do over each backend, and why not",
-		Args:  cobra.ExactArgs(1),
+		Long: "Show which operations this library supports for a model over each backend, why not where\n" +
+			"it does not, and what is known about the others. It asks no switch.\n\n" +
+			"\"yes\" means that this library does it, not that it was tried on a real switch.\n" +
+			"\"unverified\" means that it refuses, because nothing captured from a switch shows that it\n" +
+			"would be right.\n\n" +
+			"The commands https-certificate and ssh-host-key are not listed, as they use no backend,\n" +
+			"nor is identify, which always uses SNMP.",
+		Args: cobra.ExactArgs(1),
 		RunE: func(_ *cobra.Command, args []string) error {
 			var only *netgearswitch.Backend
 			if cc.flags.backend != "" {
@@ -74,16 +84,35 @@ func newSupportCmd(cc *cmdContext) *cobra.Command {
 				only = &b
 			}
 			rows, err := fmtx.SupportRows(args[0], only)
+			if errors.Is(err, netgearswitch.ErrUnknownModel) {
+				err = fmt.Errorf("%w (\"gngsw models\" lists them)", err)
+			}
 			if err != nil {
 				return cc.libraryError(err)
 			}
-			if err := fmtx.Emit(cc.app.Stdout, rows, cc.flags.asJSON, fmtx.SupportText); err != nil {
+			width := 0
+			if isTerminal(cc.app.Stdout) {
+				width = 80
+			}
+			text := func(rows []fmtx.SupportRow) string { return fmtx.SupportText(rows, width) }
+			if err := fmtx.Emit(cc.app.Stdout, rows, cc.flags.asJSON, text); err != nil {
 				return cc.libraryError(err)
 			}
 			cc.code = safety.ExitOK
 			return nil
 		},
 	}
+}
+
+// isTerminal reports whether w is a character device, as a terminal is, and not a
+// file or a pipe.
+func isTerminal(w io.Writer) bool {
+	f, ok := w.(*os.File)
+	if !ok {
+		return false
+	}
+	info, err := f.Stat()
+	return err == nil && info.Mode()&os.ModeCharDevice != 0
 }
 
 // readCommands lists every pure-read subcommand's constructor, mirroring

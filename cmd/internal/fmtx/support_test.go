@@ -2,6 +2,7 @@ package fmtx_test
 
 import (
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
@@ -48,8 +49,11 @@ func TestSupportRowsOfOneBackend(t *testing.T) {
 	if err != nil || len(rows) != len(capabilities.Operations) || rows[0].Backend != "http" {
 		t.Errorf("%d rows, %v", len(rows), err)
 	}
-	if _, err := fmtx.SupportRows("gs305ep", &console); !errors.Is(err, model.ErrUnsupportedCapability) || !strings.Contains(err.Error(), "SSH/TELNET") {
+	if _, err := fmtx.SupportRows("gs305ep", &console); !errors.Is(err, model.ErrUnsupportedCapability) || !strings.Contains(err.Error(), "does not have") {
 		t.Errorf("a backend that the model lacks: %v", err)
+	}
+	if _, err := fmtx.SupportRows("gsm7252ps", &console); err == nil || !strings.Contains(err.Error(), "ssh and telnet") {
+		t.Errorf("the console of a model with a command line: %v", err)
 	}
 	if _, err := fmtx.SupportRows("none", nil); !errors.Is(err, model.ErrUnknownModel) {
 		t.Errorf("an unknown model: %v", err)
@@ -63,12 +67,30 @@ func TestSupportText(t *testing.T) {
 		{Operation: "get_a", Backend: "http", Support: "supported", Caveat: &note},
 		{Operation: "set_b", Backend: "snmp", Support: "unsupported", Reason: &why},
 		{Operation: "set_b", Backend: "http", Support: "unverified", Reason: &why},
-	})
+	}, 0)
 	want := "operation  snmp    http          \n" +
 		"get_a      yes     yes [1]       \n" +
 		"set_b      no [2]  unverified [2]\n" +
-		"\n[1] a caveat\n[2] the reason"
+		"\n" + fmtx.SupportLegend + "\n\n[1] a caveat\n[2] the reason"
 	if got != want {
 		t.Errorf("got\n%s\nwant\n%s", got, want)
+	}
+}
+
+// Wrapping changes only the white space, and indents a note as far as its number.
+func TestSupportTextWrapped(t *testing.T) {
+	why := "the longest reason there is, with more words than one line has room for"
+	rows := []fmtx.SupportRow{{Operation: "get_a", Backend: "snmp", Support: "unsupported", Reason: &why}}
+	got := fmtx.SupportText(rows, 40)
+	if note := "\n[1] the longest reason there is, with\n    more words than one line has room\n    for"; !strings.HasSuffix(got, note) {
+		t.Errorf("got\n%s\nwant the end\n%s", got, note)
+	}
+	for _, line := range strings.Split(got, "\n") {
+		if len(line) > 40 {
+			t.Errorf("too long: %q", line)
+		}
+	}
+	if whole := fmtx.SupportText(rows, 0); !slices.Equal(strings.Fields(got), strings.Fields(whole)) {
+		t.Errorf("wrapped it has other words:\n%s\nthan\n%s", got, whole)
 	}
 }

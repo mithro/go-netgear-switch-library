@@ -2,12 +2,30 @@ package main
 
 import (
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/mithro/go-netgear-switch-library/cmd/internal/fmtx"
 	"github.com/mithro/go-netgear-switch-library/cmd/internal/safety"
 )
+
+func TestIsTerminal(t *testing.T) {
+	device, err := os.Open(os.DevNull) // a character device, like a terminal
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = device.Close() }()
+	file, err := os.Create(filepath.Join(t.TempDir(), "file"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = file.Close() }()
+	if !isTerminal(device) || isTerminal(file) || isTerminal(&strings.Builder{}) {
+		t.Errorf("device %t, file %t, buffer %t", isTerminal(device), isTerminal(file), isTerminal(&strings.Builder{}))
+	}
+}
 
 func TestSupportCommand(t *testing.T) {
 	code, out, errOut := runCLI([]string{"support", "gs305ep"}, "", nil)
@@ -30,7 +48,7 @@ func TestSupportCommand(t *testing.T) {
 		want string
 	}{
 		{"support", safety.ExitUsage, "arg"},
-		{"support none", safety.ExitError, "none"},
+		{"support none", safety.ExitError, `"gngsw models"`},
 		{"support gs305ep --backend snmp", safety.ExitError, "no snmp backend"},
 	} {
 		code, out, errOut := runCLI(strings.Fields(tc.args), "", nil)

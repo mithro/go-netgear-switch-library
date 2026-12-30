@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/mithro/go-netgear-switch-library/capabilities"
 	"github.com/mithro/go-netgear-switch-library/model"
@@ -62,9 +63,14 @@ func textOrNil(s string) *string {
 	return &s
 }
 
+// SupportLegend says what the words of the support table claim, and what they do not.
+const SupportLegend = `"yes" means that this library does it, not that it was tried on a real switch. ` +
+	`"unverified" means that it refuses, because nothing captured from a switch shows that it would be right.`
+
 // SupportText returns a table with a line for each operation and a column for each
-// backend. The reasons and caveats follow as numbered notes, each once.
-func SupportText(rows []SupportRow) string {
+// backend. [SupportLegend] follows, and the reasons and caveats as numbered notes,
+// each once. Text longer than width is wrapped, unless width is 0.
+func SupportText(rows []SupportRow, width int) string {
 	headers := []string{"operation"}
 	var lines [][]string
 	var notes []string
@@ -95,11 +101,36 @@ func SupportText(rows []SupportRow) string {
 	}
 	var b strings.Builder
 	b.WriteString(table(headers, lines))
+	b.WriteString("\n\n" + wrap("", SupportLegend, width))
 	for i, note := range notes {
 		if i == 0 {
 			b.WriteString("\n")
 		}
-		fmt.Fprintf(&b, "\n[%d] %s", i+1, note)
+		b.WriteString("\n" + wrap(fmt.Sprintf("[%d] ", i+1), note, width))
 	}
 	return b.String()
+}
+
+// wrap returns label and text, with line breaks between words so that no line is
+// longer than width, and the lines after the first indented as far as label. A word
+// that is too long stays whole. With width 0 it breaks nothing.
+func wrap(label, text string, width int) string {
+	if width == 0 {
+		return label + text
+	}
+	indent := strings.Repeat(" ", len(label))
+	var b strings.Builder
+	line := label
+	for i, word := range strings.Fields(text) {
+		switch {
+		case i == 0:
+			line += word
+		case utf8.RuneCountInString(line)+1+utf8.RuneCountInString(word) > width:
+			b.WriteString(line + "\n")
+			line = indent + word
+		default:
+			line += " " + word
+		}
+	}
+	return b.String() + line
 }
