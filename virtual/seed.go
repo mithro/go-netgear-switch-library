@@ -327,7 +327,7 @@ func SeedGSM7252PS() *State {
 	s.Services = map[string]ServiceSim{
 		"http":   {Enabled: true},
 		"https":  {Enabled: true, Port: model.Ptr(443), CLIPort: model.Ptr(443)},
-		"ssh":    {Enabled: true},
+		"ssh":    {Enabled: true, MaxSessions: model.Ptr(5)},
 		"telnet": {Enabled: false},
 	}
 
@@ -883,7 +883,7 @@ func SeedM4300_24X() *State {
 	s.Services = map[string]ServiceSim{
 		"http":   {Enabled: true, Port: model.Ptr(80), CLIPort: model.Ptr(80)},
 		"https":  {Enabled: true, Port: model.Ptr(443), CLIPort: model.Ptr(443)},
-		"ssh":    {Enabled: true, Port: model.Ptr(22), CLIPort: model.Ptr(22)},
+		"ssh":    {Enabled: true, Port: model.Ptr(22), CLIPort: model.Ptr(22), MaxSessions: model.Ptr(5)},
 		"telnet": {Enabled: true, CLIPort: model.Ptr(23)},
 	}
 

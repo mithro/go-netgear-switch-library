@@ -101,6 +101,9 @@ func cliServe(ctx context.Context, w io.Writer, in *cliInput, face *CliFace, mod
 		if command == "" && err != nil {
 			return // clean close or read error -- nothing more to serve
 		}
+		if face.hungUp != nil && face.hungUp() {
+			return // since the last command
+		}
 		// Echo the command line back first -- a real terminal echoes typed
 		// input, and ShellDriver's cleanOutput (session.go) strips exactly
 		// this shape (a first line containing the command text) off the
@@ -126,6 +129,9 @@ func cliServe(ctx context.Context, w io.Writer, in *cliInput, face *CliFace, mod
 		output, runErr := run(ctx, command)
 		if runErr != nil {
 			return // ctx cancelled, or face itself became unusable
+		}
+		if face.hungUp != nil && face.hungUp() {
+			return
 		}
 		if output != "" {
 			if !write(strings.ReplaceAll(output, "\n", "\r\n") + "\r\n") {

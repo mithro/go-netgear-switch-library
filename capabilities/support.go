@@ -19,6 +19,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/mithro/go-netgear-switch-library/fastpath"
 	"github.com/mithro/go-netgear-switch-library/model"
 	"github.com/mithro/go-netgear-switch-library/webui"
 )
@@ -124,6 +125,11 @@ func For(m *model.SwitchModel, backend model.Backend, op Operation) Capability {
 	out := Capability{ModelKey: m.Key, Backend: backend, Operation: op, Support: support, Reason: reason}
 	if out.Supported() && backend == model.BackendHTTP {
 		out.Caveat = webCaveat(m, op)
+	}
+	if out.Supported() && op.Name == "set_service" {
+		if spec, err := fastpath.CLISpec(m); err == nil {
+			out.Caveat = "the commands come from a manual and were never recorded on a switch: " + spec.ServiceWriteSource
+		}
 	}
 	return out
 }

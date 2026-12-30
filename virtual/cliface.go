@@ -212,6 +212,9 @@ type CliFace struct {
 	// ifacePort is the port `interface <iface>` selected, while in
 	// interface mode; nil when not in interface mode.
 	ifacePort *int
+
+	// hungUp reports whether the switch has ended this session. Nil means never.
+	hungUp func() bool
 }
 
 // NewCliFace returns a session in EXEC mode over state. spec gives the model's
@@ -667,12 +670,42 @@ func (f *CliFace) httpsOn() bool {
 	return f.state.Services["https"].Enabled
 }
 
-// setHTTPS changes what "show ip http" reports, also on a model whose seed has
-// no services.
-func (f *CliFace) setHTTPS(on bool) {
-	https := f.state.Services["https"]
-	https.Enabled = on
-	f.state.Services["https"] = https
+// cliServiceRE matches the commands that turn a service on or off.
+//
+// FROM THE MANUALS (NETGEAR 202-11054-02 for the GSM7252PS, 202-11997-09 for the
+// M4300s), never recorded on a switch. ASSUMED: that an accepted one prints nothing
+// and asks nothing, that they fail in configuration mode, and that open SSH sessions
+// go on. The manuals say that turning telnet off ends all telnet sessions.
+var cliServiceRE = regexp.MustCompile(`^(no )?ip (http server|http secure-server|telnet server enable|ssh server enable)$`)
+
+var cliServiceNames = map[string]string{
+	"http server": "http", "http secure-server": "https", "telnet server enable": "telnet", "ssh server enable": "ssh",
+}
+
+// serviceCommand handles those commands. No manual covers the S3300's firmware, so
+// there it knows only the HTTPS pair, which the certificate deployment assumes.
+func (f *CliFace) serviceCommand(c string) (string, bool) {
+	m := cliServiceRE.FindStringSubmatch(c)
+	if m == nil {
+		return "", false
+	}
+	on, name := m[1] == "", cliServiceNames[m[2]]
+	if f.state.ModelKey == "gsm7228ps" && name != "https" {
+		return "", false
+	}
+	if f.mode() != "exec" {
+		return cliInvalid, true
+	}
+	service := f.state.Services[name]
+	service.Enabled = on
+	f.state.Services[name] = service
+	if name == "https" {
+		d := f.deploy()
+		d.HTTPSEnabled = d.HTTPSEnabled || on
+		d.HTTPSDisabled = d.HTTPSDisabled || !on
+		d.Commands = append(d.Commands, c)
+	}
+	return cliAccepted, true
 }
 
 // run is the actual per-command dispatcher Run/RunSCPCopy/RunWriteMemory
@@ -682,19 +715,8 @@ func (f *CliFace) run(command string) string {
 	if c == "" || cliSetupRE.MatchString(c) { // Enter alone only gets a new prompt
 		return ""
 	}
-	if c == "no ip http secure-server" {
-		d := f.deploy()
-		d.HTTPSDisabled = true
-		f.setHTTPS(false)
-		d.Commands = append(d.Commands, c)
-		return ""
-	}
-	if c == "ip http secure-server" {
-		d := f.deploy()
-		d.HTTPSEnabled = true
-		f.setHTTPS(true)
-		d.Commands = append(d.Commands, c)
-		return ""
+	if out, handled := f.serviceCommand(c); handled {
+		return out
 	}
 	// Configuration commands (and mode changes) first: a config command is
 	// never also a "show" command, and a mis-moded one must be REJECTED

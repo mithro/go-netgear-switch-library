@@ -21,6 +21,7 @@ import (
 // worker.py).
 var pendingWrites = map[string]string{
 	"save_config": "#35",
+	"set_service": "none: Python deliberately has no service writes",
 }
 
 // sharedWrites are the write operations that both libraries have.
