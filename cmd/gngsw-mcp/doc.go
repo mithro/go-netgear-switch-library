@@ -51,6 +51,12 @@
 // http.password in the inventory. It serves the web UI, SSH, telnet and NSDP
 // writes.
 //
+// If the inventory pins an SSH host key or an HTTPS certificate, a tool that goes over SSH
+// or the web UI of the M4300-16X sends nothing to anything else. Over telnet, the web UI of
+// the other models, SNMP and NSDP nothing is checked, and this server does NOT say so,
+// where gngsw warns that the password goes out unprotected. Choose the backend with that
+// in mind.
+//
 // Prefer the inventory: what a tool gets as an argument, such as community,
 // http_password, scp_password or key_pem, has been seen by the model that wrote the
 // call and by whatever keeps a record of it.

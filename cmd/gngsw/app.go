@@ -19,6 +19,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 	"time"
 
 	netgearswitch "github.com/mithro/go-netgear-switch-library"
@@ -87,6 +88,7 @@ type globalFlags struct {
 	backend                            string
 	asJSON, verbose                    bool
 	needsSNMP, noCredentials           bool // set by the command, not flags
+	sshHostKeys, httpsCertificates     []string
 
 	communityFile, writeCommunityFile, httpPasswordFile string
 }
@@ -106,6 +108,8 @@ func (f *globalFlags) params() resolve.Params {
 		NoCredentials:  f.noCredentials,
 		NSDPInterface:  f.nsdpInterface,
 		HTTPPassword:   f.httpPassword,
+
+		SSHHostKeySHA256: f.sshHostKeys, HTTPSCertificateSHA256: f.httpsCertificates,
 	}
 }
 
@@ -119,8 +123,12 @@ type cmdContext struct {
 	flags *globalFlags
 	code  int
 
-	stdin     *bufio.Reader // app.Stdin, which must not be buffered twice
-	stdinFlag string        // the flag whose secret was read from stdin, if any
+	command      string        // as in "gngsw vlan set"
+	afterSecrets []afterSecret // words that no error may show
+
+	uses      netgearswitch.Backend // set by a command that uses one whatever --backend says
+	stdin     *bufio.Reader         // app.Stdin, which must not be buffered twice
+	stdinFlag string                // the flag whose secret was read from stdin, if any
 }
 
 // getSwitch builds the target *netgearswitch.Switch for this invocation:
@@ -130,6 +138,14 @@ type cmdContext struct {
 // prompt=prompt)). The caller MUST defer Close() on a successful result,
 // mirroring resolve.Resolve's own doc comment.
 func (cc *cmdContext) getSwitch() (*netgearswitch.Switch, error) {
+	sw, err := cc.resolveSwitch()
+	if err == nil {
+		cc.remarkOnPins(sw)
+	}
+	return sw, err
+}
+
+func (cc *cmdContext) resolveSwitch() (*netgearswitch.Switch, error) {
 	if err := cc.readSecrets(); err != nil {
 		return nil, err
 	}
@@ -167,7 +183,7 @@ func say(w io.Writer, lead, text string) {
 // dump cobra's own usage text -- this package handles all its own error
 // reporting, see root.go's SilenceErrors/SilenceUsage).
 func (cc *cmdContext) fail(code int, format string, args ...any) error {
-	say(cc.app.Stderr, "error: ", fmt.Sprintf(format, args...))
+	say(cc.app.Stderr, "error: ", cc.usageText(fmt.Sprintf(format, args...)))
 	cc.code = code
 	return nil
 }
@@ -190,9 +206,9 @@ func (cc *cmdContext) usageError(format string, args ...any) error {
 // never printing the error themselves, leaving that to this single site).
 func (cc *cmdContext) libraryError(err error) error {
 	if cc.flags.verbose {
-		printVerboseChain(cc.app.Stderr, err)
+		cc.printVerboseChain(err)
 	}
-	say(cc.app.Stderr, "error: ", err.Error())
+	say(cc.app.Stderr, "error: ", cc.errorText(err.Error()))
 	cc.code = safety.ExitCodeFor(err)
 	if errors.Is(err, errStdinTwice) {
 		cc.code = safety.ExitUsage
@@ -209,9 +225,9 @@ func (cc *cmdContext) libraryError(err error) error {
 // diagnostic-than-nothing context for a caller debugging a failure. This is
 // a deliberate, documented deviation from Python's own output, not a
 // literal port -- there is no Go stdlib feature to port faithfully here.
-func printVerboseChain(w io.Writer, err error) {
+func (cc *cmdContext) printVerboseChain(err error) {
 	for e := err; e != nil; e = errors.Unwrap(e) {
-		say(w, "  ", e.Error())
+		say(cc.app.Stderr, "  ", cc.errorText(e.Error()))
 	}
 }
 
@@ -220,12 +236,22 @@ func printVerboseChain(w io.Writer, err error) {
 func Run(argv []string, app *App) int {
 	cc := &cmdContext{app: app, flags: &globalFlags{}, code: safety.ExitOK}
 	root := newRootCmd(cc)
+	cc.afterSecrets = wordsAfterSecrets(root, argv)
+	root.InitDefaultHelpCmd()
+	for _, cmd := range root.Commands() {
+		if cmd.Name() == "help" {
+			cmd.Args = helpTopic
+		}
+	}
 	root.SetArgs(argv)
 	root.SetOut(app.Stdout)
 	root.SetErr(app.Stderr)
 
-	if err := root.Execute(); err != nil {
-		say(app.Stderr, "error: ", err.Error())
+	if cmd, err := root.ExecuteC(); err != nil {
+		if cmd == root && strings.HasPrefix(err.Error(), "unknown command ") {
+			err = unknownCommand(root, argv, err)
+		}
+		say(app.Stderr, "error: ", cc.usageText(err.Error()))
 		return safety.ExitUsage
 	}
 	return cc.code

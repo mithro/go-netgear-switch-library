@@ -23,13 +23,24 @@
 //	--host ADDRESS               switch address, with --model
 //	--http-password TEXT         admin password: web UI, SSH, telnet and NSDP writes
 //	--http-password-file FILE    file with the admin password
+//	--https-certificate-sha256 FINGERPRINT
+//	                             certificate to expect at --host, M4300-16X only;
+//	                             checked over the web UI
 //	--json                       print JSON
 //	--model KEY                  model key, with --host
 //	--nsdp-interface NAME        network interface for NSDP
+//	--ssh-host-key-sha256 FINGERPRINT
+//	                             SSH host key to expect at --host; checked over SSH
 //	--switch NAME                switch name in the inventory
 //	-v, --verbose                print more about errors
 //	--write-community TEXT       SNMP write community
 //	--write-community-file FILE  file with the SNMP write community
+//
+// A pin (--ssh-host-key-sha256, --https-certificate-sha256, or from the inventory) is
+// checked only by a command that goes over SSH or that web UI. Most models use SNMP unless
+// --backend says otherwise, and SNMP checks neither. If a pin given as a flag is not
+// checked, a note says so. If the password of a switch with a pin goes over a connection
+// that checks nothing, there is a warning.
 //
 // # Commands that read
 //
@@ -65,9 +76,11 @@
 //
 // https-certificate and ssh-host-key log in nowhere and send no password, and
 // --backend is refused with them. They check nothing: compare the fingerprint with
-// one you trust. If they fail, nothing is known about the certificate or key. That
-// does not mean that there is none, or that HTTPS or SSH is off. HTTPS is looked
-// for on port 443, on the M4300-16X on 49152, and SSH on port 22.
+// one you trust. As text, not with --json, they end with the lines for the inventory
+// that make gngsw expect what they show, if nothing is pinned yet. If they fail,
+// nothing is known about the certificate or key. That does not mean that there is
+// none, or that HTTPS or SSH is off. HTTPS is looked for on port 443, on the
+// M4300-16X on 49152, and SSH on port 22.
 //
 // record is slow and careful: some web pages, "show" commands and SNMP tables, one
 // after the other, on every interface that the model has, except that telnet needs

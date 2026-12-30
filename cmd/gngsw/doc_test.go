@@ -146,7 +146,7 @@ func docFlags(text string) map[string]string {
 		if i == 0 {
 			continue
 		}
-		name := regexp.MustCompile(`^[a-z-]+`).FindString(part)
+		name := regexp.MustCompile(`^[a-z0-9-]+`).FindString(part)
 		flags[name] = ""
 		if m := regexp.MustCompile(`\(default\s+([^)]+)\)`).FindStringSubmatch(part); m != nil {
 			flags[name] = m[1]
