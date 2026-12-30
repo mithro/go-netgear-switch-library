@@ -28,13 +28,14 @@ import (
 	"github.com/mithro/go-netgear-switch-library/model"
 )
 
-// Defaults for UDPClient, mirroring Python UdpNsdpClient's constructor
-// kwargs (dossier §5.1/§5.5): these are per-instance overridable defaults,
-// not module constants/env vars, matching Python exactly.
+// Defaults of [NewUDPClient].
 const (
+	// DefaultClientPort is the local UDP port requests are sent from.
 	DefaultClientPort = 63321
+	// DefaultServerPort is the UDP port a switch listens on.
 	DefaultServerPort = 63322
-	DefaultTimeout    = 2 * time.Second
+	// DefaultTimeout is how long to wait for each reply.
+	DefaultTimeout = 2 * time.Second
 
 	// recvBufferSize bounds a single received datagram (dossier §5.5); a
 	// larger real response is silently truncated by the OS/kernel exactly as
@@ -96,15 +97,19 @@ func attrName(attr uint16) string {
 	return fmt.Sprintf("0x%04x", attr)
 }
 
-// CheckResult returns an error (wrapping model.ErrNSDP, via errNSDP) unless
-// packet reports success (Result == ResultSuccess). Mirrors Python
-// protocols.nsdp.client.check_result: it NAMES the blamed attribute (ErrorAttr)
-// so a caller can debug the rejection (principle 1). The load-bearing case is
-// error 13 (ErrorAuthRejected) blamed on TagPassword -- a v1 XOR password
-// offered to firmware that only accepts the v2 salted challenge-response,
-// which is a WIRING problem (AuthV2Unsupported), not a wrong credential. Error
-// 13 on any other attribute, or error 7, really is a bad password. Error 14 is
-// the write lockout.
+// CheckResult returns nil if packet reports success, and otherwise an error
+// wrapping [model.ErrNSDP] that gives the error code and the tag the switch
+// blamed.
+//
+// It explains the common cases:
+//
+//   - Error 13 on [TagPassword] means a v1 password was sent to a switch that
+//     needs v2.
+//   - Error 7, or error 13 on another tag, means a wrong password.
+//   - Error 14 means the switch has locked writes after repeated wrong
+//     passwords. Wait before trying again.
+//
+// [UDPClient.Write] calls it; [UDPClient.Read] does not.
 func CheckResult(packet Packet) error {
 	if packet.Result == ResultSuccess {
 		return nil
@@ -125,19 +130,11 @@ func CheckResult(packet Packet) error {
 	return errNSDP("NSDP request failed with result 0x%04x (error %d: %s) on %s", packet.Result, code, detail, blamed)
 }
 
-// ReadInterfaceMAC reads iface's 6-byte MAC address from Linux sysfs
-// (/sys/class/net/<iface>/address), mirroring Python
-// protocols.nsdp.client.read_interface_mac exactly: Linux-sysfs-only, no
-// portability fallback attempted here (the fallback to the dummy MAC lives
-// in NewUDPClient, only when neither an explicit MAC nor an interface is
-// given at all -- see dossier §5.7).
+// ReadInterfaceMAC returns the 6-byte MAC address of a local network interface.
+// It works only on Linux, where it reads /sys/class/net.
 //
-// A missing/unreadable sysfs file, or non-hex content, propagates the raw
-// os/hex error UNWRAPPED (mirroring Python's Path.read_text()/bytes.fromhex
-// raising their own exception types, not NsdpError). Only the length check
-// -- present but not 6 bytes -- returns an error wrapping model.ErrNSDP (via
-// errNSDP), matching Python's single explicit `raise NsdpError(...)` call
-// site.
+// If the interface does not exist the error is the one from the file read. An
+// address of another length gives an error wrapping [model.ErrNSDP].
 func ReadInterfaceMAC(iface string) ([]byte, error) {
 	data, err := os.ReadFile(fmt.Sprintf("/sys/class/net/%s/address", iface))
 	if err != nil {
@@ -154,17 +151,19 @@ func ReadInterfaceMAC(iface string) ([]byte, error) {
 	return raw, nil
 }
 
-// Client is the NSDP read client interface for a single switch, mirroring
-// Python's protocols.nsdp.client.NsdpClient Protocol (Go has no separate
-// sync/async split, so only one pair of interfaces is needed here).
+// Client reads from one switch. [UDPClient] implements it.
 type Client interface {
+	// Read asks for the given tags and returns the reply. A switch answers only
+	// the tags asked for, some of them with several entries, such as one for
+	// each port.
 	Read(ctx context.Context, tags []Tag) (*Packet, error)
 }
 
-// WriteClient extends Client with an authenticated write, mirroring
-// Python's NsdpWriteClient Protocol.
+// WriteClient reads from and writes to one switch.
 type WriteClient interface {
 	Client
+	// Write sends the entries as one write authenticated with password, and
+	// returns the reply. It returns an error if the switch refuses.
 	Write(ctx context.Context, tlvs []TLVEntry, password string) (*Packet, error)
 }
 
@@ -177,29 +176,31 @@ type WriteClient interface {
 // aio client's standalone `_udp_transceive` coroutine.
 type transceiveFunc func(ctx context.Context, payload []byte, host string, serverPort, clientPort int, iface string) ([]byte, error)
 
-// UDPClient is the NSDP UDP transport client for a single switch: the
-// "query_ip" pattern (dossier §5.8) -- unicast to a known host, no broadcast
-// discovery. Construct with NewUDPClient, never a bare struct literal (the
-// zero value has no ClientMAC resolved and no default transceive func).
+// UDPClient is a [WriteClient] for one switch, over UDP and IPv4. Make it with
+// [NewUDPClient]; the zero value does not work. Set its fields through options,
+// not after the first call.
+//
+// Each request uses its own socket and is sent once; a lost packet is not sent
+// again. Requests go only to Host, never to a broadcast address. Do not make
+// overlapping calls to one switch. On Windows a second request from the same
+// ClientPort, even to another switch, fails while the first is waiting.
+//
+// The wait for a reply ends at once when the context does.
 type UDPClient struct {
-	// Host is the switch's IP/hostname; every request is sent here,
-	// unicast, on ServerPort. Mandatory (set by NewUDPClient's host arg).
+	// Host is the switch's name or IPv4 address, without a port.
 	Host string
-	// ClientPort is the local UDP port to bind ("" all-interfaces, per
-	// dossier §5.2); 0 requests an ephemeral unprivileged port (used by
-	// tests). Defaults to DefaultClientPort.
+	// ClientPort is the local UDP port requests are sent from. 0 lets the
+	// system choose one.
 	ClientPort int
-	// ServerPort is the switch's NSDP UDP port. Defaults to DefaultServerPort.
+	// ServerPort is the UDP port of the switch.
 	ServerPort int
-	// Interface, if non-empty, is best-effort SO_BINDTODEVICE'd on the
-	// socket (dossier §5.3) and, absent an explicit ClientMAC, is read via
-	// ReadInterfaceMAC to populate ClientMAC.
+	// Interface is the local network interface to send from, or "" to leave it
+	// to the routing table. See [WithInterface].
 	Interface string
-	// ClientMAC is the 6-byte MAC placed in every outgoing request's
-	// ClientMAC header field. Resolved by NewUDPClient per dossier §5.7.
+	// ClientMAC is the 6-byte sender address put in each request.
 	ClientMAC []byte
-	// Timeout bounds each request/response exchange. Defaults to
-	// DefaultTimeout (2s).
+	// Timeout is how long to wait for each reply. A context with an earlier
+	// deadline shortens it. 0 or less means [DefaultTimeout].
 	Timeout time.Duration
 
 	mu       sync.Mutex
@@ -214,25 +215,32 @@ type UDPClient struct {
 	transceive transceiveFunc
 }
 
-// Option configures a UDPClient at construction time (NewUDPClient).
+// Option configures a [UDPClient] in [NewUDPClient].
 type Option func(*UDPClient)
 
-// WithClientPort overrides the local UDP client port (default
-// DefaultClientPort; pass 0 for an ephemeral unprivileged bind, e.g. in tests).
+// WithClientPort sets the local UDP port. The default is [DefaultClientPort]. 0
+// lets the system choose a free one, which suits a simulated switch.
 func WithClientPort(port int) Option { return func(c *UDPClient) { c.ClientPort = port } }
 
-// WithServerPort overrides the switch's NSDP UDP port (default DefaultServerPort).
+// WithServerPort sets the switch's UDP port. The default is
+// [DefaultServerPort].
 func WithServerPort(port int) Option { return func(c *UDPClient) { c.ServerPort = port } }
 
-// WithTimeout overrides the per-exchange timeout (default DefaultTimeout).
+// WithTimeout sets how long to wait for each reply. The default is
+// [DefaultTimeout]. A write can take several exchanges.
 func WithTimeout(d time.Duration) Option { return func(c *UDPClient) { c.Timeout = d } }
 
-// WithInterface sets the network interface to best-effort SO_BINDTODEVICE
-// and, absent WithClientMAC, to read the ClientMAC from via ReadInterfaceMAC.
+// WithInterface sets the local network interface to send from. The client also
+// puts that interface's MAC address in its requests, unless [WithClientMAC] is
+// given; this needs Linux.
+//
+// Binding to the interface is Linux only and needs privileges (CAP_NET_RAW or
+// root). If it is not possible, no error is reported and the routing table
+// decides.
 func WithInterface(iface string) Option { return func(c *UDPClient) { c.Interface = iface } }
 
-// WithClientMAC sets an explicit 6-byte ClientMAC, taking precedence over
-// any WithInterface-derived MAC (dossier §5.7).
+// WithClientMAC sets the 6-byte sender address put in each request. It takes
+// precedence over the address of the interface.
 func WithClientMAC(mac []byte) Option { return func(c *UDPClient) { c.ClientMAC = mac } }
 
 // withTransceiver overrides the real UDP transceiver with fn. Unexported:
@@ -240,10 +248,9 @@ func WithClientMAC(mac []byte) Option { return func(c *UDPClient) { c.ClientMAC 
 // request-building, op-check, and CheckResult logic without a real socket.
 func withTransceiver(fn transceiveFunc) Option { return func(c *UDPClient) { c.transceive = fn } }
 
-// WithAuthScheme forces the write-auth scheme: "v1" (XOR password), "v2"
-// (salted token), or "auto" (the default: detect via AUTH_V2_ENCPASS on the
-// first write). Mirrors Python nsdp_udp.py's auth_scheme constructor keyword.
-// An unrecognized value is treated as "auto".
+// WithAuthScheme sets how the password is sent: "v1", "v2" or "auto". The
+// default is "auto", which asks the switch before the first write and remembers
+// the answer. Any other value means "auto".
 func WithAuthScheme(scheme string) Option {
 	return func(c *UDPClient) {
 		if scheme == "v1" || scheme == "v2" {
@@ -254,17 +261,14 @@ func WithAuthScheme(scheme string) Option {
 	}
 }
 
-// NewUDPClient constructs a UDPClient for host, applying opts over the
-// documented defaults, then resolving ClientMAC per dossier §5.7's exact
-// precedence:
+// NewUDPClient returns a client for the switch at host, a name or IPv4 address
+// without a port. It sends nothing.
 //
-//  1. an explicit WithClientMAC wins outright;
-//  2. else, if WithInterface was given, the real MAC is read via
-//     ReadInterfaceMAC -- and any error from that read (missing interface,
-//     wrong-length MAC) is returned here, NOT silently swallowed into the
-//     dummy MAC (this is deliberately not a try/except fallback, matching
-//     Python's __init__ exactly);
-//  3. else the dummy MAC 00:00:00:00:00:01 is used.
+// The sender address in requests is the one from [WithClientMAC], or that of
+// the interface from [WithInterface], or else 00:00:00:00:00:01.
+//
+// It returns an error wrapping [model.ErrConfig] if host contains "@", and an
+// error if the interface's address cannot be read; see [ReadInterfaceMAC].
 func NewUDPClient(host string, opts ...Option) (*UDPClient, error) {
 	if err := model.CheckHost(host); err != nil {
 		return nil, err
@@ -372,10 +376,12 @@ func (c *UDPClient) exchange(ctx context.Context, req Packet) (Packet, error) {
 	return resp, nil
 }
 
-// Read sends a READ_REQUEST for tags and returns the decoded response.
-// Mirrors Python UdpNsdpClient.read: checks the response op-code against
-// OpReadResponse before returning it (no CheckResult call at all for reads
-// -- only the write path inspects Result).
+// Read asks the switch for the given tags and returns its reply.
+//
+// No reply within the timeout, a malformed reply, or a reply that is not to a
+// read gives an error wrapping [model.ErrNSDP]. Other socket errors are
+// returned as they are. Read does not look at the result in the reply: pass it
+// to [CheckResult] to find out whether the switch refused.
 func (c *UDPClient) Read(ctx context.Context, tags []Tag) (*Packet, error) {
 	req := BuildReadRequest(c.ClientMAC, zeroMAC, c.nextSeq(), tags)
 	resp, err := c.exchange(ctx, req)
@@ -388,13 +394,14 @@ func (c *UDPClient) Read(ctx context.Context, tags []Tag) (*Packet, error) {
 	return &resp, nil
 }
 
-// Write sends a password-authenticated WRITE_REQUEST for tlvs and returns
-// the decoded response, after confirming success via CheckResult. Mirrors
-// Python UdpNsdpClient.write: the op-code check runs BEFORE CheckResult
-// (dossier §5.9) -- a stray/misrouted datagram (e.g. an old READ_RESPONSE
-// with Result==ResultSuccess) must not silently pass as a successful write,
-// so anything that isn't actually a WRITE_RESPONSE is rejected before its
-// Result field is ever consulted.
+// Write sends the entries as one write authenticated with password, and returns
+// the reply. A refusal gives the error of [CheckResult]; other errors are as
+// for [UDPClient.Read].
+//
+// It can make up to three exchanges, each with its own timeout: one to learn
+// how to send the password, on the first write only, one to get a salt if the
+// switch uses v2, and the write itself. A nil error means the switch accepted
+// the write; Write does not read the values back.
 func (c *UDPClient) Write(ctx context.Context, tlvs []TLVEntry, password string) (*Packet, error) {
 	req, err := c.buildAuthWrite(ctx, tlvs, password)
 	if err != nil {

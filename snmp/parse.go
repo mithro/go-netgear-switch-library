@@ -43,18 +43,12 @@ func formatValue(v any) string {
 	}
 }
 
-// IndexIntColumn maps a single-int-index column walk to {index: int64
-// value}. Rows whose OID doesn't start with baseOID+"." are ignored; rows
-// with a dotted (deeper) suffix belong to a different, deeper column and
-// are also skipped. An absent column (no matching rows at all) yields an
-// empty, non-nil map -- not an error.
+// IndexIntColumn turns the walk of an integer column into a map from row index
+// to value. Rows outside baseOID, and rows whose index has more than one
+// component, are ignored. With no matching rows the map is empty, not nil.
 //
-// Returns an error wrapping model.ErrSNMP, naming the offending OID, when:
-//   - the single-component suffix isn't a valid integer index ("malformed
-//     index"): the walk is pinned to one column, so this means the table
-//     drifted;
-//   - the row's Value isn't int64 ("non-integer value"): per the Row
-//     contract, an int-valued column must arrive as int64.
+// An index that is not a number, or a value that is not an int64, gives an
+// error wrapping [model.ErrSNMP] that names the OID.
 func IndexIntColumn(rows []Row, baseOID string) (map[int]int64, error) {
 	out := make(map[int]int64)
 	for _, row := range rows {
@@ -75,23 +69,13 @@ func IndexIntColumn(rows []Row, baseOID string) (map[int]int64, error) {
 	return out, nil
 }
 
-// IndexStrColumn maps a single-index text column walk to {index: string
-// value}. Rows whose OID doesn't start with baseOID+"." are ignored; a
-// dotted (deeper) suffix belongs to a different column and is skipped. An
-// absent column yields an empty, non-nil map.
+// IndexStrColumn turns the walk of a text column into a map from row index to
+// value. Rows outside baseOID, and rows whose index has more than one
+// component, are ignored. With no matching rows the map is empty, not nil.
 //
-// A text-name OCTET STRING (ifName/ifAlias/dot1qVlanStaticName) can
-// legitimately arrive as string (the CLI transport) or []byte (a transport
-// whose non-printable heuristic picks Hex-STRING for a value with any byte
-// outside the printable-ASCII range, e.g. a name with a trailing NUL); both
-// are valid text here, so []byte is decoded to string (UTF-8, replacing any
-// undecodable byte) so the two transports yield the same model value. Any
-// other type (e.g. int64) is a genuine wrong-type reply.
-//
-// Returns an error wrapping model.ErrSNMP, naming the offending OID, when:
-//   - the single-component suffix isn't a valid integer index
-//     ("non-integer index") -- present-but-malformed, not absence;
-//   - the row's Value is neither string nor []byte ("non-string value").
+// A []byte value is decoded as UTF-8, with invalid bytes replaced by U+FFFD. An
+// index that is not a number, or a value that is neither text nor bytes, gives
+// an error wrapping [model.ErrSNMP] that names the OID.
 func IndexStrColumn(rows []Row, baseOID string) (map[int]string, error) {
 	out := make(map[int]string)
 	for _, row := range rows {
@@ -225,30 +209,22 @@ func filterPhysical(ports []int, physical map[int]bool) []int {
 // fabricated false.
 var dot3DuplexStatus = map[int64]bool{2: false, 3: true}
 
-// ParsePortStatus builds the per-port operational status from admin/oper/
-// speed/name/alias walks, plus three OPTIONAL walks: ifType (physical-port
-// filtering), and the EtherLike-MIB dot3StatsDuplexStatus/dot3PauseOperMode
-// columns (FullDuplex/FlowControl). duplex/pause are genuinely absent on
-// some agents -- the GS728TPP serves them, the GSM7252PS does not publish
-// those columns at all -- so a nil/empty walk for either yields FullDuplex/
-// FlowControl == nil for every port, never an invented value.
+// ParsePortStatus builds the port list from walks of [IfAdminStatus],
+// [IfOperStatus], [IfHighSpeed], [IfName], [IfAlias], [IfType],
+// [Dot3StatsDuplexStatus] and [Dot3PauseOperMode], in that order. The result is
+// sorted by port.
 //
-// Ports = sorted(admin keys ∪ oper keys), physical-filtered when ifTypes is
-// non-empty. Per port: LinkUp = (oper == 1); AdminEnabled = (admin == 1)
-// exactly (any other value, including absent, is false); SpeedMbps is nil
-// unless the reported speed is > 0 AND the link is up -- a DOWN port's
-// ifHighSpeed keeps reporting its configured rate (verified on the
-// gsm7252ps: 10000 on down 1/0/52), which is NOT an operational speed, so
-// it is suppressed to nil to agree with the web UI's "Unknown"/None.
-// Name/Description are nil when the column has no row for the port OR the
-// value is the empty string -- an absent ifAlias and an empty-string
-// ifAlias both mean "no description set", never a fabricated "".
-// FullDuplex comes from dot3StatsDuplexStatus via dot3DuplexStatus (a port
-// with no row there, or a row whose value is neither 2 nor 3, stays nil).
-// FlowControl comes from dot3PauseOperMode: 1 is "disabled"; any other
-// value (2/3/4, the enabled directions) means pause frames are in use; a
-// port with no row there stays nil. SpeedConfig is NOT populated by SNMP on
-// any model measured so far -- see model.PortStatus.SpeedConfig.
+// If ifTypes has rows, only physical ports are returned; if it is empty, every
+// interface is. Missing information gives nil and never an invented value:
+//
+//   - SpeedMbps is nil unless the link is up and the speed is above 0, because
+//     a port that is down can still report its configured rate.
+//   - Name and Description are nil when absent or empty.
+//   - FullDuplex and FlowControl are nil where the agent does not have the
+//     column. The GS728TPP has both; the GSM7252PS has neither.
+//   - SpeedConfig is always nil.
+//
+// A malformed row gives an error wrapping [model.ErrSNMP].
 func ParsePortStatus(admin, oper, speed, names, aliases, ifTypes, duplex, pause []Row) ([]model.PortStatus, error) {
 	adminMap, err := IndexIntColumn(admin, IfAdminStatus)
 	if err != nil {
@@ -332,25 +308,19 @@ func ParsePortStatus(admin, oper, speed, names, aliases, ifTypes, duplex, pause 
 	return result, nil
 }
 
-// PortStatsCols is the argument struct for ParsePortStats: one Row walk per
-// traffic counter column, plus an optional ifType walk for physical-port
-// filtering. A named struct (rather than 7 positional/keyword-only
-// parameters, as in the Python source) avoids the multi-bool/slice-arg
-// footgun in Go.
+// PortStatsCols is the input of [ParsePortStats]: one walk for each column.
 type PortStatsCols struct {
+	// InOctets and the next five fields are walks of [IfHCInOctets],
+	// [IfHCOutOctets], [IfHCInUcast], [IfHCOutUcast], [IfInErrors] and
+	// [IfOutErrors]. IfTypes is a walk of [IfType]; leave it empty to keep
+	// every interface.
 	InOctets, OutOctets, InUcast, OutUcast, InErrors, OutErrors, IfTypes []Row
 }
 
-// ParsePortStats builds the per-port traffic-counter snapshot from the six
-// ifHC*/ifIn/OutErrors column walks in cols (plus the optional ifType walk
-// for physical-port filtering).
-//
-// Ports = sorted union of all six counters' key sets, physical-filtered
-// when cols.IfTypes is non-empty (ifHC* counters are ifIndex-keyed, same
-// space as ifType, so get_stats must drop the same LAG/CPU/VLAN pseudo-
-// interfaces get_ports does, or SNMP stats disagree with the HTTP
-// backend's physical-only view). A counter absent for a port is nil, never
-// fabricated as 0.
+// ParsePortStats builds the traffic counters from the walks in cols, sorted by
+// port. If cols.IfTypes has rows, only physical ports are returned. A counter
+// the switch did not report is nil, not 0. The packet counts are of unicast
+// packets only. A malformed row gives an error wrapping [model.ErrSNMP].
 func ParsePortStats(cols PortStatsCols) ([]model.PortStats, error) {
 	rxBytes, err := IndexIntColumn(cols.InOctets, IfHCInOctets)
 	if err != nil {
@@ -410,24 +380,12 @@ func uint64PtrIfPresent(m map[int]int64, p int) *uint64 {
 	return model.Ptr(uint64(v))
 }
 
-// DecodePortBitmap decodes a VLAN port bitmap (dot1qVlanStaticEgressPorts/
-// dot1qVlanStaticUntaggedPorts OCTET STRING): bit 7 (the high bit) of byte 0
-// is port 1, bit 6 of byte 0 is port 2, and so on -- port = byteIdx*8+bit+1
-// for bit counted 0 (MSB) through 7 (LSB). An empty (including nil) bitmap
-// is a legitimately absent value, not an error, and yields an empty, non-nil
-// slice.
+// DecodePortBitmap returns the ports set in a Q-BRIDGE port bitmap, in
+// ascending order. The highest bit of the first byte is port 1. An empty bitmap
+// gives an empty slice, not nil.
 //
-// The result is sorted ascending by construction: iterating bytes
-// low-to-high and, within a byte, MSB-to-LSB visits ports in strictly
-// increasing order, so no separate sort is needed.
-//
-// Unlike the Python reference's decode_port_bitmap (bytes | str, with a
-// latin-1 str encode step that can fail on a non-latin-1 codepoint and
-// raise SnmpError), this Go port only accepts []byte: a Go string is
-// already a byte sequence (unlike Python's Unicode str), so a string-typed
-// bitmap row converts to []byte directly with no encoding step and no
-// possibility of a decode error -- see vlanBitmapMap, which does that
-// conversion before calling here.
+// A switch's bitmap also covers link aggregation groups and the CPU, so numbers
+// above the last physical port can appear.
 func DecodePortBitmap(bitmap []byte) []int {
 	ports := make([]int, 0)
 	for byteIdx, byteVal := range bitmap {
@@ -556,38 +514,21 @@ func currentVlanBitmapMap(rows []Row, baseOID string) (map[int][]byte, error) {
 	return out, nil
 }
 
-// ParseVlans builds the switch's VLAN table from the dot1qVlanStaticName/
-// dot1qVlanStaticEgressPorts/dot1qVlanStaticUntaggedPorts column walks,
-// completed by the dot1qVlanCurrentTable and physical-port-filtered via an
-// optional ifType walk.
+// ParseVlans builds the VLAN list from walks of [Dot1qVlanStaticName],
+// [Dot1qVlanStaticEgress], [Dot1qVlanStaticUntagged], [IfType],
+// [Dot1qVlanCurrentEgress] and [Dot1qVlanCurrentUntagged], in that order. The
+// result is sorted by VLAN ID. A malformed row gives an error wrapping
+// [model.ErrSNMP].
 //
-// ifTypes filters membership to physical ports, exactly as
-// ParsePortStatus/ParsePvids already do. Without it a LAG shows up as a
-// phantom member port: MEASURED on a GS728TPP (10.2.5.10, firmware
-// 6.0.1.30), whose 126-byte PortList sets bit 1000 -- "po 1", ifType 161
-// (ieee8023adLag), confirmed identity-mapped via dot1dBasePortIfIndex -- in
-// 11 of its 13 VLANs. The switch has 28 ports, so "member port 1000" is
-// not something a caller can act on, and the HTTP backend never reports
-// it. ifTypes empty (no walk at all) keeps every decoded port, exactly
-// like physicalPorts' other callers.
+// If ifTypes has rows, only physical ports are listed as members. Otherwise a
+// link aggregation group can appear as a port that does not exist: a GS728TPP
+// (10.2.5.10, firmware 6.0.1.30) sets bit 1000 in its bitmaps for "po 1".
 //
-// currentEgress/currentUntagged add VLANs the STATIC table omits. That is
-// not hypothetical: the same GS728TPP publishes only 12 static rows (ids
-// 2..99) while dot1qVlanCurrentTable has 13 -- VLAN 1, the default VLAN,
-// exists ONLY there, with dot1qVlanStatus = 1 (other) rather than
-// 2 (permanent). Reading the static table alone silently loses the VLAN
-// that carries this switch's own management ports (24/25/27, untagged),
-// which the web UI does list. Such a VLAN has no dot1qVlanStaticName row,
-// so its Name is nil -- matching what the HTTP backend reports for it.
+// A VLAN found only in the current table is included, with a nil Name. On the
+// same switch that is VLAN 1, which has no row in the static table. Where a
+// VLAN is in both, the static table is used, since it is the configuration.
 //
-// The static bitmaps win where both tables have the VLAN: they are the
-// CONFIGURED membership. On the live GS728TPP the two agreed byte-for-byte
-// for all 12 shared VLANs, so this ordering was measured, not assumed.
-//
-// TaggedPorts is always derived as MemberPorts minus UntaggedPorts, never
-// read from a separate source, on whichever pair (static or current) fed
-// this VLAN. A VLAN with a name but no egress/untagged row at all (absent,
-// not malformed) gets empty, non-nil port sets.
+// TaggedPorts is MemberPorts without UntaggedPorts. No port list is nil.
 func ParseVlans(names, egress, untagged, ifTypes, currentEgress, currentUntagged []Row) ([]model.VLANInfo, error) {
 	physical, err := physicalPorts(ifTypes)
 	if err != nil {
@@ -657,23 +598,12 @@ func ParseVlans(names, egress, untagged, ifTypes, currentEgress, currentUntagged
 	return result, nil
 }
 
-// ParsePvids builds the (port, VLAN) PVID table from a dot1qPvid column
-// walk, optionally physical-filtered by an ifType walk.
+// ParsePvids builds the PVID list from walks of [Dot1qPvid] and [IfType],
+// sorted by port. If ifTypes has rows, only physical ports are returned.
 //
-// dot1qPvid is keyed by dot1dBasePort. On every real Netgear switch the
-// bridge-port and ifIndex spaces COINCIDE for physical ports (SNMP-verified
-// on the M4300: PVIDs matched the ifIndex physical set with no
-// translation), so filtering the PVID keys directly against the physical
-// ifIndex set (via ifTypes) drops LAG/CPU/VLAN PVIDs correctly. A
-// dot1dBasePortIfIndex translation was tried in the Python reference but is
-// WRONG here: it couples PVIDs to the independently-populated FDB
-// base-port map (which can point a physical port's base-port at an
-// unrelated ifIndex), silently dropping real physical PVIDs. Do not "fix"
-// this by adding a translation when touching this function.
-//
-// Results are sorted by (port, vlan). An empty ifTypes walk keeps every
-// port (no filtering), matching every other physical-filtered parser in
-// this package.
+// The table is indexed by bridge port, which is used as the port number
+// directly: on these switches the two are the same for physical ports. A
+// malformed row gives an error wrapping [model.ErrSNMP].
 func ParsePvids(rows, ifTypes []Row) ([]model.Pvid, error) {
 	pvidMap, err := IndexIntColumn(rows, Dot1qPvid)
 	if err != nil {
@@ -880,14 +810,12 @@ func formatPortID(value any) string {
 	return columnText(value)
 }
 
-// ParseBaseMac parses dot1dBaseBridgeAddress (BRIDGE-MIB scalar, standard
-// MIB-II) into a colon-separated MAC string.
+// ParseBaseMac returns the switch's base MAC address from a walk of
+// [Dot1dBaseBridgeAddress], as upper-case "XX:XX:XX:XX:XX:XX". It returns nil
+// if there is no such row.
 //
-// An absent scalar (no row under the OID at all) is honestly nil -- not
-// every device necessarily answers this instance. A row that IS present
-// but isn't a 6-byte/6-char OCTET STRING (raw bytes) NOR the M4300-24X's
-// 17-char ASCII colon-hex quirk is drift, not absence, and returns an
-// error wrapping model.ErrSNMP naming the offending OID.
+// The M4300-24X sends the address as text instead of 6 bytes; both are
+// accepted. Anything else gives an error wrapping [model.ErrSNMP].
 func ParseBaseMac(rows []Row) (*string, error) {
 	prefix := Dot1dBaseBridgeAddress + "."
 	for _, row := range rows {
@@ -942,30 +870,13 @@ func colOrEmpty(cols map[int]any, col int) any {
 	return ""
 }
 
-// ParseLldp groups lldpRemTable rows by local port into LLDPNeighbor
-// entries.
+// ParseLldp builds the neighbour list from a walk of [LldpRemTable], sorted by
+// local port. Neighbours on the same port keep the order of the walk.
 //
-// The instance suffix is "<column>.<timeMark>.<localPortNum>.<remIndex>";
-// the middle component is the local port. A row present under the table
-// prefix but with other than exactly 4 suffix components, or a
-// non-integer column component, is drift (not absence) and returns an
-// error wrapping model.ErrSNMP naming the offending OID. Columns 5/7/8/9
-// are chassis-id/port-id/port-desc/sys-name; other columns are ignored. A
-// fully-empty neighbor group (every tracked column absent) carries no
-// data and is skipped. A non-integer local-port component (present but
-// malformed) also errors -- following the Python source literally, this
-// error names "<prefix>...<localPort>", a synthetic string rather than a
-// real row OID, since the offending row's own OID is discarded once rows
-// are grouped by key.
-//
-// Results are sorted by local port using a STABLE sort: two neighbours
-// that tie on local port keep their first-appearance (row) order, exactly
-// mirroring Python's semantics (an insertion-ordered dict grouped by key,
-// followed by a stable sorted()). A plain map has no defined iteration
-// order in Go, so groups are additionally tracked in an explicit `order`
-// slice, appended to only the first time a given key is seen -- iterating
-// that slice (not the map) is what makes first-appearance order
-// reproducible instead of randomized per run.
+// An absent or empty value is nil. A chassis or port ID holding a 6-byte MAC
+// address is returned as upper-case "XX:XX:XX:XX:XX:XX" and any other as text.
+// A neighbour with no values at all is left out. A malformed index gives an
+// error wrapping [model.ErrSNMP].
 func ParseLldp(rows []Row) ([]model.LLDPNeighbor, error) {
 	prefix := LldpRemTable + ".1."
 	grouped := make(map[lldpKey]map[int]any)
@@ -1028,16 +939,14 @@ func ParseLldp(rows []Row) ([]model.LLDPNeighbor, error) {
 	return result, nil
 }
 
-// ParseMacs builds the MAC/FDB table from dot1qTpFdbPort +
-// dot1dBasePortIfIndex.
+// ParseMacs builds the MAC address table from walks of [Dot1qTpFdbPort] and
+// [Dot1dBasePortIfIndex], sorted by port and then address. Addresses are
+// upper-case "XX:XX:XX:XX:XX:XX".
 //
-// dot1qTpFdbPort gives the bridge PORT number keyed by
-// "<vlan>.<mac-as-6-oid-octets>"; dot1dBasePortIfIndex maps that bridge
-// port to an ifIndex, falling back to the bridge port number itself when
-// unmapped. An FDB OID suffix that isn't exactly 7 parts (vlan + 6 MAC
-// bytes), a non-integer VLAN component, or a bridge-port Value that isn't
-// int64, is drift and returns an error wrapping model.ErrSNMP naming the
-// offending OID. Results are sorted by (port, mac).
+// Port is the interface index, or the bridge port number when the second walk
+// has no entry for it. It is not limited to physical ports. A malformed row
+// gives an error, which wraps [model.ErrSNMP] except when a byte of the address
+// is not a number.
 func ParseMacs(fdb, bridgePorts []Row) ([]model.MacEntry, error) {
 	bridgeToIf, err := IndexIntColumn(bridgePorts, Dot1dBasePortIfIndex)
 	if err != nil {
@@ -1092,10 +1001,9 @@ func errSNMP(format string, a ...any) error {
 	return fmt.Errorf("%s: %w", fmt.Sprintf(format, a...), model.ErrSNMP)
 }
 
-// DetectMap maps the pethPsePortDetectionStatus INTEGER value (RFC 3621) to
-// model.PoEDetect. A value outside this map (including any never-seen
-// future enum member) is model.PoEDetectUnknown at the ParsePoe call site,
-// never a zero-value PoEDetect("").
+// DetectMap maps the values of [PethPsePortDetect] to [model.PoEDetect].
+// [ParsePoe] reports a value that is not here as [model.PoEDetectUnknown].
+// Treat it as read-only.
 var DetectMap = map[int64]model.PoEDetect{
 	1: model.PoEDetectDisabled,
 	2: model.PoEDetectSearching,
@@ -1108,30 +1016,16 @@ var DetectMap = map[int64]model.PoEDetect{
 // "<column>.<group>.<port>" suffix components.
 type poeKey struct{ group, port int }
 
-// ParsePoe builds PoE port status from RFC3621 pethPsePortTable + a vendor
-// per-port mW column.
+// ParsePoe builds the PoE state of each port, sorted by group and port.
 //
-// status is a walk of pethPsePortTable; only columns 3 (admin) and 6
-// (detect) are honoured -- never column 1. A row present under the table
-// prefix whose instance suffix isn't exactly 3 parts ("<column>.<group>.
-// <port>") is SILENTLY SKIPPED, unlike every other parser in this file
-// (which treats wrong arity as drift and errors): D-SNMP §3.15 pins this
-// asymmetry deliberately. A port present in the walk but missing either
-// tracked column IS drift and returns an error wrapping model.ErrSNMP
-// naming the port (no single offending row to name an OID from, since the
-// error is about an absent column, not a malformed one).
+// status holds the rows of [PethPsePortAdmin] and [PethPsePortDetect]; other
+// columns of the table are ignored. A port with only one of the two is an error
+// wrapping [model.ErrSNMP].
 //
-// powerMw is the vendor per-port power walk (e.g. VendorOids.PoEPowerMw),
-// matched to a port by the FINAL OID suffix component only (no base-OID
-// prefix check); a row whose final suffix component isn't an integer, or
-// whose Value is neither a plain int64 NOR a numeric string (see
-// parseSensorReading, shared with ParseBoxSensors below -- the vendor mW
-// reading has the same STRING-typed-Gauge32 risk as a box-sensor reading),
-// is SILENTLY SKIPPED (never an error) -- mirroring Python's bare
-// try/except ValueError: continue around int(row.value). A port without a
-// vendor mW row gets PowerMw == nil, never a fabricated 0 (this is how a
-// no-vendor-OID model such as the gs728tpp, which always passes an empty
-// powerMw walk, is represented).
+// powerMw is a walk of the vendor power column (PoEPowerMw of [VendorOids]),
+// matched by the last component of its OID. Rows there that are not numbers are
+// ignored. PowerMw is nil, not 0, for a port with no reading, which is every
+// port of a model with no vendor subtree.
 func ParsePoe(status, powerMw []Row) ([]model.PoEStatus, error) {
 	prefix := PethPsePortTable + "."
 	cols := make(map[poeKey]map[int]int64)
@@ -1233,13 +1127,13 @@ func ParsePoe(status, powerMw []Row) ([]model.PoEStatus, error) {
 	return result, nil
 }
 
-// SensorColumn is one vendor box-sensor column walk (e.g. fan RPM, PSU
-// power, temperature): Kind/Unit label the whole column (e.g. "fan",
-// "RPM"), and Rows is that column's walk-discovered rows. Sensor indices
-// come from each row's OID, never hardcoded, since they differ per model.
+// SensorColumn is the walk of one vendor sensor column, with the labels given
+// to each sensor in it.
 type SensorColumn struct {
+	// Kind is "fan", "power" or "temperature", and Unit is "RPM", "W" or "C".
 	Kind, Unit string
-	Rows       []Row
+	// Rows is the walk of the column.
+	Rows []Row
 }
 
 // parseSensorReading extracts an integer reading from a row's Value,
@@ -1274,17 +1168,12 @@ func parseSensorReading(v any) (int64, bool) {
 	}
 }
 
-// ParseBoxSensors builds box sensors from walk-discovered Netgear vendor
-// columns.
+// ParseBoxSensors builds the sensor list from the vendor columns, in the order
+// given. A sensor is named after its kind and the last component of its OID,
+// for example "fan0".
 //
-// Each SensorColumn is one vendor column walk (fan RPM, PSU power,
-// temperature, ...). The instance is the LAST OID component, used
-// verbatim (as a string) in the sensor's Name. The literal string
-// "Not Supported" is Netgear's placeholder for an unpopulated slot and is
-// skipped, not an error; any other value that isn't a plain int64 or
-// numeric string (see parseSensorReading) is present-but-malformed and
-// returns an error wrapping model.ErrSNMP naming the kind, the offending
-// value, and the OID.
+// A slot reading "Not Supported" is empty and is left out. Any other value that
+// is not a number gives an error wrapping [model.ErrSNMP].
 func ParseBoxSensors(cols []SensorColumn) ([]model.Sensor, error) {
 	result := make([]model.Sensor, 0)
 	for _, col := range cols {
@@ -1331,25 +1220,14 @@ func canonSensorName(name string) string {
 	return name
 }
 
-// ParseEntitySensors builds box sensors from the standard ENTITY-MIB
-// physical inventory -- the fallback path for a model whose SNMP agent
-// implements NO Netgear vendor OIDs (verified: the GS728TPP).
-// entPhysicalClass (6=powerSupply, 7=fan) identifies each row;
-// entPhysicalName, falling back to entPhysicalDescr, names it. This is
-// INVENTORY ONLY: the switch exposes NO live sensor value/status anywhere
-// in SNMP (ENTITY-SENSOR-MIB and the vendor tree both answer
-// noSuchObject on real hardware), so each Sensor carries Value ==
-// math.NaN() and Unit == "inventory" -- the component is honestly
-// reported as present without a fabricated reading. Callers must compare
-// with math.IsNaN, never ==. (HTTP DOES expose a health status for these
-// same components -- a real per-backend difference, not a parser bug.)
+// ParseEntitySensors lists the fans and power supplies from walks of
+// [EntPhysicalClass], [EntPhysicalName] and [EntPhysicalDescr], in that order.
+// It is used for a model with no vendor subtree, the gs728tpp.
 //
-// Rows are matched by their shared entPhysicalIndex (the trailing OID
-// component, sorted ascending for deterministic output). Only
-// powerSupply/fan classes become sensors; chassis/module/port rows are
-// ignored. A non-integer class value present under the class column is
-// drift and returns an error wrapping model.ErrSNMP naming the offending
-// OID (via IndexIntColumn).
+// It says only that a component is present. The switch gives no reading over
+// SNMP, so Value is NaN (test it with [math.IsNaN]) and Unit is "inventory".
+// "PowerSupply" in a name is shortened to "PS", which is what the web interface
+// calls it. A malformed row gives an error wrapping [model.ErrSNMP].
 func ParseEntitySensors(classRows, nameRows, descrRows []Row) ([]model.Sensor, error) {
 	names, err := IndexStrColumn(nameRows, EntPhysicalName)
 	if err != nil {
@@ -1488,26 +1366,14 @@ const syslogAdminEnabled = 1
 // prints as "Active".
 const syslogHostStatusActive = 1
 
-// ParseSyslog builds model.SyslogConfig from the vendor logging admin-mode/
-// local-port scalars plus the host table's address/port/severity/status
-// column walks, mirroring Python parse.parse_syslog (protocols/snmp/
-// parse.py:834-881) EXACTLY.
+// ParseSyslog builds the remote-logging configuration from the two scalars and
+// the four collector columns of [VendorOids]. The Base arguments are the OIDs
+// the four columns were walked from.
 //
-// The host table is indexed by an integer row id, and every per-host column
-// is matched to the address column by that index rather than by position --
-// so a table with a gap in its indices (a deleted row) cannot silently
-// shift one row's port onto another row's address.
-//
-// A row whose address is empty is skipped. The address is the only field
-// that makes a row meaningful, and reporting one collector fewer is far
-// better than inventing where logs are being sent.
-//
-// addrBase/portBase/severityBase/statusBase are the exact base OIDs
-// hostAddr/hostPort/hostSeverity/hostStatus were walked from (VendorOids'
-// SyslogHostAddr/SyslogHostPort/SyslogHostSeverity/SyslogHostStatus) --
-// threaded through explicitly, mirroring Python's keyword-only addr_base/
-// port_base/severity_base/status_base, rather than assumed from a shared
-// package constant, since the caller is what actually issued the walk.
+// Columns are joined by row index, so gaps in the table do no harm, and the
+// index is returned in [model.SyslogServer]. A row with no address is left out.
+// A malformed row gives an error wrapping [model.ErrSNMP]. Missing scalars give
+// Enabled false and LocalPort 0.
 func ParseSyslog(adminMode, localPort, hostAddr, hostPort, hostSeverity, hostStatus []Row, addrBase, portBase, severityBase, statusBase string) (model.SyslogConfig, error) {
 	addresses, err := IndexStrColumn(hostAddr, addrBase)
 	if err != nil {
@@ -1564,38 +1430,21 @@ func ParseSyslog(adminMode, localPort, hostAddr, hostPort, hostSeverity, hostSta
 	}, nil
 }
 
-// ParseMgmtIP builds the management-IP config from ipAddrTable/
-// ipRouteTable plus the vendor DHCP-mode OID.
+// ParseMgmtIP builds the management address from walks of [IPAdEntAddr],
+// [IPAdEntNetmask], [IPRouteDest], [IPRouteNextHop], the DHCP mode
+// (DHCPModeUnverified of [VendorOids]), [Dot1dBaseBridgeAddress] and
+// [IPAddressIfIndex], in that order. Loopback is skipped and the first other
+// address is used.
 //
-// Address/netmask/gateway come from the standard MIBs (ipAddrTable,
-// ipRouteTable) and are trustworthy:
+// If the first table has no address, the last one is used; it has no netmask,
+// so Netmask is then nil. The M4300-16X is such a switch. Gateway is the next
+// hop of the default route. Fields that were not reported are nil.
 //
-//  1. RFC-1213 primary: the first non-loopback IPAdEntAddr row wins,
-//     remembering its instance suffix as ipIndex.
-//  2. RFC-4293 fallback ONLY when step 1 found nothing (see
-//     ipv4FromRFC4293Index).
-//  3. Netmask ONLY via the RFC-1213 path: an exact-OID
-//     IPAdEntNetmask.<ipIndex> match. The RFC-4293 fallback path never
-//     gets a netmask -- it stays nil, honestly, rather than fabricating
-//     one.
-//  4. Gateway: build a {suffix: dest value} map from every routeDest row;
-//     the first routeNexthop row whose suffix's dest == "0.0.0.0" (the
-//     default route) wins.
+// Mode is [model.IPModeUnknown] unless the DHCP mode row holds 1 (DHCP) or 2
+// (static). That OID has not been confirmed on a real switch.
 //
-// The DHCP-vs-static mode is UNVERIFIED (see
-// VendorOids.DHCPModeUnverified): only the FIRST dhcpMode row is ever
-// consulted, and model.IPModeUnknown is returned whenever the mode OID is
-// absent/unset or its value fails int coercion -- never a guessed dhcp/
-// static, and never an error, since this OID is explicitly best-effort.
-// Only a recognized present value (1/2) maps to DHCP/STATIC.
-//
-// baseMac is the standard (non-UNVERIFIED) dot1dBaseBridgeAddress scalar
-// walk; see ParseBaseMac. An empty walk (OID absent) yields BaseMac ==
-// nil.
-//
-// Returns an error wrapping model.ErrSNMP naming the offending OID for a
-// present-but-non-string address/netmask/gateway value, or a malformed
-// base MAC (see ParseBaseMac).
+// An address that is not text, or a malformed MAC address, gives an error
+// wrapping [model.ErrSNMP].
 func ParseMgmtIP(addr, netmask, routeDest, routeNexthop, dhcpMode, baseMac, addrRFC4293 []Row) (model.MgmtIPConfig, error) {
 	var ip *string
 	var ipIndex string
@@ -1719,13 +1568,9 @@ func scalarText(rows []Row, oid string) (*string, error) {
 	return nil, nil
 }
 
-// ParseSystemInfo extracts the raw sysDescr/sysObjectID scalar text from
-// one combined GET.
-//
-// Pure row -> (sysDescr, sysObjectID) extraction ONLY -- no model
-// matching happens here. Kept strictly separate from
-// DetectModelFromSysDescr so the matching heuristic is unit-testable
-// against plain strings, with no Row/client machinery involved at all.
+// ParseSystemInfo returns the texts of [SysDescr] and [SysObjectID] from the
+// result of one Get. Either is nil if its row is missing. A value that is not
+// text gives an error wrapping [model.ErrSNMP].
 func ParseSystemInfo(rows []Row) (sysDescr, sysObjectID *string, err error) {
 	sysDescr, err = scalarText(rows, SysDescr)
 	if err != nil {
@@ -1738,14 +1583,9 @@ func ParseSystemInfo(rows []Row) (sysDescr, sysObjectID *string, err error) {
 	return sysDescr, sysObjectID, nil
 }
 
-// ParseHostname extracts sysName from one exact-OID GET, mirroring Python
-// parse.parse_hostname.
-//
-// Raises rather than returning a placeholder when the scalar is absent:
-// sysName is a mandatory MIB-II scalar, so an absent one is a real failure
-// to report (an agent or transport failure), not an empty hostname to
-// invent. An empty STRING is a different thing and is passed through: a
-// switch with no name configured genuinely has one.
+// ParseHostname returns the host name from a Get of [SysName]. An empty name is
+// valid and means none is configured. A missing row gives an error wrapping
+// [model.ErrSNMP], because every agent must have sysName.
 func ParseHostname(rows []Row) (string, error) {
 	value, err := scalarText(rows, SysName)
 	if err != nil {
@@ -1834,36 +1674,20 @@ func candidateTokens(sysDescr string) map[string]bool {
 	return out
 }
 
-// SysObjectIDModels is the authoritative sysObjectID -> registry-key map.
+// SysObjectIDModels maps a sysObjectID to a model key. Treat it as read-only.
 //
-// HONESTY CONSTRAINT: every entry is confirmed from a REAL hardware
-// capture. sysObjectID is the manufacturer's stable product identifier --
-// unlike free-form sysDescr text it is unambiguous, so it is the
-// PREFERRED detector when present. Entries are added only when a live
-// capture proves the mapping, NEVER guessed from a spec sheet (that is
-// why this map is small: most registered models have no committed
-// sysObjectID capture yet).
-//
-//   - "1.3.6.1.4.1.4526.100.10.19" -> "gsm7228ps": the S3300-52X-PoE+
-//     (sw-netgear-s3300-1, captured 2026-07-30). Its sysDescr
-//     "S3300-52X-PoE+ ..." is DELIBERATELY unmatchable by
-//     DetectModelFromSysDescr (same textual shape as the unregistered
-//     S3300-28X SKU), so this OID map is the ONLY safe way to
-//     auto-detect it.
+// It holds only values that were captured from a real switch and are needed to
+// identify it. At present that is the S3300-52X-PoE+ (captured 2026-07-30),
+// whose sysDescr does not match any registered name. A model missing here can
+// still be found by [DetectModelFromSysDescr].
 var SysObjectIDModels = map[string]string{
 	"1.3.6.1.4.1.4526.100.10.19": "gsm7228ps",
 }
 
-// DetectModelFromSysObjectID identifies a model from its sysObjectID via
-// SysObjectIDModels.
-//
-// Returns the registry key ONLY when the OID is in the real-capture-
-// confirmed map AND that key is present in models; otherwise nil (never
-// a guess). This is the AUTHORITATIVE detector -- sysObjectID is a
-// stable manufacturer product identifier, so unlike
-// DetectModelFromSysDescr's text heuristic it can safely distinguish
-// SKUs whose sysDescr strings are textually indistinguishable (the
-// S3300-52X vs the unregistered S3300-28X).
+// DetectModelFromSysObjectID returns the key of the model with this
+// sysObjectID, or nil if it is nil, not in [SysObjectIDModels], or not among
+// models. It is tried before [DetectModelFromSysDescr] because the identifier
+// is exact.
 func DetectModelFromSysObjectID(sysObjectID *string, models []*model.SwitchModel) *string {
 	if sysObjectID == nil || *sysObjectID == "" {
 		return nil
@@ -1880,32 +1704,13 @@ func DetectModelFromSysObjectID(sysObjectID *string, models []*model.SwitchModel
 	return nil
 }
 
-// DetectModelFromSysDescr matches a switch's sysDescr text against
-// registered models' names.
+// DetectModelFromSysDescr returns the key of the model named in a sysDescr
+// text, or nil.
 //
-// HONESTY CONSTRAINT: there is no ground-truth sysObjectID -> model
-// table -- matching is EXACT (case-insensitive) whole-word matching: the
-// sysDescr string is split into whitespace-delimited candidate tokens
-// (candidateTokens) and a registered model matches only when one of its
-// own key/display-name/alias tokens (modelMatchTokens) equals one of
-// those candidates in full -- NEVER a bare substring/prefix check, and
-// NEVER a guess:
-//
-//   - A sysDescr containing an unregistered Netgear model name matches
-//     no token and correctly returns nil -- it is NEVER coerced onto
-//     some other, wrong, registered model just because it looks
-//     Netgear-ish.
-//   - A non-Netgear/garbage string matches nothing and also returns nil.
-//   - A real, unregistered Netgear model whose name EXTENDS a registered
-//     token must also return nil, never the shorter registered model
-//     (e.g. "GS305EPP" vs the registered "GS305EP"; "S3300-28X" vs the
-//     registered alias "S3300"). Whole-word equality rejects both:
-//     neither is ever *equal* to the shorter registered token, regardless
-//     of what character (alphanumeric or not) follows it in the original
-//     text.
-//   - A sysDescr matching MORE THAN ONE registered model's tokens (two
-//     registered models' names collide and can't be disambiguated by
-//     this heuristic) ALSO returns nil rather than guessing between them.
+// A word of the text must equal a model's key, its name, or the name in
+// brackets after it. Case and surrounding punctuation are ignored. Part of a
+// word does not count, so "GS305EPP" is not taken for a GS305EP. It returns nil
+// if no model matches or if more than one does.
 func DetectModelFromSysDescr(sysDescr *string, models []*model.SwitchModel) *string {
 	if sysDescr == nil || *sysDescr == "" {
 		return nil

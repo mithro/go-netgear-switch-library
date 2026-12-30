@@ -1,39 +1,21 @@
 package nsdp
 
-// V1Key is the 19-byte repeating XOR key used by NSDP v1 authentication (the
-// only detail the source spec -- gdoc2netcfg/docs/nsdp-protocol.md -- gives:
-// no worked example, no padding rule).
+// V1Key is the key [EncodePasswordV1] XORs the password with. Treat it as
+// read-only.
 var V1Key = []byte("NtgrSmartSwitchRock")
 
-// AuthV2Unsupported is the hint appended to a ResultBadPassword (0x0700)
-// write-rejection error whose blamed attribute is TagPassword: the switch
-// refused a v1 XOR password. This is NOT a missing-feature message -- v2
-// salted-token auth is fully implemented (AuthV2Password, below) and this
-// package auto-negotiates it by DEFAULT: resolveScheme/buildAuthWrite
-// (client.go) detect v1-vs-v2 via an AUTH_V2_ENCPASS read whenever authScheme
-// is "auto" (UDPClient's default, which backend_nsdp.go never overrides), so
-// an ordinary write against a v2-only switch (e.g. GS110EMX fw 1.0.2.8)
-// already negotiates v2 and never reaches this branch. This message fires
-// ONLY when a caller has explicitly FORCED v1 (WithAuthScheme("v1")) against
-// a switch that only accepts v2 -- so the remediation is actionable: stop
-// forcing v1. Mirrors Python client.py's check_result remediation text
-// exactly (client.py:86-93, pin b26eb1f).
+// AuthV2Unsupported is the hint [CheckResult] adds when a switch that needs v2
+// authentication was sent a v1 password. This happens only if v1 was forced
+// with [WithAuthScheme]; by default the client finds out which one to use.
 const AuthV2Unsupported = "this firmware refuses the v1 XOR password and requires the v2 salted " +
 	"challenge-response, which this library implements; let the client auto-detect the scheme " +
 	"(WithAuthScheme(\"auto\")) or force \"v2\" rather than \"v1\""
 
-// EncodePasswordV1 repeating-XORs password's raw bytes against V1Key.
-// XOR is its own inverse, so this single function both encodes an outgoing
-// password and would decode an incoming PASSWORD TLV -- no separate decode
-// function exists, mirroring Python's encode_password_v1.
+// EncodePasswordV1 returns password XORed with [V1Key], repeated as needed. The
+// result is as long as the password. Applying the same operation again gives
+// the password back.
 //
-// Returns an error wrapping model.ErrNSDP if password contains a non-ASCII
-// byte, mirroring Python's password.encode("ascii") raising
-// UnicodeEncodeError before the XOR ever runs.
-//
-// UNVERIFIED: no padding/truncation rule is documented (module docstring);
-// if a real switch rejects this, a hardware capture is needed to confirm
-// the exact byte handling.
+// A password that is not ASCII gives an error wrapping [model.ErrNSDP].
 func EncodePasswordV1(password string) ([]byte, error) {
 	for i := 0; i < len(password); i++ {
 		if password[i] >= 0x80 {
@@ -47,12 +29,8 @@ func EncodePasswordV1(password string) ([]byte, error) {
 	return out, nil
 }
 
-// PasswordTLV builds the TagPassword TLV that a write request prepends
-// ahead of the caller's other TLVs (mirroring Python write.py's
-// build_write_request, which constructs
-// TLVEntry(Tag.PASSWORD, encode_password_v1(password)) inline). Returns an
-// error wrapping model.ErrNSDP if password contains a non-ASCII byte (see
-// EncodePasswordV1).
+// PasswordTLV returns the [TagPassword] entry that starts a v1 write. A
+// password that is not ASCII gives an error wrapping [model.ErrNSDP].
 func PasswordTLV(password string) (TLVEntry, error) {
 	enc, err := EncodePasswordV1(password)
 	if err != nil {
@@ -61,18 +39,18 @@ func PasswordTLV(password string) (TLVEntry, error) {
 	return TLVEntry{Tag: TagPassword, Value: enc}, nil
 }
 
-// AUTH_V2_ENCPASS (0x0014) values that select the write-auth scheme, mirroring
-// Python auth.py's ENCPASS_V1/ENCPASS_V2.
+// Values of [TagAuthV2Encpass], which says how a switch wants the password for
+// a write.
 const (
+	// EncpassV1 means the XORed password; see [EncodePasswordV1].
 	EncpassV1 = 0x01
+	// EncpassV2 means the salted token; see [AuthV2Password].
 	EncpassV2 = 0x10
 )
 
-// EncpassIsV2 decides the write-auth scheme from an AUTH_V2_ENCPASS (0x0014)
-// read value: v2 iff the advertised value is 0x10 (observed 0x00000010 on a
-// GS110EMX fw 1.0.2.8); any other value (notably 1) is legacy v1 XOR, and an
-// absent/empty value is treated as v1 (the historical default). Ported
-// verbatim from Python auth.py's encpass_is_v2.
+// EncpassIsV2 reports whether a [TagAuthV2Encpass] value asks for v2
+// authentication. The value is a big-endian number of any length. Anything but
+// [EncpassV2], including an empty value, means v1.
 func EncpassIsV2(value []byte) bool {
 	if len(value) == 0 {
 		return false
@@ -84,22 +62,18 @@ func EncpassIsV2(value []byte) bool {
 	return n == EncpassV2
 }
 
-// AuthV2Password computes the 8-byte NSDP v2 auth token for a write, mirroring
-// Python auth.py's auth_v2_password (itself transcribed byte-for-byte from
-// CursedHardware/go-nsdp's AuthV2Password -- the reverse-engineered scheme NCC
-// Group documented as CVE-2020-35221).
+// AuthV2Password returns the 8-byte token that authenticates a v2 write.
 //
-// switchMAC is the device's OWN 6-byte MAC (the server MAC echoed in the
-// AUTH_V2_SALT read response); salt is that read's fresh 4-byte value (it
-// rotates on every read). The password is taken as a 20-byte key: ASCII,
-// zero-padded / truncated to 20 bytes (the web UI caps the field at 20 chars).
-// The token is NOT a hash -- each output byte XOR-folds three password bytes
-// with salt and MAC bytes. Returns an error wrapping model.ErrNSDP on a
-// non-ASCII password or wrong-length salt/MAC.
+// switchMAC is the switch's own MAC address and salt the value of
+// [TagAuthV2Salt], both taken from the reply to a read made just before the
+// write. The salt changes on every read, so a token works only with the latest
+// one. Only the first 20 characters of the password count.
 //
-// Known-answer vector (go-nsdp TestAuthV2Password, byte-verified in the test):
-// password "password", MAC 12:34:56:78:9a:bc, salt 12:34:56:78 ->
-// c4:af:7c:00:a6:c4:1a:7d.
+// The token is a plain XOR of password, salt and address, not a hash. The
+// weakness is known as CVE-2020-35221.
+//
+// It returns an error wrapping [model.ErrNSDP] if the password is not ASCII,
+// the salt is not 4 bytes, or the address is not 6 bytes.
 func AuthV2Password(password string, switchMAC, salt []byte) ([]byte, error) {
 	if len(salt) != 4 {
 		return nil, errNSDP("NSDP v2 salt must be 4 bytes, got %d", len(salt))
@@ -132,10 +106,10 @@ func AuthV2Password(password string, switchMAC, salt []byte) ([]byte, error) {
 	}, nil
 }
 
-// AuthV2PasswordTLV builds the TagAuthV2Password (0x001A) TLV that a v2 write
-// request prepends AHEAD of the config TLVs -- the token MUST come first or
-// the switch rejects the write (error 13), live-verified on a GS110EMX. See
-// AuthV2Password for the token computation.
+// AuthV2PasswordTLV returns the [TagAuthV2Password] entry that starts a v2
+// write. It must come before the entries with the changes: a GS110EMX rejects
+// the write with error 13 otherwise. See [AuthV2Password] for the arguments and
+// errors.
 func AuthV2PasswordTLV(password string, switchMAC, salt []byte) (TLVEntry, error) {
 	tok, err := AuthV2Password(password, switchMAC, salt)
 	if err != nil {
