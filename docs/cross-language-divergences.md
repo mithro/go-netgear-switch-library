@@ -316,6 +316,12 @@ Python main (`d4e885d`) still behaves the other way in each of these.
    raises if whoever has the turn can never finish, because its event loop is
    blocked, and starts afresh in a forked child. Neither can happen in Go. The
    name of a switch is looked up within the timeout; in Python that has no limit.
+6. **A second program gets the NSDP port** (`nsdp/turns.go`). A program that sends
+   one request after another has the port free for well under a millisecond in
+   between, and the other one looks every 20 ms, so it can fail after 10 s. Go
+   leaves the port free for 40 ms after each half second of requests. Python does
+   not. In Go those 10 s are also shared by all requests in line; in Python each
+   waits anew when its turn comes.
 
 ## HTTP writes (December 2026)
 

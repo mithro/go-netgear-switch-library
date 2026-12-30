@@ -180,12 +180,17 @@ type WriteClient interface {
 //
 // Several goroutines may use one client, or several. All requests of the program
 // from the same ClientPort take turns, also those to different switches, so a
-// switch that does not answer holds the others up for its Timeout. If another
-// program has the port, a request waits up to 10 s for it and then fails without
-// having been sent.
+// switch that does not answer holds the others up for its Timeout. These times add
+// up: ten silent switches hold up a request behind them in line for 20 s. A context that starts when the request joins the line has to allow
+// for that, or give up on it before it was sent; the error then says so.
+//
+// If another program has the port, a request waits up to 10 s for it and then
+// fails without having been sent. Requests in line wait these 10 s together, not
+// one after the other. The time in which this program had the port does not count.
 //
 // Waiting for a turn, for the port and for a reply all end at once when the
-// context does.
+// context does. The error then also wraps the context's own, such as
+// [context.DeadlineExceeded].
 type UDPClient struct {
 	// Host is the switch's name or IPv4 address, without a port.
 	Host string
@@ -318,15 +323,6 @@ func (c *UDPClient) resolve(ctx context.Context) (netip.AddrPort, error) {
 	return netip.AddrPortFrom(addrs[0].Unmap(), uint16(c.ServerPort)), nil
 }
 
-// takePort waits for this client's turn at its port and returns the function
-// that ends it.
-func (c *UDPClient) takePort(ctx context.Context, op Op) (end func(), err error) {
-	if c.ClientPort == 0 {
-		return func() {}, nil
-	}
-	return takeTurn(ctx, portTurn(c.ClientPort), c.what(op))
-}
-
 // what names a request in an error.
 func (c *UDPClient) what(op Op) string { return fmt.Sprintf("an NSDP %s to %s", op, c.Host) }
 
@@ -336,42 +332,51 @@ func (c *UDPClient) exchange(ctx context.Context, req Packet) (*Packet, error) {
 	if err != nil {
 		return nil, err
 	}
-	end, err := c.takePort(ctx, req.Op)
+	p, err := c.takePort(ctx, time.Now(), c.what(req.Op))
 	if err != nil {
 		return nil, err
 	}
-	defer end()
-	return c.ask(ctx, req, address)
+	defer p.turn.end()
+	return c.ask(ctx, p, req, address)
 }
 
 // ask sends req once from a new socket and returns the answer. The caller has the
-// turn at the port.
+// turn at p.
 //
 // It waits until c.Timeout after sending or until ctx's deadline, whichever comes
 // first, so a caller's generous deadline does not extend the wait, and neither do
 // datagrams that are not the answer.
-func (c *UDPClient) ask(ctx context.Context, req Packet, address netip.AddrPort) (*Packet, error) {
+func (c *UDPClient) ask(ctx context.Context, p *port, req Packet, address netip.AddrPort) (*Packet, error) {
 	payload, err := req.Encode()
 	if err != nil {
 		return nil, err
 	}
-	conn, err := c.listen(ctx, c.what(req.Op))
+	conn, err := c.listen(ctx, p, c.what(req.Op))
 	if err != nil {
 		return nil, err
 	}
-	defer func() { _ = conn.Close() }()
+	defer func() { _ = conn.Close(); p.closed = time.Now() }()
 
 	deadline := time.Now().Add(c.timeout())
-	if d, ok := ctx.Deadline(); ok && d.Before(deadline) {
+	d, ok := ctx.Deadline()
+	ctxFirst := ok && d.Before(deadline)
+	if ctxFirst {
 		deadline = d
 	}
-	if err := conn.SetReadDeadline(deadline); err != nil {
+	if err := conn.SetDeadline(deadline); err != nil {
 		return nil, err
 	}
-	// A blocked read does not watch ctx, so cancelling ctx ends it by moving
+	// The socket can notice ctx's deadline before ctx does.
+	ctxErr := func() error {
+		if ctx.Err() == nil && ctxFirst && !time.Now().Before(d) {
+			return context.DeadlineExceeded
+		}
+		return ctx.Err()
+	}
+	// A blocked socket does not watch ctx, so cancelling ctx ends it by moving
 	// its deadline into the past. Registered after the deadline above is set,
 	// so that one cannot overwrite it.
-	stop := context.AfterFunc(ctx, func() { _ = conn.SetReadDeadline(time.Unix(1, 0)) })
+	stop := context.AfterFunc(ctx, func() { _ = conn.SetDeadline(time.Unix(1, 0)) })
 	defer stop()
 
 	if err := ctx.Err(); err != nil {
@@ -380,6 +385,9 @@ func (c *UDPClient) ask(ctx context.Context, req Packet, address netip.AddrPort)
 	// Not a connected socket: that would drop a reply from another port of the
 	// switch, and hide what else arrived. See match.go.
 	if _, err := conn.WriteToUDPAddrPort(payload, address); err != nil {
+		if ended := ctxErr(); ended != nil {
+			return nil, errNSDPCause(ended, "nothing was sent for %s", c.what(req.Op))
+		}
 		return nil, err
 	}
 	m := matcher{request: req, address: address.Addr()}
@@ -387,14 +395,18 @@ func (c *UDPClient) ask(ctx context.Context, req Packet, address netip.AddrPort)
 	for {
 		n, sender, err := conn.ReadFromUDPAddrPort(buf)
 		if err != nil {
-			if ctxErr := ctx.Err(); errors.Is(ctxErr, context.Canceled) {
-				return nil, errNSDPCause(ctxErr, "NSDP request to %s cancelled before the switch answered%s", c.Host, m.unanswered())
+			ended := ctxErr()
+			if errors.Is(ended, context.Canceled) {
+				return nil, errNSDPCause(ended, "NSDP request to %s cancelled before the switch answered%s", c.Host, m.unanswered())
 			}
 			var netErr net.Error
 			if errors.As(err, &netErr) && netErr.Timeout() {
 				hint := ""
 				if m.ignored == 0 {
 					hint = ". NSDP usually works only from the switch's own network, not through a router or VPN"
+				}
+				if ended != nil {
+					err = ended
 				}
 				return nil, errNSDPCause(err, "NSDP request to %s timed out%s%s", c.Host, m.unanswered(), hint)
 			}
@@ -508,18 +520,19 @@ func (c *UDPClient) writeV2(ctx context.Context, tlvs []TLVEntry, password strin
 		return nil, err
 	}
 	// The switch first, then the port: see turns.go.
-	endWrite, err := takeTurn(ctx, v2WriteTurn(address), c.what(OpWriteRequest))
+	joined, what := time.Now(), c.what(OpWriteRequest)
+	write := v2WriteTurn(address)
+	if err := write.take(ctx, what); err != nil {
+		return nil, err
+	}
+	defer write.end()
+	p, err := c.takePort(ctx, joined, what)
 	if err != nil {
 		return nil, err
 	}
-	defer endWrite()
-	endPort, err := c.takePort(ctx, OpWriteRequest)
-	if err != nil {
-		return nil, err
-	}
-	defer endPort()
+	defer p.turn.end()
 
-	saltResp, err := c.ask(ctx, BuildReadRequest(c.ClientMAC, zeroMAC, nextSequence(), []Tag{TagAuthV2Salt}), address)
+	saltResp, err := c.ask(ctx, p, BuildReadRequest(c.ClientMAC, zeroMAC, nextSequence(), []Tag{TagAuthV2Salt}), address)
 	if err != nil {
 		return nil, err
 	}
@@ -533,7 +546,7 @@ func (c *UDPClient) writeV2(ctx context.Context, tlvs []TLVEntry, password strin
 	if err != nil {
 		return nil, err
 	}
-	return c.ask(ctx, BuildWriteRequestV2(c.ClientMAC, zeroMAC, nextSequence(), token, tlvs), address)
+	return c.ask(ctx, p, BuildWriteRequestV2(c.ClientMAC, zeroMAC, nextSequence(), token, tlvs), address)
 }
 
 // Compile-time interface satisfaction checks.

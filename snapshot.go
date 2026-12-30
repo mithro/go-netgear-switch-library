@@ -44,6 +44,10 @@ func snapshotDegrade[T any](fn func() (T, error)) (T, error) {
 // error, such as a missing credential or a timeout, ends the snapshot and is
 // returned.
 //
+// Snapshots over NSDP wait for each other, also those of different switches, and
+// each switch that does not answer adds 2 s. A program that takes many at once
+// needs a deadline that allows for all of them.
+//
 // Allow a GS728TPP over SNMP several minutes: its PoE part alone takes about
 // 45 s, of which 22 s are for the priority and class.
 func (s *Switch) Snapshot(ctx context.Context, opts ...ReadOption) (model.SwitchData, error) {
