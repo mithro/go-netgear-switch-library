@@ -22,8 +22,9 @@ var (
 	vlanIDSelRE = regexp.MustCompile(`name="vlanIdSel"[^>]*value="(\d+)"`)
 	loginErrRE  = regexp.MustCompile(`id="login_err_msg"[^>]*>([^<]*)<`)
 	errMsgRE    = regexp.MustCompile(`name="errMsg"[^>]*value="([^"]*)"`)
-	// notSentenceTextRE matches what an ordinary sentence does not contain.
-	notSentenceTextRE = regexp.MustCompile(`[^A-Za-z0-9 .,:;!?'"()/_%+-]`)
+	// notSentenceTextRE matches what an ordinary sentence does not contain. The
+	// brackets are for hiddenSecret.
+	notSentenceTextRE = regexp.MustCompile(`[^A-Za-z0-9 .,:;!?'"()\[\]/_%+-]`)
 )
 
 // deviceTextLimit is the longest device message quoted in an error.
@@ -240,8 +241,8 @@ func (w *Writer) setGS110EMXMembership(ctx context.Context, path string, vlan, p
 	if err := checkGS110EMXPageReply(w.spec, reply, fmt.Sprintf("VLAN %d port %d -> %s", vlan, port, mode)); err != nil {
 		return err
 	}
-	if msg := ParseGS110EMXErrMsg(reply); msg != "" {
-		return errHTTP("%s: switch refused VLAN %d port %d -> %s; it said: %q", name, vlan, port, mode, msg)
+	if msg := w.gs110emxRefusal(reply); msg != "" {
+		return errHTTP("%s: switch refused VLAN %d port %d -> %s; it said: %s", name, vlan, port, mode, msg)
 	}
 	page, err = w.gs110emxMembership(ctx, path, vlan)
 	if err != nil {
@@ -300,8 +301,8 @@ func (w *Writer) setGS110EMXPVID(ctx context.Context, path string, port, vlan in
 	if err := checkGS110EMXPageReply(w.spec, reply, fmt.Sprintf("PVID for port %d -> %d", port, vlan)); err != nil {
 		return err
 	}
-	if msg := ParseGS110EMXErrMsg(reply); msg != "" {
-		return errHTTP("%s: switch refused PVID for port %d -> %d; it said: %q", name, port, vlan, msg)
+	if msg := w.gs110emxRefusal(reply); msg != "" {
+		return errHTTP("%s: switch refused PVID for port %d -> %d; it said: %s", name, port, vlan, msg)
 	}
 	after, err := w.gs110emxPVIDs(ctx, path)
 	if err != nil {

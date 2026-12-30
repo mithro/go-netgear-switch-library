@@ -575,3 +575,23 @@ func (s applyReply) PostForm(ctx context.Context, path string, data map[string]s
 	}
 	return s.Session.PostForm(ctx, path, data)
 }
+
+func TestGS110EMXVlanRefusalsHideSecrets(t *testing.T) {
+	_, addr := startFace(t, "gs110emx", newState(t, "gs110emx"))
+	const page = `<input type="hidden" name="errMsg" id="errMsg" value="Not today, password">`
+	w := mustNewWriter(t, hidingReply{applyReply{webui.NewHTTPClient(addr, "password", webui.HTTPSpecs["gs110emx"]), page}}, "gs110emx")
+	for op, err := range map[string]error{
+		"SetPVID":           w.SetPVID(context.Background(), 1, 1, false),
+		"SetVlanMembership": w.SetVlanMembership(context.Background(), 1, 1, model.VlanUntagged, false),
+	} {
+		if err == nil || !strings.Contains(err.Error(), "Not today, [hidden]") {
+			t.Errorf("%s: err = %v, want the refusal without the password", op, err)
+		}
+	}
+}
+
+type hidingReply struct{ applyReply }
+
+func (s hidingReply) HideSecrets(text string, more ...string) string {
+	return s.Session.(*webui.HTTPClient).HideSecrets(text, more...)
+}

@@ -1695,8 +1695,8 @@ func (w *Writer) setGS110EMXPortEnabled(ctx context.Context, path string, port i
 	if isLoginPage(w.spec, reply) {
 		return errLoginReply(what)
 	}
-	if msg := ParseGS110EMXErrMsg(reply); msg != "" {
-		return errHTTP("switch refused %s; it said: %q", what, msg)
+	if msg := w.gs110emxRefusal(reply); msg != "" {
+		return errHTTP("switch refused %s; it said: %s", what, msg)
 	}
 	// The page's script shows an error unless the whole reply is SUCCESS, which
 	// is also what the switch answered when this was measured (10.1.5.25,
@@ -2149,8 +2149,8 @@ func (w *Writer) setGS110EMXHostname(ctx context.Context, name string) error {
 	if isLoginPage(w.spec, reply) {
 		return errLoginReply(what)
 	}
-	if msg := ParseGS110EMXErrMsg(reply); msg != "" {
-		return errHTTP("switch refused %s; it said: %q", what, msg)
+	if msg := w.gs110emxRefusal(reply); msg != "" {
+		return errHTTP("switch refused %s; it said: %s", what, msg)
 	}
 	afterHTML, err := w.session.GetPage(ctx, path)
 	if err != nil {

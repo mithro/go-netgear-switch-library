@@ -575,8 +575,11 @@ func (c *HTTPClient) loginStandard(ctx context.Context) error {
 		token, ok := ParseGambitToken(respText)
 		if !ok || token == "" {
 			// If the switch explained itself, quote it instead of guessing.
-			if said := ParseLoginErrMsg(respText); said != "" {
-				return errHTTPAuth("web-UI login refused for %s; the switch said: %q", c.spec.ModelKey, said)
+			if ParseLoginErrMsg(respText) != "" {
+				said := quoteDeviceText(loginErrRE.FindStringSubmatch(respText)[1], func(text string) string {
+					return c.HideSecrets(text, body[c.spec.PasswordField])
+				})
+				return errHTTPAuth("web-UI login refused for %s; the switch said: %s", c.spec.ModelKey, said)
 			}
 			return errHTTPAuth("web-UI login failed for %s -- no %s token returned (check password, or switch may be locked out)",
 				c.spec.ModelKey, c.spec.SessionTokenField)
