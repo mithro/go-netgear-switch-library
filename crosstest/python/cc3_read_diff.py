@@ -198,6 +198,25 @@ _KNOWN_POE_CONSUMED_DIVERGENCE: dict[tuple[str, str], tuple[int, int]] = {
     ("gsm7228ps", "http"): (128200, 126200),
 }
 
+# (model_key, backend) pairs whose get_vlans shows the ports that take part now.
+# Ports 50 and 51 of the GSM7252PS are in a LAG and take part in no VLAN, which
+# gsm7252ps_vlanStatus.html shows of all 14 and gsm7252ps_show_vlan_90.txt of one.
+# Go's fake follows them; Python's seed has the two as members of ten VLANs. Over
+# SNMP, which shows what is configured, the fakes agree.
+_KNOWN_LAG_MEMBER_DIVERGENCE = frozenset({("gsm7252ps", "http"), ("gsm7252ps", "telnet")})
+_LAG_VLANS = [4, 5, 6, 10, 20, 41, 90, 99, 121, 141]
+
+
+def _drop_lag_members(vlans: list[dict[str, Any]]) -> list[int]:
+    """Take ports 50 and 51 out of every VLAN, and return those that had both."""
+    found = []
+    for vlan in vlans:
+        if {50, 51} <= set(vlan["member_ports"]):
+            found.append(vlan["vlan_id"])
+            for field in ("member_ports", "tagged_ports", "untagged_ports"):
+                vlan[field] = [port for port in vlan[field] if port not in (50, 51)]
+    return found
+
 
 def _strip_excluded_lldp_field(rows: Any, affected_ports: frozenset[int], field: str) -> Any:
     """Drop `field` from every row in `rows` (a normalized get_lldp list of
@@ -493,7 +512,8 @@ def process_triple(go_sw: Any, ref_sw: Any, backend_str: str, op_name: str, mode
     get_stats additionally strips rx_packets/tx_packets (every row) for the (model_key, backend) pairs in
     _KNOWN_STATS_PACKETS_DIVERGENCE. get_mgmt_ip over SNMP strips the fields in
     _KNOWN_MGMT_IP_DIVERGENCE, and get_poe_budget strips consumed_mw for the pairs
-    in _KNOWN_POE_CONSUMED_DIVERGENCE.
+    in _KNOWN_POE_CONSUMED_DIVERGENCE. get_vlans drops two ports from Python's rows
+    for the pairs in _KNOWN_LAG_MEMBER_DIVERGENCE.
     """
     from netgear_switch.registry import Backend
 
@@ -565,6 +585,17 @@ def process_triple(go_sw: Any, ref_sw: Any, backend_str: str, op_name: str, mode
                     "_KNOWN_POE_CONSUMED_DIVERGENCE -- change or remove the entry"
                 )
 
+    lag_errors: list[str] = []
+    if op_name == "get_vlans" and (model_key, backend_str) in _KNOWN_LAG_MEMBER_DIVERGENCE:
+        # Go's rows are left alone, so a return of the fault there is noticed.
+        found = sorted(_drop_lag_members(py_norm))
+        py_norm = _normalize(py_norm)  # the rows are ordered by their text
+        if found != _LAG_VLANS:
+            lag_errors.append(
+                f"Python's fake has ports 50 and 51 in VLANs {found}, not {_LAG_VLANS} as in "
+                "_KNOWN_LAG_MEMBER_DIVERGENCE -- change or remove the entry"
+            )
+
     mgmt_stale_errors: list[str] = []
     if op_name == "get_mgmt_ip":
         for field in sorted(_KNOWN_MGMT_IP_DIVERGENCE.get((model_key, backend_str), ())):
@@ -603,6 +634,9 @@ def process_triple(go_sw: Any, ref_sw: Any, backend_str: str, op_name: str, mode
     elif stats_stale_error is not None:
         equal = False
         error = stats_stale_error
+    elif lag_errors:
+        equal = False
+        error = "; ".join(lag_errors)
     elif budget_errors:
         equal = False
         error = "; ".join(budget_errors)

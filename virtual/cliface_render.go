@@ -398,11 +398,9 @@ func (f *CliFace) renderVlanBrief() string {
 }
 
 // renderVlanDetail mirrors Python `render_vlan_detail` (cli_fastpath.py:
-// 180-200) EXACTLY, including that it consults ONLY VlanSim.Member (never
-// ConfiguredOnly) -- a ConfiguredOnly-only port renders identically to any
-// other non-member port ("Exclude"/"Autodetect"/"Untagged"), matching the
-// ported source's own behavior (the parser only ever reads Current ==
-// "Include" rows regardless).
+// 180-200), except for a ConfiguredOnly port: that is "Exclude"/"Include"/
+// "Untagged" as in gsm7252ps_show_vlan_90.txt, where Python prints
+// "Autodetect". The parser only reads rows whose Current is "Include".
 func (f *CliFace) renderVlanDetail(vid int) string {
 	vsim := f.state.Vlans[vid]
 	name := ""
@@ -421,9 +419,9 @@ func (f *CliFace) renderVlanDetail(vid int) string {
 	}
 	headers := []string{"Interface", "Current", "Configured", "Tagging"}
 	widths := []int{10, 8, 11, 8}
-	var member, untagged map[int]bool
+	var member, untagged, configuredOnly map[int]bool
 	if vsim != nil {
-		member, untagged = vsim.Member, vsim.Untagged
+		member, untagged, configuredOnly = vsim.Member, vsim.Untagged, vsim.ConfiguredOnly
 	}
 	var rows [][]string
 	for _, p := range f.physPorts() {
@@ -436,6 +434,9 @@ func (f *CliFace) renderVlanDetail(vid int) string {
 			}
 		} else {
 			current, configured, tagging = "Exclude", "Autodetect", "Untagged"
+			if configuredOnly[p] {
+				configured = "Include"
+			}
 		}
 		rows = append(rows, []string{f.iface(p), current, configured, tagging})
 	}

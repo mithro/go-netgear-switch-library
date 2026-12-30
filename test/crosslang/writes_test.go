@@ -133,7 +133,11 @@ func compareWrite(t *testing.T, w *worker, m *model.SwitchModel, b model.Backend
 					readings[read] = &agreement{}
 				}
 				for _, reader := range libraries {
-					readings[read].add(readOnce(t, w, reader, f, read, state), fmt.Sprintf("%s, read by %s", who, reader.name))
+					value := readOnce(t, w, reader, f, read, state)
+					if mw := powerInUse[m.Key+"/"+string(b)][lang]; read == "get_poe_budget" && mw != 0 {
+						value = strings.Replace(value, fmt.Sprintf("consumed_mw: %d,", mw), "consumed_mw: as captured,", 1)
+					}
+					readings[read].add(value, fmt.Sprintf("%s, read by %s", who, reader.name))
 				}
 			}
 		}
