@@ -202,19 +202,29 @@ backend, and is null where the switch does not tell.
 
 | Field | Backends | Old meaning, still Python's | New meaning in Go |
 |---|---|---|---|
-| `rx_packets`, `tx_packets` | SNMP, SSH, telnet | unicast packets | all packets without errors; the old number is in `rx_unicast`, `tx_unicast` |
+| `rx_packets`, `tx_packets` | SNMP, SSH, telnet | unicast packets | all packets, without errors (over SNMP see below); the old number is in `rx_unicast`, `tx_unicast` |
 | `rx_packets`, `tx_packets` | web pages of the managed models | all packets without errors | the same |
 | `rx_errors` | NSDP and web pages of the GS110EMX, GS105PE and GS305EP | CRC errors | null; the old number is in `rx_fcs_errors` |
 | `rx_errors` | all others | packets with any error | the same |
 
 - Over SNMP `rx_packets` is the sum of `ifHCInUcastPkts`, `ifHCInMulticastPkts` and
-  `ifHCInBroadcastPkts`, and null for a port without one of them.
+  `ifHCInBroadcastPkts`, and null for a port without one of them, or if the sum does not
+  fit in 64 bits. By RFC 2863 the `ifHCOut...Pkts` also count packets that were discarded
+  or not sent, and the `ifHCIn...Pkts` only those passed on, without dropped ones. That
+  the switches count otherwise is assumed, and Go subtracts nothing.
+- `rx_fcs_errors` is packets with a wrong checksum and a normal length. The command line
+  counts fragments, jabbers and alignment errors apart from it; whether the "CRC Error
+  Packets" of the Plus switches include those is not known.
+- A counter on a web page must be a plain number as a whole, else it is null. Python takes
+  the first digits, so it reads "1,810,482" as 1. No capture has such a cell.
 - New fields, which Python does not have: `rx_unicast`, `rx_multicast`, `rx_broadcast`,
   `tx_unicast`, `tx_multicast`, `tx_broadcast`, `rx_discards`, `tx_discards`,
   `rx_fcs_errors`, `rx_alignment_errors`, `rx_too_short`, `rx_fragments`, `rx_jabbers`,
   `collisions` and `link_down_events`. `gngsw stats` has a column for `rx_fcs_errors`.
 - The crosslang tests put Go's numbers back into the old fields and compare those
-  (`test/crosslang/counters.go`). They fail once Python follows.
+  (`test/crosslang/counters.go`). They fail once Python has the new fields, but
+  not over SNMP for the new meaning of `rx_packets` alone, since Python's fake has no
+  multicast and broadcast columns there.
 
 ## Slice 02 (SNMP read core + virtual substrate)
 

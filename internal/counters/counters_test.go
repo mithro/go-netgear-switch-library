@@ -10,4 +10,8 @@ func TestSum(t *testing.T) {
 	if got := Sum(&two, nil); got != nil {
 		t.Errorf("2 and an unknown number = %d, want nil", *got)
 	}
+	most := ^uint64(0)
+	if got := Sum(&two, &most); got != nil {
+		t.Errorf("more than 64 bits = %d, want nil", *got)
+	}
 }

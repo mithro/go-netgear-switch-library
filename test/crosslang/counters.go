@@ -11,7 +11,9 @@ import (
 
 // Go and Python give two counters different meanings (docs/cross-language-divergences.md,
 // "Port counters"). Here Go's answer gets Python's meanings, so that the numbers are
-// compared all the same. Once Python follows, the comparison fails: remove this file.
+// compared all the same. Once Python has the new fields, the comparison fails: remove this
+// file. A new meaning of rx_packets alone would not show over SNMP, where Python's fake
+// has no multicast and broadcast columns.
 
 // pythonCounters are the counters that Python has.
 var pythonCounters = []string{"rx_bytes", "tx_bytes", "rx_packets", "tx_packets", "rx_errors", "tx_errors"}

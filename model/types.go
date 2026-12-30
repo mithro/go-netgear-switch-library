@@ -316,11 +316,15 @@ type PortStats struct {
 	TxBytes *uint64 `json:"tx_bytes"`
 	// RxPackets counts all packets received without errors: unicast, multicast and
 	// broadcast. Over SNMP it is the sum of the three, which are read one after the
-	// other, and nil if the switch does not have all three for the port. It is nil
+	// other, and nil if the switch does not have all three for the port. By the
+	// standard (RFC 2863) SNMP counts only packets that were passed on, so those of
+	// RxDiscards are not in it; that the switches count these too is assumed. It is nil
 	// over NSDP and on the Plus switches' web pages.
 	RxPackets *uint64 `json:"rx_packets"`
-	// TxPackets counts all packets sent without errors, as RxPackets does those
-	// received.
+	// TxPackets counts all packets sent: without errors on the command line, whose
+	// words are "Transmitted Successfully". Over SNMP it is a sum as for RxPackets, and
+	// by the standard it is of the packets that were to be sent, with those that were
+	// discarded or not sent. That the switches leave these out is assumed.
 	TxPackets *uint64 `json:"tx_packets"`
 	// RxErrors counts packets received with any error. The Plus switches (NSDP and
 	// their web pages) count only one kind, so it is nil there: see RxFCSErrors.
@@ -335,11 +339,12 @@ type PortStats struct {
 	// RxBroadcast counts the broadcast packets of RxPackets. It is the only one of the
 	// three that the web pages of the managed switches show.
 	RxBroadcast *uint64 `json:"rx_broadcast"`
-	// TxUnicast counts the unicast packets of TxPackets.
+	// TxUnicast counts the unicast packets of TxPackets. Over SNMP it can have packets
+	// that were not sent, as TxPackets says.
 	TxUnicast *uint64 `json:"tx_unicast"`
-	// TxMulticast counts the multicast packets of TxPackets.
+	// TxMulticast counts the multicast packets of TxPackets, as TxUnicast.
 	TxMulticast *uint64 `json:"tx_multicast"`
-	// TxBroadcast counts the broadcast packets of TxPackets.
+	// TxBroadcast counts the broadcast packets of TxPackets, as TxUnicast.
 	TxBroadcast *uint64 `json:"tx_broadcast"`
 	// RxDiscards counts packets received without errors that the switch dropped, for
 	// want of memory for example. That SNMP and the command line count the same ones
@@ -348,10 +353,12 @@ type PortStats struct {
 	// TxDiscards counts packets that the switch dropped instead of sending them, with
 	// the same assumption.
 	TxDiscards *uint64 `json:"tx_discards"`
-	// RxFCSErrors counts packets received with a wrong checksum (FCS, or CRC). They
-	// are part of RxErrors where the switch has that. It is the only error counter of
-	// the Plus switches. It is nil over SNMP and on the web pages of the managed
-	// switches.
+	// RxFCSErrors counts packets received with a wrong checksum (FCS, or CRC) and a
+	// normal length. The command line counts fragments, jabbers and alignment errors
+	// apart from it; whether the "CRC Error Packets" of the Plus switches include those
+	// is not known. They are part of RxErrors where the switch has that. It is the only
+	// error counter of the Plus switches. It is nil over SNMP and on the web pages of
+	// the managed switches.
 	RxFCSErrors *uint64 `json:"rx_fcs_errors"`
 	// RxAlignmentErrors counts packets received with a broken last byte. This and the
 	// next three are parts of RxErrors that only the command line shows.
