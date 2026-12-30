@@ -30,11 +30,11 @@ goes away or becomes another. Those that no other section describes:
 5. **MCP text blocks**: the Python SDK sends a list as one text block for each
    item (a PVID as two, the port and the VLAN) and a string as it is. Go sends
    every result as one block of JSON. `TestMCPTextBlocks` pins it.
-
-6. **`show users` and `show ip http`** are missing in Python's fake, so Go's
-   `get_users` and `get_services` fail there over SSH and telnet
-   (`notInPythonFake` in `test/crosslang/pending.go`). Go's fake is right: the
-   switches have both commands.
+6. **`show users`, `show ip http`, `show telnetcon` and `show ip ssh`** are
+   missing in Python's fake, so Go's `get_users` (the first) and `get_services`
+   (the other three) fail there over SSH and telnet (`notInPythonFake` in
+   `test/crosslang/pending.go`). Go's fake is right: a GSM7252PS and an
+   M4300-24X answered all four. That the other models have them is assumed.
 
 Not compared:
 

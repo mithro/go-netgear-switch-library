@@ -77,7 +77,8 @@ func (p parts) onlyPython() parts { return p.with(goFake, "Python").with(pythonF
 // powerInUse is the consumed_mw of get_poe_budget on Go's fake and on Python's,
 // where they differ: two captures show different numbers, and Python's fake has
 // both, by protocol, while Go's has one. A PoE write changes neither number, so
-// compareWrite takes them for equal and any other number for a difference.
+// compareWrite takes them for equal and any other number for a difference. When
+// Python's fake gets Go's number, remove the entry.
 var powerInUse = map[string]map[string]int{
 	"gsm7252ps/snmp": {"Go": 37700, "Python": 37600},
 	"gsm7228ps/snmp": {"Go": 128200, "Python": 128300},

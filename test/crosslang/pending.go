@@ -19,7 +19,8 @@ var pendingInPython = map[string]pendingRead{}
 // notInPythonFake are the reads whose command Python's fake does not have, with
 // what this library then says. Go's fake has them, in the form that Python's own
 // parsers document and read (see renderUsers in virtual/cliface_render.go and
-// referenceUnavailableInPythonFake).
+// referenceUnavailableInPythonFake). get_services also needs "show telnetcon" and
+// "show ip ssh", which are missing there too; it stops at the first.
 var notInPythonFake = map[string]string{
 	"get_users":    `"show users" did not return the expected output`,
 	"get_services": `"show ip http" did not return the expected output`,
