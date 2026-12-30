@@ -387,8 +387,14 @@ Go is right and Python main (`d4e885d`) wrong in each of these.
    the other's fake. Go also reads the configuration, sends the port's settings
    back with a PoE change where Python's `poe_apply_form` sends fixed ones, refuses
    the change if the switch could not read them itself, and needs the answer
-   `SUCCESS`. Its capability table has a caveat for these four
-   operations (`caveatsOnlyInGo` in `capabilities/matrix_parity_test.go`).
+   `SUCCESS`. Its capability table has a caveat for every web
+   operation of the GS305EP (`caveatsOnlyInGo` in
+   `capabilities/matrix_parity_test.go`).
+
+   The same goes for `dashboard.cgi` and `portStatistics.cgi`, which Go reads as a
+   GS308EP sends them (`webui/parse_gs305ep.go`; WEB-1 in
+   [hardware-findings.md](hardware-findings.md)). Python's `parse_port_status` and
+   `parse_port_stats` have an invented table.
 7. **A port in the switch's host** is used for the web UI (`backend_http.go`
    httpHost), and IPv6 addresses get their brackets. Python's `_http_host` always
    adds `:49152` on the M4300-16X, giving `host:8161:49152`, and adds no brackets.
@@ -437,10 +443,10 @@ Known gaps, in both languages. Each needs a capture from a real switch:
   Until it is captured, `GetVLANs` accepts a page there that names no VLAN.
 - What the GS305EP and GS105PE answer a write with, except for the GS305EP's PoE.
   Only their login page is recognised.
-- The login pages of the M4300s, GS305EP and GS105PE, and what they and the other
-  FASTPATH models send for a session that has expired. A GS308EP in py-netgear-plus
-  sends a script that opens `/login.cgi`. Both libraries take the same answer from a
-  GS305EP or GS105PE for the login page.
+- The login pages of the M4300s, and what they, the other FASTPATH models, the
+  GS305EP and the GS105PE send for a session that has expired. A GS308EP in
+  py-netgear-plus sends a script that opens `/login.cgi`. Both libraries take the
+  same answer from a GS305EP or GS105PE for the login page.
 - A refusal from the GS110EMX's port and name pages, and its reply to a rename.
 
 ## Command-line backend and gngsw (December 2026)
