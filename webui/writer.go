@@ -399,7 +399,8 @@ func (w *Writer) guard(port int, force bool) error {
 // poeAdmin reads port's current PoE admin-enabled state via the dialect-
 // aware reader dispatcher (parsePoE, reader.go), mirroring Python's
 // HttpWriter._poe_admin: dialect-aware on purpose, since the FASTPATH PoE
-// page is an XE grid, not a Plus portID-row CGI.
+// page is an XE grid, not a Plus portID-row CGI. A port the page does not list
+// is an error: reported as "off", it made SetPoE(off) succeed on no port at all.
 func (w *Writer) poeAdmin(ctx context.Context, port int) (bool, error) {
 	path, err := requirePath(w.model.Key, w.spec.PoEStatusPath, "PoE status")
 	if err != nil {
@@ -413,12 +414,14 @@ func (w *Writer) poeAdmin(ctx context.Context, port int) (bool, error) {
 	if err != nil {
 		return false, err
 	}
+	ports := make([]int, 0, len(rows))
 	for _, r := range rows {
 		if r.Port == port {
 			return r.AdminEnabled, nil
 		}
+		ports = append(ports, r.Port)
 	}
-	return false, nil
+	return false, fmt.Errorf("port %d is not one of this switch's PoE ports %v: %w", port, ports, model.ErrConfig)
 }
 
 // SetPoE sets port's PoE admin state, mirroring Python HttpWriter.set_poe

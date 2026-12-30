@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -154,5 +155,24 @@ func TestPlusMembershipFailureReportsTheOldMode(t *testing.T) {
 	}
 	if failed.Before != model.VlanUntagged || failed.After != model.VlanUntagged {
 		t.Errorf("before = %v, after = %v, want both untagged", failed.Before, failed.After)
+	}
+}
+
+func TestSetPoERefusesAPortWithoutPoE(t *testing.T) {
+	for key, port := range map[string]int{"gs305ep": 5, "gs728tpp": 99, "gsm7252ps": 99} {
+		for _, on := range []bool{false, true} {
+			st := newState(t, key)
+			before := settings(t, st)
+			err := faceWriter(t, key, st).SetPoE(context.Background(), port, on, false)
+			if err == nil || !strings.Contains(err.Error(), fmt.Sprint(port)) {
+				t.Errorf("%s port %d on=%v: err = %v, want a refusal naming the port", key, port, on, err)
+			}
+			if key != "gsm7252ps" && !errors.Is(err, model.ErrConfig) {
+				t.Errorf("%s port %d on=%v: err = %v, want ErrConfig", key, port, on, err)
+			}
+			if settings(t, st) != before {
+				t.Errorf("%s port %d on=%v: the switch was changed", key, port, on)
+			}
+		}
 	}
 }
