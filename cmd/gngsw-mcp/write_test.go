@@ -615,12 +615,12 @@ func TestClearPoEFaultTool_AppliesAndRoundTrips(t *testing.T) {
 }
 
 // TestSetMgmtIPTool_ForceAppliesAndRoundTrips proves set_mgmt_ip reaches the
-// real SNMP unconditional-force-gate write path against gsm7252ps (a model
-// with a vendor OID subtree, required for the mgmt-write OIDs to resolve)
-// and the new address/netmask/gateway are visible through a direct facade
+// real SNMP unconditional-force-gate write path against m4300-24x (the one
+// model whose SNMP agent reports all three fields, so the write can be
+// verified) and the new address/netmask/gateway are visible through a direct facade
 // GetMgmtIP call afterward.
 func TestSetMgmtIPTool_ForceAppliesAndRoundTrips(t *testing.T) {
-	vsw := startVirtualSwitch(t, "gsm7252ps")
+	vsw := startVirtualSwitch(t, "m4300-24x")
 	srv := BuildServer(writeEnabledEnv(nil))
 	session := newTestSession(t, srv)
 
@@ -628,7 +628,7 @@ func TestSetMgmtIPTool_ForceAppliesAndRoundTrips(t *testing.T) {
 	const address, netmask, gateway = "10.1.5.99", "255.255.255.0", "10.1.5.1"
 
 	res := callTool(t, session, "set_mgmt_ip", map[string]any{
-		"host": host, "model": "gsm7252ps", "community": "public",
+		"host": host, "model": "m4300-24x", "community": "public",
 		"address": address, "netmask": netmask, "gateway": gateway, "force": true,
 	})
 	if res.IsError {
@@ -641,7 +641,7 @@ func TestSetMgmtIPTool_ForceAppliesAndRoundTrips(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), testTimeout)
 	defer cancel()
-	mgmt, err := snmpFacadeFor(t, vsw, "gsm7252ps").GetMgmtIP(ctx)
+	mgmt, err := snmpFacadeFor(t, vsw, "m4300-24x").GetMgmtIP(ctx)
 	if err != nil {
 		t.Fatalf("GetMgmtIP() error = %v", err)
 	}

@@ -392,16 +392,13 @@ func TestFacadeWriteIntegration_DeleteVlanProtectedPortRefusalThenForce(t *testi
 // TestFacadeWriteIntegration_SetMgmtIPForceRoundTrip proves SetMgmtIP's
 // unconditional force-gate (D-WR §2.13: force=false ALWAYS refuses,
 // independent of protected_ports) and its three-field verify-after-write,
-// end-to-end against gsm7252ps -- a model WITH a vendor OID subtree (D-WR
-// §5.2's "gsm7252ps has vendor base" note), so the vendor mgmt-write OIDs
-// resolve and the fake's ApplyWrite (virtual/state.go) accepts them,
-// projecting the new values back into the standard MIB-II OIDs GetMgmtIP
-// reads (virtual/state_oidmap.go derives IPAdEntAddr/IPAdEntNetmask/
-// IPRouteNextHop directly from the same s.Mgmt fields the vendor write
-// mutates).
+// end-to-end against m4300-24x, the one model whose SNMP agent reports all
+// three fields. The fake's ApplyWrite (virtual/state.go) accepts the vendor
+// mgmt-write OIDs and projects the new values into the standard MIB-II OIDs
+// GetMgmtIP reads.
 func TestFacadeWriteIntegration_SetMgmtIPForceRoundTrip(t *testing.T) {
-	vsw := startVirtualSwitch(t, "gsm7252ps")
-	sw := writableFacadeFor(t, vsw, "gsm7252ps")
+	vsw := startVirtualSwitch(t, "m4300-24x")
+	sw := writableFacadeFor(t, vsw, "m4300-24x")
 
 	ctx, cancel := context.WithTimeout(context.Background(), facadeTestTimeout)
 	defer cancel()
@@ -432,6 +429,36 @@ func TestFacadeWriteIntegration_SetMgmtIPForceRoundTrip(t *testing.T) {
 	}
 	if mgmt.Gateway == nil || *mgmt.Gateway != gateway {
 		t.Errorf("GetMgmtIP().Gateway = %s, want %q", derefStr(mgmt.Gateway), gateway)
+	}
+}
+
+// TestFacadeWriteIntegration_SetMgmtIPRefusedWithoutGateway: a GSM7252PS does
+// not report its gateway over SNMP, so the write is refused and nothing
+// changes.
+func TestFacadeWriteIntegration_SetMgmtIPRefusedWithoutGateway(t *testing.T) {
+	vsw := startVirtualSwitch(t, "gsm7252ps")
+	sw := writableFacadeFor(t, vsw, "gsm7252ps")
+
+	ctx, cancel := context.WithTimeout(context.Background(), facadeTestTimeout)
+	defer cancel()
+
+	before, err := sw.GetMgmtIP(ctx)
+	if err != nil {
+		t.Fatalf("GetMgmtIP() error = %v", err)
+	}
+	if before.Gateway != nil {
+		t.Errorf("GetMgmtIP().Gateway = %q, want nil as on the real switch", *before.Gateway)
+	}
+	err = sw.SetMgmtIP(ctx, "10.1.5.99", "255.255.255.0", "10.1.5.1", netgearswitch.Write{Force: true})
+	if !errors.Is(err, netgearswitch.ErrUnsupportedCapability) {
+		t.Fatalf("SetMgmtIP() error = %v, want wrapping ErrUnsupportedCapability", err)
+	}
+	after, err := sw.GetMgmtIP(ctx)
+	if err != nil {
+		t.Fatalf("GetMgmtIP() error = %v", err)
+	}
+	if derefStr(after.Address) != derefStr(before.Address) {
+		t.Errorf("address changed from %s to %s", derefStr(before.Address), derefStr(after.Address))
 	}
 }
 

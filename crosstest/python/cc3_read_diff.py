@@ -222,6 +222,19 @@ _KNOWN_LLDP_SYSNAME_DIVERGENCE: dict[tuple[str, str], frozenset[int]] = {
 }
 
 
+# (model_key, backend) -> the get_mgmt_ip fields that Python's fake serves over
+# SNMP but the real switch does not (virtual/testdata/captures/*.json: the
+# M4300-16X reports no netmask or gateway, the GSM7252PS and S3300 no gateway).
+# Go's fake follows the captures; Python's (virtual/state.py, read-only from
+# this repository) does not. Every other field stays compared. Self-verifying:
+# process_triple fails if a listed field matches without the exclusion.
+_KNOWN_MGMT_IP_DIVERGENCE: dict[tuple[str, str], frozenset[str]] = {
+    ("m4300-16x", "snmp"): frozenset({"netmask", "gateway"}),
+    ("gsm7252ps", "snmp"): frozenset({"gateway"}),
+    ("gsm7228ps", "snmp"): frozenset({"gateway"}),
+}
+
+
 def _strip_excluded_lldp_field(rows: Any, affected_ports: frozenset[int], field: str) -> Any:
     """Drop `field` from every row in `rows` (a normalized get_lldp list of
     dicts) whose `local_port` is in `affected_ports`. Every other row, and
@@ -525,7 +538,8 @@ def process_triple(go_sw: Any, ref_sw: Any, backend_str: str, op_name: str, mode
     remote_sys_name from the (smaller, overlapping) set of rows in
     _KNOWN_LLDP_SYSNAME_DIVERGENCE. get_stats additionally strips
     rx_packets/tx_packets (every row) for the (model_key, backend) pairs in
-    _KNOWN_STATS_PACKETS_DIVERGENCE.
+    _KNOWN_STATS_PACKETS_DIVERGENCE. get_mgmt_ip over SNMP strips the fields in
+    _KNOWN_MGMT_IP_DIVERGENCE.
     """
     from netgear_switch.registry import Backend
 
@@ -604,6 +618,18 @@ def process_triple(go_sw: Any, ref_sw: Any, backend_str: str, op_name: str, mode
         go_norm = _strip_stats_packet_fields(go_norm)
         py_norm = _strip_stats_packet_fields(py_norm)
 
+    mgmt_stale_errors: list[str] = []
+    if op_name == "get_mgmt_ip":
+        for field in sorted(_KNOWN_MGMT_IP_DIVERGENCE.get((model_key, backend_str), ())):
+            # Go must report nothing here, so a wrong value is not hidden.
+            if go_norm.pop(field) is not None:
+                mgmt_stale_errors.append(f"{field} is excluded because the real switch does not report it, but Go read one")
+            if py_norm.pop(field) is None:
+                mgmt_stale_errors.append(
+                    f"STALE EXCLUSION: ({model_key!r}, {backend_str!r}) {field} is listed in "
+                    "_KNOWN_MGMT_IP_DIVERGENCE, but Python reports none either -- remove it"
+                )
+
     # Compared by repr, not `==`: a Sensor.value of float('nan') (this repo's
     # own honest encoding for an inventory-only sensor reading with no
     # numeric value -- see model/seed data for gs728tpp's fan/PSU rows) is
@@ -630,6 +656,9 @@ def process_triple(go_sw: Any, ref_sw: Any, backend_str: str, op_name: str, mode
     elif stats_stale_error is not None:
         equal = False
         error = stats_stale_error
+    elif mgmt_stale_errors:
+        equal = False
+        error = "; ".join(mgmt_stale_errors)
 
     result["equal"] = equal
     result["go"] = go_repr

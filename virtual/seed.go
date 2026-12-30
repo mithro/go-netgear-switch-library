@@ -91,7 +91,8 @@ func withDefaultIfType(ports map[int]*PortSim) map[int]*PortSim {
 // neighbour, and Mgmt.Mode/Gateway (the real capture reports mode
 // "unknown" and no gateway route; this mock needs a definite writable
 // DHCP-mode OID to serve, so "static" + the subnet's router are
-// structural stand-ins, never a claim about the real device).
+// structural stand-ins, never a claim about the real device). OIDMap does
+// not serve the gateway over SNMP.
 func SeedGSM7252PS() *State {
 	ports := map[int]*PortSim{
 		1:   {Name: "1/0/1", Admin: true, Link: true, Speed: 1000, RxOctets: model.Ptr(uint64(45747246)), TxOctets: model.Ptr(uint64(912689098)), RxUcast: model.Ptr(uint64(217358)), TxUcast: model.Ptr(uint64(235430)), RxErrors: model.Ptr(uint64(0)), TxErrors: model.Ptr(uint64(0)), Description: model.Ptr("eth0.rpi5-pmod")},
@@ -395,7 +396,7 @@ func SeedGSM7252PS() *State {
 // Genuinely ILLUSTRATIVE (regression traps the capture cannot express):
 // Mgmt.Mode/Gateway (same static-DHCP-mode-OID reasoning as
 // SeedGSM7252PS -- the real capture reports mode "unknown" and no
-// gateway route). MAC/FDB and LLDP rows ARE transcribed from the
+// gateway route, so OIDMap serves none). MAC/FDB and LLDP rows ARE transcribed from the
 // capture but are inherently volatile point-in-time facts, so
 // assertSeedMatchesCapture deliberately does not pin them (see its own
 // doc comment).

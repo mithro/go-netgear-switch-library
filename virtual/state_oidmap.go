@@ -298,11 +298,22 @@ func (s *State) OIDMap() map[string]OIDEntry {
 	}
 
 	// mgmt-ip: ipAddrTable + ipRouteTable + DHCP mode.
+	// The captures show that not every agent serves all of it: the M4300-16X
+	// has the address only as an index of the RFC 4293 table (ifIndex 898), and
+	// the GSM7252PS and S3300 publish no default route.
 	idx := s.Mgmt.Address
-	out[fmt.Sprintf("%s.%s", snmp.IPAdEntAddr, idx)] = entry("IPADDR", s.Mgmt.Address)
-	out[fmt.Sprintf("%s.%s", snmp.IPAdEntNetmask, idx)] = entry("IPADDR", s.Mgmt.Netmask)
-	out[snmp.IPRouteDest+".0.0.0.0"] = entry("IPADDR", "0.0.0.0")
-	out[snmp.IPRouteNextHop+".0.0.0.0"] = entry("IPADDR", s.Mgmt.Gateway)
+	if s.ModelKey == "m4300-16x" {
+		out[snmp.IPAddressIfIndex+".1.4."+idx] = entry("INTEGER", "898")
+	} else {
+		out[fmt.Sprintf("%s.%s", snmp.IPAdEntAddr, idx)] = entry("IPADDR", s.Mgmt.Address)
+		out[fmt.Sprintf("%s.%s", snmp.IPAdEntNetmask, idx)] = entry("IPADDR", s.Mgmt.Netmask)
+	}
+	switch s.ModelKey {
+	case "m4300-16x", "gsm7252ps", "gsm7228ps":
+	default:
+		out[snmp.IPRouteDest+".0.0.0.0"] = entry("IPADDR", "0.0.0.0")
+		out[snmp.IPRouteNextHop+".0.0.0.0"] = entry("IPADDR", s.Mgmt.Gateway)
+	}
 	// Single named UNVERIFIED DHCP-mode OID -- absent on a no-vendor model
 	// (gs728tpp), matching that model's HTTP mgmt-IP read (IpMode.UNKNOWN).
 	if v != nil {

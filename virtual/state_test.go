@@ -434,16 +434,16 @@ func TestOIDMapLldpFourColumns(t *testing.T) {
 }
 
 func TestOIDMapMgmtBlock(t *testing.T) {
-	st := NewState("gsm7252ps")
-	st.Mgmt = MgmtSim{Address: "10.1.5.22", Netmask: "255.255.255.0", Gateway: "10.1.5.1", Mode: "static"}
-	mdl, _ := model.GetModel("gsm7252ps")
+	st := NewState("m4300-24x")
+	st.Mgmt = MgmtSim{Address: "10.1.5.13", Netmask: "255.255.255.0", Gateway: "10.1.5.1", Mode: "static"}
+	mdl, _ := model.GetModel("m4300-24x")
 	vo, _ := snmp.GetVendorOids(mdl)
 
 	m := st.OIDMap()
-	if got := m[snmp.IPAdEntAddr+".10.1.5.22"]; got != (OIDEntry{"IPADDR", "10.1.5.22"}) {
+	if got := m[snmp.IPAdEntAddr+".10.1.5.13"]; got != (OIDEntry{"IPADDR", "10.1.5.13"}) {
 		t.Errorf("ipAdEntAddr = %+v", got)
 	}
-	if got := m[snmp.IPAdEntNetmask+".10.1.5.22"]; got != (OIDEntry{"IPADDR", "255.255.255.0"}) {
+	if got := m[snmp.IPAdEntNetmask+".10.1.5.13"]; got != (OIDEntry{"IPADDR", "255.255.255.0"}) {
 		t.Errorf("ipAdEntNetmask = %+v", got)
 	}
 	if got := m[snmp.IPRouteDest+".0.0.0.0"]; got != (OIDEntry{"IPADDR", "0.0.0.0"}) {

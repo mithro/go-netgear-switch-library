@@ -478,11 +478,44 @@ func TestSeedGSM7252PSRoundtripsThroughParsers(t *testing.T) {
 	if derefStr(mgmt.Address) != "10.1.5.22" {
 		t.Errorf("mgmt.Address = %s, want 10.1.5.22", strPtrDebug(mgmt.Address))
 	}
-	if derefStr(mgmt.Gateway) != "10.1.5.1" {
-		t.Errorf("mgmt.Gateway = %s, want 10.1.5.1", strPtrDebug(mgmt.Gateway))
-	}
 	if derefStr(mgmt.BaseMac) != "E0:91:F5:0C:D6:DB" {
 		t.Errorf("mgmt.BaseMac = %s, want E0:91:F5:0C:D6:DB", strPtrDebug(mgmt.BaseMac))
+	}
+}
+
+// TestMgmtIPOverSNMPMatchesCaptures checks that each fake reports a netmask
+// and gateway over SNMP exactly where the real switch's capture has one.
+func TestMgmtIPOverSNMPMatchesCaptures(t *testing.T) {
+	for _, tt := range []struct {
+		seed    *State
+		capture string
+	}{
+		{SeedM4300_24X(), captureM430024X},
+		{SeedM4300_16X(), captureM430016X},
+		{SeedGSM7252PS(), captureGSM7252PS},
+		{SeedGSM7228PS(), captureGSM7228PS},
+	} {
+		t.Run(tt.seed.ModelKey, func(t *testing.T) {
+			// The same address in every fake, as the M4300-16X seed has none.
+			tt.seed.Mgmt = MgmtSim{Address: "10.1.5.20", Netmask: "255.255.255.0", Gateway: "10.1.5.1"}
+			m := tt.seed.OIDMap()
+			got, err := snmp.ParseMgmtIP(
+				rowsFor(m, snmp.IPAdEntAddr), rowsFor(m, snmp.IPAdEntNetmask),
+				rowsFor(m, snmp.IPRouteDest), rowsFor(m, snmp.IPRouteNextHop),
+				nil, nil, rowsFor(m, snmp.IPAddressIfIndex))
+			if err != nil {
+				t.Fatalf("ParseMgmtIP: %v", err)
+			}
+			want := loadCaptureSnapshot(t, tt.capture).MgmtIP
+			if (got.Netmask == nil) != (want.Netmask == nil) || (got.Gateway == nil) != (want.Gateway == nil) {
+				t.Errorf("netmask %s, gateway %s; capture has netmask %s, gateway %s",
+					strPtrDebug(got.Netmask), strPtrDebug(got.Gateway), strPtrDebug(want.Netmask), strPtrDebug(want.Gateway))
+			}
+			// The M4300-16X's address was read live after its capture was made.
+			if derefStr(got.Address) != "10.1.5.20" {
+				t.Errorf("address = %s, want 10.1.5.20", strPtrDebug(got.Address))
+			}
+		})
 	}
 }
 
