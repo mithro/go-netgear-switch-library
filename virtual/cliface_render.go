@@ -530,13 +530,9 @@ func cliPoeStatusText(psim *PoeSim) string {
 	return "Searching"
 }
 
-// renderPoE mirrors Python `render_poe` (cli_fastpath.py:303-345) EXACTLY,
-// including the M4300 Temperature-column omission (parse.go's parsePoE
-// resolves columns BY NAME, so either shape parses; the mock must emit
-// whichever the driving model really prints) and the synthetic,
-// port-index-threshold-derived High-Power/Max-Power/Output-Voltage
-// columns the ported source itself hardcodes (NOT derived from any seeded
-// field) -- ported verbatim rather than invented independently.
+// renderPoE is "show poe port info all". The M4300 has no Temperature column, as
+// its capture. The current, voltage and temperature are not real: nothing reads
+// them.
 func (f *CliFace) renderPoE() string {
 	m4300 := f.isM4300()
 	headers := []string{"Intf", "High Power", "Max Power (mW)", "Class", "Power (mW)", "Output Current (mA)", "Output Voltage (V)"}
@@ -552,22 +548,13 @@ func (f *CliFace) renderPoE() string {
 	for _, p := range sortedIntKeys(f.state.Poe) {
 		psim := f.state.Poe[p]
 		status := cliPoeStatusText(psim)
-		highPower := "No"
-		maxPower := "18000"
-		if p <= 8 {
-			highPower = "Yes"
-			maxPower = "32000"
-		}
-		class := "Unknown"
-		if psim.PowerMw != 0 {
-			class = "4"
-		}
 		outputVoltage := "0"
-		if psim.PowerMw != 0 {
+		if psim.deliveredMw() != 0 {
 			outputVoltage = "54"
 		}
 		row := []string{
-			f.iface(p), highPower, maxPower, class, strconv.Itoa(psim.PowerMw), "0", outputVoltage,
+			f.iface(p), yesNo(f.state.PoeConfig[p].HighPower), strconv.Itoa(f.state.PoeConfig[p].MaxPowerMw), f.state.poeClassText(p, ""),
+			strconv.Itoa(psim.deliveredMw()), "0", outputVoltage,
 		}
 		if !m4300 {
 			row = append(row, "30")

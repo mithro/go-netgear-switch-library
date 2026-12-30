@@ -72,12 +72,6 @@ func ApplyS3300Ports(state *State, form map[string]string) string {
 	return ApplyXEPortsWith(state, form, s3300PortsCheckbox)
 }
 
-// RenderS3300PoE returns the PoE page of a gsm7228ps. errMsg is a refusal to
-// show, or "".
-func RenderS3300PoE(state *State, errMsg string) string {
-	return RenderXEPoEWith(state, false, errMsg, s3300Iface, s3300PoECheckbox, "RESET", "/poeInterfaceConfiguration.html")
-}
-
 // ApplyS3300PoE applies a form of the PoE page and returns the refusal message,
 // or "" if it was applied. The form needs no unit field, unlike that of
 // ApplyXEPoE.

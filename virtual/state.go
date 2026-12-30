@@ -17,6 +17,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"maps"
 	"sort"
 	"strconv"
 	"strings"
@@ -385,6 +386,12 @@ type State struct {
 	Pvids map[int]int
 	// Poe holds the PoE ports by port number. Empty on a model without PoE.
 	Poe map[int]*PoeSim
+	// PoeConfig holds how each PoE port is configured, by port number. A port
+	// without one, as on a gs305ep, reports none.
+	PoeConfig map[int]PoeConfigSim
+	// PoeBudget is the PoE power available and in use, or nil where no capture
+	// has it or the model has no PoE.
+	PoeBudget *PoeBudgetSim
 	// Sensors is the sensors reported over SNMP.
 	Sensors []SensorSim
 	// HTTPSensors is the sensors on the web page, for a model where they differ
@@ -641,6 +648,8 @@ func (s *State) Snapshot() *State {
 		Vlans:                     cloneVlansMap(s.Vlans),
 		Pvids:                     cloneIntIntMap(s.Pvids),
 		Poe:                       clonePoeMap(s.Poe),
+		PoeConfig:                 maps.Clone(s.PoeConfig),
+		PoeBudget:                 clonePoeBudget(s.PoeBudget),
 		Sensors:                   cloneSensorSlice(s.Sensors),
 		HTTPSensors:               cloneSensorSliceNilable(s.HTTPSensors),
 		EntityComponents:          cloneEntitySlice(s.EntityComponents),
@@ -697,6 +706,8 @@ func (s *State) Restore(snap *State) {
 	s.Vlans = snap.Vlans
 	s.Pvids = snap.Pvids
 	s.Poe = snap.Poe
+	s.PoeConfig = snap.PoeConfig
+	s.PoeBudget = snap.PoeBudget
 	s.Sensors = snap.Sensors
 	s.HTTPSensors = snap.HTTPSensors
 	s.EntityComponents = snap.EntityComponents
@@ -776,6 +787,14 @@ func cloneVlansMap(in map[int]*VlanSim) map[int]*VlanSim {
 		}
 	}
 	return out
+}
+
+func clonePoeBudget(b *PoeBudgetSim) *PoeBudgetSim {
+	if b == nil {
+		return nil
+	}
+	cp := *b
+	return &cp
 }
 
 func clonePoeMap(in map[int]*PoeSim) map[int]*PoeSim {

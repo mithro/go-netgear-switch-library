@@ -107,13 +107,6 @@ func ApplyM4300Ports(state *State, form map[string]string) string {
 	return ApplyFastpathPortAdmin(state, form, m4300PortsCheckbox, m4300PhysicalPorts(state))
 }
 
-// RenderM4300PoE returns the PoE page of an M4300-16X, with power in watts. The
-// M4300-24X has no such page. errMsg is a refusal to show, or "".
-func RenderM4300PoE(state *State, errMsg string) string {
-	return RenderXEPoEWith(state, true, errMsg, m4300Iface, m4300PoECheckbox,
-		"Power Cycle Port(s)", "/v1/poeInterfaceConfiguration.html")
-}
-
 // ApplyM4300PoE applies a form of the PoE page and returns the refusal message,
 // or "" if it was applied. The form needs no unit field.
 func ApplyM4300PoE(state *State, form map[string]string) string {

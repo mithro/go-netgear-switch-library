@@ -266,6 +266,23 @@ func SeedGSM7252PS() *State {
 	s.Pvids = pvids
 
 	s.Poe = poe
+	// The web page of the same switch (July 2026). The classes are of that page
+	// and of an SNMP walk on 2026-12-30.
+	s.PoeConfig = sameConfig(len(poe), PoeConfigSim{
+		MaxPowerMw: 18000, Priority: "Low", PowerMode: "Disable",
+		LimitType: "User", LimitMw: 15400, DetectionType: "802.3af 4point Only",
+	}, map[int]int{
+		1: 4, 2: 3, 3: 4, 4: 0, 5: 4, 6: 4, 7: 0, 8: 4, 9: 0, 11: 4, 12: 4, 13: 4, 14: 0, 17: 4, 18: 4, 19: 4,
+		20: 4, 22: 4, 23: 4, 24: 4, 25: 4, 26: 4, 27: 4, 28: 0, 30: 4, 31: 4, 32: 4, 33: 4, 34: 4, 37: 4,
+		38: 4, 41: 3, 42: 4, 46: 4, 47: 4,
+	})
+	for port := 1; port <= 8; port++ {
+		c := s.PoeConfig[port]
+		c.HighPower, c.MaxPowerMw = true, 32000
+		s.PoeConfig[port] = c
+	}
+	// The command line and the web page on 2026-12-30.
+	s.PoeBudget = &PoeBudgetSim{NominalMw: 384000, ConsumedMw: 37700, OperStatus: 1, ThresholdPercent: 90}
 
 	s.Sensors = sensors
 
@@ -535,6 +552,20 @@ func SeedGSM7228PS() *State {
 	s.Pvids = pvids
 
 	s.Poe = poe
+	// The web page of the same switch (July 2026), and the classes of an SNMP
+	// walk on 2026-12-30.
+	s.PoeConfig = sameConfig(len(poe), PoeConfigSim{
+		HighPower: true, MaxPowerMw: 30000, Priority: "Low", PowerMode: "802.3at",
+		LimitType: "User", LimitMw: 30000, DetectionType: "802.3af 4point Only",
+	}, map[int]int{
+		2: 3, 9: 3, 10: 3, 11: 3, 12: 3, 13: 3, 14: 3, 26: 4, 30: 4, 33: 4, 34: 4, 35: 4, 36: 4, 38: 4,
+		41: 4, 43: 4, 44: 4, 47: 4,
+	})
+	port47 := s.PoeConfig[47]
+	port47.PowerMode, port47.DetectionType = "Disable", "802.3af 4point and Legacy"
+	s.PoeConfig[47] = port47
+	// The command line on 2026-12-30. SNMP gives 0 for the power available.
+	s.PoeBudget = &PoeBudgetSim{NominalMw: 390000, ConsumedMw: 128200, OperStatus: 1, ThresholdPercent: 95}
 
 	s.Sensors = sensors
 
@@ -1025,6 +1056,13 @@ func SeedM4300_16X() *State {
 	s.Pvids = pvids
 
 	s.Poe = poe
+	// The web page of the same switch (July 2026), and the classes of an SNMP
+	// walk on 2026-12-30. Port 11 was idle in both, so its class 0 is made up.
+	s.PoeConfig = sameConfig(len(poe), PoeConfigSim{
+		HighPower: true, MaxPowerMw: 30000, Priority: "Low", PowerMode: "802.3at",
+		LimitType: "Dot3AF", LimitMw: 30000, DetectionType: "802.3af 4point Only",
+	}, map[int]int{5: 4, 8: 3, 12: 4})
+	s.PoeBudget = &PoeBudgetSim{NominalMw: 199000, ConsumedMw: 14000, OperStatus: 1, ThresholdPercent: 90}
 
 	s.Sensors = sensors
 
@@ -1257,6 +1295,9 @@ func SeedGS728TPP() *State {
 	s.Pvids = pvids
 
 	s.Poe = poe
+	s.PoeConfig = sameConfig(len(poe), PoeConfigSim{Priority: "Low", LimitMw: 30000}, nil)
+	// An SNMP walk on 2026-12-30. That its numbers are watts is inferred.
+	s.PoeBudget = &PoeBudgetSim{NominalMw: 384000, ConsumedMw: 10000, OperStatus: 1, ThresholdPercent: 95}
 
 	s.HTTPSensors = httpSensors
 

@@ -315,50 +315,6 @@ func xeDetectText(detect int) string {
 	}
 }
 
-// RenderXEPoE returns the PoE page of a gsm7252ps. errMsg is a refusal to show,
-// or "".
-func RenderXEPoE(state *State, errMsg string) string {
-	return RenderXEPoEWith(state, false, errMsg, xeIface, xePoECheckbox, "RESET", "/poeInterfaceConfiguration.html")
-}
-
-// RenderXEPoEWith is RenderXEPoE for any managed model. With watts true, power
-// is shown in watts with two decimals, as on the M4300-16X; otherwise in whole
-// milliwatts, as on the GSM7252PS. resetLabel is the text of the button that
-// power-cycles a port. The other arguments are as for RenderXEPortsWith.
-func RenderXEPoEWith(state *State, watts bool, errMsg string, iface func(int) string, checkbox, resetLabel, path string) string {
-	body := xeHeader([]xeHeaderCol{
-		{"1_2_1", "Port"},
-		{"1_2_2", "Admin <br/> Mode"},
-		{"1_2_15", "Ouput <br/> Power <br/> (mW)"}, //nolint:misspell // sic -- the real firmware's own header typo, preserved verbatim (matches Python web_gsm7252ps.render_poe's literal header text)
-		{"1_2_17", "Status"},
-	})
-	ports := sortedIntKeys(state.Poe)
-	for index, port := range ports {
-		sim := state.Poe[port]
-		inst := fastpathInstance(index, len(ports))
-		cells := xeCell(inst, "1_2_1", iface(port))
-		cells += xeCell(inst, "1_2_2", enableDisable(sim.Admin))
-		var cell string
-		if watts {
-			cell = fmt.Sprintf("%.2f", float64(sim.PowerMw)/1000)
-		} else {
-			cell = strconv.Itoa(sim.PowerMw)
-		}
-		cells += xeCell(inst, "1_2_15", cell)
-		cells += xeCell(inst, "1_2_17", xeDetectText(sim.Detect))
-		cells += xeCell(inst, "1_2_20", "Reset")
-		body += fastpathRow(inst, cells, checkbox)
-	}
-	return fastpathPage(path, fastpathNavRows()+"<table>\n"+body+"</table>\n",
-		[]fastpathButton{
-			// LIVE: the M4300s label this button "Power Cycle Port(s)" while
-			// the gsm72xx pages label it "RESET".
-			{XID: "2_1_3", Label: resetLabel},
-			{XID: "2_1_1", Label: "CANCEL"},
-			{XID: "2_1_2", Label: "APPLY"},
-		}, errMsg, "NetGear - PoE Port Configuration")
-}
-
 // xePoERWColumns is this page's read-write columns, in the order the
 // firmware reports failures for them, mapped to the xeleName it prints.
 // Mirrors Python web_gsm7252ps._POE_RW_COLUMNS.

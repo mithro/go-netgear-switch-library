@@ -1,0 +1,314 @@
+package virtual
+
+import (
+	"fmt"
+	"strconv"
+	"strings"
+
+	"github.com/mithro/go-netgear-switch-library/snmp"
+)
+
+// PoeConfigSim is the configuration of one PoE port, in the words that the web
+// page of the switch carries. An empty text is a value the switch does not
+// report. No protocol of the fake changes it.
+type PoeConfigSim struct {
+	// HighPower says whether the port supports high power.
+	HighPower bool
+	// MaxPowerMw is the most that the port can deliver, in milliwatts.
+	MaxPowerMw int
+	// Priority is "Low", "Medium" or "High". Over SNMP a FASTPATH switch reports
+	// only "Low", the one whose number is known.
+	Priority string
+	// PowerMode is the power-up mode, such as "802.3at" or "Disable".
+	PowerMode string
+	// LimitType is "User", or "Dot3AF" for a limit that follows the class.
+	LimitType string
+	// LimitMw is the configured power limit, in milliwatts.
+	LimitMw int
+	// DetectionType is how the port detects a device, such as "802.3af 4point
+	// Only".
+	DetectionType string
+	// Class is the class, 0 to 4, of the device on the port. A switch shows it
+	// only while it powers the device.
+	Class int
+}
+
+// PoeBudgetSim is the PoE power budget of the switch. The fake has one PSE group,
+// as every switch that was read. ConsumedMw is a value of its own: it does not
+// follow the ports, whose captures are from other moments.
+type PoeBudgetSim struct {
+	// NominalMw is the power the switch can supply, in milliwatts.
+	NominalMw int
+	// ConsumedMw is the power it is supplying, in milliwatts.
+	ConsumedMw int
+	// OperStatus is pethMainPseOperStatus: 1 on, 2 off, 3 faulty.
+	OperStatus int
+	// ThresholdPercent is the usage above which the switch raises an alarm.
+	ThresholdPercent int
+}
+
+// deliveredMw is the power that the switch reports for the port: none once PoE
+// is off, whatever the device would draw.
+func (p *PoeSim) deliveredMw() int {
+	if !p.Admin {
+		return 0
+	}
+	return p.PowerMw
+}
+
+// poeClassText is the class as the command line and the managed web pages show
+// it. They know the class only of a device that they power.
+func (s *State) poeClassText(port int, prefix string) string {
+	if s.Poe[port].Detect != 3 {
+		return "Unknown"
+	}
+	return prefix + strconv.Itoa(s.PoeConfig[port].Class)
+}
+
+// sameConfig gives ports 1 to n the same configuration, except for the class of
+// the devices in classes. The class of the others is 0.
+func sameConfig(n int, config PoeConfigSim, classes map[int]int) map[int]PoeConfigSim {
+	out := make(map[int]PoeConfigSim, n)
+	for port := 1; port <= n; port++ {
+		config.Class = classes[port]
+		out[port] = config
+	}
+	return out
+}
+
+// fastpathPoEPriorityCode and goAheadPoEPriorityCode are the numbers that stand
+// for a priority: over SNMP on the switches with FASTPATH, and on the GS728TPP
+// both over SNMP and on the web. Only Low was seen on the first.
+var (
+	fastpathPoEPriorityCode = map[string]int{"Low": 4}
+	goAheadPoEPriorityCode  = map[string]int{"High": 1, "Medium": 2, "Low": 3}
+)
+
+// goAheadPoEPriority is the code in the web page, empty for no priority.
+func goAheadPoEPriority(priority string) string {
+	if code, ok := goAheadPoEPriorityCode[priority]; ok {
+		return strconv.Itoa(code)
+	}
+	return ""
+}
+
+// addPoEOIDs adds the PoE tables of RFC 3621 and the vendor power column.
+func (s *State) addPoEOIDs(out map[string]OIDEntry, v *snmp.VendorOids) {
+	priorityCode := goAheadPoEPriorityCode
+	if v != nil {
+		priorityCode = fastpathPoEPriorityCode
+	}
+	for port, p := range s.Poe {
+		config, configured := s.PoeConfig[port]
+		out[fmt.Sprintf("%s.1.%d", snmp.PethPsePortAdmin, port)] = entry("INTEGER", boolToStatus(p.Admin))
+		out[fmt.Sprintf("%s.1.%d", snmp.PethPsePortDetect, port)] = entry("INTEGER", strconv.Itoa(p.Detect))
+		if code, ok := priorityCode[config.Priority]; ok {
+			out[fmt.Sprintf("%s.1.%d", snmp.PethPsePortPriority, port)] = entry("INTEGER", strconv.Itoa(code))
+		}
+		// A FASTPATH switch has a class row only for a port that delivers power.
+		if configured && (v == nil || p.Detect == 3) {
+			out[fmt.Sprintf("%s.1.%d", snmp.PethPsePortClass, port)] = entry("INTEGER", strconv.Itoa(config.Class+1))
+		}
+		// The power is a vendor column, which gs728tpp does not have.
+		if v != nil {
+			out[fmt.Sprintf("%s.1.%d", v.PoEPowerMw, port)] = entry("Gauge32", strconv.Itoa(p.deliveredMw()))
+		}
+	}
+
+	rules := s.mustModel().SNMPPoEBudget
+	if s.PoeBudget == nil || rules == nil {
+		return
+	}
+	nominal := s.PoeBudget.NominalMw / rules.UnitMw
+	if rules.ZeroNominalIsUnknown {
+		nominal = 0
+	}
+	out[snmp.PethMainPsePower+".1"] = entry("Gauge32", strconv.Itoa(nominal))
+	out[snmp.PethMainPseOperStatus+".1"] = entry("INTEGER", strconv.Itoa(s.PoeBudget.OperStatus))
+	out[snmp.PethMainPseConsumption+".1"] = entry("Gauge32", strconv.Itoa(s.PoeBudget.ConsumedMw/rules.UnitMw))
+	groups := 1
+	if rules.ThresholdOnlyGroups {
+		groups = 8 // an M4300-16X has room for a stack of 8 in this column
+	}
+	for group := 1; group <= groups; group++ {
+		out[fmt.Sprintf("%s.%d", snmp.PethMainPseThreshold, group)] = entry("INTEGER", strconv.Itoa(s.PoeBudget.ThresholdPercent))
+	}
+}
+
+// decimalWatts is a power in watts with the given number of decimals.
+func decimalWatts(mw, decimals int) string {
+	return strconv.FormatFloat(float64(mw)/1000, 'f', decimals, 64)
+}
+
+// thresholdMw is the power at which the alarm is raised.
+func (b *PoeBudgetSim) thresholdMw() int { return b.NominalMw * b.ThresholdPercent / 100 }
+
+func (b *PoeBudgetSim) statusText() string {
+	return map[int]string{1: "On", 2: "Off", 3: "Faulty"}[b.OperStatus]
+}
+
+// renderPoEBudget is "show poe". The GSM7252PS mixes watts and milliwatts, and
+// the S3300 has watts with one decimal.
+func (f *CliFace) renderPoEBudget() string {
+	b := f.state.PoeBudget
+	nominal, threshold, consumed := fmt.Sprintf("%d W", b.NominalMw/1000), fmt.Sprintf("%d mW", b.thresholdMw()), fmt.Sprintf("%d mW", b.ConsumedMw)
+	if f.state.ModelKey == "gsm7228ps" {
+		nominal, threshold, consumed = decimalWatts(b.NominalMw, 1)+" Watts", decimalWatts(b.thresholdMw(), 1)+" Watts", decimalWatts(b.ConsumedMw, 1)+" Watts"
+	}
+	return cliDotted("Unit", "1") + "\n\n" + strings.Join([]string{
+		cliDotted("PSE Main Operational Status", strings.ToUpper(b.statusText())),
+		cliDotted("Total Power (Main AC)", nominal),
+		cliDotted("Power Source", "Main AC"),
+		cliDotted("Threshold Power", threshold),
+		cliDotted("Total Power Consumed", consumed),
+		cliDotted("Usage Threshold", strconv.Itoa(b.ThresholdPercent)),
+	}, "\n")
+}
+
+// unitListScript is the list of units that both budget pages offer.
+const unitListScript = "<script type=\"text/javascript\" >\nallWebEnums.e_v_1_1_1_values = [ \"1\" ];\n"
+
+// RenderXEPoEBudget returns the page poeConfiguration.html of a gsm7252ps: a
+// form, with the units in its script.
+func RenderXEPoEBudget(state *State) string {
+	b := state.PoeBudget
+	body, script := "", unitListScript
+	for _, f := range []struct{ id, label, value, unit string }{
+		{"1_1_1", "Unit:", "1", ""},
+		{"2_3_2", "Power Status", b.statusText(), ""},
+		{"2_4_3", "Total Power (Main AC)", strconv.Itoa(b.NominalMw / 1000), "Watt"},
+		{"2_11_2", "Power Source", "Main AC", ""},
+		{"2_5_3", "Threshold Power", strconv.Itoa(b.thresholdMw()), "mW"},
+		{"2_6_4", "Consumed Power", strconv.Itoa(b.ConsumedMw), "mW"},
+		{"2_7_1", "System Usage Threshold", strconv.Itoa(b.ThresholdPercent), "(1% to 99%)"},
+	} {
+		body += fmt.Sprintf("<TR><TD class=defleft id=%s>%s</TD>\n<TD class=defright id=%s><INPUT xid=%s TYPE=hidden NAME=v_%s VALUE=\"%s\"></TD></TR>\n",
+			f.id, f.label, f.id, f.id, f.id, f.value)
+		if f.unit != "" {
+			script += fmt.Sprintf("xeData.arghelp_%s = %q;\n", f.id, f.unit)
+		}
+	}
+	return xePage(body) + script + "</script>\n"
+}
+
+// RenderS3300PoEBudget returns the page poeConfiguration.html of a gsm7228ps: a
+// table, with the units below the headings.
+func RenderS3300PoEBudget(state *State) string {
+	b := state.PoeBudget
+	body := xeHeader([]xeHeaderCol{
+		{"1_2_21", "Unit"},
+		{"1_2_6", "Power Status"},
+		{"1_2_7", "Total Power (Main AC)<br>Watts"},
+		{"1_2_10", "Power Source"},
+		{"1_2_12", "Threshold Power<br>Watts"},
+		{"1_2_13", "Consumed Power<br>Watts"},
+		{"1_2_14", "System Usage Threshold<br>(1% to 99%)"},
+	})
+	inst := fastpathInstance(0, 1)
+	for _, c := range [][2]string{
+		{"1_2_21", "1"},
+		{"1_2_6", b.statusText()},
+		{"1_2_7", decimalWatts(b.NominalMw, 1)},
+		{"1_2_10", "Main AC"},
+		{"1_2_12", decimalWatts(b.thresholdMw(), 1)},
+		{"1_2_13", decimalWatts(b.ConsumedMw, 1)},
+		{"1_2_14", strconv.Itoa(b.ThresholdPercent)},
+	} {
+		body += xeCell(inst, c[0], c[1])
+	}
+	return xePage(body) + unitListScript + "</script>\n"
+}
+
+// xePoEPage is how one model shows poeInterfaceConfiguration.html.
+type xePoEPage struct {
+	admin, mode, output string // headings that differ
+	watts               bool   // two decimals, as on the M4300-16X
+	iface               func(int) string
+	checkbox            string
+	resetLabel          string
+	path                string
+	script              string // labels that the page itself has
+}
+
+var (
+	gsm7252psPoEPage = xePoEPage{
+		admin: "Admin Mode", mode: "High Power Mode", output: "Ouput Power", //nolint:misspell // the page spells it so
+		iface: xeIface, checkbox: xePoECheckbox, resetLabel: "RESET", path: "/poeInterfaceConfiguration.html",
+	}
+	gsm7228psPoEPage = xePoEPage{
+		admin: "Port Power", mode: "Power Mode", output: "Output Power",
+		iface: s3300Iface, checkbox: s3300PoECheckbox, resetLabel: "RESET", path: "/poeInterfaceConfiguration.html",
+	}
+	m4300PoEPage = xePoEPage{
+		admin: "Port Power", mode: "Power Mode", output: "Output Power", watts: true,
+		iface: m4300Iface, checkbox: m4300PoECheckbox, resetLabel: "Power Cycle Port(s)", path: "/v1/poeInterfaceConfiguration.html",
+		script: "<script type=\"text/javascript\" >\n" +
+			"xeData[\"xew_1_2_6_Disable\"] = \"802.3af\"\nxeData[\"xew_1_2_7_Dot3AF\"] = \"Class\"\n</script>\n",
+	}
+)
+
+// RenderXEPoE returns the PoE page of a gsm7252ps. errMsg is a refusal to show,
+// or "".
+func RenderXEPoE(state *State, errMsg string) string { return gsm7252psPoEPage.render(state, errMsg) }
+
+// RenderS3300PoE returns the PoE page of a gsm7228ps. errMsg is a refusal to
+// show, or "".
+func RenderS3300PoE(state *State, errMsg string) string {
+	return gsm7228psPoEPage.render(state, errMsg)
+}
+
+// RenderM4300PoE returns the PoE page of an M4300-16X, with power in watts. The
+// M4300-24X has no such page. errMsg is a refusal to show, or "".
+func RenderM4300PoE(state *State, errMsg string) string { return m4300PoEPage.render(state, errMsg) }
+
+func (page *xePoEPage) render(state *State, errMsg string) string {
+	unit, power := " (mW)", strconv.Itoa
+	if page.watts {
+		unit, power = " (W)", func(mw int) string { return decimalWatts(mw, 2) }
+	}
+	columns := []struct {
+		id, heading string
+		cell        func(port int, c PoeConfigSim) string
+	}{
+		{"1_2_1", "Port", func(port int, _ PoeConfigSim) string { return page.iface(port) }},
+		{"1_2_2", page.admin, func(port int, _ PoeConfigSim) string { return enableDisable(state.Poe[port].Admin) }},
+		{"1_2_3", "High Power", func(_ int, c PoeConfigSim) string { return yesNo(c.HighPower) }},
+		{"1_2_4", "Max Power" + unit, func(_ int, c PoeConfigSim) string { return power(c.MaxPowerMw) }},
+		{"1_2_5", "Port Priority", func(_ int, c PoeConfigSim) string { return c.Priority }},
+		{"1_2_6", page.mode, func(_ int, c PoeConfigSim) string { return c.PowerMode }},
+		{"1_2_7", "Power Limit Type", func(_ int, c PoeConfigSim) string { return c.LimitType }},
+		{"1_2_8", "Power Limit" + unit, func(_ int, c PoeConfigSim) string { return power(c.LimitMw) }},
+		{"1_2_9", "Detection Type", func(_ int, c PoeConfigSim) string { return c.DetectionType }},
+		{"1_2_12", "Class", func(port int, _ PoeConfigSim) string { return state.poeClassText(port, "Class") }},
+		{"1_2_15", page.output + unit, func(port int, _ PoeConfigSim) string { return power(state.Poe[port].deliveredMw()) }},
+		{"1_2_17", "Status", func(port int, _ PoeConfigSim) string { return xeDetectText(state.Poe[port].Detect) }},
+	}
+	header := make([]xeHeaderCol, 0, len(columns))
+	for _, c := range columns {
+		header = append(header, xeHeaderCol{XID: c.id, Text: c.heading})
+	}
+	body := xeHeader(header)
+	ports := sortedIntKeys(state.Poe)
+	for index, port := range ports {
+		inst := fastpathInstance(index, len(ports))
+		cells := ""
+		for _, c := range columns {
+			cells += xeCell(inst, c.id, c.cell(port, state.PoeConfig[port]))
+		}
+		cells += xeCell(inst, "1_2_20", "Reset") // a hidden column
+		body += fastpathRow(inst, cells, page.checkbox)
+	}
+	return fastpathPage(page.path, fastpathNavRows()+"<table>\n"+body+"</table>\n"+page.script,
+		[]fastpathButton{
+			{XID: "2_1_3", Label: page.resetLabel},
+			{XID: "2_1_1", Label: "CANCEL"},
+			{XID: "2_1_2", Label: "APPLY"},
+		}, errMsg, "NetGear - PoE Port Configuration")
+}
+
+func yesNo(b bool) string {
+	if b {
+		return "Yes"
+	}
+	return "No"
+}
