@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"os"
 	"slices"
-	"strconv"
 	"strings"
 	"testing"
 
@@ -117,6 +116,121 @@ func TestIngressFilteringIsTheCurrentOne(t *testing.T) {
 	}
 }
 
+// portRow is vlanDetailRow with the port name of the model.
+func portRow(spec *CliModelSpec, port int, current, configured, tagging string) string {
+	return fmt.Sprintf("%-12s%-10s%-13s%s\n", spec.Iface(port), current, configured, tagging)
+}
+
+// Port 1 is a trunk, tagged in VLAN 90 only. Output that hides this must not let a
+// write to VLAN 5 pass.
+func TestDamagedVLANOutputIsNotTrusted(t *testing.T) {
+	const cannotTell = "cannot tell whether port 1 is a trunk, so nothing was changed; pass force=true to write anyway: "
+	for _, key := range []string{"m4300-24x", "gsm7228ps"} {
+		m := mustGetModel(t, key)
+		spec := mustCLISpec(t, m)
+		trunk := portRow(spec, 1, "Include", "Include", "Tagged")
+		other := portRow(spec, 2, "Exclude", "Autodetect", "Untagged")
+		list := "VLAN Entries Currently in Use.................. 2\n\n" +
+			vlanBriefFixture([2]string{"5", "net"}, [2]string{"90", "iot"})
+		page := func(vlan int, rows ...string) string { return vlanDetailFixture(vlan, "x", rows...) }
+		page5 := page(5, portRow(spec, 1, "Exclude", "Autodetect", "Untagged"), other)
+
+		for _, tc := range []struct {
+			name, list, page90 string
+			want               string // after cannotTell; empty if port 1 is refused as a trunk
+		}{
+			{"nothing wrong", list, page(90, trunk, other), ""},
+			{"configured but not current", list, page(90, portRow(spec, 1, "Exclude", "Include", "Tagged"), other), ""},
+			{"current but not configured", list, page(90, portRow(spec, 1, "Include", "Autodetect", "Tagged"), other), ""},
+			{"no in-use line", strings.SplitAfterN(list, "\n", 3)[2], page(90, trunk, other), ""},
+			{"no row for the port", list, page(90, other), "port 1 has 0 rows on the page of VLAN 90, not 1"},
+			{"no rows", list, page(90), "port 1 has 0 rows on the page of VLAN 90, not 1"},
+			{"two rows for the port", list, page(90, portRow(spec, 1, "Exclude", "Autodetect", "Untagged"), trunk), "port 1 has 2 rows on the page of VLAN 90, not 1"},
+			{"blank line in the page", list, page(90, other, "\n", trunk), "port 1 has 0 rows on the page of VLAN 90, not 1"},
+			{"row one character to the left", list, page(90, trunk[1:], other), "port 1 has 0 rows on the page of VLAN 90, not 1"},
+			{"cells one character to the left", list, page(90, strings.Replace(trunk, "  Include", " Include", 1), other), "port 1 has 0 rows on the page of VLAN 90, not 1"},
+			{"cells six characters to the right", list, page(90, strings.Replace(trunk, "  Include", "        Include", 1), other), "the row of port 1 on the page of VLAN 90 is not understood: "},
+			{"pager text before the row", list, page(90, "--More-- or (q)uit"+trunk, other), "port 1 has 0 rows on the page of VLAN 90, not 1"},
+			{"pager text after the row", list, page(90, strings.TrimSuffix(trunk, "\n")+"--More-- or (q)uit\n", other), "the row of port 1 on the page of VLAN 90 is not understood: "},
+			{"unknown current state", list, page(90, portRow(spec, 1, "Dynamic", "Autodetect", "Tagged"), other), "the row of port 1 on the page of VLAN 90 is not understood: "},
+			{"unknown configured state", list, page(90, portRow(spec, 1, "Exclude", "Static", "Tagged"), other), "the row of port 1 on the page of VLAN 90 is not understood: "},
+			{"cut off row", list, page(90, trunk[:len(trunk)-3], other), "the row of port 1 on the page of VLAN 90 is not understood: "},
+			{"page of another VLAN", list, page5, "the answer for VLAN 90 is not the page of that VLAN"},
+			{"two pages", list, page(90, portRow(spec, 1, "Exclude", "Autodetect", "Untagged"), other) + page(90, trunk, other), "the answer for VLAN 90 is not the page of that VLAN"},
+			{"VLAN not in the list", strings.Replace(list, "90 ", "xx ", 1), page(90, trunk, other), "the VLAN list has 1 VLANs, but its in-use line says \"2\""},
+			{"VLAN twice in the list", strings.Replace(list, "90 ", "5  ", 1), page(90, trunk, other), "the VLAN list has 1 VLANs, but its in-use line says \"2\""},
+			{"blank line in the list", strings.Replace(list, "90 ", "\n90 ", 1), page(90, trunk, other), "the VLAN list has 1 VLANs, but its in-use line says \"2\""},
+			{"in-use line without a number", strings.Replace(list, ". 2", ".", 1), page(90, trunk, other), "the VLAN list has 2 VLANs, but its in-use line says \"\""},
+		} {
+			for name, write := range map[string]func(*Writer, bool) error{
+				"pvid": func(w *Writer, force bool) error { return w.SetPVID(context.Background(), 1, 5, force) },
+				"membership": func(w *Writer, force bool) error {
+					return w.SetVLANMembership(context.Background(), 5, 1, model.VlanTagged, force)
+				},
+			} {
+				t.Run(key+"/"+tc.name+"/"+name, func(t *testing.T) {
+					answers := map[string]string{
+						spec.VlanBriefCmd:   tc.list,
+						spec.VlanDetail(5):  page5,
+						spec.VlanDetail(90): tc.page90,
+						spec.PvidCmd:        readCLIFixture(t, "m4300_24x_show_vlan_port_all.txt"),
+					}
+					sess := &scriptedSession{runFn: func(_ context.Context, command string) (string, error) { return answers[command], nil }}
+					err := write(mustNewWriter(t, sess, m), false)
+					if tc.want == "" {
+						if !errors.Is(err, model.ErrProtectedPort) || !strings.Contains(err.Error(), "tagged in VLANs [90]") {
+							t.Errorf("error = %v, want a refusal", err)
+						}
+					} else if !errors.Is(err, ErrCliCommandRejected) || errors.Is(err, model.ErrProtectedPort) ||
+						!strings.HasPrefix(err.Error(), cannotTell) || !strings.Contains(err.Error(), tc.want) {
+						t.Errorf("error = %v\nwant    %s... %s", err, cannotTell, tc.want)
+					}
+					if slices.Contains(sess.calls, spec.ConfigureCmd) {
+						t.Errorf("sent %q", sess.calls)
+					}
+
+					// With force it is sent. The answers do not change, so the check
+					// after the write may fail.
+					sess.calls = nil
+					err = write(mustNewWriter(t, sess, m), true)
+					if errors.Is(err, model.ErrProtectedPort) || !slices.Contains(sess.calls, spec.SwitchportGeneralCmd) {
+						t.Errorf("with force: %v, sent %q", err, sess.calls)
+					}
+				})
+			}
+		}
+	}
+}
+
+// The strict checks accept every capture and find the same tagged ports.
+func TestVLANCapturesPassTheTrunkChecks(t *testing.T) {
+	for _, file := range []string{"m4300_24x_show_vlan.txt", "m4300_16x_show_vlan.txt", "gsm7228ps_vlan.txt", "gsm7252ps_show_vlan_brief.txt"} {
+		if err := checkVLANCount(readCLIFixture(t, file)); err != nil {
+			t.Errorf("%s: %v", file, err)
+		}
+	}
+	for _, tc := range []struct {
+		file        string
+		vlan, ports int
+	}{
+		{"m4300_24x_show_vlan_5.txt", 5, 24},
+		{"m4300_24x_show_vlan_90.txt", 90, 24},
+		{"m4300_16x_show_vlan_1.txt", 1, 16},
+		{"m4300_16x_show_vlan_4.txt", 4, 16},
+		{"m4300_16x_show_vlan_5.txt", 5, 16},
+		{"gsm7252ps_show_vlan_90.txt", 90, 52},
+	} {
+		text := readCLIFixture(t, tc.file)
+		want := parseVLANDetail(text, nil).TaggedPorts
+		for port := 1; port <= tc.ports; port++ {
+			got, err := taggedInVLAN(text, tc.vlan, port)
+			if err != nil || got != slices.Contains(want, port) {
+				t.Errorf("%s port %d = %v, %v", tc.file, port, got, err)
+			}
+		}
+	}
+}
+
 // The uplinks of the captured S3300 are tagged in two VLANs and do not filter, and
 // two of them lead to other switches.
 func TestS3300UplinksNeedForce(t *testing.T) {
@@ -145,10 +259,18 @@ func TestS3300UplinksNeedForce(t *testing.T) {
 	}
 	for _, v := range capture.Snapshot.Vlans {
 		var rows []string
+		row := func(port int, state, configured, tagging string) {
+			rows = append(rows, portRow(spec, port, state, configured, tagging))
+		}
+		for p := 1; p <= m.PortCount; p++ {
+			if !slices.Contains(v.Tagged, p) && !slices.Contains(v.Untagged, p) {
+				row(p, "Exclude", "Autodetect", "Untagged")
+			}
+		}
 		for tagging, ports := range map[string][]int{"Tagged": v.Tagged, "Untagged": v.Untagged} {
 			for _, p := range ports {
 				if p <= m.PortCount {
-					rows = append(rows, strings.Replace(vlanDetailRow(p, "Include", "Include", tagging), "1/0/", spec.Iface(p)[:len(spec.Iface(p))-len(strconv.Itoa(p))], 1))
+					row(p, "Include", "Include", tagging)
 				}
 			}
 		}

@@ -372,8 +372,12 @@ func (f *CliFace) renderPorts() string {
 
 // --- show vlan brief / show vlan <id> (cli_fastpath.py:169-200) ------------
 
+// vlanListMaximum is the "Maximum VLAN Entries" value captured on each model whose
+// VLAN list starts with the number of VLANs. The GSM7252PS prints no such lines.
+var vlanListMaximum = map[string]int{"m4300-24x": 4093, "m4300-16x": 1024, "gsm7228ps": 256}
+
 // renderVlanBrief mirrors Python `render_vlan_brief` (cli_fastpath.py:
-// 169-177).
+// 169-177), which does not print the two lines above the table.
 func (f *CliFace) renderVlanBrief() string {
 	headers := []string{"VLAN ID", "VLAN Name", "VLAN Type"}
 	widths := []int{7, 32, 19}
@@ -385,7 +389,12 @@ func (f *CliFace) renderVlanBrief() string {
 		}
 		rows = append(rows, []string{strconv.Itoa(vid), f.state.Vlans[vid].Name, vtype})
 	}
-	return cliTable(headers, widths, rows)
+	above := ""
+	if maximum, ok := vlanListMaximum[f.spec.ModelKey]; ok {
+		above = fmt.Sprintf("Maximum VLAN Entries........................... %d\n"+
+			"VLAN Entries Currently in Use.................. %d\n\n", maximum, len(rows))
+	}
+	return above + cliTable(headers, widths, rows)
 }
 
 // renderVlanDetail mirrors Python `render_vlan_detail` (cli_fastpath.py:

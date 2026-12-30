@@ -233,5 +233,7 @@ manufactures fields no reader consumes.
     and 121 and two lead to other switches, but ingress filtering is off on them.
 
   Remove any secrets before committing it.
+- **Capture needed too:** one `show vlan <id>` page of the S3300. The guard needs a row
+  for the port on every page, and assumes that the S3300 lists all ports.
 - **Also worth reading:** `show vlan port all` before and after a trunk port enters
   general mode, on a port that is not in use, to see whether ingress filtering goes off.

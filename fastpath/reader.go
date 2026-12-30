@@ -152,10 +152,31 @@ func (r *Reader) GetStats(ctx context.Context) ([]model.PortStats, error) {
 // command to list the VLANs and one more for each. Membership is the current
 // state, and only physical ports are listed, not link aggregation groups.
 func (r *Reader) GetVLANs(ctx context.Context) ([]model.VLANInfo, error) {
+	vlans, _, err := r.readVLANs(ctx)
+	return vlans, err
+}
+
+// vlanOutput is the switch's own text behind a VLAN table. The parsers skip what
+// they do not understand; guardTrunk needs to notice it.
+type vlanOutput struct {
+	brief string
+	pages []vlanPage
+}
+
+// vlanPage is the answer to "show vlan <asked>".
+type vlanPage struct {
+	asked int
+	text  string
+}
+
+// readVLANs is GetVLANs that also returns the text.
+func (r *Reader) readVLANs(ctx context.Context) ([]model.VLANInfo, vlanOutput, error) {
+	var output vlanOutput
 	briefText, err := r.show(ctx, r.spec.VlanBriefCmd, hasTable)
 	if err != nil {
-		return nil, err
+		return nil, output, err
 	}
+	output.brief = briefText
 	brief := parseVLANBrief(briefText)
 	out := make([]model.VLANInfo, 0, len(brief))
 	for _, row := range brief {
@@ -163,12 +184,13 @@ func (r *Reader) GetVLANs(ctx context.Context) ([]model.VLANInfo, error) {
 			return vlanHeaderRE.MatchString(text) && hasTable(text)
 		})
 		if err != nil {
-			return nil, err
+			return nil, output, err
 		}
+		output.pages = append(output.pages, vlanPage{row.vlan, detailText})
 		name := row.name
 		out = append(out, parseVLANDetail(detailText, &name))
 	}
-	return out, nil
+	return out, output, nil
 }
 
 // GetPVIDs returns the configured PVID of each physical port, with one command.

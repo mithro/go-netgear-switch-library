@@ -562,7 +562,7 @@ func TestWriterSetVLANMembershipRejectedBodyCommandUnwinds(t *testing.T) {
 func vlan90ExistsSteps() []queuedStep {
 	return []queuedStep{
 		ok(vlanBriefFixture([2]string{"90", "iot"})),
-		ok(vlanDetailFixture(90, "iot")),
+		ok(vlanDetailFixture(90, "iot", vlanDetailRow(5, "Exclude", "Autodetect", "Untagged"))),
 	}
 }
 

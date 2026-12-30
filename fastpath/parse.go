@@ -707,6 +707,56 @@ func parseVLANDetail(text string, name *string) model.VLANInfo {
 	}
 }
 
+// vlansInUseLabel is a line above the VLAN list of the M4300s and the S3300.
+const vlansInUseLabel = "VLAN Entries Currently in Use"
+
+// checkVLANCount returns an error if the VLAN list names another number of VLANs
+// than its "in Use" line. Without that line there is nothing to compare. Python
+// has no counterpart.
+func checkVLANCount(brief string) error {
+	inUse, ok := labelledValues(brief)[vlansInUseLabel]
+	if !ok {
+		return nil
+	}
+	vlans := map[int]bool{}
+	for _, row := range parseVLANBrief(brief) {
+		vlans[row.vlan] = true
+	}
+	if inUse != strconv.Itoa(len(vlans)) {
+		return errCliCommand("the VLAN list has %d VLANs, but its in-use line says %q", len(vlans), inUse)
+	}
+	return nil
+}
+
+// taggedInVLAN returns whether port is tagged on the page of "show vlan <vlan>",
+// now or as configured. Unlike parseVLANDetail, which skips what it does not
+// understand, it returns an error for anything but the captured format. Python has
+// no counterpart.
+func taggedInVLAN(text string, vlan, port int) (bool, error) {
+	ids := vlanHeaderRE.FindAllStringSubmatch(text, -1)
+	if len(ids) != 1 || ids[0][1] != strconv.Itoa(vlan) {
+		return false, errCliCommand("the answer for VLAN %d is not the page of that VLAN", vlan)
+	}
+	var found [][]string
+	for _, cells := range iterTableRows(text, "") {
+		if p, ok := physPort(cells[vlanDIface]); ok && p == port {
+			found = append(found, cells)
+		}
+	}
+	if len(found) != 1 {
+		return false, errCliCommand("port %d has %d rows on the page of VLAN %d, not 1", port, len(found), vlan)
+	}
+	cells := found[0]
+	if len(cells) != vlanDTagging+1 ||
+		!slices.Contains([]string{"Include", "Exclude"}, cells[vlanDCurrent]) ||
+		!slices.Contains([]string{"Include", "Exclude", "Autodetect"}, cells[vlanDConfigured]) ||
+		!slices.Contains([]string{"Tagged", "Untagged"}, cells[vlanDTagging]) {
+		return false, errCliCommand("the row of port %d on the page of VLAN %d is not understood: %q", port, vlan, cells)
+	}
+	member := cells[vlanDCurrent] == "Include" || cells[vlanDConfigured] == "Include"
+	return member && cells[vlanDTagging] == "Tagged", nil
+}
+
 // Column indices for parsePVIDs, mirroring Python's
 // _PVID_IFACE/_PVID_CONFIGURED (parse.py:373): header is "Interface | Port
 // VLAN ID Configured | Current | Acceptable Frame Types | Ingress

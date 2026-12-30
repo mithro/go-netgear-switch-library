@@ -413,6 +413,16 @@ Python main (`8128311`) does not have this.
      ones. A general port with filtering turned on is therefore refused too.
    - On the S3300 the column is Disable for all 52 ports, also for the uplinks, whose
      mode was never read. So every port that is tagged in a VLAN is refused there.
+   - Output that could hide a tagged VLAN is refused as well, with
+     `ErrCliCommandRejected`: every `show vlan <id>` page must be of the VLAN asked
+     for and have exactly one row for the port, with only the captured words, and the
+     list must have as many VLANs as its "VLAN Entries Currently in Use" line says.
+     Only the guard checks this; reading VLANs skips such rows, as in Python.
+     Without that line the number is not compared. All three captures have it, but
+     Python's fake does not print it.
+   - ASSUMED: that the S3300 lists every port on each `show vlan <id>` page, as the
+     M4300s and the GSM7252PS do. No such page of an S3300 was saved. If it leaves
+     ports out, writes to those ports need force.
    - Measured over SNMP, on both M4300s: in general mode the general lists decide
      the membership. ASSUMED: that the CLI command has the same effect, and has it on
      the S3300 too.
@@ -428,7 +438,9 @@ Python main (`8128311`) does not have this.
      write one VLAN's members and send no mode. NSDP models have no such modes, and
      the GSM7252PS has none either.
 2. **The fake's `show vlan port all` has ingress filtering on for access and trunk
-   ports**, as captured. Python's prints Disable for every port.
+   ports**, as captured. Python's prints Disable for every port. Its `show vlan`
+   starts with the captured "Maximum VLAN Entries" and "VLAN Entries Currently in
+   Use" lines on those models; Python's has only the table.
 
 ## Saving the configuration (December 2026)
 
