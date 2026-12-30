@@ -374,8 +374,8 @@ Each is a bug Python main still has; the file and line are at `2b56b7d`.
 10. **An interrupted write is cleaned up** (`cmd/gngsw/write.go` interruptible,
     `cmd/gngsw-mcp/shutdown.go`): the first Ctrl-C or SIGTERM cancels the write
     and lets the library clean up, and the second kills. What is put back is up
-    to the operation: a PoE cycle over SNMP turns the port back on, and a
-    certificate copy turns HTTPS back on. After a signal, or when its client
+    to the operation: a PoE cycle over SNMP, or over HTTP on the GS728TPP, puts
+    the port back as it was, and a certificate copy turns HTTPS back on. After a signal, or when its client
     hangs up, the MCP server lets a write finish for 5 s, then cancels it and
     waits up to 75 s. Python
     installs no handler for either command (`cli/main.py:1112`,
