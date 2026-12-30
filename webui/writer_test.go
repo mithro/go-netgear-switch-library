@@ -567,8 +567,9 @@ func TestRebootRequiresForce(t *testing.T) {
 func TestRebootPostsFormWithForce(t *testing.T) {
 	sess := newWriterFakeSession(true)
 	w := mustNewWriter(t, sess, "gs305ep")
-	if err := w.Reboot(context.Background(), true); err != nil {
-		t.Fatalf("Reboot(force=true) error = %v", err)
+	err := w.Reboot(context.Background(), true)
+	if !errors.Is(err, model.ErrHTTPUnexpectedPage) || !strings.Contains(err.Error(), "it may be rebooting") || !strings.Contains(err.Error(), `answered "OK"`) {
+		t.Fatalf("Reboot(force=true) error = %v, want an unknown outcome and the reply", err)
 	}
 	last := sess.posts[len(sess.posts)-1]
 	want := map[string]string{"hash": "h"}

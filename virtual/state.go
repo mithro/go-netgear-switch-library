@@ -541,8 +541,13 @@ type State struct {
 	// to set it.
 	PDUEgressWrites map[int]bool
 
-	// Reboots counts the `reload` commands received. The fake does not restart.
+	// Reboots counts the reboots that were asked for and confirmed, over the
+	// command line or the web page. The fake does not restart: its configuration
+	// stays as it was, saved or not.
 	Reboots int
+	// Reload is how the command line answers "reload". The zero value is a
+	// switch that asks and reboots.
+	Reload ReloadSim
 
 	// mu has no Python equivalent: the pin's VirtualSwitchState is only ever
 	// touched from one goroutine-equivalent (a single asyncio event loop), so
@@ -709,6 +714,7 @@ func (s *State) Snapshot() *State {
 		SwitchportGeneralTagged:   cloneIntIntBoolMap(s.SwitchportGeneralTagged),
 		PDUEgressWrites:           cloneIntBoolMap(s.PDUEgressWrites),
 		Reboots:                   s.Reboots,
+		Reload:                    s.Reload,
 		mu:                        s.mu, // same lock object, not a fresh one -- see Restore's own note.
 	}
 	return cp
@@ -767,6 +773,7 @@ func (s *State) Restore(snap *State) {
 	s.SwitchportGeneralTagged = snap.SwitchportGeneralTagged
 	s.PDUEgressWrites = snap.PDUEgressWrites
 	s.Reboots = snap.Reboots
+	s.Reload = snap.Reload
 	// mu: deliberately not assigned -- see the doc comment above.
 }
 

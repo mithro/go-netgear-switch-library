@@ -51,6 +51,7 @@ import (
 	"io"
 	"regexp"
 	"strings"
+	"sync/atomic"
 )
 
 // --- Sentinels (transport dossier §1.1, quoted/ported verbatim) -----------
@@ -104,7 +105,9 @@ var rejectionRE = regexp.MustCompile(`(?im)^\s*(?:%|command not found|invalid in
 
 // ErrCliTransport is wrapped by failures to connect or log in, by commands that
 // could not be sent, by reads that fail or time out, and by a stream that ends
-// without a CLI prompt. Match it with errors.Is. The session is unusable
+// without a CLI prompt. Unless the error also wraps [ErrNotSent], a command that
+// was sent may have been carried out: after a reload, the switch may be
+// rebooting. Match it with errors.Is. The session is unusable
 // afterwards and should be closed.
 var ErrCliTransport = errors.New("fastpath: cli transport error")
 
@@ -114,13 +117,14 @@ var ErrCliTransport = errors.New("fastpath: cli transport error")
 // then.
 //
 // An implementation of [Session] that refuses a command must return it, because
-// [Writer.Reboot] takes any other [ErrCliTransport] for the reboot.
+// any other [ErrCliTransport] means that the command may have been carried out.
 var ErrNotSent = fmt.Errorf("%w: command not sent", ErrCliTransport)
 
 // ErrCliCommandRejected is wrapped when the switch refuses a command: a
 // configuration command that is answered with any output at all, since an
 // accepted one prints nothing; a "show" command whose output is not what was
-// expected; or a file copy without a success message. The error text contains
+// expected; a file copy without a success message; or a reload that did not
+// reboot the switch. The error text contains
 // the command and the switch's answer.
 //
 // It is also wrapped when this package refuses a command before sending it: for
@@ -160,6 +164,18 @@ type Session interface {
 	// follows once the prompt appears (M4300).
 	RunWriteMemory(ctx context.Context, command string, prestuff bool) (string, error)
 
+	// RunReload sends command, normally "reload", once, to reboot the switch
+	// without saving its configuration. It answers "y" to the questions known to
+	// ask for the reboot, "n" to an offer to save, and nothing to any other. It
+	// returns nil only if that "y" was sent and the switch closed the
+	// connection.
+	//
+	// If the switch gave a new prompt or asked something else before the "y", it
+	// has not rebooted and the error wraps [ErrCliCommandRejected]. If the outcome is
+	// not known, the error wraps [ErrCliTransport] but not [ErrNotSent]. Close
+	// the session afterwards in every case.
+	RunReload(ctx context.Context, command string) error
+
 	// Close ends the session and releases the connection.
 	Close() error
 }
@@ -171,6 +187,10 @@ type Session interface {
 // Read should block for a bounded time only, because [ShellDriver] cannot
 // interrupt it. A read of 0 bytes with a nil error or io.EOF means that no more
 // output is coming; 0 bytes with any other error is reported as a failure.
+//
+// io.EOF says that the connection has closed, which is how [Session].RunReload
+// recognises a reboot. A read that timed out must not return it, but an error
+// wrapping os.ErrDeadlineExceeded.
 type Transport interface {
 	io.ReadWriteCloser
 }
@@ -185,7 +205,9 @@ type ShellDriverConfig struct {
 	// EnablePassword is sent if EnableCmd prompts for a password. Empty sends
 	// an empty line; the login password is not used in its place.
 	EnablePassword string
-	// Newline ends each line sent to the switch. Empty means "\r\n".
+	// Newline ends each line sent to the switch. Empty means "\r\n", or "\r" on
+	// a transport from [NewSerialTransport], where the switch could take an LF
+	// for a second Enter.
 	Newline string
 }
 
@@ -199,6 +221,9 @@ type ShellDriver struct {
 	// waiting is true from sending a command until its prompt is seen. If
 	// that never happens, later output could belong to the old command.
 	waiting bool
+	// closed is set by Close, which may come while a command is running. What
+	// Read then returns is no sign of what the switch did.
+	closed atomic.Bool
 }
 
 // NewShellDriver returns a ShellDriver over a transport that has already logged
@@ -214,6 +239,11 @@ func NewShellDriver(transport Transport, cfg ShellDriverConfig) *ShellDriver {
 	}
 	if cfg.Newline == "" {
 		cfg.Newline = "\r\n"
+		if _, ok := transport.(*serialTransport); ok {
+			// Each command would get two prompts, and the second would pass for
+			// the answer to the next one.
+			cfg.Newline = "\r"
+		}
 	}
 	return &ShellDriver{transport: transport, cfg: cfg}
 }
@@ -349,7 +379,8 @@ func (d *ShellDriver) Run(ctx context.Context, command string) (string, error) {
 
 // RunSCPCopy implements [Session]. The host key of the SCP server is always
 // accepted. Each read is bounded by the transport's timeout, so a transfer that
-// prints nothing for longer than that fails.
+// prints nothing for longer than that fails. So does one that reports success
+// and then gives no prompt in that time.
 //
 // If the prompt returns without a success message, the error wraps
 // [ErrCliCommandRejected] and quotes the switch. If the session ends first, it
@@ -489,6 +520,7 @@ func (d *ShellDriver) RunWriteMemory(ctx context.Context, command string, prestu
 // Close closes the underlying transport and returns its error. It sends no
 // logout command.
 func (d *ShellDriver) Close() error {
+	d.closed.Store(true)
 	return d.transport.Close()
 }
 

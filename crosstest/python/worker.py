@@ -140,6 +140,11 @@ def start(req: dict[str, Any]) -> dict[str, Any]:
         )
     else:
         listener = VirtualSshFace if backend is Backend.SSH else VirtualTelnetFace
+        if "unsaved" in req:  # for the reload dialogue
+            state.mark_saved()
+            if req["unsaved"]:
+                state.hostname = "unsaved"
+            assert state.unsaved_changes == req["unsaved"]
         face = listener(
             state,
             cli_spec(model),
@@ -198,11 +203,14 @@ def connection(req: dict[str, Any], model: Any) -> Any:
     from netgear_switch.transport.cli.telnet import TelnetCliTransport
 
     host, spec = req["host"], cli_spec(model)
+    limit = {"timeout": req["cli_timeout"]} if "cli_timeout" in req else {}
     if host not in CONNECTIONS:
         CONNECTIONS[host] = (
-            SshCliTransport(host, "admin", req["password"], spec)
+            SshCliTransport(host, "admin", req["password"], spec, **limit)
             if req["backend"] == "ssh"
-            else TelnetCliTransport(host, "admin", req["password"], spec, port=spec.telnet_port)
+            else TelnetCliTransport(
+                host, "admin", req["password"], spec, port=spec.telnet_port, **limit
+            )
         )
     return Kept(CONNECTIONS[host])
 
@@ -234,6 +242,15 @@ def build_switch(req: dict[str, Any], cleanup: list[Any]) -> SyncSwitch:
     return sw
 
 
+def run_op(sw: SyncSwitch, req: dict[str, Any], op: str, args: dict[str, Any]) -> Any:
+    if op == "reboot":  # the facade has none, only its writers do
+        try:
+            return sw._writer_for(Backend(req["backend"])).reboot(force=True)
+        finally:
+            hangup(req)
+    return getattr(sw, op)(**args)
+
+
 def lib(req: dict[str, Any]) -> dict[str, Any]:
     """Run one facade operation and report its value or the class it raised."""
     op, args = req["op"], dict(req.get("args") or {})
@@ -246,7 +263,7 @@ def lib(req: dict[str, Any]) -> dict[str, Any]:
         args["timeouts"] = PoeCycleTimeouts(**req["timeouts"])
     cleanup: list[Any] = []
     try:
-        value = getattr(build_switch(req, cleanup), op)(**args)
+        value = run_op(build_switch(req, cleanup), req, op, args)
     except Exception as exc:  # noqa: BLE001 -- the error is the result
         hangup(req)
         return {"class": type(exc).__name__, "text": str(exc)}

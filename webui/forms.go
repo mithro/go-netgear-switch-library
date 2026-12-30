@@ -113,6 +113,8 @@ func VlanDeleteForm(vlan, checkboxIndex int, csrfHash string) map[string]string 
 }
 
 // RebootForm returns the gs305ep and gs105pe request that reboots the switch.
+// ASSUMED: the page was never captured. netgear-smp-reboot (rcfiles), written for
+// the GS105PE, also posts the page's confirmation checkbox, CBox=1.
 func RebootForm(csrfHash string) map[string]string {
 	return map[string]string{"hash": csrfHash}
 }

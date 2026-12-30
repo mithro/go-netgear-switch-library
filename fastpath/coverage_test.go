@@ -9,6 +9,7 @@ import (
 	"errors"
 	"io"
 	"net"
+	"os"
 	"testing"
 	"time"
 )
@@ -188,10 +189,10 @@ func TestSerialTransport_WriteReadCloseViaFakePort(t *testing.T) {
 		t.Fatalf("fake port did not receive the write: %v", port.writes)
 	}
 
-	// A timed-out read (fake returns (0,nil)) surfaces as (0, nil) pre-Close.
+	// The fake's (0, nil) is a read that timed out.
 	buf := make([]byte, 8)
-	if rn, rerr := tr.Read(buf); rn != 0 || rerr != nil {
-		t.Fatalf("pre-Close Read: want (0,nil), got (%d,%v)", rn, rerr)
+	if rn, rerr := tr.Read(buf); rn != 0 || !errors.Is(rerr, os.ErrDeadlineExceeded) {
+		t.Fatalf("pre-Close Read: want a timeout, got (%d,%v)", rn, rerr)
 	}
 
 	if err := tr.Close(); err != nil {

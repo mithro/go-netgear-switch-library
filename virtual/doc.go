@@ -149,8 +149,11 @@
 // The fake is the management interface only. It forwards no traffic, learns no
 // addresses, and its counters stand still. It serves the pages, commands and
 // OIDs this library uses; other paths answer 404 and other commands are
-// rejected. Writing "reload" on the command line only adds to State.Reboots. An
-// SCP copy command is refused while HTTPS is on; otherwise it is recorded in
+// rejected. A reboot, by "reload" on the command line or on the web page of a
+// gs305ep or gs105pe, only adds to State.Reboots, and "reload" ends the session.
+// No switch's words for either were captured: see ReloadSim, which can also make
+// the fake refuse, ask something else, stay up or answer slowly. ConsoleFace is
+// the command line on a serial console. An SCP copy command is refused while HTTPS is on; otherwise it is recorded in
 // State.ScpCertDeploy and nothing is fetched. A configuration save over SNMP
 // takes about as long as on the real switch. It matters only to State.Unsaved:
 // nothing brings the saved configuration back. The idle timeout of web sessions
