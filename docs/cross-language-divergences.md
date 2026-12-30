@@ -883,13 +883,15 @@ both M4300s. Python has none of them. The evidence is KEYS-1 in
 [hardware-findings.md](hardware-findings.md): the commands are from manuals, and neither
 library has run them on a switch. To have the same, Python would need:
 
-- "Keys Present" from the SSH page and from `show ip ssh`, where an empty value means no
-  key and a missing line or another word is an error;
+- "Keys Present" from the SSH page and from `show ip ssh`, where "None" means no key, an
+  empty value that it is not known, and a missing line or another word is an error;
 - to refuse both changes while SSH is on, and so over SSH;
 - to refuse to replace a key, since the switch shows nothing that could prove it: delete
   first, which always needs force, then generate;
-- to refuse to generate one on a stack without force;
-- to send the command once, wait with a limit, and then say that the outcome is not known.
+- to refuse to generate one without force on a stack, or if the keys are not known;
+- to refuse to turn SSH on while a key is being generated;
+- to send the command once, wait with a limit, and then say that the outcome is not known;
+- to say after each command that SSH is off, which keys were last read, and what to do.
 
 Neither library can log in with a key or store a user's key on a switch. No supported
 switch is known to accept one.

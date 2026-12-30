@@ -1793,7 +1793,8 @@ func ParseServicePage(htmlStr, service string) (model.ServiceStatus, error) {
 const xuiSSHKeysPresent = "1_7_1"
 
 // ParseSSHHostKeyStatus parses the SSH page of a gsm7252ps or M4300. A page without
-// "Keys Present", or with a word that is not known, is an error.
+// "Keys Present", or with a word that is not known, is an error. Without a word Present is
+// nil.
 func ParseSSHHostKeyStatus(htmlStr string) (model.SSHHostKeyStatus, error) {
 	service, err := ParseServicePage(htmlStr, "ssh")
 	if err != nil {
@@ -1804,7 +1805,7 @@ func ParseSSHHostKeyStatus(htmlStr string) (model.SSHHostKeyStatus, error) {
 		return model.SSHHostKeyStatus{}, errUnexpectedPage("ssh configuration page: no field \"Keys Present\" (v_%s)", xuiSSHKeysPresent)
 	}
 	present, ok := model.ParseSSHKeyTypes(word)
-	if !ok {
+	if !ok && word != "" { // without a word it is not known
 		return model.SSHHostKeyStatus{}, errUnexpectedPage("ssh configuration page: \"Keys Present\" is %q, which this library does not know", word)
 	}
 	return model.SSHHostKeyStatus{SSHEnabled: service.Enabled, Present: present}, nil

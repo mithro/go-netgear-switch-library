@@ -44,10 +44,11 @@ func ParseSSHKeyTypes(word string) (types []SSHKeyType, ok bool) {
 type SSHHostKeyStatus struct {
 	// SSHEnabled is whether the SSH server is on.
 	SSHEnabled bool `json:"ssh_enabled"`
-	// Present are the types of which the switch has a key. It is empty if there is none.
+	// Present are the types of which the switch has a key. It is empty if the switch says
+	// that there is none, and nil if it shows the line without a word.
 	Present []SSHKeyType `json:"present"`
 	// Generating are the types of which it is making a key right now, or nil if it does
-	// not say, as on the web page.
+	// not say, as on the web page and on a line without a word.
 	Generating []SSHKeyType `json:"generating"`
 }
 

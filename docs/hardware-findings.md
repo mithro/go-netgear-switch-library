@@ -345,7 +345,7 @@ community.netgear.com, which does not let programs read its pages.
 | Web page: "Keys Present", field `1_7_1` | captured on a GSM7252PS and an M4300-24X, both "Both" |
 | its words DSA, RSA, Both, None | in the script of the M4300's page |
 | `show ip ssh`: "Keys Present", "Key Generation In Progress", "SSH Sessions Currently Active" | both manuals; the kept lines of our captures do not have them |
-| "Keys Present" is empty if there is none | excerpt, an M4100 |
+| "Keys Present" is empty if there is none | excerpt, an M4100. So the library takes an empty line for "not known", and only the word None for none |
 | Size and fingerprint | on no page or command that was found; only by connecting, see PRESENTED-1 |
 | Over SNMP | not on any switch that was looked at. NETGEAR's MIB has objects below `1.3.6.1.4.1.4526.10.11.2` (6 keys present, 7 being generated, 8 and 9 generate or delete) |
 
@@ -369,6 +369,13 @@ known, so it is refused.
   SSH host keys on a stack could make it unstable, up to a traffic storm that made the
   switch unreachable. Which versions have the fault is not said; ours have 12.0.13.8 and
   12.0.19.15. With more than one unit in `show port all` the library wants force.
+- **Questions:** Dell's switches with related firmware ask whether to overwrite a key.
+  NETGEAR's manuals show no question. The library answers none and sends nothing more on
+  that session. But it ends each line with CR LF, and a switch that takes the LF for
+  another Enter could take it for an answer. On a serial console the question stays open,
+  and the next Enter could answer it.
+- **Answers:** text that is no known refusal does not end the wait for the key, since it
+  may only say that the work began. It is passed on as a warning.
 - **NOT KNOWN:** whether a new key has to be saved with the configuration (the manuals
   speak of key files, and do not say), how long it takes, and whether the switch asks
   anything.

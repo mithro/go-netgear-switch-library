@@ -45,7 +45,8 @@ func registerHostKeyTools(s *mcp.Server, env EnvFunc) {
 			})
 	}
 	register("generate_ssh_host_key", "Make the switch generate an SSH host key, and wait up to 2 minutes until it names it. It does not replace a key "+
-		"of that type: delete that first. Refused without force=true on a stack of several switches: NETGEAR says that before the M4300 firmware "+
+		"of that type: delete that first. Refused without force=true if the switch does not say whether it has a key, as one could be replaced, and on a "+
+		"stack of several switches: NETGEAR says that before the M4300 firmware "+
 		"12.0.19.24 this could make the switch unreachable. The new key is another identity, so known_hosts files and pins stop fitting; the "+
 		"switch does not show its fingerprint, and one read over an untrusted network proves nothing. ",
 		(*netgearswitch.Switch).GenerateSSHHostKey)

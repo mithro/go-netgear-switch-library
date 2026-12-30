@@ -36,7 +36,8 @@ not replaced.
 Users report that an RSA key generated so has 1024 bits. That is the least that this
 program and OpenSSH accept. Neither logs in to a switch that has only a DSA key.
 
-On a stack of several switches it refuses without --force (exit code 4): NETGEAR says
+It refuses without --force (exit code 4) if the switch does not say whether it has a key,
+since a key of the same type would be replaced, and on a stack of several switches: NETGEAR says
 that before the M4300 firmware 12.0.19.24 this could make a stack unstable and the
 switch unreachable. It counts the units in the names of the ports.
 
@@ -45,7 +46,7 @@ a network you trust, and only then put it into known_hosts and the inventory.`
 
 const deleteHostKeyHelp = `Delete the switch's SSH host key of the type rsa or dsa. It always needs --force
 (otherwise exit code 4): the key cannot be brought back, and without any key nobody can
-log in over SSH.`
+log in over SSH. If the switch does not say whether it has a key, nothing is sent.`
 
 func newHostKeyStatusCmd(cc *cmdContext) *cobra.Command {
 	return &cobra.Command{
@@ -71,7 +72,7 @@ func newHostKeyCmd(cc *cmdContext, generate bool) *cobra.Command {
 		verb, help, change = "generate", generateHostKeyHelp, (*netgearswitch.Switch).GenerateSSHHostKey
 		warning = "WARNING: on a stack of several M4300 with firmware before 12.0.19.24 this can make the switch unreachable."
 	}
-	warning += " Telnet sends the password unencrypted, and the switch cannot be reached over SSH until that is turned on again."
+	warning += " The switch cannot be reached over SSH until that is turned on again."
 
 	cmd := &cobra.Command{
 		Use:   verb + "-ssh-host-key rsa|dsa",
@@ -90,6 +91,7 @@ func newHostKeyCmd(cc *cmdContext, generate bool) *cobra.Command {
 			return cc.libraryError(err)
 		}
 		defer cc.closeSwitch(sw)
+		cc.warnOfTelnet(sw)
 		approved, code, err := safety.Approve(cc.streams(), safety.WriteRequest{
 			DryRun:      wf.dryRun,
 			AssumeYes:   wf.yes,
@@ -124,6 +126,15 @@ func newHostKeyCmd(cc *cmdContext, generate bool) *cobra.Command {
 		return nil
 	}
 	return cmd
+}
+
+// warnOfTelnet says that telnet does not encrypt the password, unless the warning about
+// pins has just said it.
+func (cc *cmdContext) warnOfTelnet(sw *netgearswitch.Switch) {
+	backend, err := sw.ResolveBackend()
+	if err == nil && backend == model.BackendTelnet && sw.PinWarning(backend) == "" {
+		say(cc.app.Stderr, "warning: ", "telnet sends the password unencrypted")
+	}
 }
 
 // interruptedHostKey is the error of a command that ended well although it was

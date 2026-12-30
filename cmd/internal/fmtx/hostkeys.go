@@ -16,7 +16,11 @@ func HostKeyStatusText(s model.SSHHostKeyStatus) string {
 	if s.Generating != nil {
 		generating = keyTypes(s.Generating)
 	}
-	return fmt.Sprintf("SSH: %s\nhost keys: %s\nbeing generated: %s", ssh, keyTypes(s.Present), generating)
+	present := keyTypes(s.Present)
+	if s.Present == nil {
+		present = "not known: the switch shows an empty line, which may mean none"
+	}
+	return fmt.Sprintf("SSH: %s\nhost keys: %s\nbeing generated: %s", ssh, present, generating)
 }
 
 // HostKeyResultText returns r as text for people: the state, then the warnings.

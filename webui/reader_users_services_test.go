@@ -171,6 +171,9 @@ func TestReaderGetSSHHostKeyStatus(t *testing.T) {
 			t.Errorf("%s: %+v, %v", tc.new, got, err)
 		}
 	}
+	if got, err := webui.ParseSSHHostKeyStatus(strings.ReplaceAll(page, "Both", "")); err != nil || got.Present != nil || !got.SSHEnabled {
+		t.Errorf("without a word: %+v, %v, want keys that are not known", got, err)
+	}
 	if _, err := webui.ParseSSHHostKeyStatus("<html></html>"); err == nil {
 		t.Error("an empty page is no error")
 	}

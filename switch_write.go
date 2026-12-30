@@ -463,8 +463,9 @@ func (s *Switch) SetService(ctx context.Context, service Service, on bool, o Wri
 //
 // It does not replace a key: with one of that type the error wraps
 // [fastpath.ErrNothingChanged]. Call [Switch.DeleteSSHHostKey] first; between the two the
-// switch has no such key. It needs Force only if the switch is a stack of several units, or
-// if that cannot be read, see [fastpath.Writer.GenerateSSHHostKey].
+// switch has no such key. It needs Force only if the switch does not say whether it has a
+// key, since one could be replaced, if it is a stack of several units, or if that cannot be
+// read, see [fastpath.Writer.GenerateSSHHostKey].
 //
 // The new key is another identity: everybody's known_hosts and the fingerprints of
 // [WithSSHHostKey] no longer fit. Nothing the switch says shows the new fingerprint, so
@@ -474,7 +475,7 @@ func (s *Switch) GenerateSSHHostKey(ctx context.Context, t SSHKeyType, o Write) 
 }
 
 // DeleteSSHHostKey deletes the switch's SSH host key of type t. If there is none, nothing
-// is sent. It always needs Force: the key cannot be brought back, and without any key
+// is sent, nor if the switch does not say whether there is one. It always needs Force: the key cannot be brought back, and without any key
 // nobody can log in over SSH. The rest of what [Switch.GenerateSSHHostKey] says about
 // backends, SSH and the source of the command holds here too.
 func (s *Switch) DeleteSSHHostKey(ctx context.Context, t SSHKeyType, o Write) (SSHHostKeyResult, error) {
