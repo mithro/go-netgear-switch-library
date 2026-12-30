@@ -251,7 +251,8 @@ Each is a bug Python main still has; the file and line are at `2b56b7d`.
 1. **The SNMP community prompt follows `--backend`**
    (`cmd/internal/resolve/resolve.go` usesSNMP): Python asks for a community
    whenever the model has SNMP, even with `--backend http`
-   (`cli/resolve.py:115`, `:166`).
+   (`cli/resolve.py:115`, `:166`). Both ask for `identify`, which always uses
+   SNMP.
 2. **Command-line operations on one Switch are queued** (`backend_cli.go`
    runCLI): Python lets two threads write to one shell at once
    (`transport/cli/session.py:136`). Go also leaves a configuration mode when
@@ -260,10 +261,12 @@ Each is a bug Python main still has; the file and line are at `2b56b7d`.
    read is repeated once on a new session. A write is never repeated; its error
    says the outcome is unknown. Python keeps the dead session for good
    (`sync_api.py:111` _LazyCliSession), and its close() leaves it open.
-   A call that Close cuts short fails and opens no other session.
+   A call that Close cuts short fails and opens no other session. A write
+   cancelled once under way says that the change may have been made.
 4. **A failed certificate copy does not leave HTTPS off**
    (`fastpath/cert_scp.go`): Go turns it back on, reads `show ip http` to check,
-   and otherwise returns an `HTTPSOffError`. Python stops with HTTPS off
+   and otherwise returns an `HTTPSOffError`. The error names the files that were
+   copied, and hides a password in the SCP source. Python stops with HTTPS off
    (`cli_write.py:131`). A copy also needs the switch's success message, and a
    rejected `write memory` is an error; Python accepts a bare prompt for both
    (`transport/cli/session.py:192`, `:200`).
@@ -275,7 +278,9 @@ Each is a bug Python main still has; the file and line are at `2b56b7d`.
    line break in a VLAN name runs whatever follows it.
 6. **A refused read is an error** (`fastpath/reader.go` show): Python parses
    the refusal as an empty table, or as all-unknown values (`cli_read.py:62` to
-   `:130`, `:165`).
+   `:130`, `:165`). MAC, LLDP, sensor, user and syslog tables may be empty, and
+   no capture shows what is printed then, so there only the refusals in
+   `rejectionRE` are errors.
 7. **Power-cycling PoE on an empty port succeeds** (`fastpath/writer.go`
    CyclePoE): Go uses the rule the SNMP and HTTP backends already use in both
    libraries. Python's command-line backend waits for power that cannot come and
@@ -290,7 +295,10 @@ Each is a bug Python main still has; the file and line are at `2b56b7d`.
    library does.
 10. **An interrupted write is cleaned up** (`cmd/gngsw/write.go` interruptible,
     `cmd/gngsw-mcp/shutdown.go`): the first Ctrl-C or SIGTERM cancels the write
-    and lets the library put things back, and the second kills. The MCP server
-    lets a write finish for 5 s, then cancels it and waits up to 75 s. Python
+    and lets the library clean up, and the second kills. What is put back is up
+    to the operation: a PoE cycle over SNMP turns the port back on, and a
+    certificate copy turns HTTPS back on. After a signal, or when its client
+    hangs up, the MCP server lets a write finish for 5 s, then cancels it and
+    waits up to 75 s. Python
     installs no handler for either command (`cli/main.py:1112`,
     `mcp/server.py:1022`), so a signal can leave a PoE port off.

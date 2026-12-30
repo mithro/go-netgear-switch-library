@@ -294,8 +294,8 @@ func TestCLISessionClosedBetweenCommandsIsLost(t *testing.T) {
 		if _, err := l.Run(context.Background(), "hostname x"); !errors.Is(err, errRetiredSession) {
 			t.Errorf("Run after Close = %v, want errRetiredSession", err)
 		}
-		if lost, again := l.lostSession(); lost != sent || again {
-			t.Errorf("with a command sent %v: lost %v, replaceable %v; want %v, false", sent, lost, again, sent)
+		if _, again, lostErr := l.outcome(); (lostErr != nil) != sent || again {
+			t.Errorf("with a command sent %v: lost %v, replaceable %v; want lost %v, false", sent, lostErr, again, sent)
 		}
 	}
 }

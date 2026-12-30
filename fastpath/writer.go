@@ -1344,7 +1344,7 @@ func (w *Writer) Reboot(ctx context.Context, force bool) error {
 		return fmt.Errorf("the switch was not rebooted: %w", err)
 	}
 	_, err := w.session.RunWriteMemory(ctx, w.spec.ReloadCmd, true)
-	if errors.Is(err, ErrCliTransport) && !errors.Is(err, errNotSent) {
+	if errors.Is(err, ErrCliTransport) && !errors.Is(err, ErrNotSent) {
 		return nil
 	}
 	return err

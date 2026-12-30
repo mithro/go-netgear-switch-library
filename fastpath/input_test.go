@@ -46,7 +46,7 @@ func TestCallerTextCannotCarryACommand(t *testing.T) {
 		}, word},
 		"SCP directory": {func(w *Writer, s string) error {
 			return DeployCertificateSCP(ctx, w.session, w.model, "u@h", "pw", s, "b", false)
-		}, word},
+		}, map[string]string{"space": "/a b", "quote": "/a'b"}},
 		"SCP file prefix": {func(w *Writer, s string) error {
 			return DeployCertificateSCP(ctx, w.session, w.model, "u@h", "pw", "/d", s, false)
 		}, word},
@@ -134,5 +134,34 @@ func TestLineBreakInAPasswordIsRefused(t *testing.T) {
 	}
 	if sent := strings.Join(append(enable.writesSnapshot(), copying.writesSnapshot()...), ""); strings.Contains(sent, "reload") {
 		t.Errorf("sent %q", sent)
+	}
+}
+
+func TestPasswordInTheSCPSourceIsNotShown(t *testing.T) {
+	ctx := context.Background()
+	m := mustGetModel(t, "gsm7252ps")
+	const command = "copy scp://user:hun@ter2@host/b nvram:sslpem-server"
+	deploy := func(source string) error {
+		return DeployCertificateSCP(ctx, newHTTPSSession(), m, source, "pw", "/d", "b", false)
+	}
+	drive := func(command, answer string) error {
+		_, err := NewShellDriver(&fakeTransport{pending: []byte(answer)}, ShellDriverConfig{}).RunSCPCopy(ctx, command, "pw")
+		return err
+	}
+	for name, err := range map[string]error{
+		"space":           deploy("user:hunter2 x@host"),
+		"question mark":   deploy("user:hunter2?@host"),
+		"prompt":          deploy("user:hunter2(x)#@host"),
+		"command refused": drive(command+"?", ""),
+		"switch's words":  drive("copy scp://user:hunter2password:@host/b x", ""),
+		"copy failed":     drive(command, command+"\r\nscp://user:hun@ter2@host/b: transfer failed\r\n(SW) #"),
+		"session died":    drive(command, command),
+	} {
+		if err == nil || strings.Contains(err.Error(), "ter2") {
+			t.Errorf("%s: %v, want an error without the password", name, err)
+		}
+	}
+	if got := HideSCPPassword("copy scp://user@host:22/b x"); got != "copy scp://user@host:22/b x" {
+		t.Errorf("HideSCPPassword changed a source without a password: %q", got)
 	}
 }

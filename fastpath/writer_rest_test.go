@@ -1266,7 +1266,7 @@ func TestWriterRebootIsNotReportedWhenReloadWasNotSent(t *testing.T) {
 		return "", fmt.Errorf("%w: connection refused", ErrCliTransport)
 	}}
 	unreachable.runWriteMemFn = func(string, bool) (string, error) { return unreachable.runFn("") }
-	unsent := &restSession{runWriteMemFn: func(string, bool) (string, error) { return "", errNotSent }}
+	unsent := &restSession{runWriteMemFn: func(string, bool) (string, error) { return "", ErrNotSent }}
 	for name, sess := range map[string]*restSession{"unreachable": unreachable, "write failed": unsent} {
 		w := mustNewWriter(t, sess, mustGetModel(t, "gsm7252ps"))
 		if err := w.Reboot(context.Background(), true); !errors.Is(err, ErrCliTransport) {
@@ -1443,5 +1443,84 @@ func TestRefusalsAreWordedForGo(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("error %v does not say %q", err, want)
 		}
+	}
+}
+
+// obedientSession refuses commands once ctx is done, as ShellDriver does.
+type obedientSession struct{ *restSession }
+
+func (s obedientSession) Run(ctx context.Context, command string) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	if _, limited := ctx.Deadline(); command == scpHTTPSOnCmd && !limited {
+		return "", errors.New("turning HTTPS on has no time limit")
+	}
+	return s.restSession.Run(ctx, command)
+}
+
+func (s obedientSession) RunWriteMemory(ctx context.Context, command string, prestuff bool) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	return s.restSession.RunWriteMemory(ctx, command, prestuff)
+}
+
+// The caller cancels during the first copy. HTTPS must come back on, and the
+// error must say which files the switch has.
+func TestDeployCertificateSCPCancelledDuringACopy(t *testing.T) {
+	for name, tt := range map[string]struct {
+		copyErr   error
+		chain     bool
+		want, not string
+	}{
+		"copy succeeds": {nil, false, "nvram:sslpem-server was copied", "turned back on"},
+		"copy fails":    {context.Canceled, false, "no certificate file was reported copied", "was copied, so"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			sess := newHTTPSSession()
+			sess.runSCPCopyFn = func(string, string) (string, error) { cancel(); return "", tt.copyErr }
+			err := DeployCertificateSCP(ctx, obedientSession{sess}, mustGetModel(t, "m4300-16x"), "user@host", "pw", "/staging", "cert", tt.chain)
+			if !errors.Is(err, context.Canceled) {
+				t.Fatalf("DeployCertificateSCP = %v, want context.Canceled", err)
+			}
+			for _, want := range []string{tt.want, "the running configuration was not saved"} {
+				if !strings.Contains(err.Error(), want) {
+					t.Errorf("error %q does not say %q", err, want)
+				}
+			}
+			if strings.Contains(err.Error(), tt.not) {
+				t.Errorf("error %q says %q", err, tt.not)
+			}
+			if shown, _ := sess.runFn("show ip http"); !strings.HasSuffix(shown, "Enabled") {
+				t.Errorf("afterwards: %q, want HTTPS on", shown)
+			}
+		})
+	}
+}
+
+func TestDeployCertificateSCPSaysWhatWasCopiedWhenTheChainFails(t *testing.T) {
+	sess := newHTTPSSession()
+	sess.runSCPCopyFn = func(command, _ string) (string, error) {
+		if strings.HasSuffix(command, scpRootDest) {
+			return "", errors.New("no such file")
+		}
+		return "", nil
+	}
+	err := DeployCertificateSCP(context.Background(), sess, mustGetModel(t, "m4300-16x"), "user@host", "pw", "/staging", "cert", true)
+	if err == nil || !strings.Contains(err.Error(), "no such file; nvram:sslpem-server was copied") || !strings.HasSuffix(err.Error(), "HTTPS was turned back on") {
+		t.Errorf("DeployCertificateSCP = %v, want the server certificate named as copied and HTTPS on", err)
+	}
+}
+
+func TestDeployCertificateSCPAllowsAnEmptyDirectory(t *testing.T) {
+	sess := newHTTPSSession()
+	if err := DeployCertificateSCP(context.Background(), sess, mustGetModel(t, "m4300-16x"), "user@host", "pw", "", "cert", false); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := sess.calls[2].command, "copy scp://user@host/cert-server.pem nvram:sslpem-server"; got != want {
+		t.Errorf("sent %q, want %q", got, want)
 	}
 }

@@ -22,19 +22,28 @@ import (
 // so for the end of a command's output, when the switch echoes it.
 var promptInTextRE = regexp.MustCompile(`\)\s*(?:\([^)]*\)\s*)?[#>]`)
 
+// scpPasswordInURLRE matches the password in scp://user:password@host.
+var scpPasswordInURLRE = regexp.MustCompile(`(scp://[^:@]*:).*@`)
+
+// HideSCPPassword replaces a password in an scp:// URL in text by ***.
+func HideSCPPassword(text string) string {
+	return scpPasswordInURLRE.ReplaceAllString(text, "${1}***@")
+}
+
 // checkText refuses text that would not reach the switch as plain characters
 // of one command. what names it in the error.
 func checkText(what, text string) error {
+	shown := HideSCPPassword(text)
 	for _, c := range text {
 		switch {
 		case c == '?':
-			return errCliCommand("%s %q contains %q, which the switch acts on at once; nothing was sent", what, text, c)
+			return errCliCommand("%s %q contains %q, which the switch acts on at once; nothing was sent", what, shown, c)
 		case c < ' ' || c > '~':
-			return errCliCommand("%s %q contains %q; only printable ASCII can be sent to the command line safely; nothing was sent", what, text, c)
+			return errCliCommand("%s %q contains %q; only printable ASCII can be sent to the command line safely; nothing was sent", what, shown, c)
 		}
 	}
 	if promptInTextRE.MatchString(text) {
-		return errCliCommand("%s %q contains text that looks like the switch's prompt; nothing was sent", what, text)
+		return errCliCommand("%s %q contains text that looks like the switch's prompt; nothing was sent", what, shown)
 	}
 	return nil
 }
@@ -46,7 +55,7 @@ func checkWord(what, text string) error {
 		return errCliCommand("%s must not be empty; nothing was sent", what)
 	}
 	if strings.ContainsAny(text, " '\"") {
-		return errCliCommand("%s %q must not contain a space or a quote; nothing was sent", what, text)
+		return errCliCommand("%s %q must not contain a space or a quote; nothing was sent", what, HideSCPPassword(text))
 	}
 	return checkText(what, text)
 }

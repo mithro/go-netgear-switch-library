@@ -170,9 +170,13 @@ type mortalSession struct {
 	dead      bool
 	closed    bool
 	sent      []string
+	during    func(command string) // called while a command runs
 }
 
 func (m *mortalSession) RunSCPCopy(ctx context.Context, command, password string) (string, error) {
+	if m.during != nil {
+		m.during(command)
+	}
 	if m.dieOnCopy {
 		m.dead = true
 		return "", fmt.Errorf("%w: gone", fastpath.ErrCliTransport)
@@ -182,11 +186,25 @@ func (m *mortalSession) RunSCPCopy(ctx context.Context, command, password string
 
 func (m *mortalSession) Run(ctx context.Context, command string) (string, error) {
 	m.sent = append(m.sent, command)
+	if m.during != nil {
+		m.during(command)
+	}
 	if m.dead || command == m.dieOn {
 		m.dead = true
 		return "", fmt.Errorf("%w: gone", fastpath.ErrCliTransport)
 	}
 	return m.Session.Run(ctx, command)
+}
+
+func (m *mortalSession) RunWriteMemory(ctx context.Context, command string, prestuff bool) (string, error) {
+	m.sent = append(m.sent, command)
+	if m.during != nil {
+		m.during(command)
+	}
+	if m.dead {
+		return "", fmt.Errorf("%w: gone", fastpath.ErrCliTransport)
+	}
+	return m.Session.RunWriteMemory(ctx, command, prestuff)
 }
 
 func (m *mortalSession) Close() error {
@@ -319,5 +337,118 @@ func TestUploadCertificateSCP_TurnsHTTPSBackOnInANewSession(t *testing.T) {
 		if s.Name == "https" && !s.Enabled {
 			t.Error("HTTPS was left off")
 		}
+	}
+}
+
+// The caller cancels during a copy that then fails with the session. Only a new
+// session, opened in spite of the cancelled context, can turn HTTPS back on.
+func TestUploadCertificateSCP_CancelledAndSessionLost(t *testing.T) {
+	sw, opened := switchWithMortalSessions(t)
+	if _, err := sw.GetPorts(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	(*opened)[0].dieOnCopy = true
+	(*opened)[0].during = func(command string) {
+		if strings.HasPrefix(command, "copy ") {
+			cancel()
+		}
+	}
+	open := sw.openCLISession
+	sw.openCLISession = func(ctx context.Context, sw *Switch, kind cliTransportKind) (fastpath.Session, error) {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		return open(ctx, sw, kind)
+	}
+	err := sw.UploadCertificateSCP(ctx, "user@host", "pw", "/staging", false)
+	if err == nil || !strings.Contains(err.Error(), "turned back on at the second attempt") || !strings.Contains(err.Error(), "no certificate file was reported copied") {
+		t.Errorf("UploadCertificateSCP = %v, want that HTTPS is back on and nothing was copied", err)
+	}
+	services, err := sw.GetServices(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range services {
+		if s.Name == "https" && !s.Enabled {
+			t.Error("HTTPS was left off")
+		}
+	}
+}
+
+func TestCancelledCLIWriteSaysTheChangeMayHaveBeenMade(t *testing.T) {
+	const doubt = "the change may have been made"
+	for _, injected := range []bool{false, true} {
+		ctx, cancel := context.WithCancel(context.Background())
+		during := func(command string) {
+			if strings.HasPrefix(command, "vlan name") {
+				cancel()
+			}
+		}
+		sw, opened := switchWithMortalSessions(t)
+		if injected {
+			s, err := sw.openCLISession(ctx, sw, cliTransportSSH)
+			if err != nil {
+				t.Fatal(err)
+			}
+			sw = newCLISwitch(t, "gsm7252ps", WithBackend(model.BackendSSH), WithCLIClient(s))
+		} else if _, err := sw.GetPorts(ctx); err != nil {
+			t.Fatal(err)
+		}
+		(*opened)[0].during = during
+		if err := sw.CreateVlan(ctx, 3001, "cut", Write{}); !errors.Is(err, context.Canceled) || !strings.Contains(err.Error(), doubt) {
+			t.Errorf("injected %v: CreateVlan = %v, want context.Canceled and %q", injected, err, doubt)
+		}
+		// Cancelled before it began, with the queue free: nothing is sent.
+		n := len((*opened)[0].sent)
+		for range 50 {
+			err := sw.runCLI(ctx, model.BackendSSH, true, func() error { t.Error("a cancelled write ran"); return nil })
+			if !errors.Is(err, context.Canceled) || strings.Contains(err.Error(), doubt) {
+				t.Fatalf("injected %v: a write with a cancelled context = %v, want only context.Canceled", injected, err)
+			}
+		}
+		if len((*opened)[0].sent) != n {
+			t.Errorf("injected %v: a cancelled write sent %q", injected, (*opened)[0].sent[n:])
+		}
+		cancel()
+	}
+}
+
+func TestCLIWriteCancelledInTheQueueIsNotInDoubt(t *testing.T) {
+	sw := newCLISwitch(t, "gsm7252ps", WithBackend(model.BackendSSH), WithCLIClient(&recordingCLISession{}))
+	sw.cliTurn <- struct{}{} // another operation is running
+	ctx, cancel := context.WithCancel(context.Background())
+	time.AfterFunc(10*time.Millisecond, cancel)
+	if err := sw.CreateVlan(ctx, 3001, "x", Write{}); !errors.Is(err, context.Canceled) || strings.Contains(err.Error(), "may have been made") {
+		t.Errorf("CreateVlan while waiting = %v, want only context.Canceled", err)
+	}
+}
+
+// A session that Close ended before "reload" is no sign of a reboot.
+func TestRebootOverlappingCloseIsNotReported(t *testing.T) {
+	sw, opened := switchWithMortalSessions(t)
+	session, err := sw.cliSession(cliTransportSSH)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := session.Run(context.Background(), "show version"); err != nil {
+		t.Fatal(err)
+	}
+	s := (*opened)[0]
+	s.during = func(string) {
+		if err := sw.Close(); err != nil {
+			t.Error(err)
+		}
+	}
+	w, err := fastpath.NewWriter(session, sw.model)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Reboot(context.Background(), true); !errors.Is(err, errRetiredSession) || !errors.Is(err, fastpath.ErrNotSent) {
+		t.Errorf("Reboot = %v, want errRetiredSession and ErrNotSent", err)
+	}
+	if strings.Contains(strings.Join(s.sent, ","), "reload") {
+		t.Errorf("sent %q", s.sent)
 	}
 }

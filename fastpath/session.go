@@ -108,8 +108,10 @@ var rejectionRE = regexp.MustCompile(`(?im)^\s*(?:%|command not found|invalid in
 // errors.Is.
 var ErrCliTransport = errors.New("fastpath: cli transport error")
 
-// errNotSent is the ErrCliTransport of a command that did not go out in full.
-var errNotSent = fmt.Errorf("%w: command not sent", ErrCliTransport)
+// ErrNotSent is the ErrCliTransport of a command that did not go out in full. A
+// Session that refuses a command must return it, or Writer.Reboot takes the
+// refusal for a reboot.
+var ErrNotSent = fmt.Errorf("%w: command not sent", ErrCliTransport)
 
 // ErrCliCommandRejected mirrors the CliWriter._run "any non-empty output =
 // reject" convention (protocol dossier §4.1): FASTPATH answers an accepted
@@ -237,7 +239,7 @@ func (d *ShellDriver) writeLine(text string) error {
 // write sends text as it is.
 func (d *ShellDriver) write(text string) error {
 	if _, err := d.transport.Write([]byte(text)); err != nil {
-		return fmt.Errorf("%w: %w", errNotSent, err)
+		return fmt.Errorf("%w: %w", ErrNotSent, err)
 	}
 	return nil
 }
@@ -253,7 +255,7 @@ func (d *ShellDriver) begin(ctx context.Context, command string) error {
 		return err
 	}
 	if d.waiting {
-		return fmt.Errorf("%w: an earlier command on this session never finished; open a new session", errNotSent)
+		return fmt.Errorf("%w: an earlier command on this session never finished; open a new session", ErrNotSent)
 	}
 	d.waiting = true
 	return nil
@@ -363,8 +365,8 @@ func (d *ShellDriver) RunSCPCopy(ctx context.Context, command, scpPassword strin
 	}
 	// The echo of the command is searched for prompts too.
 	for _, prompt := range []*regexp.Regexp{scpTOFURE, scpPasswordRE, scpConfirmRE, scpSuccessRE, scpFailureRE} {
-		if found := prompt.FindString(command); found != "" {
-			return "", errCliCommand("%q contains %q, which would be taken for the switch's own words; nothing was sent", command, found)
+		if prompt.MatchString(command) {
+			return "", errCliCommand("%q contains text that would be taken for the switch's own words; nothing was sent", HideSCPPassword(command))
 		}
 	}
 	if err := d.begin(ctx, command); err != nil {
@@ -415,11 +417,11 @@ func (d *ShellDriver) RunSCPCopy(ctx context.Context, command, scpPassword strin
 		if promptRE.MatchString(text) {
 			d.waiting = false
 			if failed || !succeeded {
-				said := cleanOutput(text, command)
+				said := HideSCPPassword(cleanOutput(text, command))
 				if scpPassword != "" {
 					said = strings.ReplaceAll(said, scpPassword, "***")
 				}
-				return "", fmt.Errorf("%w: %q: the switch did not report a completed copy; it said %q", ErrCliCommandRejected, command, said)
+				return "", fmt.Errorf("%w: %q: the switch did not report a completed copy; it said %q", ErrCliCommandRejected, HideSCPPassword(command), said)
 			}
 			return transcript.String(), nil
 		}
@@ -433,7 +435,7 @@ func (d *ShellDriver) RunSCPCopy(ctx context.Context, command, scpPassword strin
 	if succeeded && !failed {
 		return transcript.String(), nil
 	}
-	return "", fmt.Errorf("%w: SCP copy did not complete: %q", ErrCliTransport, command)
+	return "", fmt.Errorf("%w: SCP copy did not complete: %q", ErrCliTransport, HideSCPPassword(command))
 }
 
 // RunWriteMemory implements Session, mirroring Python

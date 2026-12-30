@@ -240,10 +240,17 @@ func (s *Switch) runCLI(ctx context.Context, backend model.Backend, write bool, 
 		return ctx.Err()
 	}
 	defer func() { <-s.cliTurn }()
+	if err := ctx.Err(); err != nil { // both were ready
+		return err
+	}
 
 	session := s.ownCLISession(backend)
-	if session == nil {
-		return op()
+	if session == nil { // injected, so whether anything was sent is not known
+		err := op()
+		if write && err != nil && ctx.Err() != nil {
+			return cancelledWrite(err)
+		}
+		return err
 	}
 	if session.begin() && write {
 		spec, err := fastpath.CLISpec(s.model)
@@ -255,8 +262,13 @@ func (s *Switch) runCLI(ctx context.Context, backend model.Backend, write bool, 
 	}
 	session.begin()
 	err := op()
-	switch lost, replaceable := session.lostSession(); {
-	case err == nil || !lost:
+	sent, replaceable, lost := session.outcome()
+	switch {
+	case err == nil:
+		return nil
+	case write && sent && ctx.Err() != nil:
+		return cancelledWrite(err)
+	case lost == nil:
 		return err
 	case write:
 		return fmt.Errorf("the command-line session failed during this write, so the switch may have done all, part or none of it; read the setting back before trying again: %w", err)
@@ -265,6 +277,11 @@ func (s *Switch) runCLI(ctx context.Context, backend model.Backend, write bool, 
 		return op()
 	}
 	return err
+}
+
+// cancelledWrite is the error of a write that was cancelled once under way.
+func cancelledWrite(err error) error {
+	return fmt.Errorf("the write was cancelled, but the change may have been made; read the setting back before trying again: %w", err)
 }
 
 // ownCLISession returns the session this Switch opens itself for backend, or
@@ -408,13 +425,13 @@ func (l *lazyCLISession) begin() bool {
 	return l.reused
 }
 
-// lostSession reports whether the current operation lost its session, and
-// whether a new one may serve it: that session was older than the operation,
-// and Close has not ended this holder.
-func (l *lazyCLISession) lostSession() (lost, replaceable bool) {
+// outcome reports whether the current operation used the session, whether a new
+// one may serve it (that session was older than the operation, and Close has not
+// ended this holder), and why it lost the session, if it did.
+func (l *lazyCLISession) outcome() (sent, replaceable bool, lost error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	return l.lost != nil, l.reused && !l.retired
+	return l.sent, l.reused && !l.retired, l.lost
 }
 
 // do runs one command, and drops the session if the command broke it.
@@ -449,10 +466,10 @@ func (l *lazyCLISession) resolve(ctx context.Context) (fastpath.Session, error) 
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.lost != nil {
-		return nil, fmt.Errorf("the command-line session has failed: %w", l.lost)
+		return nil, fmt.Errorf("%w: the command-line session has failed: %w", fastpath.ErrNotSent, l.lost)
 	}
 	if l.retired {
-		err := fmt.Errorf("%w: %w", errRetiredSession, fastpath.ErrCliTransport)
+		err := fmt.Errorf("%w: %w", errRetiredSession, fastpath.ErrNotSent)
 		if l.sent { // Close came between two commands of one operation
 			l.lost = err
 		}
@@ -581,20 +598,20 @@ func (s *Switch) UploadCertificateSCP(ctx context.Context, scpSource, scpPasswor
 		return err
 	}
 	base := strings.ReplaceAll(s.host, ".", "-")
-	err = s.runCLI(ctx, kind.backend(), true, func() error {
-		return fastpath.DeployCertificateSCP(ctx, session, s.model, scpSource, scpPassword, remoteDir, base, chain)
+	return s.runCLI(ctx, kind.backend(), true, func() error {
+		err := fastpath.DeployCertificateSCP(ctx, session, s.model, scpSource, scpPassword, remoteDir, base, chain)
+		var off *fastpath.HTTPSOffError
+		if !errors.As(err, &off) {
+			return err
+		}
+		// The session may be what failed, and begin lets a new one replace it.
+		// Turning HTTPS on twice does no harm.
+		if own := s.ownCLISession(kind.backend()); own != nil {
+			own.begin()
+		}
+		if fastpath.EnableHTTPS(ctx, session, s.model) != nil {
+			return err
+		}
+		return fmt.Errorf("%w; HTTPS was turned back on at the second attempt (the first failed: %w)", off.Cause, off.Restore)
 	})
-	var off *fastpath.HTTPSOffError
-	if !errors.As(err, &off) {
-		return err
-	}
-	// The session may be what failed, so try on a new one. Turning HTTPS on
-	// twice does no harm.
-	onCtx := context.WithoutCancel(ctx)
-	if onErr := s.runCLI(onCtx, kind.backend(), true, func() error {
-		return fastpath.EnableHTTPS(onCtx, session, s.model)
-	}); onErr != nil {
-		return err
-	}
-	return fmt.Errorf("%w (HTTPS was turned back on in a new session, and nothing was saved)", off.Cause)
 }

@@ -29,6 +29,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
+	"time"
 
 	"github.com/mithro/go-netgear-switch-library/model"
 )
@@ -107,7 +109,7 @@ func DeployCertificateSCP(
 		return err
 	}
 	// All of these end up in one word of the copy command.
-	if err := cmp.Or(checkWord("SCP source", scpSource), checkWord("SCP directory", remoteDir), checkWord("file name", base)); err != nil {
+	if err := cmp.Or(checkSCPSource(scpSource), checkSCPDirectory(remoteDir), checkWord("file name", base)); err != nil {
 		return err
 	}
 	if err := checkLogin("SCP password", scpPassword); err != nil {
@@ -117,23 +119,51 @@ func DeployCertificateSCP(
 	if err != nil {
 		return err
 	}
-	if err := copyCertificates(ctx, session, scpSource, scpPassword, remoteDir, base, chain); err != nil {
-		if !wasOn {
-			return err
-		}
-		// ctx may be what ended the copy.
-		if onErr := EnableHTTPS(context.WithoutCancel(ctx), session, m); onErr != nil {
-			return &HTTPSOffError{Cause: err, Restore: onErr}
-		}
-		return fmt.Errorf("%w (HTTPS was turned back on, and nothing was saved)", err)
+	copied, copyErr := copyCertificates(ctx, session, scpSource, scpPassword, remoteDir, base, chain)
+	if copyErr != nil && !wasOn {
+		return fmt.Errorf("%w; %s; HTTPS was off before this and still is", copyErr, notSaved(copied))
 	}
+	// ctx may have ended during the copy, whether or not the copy worked.
 	if err := EnableHTTPS(ctx, session, m); err != nil {
-		return &HTTPSOffError{Cause: errors.New("the certificate was copied"), Restore: err}
+		cause := errors.New(notSaved(copied))
+		if stopped := cmp.Or(copyErr, ctx.Err()); stopped != nil {
+			cause = fmt.Errorf("%w; %s", stopped, notSaved(copied))
+		}
+		return &HTTPSOffError{Cause: cause, Restore: err}
+	}
+	if copyErr != nil {
+		return fmt.Errorf("%w; %s; HTTPS was turned back on", copyErr, notSaved(copied))
 	}
 	if _, err := session.RunWriteMemory(ctx, scpWriteMemoryCmd, profile.WritememStuff); err != nil {
-		return fmt.Errorf("the certificate was copied and HTTPS is on, but the configuration was not saved: %w", err)
+		return fmt.Errorf("HTTPS is on; %s: %w", notSaved(copied), err)
 	}
 	return nil
+}
+
+// notSaved says what a deployment that stopped early leaves on the switch. The
+// files go straight to NVRAM, so they are there without a "write memory".
+func notSaved(copied []string) string {
+	if len(copied) == 0 {
+		return "no certificate file was reported copied, and the running configuration was not saved"
+	}
+	return fmt.Sprintf("%s was copied, so the switch may now use it for HTTPS; the running configuration was not saved",
+		strings.Join(copied, " and "))
+}
+
+// checkSCPSource checks the user@host part of the copy command.
+func checkSCPSource(source string) error {
+	if source != "" {
+		source = "scp://" + source // so that a password in it is not shown
+	}
+	return checkWord("SCP source", source)
+}
+
+// checkSCPDirectory checks the directory part, which may be empty.
+func checkSCPDirectory(dir string) error {
+	if dir == "" {
+		return nil
+	}
+	return checkWord("SCP directory", dir)
 }
 
 // HTTPSOffError reports that a certificate deployment left, or may have left,
@@ -150,8 +180,15 @@ func (e *HTTPSOffError) Error() string {
 
 func (e *HTTPSOffError) Unwrap() []error { return []error{e.Cause, e.Restore} }
 
-// EnableHTTPS turns m's HTTPS service on and checks that it is.
+// enableHTTPSTimeout limits EnableHTTPS. A silent switch fails each command
+// after 20 s, and gngsw-mcp allows 75 s for two attempts.
+const enableHTTPSTimeout = 30 * time.Second
+
+// EnableHTTPS turns m's HTTPS service on and checks that it is. It is what
+// repairs an interrupted deployment, so it goes ahead even if ctx is cancelled.
 func EnableHTTPS(ctx context.Context, session Session, m *model.SwitchModel) error {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), enableHTTPSTimeout)
+	defer cancel()
 	said, err := session.Run(ctx, scpHTTPSOnCmd)
 	if err != nil {
 		return err
@@ -186,20 +223,23 @@ func httpsEnabled(ctx context.Context, session Session, m *model.SwitchModel) (o
 	return enabledText(shown), shown, nil
 }
 
-// copyCertificates turns HTTPS off and has the switch fetch the files.
-func copyCertificates(ctx context.Context, session Session, scpSource, scpPassword, remoteDir, base string, chain bool) error {
+// copyCertificates turns HTTPS off and has the switch fetch the files. It
+// returns the destinations the switch reported as copied.
+func copyCertificates(ctx context.Context, session Session, scpSource, scpPassword, remoteDir, base string, chain bool) (copied []string, err error) {
 	if _, err := session.Run(ctx, scpHTTPSOffCmd); err != nil {
-		return err
+		return nil, err
 	}
 	serverCmd := scpCopyCmd(scpSource, remoteDir, base+scpServerSuffix, scpServerDest)
 	if _, err := session.RunSCPCopy(ctx, serverCmd, scpPassword); err != nil {
-		return err
+		return nil, err
 	}
+	copied = append(copied, scpServerDest)
 	if chain {
 		rootCmd := scpCopyCmd(scpSource, remoteDir, base+scpRootSuffix, scpRootDest)
 		if _, err := session.RunSCPCopy(ctx, rootCmd, scpPassword); err != nil {
-			return err
+			return copied, err
 		}
+		copied = append(copied, scpRootDest)
 	}
-	return nil
+	return copied, nil
 }
