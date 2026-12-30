@@ -522,7 +522,7 @@ func RenderGS110EMXInterfaceStats(state *State, token string) string {
 			"__PORT__", strconv.Itoa(port),
 			"__RX__", strconv.FormatUint(u64OrZero(sim.RxOctets), 10),
 			"__TX__", strconv.FormatUint(u64OrZero(sim.TxOctets), 10),
-			"__CRC__", strconv.FormatUint(u64OrZero(sim.RxErrors), 10),
+			"__CRC__", strconv.FormatUint(u64OrZero(sim.RxFCSErrors), 10),
 		).Replace(gs110emxStatsRow)
 		rows.WriteString(row)
 	}

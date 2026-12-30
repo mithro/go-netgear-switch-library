@@ -425,6 +425,8 @@ var mcpToolDifferences = known(
 	difference{"create_vlan", parts{"description": "8e20e229"}, forceWhen},
 	difference{"cycle_poe", parts{"description": "81791295"}, forceWhen},
 	difference{"get_ports", parts{"description": "93b2ab93"}, onUnknown},
+	difference{"get_stats", parts{"description": "f50d1ec9"},
+		"Go says which counter to watch on which model; see the counters in docs/cross-language-divergences.md"},
 	difference{"delete_vlan", parts{"description": "2d1294be"}, forceWhen},
 	difference{"set_poe", parts{"description": "d51fa338"}, forceWhen},
 	difference{"set_port_enabled", parts{"description": "2ba18417"}, forceWhen},
@@ -491,6 +493,8 @@ var refusesDryRun = parts{"stderr": "text | nothing", "stdout": "nothing | text"
 
 // cliArgumentDifferences are the command lines the CLIs take differently.
 var cliArgumentDifferences = known(
+	difference{"secret-in-file", parts{"stderr": "nothing | text", "exit": "0 | 2", "stdout": "text | nothing"},
+		"only Go has --community-file, --write-community-file and --http-password-file"},
 	difference{"dry-run/upload_certificate/forced", parts{"stderr": "text | nothing"}, warnsOfName},
 	difference{"dry-run/upload_certificate/not-forced", parts{"stderr": "text | nothing"}, warnsOfName},
 	difference{"dry-run/upload_certificate/bad-key", refusesDryRun, checksFiles},

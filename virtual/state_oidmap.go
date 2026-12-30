@@ -162,6 +162,12 @@ func (s *State) OIDMap() map[string]OIDEntry {
 			{snmp.IfHCOutUcast, "Counter64", sim.TxUcast},
 			{snmp.IfInErrors, "Counter32", sim.RxErrors},
 			{snmp.IfOutErrors, "Counter32", sim.TxErrors},
+			{snmp.IfHCInMulticast, "Counter64", sim.RxMcast},
+			{snmp.IfHCInBroadcast, "Counter64", sim.RxBcast},
+			{snmp.IfHCOutMulticast, "Counter64", sim.TxMcast},
+			{snmp.IfHCOutBroadcast, "Counter64", sim.TxBcast},
+			{snmp.IfInDiscards, "Counter32", sim.RxDiscards},
+			{snmp.IfOutDiscards, "Counter32", sim.TxDiscards},
 		} {
 			if sc.val != nil {
 				out[colKey(sc.base, port)] = entry(sc.typ, strconv.FormatUint(*sc.val, 10))

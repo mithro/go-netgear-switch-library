@@ -116,6 +116,9 @@ func TestParseXEStatsArePacketsNotBytes(t *testing.T) {
 	if s1.RxErrors == nil || *s1.RxErrors != 0 || s1.TxErrors == nil || *s1.TxErrors != 0 {
 		t.Errorf("stats[1] errors = (%v, %v), want (0, 0)", s1.RxErrors, s1.TxErrors)
 	}
+	if s := byPort[9]; *s.RxErrors != 188 || *s.RxBroadcast != 223 || *s.Collisions != 0 || s.LinkDownEvents != nil || s.RxUnicast != nil || s.RxFCSErrors != nil {
+		t.Errorf("stats[9] = %+v, want 188 errors, 223 broadcast packets and no column for link down events", s)
+	}
 	if byPort[51].RxPackets == nil || *byPort[51].RxPackets != 11421062 {
 		t.Errorf("stats[51].RxPackets = %v, want 11421062", byPort[51].RxPackets)
 	}
@@ -513,6 +516,16 @@ func TestS3300SharesXEParsersForPortsStatsPvidsLldp(t *testing.T) {
 	}
 	if len(stats) != 52 {
 		t.Errorf("len(stats) = %d, want 52", len(stats))
+	}
+	for _, s := range stats {
+		// The one port of the page whose link went down.
+		want := uint64(0)
+		if s.Port == 51 {
+			want = 1
+		}
+		if s.LinkDownEvents == nil || *s.LinkDownEvents != want {
+			t.Errorf("port %d has %v link down events, want %d", s.Port, s.LinkDownEvents, want)
+		}
 	}
 	lldp, err := webui.ParseXELLDP(readFixture(t, "gsm7228ps_lldpRemoteInventory.html"))
 	if err != nil {

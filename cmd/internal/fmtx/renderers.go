@@ -96,10 +96,11 @@ func StatsTable(stats []model.PortStats) string {
 			uint64OrDash(s.RxPackets),
 			uint64OrDash(s.TxPackets),
 			uint64OrDash(s.RxErrors),
+			uint64OrDash(s.RxFCSErrors),
 			uint64OrDash(s.TxErrors),
 		}
 	}
-	return table([]string{"Port", "RxBytes", "TxBytes", "RxPackets", "TxPackets", "RxErrors", "TxErrors"}, rows)
+	return table([]string{"Port", "RxBytes", "TxBytes", "RxPackets", "TxPackets", "RxErrors", "RxFCSErrors", "TxErrors"}, rows)
 }
 
 // SensorsTable returns the sensor readings as a table, with values rounded to

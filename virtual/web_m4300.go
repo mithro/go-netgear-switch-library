@@ -109,20 +109,30 @@ func ApplyM4300PoE(state *State, form map[string]string) string {
 	return ApplyXEPoEWith(state, form, m4300PoECheckbox, false)
 }
 
-// RenderM4300PortStatistics returns the port statistics page. It counts
-// packets, not bytes, and a nil counter shows as 0. It has 6 of the roughly 16
-// columns of the real page, which are all that webui.ParseM4300Stats reads.
+// RenderM4300PortStatistics returns the port statistics page. It counts packets, not
+// bytes, and a nil counter shows as 0. It leaves out the link flaps, the rates and the
+// time since the counters were cleared.
 func RenderM4300PortStatistics(state *State) string {
 	body := ""
 	for _, port := range m4300PhysicalPorts(state) {
 		sim := state.Ports[port]
 		inst := fmt.Sprintf("1.%d.24", port)
-		body += m4300Cell(inst, "1_2_1", m4300Iface(port), "baseinterfaceListing_Interfaces")
-		body += m4300Cell(inst, "1_2_2", strconv.Itoa(port), "baseport_ifIndex")
-		body += m4300Cell(inst, "1_3_1", strconv.FormatUint(u64OrZero(sim.RxUcast), 10), "basePortStats_TotalFramesRx")
-		body += m4300Cell(inst, "1_3_2", strconv.FormatUint(u64OrZero(sim.TxUcast), 10), "basePortStats_TotalFramesTx")
-		body += m4300Cell(inst, "1_3_3", strconv.FormatUint(u64OrZero(sim.RxErrors), 10), "basePortStats_TotalErrorFramesRx")
-		body += m4300Cell(inst, "1_3_4", strconv.FormatUint(u64OrZero(sim.TxErrors), 10), "basePortStats_TotalErrorFramesTx")
+		body += m4300Cell(inst, "1_1_103", m4300Iface(port), "baseinterfaceListing_Interfaces")
+		for _, cell := range []struct {
+			id    string
+			value uint64
+			name  string
+		}{
+			{"1_1_2", sim.rxPackets(), "basePortStats_TotalFramesRx"},
+			{"1_1_3", total(sim.RxErrors), "basePortStats_TotalErrorFramesRx"},
+			{"1_1_4", total(sim.RxBcast), "baseInterfaceInfo_ifInBroadcastPkts"},
+			{"1_1_5", sim.txPackets(), "basePortStats_TotalFramesTx"},
+			{"1_1_6", total(sim.TxErrors), "basePortStats_TotalErrorFramesTx"},
+			{"1_1_7", total(sim.SingleCollisions, sim.MultipleCollisions), "basePortStats_TotalCollisionFramesTx"},
+			{"1_1_19", total(sim.LinkDownEvents), "basePortStats_portLinkDownEvent"},
+		} {
+			body += m4300Cell(inst, cell.id, strconv.FormatUint(cell.value, 10), cell.name)
+		}
 	}
 	return m4300Page(body)
 }

@@ -194,6 +194,38 @@ has what it rests on.
    M4300-24X. Python's fakes have them on auto. The crosslang
    tests give Python's fakes the same speeds (`FORCED_10G` in `worker.py`).
 
+## Port counters (December 2026)
+
+**Python has to follow.** Two fields of `get_stats` changed their meaning in Go, and
+Python main (`23af0e1`) still has the old one. A field now means the same on every
+backend, and is null where the switch does not tell.
+
+| Field | Backends | Old meaning, still Python's | New meaning in Go |
+|---|---|---|---|
+| `rx_packets`, `tx_packets` | SNMP, SSH, telnet | unicast packets | all packets, without errors (over SNMP see below); the old number is in `rx_unicast`, `tx_unicast` |
+| `rx_packets`, `tx_packets` | web pages of the managed models | all packets without errors | the same |
+| `rx_errors` | NSDP and web pages of the GS110EMX, GS105PE and GS305EP | CRC errors | null; the old number is in `rx_fcs_errors` |
+| `rx_errors` | all others | packets with any error | the same |
+
+- Over SNMP `rx_packets` is the sum of `ifHCInUcastPkts`, `ifHCInMulticastPkts` and
+  `ifHCInBroadcastPkts`, and null for a port without one of them, or if the sum does not
+  fit in 64 bits. By RFC 2863 the `ifHCOut...Pkts` also count packets that were discarded
+  or not sent, and the `ifHCIn...Pkts` only those passed on, without dropped ones. That
+  the switches count otherwise is assumed, and Go subtracts nothing.
+- `rx_fcs_errors` is packets with a wrong checksum and a normal length. The command line
+  counts fragments, jabbers and alignment errors apart from it; whether the "CRC Error
+  Packets" of the Plus switches include those is not known.
+- A counter on a web page must be a plain number as a whole, else it is null. Python takes
+  the first digits, so it reads "1,810,482" as 1. No capture has such a cell.
+- New fields, which Python does not have: `rx_unicast`, `rx_multicast`, `rx_broadcast`,
+  `tx_unicast`, `tx_multicast`, `tx_broadcast`, `rx_discards`, `tx_discards`,
+  `rx_fcs_errors`, `rx_alignment_errors`, `rx_too_short`, `rx_fragments`, `rx_jabbers`,
+  `collisions` and `link_down_events`. `gngsw stats` has a column for `rx_fcs_errors`.
+- The crosslang tests put Go's numbers back into the old fields and compare those
+  (`test/crosslang/counters.go`). They fail once Python has the new fields, but
+  not over SNMP for the new meaning of `rx_packets` alone, since Python's fake has no
+  multicast and broadcast columns there.
+
 ## Slice 02 (SNMP read core + virtual substrate)
 
 1. **Truncated-multibyte UTF-8 replacement** (`snmp/parse.go` decodeUTF8Replace):
@@ -801,6 +833,32 @@ connections by default. To have the same, Python would need:
 That the GSM7252PS speaks TLS 1.0 at most, and the M4300-24X only 1.2, is from their web
 pages; for the S3300, M4300-16X and GS728TPP the versions are assumed. Neither new
 function was run against a switch.
+
+## Passwords on the command line (December 2026)
+
+Other users of a computer may be able to see the arguments of a running program. For
+each of `--community`, `--write-community` and `--http-password`, `gngsw` has a form that takes
+a file (`--community-file`, `--write-community-file`, `--http-password-file`), and it
+warns when the secret itself is given, or is in `--scp-source`. The read community
+"public" gives no warning. `ngsw` has neither. To have the same, Python would need:
+
+- the three flags, each refused together with the one it replaces, and "-" for one line
+  of standard input, for `--scp-password-file` too. Only one flag can have "-";
+- one rule for these files: one line, without its line break. Python removes all white
+  space around the SCP password, so one that starts or ends with a space is changed
+  without a word. Go keeps the space and warns. It sends bytes that are not UTF-8 as they
+  are, and refuses a second line, a byte order mark and more than 4096 bytes;
+- a warning if the permissions let other users use the file, also one on standard input
+  (Go does not check on Windows);
+- a notice at a terminal of what to type, and one if a file or pipe takes longer than a
+  second;
+- errors that do not repeat the file name, which can be the password itself by mistake.
+
+Go shows what is typed when it asks for the read community; Python does not.
+
+In both MCP servers tools take `community`, `http_password`, `scp_password` and `key_pem`
+as arguments. To drop them, every switch must come from the inventory, with a way to
+name there the SCP password and the files of a certificate to upload.
 
 ## Checking uploaded certificates (December 2026)
 

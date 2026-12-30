@@ -62,7 +62,7 @@ var cliBackends = []model.Backend{model.BackendSSH, model.BackendTelnet, model.B
 // ReadOperations lists the operations that read. Treat it as read-only.
 var ReadOperations = []Operation{
 	{Name: "get_ports", Kind: OperationKindRead, Summary: "Per-port link/admin status"},
-	{Name: "get_stats", Kind: OperationKindRead, Summary: "Per-port octet/packet counters"},
+	{Name: "get_stats", Kind: OperationKindRead, Summary: "Per-port byte, packet and error counters"},
 	{Name: "get_vlans", Kind: OperationKindRead, Summary: "VLAN list with tagged/untagged members"},
 	{Name: "get_pvids", Kind: OperationKindRead, Summary: "Per-port PVID"},
 	{Name: "get_lldp", Kind: OperationKindRead, Summary: "LLDP neighbour table"},

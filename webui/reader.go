@@ -536,8 +536,9 @@ func (r *Reader) GetPorts(ctx context.Context) ([]model.PortStatus, error) {
 }
 
 // GetStats reads the traffic counters of every port. The gs305ep, gs105pe and
-// gs110emx report bytes and receive errors, the four managed models packets and
-// errors; the other fields are nil. The gs728tpp does not support it.
+// gs110emx report bytes and CRC errors (RxFCSErrors), the four managed models packets,
+// broadcast packets received, errors, collisions and, but for the gsm7252ps, how often
+// the link went down; the other fields are nil. The gs728tpp does not support it.
 func (r *Reader) GetStats(ctx context.Context) ([]model.PortStats, error) {
 	path, err := requirePath(r.model.Key, r.spec.StatsPath, "port statistics")
 	if err != nil {
