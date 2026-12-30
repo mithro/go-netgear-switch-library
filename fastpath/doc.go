@@ -62,8 +62,10 @@
 // [NewSerialTransport] offers the same command line over a serial line, by
 // default at 115200 baud, 8N1. It needs a device path instead of a host, so it
 // is never chosen automatically and no model lists [model.BackendConsole]. Pass
-// a console session to a Switch with netgearswitch.WithCLIClient. Opening a
-// real serial device is not covered by the tests.
+// a console session to a Switch with netgearswitch.WithCLIClient. It types the
+// user name and password only where the console asks for them, and gives up if the
+// line is waiting for something else. The tests use a pseudo-terminal, never a
+// real serial device.
 //
 // For any other model [CLISpec], [NewReader] and [NewWriter] return an error
 // wrapping [model.ErrUnsupportedCapability].
@@ -134,9 +136,8 @@
 // a rejection and returned in an error wrapping [ErrCliCommandRejected].
 // Configuration modes are left again even when a command fails. After the
 // change, the value is read back; a mismatch is a
-// [*model.WriteVerificationError]. [Writer.Reboot] does not check that the switch
-// restarted, and [DeployCertificateSCP] checks that HTTPS is on, but not the
-// certificate.
+// [*model.WriteVerificationError]. [DeployCertificateSCP] checks that HTTPS is
+// on, but not the certificate.
 //
 // A VLAN ID outside 1 to 4094, or a port outside 1 to the model's PortCount,
 // changes nothing and gives an error that also wraps [ErrCliCommandRejected],
@@ -146,8 +147,9 @@
 // may have been made. Read the setting back on a new session.
 //
 // Changes apply to the running configuration only and are lost at the next
-// reboot. To keep them, call [Session].RunWriteMemory with "write memory".
-// DeployCertificateSCP does this itself.
+// reboot. [Writer.Reboot] never saves them. To keep them, call
+// [Session].RunWriteMemory with "write memory". DeployCertificateSCP does this
+// itself.
 //
 // Ports named in [WithProtectedPorts] are refused with [model.ErrProtectedPort]
 // unless force is true. Each method's comment says when the check applies.
@@ -165,6 +167,19 @@
 // quotes or "?". A port description may also contain spaces and double quotes. The
 // methods of [CliModelSpec] only build commands and check nothing, but
 // [ShellDriver] refuses a command with a line break or "?" in it.
+//
+// # Rebooting
+//
+// [Writer.Reboot] succeeds only if the switch asked whether to reboot, was told
+// yes and then closed the connection. It answers no if the switch offers to save
+// unsaved changes, and nothing to a question it does not know. An error wrapping
+// [ErrCliCommandRejected] means that the switch did not reboot; one wrapping
+// [ErrCliTransport] but not [ErrNotSent], that it may be rebooting. Over a serial
+// console no connection closes, so there a reboot always ends in such an error.
+//
+// None of this was run on a real switch. The question of the M4300s, "Are you sure
+// you want to reload the stack? (y/n)", was reported by a user; the other wording
+// it accepts, and that of the offer to save, are assumed.
 //
 // # Certificates
 //

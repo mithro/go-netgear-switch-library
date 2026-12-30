@@ -1174,12 +1174,12 @@ func TestWriterSetMgmtIPVerificationStopsAtFirstMismatch(t *testing.T) {
 }
 
 // ---------------------------------------------------------------------
-// Reboot (dossier §4.9) -- unconditional force + transport-error-as-success
+// Reboot (dossier §4.9) -- unconditional force; the dialogue is in reload_test.go
 // ---------------------------------------------------------------------
 
-// restSession is a Session fake scripting all FOUR Session methods (unlike
+// restSession is a Session fake scripting every Session method (unlike
 // scriptedSession/newQueuedSession above, which only script Run) -- needed
-// by Reboot (RunWriteMemory) and DeployCertificateSCP (Run + RunSCPCopy +
+// by Reboot (RunReload) and DeployCertificateSCP (Run + RunSCPCopy +
 // RunWriteMemory), which exercise more than one Session method per call and
 // need their cross-method ORDER asserted, not just each method's own calls
 // in isolation.
@@ -1195,6 +1195,7 @@ type restSession struct {
 	runFn         func(command string) (string, error)
 	runSCPCopyFn  func(command, password string) (string, error)
 	runWriteMemFn func(command string, prestuff bool) (string, error)
+	reloadErr     error
 }
 
 func (s *restSession) Run(_ context.Context, command string) (string, error) {
@@ -1219,6 +1220,11 @@ func (s *restSession) RunWriteMemory(_ context.Context, command string, prestuff
 		return s.runWriteMemFn(command, prestuff)
 	}
 	return "", nil
+}
+
+func (s *restSession) RunReload(_ context.Context, command string) error {
+	s.calls = append(s.calls, restCall{method: "RunReload", command: command})
+	return s.reloadErr
 }
 
 func (s *restSession) Close() error { return nil }
@@ -1249,60 +1255,33 @@ func TestWriterRebootForceRequired(t *testing.T) {
 	}
 }
 
-func TestWriterRebootSuccess(t *testing.T) {
+// Reboot proves the session alive, sends one reload and passes on what the
+// session made of it.
+func TestWriterRebootPassesOnTheResult(t *testing.T) {
 	m := mustGetModel(t, "gsm7252ps")
 	spec := mustCLISpec(t, m)
-	sess := &restSession{}
-	w := mustNewWriter(t, sess, m)
-
-	if err := w.Reboot(context.Background(), true); err != nil {
-		t.Fatalf("Reboot: %v", err)
-	}
-	assertRestCalls(t, sess.calls, []restCall{
-		{method: "Run", command: spec.VersionCmd},
-		{method: "RunWriteMemory", command: spec.ReloadCmd, extra: "prestuff=true"},
-	})
-}
-
-func TestWriterRebootSwallowsCliTransportError(t *testing.T) {
-	m := mustGetModel(t, "gsm7252ps")
-	sess := &restSession{
-		runWriteMemFn: func(string, bool) (string, error) {
-			return "", fmt.Errorf("%w: connection reset mid-reload", ErrCliTransport)
-		},
-	}
-	w := mustNewWriter(t, sess, m)
-
-	if err := w.Reboot(context.Background(), true); err != nil {
-		t.Fatalf("Reboot: %v, want nil (a dropped session IS the success signal)", err)
+	for _, want := range []error{nil, ErrCliTransport, ErrNotSent, ErrCliCommandRejected, errors.New("boom")} {
+		sess := &restSession{reloadErr: want}
+		if err := mustNewWriter(t, sess, m).Reboot(context.Background(), true); !errors.Is(err, want) {
+			t.Errorf("Reboot = %v, want %v", err, want)
+		}
+		assertRestCalls(t, sess.calls, []restCall{
+			{method: "Run", command: spec.VersionCmd},
+			{method: "RunReload", command: spec.ReloadCmd},
+		})
 	}
 }
 
-func TestWriterRebootIsNotReportedWhenReloadWasNotSent(t *testing.T) {
-	unreachable := &restSession{runFn: func(string) (string, error) {
+func TestWriterRebootOnADeadSessionSendsNoReload(t *testing.T) {
+	sess := &restSession{runFn: func(string) (string, error) {
 		return "", fmt.Errorf("%w: connection refused", ErrCliTransport)
 	}}
-	unreachable.runWriteMemFn = func(string, bool) (string, error) { return unreachable.runFn("") }
-	unsent := &restSession{runWriteMemFn: func(string, bool) (string, error) { return "", ErrNotSent }}
-	for name, sess := range map[string]*restSession{"unreachable": unreachable, "write failed": unsent} {
-		w := mustNewWriter(t, sess, mustGetModel(t, "gsm7252ps"))
-		if err := w.Reboot(context.Background(), true); !errors.Is(err, ErrCliTransport) {
-			t.Errorf("%s: Reboot = %v, want ErrCliTransport", name, err)
-		}
+	err := mustNewWriter(t, sess, mustGetModel(t, "gsm7252ps")).Reboot(context.Background(), true)
+	if !errors.Is(err, ErrCliTransport) || !strings.Contains(err.Error(), "the switch was not rebooted") {
+		t.Errorf("Reboot = %v, want ErrCliTransport and that the switch was not rebooted", err)
 	}
-}
-
-func TestWriterRebootPropagatesOtherErrors(t *testing.T) {
-	m := mustGetModel(t, "gsm7252ps")
-	boom := errors.New("boom")
-	sess := &restSession{
-		runWriteMemFn: func(string, bool) (string, error) { return "", boom },
-	}
-	w := mustNewWriter(t, sess, m)
-
-	err := w.Reboot(context.Background(), true)
-	if !errors.Is(err, boom) {
-		t.Fatalf("Reboot error = %v, want it to propagate the non-transport error unchanged", err)
+	if len(sess.calls) != 1 {
+		t.Errorf("calls = %v, want only the version command", sess.calls)
 	}
 }
 

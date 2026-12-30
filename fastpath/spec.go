@@ -228,7 +228,8 @@ type CliModelSpec struct {
 	// MgmtIPConfigCmds sets the management address from global configuration
 	// mode. It is nil on gsm7252ps and gsm7228ps.
 	MgmtIPConfigCmds []string
-	// ReloadCmd reboots the switch, after a (y/n) confirmation.
+	// ReloadCmd reboots the switch, after one or two questions; see
+	// [Session].RunReload.
 	ReloadCmd string
 }
 

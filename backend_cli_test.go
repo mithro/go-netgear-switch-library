@@ -56,6 +56,13 @@ func (r *recordingCLISession) RunWriteMemory(_ context.Context, command string, 
 	return "", r.runErr
 }
 
+func (r *recordingCLISession) RunReload(_ context.Context, command string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.calls = append(r.calls, command)
+	return r.runErr
+}
+
 func (r *recordingCLISession) Close() error {
 	r.mu.Lock()
 	defer r.mu.Unlock()

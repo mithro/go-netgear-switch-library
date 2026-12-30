@@ -171,6 +171,12 @@ type mortalSession struct {
 	closed    bool
 	sent      []string
 	during    func(command string) // called while a command runs
+	reloadErr error
+}
+
+func (m *mortalSession) RunReload(_ context.Context, command string) error {
+	m.sent = append(m.sent, command)
+	return m.reloadErr
 }
 
 func (m *mortalSession) RunSCPCopy(ctx context.Context, command, password string) (string, error) {
@@ -450,6 +456,33 @@ func TestRebootOverlappingCloseIsNotReported(t *testing.T) {
 	}
 	if strings.Contains(strings.Join(s.sent, ","), "reload") {
 		t.Errorf("sent %q", s.sent)
+	}
+}
+
+// The session of a reload is closed, whatever came of it, and the next command
+// gets a new one.
+func TestAReloadEndsTheSwitchsSession(t *testing.T) {
+	for _, end := range []error{nil, fastpath.ErrCliCommandRejected, fastpath.ErrCliTransport} {
+		sw, opened := switchWithMortalSessions(t)
+		session, err := sw.cliSession(cliTransportSSH)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := session.Run(context.Background(), "show version"); err != nil {
+			t.Fatal(err)
+		}
+		(*opened)[0].reloadErr = end
+		w, err := fastpath.NewWriter(session, sw.model)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := w.Reboot(context.Background(), true); !errors.Is(err, end) || !(*opened)[0].closed {
+			t.Errorf("Reboot = %v, session closed: %v; want %v and true", err, (*opened)[0].closed, end)
+		}
+		session.(*lazyCLISession).begin()
+		if _, err := session.Run(context.Background(), "show version"); err != nil || len(*opened) != 2 {
+			t.Errorf("after %v: next command: %v on session %d, want a second one", end, err, len(*opened))
+		}
 	}
 }
 

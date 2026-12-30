@@ -81,6 +81,11 @@ func cliPrompt(face *CliFace, modelKey string) string {
 // connection (telnetface.go) can hand in the SAME *bufio.Reader instance
 // rather than risk dropping already-buffered bytes by wrapping a fresh one.
 func cliListenerLoop(ctx context.Context, w io.Writer, r *bufio.Reader, face *CliFace, modelKey string) {
+	cliServe(ctx, w, &cliInput{r: r}, face, modelKey)
+}
+
+// cliServe is cliListenerLoop on input whose last line may have ended with a CR.
+func cliServe(ctx context.Context, w io.Writer, in *cliInput, face *CliFace, modelKey string) {
 	write := func(s string) bool {
 		_, err := io.WriteString(w, s)
 		return err == nil
@@ -88,7 +93,6 @@ func cliListenerLoop(ctx context.Context, w io.Writer, r *bufio.Reader, face *Cl
 	if !write(cliPrompt(face, modelKey)) {
 		return
 	}
-	in := &cliInput{r: r}
 	for {
 		if ctx.Err() != nil {
 			return
@@ -103,6 +107,15 @@ func cliListenerLoop(ctx context.Context, w io.Writer, r *bufio.Reader, face *Cl
 		// front of every response.
 		if !write(command + "\r\n") {
 			return
+		}
+		if command == "reload" && face.Mode() == "exec" {
+			if down, err := cliReload(ctx, write, in, face); err != nil || down {
+				return
+			}
+			if !write(cliPrompt(face, modelKey)) {
+				return
+			}
+			continue
 		}
 		run := face.Run
 		if cliDialogue(face, command) {

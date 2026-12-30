@@ -1,9 +1,10 @@
 package fastpath
 
 import (
-	"bytes"
 	"errors"
 	"io"
+	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -66,50 +67,123 @@ func TestSerialTimeoutDefault(t *testing.T) {
 	}
 }
 
-// TestSerialLoginBlindWriteSequence asserts serialLogin reproduces
-// console.py:48-53's `_login` exactly: a bare "\r\n" prod, then
-// username+"\r\n" and password+"\r\n" written in immediate succession, with
-// NO reads at all -- the least robust of the three transports' login
-// sequences by design (ShellDriver.Setup's own first readUntil is what
-// resyncs). Exercised against an in-memory bytes.Buffer since the design
-// keeps serialLogin transport-agnostic (any io.Writer).
-func TestSerialLoginBlindWriteSequence(t *testing.T) {
-	var buf bytes.Buffer
-	if err := serialLogin(&buf, "admin", "s3cret"); err != nil {
-		t.Fatalf("serialLogin() error = %v", err)
+// fakeConsole is a serial line whose other end answers each line typed with the
+// entry in answers, or with nothing. It hands out one byte at a time, and a read
+// with nothing to read has timed out.
+type fakeConsole struct {
+	answers map[string][]string
+	typed   string
+	line    string
+	pending string
+	writeAt int // the write that fails, from 1
+	writes  int
+}
+
+func (c *fakeConsole) Read(p []byte) (int, error) {
+	if c.pending == "" {
+		return 0, nil
 	}
-	want := "\r\nadmin\r\ns3cret\r\n"
-	if buf.String() != want {
-		t.Errorf("serialLogin() wrote %q, want %q", buf.String(), want)
+	n := copy(p[:1], c.pending)
+	c.pending = c.pending[n:]
+	return n, nil
+}
+
+func (c *fakeConsole) Write(data []byte) (int, error) {
+	if c.writes++; c.writes == c.writeAt {
+		return 0, errors.New("boom")
+	}
+	c.typed += string(data)
+	for _, b := range string(data) {
+		switch b {
+		case '\r':
+			if a := c.answers[c.line]; len(a) > 0 {
+				c.pending += a[0]
+				c.answers[c.line] = a[1:]
+			}
+			c.line = ""
+		case '\n':
+		default:
+			c.line += string(b)
+		}
+	}
+	return len(data), nil
+}
+
+func (c *fakeConsole) Close() error                       { return nil }
+func (c *fakeConsole) SetReadTimeout(time.Duration) error { return nil }
+
+func TestSerialLoginTypesOnlyWhatIsAskedFor(t *testing.T) {
+	const stack = "Are you sure you want to reload the stack? (y/n) "
+	for name, tt := range map[string]struct {
+		screen   string // after the first Enter
+		username string // after the user name
+		typed    string
+		says     string // in the error, or "" for none
+	}{
+		"login":                {"\r\n\r\nUser:", "admin\r\nPassword:", "\radmin\r\ns3cret\r\n", ""},
+		"another wording":      {"\r\nUser Name : ", "admin\r\npassword: ", "\radmin\r\ns3cret\r\n", ""},
+		"logged in":            {"\r\n(SW) #", "", "\r\r", ""},
+		"logged in, no enable": {"\r\n(SW) >", "", "\r\r", ""},
+		"configuration mode":   {"\r\n(SW) (Config)#", "", "\r\r", ""},
+		"question":             {"\r\nReset all settings? (y/n) ", "", "\r", `waiting for an answer to "Reset all settings? (y/n)"`},
+		"open question":        {"\r\nReset all settings?", "", "\r", "Reset all settings"},
+		"known question":       {"\r\n" + stack, "", "\r", "reload the stack"},
+		"boot":                 {"\r\nPress a key to stop the boot", "", "\r", "Press a key"},
+		"silence":              {"", "", "\r", `shows ""`},
+		"mail":                 {"\r\nUser: root logged in", "", "\r", "root logged in"},
+		"no password asked":    {"\r\nUser:", "admin\r\n(SW) >", "\radmin\r\n", "no login or command prompt"},
+		"password prompt":      {"\r\nPassword:", "", "\r", "Password:"},
+		"password on screen":   {"\r\ns3cret\r\nlogin failed", "", "\r", "***"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := &fakeConsole{answers: map[string][]string{"": {tt.screen}, "admin": {tt.username}}}
+			err := serialLogin(c, "admin", "s3cret", time.Second)
+			if (err == nil) != (tt.says == "") || err != nil && !strings.Contains(err.Error(), tt.says) {
+				t.Errorf("serialLogin = %v, want an error with %q", err, tt.says)
+			}
+			if err != nil && strings.Contains(err.Error(), "s3cret") {
+				t.Errorf("the error shows the password: %v", err)
+			}
+			if c.typed != tt.typed {
+				t.Errorf("typed %q, want %q", c.typed, tt.typed)
+			}
+		})
 	}
 }
 
-// TestSerialLoginPropagatesWriteError asserts serialLogin stops and returns
-// the first Write error it sees, rather than continuing to write further
-// login bytes on a broken channel.
-func TestSerialLoginPropagatesWriteError(t *testing.T) {
-	wantErr := errors.New("boom")
-	w := &erroringWriter{failAfter: 0, err: wantErr}
-	if err := serialLogin(w, "admin", "s3cret"); !errors.Is(err, wantErr) {
-		t.Errorf("serialLogin() error = %v, want it to wrap %v", err, wantErr)
+// chattyConsole never stops printing.
+type chattyConsole struct{ fakeConsole }
+
+func (c *chattyConsole) Read(p []byte) (int, error) {
+	time.Sleep(time.Millisecond)
+	return copy(p, "<189> trapmgr: link up\r\n"), nil
+}
+
+func TestSerialLoginGivesUpOnAConsoleThatKeepsPrinting(t *testing.T) {
+	c := &chattyConsole{}
+	if err := serialLogin(c, "admin", "s3cret", 5*time.Millisecond); err == nil || !strings.Contains(err.Error(), "not logged in within 50ms") {
+		t.Errorf("serialLogin = %v, want it to give up", err)
 	}
-	if w.calls != 1 {
-		t.Errorf("Write called %d times, want exactly 1 (stop at first error)", w.calls)
+	if c.typed != "\r" {
+		t.Errorf("typed %q, want only Enter", c.typed)
 	}
 }
 
-type erroringWriter struct {
-	failAfter int
-	calls     int
-	err       error
+func TestSerialLoginStopsAtAFailedWrite(t *testing.T) {
+	for n := 1; n <= 3; n++ {
+		c := &fakeConsole{answers: map[string][]string{"": {"User:"}, "admin": {"Password:"}}, writeAt: n}
+		if err := serialLogin(c, "admin", "s3cret", time.Second); err == nil || err.Error() != "boom" || c.writes != n {
+			t.Errorf("write %d fails: serialLogin = %v after %d writes", n, err, c.writes)
+		}
+	}
 }
 
-func (w *erroringWriter) Write(p []byte) (int, error) {
-	w.calls++
-	if w.calls > w.failAfter {
-		return 0, w.err
+// A serial line has no end, so silence is not one.
+func TestSerialSilenceIsATimeout(t *testing.T) {
+	n, err := newSerialTransport(&fakeSerialPort{}).Read(make([]byte, 4))
+	if n != 0 || !errors.Is(err, os.ErrDeadlineExceeded) {
+		t.Errorf("Read = %d, %v, want os.ErrDeadlineExceeded", n, err)
 	}
-	return len(p), nil
 }
 
 // fakeSerialPort is a minimal in-memory serialPort fake for testing
@@ -186,33 +260,5 @@ func TestSerialTransportReadBeforeCloseDoesNotTranslate(t *testing.T) {
 	_, err := tr.Read(buf)
 	if !errors.Is(err, wantErr) {
 		t.Errorf("Read() before Close() = %v, want it to pass through %v unmodified", err, wantErr)
-	}
-}
-
-// TestSerialTransportSetReadTimeoutIsSticky asserts NewSerialTransport's
-// timeout wiring calls SetReadTimeout exactly once with the resolved
-// duration (default or explicit) -- unlike ssh.go/telnet.go, which re-arm a
-// net.Conn deadline before every single Read, go.bug.st/serial's timeout is
-// set once and applies to every subsequent Read automatically (see
-// serial.go's file-level doc comment). This test exercises the plumbing
-// serialTransport itself is built on (a fake port), not NewSerialTransport
-// (which needs a real device to open).
-func TestSerialTransportSetReadTimeoutIsSticky(t *testing.T) {
-	fp := &fakeSerialPort{}
-	if err := fp.SetReadTimeout(7 * time.Second); err != nil {
-		t.Fatalf("SetReadTimeout() error = %v", err)
-	}
-	tr := newSerialTransport(fp)
-	// Two Reads, no re-arming call between them (unlike telnetTransport.Read/
-	// sshTransport.Read) -- the sticky timeout set once above still applies.
-	buf := make([]byte, 4)
-	if _, err := tr.Read(buf); err != nil {
-		t.Fatalf("first Read() error = %v", err)
-	}
-	if _, err := tr.Read(buf); err != nil {
-		t.Fatalf("second Read() error = %v", err)
-	}
-	if fp.readTimeout != 7*time.Second {
-		t.Errorf("readTimeout = %s, want 7s (unchanged across Reads)", fp.readTimeout)
 	}
 }

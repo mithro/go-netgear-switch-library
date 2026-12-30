@@ -1138,17 +1138,13 @@ func TestCliFaceRunSCPCopyAndRunWriteMemory(t *testing.T) {
 	}
 
 	before := st.Reboots
-	if _, err := face.RunWriteMemory(ctx, "reload", true); err != nil {
-		t.Fatalf("RunWriteMemory(reload): %v", err)
-	}
-	if st.Reboots != before+1 {
-		t.Errorf("State.Reboots = %d, want %d", st.Reboots, before+1)
+	if _, err := face.RunWriteMemory(ctx, "reload", true); !errors.Is(err, fastpath.ErrCliCommandRejected) || st.Reboots != before {
+		t.Errorf("RunWriteMemory(reload) = %v with %d reboots, want a refusal and none", err, st.Reboots-before)
 	}
 }
 
-// TestCliFaceReboot exercises fastpath.Writer.Reboot end-to-end (through
-// RunWriteMemory, prestuff=true unconditionally per writer.go's own doc
-// comment) against State.Reboots.
+// TestCliFaceReboot exercises fastpath.Writer.Reboot end-to-end against
+// State.Reboots.
 func TestCliFaceReboot(t *testing.T) {
 	st := SeedGSM7252PS()
 	face, m := newTestCliFace(t, "gsm7252ps", st)

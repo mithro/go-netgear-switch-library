@@ -1166,15 +1166,25 @@ func formatStrPtr(p *string) string {
 // Reboot (dossier §4.9)
 // ---------------------------------------------------------------------
 
-// Reboot restarts the switch, losing unsaved changes. Without force it always
-// refuses, with an error wrapping [model.ErrProtectedPort].
+// Reboot restarts the switch, losing unsaved changes. It never saves them: if the
+// switch offers to, the answer is no. Without force it always refuses, with an
+// error wrapping [model.ErrProtectedPort].
 //
-// It first runs a harmless "show" command. If that fails, or the reload command
-// cannot be sent, the error says that the switch was not rebooted or wraps
-// [ErrNotSent]. After that a connection that breaks is the expected outcome, so
-// any other error wrapping [ErrCliTransport] is reported as success, a read
-// timeout included. It does not wait for the switch to come back or check that
-// it restarted.
+// It first runs a harmless "show" command, so that a session that had already
+// ended is not taken for a reboot, and then sends the reload command once. It
+// returns nil only if the switch asked whether to reboot, was told yes, and then
+// closed the connection. That shows that the switch went down, not that it came
+// back, and Reboot does not wait for it.
+//
+// If the error wraps [ErrCliCommandRejected], the switch has not rebooted: it
+// refused, or asked a question that this package does not know, which is left
+// without an answer. If the error wraps [ErrCliTransport] and not [ErrNotSent],
+// and does not say that the switch was not rebooted, the outcome is not known and
+// the switch may be rebooting. Over a serial console that is the best there is,
+// see [NewSerialTransport]. Close the session afterwards.
+//
+// The question of an M4300 was reported by one of its users, and the others are
+// assumed: no reload was captured, and none was run on a real switch.
 func (w *Writer) Reboot(ctx context.Context, force bool) error {
 	if !force {
 		return fmt.Errorf("reboot is disruptive; pass force=true: %w", model.ErrProtectedPort)
@@ -1182,9 +1192,5 @@ func (w *Writer) Reboot(ctx context.Context, force bool) error {
 	if _, err := w.session.Run(ctx, w.spec.VersionCmd); err != nil {
 		return fmt.Errorf("the switch was not rebooted: %w", err)
 	}
-	_, err := w.session.RunWriteMemory(ctx, w.spec.ReloadCmd, true)
-	if errors.Is(err, ErrCliTransport) && !errors.Is(err, ErrNotSent) {
-		return nil
-	}
-	return err
+	return w.session.RunReload(ctx, w.spec.ReloadCmd)
 }
