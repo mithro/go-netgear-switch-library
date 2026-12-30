@@ -18,7 +18,10 @@ import (
 	"github.com/mithro/go-netgear-switch-library/cmd/internal/safety"
 )
 
-const cycleHostEnv = "NGSW_TEST_CYCLE_HOST"
+const (
+	cycleHostEnv    = "NGSW_TEST_CYCLE_HOST"
+	cycleCommandEnv = "NGSW_TEST_CYCLE_COMMAND"
+)
 
 // TestInterruptedCycleProcess is the gngsw process that TestInterruptedPoECycle
 // interrupts.
@@ -27,8 +30,8 @@ func TestInterruptedCycleProcess(t *testing.T) {
 	if host == "" {
 		t.Skip("run by TestInterruptedPoECycle")
 	}
-	os.Exit(Run([]string{"--host", host, "--model", "gsm7228ps", "--community", "public", "--write-community", "public",
-		"cycle-poe", "1", "--yes"}, &App{Stdout: os.Stdout, Stderr: os.Stderr, Stdin: os.Stdin}))
+	os.Exit(Run(append([]string{"--host", host, "--model", "gsm7228ps", "--community", "public", "--write-community", "public",
+		"--backend", "snmp"}, strings.Fields(os.Getenv(cycleCommandEnv))...), &App{Stdout: os.Stdout, Stderr: os.Stderr, Stdin: os.Stdin}))
 }
 
 // holdAfterSet relays SNMP to a virtual switch. Once it has relayed the first
@@ -101,7 +104,7 @@ func TestInterruptedPoECycle(t *testing.T) {
 		}
 		host, off, open := holdAfterSet(t, net.JoinHostPort(vsw.Host, strconv.Itoa(vsw.SnmpPort)))
 		cmd := exec.Command(os.Args[0], "-test.run=^TestInterruptedCycleProcess$")
-		cmd.Env = append(os.Environ(), cycleHostEnv+"="+host)
+		cmd.Env = append(os.Environ(), cycleHostEnv+"="+host, cycleCommandEnv+"=cycle-poe 1 --yes")
 		stderr, err := cmd.StderrPipe()
 		if err != nil {
 			t.Fatal(err)
@@ -146,5 +149,40 @@ func TestInterruptedPoECycle(t *testing.T) {
 				t.Errorf("stderr %q does not say %q", said.String(), want)
 			}
 		}
+	}
+}
+
+// A save that has been requested is interrupted. gngsw must end by itself and
+// say that the save may have happened.
+func TestInterruptedSaveConfig(t *testing.T) {
+	vsw := startVirtualSwitch(t, "gsm7228ps")
+	host, requested, open := holdAfterSet(t, net.JoinHostPort(vsw.Host, strconv.Itoa(vsw.SnmpPort)))
+	cmd := exec.Command(os.Args[0], "-test.run=^TestInterruptedCycleProcess$")
+	cmd.Env = append(os.Environ(), cycleHostEnv+"="+host, cycleCommandEnv+"=save-config --yes")
+	stderr, err := cmd.StderrPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-requested:
+	case <-time.After(20 * time.Second):
+		t.Fatal("the save was not requested")
+	}
+	if err := cmd.Process.Signal(syscall.SIGINT); err != nil {
+		t.Fatal(err)
+	}
+	var said strings.Builder
+	for lines := bufio.NewScanner(stderr); lines.Scan(); {
+		said.WriteString(lines.Text() + "\n")
+		if strings.HasPrefix(lines.Text(), "interrupted:") {
+			close(open)
+		}
+	}
+	_ = cmd.Wait()
+	if code := cmd.ProcessState.ExitCode(); code <= 0 || !strings.Contains(said.String(), "may have been made") {
+		t.Errorf("exit code %d, said %q", code, said.String())
 	}
 }

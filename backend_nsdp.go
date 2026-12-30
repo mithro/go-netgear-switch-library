@@ -144,7 +144,7 @@ func buildNSDPWriter(sw *Switch) (BackendWriter, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &nsdpWriterAdapter{Writer: writer}, nil
+	return &nsdpWriterAdapter{Writer: writer, noSaveConfig: noSaveConfig{sw.model.Key}}, nil
 }
 
 // nsdpWriterAdapter wraps *nsdp.Writer to satisfy the full 9-method
@@ -162,6 +162,7 @@ func buildNSDPWriter(sw *Switch) (BackendWriter, error) {
 // that reading unambiguous at the call site.
 type nsdpWriterAdapter struct {
 	*nsdp.Writer
+	noSaveConfig
 }
 
 // CyclePoE always returns an error wrapping model.ErrUnsupportedCapability:

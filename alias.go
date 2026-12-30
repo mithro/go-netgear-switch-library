@@ -47,6 +47,10 @@ type (
 	Event = model.Event
 	// EventLog is aliased from model.EventLog.
 	EventLog = model.EventLog
+	// SaveConfigStatus is aliased from model.SaveConfigStatus.
+	SaveConfigStatus = model.SaveConfigStatus
+	// SaveConfigResult is aliased from model.SaveConfigResult.
+	SaveConfigResult = model.SaveConfigResult
 	// DetectedModel is aliased from model.DetectedModel.
 	DetectedModel = model.DetectedModel
 	// Pvid is aliased from model.Pvid.
@@ -100,6 +104,24 @@ type PoeCycleTimeouts = snmp.PoeCycleTimeouts
 func DefaultPoeCycleTimeouts() PoeCycleTimeouts {
 	return snmp.DefaultPoeCycleTimeouts()
 }
+
+// SaveConfigTimeouts is aliased from snmp.SaveConfigTimeouts, for
+// WithSaveConfigTimeouts.
+type SaveConfigTimeouts = snmp.SaveConfigTimeouts
+
+// DefaultSaveConfigTimeouts returns the default SaveConfig deadlines; see
+// snmp.DefaultSaveConfigTimeouts.
+func DefaultSaveConfigTimeouts() SaveConfigTimeouts {
+	return snmp.DefaultSaveConfigTimeouts()
+}
+
+// SaveConfigStatus values, re-exported from model.
+const (
+	SaveNotInitiated = model.SaveNotInitiated
+	SaveInProcess    = model.SaveInProcess
+	SaveComplete     = model.SaveComplete
+	SaveFailed       = model.SaveFailed
+)
 
 // PoEDetect values, re-exported from model.
 const (
@@ -253,7 +275,7 @@ func Models() []*SwitchModel {
 	return model.Models()
 }
 
-// Operations is the full 32-entry read+write operation table (14 read + 18
+// Operations is the full 34-entry read+write operation table (15 read + 19
 // write), re-exported from capabilities.Operations. ReadOperations/
 // WriteOperations/OperationByName are DELIBERATELY not re-exported here --
 // reach them via the capabilities package directly, mirroring Python's

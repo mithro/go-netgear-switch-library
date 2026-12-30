@@ -944,6 +944,41 @@ func TestSetSyslogEnabled_WriteBackendOverrideRunsOverNamedBackend(t *testing.T)
 	}
 }
 
+// The facade forwards the timeouts, force and backend, and returns the writer's
+// result.
+func TestSaveConfig_ForwardsToTheNamedBackend(t *testing.T) {
+	clearWriteBackendRegistry(t)
+	snmpWriter, nsdpWriter := &fakeWriter{}, &fakeWriter{}
+	nsdpWriter.saveConfigResult = SaveConfigResult{ModelKey: "fake", Confirmed: true}
+	withRegisteredWriteBackend(t, model.BackendSNMP, func(_ *Switch) (BackendWriter, error) { return snmpWriter, nil })
+	withRegisteredWriteBackend(t, model.BackendNSDP, func(_ *Switch) (BackendWriter, error) { return nsdpWriter, nil })
+	sw, err := New(fakeModel("fake", model.BackendSNMP, model.BackendNSDP), "10.0.0.1")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	nsdp := model.BackendNSDP
+	timeouts := DefaultSaveConfigTimeouts()
+	timeouts.Settle = 0
+	got, err := sw.SaveConfig(context.Background(), Write{Force: true, Backend: &nsdp}, WithSaveConfigTimeouts(timeouts))
+	if err != nil || got.ModelKey != "fake" || !got.Confirmed {
+		t.Errorf("SaveConfig = %+v, %v", got, err)
+	}
+	if call := nsdpWriter.saveConfigCall; call == nil || !call.force || call.timeouts != timeouts {
+		t.Errorf("NSDP writer call = %+v, want force and %+v", call, timeouts)
+	}
+	if snmpWriter.saveConfigCall != nil {
+		t.Error("the SNMP writer was called for a request that named NSDP")
+	}
+
+	if _, err := sw.SaveConfig(context.Background(), Write{}); err != nil {
+		t.Fatal(err)
+	}
+	if call := snmpWriter.saveConfigCall; call == nil || call.force || call.timeouts != DefaultSaveConfigTimeouts() {
+		t.Errorf("SNMP writer call = %+v, want the defaults", call)
+	}
+}
+
 // TestAddSyslogCollector_WriteBackendOverrideRunsOverNamedBackend mirrors
 // TestSetSyslogEnabled_WriteBackendOverrideRunsOverNamedBackend's shape:
 // Write.Backend routes the call to a non-default backend, and the facade

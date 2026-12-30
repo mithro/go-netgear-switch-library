@@ -1,4 +1,4 @@
-// write.go: the 18 write tools, registered ONLY when writesEnabled(env)
+// write.go: the write tools, registered ONLY when writesEnabled(env)
 // (see server.go's BuildServer), mirroring server.py's
 // `_register_write_tools` one-for-one. Every disruptive op still requires
 // the caller to pass force=true -- the same rail the CLI and library
@@ -19,6 +19,7 @@ import (
 	"strings"
 
 	netgearswitch "github.com/mithro/go-netgear-switch-library"
+	"github.com/mithro/go-netgear-switch-library/cmd/internal/fmtx"
 	"github.com/mithro/go-netgear-switch-library/cmd/internal/safety"
 	"github.com/mithro/go-netgear-switch-library/model"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -73,7 +74,7 @@ func runWriteNoBackend(ctx context.Context, env EnvFunc, sel selectorFields, opN
 	return jsonResult(writeResult(opName, opErr))
 }
 
-// registerWriteTools registers all 18 write tools, in server.py's own
+// registerWriteTools registers every write tool, in server.py's own
 // registration order.
 func registerWriteTools(s *mcp.Server, env EnvFunc) {
 	registerSetPVID(s, env)
@@ -91,6 +92,7 @@ func registerWriteTools(s *mcp.Server, env EnvFunc) {
 	registerDeleteVlan(s, env)
 	registerCyclePoE(s, env)
 	registerClearPoEFault(s, env)
+	registerSaveConfig(s, env)
 	registerSetMgmtIP(s, env)
 	registerUploadCertificate(s, env)
 	registerUploadCertificateSCP(s, env)
@@ -506,6 +508,59 @@ func registerClearPoEFault(s *mcp.Server, env EnvFunc) {
 		return runWrite(ctx, env, in.selectorFields, in.Backend, "clear_poe_fault", func(ctx context.Context, sw *netgearswitch.Switch, backend *model.Backend) error {
 			return sw.ClearPoEFault(ctx, in.Port, netgearswitch.Write{Force: in.Force, Backend: backend})
 		})
+	})
+}
+
+// --- save_config --------------------------------------------------------
+
+type saveConfigIn struct {
+	Force bool `json:"force,omitempty" jsonschema:"accepted like on every write tool, and has no effect here"`
+	selectorFields
+	backendField
+}
+
+// saveConfigOutcome is save_config's result: ok is true only for a confirmed
+// save.
+type saveConfigOutcome struct {
+	OK bool   `json:"ok"`
+	Op string `json:"op"`
+	fmtx.SaveConfigReport
+}
+
+func registerSaveConfig(s *mcp.Server, env EnvFunc) {
+	const name = "save_config"
+	mcp.AddTool(s, &mcp.Tool{
+		Name: name,
+		Description: "Save the running configuration to non-volatile memory. SNMP only, on the GSM7252PS and S3300 " +
+			"only; the SET was accepted on both on 2026-12-12 (status 3, 2, 3) but no one restarted a switch to see " +
+			"the saved configuration (write_verified stays false). Stores EVERYTHING currently running, including " +
+			"others' unsaved changes. Returns what was observed: 'confirmed' (and 'ok') is true only when the status " +
+			"changed around the request and ended complete. False without an 'error' means the save may have run; " +
+			"nothing showed that it did.",
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, in saveConfigIn) (*mcp.CallToolResult, any, error) {
+		ctx, end, err := beginWrite(ctx)
+		if err != nil {
+			return nil, nil, err
+		}
+		defer end()
+		sw, err := resolveSwitch(env, in.selectorFields)
+		if err != nil {
+			return nil, nil, err
+		}
+		defer closeSwitch(sw)
+
+		backend, err := parseBackendName(in.Backend)
+		if err != nil {
+			return nil, nil, err
+		}
+		result, err := sw.SaveConfig(ctx, netgearswitch.Write{Force: in.Force, Backend: backend})
+		if err != nil {
+			if ctx.Err() != nil {
+				err = safety.CancelledWrite(err)
+			}
+			return jsonResult(writeResult(name, err))
+		}
+		return jsonResult(saveConfigOutcome{OK: result.Confirmed, Op: name, SaveConfigReport: fmtx.NewSaveConfigReport(result)})
 	})
 }
 

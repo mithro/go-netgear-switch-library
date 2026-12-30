@@ -89,6 +89,19 @@ type BackendWriter interface {
 	SetSyslogEnabled(ctx context.Context, enabled bool, force bool) error
 	AddSyslogCollector(ctx context.Context, host string, port, severity int, force bool) error
 	RemoveSyslogCollector(ctx context.Context, host string, force bool) error
+	// SaveConfig is served over SNMP on two models; see snmp.Writer.SaveConfig.
+	SaveConfig(ctx context.Context, timeouts snmp.SaveConfigTimeouts, force bool) (model.SaveConfigResult, error)
+}
+
+// noSaveConfig is embedded by the writers of the backends that have no
+// SaveConfig. It says the limit is this library's, not the switch's.
+type noSaveConfig struct{ modelKey string }
+
+// SaveConfig always returns an error wrapping model.ErrUnsupportedCapability.
+func (n noSaveConfig) SaveConfig(context.Context, snmp.SaveConfigTimeouts, bool) (model.SaveConfigResult, error) {
+	return model.SaveConfigResult{}, fmt.Errorf("model %q: save_config is implemented over SNMP only (GSM7252PS and S3300); "+
+		"this backend has no implementation of it. That is a limit of this library, not a finding about the switch: %w",
+		n.modelKey, model.ErrUnsupportedCapability)
 }
 
 // WriteBackendBuilder constructs the BackendWriter for one backend, given

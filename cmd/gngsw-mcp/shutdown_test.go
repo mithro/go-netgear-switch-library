@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"net"
@@ -451,5 +452,87 @@ func TestBeginWriteRefusesACancelledCall(t *testing.T) {
 	cancel()
 	if _, _, err := beginWrite(ctx); !errors.Is(err, context.Canceled) || !strings.Contains(err.Error(), "nothing was sent") {
 		t.Errorf("beginWrite = %v", err)
+	}
+}
+
+// Every write tool must go through beginWrite, or a shutdown would cut it off.
+func TestEveryWriteToolIsTracked(t *testing.T) {
+	ctx := context.Background()
+	names := func(env EnvFunc) map[string]*mcp.Tool {
+		clientEnd, serverEnd := mcp.NewInMemoryTransports()
+		if _, err := BuildServer(env).Connect(ctx, serverEnd, nil); err != nil {
+			t.Fatal(err)
+		}
+		session, err := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "0"}, nil).Connect(ctx, clientEnd, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = session.Close() }()
+		list, err := session.ListTools(ctx, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		tools := map[string]*mcp.Tool{}
+		for _, tool := range list.Tools {
+			tools[tool.Name] = tool
+		}
+		return tools
+	}
+	reads, all := names(mapEnv(nil)), names(writeEnabledEnv(nil))
+	if len(all) <= len(reads) {
+		t.Fatal("no write tools found")
+	}
+
+	writes := newWriteTracker()
+	client, _, _ := startServer(t, transportStdio, writes)
+	writes.mu.Lock()
+	writes.stopping = true
+	writes.mu.Unlock()
+	for name, tool := range all {
+		if reads[name] != nil {
+			continue
+		}
+		var schema struct {
+			Required   []string `json:"required"`
+			Properties map[string]struct {
+				Type any `json:"type"`
+			} `json:"properties"`
+		}
+		raw, err := json.Marshal(tool.InputSchema)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := json.Unmarshal(raw, &schema); err != nil {
+			t.Fatal(err)
+		}
+		args := map[string]any{}
+		for _, field := range schema.Required {
+			switch schema.Properties[field].Type {
+			case "integer", "number":
+				args[field] = 1
+			case "boolean":
+				args[field] = true
+			default:
+				args[field] = "x"
+			}
+		}
+		args["host"], args["model"] = "192.0.2.1", "gsm7252ps"
+		for field, valid := range map[string]string{"rate": "auto", "speed": "auto", "mode": "tagged"} {
+			if args[field] != nil {
+				args[field] = valid
+			}
+		}
+		res, err := client.CallTool(ctx, &mcp.CallToolParams{Name: name, Arguments: args})
+		if err != nil {
+			t.Errorf("%s: %v", name, err)
+			continue
+		}
+		answer, err := json.Marshal(res.Content)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(answer), "shutting down") {
+			t.Errorf("%s ran during a shutdown: %s", name, answer)
+		}
 	}
 }

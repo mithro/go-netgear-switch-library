@@ -296,6 +296,43 @@ func (s *Switch) SetHostname(ctx context.Context, name string, o Write) error {
 	})
 }
 
+// SaveConfigOption configures one SaveConfig call. See WithSaveConfigTimeouts.
+type SaveConfigOption func(*snmp.SaveConfigTimeouts)
+
+// WithSaveConfigTimeouts overrides DefaultSaveConfigTimeouts for one SaveConfig
+// call.
+func WithSaveConfigTimeouts(t SaveConfigTimeouts) SaveConfigOption {
+	return func(st *snmp.SaveConfigTimeouts) { *st = t }
+}
+
+// SaveConfig saves the running configuration to the switch's non-volatile
+// memory, so that it survives a restart. It saves all of it, including changes
+// made by others, so call it once your own changes have read back clean.
+//
+// It is served over SNMP on the GSM7252PS and S3300 only; every other model and
+// backend returns an error wrapping ErrUnsupportedCapability. It is not verified
+// on hardware: both switches accepted the same request from another program and
+// their status went 3, 2, 3, but this method has not been run on a real switch
+// and nobody has restarted one to check the result.
+//
+// The status reads complete on an idle switch, so check result.Confirmed: if it
+// is false, the save may have run but nothing observed shows it. A refused
+// request, a failed save and a timeout are errors; see snmp.Writer.SaveConfig.
+// o.Force has no effect.
+func (s *Switch) SaveConfig(ctx context.Context, o Write, opts ...SaveConfigOption) (SaveConfigResult, error) {
+	timeouts := snmp.DefaultSaveConfigTimeouts()
+	for _, opt := range opts {
+		opt(&timeouts)
+	}
+	var result SaveConfigResult
+	err := s.writeVia(ctx, o.Backend, func(w BackendWriter) error {
+		var err error
+		result, err = w.SaveConfig(ctx, timeouts, o.Force)
+		return err
+	})
+	return result, err
+}
+
 // SetSyslogEnabled turns remote syslog on or off, dispatched through the
 // resolved backend (o.Backend, or this Switch's default).
 //

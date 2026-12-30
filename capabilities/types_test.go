@@ -15,11 +15,11 @@ func TestOperationTableShape(t *testing.T) {
 	if len(ReadOperations) != 15 {
 		t.Errorf("len(ReadOperations) = %d, want 15", len(ReadOperations))
 	}
-	if len(WriteOperations) != 18 {
-		t.Errorf("len(WriteOperations) = %d, want 18", len(WriteOperations))
+	if len(WriteOperations) != 19 {
+		t.Errorf("len(WriteOperations) = %d, want 19", len(WriteOperations))
 	}
-	if len(Operations) != 33 {
-		t.Errorf("len(Operations) = %d, want 33", len(Operations))
+	if len(Operations) != 34 {
+		t.Errorf("len(Operations) = %d, want 34", len(Operations))
 	}
 	for _, op := range ReadOperations {
 		if op.Kind != OperationKindRead {
@@ -43,7 +43,7 @@ func TestOperationNamesExactAndOrdered(t *testing.T) {
 		"set_port_enabled", "set_poe", "cycle_poe", "clear_poe_fault",
 		"set_port_description", "set_port_speed", "set_flow_control",
 		"set_pvid", "set_vlan_membership", "create_vlan", "delete_vlan",
-		"set_mgmt_ip", "set_hostname", "set_syslog_enabled",
+		"set_mgmt_ip", "set_hostname", "save_config", "set_syslog_enabled",
 		"add_syslog_collector", "remove_syslog_collector",
 		"upload_certificate", "upload_certificate_scp",
 	}
@@ -113,6 +113,7 @@ func TestBackendRestrictedOperations(t *testing.T) {
 		"set_port_speed":          {model.BackendHTTP: true, model.BackendSSH: true, model.BackendTelnet: true, model.BackendConsole: true},
 		"set_flow_control":        {model.BackendSSH: true, model.BackendTelnet: true, model.BackendConsole: true},
 		"set_hostname":            {model.BackendSNMP: true, model.BackendNSDP: true, model.BackendHTTP: true, model.BackendSSH: true, model.BackendTelnet: true, model.BackendConsole: true},
+		"save_config":             {model.BackendSNMP: true},
 		"set_syslog_enabled":      {model.BackendSNMP: true, model.BackendSSH: true, model.BackendTelnet: true, model.BackendConsole: true},
 		"add_syslog_collector":    {model.BackendSSH: true, model.BackendTelnet: true, model.BackendConsole: true},
 		"remove_syslog_collector": {model.BackendSNMP: true, model.BackendHTTP: true, model.BackendSSH: true, model.BackendTelnet: true, model.BackendConsole: true},

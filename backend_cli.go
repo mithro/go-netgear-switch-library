@@ -175,7 +175,7 @@ func buildCLIWriter(sw *Switch, kind cliTransportKind) (BackendWriter, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &cliWriterAdapter{Writer: writer}, nil
+	return &cliWriterAdapter{Writer: writer, noSaveConfig: noSaveConfig{sw.model.Key}}, nil
 }
 
 // requireCLIPassword rejects a nil (unresolved/unconfigured) CLI login
@@ -372,6 +372,7 @@ func buildDefaultCLISession(ctx context.Context, sw *Switch, kind cliTransportKi
 // (fastpath/writer.go) -- and are promoted verbatim from the embedded Writer.
 type cliWriterAdapter struct {
 	*fastpath.Writer
+	noSaveConfig
 }
 
 var _ BackendWriter = (*cliWriterAdapter)(nil)
