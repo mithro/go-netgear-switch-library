@@ -243,3 +243,12 @@ Python main (`2b56b7d`) still behaves the other way in each of these.
 4. **A cancelled context ends a pending NSDP request** (`nsdp/client.go`
    realTransceive). Python's async client does this through asyncio; its sync
    client has nothing to cancel with.
+
+## Command-line backend and gngsw (December 2026)
+
+Each is a bug Python main still has; the file and line are at `2b56b7d`.
+
+1. **The SNMP community prompt follows `--backend`**
+   (`cmd/internal/resolve/resolve.go` usesSNMP): Python asks for a community
+   whenever the model has SNMP, even with `--backend http`
+   (`cli/resolve.py:115`, `:166`).

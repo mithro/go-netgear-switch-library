@@ -860,3 +860,33 @@ password = "${CLI_TEST_PASSWORD}"
 		}
 	}
 }
+
+// TestResolvePromptsForACommunityOnlyWhenSNMPIsUsed: --backend decides, not
+// only whether the model has SNMP.
+func TestResolvePromptsForACommunityOnlyWhenSNMPIsUsed(t *testing.T) {
+	path := writeInventory(t, `
+[switches.sw1]
+model = "gsm7252ps"
+host = "10.0.0.5"
+`)
+	for backend, want := range map[string]bool{"": true, "snmp": true, "http": false, "ssh": false, "telnet": false} {
+		for name, p := range map[string]Params{
+			"host and model": {Host: "10.0.0.5", Model: "gsm7252ps"},
+			"inventory":      {Switch: "sw1", Config: path},
+		} {
+			p.Backend = backend
+			prompted := false
+			sw, err := Resolve(p, WithEnv(mapEnv(nil)), WithPrompt(func(string) (string, error) {
+				prompted = true
+				return "typed", nil
+			}))
+			if err != nil {
+				t.Fatalf("%s, backend %q: %v", name, backend, err)
+			}
+			_ = sw.Close()
+			if prompted != want {
+				t.Errorf("%s, backend %q: prompted = %v, want %v", name, backend, prompted, want)
+			}
+		}
+	}
+}

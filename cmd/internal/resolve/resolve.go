@@ -174,7 +174,11 @@ func fromInventory(p Params, o options) (*netgearswitch.Switch, error) {
 	// than re-deriving it, mirroring _nsdp_interface.
 	cfg.NSDPInterface = nsdpInterfaceOverride(p.NSDPInterface, cfg.NSDPInterface)
 
-	community, err := readCommunity(p.Community, o.env, cfg.SNMPCommunity, o.prompt, cfg.Model.HasBackend(model.BackendSNMP))
+	backend, err := parseBackend(p.Backend)
+	if err != nil {
+		return nil, err
+	}
+	community, err := readCommunity(p.Community, o.env, cfg.SNMPCommunity, o.prompt, usesSNMP(cfg.Model, backend))
 	if err != nil {
 		return nil, err
 	}
@@ -208,10 +212,6 @@ func fromInventory(p Params, o options) (*netgearswitch.Switch, error) {
 	pwResolver := httpPasswordResolver(p.HTTPPassword, func() (*string, error) { return cfg.HTTPPassword(o.env, nil) })
 	fcOpts = append(fcOpts, netgearswitch.WithNSDPPasswordResolver(pwResolver), netgearswitch.WithHTTPPasswordResolver(pwResolver))
 
-	backend, err := parseBackend(p.Backend)
-	if err != nil {
-		return nil, err
-	}
 	if backend != nil {
 		fcOpts = append(fcOpts, netgearswitch.WithBackend(*backend))
 	}
@@ -230,7 +230,11 @@ func fromHostModel(p Params, o options) (*netgearswitch.Switch, error) {
 		return nil, err
 	}
 
-	community, err := readCommunity(p.Community, o.env, nil, o.prompt, m.HasBackend(model.BackendSNMP))
+	backend, err := parseBackend(p.Backend)
+	if err != nil {
+		return nil, err
+	}
+	community, err := readCommunity(p.Community, o.env, nil, o.prompt, usesSNMP(m, backend))
 	if err != nil {
 		return nil, err
 	}
@@ -250,10 +254,6 @@ func fromHostModel(p Params, o options) (*netgearswitch.Switch, error) {
 		swOpts = append(swOpts, netgearswitch.WithNSDPPasswordResolver(pwResolver), netgearswitch.WithHTTPPasswordResolver(pwResolver))
 	}
 
-	backend, err := parseBackend(p.Backend)
-	if err != nil {
-		return nil, err
-	}
 	if backend != nil {
 		swOpts = append(swOpts, netgearswitch.WithBackend(*backend))
 	}
@@ -261,12 +261,18 @@ func fromHostModel(p Params, o options) (*netgearswitch.Switch, error) {
 	return netgearswitch.New(m, p.Host, swOpts...)
 }
 
+// usesSNMP reports whether operations on m will go over SNMP: it has SNMP, and
+// --backend does not name another protocol.
+func usesSNMP(m *model.SwitchModel, backend *model.Backend) bool {
+	return m.HasBackend(model.BackendSNMP) && (backend == nil || *backend == model.BackendSNMP)
+}
+
 // readCommunity resolves the SNMP read community by precedence CLI flag ->
 // NGSW_COMMUNITY env var -> config value -> interactive prompt, mirroring
 // resolve.py's _read_community exactly (including its doc comment below).
 //
-// Only an SNMP-capable model needs a read community. A Plus (NSDP/
-// HTTP-only) switch has no SNMP backend, so prompting for one is both
+// Only a switch that will be reached over SNMP (see usesSNMP) needs a read
+// community. On a Plus (NSDP/HTTP-only) switch, or with --backend http, prompting for one is both
 // pointless and, in a non-interactive context (piped stdin), a hard block
 // on the NSDP/HTTP reads entirely -- snmpBackend=false (or prompt==nil)
 // skips the prompt tier and returns (nil, nil) instead.
