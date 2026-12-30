@@ -470,6 +470,15 @@ func (w *Writer) SetPortSpeed(_ context.Context, _ int, _ model.PortSpeed, _ boo
 	)
 }
 
+// SetService always returns an error wrapping [model.ErrUnsupportedCapability]. No
+// SNMP object for the management services has been located.
+func (w *Writer) SetService(_ context.Context, _ model.Service, _ bool, _ bool) (model.SetServiceResult, error) {
+	return model.SetServiceResult{}, fmt.Errorf(
+		"model %q: turning services on and off is implemented over the command line only: %w",
+		w.model.Key, model.ErrUnsupportedCapability,
+	)
+}
+
 // SetFlowControl always returns an error wrapping
 // [model.ErrUnsupportedCapability]. No write of flow control over SNMP has been
 // tried on a real switch. Use the CLI.

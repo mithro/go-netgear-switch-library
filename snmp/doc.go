@@ -69,7 +69,7 @@
 // empty result:
 //
 //   - every model: GetUsers, GetServices, SetPortSpeed, SetFlowControl,
-//     AddSyslogCollector
+//     SetService, AddSyslogCollector
 //   - models without PoE ports: GetPoE, GetPoEBudget and the PoE writes
 //   - gs728tpp: the vendor operations listed above, and CreateVlan, because its
 //     agent refuses to create a VLAN row

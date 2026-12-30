@@ -837,6 +837,22 @@ func cliServicePort(dotted func(label, value string) string, label string, sim S
 	return "\n" + dotted(label, strconv.Itoa(*sim.CLIPort))
 }
 
+// cliServiceSessions renders the line with the number of sessions allowed, if any.
+func cliServiceSessions(dotted func(label, value string) string, label string, sim ServiceSim) string {
+	if sim.MaxSessions == nil {
+		return ""
+	}
+	return "\n" + dotted(label, strconv.Itoa(*sim.MaxSessions))
+}
+
+// cliServicePresent renders the line about the certificate or host keys, if any.
+func cliServicePresent(dotted func(label, value string) string, label string, sim ServiceSim) string {
+	if sim.Present == "" {
+		return ""
+	}
+	return "\n" + dotted(label, sim.Present)
+}
+
 // renderHTTPService renders "show ip http", which carries BOTH the plain
 // and secure web servers in one command, mirroring the transcript in
 // parse_services' own doc comment ("HTTP Mode (Unsecure)"/"HTTP Port"/
@@ -851,8 +867,11 @@ func (f *CliFace) renderHTTPService() string {
 	https := f.state.Services["https"]
 	return cliDotted("HTTP Mode (Unsecure)", enableWord(http.Enabled)) +
 		cliServicePort(cliDotted, "HTTP Port", http) +
+		cliServiceSessions(cliDotted, "Maximum Allowable HTTP Sessions", http) +
 		"\n" + cliDotted("HTTP Mode (Secure)", enableWord(https.Enabled)) +
-		cliServicePort(cliDotted, "Secure Port", https)
+		cliServicePort(cliDotted, "Secure Port", https) +
+		cliServiceSessions(cliDotted, "Maximum Allowable HTTPS Sessions", https) +
+		cliServicePresent(cliDotted, "Certificate Present", https)
 }
 
 // enableWord is FASTPATH's long-form Enabled/Disabled spelling, used by
@@ -879,8 +898,13 @@ func enableWordShort(on bool) string {
 // INBOUND telnet server, mirroring parse_services' own doc comment.
 func (f *CliFace) renderTelnetService() string {
 	telnet := f.state.Services["telnet"]
+	newSessions := ""
+	if telnet.NewSessions != "" {
+		newSessions = "\n" + cliDotted("Allow New Telnet Sessions", telnet.NewSessions)
+	}
 	return cliDotted("Telnet Server Admin Mode", enableWordShort(telnet.Enabled)) +
-		cliServicePort(cliDotted, "Telnet Server Port", telnet)
+		cliServiceSessions(cliDotted, "Maximum Number of Remote Connection Sessions", telnet) +
+		cliServicePort(cliDotted, "Telnet Server Port", telnet) + newSessions
 }
 
 // renderSSHService renders "show ip ssh", whose labels carry a trailing
@@ -889,5 +913,7 @@ func (f *CliFace) renderTelnetService() string {
 func (f *CliFace) renderSSHService() string {
 	ssh := f.state.Services["ssh"]
 	return cliDottedColon("Administrative Mode", enableWord(ssh.Enabled)) +
-		cliServicePort(cliDottedColon, "SSH Port", ssh)
+		cliServicePort(cliDottedColon, "SSH Port", ssh) +
+		cliServiceSessions(cliDottedColon, "Max SSH Sessions Allowed", ssh) +
+		cliServicePresent(cliDottedColon, "Keys Present", ssh)
 }

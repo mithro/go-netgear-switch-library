@@ -16,6 +16,10 @@ var (
 	// configured as protected, would take a trunk port out of trunk mode, or is
 	// one of the operations that always needs force. Nothing was written.
 	ErrProtectedPort = errors.New("protected port")
+	// ErrLockOut means a write was refused because it could cut off access to the
+	// switch, and needs force: it turns off the service it uses itself, or the last
+	// one that is on. Nothing was written. It also matches [ErrProtectedPort].
+	ErrLockOut error = lockOutError{}
 	// ErrKnownUnimplemented means the switch has the feature but this library
 	// does not implement it over the backend that was asked. An example is
 	// certificate upload over the web UI of an M4300, where the SCP upload is
@@ -36,6 +40,13 @@ var (
 	// [ErrHTTPUnexpectedPage] are the two specific cases.
 	ErrHTTP = errors.New("http error")
 )
+
+// lockOutError is a type of its own because text that wraps ErrProtectedPort would
+// speak of a port.
+type lockOutError struct{}
+
+func (lockOutError) Error() string { return "could lock you out" }
+func (lockOutError) Unwrap() error { return ErrProtectedPort }
 
 // Specific web UI failures. Both also match [ErrHTTP].
 var (

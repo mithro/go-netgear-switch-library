@@ -233,6 +233,12 @@ type CliModelSpec struct {
 	// MgmtIPConfigCmds sets the management address from global configuration
 	// mode. It is nil on gsm7252ps and gsm7228ps.
 	MgmtIPConfigCmds []string
+	// ServiceWriteSource is the NETGEAR manual that has the commands of
+	// [Writer.SetService], with the firmware it is for and that of the switch whose
+	// output was captured. None of these commands was recorded on a switch. It is
+	// empty where no manual was found, which is on gsm7228ps. Python has no such
+	// field.
+	ServiceWriteSource string
 	// ReloadCmd reboots the switch, after one or two questions; see
 	// [Session].RunReload.
 	ReloadCmd string
@@ -609,9 +615,12 @@ func newCliModelSpec(modelKey string, captured, readsVerified bool) CliModelSpec
 var gsm7252psSpec = func() CliModelSpec {
 	s := newCliModelSpec("gsm7252ps", true, true)
 	s.SwitchportGeneralCmd = ""
+	s.ServiceWriteSource = "NETGEAR 202-11054-02 (November 2012) for version 10.0; the switch we know has 10.0.0.53"
 	s.PoeBudgetCmd = "show poe"
 	return s
 }()
+
+const m4300ServiceSource = "NETGEAR 202-11997-09 (March 2026) for version 12.0.15 and earlier; "
 
 // m430024xSpec: real captured transcript, live CLI-verified. Takes exactly
 // the 4 M4300Overrides fields; everything else (including
@@ -619,6 +628,7 @@ var gsm7252psSpec = func() CliModelSpec {
 // (commands.py:298-300). PoE is absent on this SKU.
 var m430024xSpec = func() CliModelSpec {
 	s := newCliModelSpec("m4300-24x", true, true)
+	s.ServiceWriteSource = m4300ServiceSource + "the switch we know has 12.0.13.8"
 	applyM4300Overrides(&s)
 	s.FilteringShowsTrunk = true
 	return s
@@ -628,6 +638,7 @@ var m430024xSpec = func() CliModelSpec {
 // Same M4300Overrides as m430024xSpec (commands.py:313-315).
 var m430016xSpec = func() CliModelSpec {
 	s := newCliModelSpec("m4300-16x", true, true)
+	s.ServiceWriteSource = m4300ServiceSource + "the switch we know has 12.0.19.15, which is NEWER than the manual"
 	applyM4300Overrides(&s)
 	s.FilteringShowsTrunk = true
 	return s

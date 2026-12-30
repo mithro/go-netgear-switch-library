@@ -7,4 +7,5 @@ package capabilities
 // then be removed so that its rows are compared.
 var pendingInPython = map[string]string{
 	"save_config": "#35",
+	"set_service": "none: Python deliberately has no service writes",
 }

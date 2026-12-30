@@ -28,8 +28,8 @@ const (
 	ExitUsage = 2
 	// ExitVerify means the switch did not read back as requested after a write.
 	ExitVerify = 3
-	// ExitProtected means a write was refused to protect a port, and needs
-	// --force.
+	// ExitProtected means a write was refused to protect a port, or access to the
+	// switch, and needs --force.
 	ExitProtected = 4
 )
 
