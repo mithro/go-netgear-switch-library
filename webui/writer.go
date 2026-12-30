@@ -831,12 +831,13 @@ const (
 // Unless the port was on and read back as on, the setting is sent again
 // whatever the port reads now: a request whose answer was lost may yet be acted
 // on. If the port then still reads as the wrong state, or cannot be read, it is
-// sent and read once more. All of this has goaheadPoERestoreTimeout to finish.
+// sent and read once more. All of this has goaheadPoERestoreTimeout to finish,
+// and the web client's limit on useless logins does not apply to it.
 func (w *Writer) restoreGoAheadPoE(ctx context.Context, port int, wasOn bool, onWrite onWriteState, cause error) error {
 	if !wasOn && onWrite == onNotSent {
 		return addToError(cause, fmt.Sprintf("PoE on port %d was already off before this call and was not turned on", port))
 	}
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), goaheadPoERestoreTimeout)
+	ctx, cancel := context.WithTimeout(withoutLoginLimit(context.WithoutCancel(ctx)), goaheadPoERestoreTimeout)
 	defer cancel()
 
 	state, wrong := "on", "OFF"

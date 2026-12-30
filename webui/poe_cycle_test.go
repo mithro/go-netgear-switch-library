@@ -6,7 +6,10 @@ package webui_test
 import (
 	"context"
 	"errors"
+	"fmt"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -166,39 +169,124 @@ func TestPoECycleRefusesAPortWithoutPoE(t *testing.T) {
 	}
 }
 
-// expireAtSecondPost loses the web session just before the ON request.
-type expireAtSecondPost struct {
+// expireAt lets the switch refuse the given number of requests, from the nth of
+// a cycle on. With reader, another goroutine reads through the same client
+// before each request after that one.
+type expireAt struct {
 	webui.Session
-	face  *virtual.HTTPFace
-	times int // how many requests are refused, the ON request included
-	posts int
+	face            *virtual.HTTPFace
+	n, times, count int
+	reader          bool
 }
 
-func (s *expireAtSecondPost) PostXML(ctx context.Context, path, body string) (string, error) {
-	if s.posts++; s.posts == 2 {
+func (s *expireAt) before() {
+	s.count++
+	if s.count == s.n {
 		s.face.SimulateGoAheadSessionExpiry(s.times)
 	}
+	if s.reader && s.count > s.n {
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			_, _ = s.Session.GetPage(context.Background(), webui.HTTPSpecs["gs728tpp"].VlanConfigPath)
+		}()
+		<-done
+	}
+}
+
+func (s *expireAt) GetPage(ctx context.Context, path string) (string, error) {
+	s.before()
+	return s.Session.GetPage(ctx, path)
+}
+
+func (s *expireAt) PostXML(ctx context.Context, path, body string) (string, error) {
+	s.before()
 	return s.Session.PostXML(ctx, path, body)
 }
 
-// Only a read logs in again, so the port is read before it is turned back on.
-// The client's limit on logins must not keep the restore from using both of its
-// rounds. With more than six requests refused, both have been used up.
+// checkPoEClaim checks that what err says about cyclePort is true.
+func checkPoEClaim(t *testing.T, what string, on bool, err error) {
+	t.Helper()
+	if err == nil {
+		if !on {
+			t.Errorf("%s: no error, but the port is off", what)
+		}
+		return
+	}
+	for claim, states := range map[string][]bool{
+		"PoE on port 17 is on, as before this call":                             {true},
+		"PoE on port 17 is off, as before this call":                            {false},
+		"PoE on port 17 was already off before this call and was not turned on": {false},
+		"PoE ON PORT 17 WAS LEFT OFF":                                           {false},
+		"PoE ON PORT 17 WAS LEFT ON":                                            {true},
+		"PoE ON PORT 17 MAY HAVE BEEN LEFT OFF":                                 {true, false},
+		"PoE ON PORT 17 MAY HAVE BEEN LEFT ON":                                  {true, false},
+	} {
+		if strings.Contains(err.Error(), claim) {
+			if !slices.Contains(states, on) {
+				t.Errorf("%s: port on=%v, but err = %v", what, on, err)
+			}
+			return
+		}
+	}
+	t.Errorf("%s: err = %v says nothing about the port", what, err)
+}
+
+// The switch loses the session at any request of a cycle, and refuses more after
+// it. The client's limit on logins must never leave the port worse than a client
+// without one does.
 func TestPoECycleRestoresThePortAfterTheSessionExpires(t *testing.T) {
-	for times := 1; times <= 9; times++ {
+	run := func(t *testing.T, fault, wasOn, reader, limited bool, n, times int) (bool, error) {
 		st := newState(t, "gs728tpp")
+		st.Poe[cyclePort] = &virtual.PoeSim{Admin: wasOn, Detect: map[bool]int{true: 2, false: 1}[wasOn]}
 		face, addr := startFace(t, "gs728tpp", st)
-		sess := &expireAtSecondPost{face: face, times: times, Session: webui.NewHTTPClient(addr, "password", webui.HTTPSpecs["gs728tpp"])}
-		err := mustNewWriter(t, sess, "gs728tpp").CyclePoE(context.Background(), cyclePort, false)
-		on, want := true, "PoE on port 17 is on, as before this call"
-		if times > 6 {
-			on, want = false, "PoE ON PORT 17 WAS LEFT OFF: turning it back on failed"
+		var mu sync.Mutex
+		now := time.Unix(0, 0)
+		clock := func() time.Time {
+			mu.Lock()
+			defer mu.Unlock()
+			if !limited { // every pause is over as soon as it starts
+				now = now.Add(time.Minute)
+			}
+			return now
 		}
-		if times > 8 {
-			want = "PoE ON PORT 17 MAY HAVE BEEN LEFT OFF: turning it back on failed"
+		w := mustNewWriter(t, &expireAt{face: face, n: n, times: times, reader: reader,
+			Session: webui.NewHTTPClient(addr, "password", webui.HTTPSpecs["gs728tpp"], webui.WithLoginClock(clock))}, "gs728tpp")
+		op := w.CyclePoE
+		if fault {
+			op = w.ClearPoEFault
 		}
-		if !errors.Is(err, model.ErrHTTPAuth) || !strings.Contains(err.Error(), want) || st.Poe[cyclePort].Admin != on {
-			t.Errorf("%d refused: err = %v, port on = %v, want %q", times, err, st.Poe[cyclePort].Admin, want)
+		err := op(context.Background(), cyclePort, false)
+		st.LockState()
+		defer st.UnlockState()
+		return st.Poe[cyclePort].Admin, err
+	}
+	for _, fault := range []bool{false, true} {
+		for _, wasOn := range []bool{true, false} {
+			for _, reader := range []bool{false, true} {
+				t.Run(fmt.Sprintf("fault=%v wasOn=%v reader=%v", fault, wasOn, reader), func(t *testing.T) {
+					t.Parallel()
+					for n := 2; n <= cycleRequests; n++ { // nothing is sent before request 2
+						if fault && n != 3 {
+							continue // ClearPoEFault takes the same route; one request shows it
+						}
+						for times := 1; times <= 9; times++ {
+							what := fmt.Sprintf("request %d, %d refused", n, times)
+							on, err := run(t, fault, wasOn, reader, true, n, times)
+							checkPoEClaim(t, what, on, err)
+							freeOn, freeErr := run(t, fault, wasOn, reader, false, n, times)
+							checkPoEClaim(t, what+", no limit", freeOn, freeErr)
+							worse := err != nil && on != wasOn && (freeErr == nil || freeOn == wasOn)
+							if worse || !reader && (on != freeOn || (err == nil) != (freeErr == nil)) {
+								t.Errorf("%s: port on=%v (%v), without the limit on=%v (%v)", what, on, err, freeOn, freeErr)
+							}
+							if !reader && times <= 6 && err != nil && on != wasOn {
+								t.Errorf("%s: port left on=%v: %v", what, on, err)
+							}
+						}
+					}
+				})
+			}
 		}
 	}
 }

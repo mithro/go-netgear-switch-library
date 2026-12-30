@@ -114,9 +114,18 @@ func WithLoginClock(now func() time.Time) ClientOption {
 
 // maxUselessLogins is how many logins in a row may fail to give a working
 // session before the client stops logging in for loginPause. It is below the
-// about five sessions that fill a GS110EMX, and enough for every login that
-// restoreGoAheadPoE can need.
+// about five sessions that fill a GS110EMX. Requests made with withoutLoginLimit
+// are counted, but never stopped.
 const maxUselessLogins = 3
+
+type noLoginLimitKey struct{}
+
+// withoutLoginLimit exempts the requests made with the returned context from
+// maxUselessLogins. It is for restoreGoAheadPoE: a port left without power is
+// worse than a few more sessions, and the restore has bounds of its own.
+func withoutLoginLimit(ctx context.Context) context.Context {
+	return context.WithValue(ctx, noLoginLimitKey{}, true)
+}
 
 // loginPause is how long a client that has stopped logging in waits before it
 // tries one more login. It is a choice, not a measured session lifetime.
@@ -374,7 +383,7 @@ func endOf(lost bool, status int) requestEnd {
 // switch. After maxUselessLogins in a row the client stops logging in for
 // loginPause, and the error returned says so. It then tries one login per
 // loginPause. A request that works, or a call of Login, ends this.
-func (c *HTTPClient) requestDone(generation int, end requestEnd) error {
+func (c *HTTPClient) requestDone(ctx context.Context, generation int, end requestEnd) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.generation != generation {
@@ -395,11 +404,15 @@ func (c *HTTPClient) requestDone(generation int, end requestEnd) error {
 	}
 	c.useless++
 	c.pausedAt = c.now()
-	return c.uselessLoginLocked()
+	return c.uselessLoginLocked(ctx)
 }
 
-// uselessLoginLocked is the error of a client that has stopped logging in.
-func (c *HTTPClient) uselessLoginLocked() error {
+// uselessLoginLocked is the error of a client that has stopped logging in. It is
+// nil for a ctx from withoutLoginLimit.
+func (c *HTTPClient) uselessLoginLocked(ctx context.Context) error {
+	if ctx.Value(noLoginLimitKey{}) != nil {
+		return nil
+	}
 	left := loginPause - c.now().Sub(c.pausedAt)
 	if c.useless < maxUselessLogins || left <= 0 {
 		return nil
@@ -408,10 +421,10 @@ func (c *HTTPClient) uselessLoginLocked() error {
 		c.spec.ModelKey, c.useless, max(left.Round(time.Second), time.Second))
 }
 
-func (c *HTTPClient) uselessLogin() error {
+func (c *HTTPClient) uselessLogin(ctx context.Context) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.uselessLoginLocked()
+	return c.uselessLoginLocked(ctx)
 }
 
 func (c *HTTPClient) getToken() string {
@@ -475,7 +488,7 @@ func (c *HTTPClient) ensureLoggedIn(ctx context.Context) error {
 	if c.isLoggedIn() { // another goroutine got there first
 		return nil
 	}
-	if err := c.uselessLogin(); err != nil {
+	if err := c.uselessLogin(ctx); err != nil {
 		return err
 	}
 	if err := c.loginLocked(ctx); err != nil {
@@ -835,11 +848,11 @@ func (c *HTTPClient) getPageOnce(ctx context.Context, path string) (string, erro
 	generation := c.sessionGeneration()
 	status, text, err := c.getWithRetry(ctx, c.sessionURL(path), path)
 	if err != nil {
-		_ = c.requestDone(generation, sessionUnknown)
+		_ = c.requestDone(ctx, generation, sessionUnknown)
 		return "", err
 	}
 	lost := isLoginPage(c.spec, text)
-	if err := c.requestDone(generation, endOf(lost || isGambitBounce(text) || xmlAPISessionLost(c.spec, text), status)); err != nil {
+	if err := c.requestDone(ctx, generation, endOf(lost || isGambitBounce(text) || xmlAPISessionLost(c.spec, text), status)); err != nil {
 		return "", fmt.Errorf("GET %s: %w", path, err)
 	}
 	if err := validateResponse(status, text, fmt.Sprintf("GET %s", path), path); err != nil {
@@ -863,11 +876,11 @@ func (c *HTTPClient) PostForm(ctx context.Context, path string, data map[string]
 	body := mergeTokenField(c.spec, c.getToken(), data)
 	status, text, err := c.postOnce(ctx, path, strings.NewReader(encodeForm(body)), "application/x-www-form-urlencoded")
 	if err != nil {
-		_ = c.requestDone(generation, sessionUnknown)
+		_ = c.requestDone(ctx, generation, sessionUnknown)
 		return "", err
 	}
 	bounced, login := isGambitBounce(text), isLoginPage(c.spec, text)
-	stopped := c.requestDone(generation, endOf(bounced || login, status))
+	stopped := c.requestDone(ctx, generation, endOf(bounced || login, status))
 	if err := validateResponse(status, text, fmt.Sprintf("POST %s", path), ""); err != nil {
 		return "", err
 	}
@@ -931,11 +944,11 @@ func (c *HTTPClient) PostMultipart(ctx context.Context, path string, data map[st
 
 	status, text, err := c.postOnce(ctx, path, &buf, mw.FormDataContentType())
 	if err != nil {
-		_ = c.requestDone(generation, sessionUnknown)
+		_ = c.requestDone(ctx, generation, sessionUnknown)
 		return "", err
 	}
 	login := isLoginPage(c.spec, text)
-	stopped := c.requestDone(generation, endOf(login, status))
+	stopped := c.requestDone(ctx, generation, endOf(login, status))
 	if err := validateResponse(status, text, fmt.Sprintf("POST %s", path), ""); err != nil {
 		return "", err
 	}
@@ -967,7 +980,7 @@ func (c *HTTPClient) PostXML(ctx context.Context, path string, body string) (str
 	if err == nil && !xmlAPISessionLost(c.spec, text) {
 		end = endOf(false, status)
 	}
-	_ = c.requestDone(generation, end)
+	_ = c.requestDone(ctx, generation, end)
 	if err != nil {
 		return "", err
 	}

@@ -33,11 +33,11 @@ func TestSessionLostIgnoresAnOldSession(t *testing.T) {
 	c.setLoggedIn("old", "")
 	old := c.sessionGeneration()
 	c.setLoggedIn("new", "")
-	_ = c.requestDone(old, sessionLost)
+	_ = c.requestDone(context.Background(), old, sessionLost)
 	if !c.isLoggedIn() {
 		t.Error("the newer session was discarded")
 	}
-	_ = c.requestDone(c.sessionGeneration(), sessionLost)
+	_ = c.requestDone(context.Background(), c.sessionGeneration(), sessionLost)
 	if c.isLoggedIn() {
 		t.Error("the lost session was kept")
 	}
