@@ -248,8 +248,9 @@ func checkGoAheadUploadResponse(text string) error {
 // on every other model [model.ErrUnsupportedCapability].
 //
 // Success is what the switch reports in its answer. Neither the files nor what the
-// switch presents afterwards are checked, as the root package does. A refusal wraps [model.ErrHTTP]. A key that cannot be parsed is
-// reported by a plain error with no sentinel.
+// switch presents afterwards are checked, as the root package does. A refusal wraps
+// [model.ErrHTTP]. A key that cannot be parsed is reported by a plain error with no
+// sentinel.
 //
 // Both models serve their web interface over plain HTTP, so the private key
 // crosses the network unencrypted.
