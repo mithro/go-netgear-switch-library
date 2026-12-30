@@ -124,7 +124,7 @@ func DeployCertificateSCP(
 	}
 	wasOn, _, err := httpsEnabled(ctx, session, m)
 	if err != nil {
-		return fmt.Errorf("nothing was copied or changed, because whether HTTPS is on could not be read: %w", err)
+		return fmt.Errorf("%w, because whether HTTPS is on could not be read: %w", ErrNothingChanged, err)
 	}
 	copied, copyErr := copyCertificates(ctx, session, scpSource, scpPassword, remoteDir, base, chain)
 	if copyErr != nil && !wasOn {
@@ -141,20 +141,36 @@ func DeployCertificateSCP(
 	if copyErr != nil {
 		return fmt.Errorf("%w; %s; HTTPS was turned back on", copyErr, notSaved(copied))
 	}
-	if _, err := session.RunWriteMemory(ctx, scpWriteMemoryCmd, profile.WritememStuff); err != nil {
+	if err := ctx.Err(); err != nil {
 		return fmt.Errorf("HTTPS is on; %s: %w", notSaved(copied), err)
 	}
-	return nil
+	_, err = session.RunWriteMemory(ctx, scpWriteMemoryCmd, profile.WritememStuff)
+	switch {
+	case err == nil:
+		return nil
+	case errors.Is(err, ErrCliCommandRejected), errors.Is(err, ErrNotSent):
+		return fmt.Errorf("HTTPS is on; %s: %w", notSaved(copied), err)
+	}
+	return fmt.Errorf("HTTPS is on; %s; whether the running configuration was saved is NOT KNOWN: %w", copiedFiles(copied), err)
 }
 
-// notSaved says what a deployment that stopped early leaves on the switch. The
-// files go straight to NVRAM, so they are there without a "write memory".
+// ErrNothingChanged is in the error of a write that stopped before it sent the
+// switch anything that changes it.
+var ErrNothingChanged = errors.New("nothing was copied or changed")
+
+// notSaved says what a deployment that stopped before "write memory" leaves on
+// the switch.
 func notSaved(copied []string) string {
+	return copiedFiles(copied) + "; the running configuration was not saved"
+}
+
+// copiedFiles names the files the switch has. They go straight to NVRAM, so they
+// are there without a "write memory".
+func copiedFiles(copied []string) string {
 	if len(copied) == 0 {
-		return "no certificate file was reported copied, and the running configuration was not saved"
+		return "no certificate file was reported copied"
 	}
-	return fmt.Sprintf("%s was copied, so the switch may now use it for HTTPS; the running configuration was not saved",
-		strings.Join(copied, " and "))
+	return strings.Join(copied, " and ") + " was copied, so the switch may now use it for HTTPS"
 }
 
 // checkSCPSource checks the user@host part of the copy command.
@@ -229,12 +245,7 @@ func httpsEnabled(ctx context.Context, session Session, m *model.SwitchModel) (o
 	if err != nil {
 		return false, "", err
 	}
-	// An unknown word must not be taken for "off", as enabledText does.
-	shown = labelledValues(text)["HTTP Mode (Secure)"]
-	if !enabledText(shown) && !strings.EqualFold(shown, "Disabled") && !strings.EqualFold(shown, "Disable") {
-		return false, "", errCliCommand("%q does not say whether HTTPS is on: %s", spec.HTTPServiceCmd, truncateWords(text, 200))
-	}
-	return enabledText(shown), shown, nil
+	return serviceState(text, "HTTP Mode (Secure)")
 }
 
 // copyCertificates turns HTTPS off and has the switch fetch the files. It

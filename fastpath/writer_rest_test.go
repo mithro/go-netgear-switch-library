@@ -1553,3 +1553,24 @@ func TestDeployCertificateSCPNeedsToReadHTTPSFirst(t *testing.T) {
 		assertRestCalls(t, sess.calls, []restCall{{method: "Run", command: "show ip http"}})
 	}
 }
+
+// Only a refusal, or a command that was never sent, shows that nothing was saved.
+func TestDeployCertificateSCPSaysWhetherItWasSaved(t *testing.T) {
+	const not, unknown = "the running configuration was not saved", "whether the running configuration was saved is NOT KNOWN"
+	for _, tt := range []struct {
+		err         error
+		want, never string
+	}{
+		{ErrCliCommandRejected, not, unknown},
+		{ErrNotSent, not, unknown},
+		{ErrCliTransport, unknown, not},
+		{context.DeadlineExceeded, unknown, not},
+	} {
+		sess := newHTTPSSession()
+		sess.runWriteMemFn = func(string, bool) (string, error) { return "", tt.err }
+		err := DeployCertificateSCP(context.Background(), sess, mustGetModel(t, "m4300-16x"), "user@host", "pw", "/staging", "cert", false)
+		if !errors.Is(err, tt.err) || !strings.Contains(err.Error(), tt.want) || strings.Contains(err.Error(), tt.never) {
+			t.Errorf("save fails with %v: DeployCertificateSCP = %v, want %q", tt.err, err, tt.want)
+		}
+	}
+}

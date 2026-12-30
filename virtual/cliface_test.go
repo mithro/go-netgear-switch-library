@@ -1066,6 +1066,7 @@ func TestCliListenerLoopAsksBeforeCopyingAndSaving(t *testing.T) {
 	}{
 		"m4300":             {"m4300-16x", copyCmd + "yes\rpw\ry" + "write memory\ry", 1, true, false},
 		"gsm7252ps":         {"gsm7252ps", copyCmd + "yes\r\npw\r\ny" + "write memory\ry\r", 1, true, false},
+		"HTTPS is on":       {"m4300-16x", "ip http secure-server\r" + copyCmd, 0, false, true},
 		"host refused":      {"m4300-16x", copyCmd + "no\r", 0, false, false},
 		"overwrite refused": {"m4300-16x", copyCmd + "yes\rpw\rn", 0, false, false},
 		"save refused":      {"m4300-16x", "write memory\rn", 0, false, false},
@@ -1085,7 +1086,8 @@ func TestCliListenerLoopAsksBeforeCopyingAndSaving(t *testing.T) {
 			if len(got.Copies) != tt.copies || got.Saved != tt.saved {
 				t.Errorf("copies = %v, saved = %v; want %d, %v", got.Copies, got.Saved, tt.copies, tt.saved)
 			}
-			rejected := strings.Contains(out.String(), "Invalid input") || strings.Contains(out.String(), "Command not found")
+			rejected := strings.Contains(out.String(), "Invalid input") || strings.Contains(out.String(), "Command not found") ||
+				strings.Contains(out.String(), "must be disabled prior to upgrade")
 			if rejected != tt.reject || strings.Contains(out.String(), "pw") {
 				t.Errorf("the switch wrote %q; want a rejection: %v, and no password", out.String(), tt.reject)
 			}
@@ -1098,6 +1100,13 @@ func TestCliFaceRunSCPCopyAndRunWriteMemory(t *testing.T) {
 	face, _ := newTestCliFace(t, "m4300-24x", st)
 	ctx := context.Background()
 
+	// The seed has HTTPS on, and then the switch takes no certificate.
+	if _, err := face.RunSCPCopy(ctx, "copy scp://user@host/cert.pem nvram:sslpem-server", "scppass"); !errors.Is(err, fastpath.ErrCliCommandRejected) || !strings.Contains(err.Error(), "must be disabled prior to upgrade") {
+		t.Errorf("RunSCPCopy with HTTPS on = %v, want the switch's refusal", err)
+	}
+	if _, err := face.Run(ctx, "no ip http secure-server"); err != nil {
+		t.Fatal(err)
+	}
 	out, err := face.RunSCPCopy(ctx, "copy scp://user@host/cert.pem nvram:sslpem-server", "scppass")
 	if err != nil {
 		t.Fatalf("RunSCPCopy: %v", err)

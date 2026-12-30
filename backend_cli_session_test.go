@@ -482,3 +482,58 @@ func TestUploadCertificateSCP_ReportsWhatTheSecondAttemptFound(t *testing.T) {
 		t.Errorf("UploadCertificateSCP = %v, want the lost session and that HTTPS is off", err)
 	}
 }
+
+// A deployment that cannot even read whether HTTPS is on has changed nothing, so
+// its error must not say that it may have.
+func TestUploadCertificateSCP_FirstReadFails(t *testing.T) {
+	for _, cancelled := range []bool{false, true} {
+		sw, opened := switchWithMortalSessions(t)
+		if _, err := sw.GetPorts(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		(*opened)[0].dieOn = "show ip http"
+		(*opened)[0].during = func(command string) {
+			if cancelled && command == "show ip http" {
+				cancel()
+			}
+		}
+		err := sw.UploadCertificateSCP(ctx, "user@host", "pw", "/staging", false)
+		if !errors.Is(err, fastpath.ErrCliTransport) || !strings.HasPrefix(err.Error(), "nothing was copied or changed") {
+			t.Errorf("cancelled %v: UploadCertificateSCP = %v, want only that nothing was changed", cancelled, err)
+		}
+		if _, err := sw.GetPorts(context.Background()); err != nil {
+			t.Errorf("the next read = %v, want a new session to serve it", err)
+		}
+	}
+}
+
+// lostAfterSave is a session that ends once the switch has saved.
+type lostAfterSave struct{ fastpath.Session }
+
+func (s lostAfterSave) RunWriteMemory(ctx context.Context, command string, prestuff bool) (string, error) {
+	if _, err := s.Session.RunWriteMemory(ctx, command, prestuff); err != nil {
+		return "", err
+	}
+	return "", fmt.Errorf("%w: gone", fastpath.ErrCliTransport)
+}
+
+func TestUploadCertificateSCP_SessionLostAfterTheSave(t *testing.T) {
+	vsw, err := virtual.NewVirtualSwitch("m4300-16x")
+	if err != nil {
+		t.Fatal(err)
+	}
+	face, err := vsw.CliSession()
+	if err != nil {
+		t.Fatal(err)
+	}
+	sw := newCLISwitch(t, "m4300-16x", WithCLIClient(lostAfterSave{face}))
+	err = sw.UploadCertificateSCP(context.Background(), "user@host", "pw", "/staging", false)
+	if !vsw.State.ScpCertDeploy.Saved {
+		t.Fatal("the switch has not saved, so this would test nothing")
+	}
+	if err == nil || strings.Contains(err.Error(), "not saved") || !strings.Contains(err.Error(), "was saved is NOT KNOWN") {
+		t.Errorf("UploadCertificateSCP = %v, want that nobody knows whether it was saved", err)
+	}
+}

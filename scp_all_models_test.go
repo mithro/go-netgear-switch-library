@@ -5,7 +5,9 @@ package netgearswitch
 
 import (
 	"context"
+	"errors"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/mithro/go-netgear-switch-library/fastpath"
@@ -55,6 +57,12 @@ func TestCertificateCopyOnEveryModel(t *testing.T) {
 					}
 					if got := httpsIsOn(t, sw); got != wasOn {
 						t.Fatalf("after %q the fake reports HTTPS on: %v", first, got)
+					}
+					if wasOn { // the switch takes no certificate while HTTPS is on
+						_, err := session.RunSCPCopy(ctx, "copy scp://user@host/x nvram:sslpem-server", "pw")
+						if !errors.Is(err, fastpath.ErrCliCommandRejected) || !strings.Contains(err.Error(), "must be disabled prior to upgrade") {
+							t.Fatalf("a copy with HTTPS on = %v, want the switch's refusal", err)
+						}
 					}
 					if kind == defaultCLITransportKind(m) {
 						err = sw.UploadCertificateSCP(ctx, "user@host", "pw", "/staging", true)

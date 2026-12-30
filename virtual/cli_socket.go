@@ -201,6 +201,9 @@ func cliConverse(ctx context.Context, write func(string) bool, in *cliInput, fac
 		}
 		return "\nConfiguration Saved!", nil
 	}
+	if face.httpsOn() {
+		return cliHTTPSMustBeOff, nil
+	}
 	yes, err := ask("The authenticity of host can't be established.\r\nAre you sure you want to continue connecting (yes/no)? ", in.line)
 	if err != nil || yes != "yes" {
 		return "", err

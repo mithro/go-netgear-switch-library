@@ -247,7 +247,7 @@ func (s *Switch) runCLI(ctx context.Context, backend model.Backend, write bool, 
 	session := s.ownCLISession(backend)
 	if session == nil { // injected, so whether anything was sent is not known
 		err := op()
-		if write && err != nil && ctx.Err() != nil {
+		if write && err != nil && ctx.Err() != nil && !errors.Is(err, fastpath.ErrNothingChanged) {
 			return cancelledWrite(err)
 		}
 		return err
@@ -266,6 +266,8 @@ func (s *Switch) runCLI(ctx context.Context, backend model.Backend, write bool, 
 	switch {
 	case err == nil:
 		return nil
+	case write && errors.Is(err, fastpath.ErrNothingChanged):
+		return err
 	case write && sent && ctx.Err() != nil:
 		return cancelledWrite(err)
 	case lost == nil:
