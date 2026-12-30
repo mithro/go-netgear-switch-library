@@ -235,20 +235,55 @@ func ApplyGS110EMXPortSettings(state *State, form map[string]string) string {
 	return "SUCCESS"
 }
 
-// RenderGS110EMXPvid renders GET vlan_pvidsetting.html -- per-port PVID from
-// state. Mirrors Python web_gs110emx.render_pvid.
-func RenderGS110EMXPvid(state *State, token string) string {
+// RenderGS110EMXPvid renders vlan_pvidsetting.html, the per-port PVIDs from
+// state, byte-identical to the real page for the same values. errMsg is the
+// reason an apply was refused, or "".
+func RenderGS110EMXPvid(state *State, token, errMsg string) string {
 	var rows strings.Builder
 	for _, port := range sortedIntKeys(state.Pvids) {
-		pvid := state.Pvids[port]
-		row := strings.NewReplacer(
+		rows.WriteString(strings.NewReplacer(
 			"__PORT__", strconv.Itoa(port),
-			"__PVID__", strconv.Itoa(pvid),
-		).Replace(gs110emxPvidRow)
-		rows.WriteString(row)
+			"__PVID__", strconv.Itoa(state.Pvids[port]),
+		).Replace(gs110emxPvidRow))
 	}
-	return strings.ReplaceAll(gs110emxPvidPrefix, "__GAMBIT__", token) +
-		rows.String() + gs110emxPvidSuffix
+	return strings.ReplaceAll(gs110emxPvidPrefix, "__GAMBIT__", token) + rows.String() +
+		strings.ReplaceAll(gs110emxPvidSuffix, "__ERRMSG__", errMsg)
+}
+
+// ApplyGS110EMXPvid applies a vlan_pvidsetting.html POST and returns the
+// re-rendered page. Measured 14 Oct 2026 on firmware 1.0.2.8: a refusal is an
+// HTTP 200 with nothing changed and the reason in errMsg. Unlike
+// port_settings.html, this page accepts PORT_NO without its trailing ";".
+//
+// Only single-port requests were measured. A list is applied port by port, but
+// what the switch does on a partial refusal is not known; the library never
+// sends one.
+func ApplyGS110EMXPvid(state *State, token string, form map[string]string) string {
+	var ports []int
+	for _, part := range strings.Split(form["PORT_NO"], ";") {
+		if port, err := strconv.Atoi(strings.TrimSpace(part)); err == nil && port > 0 {
+			ports = append(ports, port)
+		}
+	}
+	vid, err := strconv.Atoi(form["PORT_PVID"])
+	if err != nil || len(ports) == 0 {
+		return RenderGS110EMXPvid(state, token, "")
+	}
+	vlan := state.Vlans[vid]
+	if vlan == nil {
+		return RenderGS110EMXPvid(state, token, fmt.Sprintf("VLAN %d does not exist.", vid))
+	}
+	for _, port := range ports {
+		if !vlan.Member[port] {
+			return RenderGS110EMXPvid(state, token, fmt.Sprintf("Port %d is not a member of VLAN %d!", port, vid))
+		}
+	}
+	for _, port := range ports {
+		if _, ok := state.Pvids[port]; ok {
+			state.Pvids[port] = vid
+		}
+	}
+	return RenderGS110EMXPvid(state, token, "")
 }
 
 // RenderGS110EMXCf8021q renders GET Cf8021q.html -- the VLAN list (with
@@ -273,36 +308,111 @@ func RenderGS110EMXCf8021q(state *State, token string) string {
 		rows.String() + gs110emxCf8021qSuffix
 }
 
-// RenderGS110EMXVlanMembership renders POST vlanMembership.html
-// (VLAN_ID=<selectedVid>) -- the per-port hiddenMem wire codes (1=untagged,
-// 2=tagged, 3=excluded) for the selected VLAN, plus the full VLAN <option>
-// list. The wire codes are the SAME scheme gs305ep's 8021qMembe.cgi uses, so
-// webui.ParseMembership reads it back and the resulting VLANInfo matches the
-// NSDP VLAN_MEMBERS read. Mirrors Python web_gs110emx.render_vlan_membership.
-func RenderGS110EMXVlanMembership(state *State, token string, selectedVid int) string {
-	portCount := state.mustModel().PortCount
-	vsim := state.Vlans[selectedVid]
-	codes := make([]byte, portCount)
-	for i := range portCount {
-		port := i + 1
+// gs110emxMemImage maps a hiddenMem wire code to the CSS class the page paints
+// that port with.
+var gs110emxMemImage = map[rune]string{'1': "untImg", '2': "tagImg", '3': "remImg"}
+
+// gs110emxMembershipCodes is hiddenMem for vid, one code per port: 1 untagged,
+// 2 tagged, 3 excluded. A VLAN the switch does not have reads as all excluded,
+// which is what the real page renders for one.
+func gs110emxMembershipCodes(state *State, vid int) string {
+	codes := make([]byte, state.mustModel().PortCount)
+	vlan := state.Vlans[vid]
+	for i := range codes {
 		switch {
-		case vsim != nil && vsim.Untagged[port]:
+		case vlan != nil && vlan.Untagged[i+1]:
 			codes[i] = '1'
-		case vsim != nil && vsim.Member[port]:
+		case vlan != nil && vlan.Member[i+1]:
 			codes[i] = '2'
 		default:
 			codes[i] = '3'
 		}
 	}
-	var opts strings.Builder
+	return string(codes)
+}
+
+// RenderGS110EMXVlanMembership renders one vlanMembership.html page showing
+// shownVid, byte-identical to the real page for the same values. The page marks
+// no selected option: only the hidden vlanIdSel names the VLAN shown. errMsg is
+// the reason an apply was refused, or "".
+func RenderGS110EMXVlanMembership(state *State, token string, shownVid int, errMsg string) string {
+	codes := gs110emxMembershipCodes(state, shownVid)
+	var options, images strings.Builder
 	for _, vid := range sortedIntKeys(state.Vlans) {
-		fmt.Fprintf(&opts, `<option value = "%d">%d </option>`+"\n", vid, vid)
+		fmt.Fprintf(&options, `<option value = "%d">%d </option>`+"\n", vid, vid)
+	}
+	for i, code := range codes {
+		fmt.Fprintf(&images, "<div class='portMember margin'><span class='portword'>%d</span>"+
+			"<div class='panels'><div class='portImage %s'></div></div></div>\n", i+1, gs110emxMemImage[code])
 	}
 	return strings.NewReplacer(
 		"__GAMBIT__", token,
-		"__VLAN_OPTIONS__", opts.String(),
-		"__HIDDENMEM__", string(codes),
+		"__VLAN_OPTIONS__", options.String(),
+		"__VLAN_SHOWN__", strconv.Itoa(shownVid),
+		"__PORT_IMAGES__", images.String(),
+		"__HIDDENMEM__", codes,
+		"__ERRMSG__", errMsg,
 	).Replace(gs110emxVlanmemPage)
+}
+
+// HandleGS110EMXVlanMembership answers a GET or POST of vlanMembership.html
+// with the reply body. Select, apply and refusal share the URL, and the fields
+// decide which a request is. Measured 14 Oct 2026 on three units, all firmware
+// 1.0.2.8:
+//
+//   - A GET shows the first VLAN, always; a select is not remembered.
+//   - vlanIdSel absent, empty or 0 gets an empty body.
+//   - vlanIdSel != VLAN_ID selects VLAN_ID. This is the browser's dropdown
+//     change, which posts the whole form, so any hiddenMem is ignored. A VLAN
+//     the switch lacks still renders, as all excluded.
+//   - vlanIdSel == VLAN_ID is the Apply. ACTION is empty either way. With no
+//     hiddenMem there is nothing to apply and the body is empty.
+//   - An apply that would exclude a port from the VLAN its PVID names changes
+//     nothing and sets errMsg.
+func HandleGS110EMXVlanMembership(state *State, token string, form map[string]string) string {
+	vidText, ok := form["VLAN_ID"]
+	if !ok {
+		first := 0
+		if vids := sortedIntKeys(state.Vlans); len(vids) > 0 {
+			first = vids[0]
+		}
+		return RenderGS110EMXVlanMembership(state, token, first, "")
+	}
+	vid, err := strconv.Atoi(vidText)
+	if err != nil {
+		return ""
+	}
+	if shown, err := strconv.Atoi(form["vlanIdSel"]); err != nil || shown <= 0 {
+		return ""
+	}
+	if form["vlanIdSel"] != vidText {
+		return RenderGS110EMXVlanMembership(state, token, vid, "")
+	}
+	hidden, ok := form["hiddenMem"]
+	vlan := state.Vlans[vid]
+	// Not measured: an apply naming a VLAN the switch lacks, or a hiddenMem of
+	// the wrong length or with an unknown code. Refused, so that a writer that
+	// sends one cannot pass here by accident.
+	if !ok || vlan == nil || len(hidden) != state.mustModel().PortCount || strings.Trim(hidden, "123") != "" {
+		return ""
+	}
+	for i, code := range hidden {
+		if code == '3' && state.Pvids[i+1] == vid {
+			return RenderGS110EMXVlanMembership(state, token, vid, fmt.Sprintf(
+				"You can not remove port %d from this VLAN. Change its PVID first!", i+1))
+		}
+	}
+	for i, code := range hidden {
+		delete(vlan.Member, i+1)
+		delete(vlan.Untagged, i+1)
+		if code != '3' {
+			vlan.Member[i+1] = true
+		}
+		if code == '1' {
+			vlan.Untagged[i+1] = true
+		}
+	}
+	return RenderGS110EMXVlanMembership(state, token, vid, "")
 }
 
 // RenderGS110EMXInterfaceStats renders GET

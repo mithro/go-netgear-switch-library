@@ -254,12 +254,10 @@ func parseVlanIDs(spec *HTTPModelSpec, html string) ([]int, error) {
 // --- Plus-class (STANDARD/GS105PE/GS110EMX) per-VLAN membership loop, mirroring http_read.py lines 249-300 ---
 
 // membershipForm builds the POST body that selects VLAN vid's membership
-// page, mirroring Python's _membership_form.
+// page on the gs305ep and gs105pe. The GS110EMX needs more; see
+// gs110emxSelectForm.
 func membershipForm(spec *HTTPModelSpec, vid int, csrfHash string) map[string]string {
 	data := map[string]string{"VLAN_ID": itoa(vid)}
-	if isGS110EMXDialect(spec) {
-		data["vlanIdSel"] = itoa(vid)
-	}
 	if isGS105PEDialect(spec) && csrfHash != "" {
 		data["hash"] = csrfHash
 	}
@@ -296,8 +294,8 @@ func checkMembershipIsFor(spec *HTTPModelSpec, html string, vid int) error {
 // response into a model.VLANInfo, mirroring Python's _vlan_info. Iterating
 // 1..portCount in order keeps the resulting port slices canonically sorted
 // with no separate sort step.
-func vlanInfoFromMembership(vid int, membershipHTML string, portCount int) (model.VLANInfo, error) {
-	states, err := ParseMembership(membershipHTML, portCount)
+func vlanInfoFromMembership(vid int, membershipHTML string, portCount int, page string) (model.VLANInfo, error) {
+	states, err := parseMembership(membershipHTML, portCount, page)
 	if err != nil {
 		return model.VLANInfo{}, err
 	}
@@ -650,6 +648,14 @@ func (r *Reader) GetVLANs(ctx context.Context) ([]model.VLANInfo, error) {
 		return nil, err
 	}
 
+	if isGS110EMXDialect(spec) {
+		vlanIDs, err := parseVlanIDs(spec, cfgHTML)
+		if err != nil {
+			return nil, err
+		}
+		return r.getGS110EMXVLANs(ctx, memberPath, vlanIDs)
+	}
+
 	var memberPage, csrf string
 	haveMemberPage := false
 	var selected int
@@ -686,7 +692,7 @@ func (r *Reader) GetVLANs(ctx context.Context) ([]model.VLANInfo, error) {
 		if err := checkMembershipIsFor(spec, html, vid); err != nil {
 			return nil, err
 		}
-		info, err := vlanInfoFromMembership(vid, html, r.model.PortCount)
+		info, err := vlanInfoFromMembership(vid, html, r.model.PortCount, membershipPageName(memberPath))
 		if err != nil {
 			return nil, err
 		}

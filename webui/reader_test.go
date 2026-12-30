@@ -535,33 +535,51 @@ func TestGS110EMXHTTPPVIDsGroundedInRealCapture(t *testing.T) {
 	}
 }
 
-// TestGS110EMXHTTPVlansGroundedInRealCapture mirrors test_http_read.py::
-// test_gs110emx_http_vlans_grounded_in_real_capture.
+// emxMembershipSession answers vlanMembership.html with the capture of the VLAN
+// asked for, and with nothing when the request is not a select, as the switch
+// does.
+type emxMembershipSession struct {
+	webui.Session
+	t *testing.T
+}
+
+func (s emxMembershipSession) PostForm(_ context.Context, _ string, form map[string]string) (string, error) {
+	if form["vlanIdSel"] == "" || form["vlanIdSel"] == form["VLAN_ID"] {
+		return "", nil
+	}
+	return readFixture(s.t, "gs110emx_fw1028_vlanmembership_vlan"+form["VLAN_ID"]+".html"), nil
+}
+
+// TestGS110EMXHTTPVlansGroundedInRealCapture reads every VLAN from the captures
+// of a real switch. Each VLAN needs its own page: serving VLAN 1's for all of
+// them once hid a request the switch answers with nothing.
 func TestGS110EMXHTTPVlansGroundedInRealCapture(t *testing.T) {
-	r := mustNewReader(t, newFakeSession(gs110emxPages(t)), "gs110emx")
+	pages := gs110emxPages(t)
+	pages["/iss/specific/vlanMembership.html"] = readFixture(t, "gs110emx_fw1028_vlanmembership_vlan1.html")
+	r := mustNewReader(t, emxMembershipSession{newFakeSession(pages), t}, "gs110emx")
 	vlans, err := r.GetVLANs(context.Background())
 	if err != nil {
 		t.Fatalf("GetVLANs() error = %v", err)
 	}
+	var ids []int
 	byID := make(map[int]model.VLANInfo, len(vlans))
 	for _, v := range vlans {
+		ids = append(ids, v.VlanID)
 		byID[v.VlanID] = v
 	}
-	wantIDs := []int{1, 4, 5, 6, 7, 10, 20, 21, 41, 90, 99, 121}
-	for _, id := range wantIDs {
-		if _, ok := byID[id]; !ok {
-			t.Errorf("vlans missing id %d", id)
+	if want := []int{1, 4, 5, 6, 7, 10, 20, 21, 41, 90, 99, 121}; !equalInts(ids, want) {
+		t.Errorf("VLANs = %v, want %v", ids, want)
+	}
+	all := []int{1, 2, 3, 4, 5, 6, 7, 8, 9, 10}
+	for _, want := range []model.VLANInfo{
+		{VlanID: 1, MemberPorts: all, UntaggedPorts: []int{1, 2, 3, 4, 5, 7, 8}, TaggedPorts: []int{6, 9, 10}},
+		{VlanID: 4, MemberPorts: all, UntaggedPorts: []int{6}, TaggedPorts: []int{1, 2, 3, 4, 5, 7, 8, 9, 10}},
+		{VlanID: 90, MemberPorts: all, TaggedPorts: all},
+	} {
+		got := byID[want.VlanID]
+		if !equalInts(got.MemberPorts, want.MemberPorts) || !equalInts(got.UntaggedPorts, want.UntaggedPorts) || !equalInts(got.TaggedPorts, want.TaggedPorts) {
+			t.Errorf("VLAN %d = %+v, want %+v", want.VlanID, got, want)
 		}
-	}
-	v1 := byID[1]
-	if !equalInts(v1.UntaggedPorts, []int{1, 2, 3, 4, 5, 6, 7, 8}) {
-		t.Errorf("vlan1.UntaggedPorts = %v, want [1..8]", v1.UntaggedPorts)
-	}
-	if !equalInts(v1.TaggedPorts, []int{9, 10}) {
-		t.Errorf("vlan1.TaggedPorts = %v, want [9 10]", v1.TaggedPorts)
-	}
-	if !equalInts(v1.MemberPorts, []int{1, 2, 3, 4, 5, 6, 7, 8, 9, 10}) {
-		t.Errorf("vlan1.MemberPorts = %v, want [1..10]", v1.MemberPorts)
 	}
 }
 

@@ -523,7 +523,7 @@ function correctDescriptionWithSpace()
  </head> 
  <body onload="initTableCss();initErrMsg('Port PVID');"> 
  <form method="post" action="/iss/specific/vlan_pvidsetting.html">
- <input type="hidden" name="Gambit" value="GAMBITTOKEN">
+ <input type="hidden" name="Gambit" value="__GAMBIT__">
  <input type="hidden" name="PORT_NO" value="">
  <input type="hidden" name="PORT_PVID" value="">
  <input type="hidden" name="ACTION" value="">
@@ -551,15 +551,20 @@ function correctDescriptionWithSpace()
                  </td>  
 		       </tr>
 		       
-		       `
-
-	gs110emxPvidRow = `<tr class="portID">
-<td class="def firstCol def_center"><input type="checkbox" name="checkbox"></td>
-<td class="def" sel="text">__PORT__</td>
-<td class="def" sel="input">__PVID__</td>
 `
 
-	gs110emxPvidSuffix = `</table>
+	gs110emxPvidRow = `		       <tr class="portID">
+		         <td class="def firstCol def_center"><input type="checkbox" class='checkbox' name="checkbox" rownumber="" value="checked" onclick="checkBoxOnclick();saveSelectedPorts('tbl1');" /></td>
+		         <td class="def" sel="text">__PORT__
+		         
+		         <input type="hidden" value="__PORT__">
+		         </td>
+		         
+		         <td class="def" sel="input">__PVID__</td>
+		         
+`
+
+	gs110emxPvidSuffix = `		     </table>
 		   </td>
 		 </tr>
        </table>
@@ -568,7 +573,7 @@ function correctDescriptionWithSpace()
  </table>
 <input type="hidden" name="selectedPorts" id="selectedPorts" size="2700" maxlength="2699" value="">
 <input type="hidden" name="lagStatus" value="" disabled>
-<input type="hidden" name="errMsg" id="errMsg" value="" disabled>
+<input type="hidden" name="errMsg" id="errMsg" value="__ERRMSG__" disabled>
  </form>
  <script> 
  var str = CreateButtons('button','Cancel','javaScript:void(0)','btn_Cancel','off'); 
@@ -701,7 +706,7 @@ function saveSelectedVLANs(tblid)
 </head>
 <body onload="selectOption();initMemberAndMirror('Membership'); initErrMsg('802.1Q');">
 <form method="post" action="/iss/specific/vlanMembership.html">
-<input type="hidden" name="Gambit" value="GAMBITTOKEN">
+<input type="hidden" name="Gambit" value="__GAMBIT__">
 <table class="detailsAreaContainer">
   <tr>
     <td>
@@ -717,8 +722,10 @@ function saveSelectedVLANs(tblid)
 		          <span class="left_th">Options</span>
 		          <div class="right_th">
 	                <label>VLAN ID</label>
-					<select name="VLAN_ID" id="vlanIdOption">__VLAN_OPTIONS__</select>
-				    <input type="hidden" name="vlanIdSel" value="1">
+					<select name="VLAN_ID" id="vlanIdOption">
+				      __VLAN_OPTIONS__
+				    </select>
+				    <input type="hidden" name="vlanIdSel" value="__VLAN_SHOWN__">
 				    <label>Group Operation</label>
 					<select name="" id="groupOpera">
 					  <option value="-1"></option>
@@ -732,17 +739,7 @@ function saveSelectedVLANs(tblid)
 			   <tr class="">
 			     <td class="borderRight textCenter" id="unit1" style="padding-top:10px">
 			       <span class="ports">Ports</span>
-			       <div class='portMember margin'><span class='portword'>1</span><div class='panels'><div class='portImage untImg'></div></div></div>
-<div class='portMember margin'><span class='portword'>2</span><div class='panels'><div class='portImage untImg'></div></div></div>
-<div class='portMember margin'><span class='portword'>3</span><div class='panels'><div class='portImage untImg'></div></div></div>
-<div class='portMember margin'><span class='portword'>4</span><div class='panels'><div class='portImage untImg'></div></div></div>
-<div class='portMember margin'><span class='portword'>5</span><div class='panels'><div class='portImage untImg'></div></div></div>
-<div class='portMember margin'><span class='portword'>6</span><div class='panels'><div class='portImage untImg'></div></div></div>
-<div class='portMember margin'><span class='portword'>7</span><div class='panels'><div class='portImage untImg'></div></div></div>
-<div class='portMember margin'><span class='portword'>8</span><div class='panels'><div class='portImage untImg'></div></div></div>
-<div class='portMember margin'><span class='portword'>9</span><div class='panels'><div class='portImage tagImg'></div></div></div>
-<div class='portMember margin'><span class='portword'>10</span><div class='panels'><div class='portImage tagImg'></div></div></div>
-
+			       __PORT_IMAGES__
 			     </td>
 			   </tr>
                         <tr><td style="height:20px;"></td></tr>
@@ -766,7 +763,7 @@ function saveSelectedVLANs(tblid)
 </table>
 <input name="hiddenMem" id="hiddenMem" value="__HIDDENMEM__" type="hidden">
 <input type="hidden" name="lagStatus" value="" disabled>
-<input type="hidden" name="errMsg" id="errMsg" value="" disabled>
+<input type="hidden" name="errMsg" id="errMsg" value="__ERRMSG__" disabled>
 <input type="hidden" name="ACTION" value="">
 </form>
 <script>

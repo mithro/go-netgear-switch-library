@@ -856,6 +856,9 @@ func (w *Writer) SetPVID(ctx context.Context, port, vlan int, force bool) error 
 	if isGoAheadDialect(w.spec) {
 		return w.setGoAheadPVID(ctx, path, port, vlan)
 	}
+	if isGS110EMXDialect(w.spec) {
+		return w.setGS110EMXPVID(ctx, path, port, vlan)
+	}
 	page, err := w.session.GetPage(ctx, path)
 	if err != nil {
 		return err
@@ -961,6 +964,9 @@ func (w *Writer) SetVlanMembership(ctx context.Context, vlanID, port int, mode m
 	path, err := requirePath(w.model.Key, w.spec.VlanMembershipPath, "VLAN membership")
 	if err != nil {
 		return err
+	}
+	if isGS110EMXDialect(w.spec) {
+		return w.setGS110EMXMembership(ctx, path, vlanID, port, mode)
 	}
 	html, err := w.session.PostForm(ctx, path, map[string]string{"VLAN_ID": strconv.Itoa(vlanID)})
 	if err != nil {

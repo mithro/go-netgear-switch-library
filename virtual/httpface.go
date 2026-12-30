@@ -1609,15 +1609,16 @@ func (f *HTTPFace) renderGS110EMXPage(path string, form map[string]string) strin
 		}
 		return RenderGS110EMXPortSettings(f.state, f.token)
 	case spec.PvidPath:
-		return RenderGS110EMXPvid(f.state, f.token)
+		// The page's own submitPortPVID() sets ACTION=Apply; anything else is a
+		// plain render.
+		if form["ACTION"] == "Apply" {
+			return ApplyGS110EMXPvid(f.state, f.token, form)
+		}
+		return RenderGS110EMXPvid(f.state, f.token, "")
 	case spec.VlanConfigPath:
 		return RenderGS110EMXCf8021q(f.state, f.token)
 	case spec.VlanMembershipPath:
-		vid, err := strconv.Atoi(form["VLAN_ID"])
-		if err != nil {
-			vid = 1
-		}
-		return RenderGS110EMXVlanMembership(f.state, f.token, vid)
+		return HandleGS110EMXVlanMembership(f.state, f.token, form)
 	default:
 		return notFoundBody
 	}
