@@ -561,7 +561,8 @@ compare both reads through the libraries, the CLIs and the MCP servers.
    protocol. Python's keeps one for SNMP and one for the web UI and command line,
    each with the numbers of its own capture, so three consumed powers differ:
    the GSM7252PS over SNMP, and the S3300 over SNMP and the web UI
-   (`_KNOWN_POE_CONSUMED_DIVERGENCE` in `crosstest/python/cc3_read_diff.py`).
+   (`_KNOWN_POE_CONSUMED_DIVERGENCE` in `crosstest/python/cc3_read_diff.py`, and
+   `powerInUse` in `test/crosslang/known.go` for the reads after a write).
 
 ## One state behind every protocol of the fake (December 2026)
 
