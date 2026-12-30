@@ -126,13 +126,29 @@ func (s *State) addPoEOIDs(out map[string]OIDEntry, v *snmp.VendorOids) {
 	out[snmp.PethMainPsePower+".1"] = entry("Gauge32", strconv.Itoa(nominal))
 	out[snmp.PethMainPseOperStatus+".1"] = entry("INTEGER", strconv.Itoa(s.PoeBudget.OperStatus))
 	out[snmp.PethMainPseConsumption+".1"] = entry("Gauge32", strconv.Itoa(s.PoeBudget.ConsumedMw/rules.UnitMw))
+	firmware := poeFirmware[s.ModelKey]
+	if firmware.snmp {
+		out[snmp.PethMainPseFirmware+".1"] = entry("OCTETSTR", firmware.version)
+	}
 	groups := 1
 	if rules.ThresholdOnlyGroups {
-		groups = 8 // an M4300-16X has room for a stack of 8 in this column
+		groups = 8 // an M4300-16X has room for a stack of 8 in two columns
+		for group := 2; group <= groups; group++ {
+			out[fmt.Sprintf("%s.%d", snmp.PethMainPseFirmware, group)] = entry("OCTETSTR", "POE Request Timeout")
+		}
 	}
 	for group := 1; group <= groups; group++ {
 		out[fmt.Sprintf("%s.%d", snmp.PethMainPseThreshold, group)] = entry("INTEGER", strconv.Itoa(s.PoeBudget.ThresholdPercent))
 	}
+}
+
+// poeFirmware is the version of the PoE controller in each capture, and whether
+// the switch gives it over SNMP. The GS728TPP does not show it at all.
+var poeFirmware = map[string]struct {
+	version string
+	snmp    bool
+}{
+	"gsm7252ps": {"4.0.0.3", false}, "gsm7228ps": {"1.8.0.5", true}, "m4300-16x": {"4.1.0.12", true},
 }
 
 // decimalWatts is a power in watts with the given number of decimals.
@@ -156,12 +172,15 @@ func (f *CliFace) renderPoEBudget() string {
 		nominal, threshold, consumed = decimalWatts(b.NominalMw, 1)+" Watts", decimalWatts(b.thresholdMw(), 1)+" Watts", decimalWatts(b.ConsumedMw, 1)+" Watts"
 	}
 	return cliDotted("Unit", "1") + "\n\n" + strings.Join([]string{
+		cliDotted("Firmware Version", poeFirmware[f.state.ModelKey].version),
 		cliDotted("PSE Main Operational Status", strings.ToUpper(b.statusText())),
 		cliDotted("Total Power (Main AC)", nominal),
 		cliDotted("Power Source", "Main AC"),
 		cliDotted("Threshold Power", threshold),
 		cliDotted("Total Power Consumed", consumed),
 		cliDotted("Usage Threshold", strconv.Itoa(b.ThresholdPercent)),
+		cliDotted("Power Management Mode", "Dynamic"),
+		cliDotted("Traps", "Enable"),
 	}, "\n")
 }
 

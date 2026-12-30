@@ -187,6 +187,9 @@ const (
 	PethMainPseConsumption = PethMainPseTable + ".4"
 	// PethMainPseThreshold is pethMainPseUsageThreshold, in percent.
 	PethMainPseThreshold = PethMainPseTable + ".5"
+	// PethMainPseFirmware is a column that RFC 3621 does not have. The S3300 and
+	// M4300-16X give the firmware version of the PoE controller in it.
+	PethMainPseFirmware = PethMainPseTable + ".6"
 
 	// IPAdEntAddr is ipAdEntAddr, the switch's IP addresses (RFC 1213).
 	IPAdEntAddr = "1.3.6.1.2.1.4.20.1.1"
