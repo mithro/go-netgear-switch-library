@@ -13,7 +13,6 @@ package virtual
 
 import (
 	"fmt"
-	"sort"
 
 	"github.com/mithro/go-netgear-switch-library/model"
 	"github.com/mithro/go-netgear-switch-library/snmp"
@@ -192,17 +191,17 @@ func (s *State) deleteVlan(vid int) {
 // choice; Python's property yields dict-insertion order, which the pin
 // itself never asserts on (test_switchport_vlan_write.py only checks the
 // list is non-empty, never its order).
+//
+// Unlike Python, it leaves out the CPU, the LAGs and the VLAN interfaces. Their
+// modes were not read, and were they counted as access ports, the M4300-16X
+// would refuse the writes that the real one accepted.
 func (s *State) accessModePorts() []int {
-	for port := range s.Ports {
-		s.switchportDefaults(port)
-	}
 	var out []int
-	for p, m := range s.SwitchportMode {
-		if m == snmp.SwitchportModeAccess {
-			out = append(out, p)
+	for _, port := range xePhysicalPorts(s) {
+		if s.switchportMode(port) == snmp.SwitchportModeAccess {
+			out = append(out, port)
 		}
 	}
-	sort.Ints(out)
 	return out
 }
 
@@ -333,8 +332,11 @@ func (s *State) applySwitchportMembership(port int) {
 // updated the col7 untagged list and the port became an UNTAGGED member.
 // Keeping the vendor columns in step is what stops the mock drifting into a
 // state no real switch can be in.
+//
+// Only physical ports follow the write. The LAGs stay in the VLANs they were
+// captured in, as their modes were not read.
 func (s *State) reconcileQbridgeMembership(vid int, incoming map[int]bool) {
-	for port := range s.Ports {
+	for _, port := range xePhysicalPorts(s) {
 		s.switchportDefaults(port)
 		switch s.SwitchportMode[port] {
 		case snmp.SwitchportModeTrunk:

@@ -452,7 +452,10 @@ what it cannot check.
    protocol. That a real switch does so is an assumption. The PVIDs of all other
    ports stay, also where SNMP set one that is not the access or native VLAN;
    what a real M4300 does with such a PVID is unknown.
-6. **Any difference from the saved configuration is unsaved**
+6. **The M4300-16X accepts writes of the Q-BRIDGE egress list**, as the real one
+   did with no port in access mode. Python's refuses them all, because it counts
+   the CPU, LAG and VLAN interfaces as access ports.
+7. **Any difference from the saved configuration is unsaved**
    (`State.Unsaved`), and the CLI's `write memory` saves. A change that is
    undone is not unsaved. Python counts SNMP writes.
 
