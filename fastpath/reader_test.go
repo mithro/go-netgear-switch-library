@@ -722,7 +722,10 @@ func TestReaderGetServices(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetServices: %v", err)
 	}
-	want := parseServices(httpText, telnetText, sshText)
+	want, err := parseServices(httpText, telnetText, sshText)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("GetServices() = %+v, want %+v", got, want)
 	}

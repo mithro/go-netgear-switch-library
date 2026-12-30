@@ -283,7 +283,9 @@ Each is a bug Python main still has; the file and line are at `2b56b7d`.
    the refusal as an empty table, or as all-unknown values (`cli_read.py:62` to
    `:130`, `:165`). MAC, LLDP and syslog tables may be empty, and no capture
    shows what is printed then, so there only the refusals in
-   `rejectionRE` are errors.
+   `rejectionRE` are errors. A management service whose line is missing, or says
+   neither on nor off, is an error too (`fastpath/parse.go` serviceState); Python
+   reports it as disabled (`protocols/cli/parse.py:746`).
 7. **Power-cycling PoE on an empty port succeeds** (`fastpath/writer.go`
    CyclePoE): Go uses the rule the SNMP and HTTP backends already use in both
    libraries. Python's command-line backend waits for power that cannot come and

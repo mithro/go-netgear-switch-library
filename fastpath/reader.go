@@ -286,7 +286,7 @@ func (r *Reader) GetServices(ctx context.Context) ([]model.ServiceStatus, error)
 	if err != nil {
 		return nil, err
 	}
-	return parseServices(httpText, telnetText, sshText), nil
+	return parseServices(httpText, telnetText, sshText)
 }
 
 // GetHostname reads the switch's host name from "show hosts", mirroring

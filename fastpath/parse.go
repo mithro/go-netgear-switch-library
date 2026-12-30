@@ -1392,24 +1392,49 @@ func parseUsers(text string) []model.SwitchUser {
 // leader ("Administrative Mode: ......... Enabled"), unlike every other
 // FASTPATH scalar command -- labelledValues's regex captures the colon as
 // part of the label, so it is stripped explicitly here before lookup.
-func parseServices(httpText, telnetText, sshText string) []model.ServiceStatus {
-	httpFields := labelledValues(httpText)
-	telnetFields := labelledValues(telnetText)
-	sshRaw := labelledValues(sshText)
-	sshFields := make(map[string]string, len(sshRaw))
-	for k, v := range sshRaw {
-		// TrimRight (not TrimSuffix) strips ALL trailing colons, mirroring
-		// the pin's `k.rstrip(":")` exactly (parse.py:742, pin b26eb1f) --
-		// TrimSuffix would strip only ONE, leaving a stray ":" behind for
-		// a (currently unseen but not impossible) doubled-colon label.
-		sshFields[strings.TrimSpace(strings.TrimRight(k, ":"))] = v
+//
+// Unlike Python, a service whose line is missing, or says something other than
+// on or off, is an error and not a disabled service.
+func parseServices(httpText, telnetText, sshText string) ([]model.ServiceStatus, error) {
+	var out []model.ServiceStatus
+	for _, s := range []struct{ name, text, label, port string }{
+		{"http", httpText, "HTTP Mode (Unsecure)", "HTTP Port"},
+		{"https", httpText, "HTTP Mode (Secure)", "Secure Port"},
+		{"telnet", telnetText, "Telnet Server Admin Mode", "Telnet Server Port"},
+		{"ssh", sshText, "Administrative Mode", "SSH Port"},
+	} {
+		on, _, err := serviceState(s.text, s.label)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, model.ServiceStatus{Name: s.name, Enabled: on, Port: parseIntPtr(serviceFields(s.text)[s.port])})
 	}
-	return []model.ServiceStatus{
-		{Name: "http", Enabled: enabledText(httpFields["HTTP Mode (Unsecure)"]), Port: parseIntPtr(httpFields["HTTP Port"])},
-		{Name: "https", Enabled: enabledText(httpFields["HTTP Mode (Secure)"]), Port: parseIntPtr(httpFields["Secure Port"])},
-		{Name: "telnet", Enabled: enabledText(telnetFields["Telnet Server Admin Mode"]), Port: parseIntPtr(telnetFields["Telnet Server Port"])},
-		{Name: "ssh", Enabled: enabledText(sshFields["Administrative Mode"]), Port: parseIntPtr(sshFields["SSH Port"])},
+	return out, nil
+}
+
+// serviceFields is labelledValues without the colons that end the labels of
+// "show ip ssh". It strips all of them, as the pin's `k.rstrip(":")` does.
+func serviceFields(text string) map[string]string {
+	fields := map[string]string{}
+	for k, v := range labelledValues(text) {
+		fields[strings.TrimSpace(strings.TrimRight(k, ":"))] = v
 	}
+	return fields
+}
+
+// serviceState reads whether the service that label stands for is on, and the
+// switch's own word for it. Only "Enabled" and "Enable" have been captured. The
+// words for off are ASSUMED to be their opposites.
+func serviceState(text, label string) (on bool, shown string, err error) {
+	shown = serviceFields(text)[label]
+	if enabledText(shown) {
+		return true, shown, nil
+	}
+	switch strings.ToLower(strings.TrimSpace(shown)) {
+	case "disabled", "disable":
+		return false, shown, nil
+	}
+	return false, "", errCliCommand("the switch does not say whether %q is on or off: %s", label, truncateWords(text, 200))
 }
 
 // parseIntPtr returns a pointer to the integer value of text, or nil when

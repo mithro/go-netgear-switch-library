@@ -23,7 +23,9 @@ package fastpath
 // ground-truth-JSON-derived tables.
 
 import (
+	"errors"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/mithro/go-netgear-switch-library/model"
@@ -156,7 +158,10 @@ func TestParseServices_DocstringTranscript(t *testing.T) {
 		"Administrative Mode: .......................... Enabled\n" +
 		"SSH Port: ...................................... 22\n"
 
-	got := parseServices(httpText, telnetText, sshText)
+	got, err := parseServices(httpText, telnetText, sshText)
+	if err != nil {
+		t.Fatal(err)
+	}
 	want := []model.ServiceStatus{
 		{Name: "http", Enabled: true, Port: model.Ptr(80)},
 		{Name: "https", Enabled: true, Port: model.Ptr(443)},
@@ -184,7 +189,10 @@ func TestParseServices_GSM7252PSMeasuredShape(t *testing.T) {
 	telnetText := "Telnet Server Admin Mode....................... Disable\n"
 	sshText := "Administrative Mode: .......................... Enabled\n"
 
-	got := parseServices(httpText, telnetText, sshText)
+	got, err := parseServices(httpText, telnetText, sshText)
+	if err != nil {
+		t.Fatal(err)
+	}
 	want := []model.ServiceStatus{
 		{Name: "http", Enabled: true, Port: nil},
 		{Name: "https", Enabled: true, Port: model.Ptr(443)},
@@ -204,7 +212,10 @@ func TestParseServices_GSM7252PSMeasuredShape(t *testing.T) {
 // first live Python run did (per parse_services' own doc comment).
 func TestParseServices_SSHLabelColonQuirk(t *testing.T) {
 	sshText := "Administrative Mode: .......................... Enabled\n"
-	got := parseServices("", "", sshText)
+	got, err := parseServices(goodHTTP, goodTelnet, sshText)
+	if err != nil {
+		t.Fatal(err)
+	}
 	ssh := got[3]
 	if ssh.Name != "ssh" || !ssh.Enabled {
 		t.Errorf("parseServices(...)[ssh] = %+v, want enabled=true (colon-prefixed label must still match)", ssh)
@@ -221,25 +232,39 @@ func TestParseServices_SSHLabelColonQuirk(t *testing.T) {
 // but the parser must not depend on that.
 func TestParseServices_SSHLabelDoubledColonStrippedFully(t *testing.T) {
 	sshText := "Administrative Mode:: .......................... Enabled\n"
-	got := parseServices("", "", sshText)
+	got, err := parseServices(goodHTTP, goodTelnet, sshText)
+	if err != nil {
+		t.Fatal(err)
+	}
 	ssh := got[3]
 	if ssh.Name != "ssh" || !ssh.Enabled {
 		t.Errorf("parseServices(...)[ssh] = %+v, want enabled=true (ALL trailing colons must strip, not just one)", ssh)
 	}
 }
 
-// TestParseServices_EmptyTextAllDisabledNoPorts covers every input command
-// answering something this parser cannot read at all (e.g. an
-// unprovisioned/unreachable command): every field must degrade to
-// disabled/no-port, never panic.
-func TestParseServices_EmptyTextAllDisabledNoPorts(t *testing.T) {
-	got := parseServices("", "", "")
-	for _, s := range got {
-		if s.Enabled {
-			t.Errorf("parseServices(\"\",\"\",\"\")[%s].Enabled = true, want false", s.Name)
-		}
-		if s.Port != nil {
-			t.Errorf("parseServices(\"\",\"\",\"\")[%s].Port = %v, want nil", s.Name, *s.Port)
+const (
+	goodHTTP   = "HTTP Mode (Unsecure)......... Enabled\nHTTP Mode (Secure)......... Disabled\n"
+	goodTelnet = "Telnet Server Admin Mode......... Disable\n"
+	goodSSH    = "Administrative Mode: ......... Enabled\n"
+)
+
+// A missing line, or a word that is neither on nor off, must not be reported as
+// a service that is off.
+func TestParseServices_UnknownStateIsAnError(t *testing.T) {
+	if _, err := parseServices(goodHTTP, goodTelnet, goodSSH); err != nil {
+		t.Fatal(err)
+	}
+	for name, text := range map[string][3]string{
+		"no answer":      {"", "", ""},
+		"no secure line": {"HTTP Mode (Unsecure)......... Enabled\n", goodTelnet, goodSSH},
+		"http word":      {strings.Replace(goodHTTP, "Enabled", "Starting", 1), goodTelnet, goodSSH},
+		"https word":     {strings.Replace(goodHTTP, "Disabled", "Starting", 1), goodTelnet, goodSSH},
+		"telnet word":    {goodHTTP, "Telnet Server Admin Mode......... Starting\n", goodSSH},
+		"no ssh line":    {goodHTTP, goodTelnet, "SSH Port: ......... 22\n"},
+		"ssh word":       {goodHTTP, goodTelnet, "Administrative Mode: ......... Starting\n"},
+	} {
+		if got, err := parseServices(text[0], text[1], text[2]); !errors.Is(err, ErrCliCommandRejected) || got != nil {
+			t.Errorf("%s: parseServices = %+v, %v; want only an error", name, got, err)
 		}
 	}
 }
