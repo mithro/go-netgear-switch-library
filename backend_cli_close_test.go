@@ -194,7 +194,7 @@ func TestUploadCertificateSCPOverlappingClose_ReportsHTTPSOff(t *testing.T) {
 	sw, opened, first := switchHeldOn(t, "copy scp:")
 	close(first.release)
 	done := make(chan error, 1)
-	go func() { done <- sw.UploadCertificateSCP(ctx, "user@host", "pw", "/staging", false) }()
+	go func() { done <- sw.UploadCertificateSCP(ctx, stagedCertificate(false), true) }()
 	<-first.reached
 	if err := sw.Close(); err != nil {
 		t.Fatal(err)

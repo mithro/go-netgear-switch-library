@@ -115,11 +115,11 @@ func TestWrite_ArgumentsReachTheSwitch(t *testing.T) {
 			return out
 		}, []step{
 			{[]string{
-				"upload-certificate-scp", "--scp-source", "certs@192.0.2.5", "--scp-password-file", password,
+				"upload-certificate-scp", "--scp-source", "certs@192.0.2.5", "--scp-password-file", password, "--force",
 				"--remote-dir", "/here",
 			}, "scp://certs@192.0.2.5/here/127-0-0-1-server.pem;"},
 			{[]string{
-				"upload-certificate-scp", "--scp-source", "certs@192.0.2.5", "--scp-password-file", password,
+				"upload-certificate-scp", "--scp-source", "certs@192.0.2.5", "--scp-password-file", password, "--force",
 				"--remote-dir", "/there", "--chain",
 			}, "scp://certs@192.0.2.5/here/127-0-0-1-server.pem;" +
 				"scp://certs@192.0.2.5/there/127-0-0-1-server.pem;scp://certs@192.0.2.5/there/127-0-0-1-root.pem;"},

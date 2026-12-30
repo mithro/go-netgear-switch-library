@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	netgearswitch "github.com/mithro/go-netgear-switch-library"
+	"github.com/mithro/go-netgear-switch-library/internal/hidden"
 	"github.com/mithro/go-netgear-switch-library/model"
 )
 
@@ -52,6 +53,20 @@ type Params struct {
 	// HTTPPassword is the web UI password, also used for NSDP writes. It wins
 	// over the inventory's http.password. It is not used for SSH or telnet.
 	HTTPPassword string
+}
+
+// String hides the communities and the password from fmt, which does not call it for a value in an
+// unexported field of another struct.
+func (p Params) String() string { return fmt.Sprintf("%+v", p.shown()) }
+
+// GoString hides the communities and the password from fmt.
+func (p Params) GoString() string { return fmt.Sprintf("%#v", p.shown()) }
+
+func (p Params) shown() any {
+	type plain Params
+	out := plain(p)
+	out.Community, out.WriteCommunity, out.HTTPPassword = hidden.Text(out.Community), hidden.Text(out.WriteCommunity), hidden.Text(out.HTTPPassword)
+	return out
 }
 
 // PromptFunc shows label and returns one line of input. Without one nothing is
