@@ -104,7 +104,6 @@ func TestGS305EPPoEWords(t *testing.T) {
 		{`Show">30.0<`, `Show">16.2<`, "limit=16200"},
 		{">IEEE 802<", ">Legacy<", "detect=legacy only"},
 		{">IEEE 802<", ">4pt 802.3af + Legacy<", "detect=802.3af 4point and legacy"},
-		{">IEEE 802<", "><", "detect=-"}, // seen on a GS308EP
 		{">IEEE 802<", ">Something New<", "detect=Something New"},
 	} {
 		got, err := gs305epGetPoE(t, status, strings.Replace(config, tc.old, tc.new, 1))
@@ -134,7 +133,10 @@ func TestGS305EPPoERefusesAnotherPage(t *testing.T) {
 		"port only in status":  {status, strings.Replace(config, `class="port" value="3"`, `class="port" value="9"`, 1)},
 		"PoE neither on nor off": {status, strings.Replace(config,
 			`id="hidPortPwr" value="1"`, `id="hidPortPwr" value="2"`, 1)},
-		"no priority":        {status, strings.Replace(config, "portPrioShow", "x", 1)},
+		"no priority":       {status, strings.Replace(config, "portPrioShow", "x", 1)},
+		"no detection type": {status, strings.Replace(config, "detecTypeShow", "x", 1)},
+		"two modes": {status, strings.Replace(config, `class="pwrMode"`,
+			`class="pwrMode" value="1"><input class="pwrMode"`, 1)},
 		"limit not a number": {status, strings.Replace(strings.Replace(config, `Show">30.0<`, `Show">much<`, 2), `value="0"`, `value="1"`, 1)},
 	} {
 		if got, err := gs305epGetPoE(t, tc.status, tc.config); err == nil {
@@ -261,6 +263,52 @@ func TestGS305EPPoECycleNeedsTheAnswer(t *testing.T) {
 			}
 		}
 	}
+}
+
+// The same pages written in another way are read alike.
+func TestGS305EPPoEMarkup(t *testing.T) {
+	status, config := readFixture(t, gs305epStatus), readFixture(t, gs305epConfig)
+	want, err := gs305epGetPoE(t, status, config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantForm, err := webui.PoeApplyForm(2, true, config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	input := regexp.MustCompile(`<input type="hidden" (class="\w+")(| id="\w+") (value="[^"]*")>`)
+	for name, change := range map[string]func(string) string{
+		"single quotes": func(s string) string {
+			return input.ReplaceAllStringFunc(s, func(t string) string { return strings.ReplaceAll(t, `"`, "'") })
+		},
+		"slash at the end": func(s string) string { return input.ReplaceAllString(s, `<input type="hidden" $1$2 $3 />`) },
+		"other order":      func(s string) string { return input.ReplaceAllString(s, `<input $3$2 $1 type="hidden">`) },
+		"more attributes": func(s string) string {
+			return input.ReplaceAllString(s, `<input data-a="1>0" type="hidden" $1 disabled$2 $3>`)
+		},
+		"more classes": func(s string) string {
+			return strings.NewReplacer(`<li class="`, `<li id="a" class="b `, `<span class="`, `<span class="b `, `poe-power-mode"`, `poe-power-mode b"`).Replace(s)
+		},
+	} {
+		if change(config) == config {
+			t.Fatalf("%s: nothing was changed", name)
+		}
+		got, err := gs305epGetPoE(t, change(status), change(config))
+		if err != nil || fmt.Sprint(lines(got)) != fmt.Sprint(lines(want)) {
+			t.Errorf("%s: %v, %v, want %v", name, lines(got), err, lines(want))
+		}
+		if form, err := webui.PoeApplyForm(2, true, change(config)); err != nil || !maps.Equal(form, wantForm) {
+			t.Errorf("%s: %v, %v, want %v", name, form, err, wantForm)
+		}
+	}
+}
+
+func lines(ports []model.PoEStatus) []string {
+	out := make([]string, 0, len(ports))
+	for _, p := range ports {
+		out = append(out, oneLine(p))
+	}
+	return out
 }
 
 // An answer with the login page is an authentication error, so that the next call

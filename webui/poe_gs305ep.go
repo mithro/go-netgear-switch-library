@@ -31,13 +31,8 @@ const (
 )
 
 var (
-	gs305epPortRE   = regexp.MustCompile(`<input type="hidden" class="port" value="(\d{1,3})">`)
-	gs305epHiddenRE = regexp.MustCompile(`<input type="hidden" class="(\w+)"(?: id="\w+")? value="([^"]*)">`)
-	gs305epShownRE  = regexp.MustCompile(`<span class="(\w+)">([^<]*)</span>`)
-	// The state on one page, the power mode on the other.
-	gs305epHeaderRE = regexp.MustCompile(`<span class="pull-right poe-power-mode">\s*<span>([^<]*)</span>`)
-	gs305epLabelRE  = regexp.MustCompile(`<span class='hid-txt wid-full'>(ml\d+)</span>\s*</div>\s*<div>\s*<span>([^<]*)</span>`)
-	gs305epClassRE  = regexp.MustCompile(`^ml003@(\d)@$`)
+	gs305epLabelRE = regexp.MustCompile(`^ml\d+$`)
+	gs305epClassRE = regexp.MustCompile(`^ml003@(\d)@$`)
 )
 
 // gs305epPoEItem is one port of either page.
@@ -50,37 +45,67 @@ type gs305epPoEItem struct {
 // gs305epPoEItems splits a page into its ports. kind is the class of their list
 // items.
 func gs305epPoEItems(page, html, kind string) ([]gs305epPoEItem, error) {
-	parts := strings.Split(html, `<li class="poe_port_list_item `+kind)[1:]
+	var parts [][]htmlTag
+	for _, tag := range htmlTags(html) {
+		switch {
+		case tag.name == "li" && tag.hasClass(kind):
+			parts = append(parts, nil)
+		case len(parts) > 0:
+			parts[len(parts)-1] = append(parts[len(parts)-1], tag)
+		}
+	}
 	if len(parts) == 0 {
 		return nil, errUnexpectedPage("%s: no PoE port (list item of class %s)", page, kind)
 	}
 	out := make([]gs305epPoEItem, 0, len(parts))
 	seen := map[int]bool{}
 	for _, part := range parts {
-		m := gs305epPortRE.FindStringSubmatch(part)
-		if m == nil {
-			return nil, errUnexpectedPage("%s: a PoE port without a number", page)
-		}
-		port, err := strconv.Atoi(m[1])
+		values, err := gs305epValues(part)
 		if err != nil {
-			return nil, errUnexpectedPage("%s: PoE port %q: %v", page, m[1], err)
+			return nil, errUnexpectedPage("%s: a PoE port %v", page, err)
+		}
+		port, err := strconv.Atoi(values["port"])
+		if err != nil {
+			return nil, errUnexpectedPage("%s: a PoE port with the number %q", page, values["port"])
 		}
 		if seen[port] {
 			return nil, errUnexpectedPage("%s: PoE port %d occurs more than once", page, port)
 		}
 		seen[port] = true
-		values := map[string]string{}
-		for _, re := range []*regexp.Regexp{gs305epHiddenRE, gs305epShownRE, gs305epLabelRE} {
-			for _, v := range re.FindAllStringSubmatch(part, -1) {
-				values[v[1]] = strings.TrimSpace(v[2])
-			}
-		}
-		if header := gs305epHeaderRE.FindStringSubmatch(part); header != nil {
-			values["header"] = strings.TrimSpace(header[1])
-		}
 		out = append(out, gs305epPoEItem{page: page, port: port, values: values})
 	}
 	return out, nil
+}
+
+// gs305epValues returns what the tags of one port carry or show. The name of a
+// value is a class of its tag, the ml number shown before it, or "header" for the
+// word beside the port: the state on one page, the power mode on the other.
+func gs305epValues(tags []htmlTag) (map[string]string, error) {
+	values := map[string]string{}
+	for i, tag := range tags {
+		value, ok := tag.attrs["value"]
+		switch {
+		case tag.name == "input" && ok:
+		case tag.name == "span" && tag.plain:
+			value = tag.text
+		default:
+			continue
+		}
+		plainSpan := func(at int) bool { return at < len(tags) && tags[at].name == "span" && tags[at].plain }
+		if i > 0 && tags[i-1].hasClass("poe-power-mode") && plainSpan(i) {
+			values["header"] = value
+		}
+		if gs305epLabelRE.MatchString(tag.text) && plainSpan(i+2) && tags[i+1].name == "div" {
+			values[tag.text] = tags[i+2].text
+		}
+		for _, class := range tag.classes() {
+			if old, ok := values[class]; ok && tag.name == "input" && old != value {
+				return nil, fmt.Errorf("has two values of %s, %q and %q", class, old, value)
+			}
+			values[class] = strings.TrimSpace(value)
+		}
+	}
+	return values, nil
 }
 
 func (i gs305epPoEItem) needs(names ...string) error {
@@ -208,8 +233,8 @@ func (c gs305epPoEConfig) addTo(s *model.PoEStatus) error {
 }
 
 // settings returns what a change of the port must send back, by the name of each
-// field in the request. A setting that the page does not have is an error, since
-// a change without it might reset it.
+// field in the request. A setting that the page does not have, or that the switch
+// could not read, is an error, since the change might reset it.
 func (c gs305epPoEConfig) settings() (map[string]string, error) {
 	out := map[string]string{}
 	for _, name := range slices.Sorted(maps.Keys(gs305epPoEFields)) {
