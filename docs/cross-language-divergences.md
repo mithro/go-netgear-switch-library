@@ -419,7 +419,12 @@ Go is right and Python main (`d4e885d`) wrong in each of these.
     precedes it may be a password. Python looks the whole string up and prints it.
     The MCP server's `list_switches` still lists such a switch, without that part,
     and does not print a host that is not a string; Python's prints both.
-13. **Logins that do not hold are limited** (`webui/client.go` requestDone): after
+13. **A GS105PE with firmware V1.6.0.17** has a column with the port's description
+    on `status.cgi`. Go reads both forms (`ParseGS105PEPortStatus`), gives the
+    description as the port's name, and refuses other columns and a status or speed
+    that it does not know. Python's `parse_gs105pe_port_status` reads one column too
+    early there: it reports every port as down and enabled, without an error.
+14. **Logins that do not hold are limited** (`webui/client.go` requestDone): after
     three in a row whose first request got the login page, the client stops logging
     in for a minute, and then tries one login a minute until a request works.
     A GS728TPP write that is refused is not counted. Putting a port's PoE back

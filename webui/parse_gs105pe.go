@@ -41,36 +41,63 @@ import (
 // (unlike gs110emxRowStartRE) this tolerates trailing attributes.
 var gs105peRowStartRE = regexp.MustCompile(`<tr class="portID"[^>]*>`)
 
+// gs105peDescribedRE matches the headings of a status.cgi whose third column is
+// the port's description.
+var gs105peDescribedRE = regexp.MustCompile(`>Port</td>\s*<td[^>]*>Port Description</td>`)
+
 // ParseGS105PEPortStatus parses the gs105pe port status page (status.cgi).
-// SpeedMbps is nil on a port that is down. Name is always nil, because the page
-// has no names.
+// SpeedMbps is nil on a port that is down.
+//
+// Firmware V1.6.0.17 has a column with the port's description that V1.6.0.4 does
+// not have. Name is that description. It is nil where the port or the page has
+// none. Any other set of columns is an error.
 func ParseGS105PEPortStatus(html string) ([]model.PortStatus, error) {
 	rows := splitOpenRows(html, gs105peRowStartRE)
 	if len(rows) == 0 {
 		return nil, errUnexpectedPage(`status.cgi: expected <tr class="portID"> rows, found none`)
 	}
+	// checkbox, port, status, speed, linked speed, flow control, MTU
+	columns, described := 7, gs105peDescribedRE.MatchString(html)
+	if described {
+		columns = 8
+	}
 	out := make([]model.PortStatus, 0, len(rows))
 	for _, row := range rows {
 		c := cells(row)
-		if len(c) < 5 {
-			return nil, errUnexpectedPage("status.cgi: expected >=5 <td> columns per portID row, got %d", len(c))
+		if len(c) != columns {
+			return nil, errUnexpectedPage("status.cgi: expected %d <td> columns per portID row (port description: %v), got %d", columns, described, len(c))
+		}
+		var name *string
+		if described {
+			if c[2] != "" {
+				name = model.Ptr(c[2])
+			}
+			c = append(c[:2:2], c[3:]...)
 		}
 		port, ok := parseIntCell(c[1])
 		if !ok {
 			return nil, errUnexpectedPage("status.cgi: could not parse a port number from column %q", c[1])
 		}
-		linkUp := strings.ToLower(strings.TrimSpace(c[2])) == "up"
+		link, mode := strings.ToLower(c[2]), strings.ToLower(c[3])
+		if link != "up" && link != "down" {
+			return nil, errUnexpectedPage("status.cgi: port %d has the status %q, want Up or Down", port, c[2])
+		}
+		if !plusSpeedSettings[mode] {
+			return nil, errUnexpectedPage("status.cgi: port %d has the speed setting %q, which the page does not offer", port, c[3])
+		}
 		var speed *int
-		if linkUp {
-			if v, ok := speedTextToMbps(c[4]); ok {
-				speed = model.Ptr(v)
+		if link == "up" {
+			v, ok := speedTextToMbps(c[4])
+			if !ok {
+				return nil, errUnexpectedPage("status.cgi: port %d is up with the linked speed %q", port, c[4])
 			}
+			speed = &v
 		}
 		out = append(out, model.PortStatus{
 			Port:         port,
-			Name:         nil,
-			AdminEnabled: strings.ToLower(strings.TrimSpace(c[3])) != "disable",
-			LinkUp:       linkUp,
+			Name:         name,
+			AdminEnabled: mode != "disable",
+			LinkUp:       link == "up",
 			SpeedMbps:    speed,
 		})
 	}
@@ -105,6 +132,24 @@ func ParseGS105PEPVIDs(html string) ([]model.Pvid, error) {
 // inputs live directly inside the row, not inside a labelled <td>).
 var hiddenValueRE = regexp.MustCompile(`<input type="hidden" value="(\d+)">`)
 
+// hiddenCounters reads the three counters of a port on portStatistics.cgi: bytes
+// received, bytes sent and CRC errors, each in two hidden halves of 32 bits.
+func hiddenCounters(port int, row string) (model.PortStats, error) {
+	inputs := hiddenValueRE.FindAllStringSubmatch(row, -1)
+	if len(inputs) != 6 {
+		return model.PortStats{}, errUnexpectedPage("portStatistics.cgi: port %d expected 6 hidden counter halves (rx/tx/crc hi+lo), got %d", port, len(inputs))
+	}
+	var counters [3]uint64
+	for i, input := range inputs {
+		half, err := strconv.ParseUint(input[1], 10, 32)
+		if err != nil {
+			return model.PortStats{}, errUnexpectedPage("portStatistics.cgi: port %d invalid hidden counter half %q", port, input[1])
+		}
+		counters[i/2] = counters[i/2]<<32 | half
+	}
+	return model.PortStats{Port: port, RxBytes: &counters[0], TxBytes: &counters[1], RxErrors: &counters[2]}, nil
+}
+
 // ParseGS105PEStats parses the gs105pe counter page (portStatistics.cgi). It
 // fills RxBytes, TxBytes and RxErrors (CRC errors) as full 64-bit counters. The
 // visible cells are partly filled in by JavaScript, so the values come from the
@@ -126,24 +171,11 @@ func ParseGS105PEStats(html string) ([]model.PortStats, error) {
 		if !ok {
 			return nil, errUnexpectedPage("portStatistics.cgi: could not parse a port number from row %v", c)
 		}
-		halfMatches := hiddenValueRE.FindAllStringSubmatch(row, -1)
-		if len(halfMatches) < 6 {
-			return nil, errUnexpectedPage("portStatistics.cgi: port %d expected 6 hidden counter halves (rx/tx/crc hi+lo), got %d", port, len(halfMatches))
+		stats, err := hiddenCounters(port, row)
+		if err != nil {
+			return nil, err
 		}
-		halves := make([]uint64, 6)
-		for i := range 6 {
-			v, err := strconv.ParseUint(halfMatches[i][1], 10, 32)
-			if err != nil {
-				return nil, errUnexpectedPage("portStatistics.cgi: port %d invalid hidden counter half %q", port, halfMatches[i][1])
-			}
-			halves[i] = v
-		}
-		out = append(out, model.PortStats{
-			Port:     port,
-			RxBytes:  model.Ptr(halves[0]<<32 | halves[1]),
-			TxBytes:  model.Ptr(halves[2]<<32 | halves[3]),
-			RxErrors: model.Ptr(halves[4]<<32 | halves[5]),
-		})
+		out = append(out, stats)
 	}
 	return out, nil
 }
