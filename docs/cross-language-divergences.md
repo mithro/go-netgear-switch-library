@@ -6,6 +6,18 @@ conformance suite treats everything NOT listed here as a parity bug. Each
 entry: where, what differs, why accepted, and what the cross-tests must (not)
 compare.
 
+## Writes, MCP servers and CLIs
+
+The tests hold these themselves, each with its reason, as named differences
+that fail once the libraries agree: see `test/crosslang/known.go`.
+Two are only in how the comparison is made:
+
+1. **MCP text blocks**: the Python SDK sends a list as one text block for each
+   item (a PVID as two, the port and the VLAN) and a string as it is. Go sends
+   every result as one block of JSON. `TestMCPTextBlocks` pins it.
+2. **Wording**: help, usage and error text are each library's own. Exit codes,
+   stdout and which operation failed are compared.
+
 ## Slice 02 (SNMP read core + virtual substrate)
 
 1. **Truncated-multibyte UTF-8 replacement** (`snmp/parse.go` decodeUTF8Replace):

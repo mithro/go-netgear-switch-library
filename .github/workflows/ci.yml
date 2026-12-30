@@ -38,4 +38,6 @@ jobs:
       - uses: astral-sh/setup-uv@v6
       - run: sudo apt-get update && sudo apt-get install -y snmp
       - run: make python-reference
+      # The tests run in a network namespace of their own.
+      - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - run: make crosslang JAIL=

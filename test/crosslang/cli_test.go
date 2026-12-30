@@ -1,0 +1,390 @@
+//go:build crosslang
+
+package crosslang
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+
+	"github.com/mithro/go-netgear-switch-library/capabilities"
+	"github.com/mithro/go-netgear-switch-library/model"
+)
+
+// Both command lines must print the same bytes and leave with the same exit
+// code. What they print on stderr is not compared: errors are worded by each
+// library (docs/cross-language-divergences.md, slice 02 entry 5).
+
+type cliResult struct {
+	Exit   int    `json:"exit"`
+	Stdout string `json:"stdout"`
+	Stderr string `json:"stderr"`
+}
+
+// cliEnv is a whole environment, so that nobody's own settings get in.
+func cliEnv() map[string]string {
+	return map[string]string{"PATH": os.Getenv("PATH"), "HOME": "/nonexistent"}
+}
+
+func runProgram(t *testing.T, program, stdin string, argv []string) cliResult {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 2*suiteTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, program, argv...)
+	for k, v := range cliEnv() {
+		cmd.Env = append(cmd.Env, k+"="+v)
+	}
+	cmd.Stdin = strings.NewReader(stdin)
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	var exit *exec.ExitError
+	if err := cmd.Run(); err != nil && (!errors.As(err, &exit) || exit.ExitCode() < 0) {
+		t.Fatalf("%s %q: %v\n%s", program, argv, err, stderr.String())
+	}
+	return cliResult{cmd.ProcessState.ExitCode(), stdout.String(), stderr.String()}
+}
+
+// runPythonCLI calls ngsw's main() in the worker, which saves starting Python
+// each time; TestCLIPrograms runs the installed program.
+func runPythonCLI(t *testing.T, w *worker, stdin string, argv []string) cliResult {
+	t.Helper()
+	var out cliResult
+	w.must(t, "cli", map[string]any{"argv": argv, "stdin": stdin, "env": cliEnv()}, &out)
+	return out
+}
+
+func compareCLI(goRes, pyRes cliResult) map[string]string {
+	found := map[string]string{}
+	if goRes.Exit != pyRes.Exit {
+		found["exit"] = fmt.Sprintf("  Go     %d: %s\n  Python %d: %s", goRes.Exit, tail(goRes.Stderr), pyRes.Exit, tail(pyRes.Stderr))
+	}
+	if goRes.Stdout != pyRes.Stdout {
+		found["stdout"] = "  Go, then Python, " + firstDifference(fmt.Sprintf("%q", goRes.Stdout), fmt.Sprintf("%q", pyRes.Stdout))
+	}
+	return found
+}
+
+func tail(s string) string { return strings.TrimSpace(s[max(0, len(s)-300):]) }
+
+// cliReads are the subcommands for the read operations.
+var cliReads = map[string]string{
+	"get_ports":     "ports",
+	"get_stats":     "stats",
+	"get_vlans":     "vlans",
+	"get_pvids":     "pvids",
+	"get_lldp":      "lldp",
+	"get_macs":      "macs",
+	"get_poe":       "poe",
+	"get_sensors":   "sensors",
+	"get_mgmt_ip":   "ip",
+	"get_hostname":  "hostname",
+	"get_users":     "users",
+	"get_services":  "services",
+	"get_syslog":    "syslog",
+	"get_event_log": "events",
+	"nsdp_device":   "nsdp-device",
+}
+
+// cliWrite is the command line for a write case, or nil for an operation this
+// does not know.
+func cliWrite(t *testing.T, op string, args arguments) []string {
+	t.Helper()
+	str := func(k string) string { return fmt.Sprint(args[k]) }
+	pick := func(k, yes, no string) string {
+		if args[k] == true {
+			return yes
+		}
+		return no
+	}
+	file := func(content string) string {
+		path := filepath.Join(t.TempDir(), "file")
+		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	var argv []string
+	switch op {
+	case "set_port_enabled":
+		argv = []string{"port", str("port"), pick("enabled", "up", "down")}
+	case "set_poe":
+		argv = []string{"poe", str("port"), pick("on", "on", "off")}
+	case "cycle_poe":
+		argv = []string{"cycle-poe", str("port")}
+	case "clear_poe_fault":
+		argv = []string{"clear-poe-fault", str("port")}
+	case "set_port_description":
+		argv = []string{"describe", str("port"), str("description")}
+	case "set_port_speed":
+		rate, duplex := rateText(args)
+		argv = []string{"speed", str("port"), rate, "--duplex", duplex}
+	case "set_flow_control":
+		argv = []string{"flow-control", str("port"), pick("enabled", "on", "off")}
+	case "set_pvid":
+		argv = []string{"pvid", str("port"), str("vlan")}
+	case "set_vlan_membership":
+		argv = []string{"vlan", "set", str("vlan"), str("port"), str("mode")}
+	case "create_vlan":
+		argv = []string{"vlan", "create", str("vlan"), str("name")}
+	case "delete_vlan":
+		argv = []string{"vlan", "delete", str("vlan")}
+	case "set_mgmt_ip":
+		argv = []string{"ip", "set", str("address"), str("netmask"), str("gateway")}
+	case "set_hostname":
+		argv = []string{"hostname", "set", str("name")}
+	case "set_syslog_enabled":
+		argv = []string{"syslog", "set", pick("enabled", "on", "off")}
+	case "add_syslog_collector":
+		argv = []string{"syslog", "add", str("host"), "--port", str("port"), "--severity", str("severity")}
+	case "remove_syslog_collector":
+		argv = []string{"syslog", "remove", str("host")}
+	case "upload_certificate":
+		argv = []string{"upload-certificate", "--cert", file(str("cert_pem")), "--key", file(str("key_pem"))}
+	case "upload_certificate_scp":
+		argv = []string{"upload-certificate-scp", "--scp-source", str("scp_source"),
+			"--scp-password-file", file(str("scp_password")), "--remote-dir", str("remote_dir")}
+		if args["chain"] == true {
+			argv = append(argv, "--chain")
+		}
+	default:
+		t.Fatalf("no command line for %s", op)
+	}
+	if args["force"] == true {
+		argv = append(argv, "--force")
+	}
+	return argv
+}
+
+func cliSelector(f *fake) []string {
+	return []string{
+		"--host", f.host, "--model", f.model.Key, "--backend", string(f.backend),
+		"--community", fakeCommunity, "--write-community", fakeCommunity, "--http-password", f.password(),
+	}
+}
+
+// TestCLI runs the subcommand for every operation on every model and backend,
+// supported or not, reads both as text and as JSON, with each CLI against the
+// same Go fake; writes must leave it in the same state.
+func TestCLI(t *testing.T) {
+	waited := map[string]bool{}
+	eachModelBackend(t, func(t *testing.T, m *model.SwitchModel, b model.Backend) {
+		wait := map[string]bool{}
+		for _, op := range sharedWrites() {
+			key := op.Name + "/" + string(b)
+			if waitTools[op.Name] && !waited[key] && supports(m, b, op.Name) && factsFor(m).powers {
+				waited[key], wait[op.Name] = true, true
+			}
+		}
+		t.Parallel()
+		w := workers.borrow(t)
+		f := startGoFake(t, m, b)
+		defer f.close()
+		compare := func(name string, argv ...string) {
+			t.Run(name, func(t *testing.T) {
+				if m.HasBackend(model.BackendNSDP) {
+					nsdpTurn.Lock()
+					defer nsdpTurn.Unlock()
+				}
+				argv = append(argv, cliSelector(f)...)
+				goRes := runProgram(t, goProgram("gngsw"), "", argv)
+				goState := f.state(t)
+				f.reset(t)
+				pyRes := runPythonCLI(t, w, "", argv)
+				found := compareCLI(goRes, pyRes)
+				if s := f.state(t); s != goState {
+					found["state"] = "  after Go, then after Python, " + firstDifference(goState, s)
+				}
+				f.reset(t)
+				found = transportOnly(found, b, pyRes.Stderr)
+				cliDifferences.check(t, strings.Join([]string{m.Key, string(b), name}, "/"), found)
+			})
+		}
+		for _, op := range capabilities.ReadOperations {
+			command, ok := cliReads[op.Name]
+			if !ok {
+				t.Errorf("cliReads has no command for %s", op.Name)
+				continue
+			}
+			compare(command, command)
+			if supports(m, b, op.Name) {
+				compare(command+" --json", command, "--json")
+			}
+		}
+		compare("show", "show")
+		compare("show --json", "show", "--json")
+		seed := factsFor(m)
+		for _, op := range sharedWrites() {
+			supported := supports(m, b, op.Name)
+			if waitTools[op.Name] && !wait[op.Name] && supported ||
+				noBackendArgument[op.Name] && b == model.BackendTelnet && m.HasBackend(model.BackendSSH) {
+				continue
+			}
+			compare(op.Name, append(cliWrite(t, op.Name, writeOps[op.Name].cases(seed)[0].args), "--yes")...)
+		}
+	})
+	t.Cleanup(func() {
+		if wholeRun() {
+			cliDifferences.checkAllUsed(t)
+		}
+	})
+}
+
+// TestCLIArguments compares the ways to run a write (dry run, confirmed,
+// refused, forced) and to get a command line wrong.
+func TestCLIArguments(t *testing.T) {
+	w := workers.borrow(t)
+	m, err := model.GetModel("gsm7252ps")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := startGoFake(t, m, model.BackendSNMP)
+	defer f.close()
+	inventory := writeInventory(t, f)
+
+	compare := func(t *testing.T, name, stdin string, argv []string) {
+		t.Helper()
+		goRes := runProgram(t, goProgram("gngsw"), stdin, argv)
+		goState := f.state(t)
+		f.reset(t)
+		found := compareCLI(goRes, runPythonCLI(t, w, stdin, argv))
+		if s := f.state(t); s != goState {
+			found["state"] = "  after Go, then after Python, " + firstDifference(goState, s)
+		}
+		f.reset(t)
+		cliArgumentDifferences.check(t, name, found)
+	}
+
+	// A dry run says what it would do and sends nothing, so every case of every
+	// operation can have one, whatever the model.
+	seed := factsFor(m)
+	for _, op := range sharedWrites() {
+		for _, c := range writeOps[op.Name].cases(seed) {
+			t.Run("dry-run/"+op.Name+"/"+c.name, func(t *testing.T) {
+				argv := append(cliWrite(t, op.Name, c.args), "--dry-run")
+				compare(t, "dry-run/"+op.Name+"/"+c.name, "", append(argv, cliSelector(f)...))
+			})
+		}
+	}
+
+	sel := cliSelector(f)
+	byName := []string{"--config", inventory, "--switch", "b-first"}
+	for _, c := range []struct {
+		name, stdin string
+		argv        []string
+	}{
+		{"nothing", "", nil},
+		{"models", "", []string{"models"}},
+		{"models-json", "", []string{"models", "--json"}},
+		{"json-before-command", "", append([]string{"--json", "hostname"}, sel...)},
+		{"identify", "", append([]string{"identify"}, sel...)},
+		{"identify-json", "", append([]string{"identify", "--json"}, sel...)},
+		{"unknown-command", "", []string{"colours"}},
+		{"unknown-option", "", append([]string{"ports", "--colour"}, sel...)},
+		{"extra-argument", "", append([]string{"ports", "7"}, sel...)},
+		{"no-switch", "", []string{"ports"}},
+		{"host-without-model", "", []string{"ports", "--host", f.host}},
+		{"no-such-model", "", []string{"ports", "--host", f.host, "--model", "none"}},
+		{"backend-unknown", "", append([]string{"ports", "--host", f.host, "--model", m.Key}, "--backend", "smoke")},
+		{"backend-upper-case", "", []string{"hostname", "--host", f.host, "--model", m.Key, "--community", fakeCommunity, "--backend", "SNMP"}},
+		{"backend-not-on-model", "", []string{"hostname", "--host", f.host, "--model", m.Key, "--community", fakeCommunity, "--backend", "nsdp"}},
+		{"community-asked-for", fakeCommunity + "\n", []string{"hostname", "--host", f.host, "--model", m.Key}},
+		{"community-blank", "\n", []string{"hostname", "--host", f.host, "--model", m.Key}},
+		{"community-not-given", "", []string{"hostname", "--host", f.host, "--model", m.Key}},
+		{"nobody-there", "", []string{"hostname", "--host", "127.99.0.1", "--model", m.Key, "--backend", "http", "--http-password", fakePassword}},
+		{"inventory", "", append([]string{"hostname"}, byName...)},
+		{"inventory-no-such-switch", "", []string{"hostname", "--config", inventory, "--switch", "none"}},
+		{"inventory-missing", "", []string{"hostname", "--config", inventory + ".none", "--switch", "b-first"}},
+		{"inventory-not-given", "", []string{"hostname", "--switch", "b-first"}},
+		{"events-one-port", "", append([]string{"events", "--port", "2", "--limit", "3"}, sel...)},
+		{"events-one-port-json", "", append([]string{"events", "--port", "2", "--limit", "3", "--json"}, sel...)},
+		{"events-no-such-port", "", append([]string{"events", "--port", "999"}, sel...)},
+		{"events-limit-0", "", append([]string{"events", "--limit", "0"}, sel...)},
+		{"events-limit-word", "", append([]string{"events", "--limit", "few"}, sel...)},
+		{"answer-yes", "y\n", append([]string{"port", "2", "down"}, sel...)},
+		{"answer-no", "n\n", append([]string{"port", "2", "down"}, sel...)},
+		{"answer-nothing", "", append([]string{"port", "2", "down"}, sel...)},
+		{"protected", "", append([]string{"port", "2", "down", "-y"}, byName...)},
+		{"protected-forced", "", append([]string{"port", "2", "down", "-y", "--force"}, byName...)},
+		{"protected-dry-run", "", append([]string{"port", "2", "down", "--dry-run"}, byName...)},
+		{"port-word", "", append([]string{"port", "two", "down", "-y"}, sel...)},
+		{"port-negative", "", append([]string{"port", "-2", "down", "-y"}, sel...)},
+		{"port-spaces", "", append([]string{"port", " 2", "down", "-y"}, sel...)},
+		{"port-999", "", append([]string{"port", "999", "down", "-y"}, sel...)},
+		{"port-state-unknown", "", append([]string{"port", "2", "sideways", "-y"}, sel...)},
+		{"port-state-missing", "", append([]string{"port", "2"}, sel...)},
+		{"poe-action-missing", "", append([]string{"poe", "2"}, sel...)},
+		{"poe-action-unknown", "", append([]string{"poe", "2", "sideways"}, sel...)},
+		{"poe-off", "", append([]string{"poe", "2", "off", "-y"}, sel...)},
+		{"speed-word", "", append([]string{"speed", "2", "fast", "-y"}, sel...)},
+		{"speed-duplex-unknown", "", append([]string{"speed", "2", "100", "--duplex", "most", "-y"}, sel...)},
+		{"flow-control-unknown", "", append([]string{"flow-control", "2", "maybe", "-y"}, sel...)},
+		{"vlan-alone", "", append([]string{"vlan"}, sel...)},
+		{"vlan-unknown", "", append([]string{"vlan", "rename", "5"}, sel...)},
+		{"vlan-mode-unknown", "", append([]string{"vlan", "set", "1", "2", "sideways", "-y"}, sel...)},
+		{"vlan-name-missing", "", append([]string{"vlan", "create", "777", "-y"}, sel...)},
+		{"ip-unknown", "", append([]string{"ip", "get"}, sel...)},
+		{"ip-not-forced", "", append([]string{"ip", "set", "192.0.2.10", "255.255.255.0", "192.0.2.1", "-y"}, sel...)},
+		{"hostname-unknown", "", append([]string{"hostname", "get"}, sel...)},
+		{"syslog-severity-9", "", append([]string{"syslog", "add", "192.0.2.77", "--severity", "9", "-y"}, sel...)},
+		{"certificate-options-missing", "", append([]string{"upload-certificate", "-y"}, sel...)},
+		{"certificate-file-missing", "", append([]string{"upload-certificate", "--cert", inventory + ".no", "--key", inventory + ".no", "-y"}, sel...)},
+		{"scp-password-file-missing", "", append([]string{"upload-certificate-scp", "--scp-source", "u@h", "--scp-password-file", inventory + ".no", "-y"}, sel...)},
+		{"abbreviated-option", "", append([]string{"port", "2", "down", "--dry"}, sel...)},
+		{"help", "", []string{"--help"}},
+		{"help-command", "", []string{"ports", "--help"}},
+	} {
+		t.Run(c.name, func(t *testing.T) { compare(t, c.name, c.stdin, c.argv) })
+	}
+	cliArgumentDifferences.checkAllUsed(t)
+}
+
+// TestCLIPrograms runs ngsw itself rather than its main(), once each for a
+// text, a JSON, a failing and a refused command.
+func TestCLIPrograms(t *testing.T) {
+	m, err := model.GetModel("gsm7252ps")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := startGoFake(t, m, model.BackendSNMP)
+	defer f.close()
+	for i, argv := range [][]string{
+		{"ports"}, {"ports", "--json"}, {"services"}, {"port", "2"},
+	} {
+		t.Run(strconv.Itoa(i), func(t *testing.T) {
+			argv = append(argv, cliSelector(f)...)
+			for part, detail := range compareCLI(runProgram(t, goProgram("gngsw"), "", argv), runProgram(t, needPython(t, "ngsw"), "", argv)) {
+				t.Errorf("%q: %s differs:\n%s", argv, part, detail)
+			}
+		})
+	}
+}
+
+// TestComparisonsSeeDifferences guards the comparisons themselves.
+func TestComparisonsSeeDifferences(t *testing.T) {
+	base := cliResult{Stdout: "1 up\n"}
+	for part, other := range map[string]cliResult{"stdout": {Stdout: "1 up \n"}, "exit": {Exit: 1, Stdout: "1 up\n"}} {
+		if found := compareCLI(base, other); len(found) != 1 || found[part] == "" {
+			t.Errorf("compareCLI with a different %s = %v", part, found)
+		}
+	}
+	if found := compareCLI(base, base); len(found) != 0 {
+		t.Errorf("compareCLI of a result with itself = %v", found)
+	}
+	a, b := mcpResult{"result", []string{`{"a": 1}`}}, mcpResult{"result", []string{`{"a": 2}`}}
+	if compareMCP(a, b)["result"] == "" || len(compareMCP(a, a)) != 0 {
+		t.Error("compareMCP does not tell two results apart")
+	}
+	x, y := canonicalGo(struct {
+		N []float64 `json:"n"`
+	}{[]float64{2, 1}}), "{n: [1, 2]}"
+	if p, err := canonicalJSON([]byte(`{"n": [1, 2.0]}`)); x != y || p != y || err != nil {
+		t.Errorf("canonical forms = %s and %s (%v), want %s", x, p, err, y)
+	}
+}

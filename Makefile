@@ -31,7 +31,9 @@ cover:
 python-reference:
 	./scripts/python-reference.sh
 
-# crosslang runs each library against the other's fake switches. It is behind a
+# crosslang runs each library, CLI and MCP server against the other's, or
+# against the same fake switch, in a network namespace with nothing outside it.
+# Every odd argument on every model: NGSW_CROSSLANG_ALL=1. It is behind a
 # build tag because it needs the Python library: run python-reference first, or
 # set NGSW_PYTHON_BIN to the bin directory of another installed checkout.
 crosslang:
