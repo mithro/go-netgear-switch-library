@@ -385,6 +385,9 @@ const NoUsersMsg = "this backend does not expose local user accounts (no such ta
 // NoServicesMsg is the reason [Reader.GetServices] gives for refusing.
 const NoServicesMsg = "this backend does not expose management-service state (http/https/telnet/ssh)"
 
+// NoSSHMsg is the reason [Reader.GetSSHHostKeyStatus] gives for refusing.
+const NoSSHMsg = "no SSH server is known on this model"
+
 // NoSyslogMsg is the reason [Reader.GetSyslog] gives for refusing.
 const NoSyslogMsg = "this backend does not expose remote-logging configuration"
 
@@ -399,6 +402,12 @@ func (r *Reader) GetUsers(_ context.Context) ([]model.SwitchUser, error) {
 // services.
 func (r *Reader) GetServices(_ context.Context) ([]model.ServiceStatus, error) {
 	return nil, fmt.Errorf("model %q: %s: %w", r.model.Key, NoServicesMsg, model.ErrUnsupportedCapability)
+}
+
+// GetSSHHostKeyStatus always returns an error wrapping
+// [model.ErrUnsupportedCapability]: no SSH server is known on a Plus model.
+func (r *Reader) GetSSHHostKeyStatus(_ context.Context) (model.SSHHostKeyStatus, error) {
+	return model.SSHHostKeyStatus{}, fmt.Errorf("model %q: %s: %w", r.model.Key, NoSSHMsg, model.ErrUnsupportedCapability)
 }
 
 // GetSyslog always returns an error wrapping [model.ErrUnsupportedCapability]:

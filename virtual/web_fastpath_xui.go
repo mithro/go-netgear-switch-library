@@ -455,6 +455,9 @@ func RenderXUIServicePage(state *State, path, service string) string {
 	if coord.Port != "" && sim.Port != nil {
 		body += fastpathLabelled(coord.Port, strings.ToUpper(service)+" Port", strconv.Itoa(*sim.Port))
 	}
+	if service == "ssh" && sim.Present != "" {
+		body += fastpathLabelled("1_7_1", "Keys Present", sim.Present)
+	}
 	return fastpathPage(path, body,
 		[]fastpathButton{{XID: "4_5_1", Label: "CANCEL"}, {XID: "4_5_2", Label: "APPLY"}},
 		"", "NetGear - "+strings.ToUpper(service)+" Configuration")

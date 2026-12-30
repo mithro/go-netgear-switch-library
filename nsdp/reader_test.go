@@ -653,6 +653,7 @@ func TestExportedRefusalMessagesNonEmpty(t *testing.T) {
 		"NoUsersMsg":    nsdp.NoUsersMsg,
 		"NoServicesMsg": nsdp.NoServicesMsg,
 		"NoSyslogMsg":   nsdp.NoSyslogMsg,
+		"NoSSHMsg":      nsdp.NoSSHMsg,
 	} {
 		if msg == "" {
 			t.Errorf("%s is empty", name)

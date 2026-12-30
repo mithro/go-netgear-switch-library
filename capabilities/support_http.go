@@ -145,6 +145,8 @@ func httpPathFor(spec *webui.HTTPModelSpec, op Operation) string {
 			return spec.HTTPServicePath
 		}
 		return ""
+	case "get_ssh_host_key_status":
+		return spec.SSHServicePath
 	case "get_hostname":
 		// Only two identity pages carry the field (gs110emx's sysInfo.html
 		// and gs105pe's switch_info.cgi) plus the GoAhead DeviceBasicInfo

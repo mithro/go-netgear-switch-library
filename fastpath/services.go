@@ -438,7 +438,11 @@ func (w *Writer) serviceWarnings(service model.Service, on bool, before, after s
 // needs says what service cannot work without, and what the switch says about it.
 func (s serviceStates) needs(service model.Service, what, label string) string {
 	if e, known := s.line(service, label); known {
-		return fmt.Sprintf("%s needs %s; the switch says that %s", serviceTitle(service), what, e)
+		text := fmt.Sprintf("%s needs %s; the switch says that %s", serviceTitle(service), what, e)
+		if e.closed && service == model.ServiceSSH {
+			text += ". To make one, turn SSH off again and generate it over telnet (generate-ssh-host-key rsa)"
+		}
+		return text
 	}
 	return fmt.Sprintf("%s needs %s; the switch does not say whether it has any", serviceTitle(service), what)
 }

@@ -441,6 +441,12 @@ type ServiceSim struct {
 	// for SSH after "Keys Present". "" leaves the line out: both are from the manual
 	// of the M4300. Saved web pages show "Both" for the keys.
 	Present string
+	// Generating is the type of SSH host key being made, "RSA" or "DSA", shown after "Key
+	// Generation In Progress" as long as GeneratingShows is above 0. Then it goes into
+	// Present. "" is shown as "None", and only if Present is not "".
+	Generating string
+	// GeneratingShows is how many more times "show ip ssh" shows Generating.
+	GeneratingShows int
 }
 
 // ScpCopy is one SCP copy command.

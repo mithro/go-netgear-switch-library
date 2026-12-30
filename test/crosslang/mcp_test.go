@@ -467,7 +467,7 @@ func TestMCPResults(t *testing.T) {
 		served := func(op string) bool {
 			return !noBackendArgument[op] || supports(m, b, op) && !pythonDialsSSH(m, b)
 		}
-		for _, op := range capabilities.ReadOperations {
+		for _, op := range sharedReads() {
 			if served(op.Name) {
 				compare(op.Name, mcpReadTool(op.Name), mcpReadTool(op.Name), supports(m, b, op.Name), nil, nil)
 			}

@@ -574,6 +574,16 @@ func (w *Writer) SetService(_ context.Context, _ model.Service, _ bool, _ bool) 
 	))
 }
 
+// GenerateSSHHostKey always returns an error wrapping [model.ErrUnsupportedCapability].
+func (w *Writer) GenerateSSHHostKey(_ context.Context, _ model.SSHKeyType, _ bool) (model.SSHHostKeyResult, error) {
+	return model.SSHHostKeyResult{}, unsupportedWrite(fmt.Sprintf("model %q: %s", w.model.Key, NoSSHMsg))
+}
+
+// DeleteSSHHostKey always returns an error wrapping [model.ErrUnsupportedCapability].
+func (w *Writer) DeleteSSHHostKey(_ context.Context, _ model.SSHKeyType, _ bool) (model.SSHHostKeyResult, error) {
+	return model.SSHHostKeyResult{}, unsupportedWrite(fmt.Sprintf("model %q: %s", w.model.Key, NoSSHMsg))
+}
+
 // SetSyslogEnabled always returns an error wrapping
 // [model.ErrUnsupportedCapability]: NSDP has no remote-logging settings.
 func (w *Writer) SetSyslogEnabled(_ context.Context, _ bool, _ bool) error {

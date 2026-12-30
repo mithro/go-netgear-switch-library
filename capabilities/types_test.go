@@ -12,14 +12,14 @@ import (
 )
 
 func TestOperationTableShape(t *testing.T) {
-	if len(ReadOperations) != 16 {
-		t.Errorf("len(ReadOperations) = %d, want 16", len(ReadOperations))
+	if len(ReadOperations) != 17 {
+		t.Errorf("len(ReadOperations) = %d, want 17", len(ReadOperations))
 	}
-	if len(WriteOperations) != 21 {
-		t.Errorf("len(WriteOperations) = %d, want 21", len(WriteOperations))
+	if len(WriteOperations) != 23 {
+		t.Errorf("len(WriteOperations) = %d, want 23", len(WriteOperations))
 	}
-	if len(Operations) != 37 {
-		t.Errorf("len(Operations) = %d, want 37", len(Operations))
+	if len(Operations) != 40 {
+		t.Errorf("len(Operations) = %d, want 40", len(Operations))
 	}
 	for _, op := range ReadOperations {
 		if op.Kind != OperationKindRead {
@@ -37,13 +37,14 @@ func TestOperationNamesExactAndOrdered(t *testing.T) {
 	wantRead := []string{
 		"get_ports", "get_stats", "get_vlans", "get_pvids", "get_lldp",
 		"get_macs", "get_poe", "get_poe_budget", "get_sensors", "get_mgmt_ip", "get_hostname",
-		"get_users", "get_services", "get_syslog", "get_event_log", "nsdp_device",
+		"get_users", "get_services", "get_ssh_host_key_status", "get_syslog", "get_event_log", "nsdp_device",
 	}
 	wantWrite := []string{
 		"set_port_enabled", "set_poe", "set_poe_config", "cycle_poe", "clear_poe_fault",
 		"set_port_description", "set_port_speed", "set_flow_control",
 		"set_pvid", "set_vlan_membership", "create_vlan", "delete_vlan",
-		"set_mgmt_ip", "set_hostname", "save_config", "set_service", "set_syslog_enabled",
+		"set_mgmt_ip", "set_hostname", "save_config", "set_service",
+		"generate_ssh_host_key", "delete_ssh_host_key", "set_syslog_enabled",
 		"add_syslog_collector", "remove_syslog_collector",
 		"upload_certificate", "upload_certificate_scp",
 	}
@@ -115,6 +116,9 @@ func TestBackendRestrictedOperations(t *testing.T) {
 		"set_hostname":            {model.BackendSNMP: true, model.BackendNSDP: true, model.BackendHTTP: true, model.BackendSSH: true, model.BackendTelnet: true, model.BackendConsole: true},
 		"save_config":             {model.BackendSNMP: true},
 		"set_service":             {model.BackendSSH: true, model.BackendTelnet: true, model.BackendConsole: true},
+		"get_ssh_host_key_status": {model.BackendHTTP: true, model.BackendSSH: true, model.BackendTelnet: true, model.BackendConsole: true},
+		"generate_ssh_host_key":   {model.BackendTelnet: true, model.BackendConsole: true},
+		"delete_ssh_host_key":     {model.BackendTelnet: true, model.BackendConsole: true},
 		"set_syslog_enabled":      {model.BackendSNMP: true, model.BackendSSH: true, model.BackendTelnet: true, model.BackendConsole: true},
 		"add_syslog_collector":    {model.BackendSSH: true, model.BackendTelnet: true, model.BackendConsole: true},
 		"remove_syslog_collector": {model.BackendSNMP: true, model.BackendHTTP: true, model.BackendSSH: true, model.BackendTelnet: true, model.BackendConsole: true},

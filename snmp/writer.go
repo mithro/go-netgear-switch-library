@@ -484,6 +484,16 @@ func (w *Writer) SetService(_ context.Context, _ model.Service, _ bool, _ bool) 
 	)
 }
 
+// GenerateSSHHostKey always returns an error wrapping [model.ErrUnsupportedCapability].
+func (w *Writer) GenerateSSHHostKey(_ context.Context, _ model.SSHKeyType, _ bool) (model.SSHHostKeyResult, error) {
+	return model.SSHHostKeyResult{}, fmt.Errorf("model %q: host keys are generated and deleted over telnet only: %w", w.model.Key, model.ErrUnsupportedCapability)
+}
+
+// DeleteSSHHostKey always returns an error wrapping [model.ErrUnsupportedCapability].
+func (w *Writer) DeleteSSHHostKey(_ context.Context, _ model.SSHKeyType, _ bool) (model.SSHHostKeyResult, error) {
+	return model.SSHHostKeyResult{}, fmt.Errorf("model %q: host keys are generated and deleted over telnet only: %w", w.model.Key, model.ErrUnsupportedCapability)
+}
+
 // SetFlowControl always returns an error wrapping
 // [model.ErrUnsupportedCapability]. No write of flow control over SNMP has been
 // tried on a real switch. Use the CLI.

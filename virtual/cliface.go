@@ -708,6 +708,47 @@ func (f *CliFace) serviceCommand(c string) (string, bool) {
 	return cliAccepted, true
 }
 
+// cliHostKeyRE matches the commands that generate or delete an SSH host key.
+//
+// FROM THE MANUALS, as for cliServiceRE, which also put them in configuration mode. That a
+// key can be generated only with SSH off is from the user manual of the M4300. ASSUMED:
+// what the switch answers if it is on, that deleting then is refused too, that generating
+// replaces a key without a question, that an accepted command prints nothing, and that
+// deleting a key that is not there is accepted.
+//
+// The fake's SSH server does not use these keys; see WithSSHHostKey.
+var cliHostKeyRE = regexp.MustCompile(`^(no )?crypto key generate (rsa|dsa)$`)
+
+func (f *CliFace) hostKeyCommand(c string) (string, bool) {
+	m := cliHostKeyRE.FindStringSubmatch(c)
+	if m == nil || f.state.ModelKey == "gsm7228ps" {
+		return "", false
+	}
+	if f.mode() != cliModeConfig {
+		return cliInvalid, true
+	}
+	ssh := f.state.Services["ssh"]
+	if ssh.Enabled {
+		return "SSH must be disabled first.", true
+	}
+	word := strings.ToUpper(m[2])
+	if m[1] == "" {
+		if ssh.Present == "" {
+			ssh.Present = "None"
+		}
+		ssh.Generating = word
+	} else {
+		switch ssh.Present {
+		case "Both":
+			ssh.Present = map[string]string{"RSA": "DSA", "DSA": "RSA"}[word]
+		case word:
+			ssh.Present = "None"
+		}
+	}
+	f.state.Services["ssh"] = ssh
+	return cliAccepted, true
+}
+
 // run is the actual per-command dispatcher Run/RunSCPCopy/RunWriteMemory
 // delegate to, mirroring Python VirtualCliFace.run.
 func (f *CliFace) run(command string) string {
@@ -716,6 +757,9 @@ func (f *CliFace) run(command string) string {
 		return ""
 	}
 	if out, handled := f.serviceCommand(c); handled {
+		return out
+	}
+	if out, handled := f.hostKeyCommand(c); handled {
 		return out
 	}
 	// Configuration commands (and mode changes) first: a config command is
