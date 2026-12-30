@@ -138,7 +138,7 @@ func DeployCertificateSCP(
 	switch {
 	case err == nil:
 		return nil
-	case errors.Is(err, ErrCliCommandRejected), errors.Is(err, ErrNotSent):
+	case errors.Is(err, ErrCliCommandRejected), notSent(err):
 		return fmt.Errorf("HTTPS is on; %s: %w", notSaved(copied), err)
 	}
 	return fmt.Errorf("HTTPS is on; %s; whether the running configuration was saved is NOT KNOWN: %w", copiedFiles(copied), err)

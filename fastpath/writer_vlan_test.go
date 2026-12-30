@@ -39,12 +39,11 @@ import (
 
 // vlanBriefFixture builds a "show vlan brief"/"show vlan" page listing rows
 // (each a [vlanID, name] pair), in the same ruler-delimited column shape
-// parseVLANBrief expects (dossier §2.11). Zero rows is a valid, well-formed
-// "no VLANs" page (header + ruler + nothing).
+// parseVLANBrief expects (dossier §2.11). A real one always has VLAN 1.
 func vlanBriefFixture(rows ...[2]string) string {
 	var b strings.Builder
 	b.WriteString("VLAN ID VLAN Name")
-	b.WriteString(strings.Repeat(" ", 25))
+	b.WriteString(strings.Repeat(" ", 26))
 	b.WriteString("VLAN Type\n")
 	b.WriteString(strings.Repeat("-", 7))
 	b.WriteByte(' ')
@@ -91,13 +90,12 @@ func vlanDetailRow(port int, current, configured, tagging string) string {
 // built via pvidRow.
 func pvidFixture(rows ...string) string {
 	var b strings.Builder
-	b.WriteString("Interface   Port VLAN ID Configured   Current\n")
-	b.WriteString(strings.Repeat("-", 10))
-	b.WriteString("  ")
-	b.WriteString(strings.Repeat("-", 26))
-	b.WriteString("  ")
-	b.WriteString(strings.Repeat("-", 10))
-	b.WriteByte('\n')
+	for _, c := range [][3]string{
+		{"Interface", "Port VLAN ID Configured", "GVRP"},
+		{strings.Repeat("-", 10), strings.Repeat("-", 26), strings.Repeat("-", 10)},
+	} {
+		fmt.Fprintf(&b, "%-12s%-28s%s\n", c[0], c[1], c[2])
+	}
 	for _, r := range rows {
 		b.WriteString(r)
 	}
@@ -200,12 +198,12 @@ func TestWriterCreateVLANFullSequence(t *testing.T) {
 	m := mustGetModel(t, "gsm7252ps")
 	spec := mustCLISpec(t, m)
 
-	beforeBrief := vlanBriefFixture() // no VLANs yet
+	beforeBrief := vlanBriefFixture([2]string{"1", "default"})
 	afterBrief := vlanBriefFixture([2]string{"90", "sales"})
 	afterDetail := vlanDetailFixture(90, "sales")
 
 	sess := newQueuedSession(
-		ok(beforeBrief), // before: GetVLANs -> show vlan brief (0 rows, no per-VLAN detail calls)
+		ok(beforeBrief), // before: GetVLANs -> show vlan brief (no VLAN 90, no per-VLAN detail calls)
 		ok(""),          // vlan database
 		ok(""),          // vlan 90
 		ok(""),          // vlan name 90 sales
@@ -234,7 +232,7 @@ func TestWriterCreateVLANFullSequence(t *testing.T) {
 func TestWriterCreateVLANVerificationMismatch(t *testing.T) {
 	m := mustGetModel(t, "gsm7252ps")
 
-	beforeBrief := vlanBriefFixture()
+	beforeBrief := vlanBriefFixture([2]string{"1", "default"})
 	afterBrief := vlanBriefFixture([2]string{"90", "wrong-name"})
 	afterDetail := vlanDetailFixture(90, "wrong-name")
 
@@ -255,7 +253,7 @@ func TestWriterCreateVLANVerificationMismatch(t *testing.T) {
 func TestWriterCreateVLANRejectedIsPropagated(t *testing.T) {
 	m := mustGetModel(t, "gsm7252ps")
 	spec := mustCLISpec(t, m)
-	beforeBrief := vlanBriefFixture()
+	beforeBrief := vlanBriefFixture([2]string{"1", "default"})
 
 	sess := newQueuedSession(
 		ok(beforeBrief),
@@ -280,7 +278,7 @@ func TestWriterCreateVLANRejectedIsPropagated(t *testing.T) {
 func TestWriterDeleteVLANMissingIsPrecondition(t *testing.T) {
 	m := mustGetModel(t, "gsm7252ps")
 	spec := mustCLISpec(t, m)
-	sess := newQueuedSession(ok(vlanBriefFixture())) // no VLANs -> 90 absent
+	sess := newQueuedSession(ok(vlanBriefFixture([2]string{"1", "default"})), ok(vlanDetailFixture(1, "default"))) // 90 absent
 
 	w := mustNewWriter(t, sess, m)
 	err := w.DeleteVLAN(context.Background(), 90, false)
@@ -310,7 +308,7 @@ func TestWriterDeleteVLANProtectedMemberRequiresForce(t *testing.T) {
 	assertCommands(t, sess, []string{spec.VlanBriefCmd, spec.VlanDetail(90)})
 
 	// force=true bypasses the clash and the delete proceeds to completion.
-	afterBrief := vlanBriefFixture() // VLAN gone
+	afterBrief := vlanBriefFixture([2]string{"1", "default"}) // VLAN gone
 	sess2 := newQueuedSession(
 		ok(beforeBrief), ok(beforeDetail),
 		ok(""), ok(""), ok(""),
@@ -480,7 +478,7 @@ func TestWriterSetVLANMembershipGuardBeforeAnyCommand(t *testing.T) {
 func TestWriterSetVLANMembershipMissingVLANIsPrecondition(t *testing.T) {
 	m := mustGetModel(t, "m4300-24x")
 	spec := mustCLISpec(t, m)
-	sess := newQueuedSession(ok(vlanBriefFixture())) // no VLANs -> 90 absent
+	sess := newQueuedSession(ok(vlanBriefFixture([2]string{"1", "default"})), ok(vlanDetailFixture(1, "default"))) // 90 absent
 	w := mustNewWriter(t, sess, m)
 
 	err := w.SetVLANMembership(context.Background(), 90, 5, model.VlanTagged, false)
@@ -491,7 +489,7 @@ func TestWriterSetVLANMembershipMissingVLANIsPrecondition(t *testing.T) {
 	if errors.As(err, &verr) {
 		t.Fatalf("SetVLANMembership error is a *model.WriteVerificationError, want a precondition error instead")
 	}
-	assertCommands(t, sess, []string{spec.VlanBriefCmd})
+	assertCommands(t, sess, []string{spec.VlanBriefCmd, spec.VlanDetail(1)})
 }
 
 func TestWriterSetVLANMembershipVerificationMismatch(t *testing.T) {
@@ -688,7 +686,7 @@ func TestWriterSetPVIDVerificationMismatch(t *testing.T) {
 func TestWriterSetPVIDMissingVLANIsPrecondition(t *testing.T) {
 	m := mustGetModel(t, "m4300-24x")
 	spec := mustCLISpec(t, m)
-	sess := newQueuedSession(ok(vlanBriefFixture())) // no VLANs -> 999 absent
+	sess := newQueuedSession(ok(vlanBriefFixture([2]string{"1", "default"})), ok(vlanDetailFixture(1, "default"))) // 999 absent
 	w := mustNewWriter(t, sess, m)
 
 	err := w.SetPVID(context.Background(), 5, 999, false)
@@ -699,7 +697,7 @@ func TestWriterSetPVIDMissingVLANIsPrecondition(t *testing.T) {
 	if errors.As(err, &verr) {
 		t.Fatalf("SetPVID error is a *model.WriteVerificationError, want a precondition error instead")
 	}
-	assertCommands(t, sess, []string{spec.VlanBriefCmd})
+	assertCommands(t, sess, []string{spec.VlanBriefCmd, spec.VlanDetail(1)})
 }
 
 // After the write the switch shows another VLAN, in which the port is as wanted.

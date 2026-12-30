@@ -120,17 +120,45 @@ var ErrCliTransport = errors.New("fastpath: cli transport error")
 // any other [ErrCliTransport] means that the command may have been carried out.
 var ErrNotSent = fmt.Errorf("%w: command not sent", ErrCliTransport)
 
-// ErrCliCommandRejected is wrapped when the switch refuses a command: a
-// configuration command that is answered with any output at all, since an
+// ErrCliCommandRejected is wrapped when a command did not get the answer it should
+// have: a configuration command that is answered with any output at all, since an
 // accepted one prints nothing; a "show" command whose output is not what was
 // expected; a file copy without a success message; or a reload that did not
-// reboot the switch. The error text contains
-// the command and the switch's answer.
+// reboot the switch. The error text contains the command and the switch's answer.
+//
+// For a configuration command it does not show that nothing was changed. Answers can
+// come late, so that a command gets the one to the command before it, even a
+// refusal. If a command that changes something was sent, the error says that the
+// setting should be read back.
 //
 // It is also wrapped when this package refuses a command before sending it: for
 // text that the command line would misread, a VLAN that does not exist, or a
 // speed that cannot be forced.
+//
+// If it comes from reading a setting back, the error says that the change was sent.
 var ErrCliCommandRejected = errors.New("fastpath: cli command rejected")
+
+// ErrCliWrongAnswer is wrapped, beside [ErrCliCommandRejected], when a command got
+// an answer that is neither its own nor a known refusal: a "show" command that of
+// another command, port or VLAN, or a configuration command any other text. The
+// session may be one answer behind, so do not trust what it says next. Close it and
+// open another.
+//
+// A page that was cut short is noticed only if what is left cannot be understood. If
+// a stray prompt comes between two rows of a table, the rows before it look like the
+// whole table and are returned without an error. The rest is then taken for the
+// answer to the next command.
+var ErrCliWrongAnswer = fmt.Errorf("%w: not a known answer to this command", ErrCliCommandRejected)
+
+// errCancelledFirst is wrapped, beside the error of ctx, when ctx had ended before a
+// command was sent. It is not an [ErrNotSent], since the session is still good: a
+// certificate deployment uses it to put HTTPS back.
+var errCancelledFirst = errors.New("cancelled before the command was sent")
+
+// notSent reports whether err says that the command did not go out.
+func notSent(err error) bool {
+	return errors.Is(err, ErrNotSent) || errors.Is(err, errCancelledFirst)
+}
 
 // --- Session ---------------------------------------------------------------
 
@@ -272,7 +300,7 @@ func (d *ShellDriver) write(text string) error {
 // previous command never finished.
 func (d *ShellDriver) begin(ctx context.Context, command string) error {
 	if err := ctx.Err(); err != nil {
-		return err
+		return fmt.Errorf("%w: %w", errCancelledFirst, err)
 	}
 	if err := checkText("command", command); err != nil {
 		return err
@@ -581,15 +609,41 @@ func run(ctx context.Context, sess Session, command string) error {
 	if err != nil {
 		return err
 	}
+	return checkAccepted(command, out)
+}
+
+// checkAccepted returns an error if a configuration command was answered with text.
+// Text that is not a known refusal may belong to an earlier command, so its error
+// wraps [ErrCliWrongAnswer].
+func checkAccepted(command, out string) error {
 	if trimmed := strings.TrimSpace(out); trimmed != "" {
-		return fmt.Errorf("%w: %q: %s", ErrCliCommandRejected, command, trimmed)
+		return errAnswer(trimmed, "%q: %s", command, trimmed)
+	}
+	return nil
+}
+
+// runChanges is run for commands that change something. If one of them is answered
+// with text, the change may have been made all the same, and the error says so. Even
+// a refusal can be the late answer to the command before.
+func runChanges(ctx context.Context, sess Session, commands []string) error {
+	for _, command := range commands {
+		out, err := sess.Run(ctx, command)
+		if err != nil {
+			return err
+		}
+		if err := checkAccepted(command, out); errors.Is(err, ErrCliWrongAnswer) {
+			return fmt.Errorf("%w; the change may have been made, so read the setting back", err)
+		} else if err != nil {
+			return fmt.Errorf("%w; if this answer came late, the change may have been made, so read the setting back", err)
+		}
 	}
 	return nil
 }
 
 // inMode runs enter (a nested config-mode entry sequence, e.g.
 // []string{"vlan database"} or []string{"configure terminal", "interface
-// 1/0/7"}) then body, each command through run's accept/reject convention,
+// 1/0/7"}) then body, each command through run's accept/reject convention, body
+// with what [runChanges] adds,
 // and ALWAYS unwinds with one exitCmd per level ACTUALLY entered -- even
 // when a body command (or a later enter command) is rejected -- mirroring
 // Python `CliWriter._in_mode` (protocol dossier §4.1, lines 1186-1212).
@@ -619,10 +673,5 @@ func inMode(ctx context.Context, sess Session, enter, body []string, exitCmd str
 		}
 		entered++
 	}
-	for _, cmd := range body {
-		if err := run(ctx, sess, cmd); err != nil {
-			return err
-		}
-	}
-	return nil
+	return runChanges(ctx, sess, body)
 }
