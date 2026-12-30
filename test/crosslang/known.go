@@ -77,6 +77,7 @@ func (p parts) onlyPython() parts { return p.with(goFake, "Python").with(pythonF
 const (
 	ok           = "ok"
 	unverified   = "WriteVerificationError"
+	protected    = "ProtectedPortError"
 	unsupported  = "UnsupportedCapabilityError"
 	unexpected   = "HttpUnexpectedPageError"
 	config       = "ConfigError"
@@ -121,8 +122,8 @@ var writeDifferences = known(
 	difference{"m4300-16x/http/set_vlan_membership/trunk-to-untagged", byFake("HttpError", ok), trunkRefusedOnWeb},
 	difference{"m4300-16x/http/set_vlan_membership/trunk-to-excluded", byFake("HttpError", ok), trunkRefusedOnWeb},
 	// The write puts the port in general mode first.
-	difference{"m4300*/*[ht]/set_vlan_membership/trunk-to-*", byFakeRead("get_vlans"), generalLists},
-	difference{"m4300*/*[ht]/set_pvid/trunk", byFakeRead("get_vlans"), generalLists},
+	difference{"m4300*/*[ht]/set_vlan_membership/trunk-to-*", outcomes(protected, ok, ok, ok).with(goFake, "Python").with("get_vlans", "aabbbb"), trunkNeedsForce + "; " + generalLists},
+	difference{"m4300*/*[ht]/set_pvid/trunk", outcomes(protected, ok, ok, ok).with(goFake, "Python").with("get_vlans", "aabbbb"), trunkNeedsForce + "; " + generalLists},
 	difference{"m4300-24x/*[ht]/set_vlan_membership/member-to-*", byFakeRead("get_vlans"), generalLists},
 
 	// Go checks VLAN IDs and ports before it sends anything, and Python sends
@@ -251,6 +252,7 @@ const (
 	trunkRefusedOnWeb  = "Go's fake refuses a trunk port on this page, as the switch does one in access mode; that a trunk is refused is assumed"
 	accessRefusedOnWeb = "the switch refuses a port in access mode on this page, which was measured on this model; all its ports are in access or trunk mode"
 	generalLists       = "in general mode a port has the VLANs of its general-mode lists, which was measured over SNMP; Python's command line leaves it those that it had"
+	trunkNeedsForce    = "Go refuses a trunk port without force, because it would leave trunk mode; Python's fake shows ingress filtering off on every port, so Go does not see a trunk there"
 	checkedFirst       = "Go refuses the number before it sends anything"
 	checkedText        = "Go refuses the text before it sends anything"
 	halfWritten        = "Go refuses the text before it sends anything; Python fails after it changed the switch"
