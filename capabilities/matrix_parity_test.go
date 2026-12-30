@@ -62,6 +62,15 @@ var deliberateDifferences = map[matrixKey]Support{
 	{"m4300-24x", "http", "set_pvid"}: SupportUnsupported,
 }
 
+// caveatsOnlyInGo are where Go says more of what an answer rests on. Python has
+// no caveat for them: "HTTP writes" there.
+var caveatsOnlyInGo = map[matrixKey]bool{
+	{"gs305ep", "http", "get_poe"}:         true,
+	{"gs305ep", "http", "set_poe"}:         true,
+	{"gs305ep", "http", "cycle_poe"}:       true,
+	{"gs305ep", "http", "clear_poe_fault"}: true,
+}
+
 // pendingInGo are the writes that Python supports and Go does not have yet, with
 // the Python pull request that added each. Go says that they are unsupported.
 var pendingInGo = map[matrixKey]string{
@@ -137,6 +146,12 @@ func TestGoMatrixMatchesPinnedPythonMatrix(t *testing.T) {
 		if (c.Reason != "") != want.ReasonNonEmpty {
 			t.Errorf("%s/%s/%s: Go reason-non-empty = %v, want %v",
 				c.ModelKey, c.Backend, c.Operation.Name, c.Reason != "", want.ReasonNonEmpty)
+		}
+		if caveatsOnlyInGo[k] {
+			if want.CaveatNonEmpty {
+				t.Errorf("%v: Python has a caveat too, so remove it from caveatsOnlyInGo", k)
+			}
+			want.CaveatNonEmpty = true
 		}
 		if (c.Caveat != "") != want.CaveatNonEmpty {
 			t.Errorf("%s/%s/%s: Go caveat-non-empty = %v, want %v",

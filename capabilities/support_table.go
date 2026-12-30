@@ -64,7 +64,7 @@
 //	get_pvids               NH         NH         S          S          SH         NH
 //	get_lldp                --         --         S          S          SH         --
 //	get_macs                --         --         S          S          SH         --
-//	get_poe                 --         -H         -          -          SH         --
+//	get_poe                 --         -H*        -          -          SH         --
 //	get_poe_budget          --         ??         -          -          S*?        --
 //	get_sensors             --         --         S          S          SH         --
 //	get_mgmt_ip             NH         N-         S          S          SH         NH
@@ -75,9 +75,9 @@
 //	get_event_log           --         --         ?          ?          --         --
 //	nsdp_device             N-         N-         -          -          --         N-
 //	set_port_enabled        -H         --         S          S          SH         --
-//	set_poe                 --         -H         -          -          SH         --
-//	cycle_poe               --         -H         -          -          SH         --
-//	clear_poe_fault         --         -H         -          -          SH         --
+//	set_poe                 --         -H*        -          -          SH         --
+//	cycle_poe               --         -H*        -          -          SH         --
+//	clear_poe_fault         --         -H*        -          -          SH         --
 //	set_port_description    N-         N-         S          S          SH         N-
 //	set_port_speed          --         --         -          -          -H         --
 //	set_flow_control        --         --         -          -          --         --
