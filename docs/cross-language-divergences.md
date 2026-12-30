@@ -475,6 +475,59 @@ Python main (`d4e885d`) checks none of these.
    count, a syslog port outside 1-65535 and a forced speed below 1
    (`fastpath/writer.go`).
 
+## Trunk ports and general mode (December 2026)
+
+Python main (`8128311`) does not have this.
+
+1. **A trunk port needs force for a PVID or membership write over SSH and telnet**
+   on the M4300s and S3300 (`guardTrunk` in `fastpath/writer.go`). That write first
+   sends `switchport mode general`, after which the port follows its general-mode
+   VLAN lists and can drop out of the VLANs it carried. Go refuses with
+   `ErrProtectedPort` before it changes anything. Python
+   (`cli_write.py`, `set_vlan_membership` and `set_pvid`) goes ahead.
+   - The mode is worked out, not read. `show running-config interface <port>` prints
+     it, but no output was saved, so it is not used yet (`docs/hardware-findings.md`,
+     TRUNK-1). On the M4300s a port counts as a trunk if it is tagged in a VLAN and
+     `show vlan port all` has ingress filtering on. In the captures of both, that
+     column is Enable for all 32 access and trunk ports and Disable for the 8 general
+     ones. A general port with filtering turned on is therefore refused too.
+   - On the S3300 the column is Disable for all 52 ports, also for the uplinks, whose
+     mode was never read. So every port that is tagged in a VLAN is refused there.
+   - Output that could hide a tagged VLAN is refused as well, with
+     `ErrCliCommandRejected`: every `show vlan <id>` page must be of the VLAN asked
+     for and have exactly one row for the port, with only the captured words, and the
+     list must have as many VLANs as its "VLAN Entries Currently in Use" line says.
+     Only the guard checks this; reading VLANs skips such rows, as in Python.
+     Without that line the number is not compared. All three captures have it, but
+     Python's fake does not print it.
+   - ASSUMED: that a stack names its ports `1/0/1`, `2/0/1` and so on in these
+     tables. The guard looks only at the row with the full name of the port that is
+     written, which is always one of unit 1. No stack was captured. Other reads,
+     and the check after a write, still take `1/0/1` and `2/0/1` for the same
+     port, as in Python.
+   - ASSUMED: that the S3300 lists every port on each `show vlan <id>` page, as the
+     M4300s and the GSM7252PS do. No such page of an S3300 was saved. If it leaves
+     ports out, writes to those ports need force.
+   - Measured over SNMP, on both M4300s: in general mode the general lists decide
+     the membership. ASSUMED: that the CLI command has the same effect, and has it on
+     the S3300 too.
+   - Not measured: whether filtering goes off when a trunk enters general mode. If it
+     stays on, the next write to the same port needs force again. The fake turns it off.
+   - Not refused: a port without tagged VLANs, which is an access port or a trunk that
+     carries only its native VLAN, though it can leave its VLAN for VLAN 1 as well;
+     and members of a LAG, which are not recognised.
+   - The other backends are not guarded. A membership write over SNMP on the M4300s
+     changes the mode too, but keeps the port's other tagged VLANs and checks every
+     VLAN. A PVID write over SNMP sends no mode and reads back only the PVID; what an
+     M4300 does with it on a trunk is unknown. SNMP on the S3300 and the web pages
+     write one VLAN's members and send no mode. NSDP models have no such modes, and
+     the GSM7252PS has none either.
+2. **The fake's `show vlan port all` has ingress filtering on for access and trunk
+   ports**, as captured. Python's prints Disable for every port, so on its
+   fake M4300s Go sees no trunk and does not refuse the write. Go's `show vlan`
+   starts with the captured "Maximum VLAN Entries" and "VLAN Entries Currently in
+   Use" lines on those models; Python's has only the table.
+
 ## Saving the configuration (December 2026)
 
 Compared with Python PR #35, which is not in Python main yet.

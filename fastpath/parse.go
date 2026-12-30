@@ -33,6 +33,7 @@ package fastpath
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -706,6 +707,75 @@ func parseVLANDetail(text string, name *string) model.VLANInfo {
 	}
 }
 
+// vlansInUseLabel is a line above the VLAN list of the M4300s and the S3300.
+const vlansInUseLabel = "VLAN Entries Currently in Use"
+
+// checkVLANCount returns an error if the VLAN list names another number of VLANs
+// than its "in Use" line. Without that line there is nothing to compare. Python
+// has no counterpart.
+func checkVLANCount(brief string) error {
+	inUse, ok := labelledValues(brief)[vlansInUseLabel]
+	if !ok {
+		return nil
+	}
+	vlans := map[int]bool{}
+	for _, row := range parseVLANBrief(brief) {
+		vlans[row.vlan] = true
+	}
+	if inUse != strconv.Itoa(len(vlans)) {
+		return errCliCommand("the VLAN list has %d VLANs, but its in-use line says %q", len(vlans), inUse)
+	}
+	return nil
+}
+
+// taggedInVLAN returns whether a port is tagged on the page of "show vlan <vlan>",
+// now or as configured. Unlike parseVLANDetail, which skips what it does not
+// understand, it returns an error for anything but the captured format. Python has
+// no counterpart.
+//
+// iface is the port's full name, because in a stack 2/0/1 is another port than
+// 1/0/1. ASSUMED: that a stack lists its ports so; none was captured.
+func taggedInVLAN(text string, vlan int, iface string) (bool, error) {
+	lines := splitLines(text)
+	var ids []string
+	names := 0
+	for _, line := range lines {
+		// A name can hold "VLAN ID: 7" itself, so its line is only counted.
+		if strings.HasPrefix(line, "VLAN Name:") {
+			names++
+			continue
+		}
+		for _, m := range vlanHeaderRE.FindAllStringSubmatch(line, -1) {
+			ids = append(ids, m[1])
+		}
+	}
+	if names != 1 || len(ids) != 1 || ids[0] != strconv.Itoa(vlan) {
+		return false, errCliCommand("the answer for VLAN %d is not the page of that VLAN", vlan)
+	}
+	// All lines count: iterTableRows would stop at a blank one.
+	var found [][]string
+	if ruler, ok := findAfterAndRuler(lines, ""); ok {
+		spans := rulerSpans(lines[ruler])
+		for _, line := range lines[ruler+1:] {
+			if cells := sliceRow(spans, line); cells[vlanDIface] == iface {
+				found = append(found, cells)
+			}
+		}
+	}
+	if len(found) != 1 {
+		return false, errCliCommand("port %s has %d rows on the page of VLAN %d, not 1", iface, len(found), vlan)
+	}
+	cells := found[0]
+	if len(cells) != vlanDTagging+1 ||
+		!slices.Contains([]string{"Include", "Exclude"}, cells[vlanDCurrent]) ||
+		!slices.Contains([]string{"Include", "Exclude", "Autodetect"}, cells[vlanDConfigured]) ||
+		!slices.Contains([]string{"Tagged", "Untagged"}, cells[vlanDTagging]) {
+		return false, errCliCommand("the row of port %s on the page of VLAN %d is not understood: %q", iface, vlan, cells)
+	}
+	member := cells[vlanDCurrent] == "Include" || cells[vlanDConfigured] == "Include"
+	return member && cells[vlanDTagging] == "Tagged", nil
+}
+
 // Column indices for parsePVIDs, mirroring Python's
 // _PVID_IFACE/_PVID_CONFIGURED (parse.py:373): header is "Interface | Port
 // VLAN ID Configured | Current | Acceptable Frame Types | Ingress
@@ -716,6 +786,13 @@ func parseVLANDetail(text string, name *string) model.VLANInfo {
 const (
 	pvidIface = iota
 	pvidConfigured
+	_ // current PVID
+	_ // acceptable frame types
+	_ // ingress filtering, configured
+	pvidIngressCurrent
+	_ // GVRP
+	_ // default priority
+	pvidColumns
 )
 
 // parsePVIDs parses "show vlan port all" into one model.Pvid per physical
@@ -741,6 +818,28 @@ func parsePVIDs(text string) []model.Pvid {
 		out = append(out, model.Pvid{Port: port, Vlan: pvid})
 	}
 	return out
+}
+
+// parseIngressFiltering returns whether a port filters incoming frames now, from
+// "show vlan port all". Python has no counterpart. Anything but the captured
+// format is an error. iface is the port's full name, as for taggedInVLAN.
+func parseIngressFiltering(text, iface string) (bool, error) {
+	for _, cells := range iterTableRows(text, "") {
+		if cells[pvidIface] != iface {
+			continue
+		}
+		if len(cells) != pvidColumns {
+			return false, errCliCommand("port %s has %d columns in the port VLAN table, not %d", iface, len(cells), pvidColumns)
+		}
+		switch cells[pvidIngressCurrent] {
+		case "Enable":
+			return true, nil
+		case "Disable":
+			return false, nil
+		}
+		return false, errCliCommand("port %s has ingress filtering %q, not Enable or Disable", iface, cells[pvidIngressCurrent])
+	}
+	return false, errCliCommand("port %s is not in the port VLAN table", iface)
 }
 
 // ---------------------------------------------------------------------

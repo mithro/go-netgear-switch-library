@@ -151,6 +151,9 @@
 //
 // Ports named in [WithProtectedPorts] are refused with [model.ErrProtectedPort]
 // unless force is true. Each method's comment says when the check applies.
+// [Writer.SetVLANMembership] and [Writer.SetPVID] refuse a trunk port in the same
+// way, except on gsm7252ps, because they take it out of trunk mode. On gsm7228ps
+// they refuse every port that is tagged in a VLAN.
 //
 // A port has a configured speed and a negotiated one. [Writer.SetPortSpeed]
 // changes and verifies the configured speed ([model.PortStatus].SpeedConfig),

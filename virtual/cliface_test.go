@@ -19,7 +19,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"reflect"
 	"sort"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -1432,4 +1435,64 @@ func subtract(a, b map[int]bool) []int {
 		}
 	}
 	return out
+}
+
+// The ingress filtering columns are how a writer tells a trunk from a general port.
+func TestCliFaceIngressFilteringMatchesTheCaptures(t *testing.T) {
+	for key, file := range map[string]string{
+		"m4300-24x": "m4300_24x_show_vlan_port_all.txt",
+		"m4300-16x": "m4300_16x_show_vlan_port_all.txt",
+		"gsm7228ps": "gsm7228ps_vlan_port_all.txt",
+		"gsm7252ps": "gsm7252ps_show_vlan_port_all.txt",
+	} {
+		// Fields: port, two PVIDs, "Admit All", two filtering columns, the rest.
+		filtering := func(text string) map[string][]string {
+			got := map[string][]string{}
+			for _, line := range strings.Split(text, "\n") {
+				if fields := strings.Fields(line); len(fields) == 9 && strings.HasPrefix(fields[0], "1/") {
+					got[fields[0]] = fields[5:7]
+				}
+			}
+			return got
+		}
+		capture, err := os.ReadFile("../fastpath/testdata/cli/" + file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		face, _ := newTestCliFace(t, key, seedByKey(t, key))
+		text, err := face.Run(context.Background(), "show vlan port all")
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, want := filtering(text), filtering(string(capture))
+		if len(want) == 0 || !reflect.DeepEqual(got, want) {
+			t.Errorf("%s:\n got %v\nwant %v", key, got, want)
+		}
+	}
+}
+
+// The lines above the VLAN list, with the captured number of VLANs replaced by the
+// number that the fake has.
+func TestCliFaceVLANListStartsLikeTheCaptures(t *testing.T) {
+	for key, file := range map[string]string{
+		"m4300-24x": "m4300_24x_show_vlan.txt",
+		"m4300-16x": "m4300_16x_show_vlan.txt",
+		"gsm7228ps": "gsm7228ps_vlan.txt",
+	} {
+		capture, err := os.ReadFile("../fastpath/testdata/cli/" + file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		state := seedByKey(t, key)
+		face, _ := newTestCliFace(t, key, state)
+		got, err := face.Run(context.Background(), "show vlan")
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := strings.SplitAfterN(string(capture), "\n", 4)[:3]
+		want[1] = want[1][:strings.LastIndex(want[1], " ")+1] + strconv.Itoa(len(state.Vlans)) + "\n"
+		if !strings.HasPrefix(got, strings.Join(want, "")) {
+			t.Errorf("%s:\n%s\nwant it to start with\n%s", key, got, strings.Join(want, ""))
+		}
+	}
 }

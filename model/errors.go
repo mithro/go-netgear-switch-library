@@ -13,8 +13,8 @@ var (
 	// backend may still support it.
 	ErrUnsupportedCapability = errors.New("unsupported capability")
 	// ErrProtectedPort means a write was refused because it affects a port
-	// configured as protected, or because it is one of the operations that
-	// always needs force. Nothing was written.
+	// configured as protected, would take a trunk port out of trunk mode, or is
+	// one of the operations that always needs force. Nothing was written.
 	ErrProtectedPort = errors.New("protected port")
 	// ErrKnownUnimplemented means the switch has the feature but this library
 	// does not implement it over the backend that was asked. An example is
