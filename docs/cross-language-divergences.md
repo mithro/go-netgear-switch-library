@@ -303,8 +303,9 @@ Go is right and Python main (`5f0a227`) wrong in each of these.
 13. **Logins that do not hold are limited** (`webui/client.go` requestDone): after
     three in a row whose first request got the login page, the client stops logging
     in for a minute, and then tries one login a minute until a request works.
-    A GS728TPP write that is refused is not counted. Python never logs in again after the first time, except for a read
-    on the GS728TPP.
+    A GS728TPP write that is refused is not counted. Putting a port's PoE back
+    after a failed power cycle is not limited. Python never logs in again after the
+    first time, except for a read on the GS728TPP.
 
 Known gaps, in both languages. Each needs a capture from a real switch:
 
