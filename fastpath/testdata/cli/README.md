@@ -145,4 +145,4 @@ management` (M4300s, dossier §1.5/§1.6 command rename)
 
 `gsm7252ps_show_poe.txt` and `gsm7228ps_show_poe.txt` are the output of
 `show poe` on two real switches, read on 30 December 2026. They are byte copies
-of the fixtures in Python PR #44, which is not merged.
+of the fixtures in Python PR #44.

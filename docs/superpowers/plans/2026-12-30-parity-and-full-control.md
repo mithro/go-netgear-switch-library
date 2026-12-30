@@ -18,6 +18,10 @@ Baseline: Go `ce90e06`, Python `8128311`.
 - [x] `save_config` (Python #35, still open there: `capabilities/pending_test.go`
       lists it until the pinned Python has it)
 - [x] HTML entities in GS110EMX port names (Python #23)
+- [ ] What Python main has gained since and Go lacks; see "New in Python and not
+      in Go yet" in `docs/cross-language-divergences.md`: VLAN create and delete
+      on the GSM7252PS over HTTP (#41), matching NSDP replies to requests (#46),
+      and careful reboots and console logins (#18, #38)
 
 ## 2. Close the gaps both libraries share
 
@@ -27,7 +31,7 @@ both libraries. The support table is the list of what is missing.
 - [ ] VLAN: create and delete on GS110EMX over HTTP
 - [ ] Port: speed over SNMP, description over HTTP, event log over CLI and HTTP
 - [x] PoE, reading: configured mode, priority, limits and class (Python #39), and
-      the power budget (Python #44, still open there)
+      the power budget (Python #44)
 - [ ] PoE, writing the configuration: neither library can. The budget of the
       M4300-16X over its web UI and command line, and of the GS728TPP and GS305EP
       over their web UIs, needs a captured page or command output
