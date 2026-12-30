@@ -549,6 +549,13 @@ get_vlans, `cli_write.py` set_port_description).
   every capture has the header. No capture shows a MAC or LLDP table without rows.
 - After such an answer Go closes its session and opens a new one for the next
   operation. It repeats nothing. Python goes on with the same session.
+- A configuration command answered with text that is not a known refusal counts as such
+  an answer too: a late echo of `interface 1/0/2` does not mean that `shutdown` was
+  refused. Once a command that changes something was sent, Go's error says to read the
+  setting back, even after a refusal, which can be late as well. Python calls all of
+  these rejected commands.
+- A stray prompt between two rows of a table is not noticed by either library. The rows
+  before it look like a whole table, and to wait for more would slow every command.
 - `show interface ethernet <port>` names no port in any capture, so neither library
   can notice counters of another port. No other command names an item.
 

@@ -1570,3 +1570,19 @@ func TestDeployCertificateSCPSaysWhetherItWasSaved(t *testing.T) {
 		}
 	}
 }
+
+// On the older models the address is set outside configuration mode.
+func TestSetMgmtIP_ALateAnswerIsNotARefusal(t *testing.T) {
+	for answer, wrong := range map[string]bool{"some other text": true, "% Invalid input": false} {
+		sess := &scriptedSession{runFn: func(_ context.Context, command string) (string, error) {
+			if strings.HasPrefix(command, "show ") {
+				return "IP Address........ 192.0.2.1\nSubnet Mask....... 255.255.255.0\nDefault Gateway... 192.0.2.254", nil
+			}
+			return answer, nil
+		}}
+		err := mustNewWriter(t, sess, mustGetModel(t, "gsm7252ps")).SetMgmtIP(context.Background(), "192.0.2.2", "255.255.255.0", "192.0.2.254", true)
+		if errors.Is(err, ErrCliWrongAnswer) != wrong || !errors.Is(err, ErrCliCommandRejected) || !strings.Contains(err.Error(), "read the setting back") {
+			t.Errorf("answered %q: %v", answer, err)
+		}
+	}
+}

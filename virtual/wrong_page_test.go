@@ -134,8 +134,18 @@ func TestAWrongPageAfterAWriteSaysThatItWasSent(t *testing.T) {
 				func(w *fastpath.Writer) error { return w.SetPoE(ctx, 2, false, true) }},
 			"CyclePoE": {spec.PoeCmd, spec.PortStatusCmd, "PoE of port 2",
 				func(w *fastpath.Writer) error { return w.CyclePoE(ctx, 2, fastpath.DefaultPoeCycleTimeouts(), true) }},
+			"ClearPoEFault": {spec.PoeCmd, spec.PortStatusCmd, "PoE of port 2",
+				func(w *fastpath.Writer) error {
+					return w.ClearPoEFault(ctx, 2, fastpath.DefaultPoeCycleTimeouts(), true)
+				}},
+			"RemoveSyslogCollector": {spec.LoggingHostsCmd, network, "the syslog settings",
+				func(w *fastpath.Writer) error { return w.RemoveSyslogCollector(ctx, "192.0.2.8", false) }},
+			"CreateVLAN": {spec.VlanBriefCmd, spec.PvidCmd, "VLAN 78",
+				func(w *fastpath.Writer) error { return w.CreateVLAN(ctx, 78, "new") }},
+			"DeleteVLAN": {spec.VlanBriefCmd, spec.PvidCmd, "VLAN 77",
+				func(w *fastpath.Writer) error { return w.DeleteVLAN(ctx, 77, true) }},
 		} {
-			if strings.HasSuffix(name, "PoE") && m.PoEPortCount == 0 {
+			if strings.Contains(name, "PoE") && m.PoEPortCount == 0 {
 				continue
 			}
 			sw, err := NewVirtualSwitch(key)
@@ -143,7 +153,11 @@ func TestAWrongPageAfterAWriteSaysThatItWasSent(t *testing.T) {
 				t.Fatal(err)
 			}
 			sw.State.Vlans[77] = &VlanSim{Name: "other", Member: map[int]bool{}, Untagged: map[int]bool{}}
+			sw.State.Syslog.Collectors = append(sw.State.Syslog.Collectors, SyslogCollectorSim{Index: 7, Host: "192.0.2.8", Port: 514, Severity: 6})
 			after := spec.ConfigureCmd
+			if name == "CreateVLAN" || name == "DeleteVLAN" {
+				after = spec.VlanDatabaseCmd
+			}
 			if name == "SetMgmtIP" { // some models change it in privileged mode
 				exec, config := spec.MgmtIP("192.0.2.9", "255.255.255.0", "192.0.2.1")
 				after = append(exec, config...)[0]

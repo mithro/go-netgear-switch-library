@@ -643,7 +643,8 @@ func TestDeleteVlan_AnotherVLANsPageIsNotTrusted(t *testing.T) {
 }
 
 // laggingSession gives each command from the first one matching start on the answer
-// to the command before it, as a shell that is one answer behind.
+// to the command before it, as a shell that is one answer behind. The echo of the
+// earlier command is then part of what a command gets.
 type laggingSession struct {
 	fastpath.Session
 	start   string
@@ -658,7 +659,7 @@ func (l *laggingSession) Run(ctx context.Context, command string) (string, error
 	out, err := l.Session.Run(ctx, command)
 	l.lagging = l.lagging || strings.HasPrefix(command, l.start)
 	if l.lagging {
-		out, l.last = l.last, out
+		out, l.last = l.last, command+"\n"+out
 	}
 	return out, err
 }
@@ -761,5 +762,79 @@ func TestLaggingCLISession_InjectedStays(t *testing.T) {
 	}
 	if session.closed {
 		t.Error("the caller's session was closed")
+	}
+}
+
+// One extra prompt makes every command from start on get the answer to the one before.
+// A change that the switch made must then not pass for one it refused.
+func TestLaggingCLISession_AMadeChangeIsNotCalledRefused(t *testing.T) {
+	ctx := context.Background()
+	force := Write{Force: true}
+	const readBack = "read the setting back"
+	for _, tt := range []struct {
+		name, start, change string
+		write               func(sw *Switch) error
+	}{
+		{"SetPortEnabled", "interface ", "shutdown", func(sw *Switch) error { return sw.SetPortEnabled(ctx, 2, false, force) }},
+		{"SetPortDescription", "interface ", "description ", func(sw *Switch) error { return sw.SetPortDescription(ctx, 2, "text", force) }},
+		{"SetPVID", "interface ", "vlan pvid ", func(sw *Switch) error { return sw.SetPVID(ctx, 2, 1, force) }},
+		{"SetPoE", "interface ", "no poe", func(sw *Switch) error { return sw.SetPoE(ctx, 2, false, force) }},
+		{"CreateVlan", "vlan database", "vlan 78", func(sw *Switch) error { return sw.CreateVlan(ctx, 78, "new", force) }},
+		{"SetHostname", "configure", "hostname ", func(sw *Switch) error { return sw.SetHostname(ctx, "after", force) }},
+	} {
+		sw, opened := switchWithLaggingSession(t, tt.start)
+		err := tt.write(sw)
+		if !errors.Is(err, ErrCliWrongAnswer) || !strings.Contains(err.Error(), readBack) {
+			t.Errorf("%s: %v, want ErrCliWrongAnswer and %q", tt.name, err, readBack)
+		}
+		sent := 0
+		for _, c := range (*opened)[0].sent {
+			if strings.HasPrefix(c, tt.change) {
+				sent++
+			}
+		}
+		if sent != 1 || len(*opened) != 1 || !(*opened)[0].closed {
+			t.Errorf("%s: %q sent %d times over %d sessions, closed: %v", tt.name, tt.change, sent, len(*opened), (*opened)[0].closed)
+		}
+	}
+}
+
+// The new session that repeats a read is not trusted more than the first.
+func TestLaggingCLISession_AlsoWhenItRepeatsARead(t *testing.T) {
+	ctx := context.Background()
+	sw, opened := switchWithMortalSessions(t)
+	if _, err := sw.GetPorts(ctx); err != nil {
+		t.Fatal(err)
+	}
+	(*opened)[0].dead = true
+	open := sw.openCLISession
+	var second *laggingSession
+	sw.openCLISession = func(ctx context.Context, sw *Switch, kind cliTransportKind) (fastpath.Session, error) {
+		s, err := open(ctx, sw, kind)
+		if second == nil {
+			second = &laggingSession{Session: s, start: "show"}
+			return second, err
+		}
+		return s, err
+	}
+	if _, err := sw.GetVLANs(ctx); !errors.Is(err, ErrCliWrongAnswer) || second == nil || !second.closed {
+		t.Fatalf("GetVLANs = %v, want ErrCliWrongAnswer and the second session closed", err)
+	}
+	if _, err := sw.GetVLANs(ctx); err != nil || len(*opened) != 3 {
+		t.Errorf("the next GetVLANs = %v over %d sessions, want a third", err, len(*opened))
+	}
+}
+
+// The second attempt to turn HTTPS on goes over another session than the one that
+// gave wrong answers.
+func TestUploadCertificateSCP_LaggingSessionIsReplaced(t *testing.T) {
+	sw, opened := switchWithLaggingSession(t, "ip http secure-server")
+	err := sw.UploadCertificateSCP(context.Background(), "user@host", "pw", "/staging", false)
+	var off *fastpath.HTTPSOffError
+	if err == nil || errors.As(err, &off) || !strings.Contains(err.Error(), "HTTPS was turned on at the second attempt") {
+		t.Errorf("UploadCertificateSCP = %v, want HTTPS on at the second attempt", err)
+	}
+	if len(*opened) != 2 || !(*opened)[0].closed {
+		t.Errorf("%d sessions, first closed: %v; want two", len(*opened), (*opened)[0].closed)
 	}
 }

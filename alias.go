@@ -373,9 +373,10 @@ var (
 	// configuration command with an error message. See
 	// [fastpath.ErrCliCommandRejected].
 	ErrCliCommandRejected = fastpath.ErrCliCommandRejected
-	// ErrCliWrongAnswer means a "show" command got the answer to another one, or
-	// an incomplete one. It is an [ErrCliCommandRejected] too. The session is not
-	// used again, unless it was given with [WithCLIClient].
+	// ErrCliWrongAnswer means a command got what looks like the answer to another
+	// one. A list that was cut short between two rows is not noticed. It is an
+	// [ErrCliCommandRejected] too. The session is not used again, unless it was given
+	// with [WithCLIClient].
 	ErrCliWrongAnswer = fastpath.ErrCliWrongAnswer
 )
 
