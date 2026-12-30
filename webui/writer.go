@@ -1414,9 +1414,10 @@ func (w *Writer) CreateVlan(ctx context.Context, vlanID int, name string) error 
 }
 
 // DeleteVlan deletes a VLAN, on the models of [Writer.CreateVlan]. force has no
-// effect, and protected ports in the VLAN are not checked. On the gs305ep, gs105pe
-// and gsm7252ps, deleting a VLAN that does not exist returns an error wrapping
-// [model.ErrHTTPUnexpectedPage].
+// effect, and protected ports in the VLAN are not checked. What becomes of ports
+// that have the VLAN as their PVID is not known: no capture shows it. On the
+// gs305ep, gs105pe and gsm7252ps, deleting a VLAN that does not exist returns an
+// error wrapping [model.ErrHTTPUnexpectedPage].
 //
 // The gsm7252ps deletes only VLANs of type Static, so not VLAN 1. Its request names
 // the VLAN by its place in the table as well as by its number. If the table changes

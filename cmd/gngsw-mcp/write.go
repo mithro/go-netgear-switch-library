@@ -473,8 +473,10 @@ type deleteVlanIn struct {
 
 func registerDeleteVlan(s *mcp.Server, env EnvFunc) {
 	addTool(s, &mcp.Tool{
-		Name:        "delete_vlan",
-		Description: "Delete a VLAN. Disruptive. Needs force=true if a protected port is a member, and always over NSDP.",
+		Name: "delete_vlan",
+		Description: "Delete a VLAN. Disruptive. Needs force=true if a protected port is a member or has the VLAN as its PVID, " +
+			"and always over NSDP. What a switch does with ports that still have the VLAN as their PVID is not known, on any " +
+			"model or backend: move them with set_pvid first, or check get_pvids afterwards.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in deleteVlanIn) (*mcp.CallToolResult, any, error) {
 		return runWrite(ctx, env, in.selectorFields, in.Backend, "delete_vlan", func(ctx context.Context, sw *netgearswitch.Switch, backend *model.Backend) error {
 			return sw.DeleteVlan(ctx, in.Vlan, netgearswitch.Write{Force: in.Force, Backend: backend})

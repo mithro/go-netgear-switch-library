@@ -1002,12 +1002,12 @@ var oneStateUsed sync.Map
 // osClients has a client for each of the model's backends.
 type osClients map[model.Backend]*netgearswitch.Switch
 
-func newOSClients(t *testing.T, vsw *virtual.VirtualSwitch, m *model.SwitchModel) osClients {
+func newOSClients(t *testing.T, vsw *virtual.VirtualSwitch, m *model.SwitchModel, more ...netgearswitch.SwitchOption) osClients {
 	t.Helper()
 	out := osClients{}
 	for _, b := range capabilities.BackendsFor(m) {
 		host := vsw.Host
-		opts := []netgearswitch.SwitchOption{netgearswitch.WithBackend(b)}
+		opts := append([]netgearswitch.SwitchOption{netgearswitch.WithBackend(b)}, more...)
 		switch b {
 		case model.BackendSNMP:
 			host = net.JoinHostPort(vsw.Host, strconv.Itoa(vsw.SnmpPort))

@@ -86,7 +86,8 @@ differs in these.
    characters or over 32 long) is refused before anything is sent. Python reads the
    page first and lets a plain `ValueError` out.
 2. **An error after the write** names only the VLANs and settings that are not as
-   they should be; Python prints the whole table twice. If the page cannot be read
+   they should be, and says so if the requested VLAN is not among them; Python prints
+   the whole table twice. If the page cannot be read
    back, Go returns the cause and says what is known of the write
    (`errUnverified`, `errSentUnverified`), where Python raises a
    WriteVerificationError.
@@ -94,8 +95,24 @@ differs in these.
    wait for data.
 4. **The reasons for refusing the other managed models** also name SNMP and the
    command line.
-5. **No check for an unverified write.** Python's facades can hold back a write that
+5. **The page read back must be complete**, with the fields and buttons that come
+   after the table. Python checks that only before the write (`_vlan_page_without_reset`),
+   so a page cut off in the last row can make an ignored delete look done.
+6. **The form must be the page's own**: its address and `submit_target` are compared
+   with the path that was read. Python posts to whatever address the form names.
+7. **No check for an unverified write.** Python's facades can hold back a write that
    has not been run on a switch (`vlan_rows_verified`). No model needs that.
+
+## Deleting a VLAN, every backend (December 2026)
+
+1. **Force is also needed if a protected port has the VLAN as its PVID**, member or
+   not (`guardVLANDeleteMembers` in `switch_write.go`). Python looks at the members
+   only (`_guard_vlan_delete_members`). What a switch does with such a port is not
+   known.
+2. **Only the one VLAN is read** for the check, and only if there are protected
+   ports. Python reads every VLAN each time, which over the web and the command line
+   takes a request for each. Go's command-line writer also reads just the one before
+   and after creating or deleting a VLAN and after changing its members.
 
 ## Slice 02 (SNMP read core + virtual substrate)
 
@@ -464,8 +481,8 @@ Each is a bug Python main (`d4e885d`) still has.
     and lets the library clean up, and the second kills. What is put back is up
     to the operation: a PoE cycle over SNMP, or over HTTP on the GS728TPP, puts
     the port back as it was, and a certificate copy turns HTTPS back on. After a signal, or when its client
-    hangs up, the MCP server lets a write finish for 5 s, then cancels it and
-    waits up to 75 s. Python
+    hangs up, the MCP server lets a running write finish, within the limits in
+    `cmd/gngsw-mcp/doc.go`. Python
     installs no handler for either command, so a signal can leave a PoE port off.
 
 ## Numbers out of range (December 2026)

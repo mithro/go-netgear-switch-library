@@ -91,7 +91,7 @@ func TestVLANIDRangeOnEveryBackend(t *testing.T) {
 				for _, vlan := range []int{0, -1, 4095, 4096, 65537, 1, 4094} {
 					what := fmt.Sprintf("%s over %s: %s VLAN %d", m.Key, backend, name, vlan)
 					c := &counter{}
-					sw, err := netgearswitch.New(m, "192.0.2.1", netgearswitch.WithBackend(backend),
+					sw, err := netgearswitch.New(m, "192.0.2.1", netgearswitch.WithBackend(backend), netgearswitch.WithProtectedPorts(1),
 						netgearswitch.WithSNMPClient(countSNMP{c}), netgearswitch.WithSNMPWriteClient(countSNMP{c}),
 						netgearswitch.WithNSDPClient(countNSDP{c}), netgearswitch.WithNSDPPassword("p"),
 						netgearswitch.WithHTTPClient(countWeb{c}), netgearswitch.WithCLIClient(countCLI{c}))

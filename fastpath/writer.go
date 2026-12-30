@@ -272,17 +272,10 @@ func cannotTellTrunk(port int, err error) error {
 	return fmt.Errorf("cannot tell whether port %d is a trunk, so nothing was changed; pass force=true to write anyway: %w", port, err)
 }
 
-// vlan returns vlanID's current VLANInfo via w's internal reader, or nil if
-// vlanID is absent from the current VLAN table, mirroring Python
-// CliWriter._vlan (cli_write.py:281-282): re-runs the FULL GetVLANs (itself
-// N+1 round trips, dossier §3.3) and linear-searches for the target VLAN --
-// used for both before- and after-write snapshots.
+// vlan returns what the switch shows of vlanID now, or nil if it does not have
+// it. Python's CliWriter._vlan reads every VLAN for that, one command each.
 func (w *Writer) vlan(ctx context.Context, vlanID int) (*model.VLANInfo, error) {
-	vlans, err := w.reader.GetVLANs(ctx)
-	if err != nil {
-		return nil, err
-	}
-	return findVLAN(vlans, vlanID), nil
+	return w.reader.GetVLAN(ctx, vlanID)
 }
 
 // findVLAN returns the entry of vlanID in vlans, or nil.
@@ -348,8 +341,7 @@ func formatIntList(ports []int) string {
 // CreateVLAN creates vlan with the given name and checks that it exists under
 // that name. It does not check first whether the VLAN already exists. name must
 // be one word, of printable ASCII without quotes or "?". Otherwise the error
-// wraps [ErrCliCommandRejected] and nothing is sent. The VLAN table is read in
-// full before and after.
+// wraps [ErrCliCommandRejected] and nothing is sent.
 func (w *Writer) CreateVLAN(ctx context.Context, vlan int, name string) error {
 	if err := model.CheckVLANID(vlan, ErrCliCommandRejected); err != nil {
 		return err
@@ -386,7 +378,8 @@ func (w *Writer) CreateVLAN(ctx context.Context, vlan int, name string) error {
 // DeleteVLAN deletes vlan and checks that it is gone. A VLAN that does not
 // exist gives an error wrapping [ErrCliCommandRejected]. If any member port is
 // protected and force is false, the error wraps [model.ErrProtectedPort].
-// Nothing is changed in either case.
+// Nothing is changed in either case. A protected port that has the VLAN only as
+// its PVID is not noticed here, but by the root package's Switch.DeleteVlan.
 func (w *Writer) DeleteVLAN(ctx context.Context, vlan int, force bool) error {
 	if err := model.CheckVLANID(vlan, ErrCliCommandRejected); err != nil {
 		return err

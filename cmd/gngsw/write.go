@@ -684,8 +684,19 @@ func newVlanCreateCmd(cc *cmdContext) *cobra.Command {
 	return cmd
 }
 
+const vlanDeleteHelp = `Delete a VLAN.
+
+It needs --force if a protected port is a member of the VLAN or has it as its
+PVID, and always over NSDP.
+
+What a switch does with ports that still have the VLAN as their PVID is not known,
+on any model or backend. Give them another PVID first ("gngsw pvid PORT VLAN"), or
+look at "gngsw pvids" afterwards.
+
+On the web UI of the GSM7252PS a delete takes some 8 to 18 seconds.`
+
 func newVlanDeleteCmd(cc *cmdContext) *cobra.Command {
-	cmd := &cobra.Command{Use: "delete VLAN", Short: "delete a VLAN", Args: cobra.ExactArgs(1)}
+	cmd := &cobra.Command{Use: "delete VLAN", Short: "delete a VLAN", Long: vlanDeleteHelp, Args: cobra.ExactArgs(1)}
 	wf := addWriteFlags(cmd)
 	cmd.RunE = func(_ *cobra.Command, args []string) error {
 		vlan, err := parseIntArg(args[0], "vlan")

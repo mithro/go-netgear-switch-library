@@ -808,12 +808,13 @@ func TestClearPoEFault_DelegatesToWriterWithDefaultTimeouts(t *testing.T) {
 
 // --- DeleteVlan facade-level member guard (guardVLANDeleteMembers) --------
 
-// fakeVLANReader is a minimal BackendReader that only serves GetVLANs (with
-// getVLANsErr, if set); every other method panics if called, since the
-// DeleteVlan guard tests below must never dispatch anything but GetVLANs.
+// fakeVLANReader is a BackendReader that serves only GetVLANs and GetPVIDs, all
+// that the guard of DeleteVlan may read; every other method panics.
 type fakeVLANReader struct {
 	vlans       []model.VLANInfo
 	getVLANsErr error
+	pvids       []model.Pvid
+	getPVIDsErr error
 }
 
 func (f *fakeVLANReader) GetPorts(context.Context) ([]model.PortStatus, error) { panic("not used") }
@@ -821,7 +822,9 @@ func (f *fakeVLANReader) GetStats(context.Context) ([]model.PortStats, error)  {
 func (f *fakeVLANReader) GetVLANs(context.Context) ([]model.VLANInfo, error) {
 	return f.vlans, f.getVLANsErr
 }
-func (f *fakeVLANReader) GetPVIDs(context.Context) ([]model.Pvid, error)        { panic("not used") }
+func (f *fakeVLANReader) GetPVIDs(context.Context) ([]model.Pvid, error) {
+	return f.pvids, f.getPVIDsErr
+}
 func (f *fakeVLANReader) GetLLDP(context.Context) ([]model.LLDPNeighbor, error) { panic("not used") }
 func (f *fakeVLANReader) GetMACs(context.Context) ([]model.MacEntry, error)     { panic("not used") }
 func (f *fakeVLANReader) GetPoE(context.Context) ([]model.PoEStatus, error)     { panic("not used") }
@@ -870,6 +873,38 @@ func TestDeleteVlan_ProtectedMemberBlocksWithoutForce(t *testing.T) {
 	}
 	if writerBuilt || fw.deleteVlanCall != nil {
 		t.Fatal("DeleteVlan() must guard BEFORE dispatch: the writer must never be built/called")
+	}
+}
+
+// The PVIDs are only looked at if the backend can read them, and any other failure
+// stops the delete.
+func TestDeleteVlan_PVIDOfAProtectedPort(t *testing.T) {
+	pvids := []model.Pvid{{Port: 5, Vlan: 20}, {Port: 6, Vlan: 20}}
+	broken := errors.New("broken")
+	for name, c := range map[string]struct {
+		reader fakeVLANReader
+		want   error
+	}{
+		"PVID":                {fakeVLANReader{vlans: []model.VLANInfo{{VlanID: 20}}, pvids: pvids}, model.ErrProtectedPort},
+		"PVID of others":      {fakeVLANReader{vlans: []model.VLANInfo{{VlanID: 20}}, pvids: pvids[1:]}, nil},
+		"no such VLAN":        {fakeVLANReader{pvids: pvids}, nil},
+		"PVIDs not supported": {fakeVLANReader{vlans: []model.VLANInfo{{VlanID: 20}}, getPVIDsErr: model.ErrUnsupportedCapability}, nil},
+		"PVIDs broken":        {fakeVLANReader{vlans: []model.VLANInfo{{VlanID: 20}}, getPVIDsErr: broken}, broken},
+		"VLANs broken":        {fakeVLANReader{getVLANsErr: broken}, broken},
+	} {
+		clearBackendRegistry(t)
+		clearWriteBackendRegistry(t)
+		withRegisteredBackend(t, model.BackendSNMP, func(_ *Switch) (BackendReader, error) { return &c.reader, nil })
+		fw := &fakeWriter{}
+		withRegisteredWriteBackend(t, model.BackendSNMP, func(_ *Switch) (BackendWriter, error) { return fw, nil })
+		sw, err := New(fakeModel("fake", model.BackendSNMP), "10.0.0.1", WithProtectedPorts(5))
+		if err != nil {
+			t.Fatal(err)
+		}
+		err = sw.DeleteVlan(context.Background(), 20, Write{})
+		if !errors.Is(err, c.want) || (fw.deleteVlanCall != nil) != (c.want == nil) {
+			t.Errorf("%s: %v, want %v", name, err, c.want)
+		}
 	}
 }
 

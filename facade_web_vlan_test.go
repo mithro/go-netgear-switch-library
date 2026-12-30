@@ -11,6 +11,7 @@ import (
 	"github.com/mithro/go-netgear-switch-library/capabilities"
 	"github.com/mithro/go-netgear-switch-library/model"
 	"github.com/mithro/go-netgear-switch-library/virtual"
+	"github.com/mithro/go-netgear-switch-library/webui"
 )
 
 // A VLAN of a GSM7252PS made and deleted over the web UI, with the rule for
@@ -73,6 +74,102 @@ func TestWebVLANOnGSM7252PS(t *testing.T) {
 		t.Fatal(err)
 	}
 	shown(false)
+}
+
+// Deleting a VLAN needs force on every backend if a protected port has it as its
+// PVID, even if the port is not a member.
+func TestDeleteVlanThatIsAProtectedPortsPVID(t *testing.T) {
+	const vlan, protected = 77, 3
+	ctx := context.Background()
+	deleteVlan, err := capabilities.OperationByName("delete_vlan")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tested := 0
+	for _, m := range model.Models() {
+		if !m.Verified {
+			continue
+		}
+		vsw, err := virtual.NewVirtualSwitch(m.Key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := vsw.Start(); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = vsw.Stop() })
+		for b, sw := range newOSClients(t, vsw, m, netgearswitch.WithProtectedPorts(protected)) {
+			if !capabilities.For(m, b, deleteVlan).Supported() {
+				continue
+			}
+			vsw.State.LockState()
+			vsw.State.Vlans[vlan] = &virtual.VlanSim{Name: "x", Member: map[int]bool{}, Untagged: map[int]bool{}}
+			vsw.State.Pvids[protected] = vlan
+			vsw.State.UnlockState()
+			err := sw.DeleteVlan(ctx, vlan, netgearswitch.Write{})
+			if !errors.Is(err, model.ErrProtectedPort) || !strings.Contains(err.Error(), "is the PVID of protected port(s) [3]") || vsw.State.Vlans[vlan] == nil {
+				t.Errorf("%s over %s: %v, want a refusal", m.Key, b, err)
+			}
+			tested++
+		}
+	}
+	if tested < 19 {
+		t.Errorf("only %d combinations of model and backend were tested", tested)
+	}
+}
+
+// countedSession counts the requests.
+type countedSession struct {
+	webui.Session
+	requests int
+}
+
+func (c *countedSession) GetPage(ctx context.Context, path string) (string, error) {
+	c.requests++
+	return c.Session.GetPage(ctx, path)
+}
+
+func (c *countedSession) PostForm(ctx context.Context, path string, form map[string]string) (string, error) {
+	c.requests++
+	return c.Session.PostForm(ctx, path, form)
+}
+
+// The check for protected ports reads one VLAN, not each of them: a real switch had
+// 102.
+func TestDeleteVlanReadsLittleOverTheWeb(t *testing.T) {
+	m, err := model.GetModel("gsm7252ps")
+	if err != nil {
+		t.Fatal(err)
+	}
+	vsw, err := virtual.NewVirtualSwitch(m.Key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := vsw.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = vsw.Stop() })
+	for _, c := range []struct {
+		vlan  int
+		ports []int
+		want  int
+	}{
+		{141, nil, 3},       // the page, the delete, the page
+		{121, []int{52}, 7}, // and the list, the shown VLAN, this one, the PVIDs
+	} {
+		session := &countedSession{Session: webui.NewHTTPClient(httpHostOf(vsw), "password", webui.HTTPSpecs[m.Key])}
+		sw, err := netgearswitch.New(m, vsw.Host, netgearswitch.WithHTTPClient(session),
+			netgearswitch.WithBackend(model.BackendHTTP), netgearswitch.WithProtectedPorts(c.ports...))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := sw.DeleteVlan(context.Background(), c.vlan, netgearswitch.Write{}); err != nil {
+			t.Errorf("VLAN %d: %v", c.vlan, err)
+		}
+		if session.requests != c.want {
+			t.Errorf("VLAN %d with protected ports %v took %d requests, want %d", c.vlan, c.ports, session.requests, c.want)
+		}
+	}
 }
 
 func httpHostOf(vsw *virtual.VirtualSwitch) string {

@@ -318,8 +318,10 @@ func (w *Writer) CreateVlan(ctx context.Context, vlanID int, name string) error 
 }
 
 // DeleteVlan deletes a VLAN and so removes every port from it. It needs force
-// if any member is a protected port. If the VLAN does not exist it returns an
-// error wrapping [model.ErrSNMP] and writes nothing.
+// if any member is a protected port. A protected port that has the VLAN only as
+// its PVID is not noticed here, but by the root package's Switch.DeleteVlan. If
+// the VLAN does not exist it returns an error wrapping [model.ErrSNMP] and writes
+// nothing.
 func (w *Writer) DeleteVlan(ctx context.Context, vlanID int, force bool) error {
 	if err := model.CheckVLANID(vlanID, model.ErrSNMP); err != nil {
 		return err

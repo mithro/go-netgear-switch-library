@@ -18,6 +18,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -157,10 +158,18 @@ func (s *Switch) CreateVlan(ctx context.Context, vlanID int, name string, o Writ
 	})
 }
 
-// DeleteVlan deletes a VLAN. It first reads the VLAN's members over the same
-// backend, and needs Force if one of them is protected. Over NSDP it always
-// needs Force. The backends are those of [Switch.CreateVlan], and on the
-// GS728TPP both SNMP and the web UI.
+// DeleteVlan deletes a VLAN. It needs Force if a protected port is a member of the
+// VLAN or has it as its PVID; with protected ports it first reads both over the
+// same backend. Over NSDP it always needs Force. The backends are those of
+// [Switch.CreateVlan], and on the GS728TPP both SNMP and the web UI.
+//
+// What a switch does with ports that still have the VLAN as their PVID is not
+// known, on any model or backend: no capture shows such a delete.
+// The simulated switches of package virtual give these ports PVID 1, which is an
+// assumption. The delete is not refused and the PVIDs are not looked at afterwards,
+// so move such ports with [Switch.SetPVID] first, or check [Switch.GetPVIDs].
+//
+// On the web UI of the GSM7252PS a delete takes some 8 to 18 s.
 func (s *Switch) DeleteVlan(ctx context.Context, vlanID int, o Write) error {
 	if err := s.guardVLANDeleteMembers(ctx, vlanID, o.Force, o.Backend); err != nil {
 		return err
@@ -172,7 +181,7 @@ func (s *Switch) DeleteVlan(ctx context.Context, vlanID int, o Write) error {
 
 // readOptsForBackend converts a write-side *model.Backend override
 // (Write.Backend, possibly nil) into the ReadOption slice
-// guardVLANDeleteMembers's internal GetVLANs read needs to run over the
+// guardVLANDeleteMembers's reads need to run over the
 // SAME backend the delete itself will use (D-REC A.7/A.10.7): nil yields no
 // options, so GetVLANs falls through to its own default resolution --
 // identical to what the delete's own writeVia call uses for backend=nil.
@@ -183,47 +192,75 @@ func readOptsForBackend(b *model.Backend) []ReadOption {
 	return []ReadOption{WithReadBackend(*b)}
 }
 
-// guardVLANDeleteMembers is the facade-level duplicate of
-// snmp.Writer.DeleteVlan's own protected-port guard, mirroring Python's
-// SyncSwitch._guard_vlan_delete_members exactly (D-WR §3.3): if force is
-// true, it is a no-op. Otherwise it reads VLANs over the SAME backend the
-// delete itself will use (backend, threaded through as a ReadOption -- D-REC
-// A.7/A.10.7); an UnsupportedCapability failure there (that backend can't
-// even read VLANs) degrades SILENTLY -- an inability to check is not treated
-// as a reason to block the delete -- while any OTHER error propagates. If
-// the target VLAN is found, its MemberPorts are intersected with
-// s.protectedPorts; a non-empty clash raises an error wrapping
-// model.ErrProtectedPort (formatIntList below is a deliberate byte-identical
-// duplicate of the snmp package's private helper of the same name, per D-WR
-// trap #10 -- both copies must stay in sync).
+// vlanReader is a backend whose GetVLANs needs a request for each VLAN and that
+// can read just one instead. It returns nil if there is no such VLAN.
+type vlanReader interface {
+	GetVLAN(ctx context.Context, vlan int) (*model.VLANInfo, error)
+}
+
+// getVLAN returns one VLAN, or nil if the switch does not have it.
+func (s *Switch) getVLAN(ctx context.Context, vlan int, backend *model.Backend) (*model.VLANInfo, error) {
+	var out *model.VLANInfo
+	err := s.readVia(ctx, backend, func(r BackendReader) error {
+		if one, ok := r.(vlanReader); ok {
+			var err error
+			out, err = one.GetVLAN(ctx, vlan)
+			return err
+		}
+		vlans, err := r.GetVLANs(ctx)
+		if i := slices.IndexFunc(vlans, func(v model.VLANInfo) bool { return v.VlanID == vlan }); i >= 0 {
+			out = &vlans[i]
+		}
+		return err
+	})
+	return out, err
+}
+
+// guardVLANDeleteMembers refuses to delete a VLAN that a protected port is in or
+// has as its PVID, unless force is set. It reads over the backend that the delete
+// will use. What that backend cannot read is not checked; any other error stops
+// the delete. Python's _guard_vlan_delete_members looks at the members only, and
+// the text for them is the same in both.
 func (s *Switch) guardVLANDeleteMembers(ctx context.Context, vlanID int, force bool, backend *model.Backend) error {
-	if force || model.CheckVLANID(vlanID, model.ErrConfig) != nil { // the writer refuses such an id
+	if force || len(s.protectedPorts) == 0 || model.CheckVLANID(vlanID, model.ErrConfig) != nil { // the writer refuses such an id
 		return nil
 	}
-	vlans, err := s.GetVLANs(ctx, readOptsForBackend(backend)...)
+	vlan, err := s.getVLAN(ctx, vlanID, backend)
+	if errors.Is(err, model.ErrUnsupportedCapability) || (err == nil && vlan == nil) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	var clash []int
+	for _, p := range vlan.MemberPorts {
+		if s.isProtected(p) {
+			clash = append(clash, p)
+		}
+	}
+	if len(clash) > 0 {
+		return fmt.Errorf(
+			"VLAN %d includes protected port(s) %s; pass force=true to delete it anyway: %w",
+			vlanID, formatIntList(clash), model.ErrProtectedPort,
+		)
+	}
+	pvids, err := s.GetPVIDs(ctx, readOptsForBackend(backend)...)
 	if err != nil {
 		if errors.Is(err, model.ErrUnsupportedCapability) {
 			return nil
 		}
 		return err
 	}
-	for _, v := range vlans {
-		if v.VlanID != vlanID {
-			continue
+	for _, p := range pvids {
+		if p.Vlan == vlanID && s.isProtected(p.Port) {
+			clash = append(clash, p.Port)
 		}
-		var clash []int
-		for _, p := range v.MemberPorts {
-			if s.isProtected(p) {
-				clash = append(clash, p)
-			}
-		}
-		if len(clash) > 0 {
-			return fmt.Errorf(
-				"VLAN %d includes protected port(s) %s; pass force=true to delete it anyway: %w",
-				vlanID, formatIntList(clash), model.ErrProtectedPort,
-			)
-		}
-		return nil
+	}
+	if len(clash) > 0 {
+		return fmt.Errorf(
+			"VLAN %d is the PVID of protected port(s) %s; pass force=true to delete it anyway: %w",
+			vlanID, formatIntList(clash), model.ErrProtectedPort,
+		)
 	}
 	return nil
 }
