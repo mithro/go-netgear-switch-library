@@ -35,3 +35,22 @@ var webCaveats = map[string]map[string]string{
 }
 
 func webCaveat(m *model.SwitchModel, op Operation) string { return webCaveats[m.Key][op.Name] }
+
+// poeConfigCaveat is what a change of the PoE configuration rests on. None was
+// ever tried on a real switch.
+func poeConfigCaveat(m *model.SwitchModel, backend model.Backend) string {
+	const untried = "; never tried on a real switch, and whether the port loses power for a moment is not known"
+	switch {
+	case backend == model.BackendSNMP:
+		return "changes the priority alone; its codes are from Netgear's MIB, and only the one for low was seen on a switch" + untried
+	case m.Key == "gs728tpp":
+		return "changes the priority alone; its codes are the page's own, and it is assumed that a request may leave out " +
+			"the other settings, as the one that switches PoE may" + untried
+	case m.Key == "gs305ep":
+		return gs305epPoECaveat + "; most codes are those that the other project sends" + untried
+	case m.Key == "gsm7252ps":
+		return "it is the request that switches PoE, with other values from the page's own lists; the page calls one power mode " +
+			"\"Disable\", and what that is there is not known" + untried
+	}
+	return "it is the request that switches PoE, with other values from the page's own lists" + untried
+}

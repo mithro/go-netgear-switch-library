@@ -54,7 +54,27 @@ var (
 // fake changes at once, so nothing should ever wait this long.
 var cycleTimeouts = snmp.PoeCycleTimeouts{Off: time.Second, On: time.Second, Poll: 20 * time.Millisecond}
 
+// pythonReply is what the worker makes of one operation of Python's library.
+type pythonReply struct {
+	Class string          `json:"class"`
+	Text  string          `json:"text"`
+	Value json.RawMessage `json:"value"`
+}
+
 func runPython(t *testing.T, w *worker, f *fake, op string, args arguments, protected []int) outcome {
+	t.Helper()
+	reply := askPython(t, w, f, op, args, protected)
+	if reply.Class != "" {
+		return outcome{class: reply.Class, text: reply.Text}
+	}
+	value, err := canonicalJSON(reply.Value)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return outcome{value: value}
+}
+
+func askPython(t *testing.T, w *worker, f *fake, op string, args arguments, protected []int) pythonReply {
 	t.Helper()
 	req := map[string]any{
 		"model": f.model.Key, "host": f.host, "backend": f.backend, "community": fakeCommunity,
@@ -65,20 +85,9 @@ func runPython(t *testing.T, w *worker, f *fake, op string, args arguments, prot
 			"poll_interval": cycleTimeouts.Poll.Seconds(),
 		},
 	}
-	var reply struct {
-		Class string          `json:"class"`
-		Text  string          `json:"text"`
-		Value json.RawMessage `json:"value"`
-	}
+	var reply pythonReply
 	w.must(t, "lib", req, &reply)
-	if reply.Class != "" {
-		return outcome{class: reply.Class, text: reply.Text}
-	}
-	value, err := canonicalJSON(reply.Value)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return outcome{value: value}
+	return reply
 }
 
 func runGo(t *testing.T, w *worker, f *fake, op string, args arguments, protected []int) outcome {

@@ -94,6 +94,7 @@ func registerWriteTools(s *mcp.Server, env EnvFunc) {
 	registerSetSyslogEnabled(s, env)
 	registerSetPortEnabled(s, env)
 	registerSetPoE(s, env)
+	registerSetPoEConfig(s, env)
 	registerSetVlanMembership(s, env)
 	registerCreateVlan(s, env)
 	registerDeleteVlan(s, env)
@@ -404,6 +405,37 @@ func registerSetPoE(s *mcp.Server, env EnvFunc) {
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in setPoEIn) (*mcp.CallToolResult, any, error) {
 		return runWrite(ctx, env, in.selectorFields, in.Backend, "set_poe", func(ctx context.Context, sw *netgearswitch.Switch, backend *model.Backend) error {
 			return sw.SetPoE(ctx, in.Port, in.On, netgearswitch.Write{Force: in.Force, Backend: backend})
+		})
+	})
+}
+
+// --- set_poe_config ----------------------------------------------------
+
+type setPoEConfigIn struct {
+	Port          int                             `json:"port" jsonschema:"port number"`
+	Priority      *netgearswitch.PoEPriority      `json:"priority,omitempty" jsonschema:"low|medium|high|critical"`
+	PowerMode     *netgearswitch.PoEPowerMode     `json:"power_mode,omitempty" jsonschema:"such as 802.3af|legacy|pre-802.3at|802.3at"`
+	LimitType     *netgearswitch.PoELimitType     `json:"limit_type,omitempty" jsonschema:"none|class|user; name power_limit_mw too when changing to user"`
+	PowerLimitMw  *int                            `json:"power_limit_mw,omitempty" jsonschema:"power limit in milliwatts; needs the limit type user"`
+	DetectionType *netgearswitch.PoEDetectionType `json:"detection_type,omitempty" jsonschema:"such as 802.3af 4point only"`
+	Force         bool                            `json:"force,omitempty" jsonschema:"override protected-port and other force-gates"`
+	selectorFields
+	backendField
+}
+
+func registerSetPoEConfig(s *mcp.Server, env EnvFunc) {
+	addTool(s, &mcp.Tool{
+		Name: "set_poe_config",
+		Description: "Change a port's PoE priority, power mode, limit type, power limit or detection type; the settings that " +
+			"are not named stay. The words are those of get_poe. Over snmp, the default of the managed models, only the " +
+			"priority can be changed, and not on the GS728TPP; use backend http for the rest. Never tried on a real switch. " +
+			"Can be disruptive: a device on the port can lose its power, so read get_poe afterwards." + protectedDoc,
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, in setPoEConfigIn) (*mcp.CallToolResult, any, error) {
+		return runWrite(ctx, env, in.selectorFields, in.Backend, "set_poe_config", func(ctx context.Context, sw *netgearswitch.Switch, backend *model.Backend) error {
+			return sw.SetPoEConfig(ctx, in.Port, netgearswitch.PoEConfig{
+				Priority: in.Priority, PowerMode: in.PowerMode, LimitType: in.LimitType,
+				PowerLimitMw: in.PowerLimitMw, DetectionType: in.DetectionType,
+			}, netgearswitch.Write{Force: in.Force, Backend: backend})
 		})
 	})
 }

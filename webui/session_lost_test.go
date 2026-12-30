@@ -55,9 +55,12 @@ func TestSessionLostAtEachRequest(t *testing.T) {
 	ctx := context.Background()
 	type call func(*webui.Reader, *webui.Writer) error
 	ops := map[string]call{
-		"GetPoE":        func(r *webui.Reader, _ *webui.Writer) error { _, err := r.GetPoE(ctx); return err },
-		"GetPVIDs":      func(r *webui.Reader, _ *webui.Writer) error { _, err := r.GetPVIDs(ctx); return err },
-		"SetPoE":        func(_ *webui.Reader, w *webui.Writer) error { return w.SetPoE(ctx, 2, false, false) },
+		"GetPoE":   func(r *webui.Reader, _ *webui.Writer) error { _, err := r.GetPoE(ctx); return err },
+		"GetPVIDs": func(r *webui.Reader, _ *webui.Writer) error { _, err := r.GetPVIDs(ctx); return err },
+		"SetPoE":   func(_ *webui.Reader, w *webui.Writer) error { return w.SetPoE(ctx, 2, false, false) },
+		"SetPoEConfig": func(_ *webui.Reader, w *webui.Writer) error {
+			return w.SetPoEConfig(ctx, 2, model.PoEConfig{Priority: model.Ptr(model.PoEPriorityHigh)}, false)
+		},
 		"CyclePoE":      func(_ *webui.Reader, w *webui.Writer) error { return w.CyclePoE(ctx, 2, false) },
 		"ClearPoEFault": func(_ *webui.Reader, w *webui.Writer) error { return w.ClearPoEFault(ctx, 2, false) },
 		"SetPVID":       func(_ *webui.Reader, w *webui.Writer) error { return w.SetPVID(ctx, 2, 1, false) },

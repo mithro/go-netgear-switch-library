@@ -20,11 +20,11 @@ var readToolNames = []string{
 // Go's own read tools.
 var presentedToolNames = []string{"get_https_certificate", "get_ssh_host_key"}
 
-// The 20 write tool names, in server.py's own registration order.
+// The 21 write tool names, in server.py's own registration order.
 var writeToolNames = []string{
 	"set_pvid", "set_port_description", "set_port_speed", "add_syslog_collector",
 	"remove_syslog_collector", "set_flow_control", "set_hostname", "set_syslog_enabled",
-	"set_port_enabled", "set_poe", "set_vlan_membership", "create_vlan", "delete_vlan",
+	"set_port_enabled", "set_poe", "set_poe_config", "set_vlan_membership", "create_vlan", "delete_vlan",
 	"cycle_poe", "clear_poe_fault", "set_service", "save_config", "set_mgmt_ip", "upload_certificate", "upload_certificate_scp",
 }
 
@@ -52,15 +52,15 @@ func TestBuildServer_WritesDisabled_Registers21Tools(t *testing.T) {
 	}
 }
 
-func TestBuildServer_WritesEnabled_Registers41Tools(t *testing.T) {
+func TestBuildServer_WritesEnabled_Registers42Tools(t *testing.T) {
 	for _, truthy := range []string{"1", "true", "yes", "on", "TRUE", "Yes", " on "} {
 		t.Run(truthy, func(t *testing.T) {
 			srv := BuildServer(mapEnv(map[string]string{writeEnvVar: truthy}))
 			got := sortedCopy(toolNames(t, srv))
 
 			want := sortedCopy(slices.Concat([]string{"list_switches", "identify"}, readToolNames, presentedToolNames, writeToolNames))
-			if len(got) != 41 {
-				t.Fatalf("len(tools) = %d, want 41: %v", len(got), got)
+			if len(got) != 42 {
+				t.Fatalf("len(tools) = %d, want 42: %v", len(got), got)
 			}
 			if !slices.Equal(got, want) {
 				t.Fatalf("tool names = %v, want %v", got, want)

@@ -936,6 +936,7 @@ type goaheadVLANInterfaceListXML struct {
 type goaheadPoEInterface struct {
 	InterfaceName string `xml:"interfaceName"`
 	AdminEnable   string `xml:"adminEnable"`
+	PowerPriority string `xml:"powerPriority"`
 }
 
 // goaheadPoEPSEInterfaceListXML is the PoEPSEInterfaceList write body's
@@ -1082,12 +1083,18 @@ func applyGoAheadPVIDs(state *State, interfaces []goaheadPVIDInterface) {
 // ADMIN_MODE's "1"/"0" there). An interface name that isn't a physical PoE
 // port, or an adminEnable outside {1,2}, is a silent skip, mirroring
 // Python's `if port is None or port not in state.poe or admin not in
-// ("1", "2"): continue`.
-func applyGoAheadPoE(state *State, interfaces []goaheadPoEInterface) {
+// ("1", "2"): continue`. A powerPriority is stored, and one that the page does
+// not list refused; that a switch refuses it is an assumption.
+func applyGoAheadPoE(state *State, interfaces []goaheadPoEInterface) error {
 	for _, iface := range interfaces {
 		port, ok := goaheadIfacePort(iface.InterfaceName)
 		if !ok {
 			continue
+		}
+		if code := strings.TrimSpace(iface.PowerPriority); code != "" {
+			if n, err := strconv.Atoi(code); err != nil || !state.setPoEPriorityCode(port, n) {
+				return fmt.Errorf("powerPriority %q is not valid", code)
+			}
 		}
 		admin := strings.TrimSpace(iface.AdminEnable)
 		if admin != "1" && admin != "2" {
@@ -1098,6 +1105,7 @@ func applyGoAheadPoE(state *State, interfaces []goaheadPoEInterface) {
 			sim.Detect = 2 // searching: this fake has nothing attached to the port
 		}
 	}
+	return nil
 }
 
 // applyGoAheadWrite applies one "POST wcd" write body and returns the wcd
@@ -1160,7 +1168,9 @@ func applyGoAheadWrite(state *State, xmlBody string) string {
 		handled = true
 	}
 	if doc.PoEPSEInterfaceList != nil {
-		applyGoAheadPoE(state, doc.PoEPSEInterfaceList.Interfaces)
+		if err := applyGoAheadPoE(state, doc.PoEPSEInterfaceList.Interfaces); err != nil {
+			return goaheadStatusResponse(2, err.Error())
+		}
 		handled = true
 	}
 	if doc.Standard802_3List != nil {

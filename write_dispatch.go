@@ -27,6 +27,8 @@ import (
 type BackendWriter interface {
 	// SetPoE serves [Switch.SetPoE].
 	SetPoE(ctx context.Context, port int, on bool, force bool) error
+	// SetPoEConfig serves [Switch.SetPoEConfig].
+	SetPoEConfig(ctx context.Context, port int, c model.PoEConfig, force bool) error
 	// SetPortEnabled serves [Switch.SetPortEnabled].
 	SetPortEnabled(ctx context.Context, port int, enabled bool, force bool) error
 	// SetPortDescription serves [Switch.SetPortDescription].
@@ -79,6 +81,15 @@ func (n noSaveConfig) SaveConfig(context.Context, snmp.SaveConfigTimeouts, bool)
 	return model.SaveConfigResult{}, fmt.Errorf("model %q: save_config is implemented over SNMP only (GSM7252PS and S3300); "+
 		"this backend has no implementation of it. That is a limit of this library, not a finding about the switch: %w",
 		n.modelKey, model.ErrUnsupportedCapability)
+}
+
+// noPoEConfig is embedded by the writers of the backends that cannot change the
+// PoE configuration. reason says why, and which backend can.
+type noPoEConfig struct{ reason string }
+
+// SetPoEConfig always returns an error wrapping model.ErrUnsupportedCapability.
+func (n noPoEConfig) SetPoEConfig(context.Context, int, model.PoEConfig, bool) error {
+	return fmt.Errorf("%s: %w", n.reason, model.ErrUnsupportedCapability)
 }
 
 // WriteBackendBuilder makes the [BackendWriter] of one backend for sw. The

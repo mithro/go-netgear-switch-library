@@ -144,7 +144,10 @@ func TestReaderGetPorts(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetPorts: %v", err)
 	}
-	want := parsePortStatus(text)
+	want, err := parsePortStatus(text)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("GetPorts() = %+v, want %+v", got, want)
 	}
@@ -179,7 +182,10 @@ func TestReaderGetStats(t *testing.T) {
 		t.Fatalf("GetStats: %v", err)
 	}
 
-	ports := parsePortStatus(portsText)
+	ports, err := parsePortStatus(portsText)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if len(ports) == 0 {
 		t.Fatal("fixture parsed to zero ports -- test fixture broken")
 	}

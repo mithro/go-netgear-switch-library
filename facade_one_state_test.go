@@ -508,6 +508,20 @@ var oneStateChanges = map[string]osChange{
 		// The configuration and the budget must stay as they are.
 		fields: slices.Concat([]osField{osPoE, osLink, osPoEPower}, osPoEConfig, osPoEBudget),
 	},
+	// The priority, which every backend that has this operation can change. The
+	// other settings are in TestSetPoEConfigOverTheWeb.
+	"set_poe_config": {
+		prepare: osPoweringPoE,
+		steps: []osWrite{func(ctx context.Context, sw *netgearswitch.Switch, w netgearswitch.Write) error {
+			return sw.SetPoEConfig(ctx, osPort, netgearswitch.PoEConfig{Priority: model.Ptr(netgearswitch.PoEPriorityHigh)}, w)
+		}},
+		direct: []func(*virtual.State){func(st *virtual.State) {
+			c := st.PoeConfig[osPort]
+			c.Priority = "High"
+			st.PoeConfig[osPort] = c
+		}},
+		fields: slices.Concat([]osField{osPoE, osLink, osPoEPower}, osPoEConfig, osPoEBudget),
+	},
 	"cycle_poe": {
 		prepare: osFaultyPoE,
 		steps: []osWrite{func(ctx context.Context, sw *netgearswitch.Switch, w netgearswitch.Write) error {
@@ -796,7 +810,7 @@ var oneStateReadOnly = map[string]osChange{
 				c := virtual.PoeConfigSim{Priority: "Low", PowerMode: "Legacy", LimitType: "Dot3AF", LimitMw: 7000,
 					MaxPowerMw: 18000, DetectionType: "Legacy Only", Class: 2}
 				if st.ModelKey == "gs728tpp" {
-					c.Priority = "High" // the others have no known number for it over SNMP
+					c.Priority = "High"
 				}
 				osSetPoEConfig(st, c)
 			},
@@ -906,10 +920,8 @@ var osFanInventory = osField{name: "number of fans in the inventory",
 // "=text" behind it, only while the switch has that value. The test fails for one
 // that is not needed.
 var oneStateExceptions = map[string]string{
-	"nsdp get_ports/on or off":                "NSDP has no port on/off value, so the reader says on for every port",
-	"snmp get_poe/PoE otherFault":             "a fault in the library, as in Python: snmp.DetectMap has no 6, so SNMP says unknown where the other protocols say fault",
+	"nsdp get_ports/on or off":                "NSDP has no port on/off value, so it is unknown for every port",
 	"gs728tpp snmp get_poe/PoE priority=high": "no capture shows which number is High over SNMP, so the library returns the number",
-	"gs110emx http get_ports/description":     "a fault in the library, as in Python: this reader returns the page's Port Description column as Name",
 }
 
 // osNoPoEValue says which PoE values an answer does not have, and why. The keys

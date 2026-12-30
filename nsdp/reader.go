@@ -144,7 +144,7 @@ func (r *Reader) device(ctx context.Context, tags []Tag) (model.NsdpDevice, erro
 }
 
 // mapPorts maps dev.PortStatus onto []model.PortStatus, mirroring Python's
-// module-level _ports: AdminEnabled is always true (NSDP PORT_STATUS
+// module-level _ports: AdminUnknown is always set (NSDP PORT_STATUS
 // reports link speed only -- it cannot distinguish an admin-disabled port
 // from a link-down one, so the honest "not administratively removed"
 // default is reported), Name is always nil (NSDP PORT_STATUS carries no
@@ -182,6 +182,7 @@ func mapPorts(dev model.NsdpDevice) []model.PortStatus {
 			Port:         s.PortID,
 			Name:         nil,
 			AdminEnabled: true,
+			AdminUnknown: true,
 			LinkUp:       s.Speed != model.LinkSpeedDown,
 			SpeedMbps:    speedMbps,
 			Description:  labels[s.PortID],
@@ -255,8 +256,9 @@ func mapMgmtIP(dev model.NsdpDevice) model.MgmtIPConfig {
 
 // GetPorts reads the link state, speed and description of every port.
 //
-// AdminEnabled is always true, because NSDP does not distinguish a port that is
-// turned off from one with no link. SpeedMbps is nil when the link is down.
+// AdminUnknown is always set, because NSDP does not distinguish a port that is
+// turned off from one with no link. SpeedMbps is nil when the link is down or the
+// speed code is not known.
 // Name, FullDuplex, FlowControl, SpeedConfig and OperStatus are always nil;
 // [Reader.GetDevice] does report flow control.
 func (r *Reader) GetPorts(ctx context.Context) ([]model.PortStatus, error) {

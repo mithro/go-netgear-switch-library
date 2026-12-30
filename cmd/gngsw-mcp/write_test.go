@@ -439,6 +439,38 @@ func TestSetPortEnabledTool_AppliesAndRoundTrips(t *testing.T) {
 	}
 }
 
+func TestSetPoEConfigTool(t *testing.T) {
+	vsw := startVirtualSwitch(t, "gs305ep")
+	session := newTestSession(t, BuildServer(writeEnabledEnv(nil)))
+	call := func(args map[string]any) map[string]any {
+		t.Helper()
+		args["host"], args["model"], args["port"] = fmt.Sprintf("%s:%d", vsw.Host, vsw.HTTPPort), "gs305ep", 2
+		return jsonObjectOf(t, callTool(t, session, "set_poe_config", args))
+	}
+	// Without a password too, the default backend is refused with the one to use.
+	if got := call(map[string]any{"priority": "high"}); got["unsupported"] != true || !strings.Contains(fmt.Sprint(got["detail"]), "use the HTTP backend") {
+		t.Errorf("over NSDP: %v", got)
+	}
+	web := func(args map[string]any) map[string]any {
+		args["backend"], args["http_password"] = "http", "password"
+		return args
+	}
+	if got := call(web(map[string]any{})); got["error"] == nil {
+		t.Errorf("no setting: %v", got)
+	}
+	config := func(port int) virtual.PoeConfigSim {
+		vsw.State.LockState()
+		defer vsw.State.UnlockState()
+		return vsw.State.PoeConfig[port]
+	}
+	want := config(2)
+	got := call(web(map[string]any{"priority": "high", "power_mode": "legacy", "limit_type": "user", "power_limit_mw": 7000, "detection_type": "legacy only"}))
+	want.Priority, want.PowerMode, want.LimitType, want.LimitMw, want.DetectionType = "High", "Legacy", "User", 7000, "Legacy"
+	if got["ok"] != true || got["op"] != "set_poe_config" || config(2) != want {
+		t.Errorf("%v, %+v, want %+v", got, config(2), want)
+	}
+}
+
 // TestSetPoETool_AppliesAndRoundTrips proves set_poe reaches the real SNMP
 // write+verify path against gsm7252ps: port 1 starts PoE-delivering on this
 // model's seed data (facade_write_integration_test.go's own capstone relies
@@ -1079,6 +1111,7 @@ func TestToolDescriptionsMatchTheLibrary(t *testing.T) {
 		"cycle_poe":               protectedDoc,
 		"clear_poe_fault":         protectedDoc,
 		"set_poe":                 protectedOffDoc,
+		"set_poe_config":          protectedDoc,
 		"set_port_enabled":        protectedOffDoc,
 		"set_mgmt_ip":             "Needs force=true.",
 		"upload_certificate":      "Needs force=true.",

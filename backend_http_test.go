@@ -550,12 +550,15 @@ func TestLazyHTTPSessionHidesSecrets(t *testing.T) {
 func TestHTTPErrorsSayWhatThePageRestsOn(t *testing.T) {
 	ctx := context.Background()
 	calls := map[string]func(*Switch) error{
-		"get_ports":           func(sw *Switch) error { _, err := sw.GetPorts(ctx); return err },
-		"get_stats":           func(sw *Switch) error { _, err := sw.GetStats(ctx); return err },
-		"get_vlans":           func(sw *Switch) error { _, err := sw.GetVLANs(ctx); return err },
-		"get_pvids":           func(sw *Switch) error { _, err := sw.GetPVIDs(ctx); return err },
-		"get_poe":             func(sw *Switch) error { _, err := sw.GetPoE(ctx); return err },
-		"set_poe":             func(sw *Switch) error { return sw.SetPoE(ctx, 1, false, Write{}) },
+		"get_ports": func(sw *Switch) error { _, err := sw.GetPorts(ctx); return err },
+		"get_stats": func(sw *Switch) error { _, err := sw.GetStats(ctx); return err },
+		"get_vlans": func(sw *Switch) error { _, err := sw.GetVLANs(ctx); return err },
+		"get_pvids": func(sw *Switch) error { _, err := sw.GetPVIDs(ctx); return err },
+		"get_poe":   func(sw *Switch) error { _, err := sw.GetPoE(ctx); return err },
+		"set_poe":   func(sw *Switch) error { return sw.SetPoE(ctx, 1, false, Write{}) },
+		"set_poe_config": func(sw *Switch) error {
+			return sw.SetPoEConfig(ctx, 1, PoEConfig{Priority: model.Ptr(PoEPriorityHigh)}, Write{})
+		},
 		"cycle_poe":           func(sw *Switch) error { return sw.CyclePoE(ctx, 1, Write{}) },
 		"clear_poe_fault":     func(sw *Switch) error { return sw.ClearPoEFault(ctx, 1, Write{}) },
 		"set_pvid":            func(sw *Switch) error { return sw.SetPVID(ctx, 1, 1, Write{}) },
@@ -661,7 +664,10 @@ func TestHTTPWritesKeepPortProtection(t *testing.T) {
 		t.Fatal(err)
 	}
 	for op, call := range map[string]func(Write) error{
-		"set_poe off":         func(o Write) error { return sw.SetPoE(ctx, 1, false, o) },
+		"set_poe off": func(o Write) error { return sw.SetPoE(ctx, 1, false, o) },
+		"set_poe_config": func(o Write) error {
+			return sw.SetPoEConfig(ctx, 1, PoEConfig{Priority: model.Ptr(PoEPriorityHigh)}, o)
+		},
 		"cycle_poe":           func(o Write) error { return sw.CyclePoE(ctx, 1, o) },
 		"clear_poe_fault":     func(o Write) error { return sw.ClearPoEFault(ctx, 1, o) },
 		"set_pvid":            func(o Write) error { return sw.SetPVID(ctx, 1, 1, o) },

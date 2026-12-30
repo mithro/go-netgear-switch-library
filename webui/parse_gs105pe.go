@@ -32,6 +32,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/mithro/go-netgear-switch-library/internal/adminmode"
 	"github.com/mithro/go-netgear-switch-library/model"
 )
 
@@ -49,8 +50,8 @@ var gs105peDescribedRE = regexp.MustCompile(`>Port</td>\s*<td[^>]*>Port Descript
 // SpeedMbps is nil on a port that is down.
 //
 // Firmware V1.6.0.17 has a column with the port's description that V1.6.0.4 does
-// not have. Name is that description. It is nil where the port or the page has
-// none. Any other set of columns is an error.
+// not have. Description is nil where the port or the page has none. The page has no
+// names, so Name is nil. Any other set of columns is an error.
 //
 // No capture has a disabled port, so its status word is not known. Any is
 // accepted if the port is disabled and its linked speed is "No Speed".
@@ -71,11 +72,9 @@ func ParseGS105PEPortStatus(html string) ([]model.PortStatus, error) {
 		if len(c) != columns {
 			return nil, errUnexpectedPage("status.cgi: expected %d <td> columns per portID row (port description: %v), got %d", columns, described, len(c))
 		}
-		var name *string
+		var description *string
 		if described {
-			if strings.TrimSpace(c[2]) != "" { // also a lone &nbsp;
-				name = model.Ptr(c[2])
-			}
+			description = plusDescription(c[2])
 			c = append(c[:2:2], c[3:]...)
 		}
 		port, ok := parseIntCell(c[1])
@@ -86,12 +85,10 @@ func ParseGS105PEPortStatus(html string) ([]model.PortStatus, error) {
 			return nil, errUnexpectedPage("status.cgi: port %d occurs more than once", port)
 		}
 		seen[port] = true
-		link, mode := strings.ToLower(c[2]), strings.ToLower(c[3])
-		if link != "up" && link != "down" && (mode != "disable" || c[4] != "No Speed") {
+		mode := plusMode(c[3])
+		link := strings.ToLower(c[2])
+		if link != "up" && link != "down" && (mode.On == nil || *mode.On || c[4] != "No Speed") {
 			return nil, errUnexpectedPage("status.cgi: port %d has the status %q, want Up or Down", port, c[2])
-		}
-		if !plusSpeedSettings[mode] {
-			return nil, errUnexpectedPage("status.cgi: port %d has the speed setting %q, which the page does not offer", port, c[3])
 		}
 		var speed *int
 		if link == "up" {
@@ -101,13 +98,12 @@ func ParseGS105PEPortStatus(html string) ([]model.PortStatus, error) {
 			}
 			speed = &v
 		}
-		out = append(out, model.PortStatus{
-			Port:         port,
-			Name:         name,
-			AdminEnabled: mode != "disable",
-			LinkUp:       link == "up",
-			SpeedMbps:    speed,
-		})
+		status := model.PortStatus{Port: port, Description: description, LinkUp: link == "up", SpeedMbps: speed}
+		adminmode.Set(&status, mode)
+		out = append(out, status)
+	}
+	if err := adminmode.Check(out); err != nil {
+		return nil, errUnexpectedPage("status.cgi: %v", err)
 	}
 	return out, nil
 }

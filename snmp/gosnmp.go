@@ -307,6 +307,9 @@ func (c *GoSNMPClient) Set(ctx context.Context, vb SetVarbind) error {
 // type letter, if the switch does not answer, or if the agent refuses. A
 // refusal names the OID the agent blamed. A nil error means the agent accepted
 // the request; SetMany does not read the value back.
+//
+// A request without an answer is sent once more, so the switch may get it twice.
+// Without an answer to either, it is not known whether the values were set.
 func (c *GoSNMPClient) SetMany(ctx context.Context, vbs []SetVarbind) error {
 	if len(vbs) == 0 {
 		return nil
@@ -332,7 +335,8 @@ func (c *GoSNMPClient) SetMany(ctx context.Context, vbs []SetVarbind) error {
 
 	pkt, err := g.Set(pdus)
 	if err != nil {
-		return fmt.Errorf("SET %v on %s: %w: %w", oidsOf(vbs), c.target(), err, model.ErrSNMP)
+		return fmt.Errorf("SET %v on %s: no usable answer, so it is not known whether the switch applied it: %w: %w",
+			oidsOf(vbs), c.target(), err, model.ErrSNMP)
 	}
 	if pkt.Error != gosnmp.NoError {
 		failingOID := "?"
