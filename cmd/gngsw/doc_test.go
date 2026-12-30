@@ -42,7 +42,7 @@ func TestDocMatchesCommands(t *testing.T) {
 		for _, sub := range cmd.Commands() {
 			visit(sub)
 		}
-		if cmd == root || cmd.CommandPath() == "gngsw vlan" {
+		if cmd == root || cmd.CommandPath() == "gngsw vlan" || cmd.CommandPath() == "gngsw snmp-community" {
 			return // these only print their usage
 		}
 		// A command has --force exactly when it writes. One whose arguments are

@@ -62,12 +62,12 @@
 //	list_switches, identify, snapshot, get_device, get_event_log, get_hostname,
 //	get_https_certificate, get_lldp, get_macs, get_mgmt_ip, get_poe,
 //	get_poe_budget, get_ports, get_pvids, get_sensors, get_services,
-//	get_ssh_host_key, get_stats, get_syslog, get_users, get_vlans
+//	get_snmp_access, get_ssh_host_key, get_stats, get_syslog, get_users, get_vlans
 //
 // Available only if NGSW_MCP_ALLOW_WRITES is 1, true, yes or on:
 //
-//	add_syslog_collector, clear_poe_fault, create_vlan, cycle_poe, delete_vlan,
-//	remove_syslog_collector, save_config, set_flow_control, set_hostname,
+//	add_syslog_collector, change_snmp_community, clear_poe_fault, create_vlan, cycle_poe, delete_vlan,
+//	remove_snmp_community, remove_syslog_collector, save_config, set_flow_control, set_hostname,
 //	set_mgmt_ip, set_poe, set_poe_config, set_port_description, set_port_enabled,
 //	set_port_speed, set_pvid, set_service, set_syslog_enabled, set_vlan_membership,
 //	upload_certificate, upload_certificate_scp
@@ -99,6 +99,12 @@
 // two steps, so two calls at once that turn off each other's service can lock
 // everybody out. Its commands come from NETGEAR's manuals and nobody has recorded
 // them on a switch.
+//
+// get_snmp_access gives the length of a community's name but never the name, which is a
+// secret, and no tool adds a community, since the name would be in the call. Use
+// "gngsw snmp-access --show-names" and "gngsw snmp-community add" for these.
+// change_snmp_community and remove_snmp_community take the position. They need force
+// for what could end the access over SNMP. Nobody has tried the three on a real switch.
 //
 // save_config works on the GSM7252PS and S3300 only. Its "ok" is true only if the
 // switch was seen to save. Nobody has yet restarted a switch to check the saved

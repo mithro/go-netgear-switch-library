@@ -16,6 +16,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 	"time"
 
@@ -116,9 +117,14 @@ func runCapture(ctx context.Context, sw *netgearswitch.Switch, outPath string, s
 			})
 			record.Notes = append(record.Notes, "raw protocol walk failed: "+errText)
 		} else {
+			lines, hidden := hideSecretRows(lines, sw.Model().SNMPVendorBase)
 			record.RawExchanges = append(record.RawExchanges, map[string]any{
 				"protocol": "snmp", "request": request, "response": lines,
 			})
+			if hidden > 0 {
+				record.Notes = append(record.Notes, fmt.Sprintf("left out %d values from the parts that hold passwords and SNMP communities; "+
+					"other parts, such as RADIUS, may hold secrets too, so read the file before you share it", hidden))
+			}
 		}
 	}
 
@@ -156,6 +162,42 @@ func pyIsoformatUTC(t time.Time) string {
 	return fmt.Sprintf("%s.%06d+00:00", base, microsecond)
 }
 
+// secretSubtrees are the parts of the vendor subtree that hold passwords, keys and
+// SNMP communities, as NETGEAR-SWITCHING-MIB names them. They are left out whole, since
+// nobody has compared the columns with a switch.
+var secretSubtrees = []string{
+	".1.2.1.3", // agentUserConfigTable: login accounts
+	".1.2.1.7", // agentIASUserPassword and what is beside it
+	".1.2.6",   // agentSnmpConfigGroup: communities, also those of trap receivers
+	".1.2.9",   // the group with agentTransferUploadPassword and agentTransferDownloadPassword
+	".1.2.28",  // the group with agentDynamicAuthorizationServerKey
+}
+
+// hideSecretRows leaves out the values in secretSubtrees, and the lines that go on with
+// one, from what "snmpbulkwalk -On" printed. base is the root of the vendor subtree.
+func hideSecretRows(lines []string, base string) (out []string, hidden int) {
+	out = []string{}
+	hiding := false
+	for _, line := range lines {
+		oid, _, found := strings.Cut(line, " = ")
+		if !found || !strings.HasPrefix(oid, ".1.") { // more of the value above
+			if !hiding {
+				out = append(out, line)
+			}
+			continue
+		}
+		hiding = base != "" && slices.ContainsFunc(secretSubtrees, func(tail string) bool {
+			return strings.HasPrefix(oid, "."+base+tail+".")
+		})
+		if hiding {
+			hidden++
+			line = oid + " = (left out)"
+		}
+		out = append(out, line)
+	}
+	return out, hidden
+}
+
 // defaultRawWalk shells out to net-snmp's snmpbulkwalk for a live
 // reference walk, mirroring cli/capture.py's default_raw_walk: a FIXED
 // argv list (never a shell string), so there is no injection surface even
@@ -173,7 +215,7 @@ func defaultRawWalk(ctx context.Context, host, base string) ([]string, error) {
 	wctx, cancel := context.WithTimeout(ctx, captureWalkTimeout)
 	defer cancel()
 
-	cmd := exec.CommandContext(wctx, "snmpbulkwalk", "-v2c", "-c", "public", host, base)
+	cmd := exec.CommandContext(wctx, "snmpbulkwalk", "-v2c", "-On", "-c", "public", host, base) // -On: hideSecretRows needs numbers
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr

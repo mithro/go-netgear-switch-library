@@ -52,6 +52,8 @@
 //	sensors            temperature, fans and power supplies
 //	services           whether HTTP, HTTPS, SSH and telnet are on
 //	show               ports, VLANs, PoE and more in one snapshot
+//	snmp-access        who may use SNMP: communities, without their names, and
+//	                   SNMPv3 users; --show-names prints the names
 //	ssh-host-key       the host key the switch presents over SSH
 //	stats              port counters
 //	syslog             remote logging settings
@@ -83,6 +85,12 @@
 //	set-service SERVICE on|off            http, https, ssh or telnet access;
 //	                                      GSM7252PS and M4300 only, over
 //	                                      the ssh or telnet backend
+//	snmp-community add                    add an SNMP community; --name-file FILE,
+//	                                      --access read-only|read-write,
+//	                                      --allow-from any|ADDRESS|NETWORK
+//	snmp-community change POSITION        change it; --access, --allow-from,
+//	                                      --inactive, --name-file FILE
+//	snmp-community remove POSITION        remove it; --inactive, --name-file FILE
 //	speed PORT RATE                       fix the speed in Mbit/s, or auto;
 //	                                      --duplex (default full)
 //	syslog add ADDRESS                    add a collector; --port (default 514),
@@ -138,6 +146,18 @@
 // moment can lock everybody out. Its commands come from NETGEAR's manuals and nobody
 // has recorded them on a switch. It prints what else the service needs and what is
 // not known.
+//
+// The name of an SNMP community is its password. snmp-access shows only its length,
+// and the snmp-community commands take a name from a file or standard input, or the
+// position that snmp-access shows. These four work over SNMP on the GSM7252PS, S3300
+// and M4300s, and follow the text of NETGEAR's MIB; nobody has tried them on a real
+// switch. Without --force, change and remove refuse what could end the access over
+// SNMP: a community that gngsw itself uses, and the last read-write one. change never
+// takes the write community that it uses itself. If a step fails, the error says what
+// is left behind and how to remove it.
+//
+// capture leaves out the parts of the walk that hold passwords and communities. Others
+// may hold secrets too, so read the file before you share it.
 //
 // Changes are lost when the switch restarts unless they are saved. save-config
 // does that on two models, and upload-certificate-scp as part of its work. Both

@@ -10,22 +10,23 @@ import (
 	"github.com/mithro/go-netgear-switch-library/model"
 )
 
-// The 17 read tool names, in server.py's own registration order.
+// The read tool names, in server.py's own registration order. It has no
+// get_snmp_access.
 var readToolNames = []string{
 	"get_ports", "get_stats", "get_vlans", "get_pvids", "get_macs", "get_lldp",
 	"get_sensors", "get_poe", "get_poe_budget", "get_mgmt_ip", "get_hostname", "get_users",
-	"get_services", "get_syslog", "snapshot", "get_event_log", "get_device",
+	"get_services", "get_syslog", "snapshot", "get_event_log", "get_snmp_access", "get_device",
 }
 
 // Go's own read tools.
 var presentedToolNames = []string{"get_https_certificate", "get_ssh_host_key"}
 
-// The 21 write tool names, in server.py's own registration order.
+// The 23 write tool names, in server.py's own registration order.
 var writeToolNames = []string{
 	"set_pvid", "set_port_description", "set_port_speed", "add_syslog_collector",
 	"remove_syslog_collector", "set_flow_control", "set_hostname", "set_syslog_enabled",
 	"set_port_enabled", "set_poe", "set_poe_config", "set_vlan_membership", "create_vlan", "delete_vlan",
-	"cycle_poe", "clear_poe_fault", "set_service", "save_config", "set_mgmt_ip", "upload_certificate", "upload_certificate_scp",
+	"cycle_poe", "clear_poe_fault", "set_service", "change_snmp_community", "remove_snmp_community", "save_config", "set_mgmt_ip", "upload_certificate", "upload_certificate_scp",
 }
 
 func sortedCopy(s []string) []string {
@@ -34,13 +35,13 @@ func sortedCopy(s []string) []string {
 	return out
 }
 
-func TestBuildServer_WritesDisabled_Registers21Tools(t *testing.T) {
+func TestBuildServer_WritesDisabled_Registers22Tools(t *testing.T) {
 	srv := BuildServer(mapEnv(nil))
 	got := sortedCopy(toolNames(t, srv))
 
 	want := sortedCopy(slices.Concat([]string{"list_switches", "identify"}, readToolNames, presentedToolNames))
-	if len(got) != 21 {
-		t.Fatalf("len(tools) = %d, want 21: %v", len(got), got)
+	if len(got) != 22 {
+		t.Fatalf("len(tools) = %d, want 22: %v", len(got), got)
 	}
 	if !slices.Equal(got, want) {
 		t.Fatalf("tool names = %v, want %v", got, want)
@@ -52,15 +53,15 @@ func TestBuildServer_WritesDisabled_Registers21Tools(t *testing.T) {
 	}
 }
 
-func TestBuildServer_WritesEnabled_Registers42Tools(t *testing.T) {
+func TestBuildServer_WritesEnabled_Registers45Tools(t *testing.T) {
 	for _, truthy := range []string{"1", "true", "yes", "on", "TRUE", "Yes", " on "} {
 		t.Run(truthy, func(t *testing.T) {
 			srv := BuildServer(mapEnv(map[string]string{writeEnvVar: truthy}))
 			got := sortedCopy(toolNames(t, srv))
 
 			want := sortedCopy(slices.Concat([]string{"list_switches", "identify"}, readToolNames, presentedToolNames, writeToolNames))
-			if len(got) != 42 {
-				t.Fatalf("len(tools) = %d, want 42: %v", len(got), got)
+			if len(got) != 45 {
+				t.Fatalf("len(tools) = %d, want 45: %v", len(got), got)
 			}
 			if !slices.Equal(got, want) {
 				t.Fatalf("tool names = %v, want %v", got, want)
@@ -88,8 +89,8 @@ func TestBuildServer_NilEnvDefaultsToRealEnvironment(t *testing.T) {
 	t.Setenv(writeEnvVar, "")
 	srv := BuildServer(nil)
 	got := toolNames(t, srv)
-	if len(got) != 21 {
-		t.Fatalf("len(tools) with nil env = %d, want 21 (write gate closed): %v", len(got), got)
+	if len(got) != 22 {
+		t.Fatalf("len(tools) with nil env = %d, want 22 (write gate closed): %v", len(got), got)
 	}
 }
 

@@ -64,10 +64,11 @@ func newModelsCmd(cc *cmdContext) *cobra.Command {
 // readCommands lists every pure-read subcommand's constructor, mirroring
 // main.py's build_parser() sequence of read_cmd(...) calls one-for-one
 // (name, facade method, renderer, help text) -- registered from root.go's
-// newRootCmd in this exact order. The last two are Go's own.
+// newRootCmd in this exact order. newSNMPAccessCmd and
+// the last two are Go's own.
 var readCommands = []func(cc *cmdContext) *cobra.Command{
 	newPortsCmd, newStatsCmd, newVlansCmd, newPvidsCmd, newLLDPCmd, newMacsCmd,
-	newSensorsCmd, newPoeBudgetCmd, newUsersCmd, newServicesCmd, newEventsCmd, newShowCmd, newIdentifyCmd, newNSDPDeviceCmd,
+	newSensorsCmd, newPoeBudgetCmd, newUsersCmd, newServicesCmd, newEventsCmd, newSNMPAccessCmd, newShowCmd, newIdentifyCmd, newNSDPDeviceCmd,
 	newHTTPSCertificateCmd, newSSHHostKeyCmd,
 }
 
