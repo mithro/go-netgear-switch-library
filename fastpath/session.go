@@ -130,7 +130,15 @@ var ErrNotSent = fmt.Errorf("%w: command not sent", ErrCliTransport)
 // It is also wrapped when this package refuses a command before sending it: for
 // text that the command line would misread, a VLAN that does not exist, or a
 // speed that cannot be forced.
+//
+// If it comes from reading a setting back, the error says that the change was sent.
 var ErrCliCommandRejected = errors.New("fastpath: cli command rejected")
+
+// ErrCliWrongAnswer is wrapped, beside [ErrCliCommandRejected], when a "show"
+// command got an answer that is neither its own output nor a known refusal: that
+// of another command, port or VLAN, or an incomplete one. The session may be one
+// answer behind, so do not trust what it says next. Close it and open another.
+var ErrCliWrongAnswer = fmt.Errorf("%w: not the answer to this command", ErrCliCommandRejected)
 
 // --- Session ---------------------------------------------------------------
 
