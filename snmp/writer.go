@@ -484,6 +484,9 @@ func (w *Writer) SetFlowControl(_ context.Context, _ int, _ bool, _ bool) error 
 // If the VLAN does not exist it returns an error wrapping [model.ErrSNMP] and
 // writes nothing. The switch does not check this itself: a GS728TPP (10.2.5.10,
 // firmware 6.0.1.30, 2026-08-03) accepted a PVID with no VLAN behind it.
+//
+// Only the PVID is read back. What an M4300 does with it on an access or trunk
+// port, where the mode decides the PVID, is not known.
 func (w *Writer) SetPVID(ctx context.Context, port, vlan int, force bool) error {
 	if err := w.checkPort(port); err != nil {
 		return err

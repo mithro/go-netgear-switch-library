@@ -443,7 +443,8 @@ func (f *CliFace) renderVlanDetail(vid int) string {
 //
 // Unlike Python's, both Ingress Filtering columns follow the switchport mode, as
 // in the M4300 captures: Enable for access and trunk ports, Disable for general
-// ones. ASSUMED: also on the S3300, whose capture has no Enable.
+// ones. ASSUMED: also on the S3300, whose capture has Disable on every port, and
+// that the columns change together with the mode.
 func (f *CliFace) renderPvids() string {
 	headers := []string{"Interface", "Port", "Port", "Acceptable", "Ingress", "Ingress", "GVRP", "Default"}
 	widths := []int{9, 10, 8, 11, 10, 9, 7, 8}

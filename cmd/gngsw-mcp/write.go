@@ -111,7 +111,9 @@ const (
 // trunkDoc is protectedDoc for the two writes that can put a port in general mode.
 const trunkDoc = " A protected port needs force=true. So does a trunk port over ssh or telnet on the M4300s and " +
 	"S3300: there the write puts the port in switchport mode general, which can take it out of its other VLANs " +
-	"and cut off the network behind it. Over ssh and telnet, an access port can also leave its old VLAN. " +
+	"and cut off the network behind it. On the S3300 that means every port that is tagged in a VLAN. " +
+	"Not recognised, and so not refused: a trunk that carries only its native VLAN, and a member of a LAG. " +
+	"Those, and access ports, can leave their old VLAN. " +
 	"Do not use force=true on a trunk unless the user has agreed to that."
 
 // --- set_pvid ---------------------------------------------------------

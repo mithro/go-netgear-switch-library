@@ -405,20 +405,28 @@ Python main (`8128311`) does not have this.
    VLAN lists and can drop out of the VLANs it carried. Go refuses with
    `ErrProtectedPort` before it changes anything. Python
    (`cli_write.py`, `set_vlan_membership` and `set_pvid`) goes ahead.
-   - The mode is worked out, not read: no command that prints it was ever
-     captured. A port counts as a trunk if it is tagged in a VLAN and `show vlan
-     port all` has ingress filtering on. In the captures of both M4300s that column
-     is Enable for all 32 access and trunk ports and Disable for the 8 general ones.
-     A general port with filtering turned on is therefore refused too.
+   - The mode is worked out, not read. `show running-config interface <port>` prints
+     it, but no output was saved, so it is not used yet (`docs/hardware-findings.md`,
+     TRUNK-1). On the M4300s a port counts as a trunk if it is tagged in a VLAN and
+     `show vlan port all` has ingress filtering on. In the captures of both, that
+     column is Enable for all 32 access and trunk ports and Disable for the 8 general
+     ones. A general port with filtering turned on is therefore refused too.
+   - On the S3300 the column is Disable for all 52 ports, also for the uplinks, whose
+     mode was never read. So every port that is tagged in a VLAN is refused there.
    - Measured over SNMP, on both M4300s: in general mode the general lists decide
-     the membership. ASSUMED: that the CLI command has the same effect, that the
-     S3300 behaves like the M4300s, and that filtering goes off with the change.
-   - A port without tagged VLANs is not refused, though an access port can leave its
-     VLAN for VLAN 1 as well.
-   - The other backends are not guarded. SNMP on the M4300s changes the mode too,
-     but keeps the port's other tagged VLANs and checks them all. SNMP on the S3300
-     and the web pages write one VLAN's members and send no mode. NSDP models have
-     no such modes, and the GSM7252PS has none either.
+     the membership. ASSUMED: that the CLI command has the same effect, and has it on
+     the S3300 too.
+   - Not measured: whether filtering goes off when a trunk enters general mode. If it
+     stays on, the next write to the same port needs force again. The fake turns it off.
+   - Not refused: a port without tagged VLANs, which is an access port or a trunk that
+     carries only its native VLAN, though it can leave its VLAN for VLAN 1 as well;
+     and members of a LAG, which are not recognised.
+   - The other backends are not guarded. A membership write over SNMP on the M4300s
+     changes the mode too, but keeps the port's other tagged VLANs and checks every
+     VLAN. A PVID write over SNMP sends no mode and reads back only the PVID; what an
+     M4300 does with it on a trunk is unknown. SNMP on the S3300 and the web pages
+     write one VLAN's members and send no mode. NSDP models have no such modes, and
+     the GSM7252PS has none either.
 2. **The fake's `show vlan port all` has ingress filtering on for access and trunk
    ports**, as captured. Python's prints Disable for every port.
 

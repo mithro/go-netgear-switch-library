@@ -216,3 +216,22 @@ manufactures fields no reader consumes.
   `SaveConfig` itself has not been run on a real switch.
 - **Source:** the comments in `snmp/saveconfig.go`, which give the OIDs. The raw
   output is not in this repository.
+
+## TRUNK-1 (open): a port's switchport mode over the command line
+- **Why it matters:** a PVID or VLAN membership write over SSH or telnet puts a port
+  in general mode, which can cut off the network behind a trunk. The library refuses
+  that without force, but has to guess which ports are trunks (`guardTrunk` in
+  `fastpath/writer.go`).
+- **Known:** `show running-config interface <port>` was used on the M4300-24X
+  (10.1.5.13) in July 2026, and prints a `switchport mode access` or `trunk` line
+  there. Ports 1 to 8 of the M4300-16X, which are in general mode, have no mode line.
+  This is written in comments (`cli_write.py` in the Python library,
+  `virtual/seed.go` here). No output was saved, so nothing parses it yet.
+- **Capture needed:** the whole output of that command for
+  - one trunk, one access and one general port of an M4300
+  - the uplinks of the S3300, ports `1/xg49` to `1/xg52`. They are tagged in VLANs 5
+    and 121 and two lead to other switches, but ingress filtering is off on them.
+
+  Remove any secrets before committing it.
+- **Also worth reading:** `show vlan port all` before and after a trunk port enters
+  general mode, on a port that is not in use, to see whether ingress filtering goes off.

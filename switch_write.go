@@ -112,7 +112,8 @@ func (s *Switch) SetFlowControl(ctx context.Context, port int, enabled bool, o W
 // SetPVID sets the default VLAN of a port. A protected port needs Force. Every
 // backend serves it, except the web UI of the M4300s, GSM7252PS and S3300. Over
 // SSH and telnet on the M4300s and S3300 it also changes the port's switchport
-// mode, and a trunk port needs Force; see [Switch.SetVlanMembership].
+// mode, and a trunk port needs Force; see [Switch.SetVlanMembership]. What a PVID
+// set over SNMP does to a trunk port of an M4300 is not known.
 func (s *Switch) SetPVID(ctx context.Context, port, vlan int, o Write) error {
 	return s.writeVia(ctx, o.Backend, func(w BackendWriter) error {
 		return w.SetPVID(ctx, port, vlan, o.Force)
@@ -131,8 +132,10 @@ func (s *Switch) SetPVID(ctx context.Context, port, vlan int, o Write) error {
 // Over SSH and telnet on the M4300s and S3300, the port is put into switchport
 // mode general and left in it, which can also change its other VLANs. That could
 // cut off what is behind an uplink, so a trunk port is refused with
-// [ErrProtectedPort] unless Force is set. [fastpath.Writer.SetVLANMembership] says
-// how a trunk is recognised, and what happens to an access port. SNMP, the
+// [ErrProtectedPort] unless Force is set. On the S3300, where a trunk cannot be
+// told apart, so is every port that is tagged in a VLAN. A trunk that carries only
+// its native VLAN, and a member of a link aggregation group, are not recognised and
+// not refused. [fastpath.Writer.SetVLANMembership] has the details. SNMP, the
 // default, does not have this effect and does not refuse a trunk.
 //
 // Over NSDP, a VLAN that does not exist is created.

@@ -101,6 +101,8 @@
 // Over ssh and telnet on the M4300s and S3300, "pvid" and "vlan set" put the port
 // in switchport mode general, which can take it out of its other VLANs. A trunk
 // port, such as an uplink, is therefore refused without --force, protected or not.
+// On the S3300 that is every port that is tagged in a VLAN. A trunk that carries only
+// its native VLAN, and a member of a LAG, are not recognised and not refused.
 // A dry run contacts no switch, so it only prints a warning about this.
 //
 // Changes are lost when the switch restarts unless they are saved. save-config
