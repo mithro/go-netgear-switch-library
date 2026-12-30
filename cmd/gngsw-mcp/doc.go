@@ -56,9 +56,9 @@
 // Always available:
 //
 //	list_switches, identify, snapshot, get_device, get_event_log, get_hostname,
-//	get_lldp, get_macs, get_mgmt_ip, get_poe, get_poe_budget, get_ports,
-//	get_pvids, get_sensors, get_services, get_stats, get_syslog, get_users,
-//	get_vlans
+//	get_https_certificate, get_lldp, get_macs, get_mgmt_ip, get_poe,
+//	get_poe_budget, get_ports, get_pvids, get_sensors, get_services,
+//	get_ssh_host_key, get_stats, get_syslog, get_users, get_vlans
 //
 // Available only if NGSW_MCP_ALLOW_WRITES is 1, true, yes or on:
 //
@@ -74,6 +74,12 @@
 // port out of its other VLANs there; their descriptions say which trunks are
 // recognised. The server does not ask for confirmation. That
 // is up to the client.
+//
+// get_https_certificate and get_ssh_host_key show what a switch presents to whoever
+// connects. They log in nowhere and check nothing. They take only switch, a name
+// from the inventory in NGSW_INVENTORY, so that a client cannot use them to scan
+// other addresses or ports. An error from them means that nothing is known, not
+// that there is no certificate or key, or that the service is off.
 //
 // On a GS728TPP get_poe over SNMP takes about 45 seconds, because the switch
 // answers slowly. That is longer than some clients wait, so raise the client's

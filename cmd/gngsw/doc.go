@@ -29,28 +29,36 @@
 //
 // # Commands that read
 //
-//	capture OUTPUT   save a snapshot and an SNMP walk to a JSON file;
-//	                 --snapshot-only leaves out the walk
-//	events           the switch's own log, newest first; --limit N (default
-//	                 50), --port N
-//	hostname         host name
-//	identify         ask the switch for its model over SNMP
-//	ip               management address
-//	lldp             LLDP neighbours
-//	macs             MAC address table
-//	models           the known models; needs no switch
-//	nsdp-device      everything a Plus switch reports over NSDP
-//	poe              PoE state and configuration of each port
-//	poe-budget       PoE power the switch can supply and is supplying
-//	ports            port state
-//	pvids            default VLAN of each port
-//	sensors          temperature, fans and power supplies
-//	services         whether HTTP, HTTPS, SSH and telnet are on
-//	show             ports, VLANs, PoE and more in one snapshot
-//	stats            port counters
-//	syslog           remote logging settings
-//	users            login accounts
-//	vlans            VLANs and their ports
+//	capture OUTPUT     save a snapshot and an SNMP walk to a JSON file;
+//	                   --snapshot-only leaves out the walk
+//	events             the switch's own log, newest first; --limit N (default
+//	                   50), --port N
+//	hostname           host name
+//	https-certificate  the certificate the switch presents over HTTPS
+//	identify           ask the switch for its model over SNMP
+//	ip                 management address
+//	lldp               LLDP neighbours
+//	macs               MAC address table
+//	models             the known models; needs no switch
+//	nsdp-device        everything a Plus switch reports over NSDP
+//	poe                PoE state and configuration of each port
+//	poe-budget         PoE power the switch can supply and is supplying
+//	ports              port state
+//	pvids              default VLAN of each port
+//	sensors            temperature, fans and power supplies
+//	services           whether HTTP, HTTPS, SSH and telnet are on
+//	show               ports, VLANs, PoE and more in one snapshot
+//	ssh-host-key       the host key the switch presents over SSH
+//	stats              port counters
+//	syslog             remote logging settings
+//	users              login accounts
+//	vlans              VLANs and their ports
+//
+// https-certificate and ssh-host-key log in nowhere and send no password, and
+// --backend is refused with them. They check nothing: compare the fingerprint with
+// one you trust. If they fail, nothing is known about the certificate or key. That
+// does not mean that there is none, or that HTTPS or SSH is off. HTTPS is looked
+// for on port 443, on the M4300-16X on 49152, and SSH on port 22.
 //
 // # Commands that write
 //

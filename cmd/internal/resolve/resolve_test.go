@@ -902,3 +902,18 @@ host = "10.0.0.5"
 		}
 	}
 }
+
+func TestNoCredentialsMeansNoPrompt(t *testing.T) {
+	for _, without := range []bool{false, true} {
+		asked := false
+		prompt := WithPrompt(func(string) (string, error) { asked = true; return "typed", nil })
+		sw, err := Resolve(Params{Host: "192.0.2.1", Model: "gsm7252ps", NoCredentials: without}, WithEnv(mapEnv(nil)), prompt)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = sw.Close()
+		if asked == without {
+			t.Errorf("NoCredentials %v: asked for a community: %v", without, asked)
+		}
+	}
+}
