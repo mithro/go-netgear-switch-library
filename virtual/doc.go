@@ -30,14 +30,15 @@
 // the operating system. The port numbers are in fields of VirtualSwitch once
 // Start has returned, and are 0 for a protocol the model does not have:
 //
-//   - m4300-24x, m4300-16x, gsm7252ps: SnmpPort, HTTPPort, SSHPort, TelnetPort
-//   - gsm7228ps: SnmpPort, HTTPPort, TelnetPort
-//   - gs728tpp: SnmpPort, HTTPPort
+//   - m4300-24x, m4300-16x, gsm7252ps: SnmpPort, HTTPPort, HTTPSPort, SSHPort,
+//     TelnetPort
+//   - gsm7228ps: SnmpPort, HTTPPort, HTTPSPort, TelnetPort
+//   - gs728tpp: SnmpPort, HTTPPort, HTTPSPort
 //   - gs110emx, gs305ep, gs105pe: NsdpPort, HTTPPort
 //   - m7300, xs748t: SnmpPort
 //
 // SnmpPort and NsdpPort are UDP and the others are TCP. WithPort pins the UDP
-// port and WithHTTPPort the HTTP port. The SSH and Telnet ports cannot be
+// port and WithHTTPPort the HTTP port. The HTTPS, SSH and Telnet ports cannot be
 // pinned.
 //
 // [VirtualSwitch.CliSession] returns a command-line session on the same State
@@ -52,10 +53,17 @@
 // client needs both ports set: nsdp.WithServerPort(vsw.NsdpPort) and
 // nsdp.WithClientPort(0).
 //
-// The HTTP face serves plain HTTP only. The real m4300-16x uses HTTPS on port
-// 49152 and the library follows that, so New cannot reach this model's fake web
-// UI by address. Copy the model's webui.HTTPModelSpec, set Secure to false, and
-// pass a webui.NewHTTPClient built from the copy to WithHTTPClient.
+// HTTPPort serves plain HTTP on every model, and HTTPSPort the same pages over
+// HTTPS. The real m4300-16x has its web UI on HTTPS only and the library follows
+// that, so give New this model's HTTPSPort.
+//
+// # HTTPS
+//
+// The certificate is self-signed and made when a client first connects.
+// WithHTTPSCertificate replaces it. An uploaded certificate is kept in
+// State.UploadedCert but not presented. The versions of TLS are those of the model
+// as far as known; see WithTLSVersions. SSL 3, which gsm7252ps and gsm7228ps also
+// have, is missing.
 //
 // # Credentials
 //

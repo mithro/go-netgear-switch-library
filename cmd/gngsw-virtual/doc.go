@@ -24,7 +24,7 @@
 // Standard output gets one line of JSON for each switch that started, and
 // nothing else. Ports the model does not have are left out:
 //
-//	{"model":"gsm7252ps","host":"127.0.0.1","snmp_port":16161,"http_port":18080,"ssh_port":40001,"telnet_port":40002,"community":"public","password":"password"}
+//	{"model":"gsm7252ps","host":"127.0.0.1","snmp_port":16161,"http_port":18080,"https_port":40001,"ssh_port":40002,"telnet_port":40003,"community":"public","password":"password"}
 //
 // Messages go to standard error. In another terminal, use the ports like this:
 //

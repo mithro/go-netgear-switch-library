@@ -316,7 +316,8 @@ type SyslogSim struct {
 
 // ServiceSim is one management service, such as the web UI or Telnet, as the
 // switch reports it. It does not open or close the fake's own listeners, but turning
-// telnet off ends the telnet sessions.
+// telnet off ends the telnet sessions, and with https off the HTTPS port hangs up on
+// whoever connects.
 type ServiceSim struct {
 	// Enabled reports whether the service is on.
 	Enabled bool
