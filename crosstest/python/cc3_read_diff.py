@@ -152,8 +152,7 @@ def _strip_stats_packet_fields(rows: Any) -> Any:
 # fastpath/testdata/cli/m4300_24x_show_lldp_remote_device_all.txt (port
 # 1/0/9, Port ID "1C:34:DA:42:E8:8D") -- prove real hardware renders a
 # MAC-address-subtype LLDP Port ID as UPPERCASE COLON-HEX, the same as
-# Chassis ID, never as raw bytes. Go's fake (virtual/web_gsm7252ps.go's
-# lldpPortIDText/isMACShapedLLDPID, virtual/cliface_render.go's renderLLDP)
+# Chassis ID, never as raw bytes. Go's fake (portIDText in virtual/state.go)
 # was fixed to match during gate-2 and does this correctly on every backend.
 # Python's fake does so over telnet too (its #38), but not on its web page:
 # there its LldpSim.port_id for these rows still goes out as raw bytes (e.g.
@@ -216,6 +215,11 @@ _KNOWN_PORT_NAME_DIVERGENCE = frozenset({("gs110emx", "http")})
 # gs105pe_status.html shows, and on in Python's. get_ports over NSDP does not differ,
 # because Python's library does not pass the byte on there.
 _KNOWN_FLOW_CONTROL_DIVERGENCE = frozenset({"gs105pe"})
+
+# Models with a neighbour in the seeds whose name does not fit the command line's table.
+# Go's fake cuts it, as the captures *_show_lldp_remote_device_all.txt show, and Python's
+# does not.
+_KNOWN_LLDP_CUT_DIVERGENCE = frozenset({"gsm7228ps", "m4300-24x", "m4300-16x"})
 
 # model_key -> ports set to "10G Full" in the captures of `show port all`, and so on
 # Go's fake. Python's fake has them on auto. Python reads the setting over the command
@@ -577,6 +581,17 @@ def process_triple(go_sw: Any, ref_sw: Any, backend_str: str, op_name: str, mode
                     )
             go_norm = _strip_excluded_lldp_field(go_norm, port_id_affected, "remote_port_id")
             py_norm = _strip_excluded_lldp_field(py_norm, port_id_affected, "remote_port_id")
+
+    if op_name == "get_lldp" and backend_str == "telnet" and model_key in _KNOWN_LLDP_CUT_DIVERGENCE:
+        long = [row for row in py_norm if len(row["remote_sys_name"] or "") > 18]
+        if not long:
+            lldp_stale_errors.append(
+                "Python's fake cuts the names too, or has no long one -- change or remove the entry in "
+                "_KNOWN_LLDP_CUT_DIVERGENCE"
+            )
+        for row in long:
+            row["remote_sys_name"] = row["remote_sys_name"][:14] + " ..."
+        py_norm = _normalize(py_norm)  # the rows are ordered by their text
 
     stats_stale_error: str | None = None
     if op_name == "get_stats" and (model_key, backend_str) in _KNOWN_STATS_PACKETS_DIVERGENCE:

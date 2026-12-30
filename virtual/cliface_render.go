@@ -503,24 +503,40 @@ func (f *CliFace) renderMacTable() string {
 
 // --- show lldp remote-device all (cli_fastpath.py:254-269) -----------------
 
-// renderLLDP mirrors Python `render_lldp` (cli_fastpath.py:254-269): a
-// 3-line title block ("LLDP Remote Device Summary", "", "Local") ABOVE the
-// table -- the SECOND physical header line's own text is just "Local"
-// (the real device wraps "Local\nInterface" over two lines; this ported
-// source's own table header column is plain "Interface").
+// renderLLDP is the table of the neighbours, whose first header line is only "Local".
+// A name or port ID that is too long is cut, and the M4300-16X has two more columns,
+// with a line for each of their values.
 func (f *CliFace) renderLLDP() string {
 	headers := []string{"Interface", "RemID", "Chassis ID", "Port ID", "System Name"}
 	widths := []int{9, 8, 20, 18, 18}
+	withOUIs := f.state.ModelKey == "m4300-16x"
+	if withOUIs {
+		headers, widths = append(headers, "OUI", "OUI Subtype"), append(widths, 11, 11)
+	}
 	var rows [][]string
 	for _, n := range f.state.Lldp {
-		chassis := ""
-		if n.Chassis != "" {
-			chassis = cliMacHex([]byte(n.Chassis))
+		row := []string{f.iface(n.LocalPort), strconv.Itoa(n.RemIdx), cliCut(n.chassisText(), 20), cliCut(n.portIDText(), 18), cliCut(n.SysName, 18)}
+		if withOUIs {
+			for _, oui := range n.OUIs {
+				rows = append(rows, append(row, fmt.Sprintf("0x%06x", oui[0]), fmt.Sprintf("0x%02x", oui[1])))
+				row = []string{"", "", "", "", ""}
+			}
 		}
-		rows = append(rows, []string{f.iface(n.LocalPort), strconv.Itoa(n.RemIdx), chassis, lldpPortIDText(n.PortID), n.SysName})
+		if row[0] != "" {
+			rows = append(rows, row)
+		}
 	}
 	title := []string{"LLDP Remote Device Summary", "", "Local"}
 	return strings.Join(title, "\n") + "\n" + cliTable(headers, widths, rows)
+}
+
+// cliCut shortens a text that does not fit into its column. The captures show it of
+// names, as in "sw-netgear-gsm ..."; that IDs are cut the same way is assumed.
+func cliCut(text string, width int) string {
+	if len(text) <= width {
+		return text
+	}
+	return text[:width-4] + " ..."
 }
 
 // --- show poe port info all (cli_fastpath.py:275-345) -----------------------

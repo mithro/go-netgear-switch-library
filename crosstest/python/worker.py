@@ -92,6 +92,24 @@ def plain(value: Any) -> Any:
 socketserver.BaseServer.serve_forever.__defaults__ = (0.01,)
 
 
+_oid_map = VirtualSwitchState.oid_map
+
+
+def _oid_map_with_lldp_kinds(self: VirtualSwitchState) -> dict[str, tuple[str, str]]:
+    """Python's fake leaves out what kind each LLDP ID is, columns 4 and 6, without
+    which Go gives an ID as octets. Python's library does not read them."""
+    out = _oid_map(self)
+    for nb in self.lldp:
+        for column, value, mac, other in ((4, nb.chassis, 4, 7), (6, nb.port_id, 3, 5)):
+            oid = f"1.0.8802.1.1.2.1.4.1.1.{column}.{nb.time_mark}.{nb.local_port}.{nb.rem_idx}"
+            assert oid not in out, "Python's fake has the kinds now: remove this"
+            is_mac = len(value) == 6 and not (value.isascii() and value.isprintable())
+            out[oid] = ("INTEGER", str(mac if is_mac else other))
+    return out
+
+
+VirtualSwitchState.oid_map = _oid_map_with_lldp_kinds
+
 # Ports set to "10G Full" on the captured switches, as on Go's fakes. Python's have
 # them on auto; see _KNOWN_FORCED_SPEED_DIVERGENCE in cc3_read_diff.py.
 FORCED_10G = {"gsm7252ps": range(49, 53), "gsm7228ps": range(51, 53), "m4300-24x": range(21, 25)}

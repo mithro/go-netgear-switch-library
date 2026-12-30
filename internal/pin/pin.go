@@ -68,6 +68,20 @@ var (
 	hexWithPrefix = regexp.MustCompile(`^(?i:sha256:)(?i:[0-9a-f]{64}|[0-9a-f]{2}(:[0-9a-f]{2}){31})$`)
 )
 
+var (
+	prefixedSum = regexp.MustCompile(`^(?i:sha256(:|//))[A-Za-z0-9+/]{43}=?$`)
+	bytesSum    = regexp.MustCompile(`^(?i:(md5:)?[0-9a-f]{2}([: -][0-9a-f]{2}){15}|(sha1:)?[0-9a-f]{2}([: -][0-9a-f]{2}){19}|[0-9a-f]{2}([: -][0-9a-f]{2}){31})$`)
+)
+
+// Looks reports whether text can hardly be anything but the fingerprint of a key or
+// certificate, right or not: SHA-256 in the usual forms, or a shorter one in pairs of
+// digits. The 43 characters of an SSH host key alone, without "SHA256:", could be anything.
+func Looks(text string) bool {
+	text = strings.TrimSpace(text)
+	return prefixedSum.MatchString(text) || hexSum.MatchString(text) || hexWithPrefix.MatchString(text) ||
+		bytesSum.MatchString(text) || keygenLine.MatchString(text) || strings.Contains(strings.ToLower(text), "fingerprint=")
+}
+
 // wrongForm names what people copy in place of a fingerprint.
 func wrongForm(text string) error {
 	switch {

@@ -225,9 +225,10 @@ func (s *Switch) cliSession(kind cliTransportKind) (fastpath.Session, error) {
 // must not overlap. On another backend op just runs. Waiting ends with ctx.
 //
 // A session this Switch opened may have died since it was last used. A read is
-// then done once more on a new one, unless its host key changed. A write is not: the switch may have acted
-// on the command that failed. So a write first checks an old session with the
-// command that ended its login, and replaces it before sending anything.
+// then done once more on a new one, unless its host key changed. A write is not:
+// the switch may have acted on the command that failed. So a write first checks an
+// old session with the command that ended its login, and replaces it before sending
+// anything.
 //
 // A session that gave a wrong answer ([fastpath.ErrCliWrongAnswer]) may be one
 // answer behind, so it is closed and the next operation gets a new one. The one that

@@ -198,9 +198,10 @@
 // https.certificate_sha256 the certificate, see [WithHTTPSCertificate]. Each is one
 // fingerprint or a list. One that can never be checked, such as a certificate for a
 // model whose web UI is not used over HTTPS, is an error when the file is loaded, and so
-// is any other key in the tables ssh and https, and anything that looks like a pin
-// elsewhere in the file. Write the two lines as above, before any header such as
-// [switches.rack1.http]: a dotted key after that would belong to the http table.
+// is any other key in the tables ssh and https, and anything elsewhere in the file that
+// looks like a pin by its name or value, or is a table called ssh or https. Write the
+// two lines as above, before any header such as [switches.rack1.http]: a dotted key
+// after that would belong to the http table.
 //
 // The web UI password is also used for NSDP writes, SSH and telnet. If SSH and
 // telnet have their own, pass [WithCLIPassword] to [FromConfig].

@@ -1,9 +1,13 @@
 package main
 
 import (
+	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
+	netgearswitch "github.com/mithro/go-netgear-switch-library"
+	"github.com/mithro/go-netgear-switch-library/cmd/internal/resolve"
 	"github.com/mithro/go-netgear-switch-library/cmd/internal/safety"
 )
 
@@ -55,5 +59,37 @@ func TestVerboseFlag_PrintsExtraDiagnostic(t *testing.T) {
 	}
 	if !strings.HasSuffix(verboseErrOut, quietErrOut) {
 		t.Errorf("-v stderr = %q, want it to END with the same \"error: ...\" line non-verbose prints (%q)", verboseErrOut, quietErrOut)
+	}
+}
+
+// An error can quote a switch or a neighbour of it.
+func TestErrorsAreSafeToPrint(t *testing.T) {
+	broken := func(resolve.Params) (*netgearswitch.Switch, error) {
+		return nil, fmt.Errorf("outer: %w", errors.New("bad\x1b[2J\u202e\nok: done"))
+	}
+	for _, args := range [][]string{{"-v", "ports"}, {"-v", "port", "1", "up", "-y"}} {
+		_, _, stderr := runCLI(args, "", broken)
+		if want := "  outer: bad?[2J?\n  ok: done\n  bad?[2J?\n  ok: done\nerror: outer: bad?[2J?\n  ok: done\n"; stderr != want {
+			t.Errorf("%q: got %q, want %q", args, stderr, want)
+		}
+	}
+}
+
+func TestSuggestionForAnUnknownCommand(t *testing.T) {
+	_, _, stderr := runCLI([]string{"prts"}, "", nil)
+	want := "error: unknown command \"prts\" for \"gngsw\"\n\n  Did you mean this?\n      ports\n      port\n"
+	if stderr != want {
+		t.Errorf("got %q, want %q", stderr, want)
+	}
+}
+
+func TestWarningsAreSafeToPrint(t *testing.T) {
+	var stderr strings.Builder
+	cc := &cmdContext{app: &App{Stderr: &stderr}}
+	if err := cc.warnAboutCertificate([]string{"issued by \x1b[2J\nok: done"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if want := "warning: issued by ?[2J\n  ok: done\n"; stderr.String() != want {
+		t.Errorf("got %q, want %q", stderr.String(), want)
 	}
 }

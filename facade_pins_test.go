@@ -455,7 +455,7 @@ func TestPinsThatCannotBeCheckedAreRefused(t *testing.T) {
 
 func TestInventoryPins(t *testing.T) {
 	load := func(lines string) (netgearswitch.SwitchConfig, error) {
-		inventory, err := netgearswitch.LoadInventory(writeInventory(t, "[switches.x]\nmodel = \"m4300-16x\"\nhost = \"192.0.2.1\"\n"+lines, 0o644))
+		inventory, err := netgearswitch.LoadInventory(writeInventory(t, "[switches.x]\nmodel = \"m4300-16x\"\nhost = \"192.0.2.1\"\n"+lines, 0o600))
 		return inventory["x"], err
 	}
 	good, err := load(fmt.Sprintf("[switches.x.ssh]\nhost_key_sha256 = [%q, %q]\n[switches.x.https]\ncertificate_sha256 = %q\n", otherKey, otherKey, otherCertificate))
@@ -502,13 +502,50 @@ func TestInventoryPins(t *testing.T) {
 		"[[switches.x.sshh]]\nhost_key_sha256 = " + key:                                      "switches.x.sshh.host_key_sha256 would be ignored",
 		"[[switches.x.ssh]]\nhost_key_sha256 = " + key:                                       "must be tables",
 		"sshd.host_key_sha265 = " + key:                                                      "switches.x.sshd.host_key_sha265 would be ignored",
-		"sshd.key_sha265 = " + key:                                                           "switches.x.sshd.key_sha265 would be ignored",
+		"sshd.key_sha265 = " + key:                                                           "switches.x.sshd.key_sha265 holds a fingerprint, which would be ignored",
+		"cert_sha1 = \"" + strings.Repeat("a", 40) + "\"":                                    "switches.x.cert_sha1 would be ignored",
 		"tls = [{ certificate = " + certificate + " }]":                                      "switches.x.tls.certificate would be ignored",
 		"[switches.x.ssh]":                                                                   "the table ssh is empty",
 		"https = {}":                                                                         "the table https is empty",
 	} {
 		if _, err := load(lines); !errors.Is(err, netgearswitch.ErrConfig) || !strings.Contains(err.Error(), want) || strings.Contains(err.Error(), "AAAA") || strings.Contains(err.Error(), "0000") {
 			t.Errorf("%s: %v, want %q", lines, err, want)
+		}
+	}
+	// So it is under a name that nobody foresaw: the value gives it away.
+	for _, value := range []string{
+		otherKey, otherKey + "=", " " + otherKey + " ", otherCertificate, strings.Repeat("ab", 32), "SHA256:" + otherCertificate,
+		strings.TrimSuffix(strings.Repeat("Ab:", 32), ":"), strings.TrimSuffix(strings.Repeat("00:", 16), ":"),
+		"MD5:" + strings.TrimSuffix(strings.Repeat("00:", 16), ":"), strings.TrimSuffix(strings.Repeat("00:", 20), ":"),
+		"sha256//" + strings.TrimPrefix(otherKey, "SHA256:") + "=", strings.TrimSuffix(strings.Repeat("ab ", 32), " "), strings.TrimSuffix(strings.Repeat("AB-", 32), "-"),
+		"256 " + otherKey + " root@switch (ED25519)", "sha256 Fingerprint=" + strings.TrimSuffix(strings.Repeat("00:", 32), ":"),
+	} {
+		for _, key := range []string{"cert", "tls.pin", "ssh_key", "known_hosts", "http.cert", "htps.certifcate"} {
+			for _, line := range []string{fmt.Sprintf("%s = %q", key, value), fmt.Sprintf("%s = [\"\", %q]", key, value), fmt.Sprintf("[other]\n%s = %q", key, value)} {
+				if _, err := load(line); !errors.Is(err, netgearswitch.ErrConfig) || !strings.Contains(err.Error(), "holds a fingerprint, which would be ignored") || strings.Contains(err.Error(), strings.TrimSpace(value)) {
+					t.Errorf("%s: %v", line, err)
+				}
+			}
+		}
+	}
+	// None of these is a pin.
+	for _, line := range []string{
+		"http.password = \"" + otherCertificate + "\"", "snmp.community = \"" + otherCertificate + "\"",
+		"snmp.write_community = \"" + otherCertificate + "\"", "api_token = \"" + otherCertificate + "\"",
+		"psk = \"" + otherCertificate + "\"", "passphrase = \"" + otherCertificate + "\"", "http.pwd = \"" + otherCertificate + "\"",
+		"api_key = \"" + otherCertificate + "\"", "secrets.web = \"" + otherCertificate + "\"",
+		"mac = \"00:11:22:33:44:55\"", "commit = \"" + strings.Repeat("a", 40) + "\"", "id = \"" + strings.Repeat("0", 32) + "\"",
+		"note = \"the old key was " + otherKey + "\"", "address = \"2001:0db8:0000:0000:0000:0000:0000:0001\"",
+		"[racks.access_ha1]\nshelf = 7", "[groups]\naccess_ha1 = [\"x\"]",
+	} {
+		if _, err := load(line); err != nil {
+			t.Errorf("%s: %v", line, err)
+		}
+	}
+	// Not a table at all: an error and no panic.
+	for _, whole := range []string{"switches = " + certificate, "switches = [" + certificate + "]", "switches = [[" + key + "]]"} {
+		if _, err := netgearswitch.LoadInventory(writeInventory(t, whole+"\n", 0o600)); !errors.Is(err, netgearswitch.ErrConfig) {
+			t.Errorf("%s: %v", whole, err)
 		}
 	}
 	// The name of a switch can be anything, and so can what is no pin.

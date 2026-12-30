@@ -215,7 +215,7 @@ func newCaptureCmd(cc *cmdContext) *cobra.Command {
 			return cc.libraryError(err)
 		}
 		for _, note := range record.Notes {
-			_, _ = fmt.Fprintf(cc.app.Stderr, "note: %s\n", note) // see cmdContext.fail's own doc comment on discarding this write's error.
+			say(cc.app.Stderr, "note: ", note)
 		}
 		cc.code = safety.ExitOK
 		return nil

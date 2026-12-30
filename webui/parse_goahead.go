@@ -40,9 +40,11 @@ import (
 	"encoding/xml"
 	"fmt"
 	"regexp"
+	"strconv"
 	"strings"
 
 	"github.com/mithro/go-netgear-switch-library/internal/adminmode"
+	"github.com/mithro/go-netgear-switch-library/internal/lldp"
 	"github.com/mithro/go-netgear-switch-library/model"
 )
 
@@ -468,17 +470,37 @@ func ParseGoAheadMacs(body string) ([]model.MacEntry, error) {
 	return out, nil
 }
 
-var macColonHexRE = regexp.MustCompile(`^[0-9a-fA-F]{2}(:[0-9a-fA-F]{2}){5}$`)
-
-// canonLLDPID mirrors Python parse._canon_lldp_id: a MAC-address subtype id
-// (colon-hex, six octets) is upper-cased -- the same canonical form the
-// SNMP parser emits -- so the two backends' values are LITERALLY equal.
-// Any other id (a plain interface-name string) is returned unchanged.
-func canonLLDPID(text string) string {
-	if macColonHexRE.MatchString(text) {
-		return strings.ToUpper(text)
+// goaheadLLDPID is an ID and its kind, whose number the page has. A MAC address is in
+// lower case there.
+func goaheadLLDPID(ne *xmlNode, field, subtypeField string, name func(int64) string) (id, kind *string, err error) {
+	text := gtext(ne, field)
+	if number := gtext(ne, subtypeField); number != "" {
+		subtype, err := strconv.ParseInt(number, 10, 64)
+		if err != nil {
+			return nil, nil, errUnexpectedPage("LLDPMEDNeighborList: %s %q is not a number", subtypeField, number)
+		}
+		word := name(subtype)
+		kind = &word
+		if lldp.IsMAC(word) {
+			text = strings.ToUpper(text)
+		}
 	}
-	return text
+	if text != "" {
+		id = &text
+	}
+	return id, kind, nil
+}
+
+// goaheadCapabilities reads one digit for each capability, such as 0011100100000000.
+func goaheadCapabilities(ne *xmlNode, field string) ([]string, error) {
+	bits := gtext(ne, field)
+	if bits == "" {
+		return nil, nil
+	}
+	if strings.Trim(bits, "01") != "" {
+		return nil, errUnexpectedPage("LLDPMEDNeighborList: %s is %q, not zeros and ones", field, bits)
+	}
+	return lldp.Capabilities(len(bits), func(bit int) bool { return bits[bit] == '1' }), nil
 }
 
 // ParseGoAheadLLDP parses the gs728tpp LLDP neighbours (LLDPMEDNeighborList).
@@ -495,18 +517,31 @@ func ParseGoAheadLLDP(body string) ([]model.LLDPNeighbor, error) {
 		if !ok {
 			continue
 		}
-		var sysName, portDesc, chassis, portID *string
+		var sysName, portDesc, sysDesc *string
 		if v := gtext(ne, "systemName"); v != "" {
 			sysName = model.Ptr(v)
 		}
 		if v := gtext(ne, "portDescription"); v != "" {
 			portDesc = model.Ptr(v)
 		}
-		if v := canonLLDPID(gtext(ne, "deviceID")); v != "" {
-			chassis = model.Ptr(v)
+		if v := gtext(ne, "systemDescription"); v != "" {
+			sysDesc = model.Ptr(v)
 		}
-		if v := canonLLDPID(gtext(ne, "advertisedPortID")); v != "" {
-			portID = model.Ptr(v)
+		chassis, chassisKind, err := goaheadLLDPID(ne, "deviceID", "deviceIDSubtype", lldp.ChassisKind)
+		if err != nil {
+			return nil, err
+		}
+		portID, portKind, err := goaheadLLDPID(ne, "advertisedPortID", "advertisedPortIDSubtype", lldp.PortKind)
+		if err != nil {
+			return nil, err
+		}
+		supported, err := goaheadCapabilities(ne, "systemCapabilitiesSupported")
+		if err != nil {
+			return nil, err
+		}
+		enabled, err := goaheadCapabilities(ne, "systemCapabilitiesEnabled")
+		if err != nil {
+			return nil, err
 		}
 		out = append(out, model.LLDPNeighbor{
 			LocalPort:       port,
@@ -514,6 +549,13 @@ func ParseGoAheadLLDP(body string) ([]model.LLDPNeighbor, error) {
 			RemotePortDesc:  portDesc,
 			RemoteChassisID: chassis,
 			RemotePortID:    portID,
+
+			RemoteChassisIDKind: chassisKind,
+			RemotePortIDKind:    portKind,
+
+			RemoteSysDesc:             sysDesc,
+			RemoteCapabilities:        supported,
+			RemoteCapabilitiesEnabled: enabled,
 		})
 	}
 	return out, nil

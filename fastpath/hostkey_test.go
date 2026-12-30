@@ -166,3 +166,13 @@ func TestHostKeyThatChangesOnARunningConnection(t *testing.T) {
 		t.Errorf("a write after it: %v", err)
 	}
 }
+
+// Read must not depend on how soon the connection says why it ended: on a busy computer
+// that can take longer than Read waits. The connection here never does.
+func TestReadReportsAChangedHostKeyAtOnce(t *testing.T) {
+	changed := errors.New("another key")
+	transport := &sshTransport{stdout: strings.NewReader(""), hostKey: &hostKeyCheck{failed: changed}}
+	if n, err := transport.Read(make([]byte, 1)); n != 0 || err != changed { //nolint:errorlint // exactly this one
+		t.Errorf("%d, %v, want 0, %v", n, err, changed)
+	}
+}

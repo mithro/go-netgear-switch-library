@@ -232,6 +232,35 @@ backend, and is null where the switch does not tell.
   not over SNMP for the new meaning of `rx_packets` alone, since Python's fake has no
   multicast and broadcast columns there.
 
+## LLDP neighbours (December 2026)
+
+Python main (`23af0e1`) still behaves the other way in each of these.
+
+1. **The kind of an ID decides how it is read over SNMP** (`lldpRemChassisIdSubtype`,
+   `lldpRemPortIdSubtype`). Python takes 6 bytes for a MAC address, unless a port ID is
+   printable. So it shows a MAC address made of printable bytes as text, and a chassis ID
+   that is a name of 6 letters as a MAC address. Go gives an ID whose kind is missing or
+   not known as its octets, `XX:XX:XX`, and also one that is not text.
+2. **Only a MAC address is written in upper case** as a chassis ID. Python does that with
+   any, also with a name.
+3. **New fields:** `remote_chassis_id_kind`, `remote_port_id_kind`, `remote_sys_desc`,
+   `remote_capabilities`, `remote_capabilities_enabled`, `remote_mgmt_addresses`, and
+   `remote_sys_name_cut`, `remote_chassis_id_cut` and `remote_port_id_cut`, which are true
+   if the command line cut the text. Go walks a second table over SNMP for the addresses.
+4. **A blank line or one of dashes does not end the table** on the command line, since a
+   neighbour can put one in its name. Python leaves out the neighbours after it. A line
+   that looks like the prompt, as from a neighbour called `x) #`, still ends the output in
+   both libraries.
+5. **`error:` and `--verbose` lines of `gngsw`** have a `?` for each control or invisible
+   character, spaces for a tab, and their further lines are indented. JSON has such
+   characters as `\uXXXX`.
+6. **Go's fake** cuts long names on the command line as the captures show, and has the
+   web page's hidden columns. Python's shows the whole name.
+7. **A web page of a managed switch with a cell twice, or with other rows than its cells
+   announce, is an error** (LLDP, ports, VLANs, users and syslog, except the M4300's own
+   format of ports and VLANs). Python takes the last of two cells, so that a quote in a
+   name on the GSM7252PS can hide, rename or invent neighbours.
+
 ## Slice 02 (SNMP read core + virtual substrate)
 
 1. **Truncated-multibyte UTF-8 replacement** (`snmp/parse.go` decodeUTF8Replace):
@@ -835,8 +864,9 @@ Python has none of this. It IGNORES the two tables, as it does every unknown key
 the same inventory it connects to whatever answers and sends the password, and says nothing. It
 also accepts what Go refuses when it loads the file: a pin for a model where it could
 never be checked, an empty list, an MD5 fingerprint, an unknown key in the tables
-`ssh` and `https`, and what looks like a pin elsewhere in the file, such as
-`https.certificate_sha256` below the header `[switches.NAME.http]`.
+`ssh` and `https`, and what looks like a pin elsewhere in the file by its
+name or value, such as `https.certificate_sha256` below the header
+`[switches.NAME.http]`, or a fingerprint called `tls.pin`.
 
 To have the same, Python would need to compare the key between `start_client` and
 `auth_password` of its paramiko transport, and the certificate in the TLS handshake, not
