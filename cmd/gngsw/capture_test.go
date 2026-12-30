@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -190,7 +191,7 @@ func TestRunCapture_SwitchNotFound_ErrorsCleanly(t *testing.T) {
 	vsw := startVirtualSwitch(t, "gsm7252ps")
 	sw := snmpSwitch(t, vsw, "gsm7252ps")
 
-	// A directory that doesn't exist -- os.WriteFile fails, and the error
+	// A directory that doesn't exist -- opening the file fails, and the error
 	// wraps model.ErrConfig, mirroring cli/capture.py's own ConfigError.
 	badPath := filepath.Join(t.TempDir(), "no", "such", "dir", "capture.json")
 	ctx, cancel := context.WithTimeout(context.Background(), cliTestTimeout)
@@ -220,6 +221,16 @@ func TestCaptureCmd_SnapshotOnly_EndToEnd(t *testing.T) {
 	}
 	if _, err := os.Stat(outPath); err != nil {
 		t.Errorf("capture output file was not written: %v", err)
+	}
+	const warning = "can hold SNMP communities and other secrets"
+	if strings.Contains(errOut, warning) {
+		t.Errorf("stderr = %q, but a snapshot has none", errOut)
+	}
+
+	t.Setenv("PATH", "") // so there is no snmpbulkwalk
+	code, _, errOut = runCLI([]string{"capture", outPath}, "", snmpSwitchFactory(snmpSwitch(t, vsw, "gsm7252ps")))
+	if code != safety.ExitOK || !strings.Contains(errOut, outPath+" "+warning) || !strings.Contains(errOut, "raw protocol walk failed") {
+		t.Errorf("exit %d, stderr = %q, want a warning about secrets", code, errOut)
 	}
 }
 
@@ -255,5 +266,43 @@ func TestCaptureNotesAreSafeToPrint(t *testing.T) {
 	code, _, stderr := runCLI([]string{"capture", filepath.Join(dir, "capture.json")}, "", snmpSwitchFactory(snmpSwitch(t, vsw, "gsm7252ps")))
 	if code != safety.ExitOK || !strings.Contains(stderr, "note: ") || !strings.Contains(stderr, "bad?[2J\n  ok: done") {
 		t.Errorf("exit %d, %q", code, stderr)
+	}
+}
+
+func TestCaptureLeavesOutSNMPSettings(t *testing.T) {
+	const base = "1.3.6.1.4.1.4526.10"
+	lines := []string{
+		"." + base + ".1.2.5.1.0 = INTEGER: 1",
+		"." + base + ".1.2.6.2.1.2.1 = STRING: \"hunter2",
+		"second line of hunter2\"",
+		"." + base + ".1.2.6.4.1.2.1 = STRING: \"hunter3\"",
+		"." + base + ".1.2.60.1.0 = STRING: \"two",
+		"lines\"",
+	}
+	want := []string{lines[0], lines[4], lines[5]}
+	kept, dropped := withoutSNMPSettings(lines, base)
+	if !slices.Equal(kept, want) || dropped != 2 {
+		t.Errorf("kept %q and dropped %d, want %q and 2", kept, dropped, want)
+	}
+
+	vsw := startVirtualSwitch(t, "gsm7252ps")
+	outPath := filepath.Join(t.TempDir(), "capture.json")
+	if err := os.WriteFile(outPath, []byte(strings.Repeat("old", 1_000_000)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	walk := func(context.Context, string, string) ([]string, error) { return lines, nil }
+	record, err := runCapture(t.Context(), snmpSwitch(t, vsw, "gsm7252ps"), outPath, false, walk, fixedNow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(record.Notes) != 1 || !strings.Contains(record.Notes[0], "left out 2 values") {
+		t.Errorf("notes %q", record.Notes)
+	}
+	raw, err := os.ReadFile(outPath)
+	if err != nil || !json.Valid(raw) || strings.Contains(string(raw), "hunter") {
+		t.Errorf("error %v, or no JSON, or a community in it: %.200s", err, raw)
+	}
+	if info, err := os.Stat(outPath); err != nil || runtime.GOOS != "windows" && info.Mode().Perm() != 0o600 {
+		t.Errorf("mode %v, %v, want 0600 for a file that was there", info.Mode(), err)
 	}
 }

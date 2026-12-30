@@ -116,9 +116,14 @@ func runCapture(ctx context.Context, sw *netgearswitch.Switch, outPath string, s
 			})
 			record.Notes = append(record.Notes, "raw protocol walk failed: "+errText)
 		} else {
+			lines, dropped := withoutSNMPSettings(lines, sw.Model().SNMPVendorBase)
 			record.RawExchanges = append(record.RawExchanges, map[string]any{
 				"protocol": "snmp", "request": request, "response": lines,
 			})
+			if dropped > 0 {
+				record.Notes = append(record.Notes, fmt.Sprintf(
+					"left out %d values of the switch's SNMP settings, which hold its communities", dropped))
+			}
 		}
 	}
 
@@ -130,10 +135,60 @@ func runCapture(ctx context.Context, sw *netgearswitch.Switch, outPath string, s
 	if err != nil {
 		return nil, err
 	}
-	if err := os.WriteFile(outPath, []byte(jsonText), 0o600); err != nil { // the walk can hold communities
+	if err := writePrivately(outPath, jsonText); err != nil {
 		return nil, fmt.Errorf("cannot write capture output to %s: %w: %w", outPath, err, netgearswitch.ErrConfig)
 	}
 	return record, nil
+}
+
+// snmpSettings is agentSnmpConfigGroup in NETGEAR's MIB, below the vendor's base. It has
+// the communities (.2) and the trap receivers (.4).
+const snmpSettings = ".1.2.6"
+
+// withoutSNMPSettings returns the lines of a walk without the switch's SNMP settings,
+// and how many values it left out. A long value goes on in lines that have no OID.
+func withoutSNMPSettings(lines []string, vendorBase string) (kept []string, dropped int) {
+	kept = []string{}
+	secret := false
+	for _, line := range lines {
+		oid, _, _ := strings.Cut(line, " ")
+		if strings.HasPrefix(oid, ".1.") {
+			secret = vendorBase != "" && strings.HasPrefix(oid+".", "."+vendorBase+snmpSettings+".")
+			if secret {
+				dropped++
+			}
+		}
+		if !secret {
+			kept = append(kept, line)
+		}
+	}
+	return kept, dropped
+}
+
+// writePrivately writes text to a file that its owner alone may read, also if the file
+// was there before with other permissions.
+func writePrivately(path, text string) error {
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE, 0o600)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = f.Close() }() // the second time after a success, for nothing
+	info, err := f.Stat()
+	if err != nil {
+		return err
+	}
+	if info.Mode().IsRegular() { // not a pipe or /dev/null
+		if err := f.Chmod(0o600); err != nil {
+			return err
+		}
+		if err := f.Truncate(0); err != nil {
+			return err
+		}
+	}
+	if _, err := f.WriteString(text); err != nil {
+		return err
+	}
+	return f.Close()
 }
 
 // pyIsoformatUTC renders t the way Python's `datetime.now(UTC).isoformat()`
@@ -173,7 +228,7 @@ func defaultRawWalk(ctx context.Context, host, base string) ([]string, error) {
 	wctx, cancel := context.WithTimeout(ctx, captureWalkTimeout)
 	defer cancel()
 
-	cmd := exec.CommandContext(wctx, "snmpbulkwalk", "-v2c", "-c", "public", host, base)
+	cmd := exec.CommandContext(wctx, "snmpbulkwalk", "-v2c", "-c", "public", "-On", host, base) // -On: withoutSNMPSettings needs numbers
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
@@ -191,10 +246,10 @@ func newCaptureCmd(cc *cmdContext) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "capture OUTPUT",
 		Short: "record a real switch's state + protocol exchanges (opt-in, live)",
-		Long: "Write a snapshot of the switch and an SNMP walk of its vendor data to a new file, as JSON.\n\n" +
-			"The vendor data of some models has a table with the SNMP communities, also those that may\n" +
-			"write. So a new file is readable by you alone (not on Windows, where that is not done);\n" +
-			"one that is there already keeps its permissions. Look through it before you give it to others.",
+		Long: "Write a snapshot of the switch and an SNMP walk of its vendor data to a file, as JSON.\n\n" +
+			"The walk's SNMP settings are left out, as they hold the communities. The file can still\n" +
+			"hold secrets, so it is readable by you alone (except on Windows, where that is not done).\n" +
+			"Read it before you give it to others.",
 		Args: cobra.ExactArgs(1),
 	}
 	var snapshotOnly bool
@@ -217,6 +272,9 @@ func newCaptureCmd(cc *cmdContext) *cobra.Command {
 		}
 		if _, err := fmt.Fprintf(cc.app.Stdout, "wrote capture for %s to %s\n", record.Model, outPath); err != nil {
 			return cc.libraryError(err)
+		}
+		if !snapshotOnly {
+			say(cc.app.Stderr, "warning: ", outPath+" can hold SNMP communities and other secrets of the switch; read it before you share it")
 		}
 		for _, note := range record.Notes {
 			say(cc.app.Stderr, "note: ", note)

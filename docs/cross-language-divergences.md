@@ -926,9 +926,12 @@ A file that holds a secret may be used by its owner alone, or it is refused
 inventory there with a password or write community written out; Go does not check there.
 To have the same, Python would need to leave out the check if `os.name` is "nt".
 
-`gngsw capture` makes its file readable by its owner alone, since a walk of the vendor data
-can hold the SNMP communities; `ngsw capture` does not. NETGEAR's MIB has that table
-(`agentSnmpCommunityConfigTable`); whether a switch answers it was not looked at.
+`gngsw capture` leaves the switch's SNMP settings (`agentSnmpConfigGroup` in NETGEAR's MIB:
+communities and trap receivers) out of its walk and notes how many values that were. Its
+file is readable by its owner alone, also one that was there before, and it warns that
+there may be other secrets in it. `ngsw capture` does none of this. Go also runs
+`snmpbulkwalk` with `-On`, so its OIDs are always numbers. The JSON has the same shape.
+Whether a switch answers for these settings was not looked at.
 
 Go shows what is typed when it asks for the read community; Python does not.
 
