@@ -187,7 +187,7 @@ var (
 	// configuration.
 	osPoEPower = osPoEField("PoE power",
 		func(p *virtual.PoeSim) string {
-			if !p.Admin {
+			if !p.Admin || p.Detect != 3 {
 				return "0"
 			}
 			return strconv.Itoa(p.PowerMw)

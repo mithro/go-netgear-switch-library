@@ -47,10 +47,10 @@ type PoeBudgetSim struct {
 	ThresholdPercent int
 }
 
-// deliveredMw is the power that the switch reports for the port: none once PoE
-// is off, whatever the device would draw.
+// deliveredMw is the power that the switch reports for the port: none unless
+// it is delivering, whatever the device would draw.
 func (p *PoeSim) deliveredMw() int {
-	if !p.Admin {
+	if !p.Admin || p.Detect != 3 {
 		return 0
 	}
 	return p.PowerMw

@@ -184,7 +184,8 @@ type PoeSim struct {
 	// Detect is the RFC 3621 detection status: 1 disabled, 2 searching, 3
 	// delivering power, 4 fault, 6 other fault.
 	Detect int
-	// PowerMw is the power delivered, in milliwatts.
+	// PowerMw is the power that the device draws while the port delivers it, in
+	// milliwatts. Otherwise the switch reports 0.
 	PowerMw int
 	// CliStatusLagReads is how many more times `show poe port info all` will
 	// report the port as "Disabled" after PoE was turned on. ApplyPoeAdmin sets
