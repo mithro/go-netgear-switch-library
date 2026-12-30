@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"maps"
 	"os"
@@ -10,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/mithro/go-netgear-switch-library/cmd/internal/fmtx"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -103,4 +105,26 @@ func listToolDefs(t *testing.T, session *mcp.ClientSession) map[string]*mcp.Tool
 		out[tool.Name] = tool
 	}
 	return out
+}
+
+func TestGetSupportTool(t *testing.T) {
+	session := newTestSession(t, BuildServer(mapEnv(nil)))
+	var rows []fmtx.SupportRow
+	text := textOf(t, callTool(t, session, "get_support", map[string]any{"model": "gs305ep", "backend": "http"}))
+	if err := json.Unmarshal([]byte(text), &rows); err != nil || len(rows) == 0 {
+		t.Fatalf("%v: %s", err, text)
+	}
+	for _, row := range rows {
+		if row.Backend != "http" || (row.Support == "supported") != (row.Reason == nil) {
+			t.Errorf("%+v", row)
+		}
+	}
+	got := jsonObjectOf(t, callTool(t, session, "get_support", map[string]any{"model": "gs305ep", "backend": "snmp"}))
+	if got["unsupported"] != true {
+		t.Errorf("a backend that the model lacks: %v", got)
+	}
+	got = jsonObjectOf(t, callTool(t, session, "get_support", map[string]any{"model": "none"}))
+	if got["error"] == nil {
+		t.Errorf("an unknown model: %v", got)
+	}
 }

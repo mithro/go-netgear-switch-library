@@ -61,6 +61,31 @@ func newModelsCmd(cc *cmdContext) *cobra.Command {
 	}
 }
 
+// newSupportCmd is `gngsw support MODEL`, which only Go has. It needs no switch.
+func newSupportCmd(cc *cmdContext) *cobra.Command {
+	return &cobra.Command{
+		Use:   "support MODEL",
+		Short: "show what a model can do over each backend, and why not",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(_ *cobra.Command, args []string) error {
+			var only *netgearswitch.Backend
+			if cc.flags.backend != "" {
+				b := netgearswitch.Backend(cc.flags.backend)
+				only = &b
+			}
+			rows, err := fmtx.SupportRows(args[0], only)
+			if err != nil {
+				return cc.libraryError(err)
+			}
+			if err := fmtx.Emit(cc.app.Stdout, rows, cc.flags.asJSON, fmtx.SupportText); err != nil {
+				return cc.libraryError(err)
+			}
+			cc.code = safety.ExitOK
+			return nil
+		},
+	}
+}
+
 // readCommands lists every pure-read subcommand's constructor, mirroring
 // main.py's build_parser() sequence of read_cmd(...) calls one-for-one
 // (name, facade method, renderer, help text) -- registered from root.go's

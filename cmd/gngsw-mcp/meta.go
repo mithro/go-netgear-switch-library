@@ -1,5 +1,5 @@
-// meta.go: the 2 meta tools, mirroring server.py's `list_switches` and
-// `identify` top-level tool functions exactly.
+// meta.go: the tools that are no operation of a Switch: `list_switches` and
+// `identify`, as in server.py, and `get_support`, which only Go has.
 
 package main
 
@@ -10,6 +10,7 @@ import (
 	"slices"
 
 	"github.com/BurntSushi/toml"
+	"github.com/mithro/go-netgear-switch-library/cmd/internal/fmtx"
 	"github.com/mithro/go-netgear-switch-library/model"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -32,7 +33,7 @@ type inventoryEntry struct {
 	Host  any    `json:"host"`
 }
 
-// registerMetaTools registers list_switches and identify -- the 2 tools
+// registerMetaTools registers list_switches, get_support and identify, the tools
 // registered regardless of the write gate, mirroring server.py's
 // `build_server` registering both unconditionally before the
 // writes_enabled(env) check.
@@ -49,6 +50,19 @@ func registerMetaTools(s *mcp.Server, env EnvFunc) {
 	})
 
 	addTool(s, &mcp.Tool{
+		Name: "get_support",
+		Description: "Show which operations a switch model supports over each backend, why not where it does not, " +
+			"and what a supported one rests on. Needs no switch.",
+	}, func(_ context.Context, _ *mcp.CallToolRequest, in supportIn) (*mcp.CallToolResult, any, error) {
+		only, err := parseBackendName(in.Backend)
+		if err != nil {
+			return nil, nil, err
+		}
+		rows, opErr := fmtx.SupportRows(in.Model, only)
+		return jsonResult(readResult("get_support", rows, opErr))
+	})
+
+	addTool(s, &mcp.Tool{
 		Name:        "identify",
 		Description: "Detect a switch's actual model over SNMP, from its sysDescr and sysObjectID, whatever model was given.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in identifyIn) (*mcp.CallToolResult, any, error) {
@@ -62,6 +76,12 @@ func registerMetaTools(s *mcp.Server, env EnvFunc) {
 		v, opErr := sw.Identify(ctx)
 		return jsonResult(readResult("identify", v, opErr))
 	})
+}
+
+// supportIn is get_support's input.
+type supportIn struct {
+	Model   string  `json:"model"             jsonschema:"switch model key"`
+	Backend *string `json:"backend,omitempty" jsonschema:"only this backend: snmp, nsdp, http, ssh or telnet"`
 }
 
 // identifyIn is identify's input: an inventory switch name, or host and model.
