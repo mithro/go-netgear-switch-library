@@ -581,7 +581,20 @@ func (s *Switch) UploadCertificateSCP(ctx context.Context, scpSource, scpPasswor
 		return err
 	}
 	base := strings.ReplaceAll(s.host, ".", "-")
-	return s.runCLI(ctx, kind.backend(), true, func() error {
+	err = s.runCLI(ctx, kind.backend(), true, func() error {
 		return fastpath.DeployCertificateSCP(ctx, session, s.model, scpSource, scpPassword, remoteDir, base, chain)
 	})
+	var off *fastpath.HTTPSOffError
+	if !errors.As(err, &off) {
+		return err
+	}
+	// The session may be what failed, so try on a new one. Turning HTTPS on
+	// twice does no harm.
+	onCtx := context.WithoutCancel(ctx)
+	if onErr := s.runCLI(onCtx, kind.backend(), true, func() error {
+		return fastpath.EnableHTTPS(onCtx, session, s.model)
+	}); onErr != nil {
+		return err
+	}
+	return fmt.Errorf("%w (HTTPS was turned back on in a new session, and nothing was saved)", off.Cause)
 }

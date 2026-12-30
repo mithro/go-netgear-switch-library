@@ -26,6 +26,7 @@ package fastpath
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/mithro/go-netgear-switch-library/model"
@@ -68,17 +69,16 @@ func scpCopyCmd(scpSource, remoteDir, filename, dest string) string {
 // deploy_certificate_scp (cli_write.py:133-141, dossier §4.10) EXACTLY for
 // the command sequence and session-method routing:
 //
-//  1. `no ip http secure-server` via session.Run -- NOT gated on empty
-//     output the way every CliWriter write op is (session.go's `run`
-//     helper is deliberately NOT used here): the pin calls session.run
-//     directly, with no CliCommandError check at this one call site.
+//  1. `no ip http secure-server` via session.Run. What a switch prints for
+//     this command and step 4 has not been captured, so the output is not
+//     taken as a rejection; "show ip http" is read instead.
 //  2. `copy scp://<scpSource><remoteDir>/<base>-server.pem
 //     nvram:sslpem-server` via session.RunSCPCopy(cmd, scpPassword) --
 //     interactive (TOFU/password/overwrite-confirm), success/failure
-//     already detected by ShellDriver's own SCP sentinels (session.go).
+//     detected by ShellDriver's own SCP sentinels (session.go).
 //  3. IF chain: the same for `<base>-root.pem` -> `nvram:sslpem-root`.
 //  4. `ip http secure-server` (re-enable; loads the new cert, no reboot),
-//     via session.Run, same no-gate convention as step 1.
+//     then "show ip http" must report HTTPS on.
 //  5. `write memory` via session.RunWriteMemory, with prestuff resolved
 //     from m's ScpCertProfile.WritememStuff (spec.go) -- see the file doc
 //     comment above for why this Go port resolves that itself.
@@ -89,10 +89,13 @@ func scpCopyCmd(scpSource, remoteDir, filename, dest string) string {
 // model.ErrUnsupportedCapability, quoting the mechanism-difference
 // justification (spec.go's ScpProfile).
 //
+// Unlike Python, a failure between steps 1 and 4 turns HTTPS back on if it was
+// on before. If that fails too, the error is an *HTTPSOffError.
+//
 // NOT gated by force at all (mirrors the pin: "no ProtectedPortError path
 // in this function"). NOT independently verified after write -- the pin's
 // own module docstring calls this "MOCK-TESTED end-to-end, but NOT
-// live-verified"; success/failure detection is entirely RunSCPCopy's own
+// live-verified"; whether the copy worked is entirely RunSCPCopy's own
 // job (dossier §6 point 7).
 func DeployCertificateSCP(
 	ctx context.Context, session Session, m *model.SwitchModel,
@@ -102,6 +105,81 @@ func DeployCertificateSCP(
 	if err != nil {
 		return err
 	}
+	wasOn, _, err := httpsEnabled(ctx, session, m)
+	if err != nil {
+		return err
+	}
+	if err := copyCertificates(ctx, session, scpSource, scpPassword, remoteDir, base, chain); err != nil {
+		if !wasOn {
+			return err
+		}
+		// ctx may be what ended the copy.
+		if onErr := EnableHTTPS(context.WithoutCancel(ctx), session, m); onErr != nil {
+			return &HTTPSOffError{Cause: err, Restore: onErr}
+		}
+		return fmt.Errorf("%w (HTTPS was turned back on, and nothing was saved)", err)
+	}
+	if err := EnableHTTPS(ctx, session, m); err != nil {
+		return &HTTPSOffError{Cause: errors.New("the certificate was copied"), Restore: err}
+	}
+	if _, err := session.RunWriteMemory(ctx, scpWriteMemoryCmd, profile.WritememStuff); err != nil {
+		return fmt.Errorf("the certificate was copied and HTTPS is on, but the configuration was not saved: %w", err)
+	}
+	return nil
+}
+
+// HTTPSOffError reports that a certificate deployment left, or may have left,
+// the switch's HTTPS service switched off.
+type HTTPSOffError struct {
+	Cause   error // how far the deployment got
+	Restore error // why HTTPS could not be turned back on
+}
+
+func (e *HTTPSOffError) Error() string {
+	return fmt.Sprintf("%v; the switch's HTTPS service was left OFF: turning it back on with %q failed: %v",
+		e.Cause, scpHTTPSOnCmd, e.Restore)
+}
+
+func (e *HTTPSOffError) Unwrap() []error { return []error{e.Cause, e.Restore} }
+
+// EnableHTTPS turns m's HTTPS service on and checks that it is.
+func EnableHTTPS(ctx context.Context, session Session, m *model.SwitchModel) error {
+	said, err := session.Run(ctx, scpHTTPSOnCmd)
+	if err != nil {
+		return err
+	}
+	on, shown, err := httpsEnabled(ctx, session, m)
+	if err != nil {
+		return err
+	}
+	if !on {
+		return &model.WriteVerificationError{
+			Msg: fmt.Sprintf("HTTPS did not read back as enabled (the switch answered %q)", said), Before: "Disabled", After: shown,
+		}
+	}
+	return nil
+}
+
+// httpsEnabled reads whether m's HTTPS service is on, and the switch's own word
+// for it.
+func httpsEnabled(ctx context.Context, session Session, m *model.SwitchModel) (on bool, shown string, err error) {
+	spec, err := CLISpec(m)
+	if err != nil {
+		return false, "", err
+	}
+	text, err := session.Run(ctx, spec.HTTPServiceCmd)
+	if err != nil {
+		return false, "", err
+	}
+	shown, ok := labelledValues(text)["HTTP Mode (Secure)"]
+	if !ok {
+		return false, "", errCliCommand("%q does not say whether HTTPS is on: %s", spec.HTTPServiceCmd, truncateWords(text, 200))
+	}
+	return enabledText(shown), shown, nil
+}
+
+// copyCertificates turns HTTPS off and has the switch fetch the files.
+func copyCertificates(ctx context.Context, session Session, scpSource, scpPassword, remoteDir, base string, chain bool) error {
 	if _, err := session.Run(ctx, scpHTTPSOffCmd); err != nil {
 		return err
 	}
@@ -114,12 +192,6 @@ func DeployCertificateSCP(
 		if _, err := session.RunSCPCopy(ctx, rootCmd, scpPassword); err != nil {
 			return err
 		}
-	}
-	if _, err := session.Run(ctx, scpHTTPSOnCmd); err != nil {
-		return err
-	}
-	if _, err := session.RunWriteMemory(ctx, scpWriteMemoryCmd, profile.WritememStuff); err != nil {
-		return err
 	}
 	return nil
 }

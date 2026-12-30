@@ -96,6 +96,12 @@ var (
 	scpFailureRE  = regexp.MustCompile(`(?i)transfer failed|failed!|%\s*error|error during`)
 )
 
+// rejectionRE matches a line with which a switch refused a command. Measured:
+// "% Invalid input detected at '^' marker.", "% Unrecognized command",
+// "Command not found / Incomplete command. ..." and the S3300's "Invalid input.
+// Please specify an integer ..." (testdata/cli/gsm7228ps_vlan_brief.txt).
+var rejectionRE = regexp.MustCompile(`(?im)^\s*(?:%|command not found|invalid input|error:).*`)
+
 // ErrCliTransport mirrors Python `CliTransportError` (session.py:75-76):
 // "A CLI transport failed to connect, authenticate, or read a prompt." --
 // the one error every transport/ShellDriver failure wraps, matchable with
@@ -131,8 +137,10 @@ type Session interface {
 
 	// RunSCPCopy issues an interactive `copy scp://...` and drives its
 	// mid-command prompts (host-key TOFU, remote password, (y/n) overwrite
-	// confirm), returning the transcript on success and an error wrapping
-	// ErrCliTransport on failure. Only the FASTPATH cert-deploy write path
+	// confirm), returning the transcript on success. The error wraps
+	// ErrCliCommandRejected when the switch reported a failure, or did not
+	// report success, and is ready for the next command; it wraps
+	// ErrCliTransport when the session itself failed. Only the FASTPATH cert-deploy write path
 	// (a later task) uses this; a session used purely for reads never
 	// calls it.
 	RunSCPCopy(ctx context.Context, command, scpPassword string) (string, error)
@@ -337,6 +345,8 @@ func (d *ShellDriver) Run(ctx context.Context, command string) (string, error) {
 // password, then the (y/n) confirm, then the success marker, then the
 // prompt, then end-of-stream) and its per-answered-prompt buffer reset
 // (buf, not transcript, is cleared after each answered mid-flight prompt).
+// Unlike Python, a prompt with no success marker before it is a failure: the
+// switch answers a command it rejects with just an error and the prompt.
 func (d *ShellDriver) RunSCPCopy(ctx context.Context, command, scpPassword string) (string, error) {
 	if err := d.begin(ctx); err != nil {
 		return "", err
@@ -346,7 +356,7 @@ func (d *ShellDriver) RunSCPCopy(ctx context.Context, command, scpPassword strin
 	}
 	var transcript strings.Builder
 	var buf strings.Builder
-	succeeded := false
+	succeeded, failed := false, false
 	chunk := make([]byte, recvChunkSize)
 	for i := 0; i < maxReads; i++ {
 		n, err := d.transport.Read(chunk)
@@ -355,24 +365,24 @@ func (d *ShellDriver) RunSCPCopy(ctx context.Context, command, scpPassword strin
 			buf.Write(chunk[:n])
 		}
 		text := buf.String()
-		if scpFailureRE.MatchString(text) {
-			return "", fmt.Errorf("%w: SCP copy reported a failed transfer: %q", ErrCliTransport, command)
-		}
-		if scpTOFURE.MatchString(text) {
+		// After a failure keep reading, so that the prompt which follows is
+		// not left for the next command.
+		failed = failed || scpFailureRE.MatchString(text)
+		if !failed && scpTOFURE.MatchString(text) {
 			if err := d.writeLine("yes"); err != nil {
 				return "", err
 			}
 			buf.Reset()
 			continue
 		}
-		if scpPasswordRE.MatchString(text) {
+		if !failed && scpPasswordRE.MatchString(text) {
 			if err := d.writeLine(scpPassword); err != nil {
 				return "", err
 			}
 			buf.Reset()
 			continue
 		}
-		if scpConfirmRE.MatchString(text) {
+		if !failed && scpConfirmRE.MatchString(text) {
 			// FASTPATH's (y/n) overwrite confirm takes a single keystroke.
 			if err := d.write("y"); err != nil {
 				return "", err
@@ -385,6 +395,13 @@ func (d *ShellDriver) RunSCPCopy(ctx context.Context, command, scpPassword strin
 		}
 		if promptRE.MatchString(text) {
 			d.waiting = false
+			if failed || !succeeded {
+				said := cleanOutput(text, command)
+				if scpPassword != "" {
+					said = strings.ReplaceAll(said, scpPassword, "***")
+				}
+				return "", fmt.Errorf("%w: %q: the switch did not report a completed copy; it said %q", ErrCliCommandRejected, command, said)
+			}
 			return transcript.String(), nil
 		}
 		if n == 0 {
@@ -394,7 +411,7 @@ func (d *ShellDriver) RunSCPCopy(ctx context.Context, command, scpPassword strin
 			break
 		}
 	}
-	if succeeded {
+	if succeeded && !failed {
 		return transcript.String(), nil
 	}
 	return "", fmt.Errorf("%w: SCP copy did not complete: %q", ErrCliTransport, command)
@@ -440,6 +457,9 @@ func (d *ShellDriver) RunWriteMemory(ctx context.Context, command string, prestu
 		}
 		if promptRE.MatchString(text) {
 			d.waiting = false
+			if said := rejectionRE.FindString(text); said != "" {
+				return "", fmt.Errorf("%w: %q: %s", ErrCliCommandRejected, command, strings.TrimSpace(said))
+			}
 			return transcript.String(), nil
 		}
 		if n == 0 {

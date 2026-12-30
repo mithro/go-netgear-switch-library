@@ -1261,6 +1261,23 @@ func TestWriterRebootPropagatesOtherErrors(t *testing.T) {
 // DeployCertificateSCP (dossier §4.10) -- the gsm7228ps device-limit gate
 // ---------------------------------------------------------------------
 
+// newHTTPSSession answers "show ip http" from what the HTTPS commands before it
+// did, with HTTPS on to begin with.
+func newHTTPSSession() *restSession {
+	word := "Enabled"
+	return &restSession{runFn: func(command string) (string, error) {
+		switch command {
+		case "no ip http secure-server":
+			word = "Disabled"
+		case "ip http secure-server":
+			word = "Enabled"
+		case "show ip http":
+			return "HTTP Mode (Secure)............................. " + word, nil
+		}
+		return "", nil
+	}}
+}
+
 func TestScpSourceURLExactConcatenation(t *testing.T) {
 	got := ScpSourceURL("user@host:2222", "/staging", "cert-server.pem")
 	want := "scp://user@host:2222/staging/cert-server.pem"
@@ -1287,23 +1304,25 @@ func TestDeployCertificateSCPGatedOnGSM7228PS(t *testing.T) {
 
 func TestDeployCertificateSCPFullSequenceModernNoChain(t *testing.T) {
 	m := mustGetModel(t, "m4300-24x")
-	sess := &restSession{}
+	sess := newHTTPSSession()
 
 	if err := DeployCertificateSCP(context.Background(), sess, m, "user@host", "pw", "/staging", "cert", false); err != nil {
 		t.Fatalf("DeployCertificateSCP: %v", err)
 	}
 	serverCmd := "copy scp://user@host/staging/cert-server.pem nvram:sslpem-server"
 	assertRestCalls(t, sess.calls, []restCall{
+		{method: "Run", command: "show ip http"},
 		{method: "Run", command: "no ip http secure-server"},
 		{method: "RunSCPCopy", command: serverCmd, extra: "pw"},
 		{method: "Run", command: "ip http secure-server"},
+		{method: "Run", command: "show ip http"},
 		{method: "RunWriteMemory", command: "write memory", extra: "prestuff=false"}, // m4300-24x: WritememStuff=false
 	})
 }
 
 func TestDeployCertificateSCPFullSequenceLegacyWithChain(t *testing.T) {
 	m := mustGetModel(t, "gsm7252ps")
-	sess := &restSession{}
+	sess := newHTTPSSession()
 
 	if err := DeployCertificateSCP(context.Background(), sess, m, "user@host", "pw", "/staging", "cert", true); err != nil {
 		t.Fatalf("DeployCertificateSCP: %v", err)
@@ -1311,10 +1330,12 @@ func TestDeployCertificateSCPFullSequenceLegacyWithChain(t *testing.T) {
 	serverCmd := "copy scp://user@host/staging/cert-server.pem nvram:sslpem-server"
 	rootCmd := "copy scp://user@host/staging/cert-root.pem nvram:sslpem-root"
 	assertRestCalls(t, sess.calls, []restCall{
+		{method: "Run", command: "show ip http"},
 		{method: "Run", command: "no ip http secure-server"},
 		{method: "RunSCPCopy", command: serverCmd, extra: "pw"},
 		{method: "RunSCPCopy", command: rootCmd, extra: "pw"},
 		{method: "Run", command: "ip http secure-server"},
+		{method: "Run", command: "show ip http"},
 		{method: "RunWriteMemory", command: "write memory", extra: "prestuff=true"}, // gsm7252ps: WritememStuff=true
 	})
 }
@@ -1322,19 +1343,58 @@ func TestDeployCertificateSCPFullSequenceLegacyWithChain(t *testing.T) {
 func TestDeployCertificateSCPServerCopyFailurePropagatesAndSkipsRest(t *testing.T) {
 	m := mustGetModel(t, "m4300-16x")
 	failure := errors.New("scp copy reported a failed transfer")
-	sess := &restSession{
-		runSCPCopyFn: func(string, string) (string, error) { return "", failure },
-	}
+	sess := newHTTPSSession()
+	sess.runSCPCopyFn = func(string, string) (string, error) { return "", failure }
 
 	err := DeployCertificateSCP(context.Background(), sess, m, "user@host", "pw", "/staging", "cert", true)
 	if !errors.Is(err, failure) {
 		t.Fatalf("DeployCertificateSCP error = %v, want it to propagate the SCP failure", err)
 	}
-	// Only the HTTPS-off Run and the (failed) server RunSCPCopy should have
-	// happened -- the root copy, the HTTPS-on Run, and the write memory must
-	// never be reached.
+	// HTTPS is turned back on. The root copy and the write memory must never
+	// be reached.
 	assertRestCalls(t, sess.calls, []restCall{
+		{method: "Run", command: "show ip http"},
 		{method: "Run", command: "no ip http secure-server"},
 		{method: "RunSCPCopy", command: "copy scp://user@host/staging/cert-server.pem nvram:sslpem-server", extra: "pw"},
+		{method: "Run", command: "ip http secure-server"},
+		{method: "Run", command: "show ip http"},
 	})
+}
+
+// TestDeployCertificateSCPSaysWhenHTTPSIsLeftOff: the copy fails, and so does
+// turning HTTPS back on, by an error or by reading back as still off.
+func TestDeployCertificateSCPSaysWhenHTTPSIsLeftOff(t *testing.T) {
+	copyFailed := errors.New("copy failed")
+	for name, turnOn := range map[string]error{"the command fails": errors.New("on failed"), "it stays off": nil} {
+		t.Run(name, func(t *testing.T) {
+			sess := newHTTPSSession()
+			answer := sess.runFn
+			sess.runFn = func(command string) (string, error) {
+				if command == "ip http secure-server" {
+					return "", turnOn
+				}
+				return answer(command)
+			}
+			sess.runSCPCopyFn = func(string, string) (string, error) { return "", copyFailed }
+			err := DeployCertificateSCP(context.Background(), sess, mustGetModel(t, "m4300-16x"), "user@host", "pw", "/staging", "cert", false)
+			var off *HTTPSOffError
+			if !errors.As(err, &off) || !errors.Is(err, copyFailed) || !strings.Contains(err.Error(), "left OFF") {
+				t.Errorf("DeployCertificateSCP = %v, want an HTTPSOffError that also has the copy's error", err)
+			}
+		})
+	}
+}
+
+// TestDeployCertificateSCPLeavesHTTPSOffIfItWasOff: a failure puts the switch
+// back as it was, so it must not start a service that was not running.
+func TestDeployCertificateSCPLeavesHTTPSOffIfItWasOff(t *testing.T) {
+	sess := newHTTPSSession()
+	_, _ = sess.runFn("no ip http secure-server")
+	sess.runSCPCopyFn = func(string, string) (string, error) { return "", errors.New("copy failed") }
+	if err := DeployCertificateSCP(context.Background(), sess, mustGetModel(t, "m4300-16x"), "user@host", "pw", "/staging", "cert", false); err == nil {
+		t.Error("DeployCertificateSCP = nil, want the copy's error")
+	}
+	if last := sess.calls[len(sess.calls)-1]; last.method != "RunSCPCopy" {
+		t.Errorf("last call = %+v, want nothing after the failed copy", last)
+	}
 }

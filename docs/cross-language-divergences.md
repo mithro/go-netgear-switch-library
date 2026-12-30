@@ -260,3 +260,9 @@ Each is a bug Python main still has; the file and line are at `2b56b7d`.
    read is repeated once on a new session. A write is never repeated; its error
    says the outcome is unknown. Python keeps the dead session for good
    (`sync_api.py:111` _LazyCliSession), and its close() leaves it open.
+4. **A failed certificate copy does not leave HTTPS off**
+   (`fastpath/cert_scp.go`): Go turns it back on, reads `show ip http` to check,
+   and otherwise returns an `HTTPSOffError`. Python stops with HTTPS off
+   (`cli_write.py:131`). A copy also needs the switch's success message, and a
+   rejected `write memory` is an error; Python accepts a bare prompt for both
+   (`transport/cli/session.py:192`, `:200`).

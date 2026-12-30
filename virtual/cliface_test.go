@@ -1058,13 +1058,18 @@ func TestCliFaceRunSCPCopyAndRunWriteMemory(t *testing.T) {
 		t.Errorf("ScpCertDeploy.Copies[0].Dest = %q, want nvram:sslpem-server", st.ScpCertDeploy.Copies[0].Dest)
 	}
 
-	// Bad syntax -> REJECTED (non-empty text), never an error.
-	out, err = face.RunSCPCopy(ctx, "copy onlyonearg", "x")
-	if err != nil {
-		t.Fatalf("RunSCPCopy(bad syntax): %v", err)
+	// Bad syntax is rejected with the error the real session returns.
+	if _, err = face.RunSCPCopy(ctx, "copy onlyonearg", "x"); !errors.Is(err, fastpath.ErrCliCommandRejected) {
+		t.Errorf("RunSCPCopy(bad syntax) = %v, want ErrCliCommandRejected", err)
 	}
-	if out == "" {
-		t.Error("RunSCPCopy(bad syntax) output empty, want rejection text")
+	for command, want := range map[string]string{"no ip http secure-server": "Disabled", "ip http secure-server": "Enabled"} {
+		if _, err := face.Run(ctx, command); err != nil {
+			t.Fatal(err)
+		}
+		shown, err := face.Run(ctx, "show ip http")
+		if err != nil || !strings.Contains(shown, "HTTP Mode (Secure)............................ "+want) {
+			t.Errorf("show ip http after %q = %q, %v; want HTTPS %s", command, shown, err, want)
+		}
 	}
 
 	if _, err := face.RunWriteMemory(ctx, "write memory", false); err != nil {

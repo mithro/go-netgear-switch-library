@@ -671,6 +671,14 @@ func (f *CliFace) configCommand(c string) (string, bool) {
 
 // --- dispatch (dossier §3.5/§3.7) ---------------------------------------
 
+// setHTTPS changes what "show ip http" reports.
+func (f *CliFace) setHTTPS(on bool) {
+	if https, ok := f.state.Services["https"]; ok {
+		https.Enabled = on
+		f.state.Services["https"] = https
+	}
+}
+
 // run is the actual per-command dispatcher Run/RunSCPCopy/RunWriteMemory
 // delegate to, mirroring Python VirtualCliFace.run.
 func (f *CliFace) run(command string) string {
@@ -681,12 +689,14 @@ func (f *CliFace) run(command string) string {
 	if c == "no ip http secure-server" {
 		d := f.deploy()
 		d.HTTPSDisabled = true
+		f.setHTTPS(false)
 		d.Commands = append(d.Commands, c)
 		return ""
 	}
 	if c == "ip http secure-server" {
 		d := f.deploy()
 		d.HTTPSEnabled = true
+		f.setHTTPS(true)
 		d.Commands = append(d.Commands, c)
 		return ""
 	}
@@ -792,7 +802,7 @@ func (f *CliFace) RunSCPCopy(ctx context.Context, command, _ string) (string, er
 	trimmed := strings.TrimSpace(command)
 	m := cliCopyRE.FindStringSubmatch(trimmed)
 	if m == nil {
-		return "% Invalid input: expected 'copy <src> <dest>'", nil
+		return "", fmt.Errorf("%w: %% Invalid input: expected 'copy <src> <dest>'", fastpath.ErrCliCommandRejected)
 	}
 	source, dest := m[1], m[2]
 	d := f.deploy()

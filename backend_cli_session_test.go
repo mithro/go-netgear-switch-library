@@ -165,10 +165,19 @@ func TestCLIOperations_WaitingEndsWithTheContext(t *testing.T) {
 // connection does, when it is sent dieOn.
 type mortalSession struct {
 	fastpath.Session
-	dieOn  string
-	dead   bool
-	closed bool
-	sent   []string
+	dieOn     string
+	dieOnCopy bool
+	dead      bool
+	closed    bool
+	sent      []string
+}
+
+func (m *mortalSession) RunSCPCopy(ctx context.Context, command, password string) (string, error) {
+	if m.dieOnCopy {
+		m.dead = true
+		return "", fmt.Errorf("%w: gone", fastpath.ErrCliTransport)
+	}
+	return m.Session.RunSCPCopy(ctx, command, password)
 }
 
 func (m *mortalSession) Run(ctx context.Context, command string) (string, error) {
@@ -283,5 +292,32 @@ func TestSwitchClose_CLISessionIsReopenedOnNextUseAndClosedAgain(t *testing.T) {
 	}
 	if len(*opened) != 2 || !(*opened)[0].closed || !(*opened)[1].closed {
 		t.Errorf("%d sessions opened, want 2, each closed", len(*opened))
+	}
+}
+
+// TestUploadCertificateSCP_TurnsHTTPSBackOnInANewSession: the session dies
+// during the copy, so HTTPS can only be restored on another one.
+func TestUploadCertificateSCP_TurnsHTTPSBackOnInANewSession(t *testing.T) {
+	sw, opened := switchWithMortalSessions(t)
+	open := sw.openCLISession
+	sw.openCLISession = func(ctx context.Context, sw *Switch, kind cliTransportKind) (fastpath.Session, error) {
+		s, err := open(ctx, sw, kind)
+		if len(*opened) == 1 {
+			(*opened)[0].dieOnCopy = true
+		}
+		return s, err
+	}
+	err := sw.UploadCertificateSCP(context.Background(), "user@host", "pw", "/staging", false)
+	if !errors.Is(err, fastpath.ErrCliTransport) || !strings.Contains(err.Error(), "turned back on") {
+		t.Errorf("UploadCertificateSCP = %v, want the lost session and that HTTPS is back on", err)
+	}
+	services, err := sw.GetServices(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range services {
+		if s.Name == "https" && !s.Enabled {
+			t.Error("HTTPS was left off")
+		}
 	}
 }
