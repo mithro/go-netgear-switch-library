@@ -485,10 +485,14 @@ func (c *HTTPClient) loginLocked(ctx context.Context) error {
 	if err := c.refuseUnusable(); err != nil {
 		return err
 	}
+	login := c.loginStandard
 	if c.spec.Scheme == LoginSchemeXMLAPI {
-		return c.loginXMLAPI(ctx)
+		login = c.loginXMLAPI
 	}
-	return c.loginStandard(ctx)
+	if err := login(ctx); err != nil {
+		return &loginError{err}
+	}
+	return nil
 }
 
 // ensureLoggedIn mirrors every Session method's own "if not self._logged_in:
@@ -1300,12 +1304,42 @@ func redirectsToLogin(text string) bool {
 // check -- mirrors Python's path=None default.
 func validateResponse(status int, bodyText, context, path string) error {
 	if status >= 400 {
-		return errHTTP("%s returned HTTP %d", context, status)
+		return &statusError{context, status}
 	}
 	if path != "" && redirectsToLogin(bodyText) {
 		return errHTTPAuth("session lost fetching %s", path)
 	}
 	return nil
+}
+
+// statusError is the HTTP status of an answer that is an error.
+type statusError struct {
+	request string
+	status  int
+}
+
+func (e *statusError) Error() string {
+	return fmt.Sprintf("%s returned HTTP %d: %v", e.request, e.status, model.ErrHTTP)
+}
+
+func (e *statusError) Unwrap() error { return model.ErrHTTP }
+
+// loginError marks an error of the login, for [IsPageError].
+type loginError struct{ error }
+
+func (e *loginError) Unwrap() error { return e.error }
+
+// IsPageError reports whether err is about a page itself: the switch answered its
+// request with an HTTP error, or with a page that this library cannot interpret.
+// It is false for a failed login, a lost session and a failed connection, which say
+// nothing about the page that was asked for.
+func IsPageError(err error) bool {
+	var login *loginError
+	if errors.As(err, &login) || errors.Is(err, model.ErrHTTPAuth) {
+		return false
+	}
+	var status *statusError
+	return errors.Is(err, model.ErrHTTPUnexpectedPage) || errors.As(err, &status)
 }
 
 // errHTTPAuth wraps model.ErrHTTPAuth with a formatted message, the

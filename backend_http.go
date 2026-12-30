@@ -29,7 +29,6 @@ package netgearswitch
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"net"
 	"net/netip"
@@ -184,46 +183,45 @@ type httpReader struct {
 // GetPorts implements [BackendReader].
 func (r httpReader) GetPorts(ctx context.Context) ([]model.PortStatus, error) {
 	v, err := r.Reader.GetPorts(ctx)
-	return v, r.withCaveat("get_ports", err)
+	return v, withCaveat(r.model, "get_ports", err)
 }
 
 // GetStats implements [BackendReader].
 func (r httpReader) GetStats(ctx context.Context) ([]model.PortStats, error) {
 	v, err := r.Reader.GetStats(ctx)
-	return v, r.withCaveat("get_stats", err)
+	return v, withCaveat(r.model, "get_stats", err)
 }
 
 // GetVLANs implements [BackendReader].
 func (r httpReader) GetVLANs(ctx context.Context) ([]model.VLANInfo, error) {
 	v, err := r.Reader.GetVLANs(ctx)
-	return v, r.withCaveat("get_vlans", err)
+	return v, withCaveat(r.model, "get_vlans", err)
 }
 
 // GetPVIDs implements [BackendReader].
 func (r httpReader) GetPVIDs(ctx context.Context) ([]model.Pvid, error) {
 	v, err := r.Reader.GetPVIDs(ctx)
-	return v, r.withCaveat("get_pvids", err)
+	return v, withCaveat(r.model, "get_pvids", err)
 }
 
 // GetPoE implements [BackendReader].
 func (r httpReader) GetPoE(ctx context.Context) ([]model.PoEStatus, error) {
 	v, err := r.Reader.GetPoE(ctx)
-	return v, r.withCaveat("get_poe", err)
+	return v, withCaveat(r.model, "get_poe", err)
 }
 
-// withCaveat adds the caveat of op to err, if the switch answered something else
-// than was expected, and names NSDP where that has the operation.
-func (r httpReader) withCaveat(op string, err error) error {
-	var network net.Error
-	if !errors.Is(err, model.ErrHTTP) || errors.Is(err, model.ErrHTTPAuth) || errors.Is(err, errRetiredSession) || errors.As(err, &network) {
+// withCaveat adds the caveat of op to err, if err is about a page and not about the
+// login or the connection, and names NSDP where that has the operation.
+func withCaveat(m *model.SwitchModel, op string, err error) error {
+	if !webui.IsPageError(err) {
 		return err
 	}
-	c, lookupErr := capabilities.ForKey(r.model.Key, model.BackendHTTP, op)
+	c, lookupErr := capabilities.ForKey(m.Key, model.BackendHTTP, op)
 	if lookupErr != nil || c.Caveat == "" {
 		return err
 	}
 	hint := ""
-	if other, otherErr := capabilities.ForKey(r.model.Key, model.BackendNSDP, op); otherErr == nil && other.Support == capabilities.SupportSupported {
+	if other, otherErr := capabilities.ForKey(m.Key, model.BackendNSDP, op); otherErr == nil && other.Support == capabilities.SupportSupported {
 		hint = "; the backend nsdp has this operation too"
 	}
 	return fmt.Errorf("%w (%s%s)", err, c.Caveat, hint)
@@ -250,7 +248,7 @@ func buildHTTPWriter(sw *Switch) (BackendWriter, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &httpWriterAdapter{Writer: writer, noSaveConfig: noSaveConfig{sw.model.Key}}, nil
+	return &httpWriterAdapter{Writer: writer, model: sw.model, noSaveConfig: noSaveConfig{sw.model.Key}}, nil
 }
 
 // httpWriterAdapter wraps *webui.Writer to satisfy the full 9-method
@@ -266,19 +264,46 @@ func buildHTTPWriter(sw *Switch) (BackendWriter, error) {
 type httpWriterAdapter struct {
 	*webui.Writer
 	noSaveConfig
+	model *model.SwitchModel
+}
+
+// SetPoE implements [BackendWriter]. Its errors, and those of the methods below, say
+// what a page rests on, as those of httpReader do.
+func (a *httpWriterAdapter) SetPoE(ctx context.Context, port int, on, force bool) error {
+	return withCaveat(a.model, "set_poe", a.Writer.SetPoE(ctx, port, on, force))
+}
+
+// SetPVID implements [BackendWriter].
+func (a *httpWriterAdapter) SetPVID(ctx context.Context, port, vlan int, force bool) error {
+	return withCaveat(a.model, "set_pvid", a.Writer.SetPVID(ctx, port, vlan, force))
+}
+
+// SetVlanMembership implements [BackendWriter].
+func (a *httpWriterAdapter) SetVlanMembership(ctx context.Context, vlanID, port int, mode model.VlanMode, force bool) error {
+	return withCaveat(a.model, "set_vlan_membership", a.Writer.SetVlanMembership(ctx, vlanID, port, mode, force))
+}
+
+// CreateVlan implements [BackendWriter].
+func (a *httpWriterAdapter) CreateVlan(ctx context.Context, vlanID int, name string) error {
+	return withCaveat(a.model, "create_vlan", a.Writer.CreateVlan(ctx, vlanID, name))
+}
+
+// DeleteVlan implements [BackendWriter].
+func (a *httpWriterAdapter) DeleteVlan(ctx context.Context, vlanID int, force bool) error {
+	return withCaveat(a.model, "delete_vlan", a.Writer.DeleteVlan(ctx, vlanID, force))
 }
 
 // CyclePoE power-cycles port's PD over HTTP, dropping the timeouts argument
 // (accepted-but-unused, purely so this method's signature matches the
 // shared BackendWriter surface) before delegating to *webui.Writer.CyclePoE.
 func (a *httpWriterAdapter) CyclePoE(ctx context.Context, port int, _ snmp.PoeCycleTimeouts, force bool) error {
-	return a.Writer.CyclePoE(ctx, port, force)
+	return withCaveat(a.model, "cycle_poe", a.Writer.CyclePoE(ctx, port, force))
 }
 
 // ClearPoEFault clears a PoE fault on port over HTTP, dropping the timeouts
 // argument the same way CyclePoE does.
 func (a *httpWriterAdapter) ClearPoEFault(ctx context.Context, port int, _ snmp.PoeCycleTimeouts, force bool) error {
-	return a.Writer.ClearPoEFault(ctx, port, force)
+	return withCaveat(a.model, "clear_poe_fault", a.Writer.ClearPoEFault(ctx, port, force))
 }
 
 // lazyHTTPSession defers webui.Session construction -- and therefore this

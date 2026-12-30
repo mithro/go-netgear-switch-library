@@ -539,77 +539,100 @@ func TestLazyHTTPSessionHidesSecrets(t *testing.T) {
 	if _, err := l.resolve(); err != nil {
 		t.Fatal(err)
 	}
-	if got := l.HideSecrets(text); got != "you sent [hidden]" {
+	if got := l.HideSecrets(text+" and 4711", "4711"); got != "you sent [hidden] and [hidden]" {
 		t.Errorf("got %q", got)
 	}
 }
 
-// An error on a page that is not known from a capture of the model says so, and
-// that NSDP may serve instead.
-func TestHTTPReadErrorsSayWhatThePageRestsOn(t *testing.T) {
-	answer := http.StatusOK
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/login.cgi" {
-			http.SetCookie(w, &http.Cookie{Name: "SID", Value: "x"})
-			_, _ = io.WriteString(w, `<input id="rand" value="1">`)
-			return
-		}
-		w.WriteHeader(answer)
-		_, _ = io.WriteString(w, "<html>another page</html>")
-	}))
-	defer srv.Close()
-	reads := map[string]func(*Switch) error{
-		"get_ports": func(sw *Switch) error {
-			_, err := sw.GetPorts(context.Background())
-			return err
-		},
-		"get_stats": func(sw *Switch) error {
-			_, err := sw.GetStats(context.Background())
-			return err
-		},
-		"get_vlans": func(sw *Switch) error {
-			_, err := sw.GetVLANs(context.Background())
-			return err
-		},
-		"get_pvids": func(sw *Switch) error {
-			_, err := sw.GetPVIDs(context.Background())
-			return err
-		},
-		"get_poe": func(sw *Switch) error {
-			_, err := sw.GetPoE(context.Background())
-			return err
-		},
+// An error about a page that is not known from a capture of the model says so, and
+// that NSDP may serve instead. One about the login or the connection does not.
+func TestHTTPErrorsSayWhatThePageRestsOn(t *testing.T) {
+	ctx := context.Background()
+	calls := map[string]func(*Switch) error{
+		"get_ports":           func(sw *Switch) error { _, err := sw.GetPorts(ctx); return err },
+		"get_stats":           func(sw *Switch) error { _, err := sw.GetStats(ctx); return err },
+		"get_vlans":           func(sw *Switch) error { _, err := sw.GetVLANs(ctx); return err },
+		"get_pvids":           func(sw *Switch) error { _, err := sw.GetPVIDs(ctx); return err },
+		"get_poe":             func(sw *Switch) error { _, err := sw.GetPoE(ctx); return err },
+		"set_poe":             func(sw *Switch) error { return sw.SetPoE(ctx, 1, false, Write{}) },
+		"cycle_poe":           func(sw *Switch) error { return sw.CyclePoE(ctx, 1, Write{}) },
+		"clear_poe_fault":     func(sw *Switch) error { return sw.ClearPoEFault(ctx, 1, Write{}) },
+		"set_pvid":            func(sw *Switch) error { return sw.SetPVID(ctx, 1, 1, Write{}) },
+		"set_vlan_membership": func(sw *Switch) error { return sw.SetVlanMembership(ctx, 1, 1, VlanTagged, Write{}) },
+		"create_vlan":         func(sw *Switch) error { return sw.CreateVlan(ctx, 5, "x", Write{}) },
+		"delete_vlan":         func(sw *Switch) error { return sw.DeleteVlan(ctx, 5, Write{}) },
 	}
-	sw := func(key string) *Switch {
-		m, err := model.GetModel(key)
-		if err != nil {
-			t.Fatal(err)
-		}
-		sw, err := New(m, srv.Listener.Addr().String(), WithHTTPPassword("password"), WithBackend(model.BackendHTTP))
-		if err != nil {
-			t.Fatal(err)
-		}
-		return sw
+	status := func(code int) http.HandlerFunc {
+		return func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(code) }
+	}
+	text := func(s string) http.HandlerFunc {
+		return func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, s) }
+	}
+	drop := func(http.ResponseWriter, *http.Request) { panic(http.ErrAbortHandler) }
+	short := func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Length", "1000")
+		_, _ = io.WriteString(w, "<html>")
+	}
+	login := func(w http.ResponseWriter, _ *http.Request) {
+		http.SetCookie(w, &http.Cookie{Name: "SID", Value: "x"})
+		_, _ = io.WriteString(w, `<input id="rand" value="1">`)
 	}
 	const nsdp = "the backend nsdp has this operation too"
-	for _, answer = range []int{http.StatusOK, http.StatusNotFound} {
-		for op, read := range reads {
-			c, err := capabilities.ForKey("gs305ep", model.BackendHTTP, op)
-			if err != nil || c.Caveat == "" {
-				t.Fatalf("%s: caveat %q, %v", op, c.Caveat, err)
+	for name, c := range map[string]struct {
+		login, page http.HandlerFunc
+		hint        bool
+	}{
+		"another page":       {login, text("<html>another page</html>"), true},
+		"no such page":       {login, status(http.StatusNotFound), true},
+		"page fails":         {login, status(http.StatusInternalServerError), true},
+		"page dropped":       {login, drop, false},
+		"page cut":           {login, short, false},
+		"session gone":       {login, text(`<input name="rand"><input name="password">`), false},
+		"no login page":      {status(http.StatusNotFound), text(""), false},
+		"login fails":        {status(http.StatusInternalServerError), text(""), false},
+		"login without rand": {text("<html></html>"), text(""), false},
+		"login refused":      {text(`<input id="rand" value="1">`), text(""), false},
+		"login dropped":      {drop, text(""), false},
+		"login page cut":     {short, text(""), false},
+	} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/login.cgi" {
+				c.login(w, r)
+				return
 			}
-			err = read(sw("gs305ep"))
-			if !errors.Is(err, model.ErrHTTP) || !strings.Contains(err.Error(), c.Caveat) || strings.Contains(err.Error(), nsdp) != (op != "get_poe") {
-				t.Errorf("%s, HTTP %d: %v", op, answer, err)
+			c.page(w, r)
+		}))
+		sw := func(key string) *Switch {
+			m, err := model.GetModel(key)
+			if err != nil {
+				t.Fatal(err)
+			}
+			sw, err := New(m, srv.Listener.Addr().String(), WithHTTPPassword("password"), WithBackend(model.BackendHTTP))
+			if err != nil {
+				t.Fatal(err)
+			}
+			return sw
+		}
+		for op, call := range calls {
+			known, err := capabilities.ForKey("gs305ep", model.BackendHTTP, op)
+			if err != nil || known.Caveat == "" {
+				t.Fatalf("%s: caveat %q, %v", op, known.Caveat, err)
+			}
+			err = call(sw("gs305ep"))
+			if !errors.Is(err, model.ErrHTTP) || strings.Contains(err.Error(), known.Caveat) != c.hint ||
+				strings.Contains(err.Error(), nsdp) != (c.hint && !strings.Contains(op, "poe")) {
+				t.Errorf("%s, %s: %v", name, op, err)
 			}
 			// The pages of a GS105PE are captures of this project.
-			if err := read(sw("gs105pe")); err == nil || strings.Contains(err.Error(), nsdp) {
-				t.Errorf("%s on a gs105pe: %v", op, err)
+			if err := call(sw("gs105pe")); err == nil || strings.Contains(err.Error(), nsdp) {
+				t.Errorf("%s, %s on a gs105pe: %v", name, op, err)
 			}
 		}
-	}
-	srv.Close() // nothing answers, which says nothing about the page
-	if err := reads["get_ports"](sw("gs305ep")); err == nil || strings.Contains(err.Error(), nsdp) {
-		t.Errorf("without a server: %v", err)
+		cancelled, cancel := context.WithCancel(ctx)
+		cancel()
+		if _, err := sw("gs305ep").GetPorts(cancelled); !errors.Is(err, context.Canceled) || strings.Contains(err.Error(), nsdp) {
+			t.Errorf("%s, cancelled: %v", name, err)
+		}
+		srv.Close()
 	}
 }
