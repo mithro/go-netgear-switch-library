@@ -165,11 +165,11 @@ func hiddenCounters(port int, row string) (model.PortStats, error) {
 		}
 		counters[i/2] = counters[i/2]<<32 | half
 	}
-	return model.PortStats{Port: port, RxBytes: &counters[0], TxBytes: &counters[1], RxErrors: &counters[2]}, nil
+	return model.PortStats{Port: port, RxBytes: &counters[0], TxBytes: &counters[1], RxFCSErrors: &counters[2]}, nil
 }
 
 // ParseGS105PEStats parses the gs105pe counter page (portStatistics.cgi). It
-// fills RxBytes, TxBytes and RxErrors (CRC errors) as full 64-bit counters. The
+// fills RxBytes, TxBytes and RxFCSErrors (CRC errors) as full 64-bit counters. The
 // visible cells are partly filled in by JavaScript, so the values come from the
 // hidden inputs behind them, which agreed with the NSDP counters of a real
 // switch (10.1.5.30).

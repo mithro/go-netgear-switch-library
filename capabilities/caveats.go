@@ -15,6 +15,14 @@ const (
 	gs305epPVIDCaveat = gs305epVLANCaveat + "; the change is sent as that project sends it"
 )
 
+// saveConfigCaveat is SAVE-1 in docs/hardware-findings.md.
+const saveConfigCaveat = "a real switch of this model accepted the request from another program; this library's own save " +
+	"was never run on one, and nobody has checked what was saved"
+
+// dataSheetCaveat is for the models that are not [model.SwitchModel.Verified].
+const dataSheetCaveat = "this model is registered from data sheets: nothing was ever captured from one, " +
+	"and this library has never been used on one"
+
 // webCaveats are what a supported web operation rests on where that is not this
 // project's own capture, by model and operation.
 var webCaveats = map[string]map[string]string{

@@ -98,6 +98,16 @@ func osPortField(name string, state func(*virtual.PortSim) string, value func(ne
 		}}}
 }
 
+func osCounterField(name string, state func(*virtual.PortSim) uint64, value func(netgearswitch.PortStats) *uint64) osField {
+	return osField{name: name,
+		state: func(st *virtual.State) string { return fmt.Sprint(state(st.Ports[osPort])) },
+		reads: map[string]osRead{"get_stats": func(ctx context.Context, sw *netgearswitch.Switch) (*string, error) {
+			rows, err := sw.GetStats(ctx)
+			return osOf(rows, err, func(s netgearswitch.PortStats) bool { return s.Port == osPort },
+				func(s netgearswitch.PortStats) *string { return osText(value(s)) })
+		}}}
+}
+
 func osPoEField(name string, state func(*virtual.PoeSim) string, value func(netgearswitch.PoEStatus) *string) osField {
 	return osField{name: name,
 		state: func(st *virtual.State) string { return state(st.Poe[osPort]) },
@@ -792,24 +802,20 @@ var oneStateReadOnly = map[string]osChange{
 		fields:  []osField{osServiceField("telnet")},
 	},
 	"get_stats": {
-		prepare: func(st *virtual.State) {
-			n := model.Ptr(uint64(1))
-			p := st.Ports[osPort]
-			p.RxOctets, p.TxOctets, p.RxUcast, p.TxUcast, p.RxErrors, p.TxErrors = n, n, n, n, n, n
+		prepare: func(st *virtual.State) { setCounters(st.Ports[osPort], 0) },
+		direct:  []func(*virtual.State){func(st *virtual.State) { setCounters(st.Ports[osPort], 1000) }},
+		fields: []osField{
+			osCounterField("packets received", func(p *virtual.PortSim) uint64 { return *p.RxUcast + *p.RxMcast + *p.RxBcast },
+				func(s netgearswitch.PortStats) *uint64 { return s.RxPackets }),
+			osCounterField("broadcast packets received", func(p *virtual.PortSim) uint64 { return *p.RxBcast },
+				func(s netgearswitch.PortStats) *uint64 { return s.RxBroadcast }),
+			osCounterField("receive errors", func(p *virtual.PortSim) uint64 { return *p.RxErrors },
+				func(s netgearswitch.PortStats) *uint64 { return s.RxErrors }),
+			osCounterField("FCS errors", func(p *virtual.PortSim) uint64 { return *p.RxFCSErrors },
+				func(s netgearswitch.PortStats) *uint64 { return s.RxFCSErrors }),
+			osCounterField("collisions", func(p *virtual.PortSim) uint64 { return *p.SingleCollisions + *p.MultipleCollisions },
+				func(s netgearswitch.PortStats) *uint64 { return s.Collisions }),
 		},
-		direct: []func(*virtual.State){func(st *virtual.State) { st.Ports[osPort].RxErrors = model.Ptr(uint64(4321)) }},
-		fields: []osField{{name: "receive errors",
-			state: func(st *virtual.State) string {
-				if n := st.Ports[osPort].RxErrors; n != nil {
-					return fmt.Sprint(*n)
-				}
-				return "0"
-			},
-			reads: map[string]osRead{"get_stats": func(ctx context.Context, sw *netgearswitch.Switch) (*string, error) {
-				rows, err := sw.GetStats(ctx)
-				return osOf(rows, err, func(s netgearswitch.PortStats) bool { return s.Port == osPort },
-					func(s netgearswitch.PortStats) *string { return osText(s.RxErrors) })
-			}}}},
 	},
 	"get_lldp": {
 		direct: []func(*virtual.State){func(st *virtual.State) {

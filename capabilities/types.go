@@ -62,7 +62,7 @@ var cliBackends = []model.Backend{model.BackendSSH, model.BackendTelnet, model.B
 // ReadOperations lists the operations that read. Treat it as read-only.
 var ReadOperations = []Operation{
 	{Name: "get_ports", Kind: OperationKindRead, Summary: "Per-port link/admin status"},
-	{Name: "get_stats", Kind: OperationKindRead, Summary: "Per-port octet/packet counters"},
+	{Name: "get_stats", Kind: OperationKindRead, Summary: "Per-port byte, packet and error counters"},
 	{Name: "get_vlans", Kind: OperationKindRead, Summary: "VLAN list with tagged/untagged members"},
 	{Name: "get_pvids", Kind: OperationKindRead, Summary: "Per-port PVID"},
 	{Name: "get_lldp", Kind: OperationKindRead, Summary: "LLDP neighbour table"},
@@ -226,10 +226,7 @@ func (c Capability) Supported() bool {
 }
 
 // poeOps is the set of operations gated by a model having zero PSE ports,
-// mirroring Python's _POE_OPS. Shared by the SNMP (Task 4) and CLI (Task 7)
-// derivations -- NSDP and HTTP gate PoE differently (NSDP: no tag at all,
-// unconditionally; HTTP: a missing page, which already naturally resolves
-// to UNSUPPORTED via httpPathFor without needing this set).
+// mirroring Python's _POE_OPS. For refuses them there over every backend.
 var poeOps = map[string]bool{
 	"get_poe": true, "set_poe": true, "set_poe_config": true, "cycle_poe": true, "clear_poe_fault": true,
 }

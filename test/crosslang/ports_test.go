@@ -4,6 +4,7 @@ package crosslang
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/mithro/go-netgear-switch-library/model"
@@ -36,6 +37,65 @@ func TestFieldsOnlyInGo(t *testing.T) {
 		}
 		if _, ok := python[0][field]; ok {
 			t.Errorf("Python has %s now; remove it from onlyInGo", field)
+		}
+	}
+}
+
+// TestCountAsPython guards what the comparisons change in Go's counters.
+func TestCountAsPython(t *testing.T) {
+	const (
+		stats = `[
+  {
+    "port": 1,
+    "rx_bytes": 9,
+    "rx_packets": 6,
+    "rx_errors": null,
+    "tx_errors": null,
+    "rx_unicast": 5,
+    "rx_fcs_errors": 7
+  }
+]`
+		table = "Port  RxBytes  RxErrors  RxFCSErrors  TxErrors\n1     9        -         1234567890   -       \n\n## Next"
+	)
+	emx, gsm := &model.SwitchModel{Key: "gs110emx", Backends: []model.Backend{model.BackendNSDP}}, &model.SwitchModel{Key: "gsm7252ps"}
+	for _, tt := range []struct {
+		f                   *fake
+		packets, errs, cell string
+	}{
+		{&fake{model: emx, backend: model.BackendNSDP}, "6", "7", "1234567890"},
+		{&fake{model: gsm, backend: model.BackendSNMP}, "5", "null", "-         "},
+		{&fake{model: gsm, backend: model.BackendHTTP}, "6", "null", "-         "},
+	} {
+		want := strings.Replace(strings.Replace(`[
+  {
+    "port": 1,
+    "rx_bytes": 9,
+    "rx_packets": P,
+    "rx_errors": E,
+    "tx_errors": null
+  }
+]`, "P", tt.packets, 1), "E", tt.errs, 1)
+		if got := tt.f.withoutOnlyGo(stats, false); got != want {
+			t.Errorf("%s: %s", tt.f.backend, got)
+		}
+		if got := tt.f.withoutOnlyGo(stats, true); got != stats {
+			t.Errorf("%s: Python's answer was changed to %s", tt.f.backend, got)
+		}
+		plain, err := fromJSON([]byte(stats))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if canonical, err := canonicalJSON([]byte(want)); err != nil || tt.f.canonicalWithoutOnlyGo(plain, false) != canonical {
+			t.Errorf("%s: want %s, %v", tt.f.backend, canonical, err)
+		}
+		header, end := "Port  RxBytes  RxErrors  TxErrors\n", "  -       \n\n## Next"
+		if tt.cell[0] != '-' {
+			header = "Port  RxBytes  RxErrors    TxErrors\n"
+		} else {
+			tt.cell = tt.cell[:8]
+		}
+		if got := tt.f.withoutOnlyGo(table, false); got != header+"1     9        "+tt.cell+end {
+			t.Errorf("%s: %q", tt.f.backend, got)
 		}
 	}
 }

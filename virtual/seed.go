@@ -68,6 +68,23 @@ func withDefaultIfType(ports map[int]*PortSim) map[int]*PortSim {
 	return ports
 }
 
+// withPacketKinds fills in the counters that the captures of a whole switch do not have:
+// no multicast or broadcast packets and nothing dropped, so that all packets are as many
+// as the captured unicast ones. The errors are all wrong checksums, as on the one port
+// that was captured with errors on the command line (M4300-24X).
+func withPacketKinds(ports map[int]*PortSim) map[int]*PortSim {
+	for _, p := range ports {
+		if p.RxUcast == nil {
+			continue
+		}
+		for _, counter := range []**uint64{&p.RxMcast, &p.RxBcast, &p.TxMcast, &p.TxBcast, &p.RxDiscards, &p.TxDiscards} {
+			*counter = model.Ptr(uint64(0))
+		}
+		p.RxFCSErrors = cloneUint64Ptr(p.RxErrors)
+	}
+	return ports
+}
+
 // SeedGSM7252PS returns a GSM7252PS with 52 ports, 48 of them PoE, from an SNMP
 // capture of 10.1.5.22 (testdata/captures/gsm7252ps.json). Ports, counters,
 // PVIDs, all 14 VLANs, PoE and base MAC are the captured values. In some VLANs
@@ -259,7 +276,7 @@ func SeedGSM7252PS() *State {
 
 	s := NewState("gsm7252ps")
 
-	s.Ports = withDefaultIfType(ports)
+	s.Ports = withPacketKinds(withDefaultIfType(ports))
 
 	s.Vlans = vlans
 
@@ -545,7 +562,7 @@ func SeedGSM7228PS() *State {
 
 	s := NewState("gsm7228ps")
 
-	s.Ports = withDefaultIfType(ports)
+	s.Ports = withPacketKinds(withDefaultIfType(ports))
 
 	s.Vlans = vlans
 
@@ -831,7 +848,7 @@ func SeedM4300_24X() *State {
 
 	s := NewState("m4300-24x")
 
-	s.Ports = withDefaultIfType(ports)
+	s.Ports = withPacketKinds(withDefaultIfType(ports))
 
 	s.Vlans = vlans
 
@@ -1050,7 +1067,7 @@ func SeedM4300_16X() *State {
 
 	s := NewState("m4300-16x")
 
-	s.Ports = withDefaultIfType(ports)
+	s.Ports = withPacketKinds(withDefaultIfType(ports))
 
 	s.Vlans = vlans
 
@@ -1368,7 +1385,7 @@ func SeedGS110EMX() *State {
 		octets := realOctets[port] // {0,0} zero value for every port not in real_octets
 		sim.RxOctets = model.Ptr(octets[0])
 		sim.TxOctets = model.Ptr(octets[1])
-		sim.RxErrors = model.Ptr(uint64(0))
+		sim.RxFCSErrors = model.Ptr(uint64(0))
 		ports[port] = sim
 	}
 
@@ -1451,7 +1468,7 @@ func SeedGS305EP() *State {
 	}
 	ports[1].RxOctets = model.Ptr(uint64(1_000_000))
 	ports[1].TxOctets = model.Ptr(uint64(2_000_000))
-	ports[1].RxErrors = model.Ptr(uint64(0))
+	ports[1].RxFCSErrors = model.Ptr(uint64(0))
 
 	vlans := map[int]*VlanSim{
 		1:  {Name: "default", Member: portSetFromSlice([]int{1, 2, 3, 4, 5}), Untagged: portSetFromSlice([]int{3, 4, 5})},
@@ -1498,7 +1515,7 @@ func SeedGS105PE() *State {
 	ports[3].TxOctets = model.Ptr(uint64(10_246_512))
 	ports[5].RxOctets = model.Ptr(uint64(29_303_468))
 	ports[5].TxOctets = model.Ptr(uint64(289_149))
-	ports[5].RxErrors = model.Ptr(uint64(228_666))
+	ports[5].RxFCSErrors = model.Ptr(uint64(228_666))
 
 	vlans := map[int]*VlanSim{
 		1:  {Name: "", Member: portSetFromSlice([]int{5}), Untagged: portSetFromSlice([]int{5})},

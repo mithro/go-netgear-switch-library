@@ -12,7 +12,7 @@ import (
 )
 
 func TestNSDPSupportRefusals(t *testing.T) {
-	m := mustModelSnmp(t, "gs110emx") // any NSDP model; nsdpSupport ignores m today
+	m := mustModelSnmp(t, "gs110emx")
 	cases := []struct {
 		op     string
 		reason string
@@ -25,7 +25,7 @@ func TestNSDPSupportRefusals(t *testing.T) {
 		{"set_poe_config", nsdp.NoPoEWriteMsg},
 		{"cycle_poe", nsdp.NoPoEWriteMsg},
 		{"clear_poe_fault", nsdp.NoPoEWriteMsg},
-		{"set_port_enabled", nsdp.NoPortAdminMsg},
+		{"set_port_enabled", nsdp.PortAdminRefusal(m)},
 	}
 	for _, c := range cases {
 		op, err := OperationByName(c.op)

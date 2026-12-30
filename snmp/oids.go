@@ -52,6 +52,10 @@ const (
 	IfOperStatus = "1.3.6.1.2.1.2.2.1.8"
 	// IfInErrors is ifInErrors, received packets with errors.
 	IfInErrors = "1.3.6.1.2.1.2.2.1.14"
+	// IfInDiscards is ifInDiscards, packets received without errors but dropped.
+	IfInDiscards = "1.3.6.1.2.1.2.2.1.13"
+	// IfOutDiscards is ifOutDiscards, packets dropped instead of being sent.
+	IfOutDiscards = "1.3.6.1.2.1.2.2.1.19"
 	// IfOutErrors is ifOutErrors, packets not sent because of errors.
 	IfOutErrors = "1.3.6.1.2.1.2.2.1.20"
 	// IfName is ifName, the switch's name for the interface, such as "1/0/1".
@@ -60,6 +64,14 @@ const (
 	IfHCInOctets = "1.3.6.1.2.1.31.1.1.1.6"
 	// IfHCInUcast is ifHCInUcastPkts, unicast packets received (64-bit).
 	IfHCInUcast = "1.3.6.1.2.1.31.1.1.1.7"
+	// IfHCInMulticast is ifHCInMulticastPkts, multicast packets received (64-bit).
+	IfHCInMulticast = "1.3.6.1.2.1.31.1.1.1.8"
+	// IfHCInBroadcast is ifHCInBroadcastPkts, broadcast packets received (64-bit).
+	IfHCInBroadcast = "1.3.6.1.2.1.31.1.1.1.9"
+	// IfHCOutMulticast is ifHCOutMulticastPkts, multicast packets sent (64-bit).
+	IfHCOutMulticast = "1.3.6.1.2.1.31.1.1.1.12"
+	// IfHCOutBroadcast is ifHCOutBroadcastPkts, broadcast packets sent (64-bit).
+	IfHCOutBroadcast = "1.3.6.1.2.1.31.1.1.1.13"
 	// IfHCOutOctets is ifHCOutOctets, bytes sent (64-bit).
 	IfHCOutOctets = "1.3.6.1.2.1.31.1.1.1.10"
 	// IfHCOutUcast is ifHCOutUcastPkts, unicast packets sent (64-bit).

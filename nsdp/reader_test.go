@@ -248,8 +248,8 @@ func TestReader_GetStatsMapsBytesAndCrcErrors(t *testing.T) {
 	if s1.TxBytes == nil || *s1.TxBytes != 500 {
 		t.Errorf("port 1 TxBytes = %v, want 500", s1.TxBytes)
 	}
-	if s1.RxErrors == nil || *s1.RxErrors != 2 {
-		t.Errorf("port 1 RxErrors = %v, want 2", s1.RxErrors)
+	if s1.RxFCSErrors == nil || *s1.RxFCSErrors != 2 {
+		t.Errorf("port 1 RxFCSErrors = %v, want 2", s1.RxFCSErrors)
 	}
 	if s1.RxPackets != nil {
 		t.Errorf("port 1 RxPackets = %v, want nil (NSDP does not report packet counts)", s1.RxPackets)
@@ -656,6 +656,25 @@ func TestExportedRefusalMessagesNonEmpty(t *testing.T) {
 	} {
 		if msg == "" {
 			t.Errorf("%s is empty", name)
+		}
+	}
+}
+
+// Only a model with PoE is sent to HTTP for it, and only the GS110EMX for turning a
+// port on or off.
+func TestRefusalsPointToHTTPWhereItHelps(t *testing.T) {
+	for key, want := range map[string]struct{ poe, admin bool }{
+		"gs305ep": {poe: true}, "gs110emx": {admin: true}, "gs105pe": {},
+	} {
+		m, err := model.GetModel(key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := strings.Contains(nsdp.PoERefusal(m, nsdp.NoPoEWriteMsg), "HTTP"); got != want.poe {
+			t.Errorf("%s: PoE points to HTTP: %t", key, got)
+		}
+		if got := strings.Contains(nsdp.PortAdminRefusal(m), "HTTP"); got != want.admin {
+			t.Errorf("%s: turning a port on points to HTTP: %t", key, got)
 		}
 	}
 }

@@ -13,6 +13,8 @@
 //   - a question mark: that backend is unverified for the operation
 //   - an asterisk: the letter before it has a [Capability].Caveat
 //
+// A letter means that this library does it, not that it was tried on a real switch.
+//
 // So -HCT means that the operation works over the web UI, SSH and telnet, but not
 // over SNMP. As SNMP is the default there, a caller has to name one of the others.
 //
@@ -50,7 +52,7 @@
 //	delete_vlan             S-CT       S-CT       SHCT       S-T
 //	set_mgmt_ip             SHCT       -HCT       -HCT       -HT
 //	set_hostname            S-CT       S-CT       S-CT       S-T
-//	save_config             ----       ----       S---       S--
+//	save_config             ----       ----       S*---      S*--
 //	set_service             --C*T*     --C*T*     --C*T*     ---
 //	add_snmp_community      S*---      S*---      S*---      S*--
 //	change_snmp_community   S*---      S*---      S*---      S*--
@@ -64,45 +66,45 @@
 // Other models:
 //
 //	                        gs110emx   gs305ep    m7300      xs748t     gs728tpp   gs105pe
-//	get_ports               NH         NH*        S          S          SH         NH
-//	get_stats               NH         NH*        S          S          S-         NH
-//	get_vlans               NH         NH*        S          S          SH         NH
-//	get_pvids               NH         NH*        S          S          SH         NH
-//	get_lldp                --         --         S          S          SH         --
-//	get_macs                --         --         S          S          SH         --
+//	get_ports               NH         NH*        S*         S*         SH         NH
+//	get_stats               NH         NH*        S*         S*         S-         NH
+//	get_vlans               NH         NH*        S*         S*         SH         NH
+//	get_pvids               NH         NH*        S*         S*         SH         NH
+//	get_lldp                --         --         S*         S*         SH         --
+//	get_macs                --         --         S*         S*         SH         --
 //	get_poe                 --         -H*        -          -          SH         --
 //	get_poe_budget          --         ??         -          -          S*?        --
-//	get_sensors             --         --         S          S          SH         --
-//	get_mgmt_ip             NH         N-         S          S          SH         NH
-//	get_hostname            NH         N-         S          S          SH         NH
+//	get_sensors             --         --         S*         S*         SH         --
+//	get_mgmt_ip             NH         N-         S*         S*         SH         NH
+//	get_hostname            NH         N-         S*         S*         SH         NH
 //	get_users               --         --         -          -          --         --
 //	get_services            --         --         -          -          --         --
-//	get_syslog              --         --         S          S          --         --
+//	get_syslog              --         --         S*         S*         --         --
 //	get_event_log           --         --         ?          ?          --         --
 //	get_snmp_access         --         --         ?          ?          --         --
 //	nsdp_device             N-         N-         -          -          --         N-
-//	set_port_enabled        -H         --         S          S          SH         --
+//	set_port_enabled        -H         --         S*         S*         SH         --
 //	set_poe                 --         -H*        -          -          SH         --
 //	set_poe_config          --         -H*        -          -          -H*        --
 //	cycle_poe               --         -H*        -          -          SH         --
 //	clear_poe_fault         --         -H*        -          -          SH         --
-//	set_port_description    N-         N-         S          S          SH         N-
+//	set_port_description    N-         N-         S*         S*         SH         N-
 //	set_port_speed          --         --         -          -          -H         --
 //	set_flow_control        --         --         -          -          --         --
-//	set_pvid                NH         NH*        S          S          SH         NH
-//	set_vlan_membership     NH         NH*        S          S          SH         NH
-//	create_vlan             N?         NH*        S          S          -H         NH
-//	delete_vlan             N?         NH*        S          S          SH         NH
+//	set_pvid                NH         NH*        S*         S*         SH         NH
+//	set_vlan_membership     NH         NH*        S*         S*         SH         NH
+//	create_vlan             N?         NH*        S*         S*         -H         NH
+//	delete_vlan             N?         NH*        S*         S*         SH         NH
 //	set_mgmt_ip             N-         N-         ?          ?          --         N-
-//	set_hostname            NH         N-         S          S          SH         N-
+//	set_hostname            NH         N-         S*         S*         SH         N-
 //	save_config             --         --         -          -          --         --
 //	set_service             --         --         -          -          --         --
 //	add_snmp_community      --         --         ?          ?          --         --
 //	change_snmp_community   --         --         ?          ?          --         --
 //	remove_snmp_community   --         --         ?          ?          --         --
-//	set_syslog_enabled      --         --         S          S          --         --
+//	set_syslog_enabled      --         --         S*         S*         --         --
 //	add_syslog_collector    --         --         -          -          --         --
-//	remove_syslog_collector --         --         S          S          --         --
+//	remove_syslog_collector --         --         S*         S*         --         --
 //	upload_certificate      --         --         -          -          -H         --
 //	upload_certificate_scp  --         --         -          -          --         --
 package capabilities

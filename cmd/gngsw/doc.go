@@ -56,6 +56,8 @@
 //	                   SNMPv3 users; --show-names prints the names
 //	ssh-host-key       the host key the switch presents over SSH
 //	stats              port counters
+//	support MODEL      what a model can do over each backend, and why not, or
+//	                   over the chosen backend only; needs no switch
 //	syslog             remote logging settings
 //	users              login accounts
 //	vlans              VLANs and their ports
