@@ -576,6 +576,140 @@ func TestCyclePoESleepCtxCancellationAbortsPoll(t *testing.T) {
 	}
 }
 
+// --- a failed cycle must not silently leave PoE off ---------------------------
+
+// flakyPoeClient applies admin SETs to the tables, but the link stays up, so
+// the off phase never completes. It refuses a cancelled ctx as GoSNMPClient
+// does.
+type flakyPoeClient struct {
+	*coherentPoeClient
+	setErr  func(value int) error // fails a SET, which is then not applied
+	loseOff bool                  // applies the off SET but loses its answer
+	afterOn error                 // fails every read after an on SET
+	readErr error
+}
+
+func (c *flakyPoeClient) Set(ctx context.Context, vb SetVarbind) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	on := toIntValue(vb.Value) == 1
+	if c.setErr != nil {
+		if err := c.setErr(toIntValue(vb.Value)); err != nil {
+			return err
+		}
+	}
+	if err := c.coherentPoeClient.Set(ctx, vb); err != nil {
+		return err
+	}
+	if on {
+		c.readErr = c.afterOn
+	} else if c.loseOff {
+		return errors.New("lost answer")
+	}
+	c.tables[IfOperStatus] = []Row{NewIntRow(IfOperStatus+".5", 1)}
+	return nil
+}
+
+func (c *flakyPoeClient) Walk(ctx context.Context, base string) ([]Row, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if c.readErr != nil {
+		return nil, c.readErr
+	}
+	return c.fakeWriteClient.Walk(ctx, base)
+}
+
+func TestPoERearmFailureRestoresPowerOrSaysItIsOff(t *testing.T) {
+	refuseOn := func(value int) error {
+		if value == 1 {
+			return errors.New("on refused")
+		}
+		return nil
+	}
+	for _, tt := range []struct {
+		name     string
+		client   flakyPoeClient
+		adminOff bool // PoE is off before the cycle
+		cancel   bool // cancel ctx during the off phase
+		wantOn   bool
+		want     string
+	}{
+		{name: "off phase times out", wantOn: true, want: "PoE on port 5 is enabled"},
+		{name: "cancelled in the off phase", cancel: true, wantOn: true, want: "PoE on port 5 is enabled"},
+		{name: "answer to the off SET lost", client: flakyPoeClient{loseOff: true}, wantOn: true, want: "PoE on port 5 is enabled"},
+		{name: "on refused", client: flakyPoeClient{setErr: refuseOn}, want: "PoE ON PORT 5 WAS LEFT OFF: turning it back on failed"},
+		{name: "state unreadable", client: flakyPoeClient{afterOn: errors.New("no answer")}, wantOn: true, want: "PoE ON PORT 5 MAY HAVE BEEN LEFT OFF"},
+		{name: "already off before", adminOff: true, want: "was already off before this call"},
+	} {
+		for op, run := range map[string]func(*Writer, context.Context, int, PoeCycleTimeouts, bool) error{
+			"CyclePoE": (*Writer).CyclePoE, "ClearPoEFault": (*Writer).ClearPoEFault,
+		} {
+			t.Run(op+"/"+tt.name, func(t *testing.T) {
+				client := tt.client
+				client.coherentPoeClient = newCoherentPoeClient(poeFullTables(5))
+				if tt.adminOff {
+					client.tables[PethPsePortTable] = []Row{
+						NewIntRow(PethPsePortTable+".3.1.5", 2), NewIntRow(PethPsePortTable+".6.1.5", 1),
+					}
+				}
+				ctx, cancel := context.WithCancel(context.Background())
+				defer cancel()
+				sleep := func(ctx context.Context, _ time.Duration) error {
+					if tt.cancel {
+						cancel()
+					}
+					return ctx.Err()
+				}
+				w, err := NewWriter(&client, mustModel(t, "gsm7252ps"), WithClock(incrementingClock(time.Second), sleep))
+				if err != nil {
+					t.Fatalf("NewWriter: %v", err)
+				}
+				err = run(w, ctx, 5, PoeCycleTimeouts{Off: 3 * time.Second, On: 3 * time.Second}, true)
+				if err == nil || !strings.Contains(err.Error(), tt.want) {
+					t.Errorf("error = %v, want it to contain %q", err, tt.want)
+				}
+				if tt.cancel && !errors.Is(err, context.Canceled) {
+					t.Errorf("error = %v, want context.Canceled", err)
+				}
+				admin := client.tables[PethPsePortTable][0].Value.(int64)
+				if gotOn := admin == 1; gotOn != tt.wantOn {
+					t.Errorf("PoE admin on = %v after the failed cycle, want %v", gotOn, tt.wantOn)
+				}
+			})
+		}
+	}
+}
+
+// TestCyclePoESaysWhenPortStaysOffAfterOnSET: the switch accepts the on SET
+// but the port does not come on.
+func TestCyclePoESaysWhenPortStaysOffAfterOnSET(t *testing.T) {
+	client := newStuckOffPoeClient(poeFullTables(5))
+	w, err := NewWriter(client, mustModel(t, "gsm7252ps"), WithClock(incrementingClock(time.Second), noSleep))
+	if err != nil {
+		t.Fatalf("NewWriter: %v", err)
+	}
+	err = w.CyclePoE(context.Background(), 5, PoeCycleTimeouts{Off: time.Second, On: time.Second}, true)
+	if err == nil || !strings.Contains(err.Error(), "PoE ON PORT 5 WAS LEFT OFF") {
+		t.Errorf("CyclePoE error = %v, want it to say the port was left off", err)
+	}
+}
+
+// TestCyclePoERefusesPortWithoutPoEStatus: with no state to go back to, the
+// port must not be touched.
+func TestCyclePoERefusesPortWithoutPoEStatus(t *testing.T) {
+	client := newCoherentPoeClient(poeFullTables(5))
+	w, err := NewWriter(client, mustModel(t, "gsm7252ps"))
+	if err != nil {
+		t.Fatalf("NewWriter: %v", err)
+	}
+	err = w.CyclePoE(context.Background(), 50, DefaultPoeCycleTimeouts(), true)
+	if !errors.Is(err, model.ErrSNMP) || len(client.sets) != 0 {
+		t.Errorf("CyclePoE(50) error = %v, sets = %v, want model.ErrSNMP and nothing sent", err, client.sets)
+	}
+}
+
 // --- defaultSleep: cover its select branches directly -----------------------
 
 func TestDefaultSleepReturnsCtxErrOnCancelledContext(t *testing.T) {
