@@ -1425,6 +1425,9 @@ func (f *HTTPFace) renderFastpathVlanPage(path string, form map[string]string) (
 // requires submit_flag=8) and this reduces to a plain render -- exactly
 // mirroring Python calling this same function from both do_GET and do_POST.
 func (f *HTTPFace) renderFastpathXUIPage(path string, form map[string]string) (string, bool) {
+	if f.spec.HTMLDialect == webui.HTMLDialectGS110EMX {
+		return "", false // its VLAN page is not an XUI one
+	}
 	pagePath := path
 	if orig, aliased := xuiWriteHTTPPaths(f.spec)[path]; aliased {
 		pagePath = orig
@@ -1671,7 +1674,7 @@ func (f *HTTPFace) renderGS110EMXPage(path string, form map[string]string) strin
 		}
 		return RenderGS110EMXPvid(f.state, f.token, "")
 	case spec.VlanConfigPath:
-		return RenderGS110EMXCf8021q(f.state, f.token)
+		return HandleGS110EMXCf8021q(f.state, f.token, form)
 	case spec.VlanMembershipPath:
 		return HandleGS110EMXVlanMembership(f.state, f.token, form)
 	default:
@@ -1751,9 +1754,9 @@ func (f *HTTPFace) renderStandardPage(path string, form map[string]string) strin
 	spec := f.spec
 	switch path {
 	case spec.DashboardPath:
-		return f.renderDashboard()
+		return renderGS305EPDashboard(f.state)
 	case spec.StatsPath:
-		return f.renderStats()
+		return renderGS305EPStatistics(f.state)
 	case spec.PoEStatusPath:
 		return renderGS305EPPoEStatus(f.state)
 	case spec.PvidPath:
@@ -1771,40 +1774,6 @@ func (f *HTTPFace) renderStandardPage(path string, form map[string]string) strin
 	default:
 		return "<html><body>OK" + hashInput() + "</body></html>"
 	}
-}
-
-func (f *HTTPFace) renderDashboard() string {
-	var b strings.Builder
-	b.WriteString("<html><body>")
-	b.WriteString(hashInput())
-	b.WriteString("<table>")
-	for _, p := range sortedIntKeys(f.state.Ports) {
-		sim := f.state.Ports[p]
-		linkText := "Down"
-		if sim.Link {
-			linkText = fmt.Sprintf("Up %dM", sim.Speed)
-		}
-		adminText := "Disabled"
-		if sim.Admin {
-			adminText = "Enabled"
-		}
-		fmt.Fprintf(&b, `<tr class="portID"><td><input type="checkbox"></td><td>%d</td><td>%s</td><td>%s</td><td>%s</td></tr>`,
-			p, linkText, adminText, sim.Name)
-	}
-	b.WriteString("</table></body></html>")
-	return b.String()
-}
-
-func (f *HTTPFace) renderStats() string {
-	var b strings.Builder
-	b.WriteString("<html><body><table>")
-	for _, p := range sortedIntKeys(f.state.Ports) {
-		sim := f.state.Ports[p]
-		fmt.Fprintf(&b, `<tr class="portID"><td>%d</td><td>%d</td><td>%d</td><td>%d</td></tr>`,
-			p, u64OrZero(sim.RxOctets), u64OrZero(sim.TxOctets), u64OrZero(sim.RxErrors))
-	}
-	b.WriteString("</table></body></html>")
-	return b.String()
 }
 
 func (f *HTTPFace) renderPvid() string {

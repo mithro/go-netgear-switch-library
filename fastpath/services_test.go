@@ -325,6 +325,39 @@ func TestTheLastWayInIsWhatTheSwitchSaysItIs(t *testing.T) {
 	}
 }
 
+// The service that the session goes over did let somebody in, whatever the page says.
+func TestTheServiceInUseIsAWayIn(t *testing.T) {
+	const http, telnet, ssh = "show ip http", "show telnetcon", "show ip ssh"
+	for _, tc := range []struct {
+		left          model.Service // the only other service that is on
+		carrier       model.Backend
+		command, line string
+		refused       bool
+	}{
+		{"ssh", model.BackendSSH, ssh, "Keys Present: ..... None", false},
+		{"ssh", model.BackendSSH, ssh, "Keys Present: ..... Perhaps", false},
+		{"ssh", model.BackendSSH, ssh, "Max SSH Sessions Allowed: ..... 0", false},
+		{"ssh", model.BackendTelnet, ssh, "Keys Present: ..... None", true},
+		{"ssh", "", ssh, "Keys Present: ..... None", true},
+		{"telnet", model.BackendTelnet, telnet, "Maximum Number of Remote Connection Sessions..... 0", false},
+		{"telnet", model.BackendTelnet, telnet, "Allow New Telnet Sessions..... No", true},
+		{"https", model.BackendSSH, http, "Certificate Present..... False", true},
+	} {
+		logins := "Yes"
+		if strings.HasPrefix(tc.line, "Allow New Telnet") {
+			logins = "" // the line is in tc
+		}
+		sess := &serviceSwitch{carrier: tc.carrier, on: servicesOn("http", tc.left), logins: logins, lines: map[string]string{tc.command: "\n" + tc.line}}
+		got, err := mustNewWriter(t, sess, mustGetModel(t, "m4300-24x")).SetService(context.Background(), "http", false, false)
+		if errors.Is(err, model.ErrLockOut) != tc.refused || !tc.refused && err != nil {
+			t.Errorf("%s over %q: %v, want refused %v", tc.line, tc.carrier, err, tc.refused)
+		}
+		if text := strings.Join(got.Warnings, "\n"); strings.Contains(text, "lets nobody in") || strings.Contains(text, "not known:") {
+			t.Errorf("%s over %q: warnings:\n%s", tc.line, tc.carrier, text)
+		}
+	}
+}
+
 func TestTurningOnQuotesWhatTheSwitchHas(t *testing.T) {
 	for _, tc := range []struct {
 		service       model.Service

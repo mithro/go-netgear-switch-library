@@ -25,6 +25,7 @@ import (
 	"github.com/mithro/go-netgear-switch-library/fastpath"
 	"github.com/mithro/go-netgear-switch-library/model"
 	"github.com/mithro/go-netgear-switch-library/snmp"
+	"github.com/mithro/go-netgear-switch-library/webui"
 )
 
 // Write holds the options of one write. The zero value respects protected ports
@@ -155,7 +156,13 @@ func (s *Switch) SetVlanMembership(ctx context.Context, vlanID, port int, mode V
 // SNMP, NSDP and the command line serve it, and so does the web UI of the
 // GS728TPP, GS305EP, GS105PE and GSM7252PS. On the GS728TPP the default backend, SNMP,
 // cannot create a VLAN; use [BackendHTTP].
+//
+// The web UI of the GS110EMX is refused before anything is sent: the library can
+// write its page, but that was never tried on a real switch. Use NSDP, the default.
 func (s *Switch) CreateVlan(ctx context.Context, vlanID int, name string, o Write) error {
+	if err := s.refuseUnverifiedVLANWrite("create_vlan", o.Backend); err != nil {
+		return err
+	}
 	return s.writeVia(ctx, o.Backend, func(w BackendWriter) error {
 		return w.CreateVlan(ctx, vlanID, name)
 	})
@@ -174,6 +181,9 @@ func (s *Switch) CreateVlan(ctx context.Context, vlanID int, name string, o Writ
 //
 // On the web UI of the GSM7252PS a delete takes some 8 to 18 s.
 func (s *Switch) DeleteVlan(ctx context.Context, vlanID int, o Write) error {
+	if err := s.refuseUnverifiedVLANWrite("delete_vlan", o.Backend); err != nil {
+		return err
+	}
 	if err := s.guardVLANDeleteMembers(ctx, vlanID, o.Force, o.Backend); err != nil {
 		return err
 	}
@@ -199,6 +209,26 @@ func readOptsForBackend(b *model.Backend) []ReadOption {
 // can read just one instead. It returns nil if there is no such VLAN.
 type vlanReader interface {
 	GetVLAN(ctx context.Context, vlan int) (*model.VLANInfo, error)
+}
+
+// refuseUnverifiedVLANWrite refuses op, "create_vlan" or "delete_vlan", over a web UI
+// on which it was never run; see [webui.VLANWriteUnverified].
+func (s *Switch) refuseUnverifiedVLANWrite(op string, backend *model.Backend) error {
+	if backend == nil {
+		backend = s.backend
+	}
+	chosen, err := resolveBackend(s.model, backend, backendPreference)
+	if err != nil || chosen != model.BackendHTTP {
+		return err
+	}
+	spec, err := webui.HTTPSpec(s.model)
+	if err != nil {
+		return err
+	}
+	if reason := webui.VLANWriteUnverified(spec, op); reason != "" {
+		return s.cannotServe(chosen, backend, fmt.Errorf("%s: %w", reason, model.ErrUnsupportedCapability))
+	}
+	return nil
 }
 
 // getVLAN returns one VLAN, or nil if the switch does not have it.

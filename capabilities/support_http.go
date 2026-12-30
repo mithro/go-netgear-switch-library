@@ -88,6 +88,9 @@ func httpSupport(m *model.SwitchModel, spec *webui.HTTPModelSpec, op Operation) 
 		if reason := webui.VLANWriteRefusal(spec, op.Name); reason != "" {
 			return SupportUnsupported, reason
 		}
+		if reason := webui.VLANWriteUnverified(spec, op.Name); reason != "" {
+			return SupportUnverified, reason
+		}
 	}
 	if op.Name == "set_pvid" {
 		if reason := webui.PVIDWriteRefusal(spec); reason != "" {

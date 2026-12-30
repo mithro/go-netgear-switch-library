@@ -22,18 +22,20 @@ func gs305epMarks(html string) map[string]bool {
 }
 
 // The fake has nothing in its pages that the captured ones do not have.
-func TestGS305EPPoEPagesLookLikeTheCaptures(t *testing.T) {
+func TestGS305EPPagesLookLikeTheCaptures(t *testing.T) {
 	st := SeedGS305EP()
 	for file, page := range map[string]string{
-		"gs305ep_getPoePortStatus.html": renderGS305EPPoEStatus(st),
-		"gs305ep_PoEPortConfig.html":    renderGS305EPPoEConfig(st),
+		"ntgrrc/gs305ep_getPoePortStatus.html":        renderGS305EPPoEStatus(st),
+		"ntgrrc/gs305ep_PoEPortConfig.html":           renderGS305EPPoEConfig(st),
+		"py-netgear-plus/gs308ep_dashboard.html":      renderGS305EPDashboard(st),
+		"py-netgear-plus/gs308ep_portStatistics.html": renderGS305EPStatistics(st),
 	} {
-		capture, err := os.ReadFile("../webui/testdata/http/ntgrrc/" + file)
+		capture, err := os.ReadFile("../webui/testdata/http/" + file)
 		if err != nil {
 			t.Fatal(err)
 		}
 		captured, marks := gs305epMarks(string(capture)), gs305epMarks(page)
-		if len(marks) < 10 {
+		if len(marks) < 5 {
 			t.Errorf("%s: only %d marks in the fake's page", file, len(marks))
 		}
 		for _, mark := range slices.Sorted(maps.Keys(marks)) {
@@ -90,5 +92,16 @@ func TestGS305EPPoERefusals(t *testing.T) {
 		if !maps.Equal(st.PoeConfig, SeedGS305EP().PoeConfig) || !st.Poe[2].Admin {
 			t.Errorf("%s: the port changed", name)
 		}
+	}
+}
+
+// A name is free text, and may have the characters that mean something in HTML.
+func TestGS305EPPortNameIsEscaped(t *testing.T) {
+	state := SeedGS305EP()
+	const name = `a "b" & <c>`
+	state.Ports[1].Name = name
+	ports, err := webui.ParsePortStatus(renderGS305EPDashboard(state))
+	if err != nil || ports[0].Name == nil || *ports[0].Name != name {
+		t.Errorf("port 1 = %+v, %v, want the name %s", ports, err, name)
 	}
 }

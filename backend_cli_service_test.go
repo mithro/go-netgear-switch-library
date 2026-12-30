@@ -136,14 +136,15 @@ func TestCLIWrite_ThatOnlyReadChangedNothing(t *testing.T) {
 		for _, how := range []string{"cancelled", "session lost"} {
 			for _, reading := range []bool{true, false} {
 				sw, opened := switchWithMortalSessions(t)
+				// An earlier write that did change something does not count.
+				if _, err := sw.SetService(context.Background(), ServiceTelnet, false, Write{Force: true}); err != nil {
+					t.Fatal(err)
+				}
 				ctx, cancel := context.WithCancel(context.Background())
-				open := sw.openCLISession
-				sw.openCLISession = func(ctx context.Context, sw *Switch, kind cliTransportKind) (fastpath.Session, error) {
-					s, err := open(ctx, sw, kind)
-					m := (*opened)[len(*opened)-1]
+				fail := func(m *mortalSession) {
 					m.during = func(c string) {
-						if strings.HasPrefix(c, "show ") != reading {
-							return
+						if strings.HasPrefix(c, "terminal ") || strings.HasPrefix(c, "show ") != reading {
+							return // the first only tests the session
 						}
 						if how == "cancelled" {
 							cancel()
@@ -151,6 +152,12 @@ func TestCLIWrite_ThatOnlyReadChangedNothing(t *testing.T) {
 							m.dead = true
 						}
 					}
+				}
+				fail((*opened)[0])
+				open := sw.openCLISession
+				sw.openCLISession = func(ctx context.Context, sw *Switch, kind cliTransportKind) (fastpath.Session, error) {
+					s, err := open(ctx, sw, kind)
+					fail((*opened)[len(*opened)-1])
 					return s, err
 				}
 				err := write(ctx, sw)

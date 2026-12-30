@@ -127,6 +127,17 @@ type serviceStates struct {
 	entries map[model.Service][]entry
 }
 
+// letIn notes that this session goes over service, so that somebody did get in,
+// whatever the host keys or the number of sessions are said to be. Whether telnet
+// takes new logins is another question.
+func (s serviceStates) letIn(service model.Service) {
+	for i, e := range s.entries[service] {
+		if e.label != telnetLoginsLabel {
+			s.entries[service][i].closed, s.entries[service][i].unclear = false, false
+		}
+	}
+}
+
 // closed returns the line that says that nobody gets in over service.
 func (s serviceStates) closed(service model.Service) (entry, bool) {
 	for _, e := range s.entries[service] {
@@ -283,8 +294,10 @@ func (s serviceStates) offAfter(service model.Service) string {
 //     see [CarriedBy]. Over a serial console neither SSH nor telnet is in use.
 //   - No other of the four would be left on. One that is on does not count if the
 //     same pages say that nobody gets in: no sessions allowed, no certificate, no
-//     host keys, or no new telnet logins. If they do not say, it counts. Whether a
-//     firewall, an access list or a password keeps you out is not known.
+//     host keys, or no new telnet logins. If they do not say, it counts. The one
+//     that this session goes over counts too, unless it is telnet without new
+//     logins. Whether a firewall, an access list or a password keeps you out is not
+//     known.
 //
 // The check and the command are two steps. Two callers that each turn off the other
 // one's service at the same time can so close every way in without force. Nothing

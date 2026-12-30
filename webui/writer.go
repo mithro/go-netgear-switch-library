@@ -882,7 +882,7 @@ func (w *Writer) requireVlanExists(ctx context.Context, vlan int) error {
 		}
 	}
 	sort.Ints(known)
-	return errUnexpectedPage("VLAN %d does not exist (known: %v)", vlan, known)
+	return &vlanError{errUnexpectedPage("VLAN %d does not exist (known: %v)", vlan, known)}
 }
 
 // pvidWriteMissing is what is still needed before SetPVID can be written for
@@ -1307,9 +1307,15 @@ func (w *Writer) readFastpathMembership(ctx context.Context, vlan int, getPath, 
 	return page2, nil
 }
 
-// CreateVlan creates a VLAN. Supported by gs305ep, gs105pe, gs728tpp and
-// gsm7252ps; for the others [VLANWriteRefusal] gives the reason. name is used by
+// CreateVlan creates a VLAN. Supported by gs305ep, gs105pe, gs728tpp, gsm7252ps and
+// gs110emx; for the others [VLANWriteRefusal] gives the reason. name is used by
 // the gs728tpp and gsm7252ps only, since the Plus models have no field for it.
+//
+// On the gs110emx this was NEVER RUN ON A REAL SWITCH, and this package does not hold
+// it back; see [VLANWriteUnverified]. The page also turns 802.1Q VLANs on and off,
+// which erases every VLAN, and that setting has to be sent with each request. The
+// writer sends nothing unless they are on, and reports any other change to the VLANs
+// afterwards. If somebody turns them off at that moment, everything may be erased.
 //
 // The gsm7252ps takes the numbers 1 to 4093 and names of up to 32 letters,
 // digits, dashes, spaces and underscores; anything else gives an error wrapping
@@ -1324,6 +1330,9 @@ func (w *Writer) CreateVlan(ctx context.Context, vlanID int, name string) error 
 	}
 	if isGoAheadDialect(w.spec) {
 		return w.goaheadCreateVlan(ctx, vlanID, name)
+	}
+	if isGS110EMXDialect(w.spec) {
+		return w.writeEMXVlan(ctx, vlanID, true)
 	}
 	if w.spec.VlanRowsPath != "" {
 		return w.xuiCreateVlan(ctx, vlanID, name)
@@ -1375,6 +1384,12 @@ func (w *Writer) CreateVlan(ctx context.Context, vlanID int, name string) error 
 // the VLAN by its place in the table as well as by its number. If the table changes
 // just before, another VLAN may be deleted; the error then names it. Deleting a VLAN
 // that has ports was not tried on a real switch.
+//
+// The gs110emx does not delete VLAN 1, nor a VLAN that is a port's PVID. As with
+// [Writer.CreateVlan], this was never run on a real switch, and the request also
+// carries the setting that turns 802.1Q VLANs on and off, a change of which erases
+// every VLAN. Nothing is sent unless they are on; if somebody turns them off at that
+// moment, everything may be erased.
 func (w *Writer) DeleteVlan(ctx context.Context, vlanID int, force bool) error {
 	_ = force
 	if err := model.CheckVLANID(vlanID, model.ErrHTTP); err != nil {
@@ -1382,6 +1397,9 @@ func (w *Writer) DeleteVlan(ctx context.Context, vlanID int, force bool) error {
 	}
 	if isGoAheadDialect(w.spec) {
 		return w.goaheadDeleteVlan(ctx, vlanID)
+	}
+	if isGS110EMXDialect(w.spec) {
+		return w.writeEMXVlan(ctx, vlanID, false)
 	}
 	if w.spec.VlanRowsPath != "" {
 		return w.xuiDeleteVlan(ctx, vlanID)
@@ -1399,7 +1417,11 @@ func (w *Writer) DeleteVlan(ctx context.Context, vlanID int, force bool) error {
 	}
 	idx, ok := vlanCheckboxIndex(page, vlanID)
 	if !ok {
-		return errUnexpectedPage("VLAN %d not present to delete", vlanID)
+		missing := errUnexpectedPage("VLAN %d not present to delete", vlanID)
+		if ids, err := parseVlanIDs(w.spec, page); err != nil || len(ids) == 0 {
+			return missing // not a page with VLANs at all
+		}
+		return &vlanError{missing}
 	}
 	csrf, err := requireCSRF(w.spec, page)
 	if err != nil {
@@ -1553,17 +1575,15 @@ func (w *Writer) Reboot(ctx context.Context, force bool) error {
 	if err != nil {
 		return fmt.Errorf(notRebooted, err)
 	}
-	reply, err := w.session.PostForm(ctx, rebootPath, RebootForm(csrf))
+	form := RebootForm(csrf)
+	reply, err := w.session.PostForm(ctx, rebootPath, form)
 	if err == nil && isLoginPage(w.spec, reply) {
 		err = errLoginReply("reboot")
 	}
 	if err != nil {
 		return fmt.Errorf("reboot: it is not known whether the switch took the request, so it may be rebooting: %w", err)
 	}
-	if r := []rune(reply); len(r) > 300 {
-		reply = string(r[:300])
-	}
-	return errUnexpectedPage("reboot: the request was sent, but it is not known whether the switch took it, so it may be rebooting: no reply to a reboot was ever captured from this model to compare with; the switch answered %q", reply)
+	return errUnexpectedPage("reboot: the request was sent, but it is not known whether the switch took it, so it may be rebooting: no reply to a reboot was ever captured from this model to compare with; the switch answered %s", w.quoteReply(reply, form))
 }
 
 // SetPortEnabled enables or disables port. All models except gs305ep and

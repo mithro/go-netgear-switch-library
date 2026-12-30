@@ -12,14 +12,17 @@ type pendingRead struct {
 	pythonError string // Python's library reading this fake
 }
 
+const (
+	gs305epPages = "support for the GS305EP's captured pages (no pull request yet)"
+	noPortRow    = `expected <tr class="portID"> rows, found none`
+)
+
 // pendingInPython is keyed "model/backend/operation". Once the fix is in
 // PYTHON_COMMIT the suites fail until the entry is removed.
 var pendingInPython = map[string]pendingRead{
-	"gs305ep/http/get_poe": {
-		pr:          "support for the GS305EP's captured PoE pages (no pull request yet)",
-		goError:     "no PoE port (list item of class poePortStatusListItem)",
-		pythonError: `expected <tr class="portID"> rows, found none`,
-	},
+	"gs305ep/http/get_ports": {pr: gs305epPages, goError: "dashboard.cgi: no port", pythonError: noPortRow},
+	"gs305ep/http/get_stats": {pr: gs305epPages, goError: "portStatistics.cgi: no port", pythonError: noPortRow},
+	"gs305ep/http/get_poe":   {pr: gs305epPages, goError: "getPoePortStatus.cgi: no port", pythonError: noPortRow},
 }
 
 // notInPythonFake are the reads whose command Python's fake does not have, with

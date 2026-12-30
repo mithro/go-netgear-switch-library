@@ -105,3 +105,51 @@ func TestSessionLostAtEachRequest(t *testing.T) {
 		}
 	}
 }
+
+// Whatever a read reports as a lost session is one that the client gives up, on
+// every model: the next call logs in again.
+func TestReadThatReportsALostSessionEndsIt(t *testing.T) {
+	ctx := context.Background()
+	captured := readFixture(t, "py-netgear-plus/gs308ep_unauthenticated.html")
+	pages := map[string]string{
+		"captured":      captured,
+		"single quotes": strings.ReplaceAll(captured, `"`, "'"),
+		"words only":    "<html>Please Redirect To Login page</html>",
+		"bounce":        `<html><body onLoad="RedirectToLoginPage()"></body></html>`,
+	}
+	for key, spec := range webui.HTTPSpecs {
+		for name, page := range pages {
+			vsw, err := virtual.NewVirtualSwitch(key)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, addr := startFace(t, key, vsw.State)
+			lost, logins := false, 0
+			client := webui.NewHTTPClient(addr, "password", spec, webui.WithTransport(roundTripFunc(func(r *http.Request) (*http.Response, error) {
+				if r.URL.Path == spec.LoginPath || r.URL.Path == spec.LoginPostPath || r.URL.Query().Get("action") == "login" {
+					lost = false
+					logins++
+				}
+				if !lost {
+					r = r.Clone(ctx)
+					r.URL.Scheme = "http" // the m4300-16x has HTTPS, and its fake here has not
+					return http.DefaultTransport.RoundTrip(r)
+				}
+				return &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(page)), Request: r}, nil
+			})))
+			path := spec.DashboardPath
+			if _, err := client.GetPage(ctx, path); err != nil {
+				t.Errorf("%s: %v", key, err)
+				continue
+			}
+			lost = true
+			before := logins
+			if _, err := client.GetPage(ctx, path); !errors.Is(err, model.ErrHTTPAuth) || logins != before {
+				t.Errorf("%s, %s: err = %v after %d requests to log in, want ErrHTTPAuth and none", key, name, err, logins-before)
+			}
+			if _, err := client.GetPage(ctx, path); err != nil {
+				t.Errorf("%s, %s: the next call: %v", key, name, err)
+			}
+		}
+	}
+}

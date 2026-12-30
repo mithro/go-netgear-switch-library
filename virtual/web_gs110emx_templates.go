@@ -637,7 +637,7 @@ function saveSelectedVLANs(tblid)
 </head>
 <body onload="selectObj();initTableCss();initRadioCtrlPage('advacedVlan'); initErrMsg('802.1Q');"> 
 <form method="post" action="/iss/specific/Cf8021q.html">
-<input type="hidden" name="Gambit" value="GAMBITTOKEN">
+<input type="hidden" name="Gambit" value="__GAMBIT__">
 <table class="detailsAreaContainer"> 
   <tr>
     <td>
@@ -648,7 +648,7 @@ function saveSelectedVLANs(tblid)
 		<tr>
 		  <td class="paddingTableBody" colspan="2">
 		    <table class="tableStyle" style="width:745px;">
-		      <tr data-select-value="Enable"> 
+		      <tr data-select-value="__STATUS__"> 
 				 <td class="def firstCol" nowrap=""  style="width:50%">Advanced 802.1Q VLAN</td> 
 				 <td class='def firstCol' nowrap=''><input class="radioStyle" type='radio' value='Disable' name='status' disabled /><span>Disable</span></td> 
 				 <td class='def firstCol' nowrap=''><input class="radioStyle" type='radio' value='Enable' name='status' disabled /><span>Enable</span></td> 
@@ -683,15 +683,17 @@ function saveSelectedVLANs(tblid)
  				 <td class="def_TH">Port Members</td> 
 		       </tr>
 		       
-		       `
-
-	gs110emxCf8021qRow = `<tr class="vlanID tableTr">
-<td class="def firstCol"><input type="checkbox" name="checkbox"></td>
-<td class="def">__VID__</td>
-<td class="def">__MEMBERS__</td>
 `
 
-	gs110emxCf8021qSuffix = `</table>
+	gs110emxCf8021qRow = `		       <tr class="vlanID tableTr">
+		         <td class="def firstCol"><input type="checkbox" name="checkbox" value="" onclick="checkOnclick('vlanID');saveSelectedVLANs('tbl1');" /></td>
+		         <td class="def">__VID__</td>
+		         <td class="def">__MEMBERS__</td>
+		       </tr>
+		       
+`
+
+	gs110emxCf8021qSuffix = `		     </table>
 		   </td>
 		 </tr>
       </table>
@@ -699,7 +701,7 @@ function saveSelectedVLANs(tblid)
   </tr>
 </table>
 <input type="hidden" name="selectedVLANs" id="selectedVLANs" size="2700" maxlength="2699" value="">
-<input type="hidden" name="errMsg" id="errMsg" value="" disabled>
+<input type="hidden" name="errMsg" id="errMsg" value="__ERRMSG__" disabled>
 <input type="hidden" name="ACTION" value="">
 </form>
 <script> 
