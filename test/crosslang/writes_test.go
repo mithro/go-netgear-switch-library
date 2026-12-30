@@ -28,10 +28,11 @@ func eachModelBackend(t *testing.T, fn func(t *testing.T, m *model.SwitchModel, 
 	}
 }
 
-// wholeRun reports whether no -run or -skip narrows the tests, so that checks on
-// the set of cases that ran mean something.
+// wholeRun reports whether a test that runs at all runs all its cases, so that
+// checks on the set of them mean something: neither -run nor -skip has a pattern
+// for subtests.
 func wholeRun() bool {
-	return flag.Lookup("test.run").Value.String() == "" && flag.Lookup("test.skip").Value.String() == ""
+	return !strings.Contains(flag.Lookup("test.run").Value.String()+flag.Lookup("test.skip").Value.String(), "/")
 }
 
 // facadeChoosesTransport are the operations that take no backend: with both SSH

@@ -301,8 +301,8 @@ var nsdpTurn sync.Mutex
 // against the same Go fake, and compares the answers, and for writes the state
 // the fake is left in.
 func TestMCPResults(t *testing.T) {
-	pool := make(chan mcpServers, maxWorkers)
-	for range maxWorkers {
+	pool := make(chan mcpServers, maxWorkers())
+	for range maxWorkers() {
 		pool <- startMCPServers(t, true)
 	}
 	waited := map[string]bool{}

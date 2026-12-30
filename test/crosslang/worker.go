@@ -5,18 +5,26 @@ package crosslang
 import (
 	"bufio"
 	"encoding/json"
+	"flag"
 	"fmt"
 	"io"
 	"os"
 	"os/exec"
+	"strconv"
 	"sync"
 	"testing"
 	"time"
 )
 
-// maxWorkers bounds how many cases run at once: each holds one Python worker,
-// and the machine is shared.
-const maxWorkers = 3
+// maxWorkers is how many cases may run at once, each with a Python worker of its
+// own: go test's -parallel, by default the number of processors.
+func maxWorkers() int {
+	n, err := strconv.Atoi(flag.Lookup("test.parallel").Value.String())
+	if err != nil {
+		panic(err)
+	}
+	return n
+}
 
 const workerScript = "../../crosstest/python/worker.py"
 
@@ -39,7 +47,7 @@ type workerPool struct {
 	idle  []*worker
 }
 
-var workers = &workerPool{slots: make(chan struct{}, maxWorkers)}
+var workers *workerPool // set by TestMain, once the flags are parsed
 
 func startWorker() (*worker, error) {
 	python, err := pythonBin("python3")

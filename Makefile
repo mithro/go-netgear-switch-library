@@ -33,8 +33,9 @@ python-reference:
 
 # crosslang runs each library, CLI and MCP server against the other's, or
 # against the same fake switch, in a network namespace with nothing outside it.
-# Every odd argument on every model: NGSW_CROSSLANG_ALL=1. It is behind a
+# Every odd argument on every model: NGSW_CROSSLANG_ALL=1. Only some tests, or
+# fewer at once: CROSSLANG_FLAGS="-run ^TestWrites -parallel 2". It is behind a
 # build tag because it needs the Python library: run python-reference first, or
 # set NGSW_PYTHON_BIN to the bin directory of another installed checkout.
 crosslang:
-	$(JAIL) go test -tags crosslang ./test/crosslang/...
+	$(JAIL) go test -tags crosslang $(CROSSLANG_FLAGS) ./test/crosslang/...

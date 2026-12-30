@@ -27,7 +27,17 @@ jobs:
       - run: go test -race -coverprofile=coverage.out ./...
       - run: go run ./scripts/coveragegate -profile coverage.out -min 90
   # Each library against the other's fake switches, at the pinned Python commit.
+  # The two halves take about as long as each other.
   crosslang:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - part: writes
+            flags: -run ^TestWrites
+          - part: everything else
+            flags: -skip ^TestWrites
+    name: crosslang (${{ matrix.part }})
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -38,6 +48,7 @@ jobs:
       - uses: astral-sh/setup-uv@v6
       - run: sudo apt-get update && sudo apt-get install -y snmp
       - run: make python-reference
-      # The tests run in a network namespace of their own.
-      - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-      - run: make crosslang JAIL=
+      # The tests run in a network namespace of their own, and fail without one.
+      # -e: a system without this setting may not need it.
+      - run: sudo sysctl -e -w kernel.apparmor_restrict_unprivileged_userns=0
+      - run: make crosslang JAIL= CROSSLANG_FLAGS="${{ matrix.flags }}"

@@ -4,6 +4,7 @@ package crosslang
 
 import (
 	"errors"
+	"flag"
 	"fmt"
 	"net"
 	"os"
@@ -24,6 +25,9 @@ import (
 const (
 	insideEnvVar = "NGSW_CROSSLANG_INSIDE"
 	binDirEnvVar = "NGSW_CROSSLANG_BIN"
+
+	// Ubuntu lets anyone make the namespace but gives no rights in it.
+	namespaceHint = "Ubuntu needs `sysctl -w kernel.apparmor_restrict_unprivileged_userns=0`"
 )
 
 func TestMain(m *testing.M) {
@@ -31,9 +35,11 @@ func TestMain(m *testing.M) {
 		os.Exit(runInNamespace())
 	}
 	if err := loopbackUp(); err != nil {
-		fmt.Fprintln(os.Stderr, "crosslang: bringing up the loopback interface:", err)
+		fmt.Fprintf(os.Stderr, "crosslang: no use of the network namespace (%s): bringing up its loopback interface: %v\n", namespaceHint, err)
 		os.Exit(1)
 	}
+	flag.Parse()
+	workers = &workerPool{slots: make(chan struct{}, maxWorkers())}
 	code := m.Run()
 	workers.close()
 	os.Exit(code)
@@ -78,8 +84,7 @@ func runInNamespace() int {
 	case errors.As(err, &exit):
 		return max(exit.ExitCode(), 1)
 	}
-	return fail("starting in a network namespace (Ubuntu needs "+
-		"`sysctl -w kernel.apparmor_restrict_unprivileged_userns=0`)", err)
+	return fail("cannot start in a network namespace ("+namespaceHint+")", err)
 }
 
 func loopbackUp() error {
