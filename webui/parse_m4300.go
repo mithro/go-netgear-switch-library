@@ -351,8 +351,8 @@ var m4300MacTotalRE = regexp.MustCompile(`NAME=v_1_1_1 VALUE="(\d+)"`)
 // GROUNDED in m4300_addresstable.html. Two real-hardware traps avoided:
 //
 //  1. The Intf cell is not always physical -- "lag 1"/"vlan 1"/the "0/15/1"
-//     service port all appear and are SKIPPED (only a fullmatch on
-//     unit/slot/port yields a port).
+//     service port all appear and are SKIPPED (only unit/0/port yields a
+//     port; the service port is slot 15).
 //  2. This page is PAGINATED: the true FDB size lives in a page-level
 //     scalar (NAME=v_1_1_1), separate from the rendered rows. If it exceeds
 //     the rendered row count, this returns an error naming SNMP as the
@@ -374,8 +374,8 @@ func ParseM4300Macs(htmlStr string) ([]model.MacEntry, error) {
 			continue
 		}
 		iface := fastpathIfaceFullMatch(strings.TrimSpace(r["SwitchingmacAddrGroup_Intf"]))
-		if iface == nil {
-			continue // lag N / vlan N / service port: no physical port
+		if iface == nil || iface[2] != "0" {
+			continue // lag N / vlan N / the 0/15/1 service port: no physical port
 		}
 		port, err := strconv.Atoi(iface[3])
 		if err != nil {
