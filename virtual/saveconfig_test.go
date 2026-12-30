@@ -509,6 +509,32 @@ func TestUnsavedCountsEveryProtocol(t *testing.T) {
 	}
 }
 
+// A change that is undone leaves nothing to save, whichever way it was undone.
+func TestUndoneChangeIsNotUnsaved(t *testing.T) {
+	const port = 5 // in no VLAN 4, and without its untagged bit
+	st := savedState("gsm7252ps")
+	face, _ := newTestCliFace(t, "gsm7252ps", st)
+	if st.Vlans[4].Untagged[port] || st.Vlans[4].Member[port] {
+		t.Fatal("port 5 is in VLAN 4")
+	}
+	cliRun(t, face, "configure", "interface 1/0/5", "vlan participation include 4", "end")
+	if !st.Unsaved() {
+		t.Error("the membership left nothing unsaved")
+	}
+	cliRun(t, face, "configure", "interface 1/0/5", "vlan participation exclude 4", "end")
+	if !st.Vlans[4].Untagged[port] {
+		t.Error("excluding the port cleared its untagged bit")
+	}
+	if st.Unsaved() {
+		t.Error("the membership is still unsaved after it was undone")
+	}
+	st.Vlans[4].Member[port] = false
+	st.Syslog.Collectors = append([]SyslogCollectorSim{}, st.Syslog.Collectors...)
+	if st.Unsaved() {
+		t.Error("false and a missing entry count as different")
+	}
+}
+
 // The slow SNMP save must not finish by storing what it saw before the CLI
 // saved something newer.
 func TestWriteMemoryDuringAnSNMPSave(t *testing.T) {

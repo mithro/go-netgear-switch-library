@@ -1,6 +1,7 @@
 package virtual
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"strconv"
@@ -75,8 +76,8 @@ func (c *SaveConfigSim) now() time.Time {
 	return time.Now()
 }
 
-// start handles an accepted enable(1) that is to save running. If a save is still in flight it starts
-// over, so the status reads its old value again for InProcessDelay. That is an
+// start handles an accepted enable(1) that is to save running. If a save is
+// still in flight it starts over, so the status reads its old value again for InProcessDelay. That is an
 // assumption: nobody has sent a real switch a second request during a save.
 func (c *SaveConfigSim) start(running string) {
 	c.Requests++
@@ -112,7 +113,8 @@ func (c *SaveConfigSim) StatusNow() model.SaveConfigStatus {
 }
 
 // runningConfig is the configuration a save would store, as text that is equal
-// for equal configurations. Measured values such as the link are left out.
+// for equal configurations: a value that was changed and changed back leaves no
+// trace. Measured values such as the link are left out.
 func (s *State) runningConfig() string {
 	if isSwitchportModel(s.mustModel()) {
 		// Written out, so that a default filled in later is not a change.
@@ -122,22 +124,54 @@ func (s *State) runningConfig() string {
 	}
 	type portConfig struct {
 		Admin, FlowControl                                  bool
-		Description                                         *string
+		Mode                                                int
+		Description                                         string
 		Speed, AutonegAdmin, SpeedAdmin, GoAheadDuplexAdmin string
 	}
 	ports := map[int]portConfig{}
 	for port, p := range s.Ports {
-		ports[port] = portConfig{p.Admin, p.FlowControl, p.Description,
+		description := "" // clearing one leaves nil on some protocols
+		if p.Description != nil {
+			description = *p.Description
+		}
+		ports[port] = portConfig{p.Admin, p.FlowControl, s.switchportMode(port), description,
 			p.physicalMode(), p.autonegAdmin(), p.speedAdmin(), p.duplexAdminMode()}
 	}
 	poe := map[int]bool{}
 	for port, p := range s.Poe {
 		poe[port] = p.Admin
 	}
+	type vlanConfig struct {
+		Name                             string
+		Member, Untagged, ConfiguredOnly []int
+	}
+	vlans := map[int]vlanConfig{}
+	for vid, v := range s.Vlans {
+		// The untagged bit of a port outside the VLAN is left out: excluding a
+		// port keeps it (see setPortVlan), and it means nothing there.
+		in, untagged := v.Configured(), map[int]bool{}
+		for port := range in {
+			untagged[port] = v.Untagged[port]
+		}
+		vlans[vid] = vlanConfig{v.Name, sliceFromPortSet(v.Member), sliceFromPortSet(untagged), sliceFromPortSet(v.ConfiguredOnly)}
+	}
+	allowed := map[int][]byte{}
+	for port, bitmap := range s.SwitchportAllowedVlans {
+		allowed[port] = bytes.TrimRight(bitmap, "\x00") // a SET may be shorter
+	}
+	generalLists := func(lists map[int]map[int]bool) map[int][]int {
+		out := map[int][]int{}
+		for port, vlans := range lists {
+			out[port] = sliceFromPortSet(vlans)
+		}
+		return out
+	}
+	syslog := s.Syslog
+	syslog.Collectors = append([]SyslogCollectorSim{}, syslog.Collectors...) // nil and empty are the same
 	text, err := json.Marshal([]any{
-		ports, poe, s.Vlans, s.Pvids, s.Hostname, s.Mgmt, s.Syslog, s.Users, s.Services,
-		s.SwitchportMode, s.SwitchportAccessVlan, s.SwitchportNativeVlan, s.SwitchportAllowedVlans,
-		s.SwitchportGeneralUntagged, s.SwitchportGeneralTagged,
+		ports, poe, vlans, s.Pvids, s.Hostname, s.Mgmt, syslog, s.Users, s.Services,
+		s.SwitchportAccessVlan, s.SwitchportNativeVlan, allowed,
+		generalLists(s.SwitchportGeneralUntagged), generalLists(s.SwitchportGeneralTagged),
 	})
 	if err != nil {
 		panic(fmt.Errorf("virtual: the configuration does not encode: %w", err)) // only a bug can do this
