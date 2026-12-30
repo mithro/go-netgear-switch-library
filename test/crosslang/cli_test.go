@@ -5,11 +5,14 @@ package crosslang
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -19,8 +22,8 @@ import (
 )
 
 // Both command lines must print the same bytes and leave with the same exit
-// code. What they print on stderr is not compared: errors are worded by each
-// library (docs/cross-language-divergences.md, slice 02 entry 5).
+// code. Of stderr only whether there is any is compared: errors are worded by
+// each library (docs/cross-language-divergences.md, slice 02 entry 5).
 
 type cliResult struct {
 	Exit   int    `json:"exit"`
@@ -60,19 +63,47 @@ func runPythonCLI(t *testing.T, w *worker, stdin string, argv []string) cliResul
 	return out
 }
 
+// cliDescribes is how compareCLI shows two different outcomes of a library.
+func cliDescribes(goOutcome, pyOutcome string) parts {
+	exit := func(outcome string) int {
+		switch outcome {
+		case ok:
+			return 0
+		case unverified:
+			return 3
+		}
+		return 1
+	}
+	g, p := exit(goOutcome), exit(pyOutcome)
+	out := parts{}
+	if g != p {
+		out["exit"] = fmt.Sprintf("%d | %d", g, p)
+	}
+	switch {
+	case g == 0 && p != 0:
+		out["stdout"], out["stderr"] = "text | nothing", "nothing | text"
+	case g != 0 && p == 0:
+		out["stdout"], out["stderr"] = "nothing | text", "text | nothing"
+	}
+	return out
+}
+
 // compareCLI adds to found how two results differ.
 func compareCLI(found findings, a, b cliResult) findings {
 	if a.Exit != b.Exit {
 		found["exit"] = finding{fmt.Sprintf("%d | %d", a.Exit, b.Exit),
 			fmt.Sprintf("  first  %d: %s\n  second %d: %s", a.Exit, tail(a.Stderr), b.Exit, tail(b.Stderr))}
 	}
-	if a.Stdout != b.Stdout {
-		amount := func(s string) string {
-			if s == "" {
-				return "nothing"
-			}
-			return "text"
+	amount := func(s string) string {
+		if s == "" {
+			return "nothing"
 		}
+		return "text"
+	}
+	if how := amount(a.Stderr) + " | " + amount(b.Stderr); amount(a.Stderr) != amount(b.Stderr) {
+		found["stderr"] = finding{how, fmt.Sprintf("  first  %q\n  second %q", a.Stderr, b.Stderr)}
+	}
+	if a.Stdout != b.Stdout {
 		found["stdout"] = finding{amount(a.Stdout) + " | " + amount(b.Stdout),
 			"  " + firstDifference(fmt.Sprintf("%q", a.Stdout), fmt.Sprintf("%q", b.Stdout))}
 	}
@@ -177,6 +208,32 @@ func cliSelector(f *fake) []string {
 	}
 }
 
+// cliSelectorFor is cliSelector, by way of an inventory if ports are protected:
+// no option says that.
+func cliSelectorFor(t *testing.T, f *fake, protected []int) []string {
+	t.Helper()
+	sel := cliSelector(f)
+	if protected == nil {
+		return sel
+	}
+	return append([]string{"--config", protectingInventory(t, f, protected), "--switch", "protected"}, sel[4:]...)
+}
+
+// protectingInventory names f "protected", and says which ports are.
+func protectingInventory(t *testing.T, f *fake, protected []int) string {
+	t.Helper()
+	ports, err := json.Marshal(protected)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "protected.toml")
+	text := fmt.Sprintf("[switches.protected]\nmodel = %q\nhost = %q\nprotected_ports = %s\n", f.model.Key, f.host, ports)
+	if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
 // TestCLI runs the subcommand for every operation on every model and backend,
 // supported or not, reads both as text and as JSON, with each CLI against a Go
 // fake; writes must leave it in the same state. What the capability table says
@@ -192,7 +249,7 @@ func TestCLI(t *testing.T) {
 			other = startGoFake(t, m, model.BackendSSH)
 			defer other.close()
 		}
-		compare := func(name string, supported bool, argv ...string) {
+		compare := func(name string, mustWork bool, protected []int, argv ...string) {
 			t.Run(name, func(t *testing.T) {
 				if m.HasBackend(model.BackendNSDP) {
 					nsdpTurn.Lock()
@@ -200,13 +257,13 @@ func TestCLI(t *testing.T) {
 				}
 				gngsw := func(name string, f *fake) contender[cliResult] {
 					return contender[cliResult]{name, f, func() cliResult {
-						res := runProgram(t, goProgram("gngsw"), "", append(argv[:len(argv):len(argv)], cliSelector(f)...))
+						res := runProgram(t, goProgram("gngsw"), "", append(argv[:len(argv):len(argv)], cliSelectorFor(t, f, protected)...))
 						res.Stdout = f.anonymous(res.Stdout)
 						return res
 					}}
 				}
 				second := contender[cliResult]{"Python", f, func() cliResult {
-					res := runPythonCLI(t, w, "", append(argv[:len(argv):len(argv)], cliSelector(f)...))
+					res := runPythonCLI(t, w, "", append(argv[:len(argv):len(argv)], cliSelectorFor(t, f, protected)...))
 					res.Stdout = f.anonymous(res.Stdout)
 					return res
 				}}
@@ -215,10 +272,15 @@ func TestCLI(t *testing.T) {
 				}
 				goRes, pyRes, found := runBoth(t, gngsw("Go", f), second)
 				compareCLI(found, goRes, pyRes)
-				if supported && goRes.Exit != 0 {
+				if mustWork && goRes.Exit != 0 {
 					found[success] = finding{goRes.Stderr, "  supported, but Go says " + tail(goRes.Stderr)}
 				}
-				cliDifferences.check(t, strings.Join([]string{m.Key, string(b), name}, "/"), found)
+				name := strings.Join([]string{m.Key, string(b), name}, "/")
+				var inherited parts
+				if other == f {
+					inherited = asLibraries(t, name, cliDescribes)
+				}
+				cliDifferences.check(t, name, found, inherited)
 			})
 		}
 		for _, op := range capabilities.ReadOperations {
@@ -228,21 +290,22 @@ func TestCLI(t *testing.T) {
 				continue
 			}
 			supported := supports(m, b, op.Name)
-			compare(command, supported, command)
+			compare(command, supported, nil, command)
 			if supported {
-				compare(command+" --json", supported, command, "--json")
+				compare(command+" --json", supported, nil, command, "--json")
 			}
 		}
-		compare("show", true, "show")
-		compare("show --json", true, "show", "--json")
-		seed := factsFor(m)
+		compare("show", true, nil, "show")
+		compare("show --json", true, nil, "show", "--json")
 		for _, op := range sharedWrites() {
-			supported := supports(m, b, op.Name)
-			if waitTools[op.Name] && supported && !waitsOn(m, b, op.Name) ||
-				noBackendArgument[op.Name] && pythonDialsSSH(m, b) {
+			if noBackendArgument[op.Name] && pythonDialsSSH(m, b) {
 				continue
 			}
-			compare(op.Name, supported, append(cliWrite(t, op.Name, writeOps[op.Name].usual(seed)), "--yes")...)
+			usual := writeOps[op.Name].usual(factsFor(m)).name
+			for _, c := range programCases(m, b, op.Name) {
+				compare(op.Name+"/"+c.name, supports(m, b, op.Name) && c.name == usual, c.protected,
+					append(cliWrite(t, op.Name, c.args), "--yes")...)
+			}
 		}
 	})
 	t.Cleanup(func() {
@@ -291,12 +354,24 @@ func TestCLIArguments(t *testing.T) {
 	defer func() { f.close() }()
 	inventory := writeInventory(t, f)
 
+	// What must work, with something to say. The others are refusals, or may be.
+	mustWork := map[string]bool{
+		"models": true, "models-json": true, "json-before-command": true, "identify": true, "identify-json": true,
+		"backend-upper-case": true, "community-asked-for": true, "inventory": true,
+		"events-one-port": true, "events-one-port-json": true,
+		"answer-yes": true, "protected-forced": true, "protected-dry-run": true, "poe-off": true,
+		"help": true, "help-command": true,
+	}
 	compare := func(t *testing.T, name, stdin string, argv []string) {
 		t.Helper()
 		goRes, pyRes, found := runBoth(t,
 			contender[cliResult]{"Go", f, func() cliResult { return runProgram(t, goProgram("gngsw"), stdin, argv) }},
 			contender[cliResult]{"Python", f, func() cliResult { return runPythonCLI(t, w, stdin, argv) }})
-		cliArgumentDifferences.check(t, name, compareCLI(found, goRes, pyRes))
+		cliArgumentDifferences.check(t, name, compareCLI(found, goRes, pyRes), nil)
+		if mustWork[name] && (goRes.Exit != 0 || goRes.Stdout == "") {
+			t.Errorf("%s: gngsw must do this. Exit %d, stdout %q: %s", name, goRes.Exit, goRes.Stdout, goRes.Stderr)
+		}
+		delete(mustWork, name)
 	}
 
 	// A dry run says what it would do and sends nothing, so every case of every
@@ -381,6 +456,9 @@ func TestCLIArguments(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) { compare(t, c.name, c.stdin, c.argv) })
 	}
 	cliArgumentDifferences.checkAllUsed(t)
+	if len(mustWork) > 0 && wholeRun() {
+		t.Errorf("no such cases: %v", slices.Sorted(maps.Keys(mustWork)))
+	}
 }
 
 // TestCLIPrograms runs ngsw itself rather than its main(), once each for a

@@ -33,10 +33,10 @@ python-reference:
 
 # crosslang runs each library, CLI and MCP server against the other's, or
 # against the same fake switch, in a network namespace with nothing outside it.
-# Every odd argument on every model: NGSW_CROSSLANG_ALL=1. Only some tests, or
-# fewer at once: CROSSLANG_FLAGS="-run ^TestWrites -parallel 2". It is behind a
-# build tag because it needs the Python library: run python-reference first, or
-# set NGSW_PYTHON_BIN to the bin directory of another installed checkout.
+# Only some tests, or fewer at once: CROSSLANG_FLAGS="-run ^TestWrites -parallel 2".
+# It is behind a build tag because it needs the Python library: run
+# python-reference first, or set NGSW_PYTHON_BIN to the bin directory of another
+# installed checkout.
 # The flags reach go test as they are, so a pattern may have any character but
 # a space in it. -count=1 because go test does not see it when gngsw or worker.py
 # changes, which the tests run as programs of their own.

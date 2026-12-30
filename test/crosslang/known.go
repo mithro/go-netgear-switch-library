@@ -226,28 +226,27 @@ const (
 	bothRefuse       = "both refuse the port, and Python with a plain ValueError"
 	noWebPVID        = "Go says that the web page is not understood (PVIDWriteRefusal in webui/writer.go); Python fails for want of a hidden field"
 
-	sdkWrites    = "it is what the SDK writes by itself"
-	forceWhen    = "Python says that force is always needed, which it is not in either library"
-	moreExact    = "Go says more exactly what both do"
-	moreBackends = "Python names only the command line, but SNMP and some web pages have it too"
-	noSensors    = "nobody has captured this model's sensors, so its fake has none"
-	noWebCapture = "nobody has captured this model's page, so its fake does not have it"
+	sdkWrites         = "it is what the SDK writes by itself"
+	forceWhen         = "Python says that force is always needed, which it is not in either library"
+	moreExact         = "Go says more exactly what both do"
+	moreBackends      = "Python names only the command line, but SNMP and some web pages have it too"
+	valueErrorEscapes = "both libraries raise a plain argument error, which only Python's server passes on as a failed call"
+	noSensors         = "nobody has captured this model's sensors, so its fake has none"
+	noWebServices     = "nobody has captured this model's page, so its fake answers 404"
+	noWebUsers        = "the fake serves the page without a row, because nobody has captured this model's users"
 )
 
 // mcpDifferences are the cases in which the two MCP servers disagree, or a
 // supported operation fails.
 var mcpDifferences = known(
-	difference{"gsm72*/snmp/set_mgmt_ip", parts{"result": "unsupported | error", "state": "Python"}, mgmtIPUnverifiable},
-	difference{"m4300-16x/snmp/set_mgmt_ip", parts{"result": "unsupported | error", "state": "Python"}, mgmtIPUnverifiable},
-	difference{"m7300/snmp/set_mgmt_ip", parts{"result": "unsupported | ok", "state": "Python"}, mgmtIPUnverifiable},
-	difference{"xs748t/snmp/set_mgmt_ip", parts{"result": "unsupported | ok", "state": "Python"}, mgmtIPUnverifiable},
-	difference{"gsm72*/http/set_pvid", parts{"result": "unsupported | error"}, noWebPVID},
-	difference{"m4300*/http/set_pvid", parts{"result": "unsupported | error"}, noWebPVID},
+	difference{"*/nsdp/set_hostname/empty", parts{"kind": "error | tool error"}, valueErrorEscapes},
+	difference{"*/ssh/set_hostname/empty", parts{"kind": "error | tool error"}, valueErrorEscapes},
+	difference{"*/ssh/add_syslog_collector/bad-severity", parts{"kind": "error | tool error"}, valueErrorEscapes},
 
 	difference{"m7300/snmp/get_sensors", parts{success: noVendorWalk}, noSensors},
 	difference{"xs748t/snmp/get_sensors", parts{success: noVendorWalk}, noSensors},
-	difference{"m4300-16x/http/get_users", parts{success: "no user rows on page"}, noWebCapture},
-	difference{"m4300-16x/http/get_services", parts{success: "returned HTTP 404"}, noWebCapture},
+	difference{"m4300-16x/http/get_users", parts{success: "no user rows on page"}, noWebUsers},
+	difference{"m4300-16x/http/get_services", parts{success: "returned HTTP 404"}, noWebServices},
 )
 
 // mcpToolDifferences are how the tools themselves differ. A description is
@@ -289,29 +288,25 @@ var mcpArgumentDifferences = known(
 )
 
 // cliDifferences are the cases in which the two CLIs disagree, or a supported
-// operation fails.
+// operation fails. Where the libraries differ in a write, by writeDifferences,
+// so must these, and need no entry.
 var cliDifferences = known(
-	difference{"gsm72*/snmp/set_mgmt_ip", parts{"exit": "1 | 3", "state": "Python"}, mgmtIPUnverifiable},
-	difference{"m4300-16x/snmp/set_mgmt_ip", parts{"exit": "1 | 3", "state": "Python"}, mgmtIPUnverifiable},
-	difference{"m7300/snmp/set_mgmt_ip", parts{"exit": "1 | 0", "stdout": "nothing | text", "state": "Python"}, mgmtIPUnverifiable},
-	difference{"xs748t/snmp/set_mgmt_ip", parts{"exit": "1 | 0", "stdout": "nothing | text", "state": "Python"}, mgmtIPUnverifiable},
-
 	difference{"m7300/snmp/sensors*", parts{success: noVendorWalk}, noSensors},
 	difference{"xs748t/snmp/sensors*", parts{success: noVendorWalk}, noSensors},
-	difference{"m4300-16x/http/users*", parts{success: "no user rows on page"}, noWebCapture},
-	difference{"m4300-16x/http/services*", parts{success: "returned HTTP 404"}, noWebCapture},
+	difference{"m4300-16x/http/users*", parts{success: "no user rows on page"}, noWebUsers},
+	difference{"m4300-16x/http/services*", parts{success: "returned HTTP 404"}, noWebServices},
 )
 
 // cliArgumentDifferences are the command lines the CLIs take differently.
 var cliArgumentDifferences = known(
-	difference{"backend-upper-case", parts{"exit": "0 | 2", "stdout": "text | nothing"},
+	difference{"backend-upper-case", parts{"stderr": "nothing | text", "exit": "0 | 2", "stdout": "text | nothing"},
 		"deliberate, see backendFlag in cmd/gngsw/root.go: Go takes a backend's name in any case, argparse only in lower case"},
 	difference{"port-999", parts{"exit": "1 | 3", "state": "Python"}, checkedFirst},
 	difference{"port-negative", parts{"exit": "2 | 1"},
 		"cobra takes -2 for an option, and says so; argparse takes it for a port, which Python then sends to the switch"},
-	difference{"port-spaces", parts{"exit": "2 | 0", "stdout": "nothing | text", "state": "Python"},
+	difference{"port-spaces", parts{"stderr": "text | nothing", "exit": "2 | 0", "stdout": "nothing | text", "state": "Python"},
 		"Python's int() ignores spaces around a number and Go's does not"},
-	difference{"abbreviated-option", parts{"exit": "2 | 0", "stdout": "nothing | text"},
+	difference{"abbreviated-option", parts{"stderr": "text | nothing", "exit": "2 | 0", "stdout": "nothing | text"},
 		"argparse takes the start of an option's name for the whole, and cobra does not"},
 	difference{"help", parts{"stdout": "text | text"}, "help is laid out by cobra and by argparse"},
 	difference{"help-command", parts{"stdout": "text | text"}, "help is laid out by cobra and by argparse"},

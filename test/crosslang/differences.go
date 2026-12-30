@@ -4,8 +4,8 @@ package crosslang
 
 import (
 	"fmt"
+	"maps"
 	"path"
-	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -39,8 +39,6 @@ type knownDifferences struct {
 	list []difference
 	mu   sync.Mutex
 	hits map[int]int
-	// left are the cases left out of this run (see writeCase.detail).
-	left []string
 }
 
 func known(list ...difference) *knownDifferences {
@@ -58,26 +56,43 @@ func describes(name, how string, f finding) bool {
 	return f.how == how
 }
 
-// check compares what differed in one case with what is known to differ.
-func (k *knownDifferences) check(t *testing.T, name string, found findings) {
-	t.Helper()
+// expected gathers what the list says of one case, and why. It calls hit with
+// each entry it uses.
+func (k *knownDifferences) expected(name string, hit func(i int)) (parts, []string, error) {
 	want := parts{}
 	var why []string
 	for i, d := range k.list {
 		if ok, err := path.Match(d.cases, name); err != nil {
-			t.Fatalf("pattern %q: %v", d.cases, err)
+			return nil, nil, fmt.Errorf("pattern %q: %w", d.cases, err)
 		} else if ok {
-			k.mu.Lock()
-			k.hits[i]++
-			k.mu.Unlock()
-			for name2, how := range d.parts {
-				if first, twice := want[name2]; twice && first != how {
-					t.Errorf("%s: two known differences say how %s differs", name, name2)
+			hit(i)
+			for part, how := range d.parts {
+				if first, twice := want[part]; twice && first != how {
+					return nil, nil, fmt.Errorf("%s: two known differences say how %s differs", name, part)
 				}
-				want[name2] = how
+				want[part] = how
 			}
 			why = append(why, d.why)
 		}
+	}
+	return want, why, nil
+}
+
+// check compares what differed in one case with what is known to differ: by the
+// list, and by inherited, which may be nil (see asLibraries).
+func (k *knownDifferences) check(t *testing.T, name string, found findings, inherited parts) {
+	t.Helper()
+	want, why, err := k.expected(name, func(i int) {
+		k.mu.Lock()
+		defer k.mu.Unlock()
+		k.hits[i]++
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(inherited) > 0 {
+		maps.Copy(want, inherited)
+		why = append(why, "as the libraries do, see writeDifferences")
 	}
 	for name2, f := range found {
 		how, expected := want[name2]
@@ -96,23 +111,12 @@ func (k *knownDifferences) check(t *testing.T, name string, found findings) {
 	}
 }
 
-// leaveOut notes a case that this run does not have.
-func (k *knownDifferences) leaveOut(name string) {
-	k.mu.Lock()
-	defer k.mu.Unlock()
-	k.left = append(k.left, name)
-}
-
-// checkAllUsed fails for an entry that no longer names any case, not even one
-// that was left out. Call it when every case has run.
+// checkAllUsed fails for an entry that no longer names any case. Call it when
+// every case has run.
 func (k *knownDifferences) checkAllUsed(t *testing.T) {
 	t.Helper()
 	for i, d := range k.list {
-		leftOut := slices.ContainsFunc(k.left, func(name string) bool {
-			ok, _ := path.Match(d.cases, name) // check has tried the pattern
-			return ok
-		})
-		if k.hits[i] == 0 && !leftOut {
+		if k.hits[i] == 0 {
 			t.Errorf("known difference %q matches no case (%s)", d.cases, d.why)
 		}
 	}
@@ -159,6 +163,26 @@ func runBoth[R any](t *testing.T, a, b contender[R]) (resA, resB R, found findin
 	return resA, resB, found
 }
 
+// asLibraries is how two programs must differ in a write case because the
+// libraries do on Go's fake, by writeDifferences. describe says how a
+// program shows one outcome beside another.
+func asLibraries(t *testing.T, name string, describe func(goOutcome, pyOutcome string) parts) parts {
+	t.Helper()
+	lib, _, err := writeDifferences.expected(name, func(int) {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := parts{}
+	if both, differ := lib["outcome"]; differ {
+		each := strings.Split(both, " | ")
+		out = describe(each[0], each[1])
+	}
+	if who, differs := lib[goFake]; differs {
+		out["state"] = who
+	}
+	return out
+}
+
 // pythonDialsSSH reports whether b is telnet on a model that also has SSH. The
 // Python CLI and MCP server then use SSH, whichever is asked for: Python main's
 // build_sync_cli_client gets no word of it. TestPythonTakesTelnetForSSH holds that, and
@@ -168,11 +192,11 @@ func pythonDialsSSH(m *model.SwitchModel, b model.Backend) bool {
 	return b == model.BackendTelnet && m.HasBackend(model.BackendSSH)
 }
 
-// waitsOn reports whether m is the model on which to run an operation of
-// waitTools over b: the first that can.
-func waitsOn(m *model.SwitchModel, b model.Backend, op string) bool {
+// firstWith reports whether m is the first model that supports op over b, and,
+// for an operation that acts on PoE, has a port that powers something.
+func firstWith(m *model.SwitchModel, b model.Backend, op string) bool {
 	for _, first := range model.Models() {
-		if first.HasBackend(b) && supports(first, b, op) && factsFor(first).powers {
+		if first.HasBackend(b) && supports(first, b, op) && (!waitTools[op] || factsFor(first).powers) {
 			return first.Key == m.Key
 		}
 	}

@@ -32,7 +32,8 @@ goes away or becomes another. Those that no other section describes:
 Not compared:
 
 - the wording of help, usage and errors, and which stream a CLI writes them to
-  beyond what stdout holds. Exit codes, stdout and the kind of error are compared;
+  beyond what stdout holds. Exit codes, stdout, whether stderr is empty and the
+  kind of error are compared;
 - Go's descriptions of single MCP arguments, which Python's server does not have,
   and the `structuredContent` that Python's SDK sends beside the text;
 - Python's asynchronous API: the tests drive the synchronous one;
@@ -41,12 +42,12 @@ Not compared:
 - what a client does about lost packets, slow answers, cancelling and dropped
   connections, which each library's own tests cover;
 - `cycle_poe` and `clear_poe_fault` through the CLIs and MCP servers on more than
-  one model for each backend, since they wait for seconds. The libraries
-  themselves are compared on every model.
+  one model for each backend, or on a port that is not there, since they wait for
+  seconds. The libraries themselves are compared in full.
 
-Unusual arguments (`detail` in `writecases.go`) run on the first model of each
-class for a backend. The weekly CI run, or `NGSW_CROSSLANG_ALL=1`, has them on
-every model.
+Through the CLIs and MCP servers every case of a write runs on the first model
+that has it over a backend, and the usual one on the others. `TestWrites` runs
+them all on every model with the libraries.
 
 ## Slice 02 (SNMP read core + virtual substrate)
 

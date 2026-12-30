@@ -7,7 +7,6 @@ import (
 	"crypto/sha256"
 	"flag"
 	"fmt"
-	"os"
 	"slices"
 	"strings"
 	"sync"
@@ -44,12 +43,7 @@ var facadeChoosesTransport = map[string]bool{"upload_certificate_scp": true}
 // backend, supported or not, with each library against each library's fake. The
 // four outcomes must agree; so must what is left in a fake whichever library
 // wrote to it; and after a success so must what both libraries read back.
-//
-// Cases marked detail run on the first model of each class for a backend, or on
-// all of them with $NGSW_CROSSLANG_ALL set, which takes several times as long.
 func TestWrites(t *testing.T) {
-	all := os.Getenv("NGSW_CROSSLANG_ALL") != ""
-	detailed := map[string]bool{}
 	eachModelBackend(t, func(t *testing.T, m *model.SwitchModel, b model.Backend) {
 		f := factsFor(m)
 		for _, op := range sharedWrites() {
@@ -66,19 +60,6 @@ func TestWrites(t *testing.T) {
 			if support != capabilities.SupportSupported {
 				cases = cases[:1] // refused before the arguments are looked at
 			}
-			kind := strings.Join([]string{string(m.Class), string(b), op.Name}, "/")
-			details := all || !detailed[kind]
-			if support == capabilities.SupportSupported {
-				detailed[kind] = true
-			}
-			if !details {
-				cases = slices.DeleteFunc(cases, func(c writeCase) bool {
-					if c.detail {
-						writeDifferences.leaveOut(strings.Join([]string{m.Key, string(b), op.Name, c.name}, "/"))
-					}
-					return c.detail
-				})
-			}
 			// Agreeing that nothing works would prove little.
 			var ran, worked atomic.Int64
 			goOutcomes := make([]outcome, len(cases)) // each written by its own case
@@ -91,7 +72,7 @@ func TestWrites(t *testing.T) {
 					if worked.Load() == 0 {
 						found[success] = finding{goOutcomes[0].String(), "  every case was refused or failed, though the operation is supported"}
 					}
-					writeDifferences.check(t, strings.Join([]string{m.Key, string(b), op.Name}, "/"), found)
+					writeDifferences.check(t, strings.Join([]string{m.Key, string(b), op.Name}, "/"), found, nil)
 				})
 			}
 			for i, c := range cases {
@@ -108,7 +89,7 @@ func TestWrites(t *testing.T) {
 						worked.Add(1)
 					}
 					ran.Add(1)
-					writeDifferences.check(t, name, found)
+					writeDifferences.check(t, name, found, nil)
 				})
 			}
 		}

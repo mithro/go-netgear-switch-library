@@ -23,10 +23,6 @@ type writeCase struct {
 	name      string
 	args      arguments
 	protected []int
-	// detail marks a case about an odd argument or a second way to a refusal.
-	// Those run on one model of each class for each backend (see TestWrites);
-	// the others run on every model.
-	detail bool
 }
 
 // writeOp is how one write operation is exercised.
@@ -37,16 +33,37 @@ type writeOp struct {
 	cases func(f facts) []writeCase
 }
 
-// usual are the arguments of the one case that the CLI and MCP tests run: the
-// first, or the one that is forced, since the table takes force for granted.
-func (o writeOp) usual(f facts) arguments {
+// usual is the case that must work wherever the operation is supported: the
+// first, or the first that is forced, since the table takes force for granted.
+func (o writeOp) usual(f facts) writeCase {
 	cases := o.cases(f)
 	for _, c := range cases {
-		if c.args["force"] == true {
-			return c.args
+		if c.args["force"] == true && c.protected == nil {
+			return c
 		}
 	}
-	return cases[0].args
+	return cases[0]
+}
+
+// programCases are the cases of op that TestCLI and TestMCPResults run on one
+// model and backend: all of them on the first model that has op over b, so that
+// no argument can go astray in a program, and the usual one on the others,
+// which TestWrites compares in full.
+func programCases(m *model.SwitchModel, b model.Backend, op string) []writeCase {
+	f := factsFor(m)
+	usual := []writeCase{writeOps[op].usual(f)}
+	switch first := firstWith(m, b, op); {
+	case first && waitTools[op]:
+		// Python's waits for a port that is not there until it times out.
+		return slices.DeleteFunc(writeOps[op].cases(f), func(c writeCase) bool {
+			return c.name != usual[0].name && c.name != "protected"
+		})
+	case first:
+		return writeOps[op].cases(f)
+	case waitTools[op] && supports(m, b, op):
+		return nil
+	}
+	return usual
 }
 
 // facts are what a model's seed offers the cases to act on.
@@ -122,9 +139,9 @@ func perPort(port, noPort int, disruptive arguments, cases ...writeCase) []write
 	}
 	return append(cases,
 		writeCase{name: "protected", args: with(arguments{"port": port}), protected: []int{port}},
-		writeCase{name: "protected-forced", detail: true, args: with(arguments{"port": port, "force": true}), protected: []int{port}},
+		writeCase{name: "protected-forced", args: with(arguments{"port": port, "force": true}), protected: []int{port}},
 		writeCase{name: "no-such-port", args: with(arguments{"port": noPort})},
-		writeCase{name: "port-zero", detail: true, args: with(arguments{"port": 0})},
+		writeCase{name: "port-zero", args: with(arguments{"port": 0})},
 	)
 }
 
@@ -151,11 +168,11 @@ var writeOps = map[string]writeOp{
 		return perPort(f.port, f.noPort, arguments{"description": "crosslang"},
 			writeCase{name: "set", args: arguments{"description": "crosslang port"}},
 			writeCase{name: "clear", args: arguments{"description": ""}},
-			writeCase{name: "markup", detail: true, args: arguments{"description": `a<b>&'c'`}},
-			writeCase{name: "quote", detail: true, args: arguments{"description": `say "hi"`}},
-			writeCase{name: "not-ascii", detail: true, args: arguments{"description": "Büro"}},
-			writeCase{name: "newline", detail: true, args: arguments{"description": "one\ntwo"}},
-			writeCase{name: "too-long", detail: true, args: arguments{"description": strings.Repeat("x", 300)}},
+			writeCase{name: "markup", args: arguments{"description": `a<b>&'c'`}},
+			writeCase{name: "quote", args: arguments{"description": `say "hi"`}},
+			writeCase{name: "not-ascii", args: arguments{"description": "Büro"}},
+			writeCase{name: "newline", args: arguments{"description": "one\ntwo"}},
+			writeCase{name: "too-long", args: arguments{"description": strings.Repeat("x", 300)}},
 		)
 	}},
 	"set_port_speed": {[]string{"get_ports"}, func(f facts) []writeCase {
@@ -163,10 +180,10 @@ var writeOps = map[string]writeOp{
 		return perPort(f.port, f.noPort, speed(100, true),
 			writeCase{name: "auto", args: speed(0, false)},
 			writeCase{name: "100-full", args: speed(100, true)},
-			writeCase{name: "10-half", detail: true, args: speed(10, false)},
-			writeCase{name: "1000-full", detail: true, args: speed(1000, true)},
-			writeCase{name: "10000-full", detail: true, args: speed(10000, true)},
-			writeCase{name: "nonsense", detail: true, args: speed(123, true)},
+			writeCase{name: "10-half", args: speed(10, false)},
+			writeCase{name: "1000-full", args: speed(1000, true)},
+			writeCase{name: "10000-full", args: speed(10000, true)},
+			writeCase{name: "nonsense", args: speed(123, true)},
 		)
 	}},
 	"set_flow_control": {[]string{"get_ports"}, func(f facts) []writeCase {
@@ -178,10 +195,10 @@ var writeOps = map[string]writeOp{
 	"set_pvid": {[]string{"get_pvids", "get_vlans"}, func(f facts) []writeCase {
 		return perPort(f.port, f.noPort, arguments{"vlan": f.vlan},
 			writeCase{name: "existing-vlan", args: arguments{"vlan": f.vlan}},
-			writeCase{name: "vlan-1", detail: true, args: arguments{"vlan": 1}},
+			writeCase{name: "vlan-1", args: arguments{"vlan": 1}},
 			writeCase{name: "no-such-vlan", args: arguments{"vlan": f.freeVLAN}},
-			writeCase{name: "vlan-0", detail: true, args: arguments{"vlan": 0}},
-			writeCase{name: "vlan-4095", detail: true, args: arguments{"vlan": 4095}},
+			writeCase{name: "vlan-0", args: arguments{"vlan": 0}},
+			writeCase{name: "vlan-4095", args: arguments{"vlan": 4095}},
 		)
 	}},
 	"set_vlan_membership": {[]string{"get_vlans", "get_pvids"}, func(f facts) []writeCase {
@@ -192,7 +209,7 @@ var writeOps = map[string]writeOp{
 			writeCase{name: "tagged", args: member(f.vlan, model.VlanTagged)},
 			writeCase{name: "untagged", args: member(f.vlan, model.VlanUntagged)},
 			writeCase{name: "excluded", args: member(f.vlan, model.VlanExcluded)},
-			writeCase{name: "excluded-from-vlan-1", detail: true, args: member(1, model.VlanExcluded)},
+			writeCase{name: "excluded-from-vlan-1", args: member(1, model.VlanExcluded)},
 			writeCase{name: "no-such-vlan", args: member(f.freeVLAN, model.VlanTagged)},
 		)
 		if f.memberPort != 0 {
@@ -208,13 +225,13 @@ var writeOps = map[string]writeOp{
 		vlan := func(id int, name string) arguments { return arguments{"vlan": id, "name": name} }
 		return []writeCase{
 			{name: "new", args: vlan(f.freeVLAN, "crosslang")},
-			{name: "no-name", detail: true, args: vlan(f.freeVLAN, "")},
+			{name: "no-name", args: vlan(f.freeVLAN, "")},
 			{name: "existing", args: vlan(f.vlan, "crosslang")},
-			{name: "vlan-0", detail: true, args: vlan(0, "crosslang")},
-			{name: "vlan-4095", detail: true, args: vlan(4095, "crosslang")},
-			{name: "name-with-space", detail: true, args: vlan(f.freeVLAN, "cross lang")},
-			{name: "name-not-ascii", detail: true, args: vlan(f.freeVLAN, "Büro")},
-			{name: "name-too-long", detail: true, args: vlan(f.freeVLAN, strings.Repeat("x", 300))},
+			{name: "vlan-0", args: vlan(0, "crosslang")},
+			{name: "vlan-4095", args: vlan(4095, "crosslang")},
+			{name: "name-with-space", args: vlan(f.freeVLAN, "cross lang")},
+			{name: "name-not-ascii", args: vlan(f.freeVLAN, "Büro")},
+			{name: "name-too-long", args: vlan(f.freeVLAN, strings.Repeat("x", 300))},
 		}
 	}},
 	"delete_vlan": {[]string{"get_vlans", "get_pvids"}, func(f facts) []writeCase {
@@ -222,7 +239,7 @@ var writeOps = map[string]writeOp{
 			{name: "existing", args: arguments{"vlan": f.vlan}},
 			{name: "existing-forced", args: arguments{"vlan": f.vlan, "force": true}},
 			{name: "no-such-vlan", args: arguments{"vlan": f.freeVLAN}},
-			{name: "vlan-1", detail: true, args: arguments{"vlan": 1, "force": true}},
+			{name: "vlan-1", args: arguments{"vlan": 1, "force": true}},
 		}
 		if f.memberPort != 0 {
 			cases = append(cases, writeCase{name: "protected", args: arguments{"vlan": f.vlan}, protected: []int{f.memberPort}})
@@ -236,17 +253,17 @@ var writeOps = map[string]writeOp{
 		return []writeCase{
 			{name: "forced", args: ip("192.0.2.10", "255.255.255.0", "192.0.2.1", true)},
 			{name: "not-forced", args: ip("192.0.2.10", "255.255.255.0", "192.0.2.1", false)},
-			{name: "bad-address", detail: true, args: ip("not-an-address", "255.255.255.0", "192.0.2.1", true)},
-			{name: "no-gateway", detail: true, args: ip("192.0.2.10", "255.255.255.0", "", true)},
+			{name: "bad-address", args: ip("not-an-address", "255.255.255.0", "192.0.2.1", true)},
+			{name: "no-gateway", args: ip("192.0.2.10", "255.255.255.0", "", true)},
 		}
 	}},
 	"set_hostname": {[]string{"get_hostname"}, func(facts) []writeCase {
 		return []writeCase{
 			{name: "set", args: arguments{"name": "crosslang-switch"}},
-			{name: "empty", detail: true, args: arguments{"name": ""}},
-			{name: "space", detail: true, args: arguments{"name": "cross lang"}},
-			{name: "not-ascii", detail: true, args: arguments{"name": "Büro"}},
-			{name: "too-long", detail: true, args: arguments{"name": strings.Repeat("x", 300)}},
+			{name: "empty", args: arguments{"name": ""}},
+			{name: "space", args: arguments{"name": "cross lang"}},
+			{name: "not-ascii", args: arguments{"name": "Büro"}},
+			{name: "too-long", args: arguments{"name": strings.Repeat("x", 300)}},
 		}
 	}},
 	"set_syslog_enabled": {[]string{"get_syslog"}, func(facts) []writeCase {
@@ -261,13 +278,13 @@ var writeOps = map[string]writeOp{
 		}
 		return []writeCase{
 			{name: "address", args: add("192.0.2.77", 514, 6)},
-			{name: "other-port-and-severity", detail: true, args: add("192.0.2.77", 1514, 3)},
-			{name: "name", detail: true, args: add("logs.example", 514, 6)},
-			{name: "ipv6", detail: true, args: add("2001:db8::1", 514, 6)},
-			{name: "already-there", detail: true, args: add(f.collector, 514, 6)},
-			{name: "bad-severity", detail: true, args: add("192.0.2.77", 514, 9)},
-			{name: "bad-port", detail: true, args: add("192.0.2.77", 70000, 6)},
-			{name: "empty", detail: true, args: add("", 514, 6)},
+			{name: "other-port-and-severity", args: add("192.0.2.77", 1514, 3)},
+			{name: "name", args: add("logs.example", 514, 6)},
+			{name: "ipv6", args: add("2001:db8::1", 514, 6)},
+			{name: "already-there", args: add(f.collector, 514, 6)},
+			{name: "bad-severity", args: add("192.0.2.77", 514, 9)},
+			{name: "bad-port", args: add("192.0.2.77", 70000, 6)},
+			{name: "empty", args: add("", 514, 6)},
 		}
 	}},
 	"remove_syslog_collector": {[]string{"get_syslog"}, func(f facts) []writeCase {
@@ -283,8 +300,8 @@ var writeOps = map[string]writeOp{
 		return []writeCase{
 			{name: "forced", args: pair(f.cert, f.key, true)},
 			{name: "not-forced", args: pair(f.cert, f.key, false)},
-			{name: "bad-key", detail: true, args: pair(f.cert, "not a key", true)},
-			{name: "bad-cert", detail: true, args: pair("not a certificate", f.key, true)},
+			{name: "bad-key", args: pair(f.cert, "not a key", true)},
+			{name: "bad-cert", args: pair("not a certificate", f.key, true)},
 		}
 	}},
 	"upload_certificate_scp": {nil, func(facts) []writeCase {

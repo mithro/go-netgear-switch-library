@@ -169,7 +169,7 @@ func TestMCPTools(t *testing.T) {
 				if pyTools[name] == nil {
 					continue
 				}
-				mcpToolDifferences.check(t, name, compareTools(t, tool, pyTools[name]))
+				mcpToolDifferences.check(t, name, compareTools(t, tool, pyTools[name]), nil)
 			}
 			for _, op := range capabilities.WriteOperations {
 				if writes && goTools[op.Name] == nil {
@@ -316,6 +316,29 @@ func (r mcpResult) answer() string {
 	return "error"
 }
 
+// mcpDescribes is how compareMCP shows two different outcomes of a library.
+func mcpDescribes(goOutcome, pyOutcome string) parts {
+	answer := func(outcome string) string {
+		switch outcome {
+		case ok:
+			return "ok"
+		case unsupported, "NotImplementedError":
+			return "unsupported"
+		case "ValueError", "OSError", "UnicodeEncodeError": // not a NetgearSwitchError
+			return "tool error"
+		}
+		return "error"
+	}
+	g, p := answer(goOutcome), answer(pyOutcome)
+	switch {
+	case g == p:
+		return parts{}
+	case p == "tool error":
+		return parts{"kind": g + " | " + p}
+	}
+	return parts{"result": g + " | " + p}
+}
+
 // compareMCP adds to found how two results differ.
 func compareMCP(found findings, goRes, pyRes mcpResult) findings {
 	how := goRes.answer() + " | " + pyRes.answer()
@@ -399,7 +422,7 @@ func TestMCPResults(t *testing.T) {
 			other = startGoFake(t, m, model.BackendSSH)
 			defer other.close()
 		}
-		compare := func(op, tool string, args map[string]any) {
+		compare := func(op, tool, name string, mustWork bool, protected []int, args map[string]any) {
 			caller := func(name string, server *mcp.ClientSession, f *fake) contender[mcpResult] {
 				return contender[mcpResult]{name, f, func() mcpResult {
 					all := map[string]any{
@@ -407,6 +430,11 @@ func TestMCPResults(t *testing.T) {
 					}
 					if !noBackendArgument[op] {
 						all["backend"] = string(f.backend)
+					}
+					if protected != nil {
+						delete(all, "host")
+						delete(all, "model")
+						all["config"], all["switch"] = protectingInventory(t, f, protected), "protected"
 					}
 					maps.Copy(all, args)
 					res := callMCP(t, server, tool, all)
@@ -417,8 +445,7 @@ func TestMCPResults(t *testing.T) {
 					return res
 				}}
 			}
-			name := strings.Join([]string{m.Key, string(b), tool}, "/")
-			t.Run(tool, func(t *testing.T) {
+			t.Run(name, func(t *testing.T) {
 				if m.HasBackend(model.BackendNSDP) {
 					nsdpTurn.Lock()
 					defer nsdpTurn.Unlock()
@@ -429,10 +456,15 @@ func TestMCPResults(t *testing.T) {
 				}
 				goRes, pyRes, found := runBoth(t, caller("Go", servers.goServer, f), second)
 				compareMCP(found, goRes, pyRes)
-				if kind := goRes.answer(); (op == "snapshot" || supports(m, b, op)) && kind != "ok" && kind != "value" {
+				if kind := goRes.answer(); mustWork && kind != "ok" && kind != "value" {
 					found[success] = finding{shorten(goRes.texts), "  supported, but Go says " + shorten(goRes.texts)}
 				}
-				mcpDifferences.check(t, name, found)
+				name := strings.Join([]string{m.Key, string(b), name}, "/")
+				var inherited parts
+				if other == f {
+					inherited = asLibraries(t, name, mcpDescribes)
+				}
+				mcpDifferences.check(t, name, found, inherited)
 			})
 		}
 		// served says whether this is the backend on which to call op.
@@ -441,16 +473,19 @@ func TestMCPResults(t *testing.T) {
 		}
 		for _, op := range capabilities.ReadOperations {
 			if served(op.Name) {
-				compare(op.Name, mcpReadTool(op.Name), nil)
+				compare(op.Name, mcpReadTool(op.Name), mcpReadTool(op.Name), supports(m, b, op.Name), nil, nil)
 			}
 		}
-		compare("snapshot", "snapshot", nil)
-		seed := factsFor(m)
+		compare("snapshot", "snapshot", "snapshot", true, nil, nil)
 		for _, op := range sharedWrites() {
-			if !served(op.Name) || waitTools[op.Name] && supports(m, b, op.Name) && !waitsOn(m, b, op.Name) {
+			if !served(op.Name) {
 				continue
 			}
-			compare(op.Name, op.Name, mcpArguments(op.Name, writeOps[op.Name].usual(seed)))
+			usual := writeOps[op.Name].usual(factsFor(m)).name
+			for _, c := range programCases(m, b, op.Name) {
+				compare(op.Name, op.Name, op.Name+"/"+c.name, supports(m, b, op.Name) && c.name == usual,
+					c.protected, mcpArguments(op.Name, c.args))
+			}
 		}
 	})
 	t.Cleanup(func() {
@@ -479,6 +514,11 @@ func TestMCPArguments(t *testing.T) {
 		out := map[string]any{"host": f.host, "model": m.Key, "community": fakeCommunity}
 		maps.Copy(out, extra)
 		return out
+	}
+	// What must work, with something to say. The others are refusals, or may be.
+	mustWork := map[string]bool{
+		"identify": true, "nulls": true, "inventory": true, "list": true, "list-password-in-host": true,
+		"switch-empty": true, "events-one-port": true, "protected-forced": true,
 	}
 	for _, c := range []struct {
 		name, tool string
@@ -521,10 +561,17 @@ func TestMCPArguments(t *testing.T) {
 					res.split = true
 					return res
 				}})
-			mcpArgumentDifferences.check(t, c.name, compareMCP(found, goRes, pyRes))
+			mcpArgumentDifferences.check(t, c.name, compareMCP(found, goRes, pyRes), nil)
+			if kind := goRes.answer(); mustWork[c.name] && (kind != "value" && kind != "ok" || strings.Join(goRes.texts, "") == "[]") {
+				t.Errorf("%s: gngsw-mcp must do this, but says %s", c.name, shorten(goRes.texts))
+			}
+			delete(mustWork, c.name)
 		})
 	}
 	mcpArgumentDifferences.checkAllUsed(t)
+	if len(mustWork) > 0 && wholeRun() {
+		t.Errorf("no such cases: %v", slices.Sorted(maps.Keys(mustWork)))
+	}
 }
 
 // writeInventory lists f, and a second switch, out of order.
