@@ -479,8 +479,11 @@ func (w *Writer) poeStatus(ctx context.Context, port int) (*model.PoEStatus, err
 //
 // On the gs305ep the request also carries the port's priority, power mode, power
 // limit and detection settings. They are read first and sent back as they are; if
-// one cannot be read, nothing is sent and the error wraps
-// [model.ErrHTTPUnexpectedPage].
+// one cannot be read, by this package or by the switch itself, nothing is sent and
+// the error wraps [model.ErrHTTPUnexpectedPage]. The request has one more field,
+// DISCONNECT_TYP, that the captured page of a GS305EP does not have. It is sent
+// empty. If the switch keeps such a setting without showing it, this might change
+// it, and the check afterwards would not see that.
 func (w *Writer) SetPoE(ctx context.Context, port int, on, force bool) error {
 	if isGoAheadDialect(w.spec) {
 		if err := w.guard(port, force); err != nil {

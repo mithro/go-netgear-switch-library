@@ -264,12 +264,13 @@ We have never saved a page of a GS305EP. Until December 2026 this library read a
 invented one, and could not have read a real one. It now follows the pages of a
 real GS305EP and GS308EPP in the ntgrrc project (`webui/testdata/http/ntgrrc`),
 whose firmware is not recorded. Its README names V1.0.0.8 and V1.0.0.10 as tested
-on the GS305EP. The pages of a GS308EP and GS308EPP in py-netgear-plus have the
-same shape, and that program reads the power in watts too.
+on the "GS305EP(P)", so they may have been a GS305EPP's. The pages of a GS308EP and
+GS308EPP in py-netgear-plus have the same shape, and that program reads the power in
+watts too.
 
 - **Seen on those pages:** the states Delivering Power, Searching and Disabled; the
-  power; the class; priority Low; mode 802.3at and 802.3af; limit type User and
-  None; detection type IEEE 802, and one that is empty.
+  power; the class; priority Low; mode 802.3at; limit type User; detection type
+  IEEE 802.
 - **From Netgear's manual, or from what those two programs send:** the other words;
   that IEEE 802 is 4-point detection; the requests; that `SUCCESS` is the whole
   answer to one that worked.
@@ -277,7 +278,19 @@ same shape, and that program reads the power in watts too.
   values, so switching PoE could change the priority, mode, limit type and
   detection. It now sends back what the page has, as ntgrrc does, and checks it.
 - **`DISCONNECT_TYP`:** the GS305EP page has no such setting. ntgrrc then sends the
-  field empty, and so does this library.
+  field empty, and so does this library. If the switch has the setting and does not
+  show it, that might change it, and reading the page back would not tell.
+  py-netgear-plus sends 2 (Disable), and leaves out the power limit.
+- **Settings that the switch could not read:** port 7 of the GS308EP has the
+  number 0 for each choice, no word for the detection type, and "Get Value Fault"
+  for longer detection. 0 also stands for 802.3af and for the limit type None, which
+  the page then shows.
+  `SetPoE` refuses such a port, because it would write those values, and `GetPoE`
+  reports no configuration for it. No other captured port is like that, on or off,
+  and none of the GS305EP's.
 - **To settle on a real switch:** save both pages, switch PoE off and on on a port
   whose settings are not the default ones, save them again, then power-cycle the
-  port. Note each answer, the firmware, and what a refused change answers.
+  port. Note each answer, the firmware, and what a refused change answers. See
+  whether the switch has a longer detection setting, in the page or in a saved
+  configuration, and whether the empty `DISCONNECT_TYP` changes it. With the limit
+  type Class, see whether the limit shown changes with the device.

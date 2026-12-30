@@ -700,7 +700,9 @@ func (s *Switch) GetMACs(ctx context.Context, opts ...ReadOption) ([]model.MacEn
 // GetPoE returns the Power over Ethernet state of each port that supplies
 // power, with the configuration that the backend reports: the web UI of the
 // managed switches has all of it, SNMP the priority and class, and the command
-// line the maximum power and class. What is not reported is nil.
+// line the maximum power and class. What is not reported is nil. That includes
+// the configuration of a GS305EP port whose settings the switch says it could not
+// read.
 //
 // A model without such ports returns an error wrapping
 // [ErrUnsupportedCapability]. On the GS305EP only the web UI serves it, which

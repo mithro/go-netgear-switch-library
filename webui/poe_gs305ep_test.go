@@ -244,6 +244,7 @@ func TestGS305EPSetPoEReadsAllBack(t *testing.T) {
 		"limit changed too":    {strings.Replace(on, `class="pwrLimit" value="30.0"`, `class="pwrLimit" value="15.4"`, 1), "SUCCESS", "POW_LIMT changed as well"},
 		"another page after":   {"<html></html>", "SUCCESS", "could not be verified"},
 		"another answer":       {on, "some error", "not known whether it was applied"},
+		"unread after":         {strings.Replace(on, ">IEEE 802<", "><", 1), "SUCCESS", "could not be verified"},
 	} {
 		sess := &gs305epPoESession{pages: []string{page, tc.after}, reply: tc.reply}
 		err := mustNewWriter(t, sess, "gs305ep").SetPoE(context.Background(), 1, true, false)
@@ -262,6 +263,74 @@ func TestGS305EPPoECycleNeedsTheAnswer(t *testing.T) {
 				t.Errorf("answer %q: err = %v", reply, err)
 			}
 		}
+	}
+}
+
+// lastFourPorts makes a page of the GS308EP, with eight ports, into one of a switch
+// with four: 5 to 8 become 1 to 4.
+func lastFourPorts(page string) string {
+	const item = `<li class="poe_port_list_item`
+	parts := strings.Split(page, item)
+	page = strings.Join(append(parts[:1], parts[5:]...), item)
+	return regexp.MustCompile(`class="port" value="\d"`).ReplaceAllStringFunc(page, func(old string) string {
+		return old[:len(old)-2] + string(old[len(old)-2]-4) + `"`
+	})
+}
+
+// Port 7 of this GS308EP has only zeros, because the switch could not read its
+// settings. Port 8 is off too, with settings.
+func TestGS305EPPortThatTheSwitchCouldNotRead(t *testing.T) {
+	status, config := readFixture(t, "py-netgear-plus/gs308ep_getPoePortStatus.html"), readFixture(t, "py-netgear-plus/gs308ep_PoEPortConfig.html")
+	got, err := gs305epGetPoE(t, lastFourPorts(status), lastFourPorts(config))
+	if err != nil || len(got) != 4 {
+		t.Fatalf("%d ports, %v, want 4", len(got), err)
+	}
+	for port, want := range map[int]string{
+		3: fmt.Sprint("3 false ", model.PoEDetectDisabled, " 0 mode=- prio=- type=- limit=- max=- detect=- class=unknown"),
+		4: fmt.Sprint("4 false ", model.PoEDetectDisabled, " 0 mode=802.3at prio=low type=user limit=30000 max=- detect=802.3af 4point only class=unknown"),
+	} {
+		if line := oneLine(got[port-1]); line != want {
+			t.Errorf("got  %s\nwant %s", line, want)
+		}
+	}
+	for port := range 8 {
+		_, err := webui.PoeApplyForm(port+1, true, config)
+		if port+1 == 7 && !errors.Is(err, model.ErrHTTPUnexpectedPage) || port+1 != 7 && err != nil {
+			t.Errorf("a change of port %d: %v", port+1, err)
+		}
+	}
+
+	// Each sign is enough. Whether PoE is on cannot be believed then either.
+	config = readFixture(t, gs305epConfig)
+	for name, old := range map[string][2]string{
+		"detection code": {`id="hidDetecType" value="2"`, `id="hidDetecType" value="0"`},
+		"detection word": {">IEEE 802<", "><"},
+		"longer detect":  {`<input type="hidden" class="detecType"`, `<input type="hidden" class="longerDetect" value="0"><input type="hidden" class="detecType"`},
+	} {
+		page := strings.Replace(config, old[0], old[1], 1)
+		if page == config {
+			t.Fatalf("%s: not in the page", name)
+		}
+		sess := &gs305epPoESession{pages: []string{page}, reply: "SUCCESS"}
+		err := mustNewWriter(t, sess, "gs305ep").SetPoE(context.Background(), 1, true, false)
+		if !errors.Is(err, model.ErrHTTPUnexpectedPage) || len(sess.posts) != 0 {
+			t.Errorf("%s: err = %v after %d requests, want ErrHTTPUnexpectedPage and none", name, err, len(sess.posts))
+		}
+		got, err := gs305epGetPoE(t, readFixture(t, gs305epStatus), page)
+		if err != nil || got[0].Priority != nil || !got[0].AdminEnabled {
+			t.Errorf("%s: port 1 = %v, %v, want no configuration, and PoE on as the status page has it", name, got, err)
+		}
+	}
+}
+
+// With the limit type Class the limit may follow the device.
+func TestGS305EPSetPoELimitByClass(t *testing.T) {
+	page := strings.Replace(readFixture(t, gs305epConfig), `id="hidLimitType" value="2"`, `id="hidLimitType" value="1"`, 1)
+	after := strings.Replace(page, `id="hidPortPwr" value="0"`, `id="hidPortPwr" value="1"`, 1)
+	after = strings.Replace(after, `class="pwrLimit" value="30.0"`, `class="pwrLimit" value="7.0"`, 1)
+	sess := &gs305epPoESession{pages: []string{page, after}, reply: "SUCCESS"}
+	if err := mustNewWriter(t, sess, "gs305ep").SetPoE(context.Background(), 1, true, false); err != nil {
+		t.Error(err)
 	}
 }
 

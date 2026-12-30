@@ -339,7 +339,8 @@ Go is right and Python main (`d4e885d`) wrong in each of these.
 5. **Errors after a write** say what is known of it: that the switch accepted the
    change but it could not be verified (`errUnverified`), or, where nobody has
    recorded what a good reply looks like, only that it was sent
-   (`errSentUnverified`: the Plus models and the GS110EMX's name). Python says
+   (`errSentUnverified`: the Plus models, but for the GS305EP's PoE, and the
+   GS110EMX's name). Python says
    something only for VLAN membership, for creating and deleting VLANs on the
    GSM7252PS, and when the session or the connection was lost. Refusals in the
    switch's reply are reported for syslog removal and the GS110EMX port and name writes.
@@ -348,8 +349,9 @@ Go is right and Python main (`d4e885d`) wrong in each of these.
    Python's `parse_poe_status` and its fake have an invented table instead, with
    the power in milliwatts, so Python can read no real GS305EP, nor either library
    the other's fake. Go also reads the configuration, sends the port's settings
-   back with a PoE change where Python's `poe_apply_form` sends fixed ones, and
-   needs the answer `SUCCESS`. Its capability table has a caveat for these four
+   back with a PoE change where Python's `poe_apply_form` sends fixed ones, refuses
+   the change if the switch could not read them itself, and needs the answer
+   `SUCCESS`. Its capability table has a caveat for these four
    operations (`caveatsOnlyInGo` in `capabilities/matrix_parity_test.go`).
 7. **A port in the switch's host** is used for the web UI (`backend_http.go`
    httpHost), and IPv6 addresses get their brackets. Python's `_http_host` always

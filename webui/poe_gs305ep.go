@@ -17,8 +17,9 @@ import (
 //
 // Nobody has captured them for this library. What is known comes from the ntgrrc
 // project, whose saved pages are in testdata/http/ntgrrc: pages of a real GS305EP
-// and GS308EPP, of unknown firmware. The labels, codes and answers of a request
-// are those that ntgrrc and the py-netgear-plus project both use.
+// and GS308EPP, of unknown firmware. The labels, the answers and the codes of a
+// change are those that ntgrrc and the py-netgear-plus project both use, but for
+// DISCONNECT_TYP: see settings.
 
 const (
 	gs305epStatusItem = "poePortStatusListItem"
@@ -157,6 +158,16 @@ type gs305epPoEConfig struct {
 	on   bool
 }
 
+// unread reports whether the switch could not read the port's settings itself. It
+// then shows zeros, which stand for real settings too, so nothing on the page can
+// be believed. Seen on port 7 of a GS308EP, which was off: the word for the
+// detection type was empty and that of longerDetect "Get Value Fault". Neither zero
+// stands for anything else.
+func (c gs305epPoEConfig) unread() bool {
+	v := c.item.values
+	return v["detecType"] == "0" || v["detecTypeShow"] == "" || v[gs305epLongerDetect] == "0"
+}
+
 // gs305epPoEFields are the settings that a change must carry, besides PoE being
 // on or off, by the name each has on the page. A request has all of them, and the
 // switch takes them all.
@@ -171,6 +182,9 @@ var gs305epPoEFields = map[string]string{
 // gs305epLongerDetect is a sixth setting. The page of a GS308EPP has it and the
 // captured page of a GS305EP does not.
 const gs305epLongerDetect = "longerDetect"
+
+// gs305epLimitByClass is the limit type Class.
+const gs305epLimitByClass = "1"
 
 func parseGS305EPPoEConfig(html string) ([]gs305epPoEConfig, error) {
 	items, err := gs305epPoEItems("PoEPortConfig.cgi", html, gs305epConfigItem)
@@ -214,9 +228,14 @@ var gs305epDetection = map[string]model.PoEDetectionType{
 
 // addTo puts the configuration into s. It reads the words that the page shows,
 // because the number of only one value of each setting has been seen on a GS305EP.
+// If the switch could not read them, s stays as the status page has it, without a
+// configuration.
 func (c gs305epPoEConfig) addTo(s *model.PoEStatus) error {
 	if err := c.item.needs("header", "portPrioShow", "pwrLimTypeShow", "pwrLimitShow", "detecTypeShow"); err != nil {
 		return err
+	}
+	if c.unread() {
+		return nil
 	}
 	v := c.item.values
 	s.AdminEnabled = c.on
@@ -236,6 +255,9 @@ func (c gs305epPoEConfig) addTo(s *model.PoEStatus) error {
 // field in the request. A setting that the page does not have, or that the switch
 // could not read, is an error, since the change might reset it.
 func (c gs305epPoEConfig) settings() (map[string]string, error) {
+	if c.unread() {
+		return nil, errUnexpectedPage("PoEPortConfig.cgi: the switch could not read the settings of PoE port %d itself, and a change of the port must send them back", c.item.port)
+	}
 	out := map[string]string{}
 	for _, name := range slices.Sorted(maps.Keys(gs305epPoEFields)) {
 		if c.item.values[name] == "" {
@@ -243,7 +265,9 @@ func (c gs305epPoEConfig) settings() (map[string]string, error) {
 		}
 		out[gs305epPoEFields[name]] = c.item.values[name]
 	}
-	// Where the page does not have it, ntgrrc sends the field empty.
+	// Where the page does not have it, ntgrrc sends the field empty. A GS305EP took
+	// that, but if it keeps such a setting without showing it, this may change it,
+	// and nobody would see. py-netgear-plus sends 2, and does not send POW_LIMT.
 	out["DISCONNECT_TYP"] = c.item.values[gs305epLongerDetect]
 	return out, nil
 }
@@ -337,13 +361,18 @@ func (w *Writer) setGS305EPPoE(ctx context.Context, path string, port int, on bo
 	if err != nil {
 		return errUnverified(what, err)
 	}
-	if after.on != on {
-		return &model.WriteVerificationError{Msg: fmt.Sprintf("%s did not read back as on=%v", what, on), Before: before.on, After: after.on}
-	}
-	// The request set these too.
 	kept, err := after.settings()
 	if err != nil {
 		return errUnverified(what, err)
+	}
+	if after.on != on {
+		return &model.WriteVerificationError{Msg: fmt.Sprintf("%s did not read back as on=%v", what, on), Before: before.on, After: after.on}
+	}
+	// The request set the others too.
+	if kept["POW_LIMT_TYP"] == gs305epLimitByClass {
+		// The switch may then show a limit that follows the device, which PoE off or
+		// on can change. That it does has not been seen.
+		delete(kept, "POW_LIMT")
 	}
 	for _, name := range slices.Sorted(maps.Keys(kept)) {
 		if kept[name] != form[name] {
