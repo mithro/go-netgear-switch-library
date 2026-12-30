@@ -3,6 +3,7 @@ package safety
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"strings"
@@ -428,5 +429,15 @@ func TestDoWriteAbortMessageWriteErrorPropagates(t *testing.T) {
 	}
 	if code != ExitError {
 		t.Errorf("DoWrite() code = %d, want %d", code, ExitError)
+	}
+}
+
+func TestCancelledWrite(t *testing.T) {
+	err := CancelledWrite(context.Canceled)
+	if !errors.Is(err, context.Canceled) || !strings.Contains(err.Error(), "may have been made") {
+		t.Errorf("CancelledWrite = %v", err)
+	}
+	if again := CancelledWrite(err); again.Error() != err.Error() {
+		t.Errorf("the advice is given twice: %v", again)
 	}
 }

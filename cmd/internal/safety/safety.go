@@ -71,6 +71,15 @@ func ExitCodeFor(err error) int {
 	return ExitError
 }
 
+// CancelledWrite adds to err, the error of a write whose context was cancelled,
+// that the change may have been made, unless err says so already.
+func CancelledWrite(err error) error {
+	if strings.Contains(err.Error(), "read the setting back") {
+		return err
+	}
+	return fmt.Errorf("the write was interrupted, but the change may have been made in part or in full; read the setting back: %w", err)
+}
+
 // Streams bundles the input/output handles DoWrite/Confirm read from and
 // write to, mirroring the out/err/inp fields of cli/context.py's
 // CliContext (as_json/verbose are CLI-specific concerns that stay out of

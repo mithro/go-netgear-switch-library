@@ -44,8 +44,7 @@ func TestInterruptedWriteProcess(t *testing.T) {
 		case "done":
 			return nil
 		}
-		_, _ = os.Stderr.WriteString("restored\n")
-		return errors.New("the cycle was cut short")
+		return errors.New("the switch hung up")
 	})
 	os.Exit(cc.code)
 }
@@ -56,8 +55,7 @@ func TestInterruptedWrite(t *testing.T) {
 		sig  syscall.Signal
 		want string
 	}{
-		{"restore", syscall.SIGINT, "restored"},
-		{"restore", syscall.SIGTERM, "restored"},
+		{"fail", syscall.SIGTERM, "read the setting back: the switch hung up"},
 		{"done", syscall.SIGINT, "already been made"},
 		{"stuck", syscall.SIGINT, ""},
 	} {

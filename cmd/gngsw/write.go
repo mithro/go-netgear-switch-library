@@ -21,6 +21,7 @@ import (
 	netgearswitch "github.com/mithro/go-netgear-switch-library"
 	"github.com/mithro/go-netgear-switch-library/cmd/internal/fmtx"
 	"github.com/mithro/go-netgear-switch-library/cmd/internal/safety"
+	"github.com/mithro/go-netgear-switch-library/fastpath"
 	"github.com/spf13/cobra"
 )
 
@@ -97,8 +98,9 @@ func (cc *cmdContext) runWriteWithSwitch(sw *netgearswitch.Switch, wf *writeFlag
 }
 
 // interruptible runs write with a context that the first Ctrl-C or SIGTERM
-// cancels, so that the library can clean up, for instance turn a port's PoE
-// back on. The second signal kills the process, as it would without this.
+// cancels, so that the library can clean up where it knows how to: over SNMP it
+// turns a port's PoE back on. The second signal kills the process, as it would
+// without this.
 func interruptible(stderr io.Writer, write func(context.Context) error) error {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -109,13 +111,20 @@ func interruptible(stderr io.Writer, write func(context.Context) error) error {
 		select {
 		case <-signals:
 			signal.Stop(signals)
+			// In "gngsw ... 2>&1 | tee log", Ctrl-C ends tee as well. The
+			// message below must not then kill this process.
+			signal.Ignore(syscall.SIGPIPE)
 			_, _ = fmt.Fprintln(stderr, "interrupted: finishing safely, which may take a minute; interrupt again to stop at once")
 			cancel()
 		case <-ctx.Done():
 		}
 	}()
-	if err := write(ctx); err != nil || ctx.Err() == nil {
+	err := write(ctx)
+	switch {
+	case ctx.Err() == nil:
 		return err
+	case err != nil:
+		return safety.CancelledWrite(err)
 	}
 	return errors.New("interrupted, but the change had already been made")
 }
@@ -447,7 +456,8 @@ func newUploadCertificateSCPCmd(cc *cmdContext) *cobra.Command {
 		if scpPassword == "" {
 			return cc.fail(safety.ExitError, "--scp-password-file is empty")
 		}
-		description := fmt.Sprintf("deploy SSL certificate over SCP from %s%s", scpSource, remoteDir)
+		from := strings.TrimPrefix(fastpath.HideSCPPassword("scp://"+scpSource), "scp://") + remoteDir
+		description := "deploy SSL certificate over SCP from " + from
 		warning := "WARNING: this replaces the switch's running HTTPS certificate (disables + re-enables the secure web server); stage the PEM on the SCP source first."
 		return cc.runWriteWithSwitch(sw, wf, description, warning, func(ctx context.Context, sw *netgearswitch.Switch) error {
 			return sw.UploadCertificateSCP(ctx, scpSource, scpPassword, remoteDir, chain)
