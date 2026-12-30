@@ -152,8 +152,7 @@ def _strip_stats_packet_fields(rows: Any) -> Any:
 # fastpath/testdata/cli/m4300_24x_show_lldp_remote_device_all.txt (port
 # 1/0/9, Port ID "1C:34:DA:42:E8:8D") -- prove real hardware renders a
 # MAC-address-subtype LLDP Port ID as UPPERCASE COLON-HEX, the same as
-# Chassis ID, never as raw bytes. Go's fake (virtual/web_gsm7252ps.go's
-# lldpPortIDText/isMACShapedLLDPID, virtual/cliface_render.go's renderLLDP)
+# Chassis ID, never as raw bytes. Go's fake (portIDText in virtual/state.go)
 # was fixed to match during gate-2 and does this correctly on every backend.
 # Python's fake does so over telnet too (its #38), but not on its web page:
 # there its LldpSim.port_id for these rows still goes out as raw bytes (e.g.
