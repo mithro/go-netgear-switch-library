@@ -149,6 +149,8 @@ func goError(err error) outcome {
 		class = "CredentialError"
 	case errors.Is(err, model.ErrConfig):
 		class = "ConfigError"
+	case errors.Is(err, model.ErrCouldNotRead):
+		class = notRead
 	case errors.Is(err, model.ErrHTTPAuth):
 		class = "HttpAuthError"
 	case errors.Is(err, model.ErrHTTPUnexpectedPage):
@@ -248,7 +250,9 @@ func callGo(ctx context.Context, sw *netgearswitch.Switch, op string, args argum
 	case "upload_certificate":
 		return nil, sw.UploadCertificate(ctx, str("cert_pem"), str("key_pem"), w.Force)
 	case "upload_certificate_scp":
-		return nil, sw.UploadCertificateSCP(ctx, str("scp_source"), str("scp_password"), str("remote_dir"), yes("chain"))
+		return nil, sw.UploadCertificateSCP(ctx, netgearswitch.SCPCertificate{ // Python needs no force
+			Source: str("scp_source"), Password: str("scp_password"), RemoteDir: str("remote_dir"), Chain: yes("chain"),
+		}, true)
 	}
 	return nil, fmt.Errorf("callGo has no case for operation %q", op)
 }

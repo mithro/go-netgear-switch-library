@@ -14,8 +14,11 @@ import (
 	"math/big"
 	"net"
 	"net/http"
+	"strconv"
 	"sync"
 	"time"
+
+	"github.com/mithro/go-netgear-switch-library/model"
 )
 
 // tlsRange is the oldest and newest version of TLS that a fake speaks.
@@ -34,37 +37,58 @@ var tlsVersions = map[string]tlsRange{
 	"gs728tpp":  {tls.VersionTLS10, tls.VersionTLS12},
 }
 
-// httpsFace serves the pages of an HTTPFace over TLS. While https is off in
-// State.Services it hangs up on whoever connects; a switch would refuse the
-// connection, which a fake cannot do without giving up its port.
-type httpsFace struct {
+// HTTPSFace is the HTTPS server of a switch. It serves the pages of an HTTPFace over
+// TLS. While https is off in State.Services it hangs up on whoever connects; a switch
+// would refuse the connection, which a fake cannot do without giving up its port.
+type HTTPSFace struct {
 	pages    *HTTPFace
 	versions tlsRange
 	given    *tls.Certificate // from WithHTTPSCertificate, or nil
 
 	generate func() (*tls.Certificate, error)
 
-	srv *http.Server
-	wg  sync.WaitGroup
+	port int
+	srv  *http.Server
+	wg   sync.WaitGroup
 }
 
-func newHTTPSFace(pages *HTTPFace, versions tlsRange, given *tls.Certificate) *httpsFace {
-	f := &httpsFace{pages: pages, versions: versions, given: given}
+// NewHTTPSFace returns the HTTPS server of the given model, which serves pages without
+// their having been started. The error wraps [model.ErrUnsupportedCapability] for a
+// model that has none.
+func NewHTTPSFace(pages *HTTPFace, modelKey string) (*HTTPSFace, error) {
+	versions, ok := tlsVersions[modelKey]
+	if !ok {
+		return nil, fmt.Errorf("model %q has no HTTPS server: %w", modelKey, model.ErrUnsupportedCapability)
+	}
+	return newHTTPSFace(pages, versions, nil), nil
+}
+
+// SetPort sets the port for Start. The default, 0, lets the operating system choose.
+func (f *HTTPSFace) SetPort(port int) { f.port = port }
+
+func newHTTPSFace(pages *HTTPFace, versions tlsRange, given *tls.Certificate) *HTTPSFace {
+	f := &HTTPSFace{pages: pages, versions: versions, given: given}
 	// Made when first asked for, as most tests never connect here.
 	f.generate = sync.OnceValues(func() (*tls.Certificate, error) { return selfSigned(pages.host) })
 	return f
 }
 
-func (f *httpsFace) certificate(*tls.ClientHelloInfo) (*tls.Certificate, error) {
+func (f *HTTPSFace) certificate(*tls.ClientHelloInfo) (*tls.Certificate, error) {
+	f.pages.state.LockState()
+	uploaded := f.pages.state.webCertificate
+	f.pages.state.UnlockState()
+	if uploaded != nil {
+		return uploaded, nil
+	}
 	if f.given != nil {
 		return f.given, nil
 	}
 	return f.generate()
 }
 
-// start listens on a free port and returns it.
-func (f *httpsFace) start() (int, error) {
-	ln, err := net.Listen("tcp", net.JoinHostPort(f.pages.host, "0"))
+// Start listens and returns the port.
+func (f *HTTPSFace) Start() (int, error) {
+	ln, err := net.Listen("tcp", net.JoinHostPort(f.pages.host, strconv.Itoa(f.port)))
 	if err != nil {
 		return 0, fmt.Errorf("virtual: HTTPS: %w", err)
 	}
@@ -88,7 +112,8 @@ func (f *httpsFace) start() (int, error) {
 	return ln.Addr().(*net.TCPAddr).Port, nil
 }
 
-func (f *httpsFace) stop() error {
+// Stop closes the port and every connection.
+func (f *HTTPSFace) Stop() error {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	err := f.srv.Shutdown(ctx)

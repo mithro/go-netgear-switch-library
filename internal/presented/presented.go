@@ -340,7 +340,7 @@ func weakSize(kind string, bits int) bool {
 	return (kind == "RSA" || kind == "DSA") && bits < minBits
 }
 
-// Fingerprint is the SHA-256 in upper case, with a colon after each byte.
+// Fingerprint is the SHA-256 of a certificate in upper case, with a colon after each byte.
 func Fingerprint(der []byte) string {
 	return strings.ReplaceAll(fmt.Sprintf("% X", sha256.Sum256(der)), " ", ":")
 }

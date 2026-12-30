@@ -396,7 +396,8 @@ func (w *Writer) serviceWarnings(service model.Service, on bool, before, after s
 			out = append(out, serviceTitle(service)+" sends passwords unencrypted")
 		}
 	}
-	if on && !closed {
+	keys, _ := after.line(service, hostKeysLabel)
+	if on && !closed && !keys.overruled { // that has a warning of its own, below
 		out = append(out, "every user of the switch can now log in over "+serviceTitle(service)+", unless an access list or the like prevents it")
 	}
 	if !on {

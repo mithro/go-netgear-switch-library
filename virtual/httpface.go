@@ -787,6 +787,7 @@ func goaheadApplyCertImport(state *State, xmlBody string) string {
 		return goaheadStatusResponse(2, "missing certificate or privateKey")
 	}
 	state.UploadedCert = model.Ptr(cert)
+	state.installCertificate(cert, key)
 	return goaheadStatusResponse(0, "")
 }
 
@@ -1253,6 +1254,7 @@ func (f *HTTPFace) handleCertUpload(contentType string, raw []byte) (int, string
 
 	f.renderMu.Lock()
 	f.state.UploadedCert = model.Ptr(string(fileContent))
+	f.state.installCertificate(string(fileContent), string(fileContent))
 	f.renderMu.Unlock()
 	// Real S3300 firmware renders this exact success marker (live-captured);
 	// webui's cert-upload response check keys off it, so the mock must emit

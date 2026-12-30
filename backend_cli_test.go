@@ -9,11 +9,13 @@ package netgearswitch
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/mithro/go-netgear-switch-library/fastpath"
@@ -92,7 +94,21 @@ func newCLISwitch(t *testing.T, modelKey string, opts ...SwitchOption) *Switch {
 	if err != nil {
 		t.Fatalf("New(%q): %v", modelKey, err)
 	}
+	presentNewCertificates(sw)
 	return sw
+}
+
+// presentNewCertificates makes sw see another certificate each time it looks,
+// without connecting anywhere.
+func presentNewCertificates(sw *Switch) {
+	var looks atomic.Int64
+	sw.readCertificate = func(context.Context) (model.PresentedCertificate, error) {
+		return model.PresentedCertificate{SHA256: fmt.Sprint(looks.Add(1)), KeyProven: true}, nil
+	}
+}
+
+func stagedCertificate(chain bool) SCPCertificate {
+	return SCPCertificate{Source: "user@host", Password: "pw", RemoteDir: "/staging", Chain: chain}
 }
 
 func TestRequireCLIPassword_RejectsNilAcceptsEmptyAndNonEmpty(t *testing.T) {
@@ -501,7 +517,7 @@ func TestUploadCertificateSCP_NoCLIBackendErrors(t *testing.T) {
 	// session.
 	fake := &recordingCLISession{}
 	sw := newCLISwitch(t, "gs305ep", WithCLIClient(fake))
-	err := sw.UploadCertificateSCP(context.Background(), "user@host", "pw", "/staging", false)
+	err := sw.UploadCertificateSCP(context.Background(), stagedCertificate(false), true)
 	if !errors.Is(err, model.ErrUnsupportedCapability) {
 		t.Fatalf("UploadCertificateSCP() error = %v, want wrapping ErrUnsupportedCapability", err)
 	}
@@ -518,7 +534,7 @@ func TestUploadCertificateSCP_CancelledContextErrorsBeforeAnySessionWork(t *test
 	sw := newCLISwitch(t, "m4300-24x", WithCLIClient(fake))
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	err := sw.UploadCertificateSCP(ctx, "user@host", "pw", "/staging", false)
+	err := sw.UploadCertificateSCP(ctx, stagedCertificate(false), true)
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("UploadCertificateSCP() with a cancelled context: error = %v, want wrapping context.Canceled", err)
 	}
@@ -534,7 +550,7 @@ func TestUploadCertificateSCP_KnownMechanismDifferenceGSM7228PS(t *testing.T) {
 	// must still never touch the session.
 	fake := &recordingCLISession{}
 	sw := newCLISwitch(t, "gsm7228ps", WithCLIClient(fake))
-	err := sw.UploadCertificateSCP(context.Background(), "user@host", "pw", "/staging", false)
+	err := sw.UploadCertificateSCP(context.Background(), stagedCertificate(false), true)
 	if !errors.Is(err, model.ErrUnsupportedCapability) {
 		t.Fatalf("UploadCertificateSCP() error = %v, want wrapping ErrUnsupportedCapability", err)
 	}
@@ -561,7 +577,8 @@ func TestUploadCertificateSCP_Success(t *testing.T) {
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
-	if err := sw.UploadCertificateSCP(context.Background(), "user@host", "pw", "/staging", true); err != nil {
+	presentNewCertificates(sw)
+	if err := sw.UploadCertificateSCP(context.Background(), stagedCertificate(true), true); err != nil {
 		t.Fatalf("UploadCertificateSCP() error = %v, want nil", err)
 	}
 	wantCalls := []string{

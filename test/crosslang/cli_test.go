@@ -204,7 +204,7 @@ func cliWrite(t *testing.T, op string, args arguments) []string {
 	default:
 		t.Fatalf("no command line for %s", op)
 	}
-	if args["force"] == true {
+	if args["force"] == true || op == "upload_certificate_scp" { // which only Go refuses without
 		argv = append(argv, "--force")
 	}
 	return argv

@@ -766,8 +766,8 @@ function was run against a switch.
 
 ## Passwords on the command line (December 2026)
 
-Other users of a computer may be able to see the arguments of a running program. For each of
-`--community`, `--write-community` and `--http-password`, `gngsw` has a form that takes
+Other users of a computer may be able to see the arguments of a running program. For
+each of `--community`, `--write-community` and `--http-password`, `gngsw` has a form that takes
 a file (`--community-file`, `--write-community-file`, `--http-password-file`), and it
 warns when the secret itself is given, or is in `--scp-source`. The read community
 "public" gives no warning. `ngsw` has neither. To have the same, Python would need:
@@ -776,9 +776,8 @@ warns when the secret itself is given, or is in `--scp-source`. The read communi
   of standard input, for `--scp-password-file` too. Only one flag can have "-";
 - one rule for these files: one line, without its line break. Python removes all white
   space around the SCP password, so one that starts or ends with a space is changed
-  without a word. Go keeps the space and warns. Go sends bytes that are not UTF-8 as they
-  are. Go refuses a second line, a byte order
-  mark and more than 4096 bytes;
+  without a word. Go keeps the space and warns. It sends bytes that are not UTF-8 as they
+  are, and refuses a second line, a byte order mark and more than 4096 bytes;
 - a warning if the permissions let other users use the file, also one on standard input
   (Go does not check on Windows);
 - a notice at a terminal of what to type, and one if a file or pipe takes longer than a
@@ -790,6 +789,30 @@ Go shows what is typed when it asks for the read community; Python does not.
 In both MCP servers tools take `community`, `http_password`, `scp_password` and `key_pem`
 as arguments. To drop them, every switch must come from the inventory, with a way to
 name there the SCP password and the files of a certificate to upload.
+
+## Checking uploaded certificates (December 2026)
+
+Python uploads whatever it is given and takes the switch's word for the result. Go:
+
+- checks the files first: that they can be read, belong together, are valid now by the
+  computer's clock and have an RSA key of at least 2048 bits, and on the GS728TPP that
+  the key is RSA at all. The 2048 bits are Go's rule, not a known limit of the switches.
+  Nothing overrides these checks, force neither. It warns if the certificate does not
+  name the switch;
+- sends the certificate and the key once each if a file holds both, where Python sends
+  the files as they are. So certificates that are only in the key's file are not sent;
+  Go warns about them. If a damaged private key is left in the certificate's file, Go
+  refuses, where Python sends it as part of the certificate;
+- looks at what the switch presents also if the reply to the upload was lost or not
+  recognised, and adds that to the error;
+- needs force for `upload_certificate_scp` too, which Python does not;
+- compares what the HTTPS server then presents with the new certificate, for up to
+  15 s, a time that is assumed. If it is another one, or could not be read, the upload
+  is an error. For SCP it can compare only if it is given a copy of the certificate
+  (`cert_pem`, `--cert`); without one it checks that the certificate changed.
+
+Python's fake has no HTTPS server, so an upload over the web UI of it ends in Go as
+"could not be read".
 
 ## PoE configuration and power budget (December 2026)
 
