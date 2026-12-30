@@ -88,6 +88,12 @@ type (
 	// SetServiceResult is what [Switch.SetService] did. See
 	// [model.SetServiceResult].
 	SetServiceResult = model.SetServiceResult
+	// PresentedCertificate is what [Switch.GetHTTPSCertificate] saw. See
+	// [model.PresentedCertificate].
+	PresentedCertificate = model.PresentedCertificate
+	// PresentedHostKey is what [Switch.GetSSHHostKey] saw. See
+	// [model.PresentedHostKey].
+	PresentedHostKey = model.PresentedHostKey
 	// Service names a management service, for [Switch.SetService]. See
 	// [model.Service].
 	Service = model.Service
@@ -384,6 +390,7 @@ var (
 	ErrSNMP                  = model.ErrSNMP
 	ErrNSDP                  = model.ErrNSDP
 	ErrHTTP                  = model.ErrHTTP
+	ErrCouldNotRead          = model.ErrCouldNotRead
 	ErrHTTPAuth              = model.ErrHTTPAuth
 	ErrHTTPUnexpectedPage    = model.ErrHTTPUnexpectedPage
 	// ErrCliCommandRejected means the switch's command line answered a
