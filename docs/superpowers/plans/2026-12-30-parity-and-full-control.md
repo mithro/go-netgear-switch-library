@@ -13,8 +13,8 @@ Baseline: Go `ce90e06`, Python `8128311`.
 - [x] MCP streamable HTTP transport; `identify` by inventory name
 - [x] Support table regenerated from Python main (825 entries, all equal)
 - [x] Cross-language suites runnable from a clean checkout, and a CI job
-- [ ] GS110EMX over HTTP: VLAN read and write (Python #17), PVID (Python #19)
-- [ ] HTTP logout on close (Python #18)
+- [x] GS110EMX over HTTP: VLAN read and write (Python #17), PVID (Python #19)
+- [x] HTTP logout on close (Python #18)
 - [ ] `save_config` (Python #35), once it lands there
 - [ ] HTML entities in GS110EMX port names (Python #23)
 

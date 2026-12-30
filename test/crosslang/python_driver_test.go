@@ -453,6 +453,12 @@ func TestPythonLibVsGoFake_AllBackends(t *testing.T) {
 					t.Errorf("%s: driver returned no result for this triple", tr)
 					continue
 				}
+				if pr, pending := pendingInPython[modelKey+"/"+key]; pending {
+					if r.Equal {
+						t.Errorf("%s now agrees: Python %s is in; remove it from pendingInPython", tr, pr)
+					}
+					continue
+				}
 				if !r.Equal {
 					errMsg := "(no error detail)"
 					if r.Error != nil {

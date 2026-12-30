@@ -63,6 +63,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -108,9 +109,15 @@ type HTTPFace struct {
 	rand     string
 
 	cookie      string // "<CookieName>=virtualsid"
-	token       string
 	sessionPath string
-	known       map[string]bool // built once at construction; read-only thereafter
+
+	// Token-session (GS110EMX) logins currently held, all guarded by State's
+	// lock, which serveHTTP holds for the whole request. token is the one the
+	// request being answered carries.
+	sessions []string
+	logins   int
+	token    string
+	known    map[string]bool // built once at construction; read-only thereafter
 
 	mu       sync.Mutex // guards srv/listener (Start/Stop lifecycle only)
 	srv      *http.Server
@@ -142,7 +149,6 @@ func NewHTTPFace(state *State, spec *webui.HTTPModelSpec, password, host string)
 		password:    password,
 		rand:        virtualHTTPRand,
 		cookie:      spec.CookieName + "=virtualsid",
-		token:       virtualHTTPToken,
 		sessionPath: virtualHTTPSessionPath,
 		known:       knownHTTPPaths(spec),
 	}
@@ -362,6 +368,17 @@ func (f *HTTPFace) handleGet(w http.ResponseWriter, r *http.Request) {
 		f.send(w, notFoundBody, http.StatusNotFound, false)
 		return
 	}
+	if field := f.spec.SessionTokenField; field != "" {
+		token := r.URL.Query().Get(field)
+		if path == f.spec.LogoutPath {
+			f.send(w, f.tokenLogout(token), http.StatusOK, false)
+			return
+		}
+		if !f.tokenLive(token) {
+			f.send(w, RenderGS110EMXSessionLost(), http.StatusOK, false)
+			return
+		}
+	}
 	f.renderMu.Lock()
 	page, implemented := f.dispatchRender(path, map[string]string{})
 	f.renderMu.Unlock()
@@ -411,11 +428,7 @@ func (f *HTTPFace) handlePost(w http.ResponseWriter, r *http.Request) {
 	if path == loginPostPath {
 		ok := f.loginResponse(form) == "OK"
 		if f.spec.SessionTokenField != "" {
-			token := ""
-			if ok {
-				token = f.token
-			}
-			f.send(w, f.renderRedirect(token), http.StatusOK, false)
+			f.send(w, f.tokenLogin(ok), http.StatusOK, false)
 			return
 		}
 		body := "Login failed"
@@ -428,6 +441,10 @@ func (f *HTTPFace) handlePost(w http.ResponseWriter, r *http.Request) {
 
 	if !f.known[path] {
 		f.send(w, notFoundBody, http.StatusNotFound, false)
+		return
+	}
+	if field := f.spec.SessionTokenField; field != "" && !f.tokenLive(form[field]) {
+		f.send(w, RenderGS110EMXSessionLost(), http.StatusOK, false)
 		return
 	}
 	f.renderMu.Lock()
@@ -478,7 +495,7 @@ func parseHTTPFormBody(raw []byte) map[string]string {
 // gets its own template.
 func (f *HTTPFace) renderLogin() string {
 	if f.spec.SessionTokenField != "" {
-		return RenderGS110EMXLogin(f.rand)
+		return RenderGS110EMXLogin(f.rand, "")
 	}
 	return renderGenericLoginPage(f.rand)
 }
@@ -501,6 +518,44 @@ func renderGenericLoginPage(rand string) string {
 // Python's `token = face._token if ok else ""`).
 func (f *HTTPFace) renderRedirect(token string) string {
 	return RenderGS110EMXRedirect(token)
+}
+
+// tokenLogin answers a token-session login POST. Measured 14 Oct 2026 on
+// firmware 1.0.2.8: with every slot taken, the right password gets the login
+// page again, saying so, and no token. A slot comes back on logout, or after
+// about ten idle minutes, which is not modelled. A wrong password renders an
+// empty token; what the real page says for one was not measured.
+func (f *HTTPFace) tokenLogin(passwordOK bool) string {
+	if !passwordOK {
+		return f.renderRedirect("")
+	}
+	if len(f.sessions) >= f.state.HTTPMaxSessions {
+		return RenderGS110EMXLogin(f.rand, GS110EMXSessionsFull)
+	}
+	f.logins++
+	token := virtualHTTPToken
+	if f.logins > 1 {
+		token = fmt.Sprintf("%s-%d", virtualHTTPToken, f.logins)
+	}
+	f.sessions = append(f.sessions, token)
+	return f.renderRedirect(token)
+}
+
+// tokenLogout ends token's session. The switch answers with its login-redirect
+// page whether or not the token was live.
+func (f *HTTPFace) tokenLogout(token string) string {
+	f.sessions = slices.DeleteFunc(f.sessions, func(s string) bool { return s == token })
+	return RenderGS110EMXSessionLost()
+}
+
+// tokenLive reports whether token is a session this face holds. If so, pages
+// rendered for the request carry it, as each real page carries its requester's.
+func (f *HTTPFace) tokenLive(token string) bool {
+	if !slices.Contains(f.sessions, token) {
+		return false
+	}
+	f.token = token
+	return true
 }
 
 // loginResponse validates one login POST's credential against f.password,

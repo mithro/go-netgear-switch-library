@@ -34,7 +34,7 @@ func registerRead[T any](s *mcp.Server, env EnvFunc, name, description string, c
 			if err != nil {
 				return nil, nil, err
 			}
-			defer func() { _ = sw.Close() }()
+			defer closeSwitch(sw)
 
 			backend, err := parseBackendName(in.Backend)
 			if err != nil {
@@ -157,7 +157,7 @@ func registerGetDevice(s *mcp.Server, env EnvFunc) {
 			if err != nil {
 				return nil, nil, err
 			}
-			defer func() { _ = sw.Close() }()
+			defer closeSwitch(sw)
 
 			backend, err := parseBackendName(in.Backend)
 			if err != nil {
@@ -208,7 +208,7 @@ func registerGetEventLog(s *mcp.Server, env EnvFunc) {
 			if err != nil {
 				return nil, nil, err
 			}
-			defer func() { _ = sw.Close() }()
+			defer closeSwitch(sw)
 
 			backend, err := parseBackendName(in.Backend)
 			if err != nil {

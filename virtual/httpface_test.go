@@ -2080,7 +2080,7 @@ func TestHTTPFaceGoAheadExpiredSessionReadRecoversTransparently(t *testing.T) {
 	addr, face := startHTTPFace(t, NewState("gs728tpp"), spec, "password")
 
 	client := webui.NewHTTPClient(addr, "password", spec)
-	defer client.Close()
+	defer func() { _ = client.Close() }()
 	ctx := context.Background()
 	if err := client.Login(ctx); err != nil {
 		t.Fatalf("Login: %v", err)
@@ -2125,7 +2125,7 @@ func TestHTTPFaceGoAheadExpiredSessionReadFailsIfStillUnauthenticatedAfterRetry(
 	addr, face := startHTTPFace(t, NewState("gs728tpp"), spec, "password")
 
 	client := webui.NewHTTPClient(addr, "password", spec)
-	defer client.Close()
+	defer func() { _ = client.Close() }()
 	ctx := context.Background()
 	if err := client.Login(ctx); err != nil {
 		t.Fatalf("Login: %v", err)
@@ -2174,7 +2174,7 @@ func TestHTTPFaceGoAheadExpiredSessionWriteNeverRetries(t *testing.T) {
 	addr, face := startHTTPFace(t, SeedGS728TPP(), spec, "password")
 
 	client := webui.NewHTTPClient(addr, "password", spec)
-	defer client.Close()
+	defer func() { _ = client.Close() }()
 	ctx := context.Background()
 	if err := client.Login(ctx); err != nil {
 		t.Fatalf("Login: %v", err)

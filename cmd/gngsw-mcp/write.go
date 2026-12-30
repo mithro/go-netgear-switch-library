@@ -33,7 +33,7 @@ func runWrite(ctx context.Context, env EnvFunc, sel selectorFields, backendStr, 
 	if err != nil {
 		return nil, nil, err
 	}
-	defer func() { _ = sw.Close() }()
+	defer closeSwitch(sw)
 
 	backend, err := parseBackendName(backendStr)
 	if err != nil {
@@ -50,7 +50,7 @@ func runWriteNoBackend(ctx context.Context, env EnvFunc, sel selectorFields, opN
 	if err != nil {
 		return nil, nil, err
 	}
-	defer func() { _ = sw.Close() }()
+	defer closeSwitch(sw)
 
 	opErr := action(ctx, sw)
 	return jsonResult(writeResult(opName, opErr))

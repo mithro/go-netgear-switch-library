@@ -192,56 +192,14 @@ manufactures fields no reader consumes.
 - **What failed:** `GetVLANs` over HTTP →
   `"8021qMembe.cgi: expected a hiddenMem input with the per-port wire codes,
   found none: unexpected page"`.
-- **Root cause narrowed:** NOT a wrong-path bug — gs110emx's
-  `VlanMembershipPath` correctly resolves to `/iss/specific/vlanMembership.html`
-  and that is the page actually fetched (the `8021qMembe.cgi` string in the
-  error is a hardcoded generic label inside `vlanInfoFromMembership`, reused
-  for all STANDARD/GS110EMX/GS105PE membership parses — cosmetically
-  misleading; check whether Python's error label is the same before "fixing"
-  it). The real cause is that the **live firmware's `vlanMembership.html` lacks
-  the `hiddenMem` per-port input** that the committed
-  `gs110emx_vlanmembership.html` capture (which the unit tests pass against)
-  contains. Either the capture came from a different gs110emx unit/firmware
-  than 10.1.5.25, or the parser needs to handle a firmware variant. Since
-  gs110emx is `reads_verified=true`, determine whether the Python reference
-  ALSO fails on 10.1.5.25 (→ shared capture-drift, refresh the fixture) or
-  succeeds (→ a real Go parser gap).
-- **Next step (principle 4):** capture the live `vlanMembership`/`Cf8021q`
-  page from 10.1.5.25, diff against the committed fixture, and either fix the
-  Reader's page routing/parser or refresh the fixture + mock + seed to match
-  the real device (whichever the capture shows is wrong). Then re-run the
-  smoke and cross-check HTTP vs NSDP get_vlans.
-- **Status (updated gate-2, 2026-08-20):** RE-TRIAGED, still OPEN but
-  narrowed. `gs110emx` was live-read again this session (10.1.5.25, still
-  firmware 1.0.2.8 — **not firmware drift**, the unit is on the exact same
-  firmware as the original 2026-07-31 finding). The root cause is now
-  understood precisely: `GetVLANs` HTTP-POSTs
-  `/iss/specific/vlanMembership.html` once PER VLAN, but only VLAN 1's
-  response was EVER captured (the committed
-  `gs110emx_vlanmembership.html` fixture) — for every OTHER VLAN, both
-  this Go fake AND the pinned Python reference's own fake generalize that
-  single VLAN-1 capture as if it applied to every VLAN ID, which it does
-  not on real firmware. This is a **capture-coverage gap SHARED
-  IDENTICALLY with the Python reference implementation**, not a Go
-  defect: the Reader's parser (`vlanInfoFromMembership`) fails LOUD on
-  the live non-VLAN-1 page rather than silently fabricating data, exactly
-  as Python's equivalent parser would (verified against the pinned
-  reference's own `parse_membership`, `protocols/http/parse.py:1971-1980`
-  — the identical missing-`hiddenMem` check, raising the BYTE-IDENTICAL
-  message `"8021qMembe.cgi: expected a hiddenMem input with the per-port
-  wire codes, found none"`, same fail-loud contract). Per
-  principle 5 there is nothing to "fix the fake to match hardware" here
-  yet, because no non-VLAN-1 hardware capture exists on EITHER side to
-  fix it towards.
-- **Next step, unchanged in kind, credential-store-blocked this session:**
-  fully closing this needs a live RAW capture of a non-VLAN-1
-  `vlanMembership.html` response from 10.1.5.25 (e.g. VLAN 5's page) to
-  diff against the generalized VLAN-1 fixture and either confirm the
-  per-VLAN page shape is identical (→ just refresh/extend the fixture set)
-  or find a real per-VLAN structural difference the parser needs to
-  handle. This session's credential store did not have the access needed
-  to drive an authenticated multi-VLAN capture sequence against
-  10.1.5.25; deferred, not abandoned.
-- **Status:** OPEN — scheduled for slice 11 (hardware conformance) or a
-  targeted follow-up. Does not block the slice-06 merge (the slice faithfully
-  ports the pinned reference and passes all of the reference's own fixtures).
+- **Root cause (fixed 2026-12-30):** the request was wrong, not the page or the
+  parser. The reader posted `vlanIdSel` equal to the VLAN it wanted, which the
+  firmware takes as the page's Apply; with nothing to apply it answers an empty
+  body. `vlanIdSel` must name the VLAN currently on screen. The Python library
+  had the same bug (its issue #16), and measured the rule on three units, all
+  firmware 1.0.2.8. Earlier versions of this note blamed a missing `hiddenMem`
+  input and then a shortage of captures; both were wrong.
+- **Why tests missed it:** the fake switch and the unit test both answered any
+  request with a full page. The fake now refuses what the switch refuses, and
+  its pages are compared byte for byte with captures of all 12 VLANs.
+- **Still to do:** the Go fix has not been run against a real switch.

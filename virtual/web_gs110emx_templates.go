@@ -111,7 +111,7 @@ function onEnterSub(e)
 								<tr>
 									<td style="padding-right: 83px;"> </td>
 									<td class="errPasswdMsg" colspan="2">
-									<p id="login_err_msg" style="margin:0;"></p>
+									<p id="login_err_msg" style="margin:0;">__LOGIN_ERR__</p>
 									</td>
 								</tr>
 								<tr>
@@ -138,6 +138,23 @@ function onEnterSub(e)
 	</div>
 </div>
 </form>
+</body>
+</html>
+`
+
+	// gs110emxSessionLost is the whole 298-byte page a dead token gets.
+	gs110emxSessionLost = `<html>
+<head>
+<title>NETGEAR GS110EMX</title>
+<link rel=StyleSheet type="text/css" href="/style.css">
+<script type="text/javascript" language='JavaScript'>
+function RedirectToLoginPage()
+{
+	top.location.href = "/wmi/login";
+}
+</script>
+</head>
+<body onLoad="RedirectToLoginPage()">
 </body>
 </html>
 `

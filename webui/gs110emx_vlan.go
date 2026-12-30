@@ -19,6 +19,7 @@ import (
 
 var (
 	vlanIDSelRE = regexp.MustCompile(`name="vlanIdSel"[^>]*value="(\d+)"`)
+	loginErrRE  = regexp.MustCompile(`id="login_err_msg"[^>]*>([^<]*)<`)
 	errMsgRE    = regexp.MustCompile(`name="errMsg"[^>]*value="([^"]*)"`)
 	// notSentenceTextRE matches what an ordinary sentence does not contain.
 	notSentenceTextRE = regexp.MustCompile(`[^A-Za-z0-9 .,:;!?'"()/_%+-]`)
@@ -53,6 +54,16 @@ func ParseGS110EMXShownVlan(page string) (int, error) {
 // the reason in this hidden input.
 func ParseGS110EMXErrMsg(page string) string {
 	m := errMsgRE.FindStringSubmatch(page)
+	if m == nil {
+		return ""
+	}
+	return deviceText(m[1])
+}
+
+// ParseLoginErrMsg returns the GS110EMX login page's own reason for refusing a
+// login, or "" if it gives none.
+func ParseLoginErrMsg(page string) string {
+	m := loginErrRE.FindStringSubmatch(page)
 	if m == nil {
 		return ""
 	}

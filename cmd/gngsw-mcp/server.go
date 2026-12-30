@@ -20,6 +20,7 @@ package main
 
 import (
 	"fmt"
+	"log"
 	"os"
 	"strings"
 
@@ -198,4 +199,12 @@ func BuildServer(env EnvFunc) *mcp.Server {
 		registerWriteTools(s, env)
 	}
 	return s
+}
+
+// closeSwitch ends sw's sessions once a tool call is done. A failure is logged,
+// not returned: the tool's own result stands.
+func closeSwitch(sw *netgearswitch.Switch) {
+	if err := sw.Close(); err != nil {
+		log.Printf("warning: %s", err)
+	}
 }

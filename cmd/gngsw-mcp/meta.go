@@ -57,7 +57,7 @@ func registerMetaTools(s *mcp.Server, env EnvFunc) {
 		if err != nil {
 			return nil, nil, err
 		}
-		defer func() { _ = sw.Close() }()
+		defer closeSwitch(sw)
 
 		v, opErr := sw.Identify(ctx)
 		return jsonResult(readResult("identify", v, opErr))

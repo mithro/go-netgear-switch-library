@@ -59,7 +59,7 @@ func (cc *cmdContext) runWrite(wf *writeFlags, description, warning string, acti
 	if err != nil {
 		return cc.libraryError(err)
 	}
-	defer func() { _ = sw.Close() }()
+	defer cc.closeSwitch(sw)
 	return cc.runWriteWithSwitch(sw, wf, description, warning, action)
 }
 
@@ -365,7 +365,7 @@ func newUploadCertificateCmd(cc *cmdContext) *cobra.Command {
 		if err != nil {
 			return cc.libraryError(err)
 		}
-		defer func() { _ = sw.Close() }()
+		defer cc.closeSwitch(sw)
 
 		certPEM, err := readTextFile(certPath)
 		if err != nil {
@@ -407,7 +407,7 @@ func newUploadCertificateSCPCmd(cc *cmdContext) *cobra.Command {
 		if err != nil {
 			return cc.libraryError(err)
 		}
-		defer func() { _ = sw.Close() }()
+		defer cc.closeSwitch(sw)
 
 		raw, err := readTextFile(scpPasswordFile)
 		if err != nil {

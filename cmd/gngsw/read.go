@@ -8,6 +8,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 
 	netgearswitch "github.com/mithro/go-netgear-switch-library"
 	"github.com/mithro/go-netgear-switch-library/cmd/internal/events"
@@ -27,7 +28,7 @@ func runRead[T any](cc *cmdContext, get func(ctx context.Context, sw *netgearswi
 	if err != nil {
 		return cc.libraryError(err)
 	}
-	defer func() { _ = sw.Close() }()
+	defer cc.closeSwitch(sw)
 
 	v, err := get(context.Background(), sw)
 	if err != nil {
@@ -224,4 +225,12 @@ func newEventsCmd(cc *cmdContext) *cobra.Command {
 		}, fmtx.EventLogText)
 	}
 	return cmd
+}
+
+// closeSwitch ends sw's sessions. A failure is a warning, not the command's
+// result: the operation itself has already succeeded or been reported.
+func (cc *cmdContext) closeSwitch(sw *netgearswitch.Switch) {
+	if err := sw.Close(); err != nil {
+		_, _ = fmt.Fprintf(cc.app.Stderr, "warning: %s\n", err)
+	}
 }

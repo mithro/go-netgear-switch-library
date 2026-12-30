@@ -12,6 +12,7 @@ package netgearswitch
 import (
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"sort"
 	"sync"
@@ -493,26 +494,27 @@ func FromConfig(cfg SwitchConfig, opts ...SwitchOption) (*Switch, error) {
 	return New(cfg.Model, cfg.Host, configOpts...)
 }
 
-// Close releases the HTTP client THIS Switch built for itself (never one
-// injected via WithHTTPClient) -- the "sole persistent connection worth
-// closing" D-FAC §2.15 anticipated. SNMP/NSDP clients (injected or default-
-// built) are still never closed (mirroring Python: they are built fresh per
-// call and need no teardown). Safe to call at any time, including on a
-// Switch that never dispatched a single HTTP op (or any op at all).
+// Close logs out of the switch's web UI and closes the CLI shells this Switch
+// opened. It never touches a client that was injected, and SNMP and NSDP need no
+// teardown. It is safe to call at any time, including on a Switch that was
+// never used.
+//
+// An error means a web session may still be open on the switch, holding one of
+// its few slots until it idles out.
 func (s *Switch) Close() error {
 	s.httpSessionMu.Lock()
 	cache := s.httpSessionCache
 	s.httpSessionCache = nil
 	s.httpSessionMu.Unlock()
+	var err error
 	if cache != nil {
-		if closable, ok := cache.builtSession().(interface{ Close() }); ok {
-			closable.Close()
+		if closable, ok := cache.builtSession().(io.Closer); ok {
+			err = closable.Close()
 		}
 	}
 
 	// Release every FASTPATH-CLI shell this Switch built for itself (one per
-	// transport kind). Unlike an HTTP session (a cookie jar with nothing to
-	// close on the wire), a CLI session is a live SSH/telnet connection whose
+	// transport kind). A CLI session is a live SSH/telnet connection whose
 	// socket MUST be closed -- Python's own SyncSwitch.close() forgets to do
 	// this (a real socket leak, transport dossier §0/§4.3); the Go port
 	// deliberately does NOT reproduce that bug. An INJECTED cliClient
@@ -526,7 +528,7 @@ func (s *Switch) Close() error {
 			_ = built.Close()
 		}
 	}
-	return nil
+	return err
 }
 
 // Model returns the model.SwitchModel this Switch was constructed with,

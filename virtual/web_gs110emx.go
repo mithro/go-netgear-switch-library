@@ -36,12 +36,20 @@ import (
 	"strings"
 )
 
-// RenderGS110EMXLogin renders the GET / login page, byte-identical to
-// gs110emx_login.html but for the rand nonce. Mirrors Python
-// web_gs110emx.render_login.
-func RenderGS110EMXLogin(rand string) string {
-	return strings.ReplaceAll(gs110emxLogin, "__RAND__", rand)
+// GS110EMXSessionsFull is what the login page says when every session slot is
+// taken. Measured 14 Oct 2026 on firmware 1.0.2.8.
+const GS110EMXSessionsFull = "Maximum number of sessions reached... Try After Some Time"
+
+// RenderGS110EMXLogin renders the login page, byte-identical to the real one
+// but for the rand nonce. errMsg is the reason a login was refused, or "".
+func RenderGS110EMXLogin(rand, errMsg string) string {
+	return strings.NewReplacer("__RAND__", rand, "__LOGIN_ERR__", errMsg).Replace(gs110emxLogin)
 }
+
+// RenderGS110EMXSessionLost renders the page a GS110EMX answers any request
+// with when it does not hold the request's Gambit token: idled out, logged out
+// or never issued. It answers a logout with it too.
+func RenderGS110EMXSessionLost() string { return gs110emxSessionLost }
 
 // RenderGS110EMXRedirect renders the POST /redirect.html login response,
 // byte-identical to gs110emx_redirect.html but for the Gambit token.
