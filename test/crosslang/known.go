@@ -114,8 +114,30 @@ var writeDifferences = known(
 	difference{"gsm7228ps/http/set_pvid", []string{"success"}, noHashField},
 	difference{"m4300-16x/http/set_pvid", []string{"success"}, noHashField},
 	difference{"m4300-24x/http/set_pvid", []string{"success"}, noHashField},
-	difference{"gs105pe/http/set_pvid", []string{"success"}, gs105peFakes},
-	difference{"gs105pe/http/delete_vlan", []string{"success"}, gs105peFakes},
+
+	// The GS105PE's and GS305EP's web writes, all to be settled by Go pull request
+	// #42. Go's fake does not serve the GS105PE's PVID and VLAN forms, and Go
+	// starts a membership change from whichever VLAN's page the switch happens to
+	// show, so it can overwrite the other ports of the VLAN.
+	difference{"gs105pe/http/set_pvid", []string{"success"}, plusWebWrites},
+	difference{"gs105pe/http/delete_vlan", []string{"success"}, plusWebWrites},
+	difference{"gs105pe/http/set_pvid/existing-vlan", []string{"outcome"}, plusWebWrites},
+	difference{"gs105pe/http/set_pvid/vlan-1", []string{"outcome"}, plusWebWrites},
+	difference{"gs105pe/http/set_pvid/protected-forced", []string{"outcome"}, plusWebWrites},
+	difference{"gs105pe/http/set_pvid/no-such-port", []string{"outcome"}, plusWebWrites},
+	difference{"gs105pe/http/set_pvid/port-zero", []string{"outcome"}, plusWebWrites},
+	difference{"gs105pe/http/create_vlan/n[eo]*", []string{"outcome"}, plusWebWrites}, // new, no-name
+	difference{"gs105pe/http/create_vlan/name-*", []string{"outcome"}, plusWebWrites},
+	difference{"gs105pe/http/create_vlan/vlan-*", []string{"outcome"}, plusWebWrites},
+	difference{"gs105pe/http/delete_vlan/existing*", []string{"outcome"}, plusWebWrites},
+	difference{"gs105pe/http/delete_vlan/vlan-1", []string{"outcome"}, plusWebWrites},
+	difference{"gs105pe/http/set_vlan_membership/*tagged", []string{"outcome", "state of the Python fake"}, plusWebWrites},
+	difference{"gs105pe/http/set_vlan_membership/protected-forced", []string{"outcome", "state of the Python fake"}, plusWebWrites},
+	difference{"gs105pe/http/set_vlan_membership/excluded", []string{"outcome", "get_vlans", "state of the Python fake"}, plusWebWrites},
+	difference{"gs105pe/http/set_vlan_membership/member-to-excluded", []string{"outcome", "get_vlans", "state of the Python fake"}, plusWebWrites},
+	difference{"gs105pe/http/set_vlan_membership/no-such-port", []string{"state of the Python fake"}, plusWebWrites},
+	difference{"gs105pe/http/set_vlan_membership/port-zero", []string{"state of the Python fake"}, plusWebWrites},
+	difference{"gs[13]05*/http/set_vlan_membership/no-such-vlan", []string{"outcome"}, plusWebWrites},
 
 	// Python cannot read the page that these start from.
 	difference{"gs110emx/http/delete_vlan/existing", []string{"outcome"}, emxPages},
@@ -151,7 +173,7 @@ const (
 	notALibraryError = "Python lets a plain OSError, ValueError or UnicodeEncodeError out where Go returns an NSDP error"
 	cliEncoding      = "Latin-1 from Python, UTF-8 from Go"
 	noHashField      = "both capability tables say it is supported, but neither library can do it"
-	gs105peFakes     = "neither fake serves the gs105pe's own VLAN and PVID forms; its captured PVID page does have the hash field"
+	plusWebWrites    = "Go pull request #42"
 	emxPages         = "Python pull request #17, see pendingInPython"
 )
 
