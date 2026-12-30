@@ -268,17 +268,39 @@ func TestParsePortStatsAbsentCounterIsNone(t *testing.T) {
 	if s.TxBytes == nil || *s.TxBytes != 200 {
 		t.Errorf("TxBytes = %v, want 200", s.TxBytes)
 	}
-	if s.RxPackets == nil || *s.RxPackets != 5 {
-		t.Errorf("RxPackets = %v, want 5", s.RxPackets)
+	if s.RxUnicast == nil || *s.RxUnicast != 5 || s.TxUnicast == nil || *s.TxUnicast != 6 {
+		t.Errorf("unicast packets = %v, %v, want 5 and 6", s.RxUnicast, s.TxUnicast)
 	}
-	if s.TxPackets == nil || *s.TxPackets != 6 {
-		t.Errorf("TxPackets = %v, want 6", s.TxPackets)
+	if s.RxPackets != nil || s.TxPackets != nil {
+		t.Errorf("all packets = %v, %v, want nil without the multicast and broadcast ones", s.RxPackets, s.TxPackets)
 	}
 	if s.RxErrors == nil || *s.RxErrors != 0 {
 		t.Errorf("RxErrors = %v, want 0 (present, not absent)", s.RxErrors)
 	}
 	if s.TxErrors != nil {
 		t.Errorf("TxErrors = %v, want nil", *s.TxErrors)
+	}
+}
+
+// The sum is nil only for the port that lacks a column, and counters that use all 64
+// bits stay as they are.
+func TestParsePortStatsSumOfPackets(t *testing.T) {
+	stats, err := ParsePortStats(PortStatsCols{
+		InUcast:     intRows(IfHCInUcast, map[int]int64{1: 5, 2: 5, 3: -1 << 63}),
+		InMulticast: intRows(IfHCInMulticast, map[int]int64{1: 20, 2: 20, 3: 0}),
+		InBroadcast: intRows(IfHCInBroadcast, map[int]int64{1: 300, 3: 1}),
+	})
+	if err != nil || len(stats) != 3 {
+		t.Fatalf("%d ports, %v", len(stats), err)
+	}
+	if got := stats[0].RxPackets; got == nil || *got != 325 {
+		t.Errorf("port 1 received %v packets, want 325", got)
+	}
+	if s := stats[1]; s.RxPackets != nil || s.RxUnicast == nil || *s.RxUnicast != 5 {
+		t.Errorf("port 2 without broadcast: all %v, unicast %v, want nil and 5", s.RxPackets, s.RxUnicast)
+	}
+	if got := stats[2].RxPackets; got == nil || *got != 1<<63+1 {
+		t.Errorf("port 3 received %v packets, want 2^63+1", got)
 	}
 }
 
@@ -447,6 +469,8 @@ func TestParsePortStatsPropagatesColumnErrors(t *testing.T) {
 		{"OutUcast", PortStatsCols{OutUcast: badInt(IfHCOutUcast)}},
 		{"InErrors", PortStatsCols{InErrors: badInt(IfInErrors)}},
 		{"OutErrors", PortStatsCols{OutErrors: badInt(IfOutErrors)}},
+		{"InMulticast", PortStatsCols{InMulticast: badInt(IfHCInMulticast)}},
+		{"OutDiscards", PortStatsCols{OutDiscards: badInt(IfOutDiscards)}},
 		{"IfTypes", PortStatsCols{IfTypes: badInt(IfType)}},
 	}
 	for _, tt := range cases {

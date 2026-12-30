@@ -102,22 +102,12 @@ func intCellPtr(text string) *int {
 	return model.Ptr(v)
 }
 
-// parseUint64Cell is parseIntCell's counterpart for the Go model's uint64
-// traffic counters (model.PortStats.RxBytes etc.), which Python's arbitrary-
-// precision `_int` doesn't need to distinguish from a plain int. A negative
-// match (the same `-?\d+` regex Python uses) is treated as absent -- no
-// capture on record produces one, and model.PortStats has no signed-counter
-// representation to put it in.
+// parseUint64Cell is the traffic counter in a cell, or ok=false if the whole cell is not
+// a number. No capture has a counter with separators, as "1,810,482", so it is not known
+// what they would mean.
 func parseUint64Cell(text string) (uint64, bool) {
-	m := intRE.FindString(text)
-	if m == "" {
-		return 0, false
-	}
-	v, err := strconv.ParseInt(m, 10, 64)
-	if err != nil || v < 0 {
-		return 0, false
-	}
-	return uint64(v), true
+	v, err := strconv.ParseUint(strings.TrimSpace(text), 10, 64)
+	return v, err == nil
 }
 
 // uint64CellPtr adapts parseUint64Cell to an optional (*uint64) model field,

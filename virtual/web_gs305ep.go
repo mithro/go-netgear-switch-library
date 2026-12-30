@@ -76,7 +76,7 @@ func renderGS305EPStatistics(state *State) string {
 	for _, port := range sortedIntKeys(state.Ports) {
 		sim := state.Ports[port]
 		fmt.Fprintf(&b, "<li><span>%d</span><span></span><span></span><span></span></li>\n", port)
-		for _, counter := range []*uint64{sim.RxOctets, sim.TxOctets, sim.RxErrors} {
+		for _, counter := range []*uint64{sim.RxOctets, sim.TxOctets, sim.RxFCSErrors} {
 			b.WriteString(gs105peHalves(u64OrZero(counter)))
 		}
 	}

@@ -84,18 +84,18 @@ func TestParsePortStats(t *testing.T) {
 		t.Fatalf("%d ports, %v", len(stats), err)
 	}
 	// 540220.07 and 249143.18 million bytes in py-netgear-plus's record.
-	if p := stats[0]; p.Port != 1 || *p.RxBytes != 125<<32|3349161166 || *p.TxBytes != 58<<32|35078204 || *p.RxErrors != 0 {
-		t.Errorf("port 1 = %d %d %d %d", p.Port, *p.RxBytes, *p.TxBytes, *p.RxErrors)
+	if p := stats[0]; p.Port != 1 || *p.RxBytes != 125<<32|3349161166 || *p.TxBytes != 58<<32|35078204 || *p.RxFCSErrors != 0 {
+		t.Errorf("port 1 = %d %d %d %d", p.Port, *p.RxBytes, *p.TxBytes, *p.RxFCSErrors)
 	}
-	if p := stats[0]; p.RxPackets != nil || p.TxPackets != nil || p.TxErrors != nil {
+	if p := stats[0]; p.RxPackets != nil || p.TxPackets != nil || p.RxErrors != nil || p.TxErrors != nil {
 		t.Errorf("port 1 has counters that the page does not have: %+v", p)
 	}
 	if p := stats[7]; p.Port != 8 || *p.RxBytes != 147<<32|2274983312 {
 		t.Errorf("port 8 = %d %d", p.Port, *p.RxBytes)
 	}
 	errors := strings.Replace(page, `<input type="hidden" value="0">`+"\n"+`<input type="hidden" value="0">`, `<input type="hidden" value="1">`+"\n"+`<input type="hidden" value="2">`, 1)
-	if stats, err = webui.ParsePortStats(errors); err != nil || *stats[0].RxErrors != 1<<32|2 {
-		t.Errorf("errors of port 1 = %d, %v", *stats[0].RxErrors, err)
+	if stats, err = webui.ParsePortStats(errors); err != nil || *stats[0].RxFCSErrors != 1<<32|2 {
+		t.Errorf("errors of port 1 = %d, %v", *stats[0].RxFCSErrors, err)
 	}
 	for name, changed := range map[string]string{
 		"another page":     malformedPage,

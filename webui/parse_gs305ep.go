@@ -82,8 +82,8 @@ func ParsePortStatus(html string) ([]model.PortStatus, error) {
 }
 
 // ParsePortStats parses the gs305ep counter page (portStatistics.cgi). It fills
-// RxBytes, TxBytes and RxErrors (CRC errors); the page has no packet counts or
-// transmit errors, so those are nil. As on the gs105pe, the counters are in
+// RxBytes, TxBytes and RxFCSErrors (CRC errors); the page has no other counters, so
+// those are nil. As on the gs105pe, the counters are in
 // hidden inputs.
 func ParsePortStats(html string) ([]model.PortStats, error) {
 	starts := gs305epStatsItemRE.FindAllStringSubmatchIndex(html, -1)

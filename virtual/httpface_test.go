@@ -386,8 +386,8 @@ func TestHTTPFaceGS305EPGetStats(t *testing.T) {
 		if s.TxBytes == nil || *s.TxBytes != u64OrZero(want.TxOctets) {
 			t.Errorf("port %d TxBytes = %v, want %d", s.Port, s.TxBytes, u64OrZero(want.TxOctets))
 		}
-		if s.RxErrors == nil || *s.RxErrors != u64OrZero(want.RxErrors) {
-			t.Errorf("port %d RxErrors = %v, want %d", s.Port, s.RxErrors, u64OrZero(want.RxErrors))
+		if s.RxFCSErrors == nil || *s.RxFCSErrors != u64OrZero(want.RxFCSErrors) {
+			t.Errorf("port %d RxFCSErrors = %v, want %d", s.Port, s.RxFCSErrors, u64OrZero(want.RxFCSErrors))
 		}
 	}
 }
@@ -703,8 +703,8 @@ func TestHTTPFaceGS110EMXGetStats(t *testing.T) {
 		if s.TxBytes == nil || *s.TxBytes != u64OrZero(want.TxOctets) {
 			t.Errorf("port %d TxBytes = %v, want %d", s.Port, s.TxBytes, u64OrZero(want.TxOctets))
 		}
-		if s.RxErrors == nil || *s.RxErrors != u64OrZero(want.RxErrors) {
-			t.Errorf("port %d RxErrors = %v, want %d", s.Port, s.RxErrors, u64OrZero(want.RxErrors))
+		if s.RxFCSErrors == nil || *s.RxFCSErrors != u64OrZero(want.RxFCSErrors) {
+			t.Errorf("port %d RxFCSErrors = %v, want %d", s.Port, s.RxFCSErrors, u64OrZero(want.RxFCSErrors))
 		}
 	}
 }
@@ -1765,8 +1765,8 @@ func TestHTTPFaceGS105PEGetStats(t *testing.T) {
 		if s.TxBytes == nil || *s.TxBytes != u64OrZero(want.TxOctets) {
 			t.Errorf("port %d TxBytes = %v, want %d", s.Port, s.TxBytes, u64OrZero(want.TxOctets))
 		}
-		if s.RxErrors == nil || *s.RxErrors != u64OrZero(want.RxErrors) {
-			t.Errorf("port %d RxErrors = %v, want %d", s.Port, s.RxErrors, u64OrZero(want.RxErrors))
+		if s.RxFCSErrors == nil || *s.RxFCSErrors != u64OrZero(want.RxFCSErrors) {
+			t.Errorf("port %d RxFCSErrors = %v, want %d", s.Port, s.RxFCSErrors, u64OrZero(want.RxFCSErrors))
 		}
 	}
 }

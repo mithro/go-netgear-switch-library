@@ -193,24 +193,36 @@ func ApplyXEPortsWith(state *State, form map[string]string, checkbox string) str
 }
 
 // RenderXEPortStatistics returns the port statistics page. It counts packets;
-// the switch shows no byte counts there.
+// the switch shows no byte counts there. The gsm7252ps has no column for link down
+// events. The time since the counters were cleared is left out.
 func RenderXEPortStatistics(state *State) string {
-	body := xeHeader([]xeHeaderCol{
-		{"1_1_103", "Interface"},
-		{"1_1_2", "Total Packets received without Errors"},
-		{"1_1_3", "Packets received with Errors"},
-		{"1_1_5", "Packets transmitted without Errors"},
-		{"1_1_6", "Transmit Packet Errors"},
-	})
+	columns := []struct {
+		xeHeaderCol
+		value func(*PortSim) uint64
+	}{
+		{xeHeaderCol{"1_1_2", "Total Packets received without Errors"}, (*PortSim).rxPackets},
+		{xeHeaderCol{"1_1_3", "Packets received with Errors"}, func(p *PortSim) uint64 { return total(p.RxErrors) }},
+		{xeHeaderCol{"1_1_4", "Broadcast Packets received"}, func(p *PortSim) uint64 { return total(p.RxBcast) }},
+		{xeHeaderCol{"1_1_5", "Packets transmitted without Errors"}, (*PortSim).txPackets},
+		{xeHeaderCol{"1_1_6", "Transmit Packet Errors"}, func(p *PortSim) uint64 { return total(p.TxErrors) }},
+		{xeHeaderCol{"1_1_7", "Collision Frames"}, func(p *PortSim) uint64 { return total(p.SingleCollisions, p.MultipleCollisions) }},
+		{xeHeaderCol{"1_1_19", "Link down events"}, func(p *PortSim) uint64 { return total(p.LinkDownEvents) }},
+	}
+	if state.ModelKey == "gsm7252ps" {
+		columns = columns[:len(columns)-1]
+	}
+	header := []xeHeaderCol{{"1_1_103", "Interface"}}
+	for _, col := range columns {
+		header = append(header, col.xeHeaderCol)
+	}
+	body := xeHeader(header)
 	ports := xePhysicalPorts(state)
 	for row, port := range ports {
-		sim := state.Ports[port]
 		inst := fastpathInstance(row, len(ports))
 		body += xeCell(inst, "1_1_103", xeIface(port))
-		body += xeCell(inst, "1_1_2", strconv.FormatUint(u64OrZero(sim.RxUcast), 10))
-		body += xeCell(inst, "1_1_3", strconv.FormatUint(u64OrZero(sim.RxErrors), 10))
-		body += xeCell(inst, "1_1_5", strconv.FormatUint(u64OrZero(sim.TxUcast), 10))
-		body += xeCell(inst, "1_1_6", strconv.FormatUint(u64OrZero(sim.TxErrors), 10))
+		for _, col := range columns {
+			body += xeCell(inst, col.XID, strconv.FormatUint(col.value(state.Ports[port]), 10))
+		}
 	}
 	return xePage(body)
 }
