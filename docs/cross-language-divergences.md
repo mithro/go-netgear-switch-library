@@ -442,9 +442,10 @@ Go is right and Python main (`d4e885d`) wrong in each of these.
     the login page (#18), but passes over the other two; its
     `_check_gs110emx_apply` (`http_write.py:628`) is never called.
 11. **A membership page that names no VLAN**, of a GS105PE or a managed model, is
-    refused by `GetVLANs`. Python takes it for the VLAN it asked for
-    (`_check_membership_is_for` and `_check_fastpath_membership_is_for` in
-    `http_read.py`).
+    refused by `GetVLANs` and by a membership write. Python takes it for the VLAN it
+    asked for (`_check_membership_is_for` and `_check_fastpath_membership_is_for` in
+    `http_read.py`, `_require_fastpath_membership_for` in `http_write.py`), so a
+    write can give that VLAN the members of another one.
 12. **A host with an `@` in it is refused** (`model.CheckHost`), because what
     precedes it may be a password. Python looks the whole string up and prints it.
     The MCP server's `list_switches` still lists such a switch, without that part,
