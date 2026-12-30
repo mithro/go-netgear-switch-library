@@ -19,6 +19,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 
 	netgearswitch "github.com/mithro/go-netgear-switch-library"
 	"github.com/mithro/go-netgear-switch-library/cmd/internal/resolve"
@@ -235,7 +236,10 @@ func Run(argv []string, app *App) int {
 	root.SetOut(app.Stdout)
 	root.SetErr(app.Stderr)
 
-	if err := root.Execute(); err != nil {
+	if cmd, err := root.ExecuteC(); err != nil {
+		if cmd == root && strings.HasPrefix(err.Error(), "unknown command ") {
+			err = unknownCommand(root, argv, err)
+		}
 		_, _ = fmt.Fprintf(app.Stderr, "error: %s\n", err) // see cmdContext.fail's own doc comment on discarding this write's error.
 		return safety.ExitUsage
 	}

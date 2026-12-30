@@ -83,6 +83,8 @@ func newRootCmd(cc *cmdContext) *cobra.Command {
 		},
 	}
 
+	root.SetFlagErrorFunc(flagError)
+
 	pf := root.PersistentFlags()
 	pf.StringVar(&cc.flags.config, "config", "", "TOML inventory file")
 	pf.StringVar(&cc.flags.switchName, "switch", "", "switch name from the inventory")
