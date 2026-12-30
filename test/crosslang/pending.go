@@ -25,7 +25,6 @@ var (
 
 	// Python's fake leaves out what the switches do report.
 	poeSNMP = pendingRead{pr: "#39", goError: "PoE port 1 missing priority"}
-	poeHTTP = pendingRead{pr: "#39", goError: `column 1_2_12 is headed "", want "Class"`}
 )
 
 // pendingCalls has the reads named in pendingInPython.
@@ -54,8 +53,8 @@ var pendingInPython = map[string]pendingRead{
 	"gsm7252ps/snmp/get_poe": poeSNMP,
 	"gsm7228ps/snmp/get_poe": poeSNMP,
 	"gs728tpp/snmp/get_poe":  poeSNMP,
-	"gsm7252ps/http/get_poe": poeHTTP,
-	"gsm7228ps/http/get_poe": poeHTTP,
+	"gsm7252ps/http/get_poe": {pr: "#39", goError: `column 1_2_4 is headed "", want "Max Power (mW)"`},
+	"gsm7228ps/http/get_poe": {pr: "#39", goError: `column 1_2_2 is headed "Admin Mode", want "Port Power"`},
 
 	"m4300-16x/snmp/get_poe_budget":   budgetSNMP,
 	"gsm7252ps/snmp/get_poe_budget":   budgetSNMP,
