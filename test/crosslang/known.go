@@ -74,6 +74,17 @@ func (p parts) with(name, how string) parts {
 // onlyPython adds that Python's library changed both fakes and Go's neither.
 func (p parts) onlyPython() parts { return p.with(goFake, "Python").with(pythonFake, "Python") }
 
+// powerInUse is the consumed_mw of get_poe_budget on Go's fake and on Python's,
+// where they differ: two captures show different numbers, and Python's fake has
+// both, by protocol, while Go's has one. A PoE write changes neither number, so
+// compareWrite takes them for equal and any other number for a difference. When
+// Python's fake gets Go's number, remove the entry.
+var powerInUse = map[string]map[string]int{
+	"gsm7252ps/snmp": {"Go": 37700, "Python": 37600},
+	"gsm7228ps/snmp": {"Go": 128200, "Python": 128300},
+	"gsm7228ps/http": {"Go": 128200, "Python": 126200},
+}
+
 const (
 	ok           = "ok"
 	unverified   = "WriteVerificationError"
@@ -123,21 +134,13 @@ var writeDifferences = known(
 	difference{"m4300*/snmp/create_vlan/name-*", byFakeRead("get_vlans"), trunkJoins},
 	difference{"m4300*/*[ht]/create_vlan/new", byFakeRead("get_vlans"), trunkJoins},
 	// Go refuses this text (see checkedText), so only Python's library writes it.
-	difference{"m4300*/*[ht]/create_vlan/name-not-ascii", byLibrary(cliRejected, ok).onlyPython().with("get_vlans", "abcc"), checkedText + "; " + trunkJoins},
+	difference{"m4300*/*[ht]/create_vlan/name-not-ascii", byLibrary(cliRejected, ok).onlyPython().with("get_vlans", "abcd"), checkedText + "; " + trunkJoins},
 	difference{"m4300-16x/http/set_vlan_membership/trunk-to-untagged", byFake("HttpError", ok), trunkRefusedOnWeb},
 	difference{"m4300-16x/http/set_vlan_membership/trunk-to-excluded", byFake("HttpError", ok), trunkRefusedOnWeb},
 	// The write puts the port in general mode first.
 	difference{"m4300*/*[ht]/set_vlan_membership/trunk-to-*", outcomes(protected, ok, ok, ok).with(goFake, "Python").with("get_vlans", "aabbbb"), trunkNeedsForce + "; " + generalLists},
 	difference{"m4300*/*[ht]/set_pvid/trunk", outcomes(protected, ok, ok, ok).with(goFake, "Python").with("get_vlans", "aabbbb"), trunkNeedsForce + "; " + generalLists},
 	difference{"m4300-24x/*[ht]/set_vlan_membership/member-to-*", byFakeRead("get_vlans"), generalLists},
-	difference{"gsm72*/snmp/*poe*/protected-forced", byFakeRead("get_poe_budget"), twoDraws},
-	difference{"gsm72*/snmp/set_poe/o[nf]*", byFakeRead("get_poe_budget"), twoDraws},
-	difference{"gsm72*/snmp/cycle_poe/cycle", byFakeRead("get_poe_budget"), twoDraws},
-	difference{"gsm72*/snmp/clear_poe_fault/clear", byFakeRead("get_poe_budget"), twoDraws},
-	difference{"gsm7228ps/http/*poe*/protected-forced", byFakeRead("get_poe_budget"), twoDraws},
-	difference{"gsm7228ps/http/set_poe/o[nf]*", byFakeRead("get_poe_budget"), twoDraws},
-	difference{"gsm7228ps/http/cycle_poe/cycle", byFakeRead("get_poe_budget"), twoDraws},
-	difference{"gsm7228ps/http/clear_poe_fault/clear", byFakeRead("get_poe_budget"), twoDraws},
 
 	// Go checks VLAN IDs and ports before it sends anything, and Python sends
 	// them. See "SNMP and NSDP writes" in docs/cross-language-divergences.md.
@@ -199,19 +202,16 @@ var writeDifferences = known(
 	// Go sends a command line nothing but printable ASCII without quotes, and no
 	// space where one word is expected; Python sends what it is given. See
 	// "Command-line backend and gngsw" in docs/cross-language-divergences.md.
-	// Python sends other text as Latin-1, which both fakes take.
-	difference{"gs*/ssh/create_vlan/name-not-ascii", byLibrary(cliRejected, ok).onlyPython().with("get_vlans", "abbb"), checkedText},
-	difference{"gs*/telnet/create_vlan/name-not-ascii", byLibrary(cliRejected, ok).onlyPython().with("get_vlans", "abbb"), checkedText},
-	difference{"*/ssh/set_hostname/not-ascii", byLibrary(cliRejected, ok).onlyPython().with("get_hostname", "abbb"), checkedText},
-	difference{"*/telnet/set_hostname/not-ascii", byLibrary(cliRejected, ok).onlyPython().with("get_hostname", "abbb"), checkedText},
+	// Python sends other text as Latin-1, which both fakes take, and reads it back;
+	// Go passes the bytes on as they come, which is not valid UTF-8.
+	difference{"gs*/ssh/create_vlan/name-not-ascii", byLibrary(cliRejected, ok).onlyPython().with("get_vlans", "abab"), checkedText},
+	difference{"gs*/telnet/create_vlan/name-not-ascii", byLibrary(cliRejected, ok).onlyPython().with("get_vlans", "abab"), checkedText},
+	difference{"*/ssh/set_hostname/not-ascii", byLibrary(cliRejected, ok).onlyPython().with("get_hostname", "abab"), checkedText},
+	difference{"*/telnet/set_hostname/not-ascii", byLibrary(cliRejected, ok).onlyPython().with("get_hostname", "abab"), checkedText},
 	difference{"*/ssh/set_hostname/space", byLibrary(cliRejected, ok).onlyPython(), checkedText},
 	difference{"*/telnet/set_hostname/space", byLibrary(cliRejected, ok).onlyPython(), checkedText},
 	difference{"*/ssh/set_port_description/not-ascii", byLibrary(cliRejected, ok).onlyPython(), checkedText},
 	difference{"*/telnet/set_port_description/not-ascii", byLibrary(cliRejected, ok).onlyPython(), checkedText},
-	// Go's fake runs the second line as a command and refuses it; Python's is
-	// called without a terminal and takes both lines as one command.
-	difference{"*/ssh/set_port_description/newline", outcomes(cliRejected, cliRejected, cliRejected, unverified).with(pythonFake, "Python"), checkedText},
-	difference{"*/telnet/set_port_description/newline", outcomes(cliRejected, cliRejected, cliRejected, unverified).with(pythonFake, "Python"), checkedText},
 	// Both report a failure, but Python's comes after half the write.
 	difference{"*/ssh/create_vlan/name-with-space", parts{}.onlyPython(), halfWritten},
 	difference{"*/telnet/create_vlan/name-with-space", parts{}.onlyPython(), halfWritten},
@@ -261,7 +261,6 @@ var writeDifferences = known(
 )
 
 const (
-	twoDraws           = "two captures show a different PoE power in use; Python's fake has both, by protocol, and Go's has one"
 	offHasNoLink       = "a port that is off has no link; Python's fake drops it over SNMP and the command line, but not on this web page"
 	deletedPVID        = "on Go's fake the ports whose PVID was the VLAN return to VLAN 1, which Python's does only over NSDP and the command line; what a switch does is not known"
 	configuredOnly     = "ports 50 and 51 are in a LAG, so they are configured but take no part; Python's web page makes them members whenever any port is written. Go is probably right, but that is inferred: nobody has captured an apply on this page"

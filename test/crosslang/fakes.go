@@ -259,6 +259,14 @@ func startPythonFake(t *testing.T, w *worker, m *model.SwitchModel, backend mode
 		} else {
 			port = webPort(spec)
 		}
+	case model.BackendSSH:
+		port = 22
+	case model.BackendTelnet:
+		spec, err := fastpath.CLISpec(m)
+		if err != nil {
+			t.Fatal(err)
+		}
+		port = spec.TelnetPort
 	}
 	var started struct {
 		Port int `json:"port"`

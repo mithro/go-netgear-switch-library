@@ -65,9 +65,6 @@ func runPython(t *testing.T, w *worker, f *fake, op string, args arguments, prot
 			"poll_interval": cycleTimeouts.Poll.Seconds(),
 		},
 	}
-	if f.lang == "Python" {
-		req["fake"] = f.id
-	}
 	var reply struct {
 		Class string          `json:"class"`
 		Text  string          `json:"text"`
@@ -95,20 +92,13 @@ func runGo(t *testing.T, w *worker, f *fake, op string, args arguments, protecte
 		netgearswitch.WithNSDPPassword(f.password()),
 		netgearswitch.WithCLIPassword(f.password()),
 	}
-	switch {
-	case f.backend == model.BackendNSDP:
+	if f.backend == model.BackendNSDP {
 		// Port 0: the default client port can serve only one switch at a time.
 		client, err := nsdp.NewUDPClient(f.host, nsdp.WithClientPort(0))
 		if err != nil {
 			t.Fatal(err)
 		}
 		opts = append(opts, netgearswitch.WithNSDPClient(client))
-	case f.lang == "Python" && (f.backend == model.BackendSSH || f.backend == model.BackendTelnet):
-		session := pythonSession{w, f.id}
-		if _, err := session.call("open", nil); err != nil {
-			t.Fatal(err)
-		}
-		opts = append(opts, netgearswitch.WithCLIClient(session))
 	}
 	sw, err := netgearswitch.New(f.model, f.host, opts...)
 	if err != nil {
@@ -123,32 +113,6 @@ func runGo(t *testing.T, w *worker, f *fake, op string, args arguments, protecte
 	}
 	return outcome{value: canonicalGo(value)}
 }
-
-// pythonSession is a CLI session on a Python fake, which has no socket to dial.
-type pythonSession struct {
-	w    *worker
-	fake int
-}
-
-func (s pythonSession) call(method string, kwargs map[string]any, args ...any) (string, error) {
-	var out string
-	err := s.w.request("session", map[string]any{"fake": s.fake, "method": method, "args": args, "kwargs": kwargs}, &out)
-	return out, err
-}
-
-func (s pythonSession) Run(_ context.Context, command string) (string, error) {
-	return s.call("run", map[string]any{}, command)
-}
-
-func (s pythonSession) RunSCPCopy(_ context.Context, command, scpPassword string) (string, error) {
-	return s.call("run_scp_copy", map[string]any{}, command, scpPassword)
-}
-
-func (s pythonSession) RunWriteMemory(_ context.Context, command string, prestuff bool) (string, error) {
-	return s.call("run_write_memory", map[string]any{"prestuff": prestuff}, command)
-}
-
-func (pythonSession) Close() error { return nil }
 
 // goError names a Go error as the Python library names the same one.
 func goError(err error) outcome {
