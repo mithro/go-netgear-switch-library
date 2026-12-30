@@ -1505,3 +1505,49 @@ func TestCliFaceVLANListStartsLikeTheCaptures(t *testing.T) {
 		}
 	}
 }
+
+// The commands for flow control and 2.5G work on the fake of an M4300-16X too. That it
+// takes 2.5G is assumed, from the manual.
+func TestCliFaceM4300PortSettings(t *testing.T) {
+	st := SeedM4300_16X()
+	face, m := newTestCliFace(t, "m4300-16x", st)
+	writer, err := fastpath.NewWriter(face, m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	for _, on := range []bool{true, false} {
+		if err := writer.SetFlowControl(ctx, 7, on, false); err != nil || st.Ports[7].FlowControl != on {
+			t.Errorf("flow control is %v, want %v: %v", st.Ports[7].FlowControl, on, err)
+		}
+	}
+	if err := writer.SetPortSpeed(ctx, 7, model.ForcedPortSpeed(2500, true), false); err != nil || st.Ports[7].PhysicalMode != "2.5G Full" {
+		t.Errorf("the speed is %q: %v", st.Ports[7].PhysicalMode, err)
+	}
+	for _, cmd := range []string{"configure", "interface 1/0/7", "speed 2500 full-duplex"} {
+		out, err := face.Run(ctx, cmd)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if refused := out != ""; refused != strings.HasPrefix(cmd, "speed") {
+			t.Errorf("%s: %q", cmd, out)
+		}
+	}
+}
+
+// The speeds that a port of these offered are recorded, and 2.5G is not among them.
+func TestCliFaceRefuses2500WhereNoPortHasIt(t *testing.T) {
+	for _, key := range []string{"gsm7252ps", "m4300-24x"} {
+		st := BuildState(key)
+		face, m := newTestCliFace(t, key, st)
+		writer, err := fastpath.NewWriter(face, m)
+		if err != nil {
+			t.Fatal(err)
+		}
+		before := st.Ports[8].PhysicalMode
+		err = writer.SetPortSpeed(context.Background(), 8, model.ForcedPortSpeed(2500, true), false)
+		if !errors.Is(err, fastpath.ErrCliCommandRejected) || st.Ports[8].PhysicalMode != before {
+			t.Errorf("%s: the speed is %q: %v", key, st.Ports[8].PhysicalMode, err)
+		}
+	}
+}

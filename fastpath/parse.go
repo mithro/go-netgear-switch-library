@@ -358,7 +358,7 @@ var (
 	// position 0, not end-of-string) -- the leading ^ here reproduces
 	// that anchoring, since Go's FindStringSubmatch searches anywhere in
 	// the string by default.
-	speedRE = regexp.MustCompile(`^(\d+)\s*([GgMm]?)`)
+	speedRE = regexp.MustCompile(`^(\d+(?:\.\d+)?)\s*([GgMm]?)`)
 )
 
 // Column indices for parsePortStatus, mirroring Python's
@@ -403,14 +403,14 @@ func speedMbps(physStatus string) (int, bool) {
 	if m == nil {
 		return 0, false
 	}
-	value, err := strconv.Atoi(m[1])
+	value, err := strconv.ParseFloat(m[1], 64)
 	if err != nil {
 		return 0, false
 	}
 	if strings.ToUpper(m[2]) == "G" {
-		return value * 1000, true
+		value *= 1000 // 2.5G too: an M4300 has it
 	}
-	return value, true
+	return int(value), true
 }
 
 // duplexText reports FULL/HALF from a "show port all" Physical Status (or

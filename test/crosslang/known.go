@@ -151,6 +151,9 @@ var writeDifferences = known(
 	difference{"gsm7252ps/snmp/upload_certificate_scp/server", byLibrary("CliTransportError", "CliConnectError"), connectError},
 	difference{"gsm7252ps/http/upload_certificate_scp/server", byLibrary("CliTransportError", "CliConnectError"), connectError},
 
+	difference{"m4300*/*[ht]/set_flow_control/on", outcomes(ok, ok, cliRejected, ok).with(pythonFake, "Python"), symmetric},
+	difference{"m4300*/*[ht]/set_flow_control/protected-forced", outcomes(ok, ok, cliRejected, ok).with(pythonFake, "Python"), symmetric},
+
 	// Go's fake has one state behind every protocol; Python's does not. The
 	// libraries agree with each other on each fake. See "One state behind every
 	// protocol of the fake" in docs/cross-language-divergences.md. *[ht] is ssh
@@ -341,6 +344,7 @@ var writeDifferences = known(
 )
 
 const (
+	symmetric          = "Go sends the flowcontrol symmetric of the M4300's manual, which Python's fake does not know"
 	offHasNoLink       = "a port that is off has no link; Python's fake drops it over SNMP and the command line, but not on this web page"
 	deletedPVID        = "on Go's fake the ports whose PVID was the VLAN return to VLAN 1, which Python's does only over NSDP and the command line; what a switch does is not known"
 	configuredOnly     = "ports 50 and 51 are in a LAG, so they are configured but take no part; Python's web page makes them members whenever any port is written. Go is probably right, but that is inferred: nobody has captured an apply on this page"
@@ -362,6 +366,7 @@ const (
 	notALibraryError = "Python lets a plain OSError, ValueError or UnicodeEncodeError out where Go returns an NSDP error"
 	inventedPage     = "Go and its fake follow captures of a real GS305EP or GS308EP, and Python and its fake an invented page"
 	everyVLANIsAPVID = "Go does not delete the VLAN of a PVID, and on this fake every VLAN is one"
+	linkDrops        = "Go's says that the link drops, and when a setting that is there is not sent again"
 	noWebPort        = "Go refuses the port before it sends the write"
 	bothRefuse       = "both refuse the port, and Python with a plain ValueError"
 	bothRefuseVLAN   = "both refuse what the page does not take, and Python with a plain ValueError"
@@ -431,6 +436,8 @@ var mcpToolDifferences = known(
 	difference{"delete_vlan", parts{"description": "2d1294be"}, forceWhen},
 	difference{"set_poe", parts{"description": "d51fa338"}, forceWhen},
 	difference{"set_port_enabled", parts{"description": "2ba18417"}, forceWhen},
+	difference{"set_flow_control", parts{"description": "ee89b272"}, linkDrops},
+	difference{"set_port_speed", parts{"description": "481ecbf6"}, linkDrops},
 	difference{"set_pvid", parts{"description": "b4856127"}, forceWhen},
 	difference{"set_vlan_membership", parts{"description": "385ee567"}, forceWhen},
 	difference{"remove_syslog_collector", parts{"description": "68cf3feb"}, moreBackends},
@@ -446,6 +453,7 @@ var mcpToolDifferences = known(
 )
 
 var mcpArgumentDifferences = known(
+	difference{"bad-rate", parts{"result": "value | value"}, "only Go takes 2.5G, and names it"},
 	difference{"list-password-in-host", parts{"result": "value | value"},
 		"Go shows a host without the password that somebody put in it, and Python shows all of it"},
 	difference{"number-as-text", parts{"kind": "tool error | ok", "state": "Python"},

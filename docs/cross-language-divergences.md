@@ -681,6 +681,24 @@ Each is a bug Python main (`23af0e1`) still has.
     `cmd/gngsw-mcp/doc.go`. Python
     installs no handler for either command, so a signal can leave a PoE port off.
 
+## Speed and flow control of a port (December 2026)
+
+What each rests on is in PORT-2 in `hardware-findings.md`.
+
+1. **A forced speed or flow control that the port plainly has already** is not sent
+   again (`SetPortSpeed` and `SetFlowControl` in `fastpath/writer.go`, `SetPortSpeed` in
+   `webui/writer.go`). Python sends it, which drops the link for nothing. Both always
+   send `auto`, since a port limited to some speeds looks the same.
+2. **Flow control on an M4300** is turned on with `flowcontrol symmetric`, as in its
+   manual. Python sends `flowcontrol`, and its fake refuses the longer form. Go's fake
+   takes both.
+3. **2500 Mbit/s** is sent as `2.5G`, read back as such, and accepted by `gngsw speed` and
+   `set_port_speed`. Python sends `2500`, reads "2.5G Full" as 2 Mbit/s and refuses
+   `2.5G` as a rate.
+4. **After a change of the speed on a GS728TPP** Go tries for up to about 50 s to read it back if it
+   gets no connection, since the link may be down. Python tries once.
+5. **`gngsw speed` and `gngsw flow-control` warn** that the link drops.
+
 ## Pages that show another item (December 2026)
 
 A command line that has got out of step gives the answer to an earlier command. Go

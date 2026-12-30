@@ -157,6 +157,9 @@ func (s *Switch) SetPortDescription(ctx context.Context, port int, description s
 // line serves it, and the web UI of the GS728TPP; name the backend, since SNMP
 // is the default on those models. The command line refuses to fix 1000 Mbit/s,
 // which needs negotiation.
+//
+// A fixed speed that the port has already is not sent again. AutoPortSpeed is always
+// sent, since a port limited to some speeds looks the same.
 func (s *Switch) SetPortSpeed(ctx context.Context, port int, speed PortSpeed, o Write) error {
 	return s.writeVia(ctx, o.Backend, func(w BackendWriter) error {
 		return w.SetPortSpeed(ctx, port, speed, o.Force)
