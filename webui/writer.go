@@ -58,6 +58,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mithro/go-netgear-switch-library/internal/adminmode"
 	"github.com/mithro/go-netgear-switch-library/model"
 )
 
@@ -1650,7 +1651,7 @@ func (w *Writer) SetPortEnabled(ctx context.Context, port int, enabled, force bo
 	if err != nil {
 		return err
 	}
-	before, _ := row.Field(xuiPortAdmin)
+	before := xuiPortMode(row)
 	body, err := XuiRowApplyForm(page, row, map[string]string{xuiPortAdmin: xuiEnabled(enabled)}, "v_2_1_2", nil)
 	if err != nil {
 		return err
@@ -1670,15 +1671,23 @@ func (w *Writer) SetPortEnabled(ctx context.Context, port int, enabled, force bo
 	if err != nil {
 		return errUnverified(fmt.Sprintf("port %d admin mode", port), err)
 	}
-	after, _ := afterRow.Field(xuiPortAdmin)
-	if after != xuiEnabled(enabled) {
+	after := xuiPortMode(afterRow)
+	if !adminmode.Confirms(after, enabled) {
 		return &model.WriteVerificationError{
-			Msg:    fmt.Sprintf("port %d admin mode did not read back as %q on %s", port, xuiEnabled(enabled), path),
-			Before: before,
-			After:  after,
+			Msg:    fmt.Sprintf("port %d admin mode did not read back as %q on %s%s", port, xuiEnabled(enabled), path, adminmode.Said(after)),
+			Before: adminmode.Seen(before),
+			After:  adminmode.Seen(after),
 		}
 	}
 	return nil
+}
+
+// xuiPortMode has only what row says about whether the port is turned on.
+func xuiPortMode(row XuiRow) *model.PortStatus {
+	var status model.PortStatus
+	word, _ := row.Field(xuiPortAdmin)
+	adminmode.Set(&status, adminmode.Word(word))
+	return &status
 }
 
 // setGoAheadPortEnabled sets port's admin state through the GoAhead ports
@@ -1701,11 +1710,11 @@ func (w *Writer) setGoAheadPortEnabled(ctx context.Context, path string, port in
 	if err != nil {
 		return errUnverified(fmt.Sprintf("port %d admin mode", port), err)
 	}
-	if afterRow.AdminEnabled != enabled {
+	if !adminmode.Confirms(afterRow, enabled) {
 		return &model.WriteVerificationError{
-			Msg:    fmt.Sprintf("port %d did not read back as enabled=%v", port, enabled),
-			Before: beforeRow.AdminEnabled,
-			After:  afterRow.AdminEnabled,
+			Msg:    fmt.Sprintf("port %d did not read back as enabled=%v%s", port, enabled, adminmode.Said(afterRow)),
+			Before: adminmode.Seen(beforeRow),
+			After:  adminmode.Seen(afterRow),
 		}
 	}
 	return nil
@@ -1731,11 +1740,14 @@ func (w *Writer) setGS110EMXPortEnabled(ctx context.Context, path string, port i
 	if !ok {
 		return errNoPort(fmt.Sprintf("%q port configuration", w.model.Key), port, sortedRowPorts(rows))
 	}
-	beforeStatus, err := ParseGS110EMXPortStatus(html)
+	beforeRows, err := parseGS110EMXPorts(html)
 	if err != nil {
 		return err
 	}
-	was := adminEnabledFor(beforeStatus, port)
+	before, err := beforeRows.port(port)
+	if err != nil {
+		return err
+	}
 	flow := fields["FLOW_CONTROL_MODE"]
 	if flow == "" {
 		flow = "0"
@@ -1762,37 +1774,19 @@ func (w *Writer) setGS110EMXPortEnabled(ctx context.Context, path string, port i
 	if err != nil {
 		return errUnverified(fmt.Sprintf("port %d admin mode", port), err)
 	}
-	afterStatus, err := ParseGS110EMXPortStatus(afterHTML)
+	afterRows, err := parseGS110EMXPorts(afterHTML)
 	if err != nil {
 		return errUnverified(fmt.Sprintf("port %d admin mode", port), err)
 	}
-	got := adminEnabledFor(afterStatus, port)
-	if got == nil || *got != enabled {
-		var gotAny any
-		if got != nil {
-			gotAny = *got
-		}
-		var wasAny any
-		if was != nil {
-			wasAny = *was
-		}
-		return &model.WriteVerificationError{
-			Msg:    fmt.Sprintf("port %d admin mode did not read back as %v on %s", port, enabled, path),
-			Before: wasAny,
-			After:  gotAny,
-		}
+	after, err := afterRows.port(port)
+	if err != nil {
+		return errUnverified(fmt.Sprintf("port %d admin mode", port), err)
 	}
-	return nil
-}
-
-// adminEnabledFor returns statuses[i].AdminEnabled for the row whose Port
-// equals port, or nil if absent -- mirrors Python's
-// `next((p.admin_enabled for p in status if p.port == port), None)`.
-func adminEnabledFor(statuses []model.PortStatus, port int) *bool {
-	for _, s := range statuses {
-		if s.Port == port {
-			v := s.AdminEnabled
-			return &v
+	if !adminmode.Confirms(after, enabled) {
+		return &model.WriteVerificationError{
+			Msg:    fmt.Sprintf("port %d admin mode did not read back as %v on %s%s", port, enabled, path, adminmode.Said(after)),
+			Before: adminmode.Seen(before),
+			After:  adminmode.Seen(after),
 		}
 	}
 	return nil
@@ -1839,16 +1833,16 @@ func (w *Writer) goaheadPortRow(ctx context.Context, path string, port int) (*mo
 	if err != nil {
 		return nil, err
 	}
-	rows, err := ParseGoAheadPorts(html)
+	rows, err := parseGoAheadPortRows(html)
 	if err != nil {
 		return nil, err
 	}
-	ports := make([]int, 0, len(rows))
-	for i := range rows {
-		if rows[i].Port == port {
-			return &rows[i], nil
-		}
-		ports = append(ports, rows[i].Port)
+	if row, err := rows.port(port); row != nil {
+		return row, err
+	}
+	ports := make([]int, 0, len(rows.ports))
+	for _, p := range rows.ports {
+		ports = append(ports, p.Port)
 	}
 	return nil, errNoPort("the ports page", port, ports)
 }

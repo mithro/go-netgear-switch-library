@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -24,7 +25,19 @@ import (
 // special-cases the final column, so a row whose last cell is shorter
 // than that column's widest cell DOES get trailing spaces; this is
 // reproduced deliberately (no rstrip anywhere) for byte parity.
+//
+// Unlike Python's, it replaces characters that could disturb the terminal or break
+// the row: names and descriptions come from the switch and its neighbours.
 func table(headers []string, rows [][]string) string {
+	shown := make([][]string, len(rows))
+	for i, row := range rows {
+		shown[i] = make([]string, len(row))
+		for j, cell := range row {
+			shown[i][j] = strings.Map(harmless, cell)
+		}
+	}
+	rows = shown
+
 	widths := make([]int, len(headers))
 	for i, h := range headers {
 		widths[i] = utf8.RuneCountInString(h)
@@ -51,6 +64,18 @@ func table(headers []string, rows [][]string) string {
 		lines = append(lines, render(row))
 	}
 	return strings.Join(lines, "\n")
+}
+
+// harmless replaces control characters, invisible ones such as those that turn the
+// direction of the text, and line separators. The two invisible ones that Persian and
+// combined emoji need are kept. strings.Map turns bytes that are not UTF-8 into
+// U+FFFD.
+func harmless(r rune) rune {
+	const nonJoiner, joiner = '\u200c', '\u200d'
+	if r != nonJoiner && r != joiner && unicode.In(r, unicode.Cc, unicode.Cf, unicode.Zl, unicode.Zp) {
+		return '?'
+	}
+	return r
 }
 
 // ljust left-justifies s to width RUNES by appending ASCII spaces,

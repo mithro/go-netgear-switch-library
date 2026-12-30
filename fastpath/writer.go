@@ -32,6 +32,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mithro/go-netgear-switch-library/internal/adminmode"
 	"github.com/mithro/go-netgear-switch-library/model"
 	"github.com/mithro/go-netgear-switch-library/snmp"
 )
@@ -845,15 +846,15 @@ func (w *Writer) poeStatus(ctx context.Context, port int) (*model.PoEStatus, err
 // portStatus returns port's current operational status via w's internal
 // reader, or nil if the port is absent from the table, mirroring Python
 // CliWriter._port_status (cli_write.py:596-597, used by SetPortEnabled
-// below).
+// below). An unknown link status of another port is no error.
 func (w *Writer) portStatus(ctx context.Context, port int) (*model.PortStatus, error) {
-	statuses, err := w.reader.GetPorts(ctx)
+	statuses, odd, err := w.reader.portRows(ctx)
 	if err != nil {
 		return nil, err
 	}
 	for i := range statuses {
 		if statuses[i].Port == port {
-			return &statuses[i], nil
+			return &statuses[i], odd[port]
 		}
 	}
 	return nil, nil
@@ -1032,11 +1033,11 @@ func (w *Writer) SetPortEnabled(ctx context.Context, port int, enabled bool, for
 	if err != nil {
 		return errNotReadBack(fmt.Sprintf("the admin state of port %d", port), err)
 	}
-	if after == nil || after.AdminEnabled != enabled {
+	if !adminmode.Confirms(after, enabled) {
 		return &model.WriteVerificationError{
-			Msg:    fmt.Sprintf("admin state for port %d did not read back as %v", port, enabled),
-			Before: before,
-			After:  after,
+			Msg:    fmt.Sprintf("admin state for port %d did not read back as %v%s", port, enabled, adminmode.Said(after)),
+			Before: adminmode.Seen(before),
+			After:  adminmode.Seen(after),
 		}
 	}
 	return nil

@@ -39,6 +39,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/mithro/go-netgear-switch-library/internal/adminmode"
 	"github.com/mithro/go-netgear-switch-library/model"
 	"github.com/mithro/go-netgear-switch-library/snmp"
 )
@@ -498,7 +499,7 @@ func parseVersion(text string, models []*model.SwitchModel) model.DetectedModel 
 
 // parsePortStatus parses "show port all" into one model.PortStatus per
 // physical port, mirroring Python parse_port_status (parse.py:321-377)
-// EXACTLY. "lag N" rows are skipped (physPort returns ok=false for them,
+// except for unknown words. "lag N" rows are skipped (physPort returns ok=false for them,
 // not filtered by name). speedMbps/FullDuplex are only consulted when Link
 // Status is exactly "up" -- EVEN IF Physical Status happens to carry stale
 // text on a down port, defensive: link down implies neither a negotiated
@@ -506,14 +507,35 @@ func parseVersion(text string, models []*model.SwitchModel) model.DetectedModel 
 // Physical Status cell ("1000 Full" carries speed and duplex together).
 // FlowControl comes from the Flow Mode column, located BY HEADER NAME (see
 // portFlowHeader) -- NOT gated on link_up, unlike the two fields above: a
-// down port still has a configured Flow Mode. SpeedConfig comes from
+// down port still has a configured Flow Mode. It is nil for a word other than
+// Enable and Disable. SpeedConfig comes from
 // Physical Mode (parsePhysicalMode) and is likewise reported whether the
 // port is up or down -- it is a setting, not a negotiation result.
 // Description is ALWAYS nil: "this command carries no ifAlias column"
 // (honest omission, not a bug).
-func parsePortStatus(text string) []model.PortStatus {
+func parsePortStatus(text string) ([]model.PortStatus, error) {
+	return allLinksKnown(parsePortRows(text))
+}
+
+// allLinksKnown returns the ports, or the error of the first with an odd link status.
+func allLinksKnown(ports []model.PortStatus, odd map[int]error, err error) ([]model.PortStatus, error) {
+	if err != nil {
+		return nil, err
+	}
+	for _, p := range ports {
+		if err := odd[p.Port]; err != nil {
+			return nil, err
+		}
+	}
+	return ports, nil
+}
+
+// parsePortRows is parsePortStatus for a caller that needs one port, or none of the
+// links. odd has an error for each port whose link status is not known, and whose
+// LinkUp therefore means nothing.
+func parsePortRows(text string) (out []model.PortStatus, odd map[int]error, err error) {
+	odd = map[int]error{}
 	flowCol, flowOK := findFlowColumn(headerColumns(text, ""))
-	var out []model.PortStatus
 	for _, cells := range iterTableRows(text, "") {
 		if len(cells) <= portLink {
 			continue
@@ -522,7 +544,10 @@ func parsePortStatus(text string) []model.PortStatus {
 		if !ok {
 			continue
 		}
-		linkUp := strings.ToLower(cells[portLink]) == "up"
+		linkUp := strings.EqualFold(cells[portLink], "up")
+		if !linkUp && !strings.EqualFold(cells[portLink], "down") {
+			odd[port] = errCliCommand("port %d has the link status %q, want Up or Down", port, cells[portLink])
+		}
 		var speed *int
 		var fullDuplex *bool
 		if linkUp {
@@ -535,23 +560,30 @@ func parsePortStatus(text string) []model.PortStatus {
 		}
 		var flowControl *bool
 		if flowOK && flowCol < len(cells) {
-			v := strings.ToLower(strings.TrimSpace(cells[flowCol])) == "enable"
-			flowControl = &v
+			switch strings.ToLower(strings.TrimSpace(cells[flowCol])) {
+			case "enable":
+				flowControl = model.Ptr(true)
+			case "disable":
+				flowControl = model.Ptr(false)
+			}
 		}
 		name := cells[portIntf]
-		out = append(out, model.PortStatus{
-			Port:         port,
-			Name:         &name,
-			AdminEnabled: strings.ToLower(cells[portAdmin]) == "enable",
-			LinkUp:       linkUp,
-			SpeedMbps:    speed,
-			Description:  nil,
-			FullDuplex:   fullDuplex,
-			FlowControl:  flowControl,
-			SpeedConfig:  parsePhysicalMode(cells[portPhysMode]),
-		})
+		status := model.PortStatus{
+			Port:        port,
+			Name:        &name,
+			LinkUp:      linkUp,
+			SpeedMbps:   speed,
+			FullDuplex:  fullDuplex,
+			FlowControl: flowControl,
+			SpeedConfig: parsePhysicalMode(cells[portPhysMode]),
+		}
+		adminmode.Set(&status, adminmode.Word(cells[portAdmin]))
+		out = append(out, status)
 	}
-	return out
+	if err := adminmode.Check(out); err != nil {
+		return nil, nil, errCliCommand("%v", err)
+	}
+	return out, odd, nil
 }
 
 // parsePortDescription parses the "Description" field of `show port

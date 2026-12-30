@@ -207,6 +207,12 @@ _KNOWN_LAG_MEMBER_DIVERGENCE = frozenset({("gsm7252ps", "http"), ("gsm7252ps", "
 _LAG_VLANS = [4, 5, 6, 10, 20, 41, 90, 99, 121, 141]
 
 
+# (model_key, backend) pairs whose page has a description that an operator typed in
+# and no name. Python's library gives the text as the port's name, and Python's fake
+# shows the port's own name there if it has no description. Go's fake shows nothing.
+_KNOWN_PORT_NAME_DIVERGENCE = frozenset({("gs110emx", "http")})
+
+
 def _drop_lag_members(vlans: list[dict[str, Any]]) -> list[int]:
     """Take ports 50 and 51 out of every VLAN, and return those that had both."""
     found = []
@@ -596,6 +602,18 @@ def process_triple(go_sw: Any, ref_sw: Any, backend_str: str, op_name: str, mode
                 "_KNOWN_LAG_MEMBER_DIVERGENCE -- change or remove the entry"
             )
 
+    name_errors: list[str] = []
+    if op_name == "get_ports" and (model_key, backend_str) in _KNOWN_PORT_NAME_DIVERGENCE:
+        go_names = {row["port"]: row.pop("name") for row in go_norm}
+        py_names = {row["port"]: row.pop("name") for row in py_norm}
+        go_norm, py_norm = _normalize(go_norm), _normalize(py_norm)  # ordered by their text
+        want = {port: name or f"g{port}" for port, name in go_names.items()}
+        if py_names != want or go_names == want:
+            name_errors.append(
+                f"the ports are named {go_names} on Go's fake and {py_names} on Python's, which is not "
+                "the difference in _KNOWN_PORT_NAME_DIVERGENCE -- change or remove the entry"
+            )
+
     mgmt_stale_errors: list[str] = []
     if op_name == "get_mgmt_ip":
         for field in sorted(_KNOWN_MGMT_IP_DIVERGENCE.get((model_key, backend_str), ())):
@@ -634,6 +652,9 @@ def process_triple(go_sw: Any, ref_sw: Any, backend_str: str, op_name: str, mode
     elif stats_stale_error is not None:
         equal = False
         error = stats_stale_error
+    elif name_errors:
+        equal = False
+        error = "; ".join(name_errors)
     elif lag_errors:
         equal = False
         error = "; ".join(lag_errors)

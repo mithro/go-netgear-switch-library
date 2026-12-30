@@ -92,6 +92,7 @@ func cliDescribes(goOutcome, pyOutcome string) parts {
 
 // compareCLI adds to found how two results differ.
 func compareCLI(found findings, a, b cliResult) findings {
+	a.Stdout, b.Stdout = jsonLineOnlyInGo.ReplaceAllString(a.Stdout, ""), jsonLineOnlyInGo.ReplaceAllString(b.Stdout, "")
 	if a.Exit != b.Exit {
 		found["exit"] = finding{fmt.Sprintf("%d | %d", a.Exit, b.Exit),
 			fmt.Sprintf("  first  %d: %s\n  second %d: %s", a.Exit, tail(a.Stderr), b.Exit, tail(b.Stderr))}

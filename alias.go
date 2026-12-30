@@ -318,7 +318,7 @@ const (
 )
 
 // LinkSpeedFromByte converts the speed byte a switch sent over NSDP. An unknown
-// byte gives [LinkSpeedDown].
+// byte is kept, as a link of unknown speed.
 func LinkSpeedFromByte(b byte) LinkSpeed {
 	return model.LinkSpeedFromByte(b)
 }
