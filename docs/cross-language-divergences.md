@@ -781,6 +781,32 @@ That the GSM7252PS speaks TLS 1.0 at most, and the M4300-24X only 1.2, is from t
 pages; for the S3300, M4300-16X and GS728TPP the versions are assumed. Neither new
 function was run against a switch.
 
+## Passwords on the command line (December 2026)
+
+Other users of a computer may be able to see the arguments of a running program. For
+each of `--community`, `--write-community` and `--http-password`, `gngsw` has a form that takes
+a file (`--community-file`, `--write-community-file`, `--http-password-file`), and it
+warns when the secret itself is given, or is in `--scp-source`. The read community
+"public" gives no warning. `ngsw` has neither. To have the same, Python would need:
+
+- the three flags, each refused together with the one it replaces, and "-" for one line
+  of standard input, for `--scp-password-file` too. Only one flag can have "-";
+- one rule for these files: one line, without its line break. Python removes all white
+  space around the SCP password, so one that starts or ends with a space is changed
+  without a word. Go keeps the space and warns. It sends bytes that are not UTF-8 as they
+  are, and refuses a second line, a byte order mark and more than 4096 bytes;
+- a warning if the permissions let other users use the file, also one on standard input
+  (Go does not check on Windows);
+- a notice at a terminal of what to type, and one if a file or pipe takes longer than a
+  second;
+- errors that do not repeat the file name, which can be the password itself by mistake.
+
+Go shows what is typed when it asks for the read community; Python does not.
+
+In both MCP servers tools take `community`, `http_password`, `scp_password` and `key_pem`
+as arguments. To drop them, every switch must come from the inventory, with a way to
+name there the SCP password and the files of a certificate to upload.
+
 ## Checking uploaded certificates (December 2026)
 
 Python uploads whatever it is given and takes the switch's word for the result. Go:
