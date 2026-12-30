@@ -21,8 +21,7 @@ package virtual
 // varbind's own requested OID -- never a PDU-level error for an absent
 // value. A SET PDU is the opposite: whole-PDU atomic (snapshot before any
 // varbind applies; restore and answer a PDU-level error status if any
-// varbind is rejected; rebuild once only after every varbind in the PDU has
-// applied cleanly).
+// varbind is rejected).
 
 import (
 	"errors"
@@ -40,8 +39,8 @@ import (
 //
 // GET and its variants answer every variable, with noSuchObject, noSuchInstance
 // or endOfMibView for one that is absent. A SET applies all its variables or
-// none, and a refusal is an SNMP error status. The view is rebuilt after a
-// successful SET.
+// none, and a refusal is an SNMP error status. An answer shows every change
+// made before the request, over any protocol.
 type SnmpFace struct {
 	view      *MibView
 	community string
@@ -177,7 +176,11 @@ func (f *SnmpFace) serve(conn *net.UDPConn) {
 // themselves must NEVER lock again (this mutex is not reentrant); this is
 // their one and only caller.
 func (f *SnmpFace) handle(req *gosnmp.SnmpPacket) *gosnmp.SnmpPacket {
-	f.view.LockState()
+	if req.PDUType == gosnmp.SetRequest {
+		f.view.LockState()
+	} else {
+		f.view.state.lockForSNMPRead()
+	}
 	defer f.view.UnlockState()
 
 	resp := &gosnmp.SnmpPacket{
@@ -324,8 +327,8 @@ func (f *SnmpFace) handleGetBulk(req *gosnmp.SnmpPacket) []gosnmp.SnmpPDU {
 // with notWritable (wire error-index = idx+1) or a failed apply with
 // wrongValue; on ANY failure, restore the snapshot and return a PDU-level
 // error status echoing the ORIGINAL request varbinds (never the
-// partially-applied out slice); on full success, rebuild the view exactly
-// once and echo the applied varbinds back.
+// partially-applied out slice); on full success, echo the applied varbinds
+// back.
 //
 // Does NOT lock State itself -- its one caller, handle(), already holds
 // State's lock for the whole dispatch (see handle's own doc comment); this
@@ -346,7 +349,6 @@ func (f *SnmpFace) handleSet(vars []gosnmp.SnmpPDU) (out []gosnmp.SnmpPDU, errSt
 		}
 		applied[i] = vb
 	}
-	f.view.Rebuild()
 	return applied, gosnmp.NoError, 0
 }
 
@@ -357,7 +359,7 @@ func echoRequest(vars []gosnmp.SnmpPDU) []gosnmp.SnmpPDU {
 	return append([]gosnmp.SnmpPDU(nil), vars...)
 }
 
-// applyUncommitted calls view.ApplyWriteUncommitted(oid, value), reporting
+// applyUncommitted calls view.ApplyWrite(oid, value), reporting
 // ok=false instead of letting a panic escape: State.ApplyWrite's int/byte
 // coercion helpers (mustInt/asBytes) panic on a value of a shape no real
 // call site should ever pass (D-VIRT §1.7) -- for this face, an
@@ -398,7 +400,7 @@ func applyUncommitted(v *MibView, oid string, value any) (status gosnmp.SNMPErro
 			}
 		}
 	}()
-	v.ApplyWriteUncommitted(oid, value)
+	v.ApplyWrite(oid, value)
 	return gosnmp.NoError, true
 }
 

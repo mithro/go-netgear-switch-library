@@ -13,7 +13,6 @@ package virtual
 
 import (
 	"fmt"
-	"sort"
 
 	"github.com/mithro/go-netgear-switch-library/model"
 	"github.com/mithro/go-netgear-switch-library/snmp"
@@ -75,7 +74,7 @@ func vlansInBitmap(bitmap []byte) map[int]bool {
 // read VLAN 1 and column 8 read empty on EVERY port of both M4300 SKUs).
 func (s *State) switchportDefaults(port int) {
 	if _, ok := s.SwitchportMode[port]; !ok {
-		s.SwitchportMode[port] = snmp.SwitchportModeAccess
+		s.SwitchportMode[port] = s.switchportMode(port)
 	}
 	if _, ok := s.SwitchportAccessVlan[port]; !ok {
 		s.SwitchportAccessVlan[port] = 1
@@ -95,23 +94,133 @@ func (s *State) switchportDefaults(port int) {
 	}
 }
 
+// switchportMode is port's switchport mode. A model without the vendor table
+// that can still set a mode over its CLI (the S3300) starts in general: that is
+// an assumption, as its running-config was not read for one.
+func (s *State) switchportMode(port int) int {
+	if mode, ok := s.SwitchportMode[port]; ok {
+		return mode
+	}
+	if isSwitchportModel(s.mustModel()) {
+		return snmp.SwitchportModeAccess
+	}
+	return snmp.SwitchportModeGeneral
+}
+
+// setSwitchportMode changes port's mode, with what follows from it on a model
+// whose membership the mode owns: measured over SNMP (see applySwitchport), and
+// assumed to be the same when the CLI changes the mode.
+//
+// On the S3300 the CLI has the command too, but what it does to the membership
+// was not observed. Assumed: nothing, and the web page still changes the VLANs
+// of such a port, while the CLI ignores its VLAN commands as on the M4300s.
+func (s *State) setSwitchportMode(port, mode int) {
+	s.SwitchportMode[port] = mode
+	if isSwitchportModel(s.mustModel()) {
+		s.applySwitchport(port)
+	}
+}
+
+// setPortVlan puts port into an existing VLAN or takes it out, for a protocol
+// that names one port and one VLAN. On a model with the vendor switchport table
+// the port must be in general mode, and its general-mode lists are what
+// changes: were only VlanSim changed, SNMP would still show the old lists, and
+// the next write to the port would bring the old membership back.
+func (s *State) setPortVlan(vid, port int, mode model.VlanMode) {
+	if isSwitchportModel(s.mustModel()) {
+		s.switchportDefaults(port)
+		delete(s.SwitchportGeneralUntagged[port], vid)
+		delete(s.SwitchportGeneralTagged[port], vid)
+		switch mode {
+		case model.VlanUntagged:
+			s.SwitchportGeneralUntagged[port][vid] = true
+		case model.VlanTagged:
+			s.SwitchportGeneralTagged[port][vid] = true
+		}
+		s.applySwitchportMembership(port)
+		return
+	}
+	vsim := s.Vlans[vid]
+	delete(vsim.ConfiguredOnly, port)
+	switch mode {
+	case model.VlanExcluded:
+		// The untagged bit stays: the real GSM7252PS has it set for many ports
+		// that are not members (see SeedGSM7252PS).
+		delete(vsim.Member, port)
+	case model.VlanTagged:
+		vsim.Member[port] = true
+		delete(vsim.Untagged, port)
+	case model.VlanUntagged:
+		vsim.Member[port] = true
+		vsim.Untagged[port] = true
+	}
+}
+
+// createVlan adds a VLAN, whichever protocol asked. Its port sets are not nil,
+// because writes add to them.
+//
+// On the M4300s a trunk port carries every VLAN that it allows and that exists.
+// That was measured with VLANs that were there already; that a new one joins at
+// the moment it is created is an assumption.
+func (s *State) createVlan(vid int, name string) *VlanSim {
+	vlan := &VlanSim{Name: name, Member: map[int]bool{}, Untagged: map[int]bool{}}
+	s.Vlans[vid] = vlan
+	if isSwitchportModel(s.mustModel()) {
+		for _, port := range xePhysicalPorts(s) {
+			if s.switchportMode(port) == snmp.SwitchportModeTrunk {
+				s.applySwitchportMembership(port)
+			}
+		}
+	}
+	return vlan
+}
+
+// deleteVlan removes a VLAN and every setting that names it, whichever protocol
+// asked. Ports that used it fall back to VLAN 1. That is an assumption: no
+// capture shows a switch deleting a VLAN that is still some port's PVID. All
+// other ports stay as they are.
+func (s *State) deleteVlan(vid int) {
+	if _, exists := s.Vlans[vid]; !exists {
+		return
+	}
+	delete(s.Vlans, vid)
+	for port, pvid := range s.Pvids {
+		if pvid == vid {
+			s.Pvids[port] = 1
+		}
+	}
+	for port := range s.SwitchportMode {
+		delete(s.SwitchportGeneralUntagged[port], vid)
+		delete(s.SwitchportGeneralTagged[port], vid)
+		used := false
+		for _, vlans := range []map[int]int{s.SwitchportAccessVlan, s.SwitchportNativeVlan} {
+			if vlans[port] == vid {
+				vlans[port], used = 1, true
+			}
+		}
+		if used && isSwitchportModel(s.mustModel()) {
+			s.applySwitchportMembership(port)
+		}
+	}
+}
+
 // accessModePorts returns the physical ports currently in switchport access
 // mode, mirroring Python VirtualSwitchState._access_mode_ports
 // (state.py:675-684). Sorted ascending -- a deliberate Go-side determinism
 // choice; Python's property yields dict-insertion order, which the pin
 // itself never asserts on (test_switchport_vlan_write.py only checks the
 // list is non-empty, never its order).
+//
+// Unlike Python, it leaves out the CPU, the LAGs and the VLAN interfaces. Their
+// modes were not read, and were they counted as access ports, the M4300-16X
+// would refuse the writes that the real one accepted.
 func (s *State) accessModePorts() []int {
-	for port := range s.Ports {
-		s.switchportDefaults(port)
-	}
 	var out []int
-	for p, m := range s.SwitchportMode {
-		if m == snmp.SwitchportModeAccess {
-			out = append(out, p)
+	for _, port := range xePhysicalPorts(s) {
+		if s.switchportMode(port) == snmp.SwitchportModeAccess {
+			out = append(out, port)
 		}
 	}
-	sort.Ints(out)
 	return out
 }
 
@@ -161,7 +270,25 @@ func (s *State) rejectIfReadonlyQbridge(column string, vid int) {
 //   - general(3) -> membership is the col7/col8 participation lists, which
 //     answer notWritable; the PVID is configured independently (live: a
 //     general-mode port read access VLAN 10 while its PVID was 1).
+//
+// It is for a write of the mode, the access VLAN or the native VLAN, the three
+// that decide the PVID. dot1qPvid is a separate record in Pvids, because what a
+// real M4300 does with a SET of it for an access or trunk port is unknown: it
+// may refuse, or change the access or native VLAN too. Here it changes only
+// Pvids, until one of those three is written.
 func (s *State) applySwitchport(port int) {
+	s.applySwitchportMembership(port)
+	switch s.SwitchportMode[port] {
+	case snmp.SwitchportModeAccess:
+		s.Pvids[port] = s.SwitchportAccessVlan[port]
+	case snmp.SwitchportModeTrunk:
+		s.Pvids[port] = s.SwitchportNativeVlan[port]
+	}
+}
+
+// applySwitchportMembership is the part of applySwitchport that does not touch
+// the PVID.
+func (s *State) applySwitchportMembership(port int) {
 	s.switchportDefaults(port)
 	mode := s.SwitchportMode[port]
 	var untagged, tagged map[int]bool
@@ -169,7 +296,6 @@ func (s *State) applySwitchport(port int) {
 	case snmp.SwitchportModeAccess:
 		untagged = map[int]bool{s.SwitchportAccessVlan[port]: true}
 		tagged = map[int]bool{}
-		s.Pvids[port] = s.SwitchportAccessVlan[port]
 	case snmp.SwitchportModeTrunk:
 		native := s.SwitchportNativeVlan[port]
 		untagged = map[int]bool{native: true}
@@ -183,7 +309,6 @@ func (s *State) applySwitchport(port int) {
 				tagged[vid] = true
 			}
 		}
-		s.Pvids[port] = native
 	default: // snmp.SwitchportModeGeneral
 		untagged = map[int]bool{}
 		for v, present := range s.SwitchportGeneralUntagged[port] {
@@ -197,7 +322,6 @@ func (s *State) applySwitchport(port int) {
 				tagged[v] = true
 			}
 		}
-		// PVID is NOT derived in general mode -- see the doc comment above.
 	}
 	for vid, vsim := range s.Vlans {
 		switch {
@@ -227,8 +351,14 @@ func (s *State) applySwitchport(port int) {
 // updated the col7 untagged list and the port became an UNTAGGED member.
 // Keeping the vendor columns in step is what stops the mock drifting into a
 // state no real switch can be in.
+//
+// Only physical ports follow the write. The LAGs stay in the VLANs they were
+// captured in, as their modes were not read.
+//
+// Taking a VLAN from a trunk whose native VLAN it is leaves the port a member,
+// by the measured native-VLAN rule. The answer to such a write was not measured.
 func (s *State) reconcileQbridgeMembership(vid int, incoming map[int]bool) {
-	for port := range s.Ports {
+	for _, port := range xePhysicalPorts(s) {
 		s.switchportDefaults(port)
 		switch s.SwitchportMode[port] {
 		case snmp.SwitchportModeTrunk:
@@ -240,16 +370,20 @@ func (s *State) reconcileQbridgeMembership(vid int, incoming map[int]bool) {
 			}
 			s.SwitchportAllowedVlans[port] = vlanBitmapBytes(allowed)
 		case snmp.SwitchportModeGeneral:
-			// The egress write auto-UNTAGS on this firmware (col7 gained
-			// the VLAN) -- the same class of side effect the S3300 shows.
+			// The egress write auto-UNTAGS a port it adds on this firmware
+			// (col7 gained the VLAN) -- the same class of side effect the
+			// S3300 shows. ASSUMED: a port that is already a tagged member
+			// stays tagged, as on the S3300.
 			if incoming[port] {
-				s.SwitchportGeneralUntagged[port][vid] = true
+				if !s.SwitchportGeneralTagged[port][vid] {
+					s.SwitchportGeneralUntagged[port][vid] = true
+				}
 			} else {
 				delete(s.SwitchportGeneralUntagged[port], vid)
 				delete(s.SwitchportGeneralTagged[port], vid)
 			}
 		}
-		s.applySwitchport(port)
+		s.applySwitchportMembership(port)
 	}
 }
 

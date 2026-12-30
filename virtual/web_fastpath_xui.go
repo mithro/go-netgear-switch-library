@@ -313,8 +313,8 @@ func ApplyFastpathMgmtIP(state *State, spec *webui.HTTPModelSpec, form map[strin
 
 // ApplyFastpathPortAdmin enables or disables the ports whose row is checked in
 // form, and returns the refusal message, or "" if it was applied. checkbox is
-// the name prefix of the row checkboxes and ports the port of each row. It does
-// not change a port's link.
+// the name prefix of the row checkboxes and ports the port of each row. A port
+// that is disabled loses its link.
 func ApplyFastpathPortAdmin(state *State, form map[string]string, checkbox string, ports []int) string {
 	if !fastpathIsApply(form) {
 		return ""
@@ -336,7 +336,7 @@ func ApplyFastpathPortAdmin(state *State, form map[string]string, checkbox strin
 			continue
 		}
 		if p, exists := state.Ports[ports[row0]]; exists {
-			p.Admin = value == "Enable"
+			p.setAdmin(value == "Enable")
 		}
 	}
 	return ""

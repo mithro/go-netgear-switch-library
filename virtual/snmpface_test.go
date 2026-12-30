@@ -780,3 +780,43 @@ func TestSnmpFaceStopBeforeStartIsNoOp(t *testing.T) {
 		t.Errorf("Stop() before Start() error = %v, want nil (no-op)", err)
 	}
 }
+
+// Each change made under the lock is in the next SNMP answer, also while
+// another client keeps reading. Run with -race.
+func TestSnmpFaceShowsChangesDuringOtherReads(t *testing.T) {
+	st := NewState("m4300-16x")
+	addr, _, _ := startFace(t, st)
+	ctx := context.Background()
+	stop, done := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(done)
+		other := snmp.NewGoSNMPClient(addr, "public")
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+			}
+			if _, err := other.Get(ctx, []string{snmp.SysName}); err != nil {
+				t.Errorf("the other client: %v", err)
+				return
+			}
+		}
+	}()
+	client := snmp.NewGoSNMPClient(addr, "public")
+	for i := range 200 {
+		want := strconv.Itoa(i)
+		st.LockState()
+		st.Hostname = want
+		st.UnlockState()
+		rows, err := client.Get(ctx, []string{snmp.SysName})
+		if err != nil || len(rows) != 1 {
+			t.Fatalf("Get = %v, %v", rows, err)
+		}
+		if got := fmt.Sprintf("%s", rows[0].Value); got != want {
+			t.Fatalf("sysName = %q, want %q", got, want)
+		}
+	}
+	close(stop)
+	<-done
+}

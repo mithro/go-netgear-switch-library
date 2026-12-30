@@ -3136,19 +3136,16 @@ func TestHTTPFaceFastpathVlanMembershipRoundTrip(t *testing.T) {
 					vid = v
 				}
 			}
-			// The highest PHYSICAL port the switch actually has -- not
+			// The highest PHYSICAL port the switch actually has and that is in
+			// general mode, the only mode this page can change -- not
 			// model.PortCount, which the registry sets to 28 on the
 			// M4300-24X-style models while the device renders fewer cells.
 			port := 0
 			for p := range st.Ports {
-				if p <= m.PortCount && p > port {
+				if p <= m.PortCount && p > port && st.switchportMode(p) == snmp.SwitchportModeGeneral {
 					port = p
 				}
 			}
-			if st.VlanMembershipLockedPorts[port] {
-				t.Fatalf("test port %d is locked on %s; pick a different port for this model", port, tt.modelKey)
-			}
-
 			for _, mode := range []model.VlanMode{model.VlanTagged, model.VlanUntagged, model.VlanExcluded} {
 				if err := writer.SetVlanMembership(ctx, vid, port, mode, false); err != nil {
 					t.Fatalf("SetVlanMembership(vlan=%d, port=%d, %v) error = %v", vid, port, mode, err)
@@ -3199,8 +3196,8 @@ func TestHTTPFaceFastpathVlanMembershipM4300_24XRefusalIsSurfacedVerbatim(t *tes
 		t.Fatalf("webui.HTTPSpec: %v", err)
 	}
 	st := SeedM4300_24X()
-	if !st.VlanMembershipLockedPorts[8] {
-		t.Fatal("precondition: port 8 should be locked on the seeded m4300-24x")
+	if st.switchportMode(8) == snmp.SwitchportModeGeneral {
+		t.Fatal("precondition: port 8 should be access or trunk on the seeded m4300-24x")
 	}
 	addr, _ := startHTTPFace(t, st, spec, "password")
 

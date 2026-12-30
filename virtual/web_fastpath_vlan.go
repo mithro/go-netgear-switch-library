@@ -37,6 +37,8 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/mithro/go-netgear-switch-library/model"
+	"github.com/mithro/go-netgear-switch-library/snmp"
 	"github.com/mithro/go-netgear-switch-library/webui"
 )
 
@@ -290,17 +292,18 @@ func fastpathVlanShownVlan(state *State, form map[string]string) int {
 
 // FastpathVlanRefusal returns the message with which the switch would refuse
 // form, or "" if it would accept it. It refuses a form that changes the
-// membership of a port in State.VlanMembershipLockedPorts. The firmware reports
-// this on a page with status 200.
+// membership of an M4300 port that is not in general mode; see
+// State.SwitchportMode. The firmware reports this on a page with status 200. The
+// refusal was measured for a port in access mode; for trunk mode it is assumed.
 func FastpathVlanRefusal(state *State, form map[string]string) string {
-	if form["submt"] != fastpathVlanApplyFlag || len(state.VlanMembershipLockedPorts) == 0 {
+	if form["submt"] != fastpathVlanApplyFlag || state.VlanMembershipPage == nil || !isSwitchportModel(state.mustModel()) {
 		return ""
 	}
 	vid := fastpathVlanShownVlan(state, form)
 	codes := fastpathVlanFormCodes(form)
-	vsim := state.Vlans[vid]
-	for port := range state.VlanMembershipLockedPorts {
-		if !state.VlanMembershipLockedPorts[port] {
+	shown := fastpathVlanCodes(state, vid)
+	for _, port := range xePhysicalPorts(state) {
+		if state.switchportMode(port) == snmp.SwitchportModeGeneral {
 			continue
 		}
 		var code string
@@ -310,16 +313,7 @@ func FastpathVlanRefusal(state *State, form map[string]string) string {
 		if code != "1" && code != "2" && code != "3" {
 			continue
 		}
-		var was string
-		switch {
-		case vsim == nil || !vsim.Configured()[port]:
-			was = "3"
-		case vsim.Untagged[port] || vsim.ConfiguredOnly[port]:
-			was = "2"
-		default:
-			was = "1"
-		}
-		if code != was {
+		if code != shown[port-1] {
 			return fmt.Sprintf("Unable to set VLAN membership for VLAN ( %d )", vid)
 		}
 	}
@@ -418,9 +412,11 @@ func RenderFastpathVlanMembership(state *State, spec *webui.HTTPModelSpec, form 
 
 // ApplyFastpathVlanMembership applies a VLAN membership form to state. It
 // changes nothing if FastpathVlanRefusal refuses the form, or if the form only
-// chooses another VLAN, which is any submt other than 16. A port the form sets
-// is removed from ConfiguredOnly, because its configured and current membership
-// are then the same.
+// chooses another VLAN, which is any submt other than 16. The form names every
+// port. A port it gives another membership than the page showed is removed from
+// ConfiguredOnly, because its configured and current membership are then the
+// same; the other ports are left alone. That an apply leaves the ConfiguredOnly
+// ports alone whose own cell did not change is an assumption.
 func ApplyFastpathVlanMembership(state *State, form map[string]string) {
 	if form["submt"] != fastpathVlanApplyFlag || FastpathVlanRefusal(state, form) != "" {
 		return
@@ -434,26 +430,19 @@ func ApplyFastpathVlanMembership(state *State, form map[string]string) {
 		return
 	}
 	codes := fastpathVlanFormCodes(form)
+	shown := fastpathVlanCodes(state, vid)
 	portCount := state.mustModel().PortCount
 	for _, port := range xePhysicalPorts(state) {
 		var code string
 		if port-1 < len(codes) {
 			code = codes[port-1]
 		}
-		if code != "1" && code != "2" && code != "3" {
+		if (code != "1" && code != "2" && code != "3") || code == shown[port-1] {
 			continue
 		}
-		delete(vsim.ConfiguredOnly, port)
-		switch code {
-		case "3": // excluded: only participation is dropped, Untagged bit stays.
-			delete(vsim.Member, port)
-		case "2": // untagged
-			vsim.Member[port] = true
-			vsim.Untagged[port] = true
-		default: // "1" tagged
-			vsim.Member[port] = true
-			delete(vsim.Untagged, port)
-		}
+		state.setPortVlan(vid, port, map[string]model.VlanMode{
+			"1": model.VlanTagged, "2": model.VlanUntagged, "3": model.VlanExcluded,
+		}[code])
 	}
 	// LAG slots: the mock models LAGs only as ifIndexes above the physical
 	// port count, so an apply that clears a LAG slot removes that LAG.
