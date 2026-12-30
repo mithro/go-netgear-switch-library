@@ -7,7 +7,7 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"sort"
+	"slices"
 
 	"github.com/BurntSushi/toml"
 	"github.com/mithro/go-netgear-switch-library/model"
@@ -97,12 +97,8 @@ func shownHost(host any) any {
 // so it is listed as shownHost gives it. path falls back to
 // $NGSW_INVENTORY when empty, mirroring `config or env.get(_INVENTORY_ENV)`.
 //
-// Entries are returned SORTED BY NAME for determinism: Go's decoded
-// map[string]any (unlike Python's insertion-ordered dict) carries no file
-// order at all, so sorting is the closest deterministic substitute --
-// a disclosed adaptation to Go's map semantics, not a fidelity bug (the
-// CONTENT of each entry is unchanged; only the LIST order is Go's own,
-// alphabetical convention rather than Python's file order).
+// Entries keep the order of the file, as in Python. A decoded map has none, so
+// it is taken from the decoder's list of keys.
 func listInventorySwitches(configArg string, env EnvFunc) ([]inventoryEntry, error) {
 	path := configArg
 	if path == "" {
@@ -118,16 +114,19 @@ func listInventorySwitches(configArg string, env EnvFunc) ([]inventoryEntry, err
 	}
 
 	var data map[string]any
-	if _, err := toml.DecodeFile(path, &data); err != nil {
+	meta, err := toml.DecodeFile(path, &data)
+	if err != nil {
 		return nil, err
 	}
 
 	switchesRaw, _ := data["switches"].(map[string]any)
 	names := make([]string, 0, len(switchesRaw))
-	for name := range switchesRaw {
-		names = append(names, name)
+	for _, key := range meta.Keys() {
+		if len(key) < 2 || key[0] != "switches" || slices.Contains(names, key[1]) {
+			continue
+		}
+		names = append(names, key[1])
 	}
-	sort.Strings(names)
 
 	entries := make([]inventoryEntry, 0, len(names))
 	for _, name := range names {
