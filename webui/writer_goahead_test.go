@@ -481,7 +481,7 @@ type goAheadPoEState struct {
 	posts        []string
 	// getPageErr/postXMLErr, when non-nil, make every GetPage/PostXML call
 	// fail instead of serving state -- proving the GoAhead read/write
-	// primitives (goaheadPoEStatus, poeAdmin, goaheadWrite) propagate a
+	// primitives (poeStatus, poeAdmin, goaheadWrite) propagate a
 	// transport error honestly rather than swallowing it.
 	getPageErr error
 	postXMLErr error
@@ -730,7 +730,7 @@ func TestClearPoEFaultGoAheadProtectedPortBlocksWithoutForce(t *testing.T) {
 
 // --- GoAhead PoE transport-error propagation ------------------------------
 //
-// goaheadPoEAdmin/goaheadPoEStatus/goaheadPoERearm must surface a session
+// goaheadPoEAdmin/poeStatus/goaheadPoERearm must surface a session
 // error honestly (never swallow it as "verification failed" or silently
 // succeed) -- proven directly since neither the real virtual fake nor any
 // happy-path test above ever makes GetPage/PostXML fail.

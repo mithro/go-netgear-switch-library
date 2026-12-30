@@ -389,32 +389,47 @@ func (w *Writer) guard(port int, force bool) error {
 	return nil
 }
 
-// poeAdmin reads port's current PoE admin-enabled state via the dialect-
-// aware reader dispatcher (parsePoE, reader.go), mirroring Python's
-// HttpWriter._poe_admin: dialect-aware on purpose, since the FASTPATH PoE
-// page is an XE grid, not a Plus portID-row CGI. A port the page does not list
-// is an error: reported as "off", it made SetPoE(off) succeed on no port at all.
+// poeAdmin reads port's current PoE admin-enabled state, mirroring Python's
+// HttpWriter._poe_admin.
+//
+// The Plus status page has no admin column, so its state text stands in for one:
+// off if it says Disabled, on if it says anything else. That is no evidence for a
+// text nobody has seen, so a write refuses one.
 func (w *Writer) poeAdmin(ctx context.Context, port int) (bool, error) {
-	path, err := requirePath(w.model.Key, w.spec.PoEStatusPath, "PoE status")
+	status, err := w.poeStatus(ctx, port)
 	if err != nil {
 		return false, err
+	}
+	if w.spec.HTMLDialect == HTMLDialectStandard && status.Detect == model.PoEDetectUnknown {
+		return false, errUnexpectedPage("PoE port %d: the page shows a state this library does not know, so it cannot tell whether PoE is on", port)
+	}
+	return status.AdminEnabled, nil
+}
+
+// poeStatus returns port's row of the PoE status page, read with this dialect's
+// parser. A port the page does not list is an error: reported as "off", it made
+// SetPoE(off) succeed on no port at all.
+func (w *Writer) poeStatus(ctx context.Context, port int) (*model.PoEStatus, error) {
+	path, err := requirePath(w.model.Key, w.spec.PoEStatusPath, "PoE status")
+	if err != nil {
+		return nil, err
 	}
 	html, err := w.session.GetPage(ctx, path)
 	if err != nil {
-		return false, err
+		return nil, err
 	}
 	rows, err := parsePoE(w.spec, html)
 	if err != nil {
-		return false, err
+		return nil, err
 	}
 	ports := make([]int, 0, len(rows))
-	for _, r := range rows {
-		if r.Port == port {
-			return r.AdminEnabled, nil
+	for i := range rows {
+		if rows[i].Port == port {
+			return &rows[i], nil
 		}
-		ports = append(ports, r.Port)
+		ports = append(ports, rows[i].Port)
 	}
-	return false, errNoPort("PoE", port, ports)
+	return nil, errNoPort("PoE", port, ports)
 }
 
 // SetPoE sets port's PoE admin state, mirroring Python HttpWriter.set_poe
@@ -536,7 +551,7 @@ func (w *Writer) CyclePoE(ctx context.Context, port int, force bool) error {
 	if isFastpathDialect(w.spec) {
 		return w.xuiPoEReset(ctx, path, port)
 	}
-	if _, err := w.poeAdmin(ctx, port); err != nil { // only to see that the port has PoE
+	if _, err := w.poeStatus(ctx, port); err != nil { // only to see that the port has PoE
 		return err
 	}
 	page, err := w.session.GetPage(ctx, path)
@@ -581,7 +596,7 @@ func (w *Writer) ClearPoEFault(ctx context.Context, port int, force bool) error 
 	if isFastpathDialect(w.spec) {
 		return w.xuiPoEReset(ctx, path, port)
 	}
-	if _, err := w.poeAdmin(ctx, port); err != nil { // only to see that the port has PoE
+	if _, err := w.poeStatus(ctx, port); err != nil { // only to see that the port has PoE
 		return err
 	}
 	page, err := w.session.GetPage(ctx, path)
@@ -679,31 +694,6 @@ func (w *Writer) goaheadPoEWrite(ctx context.Context, port int, before, on bool)
 	return nil
 }
 
-// goaheadPoEStatus returns port's current model.PoEStatus off the GoAhead
-// PoE page, or errNoPort. Python's HttpWriter._poe_status returns None.
-func (w *Writer) goaheadPoEStatus(ctx context.Context, port int) (*model.PoEStatus, error) {
-	path, err := requirePath(w.model.Key, w.spec.PoEStatusPath, "PoE status")
-	if err != nil {
-		return nil, err
-	}
-	html, err := w.session.GetPage(ctx, path)
-	if err != nil {
-		return nil, err
-	}
-	rows, err := parsePoE(w.spec, html)
-	if err != nil {
-		return nil, err
-	}
-	ports := make([]int, 0, len(rows))
-	for i := range rows {
-		if rows[i].Port == port {
-			return &rows[i], nil
-		}
-		ports = append(ports, rows[i].Port)
-	}
-	return nil, errNoPort("PoE", port, ports)
-}
-
 // goaheadPoECycleComplete reports whether a power-cycled port has finished
 // coming back. A thin wrapper around model.PoeCycleComplete -- the SAME
 // predicate snmp.Writer's CyclePoE now uses (python-netgear-switch-library
@@ -741,7 +731,7 @@ func goaheadPoECycleComplete(before, now *model.PoEStatus) bool {
 // Any failure after the off write is sent, a cancelled ctx included, goes
 // through restoreGoAheadPoE, so the port is not silently left without power.
 func (w *Writer) goaheadPoERearm(ctx context.Context, port int) (retErr error) {
-	before, err := w.goaheadPoEStatus(ctx, port)
+	before, err := w.poeStatus(ctx, port)
 	if err != nil {
 		return err
 	}
@@ -761,7 +751,7 @@ func (w *Writer) goaheadPoERearm(ctx context.Context, port int) (retErr error) {
 	onWrite = onConfirmed
 	deadline := w.clock().Add(goaheadPoEOnTimeout)
 	for {
-		status, err := w.goaheadPoEStatus(ctx, port)
+		status, err := w.poeStatus(ctx, port)
 		if err != nil {
 			return errUnverified(fmt.Sprintf("PoE port %d", port), err)
 		}
@@ -818,10 +808,10 @@ func (w *Writer) restoreGoAheadPoE(ctx context.Context, port int, wasOn bool, on
 	if !wasOn || onWrite != onConfirmed {
 		// If the web session expired, a read logs in again and a write does not.
 		// Only the read after the write says how the port was left.
-		_, _ = w.goaheadPoEStatus(ctx, port)
+		_, _ = w.poeStatus(ctx, port)
 		writeErr = w.goaheadWrite(ctx, poeAdminBody(portInterfaceName(port), wasOn), fmt.Sprintf("turning PoE port %d back %s", port, state))
 	}
-	status, readErr := w.goaheadPoEStatus(ctx, port)
+	status, readErr := w.poeStatus(ctx, port)
 	if readErr == nil && status.AdminEnabled == wasOn {
 		return addToError(cause, fmt.Sprintf("PoE on port %d is %s, as before this call", port, state))
 	}
@@ -1162,9 +1152,18 @@ func (w *Writer) readPlusMembership(ctx context.Context, path string, vlan int) 
 // it into {vlan: tagged/untagged port sets}, mirroring Python
 // HttpWriter._goahead_membership: verification cannot pass against a
 // different projection than the one callers see.
-func (w *Writer) goaheadMembership(ctx context.Context, path string) (map[int]GoAheadMembership, error) {
+//
+// A page without port is an error: its absence would read as "in no VLAN".
+func (w *Writer) goaheadMembership(ctx context.Context, path string, port int) (map[int]GoAheadMembership, error) {
 	html, err := w.session.GetPage(ctx, path)
 	if err != nil {
+		return nil, err
+	}
+	pvids, err := ParseGoAheadPVIDs(html) // the same page, one row per port
+	if err != nil {
+		return nil, err
+	}
+	if _, err := pvidOf(pvids, port); err != nil {
 		return nil, err
 	}
 	return ParseGoAheadPortVlanMembership(html)
@@ -1191,18 +1190,7 @@ func (w *Writer) setGoAheadMembership(ctx context.Context, vlan, port int, mode 
 	if err != nil {
 		return err
 	}
-	html, err := w.session.GetPage(ctx, path)
-	if err != nil {
-		return err
-	}
-	pvids, err := ParseGoAheadPVIDs(html) // the same page, one row per port
-	if err != nil {
-		return err
-	}
-	if _, err := pvidOf(pvids, port); err != nil {
-		return err
-	}
-	before, err := ParseGoAheadPortVlanMembership(html)
+	before, err := w.goaheadMembership(ctx, path, port)
 	if err != nil {
 		return err
 	}
@@ -1211,7 +1199,7 @@ func (w *Writer) setGoAheadMembership(ctx context.Context, vlan, port int, mode 
 	if err := w.goaheadWrite(ctx, body, fmt.Sprintf("VLAN %d membership for port %d -> %s", vlan, port, mode)); err != nil {
 		return err
 	}
-	after, err := w.goaheadMembership(ctx, path)
+	after, err := w.goaheadMembership(ctx, path, port)
 	if err != nil {
 		return errUnverified(fmt.Sprintf("VLAN %d port %d", vlan, port), err)
 	}

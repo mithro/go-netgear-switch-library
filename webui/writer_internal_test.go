@@ -51,7 +51,7 @@ func TestDefaultGoAheadSleepWaitsForDurationWhenNotCancelled(t *testing.T) {
 }
 
 // TestGoaheadPoECycleCompleteNilStatus exercises the `now == nil` guard: a
-// port entirely absent from the PoE page's parsed rows (goaheadPoEStatus
+// port entirely absent from the PoE page's parsed rows (poeStatus
 // returns nil, nil for that case) can never be considered "back", whatever
 // it was doing before.
 func TestGoaheadPoECycleCompleteNilStatus(t *testing.T) {

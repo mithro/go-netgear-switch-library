@@ -229,10 +229,14 @@ func ParseGoAheadPorts(body string) ([]model.PortStatus, error) {
 		if v, ok := goaheadFlowControl[gtext(e, "flowControlOperType")]; ok {
 			flowControl = model.Ptr(v)
 		}
+		admin, err := goaheadOnOff(e, "adminState", fmt.Sprintf("port %d", port))
+		if err != nil {
+			return nil, err
+		}
 		out = append(out, model.PortStatus{
 			Port:         port,
 			Name:         name,
-			AdminEnabled: gtext(e, "adminState") == "1",
+			AdminEnabled: admin,
 			LinkUp:       linkUp,
 			SpeedMbps:    speed,
 			Description:  desc,
@@ -245,6 +249,20 @@ func ParseGoAheadPorts(body string) ([]model.PortStatus, error) {
 		return nil, errUnexpectedPage("Standard802_3List: no physical-port Entry rows found")
 	}
 	return out, nil
+}
+
+// goaheadOnOff reads field, an on/off code: 1 is on, as captured, and 2 is
+// off, which is what the writer sends and reads back. Anything else is an error:
+// taken as off, it made a write look verified and a port look safely restored.
+func goaheadOnOff(e *xmlNode, field, port string) (bool, error) {
+	switch v := gtext(e, field); v {
+	case "1":
+		return true, nil
+	case "2":
+		return false, nil
+	default:
+		return false, errUnexpectedPage("%s: %s is %q, want 1 (on) or 2 (off)", port, field, v)
+	}
 }
 
 // ParseGoAheadPVIDs parses GS728TPP's VLANInterfaceList section -> (port,
@@ -327,11 +345,16 @@ func ParseGoAheadPortVlanMembership(body string) (map[int]GoAheadMembership, err
 		for _, ve := range jvl.findAll("VLANEntry") {
 			vid, ok := parseIntCell(gtext(ve, "VLANID"))
 			if !ok {
-				continue
+				return nil, errUnexpectedPage("port %d: JoinVLANList names no VLAN: %q", port, gtext(ve, "VLANID"))
 			}
-			bucket := tagged
-			if gtext(ve, "taggingMode") == "1" {
+			var bucket map[int]map[int]bool
+			switch v := gtext(ve, "taggingMode"); v {
+			case "1":
 				bucket = untagged
+			case "2":
+				bucket = tagged
+			default:
+				return nil, errUnexpectedPage("port %d in VLAN %d: taggingMode is %q, want 1 (untagged) or 2 (tagged)", port, vid, v)
 			}
 			if bucket[vid] == nil {
 				bucket[vid] = make(map[int]bool)
@@ -470,9 +493,13 @@ func ParseGoAheadPoE(body string) ([]model.PoEStatus, error) {
 		if v, ok := parseIntCell(gtext(iface, "outputPower")); ok {
 			power = model.Ptr(v)
 		}
+		admin, err := goaheadOnOff(iface, "adminEnable", fmt.Sprintf("PoE port %d", port))
+		if err != nil {
+			return nil, err
+		}
 		out = append(out, model.PoEStatus{
 			Port:         port,
-			AdminEnabled: gtext(iface, "adminEnable") == "1",
+			AdminEnabled: admin,
 			Detect:       detect,
 			PowerMw:      power,
 		})

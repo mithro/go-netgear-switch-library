@@ -161,15 +161,25 @@ func ParseGS110EMXPortStatus(html string) ([]model.PortStatus, error) {
 		if c[2] != "" {
 			name = model.Ptr(c[2])
 		}
+		mode := strings.ToLower(strings.TrimSpace(c[4]))
+		if !gs110emxPhysicalModes[mode] {
+			return nil, errUnexpectedPage("port_settings.html: port %d has Physical Mode %q, which the page does not offer", port, c[4])
+		}
 		out = append(out, model.PortStatus{
 			Port:         port,
 			Name:         name,
-			AdminEnabled: strings.ToLower(strings.TrimSpace(c[4])) != "disable",
+			AdminEnabled: mode != "disable",
 			LinkUp:       linkUp,
 			SpeedMbps:    speed,
 		})
 	}
 	return out, nil
+}
+
+// gs110emxPhysicalModes is what the Physical Mode select offers in
+// gs110emx_port_settings.html, in lower case.
+var gs110emxPhysicalModes = map[string]bool{
+	"auto": true, "disable": true, "10m half": true, "10m full": true, "100m half": true, "100m full": true,
 }
 
 // ParseGS110EMXPVIDs parses GS110EMX's vlan_pvidsetting.html OPEN `portID`
@@ -362,9 +372,17 @@ func ParseSysInfo(html string) (HTTPSysInfo, error) {
 	if len(missing) > 0 {
 		return HTTPSysInfo{}, errUnexpectedPage("sysInfo.html: missing expected field(s): %s", strings.Join(missing, ", "))
 	}
-	ipMode := model.IPModeStatic
-	if dhcpSelect[1] == "1" {
+	// The capture, a static switch, has 0, and the page's select offers 1 for
+	// Enable and 2 for Disable. SetHostname sends the mode back, so a value
+	// guessed here could turn DHCP off.
+	var ipMode model.IPMode
+	switch dhcpSelect[1] {
+	case "1":
 		ipMode = model.IPModeDHCP
+	case "0", "2":
+		ipMode = model.IPModeStatic
+	default:
+		return HTTPSysInfo{}, errUnexpectedPage("sysInfo.html: DHCP data-select-value is %q, want 0, 1 or 2", dhcpSelect[1])
 	}
 	return HTTPSysInfo{
 		ProductName:     productName,
