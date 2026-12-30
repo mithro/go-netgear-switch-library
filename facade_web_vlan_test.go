@@ -3,12 +3,14 @@ package netgearswitch_test
 import (
 	"context"
 	"errors"
+	"reflect"
 	"strconv"
 	"strings"
 	"testing"
 
 	netgearswitch "github.com/mithro/go-netgear-switch-library"
 	"github.com/mithro/go-netgear-switch-library/capabilities"
+	"github.com/mithro/go-netgear-switch-library/fastpath"
 	"github.com/mithro/go-netgear-switch-library/model"
 	"github.com/mithro/go-netgear-switch-library/virtual"
 	"github.com/mithro/go-netgear-switch-library/webui"
@@ -115,6 +117,58 @@ func TestDeleteVlanThatIsAProtectedPortsPVID(t *testing.T) {
 	}
 	if tested < 19 {
 		t.Errorf("only %d combinations of model and backend were tested", tested)
+	}
+}
+
+// Reading one VLAN gives what reading all of them does.
+func TestGetVLANIsOneOfGetVLANs(t *testing.T) {
+	ctx := context.Background()
+	for _, m := range model.Models() {
+		if !m.Verified {
+			continue
+		}
+		vsw, err := virtual.NewVirtualSwitch(m.Key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := vsw.Start(); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = vsw.Stop() })
+		readers := map[string]interface {
+			GetVLANs(context.Context) ([]model.VLANInfo, error)
+			GetVLAN(context.Context, int) (*model.VLANInfo, error)
+		}{}
+		if spec, err := webui.HTTPSpec(m); err == nil {
+			plain := *spec
+			plain.Secure = false // the fake has no TLS
+			if readers["web UI"], err = webui.NewReader(webui.NewHTTPClient(httpHostOf(vsw), "password", &plain), m); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, err := fastpath.CLISpec(m); err == nil {
+			face, err := vsw.CliSession()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if readers["command line"], err = fastpath.NewReader(face, m); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for name, r := range readers {
+			all, err := r.GetVLANs(ctx)
+			if err != nil || len(all) < 2 {
+				t.Errorf("%s, %s: %d VLANs, %v", m.Key, name, len(all), err)
+			}
+			for _, want := range all {
+				if got, err := r.GetVLAN(ctx, want.VlanID); err != nil || got == nil || !reflect.DeepEqual(*got, want) {
+					t.Errorf("%s, %s: VLAN %d is %+v (%v), want %+v", m.Key, name, want.VlanID, got, err, want)
+				}
+			}
+			if got, err := r.GetVLAN(ctx, 4007); got != nil || err != nil {
+				t.Errorf("%s, %s: VLAN 4007 is %+v, %v", m.Key, name, got, err)
+			}
+		}
 	}
 }
 

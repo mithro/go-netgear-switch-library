@@ -338,9 +338,13 @@ func fastpathMembershipPaths(spec *HTTPModelSpec, modelKey string) (string, stri
 // checkFastpathMembershipIsFor mirrors Python's
 // _check_fastpath_membership_is_for: refuse a membership page that is
 // showing a DIFFERENT VLAN than requested (the firmware re-renders whichever
-// VLAN was last selected on a rejected POST).
+// VLAN was last selected on a rejected POST). Unlike Python, it also refuses a
+// page that names no VLAN; every capture names one.
 func checkFastpathMembershipIsFor(page FastpathMembership, vid int) (FastpathMembership, error) {
-	if page.VlanID != nil && *page.VlanID != vid {
+	if page.VlanID == nil {
+		return FastpathMembership{}, errUnexpectedPage("vlan_port_cfg_rw.html: asked for VLAN %d but the page does not say which VLAN it shows", vid)
+	}
+	if *page.VlanID != vid {
 		return FastpathMembership{}, errUnexpectedPage(
 			"vlan_port_cfg_rw.html: asked for VLAN %d but the page shows VLAN %d -- refusing to report the wrong VLAN's membership", vid, *page.VlanID)
 	}
@@ -561,8 +565,8 @@ func (r *Reader) GetPVIDs(ctx context.Context) ([]model.Pvid, error) {
 // Except on the gs728tpp this takes about one request for each VLAN, so allow
 // for that in the context's deadline. The requests change which VLAN the
 // session shows, but no configuration. If the switch answers with a different
-// VLAN than the one asked for, the gs105pe, gs110emx and managed models return
-// an error wrapping [model.ErrHTTPUnexpectedPage].
+// VLAN than the one asked for, or does not say which, the result is an error
+// wrapping [model.ErrHTTPUnexpectedPage].
 func (r *Reader) GetVLANs(ctx context.Context) ([]model.VLANInfo, error) {
 	return r.vlans(ctx, func(int) bool { return true })
 }
@@ -571,8 +575,20 @@ func (r *Reader) GetVLANs(ctx context.Context) ([]model.VLANInfo, error) {
 // nil if the switch does not have the VLAN.
 func (r *Reader) GetVLAN(ctx context.Context, vlan int) (*model.VLANInfo, error) {
 	found, err := r.vlans(ctx, func(id int) bool { return id == vlan })
-	if err != nil || len(found) == 0 {
+	if err != nil {
 		return nil, err
+	}
+	return onlyVLAN(found, vlan)
+}
+
+// onlyVLAN returns the VLAN in found, which must be the one asked for, or nil if
+// there is none.
+func onlyVLAN(found []model.VLANInfo, vlan int) (*model.VLANInfo, error) {
+	if len(found) == 0 {
+		return nil, nil
+	}
+	if found[0].VlanID != vlan {
+		return nil, errUnexpectedPage("asked for VLAN %d, but got VLAN %d", vlan, found[0].VlanID)
 	}
 	return &found[0], nil
 }

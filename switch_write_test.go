@@ -905,6 +905,36 @@ func TestDeleteVlan_PVIDOfAProtectedPort(t *testing.T) {
 		if !errors.Is(err, c.want) || (fw.deleteVlanCall != nil) != (c.want == nil) {
 			t.Errorf("%s: %v, want %v", name, err, c.want)
 		}
+		why := map[string]string{
+			"PVIDs broken": "cannot tell whether a protected port has VLAN 20 as its PVID, so nothing was changed; pass force=true",
+			"VLANs broken": "cannot tell whether a protected port is in VLAN 20, so nothing was changed; pass force=true",
+		}[name]
+		if err != nil && !strings.Contains(err.Error(), why) {
+			t.Errorf("%s: %v, want %q", name, err, why)
+		}
+	}
+}
+
+// wrongVLANReader has a GetVLAN that returns another VLAN than the one asked for.
+type wrongVLANReader struct{ fakeVLANReader }
+
+func (wrongVLANReader) GetVLAN(context.Context, int) (*model.VLANInfo, error) {
+	return &model.VLANInfo{VlanID: 1}, nil
+}
+
+func TestDeleteVlan_WrongVLANIsNotTrusted(t *testing.T) {
+	clearBackendRegistry(t)
+	clearWriteBackendRegistry(t)
+	withRegisteredBackend(t, model.BackendSNMP, func(_ *Switch) (BackendReader, error) { return &wrongVLANReader{}, nil })
+	fw := &fakeWriter{}
+	withRegisteredWriteBackend(t, model.BackendSNMP, func(_ *Switch) (BackendWriter, error) { return fw, nil })
+	sw, err := New(fakeModel("fake", model.BackendSNMP), "10.0.0.1", WithProtectedPorts(5))
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = sw.DeleteVlan(context.Background(), 20, Write{})
+	if err == nil || !strings.Contains(err.Error(), "asked for VLAN 20, but got VLAN 1") || fw.deleteVlanCall != nil {
+		t.Errorf("DeleteVlan() error = %v, want a refusal", err)
 	}
 }
 

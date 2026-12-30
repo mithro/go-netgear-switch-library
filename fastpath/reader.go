@@ -157,7 +157,7 @@ func (r *Reader) GetVLANs(ctx context.Context) ([]model.VLANInfo, error) {
 }
 
 // GetVLAN is [Reader.GetVLANs] for one VLAN, with two commands. It returns nil if
-// the switch does not have the VLAN.
+// the switch does not have the VLAN, and an error if it shows another one.
 func (r *Reader) GetVLAN(ctx context.Context, vlan int) (*model.VLANInfo, error) {
 	brief, err := r.show(ctx, r.spec.VlanBriefCmd, hasTable)
 	if err != nil {
@@ -172,6 +172,9 @@ func (r *Reader) GetVLAN(ctx context.Context, vlan int) (*model.VLANInfo, error)
 			return nil, err
 		}
 		info := parseVLANDetail(detail, &row.name)
+		if info.VlanID != vlan {
+			return nil, errCliCommand("asked for VLAN %d, but the switch showed VLAN %d", vlan, info.VlanID)
+		}
 		return &info, nil
 	}
 	return nil, nil

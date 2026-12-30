@@ -272,10 +272,21 @@ func TestCheckFastpathMembershipIsForRefusesWrongVLAN(t *testing.T) {
 	if got.VlanID == nil || *got.VlanID != 5 {
 		t.Errorf("matching VLAN: got = %+v, want VlanID=5", got)
 	}
-	// A page with no vlan_id at all (nil) is never refused -- there is
-	// nothing to compare against.
-	if _, err := checkFastpathMembershipIsFor(FastpathMembership{}, 5); err != nil {
-		t.Errorf("nil VlanID: unexpected error = %v", err)
+	if _, err := checkFastpathMembershipIsFor(FastpathMembership{}, 5); !errors.Is(err, model.ErrHTTPUnexpectedPage) {
+		t.Errorf("a page that names no VLAN: error = %v, want model.ErrHTTPUnexpectedPage", err)
+	}
+}
+
+func TestOnlyVLANIsTheOneAskedFor(t *testing.T) {
+	if got, err := onlyVLAN(nil, 5); got != nil || err != nil {
+		t.Errorf("no VLAN: %v, %v", got, err)
+	}
+	found := []model.VLANInfo{{VlanID: 5}}
+	if got, err := onlyVLAN(found, 5); err != nil || got == nil || got.VlanID != 5 {
+		t.Errorf("VLAN 5: %v, %v", got, err)
+	}
+	if got, err := onlyVLAN(found, 7); got != nil || !errors.Is(err, model.ErrHTTPUnexpectedPage) {
+		t.Errorf("VLAN 5 for 7: %v, %v, want model.ErrHTTPUnexpectedPage", got, err)
 	}
 }
 

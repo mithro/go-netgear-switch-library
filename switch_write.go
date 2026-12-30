@@ -204,7 +204,9 @@ func (s *Switch) getVLAN(ctx context.Context, vlan int, backend *model.Backend) 
 	err := s.readVia(ctx, backend, func(r BackendReader) error {
 		if one, ok := r.(vlanReader); ok {
 			var err error
-			out, err = one.GetVLAN(ctx, vlan)
+			if out, err = one.GetVLAN(ctx, vlan); err == nil && out != nil && out.VlanID != vlan {
+				return fmt.Errorf("asked for VLAN %d, but got VLAN %d", vlan, out.VlanID)
+			}
 			return err
 		}
 		vlans, err := r.GetVLANs(ctx)
@@ -230,7 +232,7 @@ func (s *Switch) guardVLANDeleteMembers(ctx context.Context, vlanID int, force b
 		return nil
 	}
 	if err != nil {
-		return err
+		return fmt.Errorf("cannot tell whether a protected port is in VLAN %d, so nothing was changed; pass force=true to delete it anyway: %w", vlanID, err)
 	}
 	var clash []int
 	for _, p := range vlan.MemberPorts {
@@ -249,7 +251,7 @@ func (s *Switch) guardVLANDeleteMembers(ctx context.Context, vlanID int, force b
 		if errors.Is(err, model.ErrUnsupportedCapability) {
 			return nil
 		}
-		return err
+		return fmt.Errorf("cannot tell whether a protected port has VLAN %d as its PVID, so nothing was changed; pass force=true to delete it anyway: %w", vlanID, err)
 	}
 	for _, p := range pvids {
 		if p.Vlan == vlanID && s.isProtected(p.Port) {

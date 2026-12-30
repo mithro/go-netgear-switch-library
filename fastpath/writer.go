@@ -363,7 +363,7 @@ func (w *Writer) CreateVLAN(ctx context.Context, vlan int, name string) error {
 	}
 	after, err := w.vlan(ctx, vlan)
 	if err != nil {
-		return err
+		return fmt.Errorf("the change to VLAN %d was sent, but could not be read back: %w", vlan, err)
 	}
 	if after == nil || derefOrEmpty(after.Name) != name {
 		return &model.WriteVerificationError{
@@ -416,7 +416,7 @@ func (w *Writer) DeleteVLAN(ctx context.Context, vlan int, force bool) error {
 	}
 	after, err := w.vlan(ctx, vlan)
 	if err != nil {
-		return err
+		return fmt.Errorf("the change to VLAN %d was sent, but could not be read back: %w", vlan, err)
 	}
 	if after != nil {
 		return &model.WriteVerificationError{
@@ -496,7 +496,7 @@ func (w *Writer) SetVLANMembership(ctx context.Context, vlan, port int, mode mod
 	}
 	after, err := w.vlan(ctx, vlan)
 	if err != nil {
-		return err
+		return fmt.Errorf("the change to VLAN %d was sent, but could not be read back: %w", vlan, err)
 	}
 	if after == nil {
 		return &model.WriteVerificationError{

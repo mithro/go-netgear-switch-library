@@ -701,3 +701,47 @@ func TestWriterSetPVIDMissingVLANIsPrecondition(t *testing.T) {
 	}
 	assertCommands(t, sess, []string{spec.VlanBriefCmd})
 }
+
+// After the write the switch shows another VLAN, in which the port is as wanted.
+func TestVLANReadBackOfAnotherVLANIsNotTrusted(t *testing.T) {
+	m := mustGetModel(t, "gsm7252ps")
+	spec := mustCLISpec(t, m)
+	for name, write := range map[string]func(*Writer) error{
+		"membership": func(w *Writer) error {
+			return w.SetVLANMembership(context.Background(), 90, 1, model.VlanTagged, false)
+		},
+		"create": func(w *Writer) error { return w.CreateVLAN(context.Background(), 91, "new") },
+	} {
+		wrote := false
+		sess := &scriptedSession{}
+		sess.runFn = func(_ context.Context, command string) (string, error) {
+			switch command {
+			case spec.VlanBriefCmd:
+				rows := [][2]string{{"1", "default"}, {"90", "iot"}}
+				if wrote {
+					rows = append(rows, [2]string{"91", "new"})
+				}
+				return vlanBriefFixture(rows...), nil
+			case spec.VlanDetail(1):
+				return vlanDetailFixture(1, "default", vlanDetailRow(1, "Include", "Include", "Tagged")), nil
+			case spec.VlanDetail(90), spec.VlanDetail(91):
+				if wrote {
+					return vlanDetailFixture(1, "default", vlanDetailRow(1, "Include", "Include", "Tagged")), nil
+				}
+				return vlanDetailFixture(90, "iot", vlanDetailRow(1, "Exclude", "Exclude", "Untagged")), nil
+			case spec.VlanParticipation(90, true), spec.VlanName(91, "new"):
+				wrote = true
+			}
+			return "", nil
+		}
+		w, err := NewWriter(sess, m)
+		if err != nil {
+			t.Fatal(err)
+		}
+		err = write(w)
+		if !wrote || !errors.Is(err, ErrCliCommandRejected) || !strings.Contains(err.Error(), "was sent, but could not be read back") ||
+			!strings.Contains(err.Error(), "but the switch showed VLAN 1") {
+			t.Errorf("%s: %v (sent: %v), want an error about VLAN 1", name, err, wrote)
+		}
+	}
+}
