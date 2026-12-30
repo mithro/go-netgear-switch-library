@@ -329,8 +329,8 @@ run against a real switch. Still open:
 - **GS728TPP power limit:** taken as milliwatts because its page accepts 0 to
   30000.
 - **Priority over SNMP:** only code 4 (low) has been seen on the FASTPATH
-  switches. 1 critical, 2 high and 3 medium are from the copy of the PoE MIB that
-  Netgear ships with the M4300 firmware; RFC 3621 ends at 3, low. The GS728TPP
+  switches. 1 critical, 2 high and 3 medium are from the PoE MIB that Netgear
+  offers for the M4300, see POE-2; RFC 3621 ends at 3, low. The GS728TPP
   gives 3 for low, so it seems to follow the RFC, but it lists no names over SNMP.
 - **A port with PoE off:** no command output shows one, and over SNMP only a
   GSM7252PS did, with a power row. What the others give for its power is not
@@ -415,8 +415,22 @@ Not known, on any model:
   changes. The library compares all that the page shows and reports it as an error.
 - **Whether the switch answers a value out of range** with an error or changes it
   silently. The library refuses limits below 3000 mW or above the port's own maximum.
-- **The highest limit on the GS305EP.** Its page shows no maximum; 30 W is what the
-  page shows now, and the most that ntgrrc sends.
+- **The highest limit on the GS305EP.** Its page shows no maximum. ntgrrc takes the
+  limit that the first port has now, which is 30.0 W on its saved page. This library
+  always allows up to 30 W.
+- **The codes 1 to 3 of the priority over SNMP.** Only 4, low, was seen on a switch,
+  on all three models. critical(1), high(2), medium(3) and low(4) are in
+  `power_ethernet.my` (SHA-256 `8ebddfa3…b18463`, dated 24 November 2003 inside) of the
+  archive that Netgear offers for the M4300:
+  `downloads.netgear.com/docs/m4300/enu/230-11706-02/mib_files.zip` (SHA-256
+  `7d7e6e8d…9eef72`, files of 23 July 2018, no firmware version given). An older copy, of
+  22 June 2003 (`kcsinclair/mibs`, `Netgear-MIB`), ends at low(3), as RFC 3621 does.
+  For the GSM7252PS and S3300 the codes are inferred: 4 for low does not fit the older
+  list, and critical and high have the same codes in both. The S3300's web page has all
+  four words, so 3 is medium there. The GSM7252PS's has no medium, and the library
+  refuses it.
+- **Whether an SNMP change without an answer was made.** The client sends the request
+  once more, and then the error says so.
 
 To settle, on a port with a device that may lose power, noting the firmware:
 
