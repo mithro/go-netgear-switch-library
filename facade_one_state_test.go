@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -680,25 +681,35 @@ func (s osSkips) add(reason, what string) {
 func (s osSkips) log(t *testing.T) {
 	t.Helper()
 	for _, reason := range slices.Sorted(maps.Keys(s)) {
-		t.Logf("not checked: %s: %s", strings.Join(s[reason], ", "), reason)
+		t.Logf("not checked: %s: %s", strings.Join(slices.Sorted(slices.Values(s[reason])), ", "), reason)
 	}
 }
 
-// osRunner checks one change on one fake switch.
+// osRunner checks one change on one fake switch, over each protocol in turn.
 type osRunner struct {
 	m       *model.SwitchModel
 	vsw     *virtual.VirtualSwitch
 	clients osClients
-	osFindings
+	// seed is the state to start each run from.
+	seed *virtual.State
+	*osFindings
 }
 
-// osFindings is what the runs on one model found.
+// osFindings is what the runs on one model found. They run in parallel, so hold
+// mu to use the rest.
 type osFindings struct {
+	mu      sync.Mutex
 	skips   osSkips
 	checked map[string]bool
 	// excepted has the entries of oneStateExceptions that were met, and whether
 	// the answer ever differed from the state.
 	excepted map[string]bool
+}
+
+func (f *osFindings) skip(reason, what string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.skips.add(reason, what)
 }
 
 // truth is each field's value in the state.
@@ -726,7 +737,7 @@ func (r *osRunner) check(ctx context.Context, t *testing.T, writer, when string,
 					continue // the other operation is the one for this backend
 				}
 				if c := capabilities.For(r.m, b, op); !c.Supported() {
-					r.skips.add(c.Reason, fmt.Sprintf("%s over %s", f.name, b))
+					r.skip(c.Reason, fmt.Sprintf("%s over %s", f.name, b))
 					continue
 				}
 				got, err := f.reads[opName](ctx, r.clients[b])
@@ -740,6 +751,7 @@ func (r *osRunner) check(ctx context.Context, t *testing.T, writer, when string,
 				if !excepted {
 					reason, excepted = oneStateExceptions[r.m.Key+" "+key]
 				}
+				r.mu.Lock()
 				switch {
 				case excepted:
 					r.skips.add(reason, fmt.Sprintf("%s over %s", f.name, b))
@@ -751,6 +763,7 @@ func (r *osRunner) check(ctx context.Context, t *testing.T, writer, when string,
 				default:
 					r.checked[fmt.Sprintf("%s: %s -> %s", f.name, writer, b)] = true
 				}
+				r.mu.Unlock()
 			}
 		}
 	}
@@ -781,22 +794,41 @@ func (r *osRunner) run(ctx context.Context, t *testing.T, writer string, change 
 	}
 }
 
-func newOSRunner(t *testing.T, m *model.SwitchModel, found osFindings, prepare ...func(*virtual.State)) *osRunner {
+func newOSRunner(t *testing.T, m *model.SwitchModel, found *osFindings) *osRunner {
 	t.Helper()
 	vsw, err := virtual.NewVirtualSwitch(m.Key)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, p := range prepare {
-		if p != nil {
-			p(vsw.State)
-		}
+	// Reading a VLAN over HTTP is slow, and the seeds have many that no port
+	// uses as its PVID.
+	used := map[int]bool{1: true}
+	for _, vid := range vsw.State.Pvids {
+		used[vid] = true
 	}
+	maps.DeleteFunc(vsw.State.Vlans, func(vid int, _ *virtual.VlanSim) bool { return !used[vid] })
+	seed := vsw.State.Snapshot()
 	if err := vsw.Start(); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = vsw.Stop() })
-	return &osRunner{m: m, vsw: vsw, clients: newOSClients(t, vsw, m), osFindings: found}
+	return &osRunner{m: m, vsw: vsw, clients: newOSClients(t, vsw, m), seed: seed, osFindings: found}
+}
+
+// reset puts the switch back to its seed, so that the next run does not depend
+// on the one before, and prepares it. Starting another switch would be slower:
+// each makes an SSH host key.
+func (r *osRunner) reset(prepare ...func(*virtual.State)) {
+	st := r.vsw.State
+	st.LockState()
+	defer st.UnlockState()
+	st.Restore(r.seed)
+	r.seed = st.Snapshot() // Restore uses a snapshot up
+	for _, p := range prepare {
+		if p != nil {
+			p(st)
+		}
+	}
 }
 
 func TestOneStateBehindAllProtocols(t *testing.T) {
@@ -835,10 +867,23 @@ func osTestModel(t *testing.T, m *model.SwitchModel) {
 	if len(probe.State.Ports) == 0 {
 		t.Skipf("not checked: the fake has no ports, VLANs or other settings for this model")
 	}
-	found := osFindings{skips: osSkips{}, checked: map[string]bool{}, excepted: map[string]bool{}}
-	skips, checked := found.skips, found.checked
+	found := &osFindings{skips: osSkips{}, checked: map[string]bool{}, excepted: map[string]bool{}}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
-	defer cancel()
+	// The parallel subtests run after this function returns, and a cleanup after
+	// they are done.
+	t.Cleanup(func() {
+		cancel()
+		if len(found.checked) == 0 {
+			t.Error("nothing was checked")
+		}
+		for key, differed := range found.excepted {
+			if !differed {
+				t.Errorf("%s follows the state after all: remove it from oneStateExceptions", key)
+			}
+		}
+		t.Logf("checked %d combinations: %s", len(found.checked), strings.Join(slices.Sorted(maps.Keys(found.checked)), "; "))
+		found.skips.log(t)
+	})
 
 	readable := func(c osChange) bool {
 		return slices.ContainsFunc(c.fields, func(f osField) bool {
@@ -852,8 +897,8 @@ func osTestModel(t *testing.T, m *model.SwitchModel) {
 			return false
 		})
 	}
-	direct := func(t *testing.T, change osChange) {
-		r := newOSRunner(t, m, found, change.prepare)
+	direct := func(t *testing.T, r *osRunner, change osChange) {
+		r.reset(change.prepare)
 		r.run(ctx, t, "State", change, len(change.direct), func(step int) error {
 			r.vsw.State.LockState()
 			defer r.vsw.State.UnlockState()
@@ -865,51 +910,48 @@ func osTestModel(t *testing.T, m *model.SwitchModel) {
 	for _, op := range capabilities.WriteOperations {
 		change := oneStateChanges[op.Name]
 		if change.unreadable != "" {
-			skips.add(change.unreadable, op.Name)
+			found.skip(change.unreadable, op.Name)
 			continue
 		}
 		if !readable(change) {
-			skips.add("no protocol of this model reads it", op.Name)
+			found.skip("no protocol of this model reads it", op.Name)
 			continue
 		}
-		t.Run(op.Name+"/State", func(t *testing.T) { direct(t, change) })
-		for _, b := range capabilities.BackendsFor(m) {
-			if c := capabilities.For(m, b, op); !c.Supported() {
-				skips.add(c.Reason, fmt.Sprintf("%s over %s", op.Name, b))
-				continue
-			}
-			t.Run(op.Name+"/"+string(b), func(t *testing.T) {
-				prepare := []func(*virtual.State){change.prepare}
-				if b == model.BackendHTTP {
-					prepare = append(prepare, change.prepareHTTP)
+		t.Run(op.Name, func(t *testing.T) {
+			t.Parallel()
+			r := newOSRunner(t, m, found)
+			t.Run("State", func(t *testing.T) { direct(t, r, change) })
+			for _, b := range capabilities.BackendsFor(m) {
+				if c := capabilities.For(m, b, op); !c.Supported() {
+					found.skip(c.Reason, fmt.Sprintf("%s over %s", op.Name, b))
+					continue
 				}
-				r := newOSRunner(t, m, found, prepare...)
-				r.run(ctx, t, string(b), change, len(change.steps), func(step int) error {
-					return change.steps[step](ctx, r.clients[b], netgearswitch.Write{Force: true})
+				t.Run(string(b), func(t *testing.T) {
+					prepare := []func(*virtual.State){change.prepare}
+					if b == model.BackendHTTP {
+						prepare = append(prepare, change.prepareHTTP)
+					}
+					r.reset(prepare...)
+					r.run(ctx, t, string(b), change, len(change.steps), func(step int) error {
+						return change.steps[step](ctx, r.clients[b], netgearswitch.Write{Force: true})
+					})
 				})
-			})
-		}
+			}
+		})
 	}
 	for _, name := range slices.Sorted(maps.Keys(oneStateReadOnly)) {
 		change := oneStateReadOnly[name]
 		switch {
 		case change.unreadable != "":
-			skips.add(change.unreadable, name)
+			found.skip(change.unreadable, name)
 		case !readable(change):
-			skips.add("no protocol of this model reads it", name)
+			found.skip("no protocol of this model reads it", name)
 		default:
-			t.Run(name+"/State", func(t *testing.T) { direct(t, change) })
+			t.Run(name, func(t *testing.T) {
+				t.Parallel()
+				r := newOSRunner(t, m, found)
+				t.Run("State", func(t *testing.T) { direct(t, r, change) })
+			})
 		}
 	}
-
-	if len(checked) == 0 {
-		t.Error("nothing was checked")
-	}
-	for key, differed := range found.excepted {
-		if !differed {
-			t.Errorf("%s follows the state after all: remove it from oneStateExceptions", key)
-		}
-	}
-	t.Logf("checked %d combinations: %s", len(checked), strings.Join(slices.Sorted(maps.Keys(checked)), "; "))
-	skips.log(t)
 }
