@@ -442,8 +442,7 @@ func (w *Writer) poeAdmin(ctx context.Context, port int) (bool, error) {
 
 // poeStatus returns the state of port from the PoE status page. It does not read
 // the configuration, nor the values of other ports, and a power it cannot read
-// is no error. A port the page does not list is one: reported as "off", it made
-// SetPoE(off) succeed on no port at all.
+// is no error. A port the page does not list is one.
 func (w *Writer) poeStatus(ctx context.Context, port int) (*model.PoEStatus, error) {
 	path, err := requirePath(w.model.Key, w.spec.PoEStatusPath, "PoE status")
 	if err != nil {
@@ -457,18 +456,15 @@ func (w *Writer) poeStatus(ctx context.Context, port int) (*model.PoEStatus, err
 	if err != nil {
 		return nil, err
 	}
-	ports := make([]int, 0, len(rows))
-	for _, row := range rows {
-		if row.Port == port {
-			status, err := row.State()
-			if err != nil {
-				return nil, err
-			}
-			return &status, nil
-		}
-		ports = append(ports, row.Port)
+	row, err := poeRowOf(rows, port)
+	if err != nil {
+		return nil, err
 	}
-	return nil, errNoPort("PoE", port, ports)
+	status, err := row.State()
+	if err != nil {
+		return nil, err
+	}
+	return &status, nil
 }
 
 // SetPoE switches PoE on or off for port. Supported by gs305ep, gsm7228ps,
@@ -498,7 +494,7 @@ func (w *Writer) SetPoE(ctx context.Context, port int, on, force bool) error {
 	if isFastpathDialect(w.spec) {
 		return w.xuiPoEAdmin(ctx, path, port, on)
 	}
-	return w.setGS305EPPoE(ctx, path, port, on)
+	return w.changeGS305EPPoE(ctx, path, port, &on, model.PoEConfig{})
 }
 
 // xuiPoEAdmin drives poeInterfaceConfiguration.html's admin-mode column,
@@ -511,22 +507,12 @@ func (w *Writer) xuiPoEAdmin(ctx context.Context, path string, port int, on bool
 	if err != nil {
 		return err
 	}
-	page, err := ParseXUIListPage(html, path)
-	if err != nil {
-		return err
-	}
-	row, err := findXUIRow(page, port, xuiPoEIfname, fmt.Sprintf("%q PoE", w.model.Key))
+	row, err := w.applyXUIPoE(ctx, path, html, port, map[string]string{xuiPoEAdmin: xuiEnabled(on)},
+		fmt.Sprintf("PoE port %d admin -> %v", port, on))
 	if err != nil {
 		return err
 	}
 	before, _ := row.Field(xuiPoEAdmin)
-	body, err := XuiRowApplyForm(page, row, map[string]string{xuiPoEAdmin: xuiEnabled(on)}, "v_2_1_2", xuiPoEApplyOmits)
-	if err != nil {
-		return err
-	}
-	if err := w.apply(ctx, page.Action, body, fmt.Sprintf("PoE port %d admin -> %v", port, on)); err != nil {
-		return err
-	}
 	after, err := w.poeAdmin(ctx, port)
 	if err != nil {
 		return errUnverified(fmt.Sprintf("PoE port %d", port), err)
@@ -539,6 +525,24 @@ func (w *Writer) xuiPoEAdmin(ctx context.Context, path string, port int, on bool
 		}
 	}
 	return nil
+}
+
+// applyXUIPoE sends the row of port as html, the page at path, has it, but for
+// changes. It returns that row.
+func (w *Writer) applyXUIPoE(ctx context.Context, path, html string, port int, changes map[string]string, what string) (XuiRow, error) {
+	page, err := ParseXUIListPage(html, path)
+	if err != nil {
+		return XuiRow{}, err
+	}
+	row, err := findXUIRow(page, port, xuiPoEIfname, fmt.Sprintf("%q PoE", w.model.Key))
+	if err != nil {
+		return XuiRow{}, err
+	}
+	body, err := XuiRowApplyForm(page, row, changes, "v_2_1_2", xuiPoEApplyOmits)
+	if err != nil {
+		return XuiRow{}, err
+	}
+	return row, w.apply(ctx, page.Action, body, what)
 }
 
 // CyclePoE turns the power of a PoE port off and on again. It supports the same
