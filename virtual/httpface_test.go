@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"reflect"
 	"runtime"
 	"slices"
 	"strconv"
@@ -3244,7 +3245,8 @@ func TestHTTPFaceFastpathVlanMembershipM4300_24XRefusalIsSurfacedVerbatim(t *tes
 // seeded GSM7252PS divergence, end to end through the mock's HTTP face --
 // ports 50/51 are Configured: Include / Current: Exclude on the real
 // switch, so the HTTP reader (which reports the CURRENT view) must not
-// list them as members, while the membership page's Configured grid must.
+// list them as members of any VLAN, while the membership page's Configured grid
+// must.
 func TestHTTPFaceFastpathVlanMembershipConfiguredOnlyDivergence(t *testing.T) {
 	m, err := model.GetModel("gsm7252ps")
 	if err != nil {
@@ -3273,21 +3275,23 @@ func TestHTTPFaceFastpathVlanMembershipConfiguredOnlyDivergence(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetVLANs() error = %v", err)
 	}
-	var vlan1 *model.VLANInfo
-	for i := range vlans {
-		if vlans[i].VlanID == 1 {
-			vlan1 = &vlans[i]
-		}
+	status, err := os.ReadFile("../webui/testdata/http/gsm7252ps_vlanStatus.html")
+	if err != nil {
+		t.Fatal(err)
 	}
-	if vlan1 == nil {
-		t.Fatal("GetVLANs() has no VLAN 1")
+	captured, err := webui.ParseXEVlans(string(status))
+	if err != nil {
+		t.Fatal(err)
 	}
-	for port := range st.Vlans[1].ConfiguredOnly {
-		for _, p := range vlan1.MemberPorts {
-			if p == port {
-				t.Errorf("VLAN 1 MemberPorts (CURRENT view) lists ConfiguredOnly port %d, want absent", port)
-			}
+	members := func(vlans []model.VLANInfo) map[int][]int {
+		out := map[int][]int{}
+		for _, v := range vlans {
+			out[v.VlanID] = v.MemberPorts
 		}
+		return out
+	}
+	if got, want := members(vlans), members(captured); len(want) != 14 || !reflect.DeepEqual(got, want) {
+		t.Errorf("the members are\n%v\nand on the switch, by its vlanStatus.html,\n%v", got, want)
 	}
 	page, err := reader.ReadFastpathMembership(ctx, 1)
 	if err != nil {

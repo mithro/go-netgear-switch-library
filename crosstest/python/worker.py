@@ -98,8 +98,19 @@ def plain(value: Any) -> Any:
 socketserver.BaseServer.serve_forever.__defaults__ = (0.01,)
 
 
-def furnish(state: VirtualSwitchState) -> None:
-    """Add what the Go tests' seedState() adds to Go's."""
+def furnish(state: VirtualSwitchState, backend: Backend) -> None:
+    """Add what the Go tests' seedState() adds to Go's, and put one seed right."""
+    if state.model_key == "gsm7252ps":
+        # As on the switch and on Go's fake; cc3_read_diff.py compares the seeds
+        # themselves and has the evidence (_KNOWN_LAG_MEMBER_DIVERGENCE).
+        for vlan in state.vlans.values():
+            lag_ports = vlan.member & {50, 51}
+            vlan.member -= lag_ports
+            # Python's web page makes such a port a member at any write (see
+            # configuredOnly in known.go). VLAN 1, which has them from the seed,
+            # shows that; in the other VLANs it would only hide other faults.
+            if backend is not Backend.HTTP:
+                vlan.configured_only |= lag_ports
     if not state.syslog.collectors:
         state.syslog.collectors.append(SyslogCollectorSim("192.0.2.200", 514, 6))
     if not state.ports:
@@ -119,7 +130,7 @@ def start(req: dict[str, Any]) -> dict[str, Any]:
     """
     model, backend, host = get_model(req["model"]), Backend(req["backend"]), req["host"]
     state = VirtualSwitch(req["model"]).state
-    furnish(state)
+    furnish(state, backend)
     face: Any = None
     view: Any = None
     if backend is Backend.SNMP:

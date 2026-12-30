@@ -586,8 +586,11 @@ what it cannot check. SNMP shows every change in both.
 3. **A port that is configured in a VLAN but not taking part** (`ConfiguredOnly`)
    can be removed over SNMP and the CLI too. On the GSM7252PS these are 1/0/50
    and 1/0/51: they are in a LAG ("PC Mbr" in `gsm7252ps_show_port_all.txt`), and
-   `gsm7252ps_show_vlan_90.txt` too has both as Exclude now and Include
-   configured. A web page apply leaves such a port alone unless its own cell
+   `gsm7252ps_show_vlan_90.txt` has both as Exclude now and Include configured,
+   and `gsm7252ps_vlanStatus.html` shows them in none of its 14 VLANs. Python's
+   seed has them so in VLAN 1 only, and as members of ten others, which is wrong
+   (`_KNOWN_LAG_MEMBER_DIVERGENCE` in `crosstest/python/cc3_read_diff.py`). A web
+   page apply leaves such a port alone unless its own cell
    changed; Python's makes it a member whenever any port is written. Go is
    probably right, but that is inferred: nobody has captured an apply on that
    page.
