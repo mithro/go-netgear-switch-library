@@ -245,6 +245,9 @@ func TestXEVlanWritesSendNothingFromAnotherPage(t *testing.T) {
 		{"create", "NAME=v_4_1_1", "NAME=v_7_1_1", "v_4_1_1"},
 		{"create", "NAME=v_1_1_1", "NAME=v_7_1_1", "page-level fields"},
 		{"delete", `v_2_1_1 VALUE="4"`, `v_2_1_1 VALUE="141"`, "shown twice"},
+		{"create", `ACTION="/vlanConfiguration.html/a1"`, `ACTION="/other.html/a1"`, "not for itself"},
+		{"delete", `ACTION="/vlanConfiguration.html/a1"`, `ACTION="http://192.0.2.1/vlanConfiguration.html/a1"`, "not for itself"},
+		{"create", `NAME="submit_target" XC=hidden VALUE="vlanConfiguration.html"`, `NAME="submit_target" XC=hidden VALUE="other.html"`, "not for itself"},
 	} {
 		st, w, wire := xeVlanWriter(t)
 		before := xeNames(st)
@@ -298,11 +301,11 @@ func TestXEVlanWritesAreReadBack(t *testing.T) {
 		{name: "ignored", answer: "/index.html ", want: `it answered "/index.html "`, requests: 3},
 		{name: "ignored, then not the page", answer: "/index.html ", old: `ACTION="/vlanConfiguration.html/a1"`, new: "", want: "the change was sent, but it is not known", is: model.ErrHTTPUnexpectedPage, requests: 3},
 		{name: "ignored in silence", answer: virtual.RenderXEVlanConfig(virtual.SeedGSM7252PS(), xeVlanPath, ""), want: "did not read back", requests: 3},
-		{name: "another VLAN's name", old: `VALUE="wifi"`, new: `VALUE="renamed"`, want: "expected: VLAN 4 (before", requests: 3},
+		{name: "another VLAN's name", old: `VALUE="wifi"`, new: `VALUE="renamed"`, want: "this was applied, but something else changed too, and the VLAN table did not read back as expected: VLAN 4 (before", requests: 3},
 		{name: "another VLAN's type", old: `v_2_1_3 VALUE="Default"`, new: `v_2_1_3 VALUE="Static"`, want: "expected: VLAN 1 (before", requests: 3},
 		{name: "allocation base", old: `v_4_1_1 VALUE="4093"`, new: `v_4_1_1 VALUE="1"`, want: "v_4_1_1", requests: 3},
 		{name: "allocation policy", old: `VALUE="Descending"`, new: `VALUE="Ascending"`, want: "v_4_2_1", requests: 3},
-		{name: "another VLAN is gone", after: func(st *virtual.State) { delete(st.Vlans, 121) }, want: "expected: VLAN 121 (before", requests: 3},
+		{name: "another VLAN is gone", after: func(st *virtual.State) { delete(st.Vlans, 121) }, want: "this was applied, but something else changed too, and the VLAN table did not read back as expected: VLAN 121 (before", requests: 3},
 		{name: "not the page", old: `ACTION="/vlanConfiguration.html/a1"`, new: "", want: "the switch accepted the change, but it could not be verified", is: model.ErrHTTPUnexpectedPage, requests: 3},
 	} {
 		for op, write := range xeVlanWrites {
@@ -325,9 +328,39 @@ func TestXEVlanWritesAreReadBack(t *testing.T) {
 			if errors.As(err, &unverified) != (c.is == nil) || (c.is != nil && !errors.Is(err, c.is)) || !strings.Contains(fmt.Sprint(err), c.want) {
 				t.Errorf("%s, %s: %v, want %q", op, c.name, err, c.want)
 			}
+			if c.answer != "" && strings.Contains(fmt.Sprint(err), "this was applied") {
+				t.Errorf("%s, %s: %v, but the write was ignored", op, c.name, err)
+			}
 			if len(wire.log) != c.requests || len(wire.forms) != 1 {
 				t.Errorf("%s, %s: sent %v", op, c.name, wire.log)
 			}
+		}
+	}
+}
+
+// The switch ignores the write and the page read back is cut off. Without its last
+// row it would look as if that VLAN had been deleted.
+func TestXEVlanReadBackThatIsCutOff(t *testing.T) {
+	page := virtual.RenderXEVlanConfig(virtual.SeedGSM7252PS(), xeVlanPath, "")
+	lastRow := strings.Index(page, `v_2_1_1 VALUE="141"`)
+	if lastRow < 0 {
+		t.Fatal("VLAN 141 is not on the page")
+	}
+	_, w, wire := xeVlanWriter(t)
+	wire.answer = "/index.html "
+	for cut := 0; cut < len(page); cut++ {
+		if inLastRow := cut > lastRow-300 && cut < lastRow+700; cut%500 != 0 && (!inLastRow || cut%10 != 0) {
+			continue
+		}
+		wire.forms = nil
+		wire.edit = func(method, html string) string {
+			if method == http.MethodPost || len(wire.forms) == 0 {
+				return html
+			}
+			return html[:min(cut, len(html))]
+		}
+		if err := xeVlanWrites["delete"](w); err == nil || strings.Contains(err.Error(), "this was applied") {
+			t.Fatalf("cut off at byte %d of %d, after %q: %v", cut, len(page), page[max(0, cut-60):cut], err)
 		}
 	}
 }

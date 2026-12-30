@@ -145,10 +145,19 @@ func checkXUIVlanForm(page XuiListPage, body map[string]string, want ...string) 
 }
 
 // xuiVlanPageWithoutReset returns page without the reset control. It refuses a
-// page with other page-level fields than the captured one, since they could be
-// another action on the whole switch, and one with other button labels, since the
-// label names the action.
-func xuiVlanPageWithoutReset(page XuiListPage) (XuiListPage, error) {
+// form that belongs to another page, one with other page-level fields than the
+// captured one, since they could be another action on the whole switch, and one
+// with other button labels, since the label names the action.
+//
+// The fields and buttons come after the table, so a page that was cut off inside
+// the table is refused too.
+func xuiVlanPageWithoutReset(page XuiListPage, path string) (XuiListPage, error) {
+	// The captured page posts to its own path and "/a1".
+	target := strings.TrimPrefix(path, "/")
+	if page.Action != path+"/a1" || page.Hidden["submit_target"] != target {
+		return page, errUnexpectedPage("page %q has a form for %q with the target %q, not for itself; refusing to use it",
+			path, page.Action, page.Hidden["submit_target"])
+	}
 	nav := maps.Clone(page.Nav)
 	delete(nav, xuiVlanReset)
 	if len(page.Nav) != len(xuiVlanSettings)+1 || len(nav) != len(xuiVlanSettings) {
@@ -177,10 +186,6 @@ func xuiVlanAddForm(page XuiListPage, vlan int, name string) (map[string]string,
 	if status != "Add" {
 		return nil, errUnexpectedPage("page %q: the status cell of the blank row is %q, not \"Add\"; refusing to build a VLAN create from it", page.Action, status)
 	}
-	page, err := xuiVlanPageWithoutReset(page)
-	if err != nil {
-		return nil, err
-	}
 	body := map[string]string{}
 	maps.Copy(body, page.Tokens)
 	maps.Copy(body, page.Nav)
@@ -200,10 +205,6 @@ func xuiVlanDeleteForm(page XuiListPage, row XuiRow) (map[string]string, error) 
 	if row.Checkbox == nil {
 		return nil, errUnexpectedPage("page %q: row %q has no usable checkbox, so it cannot be selected; refusing to send a DELETE that selects nothing", page.Action, row.Prefix)
 	}
-	page, err := xuiVlanPageWithoutReset(page)
-	if err != nil {
-		return nil, err
-	}
 	body, err := XuiRowApplyForm(page, row, map[string]string{xuiVlanStatus: "Delete"}, xuiVlanDelete, xuiVlanNeverSent)
 	if err != nil {
 		return nil, errUnexpectedPage("%v", err)
@@ -213,6 +214,8 @@ func xuiVlanDeleteForm(page XuiListPage, row XuiRow) (map[string]string, error) 
 		row.Prefix+xuiVlanID, row.Prefix+xuiVlanName, row.Prefix+xuiVlanType, row.Prefix+xuiVlanStatus)
 }
 
+// xuiVlanPage reads the page, for a write or to check one, and refuses it if any
+// part is missing.
 func (w *Writer) xuiVlanPage(ctx context.Context) (XuiListPage, xuiVlanState, error) {
 	html, err := w.session.GetPage(ctx, w.spec.VlanRowsPath)
 	if err != nil {
@@ -220,6 +223,9 @@ func (w *Writer) xuiVlanPage(ctx context.Context) (XuiListPage, xuiVlanState, er
 	}
 	page, err := ParseXUIListPage(html, w.spec.VlanRowsPath)
 	if err != nil {
+		return XuiListPage{}, nil, err
+	}
+	if page, err = xuiVlanPageWithoutReset(page, w.spec.VlanRowsPath); err != nil {
 		return XuiListPage{}, nil, err
 	}
 	state, err := readXUIVlanState(page)
@@ -248,7 +254,7 @@ func (w *Writer) xuiCreateVlan(ctx context.Context, vlan int, name string) error
 	}
 	want := maps.Clone(before)
 	want[xuiVlanKey(vlan)] = xuiVlanValue(name, "Static")
-	return w.applyXUIVlan(ctx, page.Action, form, fmt.Sprintf("create VLAN %d", vlan), before, want)
+	return w.applyXUIVlan(ctx, page.Action, form, fmt.Sprintf("create VLAN %d", vlan), vlan, before, want)
 }
 
 // xuiDeleteVlan deletes a VLAN with the page's DELETE button.
@@ -276,17 +282,19 @@ func (w *Writer) xuiDeleteVlan(ctx context.Context, vlan int) error {
 	}
 	want := maps.Clone(before)
 	delete(want, xuiVlanKey(vlan))
-	return w.applyXUIVlan(ctx, page.Action, form, fmt.Sprintf("delete VLAN %d", vlan), before, want)
+	return w.applyXUIVlan(ctx, page.Action, form, fmt.Sprintf("delete VLAN %d", vlan), vlan, before, want)
 }
 
 // applyXUIVlan sends form and reads the whole page back. Everything on it must be
 // as in want, not only the one VLAN: the page can also erase all of them, and
 // every write sends the settings back.
 //
+// If vlan is as it should be and something else is not, the error says so.
+//
 // Unlike apply, it also reads back after a reply without an err_flag. The switch
 // gave such a reply, "/index.html ", to a form that it ignored, and the table
 // tells more than the reply.
-func (w *Writer) applyXUIVlan(ctx context.Context, action string, form map[string]string, what string, before, want xuiVlanState) error {
+func (w *Writer) applyXUIVlan(ctx context.Context, action string, form map[string]string, what string, vlan int, before, want xuiVlanState) error {
 	reply, err := w.session.PostForm(ctx, action, form)
 	if err != nil {
 		return fmt.Errorf("%s: the request failed, and it is not known whether the change was applied: %w", what, err)
@@ -326,8 +334,12 @@ func (w *Writer) applyXUIVlan(ctx context.Context, action string, form map[strin
 			shownAfter[key] = is
 		}
 	}
+	applied := ""
+	if !slices.Contains(wrong, xuiVlanKey(vlan)) {
+		applied = "this was applied, but something else changed too, and "
+	}
 	return &model.WriteVerificationError{
-		Msg:    fmt.Sprintf("%s: the VLAN table did not read back as expected: %s%s", what, strings.Join(wrong, ", "), odd),
+		Msg:    fmt.Sprintf("%s: %sthe VLAN table did not read back as expected: %s%s", what, applied, strings.Join(wrong, ", "), odd),
 		Before: shownBefore,
 		After:  shownAfter,
 	}
