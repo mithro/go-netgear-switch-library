@@ -27,23 +27,22 @@ import (
 // edit as the constant itself -- mirrors Python's _nsdp_support refusals
 // dict verbatim (capabilities.py:227-236).
 var nsdpRefusals = map[string]string{
-	"get_macs":         nsdp.NoMACsMsg,
-	"get_lldp":         nsdp.NoLLDPMsg,
-	"get_sensors":      nsdp.NoSensorsMsg,
-	"get_poe":          nsdp.NoPoEReadMsg,
-	"set_poe":          nsdp.NoPoEWriteMsg,
-	"set_poe_config":   nsdp.NoPoEWriteMsg,
-	"cycle_poe":        nsdp.NoPoEWriteMsg,
-	"clear_poe_fault":  nsdp.NoPoEWriteMsg,
-	"set_port_enabled": nsdp.NoPortAdminMsg,
+	"get_macs":        nsdp.NoMACsMsg,
+	"get_lldp":        nsdp.NoLLDPMsg,
+	"get_sensors":     nsdp.NoSensorsMsg,
+	"get_poe":         nsdp.NoPoEReadMsg,
+	"set_poe":         nsdp.NoPoEWriteMsg,
+	"set_poe_config":  nsdp.NoPoEWriteMsg,
+	"cycle_poe":       nsdp.NoPoEWriteMsg,
+	"clear_poe_fault": nsdp.NoPoEWriteMsg,
 }
 
-// nsdpSupport derives the NSDP-backend verdict for op. m is unused today
-// (kept for signature symmetry with snmpSupport/httpSupport/cliSupport, and
-// because Python's _nsdp_support(model, op) also accepts an unused model
-// parameter) -- NSDP's refusals are a flat, model-independent lookup by
-// operation name.
-func nsdpSupport(_ *model.SwitchModel, op Operation) (Support, string) {
+// nsdpSupport derives the NSDP-backend verdict for op. Only the reason depends on
+// the model: it names another backend where that one can do it.
+func nsdpSupport(m *model.SwitchModel, op Operation) (Support, string) {
+	if op.Name == "set_port_enabled" {
+		return SupportUnsupported, nsdp.PortAdminRefusal(m)
+	}
 	if reason, ok := nsdpRefusals[op.Name]; ok {
 		return SupportUnsupported, reason
 	}

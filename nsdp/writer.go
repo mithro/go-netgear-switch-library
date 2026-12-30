@@ -44,15 +44,25 @@ import (
 	"github.com/mithro/go-netgear-switch-library/model"
 )
 
-// NoPoEWriteMsg is the reason [Writer.SetPoE] gives for refusing.
-const NoPoEWriteMsg = "NSDP has no PoE control tag (" + nsdpSweepEvidence + "); use the HTTP backend for PoE"
+// NoPoEWriteMsg is the reason [Writer.SetPoE] gives for refusing, on a model with
+// PoE. See [PoERefusal].
+const NoPoEWriteMsg = "NSDP has no PoE control tag: " + nsdpSweepEvidence + "; use the HTTP backend for PoE"
 
-// NoPortAdminMsg is the reason [Writer.SetPortEnabled] gives for refusing.
+// NoPortAdminMsg is the reason [Writer.SetPortEnabled] gives for refusing. See
+// [PortAdminRefusal].
 const NoPortAdminMsg = "per-port admin-enable over NSDP is UNPROVEN on these Plus models: the " +
 	"measured tag inventory (GS110EMX fw 1.0.2.8) has two candidate per-port config tags " +
 	"(0x0800, 0x9400) whose semantics were never settled -- no write has been attempted " +
-	"against either, and a wrong guess can drop the port's link. Use the HTTP backend, " +
-	"whose port-settings page IS grounded"
+	"against either, and a wrong guess can drop the port's link"
+
+// PortAdminRefusal returns [NoPortAdminMsg], and on the GS110EMX, the only one of
+// these models whose web page for it this library knows, that HTTP does it.
+func PortAdminRefusal(m *model.SwitchModel) string {
+	if m.Key == "gs110emx" {
+		return NoPortAdminMsg + "; use the HTTP backend"
+	}
+	return NoPortAdminMsg
+}
 
 // unsupportedWrite wraps model.ErrUnsupportedCapability with msg verbatim,
 // mirroring Python's raise UnsupportedCapabilityError(msg).
@@ -430,14 +440,14 @@ func (w *Writer) SetMgmtIP(ctx context.Context, address, netmask, gateway string
 // SetPoE always returns an error wrapping [model.ErrUnsupportedCapability]:
 // NSDP cannot control PoE. Use HTTP.
 func (w *Writer) SetPoE(_ context.Context, _ int, _ bool, _ bool) error {
-	return unsupportedWrite(NoPoEWriteMsg)
+	return unsupportedWrite(PoERefusal(w.model, NoPoEWriteMsg))
 }
 
 // SetPortEnabled always returns an error wrapping
 // [model.ErrUnsupportedCapability]: no tag has been shown to turn a port on or
-// off. Use HTTP.
+// off. See [PortAdminRefusal].
 func (w *Writer) SetPortEnabled(_ context.Context, _ int, _ bool, _ bool) error {
-	return unsupportedWrite(NoPortAdminMsg)
+	return unsupportedWrite(PortAdminRefusal(w.model))
 }
 
 // descriptionMap builds a port->description lookup from statuses, mirroring
