@@ -44,8 +44,8 @@
 //	set_flow_control        --CT       --CT       --CT       --T
 //	set_pvid                S-CT       S-CT       S-CT       S-T
 //	set_vlan_membership     SHCT       SHCT       SHCT       SHT
-//	create_vlan             S-CT       S-CT       S-CT       S-T
-//	delete_vlan             S-CT       S-CT       S-CT       S-T
+//	create_vlan             S-CT       S-CT       SHCT       S-T
+//	delete_vlan             S-CT       S-CT       SHCT       S-T
 //	set_mgmt_ip             SHCT       -HCT       -HCT       -HT
 //	set_hostname            S-CT       S-CT       S-CT       S-T
 //	save_config             ----       ----       S---       S--

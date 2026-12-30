@@ -668,6 +668,26 @@ func TestFastpathSetVlanMembershipReselectsWhenAnotherVLANShown(t *testing.T) {
 	}
 }
 
+// After the select the page may hold another VLAN's port list. Without a number that
+// cannot be told, and applying it would give VLAN 1 those members.
+func TestFastpathSetVlanMembershipRefusesAPageThatNamesNoVLAN(t *testing.T) {
+	sess := newMultiVlanFastpathFakeSession(t, "/switching/dot1q/vlan_port_cfg.html", "/switching/dot1q/vlan_port_cfg_rw.html", map[int]string{
+		141: "gsm7252ps_vlanPortCfg_vlan141.html",
+	})
+	nameless := regexp.MustCompile(`(?i)\s+selected\b`).ReplaceAllString(sess.pages[141], "")
+	if page, err := webui.ParseFastpathMembership(nameless); err != nil || page.VlanID != nil {
+		t.Fatalf("the page names VLAN %v (%v), want none", page.VlanID, err)
+	}
+	sess.pages[141] = nameless
+	err := mustNewWriter(t, sess, "gsm7252ps").SetVlanMembership(context.Background(), 1, 1, model.VlanUntagged, false)
+	if !errors.Is(err, model.ErrHTTPUnexpectedPage) || !strings.Contains(err.Error(), "does not say which VLAN") {
+		t.Errorf("error = %v, want model.ErrHTTPUnexpectedPage", err)
+	}
+	if len(sess.posts) != 1 || sess.posts[0].data["submt"] != "0" {
+		t.Errorf("sent %v, want only the select", sess.posts)
+	}
+}
+
 func TestFastpathSetVlanMembershipRefusesWrongVLANAfterReselect(t *testing.T) {
 	getPath := "/switching/dot1q/vlan_port_cfg.html"
 	postPath := "/switching/dot1q/vlan_port_cfg_rw.html"
@@ -1288,34 +1308,34 @@ func TestGS110EMXSetHostnameAcceptsMaxLengthName(t *testing.T) {
 	}
 }
 
-// --- CreateVlan/DeleteVlan CSRF-dialect gate (GAP-5, requireCSRFDialect) ---
-//
-// gsm7252ps (HTMLDialectXEFastpath) is one of the two dialects
-// webui.DialectHasCSRFHash MEASURED to carry no <input name="hash"> on any
-// write page. Before requireCSRFDialect, CreateVlan/DeleteVlan against this
-// dialect reached requireCSRF only after fetching the page, raising a bare
-// errUnexpectedPage (model.ErrHTTPUnexpectedPage) -- an unexpected-page
-// error, not a capability refusal. Now they must refuse by TYPE
-// (model.ErrUnsupportedCapability), matching Python's
-// HttpWriter.create_vlan/delete_vlan calling _require_csrf_dialect first,
-// and BEFORE touching the session at all.
-
-func TestCreateVlanRefusesCSRFLessDialect(t *testing.T) {
-	sess := newXUIFakeSession(map[string]string{})
-	w := mustNewWriter(t, sess, "gsm7252ps")
-	err := w.CreateVlan(context.Background(), 10, "irrelevant")
-	wantUnsupported(t, err, "CreateVlan(gsm7252ps)")
-	if len(sess.posts) != 0 {
-		t.Errorf("posts = %v, want none sent -- refused before any session I/O", sess.posts)
+// Creating and deleting VLANs is refused, with the reason and before anything is
+// sent, where it is not known how the web page does it.
+func TestVLANWritesRefusedBeforeSending(t *testing.T) {
+	for key, want := range map[string]string{
+		"gsm7228ps": "still needed: the served HTML of /vlanConfiguration.html",
+		"m4300-24x": "still needed: the served HTML of its VLAN Configuration page",
+		"m4300-16x": "NetGearGlobalJS.js",
+		"gs110emx":  "carries no CSRF 'hash' token",
+	} {
+		sess := newXUIFakeSession(map[string]string{})
+		w := mustNewWriter(t, sess, key)
+		for op, err := range map[string]error{
+			"create_vlan": w.CreateVlan(context.Background(), 10, "x"),
+			"delete_vlan": w.DeleteVlan(context.Background(), 10, true),
+		} {
+			wantUnsupported(t, err, key+" "+op)
+			reason := webui.VLANWriteRefusal(webui.HTTPSpecs[key], op)
+			if !strings.Contains(reason, want) || !strings.Contains(reason, op) || !strings.HasPrefix(fmt.Sprint(err), reason) {
+				t.Errorf("%s %s: %v; want the reason %q with %q", key, op, err, reason, want)
+			}
+		}
+		if len(sess.posts) != 0 {
+			t.Errorf("%s: sent %v", key, sess.posts)
+		}
 	}
-}
-
-func TestDeleteVlanRefusesCSRFLessDialect(t *testing.T) {
-	sess := newXUIFakeSession(map[string]string{})
-	w := mustNewWriter(t, sess, "gsm7252ps")
-	err := w.DeleteVlan(context.Background(), 10, false)
-	wantUnsupported(t, err, "DeleteVlan(gsm7252ps)")
-	if len(sess.posts) != 0 {
-		t.Errorf("posts = %v, want none sent -- refused before any session I/O", sess.posts)
+	for _, key := range []string{"gsm7252ps", "gs305ep", "gs105pe", "gs728tpp"} {
+		if reason := webui.VLANWriteRefusal(webui.HTTPSpecs[key], "create_vlan"); reason != "" {
+			t.Errorf("%s: %s", key, reason)
+		}
 	}
 }

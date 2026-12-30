@@ -33,7 +33,7 @@ import (
 // server.py's `sw = resolver(...); chosen = _as_backend(backend); return
 // _write(name, lambda: sw.method(..., backend=chosen))` shape exactly.
 func runWrite(ctx context.Context, env EnvFunc, sel selectorFields, backendName *string, opName string, action func(ctx context.Context, sw *netgearswitch.Switch, backend *model.Backend) error) (*mcp.CallToolResult, any, error) {
-	ctx, end, err := beginWrite(ctx)
+	ctx, end, err := beginWrite(ctx, opName)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -58,7 +58,7 @@ func runWrite(ctx context.Context, env EnvFunc, sel selectorFields, backendName 
 // runWriteNoBackend is runWrite's twin for upload_certificate/
 // upload_certificate_scp, which never parse or forward a backend at all.
 func runWriteNoBackend(ctx context.Context, env EnvFunc, sel selectorFields, opName string, action func(ctx context.Context, sw *netgearswitch.Switch) error) (*mcp.CallToolResult, any, error) {
-	ctx, end, err := beginWrite(ctx)
+	ctx, end, err := beginWrite(ctx, opName)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -473,8 +473,10 @@ type deleteVlanIn struct {
 
 func registerDeleteVlan(s *mcp.Server, env EnvFunc) {
 	addTool(s, &mcp.Tool{
-		Name:        "delete_vlan",
-		Description: "Delete a VLAN. Disruptive. Needs force=true if a protected port is a member, and always over NSDP.",
+		Name: "delete_vlan",
+		Description: "Delete a VLAN. Disruptive. Needs force=true if a protected port is a member or has the VLAN as its PVID, " +
+			"and always over NSDP. What a switch does with ports that still have the VLAN as their PVID is not known, on any " +
+			"model or backend: move them with set_pvid first, or check get_pvids afterwards.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in deleteVlanIn) (*mcp.CallToolResult, any, error) {
 		return runWrite(ctx, env, in.selectorFields, in.Backend, "delete_vlan", func(ctx context.Context, sw *netgearswitch.Switch, backend *model.Backend) error {
 			return sw.DeleteVlan(ctx, in.Vlan, netgearswitch.Write{Force: in.Force, Backend: backend})
@@ -552,7 +554,7 @@ func registerSaveConfig(s *mcp.Server, env EnvFunc) {
 			"changed around the request and ended complete. False without an 'error' means the save may have run; " +
 			"nothing showed that it did.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in saveConfigIn) (*mcp.CallToolResult, any, error) {
-		ctx, end, err := beginWrite(ctx)
+		ctx, end, err := beginWrite(ctx, name)
 		if err != nil {
 			return nil, nil, err
 		}

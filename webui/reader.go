@@ -53,6 +53,7 @@ package webui
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/mithro/go-netgear-switch-library/model"
@@ -337,9 +338,13 @@ func fastpathMembershipPaths(spec *HTTPModelSpec, modelKey string) (string, stri
 // checkFastpathMembershipIsFor mirrors Python's
 // _check_fastpath_membership_is_for: refuse a membership page that is
 // showing a DIFFERENT VLAN than requested (the firmware re-renders whichever
-// VLAN was last selected on a rejected POST).
+// VLAN was last selected on a rejected POST). Unlike Python, it also refuses a
+// page that names no VLAN; every capture names one.
 func checkFastpathMembershipIsFor(page FastpathMembership, vid int) (FastpathMembership, error) {
-	if page.VlanID != nil && *page.VlanID != vid {
+	if page.VlanID == nil {
+		return FastpathMembership{}, errUnexpectedPage("vlan_port_cfg_rw.html: asked for VLAN %d but the page does not say which VLAN it shows", vid)
+	}
+	if *page.VlanID != vid {
 		return FastpathMembership{}, errUnexpectedPage(
 			"vlan_port_cfg_rw.html: asked for VLAN %d but the page shows VLAN %d -- refusing to report the wrong VLAN's membership", vid, *page.VlanID)
 	}
@@ -560,9 +565,38 @@ func (r *Reader) GetPVIDs(ctx context.Context) ([]model.Pvid, error) {
 // Except on the gs728tpp this takes about one request for each VLAN, so allow
 // for that in the context's deadline. The requests change which VLAN the
 // session shows, but no configuration. If the switch answers with a different
-// VLAN than the one asked for, the gs105pe, gs110emx and managed models return
-// an error wrapping [model.ErrHTTPUnexpectedPage].
+// VLAN than the one asked for, the result is an error wrapping
+// [model.ErrHTTPUnexpectedPage]. So it is if the page does not say which VLAN it
+// shows, except on the gs305ep, whose page was never captured.
 func (r *Reader) GetVLANs(ctx context.Context) ([]model.VLANInfo, error) {
+	return r.vlans(ctx, func(int) bool { return true })
+}
+
+// GetVLAN is [Reader.GetVLANs] for one VLAN, in at most three requests. It returns
+// nil if the switch does not have the VLAN.
+func (r *Reader) GetVLAN(ctx context.Context, vlan int) (*model.VLANInfo, error) {
+	found, err := r.vlans(ctx, func(id int) bool { return id == vlan })
+	if err != nil {
+		return nil, err
+	}
+	return onlyVLAN(found, vlan)
+}
+
+// onlyVLAN returns the VLAN in found, which must be the one asked for, or nil if
+// there is none.
+func onlyVLAN(found []model.VLANInfo, vlan int) (*model.VLANInfo, error) {
+	if len(found) == 0 {
+		return nil, nil
+	}
+	if found[0].VlanID != vlan {
+		return nil, errUnexpectedPage("asked for VLAN %d, but got VLAN %d", vlan, found[0].VlanID)
+	}
+	return &found[0], nil
+}
+
+// vlans reads the VLANs whose number wanted accepts.
+func (r *Reader) vlans(ctx context.Context, wanted func(vlan int) bool) ([]model.VLANInfo, error) {
+	others := func(v model.VLANInfo) bool { return !wanted(v.VlanID) }
 	spec := r.spec
 	cfgPath, err := requirePath(r.model.Key, spec.VlanConfigPath, "VLAN configuration")
 	if err != nil {
@@ -584,7 +618,8 @@ func (r *Reader) GetVLANs(ctx context.Context) ([]model.VLANInfo, error) {
 		if err != nil {
 			return nil, err
 		}
-		return ParseGoAheadVlans(cfgHTML, pvidHTML)
+		vlans, err := ParseGoAheadVlans(cfgHTML, pvidHTML)
+		return slices.DeleteFunc(vlans, others), err
 	}
 
 	if isFastpathDialect(spec) {
@@ -600,6 +635,9 @@ func (r *Reader) GetVLANs(ctx context.Context) ([]model.VLANInfo, error) {
 		vlans, err := parseVlans(spec, cfgHTML)
 		if err != nil {
 			return nil, err
+		}
+		if vlans = slices.DeleteFunc(vlans, others); len(vlans) == 0 {
+			return vlans, nil
 		}
 		pages, err := r.fastpathMembership(ctx, vlans)
 		if err != nil {
@@ -622,6 +660,7 @@ func (r *Reader) GetVLANs(ctx context.Context) ([]model.VLANInfo, error) {
 		if err != nil {
 			return nil, err
 		}
+		vlanIDs = slices.DeleteFunc(vlanIDs, func(id int) bool { return !wanted(id) })
 		return r.getGS110EMXVLANs(ctx, memberPath, vlanIDs)
 	}
 
@@ -648,6 +687,9 @@ func (r *Reader) GetVLANs(ctx context.Context) ([]model.VLANInfo, error) {
 	}
 	result := make([]model.VLANInfo, 0, len(vlanIDs))
 	for _, vid := range vlanIDs {
+		if !wanted(vid) {
+			continue
+		}
 		var html string
 		if haveMemberPage && haveSelected && vid == selected {
 			html = memberPage // already shown; re-POSTing it drops the link

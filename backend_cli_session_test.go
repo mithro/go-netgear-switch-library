@@ -591,3 +591,53 @@ func TestUploadCertificateSCP_SessionLostAfterTheSave(t *testing.T) {
 		t.Errorf("UploadCertificateSCP = %v, want that nobody knows whether it was saved", err)
 	}
 }
+
+// wrongPageSession answers command as if other had been sent.
+type wrongPageSession struct {
+	fastpath.Session
+	command, other string
+}
+
+func (s wrongPageSession) Run(ctx context.Context, command string) (string, error) {
+	if command == s.command {
+		command = s.other
+	}
+	return s.Session.Run(ctx, command)
+}
+
+// The switch shows VLAN 1 when asked for VLAN 77, which has a protected port.
+func TestDeleteVlan_AnotherVLANsPageIsNotTrusted(t *testing.T) {
+	const vlan, protected = 77, 3
+	for _, key := range []string{"gsm7252ps", "gsm7228ps", "m4300-24x", "m4300-16x"} {
+		m, err := model.GetModel(key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		spec, err := fastpath.CLISpec(m)
+		if err != nil {
+			t.Fatal(err)
+		}
+		vsw, err := virtual.NewVirtualSwitch(key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		vsw.State.Vlans[vlan] = &virtual.VlanSim{Name: "x", Member: map[int]bool{protected: true}, Untagged: map[int]bool{}}
+		face, err := vsw.CliSession()
+		if err != nil {
+			t.Fatal(err)
+		}
+		backend := model.BackendSSH
+		if !m.HasBackend(backend) {
+			backend = model.BackendTelnet
+		}
+		sw := newCLISwitch(t, key, WithBackend(backend), WithProtectedPorts(protected),
+			WithCLIClient(wrongPageSession{face, spec.VlanDetail(vlan), spec.VlanDetail(1)}))
+		err = sw.DeleteVlan(context.Background(), vlan, Write{})
+		if !errors.Is(err, fastpath.ErrCliCommandRejected) || !strings.Contains(err.Error(), "asked for VLAN 77, but the switch showed VLAN 1") {
+			t.Errorf("%s: %v, want a refusal", key, err)
+		}
+		if vsw.State.Vlans[vlan] == nil {
+			t.Errorf("%s: the VLAN was deleted", key)
+		}
+	}
+}

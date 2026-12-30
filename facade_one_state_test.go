@@ -927,15 +927,16 @@ type osDifference struct {
 }
 
 const (
-	osNoName     = "it has no field for a VLAN name"
-	osOnlyIP     = "this write sets only the address, netmask and gateway"
-	osOffAndOn   = "there is no reset, so the library turns PoE off and on, and the fake then delivers power at once"
-	osKeptBit    = "excluding a port keeps its untagged bit, as on the real GSM7252PS; it means nothing outside the VLAN"
-	osSameMode   = "general mode is written out where it was the default"
-	osToGeneral  = "the CLI obeys `vlan pvid` in general mode only, so the library sets that, and the port leaves the VLANs it had as a trunk"
-	osNotGeneral = "the general lists are read-only over SNMP, so the library uses the mode that gives this membership: trunk with a tagged VLAN, else access"
-	osStaysTrunk = "the port was a trunk, and SNMP keeps it one with its VLANs, where the CLI and the web page need general mode"
-	osOneUntag   = "outside general mode a port has one untagged VLAN, which is also its PVID"
+	osNoName      = "it has no field for a VLAN name"
+	osOnlyIP      = "this write sets only the address, netmask and gateway"
+	osOffAndOn    = "there is no reset, so the library turns PoE off and on, and the fake then delivers power at once"
+	osKeptBit     = "excluding a port keeps its untagged bit, as on the real GSM7252PS; it means nothing outside the VLAN"
+	osWebUntagged = "a VLAN made on the web page of the real GSM7252PS has every untagged bit set and no member; what one made over SNMP or the command line has was not looked at"
+	osSameMode    = "general mode is written out where it was the default"
+	osToGeneral   = "the CLI obeys `vlan pvid` in general mode only, so the library sets that, and the port leaves the VLANs it had as a trunk"
+	osNotGeneral  = "the general lists are read-only over SNMP, so the library uses the mode that gives this membership: trunk with a tagged VLAN, else access"
+	osStaysTrunk  = "the port was a trunk, and SNMP keeps it one with its VLANs, where the CLI and the web page need general mode"
+	osOneUntag    = "outside general mode a port has one untagged VLAN, which is also its PVID"
 )
 
 var oneStateWriteDifferences = []osDifference{
@@ -984,7 +985,8 @@ var oneStateWriteDifferences = []osDifference{
 }
 
 // osDifferences has each case of oneStateWriteDifferences by "model backend
-// operation step/path", with a model of "" for all.
+// operation step/path", with a model of "" for all, and the untagged bits of a VLAN
+// made on the GSM7252PS's web page.
 var osDifferences = func() map[string]osDifference {
 	out := map[string]osDifference{}
 	for _, d := range oneStateWriteDifferences {
@@ -994,6 +996,13 @@ var osDifferences = func() map[string]osDifference {
 					out[fmt.Sprintf("%s %s %s %s/%s", d.model, b, op, step, d.path)] = d
 				}
 			}
+		}
+	}
+	// 52 ports and 64 LAGs, as measured.
+	for port := 1; port <= 481; port++ {
+		if port <= 52 || port >= 418 {
+			path := fmt.Sprintf("Vlans[%d].Untagged[%d]", osVlan, port)
+			out["gsm7252ps http create_vlan 1/"+path] = osDifference{path: path, value: "true", reason: osWebUntagged}
 		}
 	}
 	return out
@@ -1006,12 +1015,12 @@ var oneStateUsed sync.Map
 // osClients has a client for each of the model's backends.
 type osClients map[model.Backend]*netgearswitch.Switch
 
-func newOSClients(t *testing.T, vsw *virtual.VirtualSwitch, m *model.SwitchModel) osClients {
+func newOSClients(t *testing.T, vsw *virtual.VirtualSwitch, m *model.SwitchModel, more ...netgearswitch.SwitchOption) osClients {
 	t.Helper()
 	out := osClients{}
 	for _, b := range capabilities.BackendsFor(m) {
 		host := vsw.Host
-		opts := []netgearswitch.SwitchOption{netgearswitch.WithBackend(b)}
+		opts := append([]netgearswitch.SwitchOption{netgearswitch.WithBackend(b)}, more...)
 		switch b {
 		case model.BackendSNMP:
 			host = net.JoinHostPort(vsw.Host, strconv.Itoa(vsw.SnmpPort))
