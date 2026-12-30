@@ -249,9 +249,11 @@ var writeOps = map[string]writeOp{
 			}
 		}
 		if f.trunkPort != 0 {
-			args := member(f.vlan, model.VlanUntagged)
-			args["port"] = f.trunkPort
-			cases = append(cases, writeCase{name: "trunk-to-untagged", args: args})
+			for _, mode := range []model.VlanMode{model.VlanTagged, model.VlanUntagged, model.VlanExcluded} {
+				args := member(f.vlan, mode)
+				args["port"] = f.trunkPort
+				cases = append(cases, writeCase{name: "trunk-to-" + string(mode), args: args})
+			}
 		}
 		return cases
 	}},

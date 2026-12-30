@@ -497,8 +497,13 @@ what it cannot check.
 3. **A membership change on an M4300 reaches the general-mode lists** also from
    the CLI and the web page. In Python the next SNMP write to the port undoes it.
 4. **A port that is configured in a VLAN but not taking part** (`ConfiguredOnly`)
-   can be removed over SNMP and the CLI too. A web page apply leaves it alone
-   unless its own cell changed, which is an assumption.
+   can be removed over SNMP and the CLI too. On the GSM7252PS these are 1/0/50
+   and 1/0/51: they are in a LAG ("PC Mbr" in `gsm7252ps_show_port_all.txt`), and
+   `gsm7252ps_show_vlan_90.txt` too has both as Exclude now and Include
+   configured. A web page apply leaves such a port alone unless its own cell
+   changed; Python's makes it a member whenever any port is written. Go is
+   probably right, but that is inferred: nobody has captured an apply on that
+   page.
 5. **Deleting a VLAN returns the ports that used it to VLAN 1** over every
    protocol. That a real switch does so is an assumption. The PVIDs of all other
    ports stay, also where SNMP set one that is not the access or native VLAN;

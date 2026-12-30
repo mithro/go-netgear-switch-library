@@ -57,7 +57,9 @@ func byLibrary(goLib, pyLib string) parts { return outcomes(goLib, pyLib, goLib,
 func byFake(goFake, pyFake string) parts { return outcomes(goFake, goFake, pyFake, pyFake) }
 
 // byFakeRead is a reading that depends on the fake alone, after a write that
-// every library made of either fake; see with.
+// every library made of either fake; see with. It says only that the fakes
+// differ, not how: another change to what either fake then shows, in get_vlans
+// for one, would go unnoticed in these cases.
 func byFakeRead(read string) parts { return parts{read: "aaaabbbb"} }
 
 // with adds a part to p: the state of a fake, which says who changed it, or a
@@ -117,8 +119,9 @@ var writeDifferences = known(
 	// Go refuses this text (see checkedText), so only Python's library writes it.
 	difference{"m4300*/*[ht]/create_vlan/name-not-ascii", byLibrary(cliRejected, ok).onlyPython().with("get_vlans", "abcc"), checkedText + "; " + trunkJoins},
 	difference{"m4300-16x/http/set_vlan_membership/trunk-to-untagged", byFake("HttpError", ok), trunkRefusedOnWeb},
+	difference{"m4300-16x/http/set_vlan_membership/trunk-to-excluded", byFake("HttpError", ok), trunkRefusedOnWeb},
 	// The write puts the port in general mode first.
-	difference{"m4300*/*[ht]/set_vlan_membership/trunk-to-untagged", byFakeRead("get_vlans"), generalLists},
+	difference{"m4300*/*[ht]/set_vlan_membership/trunk-to-*", byFakeRead("get_vlans"), generalLists},
 	difference{"m4300*/*[ht]/set_pvid/trunk", byFakeRead("get_vlans"), generalLists},
 	difference{"m4300-24x/*[ht]/set_vlan_membership/member-to-*", byFakeRead("get_vlans"), generalLists},
 
@@ -243,8 +246,8 @@ var writeDifferences = known(
 const (
 	offHasNoLink       = "a port that is off has no link; Python's fake drops it over SNMP and the command line, but not on this web page"
 	deletedPVID        = "on Go's fake the ports whose PVID was the VLAN return to VLAN 1, which Python's does only over NSDP and the command line; what a switch does is not known"
-	configuredOnly     = "Python's web page also makes members of ports 50 and 51, which are configured but take no part; what a switch does is not known"
-	trunkJoins         = "a trunk carries the VLANs that exist and that it allows, which was measured; Python's fake adds a new one at the port's next SNMP write"
+	configuredOnly     = "ports 50 and 51 are in a LAG, so they are configured but take no part; Python's web page makes them members whenever any port is written. Go is probably right, but that is inferred: nobody has captured an apply on this page"
+	trunkJoins         = "a trunk carries the VLANs that exist and that it allows, which was measured; that it joins a new one at once, as on Go's fake, is assumed. On Python's it joins at the port's next SNMP write"
 	trunkRefusedOnWeb  = "Go's fake refuses a trunk port on this page, as the switch does one in access mode; that a trunk is refused is assumed"
 	accessRefusedOnWeb = "the switch refuses a port in access mode on this page, which was measured on this model; all its ports are in access or trunk mode"
 	generalLists       = "in general mode a port has the VLANs of its general-mode lists, which was measured over SNMP; Python's command line leaves it those that it had"
