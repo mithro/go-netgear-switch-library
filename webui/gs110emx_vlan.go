@@ -130,7 +130,7 @@ func readGS110EMXMembership(ctx context.Context, session Session, path, first st
 		return "", errHTTPAuth("%s: the session was lost while reading VLAN %d", membershipPageName(path), vlan)
 	}
 	if err != nil {
-		return "", err
+		return "", errSelect(vlan, err)
 	}
 	// An empty reply is named by the parser.
 	if _, err := parseHiddenMem(page, membershipPageName(path)); err != nil {

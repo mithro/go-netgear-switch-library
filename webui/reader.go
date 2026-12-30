@@ -711,7 +711,7 @@ func (r *Reader) vlans(ctx context.Context, wanted func(vlan int) bool) ([]model
 			form := membershipForm(vid, csrf)
 			html, err = r.session.PostForm(ctx, memberPath, form)
 			if err != nil {
-				return nil, err
+				return nil, errSelect(vid, err)
 			}
 		}
 		if err := checkMembershipIsFor(html, vid); err != nil {
@@ -748,7 +748,7 @@ func (r *Reader) ReadFastpathMembership(ctx context.Context, vlan int) (Fastpath
 	body := FastpathMembershipForm(page, vlan, nil, false)
 	respHTML, err := r.session.PostForm(ctx, postPath, body)
 	if err != nil {
-		return FastpathMembership{}, err
+		return FastpathMembership{}, errSelect(vlan, err)
 	}
 	page2, err := ParseFastpathMembership(respHTML)
 	if err != nil {
@@ -784,7 +784,7 @@ func (r *Reader) fastpathMembership(ctx context.Context, vlans []model.VLANInfo)
 		body := FastpathMembershipForm(base, v.VlanID, nil, false)
 		respHTML, err := r.session.PostForm(ctx, postPath, body)
 		if err != nil {
-			return nil, err
+			return nil, errSelect(v.VlanID, err)
 		}
 		page, err := ParseFastpathMembership(respHTML)
 		if err != nil {

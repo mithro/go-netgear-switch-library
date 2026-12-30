@@ -12,6 +12,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"testing/iotest"
 
 	"github.com/mithro/go-netgear-switch-library/model"
 	"github.com/mithro/go-netgear-switch-library/virtual"
@@ -447,9 +448,24 @@ func TestWriteWhoseConnectionFails(t *testing.T) {
 			},
 			"xml": func() (string, error) { return c.PostXML(context.Background(), "/x.cgi", "<x/>") },
 		} {
-			if _, err := post(); err == nil || strings.Contains(err.Error(), unknown) != (tc.op == "read") {
+			if _, err := post(); err == nil || strings.Count(err.Error(), tc.want) != 1 || strings.Contains(err.Error(), tc.not) {
 				t.Errorf("%s, %s: %v", tc.op, name, err)
 			}
 		}
+	}
+}
+
+// If the connection breaks in the middle of the answer, the request did arrive.
+func TestPostWhoseAnswerIsCutShort(t *testing.T) {
+	c := webui.NewHTTPClient("switch.invalid", "password", webui.HTTPSpecs["gsm7252ps"], webui.WithTransport(roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		resp := &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Set-Cookie": {"SID=abc; Path=/"}}, Body: http.NoBody, Request: r}
+		if r.URL.Path == "/x.html" {
+			resp.Body = io.NopCloser(io.MultiReader(strings.NewReader("<html>"), iotest.ErrReader(io.ErrUnexpectedEOF)))
+		}
+		return resp, nil
+	})))
+	_, err := c.PostForm(context.Background(), "/x.html", nil)
+	if !errors.Is(err, io.ErrUnexpectedEOF) || !strings.Contains(err.Error(), "it is not known whether the request was applied") {
+		t.Errorf("err = %v", err)
 	}
 }

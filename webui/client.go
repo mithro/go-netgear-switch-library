@@ -920,7 +920,7 @@ func (c *HTTPClient) getPageOnce(ctx context.Context, path string) (string, erro
 // models that is not known.
 func (c *HTTPClient) PostForm(ctx context.Context, path string, data map[string]string) (string, error) {
 	if err := c.ensureLoggedIn(ctx); err != nil {
-		return "", &notSentError{err}
+		return "", &notSentError{error: err}
 	}
 	generation := c.sessionGeneration()
 	body := mergeTokenField(c.spec, c.getToken(), data)
@@ -950,7 +950,7 @@ func (c *HTTPClient) PostForm(ctx context.Context, path string, data map[string]
 // [HTTPClient.PostForm].
 func (c *HTTPClient) PostMultipart(ctx context.Context, path string, data map[string]string, file MultipartFile) (string, error) {
 	if err := c.ensureLoggedIn(ctx); err != nil {
-		return "", &notSentError{err}
+		return "", &notSentError{error: err}
 	}
 	generation := c.sessionGeneration()
 	body := mergeTokenField(c.spec, c.getToken(), data)
@@ -1008,7 +1008,7 @@ func (c *HTTPClient) PostMultipart(ctx context.Context, path string, data map[st
 // PostXML does not replace the lost session itself.
 func (c *HTTPClient) PostXML(ctx context.Context, path string, body string) (string, error) {
 	if err := c.ensureLoggedIn(ctx); err != nil {
-		return "", &notSentError{err}
+		return "", &notSentError{error: err}
 	}
 	generation := c.sessionGeneration()
 	reqPath := c.readURL(path)
@@ -1348,7 +1348,7 @@ func (c *HTTPClient) postOnce(ctx context.Context, path string, body io.Reader, 
 func postTransportErr(path string, err error) error {
 	var network *net.OpError
 	if errors.As(err, &network) && network.Op == "dial" {
-		return &notSentError{wrapTransportErr("POST", path, err)}
+		return &notSentError{errHTTPCause(err, "POST %s transport error; nothing was sent", path), true}
 	}
 	return &unknownOutcomeError{errHTTPCause(err, "POST %s transport error; it is not known whether the request was applied, and it was NOT re-sent", path)}
 }
@@ -1630,9 +1630,18 @@ func (e *unknownOutcomeError) Unwrap() error { return e.error }
 
 // notSentError is a POST that was not sent, because there was no session or no
 // connection for it.
-type notSentError struct{ error }
+type notSentError struct {
+	error
+	said bool // the text says so already
+}
 
 func (e *notSentError) Unwrap() error { return e.error }
+
+// errSelect is the error for a POST that failed with err and that only selects the VLAN
+// that a page shows. What err says of the request would sound like a change otherwise.
+func errSelect(vlan int, err error) error {
+	return fmt.Errorf("selecting VLAN %d to read it, which changes nothing: %w", vlan, err)
+}
 
 // errWrite is the error for the write what, whose request failed with err.
 func errWrite(what string, err error) error {
@@ -1641,7 +1650,8 @@ func errWrite(what string, err error) error {
 	var unknown *unknownOutcomeError
 	var notSent *notSentError
 	switch {
-	case errors.As(err, &bounced), errors.As(err, &redirect), errors.As(err, &unknown): // which say it all
+	case errors.As(err, &bounced), errors.As(err, &redirect), errors.As(err, &unknown),
+		errors.As(err, &notSent) && notSent.said: // which say it all
 		return fmt.Errorf("%s: %w", what, err)
 	case errors.As(err, &notSent):
 		return fmt.Errorf("%s: nothing was sent: %w", what, err)

@@ -362,7 +362,8 @@ assumption for all but the login and PoE.
   changes nothing.
 - **VLAN names:** whether the switch escapes `<` or `&` on the page is not known. If it
   does not, a name with one breaks the page, and the library could not delete that VLAN.
-  So it sends only printable ASCII without `<`, `>`, `&`, quotes and spaces at the ends.
+  So it sends only printable ASCII without `<`, `>`, `&`, quotes, backticks
+  and spaces at the ends.
 - **To settle the VLAN writes:** record what the browser sends and what the switch
   answers when a VLAN is added, changed, made the voice VLAN and deleted, when a port
   gets a PVID of a VLAN that it is in and of one that it is not in, and when a port is
