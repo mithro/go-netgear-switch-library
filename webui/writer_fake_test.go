@@ -253,7 +253,7 @@ func TestRebootAnsweredByTheLoginPage(t *testing.T) {
 	}
 }
 
-// No other model has a web reboot, and those say so before they ask for force.
+// If the page before the request fails, nothing was sent.
 func TestRebootThatWasNotRequestedSaysSo(t *testing.T) {
 	st := newState(t, "gs305ep")
 	_, addr := startFace(t, "gs305ep", st)
@@ -266,6 +266,7 @@ func TestRebootThatWasNotRequestedSaysSo(t *testing.T) {
 	}
 }
 
+// No other model has a web reboot, and those say so before they ask for force.
 func TestRebootIsUnsupportedElsewhere(t *testing.T) {
 	for key := range webui.HTTPSpecs {
 		if key == "gs305ep" || key == "gs105pe" {
