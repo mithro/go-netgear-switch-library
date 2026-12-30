@@ -241,6 +241,12 @@ func startGoFake(t *testing.T, m *model.SwitchModel, backend model.Backend) *fak
 // startPythonFake runs inside w.
 func startPythonFake(t *testing.T, w *worker, m *model.SwitchModel, backend model.Backend) *fake {
 	t.Helper()
+	return startPythonFakeWith(t, w, m, backend, nil)
+}
+
+// startPythonFakeWith adds options to worker.py's start.
+func startPythonFakeWith(t *testing.T, w *worker, m *model.SwitchModel, backend model.Backend, options map[string]any) *fake {
+	t.Helper()
 	host, id := nextHost()
 	f := &fake{lang: "Python", host: host, model: m, backend: backend, worker: w, id: id}
 	port, proxyPort := 0, 0
@@ -271,10 +277,12 @@ func startPythonFake(t *testing.T, w *worker, m *model.SwitchModel, backend mode
 	var started struct {
 		Port int `json:"port"`
 	}
-	w.must(t, "start", map[string]any{
+	args := map[string]any{
 		"model": m.Key, "backend": backend, "fake": id, "host": host, "port": port,
 		"community": fakeCommunity, "password": fakePassword,
-	}, &started)
+	}
+	maps.Copy(args, options)
+	w.must(t, "start", args, &started)
 	f.closers = append(f.closers, func() { _ = w.request("stop", map[string]any{"fake": id}, nil) })
 	if proxyPort != 0 {
 		f.closers = append(f.closers, startProxy(t, host, proxyPort, started.Port, true))
