@@ -111,7 +111,9 @@
 // A dry run contacts no switch, so it only prints a warning about this.
 //
 // set-service refuses without --force to turn off the service it goes over itself,
-// and the last one that is on. Its commands come from NETGEAR's manuals and nobody
+// and the last one that lets anybody in, as far as the switch says. The check and the
+// command are two steps, so two people who turn off each other's service at the same
+// moment can lock everybody out. Its commands come from NETGEAR's manuals and nobody
 // has recorded them on a switch. It prints what else the service needs and what is
 // not known.
 //

@@ -551,7 +551,8 @@ func registerSetService(s *mcp.Server, env EnvFunc) {
 		Description: "Turn http, https, ssh or telnet access to the switch on or off, and read it back. Needs backend " +
 			"\"ssh\" or \"telnet\"; GSM7252PS, M4300-24X and M4300-16X only. The commands come from NETGEAR's manuals and " +
 			"nobody has recorded them on a switch. Refused without force=true: turning off the service that the call " +
-			"itself goes over, and the last one that is on. The refusal says what would be lost; do not use force=true " +
+			"itself goes over, and the last one that lets anybody in, as far as the switch says. The check and the command " +
+			"are two steps: do not turn off two services at the same time, since that can lock everybody out. The refusal says what would be lost; do not use force=true " +
 			"unless the user has agreed to that. With it the session may end before the state is read back, which is " +
 			"an error saying that the outcome is NOT KNOWN: do not repeat the call, use get_services over another backend. " +
 			"Turning a service on creates no certificate or host keys. Pass the returned 'warnings' on to the user. " +

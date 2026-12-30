@@ -5,7 +5,6 @@ package fastpath
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"slices"
 	"strconv"
@@ -53,25 +52,99 @@ func CheckServiceWrites(m *model.SwitchModel) error {
 	return nil
 }
 
-// telnetLogins is what "show telnetcon" says about new telnet logins, which can be
-// blocked while the server is on.
+// entryLine is a line of a service's page that can say that nobody gets in although
+// the service is on.
+type entryLine struct {
+	label string
+	count bool // the number of sessions allowed, where 0 lets nobody in
+}
+
+// entryLines are the lines looked at. A page without one says nothing about it.
 //
-// FROM THE MANUAL: the line is in both manuals, but not in the lines that were
-// kept of the two captures, so it may be missing.
-type telnetLogins string
+// "Max SSH Sessions Allowed" was captured on the command line of a GSM7252PS and an
+// M4300-24X. The others are FROM THE MANUAL for the M4300, and not in the lines that
+// were kept of the captures, so they may be missing. The manual gives 0 sessions the
+// meaning that nobody can connect for SSH and telnet; for the web it is ASSUMED.
+var entryLines = map[model.Service][]entryLine{
+	model.ServiceHTTP:   {{"Maximum Allowable HTTP Sessions", true}},
+	model.ServiceHTTPS:  {{"Maximum Allowable HTTPS Sessions", true}, {certificateLabel, false}},
+	model.ServiceTelnet: {{"Maximum Number of Remote Connection Sessions", true}, {telnetLoginsLabel, false}},
+	model.ServiceSSH:    {{"Max SSH Sessions Allowed", true}, {hostKeysLabel, false}},
+}
 
-const telnetLoginsLabel = "Allow New Telnet Sessions"
+const (
+	telnetLoginsLabel = "Allow New Telnet Sessions"
+	certificateLabel  = "Certificate Present"
+	hostKeysLabel     = "Keys Present"
+)
 
-func (t telnetLogins) known() bool { return t != "" }
+// The words after the labels that are not counts. The manual has "yes" and "no" for
+// telnet. For the host keys, saved web pages show "Both", and the page of the
+// M4300-24X also knows "RSA", "DSA" and "None". ASSUMED: that the command line uses
+// the same words, and all others.
+var (
+	yesWords = []string{"yes", "true", "present", "both", "rsa", "dsa"}
+	noWords  = []string{"no", "false", "not present", "none"}
+)
 
-// blocked is also true for a word that is not in the manual, since a way in must
-// not be counted on the strength of it.
-func (t telnetLogins) blocked() bool { return t.known() && !strings.EqualFold(string(t), "yes") }
+// entry is what one entryLine says.
+type entry struct {
+	label, said string
+	closed      bool // nobody gets in
+	unclear     bool // a word or number that is not known
+}
+
+func (e entry) String() string { return fmt.Sprintf("%q is %q", e.label, e.said) }
+
+// readEntries returns the entryLines of service that text has.
+func readEntries(service model.Service, text string) []entry {
+	var out []entry
+	fields := serviceFields(text)
+	for _, line := range entryLines[service] {
+		said := strings.TrimSpace(fields[line.label])
+		if said == "" {
+			continue
+		}
+		e := entry{label: line.label, said: truncateWords(said, 200)}
+		if line.count {
+			n, err := strconv.Atoi(said)
+			e.closed, e.unclear = err == nil && n == 0, err != nil || n < 0
+		} else {
+			word := strings.ToLower(said)
+			e.closed = slices.Contains(noWords, word)
+			e.unclear = !e.closed && !slices.Contains(yesWords, word)
+			// The manual gives both words for this one, so another is not a yes.
+			e.closed = e.closed || e.unclear && line.label == telnetLoginsLabel
+		}
+		out = append(out, e)
+	}
+	return out
+}
 
 // serviceStates is what the three service pages say.
 type serviceStates struct {
-	list   []model.ServiceStatus
-	logins telnetLogins
+	list    []model.ServiceStatus
+	entries map[model.Service][]entry
+}
+
+// closed returns the line that says that nobody gets in over service.
+func (s serviceStates) closed(service model.Service) (entry, bool) {
+	for _, e := range s.entries[service] {
+		if e.closed {
+			return e, true
+		}
+	}
+	return entry{}, false
+}
+
+// line returns what the switch says after label, if it does.
+func (s serviceStates) line(service model.Service, label string) (entry, bool) {
+	for _, e := range s.entries[service] {
+		if e.label == label {
+			return e, true
+		}
+	}
+	return entry{}, false
 }
 
 func (s serviceStates) of(service model.Service) model.ServiceStatus {
@@ -97,7 +170,8 @@ func (s serviceStates) on() []model.Service {
 // waysIn lists the services other than except over which a login may work.
 func (s serviceStates) waysIn(except model.Service) []model.Service {
 	return slices.DeleteFunc(s.on(), func(service model.Service) bool {
-		return service == except || service == model.ServiceTelnet && s.logins.blocked()
+		_, closed := s.closed(service)
+		return service == except || closed
 	})
 }
 
@@ -179,10 +253,16 @@ func (w *Writer) guardLockOut(service model.Service, states serviceStates, force
 
 // offAfter says why none of the other services counts as a way in.
 func (s serviceStates) offAfter(service model.Service) string {
-	if service != model.ServiceTelnet && s.of(model.ServiceTelnet).Enabled {
-		return fmt.Sprintf("telnet is on but lets nobody in (%q is %q), and the others are off", telnetLoginsLabel, string(s.logins))
+	var parts []string
+	for _, other := range s.on() {
+		if e, closed := s.closed(other); closed && other != service {
+			parts = append(parts, fmt.Sprintf("%s is on but lets nobody in (%s)", other, e))
+		}
 	}
-	return "the other services are off"
+	if len(parts) == 0 {
+		return "the other services are off"
+	}
+	return strings.Join(append(parts, "any other service is off"), ", ")
 }
 
 // SetService turns one of the switch's management services on or off and reads all
@@ -201,9 +281,14 @@ func (s serviceStates) offAfter(service model.Service) string {
 //
 //   - The session itself goes over the service, or it is not known whether it does;
 //     see [CarriedBy]. Over a serial console neither SSH nor telnet is in use.
-//   - No other of the four would be left on. Telnet does not count if the switch
-//     says that it blocks new telnet logins. The others count because they are on:
-//     whether a firewall, an access list or a password keeps you out is not known.
+//   - No other of the four would be left on. One that is on does not count if the
+//     same pages say that nobody gets in: no sessions allowed, no certificate, no
+//     host keys, or no new telnet logins. If they do not say, it counts. Whether a
+//     firewall, an access list or a password keeps you out is not known.
+//
+// The check and the command are two steps. Two callers that each turn off the other
+// one's service at the same time can so close every way in without force. Nothing
+// here can prevent that.
 //
 // The command is sent once, and a question from the switch is not answered. Any
 // output is an error wrapping [ErrCliCommandRejected] that says how the service
@@ -236,8 +321,11 @@ func (w *Writer) SetService(ctx context.Context, service model.Service, on bool,
 		}
 	}
 
+	if err := ctx.Err(); err != nil {
+		return none, fmt.Errorf("%w: %w", ErrNothingChanged, err)
+	}
 	said, err := switchService(ctx, w.session, service, on)
-	if errors.Is(err, ErrNotSent) {
+	if notSent(err) {
 		return none, fmt.Errorf("%w: %w", ErrNothingChanged, err)
 	}
 	if err != nil {
@@ -283,17 +371,21 @@ func unknownService(service model.Service, on bool, said string, err error) erro
 // serviceWarnings says what a person should know after a change.
 func (w *Writer) serviceWarnings(service model.Service, on bool, before, after serviceStates) []string {
 	var out []string
+	_, closed := after.closed(service)
 	if on {
 		switch service {
 		case model.ServiceHTTPS:
-			out = append(out, "HTTPS needs a certificate; whether the switch has one was not checked")
+			out = append(out, after.needs(service, "a certificate", certificateLabel))
 		case model.ServiceSSH:
-			out = append(out, "SSH needs host keys; whether the switch has them was not checked")
+			out = append(out, after.needs(service, "host keys", hostKeysLabel))
 		default:
 			out = append(out, serviceTitle(service)+" sends passwords unencrypted")
 		}
+	}
+	if on && !closed {
 		out = append(out, "every user of the switch can now log in over "+serviceTitle(service)+", unless an access list or the like prevents it")
-	} else {
+	}
+	if !on {
 		if s := w.inUse(service); s != "" {
 			out = append(out, s)
 		}
@@ -303,13 +395,19 @@ func (w *Writer) serviceWarnings(service model.Service, on bool, before, after s
 			out = append(out, "nothing is left to manage the switch with, except a serial console and perhaps SNMP")
 		}
 	}
-	if after.of(model.ServiceTelnet).Enabled {
-		switch {
-		case !after.logins.known():
-			out = append(out, fmt.Sprintf("whether telnet lets anybody in is not known: the switch does not say %q", telnetLoginsLabel))
-		case after.logins.blocked():
-			out = append(out, fmt.Sprintf("telnet is on but lets nobody in: %q is %q", telnetLoginsLabel, string(after.logins)))
+	for _, open := range after.on() {
+		if e, closed := after.closed(open); closed {
+			out = append(out, fmt.Sprintf("%s is on but lets nobody in: %s", open, e))
+			continue
 		}
+		for _, e := range after.entries[open] {
+			if e.unclear {
+				out = append(out, fmt.Sprintf("whether %s lets anybody in is not known: %s, which this library does not know", open, e))
+			}
+		}
+	}
+	if _, known := after.line(model.ServiceTelnet, telnetLoginsLabel); !known && after.of(model.ServiceTelnet).Enabled {
+		out = append(out, fmt.Sprintf("whether telnet lets anybody in is not known: the switch does not say %q", telnetLoginsLabel))
 	}
 	for _, other := range model.SwitchableServices {
 		if was, is := before.of(other).Enabled, after.of(other).Enabled; other != service && was != is {
@@ -317,6 +415,14 @@ func (w *Writer) serviceWarnings(service model.Service, on bool, before, after s
 		}
 	}
 	return append(out, "the change is not saved, so a restart of the switch brings the old state back")
+}
+
+// needs says what service cannot work without, and what the switch says about it.
+func (s serviceStates) needs(service model.Service, what, label string) string {
+	if e, known := s.line(service, label); known {
+		return fmt.Sprintf("%s needs %s; the switch says that %s", serviceTitle(service), what, e)
+	}
+	return fmt.Sprintf("%s needs %s; the switch does not say whether it has any", serviceTitle(service), what)
 }
 
 func serviceTitle(service model.Service) string {

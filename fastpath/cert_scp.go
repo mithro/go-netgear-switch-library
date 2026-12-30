@@ -35,8 +35,9 @@ import (
 	"github.com/mithro/go-netgear-switch-library/model"
 )
 
-// The file and save steps of the 4-or-5-step deploy_certificate_scp command vocabulary, mirroring
-// Python's module-level constants (cli_write.py:106-111) EXACTLY.
+// The file and save steps of the 4-or-5-step deploy_certificate_scp command
+// vocabulary, mirroring Python's module-level constants (cli_write.py:106-111)
+// EXACTLY.
 const (
 	scpServerDest     = "nvram:sslpem-server"
 	scpRootDest       = "nvram:sslpem-root"
@@ -136,14 +137,14 @@ func DeployCertificateSCP(
 	switch {
 	case err == nil:
 		return nil
-	case errors.Is(err, ErrCliCommandRejected), errors.Is(err, ErrNotSent):
+	case errors.Is(err, ErrCliCommandRejected), notSent(err):
 		return fmt.Errorf("HTTPS is on; %s: %w", notSaved(copied), err)
 	}
 	return fmt.Errorf("HTTPS is on; %s; whether the running configuration was saved is NOT KNOWN: %w", copiedFiles(copied), err)
 }
 
-// ErrNothingChanged is wrapped by the error of [DeployCertificateSCP] if it
-// stopped before it sent the switch anything that changes it.
+// ErrNothingChanged is wrapped by the error of [DeployCertificateSCP] or
+// [Writer.SetService] if it stopped before it sent the switch anything that changes it.
 var ErrNothingChanged = errors.New("nothing was copied or changed")
 
 // notSaved says what a deployment that stopped before "write memory" leaves on

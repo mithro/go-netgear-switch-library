@@ -855,3 +855,31 @@ func TestAnswersAreReadAsLatin1(t *testing.T) {
 		}
 	}
 }
+
+// A question that Run cannot answer is in the error, and secrets are not.
+func TestRunQuotesWhatCameInsteadOfAPrompt(t *testing.T) {
+	const off = "no ip http server"
+	const question = "This will close all sessions.\r\nAre you sure? (y/n) "
+	for _, tc := range []struct {
+		command   string
+		reads     []any
+		says, not string
+	}{
+		{off, []any{off + "\r\n" + question, errTimedOut}, `the switch last said "This will close all sessions.\nAre you sure? (y/n)"`, `said "no ip`},
+		{off, []any{off + "\r\n" + question, io.EOF}, `Are you sure? (y/n)`, "said nothing"},
+		{off, []any{off + "\r\n", errTimedOut}, "the switch said nothing", "last said"},
+		{off, []any{off + "\r\n" + strings.Repeat("x", 5000), errTimedOut}, "(shortened)", strings.Repeat("x", 400)},
+		{"show running-config", []any{"show running-config\r\nsnmp-server community hidden-name\r\n", errTimedOut}, "read failed", "hidden-name"},
+		{"show running-config", []any{"show running-config\r\nsnmp-server community hidden-name\r\nGo on? (y/n) ", errTimedOut}, `the switch asked "Go on? (y/n)"`, "hidden-name"},
+	} {
+		s := &scriptedReads{reads: tc.reads}
+		d := NewShellDriver(s, ShellDriverConfig{})
+		_, err := d.Run(context.Background(), tc.command)
+		if !errors.Is(err, ErrCliTransport) || errors.Is(err, ErrNotSent) || !strings.Contains(err.Error(), tc.says) || strings.Contains(err.Error(), tc.not) {
+			t.Errorf("%q: %v; want %q and not %q", tc.command, err, tc.says, tc.not)
+		}
+		if len(s.sent) != 1 {
+			t.Errorf("%q: sent %q, want the question left alone", tc.command, s.sent)
+		}
+	}
+}

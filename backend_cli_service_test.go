@@ -109,3 +109,59 @@ func TestSetService_Unsupported(t *testing.T) {
 		t.Errorf("SNMP off = %v", err)
 	}
 }
+
+func TestSetService_NamesABackendThatWorks(t *testing.T) {
+	for key, want := range map[string]string{
+		"gsm7252ps": "request backend ssh or telnet",
+		"m4300-24x": "request backend ssh or telnet",
+		"gsm7228ps": "nobody has recorded",
+	} {
+		_, err := newCLISwitch(t, key).SetService(context.Background(), ServiceHTTP, false, Write{})
+		if !errors.Is(err, ErrUnsupportedCapability) || !strings.Contains(err.Error(), want) || strings.Contains(err.Error(), "request another backend") {
+			t.Errorf("%s: %v, want %q", key, err, want)
+		}
+	}
+}
+
+// A write that ended while it was still reading says that nothing was changed.
+func TestCLIWrite_ThatOnlyReadChangedNothing(t *testing.T) {
+	writes := map[string]func(ctx context.Context, sw *Switch) error{
+		"service": func(ctx context.Context, sw *Switch) error {
+			_, err := sw.SetService(ctx, ServiceHTTP, false, Write{})
+			return err
+		},
+		"PVID": func(ctx context.Context, sw *Switch) error { return sw.SetPVID(ctx, 1, 90, Write{Force: true}) },
+	}
+	for name, write := range writes {
+		for _, how := range []string{"cancelled", "session lost"} {
+			for _, reading := range []bool{true, false} {
+				sw, opened := switchWithMortalSessions(t)
+				ctx, cancel := context.WithCancel(context.Background())
+				open := sw.openCLISession
+				sw.openCLISession = func(ctx context.Context, sw *Switch, kind cliTransportKind) (fastpath.Session, error) {
+					s, err := open(ctx, sw, kind)
+					m := (*opened)[len(*opened)-1]
+					m.during = func(c string) {
+						if strings.HasPrefix(c, "show ") != reading {
+							return
+						}
+						if how == "cancelled" {
+							cancel()
+						} else {
+							m.dead = true
+						}
+					}
+					return s, err
+				}
+				err := write(ctx, sw)
+				cancel()
+				if err == nil || errors.Is(err, fastpath.ErrNothingChanged) != reading {
+					t.Errorf("%s, %s, while reading: %v: %v", name, how, reading, err)
+				}
+				if reading && (strings.Contains(err.Error(), "may have") || strings.Contains(err.Error(), "NOT KNOWN")) {
+					t.Errorf("%s, %s: %v", name, how, err)
+				}
+			}
+		}
+	}
+}

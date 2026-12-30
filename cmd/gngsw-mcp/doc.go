@@ -85,7 +85,9 @@
 // "not_implemented", and any other failure "error".
 //
 // set_service needs force to turn off the service it goes over itself, or the last
-// one that is on. Its commands come from NETGEAR's manuals and nobody has recorded
+// one that lets anybody in, as far as the switch says. The check and the command are
+// two steps, so two calls at once that turn off each other's service can lock
+// everybody out. Its commands come from NETGEAR's manuals and nobody has recorded
 // them on a switch.
 //
 // save_config works on the GSM7252PS and S3300 only. Its "ok" is true only if the

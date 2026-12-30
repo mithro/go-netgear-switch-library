@@ -129,3 +129,33 @@ func TestTelnetOffEndsTelnetSessions(t *testing.T) {
 		t.Errorf("repeated: %q, %v", out, err)
 	}
 }
+
+// The lines that say that nobody gets in, from the fake to the guard.
+func TestServicesThatLetNobodyIn(t *testing.T) {
+	none := model.Ptr(0)
+	for name, left := range map[string]map[string]ServiceSim{
+		"no SSH sessions":    {"ssh": {Enabled: true, MaxSessions: none}},
+		"no host keys":       {"ssh": {Enabled: true, Present: "None"}},
+		"no HTTP sessions":   {"http": {Enabled: true, MaxSessions: none}},
+		"no telnet sessions": {"telnet": {Enabled: true, MaxSessions: none}},
+		"no telnet logins":   {"telnet": {Enabled: true, NewSessions: "No"}},
+	} {
+		sw, err := NewVirtualSwitch("m4300-24x")
+		if err != nil {
+			t.Fatal(err)
+		}
+		m, err := model.GetModel("m4300-24x")
+		if err != nil {
+			t.Fatal(err)
+		}
+		left["https"] = ServiceSim{Enabled: true, MaxSessions: model.Ptr(16), Present: "True"}
+		sw.State.Services = left
+		w, err := fastpath.NewWriter(NewCliFace(sw.State, fastpath.CLISpecs["m4300-24x"]), m)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := w.SetService(context.Background(), model.ServiceHTTPS, false, false); !errors.Is(err, model.ErrLockOut) || !strings.Contains(err.Error(), "lets nobody in") {
+			t.Errorf("%s: %v, want ErrLockOut", name, err)
+		}
+	}
+}

@@ -54,7 +54,7 @@ type BackendWriter interface {
 	// force.
 	SetHostname(ctx context.Context, name string, force bool) error
 	// SetService serves [Switch.SetService]. It must refuse without force to turn
-	// off the service it uses itself, and the last one that is on.
+	// off the service it uses itself, and the last one that lets anybody in.
 	SetService(ctx context.Context, service model.Service, on bool, force bool) (model.SetServiceResult, error)
 	// SetSyslogEnabled serves [Switch.SetSyslogEnabled]. The built-in backends
 	// ignore force.

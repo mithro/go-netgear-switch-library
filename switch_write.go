@@ -22,6 +22,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/mithro/go-netgear-switch-library/fastpath"
 	"github.com/mithro/go-netgear-switch-library/model"
 	"github.com/mithro/go-netgear-switch-library/snmp"
 )
@@ -319,10 +320,14 @@ func (s *Switch) SetHostname(ctx context.Context, name string, o Write) error {
 //
 // Without Force, two things are refused with an error wrapping [ErrLockOut], which
 // says what would be lost: turning off the service that the call itself goes over,
-// and turning off the last one that is on. With [WithCLIClient] the call goes over
-// what [fastpath.CarriedBy] says of that session; if that is nothing, turning off
-// SSH or telnet needs Force. With Force the switch may end the session, and then the
-// error says that the outcome is NOT KNOWN. The command is never sent twice.
+// and turning off the last one that lets anybody in, as far as the switch says. With
+// [WithCLIClient] the call goes over what [fastpath.CarriedBy] says of that session;
+// if that is nothing, turning off SSH or telnet needs Force. With Force the switch
+// may end the session, and then the error says that the outcome is NOT KNOWN. The
+// command is never sent twice.
+//
+// The check and the command are two steps: two callers that turn off each other's
+// service at the same time can close every way in without Force.
 //
 // The change is not saved: a restart brings the old state back. [Switch.SaveConfig]
 // saves it on the GSM7252PS.
@@ -336,6 +341,17 @@ func (s *Switch) SetService(ctx context.Context, service Service, on bool, o Wri
 		result, err = w.SetService(ctx, service, on, o.Force)
 		return err
 	})
+	if errors.Is(err, ErrUnsupportedCapability) || errors.Is(err, ErrCredential) {
+		// The general hint names every other backend of the model, and a missing
+		// password or community is not worth asking for if it would not help.
+		if why := fastpath.CheckServiceWrites(s.model); why != nil {
+			return result, why
+		}
+		if o.Backend == nil && s.backend == nil {
+			return result, fmt.Errorf("model %q: only the command line turns services on and off; request backend ssh or telnet: %w",
+				s.model.Key, ErrUnsupportedCapability)
+		}
+	}
 	return result, err
 }
 

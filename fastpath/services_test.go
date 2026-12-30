@@ -16,8 +16,9 @@ type serviceSwitch struct {
 	scriptedSession
 	carrier model.Backend
 	on      map[model.Service]bool
-	logins  string // "Allow New Telnet Sessions", or "" for no such line
-	inert   bool   // commands are accepted and do nothing
+	lines   map[string]string // more lines, by the command that shows them
+	logins  string            // "Allow New Telnet Sessions", or "" for no such line
+	inert   bool              // commands are accepted and do nothing
 	after   func(s *serviceSwitch) (string, error)
 	broken  error // what every command after that one gives
 }
@@ -37,15 +38,15 @@ func (s *serviceSwitch) Run(_ context.Context, command string) (string, error) {
 	}
 	switch command {
 	case "show ip http":
-		return "HTTP Mode (Unsecure)........ " + word("http") + "\nHTTP Mode (Secure).......... " + word("https") + "\nSecure Port................. 443", nil
+		return "HTTP Mode (Unsecure)........ " + word("http") + "\nHTTP Mode (Secure).......... " + word("https") + "\nSecure Port................. 443" + s.lines[command], nil
 	case "show telnetcon":
 		out := "Telnet Server Admin Mode.... " + word("telnet")
 		if s.logins != "" {
 			out += "\nAllow New Telnet Sessions... " + s.logins
 		}
-		return out, nil
+		return out + s.lines[command], nil
 	case "show ip ssh":
-		return "Administrative Mode: ....... " + word("ssh"), nil
+		return "Administrative Mode: ....... " + word("ssh") + s.lines[command], nil
 	}
 	for _, service := range model.SwitchableServices {
 		for _, on := range []bool{true, false} {
@@ -274,5 +275,112 @@ func TestSetServiceUnsupported(t *testing.T) {
 		if !errors.Is(err, tc.is) || !strings.Contains(err.Error(), tc.says) || len(sess.calls) > 0 {
 			t.Errorf("%s on %s: %v, sent %q", tc.service, tc.model, err, sess.calls)
 		}
+	}
+}
+
+// A service that is on is no way in if the switch says that nobody gets in.
+func TestTheLastWayInIsWhatTheSwitchSaysItIs(t *testing.T) {
+	const http, telnet, ssh = "show ip http", "show telnetcon", "show ip ssh"
+	for _, tc := range []struct {
+		left          model.Service // the only other service that is on
+		command, line string
+		refusal       string // "" if it goes ahead
+		warning       string
+	}{
+		{"ssh", ssh, "Max SSH Sessions Allowed: ..... 0", `ssh is on but lets nobody in ("Max SSH Sessions Allowed" is "0")`, `ssh is on but lets nobody in: "Max SSH Sessions Allowed" is "0"`},
+		{"ssh", ssh, "Max SSH Sessions Allowed: ..... 5", "", "left on: ssh"},
+		{"ssh", ssh, "Max SSH Sessions Allowed: ..... many", "", `whether ssh lets anybody in is not known: "Max SSH Sessions Allowed" is "many"`},
+		{"ssh", ssh, "Keys Present: ..... None", `"Keys Present" is "None"`, "ssh is on but lets nobody in"},
+		{"ssh", ssh, "Keys Present: ..... No", `"Keys Present" is "No"`, "ssh is on but lets nobody in"},
+		{"ssh", ssh, "Keys Present: ..... Both", "", "left on: ssh"},
+		{"ssh", ssh, "Keys Present: ..... Perhaps", "", `"Keys Present" is "Perhaps", which this library does not know`},
+		{"https", http, "Certificate Present..... False", `"Certificate Present" is "False"`, "https is on but lets nobody in"},
+		{"https", http, "Certificate Present..... True", "", "left on: https"},
+		{"https", http, "Maximum Allowable HTTPS Sessions..... 0", `"Maximum Allowable HTTPS Sessions" is "0"`, "https is on but lets nobody in"},
+		{"https", http, "Maximum Allowable HTTP Sessions..... 0", "", "left on: https"},
+		{"http", http, "Maximum Allowable HTTP Sessions..... 0", `"Maximum Allowable HTTP Sessions" is "0"`, "http is on but lets nobody in"},
+		{"telnet", telnet, "Maximum Number of Remote Connection Sessions..... 0", `"Maximum Number of Remote Connection Sessions" is "0"`, "telnet is on but lets nobody in"},
+		{"telnet", telnet, "Maximum Number of Remote Connection Sessions..... 5", "", "left on: telnet"},
+	} {
+		off := model.ServiceHTTP
+		if tc.left == off {
+			off = model.ServiceHTTPS
+		}
+		sess := &serviceSwitch{carrier: model.BackendConsole, on: servicesOn(off, tc.left), lines: map[string]string{tc.command: "\n" + tc.line}}
+		w := mustNewWriter(t, sess, mustGetModel(t, "m4300-24x"))
+		_, err := w.SetService(context.Background(), off, false, false)
+		if tc.refusal != "" && (!errors.Is(err, model.ErrLockOut) || !strings.Contains(err.Error(), tc.refusal) || len(sess.changes()) > 0) {
+			t.Errorf("%s: %v, sent %q; want a refusal with %q", tc.line, err, sess.changes(), tc.refusal)
+		}
+		if tc.refusal == "" && err != nil {
+			t.Errorf("%s: %v", tc.line, err)
+		}
+		sess.on[off] = true
+		got, err := w.SetService(context.Background(), off, false, true)
+		if text := strings.Join(got.Warnings, "\n"); err != nil || !strings.Contains(text, tc.warning) {
+			t.Errorf("%s: %v, warnings:\n%s\nwant %q", tc.line, err, text, tc.warning)
+		}
+	}
+}
+
+func TestTurningOnQuotesWhatTheSwitchHas(t *testing.T) {
+	for _, tc := range []struct {
+		service       model.Service
+		command, line string
+		says, not     string
+	}{
+		{"https", "show ip http", "Certificate Present..... True", `HTTPS needs a certificate; the switch says that "Certificate Present" is "True"`, "nobody in"},
+		{"https", "show ip http", "Certificate Present..... No", "https is on but lets nobody in", "every user"},
+		{"ssh", "show ip ssh", "Keys Present: ..... Both", `SSH needs host keys; the switch says that "Keys Present" is "Both"`, "nobody in"},
+		{"ssh", "show ip ssh", "SSH Port: ..... 22", "SSH needs host keys; the switch does not say whether it has any", "nobody in"},
+	} {
+		sess := &serviceSwitch{carrier: model.BackendConsole, on: servicesOn("http"), lines: map[string]string{tc.command: "\n" + tc.line}}
+		got, err := mustNewWriter(t, sess, mustGetModel(t, "m4300-24x")).SetService(context.Background(), tc.service, true, false)
+		if text := strings.Join(got.Warnings, "\n"); err != nil || !strings.Contains(text, tc.says) || strings.Contains(text, tc.not) {
+			t.Errorf("%s: %v, warnings:\n%s\nwant %q and not %q", tc.line, err, text, tc.says, tc.not)
+		}
+	}
+}
+
+// cancelSession cancels a context while the switch answers command.
+type cancelSession struct {
+	*serviceSwitch
+	command string
+	cancel  context.CancelFunc
+}
+
+func (s cancelSession) Run(ctx context.Context, command string) (string, error) {
+	if ctx.Err() != nil {
+		return "", fmt.Errorf("%w: %w", errCancelledFirst, ctx.Err())
+	}
+	if command == s.command {
+		s.cancel()
+	}
+	return s.serviceSwitch.Run(ctx, command)
+}
+
+func TestSetServiceCancelledBeforeTheCommandChangedNothing(t *testing.T) {
+	for _, command := range []string{"show ip http", "show ip ssh"} {
+		ctx, cancel := context.WithCancel(context.Background())
+		sess := cancelSession{&serviceSwitch{carrier: model.BackendConsole, on: servicesOn("http", "ssh")}, command, cancel}
+		_, err := mustNewWriter(t, sess, mustGetModel(t, "m4300-24x")).SetService(ctx, "http", false, false)
+		if !errors.Is(err, ErrNothingChanged) || !errors.Is(err, context.Canceled) || strings.Contains(err.Error(), "NOT KNOWN") || len(sess.changes()) > 0 {
+			t.Errorf("cancelled during %q: %v, sent %q", command, err, sess.changes())
+		}
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	sess := cancelSession{&serviceSwitch{carrier: model.BackendConsole, on: servicesOn("http", "ssh")}, "no ip http server", cancel}
+	_, err := mustNewWriter(t, sess, mustGetModel(t, "m4300-24x")).SetService(ctx, "http", false, false)
+	if errors.Is(err, ErrNothingChanged) || err == nil || !strings.Contains(err.Error(), "NOT KNOWN") {
+		t.Errorf("cancelled during the command itself: %v", err)
+	}
+}
+
+func TestRunRefusedByAnEndedContextIsNotATransportError(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	_, err := NewShellDriver(brokenTransport{}, ShellDriverConfig{}).Run(ctx, "no ip http server")
+	if !notSent(err) || !errors.Is(err, context.Canceled) || errors.Is(err, ErrCliTransport) {
+		t.Errorf("Run = %v", err)
 	}
 }

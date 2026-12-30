@@ -253,12 +253,35 @@ manufactures fields no reader consumes.
   | M4300-16X | the same | 12.0.19.15, newer than the manual |
   | S3300 (gsm7228ps) | none found | unsupported until recorded |
 
+  The M4300 manual is at
+  <https://www.downloads.netgear.com/files/GDC/M4300/M4300-M4300-96X_CLI_EN.pdf>. The
+  HTTP, HTTPS and SSH commands for version 10.0 were read in the archived manual only,
+  by one person.
+- **The only evidence from a switch:** the Python project's notes
+  (`2026-08-02-snmp-surface-findings.md`) say that `ip http secure-server` was in the
+  running configuration of a real M4300-24X.
+
 - **The manuals say** that turning telnet off ends all telnet sessions. For SSH the
   M4300 manual says that open sessions go on, but under the command that turns it on.
 - **SNMP:** neither manual has a command that turns it on or off, so it is unsupported.
 - **"Allow New Telnet Sessions"** is a line of `show telnetcon` in both manuals. The
   lines kept of our captures do not have it, but those are excerpts. Without it the
   library counts telnet as a way in and says that it is not known.
+- **Lines that say that nobody gets in**, for the check before a service goes off:
+
+  | Page | Line | Evidence |
+  |---|---|---|
+  | `show ip ssh` | Max SSH Sessions Allowed | captured with 5; 0 from the manual |
+  | `show ip ssh` | Keys Present | manual; web pages show "Both" and know "None" |
+  | `show telnetcon` | Maximum Number of Remote Connection Sessions | manual, also for 0 |
+  | `show ip http` | Maximum Allowable HTTP Sessions, and HTTPS | manual; 0 is ASSUMED to let nobody in |
+  | `show ip http` | Certificate Present | manual |
+
+  The words for "no" are ASSUMED, except telnet's. A missing line counts as a way in,
+  and so does an unknown word, with a warning.
+- **Two callers at once:** the check and the command are two steps. Two that turn off
+  each other's service at the same moment can close every way in without force. The
+  library cannot prevent it.
 - **To record** on a spare switch with a serial console, on a GSM7252PS and one M4300,
   and if possible the M4300-16X and an S3300. `<command> ?` is not a safe way to look.
   Note the firmware, and remove secrets:

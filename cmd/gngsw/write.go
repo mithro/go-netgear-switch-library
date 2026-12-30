@@ -376,9 +376,11 @@ The commands come from NETGEAR's manuals: version 10.0 for the GSM7252PS, and
 M4300-16X has newer firmware than the manual.
 
 Without --force it refuses (exit code 4) to turn off the service that the command
-itself goes over, and the last one that is on. A service counts as a way in
-because it is on, or for telnet unless the switch says that it lets nobody in.
-Nobody tries to log in, so check that yourself first.
+itself goes over, and the last one that lets anybody in. A service that is on
+counts, unless the switch says that nobody gets in: no sessions allowed, no
+certificate, no host keys, or no new telnet logins. Nobody tries to log in, so
+check that yourself first. The check and the command are two steps: two people who
+turn off each other's service at the same moment can lock everybody out.
 
 With --force the switch may end the session before the state is read back. The
 outcome is then not known, which is an error (exit code 1); read it back with
@@ -439,12 +441,21 @@ SNMP cannot be turned on or off: no command for it is known.`,
 			return cc.libraryError(err)
 		}
 		if interrupted { // the report above is the outcome
-			return cc.libraryError(errors.New("interrupted, but the service had been set"))
+			return cc.libraryError(interruptedSetService(result))
 		}
 		cc.code = safety.ExitOK
 		return nil
 	}
 	return cmd
+}
+
+// interruptedSetService is the error of a set-service that ended well although it
+// was interrupted.
+func interruptedSetService(result model.SetServiceResult) error {
+	if result.Changed {
+		return errors.New("interrupted, but the service had been set")
+	}
+	return errors.New("interrupted; nothing was sent, because the service was as asked already")
 }
 
 // --- save-config --------------------------------------------------------

@@ -120,6 +120,16 @@ var ErrCliTransport = errors.New("fastpath: cli transport error")
 // any other [ErrCliTransport] means that the command may have been carried out.
 var ErrNotSent = fmt.Errorf("%w: command not sent", ErrCliTransport)
 
+// errCancelledFirst is wrapped, beside the error of ctx, when ctx had ended before a
+// command was sent. It is not an [ErrNotSent], since the session is still good: a
+// certificate deployment uses it to put HTTPS back.
+var errCancelledFirst = errors.New("cancelled before the command was sent")
+
+// notSent reports whether err says that the command did not go out.
+func notSent(err error) bool {
+	return errors.Is(err, ErrNotSent) || errors.Is(err, errCancelledFirst)
+}
+
 // ErrCliCommandRejected is wrapped when the switch refuses a command: a
 // configuration command that is answered with any output at all, since an
 // accepted one prints nothing; a "show" command whose output is not what was
@@ -280,7 +290,7 @@ func (d *ShellDriver) write(text string) error {
 // previous command never finished.
 func (d *ShellDriver) begin(ctx context.Context, command string) error {
 	if err := ctx.Err(); err != nil {
-		return err
+		return fmt.Errorf("%w: %w", errCancelledFirst, err)
 	}
 	if err := checkText("command", command); err != nil {
 		return err
@@ -314,7 +324,7 @@ func decodeLatin1(data []byte) string {
 // iterations) until promptRE matches the whole buffer, or -- if
 // allowPassword -- passwordRE matches. Returns an error wrapping
 // ErrCliTransport if the channel closes (a 0-byte, io.EOF read) or maxReads
-// is exhausted without ever seeing a prompt.
+// is exhausted without ever seeing a prompt, with the text so far.
 func (d *ShellDriver) readUntil(allowPassword bool) (string, error) {
 	var buf strings.Builder
 	chunk := make([]byte, recvChunkSize)
@@ -332,14 +342,36 @@ func (d *ShellDriver) readUntil(allowPassword bool) (string, error) {
 		}
 		if n == 0 {
 			if err != nil && !errors.Is(err, io.EOF) {
-				return "", fmt.Errorf("%w: read failed: %w", ErrCliTransport, err)
+				return text, fmt.Errorf("%w: read failed: %w", ErrCliTransport, err)
 			}
 			// Channel closed with no prompt seen (mirrors Python's
 			// `if not chunk: break`).
 			break
 		}
 	}
-	return "", fmt.Errorf("%w: no CLI prompt seen before end of stream", ErrCliTransport)
+	return buf.String(), fmt.Errorf("%w: no CLI prompt seen before end of stream", ErrCliTransport)
+}
+
+// lastWords quotes the end of what came after command instead of a prompt, which
+// may be a question. The output of a "show" command is quoted only if it ends in a
+// question, since a configuration can hold secrets.
+func lastWords(command, text string) string {
+	question := pendingLine(text)
+	said := strings.TrimSpace(controlRE.ReplaceAllStringFunc(cleanOutput(text, command), func(c string) string {
+		if c == "\n" {
+			return c
+		}
+		return ""
+	}))
+	switch {
+	case said == "":
+		return "; the switch said nothing"
+	case !strings.HasPrefix(command, "show "):
+		return "; the switch last said " + quoteEnd(said)
+	case isQuestion(question):
+		return fmt.Sprintf("; the switch asked %q", question)
+	}
+	return ""
 }
 
 // Setup waits for the first prompt, enters privileged mode, answers an enable
@@ -401,7 +433,7 @@ func (d *ShellDriver) Run(ctx context.Context, command string) (string, error) {
 	}
 	raw, err := d.readUntil(false)
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("%w%s", err, lastWords(command, raw))
 	}
 	d.waiting = false
 	return cleanOutput(raw, command), nil

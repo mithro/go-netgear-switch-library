@@ -61,3 +61,11 @@ func TestSetServiceCommand(t *testing.T) {
 		}
 	}
 }
+
+func TestInterruptedSetServiceSaysWhetherAnythingWasSent(t *testing.T) {
+	for changed, want := range map[bool]string{true: "had been set", false: "nothing was sent"} {
+		if got := interruptedSetService(netgearswitch.SetServiceResult{Changed: changed}).Error(); !strings.Contains(got, want) {
+			t.Errorf("changed %v: %q", changed, got)
+		}
+	}
+}
