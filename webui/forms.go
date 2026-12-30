@@ -299,7 +299,8 @@ func GS110EMXSwitchInfoForm(switchName, dhcpMode, ipAddress, subnetMask, gateway
 }
 
 // GS110EMXPortAdminForm returns the gs110emx request that enables or disables
-// port. Enabling sets the port to auto-negotiation. flowControlMode must be the
+// port. Enabling sets the port to auto-negotiation, also if it is on already with a
+// fixed speed. flowControlMode must be the
 // port's current FLOW_CONTROL_MODE from [ParseGS110EMXPortFormFields], or the
 // request changes flow control as well.
 //

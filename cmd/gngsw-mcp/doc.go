@@ -51,6 +51,10 @@
 // http.password in the inventory. It serves the web UI, SSH, telnet and NSDP
 // writes.
 //
+// Prefer the inventory: what a tool gets as an argument, such as community,
+// http_password, scp_password or key_pem, has been seen by the model that wrote the
+// call and by whatever keeps a record of it.
+//
 // # Tools
 //
 // Always available:

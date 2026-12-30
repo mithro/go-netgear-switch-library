@@ -150,8 +150,9 @@ func goaheadPortNum(name string) (int, bool) {
 var goaheadDuplexOper = map[string]bool{"2": true}
 
 // goaheadFlowControl mirrors Python parse._GOAHEAD_FLOW_CONTROL:
-// flowControlOperType -> FlowControl. Measured in the same read: every port
-// reads 2 here while dot3PauseOperMode reads 1 (disabled), so 2 is disabled
+// flowControlOperType -> FlowControlActive, and flowControlAdminType, the setting,
+// -> FlowControl. Measured in the same read: every port
+// reads 2 here while dot3PauseOperMode and dot3PauseAdminMode read 1 (disabled), so 2 is disabled
 // -- consistent with this UI's usual 1=enabled/2=disabled pairing
 // (adminState, linkState). Every port on that switch had flow control off,
 // so "1 means enabled" is inference from the UI's convention rather than
@@ -190,8 +191,8 @@ func goaheadSpeedConfig(e *xmlNode) *model.PortSpeed {
 
 // ParseGoAheadPorts parses the gs728tpp port data (Standard802_3List). Only
 // physical ports are returned, not LAGs. This is the only web format that fills
-// Description, FullDuplex, FlowControl and SpeedConfig. SpeedMbps is nil on a
-// port that is down. A duplex or flow control code of unknown meaning gives
+// FlowControlActive. SpeedMbps and FlowControlActive are nil on a port that is down.
+// A duplex or flow control code of unknown meaning gives
 // nil.
 func ParseGoAheadPorts(body string) ([]model.PortStatus, error) {
 	return allLinksKnown(parseGoAheadPortRows(body))
@@ -233,8 +234,12 @@ func parseGoAheadPortRows(body string) (portRows, error) {
 			fullDuplex = model.Ptr(v)
 		}
 		var flowControl *bool
-		if v, ok := goaheadFlowControl[gtext(e, "flowControlOperType")]; ok {
-			flowControl = model.Ptr(v)
+		if v, ok := goaheadFlowControl[gtext(e, "flowControlAdminType")]; ok {
+			flowControl = &v
+		}
+		var flowActive *bool
+		if v, ok := goaheadFlowControl[gtext(e, "flowControlOperType")]; ok && linkUp {
+			flowActive = &v
 		}
 		mode := adminmode.Mode{Text: gtext(e, "adminState")}
 		if mode.Text == "1" || mode.Text == "2" {
@@ -247,7 +252,7 @@ func parseGoAheadPortRows(body string) (portRows, error) {
 			SpeedMbps:   speed,
 			Description: desc,
 			FullDuplex:  fullDuplex,
-			FlowControl: flowControl,
+			FlowControl: flowControl, FlowControlActive: flowActive,
 			SpeedConfig: goaheadSpeedConfig(e),
 		}
 		adminmode.Set(&status, mode)

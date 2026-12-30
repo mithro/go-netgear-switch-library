@@ -134,17 +134,25 @@ const (
 	emxDHCPModeOff = "2"
 )
 
-// speedMbpsToGS110EMXText converts state speed (Mbps) to port_settings.html
-// speed text, the inverse of webui.speedTextToMbps so a round trip (state ->
-// HTTP page -> reader) reproduces the state value, and HTTP speed_mbps
-// equals the NSDP backend's for the same state. Mirrors Python
-// web_gs110emx._speed_mbps_to_text.
-func speedMbpsToGS110EMXText(mbps int) string {
-	if mbps >= 1000 && mbps%1000 == 0 {
-		return strconv.Itoa(mbps/1000) + "G Full"
+// emxLinkedSpeed is the speed of a link as port_settings.html shows it. The capture has
+// "100M Full", "1000M Full" and "10G Full". That 2.5G and 5G look like the last is
+// assumed.
+func emxLinkedSpeed(mbps int) string {
+	if mbps > 1000 {
+		return strconv.FormatFloat(float64(mbps)/1000, 'f', -1, 64) + "G Full"
 	}
 	return strconv.Itoa(mbps) + "M Full"
 }
+
+// The page's codes for a port's speed setting and for its flow control.
+var emxPhysicalModes = map[string]string{
+	"Auto": "1", "10M Half": "2", "10M Full": "3", "100M Half": "4", "100M Full": "5", "Disable": "6",
+}
+
+const (
+	emxFlowOn  = "4"
+	emxFlowOff = "1"
+)
 
 // RenderGS110EMXPortSettings returns the port_settings.html page: link, speed
 // and description of each port.
@@ -160,25 +168,23 @@ func RenderGS110EMXPortSettings(state *State, token string) string {
 		if sim.Link {
 			link = "Up"
 		}
-		// The mode cell IS the admin state on this model (its Physical Mode
-		// select's only "off" option is Disable) -- see
-		// webui.ParseGS110EMXPortStatus.
-		mode := "Disable"
-		physMode := "6"
-		if sim.Admin {
-			mode = "Auto"
-			physMode = "1"
+		mode := plusSpeedSetting(sim)
+		flowCode := emxFlowOff
+		if sim.FlowControl {
+			flowCode = emxFlowOn
 		}
 		speed := "No Speed"
 		if sim.Link {
-			speed = speedMbpsToGS110EMXText(sim.Speed)
+			speed = emxLinkedSpeed(sim.Speed)
 		}
 		row := strings.NewReplacer(
 			"__PORT__", strconv.Itoa(port),
 			"__DESC__", html.EscapeString(desc),
 			"__LINK__", link,
 			"__MODE__", mode,
-			"__PHYSMODE__", physMode,
+			"__PHYSMODE__", emxPhysicalModes[mode],
+			"__FLOWCODE__", flowCode,
+			"__FLOW__", enableDisable(sim.FlowControl),
 			"__SPEED__", speed,
 		).Replace(gs110emxPortSettingsRow)
 		rows.WriteString(row)
@@ -217,6 +223,15 @@ func ApplyGS110EMXPortSettings(state *State, form map[string]string) string {
 		}
 		if sim, ok := state.Ports[port]; ok {
 			sim.setAdmin(enabled)
+			if enabled {
+				sim.PhysicalMode = "Auto" // the only other mode that the library sends
+			}
+			switch form["FLOW_CONTROL_MODE"] {
+			case emxFlowOn:
+				sim.FlowControl = true
+			case emxFlowOff:
+				sim.FlowControl = false
+			}
 		}
 	}
 	return "SUCCESS"

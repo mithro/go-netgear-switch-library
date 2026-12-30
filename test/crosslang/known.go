@@ -143,6 +143,9 @@ var writeDifferences = known(
 	// libraries agree with each other on each fake. See "One state behind every
 	// protocol of the fake" in docs/cross-language-divergences.md. *[ht] is ssh
 	// and telnet.
+	// The port is on already.
+	difference{"gs110emx/http/set_port_enabled/on", parts{}.with(goFake, "Python"),
+		"Go sends nothing for a port that is on, so a fixed speed stays, and Python sets it to auto"},
 	difference{"gsm7252ps/http/set_port_enabled/off", byFakeRead("get_ports"), offHasNoLink},
 	difference{"gsm7252ps/http/set_port_enabled/protected-forced", byFakeRead("get_ports"), offHasNoLink},
 	difference{"m4300-24x/http/set_port_enabled/off", byFakeRead("get_ports"), offHasNoLink},
@@ -359,6 +362,7 @@ const (
 	valueErrorEscapes = "both libraries raise a plain argument error, which only Python's server passes on as a failed call"
 	onUnknown         = "Go says that NSDP does not tell whether a port is on; Python says that it is on"
 	notItsName        = "Go reports the text that an operator gave a port as its description, as over NSDP; Python, from this page, as its name"
+	moreOnPage        = "Go reads the port descriptions from this page; Python leaves them out"
 	otherFault        = "port 6 has the detection status otherFault, which Go reports as a fault and Python over SNMP as unknown"
 	noSensors         = "nobody has captured this model's sensors, so its fake has none"
 	noWebServices     = "nobody has captured this model's page, so its fake answers 404"
@@ -456,6 +460,8 @@ var cliDifferences = known(
 	difference{"gs*/nsdp/show", parts{"stdout": "text | text"}, onUnknown},
 	difference{"gs110emx/http/ports*", parts{"stdout": "text | text"}, notItsName},
 	difference{"gs110emx/http/show*", parts{"stdout": "text | text"}, notItsName},
+	difference{"gsm7228ps/http/ports", parts{"stdout": "text | text"}, moreOnPage},
+	difference{"gsm7228ps/http/show", parts{"stdout": "text | text"}, moreOnPage},
 	difference{"gsm7252ps/snmp/poe", parts{"stdout": "text | text"}, otherFault},
 	difference{"gsm7252ps/snmp/poe --json", parts{"stdout": "text | text"}, otherFault},
 	difference{"gsm7252ps/snmp/show*", parts{"stdout": "text | text"}, otherFault},
@@ -469,6 +475,8 @@ var refusesDryRun = parts{"stderr": "text | nothing", "stdout": "nothing | text"
 
 // cliArgumentDifferences are the command lines the CLIs take differently.
 var cliArgumentDifferences = known(
+	difference{"secret-in-file", parts{"stderr": "nothing | text", "exit": "0 | 2", "stdout": "text | nothing"},
+		"only Go has --community-file, --write-community-file and --http-password-file"},
 	difference{"dry-run/upload_certificate/forced", parts{"stderr": "text | nothing"}, warnsOfName},
 	difference{"dry-run/upload_certificate/not-forced", parts{"stderr": "text | nothing"}, warnsOfName},
 	difference{"dry-run/upload_certificate/bad-key", refusesDryRun, checksFiles},

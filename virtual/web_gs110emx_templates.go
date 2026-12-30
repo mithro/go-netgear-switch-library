@@ -502,8 +502,8 @@ function correctDescriptionWithSpace()
 <input type="hidden" name="PHYSICAL_MODE" value="__PHYSMODE__" >
 </td>
 <td class="def" sel="text">__SPEED__</td>
-<td class="def" id="fc" sel="select">Enable
-<input type="hidden" name="FLOW_CONTROL_MODE" value="4" >
+<td class="def" id="fc" sel="select">__FLOW__
+<input type="hidden" name="FLOW_CONTROL_MODE" value="__FLOWCODE__" >
 </td>
 <td class="def" sel="text">10240</td>
 `

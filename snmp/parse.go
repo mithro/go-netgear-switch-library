@@ -210,10 +210,21 @@ func filterPhysical(ports []int, physical map[int]bool) []int {
 // fabricated false.
 var dot3DuplexStatus = map[int64]bool{2: false, 3: true}
 
+// dot3Pause reads a value of dot3PauseAdminMode or dot3PauseOperMode (RFC 3635): 1 is
+// disabled, 2 to 4 are enabled in one direction or both. Any other, and 0 for a
+// missing row, gives nil. Only 1 was ever measured.
+func dot3Pause(mode int64) *bool {
+	if mode < 1 || mode > 4 {
+		return nil
+	}
+	return model.Ptr(mode != 1)
+}
+
 // ParsePortStatus builds the port list from walks of [IfAdminStatus],
 // [IfOperStatus], [IfHighSpeed], [IfName], [IfAlias], [IfType],
-// [Dot3StatsDuplexStatus] and [Dot3PauseOperMode], in that order. The result is
-// sorted by port.
+// [Dot3StatsDuplexStatus] and flow control, in that order. The last can hold the
+// rows of both [Dot3PauseAdminMode] and [Dot3PauseOperMode]. The result is sorted by
+// port.
 //
 // If ifTypes has rows, only physical ports are returned; if it is empty, every
 // interface is. Missing information gives nil and never an invented value:
@@ -221,8 +232,9 @@ var dot3DuplexStatus = map[int64]bool{2: false, 3: true}
 //   - SpeedMbps is nil unless the link is up and the speed is above 0, because
 //     a port that is down can still report its configured rate.
 //   - Name and Description are nil when absent or empty.
-//   - FullDuplex and FlowControl are nil where the agent does not have the
-//     column. The GS728TPP has both; the GSM7252PS has neither.
+//   - FullDuplex, FlowControl and FlowControlActive are nil where the agent does
+//     not have the column, and FlowControlActive also without a link. The GS728TPP
+//     has all of them; the GSM7252PS has none.
 //   - SpeedConfig is always nil.
 //   - AdminUnknown is set for a port without an ifAdminStatus that is known. If no
 //     port has one, that is an error.
@@ -260,7 +272,11 @@ func ParsePortStatus(admin, oper, speed, names, aliases, ifTypes, duplex, pause 
 	if err != nil {
 		return nil, err
 	}
-	pauseMap, err := IndexIntColumn(pause, Dot3PauseOperMode)
+	pauseSetMap, err := IndexIntColumn(pause, Dot3PauseAdminMode)
+	if err != nil {
+		return nil, err
+	}
+	pauseNowMap, err := IndexIntColumn(pause, Dot3PauseOperMode)
 	if err != nil {
 		return nil, err
 	}
@@ -286,9 +302,9 @@ func ParsePortStatus(admin, oper, speed, names, aliases, ifTypes, duplex, pause 
 		if v, ok := dot3DuplexStatus[duplexMap[p]]; ok {
 			fullDuplex = model.Ptr(v)
 		}
-		var flowControl *bool
-		if mode, ok := pauseMap[p]; ok {
-			flowControl = model.Ptr(mode != 1)
+		var flowActive *bool
+		if linkUp {
+			flowActive = dot3Pause(pauseNowMap[p])
 		}
 		// The raw code, so a caller can tell a link fault (testing, dormant,
 		// lowerLayerDown, ...) from a link that is just down.
@@ -303,8 +319,8 @@ func ParsePortStatus(admin, oper, speed, names, aliases, ifTypes, duplex, pause 
 			SpeedMbps:   speedMbps,
 			Description: description,
 			FullDuplex:  fullDuplex,
-			FlowControl: flowControl,
-			OperStatus:  operStatus,
+			FlowControl: dot3Pause(pauseSetMap[p]), FlowControlActive: flowActive,
+			OperStatus: operStatus,
 		}
 		var mode adminmode.Mode
 		if v, ok := adminMap[p]; ok {

@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -51,8 +52,12 @@ func runProgram(t *testing.T, program, stdin string, argv []string) cliResult {
 	if err := cmd.Run(); err != nil && (!errors.As(err, &exit) || exit.ExitCode() < 0) {
 		t.Fatalf("%s %q: %v\n%s", program, argv, err, stderr.String())
 	}
-	return cliResult{cmd.ProcessState.ExitCode(), stdout.String(), stderr.String()}
+	return cliResult{cmd.ProcessState.ExitCode(), stdout.String(), argumentWarning.ReplaceAllString(stderr.String(), "")}
 }
+
+// argumentWarning is what gngsw says about a secret among its arguments, as every
+// case here has. Python says nothing; the case "secret-in-file" has none.
+var argumentWarning = regexp.MustCompile(`(?m)^warning: other users of this computer may be able to see what is given with .*\n`)
 
 // runPythonCLI calls ngsw's main() in the worker, which saves starting Python
 // each time; TestCLIPrograms runs the installed program.
@@ -262,13 +267,14 @@ func TestCLI(t *testing.T) {
 				gngsw := func(name string, f *fake) contender[cliResult] {
 					return contender[cliResult]{name, f, func() cliResult {
 						res := runProgram(t, goProgram("gngsw"), "", append(argv[:len(argv):len(argv)], cliSelectorFor(t, f, protected)...))
-						res.Stdout = f.anonymous(res.Stdout)
+						res.Stdout = f.withoutOnlyGo(f.anonymous(res.Stdout), false)
+						res.Stderr = withoutGoWarning(res.Stderr)
 						return res
 					}}
 				}
 				second := contender[cliResult]{"Python", f, func() cliResult {
 					res := runPythonCLI(t, w, "", append(argv[:len(argv):len(argv)], cliSelectorFor(t, f, protected)...))
-					res.Stdout = f.anonymous(res.Stdout)
+					res.Stdout = f.withoutOnlyGo(f.anonymous(res.Stdout), true)
 					return res
 				}}
 				if other != f {
@@ -319,6 +325,27 @@ func TestCLI(t *testing.T) {
 	})
 }
 
+// goWarning is the line that gngsw prints above a write, with --yes too, if this
+// switch and backend make the write do more than its name says. Python's CLI has none.
+var goWarning = regexp.MustCompile(`\AWARNING: (over (ssh|telnet) this puts the port in switchport mode general, [^\n]*|unless the port is on already, this also sets its speed to auto\.)\n`)
+
+func withoutGoWarning(stderr string) string { return goWarning.ReplaceAllString(stderr, "") }
+
+func TestWithoutGoWarning(t *testing.T) {
+	const general = "WARNING: over ssh this puts the port in switchport mode general, which can take it out of its other VLANs.\n"
+	for in, want := range map[string]string{
+		general:                    "",
+		general + "error: no\n":    "error: no\n",
+		general + general:          general,
+		"error: no\n" + general:    "error: no\n" + general,
+		"WARNING: something new\n": "WARNING: something new\n",
+	} {
+		if got := withoutGoWarning(in); got != want {
+			t.Errorf("%q becomes %q, want %q", in, got, want)
+		}
+	}
+}
+
 // TestPythonTakesTelnetForSSH holds the reason given by pythonDialsSSH: asked
 // for telnet, on a fake that has nothing else, Python fails to connect over SSH.
 func TestPythonTakesTelnetForSSH(t *testing.T) {
@@ -361,7 +388,7 @@ func TestCLIArguments(t *testing.T) {
 	// What must work, with something to say. The others are refusals, or may be.
 	mustWork := map[string]bool{
 		"models": true, "models-json": true, "json-before-command": true, "identify": true, "identify-json": true,
-		"backend-upper-case": true, "community-asked-for": true, "inventory": true, "inventory-with-a-pin": true,
+		"backend-upper-case": true, "secret-in-file": true, "community-asked-for": true, "inventory": true, "inventory-with-a-pin": true,
 		"events-one-port": true, "events-one-port-json": true,
 		"answer-yes": true, "protected-forced": true, "protected-dry-run": true, "poe-off": true,
 		"help": true, "help-command": true,
@@ -426,6 +453,7 @@ func TestCLIArguments(t *testing.T) {
 		{"no-such-model", "", []string{"ports", "--host", f.host, "--model", "none"}},
 		{"backend-unknown", "", append([]string{"ports", "--host", f.host, "--model", m.Key}, "--backend", "smoke")},
 		{"backend-upper-case", "", []string{"hostname", "--host", f.host, "--model", m.Key, "--community", fakeCommunity, "--backend", "SNMP"}},
+		{"secret-in-file", fakeCommunity + "\n", []string{"hostname", "--host", f.host, "--model", m.Key, "--community-file", "-"}},
 		{"backend-not-on-model", "", []string{"hostname", "--host", f.host, "--model", m.Key, "--community", fakeCommunity, "--backend", "nsdp"}},
 		{"community-asked-for", fakeCommunity + "\n", []string{"hostname", "--host", f.host, "--model", m.Key}},
 		{"community-blank", "\n", []string{"hostname", "--host", f.host, "--model", m.Key}},

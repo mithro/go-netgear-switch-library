@@ -63,7 +63,18 @@ func s3300Iface(port int) string {
 // RenderS3300Ports returns the port page of a gsm7228ps. Ports are named
 // "1/g12" and "1/xg49". errMsg is a refusal to show, or "".
 func RenderS3300Ports(state *State, errMsg string) string {
-	return RenderXEPortsWith(state, errMsg, s3300Iface, s3300PortsCheckbox, "/portsConfiguration.html")
+	return renderXEPorts(state, errMsg, s3300Iface, s3300PortsCheckbox, "/portsConfiguration.html", []xePortColumn{
+		{"1_2_2", "Description ", func(sim *PortSim) string {
+			if sim.Description == nil {
+				return ""
+			}
+			return *sim.Description
+		}},
+		{"1_2_17", "Speed", func(sim *PortSim) string { speed, _ := sim.speedSetting(); return speed }},
+		{"1_2_18", "Duplex Mode", func(sim *PortSim) string { _, duplex := sim.speedSetting(); return duplex }},
+		// The word for flow control turned on is assumed.
+		{"1_2_20", "Flow Control", func(sim *PortSim) string { return enableDisable(sim.FlowControl) }},
+	})
 }
 
 // ApplyS3300Ports applies a form of the port page and returns the refusal

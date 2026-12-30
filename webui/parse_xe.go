@@ -111,11 +111,22 @@ const (
 	xePortPhysStatus = "1_2_9"
 	xePortLink       = "1_2_10"
 	xePortIfindex    = "1_2_13"
+
+	// The GSM7252PS alone has this one, with the speed and the duplex in it.
+	xePortPhysMode = "1_2_8"
+
+	// The S3300 alone has these.
+	s3300PortDescription = "1_2_2"
+	s3300PortSpeed       = "1_2_17"
+	s3300PortDuplex      = "1_2_18"
+	s3300PortFlow        = "1_2_20"
 )
 
 // ParseXEPortStatus parses the gsm7252ps or gsm7228ps port page
 // (portsConfiguration.html). Port is the interface index, as over SNMP.
-// SpeedMbps is the negotiated speed, or nil on a port that is down.
+// SpeedMbps is the negotiated speed, or nil on a port that is down. FullDuplex is
+// nil where the page does not name it, as for "1000 Mbps". The gsm7252ps has no
+// column for the description or for flow control.
 func ParseXEPortStatus(htmlStr string) ([]model.PortStatus, error) {
 	var rows []map[string]string
 	for _, r := range ParseXERows(htmlStr) {
@@ -147,17 +158,27 @@ func ParseXEPortStatus(htmlStr string) ([]model.PortStatus, error) {
 		if name != "" {
 			namePtr = model.Ptr(name)
 		}
-		var speed *int
-		if linkUp {
-			if v, ok := speedTextToMbps(r[xePortPhysStatus]); ok {
-				speed = model.Ptr(v)
-			}
+		var description *string
+		if v := r[s3300PortDescription]; v != "" {
+			description = &v
+		}
+		setting := textSpeedSetting(r[xePortPhysMode])
+		if speed, ok := r[s3300PortSpeed]; ok {
+			setting = columnsSpeedSetting(speed, r[s3300PortDuplex])
 		}
 		status := model.PortStatus{
-			Port:      port,
-			Name:      namePtr,
-			LinkUp:    linkUp,
-			SpeedMbps: speed,
+			Port:        port,
+			Name:        namePtr,
+			LinkUp:      linkUp,
+			Description: description,
+			FlowControl: textFlowControl(r[s3300PortFlow]),
+			SpeedConfig: setting,
+		}
+		if linkUp {
+			if v, ok := speedTextToMbps(r[xePortPhysStatus]); ok {
+				status.SpeedMbps = &v
+			}
+			status.FullDuplex = textDuplex(r[xePortPhysStatus])
 		}
 		adminmode.Set(&status, adminmode.Word(r[xePortAdmin]))
 		out = append(out, status)

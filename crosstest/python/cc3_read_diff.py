@@ -212,6 +212,20 @@ _LAG_VLANS = [4, 5, 6, 10, 20, 41, 90, 99, 121, 141]
 # shows the port's own name there if it has no description. Go's fake shows nothing.
 _KNOWN_PORT_NAME_DIVERGENCE = frozenset({("gs110emx", "http")})
 
+# Models whose ports have flow control off in Go's fake, as the captured page
+# gs105pe_status.html shows, and on in Python's. get_ports over NSDP does not differ,
+# because Python's library does not pass the byte on there.
+_KNOWN_FLOW_CONTROL_DIVERGENCE = frozenset({"gs105pe"})
+
+# model_key -> ports set to "10G Full" in the captures of `show port all`, and so on
+# Go's fake. Python's fake has them on auto. Python reads the setting over the command
+# line only.
+_KNOWN_FORCED_SPEED_DIVERGENCE: dict[str, list[int]] = {
+    "gsm7252ps": [49, 50, 51, 52],
+    "gsm7228ps": [51, 52],
+    "m4300-24x": [21, 22, 23, 24],
+}
+
 
 def _drop_lag_members(vlans: list[dict[str, Any]]) -> list[int]:
     """Take ports 50 and 51 out of every VLAN, and return those that had both."""
@@ -519,7 +533,9 @@ def process_triple(go_sw: Any, ref_sw: Any, backend_str: str, op_name: str, mode
     _KNOWN_STATS_PACKETS_DIVERGENCE. get_mgmt_ip over SNMP strips the fields in
     _KNOWN_MGMT_IP_DIVERGENCE, and get_poe_budget strips consumed_mw for the pairs
     in _KNOWN_POE_CONSUMED_DIVERGENCE. get_vlans drops two ports from Python's rows
-    for the pairs in _KNOWN_LAG_MEMBER_DIVERGENCE.
+    for the pairs in _KNOWN_LAG_MEMBER_DIVERGENCE. nsdp_device strips flow_control for
+    the models in _KNOWN_FLOW_CONTROL_DIVERGENCE, and get_ports over the command line
+    speed_config for the ports in _KNOWN_FORCED_SPEED_DIVERGENCE.
     """
     from netgear_switch.registry import Backend
 
@@ -614,6 +630,29 @@ def process_triple(go_sw: Any, ref_sw: Any, backend_str: str, op_name: str, mode
                 "the difference in _KNOWN_PORT_NAME_DIVERGENCE -- change or remove the entry"
             )
 
+    speed_errors: list[str] = []
+    if op_name == "get_ports" and backend_str == "telnet" and model_key in _KNOWN_FORCED_SPEED_DIVERGENCE:
+        ports = _KNOWN_FORCED_SPEED_DIVERGENCE[model_key]
+        for side, norm, want in (("Go", go_norm, (False, 10000, True)), ("Python", py_norm, (True, None, None))):
+            settings = [row.pop("speed_config") for row in norm if row["port"] in ports]
+            got = {(s["autonegotiate"], s["speed_mbps"], s["full_duplex"]) for s in settings if s}
+            if len(settings) != len(ports) or None in settings or got != {want}:
+                speed_errors.append(
+                    f"the set speed of ports {ports} on {side}'s fake is {settings}, not {want} as in "
+                    "_KNOWN_FORCED_SPEED_DIVERGENCE -- change or remove the entry"
+                )
+        go_norm, py_norm = _normalize(go_norm), _normalize(py_norm)  # ordered by their text
+
+    flow_errors: list[str] = []
+    if op_name == "nsdp_device" and model_key in _KNOWN_FLOW_CONTROL_DIVERGENCE:
+        for side, norm, want in (("Go", go_norm, False), ("Python", py_norm, True)):
+            got = {row.pop("flow_control") for row in norm["port_status"]}
+            if got != {want}:
+                flow_errors.append(
+                    f"flow control on {side}'s fake is {sorted(got)}, not {want} on every port as in "
+                    "_KNOWN_FLOW_CONTROL_DIVERGENCE -- change or remove the entry"
+                )
+
     mgmt_stale_errors: list[str] = []
     if op_name == "get_mgmt_ip":
         for field in sorted(_KNOWN_MGMT_IP_DIVERGENCE.get((model_key, backend_str), ())):
@@ -661,6 +700,12 @@ def process_triple(go_sw: Any, ref_sw: Any, backend_str: str, op_name: str, mode
     elif budget_errors:
         equal = False
         error = "; ".join(budget_errors)
+    elif speed_errors:
+        equal = False
+        error = "; ".join(speed_errors)
+    elif flow_errors:
+        equal = False
+        error = "; ".join(flow_errors)
     elif mgmt_stale_errors:
         equal = False
         error = "; ".join(mgmt_stale_errors)

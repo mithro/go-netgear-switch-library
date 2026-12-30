@@ -92,8 +92,16 @@ def plain(value: Any) -> Any:
 socketserver.BaseServer.serve_forever.__defaults__ = (0.01,)
 
 
+# Ports set to "10G Full" on the captured switches, as on Go's fakes. Python's have
+# them on auto; see _KNOWN_FORCED_SPEED_DIVERGENCE in cc3_read_diff.py.
+FORCED_10G = {"gsm7252ps": range(49, 53), "gsm7228ps": range(51, 53), "m4300-24x": range(21, 25)}
+
+
 def furnish(state: VirtualSwitchState, backend: Backend) -> None:
-    """Add what the Go tests' seedState() adds to Go's, and put one seed right."""
+    """Add what the Go tests' seedState() adds to Go's, and put some seeds right."""
+    for port in FORCED_10G.get(state.model_key, ()):
+        assert state.ports[port].physical_mode == "Auto", "Python's fake has a set speed now"
+        state.ports[port].physical_mode = "10G Full"
     if state.model_key == "gsm7252ps":
         # As on the switch and on Go's fake; cc3_read_diff.py compares the seeds
         # themselves and has the evidence (_KNOWN_LAG_MEMBER_DIVERGENCE).

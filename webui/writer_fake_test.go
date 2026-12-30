@@ -815,8 +815,7 @@ func TestGS110EMXPortWriteRequiresSuccess(t *testing.T) {
 	for _, reply := range []string{"", "FAIL", "<html></html>"} {
 		_, addr := startFace(t, "gs110emx", newState(t, "gs110emx"))
 		w := mustNewWriter(t, textReply{webui.NewHTTPClient(addr, "password", webui.HTTPSpecs["gs110emx"]), reply}, "gs110emx")
-		// Port 3 is on already, so reading it back would find what was asked for.
-		err := w.SetPortEnabled(context.Background(), 3, true, false)
+		err := w.SetPortEnabled(context.Background(), 3, false, false)
 		if !errors.Is(err, model.ErrHTTPUnexpectedPage) || !strings.Contains(err.Error(), "it is not known whether it was applied") {
 			t.Errorf("reply %q: err = %v, want an unrecognised reply", reply, err)
 		}

@@ -120,7 +120,8 @@ func m4300PortFromRow(r map[string]string) (int, bool) {
 
 // ParseM4300PortStatus parses the M4300 port page (portsConfiguration.html).
 // Port is the interface index, as over SNMP, and Name is the interface name,
-// such as "1/0/1". SpeedMbps is nil on a port that is down.
+// such as "1/0/1". SpeedMbps is nil on a port that is down. FullDuplex is nil where
+// the page does not name it, as for "1000 Mbps". The page has no description.
 func ParseM4300PortStatus(htmlStr string) ([]model.PortStatus, error) {
 	var rows []map[string]string
 	for _, r := range ParseCheetahRows(htmlStr) {
@@ -145,17 +146,18 @@ func ParseM4300PortStatus(htmlStr string) ([]model.PortStatus, error) {
 		if v := r["baseinterfaceListing_Interfaces"]; v != "" {
 			name = model.Ptr(v)
 		}
-		var speed *int
+		status := model.PortStatus{
+			Port:        port,
+			Name:        name,
+			LinkUp:      linkUp,
+			FlowControl: textFlowControl(r["baseport_FlowControlMode"]),
+			SpeedConfig: columnsSpeedSetting(r["baseport_PortSpeed"], r["baseport_PortDuplex"]),
+		}
 		if linkUp {
 			if v, ok := speedTextToMbps(r["baseport_PhysicalStatus"]); ok {
-				speed = model.Ptr(v)
+				status.SpeedMbps = &v
 			}
-		}
-		status := model.PortStatus{
-			Port:      port,
-			Name:      name,
-			LinkUp:    linkUp,
-			SpeedMbps: speed,
+			status.FullDuplex = textDuplex(r["baseport_PhysicalStatus"])
 		}
 		adminmode.Set(&status, adminmode.Word(r["baseport_AdminMode"]))
 		out = append(out, status)
