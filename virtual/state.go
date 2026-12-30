@@ -49,33 +49,6 @@ type PortSim struct {
 	TxUcast  *uint64
 	RxErrors *uint64
 	TxErrors *uint64
-	// SwitchportMode is the FASTPATH CLI-only "switchport mode
-	// access|general|trunk" running-config value (slice-07, ported from
-	// Python PortSim.switchport_mode: str = "general", state.py:143), which
-	// gates whether a per-port `vlan participation`/`vlan tagging`/`vlan
-	// pvid` CLI write actually takes effect (see virtual/cliface.go's
-	// general() gate) -- live-proven on an M4300-24X: those commands are
-	// ACCEPTED but INERT while the port is in "switchport mode access".
-	// NOT part of any SNMP/NSDP/HTTP projection: no captured MIB/TLV/web
-	// page exposes it.
-	//
-	// Go has no per-field struct-literal defaults, unlike Python's
-	// dataclass default, and every seed in this package builds its (very
-	// large) port tables via bare struct literals rather than NewPortSim
-	// (see seed.go's own doc comment), so this field's Go zero value ""
-	// deliberately stands in for "not yet explicitly configured over CLI"
-	// on every existing seed, rather than requiring every port literal in
-	// every seed to spell out `SwitchportMode: "general"`. cliface.go's
-	// general() gate treats "" the same as an explicit "general" UNLESS
-	// the model/port has a measured VlanMembershipLockedPorts entry
-	// documenting it as access/trunk instead (e.g. every M4300-24X port,
-	// live-proven -- see that field's own seed.go doc comment): the SAME
-	// underlying live finding, observed over the HTTP VLAN-membership page
-	// there and over the CLI here. Once this face executes an explicit
-	// "switchport mode <mode>" command, this field holds that literal
-	// mode string ("access"/"general"/"trunk") and takes precedence over
-	// both defaults.
-	SwitchportMode string
 	// Description is ifAlias. nil means this port's ifAlias column instance
 	// is entirely absent (never configured) -- never a fabricated "".
 	Description *string
@@ -117,11 +90,11 @@ type PortSim struct {
 	// PhysicalMode is the FASTPATH CLI's "Physical Mode" column raw text --
 	// the port's CONFIGURED speed/duplex, as opposed to Speed/Link above
 	// (the NEGOTIATED rate the "Physical Status" column reports). Kept as
-	// raw device text, like SwitchportMode, so the mock does not re-derive
-	// the cell with the same helper the parser uses. Empty string (the Go
-	// zero value) is treated as "Auto" by the CLI renderer -- "Auto" is
-	// what every real port on every switch captured here reports, so no
-	// seed needs to set this explicitly today.
+	// raw device text so the mock does not re-derive the cell with the same
+	// helper the parser uses. Empty string (the Go zero value) is treated as
+	// "Auto" by the CLI renderer -- "Auto" is what every real port on every
+	// switch captured here reports, so no seed needs to set this explicitly
+	// today.
 	PhysicalMode string
 	// AutonegAdmin/SpeedAdmin/DuplexAdminMode are the GoAhead web UI's own
 	// three-field encoding of the SAME configured speed/duplex PhysicalMode
@@ -187,7 +160,7 @@ func (sim *PortSim) setAdmin(on bool) {
 // ethernetCsmacd). Non-physical rows (LAGs, CPU, VLAN interfaces) must set
 // IfType explicitly after construction.
 func NewPortSim(name string, admin, link bool, speed int) *PortSim {
-	return &PortSim{Name: name, Admin: admin, Link: link, Speed: speed, IfType: 6, SwitchportMode: "general"}
+	return &PortSim{Name: name, Admin: admin, Link: link, Speed: speed, IfType: 6}
 }
 
 // VlanSim is one dot1q VLAN: display name plus egress-member and untagged
@@ -604,19 +577,9 @@ type State struct {
 	UploadedCert  *string
 	ScpCertDeploy *ScpCertDeploySim
 
-	// VlanMembershipPage/VlanMembershipLockedPorts are the FASTPATH "VLAN
-	// Membership" page's state (D-HTTP-F §5.2) -- see VlanMembershipPageSim's
-	// doc comment. VlanMembershipLockedPorts is the PER-PORT set of ports
-	// whose switchport mode (access/trunk) makes this model's firmware
-	// refuse an explicit VLAN-membership apply over HTTP, returning HTTP 200
-	// with err_flag=1 rather than applying -- empty (the default) means
-	// every port on this model accepts the apply. Only m4300-24x's seed
-	// populates this (every port on that live-captured unit is
-	// access/trunk); m4300-16x's ports 1-8 have no switchport mode line at
-	// all, so its seed leaves this empty, letting the apply succeed there --
-	// a deliberate live counter-example pair, not an oversight.
-	VlanMembershipPage        *VlanMembershipPageSim
-	VlanMembershipLockedPorts map[int]bool
+	// VlanMembershipPage is the shape of the FASTPATH "VLAN Membership" page
+	// (D-HTTP-F §5.2) -- see VlanMembershipPageSim's doc comment.
+	VlanMembershipPage *VlanMembershipPageSim
 
 	// FASTPATH vendor switchport state, for a model whose registry entry
 	// says SnmpVlanWrite == model.SNMPVlanWriteFastpathSwitchport (the
@@ -631,6 +594,11 @@ type State struct {
 	// agent (which has a row per interface). Defaults are the LIVE-measured
 	// factory shape of an untouched M4300 port: access VLAN 1, native
 	// VLAN 1, all 4093 VLANs allowed.
+	//
+	// SwitchportMode is the only record of a port's mode, on every model whose
+	// CLI can set one: read it through switchportMode. SNMP reports it, the CLI
+	// ignores VLAN commands because of it, and the M4300 VLAN Membership page
+	// refuses an apply because of it.
 	SwitchportMode         map[int]int
 	SwitchportAccessVlan   map[int]int
 	SwitchportNativeVlan   map[int]int
@@ -732,7 +700,6 @@ func NewState(modelKey string) *State {
 		SaveConfig:                newSaveConfigSim(modelKey),
 		NsdpMac:                   [6]byte{0x28, 0xc6, 0x8e, 0x00, 0x00, 0x01},
 		NsdpPortMirroringSources:  map[int]bool{},
-		VlanMembershipLockedPorts: map[int]bool{},
 		SwitchportMode:            map[int]int{},
 		SwitchportAccessVlan:      map[int]int{},
 		SwitchportNativeVlan:      map[int]int{},
@@ -841,7 +808,6 @@ func (s *State) Snapshot() *State {
 		UploadedCert:              cloneStringPtr(s.UploadedCert),
 		ScpCertDeploy:             cloneScpCertDeploy(s.ScpCertDeploy),
 		VlanMembershipPage:        cloneVlanMembershipPage(s.VlanMembershipPage),
-		VlanMembershipLockedPorts: cloneIntBoolMap(s.VlanMembershipLockedPorts),
 		SwitchportMode:            cloneIntIntMap(s.SwitchportMode),
 		SwitchportAccessVlan:      cloneIntIntMap(s.SwitchportAccessVlan),
 		SwitchportNativeVlan:      cloneIntIntMap(s.SwitchportNativeVlan),
@@ -923,7 +889,6 @@ func (s *State) Restore(snap *State) {
 	s.UploadedCert = snap.UploadedCert
 	s.ScpCertDeploy = snap.ScpCertDeploy
 	s.VlanMembershipPage = snap.VlanMembershipPage
-	s.VlanMembershipLockedPorts = snap.VlanMembershipLockedPorts
 	s.SwitchportMode = snap.SwitchportMode
 	s.SwitchportAccessVlan = snap.SwitchportAccessVlan
 	s.SwitchportNativeVlan = snap.SwitchportNativeVlan
@@ -1486,6 +1451,16 @@ func (s *State) ApplyWrite(oid string, value any) {
 				}
 				s.PDUEgressWrites[vid] = true
 			}
+			// This column is the configured set. A port that is configured but
+			// takes no part (see ConfiguredOnly) stays so; one that the write
+			// leaves out is gone from both.
+			for p := range vl.ConfiguredOnly {
+				if incoming[p] {
+					delete(incoming, p)
+				} else {
+					delete(vl.ConfiguredOnly, p)
+				}
+			}
 			vl.Member = incoming
 		}
 		return
@@ -1527,8 +1502,7 @@ func (s *State) ApplyWrite(oid string, value any) {
 	// (state.py:1314-1364).
 	if isSwitchportModel(s.mustModel()) {
 		if port, ok := columnTail(snmp.FastpathSwitchportMode, oid); ok {
-			s.SwitchportMode[port] = mustInt(oid, value)
-			s.applySwitchport(port)
+			s.setSwitchportMode(port, mustInt(oid, value))
 			return
 		}
 		if port, ok := columnTail(snmp.FastpathSwitchportAccessVlan, oid); ok {
@@ -1583,7 +1557,7 @@ func (s *State) ApplyWrite(oid string, value any) {
 	if vid, ok := columnTail(snmp.Dot1qVlanStaticRowStatus, oid); ok {
 		iv := mustInt(oid, value)
 		if iv == snmp.RowStatusDestroy {
-			delete(s.Vlans, vid)
+			s.deleteVlan(vid)
 		} else if _, exists := s.Vlans[vid]; !exists {
 			// refuseVlanCreationIfUnsupported panics (errInconsistentValue)
 			// on a model whose SNMP agent cannot create a VLAN row (e.g.
@@ -2242,21 +2216,12 @@ func (s *State) ApplyNsdpWrite(tag nsdp.Tag, value []byte) {
 		}
 	case nsdp.TagVLANDestroy:
 		// Write-only action carrying the 2-byte VLAN id (ngadmin
-		// ATTR_VLAN_DESTROY 0x2C00). Destroying a VLAN also drops every port's
-		// PVID that pointed at it back to the default VLAN 1 -- a PVID may not
-		// name a VLAN that no longer exists. Mirrors Python's apply_nsdp_write.
+		// ATTR_VLAN_DESTROY 0x2C00).
 		if len(value) < 2 {
 			return
 		}
 		vid := int(binary.BigEndian.Uint16(value[0:2]))
-		if _, ok := s.Vlans[vid]; ok {
-			delete(s.Vlans, vid)
-			for port, pv := range s.Pvids {
-				if pv == vid {
-					s.Pvids[port] = 1
-				}
-			}
-		}
+		s.deleteVlan(vid)
 	case nsdp.TagPortName:
 		// Per-port operator description (0xB000). value is the port byte + the
 		// UTF-8 name; a bare 1-byte value clears the description (nil, not "").

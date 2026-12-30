@@ -1006,7 +1006,7 @@ func applyGoAheadVLANList(state *State, action string, vlans []goaheadVLANEntry)
 			return vidText, false
 		}
 		if action == "delete" {
-			delete(state.Vlans, vid)
+			state.deleteVlan(vid)
 			continue
 		}
 		name := strings.TrimSpace(v.VLANName)
@@ -2008,7 +2008,7 @@ func (f *HTTPFace) applyVlanConfig(form map[string]string) {
 				continue
 			}
 			if vid, err := strconv.Atoi(val); err == nil {
-				delete(f.state.Vlans, vid)
+				f.state.deleteVlan(vid)
 			}
 		}
 	}

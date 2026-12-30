@@ -59,9 +59,6 @@ func TestNewStateDefaults(t *testing.T) {
 	if st.VlanMembershipPage != nil {
 		t.Error("expected VlanMembershipPage to default nil (no FASTPATH VLAN-membership page geometry unless seeded)")
 	}
-	if st.VlanMembershipLockedPorts == nil || len(st.VlanMembershipLockedPorts) != 0 {
-		t.Error("expected VlanMembershipLockedPorts to default non-nil and empty")
-	}
 }
 
 func TestNewPortSimDefaultIfType(t *testing.T) {
@@ -640,7 +637,7 @@ func buildRichState() *State {
 	st.UploadedCert = &cert
 	st.ScpCertDeploy = &ScpCertDeploySim{Commands: []string{"copy scp://x nvram:sslpem-root"}, Copies: []ScpCopy{{Source: "scp://x", Dest: "nvram:sslpem-root"}}, Saved: true}
 	st.VlanMembershipPage = &VlanMembershipPageSim{Slots: 116, LagSlot: 3, Grid: "gif"}
-	st.VlanMembershipLockedPorts = map[int]bool{5: true}
+	st.SwitchportMode = map[int]int{5: snmp.SwitchportModeAccess}
 	return st
 }
 
@@ -669,7 +666,7 @@ func TestSnapshotIsIndependentDeepCopy(t *testing.T) {
 	st.ScpCertDeploy.Commands[0] = "changed"
 	st.ScpCertDeploy.Saved = false
 	st.VlanMembershipPage.Grid = "png"
-	st.VlanMembershipLockedPorts[6] = true
+	st.SwitchportMode[6] = snmp.SwitchportModeTrunk
 
 	// The snapshot must be completely unaffected by every mutation above.
 	want := buildRichState()

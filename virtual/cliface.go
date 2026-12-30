@@ -52,6 +52,7 @@ import (
 
 	"github.com/mithro/go-netgear-switch-library/fastpath"
 	"github.com/mithro/go-netgear-switch-library/model"
+	"github.com/mithro/go-netgear-switch-library/snmp"
 )
 
 // --- Command regexes (dossier §3.2, quoted verbatim) -----------------------
@@ -146,6 +147,13 @@ const (
 	cliModeInterface = "interface"
 )
 
+// cliSwitchportModes maps the CLI's mode words to the switch's own numbers.
+var cliSwitchportModes = map[string]int{
+	"access":  snmp.SwitchportModeAccess,
+	"trunk":   snmp.SwitchportModeTrunk,
+	"general": snmp.SwitchportModeGeneral,
+}
+
 // Rejection/accept literal text (dossier §3.5). The exact wording is NOT
 // ground truth (no capture of a rejected FASTPATH config command exists);
 // what IS proven, and what the library relies on, is only that a rejected
@@ -235,32 +243,13 @@ func (f *CliFace) portForIface(iface string) (int, bool) {
 }
 
 // general reports whether port HONOURS the per-port VLAN commands
-// (`vlan participation`/`vlan tagging`/`vlan pvid`) -- true in
-// "general"/"trunk" switchport mode; false (accepted-but-INERT) in
-// "access" mode, the live finding this whole file exists to reproduce
-// faithfully (dossier §3.1/§3.6). Precedence:
-//  1. An explicit `switchport mode <mode>` this face already executed
-//     (PortSim.SwitchportMode non-empty) always wins.
-//  2. Otherwise falls back to the MEASURED VlanMembershipLockedPorts
-//     signal (seed.go's own doc comment: "LIVE-PROVEN 2026-07-30 on
-//     10.1.5.13: EVERY port on this switch is switchport mode access or
-//     trunk" for every M4300-24X port) -- the SAME live finding observed
-//     over the HTTP VLAN-membership page there and over the CLI here, so
-//     a locked port defaults to NOT general; an unlocked port (every
-//     other seeded model's default, since VlanMembershipLockedPorts is
-//     empty there) defaults to general -- matching Go's zero-value ""
-//     for SwitchportMode standing in for Python's dataclass default
-//     "general" (see PortSim.SwitchportMode's own doc comment in
-//     state.go for why no seed literal needed to change).
+// (`vlan participation`/`vlan tagging`/`vlan pvid`) -- true only in "general"
+// switchport mode. In "access" mode they are accepted but INERT, the live
+// finding this whole file exists to reproduce faithfully (dossier §3.1/§3.6).
+// That they are inert in "trunk" mode too is an assumption: there membership
+// follows the native and allowed VLANs (see State.applySwitchport).
 func (f *CliFace) general(port int) bool {
-	sim := f.state.Ports[port]
-	if sim == nil {
-		return false
-	}
-	if sim.SwitchportMode != "" {
-		return sim.SwitchportMode == "general" || sim.SwitchportMode == "trunk"
-	}
-	return !f.state.VlanMembershipLockedPorts[port]
+	return f.state.switchportMode(port) == snmp.SwitchportModeGeneral
 }
 
 // hasSwitchportModes reports whether this model's firmware has a
@@ -357,16 +346,7 @@ func (f *CliFace) vlanDBCommand(c string) (string, bool) {
 		if _, exists := f.state.Vlans[vid]; !exists {
 			return cliNoSuchVlan(vid), true
 		}
-		delete(f.state.Vlans, vid)
-		// Device coherence (a deliberate model of real behaviour, not a
-		// transcription): no port can be left with its PVID pointing at
-		// a VLAN that no longer exists, so those ports fall back to
-		// VLAN 1.
-		for port, pvid := range f.state.Pvids {
-			if pvid == vid {
-				f.state.Pvids[port] = 1
-			}
-		}
+		f.state.deleteVlan(vid)
 		return cliAccepted, true
 	}
 	return "", false
@@ -382,7 +362,7 @@ func (f *CliFace) interfaceCommand(c string, port int) (string, bool) {
 		if !f.hasSwitchportModes() {
 			return cliInvalid, true // this image has no switchport-mode concept
 		}
-		f.state.Ports[port].SwitchportMode = m[1]
+		f.state.setSwitchportMode(port, cliSwitchportModes[m[1]])
 		return cliAccepted, true
 	}
 	if cliPoeResetRE.MatchString(c) {
@@ -417,24 +397,20 @@ func (f *CliFace) interfaceCommand(c string, port int) (string, bool) {
 	if m := cliParticipationRE.FindStringSubmatch(c); m != nil {
 		include := m[1] == "include"
 		vid, _ := strconv.Atoi(m[2])
-		vsim, exists := f.state.Vlans[vid]
-		if !exists {
+		if _, exists := f.state.Vlans[vid]; !exists {
 			return cliNoSuchVlan(vid), true
 		}
 		// ACCEPTED-BUT-INERT in access mode -- the live-proven behaviour.
 		if !f.general(port) {
 			return cliAccepted, true
 		}
+		// A newly included port is UNTAGGED until "vlan tagging" says
+		// otherwise (that is why the writer always sends one of the two).
+		mode := model.VlanExcluded
 		if include {
-			vsim.Member[port] = true
-			// A newly included port is UNTAGGED until "vlan tagging"
-			// says otherwise (that is why the writer always sends one
-			// of the two).
-			vsim.Untagged[port] = true
-		} else {
-			delete(vsim.Member, port)
-			delete(vsim.Untagged, port)
+			mode = model.VlanUntagged
 		}
+		f.state.setPortVlan(vid, port, mode)
 		return cliAccepted, true
 	}
 	if m := cliTaggingRE.FindStringSubmatch(c); m != nil {
@@ -447,11 +423,14 @@ func (f *CliFace) interfaceCommand(c string, port int) (string, bool) {
 		if !f.general(port) {
 			return cliAccepted, true // accepted-but-inert, as above
 		}
-		if tagged {
-			delete(vsim.Untagged, port)
-		} else {
-			vsim.Untagged[port] = true
+		if !vsim.Member[port] {
+			return cliAccepted, true // nothing to tag; the switch may remember it, not modelled
 		}
+		mode := model.VlanUntagged
+		if tagged {
+			mode = model.VlanTagged
+		}
+		f.state.setPortVlan(vid, port, mode)
 		return cliAccepted, true
 	}
 	if m := cliPvidRE.FindStringSubmatch(c); m != nil {

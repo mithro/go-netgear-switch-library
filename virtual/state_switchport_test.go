@@ -1,0 +1,125 @@
+package virtual
+
+import (
+	"context"
+	"slices"
+	"testing"
+
+	"github.com/mithro/go-netgear-switch-library/snmp"
+)
+
+func cliRun(t *testing.T, face *CliFace, commands ...string) {
+	t.Helper()
+	for _, c := range commands {
+		if out, err := face.Run(context.Background(), c); err != nil || out != "" {
+			t.Fatalf("%q = %q, %v; want it accepted", c, out, err)
+		}
+	}
+}
+
+// A mode set over the CLI is the one SNMP reads, and the reverse.
+func TestSwitchportModeIsOneSettingForSNMPAndCLI(t *testing.T) {
+	st := SeedM4300_24X()
+	face, _ := newTestCliFace(t, "m4300-24x", st)
+	const port, vid = 3, 90
+	column, _ := oidToInts(snmp.FastpathSwitchportMode + ".3")
+	view := NewMibView(st)
+
+	cliRun(t, face, "configure", "interface 1/0/3", "switchport mode general", "end")
+	if got, _ := view.Get(column); got.Value != "3" {
+		t.Errorf("SNMP reads mode %q after the CLI set general, want 3", got.Value)
+	}
+
+	cliRun(t, face, "configure", "interface 1/0/3", "vlan participation include 90", "end")
+	if !st.Vlans[vid].Member[port] {
+		t.Fatal("general mode ignored vlan participation")
+	}
+	// An SNMP write to the port works the membership out again.
+	view.ApplyWrite(snmp.FastpathSwitchportMode+".3", snmp.SwitchportModeGeneral)
+	if !st.Vlans[vid].Member[port] {
+		t.Error("an SNMP write undid the membership set over the CLI")
+	}
+
+	view.ApplyWrite(snmp.FastpathSwitchportMode+".3", snmp.SwitchportModeAccess)
+	cliRun(t, face, "configure", "interface 1/0/3", "vlan participation include 90", "end")
+	if st.Vlans[vid].Member[port] {
+		t.Error("the CLI changed the VLANs of a port that SNMP put into access mode")
+	}
+}
+
+// VLAN 1 of the GSM7252PS has ports 50 and 51 configured but not taking part.
+// Changing another port leaves that alone, and taking 50 out does so everywhere.
+func TestConfiguredOnlyPortsOverSNMPAndCLI(t *testing.T) {
+	configured := func(st *State) []int { return sortedIntKeys(st.Vlans[1].ConfiguredOnly) }
+	for _, tt := range []struct {
+		name   string
+		remove func(t *testing.T, st *State, port int)
+	}{
+		{"snmp", func(_ *testing.T, st *State, port int) {
+			ports := st.Vlans[1].Configured()
+			delete(ports, port)
+			raw := snmp.EncodePortBitmap(sortedIntKeys(ports), 128)
+			st.ApplyWrite(snmp.Dot1qVlanStaticEgress+".1", raw)
+		}},
+		{"cli", func(t *testing.T, st *State, port int) {
+			face, _ := newTestCliFace(t, "gsm7252ps", st)
+			cliRun(t, face, "configure", "interface "+st.Ports[port].Name, "vlan participation exclude 1", "end")
+		}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			st := SeedGSM7252PS()
+			tt.remove(t, st, 6)
+			if got := configured(st); st.Vlans[1].Member[6] || !slices.Equal(got, []int{50, 51}) {
+				t.Errorf("after removing port 6: member %v, configured only %v; want false and 50, 51", st.Vlans[1].Member[6], got)
+			}
+			tt.remove(t, st, 50)
+			if got := configured(st); st.Vlans[1].Configured()[50] || !slices.Equal(got, []int{51}) {
+				t.Errorf("after removing port 50: configured only %v, want 51", got)
+			}
+		})
+	}
+}
+
+func TestDeleteVlanLeavesNothingPointingAtIt(t *testing.T) {
+	for key, seed := range map[string]func() *State{"gsm7252ps": SeedGSM7252PS, "m4300-24x": SeedM4300_24X} {
+		st := seed()
+		const vid = 5
+		if !slices.Contains(pvidValues(st), vid) {
+			t.Fatalf("%s: no port has PVID %d", key, vid)
+		}
+		st.ApplyWrite(snmp.Dot1qVlanStaticRowStatus+".5", snmp.RowStatusDestroy)
+		if _, exists := st.Vlans[vid]; exists || slices.Contains(pvidValues(st), vid) {
+			t.Errorf("%s: VLAN %d is still there or still a PVID", key, vid)
+		}
+		if key == "m4300-24x" && (st.SwitchportAccessVlan[3] != 1 || !st.Vlans[1].Untagged[3]) {
+			t.Errorf("%s: port 3 did not fall back to VLAN 1", key)
+		}
+	}
+}
+
+func pvidValues(st *State) []int {
+	var out []int
+	for _, v := range st.Pvids {
+		out = append(out, v)
+	}
+	return out
+}
+
+// The measured modes and the measured membership agree, so working a port's
+// membership out again, for whatever reason, changes nothing.
+func TestSwitchportSeedsAreSettled(t *testing.T) {
+	for key, seed := range map[string]func() *State{"m4300-16x": SeedM4300_16X, "m4300-24x": SeedM4300_24X} {
+		st, want := seed(), seed()
+		for port := range st.SwitchportMode {
+			st.setSwitchportMode(port, st.switchportMode(port))
+		}
+		for vid, v := range want.Vlans {
+			for port := range want.Ports {
+				got := st.Vlans[vid]
+				if got.Member[port] != v.Member[port] || got.Member[port] && got.Untagged[port] != v.Untagged[port] {
+					t.Errorf("%s VLAN %d port %d: membership changed", key, vid, port)
+				}
+			}
+		}
+	}
+}

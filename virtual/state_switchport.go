@@ -75,7 +75,7 @@ func vlansInBitmap(bitmap []byte) map[int]bool {
 // read VLAN 1 and column 8 read empty on EVERY port of both M4300 SKUs).
 func (s *State) switchportDefaults(port int) {
 	if _, ok := s.SwitchportMode[port]; !ok {
-		s.SwitchportMode[port] = snmp.SwitchportModeAccess
+		s.SwitchportMode[port] = s.switchportMode(port)
 	}
 	if _, ok := s.SwitchportAccessVlan[port]; !ok {
 		s.SwitchportAccessVlan[port] = 1
@@ -92,6 +92,92 @@ func (s *State) switchportDefaults(port int) {
 	}
 	if _, ok := s.SwitchportGeneralTagged[port]; !ok {
 		s.SwitchportGeneralTagged[port] = map[int]bool{}
+	}
+}
+
+// switchportMode is port's switchport mode. A model without the vendor table
+// that can still set a mode over its CLI (the S3300) starts in general: that is
+// an assumption, as its running-config was not read for one.
+func (s *State) switchportMode(port int) int {
+	if mode, ok := s.SwitchportMode[port]; ok {
+		return mode
+	}
+	if isSwitchportModel(s.mustModel()) {
+		return snmp.SwitchportModeAccess
+	}
+	return snmp.SwitchportModeGeneral
+}
+
+// setSwitchportMode changes port's mode, with what follows from it on a model
+// whose membership the mode owns: measured over SNMP (see applySwitchport), and
+// assumed to be the same when the CLI changes the mode.
+func (s *State) setSwitchportMode(port, mode int) {
+	s.SwitchportMode[port] = mode
+	if isSwitchportModel(s.mustModel()) {
+		s.applySwitchport(port)
+	}
+}
+
+// setPortVlan puts port into an existing VLAN or takes it out, for a protocol
+// that names one port and one VLAN. On a model with the vendor switchport table
+// the port must be in general mode, and its general-mode lists are what
+// changes: were only VlanSim changed, SNMP would still show the old lists, and
+// the next write to the port would bring the old membership back.
+func (s *State) setPortVlan(vid, port int, mode model.VlanMode) {
+	if isSwitchportModel(s.mustModel()) {
+		s.switchportDefaults(port)
+		delete(s.SwitchportGeneralUntagged[port], vid)
+		delete(s.SwitchportGeneralTagged[port], vid)
+		switch mode {
+		case model.VlanUntagged:
+			s.SwitchportGeneralUntagged[port][vid] = true
+		case model.VlanTagged:
+			s.SwitchportGeneralTagged[port][vid] = true
+		}
+		s.applySwitchport(port)
+		return
+	}
+	vsim := s.Vlans[vid]
+	delete(vsim.ConfiguredOnly, port)
+	switch mode {
+	case model.VlanExcluded:
+		// The untagged bit stays: the real GSM7252PS has it set for many ports
+		// that are not members (see SeedGSM7252PS).
+		delete(vsim.Member, port)
+	case model.VlanTagged:
+		vsim.Member[port] = true
+		delete(vsim.Untagged, port)
+	case model.VlanUntagged:
+		vsim.Member[port] = true
+		vsim.Untagged[port] = true
+	}
+}
+
+// deleteVlan removes a VLAN and every setting that names it, whichever protocol
+// asked. Ports that used it fall back to VLAN 1. That is an assumption: no
+// capture shows a switch deleting a VLAN that is still some port's PVID.
+func (s *State) deleteVlan(vid int) {
+	if _, exists := s.Vlans[vid]; !exists {
+		return
+	}
+	delete(s.Vlans, vid)
+	for port, pvid := range s.Pvids {
+		if pvid == vid {
+			s.Pvids[port] = 1
+		}
+	}
+	for port := range s.SwitchportMode {
+		if s.SwitchportAccessVlan[port] == vid {
+			s.SwitchportAccessVlan[port] = 1
+		}
+		if s.SwitchportNativeVlan[port] == vid {
+			s.SwitchportNativeVlan[port] = 1
+		}
+		delete(s.SwitchportGeneralUntagged[port], vid)
+		delete(s.SwitchportGeneralTagged[port], vid)
+		if isSwitchportModel(s.mustModel()) {
+			s.applySwitchport(port)
+		}
 	}
 }
 

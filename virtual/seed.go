@@ -955,11 +955,8 @@ func SeedM4300_24X() *State {
 	// err_flag=1 and err_msg="Unable to set VLAN membership for VLAN
 	// ( 4004 )". The sibling M4300-16X (10.1.5.20) leaves ports 1-8 with no
 	// switchport-mode line at all and the SAME apply succeeds there -- so
-	// this is per-port configuration, not a per-model capability, and the
-	// mock models it per-port too.
-	s.VlanMembershipLockedPorts = portSetFromSlice([]int{
-		1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24,
-	})
+	// this is per-port configuration, not a per-model capability. The modes are
+	// in switchportSeedM4300_24X.
 
 	// MEASURED 2026-08-02 on 10.1.5.13: `show logging` reports "Syslog
 	// Logging : enabled" and local port 514, and `show logging hosts` one
@@ -1125,10 +1122,6 @@ func SeedM4300_16X() *State {
 	s.VlanMembershipPage = &VlanMembershipPageSim{
 		Slots: 144, LagSlot: 13, Grid: "png", TrailingComma: true, CSRF: true, Escape: true,
 	}
-	// VlanMembershipLockedPorts stays empty (this SKU's ports 1-8 carry no
-	// switchport-mode line -- see SeedM4300_24X's doc comment for the
-	// live-proven per-port counter-example this pairs with).
-
 	// s.Syslog stays at NewState's default (AdminMode 2/disabled, LocalPort
 	// 514, no collectors): unlike SeedGSM7252PS/SeedM4300_24X/SeedGSM7228PS,
 	// Python's seed_m4300_16x never sets syslog= at all -- this SKU's
