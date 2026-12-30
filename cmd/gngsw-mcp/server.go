@@ -5,9 +5,8 @@
 // src/netgear_switch/mcp/server.py (the normative source; that repo is
 // read-only from here). Any discrepancy between this package and the
 // pinned Python source is a bug in this package, UNLESS explicitly called
-// out in a comment as a deliberate deviation (see get_device's own doc
-// comment in read.go for the one case where this package knowingly
-// improves on a genuine bug in the pinned reference).
+// out in a comment as a deliberate deviation. test/crosslang compares the two
+// servers' tools, schemas and results.
 //
 // server.go holds the package's shared scaffolding: EnvFunc (the
 // injectable environment lookup every other file threads through, mirroring
@@ -71,7 +70,7 @@ type selectorFields struct {
 // upload_certificate/upload_certificate_scp, which deliberately omit it (see
 // write.go's own doc comment on those two).
 type backendField struct {
-	Backend string `json:"backend,omitempty" jsonschema:"pin the protocol used: snmp|nsdp|http|ssh|telnet|console; omit to use the model's default backend"`
+	Backend *string `json:"backend,omitempty" jsonschema:"pin the protocol used: snmp|nsdp|http|ssh|telnet|console; omit to use the model's default backend"`
 }
 
 // backendDoc is appended to every one of the 15 generically-registered read
@@ -99,19 +98,20 @@ var backendNames = map[string]model.Backend{
 }
 
 // parseBackendName converts a tool's `backend` string into a *model.Backend
-// (nil for "", meaning "use the model's default"), mirroring server.py's
+// (nil for nil, meaning "use the model's default"; an empty name is an
+// unrecognised one), mirroring server.py's
 // `_as_backend` exactly: an unrecognised name is rejected LOUDLY (wrapping
 // model.ErrConfig) rather than silently falling back to the default backend
 // -- principle 1, "never let a caller believe they pinned a protocol when
 // they did not". Case-insensitive (name is lower-cased before lookup),
 // matching Python's `name.upper()` fold.
-func parseBackendName(name string) (*model.Backend, error) {
-	if name == "" {
+func parseBackendName(name *string) (*model.Backend, error) {
+	if name == nil {
 		return nil, nil
 	}
-	b, ok := backendNames[strings.ToLower(name)]
+	b, ok := backendNames[strings.ToLower(*name)]
 	if !ok {
-		return nil, fmt.Errorf("unknown backend %q; expected one of: snmp, nsdp, http, ssh, telnet, console: %w", name, model.ErrConfig)
+		return nil, fmt.Errorf("unknown backend %q; expected one of: snmp, nsdp, http, ssh, telnet, console: %w", *name, model.ErrConfig)
 	}
 	return &b, nil
 }

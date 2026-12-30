@@ -37,7 +37,7 @@ type inventoryEntry struct {
 // `build_server` registering both unconditionally before the
 // writes_enabled(env) check.
 func registerMetaTools(s *mcp.Server, env EnvFunc) {
-	mcp.AddTool(s, &mcp.Tool{
+	addTool(s, &mcp.Tool{
 		Name:        "list_switches",
 		Description: "List the named switches in the TOML inventory.",
 	}, func(_ context.Context, _ *mcp.CallToolRequest, in listSwitchesIn) (*mcp.CallToolResult, any, error) {
@@ -48,7 +48,7 @@ func registerMetaTools(s *mcp.Server, env EnvFunc) {
 		return jsonResult(entries)
 	})
 
-	mcp.AddTool(s, &mcp.Tool{
+	addTool(s, &mcp.Tool{
 		Name:        "identify",
 		Description: "Detect a switch's actual model over SNMP, from its sysDescr and sysObjectID, whatever model was given.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in identifyIn) (*mcp.CallToolResult, any, error) {

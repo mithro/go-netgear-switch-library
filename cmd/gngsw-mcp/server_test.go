@@ -95,7 +95,7 @@ func TestParseBackendName(t *testing.T) {
 		want    *model.Backend
 		wantErr bool
 	}{
-		{"", nil, false},
+		{"", nil, true},
 		{"snmp", backendPtr(model.BackendSNMP), false},
 		{"NSDP", backendPtr(model.BackendNSDP), false},
 		{"Http", backendPtr(model.BackendHTTP), false},
@@ -106,7 +106,7 @@ func TestParseBackendName(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			got, err := parseBackendName(c.name)
+			got, err := parseBackendName(&c.name)
 			if c.wantErr {
 				if err == nil {
 					t.Fatalf("parseBackendName(%q) error = nil, want an error", c.name)
@@ -120,6 +120,12 @@ func TestParseBackendName(t *testing.T) {
 				t.Errorf("parseBackendName(%q) = %v, want %v", c.name, got, c.want)
 			}
 		})
+	}
+}
+
+func TestParseBackendName_NilIsTheDefault(t *testing.T) {
+	if got, err := parseBackendName(nil); got != nil || err != nil {
+		t.Errorf("parseBackendName(nil) = %v, %v, want nil, nil", got, err)
 	}
 }
 
