@@ -51,9 +51,9 @@ func uploadPair(t *testing.T) (certPEM, keyPEM string) { return newPair(t, 2048,
 
 func shortWait(t *testing.T) {
 	t.Helper()
-	wait, poll := certificateWait, certificatePoll
-	certificateWait, certificatePoll = time.Second, 10*time.Millisecond // a look has to fit in
-	t.Cleanup(func() { certificateWait, certificatePoll = wait, poll })
+	wait, poll, first := certificateWait, certificatePoll, certificateFirstLook
+	certificateWait, certificatePoll = time.Second, 10*time.Millisecond
+	t.Cleanup(func() { certificateWait, certificatePoll, certificateFirstLook = wait, poll, first })
 }
 
 func TestCheckCertificate(t *testing.T) {
@@ -478,7 +478,7 @@ func TestConfirmCertificateWaits(t *testing.T) {
 	}
 
 	// A look that takes too long is cut off, and what the one before saw is kept.
-	certificateWait = 100 * time.Millisecond
+	certificateWait, certificateFirstLook = 100*time.Millisecond, 100*time.Millisecond
 	hang := func(ctx context.Context) (model.PresentedCertificate, error) {
 		select {
 		case <-ctx.Done():
@@ -502,6 +502,35 @@ func TestConfirmCertificateWaits(t *testing.T) {
 	if err := sw.confirmCertificate(t.Context(), "sent", want, nil); !errors.Is(err, ErrCertificateNotInUse) || !strings.Contains(err.Error(), "192.0.2.1:443 presents another one") {
 		t.Errorf("silent at the second look: %v", err)
 	}
+	// The connection's time limit is the same, but may be noticed before ctx ends.
+	first = true
+	sw.readCertificate = func(ctx context.Context) (model.PresentedCertificate, error) {
+		if first {
+			first = false
+			return model.PresentedCertificate{SHA256: "old", KeyProven: true}, nil
+		}
+		until, _ := ctx.Deadline()
+		for time.Now().Before(until) { // without waiting for ctx
+		}
+		return model.PresentedCertificate{}, fmt.Errorf("%w: i/o timeout", model.ErrCouldNotRead)
+	}
+	if err := sw.confirmCertificate(t.Context(), "sent", want, nil); !errors.Is(err, ErrCertificateNotInUse) {
+		t.Errorf("timeout at the second look: %v", err)
+	}
+	// Except for the first look in the other tests, which a slow machine may need.
+	certificateWait, certificateFirstLook = time.Millisecond, 15*time.Second
+	sw.readCertificate = func(ctx context.Context) (model.PresentedCertificate, error) {
+		select {
+		case <-ctx.Done():
+			return model.PresentedCertificate{}, model.ErrCouldNotRead
+		case <-time.After(50 * time.Millisecond):
+		}
+		return model.PresentedCertificate{SHA256: "old", KeyProven: true}, nil
+	}
+	if err := sw.confirmCertificate(t.Context(), "sent", want, nil); !errors.Is(err, ErrCertificateNotInUse) {
+		t.Errorf("a slow first look: %v", err)
+	}
+	certificateWait, certificateFirstLook = 100*time.Millisecond, 100*time.Millisecond
 	sw.readCertificate = func(context.Context) (model.PresentedCertificate, error) {
 		return model.PresentedCertificate{SHA256: "ca", ChainSHA256: []string{presented.Fingerprint(want.Raw)}, KeyProven: true}, nil
 	}

@@ -122,16 +122,25 @@ func badCertificate(format string, args ...any) error {
 // measured how long a web server takes to restart.
 var certificateWait, certificatePoll = 15 * time.Second, time.Second
 
+// certificateFirstLook is what the first look gets if certificateWait is shorter, as in
+// tests, where a slow machine must not decide the result.
+var certificateFirstLook = 15 * time.Second
+
 // confirmCertificate waits until the switch presents want, or if that is nil any
 // certificate but the one it presented before. before is nil if that is not known.
 // done says what the switch has already accepted.
 func (s *Switch) confirmCertificate(ctx context.Context, done string, want *x509.Certificate, before *model.PresentedCertificate) error {
-	deadline := time.Now().Add(certificateWait)
+	start := time.Now()
+	deadline := start.Add(certificateWait)
+	lookUntil := start.Add(max(certificateWait, certificateFirstLook))
 	var wrong error
 	for {
-		look, cancel := context.WithDeadline(ctx, deadline)
+		until := lookUntil
+		lookUntil = deadline
+		look, cancel := context.WithDeadline(ctx, until)
 		got, err := s.presentedCertificate(look)
-		cutShort := err != nil && ctx.Err() == nil && look.Err() != nil
+		// The connection's own time limit can run out just before look ends.
+		cutShort := err != nil && ctx.Err() == nil && !time.Now().Before(until)
 		cancel()
 		switch {
 		case cutShort && wrong != nil: // the look before says more
