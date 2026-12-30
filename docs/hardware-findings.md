@@ -318,6 +318,8 @@ speak TLS 1.0 or only SSL 3, which this library does not have. Known so far:
 - HTTPS is on port 443 of the GSM7252PS and M4300-24X, measured, and on that of the
   S3300 and GS728TPP according to their manuals. The M4300-16X has it on 49152.
 - That a switch makes a certificate with 1024 bits for itself is from the manuals.
+- SSH 1 is not supported. A server that says "SSH-1.5" and then waits looks like one
+  that does not answer: `ssh-host-key` ends after 20 s with "the time ran out".
 
 ## POE-1 (2026-12-30): what is not known about PoE
 The fields come from saved pages, command output and SNMP walks; no code here has

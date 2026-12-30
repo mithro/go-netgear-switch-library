@@ -180,15 +180,57 @@ func TestCertificateNamesArePrintable(t *testing.T) {
 	}
 }
 
-// Somebody can show a certificate copied from the switch.
+// Somebody can show a certificate copied from the switch. With RSA key exchange, which
+// old switches may use, it is the server that then ends the handshake.
 func TestCertificateWithoutItsKey(t *testing.T) {
-	cert := newCertificate(t, 2048, nil)
-	cert.PrivateKey = newCertificate(t, 2048, nil).PrivateKey
-	for _, version := range []uint16{tls.VersionTLS12, tls.VersionTLS13} {
-		address, _ := tlsServer(t, &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: version, MaxVersion: version})
-		got, err := Certificate(t.Context(), address)
-		if err != nil || got.KeyProven || len(got.Warnings) == 0 || !strings.Contains(got.Warnings[0], "did not prove") || got.SHA256 == "" {
-			t.Errorf("%s: %+v, %v; want the certificate, not proven", tls.VersionName(version), got, err)
+	honest := newCertificate(t, 2048, nil)
+	copied := honest
+	copied.PrivateKey = newCertificate(t, 2048, nil).PrivateKey
+	for _, tt := range []struct {
+		version, cipher uint16
+	}{
+		{tls.VersionTLS10, tls.TLS_RSA_WITH_AES_128_CBC_SHA},
+		{tls.VersionTLS12, tls.TLS_RSA_WITH_AES_128_CBC_SHA},
+		{tls.VersionTLS12, tls.TLS_RSA_WITH_AES_128_GCM_SHA256},
+		{tls.VersionTLS10, tls.TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA},
+		{tls.VersionTLS12, tls.TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256},
+		{tls.VersionTLS13, 0}, // it has its own ciphers
+	} {
+		name := tls.VersionName(tt.version) + " " + tls.CipherSuiteName(tt.cipher)
+		for _, cert := range []tls.Certificate{honest, copied} {
+			address := listen(t, func(conn net.Conn) {
+				_ = tls.Server(conn, &tls.Config{ //nolint:gosec // on purpose
+					Certificates: []tls.Certificate{cert}, MinVersion: tt.version, MaxVersion: tt.version, CipherSuites: []uint16{tt.cipher},
+				}).Handshake()
+			})
+			got, err := Certificate(t.Context(), address)
+			text := strings.Join(got.Warnings, "\n")
+			isHonest := cert.PrivateKey == honest.PrivateKey
+			if err != nil || got.SHA256 != Fingerprint(honest.Certificate[0]) || got.KeyProven != isHonest ||
+				strings.Contains(text, "the server did not prove") == isHonest || strings.Contains(text, "the connection ended") {
+				t.Errorf("%s, honest %v: proven %v, %v, warnings:\n%s", name, isHonest, got.KeyProven, err, text)
+			}
+		}
+	}
+}
+
+func TestWhyNotProven(t *testing.T) {
+	for _, tt := range []struct {
+		op, alert string
+		suspect   bool
+	}{
+		{"remote error", "tls: bad record MAC", true},
+		{"remote error", "tls: decryption failed", true},
+		{"remote error", "tls: error decrypting message", true},
+		{"local error", "tls: bad record MAC", true}, // it answered with garbage
+		{"remote error", "tls: handshake failure", false},
+		{"remote error", "tls: bad certificate", false}, // it wants one from the client
+		{"remote error", "tls: internal error", false},
+		{"read", "connection reset by peer", false},
+	} {
+		got := whyNotProven(&net.OpError{Op: tt.op, Err: errors.New(tt.alert)}, "RSA", 2048)
+		if strings.Contains(got, "did not prove") != tt.suspect || strings.Contains(got, "the connection ended") == tt.suspect {
+			t.Errorf("%s, %s: %q", tt.op, tt.alert, got)
 		}
 	}
 }
@@ -345,15 +387,13 @@ func TestLongAnswersAreCut(t *testing.T) {
 	}
 }
 
-// An SSH server's list of algorithms ends up in the error.
-func TestHostileSSHServerCannotWriteToTheTerminal(t *testing.T) {
-	list := func(text string) []byte {
-		return append(binary.BigEndian.AppendUint32(nil, uint32(len(text))), text...)
-	} //nolint:gosec // short
-	address := listen(t, func(conn net.Conn) {
+// sshOffering is an SSH server that offers text as every list of algorithms.
+func sshOffering(t *testing.T, text string) (address string) {
+	t.Helper()
+	return listen(t, func(conn net.Conn) {
 		body := append([]byte{20}, make([]byte, 16)...)
 		for range 10 {
-			body = append(body, list("\x1b[2Jevil\r\n"+strings.Repeat("x", 2000))...)
+			body = append(binary.BigEndian.AppendUint32(body, uint32(len(text))), text...) //nolint:gosec // short
 		}
 		body = append(body, 0, 0, 0, 0, 0)
 		padding := 16 - (len(body)+5)%8
@@ -362,13 +402,23 @@ func TestHostileSSHServerCannotWriteToTheTerminal(t *testing.T) {
 		_, _ = conn.Write(append([]byte("SSH-2.0-x\r\n"), packet...))
 		_, _ = io.Copy(io.Discard, conn)
 	})
-	_, err := HostKey(t.Context(), address)
+}
+
+// An SSH server's list of algorithms ends up in the error.
+func TestHostileSSHServerCannotWriteToTheTerminal(t *testing.T) {
+	_, err := HostKey(t.Context(), sshOffering(t, "\x1b[2Jevil\r\n"+strings.Repeat("x", 2000)))
 	if !errors.Is(err, model.ErrCouldNotRead) || !strings.Contains(err.Error(), "?[2Jevil") || strings.ContainsAny(err.Error(), "\x1b\r\n") || len(err.Error()) > 900 {
 		t.Errorf("%d characters: %q", len(err.Error()), err)
 	}
 	var negotiation *ssh.AlgorithmNegotiationError
 	if !errors.As(err, &negotiation) {
 		t.Errorf("%T is not wrapped", negotiation)
+	}
+}
+
+func TestSSHServerWithoutAlgorithms(t *testing.T) {
+	if _, err := HostKey(t.Context(), sshOffering(t, "")); !errors.Is(err, model.ErrCouldNotRead) || !strings.Contains(err.Error(), "but only an empty list:") {
+		t.Errorf("%v", err)
 	}
 }
 
