@@ -70,9 +70,6 @@ func poeRows(text string) ([]poe.Row, error) {
 	other, otherErr := poeColumns(names, poeOtherColumns)
 	var out []poe.Row
 	for _, cells := range iterTableRows(text, "") {
-		if len(cells) < len(names) {
-			continue
-		}
 		port, ok := physPort(strings.TrimSpace(cells[state[poeIntfHdr]]))
 		if !ok {
 			continue

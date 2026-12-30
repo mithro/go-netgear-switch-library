@@ -437,6 +437,8 @@ open).
    power, so a value it does not understand, or a port the switch leaves out,
    fails the write or its verification. Over SNMP neither reads the
    configuration for a write, but Python reads the power of every port.
+   Over the command line, a status that Go does not know does not confirm that
+   PoE was turned on (`fastpath/writer.go` SetPoE); Python takes it for on.
 3. **The fake has one budget** (`virtual.State.PoeBudget`), shown over every
    protocol. Python's keeps one for SNMP and one for the web UI and command line,
    each with the numbers of its own capture, so three consumed powers differ:

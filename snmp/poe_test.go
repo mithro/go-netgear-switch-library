@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -379,8 +380,14 @@ func TestAWriteReadsOnlyTheStateOfItsPort(t *testing.T) {
 	if status, err := w.poeStatus(context.Background(), 2); err == nil {
 		t.Errorf("port 2 = %+v, want an error", status)
 	}
-	if status, err := w.poeStatus(context.Background(), 99); status != nil || err != nil {
-		t.Errorf("a port that is not there = %+v, %v", status, err)
+	// Port 5 is not there, while 15, 25, 35 and 45 are.
+	for _, column := range []string{PethPsePortAdmin, PethPsePortDetect} {
+		tables[column] = slices.DeleteFunc(tables[column], func(row Row) bool { return strings.HasSuffix(row.OID, ".5") })
+	}
+	for _, port := range []int{5, 99} {
+		if status, err := w.poeStatus(context.Background(), port); status != nil || err != nil {
+			t.Errorf("port %d, which is not there = %+v, %v", port, status, err)
+		}
 	}
 }
 

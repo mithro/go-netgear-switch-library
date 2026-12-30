@@ -740,7 +740,8 @@ func (w *Writer) portStatus(ctx context.Context, port int) (*model.PortStatus, e
 // SetPoE turns PoE on port on or off. Turning it off on a protected port needs
 // force; turning it on does not. The reported state follows the command with a
 // delay, so the method polls every 2 seconds, for up to 60 seconds when turning
-// on and 30 when turning off. A cancelled ctx ends the wait.
+// on and 30 when turning off. A cancelled ctx ends the wait. A status that this
+// library does not know does not confirm the change.
 //
 // On a model without PoE ports (m4300-24x) the error wraps
 // [model.ErrUnsupportedCapability] and nothing is sent.
@@ -774,7 +775,8 @@ func (w *Writer) SetPoE(ctx context.Context, port int, on bool, force bool) erro
 		if err != nil {
 			return err
 		}
-		if after != nil && after.AdminEnabled == on {
+		// A status that is not known reads as on, but does not confirm it.
+		if after != nil && after.AdminEnabled == on && after.Detect != model.PoEDetectUnknown {
 			return nil
 		}
 		if !w.clock().Before(deadline) {

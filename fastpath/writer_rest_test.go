@@ -248,6 +248,23 @@ func TestWriterSetPoEPollsMultipleRoundsBeforeSatisfied(t *testing.T) {
 	}
 }
 
+// "isabled" is what a row that is out of line with its headings can leave.
+func TestWriterSetPoEUnknownStatusDoesNotConfirm(t *testing.T) {
+	m := mustGetModel(t, "gsm7252ps")
+	sess := newQueuedSession(
+		ok(poeStatusFixture(5, "Disabled")),
+		ok(""), ok(""), ok(""), ok(""), ok(""),
+		ok(poeStatusFixture(5, "isabled")),
+	)
+	w := mustNewWriter(t, sess, m, WithClock(incrementingClock(100*time.Second), noSleep))
+
+	err := w.SetPoE(context.Background(), 5, true, false)
+	var verr *model.WriteVerificationError
+	if !errors.As(err, &verr) {
+		t.Fatalf("SetPoE error = %v, want *model.WriteVerificationError", err)
+	}
+}
+
 func TestWriterSetPoEVerificationTimeout(t *testing.T) {
 	m := mustGetModel(t, "gsm7252ps")
 	before := poeStatusFixture(5, "Disabled")
