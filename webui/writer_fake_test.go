@@ -201,3 +201,146 @@ func TestRebootIsRefusedOnTheGS110EMX(t *testing.T) {
 		wantUnsupported(t, err, "Reboot")
 	}
 }
+
+// failNth passes requests on, except that the nth is not sent and fails (or,
+// with garbage, is answered by a page that means nothing).
+type failNth struct {
+	webui.Session
+	n, count int
+	garbage  bool
+}
+
+var errInjected = errors.New("injected failure")
+
+func (s *failNth) fail() (page string, hit bool, err error) {
+	s.count++
+	if s.count != s.n {
+		return "", false, nil
+	}
+	if s.garbage {
+		return "<html></html>", true, nil
+	}
+	return "", true, errInjected
+}
+
+func (s *failNth) GetPage(ctx context.Context, path string) (string, error) {
+	if page, hit, err := s.fail(); hit {
+		return page, err
+	}
+	return s.Session.GetPage(ctx, path)
+}
+
+func (s *failNth) PostForm(ctx context.Context, path string, data map[string]string) (string, error) {
+	if page, hit, err := s.fail(); hit {
+		return page, err
+	}
+	return s.Session.PostForm(ctx, path, data)
+}
+
+func (s *failNth) PostXML(ctx context.Context, path, body string) (string, error) {
+	if page, hit, err := s.fail(); hit {
+		return page, err
+	}
+	return s.Session.PostXML(ctx, path, body)
+}
+
+// refusing answers every form with the GS110EMX's error field filled in.
+type refusing struct{ webui.Session }
+
+func (refusing) PostForm(context.Context, string, map[string]string) (string, error) {
+	return `<input type="hidden" name="errMsg" id="errMsg" value="Not today">`, nil
+}
+
+func TestGS110EMXRefusalsAreReported(t *testing.T) {
+	st := newState(t, "gs110emx")
+	_, addr := startFace(t, "gs110emx", st)
+	w := mustNewWriter(t, refusing{webui.NewHTTPClient(addr, "password", webui.HTTPSpecs["gs110emx"])}, "gs110emx")
+	for name, err := range map[string]error{
+		"SetPortEnabled": w.SetPortEnabled(context.Background(), 3, false, false),
+		"SetHostname":    w.SetHostname(context.Background(), "renamed", false),
+	} {
+		if !errors.Is(err, model.ErrHTTP) || !strings.Contains(err.Error(), "Not today") {
+			t.Errorf("%s: err = %v, want the switch's refusal", name, err)
+		}
+	}
+}
+
+type writeOp struct {
+	name string
+	run  func(context.Context, *webui.Writer) error
+}
+
+// Every request of every write is made to fail in turn. The error must say the
+// change was accepted exactly when the switch has changed.
+func TestWriteErrorsSayWhetherTheSwitchChanged(t *testing.T) {
+	const unverified = "the switch accepted the change, but it could not be verified"
+	poe := writeOp{"SetPoE", func(ctx context.Context, w *webui.Writer) error { return w.SetPoE(ctx, 1, false, false) }}
+	pvid := writeOp{"SetPVID", func(ctx context.Context, w *webui.Writer) error { return w.SetPVID(ctx, 4, 90, false) }}
+	create := writeOp{"CreateVlan", func(ctx context.Context, w *webui.Writer) error { return w.CreateVlan(ctx, 4001, "") }}
+	del := writeOp{"DeleteVlan", func(ctx context.Context, w *webui.Writer) error { return w.DeleteVlan(ctx, 90, true) }}
+	member := func(vlan, port int, mode model.VlanMode) writeOp {
+		return writeOp{"SetVlanMembership", func(ctx context.Context, w *webui.Writer) error {
+			return w.SetVlanMembership(ctx, vlan, port, mode, false)
+		}}
+	}
+	admin := writeOp{"SetPortEnabled", func(ctx context.Context, w *webui.Writer) error { return w.SetPortEnabled(ctx, 3, false, false) }}
+	hostname := writeOp{"SetHostname", func(ctx context.Context, w *webui.Writer) error { return w.SetHostname(ctx, "renamed", false) }}
+	mgmt := writeOp{"SetMgmtIP", func(ctx context.Context, w *webui.Writer) error {
+		return w.SetMgmtIP(ctx, "192.0.2.9", "255.255.255.0", "192.0.2.1", true)
+	}}
+
+	for key, ops := range map[string][]writeOp{
+		"gs305ep":   {poe, pvid, create, del, member(90, 4, model.VlanTagged)},
+		"gs105pe":   {pvid, create, del, member(90, 4, model.VlanTagged)},
+		"gs110emx":  {admin, hostname},
+		"gsm7252ps": {poe, admin, mgmt},
+		"m4300-24x": {admin, mgmt,
+			{"RemoveSyslogCollector", func(ctx context.Context, w *webui.Writer) error {
+				return w.RemoveSyslogCollector(ctx, "192.0.2.7", false)
+			}}},
+		"gs728tpp": {poe, pvid, create, del, admin, hostname, member(90, 4, model.VlanExcluded),
+			{"SetPortDescription", func(ctx context.Context, w *webui.Writer) error {
+				return w.SetPortDescription(ctx, 3, "renamed", false)
+			}},
+			{"SetPortSpeed", func(ctx context.Context, w *webui.Writer) error {
+				return w.SetPortSpeed(ctx, 3, model.AutoPortSpeed(), false)
+			}}},
+	} {
+		for _, op := range ops {
+			for _, garbage := range []bool{false, true} {
+				t.Run(fmt.Sprintf("%s/%s/garbage=%v", key, op.name, garbage), func(t *testing.T) {
+					sawAccepted := false
+					for n := 1; ; n++ {
+						st := newState(t, key)
+						before := settings(t, st)
+						_, addr := startFace(t, key, st)
+						sess := &failNth{Session: webui.NewHTTPClient(addr, "password", webui.HTTPSpecs[key]), n: n, garbage: garbage}
+						err := op.run(context.Background(), mustNewWriter(t, sess, key))
+						if sess.count < n {
+							if err != nil {
+								t.Fatalf("with no failure injected: %v", err)
+							}
+							break
+						}
+						changed := settings(t, st) != before
+						sawAccepted = sawAccepted || changed
+						if garbage {
+							// A page can also parse to "not what was written".
+							var mismatch *model.WriteVerificationError
+							if err == nil || changed && !errors.As(err, &mismatch) && !strings.Contains(err.Error(), unverified) {
+								t.Errorf("request %d: changed=%v but err = %v", n, changed, err)
+							}
+							continue
+						}
+						if !errors.Is(err, errInjected) || changed != strings.Contains(err.Error(), unverified) {
+							t.Errorf("request %d: changed=%v but err = %v", n, changed, err)
+						}
+					}
+					if !sawAccepted {
+						t.Error("no failure was injected after the change")
+					}
+				})
+			}
+		}
+	}
+}

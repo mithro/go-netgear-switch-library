@@ -450,7 +450,7 @@ func (w *Writer) SetPoE(ctx context.Context, port int, on, force bool) error {
 	}
 	after, err := w.poeAdmin(ctx, port)
 	if err != nil {
-		return err
+		return errUnverified(fmt.Sprintf("PoE port %d", port), err)
 	}
 	if after != on {
 		return &model.WriteVerificationError{
@@ -494,7 +494,7 @@ func (w *Writer) xuiPoEAdmin(ctx context.Context, path string, port int, on bool
 	}
 	after, err := w.poeAdmin(ctx, port)
 	if err != nil {
-		return err
+		return errUnverified(fmt.Sprintf("PoE port %d", port), err)
 	}
 	if after != on {
 		return &model.WriteVerificationError{
@@ -646,7 +646,7 @@ func (w *Writer) goaheadPoEAdmin(ctx context.Context, port int, on bool) error {
 	}
 	after, err := w.poeAdmin(ctx, port)
 	if err != nil {
-		return err
+		return errUnverified(fmt.Sprintf("PoE port %d", port), err)
 	}
 	if after != on {
 		return &model.WriteVerificationError{
@@ -730,7 +730,7 @@ func (w *Writer) goaheadPoERearm(ctx context.Context, port int) error {
 	for {
 		status, err := w.goaheadPoEStatus(ctx, port)
 		if err != nil {
-			return err
+			return errUnverified(fmt.Sprintf("PoE port %d", port), err)
 		}
 		if goaheadPoECycleComplete(before, status) {
 			return nil
@@ -863,11 +863,11 @@ func (w *Writer) SetPVID(ctx context.Context, port, vlan int, force bool) error 
 	}
 	afterHTML, err := w.session.GetPage(ctx, path)
 	if err != nil {
-		return err
+		return errUnverified(fmt.Sprintf("PVID for port %d", port), err)
 	}
 	afterPairs, err := ParsePVIDs(afterHTML)
 	if err != nil {
-		return err
+		return errUnverified(fmt.Sprintf("PVID for port %d", port), err)
 	}
 	after := pvidLookupMap(afterPairs)
 	if got, ok := after[port]; !ok || got != vlan {
@@ -914,7 +914,7 @@ func (w *Writer) setGoAheadPVID(ctx context.Context, path string, port, vlan int
 	}
 	afterPairs, err := w.goaheadPVIDs(ctx, path)
 	if err != nil {
-		return err
+		return errUnverified(fmt.Sprintf("PVID for port %d", port), err)
 	}
 	after := pvidLookupMap(afterPairs)
 	got, ok := after[port]
@@ -1079,7 +1079,7 @@ func (w *Writer) setGoAheadMembership(ctx context.Context, vlan, port int, mode 
 	}
 	after, err := w.goaheadMembership(ctx, path)
 	if err != nil {
-		return err
+		return errUnverified(fmt.Sprintf("VLAN %d port %d", vlan, port), err)
 	}
 	afterMode := goaheadModeOf(after, vlan, port)
 	if afterMode != mode {
@@ -1121,7 +1121,7 @@ func (w *Writer) setFastpathMembership(ctx context.Context, vlan, port int, mode
 	}
 	after, err := w.readFastpathMembership(ctx, vlan, getPath, postPath)
 	if err != nil {
-		return err
+		return errUnverified(fmt.Sprintf("VLAN %d port %d", vlan, port), err)
 	}
 	if got, ok := after.Configured[port]; !ok || got != mode {
 		var gotAny, beforeAny any
@@ -1208,11 +1208,11 @@ func (w *Writer) CreateVlan(ctx context.Context, vlanID int, name string) error 
 	}
 	afterHTML, err := w.session.GetPage(ctx, path)
 	if err != nil {
-		return err
+		return errUnverified(fmt.Sprintf("VLAN %d", vlanID), err)
 	}
 	after, err := ParseVLANIDs(afterHTML)
 	if err != nil {
-		return err
+		return errUnverified(fmt.Sprintf("VLAN %d", vlanID), err)
 	}
 	if !intSliceContains(after, vlanID) {
 		return &model.WriteVerificationError{
@@ -1259,11 +1259,11 @@ func (w *Writer) DeleteVlan(ctx context.Context, vlanID int, force bool) error {
 	}
 	afterHTML, err := w.session.GetPage(ctx, path)
 	if err != nil {
-		return err
+		return errUnverified(fmt.Sprintf("VLAN %d", vlanID), err)
 	}
 	after, err := ParseVLANIDs(afterHTML)
 	if err != nil {
-		return err
+		return errUnverified(fmt.Sprintf("VLAN %d", vlanID), err)
 	}
 	if intSliceContains(after, vlanID) {
 		return &model.WriteVerificationError{
@@ -1315,7 +1315,7 @@ func (w *Writer) goaheadCreateVlan(ctx context.Context, vlan int, name string) e
 	}
 	after, err := w.goaheadVlanIDs(ctx)
 	if err != nil {
-		return err
+		return errUnverified(fmt.Sprintf("VLAN %d", vlan), err)
 	}
 	if !intSliceContains(after, vlan) {
 		return &model.WriteVerificationError{
@@ -1339,7 +1339,7 @@ func (w *Writer) goaheadDeleteVlan(ctx context.Context, vlan int) error {
 	}
 	after, err := w.goaheadVlanIDs(ctx)
 	if err != nil {
-		return err
+		return errUnverified(fmt.Sprintf("VLAN %d", vlan), err)
 	}
 	if intSliceContains(after, vlan) {
 		return &model.WriteVerificationError{
@@ -1458,15 +1458,15 @@ func (w *Writer) SetPortEnabled(ctx context.Context, port int, enabled, force bo
 	}
 	afterHTML, err := w.session.GetPage(ctx, path)
 	if err != nil {
-		return err
+		return errUnverified(fmt.Sprintf("port %d admin mode", port), err)
 	}
 	afterPage, err := ParseXUIListPage(afterHTML, path)
 	if err != nil {
-		return err
+		return errUnverified(fmt.Sprintf("port %d admin mode", port), err)
 	}
 	afterRow, err := findXUIRow(afterPage, port, xuiPortIfname, fmt.Sprintf("%q port configuration", w.model.Key))
 	if err != nil {
-		return err
+		return errUnverified(fmt.Sprintf("port %d admin mode", port), err)
 	}
 	after, _ := afterRow.Field(xuiPortAdmin)
 	if after != xuiEnabled(enabled) {
@@ -1501,7 +1501,7 @@ func (w *Writer) setGoAheadPortEnabled(ctx context.Context, path string, port in
 	}
 	afterRow, err := w.goaheadPortRow(ctx, path, port)
 	if err != nil {
-		return err
+		return errUnverified(fmt.Sprintf("port %d admin mode", port), err)
 	}
 	var after any
 	got := false
@@ -1549,16 +1549,20 @@ func (w *Writer) setGS110EMXPortEnabled(ctx context.Context, path string, port i
 	if flow == "" {
 		flow = "0"
 	}
-	if _, err := w.session.PostForm(ctx, path, GS110EMXPortAdminForm(port, enabled, flow)); err != nil {
+	reply, err := w.session.PostForm(ctx, path, GS110EMXPortAdminForm(port, enabled, flow))
+	if err != nil {
 		return err
+	}
+	if msg := ParseGS110EMXErrMsg(reply); msg != "" {
+		return errHTTP("switch refused port %d admin mode -> %v; it said: %q", port, enabled, msg)
 	}
 	afterHTML, err := w.session.GetPage(ctx, path)
 	if err != nil {
-		return err
+		return errUnverified(fmt.Sprintf("port %d admin mode", port), err)
 	}
 	afterStatus, err := ParseGS110EMXPortStatus(afterHTML)
 	if err != nil {
-		return err
+		return errUnverified(fmt.Sprintf("port %d admin mode", port), err)
 	}
 	got := adminEnabledFor(afterStatus, port)
 	if got == nil || *got != enabled {
@@ -1677,7 +1681,7 @@ func (w *Writer) SetPortDescription(ctx context.Context, port int, description s
 	}
 	afterRow, err := w.goaheadPortRow(ctx, path, port)
 	if err != nil {
-		return err
+		return errUnverified(fmt.Sprintf("port %d description", port), err)
 	}
 	var after *string
 	if afterRow != nil {
@@ -1750,7 +1754,7 @@ func (w *Writer) SetPortSpeed(ctx context.Context, port int, speed model.PortSpe
 	}
 	afterRow, err := w.goaheadPortRow(ctx, path, port)
 	if err != nil {
-		return err
+		return errUnverified(fmt.Sprintf("port %d speed", port), err)
 	}
 	var after *model.PortSpeed
 	if afterRow != nil {
@@ -1905,16 +1909,20 @@ func (w *Writer) RemoveSyslogCollector(ctx context.Context, host string, _ bool)
 	if err != nil {
 		return err
 	}
-	if _, err := w.session.PostForm(ctx, page.Action, body); err != nil {
+	applied, err := w.session.PostForm(ctx, page.Action, body)
+	if err != nil {
+		return err
+	}
+	if err := raiseOnFastpathErrFlag(applied, fmt.Sprintf("deleting syslog collector %q", host)); err != nil {
 		return err
 	}
 	afterHTML, err := w.session.GetPage(ctx, path)
 	if err != nil {
-		return err
+		return errUnverified(fmt.Sprintf("syslog collector %q", host), err)
 	}
 	after, err := ParseXUISyslog(afterHTML)
 	if err != nil {
-		return err
+		return errUnverified(fmt.Sprintf("syslog collector %q", host), err)
 	}
 	for _, s := range after.Servers {
 		if s.Host == host {
@@ -2003,11 +2011,11 @@ func (w *Writer) SetHostname(ctx context.Context, name string, _ bool) error {
 	}
 	afterHTML, err := w.session.GetPage(ctx, path)
 	if err != nil {
-		return err
+		return errUnverified("hostname", err)
 	}
 	after, err := ParseGoAheadHostname(afterHTML)
 	if err != nil {
-		return err
+		return errUnverified("hostname", err)
 	}
 	if after != name {
 		return &model.WriteVerificationError{
@@ -2065,16 +2073,20 @@ func (w *Writer) setGS110EMXHostname(ctx context.Context, name string) error {
 	if before.IPMode == model.IPModeDHCP {
 		dhcpMode = emxDHCPOn
 	}
-	if _, err := w.session.PostForm(ctx, path, GS110EMXSwitchInfoForm(name, dhcpMode, before.IPAddress, before.SubnetMask, before.GatewayAddress)); err != nil {
+	reply, err := w.session.PostForm(ctx, path, GS110EMXSwitchInfoForm(name, dhcpMode, before.IPAddress, before.SubnetMask, before.GatewayAddress))
+	if err != nil {
 		return err
+	}
+	if msg := ParseGS110EMXErrMsg(reply); msg != "" {
+		return errHTTP("switch refused hostname -> %q; it said: %q", name, msg)
 	}
 	afterHTML, err := w.session.GetPage(ctx, path)
 	if err != nil {
-		return err
+		return errUnverified("hostname", err)
 	}
 	after, err := ParseSysInfo(afterHTML)
 	if err != nil {
-		return err
+		return errUnverified("hostname", err)
 	}
 	// The addressing check comes FIRST and is the one that matters: a
 	// rename that moved the management address is a far worse outcome than
@@ -2138,11 +2150,11 @@ func (w *Writer) SetMgmtIP(ctx context.Context, address, netmask, gateway string
 	}
 	afterHTML, err := w.session.GetPage(ctx, path)
 	if err != nil {
-		return err
+		return errUnverified("management IP", err)
 	}
 	afterPage, err := ParseXUIFormPage(afterHTML, path)
 	if err != nil {
-		return err
+		return errUnverified("management IP", err)
 	}
 	gotAddr, gotMask, gotGw := afterPage.Fields[fields.Address], afterPage.Fields[fields.Netmask], afterPage.Fields[fields.Gateway]
 	if gotAddr != address || gotMask != netmask || gotGw != gateway {

@@ -184,9 +184,10 @@ func (w *Writer) gs110emxMembership(ctx context.Context, path string, vlan int) 
 	return readGS110EMXMembership(ctx, w.session, path, first, shown, vlan)
 }
 
-// errUnverified is a failure to read back a change the switch accepted.
-func errUnverified(page string, err error) error {
-	return fmt.Errorf("%s: the switch accepted the change, but it could not be verified: %w", page, err)
+// errUnverified is a failure to read back a change the switch accepted. what
+// names the page or the setting.
+func errUnverified(what string, err error) error {
+	return fmt.Errorf("%s: the switch accepted the change, but it could not be verified: %w", what, err)
 }
 
 // setGS110EMXMembership sets one port's participation in vlan. It posts the
