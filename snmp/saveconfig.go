@@ -101,12 +101,15 @@ type SaveConfigTimeouts struct {
 	// FastInterval is the same for the first FastWindow and for the read
 	// before the request. It must be shorter than the time savingInProcess
 	// lasts, or that state can be stepped over: the S3300 showed it from 0.142 s
-	// to 0.572 s after the SET at least, so for 0.43 s or more.
+	// to 0.572 s after the SET at least, so for 0.43 s or more. Even then it is
+	// seen only if the answers come promptly: a read that is lost or takes
+	// longer than that can miss it, and the save is then not confirmed.
 	FastInterval time.Duration
 	FastWindow   time.Duration
-	// Settle is used only if the status was already complete before the
-	// request: how long to keep reading in case it is slow to leave complete.
-	// Both real switches left it within 0.15 s.
+	// Settle is used only if the status was already complete or failed before
+	// the request and nothing else has been read since: how long to keep
+	// reading in case it is slow to change. Both real switches left complete
+	// within 0.15 s.
 	Settle time.Duration
 }
 
@@ -140,7 +143,7 @@ type saveWatch struct {
 	started  time.Time
 
 	seen     []model.SaveConfigStatus
-	settleBy time.Time // zero until the first unproven complete
+	settleBy time.Time // zero until settling is first called
 }
 
 func (w *saveWatch) failure(format string, args ...any) error {
@@ -152,6 +155,15 @@ func (w *saveWatch) failure(format string, args ...any) error {
 	}
 }
 
+// settling reports whether to keep reading although the status is final, because
+// it is still the one from before the request and may be about to change.
+func (w *saveWatch) settling(now time.Time) bool {
+	if w.settleBy.IsZero() {
+		w.settleBy = now.Add(w.timeouts.Settle)
+	}
+	return now.Before(w.settleBy)
+}
+
 // observe takes one status read at now. done is false while polling must go on.
 func (w *saveWatch) observe(status model.SaveConfigStatus, now time.Time) (result model.SaveConfigResult, done bool, err error) {
 	if len(w.seen) == 0 || w.seen[len(w.seen)-1] != status {
@@ -161,6 +173,9 @@ func (w *saveWatch) observe(status model.SaveConfigStatus, now time.Time) (resul
 	case model.SaveFailed:
 		stale := ""
 		if w.before == status && len(w.seen) == 1 {
+			if w.settling(now) {
+				return result, false, nil
+			}
 			stale = "; it read savingFailed before the request too, and nothing else since, so this may be the earlier failure"
 		}
 		return result, false, w.failure("the switch reports the save FAILED (savingFailed, %s)%s", w.oids.Status, stale)
@@ -169,13 +184,8 @@ func (w *saveWatch) observe(status model.SaveConfigStatus, now time.Time) (resul
 		// request shows that this save ran. seen has more than one entry only
 		// if some other status was read before this one.
 		confirmed := w.before != model.SaveComplete || len(w.seen) > 1
-		if !confirmed {
-			if w.settleBy.IsZero() {
-				w.settleBy = now.Add(w.timeouts.Settle)
-			}
-			if now.Before(w.settleBy) {
-				return result, false, nil
-			}
+		if !confirmed && w.settling(now) {
+			return result, false, nil
 		}
 		return model.SaveConfigResult{
 			ModelKey:      w.modelKey,
@@ -247,8 +257,8 @@ func (w *Writer) SaveConfig(ctx context.Context, timeouts SaveConfigTimeouts, _ 
 		return none, err
 	}
 	if err := w.client.Set(ctx, vb); err != nil {
-		return none, fmt.Errorf("save_config on model %q: SET %s = %d (INTEGER enable) failed. If the switch refused it, "+
-			"nothing was saved; if only its answer was lost, the request may have been carried out. "+
+		return none, fmt.Errorf("save_config on model %q: SET %s = %d (INTEGER enable) failed. The SNMP client sends a request "+
+			"again if no answer comes, so even if the switch refused this one, an earlier one may have been carried out. "+
 			"The running configuration is NOT known to be saved: %w", w.model.Key, oids.Save, saveConfigEnable, err)
 	}
 

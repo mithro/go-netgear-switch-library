@@ -316,6 +316,25 @@ func newSaveConfigCmd(cc *cmdContext) *cobra.Command {
 		Short: "save the running configuration to non-volatile memory " +
 			"(SNMP; GSM7252PS and S3300 only; accepted by both on 2026-12-12, " +
 			"not yet checked by a restart)",
+		Long: `Save the running configuration to non-volatile memory, over SNMP, on the
+GSM7252PS and S3300 only. This saves everything that is running, including
+unsaved changes made by others.
+
+Both switches accepted the request on 2026-12-12. Nobody has yet restarted one
+to check the saved configuration.
+
+Exit codes:
+  0  the save is confirmed: the switch's save status changed around the
+     request and ended complete (also for --dry-run)
+  1  error: the switch or backend cannot do this, the request failed, the
+     status could not be read, or you answered no
+  2  wrong usage
+  3  not confirmed: the status read complete all along, so the save may have
+     run but nothing showed it; or the switch reported a failure, did not
+     finish in time, or was already saving
+
+After exit code 3, or a request that failed, the configuration may or may not
+have been saved. The command does not start a save while one is running.`,
 		Args: cobra.NoArgs,
 	}
 	wf := addWriteFlags(cmd)

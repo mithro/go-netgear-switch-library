@@ -33,7 +33,8 @@ func NewSaveConfigReport(r model.SaveConfigResult) SaveConfigReport {
 	}
 }
 
-// SaveConfigText renders r as text, mirroring Python format.save_config_text.
+// SaveConfigText renders r as text, mirroring Python format.save_config_text
+// except for why a save may go unseen.
 func SaveConfigText(r SaveConfigReport) string {
 	lines := []string{
 		"model " + r.Model,
@@ -45,7 +46,7 @@ func SaveConfigText(r SaveConfigReport) string {
 	} else {
 		lines = append(lines, "NOT CONFIRMED: the status read savingComplete before the request "+
 			"and at every poll after it, which is also what an idle switch reads. "+
-			"The save may have run and finished before the first poll; nothing observed shows it.")
+			"The save may have run between two polls, or while the answer to one was late or lost; nothing observed shows it.")
 	}
 	if !r.WriteVerified {
 		lines = append(lines, "note: the SET was accepted on this model's hardware on 2026-12-12 (status 3, 2, 3), "+

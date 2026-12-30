@@ -254,7 +254,20 @@ Compared with Python PR #35, which is not in Python main yet.
    second on real hardware only because each of its reads took about 0.2 s; a Go
    read takes milliseconds, so the same pause would give about 20 a second. The
    S3300 showed `savingInProcess` for at least 0.43 s, so a read every 0.25 s
-   sees it at least once. `FastInterval` and `PollInterval` therefore mean the
+   sees it at least once, if the answers come promptly and none is lost. A lost
+   read is repeated only after 10 s; the save is then usually reported as not
+   confirmed, never wrongly as confirmed. `FastInterval` and `PollInterval` therefore mean the
    time between read starts, not a pause. The first read after the request also
    comes later than Python's, so the result often lists 2, 3 where Python's
    lists 3, 2, 3.
+2. **An old `savingFailed` is not blamed on the new save at once**
+   (`saveWatch.observe`): if the status read failed before the request and
+   nothing else since, Go keeps reading until `Settle` (3 s) is over. Python
+   raises at the first read, so it reports a good save as failed if the switch
+   is slow to react or only the retried request reached it.
+3. **The messages allow for a repeated or unseen save.** The SNMP client sends
+   the SET again if no answer comes. Python says that nothing was saved if the
+   switch refused it; Go says that an earlier request may have been carried out.
+   For an unconfirmed save, Python's text says it may have finished before the
+   first poll; Go's says it may have fallen between polls or into a late or lost
+   answer.

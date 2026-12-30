@@ -99,3 +99,10 @@ func TestSaveConfigCommandErrors(t *testing.T) {
 		t.Errorf("gs728tpp: exit %d, stdout %q, stderr %q; want exit 1", code, out, errOut)
 	}
 }
+
+func TestSaveConfigCommandHelpExplainsExitCodes(t *testing.T) {
+	code, out, _ := runCLI([]string{"save-config", "--help"}, "", nil)
+	if code != 0 || !strings.Contains(out, "Exit codes:") || !strings.Contains(out, "\n  3  not confirmed") {
+		t.Errorf("exit %d, help:\n%s", code, out)
+	}
+}

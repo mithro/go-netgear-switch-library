@@ -46,7 +46,7 @@ type SaveConfigResult struct {
 	// StatusBefore was read just before the request was sent.
 	StatusBefore SaveConfigStatus `json:"status_before"`
 	// StatusesAfter is every distinct status read after the request, in order,
-	// with consecutive repeats collapsed. It is never empty.
+	// with consecutive repeats collapsed. SaveConfig never leaves it empty.
 	StatusesAfter []SaveConfigStatus `json:"statuses_after"`
 	// Confirmed is true only if the final status is SaveComplete and the status
 	// reacted to the request: it was not SaveComplete before, or it was seen to
@@ -59,8 +59,12 @@ type SaveConfigResult struct {
 	WriteVerified bool `json:"write_verified"`
 }
 
-// StatusAfter returns the final status read.
+// StatusAfter returns the final status read, or 0 if there is none, as in a zero
+// SaveConfigResult.
 func (r SaveConfigResult) StatusAfter() SaveConfigStatus {
+	if len(r.StatusesAfter) == 0 {
+		return 0
+	}
 	return r.StatusesAfter[len(r.StatusesAfter)-1]
 }
 

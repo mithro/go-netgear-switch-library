@@ -176,6 +176,7 @@ func TestSaveConfigOutcomes(t *testing.T) {
 	}{
 		{"in process then complete", []any{stC, stS, stS, stC}, []model.SaveConfigStatus{stS, stC}, true},
 		{"was not initiated", []any{stN, stC}, []model.SaveConfigStatus{stC}, true},
+		{"had failed before, slow to change", []any{stF, stF, stS, stC}, []model.SaveConfigStatus{stF, stS, stC}, true},
 		{"had failed before", []any{stF, stC}, []model.SaveConfigStatus{stC}, true},
 		{"left complete for not initiated", []any{stC, stN, stC}, []model.SaveConfigStatus{stN, stC}, true},
 		{"late in process inside the settle window", []any{stC, stC, stC, stS, stC}, []model.SaveConfigStatus{stC, stS, stC}, true},
@@ -229,7 +230,7 @@ func TestSaveConfigVerificationFailures(t *testing.T) {
 			[]string{"reports the save FAILED", "NOT known to be saved"}, []string{"did not reach", "earlier failure"}},
 		{"failed after in process", []any{stC, stS, stF}, []model.SaveConfigStatus{stS, stF}, 2,
 			[]string{"reports the save FAILED"}, []string{"did not reach"}},
-		{"failed before and after", []any{stF, stF}, []model.SaveConfigStatus{stF}, 1,
+		{"failed before and after", []any{stF, stF}, []model.SaveConfigStatus{stF}, 0,
 			[]string{"may be the earlier failure"}, nil},
 		{"failed again", []any{stF, stS, stF}, []model.SaveConfigStatus{stS, stF}, 2,
 			[]string{"reports the save FAILED"}, []string{"earlier failure"}},
@@ -280,7 +281,7 @@ func TestSaveConfigSetError(t *testing.T) {
 		}
 		// Only the answer may have been lost, so this must not say "refused".
 		checkText(t, err, []string{saveModels["gsm7252ps"].save, "gsm7252ps", text, "NOT known to be saved", "may have been carried out"},
-			[]string{"was refused"})
+			[]string{"was refused", "nothing was saved"})
 		if len(s.gets) != 1 || s.afterSet != 0 {
 			t.Errorf("%d reads, %d after the SET; want 1 and 0", len(s.gets), s.afterSet)
 		}
@@ -510,5 +511,26 @@ func TestSaveConfigSeesTheShortestWindowAtAnyOffset(t *testing.T) {
 				t.Fatalf("in process from %s, %s reads: %+v, %v; want confirmed", from, cost, got, err)
 			}
 		}
+	}
+}
+
+// An old savingFailed is believed only when Settle is over.
+func TestSaveConfigWaitsForAnOldFailureToSettle(t *testing.T) {
+	s := script(t, stF)
+	_, err := s.run("gsm7252ps", scriptTimeouts)
+	var verr *model.WriteVerificationError
+	if !errors.As(err, &verr) {
+		t.Fatalf("error = %v, want a WriteVerificationError", err)
+	}
+	checkText(t, err, []string{"reports the save FAILED", "may be the earlier failure"}, []string{"did not reach"})
+	if s.afterSet < 2 {
+		t.Errorf("%d reads after the SET, want more than the first", s.afterSet)
+	}
+
+	timeouts := scriptTimeouts
+	timeouts.Settle = 0
+	s = script(t, stF)
+	if _, err := s.run("gsm7252ps", timeouts); !errors.As(err, &verr) || s.afterSet != 1 {
+		t.Errorf("without Settle: error %v after %d reads, want a failure after 1", err, s.afterSet)
 	}
 }

@@ -330,8 +330,9 @@ func TestRestoreUndoesASaveRequest(t *testing.T) {
 	}
 }
 
-// dropFirstSetAnswer relays UDP to target and loses the first answer to a SET.
-func dropFirstSetAnswer(t *testing.T, target string) string {
+// loseFirstSet relays UDP to target and calls lose with the first SET, which
+// then gets no answer. lose decides whether target ever sees it.
+func loseFirstSet(t *testing.T, target string, lose func(request []byte) error) string {
 	t.Helper()
 	front, err := net.ListenPacket("udp", "127.0.0.1:0")
 	if err != nil {
@@ -353,14 +354,17 @@ func dropFirstSetAnswer(t *testing.T, target string) string {
 				t.Errorf("relay: %v", err)
 				return
 			}
+			if pkt.PDUType == gosnmp.SetRequest && !dropped {
+				dropped = true
+				if err := lose(buf[:n]); err != nil {
+					t.Errorf("relay: %v", err)
+				}
+				continue
+			}
 			answer, err := askOnce(target, buf[:n])
 			if err != nil {
 				t.Errorf("relay: %v", err)
 				return
-			}
-			if pkt.PDUType == gosnmp.SetRequest && !dropped {
-				dropped = true
-				continue
 			}
 			_, _ = front.WriteTo(answer, from)
 		}
@@ -385,19 +389,37 @@ func askOnce(target string, request []byte) ([]byte, error) {
 	return buf[:n], err
 }
 
-// If the answer to the SET is lost, the client's retry makes the switch save a
-// second time. The result describes that second save.
-func TestSaveConfigLostAnswerSavesTwice(t *testing.T) {
-	vsw, _, _ := startSaveFake(t, "gsm7252ps", shortSave)
+// startLossyFake is startSaveFake with a writer whose first SET gets no answer.
+// If delivered is set, the switch gets that SET, and then delivered is called.
+func startLossyFake(t *testing.T, prepare, delivered func(*SaveConfigSim)) (*VirtualSwitch, *snmp.Writer) {
+	t.Helper()
+	vsw, _, _ := startSaveFake(t, "gsm7252ps", prepare)
+	target := fmt.Sprintf("%s:%d", vsw.Host, vsw.SnmpPort)
+	relay := loseFirstSet(t, target, func(request []byte) error {
+		if delivered == nil {
+			return nil
+		}
+		_, err := askOnce(target, request)
+		vsw.State.LockState()
+		defer vsw.State.UnlockState()
+		delivered(&vsw.State.SaveConfig)
+		return err
+	})
 	m, err := model.GetModel("gsm7252ps")
 	if err != nil {
 		t.Fatal(err)
 	}
-	relay := dropFirstSetAnswer(t, fmt.Sprintf("%s:%d", vsw.Host, vsw.SnmpPort))
 	w, err := snmp.NewWriter(snmp.NewGoSNMPClient(relay, "public", snmp.WithTimeout(time.Second)), m)
 	if err != nil {
 		t.Fatal(err)
 	}
+	return vsw, w
+}
+
+// If the answer to the SET is lost, the client's retry makes the switch save a
+// second time. The result describes that second save.
+func TestSaveConfigLostAnswerSavesTwice(t *testing.T) {
+	vsw, w := startLossyFake(t, shortSave, func(*SaveConfigSim) {})
 	got, err := w.SaveConfig(context.Background(), quickSave(), false)
 	if err != nil || !got.Confirmed {
 		t.Errorf("%+v, %v; want confirmed", got, err)
@@ -405,4 +427,49 @@ func TestSaveConfigLostAnswerSavesTwice(t *testing.T) {
 	if sim, unsaved := saveSim(vsw); sim.Requests != 2 || unsaved {
 		t.Errorf("%d save requests, unsaved %v; want 2 and saved", sim.Requests, unsaved)
 	}
+}
+
+// The first request is carried out, its answer is lost, and the retry is
+// refused: the error must not say that nothing was saved.
+func TestSaveConfigLostAnswerThenRefusedRetry(t *testing.T) {
+	vsw, w := startLossyFake(t, shortSave, func(c *SaveConfigSim) { c.Refuse = true })
+	_, err := w.SaveConfig(context.Background(), quickSave(), false)
+	if !errors.Is(err, model.ErrSNMP) {
+		t.Fatalf("error = %v, want ErrSNMP", err)
+	}
+	if !strings.Contains(err.Error(), "an earlier one may have been carried out") || strings.Contains(err.Error(), "nothing was saved") {
+		t.Errorf("error %q does not allow for the first request", err)
+	}
+	if sim, _ := saveSim(vsw); sim.Requests != 1 {
+		t.Errorf("%d save requests, want 1", sim.Requests)
+	}
+}
+
+// A switch whose last save failed still reads savingFailed until it reacts to
+// the new request, so the first read after the SET can be stale.
+func TestSaveConfigGoodSaveAfterAnOldFailure(t *testing.T) {
+	failedBefore := func(c *SaveConfigSim) {
+		c.Status = model.SaveFailed
+		c.InProcessDelay, c.InProcess = 300*time.Millisecond, 400*time.Millisecond
+	}
+	check := func(t *testing.T, vsw *VirtualSwitch, w *snmp.Writer) {
+		t.Helper()
+		timeouts := snmp.DefaultSaveConfigTimeouts()
+		got, err := w.SaveConfig(context.Background(), timeouts, false)
+		want := []model.SaveConfigStatus{model.SaveFailed, model.SaveInProcess, model.SaveComplete}
+		if err != nil || !got.Confirmed || !slices.Equal(got.StatusesAfter, want) {
+			t.Errorf("%+v, %v; want confirmed after %v", got, err, want)
+		}
+		if sim, _ := saveSim(vsw); sim.Requests != 1 {
+			t.Errorf("%d save requests, want 1", sim.Requests)
+		}
+	}
+	t.Run("late", func(t *testing.T) {
+		vsw, _, w := startSaveFake(t, "gsm7252ps", failedBefore)
+		check(t, vsw, w)
+	})
+	t.Run("first request lost", func(t *testing.T) {
+		vsw, w := startLossyFake(t, failedBefore, nil)
+		check(t, vsw, w)
+	})
 }
