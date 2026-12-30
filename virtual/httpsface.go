@@ -37,9 +37,9 @@ var tlsVersions = map[string]tlsRange{
 	"gs728tpp":  {tls.VersionTLS10, tls.VersionTLS12},
 }
 
-// HTTPSFace is the HTTPS server of a switch. It serves the pages of an HTTPFace over TLS. While https is off in
-// State.Services it hangs up on whoever connects; a switch would refuse the
-// connection, which a fake cannot do without giving up its port.
+// HTTPSFace is the HTTPS server of a switch. It serves the pages of an HTTPFace over
+// TLS. While https is off in State.Services it hangs up on whoever connects; a switch
+// would refuse the connection, which a fake cannot do without giving up its port.
 type HTTPSFace struct {
 	pages    *HTTPFace
 	versions tlsRange
