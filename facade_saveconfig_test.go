@@ -24,7 +24,7 @@ func TestFacadeSaveConfig(t *testing.T) {
 			defer cancel()
 			vsw := startVirtualSwitch(t, key)
 			vsw.State.LockState()
-			vsw.State.SaveConfig.InProcess = 400 * time.Millisecond
+			vsw.State.SaveConfig.InProcess = 2 * time.Second // long enough to be seen on a busy machine
 			vsw.State.UnlockState()
 
 			got, err := writableFacadeFor(t, vsw, key).SaveConfig(ctx, netgearswitch.Write{})

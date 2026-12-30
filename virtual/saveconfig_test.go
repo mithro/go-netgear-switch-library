@@ -450,7 +450,7 @@ func TestSaveConfigLostAnswerThenRefusedRetry(t *testing.T) {
 func TestSaveConfigGoodSaveAfterAnOldFailure(t *testing.T) {
 	failedBefore := func(c *SaveConfigSim) {
 		c.Status = model.SaveFailed
-		c.InProcessDelay, c.InProcess = 300*time.Millisecond, 400*time.Millisecond
+		c.InProcessDelay, c.InProcess = 300*time.Millisecond, 2*time.Second
 	}
 	check := func(t *testing.T, vsw *VirtualSwitch, w *snmp.Writer) {
 		t.Helper()

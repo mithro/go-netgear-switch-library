@@ -25,6 +25,7 @@ package virtual
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sync"
 
@@ -209,8 +210,15 @@ func NewVirtualSwitch(modelKey string, opts ...Option) (*VirtualSwitch, error) {
 // failed after partially succeeding, something is still bound"; either way
 // every socket and goroutine Start opened before the failure is already
 // closed by the time it returns.
+//
+// A second Start without a Stop between is an error, and leaves the running
+// switch as it is.
 func (v *VirtualSwitch) Start() error {
 	v.mu.Lock()
+	if v.snmpFace != nil || v.nsdpFace != nil || v.httpFace != nil || v.sshFace != nil || v.telnetFace != nil {
+		v.mu.Unlock()
+		return errors.New("virtual: VirtualSwitch.Start: already started")
+	}
 
 	// fail unlocks v.mu (Stop() below re-locks it itself -- sync.Mutex is
 	// not re-entrant, so Start cannot call Stop while still holding the
