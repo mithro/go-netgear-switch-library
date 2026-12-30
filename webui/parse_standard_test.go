@@ -93,41 +93,6 @@ func TestParsePortStats(t *testing.T) {
 	}
 }
 
-// TestParsePoEStatusMapsDetect pins webui.ParsePoEStatus against
-// gs305ep_poestatus.html (test_parse.py::test_parse_poe_status_maps_detect).
-func TestParsePoEStatusMapsDetect(t *testing.T) {
-	html := readFixture(t, "gs305ep_poestatus.html")
-	poe, err := webui.ParsePoEStatus(html)
-	if err != nil {
-		t.Fatalf("ParsePoEStatus() error = %v", err)
-	}
-	by := map[int]model.PoEStatus{}
-	for _, p := range poe {
-		by[p.Port] = p
-	}
-	if by[1].Detect != model.PoEDetectDelivering {
-		t.Errorf("port 1 Detect = %v, want Delivering", by[1].Detect)
-	}
-	if by[1].PowerMw == nil || *by[1].PowerMw != 12800 {
-		t.Errorf("port 1 PowerMw = %v, want 12800", by[1].PowerMw)
-	}
-	if !by[1].AdminEnabled {
-		t.Errorf("port 1 AdminEnabled = false, want true")
-	}
-	if by[2].Detect != model.PoEDetectSearching {
-		t.Errorf("port 2 Detect = %v, want Searching", by[2].Detect)
-	}
-	if by[3].Detect != model.PoEDetectDisabled {
-		t.Errorf("port 3 Detect = %v, want Disabled", by[3].Detect)
-	}
-	if by[3].AdminEnabled {
-		t.Errorf("port 3 AdminEnabled = true, want false")
-	}
-	if by[4].Detect != model.PoEDetectFault {
-		t.Errorf("port 4 Detect = %v, want Fault", by[4].Detect)
-	}
-}
-
 // TestParseMembershipWireCodes pins webui.ParseMembership/ParseSelectedVlan
 // against gs305ep_membership.html: hiddenMem "21133" -> ports 1..5:
 // 2=T,1=U,1=U,3=X,3=X (test_parse.py::test_parse_membership_wire_codes).
@@ -250,33 +215,6 @@ func TestParsePortStatsIgnoresNegativeCounter(t *testing.T) {
 	}
 	if stats[0].TxBytes == nil || *stats[0].TxBytes != 10 {
 		t.Errorf("TxBytes = %v, want 10", stats[0].TxBytes)
-	}
-}
-
-func TestParsePoEStatusRejectsMalformedPage(t *testing.T) {
-	_, err := webui.ParsePoEStatus(malformedPage)
-	wantErrUnexpectedPage(t, err)
-}
-
-func TestParsePoEStatusRejectsShortRow(t *testing.T) {
-	html := `<html><table><tr class="portID"><td>1</td></tr></table></html>`
-	_, err := webui.ParsePoEStatus(html)
-	wantErrUnexpectedPage(t, err)
-}
-
-// TestParsePoEStatusUnknownDetectText confirms an unrecognized detect-state
-// cell maps to model.PoEDetectUnknown rather than erroring the whole page.
-func TestParsePoEStatusUnknownDetectText(t *testing.T) {
-	html := `<html><table><tr class="portID"><td>1</td><td>Bogus</td><td>0</td></tr></table></html>`
-	poe, err := webui.ParsePoEStatus(html)
-	if err != nil {
-		t.Fatalf("ParsePoEStatus() error = %v", err)
-	}
-	if poe[0].Detect != model.PoEDetectUnknown {
-		t.Errorf("Detect = %v, want Unknown", poe[0].Detect)
-	}
-	if !poe[0].AdminEnabled {
-		t.Errorf("AdminEnabled = false, want true (Unknown is not Disabled)")
 	}
 }
 

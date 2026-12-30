@@ -73,6 +73,11 @@ func TestIsLoginPageOnTheCaptures(t *testing.T) {
 	if err != nil || len(files) == 0 {
 		t.Fatalf("no captures: %v", err)
 	}
+	others, err := filepath.Glob("testdata/http/ntgrrc/*.html")
+	if err != nil || len(others) == 0 {
+		t.Fatalf("no captures of ntgrrc: %v", err)
+	}
+	files = append(files, others...)
 	for _, file := range files {
 		name := filepath.Base(file)
 		page, err := os.ReadFile(file)

@@ -352,25 +352,17 @@ func poeRows(spec *HTTPModelSpec, html string) ([]poe.Row, error) {
 	case xePoEPages[spec.ModelKey] != nil:
 		return xePoERows(spec, html)
 	}
-	statuses, err := ParsePoEStatus(html)
-	if err != nil {
-		return nil, err
-	}
-	out := make([]poe.Row, 0, len(statuses))
-	for _, s := range statuses {
-		out = append(out, poe.Row{
-			Port:   s.Port,
-			State:  func() (model.PoEStatus, error) { return s, nil },
-			Others: func(*model.PoEStatus) error { return nil }, // the page has only the power, and s has it
-		})
-	}
-	return out, nil
+	return nil, fmt.Errorf("model %q has no known PoE page: %w", spec.ModelKey, model.ErrUnsupportedCapability)
 }
 
 // GetPoE reads the PoE state of every PoE port, with powers in milliwatts, and
-// its configuration. Supported by gsm7228ps, gsm7252ps, m4300-16x and gs728tpp,
-// and by gs305ep without the configuration. The gs728tpp has no mode, limit type,
-// detection type or maximum power.
+// its configuration. Supported by gs305ep, gsm7228ps, gsm7252ps, m4300-16x and
+// gs728tpp. The gs728tpp has no mode, limit type, detection type or maximum power,
+// and the gs305ep no maximum power.
+//
+// The gs305ep needs two pages, so a change in between can show in one of them
+// only. Both are known only from another project's captures of a real switch with
+// unknown firmware.
 //
 // An answer that does not list each PoE port once is an error wrapping
 // [model.ErrHTTPUnexpectedPage].
@@ -383,11 +375,7 @@ func (r *Reader) GetPoE(ctx context.Context) ([]model.PoEStatus, error) {
 	if err != nil {
 		return nil, err
 	}
-	rows, err := poeRows(r.spec, html)
-	if err != nil {
-		return nil, err
-	}
-	statuses, err := poe.Statuses(rows)
+	statuses, err := r.poeStatuses(ctx, html)
 	if err != nil {
 		return nil, err
 	}
@@ -397,12 +385,23 @@ func (r *Reader) GetPoE(ctx context.Context) ([]model.PoEStatus, error) {
 	return statuses, nil
 }
 
+func (r *Reader) poeStatuses(ctx context.Context, html string) ([]model.PoEStatus, error) {
+	if r.spec.HTMLDialect == HTMLDialectStandard {
+		return r.getGS305EPPoE(ctx, html)
+	}
+	rows, err := poeRows(r.spec, html)
+	if err != nil {
+		return nil, err
+	}
+	return poe.Statuses(rows)
+}
+
 // poeBudgetNeeds says what to capture on the models with PoE whose budget page
 // nobody has read.
 var poeBudgetNeeds = map[string]string{
 	"m4300-16x": "its PoE configuration page (poeConfiguration.html on the GSM7252PS and S3300; not confirmed here)",
 	"gs728tpp":  "the page beside PoE Port Configuration, and the wcd query it makes (name not known)",
-	"gs305ep":   "a real getPoePortStatus.cgi and the pages beside it",
+	"gs305ep":   "any page or answer with the budget in it; the captured PoE pages have none",
 }
 
 // PoEBudgetRefusal returns why the web interface of model m cannot give the PoE

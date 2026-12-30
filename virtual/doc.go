@@ -137,8 +137,8 @@
 //   - gs105pe: values read from a real switch; no capture file.
 //   - gs110emx: values from saved pages of a real switch. VLAN 90's members and
 //     the QoS, mirroring, IGMP, broadcast and loop values are invented.
-//   - gs305ep: invented throughout. Its readings say nothing about a real
-//     gs305ep.
+//   - gs305ep: invented, except for the PoE configuration. Its readings say
+//     nothing about a real gs305ep.
 //   - m7300, xs748t: no seed. The switch starts blank, with no ports.
 //
 // Each Seed function's comment says which of its values were not measured.

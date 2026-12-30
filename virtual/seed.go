@@ -1422,9 +1422,10 @@ func SeedGS110EMX() *State {
 
 // SeedGS305EP returns an invented GS305EP with 5 ports, PoE on ports 1 to 4. No
 // capture of this model exists: the speeds, power reading, VLANs and PVIDs are
-// test data and say nothing about real hardware. The identity strings are
-// empty, Mgmt is 0.0.0.0 with DHCP, and the NSDP QoS, mirroring, IGMP,
-// broadcast and loop fields are nil.
+// test data and say nothing about real hardware. Only the PoE configuration is that
+// of a real one, from another project (see webui/testdata/http/ntgrrc). The
+// identity strings are empty, Mgmt is 0.0.0.0 with DHCP, and the NSDP QoS,
+// mirroring, IGMP, broadcast and loop fields are nil.
 func SeedGS305EP() *State {
 	ports := map[int]*PortSim{}
 	for port := 1; port <= 5; port++ {
@@ -1469,6 +1470,9 @@ func SeedGS305EP() *State {
 	s.Pvids = pvids
 
 	s.Poe = poe
+	s.PoeConfig = sameConfig(len(poe), PoeConfigSim{
+		Priority: "Low", PowerMode: "802.3at", LimitType: "User", LimitMw: 30000, DetectionType: "IEEE 802",
+	}, nil)
 
 	return s
 }

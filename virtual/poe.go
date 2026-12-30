@@ -10,7 +10,7 @@ import (
 
 // PoeConfigSim is the configuration of one PoE port, in the words that the web
 // page of the switch carries. An empty text is a value the switch does not
-// report. No protocol of the fake changes it.
+// report. Only the web page of the gs305ep changes it.
 type PoeConfigSim struct {
 	// HighPower says whether the port supports high power.
 	HighPower bool
@@ -21,12 +21,13 @@ type PoeConfigSim struct {
 	Priority string
 	// PowerMode is the power-up mode, such as "802.3at" or "Disable".
 	PowerMode string
-	// LimitType is "User", or "Dot3AF" for a limit that follows the class.
+	// LimitType is "User", or "Dot3AF" for a limit that follows the class, which
+	// is "Class" on the gs305ep.
 	LimitType string
 	// LimitMw is the configured power limit, in milliwatts.
 	LimitMw int
 	// DetectionType is how the port detects a device, such as "802.3af 4point
-	// Only".
+	// Only", or "IEEE 802" on the gs305ep.
 	DetectionType string
 	// Class is the class, 0 to 4, of the device on the port. A switch shows it
 	// only while it powers the device.

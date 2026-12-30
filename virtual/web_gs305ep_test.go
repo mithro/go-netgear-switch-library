@@ -1,0 +1,94 @@
+package virtual
+
+import (
+	"maps"
+	"os"
+	"regexp"
+	"slices"
+	"testing"
+
+	"github.com/mithro/go-netgear-switch-library/webui"
+)
+
+// The parts of a page that a reader can go by: classes, ids, labels and names.
+var gs305epMarkRE = regexp.MustCompile(`(?:class|id|name)=["'][^"']*["']|ml\d+`)
+
+func gs305epMarks(html string) map[string]bool {
+	marks := map[string]bool{}
+	for _, m := range gs305epMarkRE.FindAllString(html, -1) {
+		marks[m] = true
+	}
+	return marks
+}
+
+// The fake has nothing in its pages that the captured ones do not have.
+func TestGS305EPPoEPagesLookLikeTheCaptures(t *testing.T) {
+	st := SeedGS305EP()
+	for file, page := range map[string]string{
+		"gs305ep_getPoePortStatus.html": renderGS305EPPoEStatus(st),
+		"gs305ep_PoEPortConfig.html":    renderGS305EPPoEConfig(st),
+	} {
+		capture, err := os.ReadFile("../webui/testdata/http/ntgrrc/" + file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		captured, marks := gs305epMarks(string(capture)), gs305epMarks(page)
+		if len(marks) < 10 {
+			t.Errorf("%s: only %d marks in the fake's page", file, len(marks))
+		}
+		for _, mark := range slices.Sorted(maps.Keys(marks)) {
+			if !captured[mark] {
+				t.Errorf("%s: the fake has %s, the capture does not", file, mark)
+			}
+		}
+	}
+}
+
+func gs305epForm(t *testing.T, st *State, changes map[string]string) map[string]string {
+	t.Helper()
+	form, err := webui.PoeApplyForm(2, false, renderGS305EPPoEConfig(st))
+	if err != nil {
+		t.Fatal(err)
+	}
+	maps.Copy(form, changes)
+	return form
+}
+
+func TestGS305EPPoEChangeStoresWhatItCarries(t *testing.T) {
+	st := SeedGS305EP()
+	form := gs305epForm(t, st, map[string]string{
+		"PORT_PRIO": "3", "POW_MOD": "1", "POW_LIMT_TYP": "0", "POW_LIMT": "16.2", "DETEC_TYP": "1",
+	})
+	if got := applyGS305EPPoE(st, form); got != "SUCCESS" {
+		t.Fatalf("answer = %q", got)
+	}
+	want := PoeConfigSim{Priority: "Critical", PowerMode: "Legacy", LimitType: "None", LimitMw: 16200, DetectionType: "Legacy"}
+	if st.PoeConfig[2] != want || st.Poe[2].Admin {
+		t.Errorf("port 2 = %+v, on=%v, want %+v and off", st.PoeConfig[2], st.Poe[2].Admin, want)
+	}
+	if st.PoeConfig[1] != SeedGS305EP().PoeConfig[1] {
+		t.Errorf("port 1 changed too: %+v", st.PoeConfig[1])
+	}
+}
+
+func TestGS305EPPoERefusals(t *testing.T) {
+	for name, changes := range map[string]map[string]string{
+		"wrong hash":        {"hash": "0"},
+		"unknown action":    {"ACTION": "Nonsense"},
+		"no such port":      {"portID": "77"},
+		"port no number":    {"portID": "x"},
+		"neither on or off": {"ADMIN_MODE": "2"},
+		"unknown priority":  {"PORT_PRIO": "9"},
+		"limit no number":   {"POW_LIMT": "much"},
+		"reset of nothing":  {"ACTION": "Reset"},
+		"reset, no port":    {"ACTION": "Reset", "port77": "checked"},
+	} {
+		st := SeedGS305EP()
+		if got := applyGS305EPPoE(st, gs305epForm(t, st, changes)); got == "SUCCESS" {
+			t.Errorf("%s: answered SUCCESS", name)
+		}
+		if !maps.Equal(st.PoeConfig, SeedGS305EP().PoeConfig) || !st.Poe[2].Admin {
+			t.Errorf("%s: the port changed", name)
+		}
+	}
+}

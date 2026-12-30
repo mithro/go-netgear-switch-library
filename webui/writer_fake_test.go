@@ -322,8 +322,9 @@ func TestWriteErrorsSayWhetherTheSwitchChanged(t *testing.T) {
 	} {
 		for _, op := range ops {
 			// What a good reply looks like was never captured for these, so the
-			// error must not claim that the switch accepted anything.
-			unmeasured := key == "gs305ep" || key == "gs105pe" || op.name == "SetHostname" && key == "gs110emx"
+			// error must not claim that the switch accepted anything. For PoE on
+			// the gs305ep it is known from other projects.
+			unmeasured := key == "gs305ep" && op.name != "SetPoE" || key == "gs105pe" || op.name == "SetHostname" && key == "gs110emx"
 			for how, page := range map[string]string{"error": "", "garbage": garbage, "login page": loginPage(t, key)} {
 				t.Run(fmt.Sprintf("%s/%s/%s", key, op.name, how), func(t *testing.T) {
 					sawChange, sawApply := false, false
