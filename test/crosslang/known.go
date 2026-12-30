@@ -86,6 +86,10 @@ const (
 	noVendorWalk = "but the vendor fan/PSU/temperature walk returned nothing"
 )
 
+// newVLANPage are the outcomes of a write to the GSM7252PS page that only Python
+// knows: Go's library refuses it, and Go's fake does not serve the page.
+var newVLANPage = outcomes(unsupported, "HttpError", unsupported, ok).with(pythonFake, "Python")
+
 // writeDifferences are the cases in which the libraries or the fakes disagree.
 var writeDifferences = known(
 	// The reference fake does not have the write.
@@ -96,10 +100,17 @@ var writeDifferences = known(
 	difference{"*/nsdp/set_hostname/too-long", byFake(ok, unverified), noHostnameWrite},
 	difference{"gs110emx/http/set_hostname/set", byFake(ok, unverified), noHostnameWrite},
 	difference{"gs110emx/http/set_hostname/space", byFake(ok, unverified), noHostnameWrite},
-	difference{"*/http/set_mgmt_ip/no-gateway", byFake("HttpError", unverified),
-		"Python's fake drops a form field that is empty, so it keeps the old gateway where Go's fake refuses the empty one"},
 	difference{"*/ssh/upload_certificate_scp/*", outcomes(ok, ok, cliRejected, ok).with(pythonFake, "Python"),
 		"Go first reads whether HTTPS is on, and Python's fake does not have show ip http"},
+
+	// Python's #41, which Go does not have yet.
+	difference{"gsm7252ps/http/create_vlan/new", newVLANPage, noVLANPage},
+	difference{"gsm7252ps/http/delete_vlan/existing*", newVLANPage, noVLANPage},
+	// Nothing listens for SSH in these.
+	difference{"m4300*/snmp/upload_certificate_scp/server", byLibrary("CliTransportError", "CliConnectError"), connectError},
+	difference{"m4300*/http/upload_certificate_scp/server", byLibrary("CliTransportError", "CliConnectError"), connectError},
+	difference{"gsm7252ps/snmp/upload_certificate_scp/server", byLibrary("CliTransportError", "CliConnectError"), connectError},
+	difference{"gsm7252ps/http/upload_certificate_scp/server", byLibrary("CliTransportError", "CliConnectError"), connectError},
 
 	// Go's fake has one state behind every protocol; Python's does not. The
 	// libraries agree with each other on each fake. See "One state behind every
@@ -124,6 +135,14 @@ var writeDifferences = known(
 	difference{"m4300*/*[ht]/set_vlan_membership/trunk-to-*", byFakeRead("get_vlans"), generalLists},
 	difference{"m4300*/*[ht]/set_pvid/trunk", byFakeRead("get_vlans"), generalLists},
 	difference{"m4300-24x/*[ht]/set_vlan_membership/member-to-*", byFakeRead("get_vlans"), generalLists},
+	difference{"gsm72*/snmp/*poe*/protected-forced", byFakeRead("get_poe_budget"), twoDraws},
+	difference{"gsm72*/snmp/set_poe/o[nf]*", byFakeRead("get_poe_budget"), twoDraws},
+	difference{"gsm72*/snmp/cycle_poe/cycle", byFakeRead("get_poe_budget"), twoDraws},
+	difference{"gsm72*/snmp/clear_poe_fault/clear", byFakeRead("get_poe_budget"), twoDraws},
+	difference{"gsm7228ps/http/*poe*/protected-forced", byFakeRead("get_poe_budget"), twoDraws},
+	difference{"gsm7228ps/http/set_poe/o[nf]*", byFakeRead("get_poe_budget"), twoDraws},
+	difference{"gsm7228ps/http/cycle_poe/cycle", byFakeRead("get_poe_budget"), twoDraws},
+	difference{"gsm7228ps/http/clear_poe_fault/clear", byFakeRead("get_poe_budget"), twoDraws},
 
 	// Go checks VLAN IDs and ports before it sends anything, and Python sends
 	// them. See "SNMP and NSDP writes" in docs/cross-language-divergences.md.
@@ -244,6 +263,7 @@ var writeDifferences = known(
 )
 
 const (
+	twoDraws           = "two captures show a different PoE power in use; Python's fake has both, by protocol, and Go's has one"
 	offHasNoLink       = "a port that is off has no link; Python's fake drops it over SNMP and the command line, but not on this web page"
 	deletedPVID        = "on Go's fake the ports whose PVID was the VLAN return to VLAN 1, which Python's does only over NSDP and the command line; what a switch does is not known"
 	configuredOnly     = "ports 50 and 51 are in a LAG, so they are configured but take no part; Python's web page makes them members whenever any port is written. Go is probably right, but that is inferred: nobody has captured an apply on this page"
@@ -256,6 +276,8 @@ const (
 	halfWritten        = "Go refuses the text before it sends anything; Python fails after it changed the switch"
 	mgmtIPUnverifiable = "Go refuses what the switch's agent would not report back; Python writes, then may fail to verify"
 
+	noVLANPage       = "Python creates and deletes VLANs on the GSM7252PS's web page (#41), which Go does not do yet"
+	connectError     = "both fail to connect; Python has a kind of CliTransportError for that"
 	noHostnameWrite  = "Python's fake ignores a new name, which the switches take (see TagHostname in virtual/state.go)"
 	notALibraryError = "Python lets a plain OSError, ValueError or UnicodeEncodeError out where Go returns an NSDP error"
 	noWebPort        = "Go refuses the port before it sends the write"

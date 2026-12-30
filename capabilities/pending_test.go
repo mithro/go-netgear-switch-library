@@ -6,6 +6,5 @@ package capabilities
 // TestGoMatrixMatchesPinnedPythonMatrix once the fixture contains it, and must
 // then be removed so that its rows are compared.
 var pendingInPython = map[string]string{
-	"save_config":    "#35",
-	"get_poe_budget": "#44",
+	"save_config": "#35",
 }
