@@ -30,9 +30,10 @@ const (
 	xeNewVLAN  = 4007
 )
 
-// xeVlanWire carries the requests to the fake. It records those for the VLAN page
-// and can change what comes back.
+// xeVlanWire carries the requests to the fake. It records those for the VLAN page,
+// path, and can change what comes back.
 type xeVlanWire struct {
+	path  string
 	log   []string // "GET" or "POST"
 	forms []map[string]string
 	left  map[string]time.Duration // time limit, by path
@@ -47,7 +48,7 @@ func (w *xeVlanWire) RoundTrip(r *http.Request) (*http.Response, error) {
 	if deadline, ok := r.Context().Deadline(); ok {
 		w.left[r.URL.Path] = time.Until(deadline)
 	}
-	if !strings.HasPrefix(r.URL.Path, xeVlanPath) {
+	if !strings.HasPrefix(r.URL.Path, w.path) {
 		return http.DefaultTransport.RoundTrip(r)
 	}
 	w.log = append(w.log, r.Method)
@@ -97,7 +98,7 @@ func xeVlanWriter(t *testing.T) (*virtual.State, *webui.Writer, *xeVlanWire) {
 	t.Helper()
 	st := virtual.SeedGSM7252PS()
 	_, addr := startFace(t, "gsm7252ps", st)
-	wire := &xeVlanWire{left: map[string]time.Duration{}}
+	wire := &xeVlanWire{path: xeVlanPath, left: map[string]time.Duration{}}
 	client := webui.NewHTTPClient(addr, "password", webui.HTTPSpecs["gsm7252ps"], webui.WithTransport(wire))
 	m, err := model.GetModel("gsm7252ps")
 	if err != nil {

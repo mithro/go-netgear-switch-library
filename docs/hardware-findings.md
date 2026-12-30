@@ -314,3 +314,25 @@ has not sent them to a real switch.
 - **Other models.** The gsm7228ps and both M4300s have such a page too, but it was
   never saved, so the library refuses. It would take the HTML of the page while
   logged in, and from the M4300-16X two scripts.
+
+## VLAN-2 (open): creating and deleting VLANs on the GS110EMX's web page
+
+**Nothing here was sent to a real switch**, by this library or by Python (#42). The
+root package refuses it; NSDP, the default, does the same job.
+
+- **Known, from captures:** the page (`webui/testdata/http/gs110emx_cf8021q.html`), and
+  the forms that it sends when its buttons are pressed in a browser with the scripts
+  of 10.1.5.25, .26 and .27 (`gs110emx_vlan_submitted_forms.json`). The three switches
+  serve the same scripts (`gs110emx_vlan_scripts.json`).
+- **The danger:** the page also turns 802.1Q VLANs on and off, and warns that a change
+  either way "will erase all current VLAN settings". Every form carries that setting.
+  The writer sends it only as it is, and only if VLANs are on.
+- **Assumed:** every reply to such a form. That a refusal is the page with a message in
+  `errMsg` and that a form it cannot use gets an empty reply were measured on this
+  model's other pages. Also assumed: that a new VLAN has no ports, that a VLAN which
+  is a PVID cannot be deleted, how the page looks with VLANs off, and what is left
+  after an erase.
+- **To close it:** save the VLANs and PVIDs of a spare switch, create and delete a
+  VLAN that nothing uses, compare everything over NSDP, and try the refusals. Python's
+  `docs/superpowers/specs/2026-12-30-gs110emx-http-vlan-rows.md` has the steps, with
+  the recovery. Then set `VlanRowsVerified` in `webui/endpoints.go`, in both libraries.

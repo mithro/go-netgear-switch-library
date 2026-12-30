@@ -1315,7 +1315,6 @@ func TestVLANWritesRefusedBeforeSending(t *testing.T) {
 		"gsm7228ps": "still needed: the served HTML of /vlanConfiguration.html",
 		"m4300-24x": "still needed: the served HTML of its VLAN Configuration page",
 		"m4300-16x": "NetGearGlobalJS.js",
-		"gs110emx":  "carries no CSRF 'hash' token",
 	} {
 		sess := newXUIFakeSession(map[string]string{})
 		w := mustNewWriter(t, sess, key)
@@ -1333,7 +1332,7 @@ func TestVLANWritesRefusedBeforeSending(t *testing.T) {
 			t.Errorf("%s: sent %v", key, sess.posts)
 		}
 	}
-	for _, key := range []string{"gsm7252ps", "gs305ep", "gs105pe", "gs728tpp"} {
+	for _, key := range []string{"gsm7252ps", "gs110emx", "gs305ep", "gs105pe", "gs728tpp"} {
 		if reason := webui.VLANWriteRefusal(webui.HTTPSpecs[key], "create_vlan"); reason != "" {
 			t.Errorf("%s: %s", key, reason)
 		}

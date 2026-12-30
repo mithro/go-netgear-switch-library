@@ -1425,6 +1425,9 @@ func (f *HTTPFace) renderFastpathVlanPage(path string, form map[string]string) (
 // requires submit_flag=8) and this reduces to a plain render -- exactly
 // mirroring Python calling this same function from both do_GET and do_POST.
 func (f *HTTPFace) renderFastpathXUIPage(path string, form map[string]string) (string, bool) {
+	if f.spec.HTMLDialect == webui.HTMLDialectGS110EMX {
+		return "", false // its VLAN page is not an XUI one
+	}
 	pagePath := path
 	if orig, aliased := xuiWriteHTTPPaths(f.spec)[path]; aliased {
 		pagePath = orig
@@ -1671,7 +1674,7 @@ func (f *HTTPFace) renderGS110EMXPage(path string, form map[string]string) strin
 		}
 		return RenderGS110EMXPvid(f.state, f.token, "")
 	case spec.VlanConfigPath:
-		return RenderGS110EMXCf8021q(f.state, f.token)
+		return HandleGS110EMXCf8021q(f.state, f.token, form)
 	case spec.VlanMembershipPath:
 		return HandleGS110EMXVlanMembership(f.state, f.token, form)
 	default:

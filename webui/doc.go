@@ -200,7 +200,8 @@
 // [Writer.SetPVID] is not supported on the four managed models, because the
 // request their pages send has not been captured. For the same reason
 // [Writer.CreateVlan] and [Writer.DeleteVlan] are supported on only one of the
-// four, the gsm7252ps.
+// four, the gsm7252ps. On the gs110emx they were never run on a real switch, and
+// this package does not hold them back; see [VLANWriteUnverified].
 //
 // # Errors
 //

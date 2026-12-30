@@ -120,8 +120,20 @@ differs in these.
    so a page cut off in the last row can make an ignored delete look done.
 6. **The form must be the page's own**: its address and `submit_target` are compared
    with the path that was read. Python posts to whatever address the form names.
-7. **No check for an unverified write.** Python's facades can hold back a write that
-   has not been run on a switch (`vlan_rows_verified`). No model needs that.
+
+## Creating and deleting VLANs on the GS110EMX's web page (December 2026)
+
+Ported from Python #42 (`webui/gs110emx_vlan_rows.go`). The requests are the same,
+and neither library's facade sends them: they were never tried on a real switch
+(`VlanRowsVerified`, `vlan_rows_verified`). See VLAN-2 in `hardware-findings.md`.
+The crosslang test therefore uses the writers. Points 2 and 3 above hold here too.
+
+1. **VLAN 1 and numbers outside 1 to 4094** give an error wrapping `ErrHTTP`; Python
+   raises a plain `ValueError`.
+2. **The form must be the page's own**: its address is compared with the path that was
+   read. Python posts to the path without looking at the form's address.
+3. **The refusal of the facade** names NSDP as the way to do it, and says that the
+   page can erase every VLAN.
 
 ## Deleting a VLAN, every backend (December 2026)
 
@@ -337,7 +349,7 @@ These are deliberate, not gaps to close here.
 
 ## SNMP and NSDP writes (December 2026)
 
-Python main (`d4e885d`) still behaves the other way in each of these.
+Python main (`23af0e1`) still behaves the other way in each of these.
 
 1. **VLAN ids and ports are checked before anything is sent**
    (`model.CheckVLANID`, and `checkPort` in `nsdp/writer.go` and `snmp/writer.go`): Go
@@ -384,7 +396,7 @@ Python main (`d4e885d`) still behaves the other way in each of these.
 
 ## HTTP writes (December 2026)
 
-Go is right and Python main (`d4e885d`) wrong in each of these.
+Go is right and Python main (`23af0e1`) wrong in each of these.
 
 1. **PVID writes on the M4300s, GSM7252PS and GSM7228PS** are refused as
    unsupported (`webui/writer.go` PVIDWriteRefusal). Python calls them supported,
@@ -440,7 +452,7 @@ Go is right and Python main (`d4e885d`) wrong in each of these.
     but SUCCESS for a GS110EMX port. The error says that it is not known whether
     the change was made, and the next call logs in again. Python does the same for
     the login page (#18), but passes over the other two; its
-    `_check_gs110emx_apply` (`http_write.py:628`) is never called.
+    `_check_gs110emx_apply` (`http_write.py:738`) is never called.
 11. **A membership page that names no VLAN**, of a GS105PE or a managed model, is
     refused by `GetVLANs` and by a membership write. Python takes it for the VLAN it
     asked for (`_check_membership_is_for` and `_check_fastpath_membership_is_for` in
@@ -471,7 +483,7 @@ Known gaps, in both languages. Each needs a capture from a real switch:
 
 ## Command-line backend and gngsw (December 2026)
 
-Each is a bug Python main (`d4e885d`) still has.
+Each is a bug Python main (`23af0e1`) still has.
 
 1. **The SNMP community prompt follows `--backend`**
    (`cmd/internal/resolve/resolve.go` usesSNMP): Python asks for a community
@@ -532,7 +544,8 @@ Each is a bug Python main (`d4e885d`) still has.
 
 ## Numbers out of range (December 2026)
 
-Python main (`d4e885d`) checks none of these.
+Python main (`23af0e1`) checks none of these, except VLAN ids on the GS110EMX's web
+page (#42).
 
 1. **The web UI and command-line writers refuse a VLAN id outside 1-4094 before
    sending anything**, as SNMP and NSDP do (`model.CheckVLANID`). Python sends it
@@ -627,7 +640,7 @@ Compared with Python PR #35, which is not in Python main yet.
 
 ## PoE configuration and power budget (December 2026)
 
-Compared with Python PRs #39 and #44, both in Python main (`d4e885d`). The tests
+Compared with Python PRs #39 and #44, both in Python main (`23af0e1`). The tests
 compare both reads through the libraries, the CLIs and the MCP servers.
 
 1. **A power or limit that is not a number is an error.** Python reports None for

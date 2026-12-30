@@ -83,8 +83,8 @@
 //	set_flow_control        --         --         -          -          --         --
 //	set_pvid                NH         NH         S          S          SH         NH
 //	set_vlan_membership     NH         NH         S          S          SH         NH
-//	create_vlan             N-         NH         S          S          -H         NH
-//	delete_vlan             N-         NH         S          S          SH         NH
+//	create_vlan             N?         NH         S          S          -H         NH
+//	delete_vlan             N?         NH         S          S          SH         NH
 //	set_mgmt_ip             N-         N-         ?          ?          --         N-
 //	set_hostname            NH         N-         S          S          SH         N-
 //	save_config             --         --         -          -          --         --
