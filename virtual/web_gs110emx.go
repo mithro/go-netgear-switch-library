@@ -224,7 +224,10 @@ func ApplyGS110EMXPortSettings(state *State, form map[string]string) string {
 		if sim, ok := state.Ports[port]; ok {
 			sim.setAdmin(enabled)
 			if enabled {
-				sim.PhysicalMode = "Auto" // the only other mode that the library sends
+				sim.setPhysicalMode("Auto") // the only other mode that the library sends
+			}
+			if text, sent := form["PORT_DESCRIPTION"]; sent {
+				setPlusDescription(sim, text)
 			}
 			switch form["FLOW_CONTROL_MODE"] {
 			case emxFlowOn:

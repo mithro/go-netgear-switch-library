@@ -78,7 +78,7 @@ func RenderM4300Ports(state *State, errMsg string) string {
 		cells := m4300Cell(inst, "1_2_1", m4300Iface(port), "baseinterfaceListing_Interfaces")
 		cells += m4300Cell(inst, "1_2_6", enableDisable(sim.Admin), "baseport_AdminMode")
 		cells += m4300Cell(inst, "1_2_10", linkUpDown(sim.Link), "baseport_LinkStatus2")
-		speed, duplex := sim.speedSetting()
+		speed, duplex := managedSpeedSetting(sim)
 		flow := "Disable"
 		if sim.FlowControl {
 			flow = "Symmetric" // the page offers Asymmetric too, but no Enable
@@ -99,7 +99,8 @@ func RenderM4300Ports(state *State, errMsg string) string {
 // ApplyM4300Ports applies a form of the port page and returns the refusal
 // message, or "" if it was applied.
 func ApplyM4300Ports(state *State, form map[string]string) string {
-	return ApplyFastpathPortAdmin(state, form, m4300PortsCheckbox, m4300PhysicalPorts(state))
+	return applyFastpathPorts(state, form, m4300PortsCheckbox, m4300PhysicalPorts(state),
+		fastpathPortColumns{autoneg: "1_2_8", speed: "1_2_14", duplex: "1_2_15", flow: "1_2_20", flowOn: "Symmetric"})
 }
 
 // ApplyM4300PoE applies a form of the PoE page and returns the refusal message,

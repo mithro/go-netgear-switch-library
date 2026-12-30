@@ -31,7 +31,7 @@ func renderGS305EPDashboard(state *State) string {
 		}
 		// The codes are the places in the page's list, of which only Auto was seen in use.
 		setting := plusSpeedSetting(sim)
-		code := strconv.Itoa(1 + slices.Index([]string{"Auto", "Disable", "10M Half", "10M Full", "100M Half", "100M Full"}, setting))
+		code := strconv.Itoa(1 + slices.Index(plusSpeedList, setting))
 		setting = strings.NewReplacer("Full", "full", "Half", "half").Replace(setting)
 		flow, flowCode := "OFF", "2"
 		if sim.FlowControl {
@@ -66,6 +66,36 @@ func renderGS305EPDashboard(state *State) string {
 	}
 	b.WriteString("</ul>\n</body>\n </html>\n")
 	return b.String()
+}
+
+// applyGS305EPPort is what a POST to port_status.cgi does. ASSUMED from the requests of
+// the ntgrrc and py-netgear-plus projects and the answer that both want: that all of the
+// fields are needed, and what the answer is if one is missing.
+func applyGS305EPPort(state *State, form map[string]string) string {
+	for _, name := range []string{"DESCRIPTION", "IngressRate", "EgressRate", "priority"} {
+		if _, ok := form[name]; !ok {
+			return "made up: no " + name
+		}
+	}
+	// The State has no rate limits: the page always shows code 1, none.
+	if form["hash"] != virtualHTTPCSRFHash || form["IngressRate"] != "1" || form["EgressRate"] != "1" || !setPlusPort(state, form) {
+		return "made up: refused"
+	}
+	for key := range form {
+		if m := standardPortFormKeyRE.FindStringSubmatch(key); m != nil {
+			port, _ := strconv.Atoi(m[1])
+			setPlusDescription(state.Ports[port], form["DESCRIPTION"])
+		}
+	}
+	return "SUCCESS"
+}
+
+// setPlusDescription stores the text of a request that carries it with other settings.
+func setPlusDescription(sim *PortSim, text string) {
+	if sim.Description == nil && text == "" {
+		return
+	}
+	sim.Description = &text
 }
 
 // renderGS305EPStatistics is portStatistics.cgi. A script fills in the empty

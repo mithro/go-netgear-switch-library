@@ -183,7 +183,8 @@ func linkUpDown(link bool) string {
 // ApplyXEPorts applies a form of the gsm7252ps port page and returns the
 // refusal message, or "" if it was applied.
 func ApplyXEPorts(state *State, form map[string]string) string {
-	return ApplyXEPortsWith(state, form, xePortsCheckbox)
+	return applyFastpathPorts(state, form, xePortsCheckbox, xePhysicalPorts(state),
+		fastpathPortColumns{physicalMode: "1_2_8"})
 }
 
 // ApplyXEPortsWith is ApplyXEPorts for any managed model; checkbox is as for

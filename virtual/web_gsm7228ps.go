@@ -70,8 +70,9 @@ func RenderS3300Ports(state *State, errMsg string) string {
 			}
 			return *sim.Description
 		}},
-		{"1_2_17", "Speed", func(sim *PortSim) string { speed, _ := sim.speedSetting(); return speed }},
-		{"1_2_18", "Duplex Mode", func(sim *PortSim) string { _, duplex := sim.speedSetting(); return duplex }},
+		{"1_2_7", "Auto-negotiation", func(sim *PortSim) string { speed, _ := managedSpeedSetting(sim); return enableDisable(speed == "Auto") }},
+		{"1_2_17", "Speed", func(sim *PortSim) string { speed, _ := managedSpeedSetting(sim); return speed }},
+		{"1_2_18", "Duplex Mode", func(sim *PortSim) string { _, duplex := managedSpeedSetting(sim); return duplex }},
 		// The word for flow control turned on is assumed.
 		{"1_2_20", "Flow Control", func(sim *PortSim) string { return enableDisable(sim.FlowControl) }},
 	})
@@ -80,7 +81,8 @@ func RenderS3300Ports(state *State, errMsg string) string {
 // ApplyS3300Ports applies a form of the port page and returns the refusal
 // message, or "" if it was applied.
 func ApplyS3300Ports(state *State, form map[string]string) string {
-	return ApplyXEPortsWith(state, form, s3300PortsCheckbox)
+	return applyFastpathPorts(state, form, s3300PortsCheckbox, xePhysicalPorts(state),
+		fastpathPortColumns{autoneg: "1_2_7", speed: "1_2_17", duplex: "1_2_18", flow: "1_2_20", flowOn: "Enable"})
 }
 
 // ApplyS3300PoE applies a form of the PoE page and returns the refusal message,
