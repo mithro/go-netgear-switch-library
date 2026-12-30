@@ -180,7 +180,7 @@ func TestRun(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := serveOn(stopped, ln, mapEnv(nil), &out); err != nil || !strings.Contains(out.String(), "WARNING") {
+	if err := serveOn(stopped, ln, newWriteTracker(), mapEnv(nil), &out); err != nil || !strings.Contains(out.String(), "WARNING") {
 		t.Errorf("serving on every interface: %v, output %q", err, out.String())
 	}
 	if err := run(context.Background(), options{transport: transportHTTP, host: "not an address"}, mapEnv(nil), io.Discard); err == nil {

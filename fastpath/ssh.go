@@ -97,7 +97,7 @@ type SSHConfig struct {
 	Port     int
 	Username string
 	Password string
-	// Timeout bounds BOTH the TCP dial and every subsequent blocking
+	// Timeout bounds the TCP dial, the handshake and login, and every blocking
 	// Transport.Read call (one field for both, exactly like ssh.py's
 	// single self._timeout: ssh.py:100's `start_client(timeout=...)` and
 	// ssh.py:105's `channel.settimeout(...)`), defaulting to 20s
@@ -166,6 +166,9 @@ func NewSSHTransport(cfg SSHConfig) (Transport, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%w: SSH connect/auth failed: %w", ErrCliTransport, err)
 	}
+	// One limit for the handshake, the login and opening the shell: none of
+	// them has a timeout of its own (ClientConfig.Timeout is for ssh.Dial).
+	_ = conn.SetDeadline(time.Now().Add(timeout))
 	sconn, chans, reqs, err := ssh.NewClientConn(conn, addr, clientCfg)
 	if err != nil {
 		_ = conn.Close()
@@ -178,6 +181,7 @@ func NewSSHTransport(cfg SSHConfig) (Transport, error) {
 		_ = client.Close() // also closes conn (Client.Close tears down the whole chain down to it).
 		return nil, fmt.Errorf("%w: SSH connect/auth failed: %w", ErrCliTransport, err)
 	}
+	_ = conn.SetDeadline(time.Time{})
 	return t, nil
 }
 
@@ -272,14 +276,13 @@ func newSSHShellTransport(client *ssh.Client, conn net.Conn, readTimeout time.Du
 // caller closes the session on any Run/Setup failure regardless, so the
 // now-unusable connection is torn down anyway.
 //
-// A Read that completes before the deadline is completely unaffected --
-// SetReadDeadline is re-armed fresh (relative to "now") at the start of
-// every call, so steady traffic never trips it, and this Read's own return
-// value (data, bare io.EOF on a clean close, or otherwise) is passed
-// through unchanged, never wrapped or reinterpreted here.
+// The deadline is cleared when Read returns. It is on the connection, which the
+// dispatch loop reads all the time, so one left armed would end an idle session
+// readTimeout after its last command.
 func (t *sshTransport) Read(p []byte) (int, error) {
 	if t.readTimeout > 0 {
 		_ = t.conn.SetReadDeadline(time.Now().Add(t.readTimeout))
+		defer func() { _ = t.conn.SetReadDeadline(time.Time{}) }()
 	}
 	return t.stdout.Read(p)
 }

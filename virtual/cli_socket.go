@@ -34,8 +34,11 @@ package virtual
 import (
 	"bufio"
 	"context"
+	"errors"
 	"io"
 	"strings"
+
+	"github.com/mithro/go-netgear-switch-library/fastpath"
 )
 
 // cliPrompt renders the FASTPATH prompt for face's CURRENT mode, mirroring
@@ -85,15 +88,15 @@ func cliListenerLoop(ctx context.Context, w io.Writer, r *bufio.Reader, face *Cl
 	if !write(cliPrompt(face, modelKey)) {
 		return
 	}
+	in := &cliInput{r: r}
 	for {
 		if ctx.Err() != nil {
 			return
 		}
-		raw, err := r.ReadString('\n')
-		if raw == "" && err != nil {
+		command, err := in.line()
+		if command == "" && err != nil {
 			return // clean close or read error -- nothing more to serve
 		}
-		command := strings.TrimRight(raw, "\r\n")
 		// Echo the command line back first -- a real terminal echoes typed
 		// input, and ShellDriver's cleanOutput (session.go) strips exactly
 		// this shape (a first line containing the command text) off the
@@ -101,7 +104,13 @@ func cliListenerLoop(ctx context.Context, w io.Writer, r *bufio.Reader, face *Cl
 		if !write(command + "\r\n") {
 			return
 		}
-		output, runErr := face.Run(ctx, command)
+		run := face.Run
+		if cliDialogue(face, command) {
+			run = func(ctx context.Context, command string) (string, error) {
+				return cliConverse(ctx, write, in, face, command)
+			}
+		}
+		output, runErr := run(ctx, command)
 		if runErr != nil {
 			return // ctx cancelled, or face itself became unusable
 		}
@@ -121,4 +130,94 @@ func cliListenerLoop(ctx context.Context, w io.Writer, r *bufio.Reader, face *Cl
 			return
 		}
 	}
+}
+
+// cliInput reads what a client types. A line ends with CR, LF or both.
+type cliInput struct {
+	r      *bufio.Reader
+	skipLF bool // the last line ended with CR, so an LF now belongs to it
+}
+
+func (in *cliInput) key() (byte, error) {
+	b, err := in.r.ReadByte()
+	if err == nil && b == '\n' && in.skipLF {
+		b, err = in.r.ReadByte()
+	}
+	in.skipLF = false
+	return b, err
+}
+
+func (in *cliInput) line() (string, error) {
+	var line []byte
+	for {
+		b, err := in.key()
+		if err != nil {
+			return string(line), err
+		}
+		if b == '\r' || b == '\n' {
+			in.skipLF = b == '\r'
+			return string(line), nil
+		}
+		line = append(line, b)
+	}
+}
+
+// cliDialogue reports whether command asks questions before it does anything:
+// the two of a certificate copy, on the models that take one.
+func cliDialogue(face *CliFace, command string) bool {
+	if _, ok := fastpath.ScpCertProfiles[face.spec.ModelKey]; !ok || face.Mode() != "exec" {
+		return false
+	}
+	return command == "write memory" || strings.HasPrefix(command, "copy scp://")
+}
+
+// cliConverse asks those questions and then runs command.
+//
+// ASSUMED, no switch's own words have been captured: the wording follows the
+// fake shell in Python's tests/transport/test_cli_scp_cert.py, and the patterns
+// that the library looks for come from a program used on real switches. That a
+// model with ScpCertProfile.WritememStuff takes the answer to "write memory" as
+// a line, and the others as one key, follows from what that program sends.
+func cliConverse(ctx context.Context, write func(string) bool, in *cliInput, face *CliFace, command string) (string, error) {
+	profile := fastpath.ScpCertProfiles[face.spec.ModelKey]
+	ask := func(question string, answer func() (string, error)) (string, error) {
+		if !write(question) {
+			return "", io.ErrClosedPipe
+		}
+		return answer()
+	}
+	key := func() (string, error) { b, err := in.key(); return string(b), err }
+	if command == "write memory" {
+		answer := key
+		if profile.WritememStuff {
+			answer = in.line
+		}
+		yes, err := ask("This operation may take a few minutes.\r\nAre you sure you want to save? (y/n) ", answer)
+		if err != nil || yes != "y" {
+			return "", err
+		}
+		if _, err := face.RunWriteMemory(ctx, command, profile.WritememStuff); err != nil {
+			return "", err
+		}
+		return "\nConfiguration Saved!", nil
+	}
+	if face.httpsOn() {
+		return cliHTTPSMustBeOff, nil
+	}
+	yes, err := ask("The authenticity of host can't be established.\r\nAre you sure you want to continue connecting (yes/no)? ", in.line)
+	if err != nil || yes != "yes" {
+		return "", err
+	}
+	password, err := ask("\r\nRemote Password:", in.line)
+	if err != nil {
+		return "", err
+	}
+	if yes, err = ask("\r\nThe file exists. Overwrite it? (y/n) ", key); err != nil || yes != "y" {
+		return "", err
+	}
+	out, err := face.RunSCPCopy(ctx, command, password)
+	if errors.Is(err, fastpath.ErrCliCommandRejected) {
+		return "\n% Invalid input", nil
+	}
+	return "\n" + out, err
 }

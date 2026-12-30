@@ -167,6 +167,11 @@ const (
 // one rule that was measured.
 const cliNoForcedRate = "1000"
 
+// cliHTTPSMustBeOff is what a switch answers to a certificate copy while HTTPS is
+// on, as quoted in Python's cli_write.py. ASSUMED: that it comes before the
+// copy's questions.
+const cliHTTPSMustBeOff = "HTTP Secure-server must be disabled prior to upgrade"
+
 func cliNoSuchVlan(vlan int) string {
 	return fmt.Sprintf("ERROR: VLAN %d does not exist", vlan)
 }
@@ -671,6 +676,20 @@ func (f *CliFace) configCommand(c string) (string, bool) {
 
 // --- dispatch (dossier §3.5/§3.7) ---------------------------------------
 
+func (f *CliFace) httpsOn() bool {
+	f.state.LockState()
+	defer f.state.UnlockState()
+	return f.state.Services["https"].Enabled
+}
+
+// setHTTPS changes what "show ip http" reports, also on a model whose seed has
+// no services.
+func (f *CliFace) setHTTPS(on bool) {
+	https := f.state.Services["https"]
+	https.Enabled = on
+	f.state.Services["https"] = https
+}
+
 // run is the actual per-command dispatcher Run/RunSCPCopy/RunWriteMemory
 // delegate to, mirroring Python VirtualCliFace.run.
 func (f *CliFace) run(command string) string {
@@ -681,12 +700,14 @@ func (f *CliFace) run(command string) string {
 	if c == "no ip http secure-server" {
 		d := f.deploy()
 		d.HTTPSDisabled = true
+		f.setHTTPS(false)
 		d.Commands = append(d.Commands, c)
 		return ""
 	}
 	if c == "ip http secure-server" {
 		d := f.deploy()
 		d.HTTPSEnabled = true
+		f.setHTTPS(true)
 		d.Commands = append(d.Commands, c)
 		return ""
 	}
@@ -792,7 +813,10 @@ func (f *CliFace) RunSCPCopy(ctx context.Context, command, _ string) (string, er
 	trimmed := strings.TrimSpace(command)
 	m := cliCopyRE.FindStringSubmatch(trimmed)
 	if m == nil {
-		return "% Invalid input: expected 'copy <src> <dest>'", nil
+		return "", fmt.Errorf("%w: %% Invalid input: expected 'copy <src> <dest>'", fastpath.ErrCliCommandRejected)
+	}
+	if f.state.Services["https"].Enabled {
+		return "", fmt.Errorf("%w: %s", fastpath.ErrCliCommandRejected, cliHTTPSMustBeOff)
 	}
 	source, dest := m[1], m[2]
 	d := f.deploy()

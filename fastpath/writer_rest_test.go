@@ -351,11 +351,9 @@ func TestWriterCyclePoEFullSequence(t *testing.T) {
 }
 
 func TestWriterCyclePoETimeoutHonestlyFails(t *testing.T) {
-	// dossier §4.6: "if no powered device is attached, this will
-	// legitimately TIME OUT... honestly failing is the documented expected
-	// behavior."
+	// A port that powered a device before must power it again.
 	m := mustGetModel(t, "gsm7252ps")
-	before := poeStatusFixture(5, "Searching")
+	before := poeStatusFixture(5, "Delivering Power")
 	stillSearching := poeStatusFixture(5, "Searching") // never reaches Delivering
 
 	sess := newQueuedSession(
@@ -370,6 +368,25 @@ func TestWriterCyclePoETimeoutHonestlyFails(t *testing.T) {
 	var verr *model.WriteVerificationError
 	if !errors.As(err, &verr) {
 		t.Fatalf("CyclePoE error = %v, want *model.WriteVerificationError", err)
+	}
+}
+
+func TestWriterCyclePoEOfAnEmptyPortSucceeds(t *testing.T) {
+	searching := poeStatusFixture(5, "Searching")
+	sess := newQueuedSession(ok(searching), ok(""), ok(""), ok(""), ok(""), ok(""), ok(searching))
+	w := mustNewWriter(t, sess, mustGetModel(t, "gsm7252ps"), WithClock(incrementingClock(100*time.Second), noSleep))
+	if err := w.CyclePoE(context.Background(), 5, PoeCycleTimeouts{Off: time.Second, On: time.Second}, true); err != nil {
+		t.Errorf("CyclePoE = %v, want nil: nothing is attached, so the port can only go back to searching", err)
+	}
+}
+
+func TestWriterSetPortSpeedRefusesAnIncompleteSpeed(t *testing.T) {
+	for _, speed := range []model.PortSpeed{{}, {SpeedMbps: model.Ptr(100)}, {FullDuplex: model.Ptr(true)}} {
+		sess := &restSession{}
+		w := mustNewWriter(t, sess, mustGetModel(t, "gsm7252ps"))
+		if err := w.SetPortSpeed(context.Background(), 5, speed, true); err == nil || len(sess.calls) != 0 {
+			t.Errorf("SetPortSpeed(%+v) = %v after %v, want an error and nothing sent", speed, err, sess.calls)
+		}
 	}
 }
 
@@ -1225,6 +1242,7 @@ func TestWriterRebootSuccess(t *testing.T) {
 		t.Fatalf("Reboot: %v", err)
 	}
 	assertRestCalls(t, sess.calls, []restCall{
+		{method: "Run", command: spec.VersionCmd},
 		{method: "RunWriteMemory", command: spec.ReloadCmd, extra: "prestuff=true"},
 	})
 }
@@ -1240,6 +1258,20 @@ func TestWriterRebootSwallowsCliTransportError(t *testing.T) {
 
 	if err := w.Reboot(context.Background(), true); err != nil {
 		t.Fatalf("Reboot: %v, want nil (a dropped session IS the success signal)", err)
+	}
+}
+
+func TestWriterRebootIsNotReportedWhenReloadWasNotSent(t *testing.T) {
+	unreachable := &restSession{runFn: func(string) (string, error) {
+		return "", fmt.Errorf("%w: connection refused", ErrCliTransport)
+	}}
+	unreachable.runWriteMemFn = func(string, bool) (string, error) { return unreachable.runFn("") }
+	unsent := &restSession{runWriteMemFn: func(string, bool) (string, error) { return "", ErrNotSent }}
+	for name, sess := range map[string]*restSession{"unreachable": unreachable, "write failed": unsent} {
+		w := mustNewWriter(t, sess, mustGetModel(t, "gsm7252ps"))
+		if err := w.Reboot(context.Background(), true); !errors.Is(err, ErrCliTransport) {
+			t.Errorf("%s: Reboot = %v, want ErrCliTransport", name, err)
+		}
 	}
 }
 
@@ -1260,6 +1292,23 @@ func TestWriterRebootPropagatesOtherErrors(t *testing.T) {
 // ---------------------------------------------------------------------
 // DeployCertificateSCP (dossier §4.10) -- the gsm7228ps device-limit gate
 // ---------------------------------------------------------------------
+
+// newHTTPSSession answers "show ip http" from what the HTTPS commands before it
+// did, with HTTPS on to begin with.
+func newHTTPSSession() *restSession {
+	word := "Enabled"
+	return &restSession{runFn: func(command string) (string, error) {
+		switch command {
+		case "no ip http secure-server":
+			word = "Disabled"
+		case "ip http secure-server":
+			word = "Enabled"
+		case "show ip http":
+			return "HTTP Mode (Secure)............................. " + word, nil
+		}
+		return "", nil
+	}}
+}
 
 func TestScpSourceURLExactConcatenation(t *testing.T) {
 	got := ScpSourceURL("user@host:2222", "/staging", "cert-server.pem")
@@ -1287,23 +1336,25 @@ func TestDeployCertificateSCPGatedOnGSM7228PS(t *testing.T) {
 
 func TestDeployCertificateSCPFullSequenceModernNoChain(t *testing.T) {
 	m := mustGetModel(t, "m4300-24x")
-	sess := &restSession{}
+	sess := newHTTPSSession()
 
 	if err := DeployCertificateSCP(context.Background(), sess, m, "user@host", "pw", "/staging", "cert", false); err != nil {
 		t.Fatalf("DeployCertificateSCP: %v", err)
 	}
 	serverCmd := "copy scp://user@host/staging/cert-server.pem nvram:sslpem-server"
 	assertRestCalls(t, sess.calls, []restCall{
+		{method: "Run", command: "show ip http"},
 		{method: "Run", command: "no ip http secure-server"},
 		{method: "RunSCPCopy", command: serverCmd, extra: "pw"},
 		{method: "Run", command: "ip http secure-server"},
+		{method: "Run", command: "show ip http"},
 		{method: "RunWriteMemory", command: "write memory", extra: "prestuff=false"}, // m4300-24x: WritememStuff=false
 	})
 }
 
 func TestDeployCertificateSCPFullSequenceLegacyWithChain(t *testing.T) {
 	m := mustGetModel(t, "gsm7252ps")
-	sess := &restSession{}
+	sess := newHTTPSSession()
 
 	if err := DeployCertificateSCP(context.Background(), sess, m, "user@host", "pw", "/staging", "cert", true); err != nil {
 		t.Fatalf("DeployCertificateSCP: %v", err)
@@ -1311,10 +1362,12 @@ func TestDeployCertificateSCPFullSequenceLegacyWithChain(t *testing.T) {
 	serverCmd := "copy scp://user@host/staging/cert-server.pem nvram:sslpem-server"
 	rootCmd := "copy scp://user@host/staging/cert-root.pem nvram:sslpem-root"
 	assertRestCalls(t, sess.calls, []restCall{
+		{method: "Run", command: "show ip http"},
 		{method: "Run", command: "no ip http secure-server"},
 		{method: "RunSCPCopy", command: serverCmd, extra: "pw"},
 		{method: "RunSCPCopy", command: rootCmd, extra: "pw"},
 		{method: "Run", command: "ip http secure-server"},
+		{method: "Run", command: "show ip http"},
 		{method: "RunWriteMemory", command: "write memory", extra: "prestuff=true"}, // gsm7252ps: WritememStuff=true
 	})
 }
@@ -1322,19 +1375,202 @@ func TestDeployCertificateSCPFullSequenceLegacyWithChain(t *testing.T) {
 func TestDeployCertificateSCPServerCopyFailurePropagatesAndSkipsRest(t *testing.T) {
 	m := mustGetModel(t, "m4300-16x")
 	failure := errors.New("scp copy reported a failed transfer")
-	sess := &restSession{
-		runSCPCopyFn: func(string, string) (string, error) { return "", failure },
-	}
+	sess := newHTTPSSession()
+	sess.runSCPCopyFn = func(string, string) (string, error) { return "", failure }
 
 	err := DeployCertificateSCP(context.Background(), sess, m, "user@host", "pw", "/staging", "cert", true)
 	if !errors.Is(err, failure) {
 		t.Fatalf("DeployCertificateSCP error = %v, want it to propagate the SCP failure", err)
 	}
-	// Only the HTTPS-off Run and the (failed) server RunSCPCopy should have
-	// happened -- the root copy, the HTTPS-on Run, and the write memory must
-	// never be reached.
+	// HTTPS is turned back on. The root copy and the write memory must never
+	// be reached.
 	assertRestCalls(t, sess.calls, []restCall{
+		{method: "Run", command: "show ip http"},
 		{method: "Run", command: "no ip http secure-server"},
 		{method: "RunSCPCopy", command: "copy scp://user@host/staging/cert-server.pem nvram:sslpem-server", extra: "pw"},
+		{method: "Run", command: "ip http secure-server"},
+		{method: "Run", command: "show ip http"},
 	})
+}
+
+// TestDeployCertificateSCPSaysWhenHTTPSIsLeftOff: the copy fails, and so does
+// turning HTTPS back on, by an error or by reading back as still off.
+func TestDeployCertificateSCPSaysWhenHTTPSIsLeftOff(t *testing.T) {
+	copyFailed := errors.New("copy failed")
+	for name, tt := range map[string]struct {
+		turnOn    error
+		shown     string // instead of what "show ip http" really says afterwards
+		want, not string
+	}{
+		"it stays off":         {nil, "", "left OFF", "UNKNOWN"},
+		"the command fails":    {errors.New("on failed"), "", "is UNKNOWN", "left OFF"},
+		"the check is refused": {nil, "% Invalid input detected at '^' marker.", "is UNKNOWN", "left OFF"},
+		"no such line":         {nil, "HTTP Mode (Unsecure)........ Enabled", "is UNKNOWN", "left OFF"},
+		"an unknown word":      {nil, "HTTP Mode (Secure)........ Starting", "is UNKNOWN", "left OFF"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			sess := newHTTPSSession()
+			answer := sess.runFn
+			tried := false
+			sess.runFn = func(command string) (string, error) {
+				if command == "ip http secure-server" {
+					tried = true
+					return "", tt.turnOn
+				}
+				if tried && tt.shown != "" {
+					return tt.shown, nil
+				}
+				return answer(command)
+			}
+			sess.runSCPCopyFn = func(string, string) (string, error) { return "", copyFailed }
+			err := DeployCertificateSCP(context.Background(), sess, mustGetModel(t, "m4300-16x"), "user@host", "pw", "/staging", "cert", false)
+			var off *HTTPSOffError
+			if !errors.As(err, &off) || !errors.Is(err, copyFailed) ||
+				!strings.Contains(err.Error(), tt.want) || strings.Contains(err.Error(), tt.not) {
+				t.Errorf("DeployCertificateSCP = %v, want an HTTPSOffError with the copy's error and %q", err, tt.want)
+			}
+		})
+	}
+}
+
+// TestDeployCertificateSCPLeavesHTTPSOffIfItWasOff: a failure puts the switch
+// back as it was, so it must not start a service that was not running.
+func TestDeployCertificateSCPLeavesHTTPSOffIfItWasOff(t *testing.T) {
+	sess := newHTTPSSession()
+	_, _ = sess.runFn("no ip http secure-server")
+	sess.runSCPCopyFn = func(string, string) (string, error) { return "", errors.New("copy failed") }
+	if err := DeployCertificateSCP(context.Background(), sess, mustGetModel(t, "m4300-16x"), "user@host", "pw", "/staging", "cert", false); err == nil {
+		t.Error("DeployCertificateSCP = nil, want the copy's error")
+	}
+	if last := sess.calls[len(sess.calls)-1]; last.method != "RunSCPCopy" {
+		t.Errorf("last call = %+v, want nothing after the failed copy", last)
+	}
+}
+
+func TestRefusalsAreWordedForGo(t *testing.T) {
+	ctx := context.Background()
+	w := mustNewWriter(t, &restSession{}, mustGetModel(t, "gsm7252ps"), WithProtectedPorts(5))
+	for want, err := range map[string]error{
+		"port 5 is protected; pass force=true": w.SetPVID(ctx, 5, 1, false),
+		"over); pass force=true":               w.SetMgmtIP(ctx, "192.0.2.2", "255.255.255.0", "192.0.2.1", false),
+		"disruptive; pass force=true":          w.Reboot(ctx, false),
+		"Use model.AutoPortSpeed()":            w.SetPortSpeed(ctx, 6, model.ForcedPortSpeed(1000, true), true),
+	} {
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("error %v does not say %q", err, want)
+		}
+	}
+}
+
+// obedientSession refuses commands once ctx is done, as ShellDriver does.
+type obedientSession struct{ *restSession }
+
+func (s obedientSession) Run(ctx context.Context, command string) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	if _, limited := ctx.Deadline(); command == scpHTTPSOnCmd && !limited {
+		return "", errors.New("turning HTTPS on has no time limit")
+	}
+	return s.restSession.Run(ctx, command)
+}
+
+func (s obedientSession) RunWriteMemory(ctx context.Context, command string, prestuff bool) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	return s.restSession.RunWriteMemory(ctx, command, prestuff)
+}
+
+// The caller cancels during the first copy. HTTPS must come back on, and the
+// error must say which files the switch has.
+func TestDeployCertificateSCPCancelledDuringACopy(t *testing.T) {
+	for name, tt := range map[string]struct {
+		copyErr   error
+		chain     bool
+		want, not string
+	}{
+		"copy succeeds": {nil, false, "nvram:sslpem-server was copied", "turned back on"},
+		"copy fails":    {context.Canceled, false, "no certificate file was reported copied", "was copied, so"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			sess := newHTTPSSession()
+			sess.runSCPCopyFn = func(string, string) (string, error) { cancel(); return "", tt.copyErr }
+			err := DeployCertificateSCP(ctx, obedientSession{sess}, mustGetModel(t, "m4300-16x"), "user@host", "pw", "/staging", "cert", tt.chain)
+			if !errors.Is(err, context.Canceled) {
+				t.Fatalf("DeployCertificateSCP = %v, want context.Canceled", err)
+			}
+			for _, want := range []string{tt.want, "the running configuration was not saved"} {
+				if !strings.Contains(err.Error(), want) {
+					t.Errorf("error %q does not say %q", err, want)
+				}
+			}
+			if strings.Contains(err.Error(), tt.not) {
+				t.Errorf("error %q says %q", err, tt.not)
+			}
+			if shown, _ := sess.runFn("show ip http"); !strings.HasSuffix(shown, "Enabled") {
+				t.Errorf("afterwards: %q, want HTTPS on", shown)
+			}
+		})
+	}
+}
+
+func TestDeployCertificateSCPSaysWhatWasCopiedWhenTheChainFails(t *testing.T) {
+	sess := newHTTPSSession()
+	sess.runSCPCopyFn = func(command, _ string) (string, error) {
+		if strings.HasSuffix(command, scpRootDest) {
+			return "", errors.New("no such file")
+		}
+		return "", nil
+	}
+	err := DeployCertificateSCP(context.Background(), sess, mustGetModel(t, "m4300-16x"), "user@host", "pw", "/staging", "cert", true)
+	if err == nil || !strings.Contains(err.Error(), "no such file; nvram:sslpem-server was copied") || !strings.HasSuffix(err.Error(), "HTTPS was turned back on") {
+		t.Errorf("DeployCertificateSCP = %v, want the server certificate named as copied and HTTPS on", err)
+	}
+}
+
+func TestDeployCertificateSCPAllowsAnEmptyDirectory(t *testing.T) {
+	sess := newHTTPSSession()
+	if err := DeployCertificateSCP(context.Background(), sess, mustGetModel(t, "m4300-16x"), "user@host", "pw", "", "cert", false); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := sess.calls[2].command, "copy scp://user@host/cert-server.pem nvram:sslpem-server"; got != want {
+		t.Errorf("sent %q, want %q", got, want)
+	}
+}
+
+// Without knowing whether HTTPS is on, nothing may be changed.
+func TestDeployCertificateSCPNeedsToReadHTTPSFirst(t *testing.T) {
+	for _, shown := range []string{"% Invalid input detected at '^' marker.", "", "HTTP Mode (Secure)........ Starting"} {
+		sess := &restSession{runFn: func(string) (string, error) { return shown, nil }}
+		err := DeployCertificateSCP(context.Background(), sess, mustGetModel(t, "m4300-16x"), "user@host", "pw", "/staging", "cert", false)
+		var off *HTTPSOffError
+		if err == nil || errors.As(err, &off) || !strings.Contains(err.Error(), "nothing was copied or changed") {
+			t.Errorf("%q: DeployCertificateSCP = %v, want that nothing was changed", shown, err)
+		}
+		assertRestCalls(t, sess.calls, []restCall{{method: "Run", command: "show ip http"}})
+	}
+}
+
+// Only a refusal, or a command that was never sent, shows that nothing was saved.
+func TestDeployCertificateSCPSaysWhetherItWasSaved(t *testing.T) {
+	const not, unknown = "the running configuration was not saved", "whether the running configuration was saved is NOT KNOWN"
+	for _, tt := range []struct {
+		err         error
+		want, never string
+	}{
+		{ErrCliCommandRejected, not, unknown},
+		{ErrNotSent, not, unknown},
+		{ErrCliTransport, unknown, not},
+		{context.DeadlineExceeded, unknown, not},
+	} {
+		sess := newHTTPSSession()
+		sess.runWriteMemFn = func(string, bool) (string, error) { return "", tt.err }
+		err := DeployCertificateSCP(context.Background(), sess, mustGetModel(t, "m4300-16x"), "user@host", "pw", "/staging", "cert", false)
+		if !errors.Is(err, tt.err) || !strings.Contains(err.Error(), tt.want) || strings.Contains(err.Error(), tt.never) {
+			t.Errorf("save fails with %v: DeployCertificateSCP = %v, want %q", tt.err, err, tt.want)
+		}
+	}
 }

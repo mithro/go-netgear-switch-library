@@ -17,7 +17,7 @@ func saveFake(t *testing.T, prepare func(*virtual.SaveConfigSim)) (requests func
 	vsw := startVirtualSwitch(t, "gsm7252ps")
 	vsw.State.LockState()
 	defer vsw.State.UnlockState()
-	vsw.State.SaveConfig.InProcess = 400 * time.Millisecond
+	vsw.State.SaveConfig.InProcess = 2 * time.Second // long enough to be seen on a busy machine
 	if prepare != nil {
 		prepare(&vsw.State.SaveConfig)
 	}

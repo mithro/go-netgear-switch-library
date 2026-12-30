@@ -91,7 +91,7 @@ func newRootCmd(cc *cmdContext) *cobra.Command {
 	pf.StringVar(&cc.flags.community, "community", "", "SNMP read community override")
 	pf.StringVar(&cc.flags.writeCommunity, "write-community", "", "SNMP write community override")
 	pf.StringVar(&cc.flags.nsdpInterface, "nsdp-interface", "", "network interface for NSDP (Plus switch) queries, e.g. eth0; overrides the inventory's nsdp.interface when both are set")
-	pf.StringVar(&cc.flags.httpPassword, "http-password", "", "web-UI/NSDP admin password for a Plus switch (HTTP + NSDP v1 auth share this one secret); overrides the inventory's http.password when both are set")
+	pf.StringVar(&cc.flags.httpPassword, "http-password", "", "admin password for the web UI, SSH, telnet and NSDP v1 writes (one shared secret); overrides the inventory's http.password when both are set")
 	pf.Var(backendFlag{&cc.flags.backend}, "backend", "run the operation over EXACTLY this backend (snmp/nsdp/http/ssh/telnet/console) instead of the model's default; the operation fails if that backend cannot serve it -- it is never re-routed to another protocol")
 	pf.BoolVar(&cc.flags.asJSON, "json", false, "emit machine-readable JSON output")
 	pf.BoolVarP(&cc.flags.verbose, "verbose", "v", false, "print diagnostics on error")

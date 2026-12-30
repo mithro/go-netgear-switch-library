@@ -1058,3 +1058,55 @@ func derefStrLocal(s *string) string {
 	}
 	return fmt.Sprintf("%q", *s)
 }
+
+// A description must not claim a rule the library does not have.
+func TestToolDescriptionsMatchTheLibrary(t *testing.T) {
+	res, err := newTestSession(t, BuildServer(writeEnabledEnv(nil))).ListTools(context.Background(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]string{}
+	for _, tool := range res.Tools {
+		got[tool.Name] = tool.Description
+	}
+	for name, want := range map[string]string{
+		"snapshot":                "all over one backend",
+		"identify":                "sysObjectID",
+		"remove_syslog_collector": "SNMP, and HTTP on the M4300",
+		"create_vlan":             "Never needs force",
+		"delete_vlan":             "if a protected port is a member",
+		"set_pvid":                protectedDoc,
+		"set_vlan_membership":     protectedDoc,
+		"cycle_poe":               protectedDoc,
+		"clear_poe_fault":         protectedDoc,
+		"set_poe":                 protectedOffDoc,
+		"set_port_enabled":        protectedOffDoc,
+		"set_mgmt_ip":             "Needs force=true.",
+		"upload_certificate":      "Needs force=true.",
+	} {
+		if !strings.Contains(got[name], want) {
+			t.Errorf("%s: description %q does not say %q", name, got[name], want)
+		}
+	}
+}
+
+// The other half of the rule above: no force on an unprotected port.
+func TestCreateVlanAndSetPVIDWorkWithoutForce(t *testing.T) {
+	vsw := startVirtualSwitch(t, "gsm7228ps")
+	session := newTestSession(t, BuildServer(writeEnabledEnv(nil)))
+	sel := map[string]any{"host": fmt.Sprintf("%s:%d", vsw.Host, vsw.SnmpPort), "model": "gsm7228ps", "community": "public"}
+	for _, call := range []struct {
+		tool string
+		args map[string]any
+	}{
+		{"create_vlan", map[string]any{"vlan": 77, "name": "lab"}},
+		{"set_pvid", map[string]any{"port": 3, "vlan": 77}},
+	} {
+		for k, v := range sel {
+			call.args[k] = v
+		}
+		if got := jsonObjectOf(t, callTool(t, session, call.tool, call.args)); got["ok"] != true {
+			t.Errorf("%s without force = %v, want ok", call.tool, got)
+		}
+	}
+}

@@ -1,0 +1,560 @@
+package netgearswitch
+
+// backend_cli_session_test.go: where the CLI login comes from, and what the
+// shared CLI session does when it dies or is used from several goroutines.
+
+import (
+	"bufio"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"runtime"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/mithro/go-netgear-switch-library/fastpath"
+	"github.com/mithro/go-netgear-switch-library/model"
+	"github.com/mithro/go-netgear-switch-library/virtual"
+)
+
+// startEnablePasswordTelnet serves telnet logins whose "enable" asks for a
+// password, and reports each password it was given: login, then enable.
+func startEnablePasswordTelnet(t *testing.T) (port int, passwords <-chan string) {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	got := make(chan string, 2)
+	go func() {
+		conn, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		defer func() { _ = conn.Close() }()
+		r := bufio.NewReader(conn)
+		ask := func(prompt string) string {
+			_, _ = io.WriteString(conn, prompt)
+			line, _ := r.ReadString('\n')
+			return strings.TrimRight(line, "\r\n")
+		}
+		ask("User:")
+		got <- ask("Password:")
+		ask("\r\n(SW) >")
+		got <- ask("Password:")
+		ask("\r\n(SW) #")
+		ask("\r\n(SW) #")
+	}()
+	return ln.Addr().(*net.TCPAddr).Port, got
+}
+
+func TestCLIPassword_DefaultsToHTTPPasswordForLoginAndEnable(t *testing.T) {
+	m, err := model.GetModel("gsm7228ps")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("NGSW_TEST_CLI_PASSWORD", "web-secret")
+	spec := "${NGSW_TEST_CLI_PASSWORD}"
+	for name, build := range map[string]func(...SwitchOption) (*Switch, error){
+		"New": func(opts ...SwitchOption) (*Switch, error) {
+			return New(m, "127.0.0.1", append(opts, WithHTTPPassword("web-secret"))...)
+		},
+		"FromConfig": func(opts ...SwitchOption) (*Switch, error) {
+			return FromConfig(SwitchConfig{Model: m, Host: "127.0.0.1", HTTPPasswordSpec: &spec}, opts...)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			port, passwords := startEnablePasswordTelnet(t)
+			sw, err := build(WithTelnetPort(port))
+			if err != nil {
+				t.Fatal(err)
+			}
+			session, err := buildDefaultCLISession(context.Background(), sw, cliTransportTelnet)
+			if err != nil {
+				t.Fatalf("buildDefaultCLISession: %v", err)
+			}
+			defer func() { _ = session.Close() }()
+			for _, step := range []string{"login", "enable"} {
+				if got := <-passwords; got != "web-secret" {
+					t.Errorf("%s password = %q, want the HTTP password", step, got)
+				}
+			}
+		})
+	}
+}
+
+func TestCLIPassword_ExplicitOptionWinsAndNoneIsACredentialError(t *testing.T) {
+	sw := newCLISwitch(t, "gsm7252ps", WithCLIPassword("cli"), WithHTTPPassword("web"))
+	if got, err := sw.cliPassword.resolve(); err != nil || got == nil || *got != "cli" {
+		t.Errorf("CLI password with both set = %v, %v; want the CLI one", got, err)
+	}
+	_, err := newCLISwitch(t, "gsm7252ps", WithBackend(model.BackendSSH)).GetPorts(context.Background())
+	if !errors.Is(err, model.ErrCredential) {
+		t.Errorf("GetPorts with no password: %v, want ErrCredential", err)
+	}
+}
+
+// modeTrackingSession fails the test if two operations overlap, which it sees
+// as a command arriving in the wrong mode or while another is running.
+type modeTrackingSession struct {
+	*virtual.CliFace
+	t    *testing.T
+	busy atomic.Int32
+}
+
+func (m *modeTrackingSession) Run(ctx context.Context, command string) (string, error) {
+	if m.busy.Add(1) != 1 {
+		m.t.Errorf("%q sent while another command was running", command)
+	}
+	defer m.busy.Add(-1)
+	if strings.HasPrefix(command, "show ") && m.Mode() != "exec" {
+		m.t.Errorf("%q sent in %s mode, inside another operation", command, m.Mode())
+	}
+	runtime.Gosched()
+	return m.CliFace.Run(ctx, command)
+}
+
+func TestCLIOperations_AreQueued(t *testing.T) {
+	vsw, err := virtual.NewVirtualSwitch("gsm7252ps")
+	if err != nil {
+		t.Fatal(err)
+	}
+	face, err := vsw.CliSession()
+	if err != nil {
+		t.Fatal(err)
+	}
+	sw := newCLISwitch(t, "gsm7252ps", WithBackend(model.BackendSSH),
+		WithCLIClient(&modeTrackingSession{CliFace: face.(*virtual.CliFace), t: t}))
+	ctx := context.Background()
+	var wg sync.WaitGroup
+	for i := range 4 {
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			if err := sw.CreateVlan(ctx, 3000+i, fmt.Sprintf("queue%d", i), Write{}); err != nil {
+				t.Errorf("CreateVlan: %v", err)
+			}
+		}()
+		go func() {
+			defer wg.Done()
+			if ports, err := sw.GetPorts(ctx); err != nil || len(ports) == 0 {
+				t.Errorf("GetPorts = %d ports, %v", len(ports), err)
+			}
+		}()
+	}
+	wg.Wait()
+}
+
+func TestCLIOperations_WaitingEndsWithTheContext(t *testing.T) {
+	sw := newCLISwitch(t, "gsm7252ps", WithBackend(model.BackendSSH), WithCLIClient(&recordingCLISession{}))
+	sw.cliTurn <- struct{}{} // another operation is running
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Millisecond)
+	defer cancel()
+	if _, err := sw.GetPorts(ctx); !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("GetPorts while waiting = %v, want DeadlineExceeded", err)
+	}
+}
+
+// mortalSession is a virtual switch's shell that dies, as a dropped
+// connection does, when it is sent dieOn.
+type mortalSession struct {
+	fastpath.Session
+	dieOn     string
+	dieOnCopy bool
+	dead      bool
+	closed    bool
+	sent      []string
+	during    func(command string) // called while a command runs
+}
+
+func (m *mortalSession) RunSCPCopy(ctx context.Context, command, password string) (string, error) {
+	if m.during != nil {
+		m.during(command)
+	}
+	if m.dieOnCopy {
+		m.dead = true
+		return "", fmt.Errorf("%w: gone", fastpath.ErrCliTransport)
+	}
+	return m.Session.RunSCPCopy(ctx, command, password)
+}
+
+func (m *mortalSession) Run(ctx context.Context, command string) (string, error) {
+	m.sent = append(m.sent, command)
+	if m.during != nil {
+		m.during(command)
+	}
+	if m.dead || command == m.dieOn {
+		m.dead = true
+		return "", fmt.Errorf("%w: gone", fastpath.ErrCliTransport)
+	}
+	return m.Session.Run(ctx, command)
+}
+
+func (m *mortalSession) RunWriteMemory(ctx context.Context, command string, prestuff bool) (string, error) {
+	m.sent = append(m.sent, command)
+	if m.during != nil {
+		m.during(command)
+	}
+	if m.dead {
+		return "", fmt.Errorf("%w: gone", fastpath.ErrCliTransport)
+	}
+	return m.Session.RunWriteMemory(ctx, command, prestuff)
+}
+
+func (m *mortalSession) Close() error {
+	m.closed = true
+	return nil
+}
+
+// switchWithMortalSessions returns a Switch and the list of sessions it opens.
+func switchWithMortalSessions(t *testing.T) (*Switch, *[]*mortalSession) {
+	t.Helper()
+	vsw, err := virtual.NewVirtualSwitch("gsm7252ps")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sw := newCLISwitch(t, "gsm7252ps", WithBackend(model.BackendSSH))
+	opened := &[]*mortalSession{}
+	sw.openCLISession = func(context.Context, *Switch, cliTransportKind) (fastpath.Session, error) {
+		face, err := vsw.CliSession()
+		if err != nil {
+			return nil, err
+		}
+		*opened = append(*opened, &mortalSession{Session: face})
+		return (*opened)[len(*opened)-1], nil
+	}
+	return sw, opened
+}
+
+func TestDeadCLISession_IsReplacedForReads(t *testing.T) {
+	sw, opened := switchWithMortalSessions(t)
+	ctx := context.Background()
+	for i := range 2 {
+		if i == 1 {
+			(*opened)[0].dead = true
+		}
+		if ports, err := sw.GetPorts(ctx); err != nil || len(ports) == 0 {
+			t.Fatalf("GetPorts %d = %d ports, %v", i, len(ports), err)
+		}
+	}
+	if len(*opened) != 2 || !(*opened)[0].closed {
+		t.Errorf("%d sessions opened, first closed = %v; want 2 and the dead one closed", len(*opened), (*opened)[0].closed)
+	}
+
+	// A new session that dies too is a real fault, so it is reported.
+	(*opened)[1].dead = true
+	open := sw.openCLISession
+	sw.openCLISession = func(ctx context.Context, sw *Switch, kind cliTransportKind) (fastpath.Session, error) {
+		s, err := open(ctx, sw, kind)
+		s.(*mortalSession).dead = true
+		return s, err
+	}
+	if _, err := sw.GetPorts(ctx); !errors.Is(err, fastpath.ErrCliTransport) {
+		t.Errorf("GetPorts on a switch that always hangs up = %v, want ErrCliTransport", err)
+	}
+	if len(*opened) != 3 {
+		t.Errorf("%d sessions opened, want 3: a read is repeated only once", len(*opened))
+	}
+}
+
+func TestDeadCLISession_WriteIsNeverRepeated(t *testing.T) {
+	sw, opened := switchWithMortalSessions(t)
+	ctx := context.Background()
+	if _, err := sw.GetPorts(ctx); err != nil {
+		t.Fatal(err)
+	}
+	const create = "vlan 3001"
+	(*opened)[0].dieOn = create
+	err := sw.CreateVlan(ctx, 3001, "once", Write{})
+	if !errors.Is(err, fastpath.ErrCliTransport) || !strings.Contains(err.Error(), "read the setting back") {
+		t.Errorf("CreateVlan on a dying session = %v; want it to say the outcome is unknown", err)
+	}
+	if last := (*opened)[0].sent[len((*opened)[0].sent)-1]; len(*opened) != 1 || last != create {
+		t.Errorf("after the failure: %d sessions, last command %q; want nothing more sent", len(*opened), last)
+	}
+	if _, err := sw.GetPorts(ctx); err != nil {
+		t.Errorf("the next read = %v, want a new session to serve it", err)
+	}
+}
+
+func TestDeadCLISession_IsReplacedBeforeAWrite(t *testing.T) {
+	sw, opened := switchWithMortalSessions(t)
+	ctx := context.Background()
+	if _, err := sw.GetPorts(ctx); err != nil {
+		t.Fatal(err)
+	}
+	(*opened)[0].dead = true
+	if err := sw.CreateVlan(ctx, 3001, "idle", Write{}); err != nil {
+		t.Errorf("CreateVlan after an idle session died = %v", err)
+	}
+	if len(*opened) != 2 {
+		t.Errorf("%d sessions opened, want 2", len(*opened))
+	}
+}
+
+func TestSwitchClose_CLISessionIsReopenedOnNextUseAndClosedAgain(t *testing.T) {
+	sw, opened := switchWithMortalSessions(t)
+	for range 2 {
+		if _, err := sw.GetPorts(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		if err := sw.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(*opened) != 2 || !(*opened)[0].closed || !(*opened)[1].closed {
+		t.Errorf("%d sessions opened, want 2, each closed", len(*opened))
+	}
+}
+
+// TestUploadCertificateSCP_TurnsHTTPSBackOnInANewSession: the session dies
+// during the copy, so HTTPS can only be restored on another one.
+func TestUploadCertificateSCP_TurnsHTTPSBackOnInANewSession(t *testing.T) {
+	sw, opened := switchWithMortalSessions(t)
+	open := sw.openCLISession
+	sw.openCLISession = func(ctx context.Context, sw *Switch, kind cliTransportKind) (fastpath.Session, error) {
+		s, err := open(ctx, sw, kind)
+		if len(*opened) == 1 {
+			(*opened)[0].dieOnCopy = true
+		}
+		return s, err
+	}
+	err := sw.UploadCertificateSCP(context.Background(), "user@host", "pw", "/staging", false)
+	if !errors.Is(err, fastpath.ErrCliTransport) || !strings.Contains(err.Error(), "turned on at the second attempt") {
+		t.Errorf("UploadCertificateSCP = %v, want the lost session and that HTTPS is back on", err)
+	}
+	services, err := sw.GetServices(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range services {
+		if s.Name == "https" && !s.Enabled {
+			t.Error("HTTPS was left off")
+		}
+	}
+}
+
+// The caller cancels during a copy that then fails with the session. Only a new
+// session, opened in spite of the cancelled context, can turn HTTPS back on.
+func TestUploadCertificateSCP_CancelledAndSessionLost(t *testing.T) {
+	sw, opened := switchWithMortalSessions(t)
+	if _, err := sw.GetPorts(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	(*opened)[0].dieOnCopy = true
+	(*opened)[0].during = func(command string) {
+		if strings.HasPrefix(command, "copy ") {
+			cancel()
+		}
+	}
+	open := sw.openCLISession
+	sw.openCLISession = func(ctx context.Context, sw *Switch, kind cliTransportKind) (fastpath.Session, error) {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		return open(ctx, sw, kind)
+	}
+	err := sw.UploadCertificateSCP(ctx, "user@host", "pw", "/staging", false)
+	if err == nil || !strings.Contains(err.Error(), "turned on at the second attempt") || !strings.Contains(err.Error(), "no certificate file was reported copied") {
+		t.Errorf("UploadCertificateSCP = %v, want that HTTPS is back on and nothing was copied", err)
+	}
+	services, err := sw.GetServices(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range services {
+		if s.Name == "https" && !s.Enabled {
+			t.Error("HTTPS was left off")
+		}
+	}
+}
+
+func TestCancelledCLIWriteSaysTheChangeMayHaveBeenMade(t *testing.T) {
+	const doubt = "the change may have been made"
+	for _, injected := range []bool{false, true} {
+		ctx, cancel := context.WithCancel(context.Background())
+		during := func(command string) {
+			if strings.HasPrefix(command, "vlan name") {
+				cancel()
+			}
+		}
+		sw, opened := switchWithMortalSessions(t)
+		if injected {
+			s, err := sw.openCLISession(ctx, sw, cliTransportSSH)
+			if err != nil {
+				t.Fatal(err)
+			}
+			sw = newCLISwitch(t, "gsm7252ps", WithBackend(model.BackendSSH), WithCLIClient(s))
+		} else if _, err := sw.GetPorts(ctx); err != nil {
+			t.Fatal(err)
+		}
+		(*opened)[0].during = during
+		if err := sw.CreateVlan(ctx, 3001, "cut", Write{}); !errors.Is(err, context.Canceled) || !strings.Contains(err.Error(), doubt) {
+			t.Errorf("injected %v: CreateVlan = %v, want context.Canceled and %q", injected, err, doubt)
+		}
+		// Cancelled before it began, with the queue free: nothing is sent.
+		n := len((*opened)[0].sent)
+		for range 50 {
+			err := sw.runCLI(ctx, model.BackendSSH, true, func() error { t.Error("a cancelled write ran"); return nil })
+			if !errors.Is(err, context.Canceled) || strings.Contains(err.Error(), doubt) {
+				t.Fatalf("injected %v: a write with a cancelled context = %v, want only context.Canceled", injected, err)
+			}
+		}
+		if len((*opened)[0].sent) != n {
+			t.Errorf("injected %v: a cancelled write sent %q", injected, (*opened)[0].sent[n:])
+		}
+		cancel()
+	}
+}
+
+func TestCLIWriteCancelledInTheQueueIsNotInDoubt(t *testing.T) {
+	sw := newCLISwitch(t, "gsm7252ps", WithBackend(model.BackendSSH), WithCLIClient(&recordingCLISession{}))
+	sw.cliTurn <- struct{}{} // another operation is running
+	ctx, cancel := context.WithCancel(context.Background())
+	time.AfterFunc(10*time.Millisecond, cancel)
+	if err := sw.CreateVlan(ctx, 3001, "x", Write{}); !errors.Is(err, context.Canceled) || strings.Contains(err.Error(), "may have been made") {
+		t.Errorf("CreateVlan while waiting = %v, want only context.Canceled", err)
+	}
+}
+
+// A session that Close ended before "reload" is no sign of a reboot.
+func TestRebootOverlappingCloseIsNotReported(t *testing.T) {
+	sw, opened := switchWithMortalSessions(t)
+	session, err := sw.cliSession(cliTransportSSH)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := session.Run(context.Background(), "show version"); err != nil {
+		t.Fatal(err)
+	}
+	s := (*opened)[0]
+	s.during = func(string) {
+		if err := sw.Close(); err != nil {
+			t.Error(err)
+		}
+	}
+	w, err := fastpath.NewWriter(session, sw.model)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Reboot(context.Background(), true); !errors.Is(err, errRetiredSession) || !errors.Is(err, fastpath.ErrNotSent) {
+		t.Errorf("Reboot = %v, want errRetiredSession and ErrNotSent", err)
+	}
+	if strings.Contains(strings.Join(s.sent, ","), "reload") {
+		t.Errorf("sent %q", s.sent)
+	}
+}
+
+// deafSession takes "ip http secure-server" without doing it.
+type deafSession struct{ fastpath.Session }
+
+func (s deafSession) Run(ctx context.Context, command string) (string, error) {
+	if command == "ip http secure-server" {
+		return "", nil
+	}
+	return s.Session.Run(ctx, command)
+}
+
+// The first attempt to turn HTTPS on ends with the session, so its result is
+// unknown. The second reads that HTTPS is off, and that is what must be reported.
+func TestUploadCertificateSCP_ReportsWhatTheSecondAttemptFound(t *testing.T) {
+	sw, opened := switchWithMortalSessions(t)
+	open := sw.openCLISession
+	sw.openCLISession = func(ctx context.Context, sw *Switch, kind cliTransportKind) (fastpath.Session, error) {
+		s, err := open(ctx, sw, kind)
+		if len(*opened) == 1 {
+			(*opened)[0].dieOnCopy = true
+			return s, err
+		}
+		return deafSession{s}, err
+	}
+	err := sw.UploadCertificateSCP(context.Background(), "user@host", "pw", "/staging", false)
+	var off *fastpath.HTTPSOffError
+	if !errors.As(err, &off) || !errors.Is(err, fastpath.ErrCliTransport) || !strings.Contains(err.Error(), "left OFF") {
+		t.Errorf("UploadCertificateSCP = %v, want the lost session and that HTTPS is off", err)
+	}
+}
+
+// A deployment that cannot even read whether HTTPS is on has changed nothing, so
+// its error must not say that it may have.
+func TestUploadCertificateSCP_FirstReadFails(t *testing.T) {
+	for _, cancelled := range []bool{false, true} {
+		sw, opened := switchWithMortalSessions(t)
+		if _, err := sw.GetPorts(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		(*opened)[0].dieOn = "show ip http"
+		(*opened)[0].during = func(command string) {
+			if cancelled && command == "show ip http" {
+				cancel()
+			}
+		}
+		err := sw.UploadCertificateSCP(ctx, "user@host", "pw", "/staging", false)
+		if !errors.Is(err, fastpath.ErrCliTransport) || !strings.HasPrefix(err.Error(), "nothing was copied or changed") {
+			t.Errorf("cancelled %v: UploadCertificateSCP = %v, want only that nothing was changed", cancelled, err)
+		}
+		if _, err := sw.GetPorts(context.Background()); err != nil {
+			t.Errorf("the next read = %v, want a new session to serve it", err)
+		}
+	}
+}
+
+// cancelledSession is an injected session whose caller gives up as it runs.
+type cancelledSession struct {
+	fastpath.Session
+	cancel context.CancelFunc
+}
+
+func (s cancelledSession) Run(ctx context.Context, _ string) (string, error) {
+	s.cancel()
+	return "", ctx.Err()
+}
+
+func TestUploadCertificateSCP_InjectedSessionCancelledAtFirstRead(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	sw := newCLISwitch(t, "m4300-16x", WithCLIClient(cancelledSession{cancel: cancel}))
+	err := sw.UploadCertificateSCP(ctx, "user@host", "pw", "/staging", false)
+	if !errors.Is(err, context.Canceled) || !strings.HasPrefix(err.Error(), "nothing was copied or changed") {
+		t.Errorf("UploadCertificateSCP = %v, want only that nothing was changed", err)
+	}
+}
+
+// lostAfterSave is a session that ends once the switch has saved.
+type lostAfterSave struct{ fastpath.Session }
+
+func (s lostAfterSave) RunWriteMemory(ctx context.Context, command string, prestuff bool) (string, error) {
+	if _, err := s.Session.RunWriteMemory(ctx, command, prestuff); err != nil {
+		return "", err
+	}
+	return "", fmt.Errorf("%w: gone", fastpath.ErrCliTransport)
+}
+
+func TestUploadCertificateSCP_SessionLostAfterTheSave(t *testing.T) {
+	vsw, err := virtual.NewVirtualSwitch("m4300-16x")
+	if err != nil {
+		t.Fatal(err)
+	}
+	face, err := vsw.CliSession()
+	if err != nil {
+		t.Fatal(err)
+	}
+	sw := newCLISwitch(t, "m4300-16x", WithCLIClient(lostAfterSave{face}))
+	err = sw.UploadCertificateSCP(context.Background(), "user@host", "pw", "/staging", false)
+	if !vsw.State.ScpCertDeploy.Saved {
+		t.Fatal("the switch has not saved, so this would test nothing")
+	}
+	if err == nil || strings.Contains(err.Error(), "not saved") || !strings.Contains(err.Error(), "was saved is NOT KNOWN") {
+		t.Errorf("UploadCertificateSCP = %v, want that nobody knows whether it was saved", err)
+	}
+}

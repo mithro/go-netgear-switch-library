@@ -317,6 +317,70 @@ Known gaps, in both languages. Each needs a capture from a real switch:
   FASTPATH models send for a session that has expired.
 - A refusal from the GS110EMX's port and name pages, and its reply to a rename.
 
+## Command-line backend and gngsw (December 2026)
+
+Each is a bug Python main still has; the file and line are at `2b56b7d`.
+
+1. **The SNMP community prompt follows `--backend`**
+   (`cmd/internal/resolve/resolve.go` usesSNMP): Python asks for a community
+   whenever the model has SNMP, even with `--backend http`
+   (`cli/resolve.py:115`, `:166`). Both ask for `identify`, which always uses
+   SNMP.
+2. **Command-line operations on one Switch are queued** (`backend_cli.go`
+   runCLI): Python lets two threads write to one shell at once
+   (`transport/cli/session.py:136`). Go also leaves a configuration mode when
+   the caller's context ends during a write.
+3. **A dead command-line session is replaced** (`backend_cli.go` runCLI): a
+   read is repeated once on a new session. A write is never repeated; its error
+   says the outcome is unknown. Python keeps the dead session for good
+   (`sync_api.py:111` _LazyCliSession), and its close() leaves it open.
+   A call that Close cuts short fails and opens no other session. A write
+   cancelled once under way says that the change may have been made.
+4. **A failed certificate copy does not leave HTTPS off**
+   (`fastpath/cert_scp.go`): Go turns it back on, reads `show ip http` to check,
+   and otherwise returns an `HTTPSOffError`, which says OFF only if the switch
+   does and otherwise UNKNOWN. Nothing is changed if the first read of that page
+   fails. HTTPS that was off stays off after a failed copy, but is on after a
+   successful one, as in Python. The error names the files that were
+   copied, and hides a password in the SCP source. Python stops with HTTPS off
+   (`cli_write.py:131`). A copy also needs the switch's success message, and a
+   rejected `write memory` is an error; Python accepts a bare prompt for both
+   (`transport/cli/session.py:192`, `:200`).
+5. **Text that could carry a second command is refused** (`fastpath/input.go`):
+   control characters, `?`, anything outside printable ASCII, text that looks
+   like a prompt, quotes, and spaces where one word is expected. Passwords may
+   not contain a control character. Python formats the text straight into the
+   command (`cli_write.py:294`, `:389`, `:751`, `:797`, `:894`, `:107`), so a
+   line break in a VLAN name runs whatever follows it.
+6. **A refused read is an error** (`fastpath/reader.go` show): Python parses
+   the refusal as an empty table, or as all-unknown values (`cli_read.py:62` to
+   `:130`, `:165`). MAC, LLDP and syslog tables may be empty, and no capture
+   shows what is printed then, so there only the refusals in
+   `rejectionRE` are errors. A management service whose line is missing, or says
+   neither on nor off, is an error too (`fastpath/parse.go` serviceState); Python
+   reports it as disabled (`protocols/cli/parse.py:746`).
+7. **Power-cycling PoE on an empty port succeeds** (`fastpath/writer.go`
+   CyclePoE): Go uses the rule the SNMP and HTTP backends already use in both
+   libraries. Python's command-line backend waits for power that cannot come and
+   fails (`cli_write.py:672`).
+8. **`Reboot` fails when the switch was not reached** (`fastpath/writer.go`):
+   Python takes every transport error, a failed login included, for a reboot
+   (`cli_write.py:842`).
+9. **MCP tool descriptions say when force is needed** (`cmd/gngsw-mcp`):
+   Python's say every disruptive write needs `force=true`, that `snapshot`
+   picks a backend per field and that `remove_syslog_collector` is command-line
+   only (`mcp/server.py:471`, `:343`, `:599`). None of that is what either
+   library does.
+10. **An interrupted write is cleaned up** (`cmd/gngsw/write.go` interruptible,
+    `cmd/gngsw-mcp/shutdown.go`): the first Ctrl-C or SIGTERM cancels the write
+    and lets the library clean up, and the second kills. What is put back is up
+    to the operation: a PoE cycle over SNMP turns the port back on, and a
+    certificate copy turns HTTPS back on. After a signal, or when its client
+    hangs up, the MCP server lets a write finish for 5 s, then cancels it and
+    waits up to 75 s. Python
+    installs no handler for either command (`cli/main.py:1112`,
+    `mcp/server.py:1022`), so a signal can leave a PoE port off.
+
 ## Saving the configuration (December 2026)
 
 Compared with Python PR #35, which is not in Python main yet.

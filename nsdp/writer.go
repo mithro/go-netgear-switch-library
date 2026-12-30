@@ -131,7 +131,7 @@ func NewWriter(c WriteClient, m *model.SwitchModel, password string, opts ...Wri
 // Python's NsdpWriter._guard verbatim (including the exact message text).
 func (w *Writer) guard(port int, force bool) error {
 	if w.protectedPorts[port] && !force {
-		return fmt.Errorf("port %d is protected; pass force=True to override: %w", port, model.ErrProtectedPort)
+		return fmt.Errorf("port %d is protected; pass force=true to override: %w", port, model.ErrProtectedPort)
 	}
 	return nil
 }
@@ -429,7 +429,7 @@ func mgmtIPMatches(cfg model.MgmtIPConfig, address, netmask, gateway string) boo
 //
 // force-gated UNCONDITIONALLY: force=false ALWAYS refuses (a bad mgmt-IP
 // write can strand the entire switch), with the exact message text
-// "set_mgmt_ip can strand the switch; pass force=True to override" --
+// "set_mgmt_ip can strand the switch; pass force=true to override" --
 // deliberately NOT the SNMP writer's longer "...and uses UNVERIFIED
 // OIDs..." wording; the two backends' messages are pinned separately.
 // UNVERIFIED pending a hardware capture: the NSDP write path + v1 auth are
@@ -441,7 +441,7 @@ func mgmtIPMatches(cfg model.MgmtIPConfig, address, netmask, gateway string) boo
 // exactly.
 func (w *Writer) SetMgmtIP(ctx context.Context, address, netmask, gateway string, force bool) error {
 	if !force {
-		return fmt.Errorf("set_mgmt_ip can strand the switch; pass force=True to override: %w", model.ErrProtectedPort)
+		return fmt.Errorf("set_mgmt_ip can strand the switch; pass force=true to override: %w", model.ErrProtectedPort)
 	}
 
 	before, err := w.reader.GetMgmtIP(ctx)
@@ -732,7 +732,7 @@ func (w *Writer) DeleteVlan(ctx context.Context, vlanID int, force bool) error {
 	}
 	if !force {
 		return fmt.Errorf(
-			"deleting VLAN %d removes every member port from it; pass force=True to override: %w",
+			"deleting VLAN %d removes every member port from it; pass force=true to override: %w",
 			vlanID, model.ErrProtectedPort)
 	}
 	before, err := w.reader.GetVLANs(ctx)

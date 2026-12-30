@@ -835,6 +835,11 @@ func cliServicePort(dotted func(label, value string) string, label string, sim S
 // and secure web servers in one command, mirroring the transcript in
 // parse_services' own doc comment ("HTTP Mode (Unsecure)"/"HTTP Port"/
 // "HTTP Mode (Secure)"/"Secure Port").
+//
+// That was captured on the gsm7252ps and m4300-24x only. ASSUMED for the
+// m4300-16x and gsm7228ps, on which nobody has run the command. Their seeds have
+// no services, so both servers start as Disabled here, although the real
+// m4300-16x served its web UI over HTTPS, on port 49152, on 2026-07-30.
 func (f *CliFace) renderHTTPService() string {
 	http := f.state.Services["http"]
 	https := f.state.Services["https"]

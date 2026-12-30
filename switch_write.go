@@ -219,8 +219,7 @@ func readOptsForBackend(b *model.Backend) []ReadOption {
 // as a reason to block the delete -- while any OTHER error propagates. If
 // the target VLAN is found, its MemberPorts are intersected with
 // s.protectedPorts; a non-empty clash raises an error wrapping
-// model.ErrProtectedPort with the EXACT message text snmp.Writer.DeleteVlan's
-// own guard uses (formatIntList below is a deliberate byte-identical
+// model.ErrProtectedPort (formatIntList below is a deliberate byte-identical
 // duplicate of the snmp package's private helper of the same name, per D-WR
 // trap #10 -- both copies must stay in sync).
 func (s *Switch) guardVLANDeleteMembers(ctx context.Context, vlanID int, force bool, backend *model.Backend) error {
@@ -246,7 +245,7 @@ func (s *Switch) guardVLANDeleteMembers(ctx context.Context, vlanID int, force b
 		}
 		if len(clash) > 0 {
 			return fmt.Errorf(
-				"VLAN %d includes protected port(s) %s; pass force=True to delete it anyway: %w",
+				"VLAN %d includes protected port(s) %s; pass force=true to delete it anyway: %w",
 				vlanID, formatIntList(clash), model.ErrProtectedPort,
 			)
 		}

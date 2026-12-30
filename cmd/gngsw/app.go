@@ -95,6 +95,7 @@ type globalFlags struct {
 	nsdpInterface, httpPassword        string
 	backend                            string
 	asJSON, verbose                    bool
+	needsSNMP                          bool // set by the command, not a flag
 }
 
 // params builds a resolve.Params from f, mirroring resolve.py's own
@@ -108,6 +109,7 @@ func (f *globalFlags) params() resolve.Params {
 		Community:      f.community,
 		WriteCommunity: f.writeCommunity,
 		Backend:        f.backend,
+		NeedsSNMP:      f.needsSNMP,
 		NSDPInterface:  f.nsdpInterface,
 		HTTPPassword:   f.httpPassword,
 	}

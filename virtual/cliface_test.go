@@ -15,6 +15,7 @@ package virtual
 //     "switchport mode general" does NOT change state; WITH it, it does.
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"fmt"
@@ -1039,11 +1040,73 @@ func TestCliFaceModeStackExitEnd(t *testing.T) {
 
 // --- SCP stand-in + write-memory/reload ---------------------------------
 
+// The m4300-16x and gsm7228ps seeds have no services to change.
+func TestCliFaceHTTPSCommandsWithoutSeededServices(t *testing.T) {
+	for key, seed := range map[string]func() *State{"m4300-16x": SeedM4300_16X, "gsm7228ps": SeedGSM7228PS} {
+		face, _ := newTestCliFace(t, key, seed())
+		for _, step := range [][2]string{{"ip http secure-server", "Enabled"}, {"no ip http secure-server", "Disabled"}} {
+			if _, err := face.Run(context.Background(), step[0]); err != nil {
+				t.Fatal(err)
+			}
+			shown, err := face.Run(context.Background(), "show ip http")
+			if err != nil || !strings.Contains(shown, "HTTP Mode (Secure)............................ "+step[1]) {
+				t.Errorf("%s: show ip http after %q = %q, %v; want HTTPS %s", key, step[0], shown, err, step[1])
+			}
+		}
+	}
+}
+
+// What the listeners do with the questions of a certificate copy and a save.
+func TestCliListenerLoopAsksBeforeCopyingAndSaving(t *testing.T) {
+	const copyCmd = "copy scp://user@host/x.pem nvram:sslpem-server\r"
+	for name, tt := range map[string]struct {
+		key, typed    string
+		copies        int
+		saved, reject bool
+	}{
+		"m4300":             {"m4300-16x", copyCmd + "yes\rpw\ry" + "write memory\ry", 1, true, false},
+		"gsm7252ps":         {"gsm7252ps", copyCmd + "yes\r\npw\r\ny" + "write memory\ry\r", 1, true, false},
+		"HTTPS is on":       {"m4300-16x", "ip http secure-server\r" + copyCmd, 0, false, true},
+		"host refused":      {"m4300-16x", copyCmd + "no\r", 0, false, false},
+		"overwrite refused": {"m4300-16x", copyCmd + "yes\rpw\rn", 0, false, false},
+		"save refused":      {"m4300-16x", "write memory\rn", 0, false, false},
+		"hangs up":          {"m4300-16x", copyCmd + "yes\r", 0, false, false},
+		"bad copy":          {"m4300-16x", "copy scp://only-one\ryes\rpw\ry", 0, false, true},
+		"model without it":  {"gsm7228ps", copyCmd, 0, false, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			st := NewState(tt.key)
+			face, _ := newTestCliFace(t, tt.key, st)
+			var out strings.Builder
+			cliListenerLoop(context.Background(), &out, bufio.NewReader(strings.NewReader(tt.typed)), face, tt.key)
+			var got ScpCertDeploySim
+			if st.ScpCertDeploy != nil {
+				got = *st.ScpCertDeploy
+			}
+			if len(got.Copies) != tt.copies || got.Saved != tt.saved {
+				t.Errorf("copies = %v, saved = %v; want %d, %v", got.Copies, got.Saved, tt.copies, tt.saved)
+			}
+			rejected := strings.Contains(out.String(), "Invalid input") || strings.Contains(out.String(), "Command not found") ||
+				strings.Contains(out.String(), "must be disabled prior to upgrade")
+			if rejected != tt.reject || strings.Contains(out.String(), "pw") {
+				t.Errorf("the switch wrote %q; want a rejection: %v, and no password", out.String(), tt.reject)
+			}
+		})
+	}
+}
+
 func TestCliFaceRunSCPCopyAndRunWriteMemory(t *testing.T) {
 	st := SeedM4300_24X()
 	face, _ := newTestCliFace(t, "m4300-24x", st)
 	ctx := context.Background()
 
+	// The seed has HTTPS on, and then the switch takes no certificate.
+	if _, err := face.RunSCPCopy(ctx, "copy scp://user@host/cert.pem nvram:sslpem-server", "scppass"); !errors.Is(err, fastpath.ErrCliCommandRejected) || !strings.Contains(err.Error(), "must be disabled prior to upgrade") {
+		t.Errorf("RunSCPCopy with HTTPS on = %v, want the switch's refusal", err)
+	}
+	if _, err := face.Run(ctx, "no ip http secure-server"); err != nil {
+		t.Fatal(err)
+	}
 	out, err := face.RunSCPCopy(ctx, "copy scp://user@host/cert.pem nvram:sslpem-server", "scppass")
 	if err != nil {
 		t.Fatalf("RunSCPCopy: %v", err)
@@ -1058,13 +1121,18 @@ func TestCliFaceRunSCPCopyAndRunWriteMemory(t *testing.T) {
 		t.Errorf("ScpCertDeploy.Copies[0].Dest = %q, want nvram:sslpem-server", st.ScpCertDeploy.Copies[0].Dest)
 	}
 
-	// Bad syntax -> REJECTED (non-empty text), never an error.
-	out, err = face.RunSCPCopy(ctx, "copy onlyonearg", "x")
-	if err != nil {
-		t.Fatalf("RunSCPCopy(bad syntax): %v", err)
+	// Bad syntax is rejected with the error the real session returns.
+	if _, err = face.RunSCPCopy(ctx, "copy onlyonearg", "x"); !errors.Is(err, fastpath.ErrCliCommandRejected) {
+		t.Errorf("RunSCPCopy(bad syntax) = %v, want ErrCliCommandRejected", err)
 	}
-	if out == "" {
-		t.Error("RunSCPCopy(bad syntax) output empty, want rejection text")
+	for command, want := range map[string]string{"no ip http secure-server": "Disabled", "ip http secure-server": "Enabled"} {
+		if _, err := face.Run(ctx, command); err != nil {
+			t.Fatal(err)
+		}
+		shown, err := face.Run(ctx, "show ip http")
+		if err != nil || !strings.Contains(shown, "HTTP Mode (Secure)............................ "+want) {
+			t.Errorf("show ip http after %q = %q, %v; want HTTPS %s", command, shown, err, want)
+		}
 	}
 
 	if _, err := face.RunWriteMemory(ctx, "write memory", false); err != nil {

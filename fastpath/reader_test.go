@@ -722,7 +722,10 @@ func TestReaderGetServices(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetServices: %v", err)
 	}
-	want := parseServices(httpText, telnetText, sshText)
+	want, err := parseServices(httpText, telnetText, sshText)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("GetServices() = %+v, want %+v", got, want)
 	}
@@ -788,5 +791,78 @@ func TestReaderGetPortsPropagatesSessionError(t *testing.T) {
 	_, err := r.GetPorts(context.Background())
 	if !errors.Is(err, wantErr) {
 		t.Errorf("GetPorts error = %v, want wrapping %v", err, wantErr)
+	}
+}
+
+// Every read must report a refused command, whichever of its commands it was,
+// and not pass it off as a switch with nothing to show.
+func TestReadsReportARefusedCommand(t *testing.T) {
+	m := mustGetModel(t, "gsm7252ps")
+	spec := mustCLISpec(t, m)
+	const refusal = "% Invalid input detected at '^' marker."
+	ctx := context.Background()
+	good := map[string]string{
+		spec.PortStatusCmd:    readCLIFixture(t, "gsm7252ps_show_port_all.txt"),
+		spec.VlanBriefCmd:     readCLIFixture(t, "gsm7252ps_show_vlan_brief.txt"),
+		spec.HTTPServiceCmd:   "HTTP Mode (Unsecure)........ Enabled",
+		spec.TelnetServiceCmd: "Telnet Server Admin Mode........ Enabled",
+		spec.LoggingCmd:       "Syslog Logging : enabled\nLogging Client Local Port : 514",
+	}
+	for _, tc := range []struct {
+		refused string
+		read    func(*Reader) error
+	}{
+		{spec.PortStatusCmd, func(r *Reader) error { _, err := r.GetPorts(ctx); return err }},
+		{spec.InterfaceStats(1), func(r *Reader) error { _, err := r.GetStats(ctx); return err }},
+		{spec.VlanBriefCmd, func(r *Reader) error { _, err := r.GetVLANs(ctx); return err }},
+		{spec.VlanDetail(1), func(r *Reader) error { _, err := r.GetVLANs(ctx); return err }},
+		{spec.PvidCmd, func(r *Reader) error { _, err := r.GetPVIDs(ctx); return err }},
+		{spec.MacTableCmd, func(r *Reader) error { _, err := r.GetMACs(ctx); return err }},
+		{spec.LldpCmd, func(r *Reader) error { _, err := r.GetLLDP(ctx); return err }},
+		{spec.PoeCmd, func(r *Reader) error { _, err := r.GetPoE(ctx); return err }},
+		{spec.EnvironmentCmd, func(r *Reader) error { _, err := r.GetSensors(ctx); return err }},
+		{spec.NetworkCmd, func(r *Reader) error { _, err := r.GetMgmtIP(ctx); return err }},
+		{spec.UsersCmd, func(r *Reader) error { _, err := r.GetUsers(ctx); return err }},
+		{spec.HTTPServiceCmd, func(r *Reader) error { _, err := r.GetServices(ctx); return err }},
+		{spec.TelnetServiceCmd, func(r *Reader) error { _, err := r.GetServices(ctx); return err }},
+		{spec.SSHServiceCmd, func(r *Reader) error { _, err := r.GetServices(ctx); return err }},
+		{spec.HostsCmd, func(r *Reader) error { _, err := r.GetHostname(ctx); return err }},
+		{spec.LoggingCmd, func(r *Reader) error { _, err := r.GetSyslog(ctx); return err }},
+		{spec.LoggingHostsCmd, func(r *Reader) error { _, err := r.GetSyslog(ctx); return err }},
+		{spec.VersionCmd, func(r *Reader) error { _, err := r.Identify(ctx); return err }},
+	} {
+		session := &fakeCliSession{respond: func(command string) (string, error) {
+			if command == tc.refused {
+				return refusal, nil
+			}
+			return good[command], nil
+		}}
+		err := tc.read(mustNewReader(t, session, m))
+		if !errors.Is(err, ErrCliCommandRejected) || !strings.Contains(err.Error(), "Invalid input") {
+			t.Errorf("%q refused: err = %v, want ErrCliCommandRejected with the switch's words", tc.refused, err)
+		}
+	}
+}
+
+// No capture shows what these commands print when there is nothing to list, so
+// output without a table is an empty answer, not a refusal.
+func TestReadsAcceptAMissingTableThatMayBeEmpty(t *testing.T) {
+	ctx := context.Background()
+	r := mustNewReader(t, &fakeCliSession{respond: func(string) (string, error) { return "", nil }}, mustGetModel(t, "gsm7252ps"))
+	for name, read := range map[string]func() (int, error){
+		"MACs": func() (int, error) { v, err := r.GetMACs(ctx); return len(v), err },
+		"LLDP": func() (int, error) { v, err := r.GetLLDP(ctx); return len(v), err },
+	} {
+		if n, err := read(); n != 0 || err != nil {
+			t.Errorf("%s = %d rows, %v; want none and no error", name, n, err)
+		}
+	}
+	// A switch one can log in to has a user, and every capture of "show
+	// environment" has its tables.
+	if _, err := r.GetUsers(ctx); !errors.Is(err, ErrCliCommandRejected) {
+		t.Errorf("GetUsers without a table = %v, want an error", err)
+	}
+	if _, err := r.GetSensors(ctx); !errors.Is(err, ErrCliCommandRejected) {
+		t.Errorf("GetSensors without a table = %v, want an error", err)
 	}
 }
