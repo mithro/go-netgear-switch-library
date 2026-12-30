@@ -317,6 +317,19 @@ speak TLS 1.0 or only SSL 3, which this library does not have. Known so far:
   S3300 and GS728TPP according to their manuals. The M4300-16X has it on 49152.
 - That a switch makes a certificate with 1024 bits for itself is from the manuals.
 
+## CERT-1 (open): uploading certificates
+
+No upload was recorded in full on any model. To record on a spare switch, with a made-up
+certificate: one SCP run on each FASTPATH model, with a good file and with one whose key
+does not fit, and on the S3300 and GS728TPP one upload with HTTPS on and one with it
+off. Each time what `gngsw https-certificate` shows before and after, and how long the
+new certificate takes to appear.
+
+- NETGEAR's manuals for the S3300 and GS728TPP say that a certificate can be loaded only
+  while HTTPS is off. The library does not check that; the documentation says so.
+- NETGEAR's notes for the GS728TPPv2 firmware 6.0.10.23 say that it fixes failing
+  certificate uploads. The switch that was looked at has 6.0.1.30.
+
 ## POE-1 (2026-12-30): what is not known about PoE
 The fields come from saved pages, command output and SNMP walks; no code here has
 run against a real switch. Still open:

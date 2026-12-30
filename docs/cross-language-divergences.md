@@ -695,6 +695,22 @@ That the GSM7252PS and S3300 speak TLS 1.0 at most, and the M4300-24X 1.0 to 1.2
 from what their web pages offer; for the M4300-16X and GS728TPP it is assumed. Neither
 new function was run against a switch.
 
+## Checking uploaded certificates (December 2026)
+
+Python uploads whatever it is given and takes the switch's word for the result. Go:
+
+- checks the files first: that they can be read, belong together, are valid today and
+  have an RSA key of at least 2048 bits. It warns if the certificate does not name the
+  switch;
+- needs force for `upload_certificate_scp` too, which Python does not;
+- compares what the HTTPS server then presents with the new certificate, for up to
+  15 s, a time that is assumed. If it is another one, or could not be read, the upload
+  is an error. For SCP it can compare only if it is given a copy of the certificate
+  (`cert_pem`, `--cert`); without one it checks that the certificate changed.
+
+Python's fake has no HTTPS server, so an upload over the web UI of it ends in Go as
+"could not be read".
+
 ## PoE configuration and power budget (December 2026)
 
 Compared with Python PRs #39 and #44, both in Python main (`d4e885d`). The tests
