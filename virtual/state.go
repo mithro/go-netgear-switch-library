@@ -1369,9 +1369,6 @@ func (s *State) ApplyWrite(oid string, value any) {
 		s.applySaveRequest(mustInt(oid, value))
 		return
 	}
-	// Every other accepted write changes the running configuration. Restore
-	// undoes this if the PDU is rejected.
-	s.SaveConfig.RunningGeneration++
 
 	// 1. ifAdminStatus.<port>
 	if port, ok := columnTail(snmp.IfAdminStatus, oid); ok {

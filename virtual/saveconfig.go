@@ -1,6 +1,7 @@
 package virtual
 
 import (
+	"encoding/json"
 	"fmt"
 	"strconv"
 	"time"
@@ -24,10 +25,9 @@ var observedSaveTime = map[string]time.Duration{
 // Only then does the running configuration count as saved. What a real switch
 // does with the configuration was not observed; "saved" is this fake's model.
 //
-// Saved and running are two counters: RunningGeneration goes up on every
-// accepted SNMP write to anything else, and a completed save copies the value
-// it had at the SET to SavedGeneration. As in Python, writes over the other
-// protocols are not counted.
+// What was saved is kept as the text State.runningConfig gave at the time, so
+// that State.Unsaved holds for a change made over any protocol. Python counts
+// SNMP writes instead, and misses the others.
 type SaveConfigSim struct {
 	// SaveValue is what agentSaveConfig reads: 2 (disable) on both switches.
 	// That a SET does not change it is an assumption.
@@ -48,15 +48,15 @@ type SaveConfigSim struct {
 	// Clock replaces time.Now if it is not nil.
 	Clock func() time.Time
 
-	RunningGeneration int
-	SavedGeneration   int
+	// saved is the configuration that was last saved.
+	saved string
 	// Requests counts the accepted enable(1) requests.
 	Requests int
 
 	// RequestedAt is when the save in flight was requested, or zero, and
-	// PendingGeneration is what it will save.
-	RequestedAt       time.Time
-	PendingGeneration int
+	// pending is what it will save.
+	RequestedAt time.Time
+	pending     string
 }
 
 func newSaveConfigSim(modelKey string) SaveConfigSim {
@@ -76,12 +76,12 @@ func (c *SaveConfigSim) now() time.Time {
 	return time.Now()
 }
 
-// start handles an accepted enable(1). If a save is still in flight it starts
+// start handles an accepted enable(1) that is to save running. If a save is still in flight it starts
 // over, so the status reads its old value again for InProcessDelay. That is an
 // assumption: nobody has sent a real switch a second request during a save.
-func (c *SaveConfigSim) start() {
+func (c *SaveConfigSim) start(running string) {
 	c.Requests++
-	c.PendingGeneration = c.RunningGeneration
+	c.pending = running
 	if c.StatusOnSave == model.SaveComplete && c.InProcess > 0 {
 		c.RequestedAt = c.now()
 		return
@@ -89,7 +89,7 @@ func (c *SaveConfigSim) start() {
 	c.RequestedAt = time.Time{}
 	c.Status = c.StatusOnSave
 	if c.Status == model.SaveComplete {
-		c.SavedGeneration = c.PendingGeneration
+		c.saved = c.pending
 	}
 }
 
@@ -107,14 +107,56 @@ func (c *SaveConfigSim) StatusNow() model.SaveConfigStatus {
 	}
 	c.RequestedAt = time.Time{}
 	c.Status = model.SaveComplete
-	c.SavedGeneration = c.PendingGeneration
+	c.saved = c.pending
 	return c.Status
 }
 
-// Unsaved reports whether some accepted write has not been saved.
-func (c *SaveConfigSim) Unsaved() bool {
-	c.StatusNow()
-	return c.RunningGeneration != c.SavedGeneration
+// runningConfig is the configuration a save would store, as text that is equal
+// for equal configurations. Measured values such as the link are left out.
+func (s *State) runningConfig() string {
+	if isSwitchportModel(s.mustModel()) {
+		// Written out, so that a default filled in later is not a change.
+		for port := range s.Ports {
+			s.switchportDefaults(port)
+		}
+	}
+	type portConfig struct {
+		Admin, FlowControl                                  bool
+		Description                                         *string
+		Speed, AutonegAdmin, SpeedAdmin, GoAheadDuplexAdmin string
+	}
+	ports := map[int]portConfig{}
+	for port, p := range s.Ports {
+		ports[port] = portConfig{p.Admin, p.FlowControl, p.Description,
+			p.physicalMode(), p.autonegAdmin(), p.speedAdmin(), p.duplexAdminMode()}
+	}
+	poe := map[int]bool{}
+	for port, p := range s.Poe {
+		poe[port] = p.Admin
+	}
+	text, err := json.Marshal([]any{
+		ports, poe, s.Vlans, s.Pvids, s.Hostname, s.Mgmt, s.Syslog, s.Users, s.Services,
+		s.SwitchportMode, s.SwitchportAccessVlan, s.SwitchportNativeVlan, s.SwitchportAllowedVlans,
+		s.SwitchportGeneralUntagged, s.SwitchportGeneralTagged,
+	})
+	if err != nil {
+		panic(fmt.Errorf("virtual: the configuration does not encode: %w", err)) // only a bug can do this
+	}
+	return string(text)
+}
+
+// Unsaved reports whether the configuration differs from what was last saved. A
+// switch from NewVirtualSwitch starts with its configuration saved.
+func (s *State) Unsaved() bool {
+	s.SaveConfig.StatusNow()
+	return s.runningConfig() != s.SaveConfig.saved
+}
+
+// saveNow saves the configuration at once, as the CLI's "write memory" does. It
+// also replaces what an SNMP save in flight will store.
+func (s *State) saveNow() {
+	running := s.runningConfig()
+	s.SaveConfig.saved, s.SaveConfig.pending = running, running
 }
 
 // saveOids returns the model's save OIDs, or nil if its agent has none.
@@ -134,7 +176,7 @@ func (s *State) applySaveRequest(value int) {
 	case s.SaveConfig.Refuse:
 		panic(fmt.Errorf("virtual: this agent refuses to save the configuration: %w", errCommitFailed))
 	case value == 1:
-		s.SaveConfig.start()
+		s.SaveConfig.start(s.runningConfig())
 	}
 }
 

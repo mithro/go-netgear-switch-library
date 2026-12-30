@@ -16,8 +16,9 @@ import (
 // device state, and two States built independently (e.g. buildRichState()
 // called twice) legitimately carry two different *sync.Mutex values even
 // when every OTHER field matches -- cmp would otherwise panic on the
-// unexported field.
-var ignoreStateMutex = cmpopts.IgnoreUnexported(State{})
+// unexported field. SaveConfigSim's own unexported fields are left out too: they are
+// strings, copied with the struct.
+var ignoreStateMutex = cmpopts.IgnoreUnexported(State{}, SaveConfigSim{})
 
 func TestNewStateDefaults(t *testing.T) {
 	st := NewState("gsm7252ps")

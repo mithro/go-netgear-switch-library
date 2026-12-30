@@ -826,6 +826,7 @@ func (f *CliFace) RunWriteMemory(ctx context.Context, command string, _ bool) (s
 	d := f.deploy()
 	d.Commands = append(d.Commands, c)
 	d.Saved = true
+	f.state.saveNow()
 	return "", nil
 }
 

@@ -181,6 +181,7 @@ func NewVirtualSwitch(modelKey string, opts ...Option) (*VirtualSwitch, error) {
 		modelKey:     modelKey,
 		modelInfo:    m,
 	}
+	v.State.saveNow() // it starts from its saved configuration
 	for _, opt := range opts {
 		opt(v)
 	}
