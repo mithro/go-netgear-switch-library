@@ -277,6 +277,9 @@ func knownHTTPPaths(spec *webui.HTTPModelSpec) map[string]bool {
 	for alias := range xuiWriteHTTPPaths(spec) {
 		out[alias] = true
 	}
+	if spec.HTMLDialect == webui.HTMLDialectStandard {
+		out[gs305epPortSettingsPath] = true
+	}
 	return out
 }
 
@@ -1379,6 +1382,8 @@ func (f *HTTPFace) dispatchApplyAndRender(path string, form map[string]string) (
 		switch path {
 		case f.spec.PoEConfigPath:
 			return applyGS305EPPoE(f.state, form), true
+		case gs305epPortSettingsPath:
+			return applyGS305EPPort(f.state, form), true
 		case f.spec.VlanMembershipPath:
 			return applyGS305EPVLAN(f.state, form), true
 		case f.spec.PvidPath:
@@ -1388,6 +1393,10 @@ func (f *HTTPFace) dispatchApplyAndRender(path string, form map[string]string) (
 	}
 	return "", false
 }
+
+// gs305epPortSettingsPath takes the changes of the port page's edit form, and has no
+// page of its own.
+const gs305epPortSettingsPath = "/port_status.cgi"
 
 // plusReboot answers a reboot request of the GS305EP and GS105PE. ASSUMED
 // throughout: no request to that page and no reply were ever captured, so the
@@ -1796,7 +1805,9 @@ var standardVlanckKeyRE = regexp.MustCompile(`^vlanck\d+$`)
 // Python web.py's apply_form (lines 143-153).
 func (f *HTTPFace) applyGS105PEForm(path string, form map[string]string) {
 	spec := f.spec
-	if _, hasHiddenMem := form["hiddenMem"]; path == spec.PvidPath {
+	if _, hasHiddenMem := form["hiddenMem"]; path == spec.DashboardPath {
+		setPlusPort(f.state, form)
+	} else if path == spec.PvidPath {
 		f.applyGS105PEPvid(form)
 	} else if path == spec.VlanMembershipPath && hasHiddenMem {
 		f.applyGS105PEMembership(form)

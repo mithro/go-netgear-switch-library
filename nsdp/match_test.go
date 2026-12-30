@@ -205,23 +205,34 @@ func TestNextSequenceSkipsZero(t *testing.T) {
 // Two clients on one port must not have requests under way at once, also when
 // the first gets no answer.
 func TestRequestsFromOnePortTakeTurns(t *testing.T) {
+	// On a busy computer this passes before the request is sent if it is short.
+	const firstWaits = 2 * time.Second
 	port := freePort(t)
-	first := startFakeSwitch(t, silent)
-	second := startFakeSwitch(t, func(r Packet) [][]byte { return [][]byte{answerTo(t, r, "X", nil)} })
-	failed := make(chan error)
+	arrived := make(chan struct{}, 1)
+	first := startFakeSwitch(t, func(Packet) [][]byte { arrived <- struct{}{}; return nil })
+	secondArrived := make(chan time.Time, 1)
+	second := startFakeSwitch(t, func(r Packet) [][]byte {
+		secondArrived <- time.Now()
+		return [][]byte{answerTo(t, r, "X", nil)}
+	})
+	failed := make(chan error, 1)
+	start := time.Now()
 	go func() {
-		_, err := first.client(t, WithClientPort(port), WithTimeout(300*time.Millisecond)).Read(context.Background(), []Tag{TagModel})
+		_, err := first.client(t, WithClientPort(port), WithTimeout(firstWaits)).Read(context.Background(), []Tag{TagModel})
 		failed <- err
 	}()
-	first.waitFor(t, 1)
-	start := time.Now()
+	select {
+	case <-arrived:
+	case err := <-failed:
+		t.Fatalf("the first request did not arrive: %v", err)
+	}
 	c := second.client(t, WithClientPort(port))
 	c.portWait = time.Millisecond // only for other programs, not for the turn
 	if _, err := c.Read(context.Background(), []Tag{TagModel}); err != nil {
 		t.Fatal(err)
 	}
-	if waited := time.Since(start); waited < 200*time.Millisecond {
-		t.Errorf("the second request took %v, want it to wait for the first", waited)
+	if after := (<-secondArrived).Sub(start); after < firstWaits {
+		t.Errorf("the second request was sent after %v, want it to wait for the first, which takes %v", after, firstWaits)
 	}
 	wantSubstr(t, <-failed, "timed out")
 }

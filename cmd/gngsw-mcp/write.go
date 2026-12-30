@@ -200,6 +200,11 @@ func parsePortRate(rate string) (mbps int, ok bool) {
 	return n, true
 }
 
+// portChangeNote is what a change of a port's speed or flow control does besides.
+const portChangeNote = "A member of a LAG is refused without force, over the command line and the web UIs of the managed switches; the others do not " +
+	"show membership. Over the web UI of a GS305EP the request also sends the priority 0, which may set the port's PoE priority to low, " +
+	"so a port with another PoE priority is refused."
+
 func registerSetPortSpeed(s *mcp.Server, env EnvFunc) {
 	addTool(s, &mcp.Tool{
 		Name: "set_port_speed",
@@ -208,7 +213,8 @@ func registerSetPortSpeed(s *mcp.Server, env EnvFunc) {
 			"auto-negotiation. Disruptive: the link of the port drops, and stays down if the other end does not match; " +
 			"if the switch is reached through this port, you may be locked out. " +
 			"A forced rate that the port has already is not sent again. \"auto\" is always sent: a port that negotiates from a " +
-			"limited list of speeds shows auto too, and nothing shows afterwards whether such a list is gone.",
+			"limited list of speeds shows auto too, and nothing shows afterwards whether such a list is gone. " +
+			"On an M4300 \"auto\" was never tried over the command line; its manual may want a list of speeds after it. " + portChangeNote,
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in setPortSpeedIn) (*mcp.CallToolResult, any, error) {
 		// Mirrors server.py: the rate is parsed BEFORE resolving the switch,
 		// and an unparseable rate returns a structured (non-error) result
@@ -324,9 +330,9 @@ type setFlowControlIn struct {
 func registerSetFlowControl(s *mcp.Server, env EnvFunc) {
 	addTool(s, &mcp.Tool{
 		Name: "set_flow_control",
-		Description: "Turn IEEE 802.3x flow control on or off for a port. Served over the FASTPATH CLI only. " +
+		Description: "Turn IEEE 802.3x flow control on or off for a port. Served over the command line, and the web UI of most models. " +
 			"Disruptive: the link may drop for a moment, and pause frames change how it behaves under congestion. " +
-			"Nothing is sent if it is so already. On an M4300, on means symmetric, and a port that is set to asymmetric counts as on.",
+			"Nothing is sent if it is so already. On an M4300, on means symmetric, and a port that is set to asymmetric counts as on. " + portChangeNote,
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in setFlowControlIn) (*mcp.CallToolResult, any, error) {
 		return runWrite(ctx, env, in.selectorFields, in.Backend, "set_flow_control", func(ctx context.Context, sw *netgearswitch.Switch, backend *model.Backend) error {
 			return sw.SetFlowControl(ctx, in.Port, in.Enabled, netgearswitch.Write{Force: in.Force, Backend: backend})

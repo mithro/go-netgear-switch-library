@@ -137,3 +137,21 @@ func TestWriteVerificationErrorWrapped(t *testing.T) {
 		t.Errorf("errors.As() extracted %v, want %v", wve, original)
 	}
 }
+
+// The states can be pointers, which must not print as addresses.
+func TestWriteVerificationErrorShowsPointers(t *testing.T) {
+	var none *bool
+	for _, tc := range []struct {
+		before, after any
+		want          string
+	}{
+		{model.Ptr(true), model.Ptr(false), "(before=true after=false)"},
+		{model.Ptr("a b"), none, `(before="a b" after=<nil>)`},
+		{model.Ptr(model.AutoPortSpeed()), nil, "(before=auto after=<nil>)"},
+	} {
+		err := &model.WriteVerificationError{Msg: "x", Before: tc.before, After: tc.after}
+		if got := err.Error(); got != "x "+tc.want {
+			t.Errorf("got %q, want %q", got, "x "+tc.want)
+		}
+	}
+}
