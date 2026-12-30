@@ -45,7 +45,9 @@
 // # Commands that read
 //
 //	capture OUTPUT     save a snapshot and an SNMP walk to a JSON file;
-//	                   --snapshot-only leaves out the walk
+//	                   --snapshot-only leaves out the walk. Known
+//	                   secrets are left out of it, but read the file
+//	                   before you share it
 //	events             the switch's own log, newest first; --limit N (default
 //	                   50), --port N
 //	hostname           host name
@@ -170,9 +172,6 @@
 // SNMP: a community that gngsw itself uses, and the last read-write one. change never
 // takes the write community that it uses itself. If a step fails, the error says what
 // is left behind and how to remove it.
-//
-// capture leaves out the parts of the walk that hold passwords and communities. Others
-// may hold secrets too, so read the file before you share it.
 //
 // Changes are lost when the switch restarts unless they are saved. save-config
 // does that on two models, and upload-certificate-scp as part of its work. Both

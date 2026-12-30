@@ -195,8 +195,8 @@
 // Only model and host are required. The write community and the password can
 // name an environment variable, as "${NAME}", or a command, as "!command args";
 // [ResolveSecret] has the rules. They are looked up on first use. A file with
-// either written out literally must be readable by its owner only.
-// snmp.community is always taken as written.
+// either written out literally must be readable by its owner only, which cannot be
+// checked on Windows. snmp.community is always taken as written.
 //
 // ssh.host_key_sha256 is the host key to expect, see [WithSSHHostKey], and
 // https.certificate_sha256 the certificate, see [WithHTTPSCertificate]. Each is one

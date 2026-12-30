@@ -160,10 +160,10 @@ func TestCaptureLeavesOutCommunities(t *testing.T) {
 		}
 	}
 	lines := record.RawExchanges[0]["response"].([]string)
-	if len(lines) != 7 || lines[1] != "on two lines\"" || !strings.HasSuffix(lines[3], ".1.2.6.2.1.2.1 = (left out)") || !strings.HasSuffix(lines[6], "INTEGER: 5") {
+	if len(lines) != 3 || lines[1] != "on two lines\"" || !strings.HasSuffix(lines[2], "INTEGER: 5") {
 		t.Errorf("lines = %q", lines)
 	}
-	if len(record.Notes) != 1 || !strings.Contains(record.Notes[0], "left out 4 values") {
+	if len(record.Notes) != 1 || !strings.Contains(record.Notes[0], "passwords or keys: 4") {
 		t.Errorf("notes = %q", record.Notes)
 	}
 }

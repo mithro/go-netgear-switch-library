@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -81,6 +82,9 @@ func TestRunCapture_SnapshotOnly(t *testing.T) {
 	if strings.HasSuffix(string(raw), "\n") {
 		t.Error("capture output file ends with a trailing newline, want none (matches Python's write_text with no appended newline)")
 	}
+	if info, err := os.Stat(outPath); err != nil || runtime.GOOS != "windows" && info.Mode().Perm() != 0o600 {
+		t.Errorf("mode %v, %v, want 0600", info.Mode(), err)
+	}
 	var decoded map[string]any
 	if err := json.Unmarshal(raw, &decoded); err != nil {
 		t.Fatalf("capture output is not valid JSON: %v\n%s", err, raw)
@@ -134,7 +138,7 @@ func TestRunCapture_RawWalkSuccess(t *testing.T) {
 	outPath := filepath.Join(t.TempDir(), "capture.json")
 
 	fakeWalk := func(_ context.Context, host, base string) ([]string, error) {
-		return []string{host + " " + base + " line1", "line2"}, nil
+		return []string{"." + base + ".1.1.0 = STRING: \"" + host, "line2"}, nil
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), cliTestTimeout)
 	defer cancel()
@@ -187,7 +191,7 @@ func TestRunCapture_SwitchNotFound_ErrorsCleanly(t *testing.T) {
 	vsw := startVirtualSwitch(t, "gsm7252ps")
 	sw := snmpSwitch(t, vsw, "gsm7252ps")
 
-	// A directory that doesn't exist -- os.WriteFile fails, and the error
+	// A directory that doesn't exist -- opening the file fails, and the error
 	// wraps model.ErrConfig, mirroring cli/capture.py's own ConfigError.
 	badPath := filepath.Join(t.TempDir(), "no", "such", "dir", "capture.json")
 	ctx, cancel := context.WithTimeout(context.Background(), cliTestTimeout)
@@ -217,6 +221,16 @@ func TestCaptureCmd_SnapshotOnly_EndToEnd(t *testing.T) {
 	}
 	if _, err := os.Stat(outPath); err != nil {
 		t.Errorf("capture output file was not written: %v", err)
+	}
+	const warning = "can hold SNMP communities and other secrets"
+	if strings.Contains(errOut, warning) {
+		t.Errorf("stderr = %q, but a snapshot has none", errOut)
+	}
+
+	t.Setenv("PATH", "") // so there is no snmpbulkwalk
+	code, _, errOut = runCLI([]string{"capture", outPath}, "", snmpSwitchFactory(snmpSwitch(t, vsw, "gsm7252ps")))
+	if code != safety.ExitOK || !strings.Contains(errOut, outPath+" "+warning) || !strings.Contains(errOut, "raw protocol walk failed") {
+		t.Errorf("exit %d, stderr = %q, want a warning about secrets", code, errOut)
 	}
 }
 
@@ -252,5 +266,87 @@ func TestCaptureNotesAreSafeToPrint(t *testing.T) {
 	code, _, stderr := runCLI([]string{"capture", filepath.Join(dir, "capture.json")}, "", snmpSwitchFactory(snmpSwitch(t, vsw, "gsm7252ps")))
 	if code != safety.ExitOK || !strings.Contains(stderr, "note: ") || !strings.Contains(stderr, "bad?[2J\n  ok: done") {
 		t.Errorf("exit %d, %q", code, stderr)
+	}
+}
+
+func TestCaptureLeavesOutSecrets(t *testing.T) {
+	const base = "1.3.6.1.4.1.4526.10"
+	lines := []string{
+		"." + base + ".1.2.5.1.0 = INTEGER: 1",
+		"." + base + ".1.2.6.2.1.2.1 = STRING: \"hunter2",
+		"second line of hunter2",
+		".1.hunter2\"",
+		"." + base + ".1.2.6.4.1.2.1 = STRING: \"hunter3\"",
+		"." + base + ".1.2.60.1.0 = STRING: \"two",
+		"lines\"",
+	}
+	want := []string{lines[0], lines[5], lines[6]}
+	kept, notes, err := withoutSecrets(lines, base)
+	if !slices.Equal(kept, want) || len(notes) != 1 || !strings.HasSuffix(notes[0], "keys: 2") || err != nil {
+		t.Errorf("kept %q, notes %q, %v, want %q and 2 left out", kept, notes, err, want)
+	}
+	_, notes, err = withoutSecrets([]string{"." + base + ".8.1.0 = 1", "." + base + ".8.2.0 = 1", "." + base + ".18.1.0 = 1", "." + base + ".1.1.0 = 1"}, base)
+	if len(notes) != 1 || !strings.HasSuffix(notes[0], "hold keys: 8, 18") || err != nil {
+		t.Errorf("notes %q, %v, want the groups 8 and 18", notes, err)
+	}
+	for oid, leftOut := range map[string]bool{
+		base + ".1.2.9.1.12.0": true, base + ".1.2.9.2.12.0": true, base + ".1.2.9.3.1.0": false,
+		base + ".1.2.1.7.2.1.3.1": true, base + ".1.2.1.3.2.1.2.1": true, base + ".1.2.28.8.1.2.1": true,
+		base + ".8.1.0": true, base + ".14.1.4.1.0": false, base + ".14.1.6.9.1.6.1.4.10.0.0.1": true, base + ".14.1.6.2.0": false, base + "0.8.1.0": false, base + ".15.1.1.1.2.1.1": false, base + ".43.1.8.1.5.0": false,
+		"1.3.6.1.2.1.16.9.1.1.4.1": true, "1.3.6.1.2.1.16.19.13.1.2.1": true, "1.3.6.1.2.1.16.9.1.1.2.1": false,
+	} {
+		for _, vendorBase := range []string{base, ""} {
+			want := leftOut && (vendorBase != "" || strings.HasPrefix(oid, "1.3.6.1.2.1."))
+			if kept, _, err := withoutSecrets([]string{"." + oid + " = x"}, vendorBase); err != nil || (len(kept) == 0) != want {
+				t.Errorf("%s below %q: kept %q, %v, want it left out: %v", oid, vendorBase, kept, err, want)
+			}
+		}
+	}
+	if kept, _, err := withoutSecrets(nil, base); kept == nil || err != nil {
+		t.Errorf("an empty walk: %v, %v", kept, err)
+	}
+	if kept, _, err := withoutSecrets([]string{"iso.3.6.1.4.1.4526.10.1.2.6.2.1.2.1 = hunter2"}, base); kept != nil || err == nil {
+		t.Errorf("a walk without numbers: %v, %v, want an error", kept, err)
+	}
+
+	vsw := startVirtualSwitch(t, "gsm7252ps")
+	outPath := filepath.Join(t.TempDir(), "capture.json")
+	if err := os.WriteFile(outPath, []byte(strings.Repeat("old", 1_000_000)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	walk := func(context.Context, string, string) ([]string, error) { return lines, nil }
+	record, err := runCapture(t.Context(), snmpSwitch(t, vsw, "gsm7252ps"), outPath, false, walk, fixedNow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(record.Notes) != 1 || !strings.Contains(record.Notes[0], "passwords or keys: 2") {
+		t.Errorf("notes %q", record.Notes)
+	}
+	raw, err := os.ReadFile(outPath)
+	if err != nil || !json.Valid(raw) || strings.Contains(string(raw), "hunter") {
+		t.Errorf("error %v, or no JSON, or a community in it: %.200s", err, raw)
+	}
+	if info, err := os.Stat(outPath); err != nil || runtime.GOOS != "windows" && info.Mode().Perm() != 0o600 {
+		t.Errorf("mode %v, %v, want 0600 for a file that was there", info.Mode(), err)
+	}
+}
+
+// Without -On the names of the OIDs depend on the computer's MIB files.
+func TestDefaultRawWalkAsksForNumbers(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("needs a shell script")
+	}
+	dir := t.TempDir()
+	script := "#!/bin/sh\ncase \" $* \" in *' -On '*) echo '.1.3.6.1.4 = 1' ;; *) echo 'iso.3.6.1.4 = 1' ;; esac\n"
+	if err := os.WriteFile(filepath.Join(dir, "snmpbulkwalk"), []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir)
+	lines, err := defaultRawWalk(t.Context(), "192.0.2.1", "1.3.6.1.4")
+	if err != nil || !slices.Equal(lines, []string{".1.3.6.1.4 = 1"}) {
+		t.Errorf("%q, %v", lines, err)
+	}
+	if err := writePrivately(os.DevNull, "x"); err != nil {
+		t.Errorf("%s: %v, but it is no file to protect", os.DevNull, err)
 	}
 }

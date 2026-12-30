@@ -13,9 +13,11 @@ package main
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -109,7 +111,11 @@ func runCapture(ctx context.Context, sw *netgearswitch.Switch, outPath string, s
 			base = "1.3.6.1.2.1"
 		}
 		request := "walk " + base
+		var leftOut []string
 		lines, walkErr := rawWalk(ctx, sw.Host(), base)
+		if walkErr == nil {
+			lines, leftOut, walkErr = withoutSecrets(lines, sw.Model().SNMPVendorBase)
+		}
 		if walkErr != nil {
 			errText := fmt.Sprintf("%T: %v", walkErr, walkErr)
 			record.RawExchanges = append(record.RawExchanges, map[string]any{
@@ -117,14 +123,10 @@ func runCapture(ctx context.Context, sw *netgearswitch.Switch, outPath string, s
 			})
 			record.Notes = append(record.Notes, "raw protocol walk failed: "+errText)
 		} else {
-			lines, hidden := hideSecretRows(lines, sw.Model().SNMPVendorBase)
 			record.RawExchanges = append(record.RawExchanges, map[string]any{
 				"protocol": "snmp", "request": request, "response": lines,
 			})
-			if hidden > 0 {
-				record.Notes = append(record.Notes, fmt.Sprintf("left out %d values from the parts that hold passwords and SNMP communities; "+
-					"other parts, such as RADIUS, may hold secrets too, so read the file before you share it", hidden))
-			}
+			record.Notes = append(record.Notes, leftOut...)
 		}
 	}
 
@@ -136,10 +138,115 @@ func runCapture(ctx context.Context, sw *netgearswitch.Switch, outPath string, s
 	if err != nil {
 		return nil, err
 	}
-	if err := os.WriteFile(outPath, []byte(jsonText), 0o644); err != nil { //nolint:gosec // capture output is a local dev artifact, not a secret.
+	if err := writePrivately(outPath, jsonText); err != nil {
 		return nil, fmt.Errorf("cannot write capture output to %s: %w: %w", outPath, err, netgearswitch.ErrConfig)
 	}
 	return record, nil
+}
+
+// vendorGroups are the groups below the vendor's base that are kept: switching, logging,
+// PoE and box services. The library reads values of all four. Others are not known here,
+// and those of RADIUS (.8) and TACACS (.18) hold keys.
+var vendorGroups = []string{".1.", ".14.", ".15.", ".43."}
+
+// secretOIDs are parts of these groups that hold secrets, by published copies of
+// NETGEAR's MIBs, below the vendor's base.
+var secretOIDs = []string{
+	".1.2.1.3.",  // login accounts; the passwords should read as empty
+	".1.2.1.7.",  // IAS users, with their passwords
+	".1.2.6.",    // SNMP: communities and trap receivers
+	".1.2.9.1.",  // uploads, with user and password
+	".1.2.9.2.",  // downloads, the same
+	".14.1.6.9.", // mail servers, with user and password
+	".1.2.28.",   // RADIUS dynamic authorization, with its keys
+}
+
+// rmonCommunities are trap communities in the standard RMON MIBs (RFC 2819, RFC 4502).
+var rmonCommunities = []string{"1.3.6.1.2.1.16.9.1.1.4.", "1.3.6.1.2.1.16.19.13.1.2."}
+
+// startsValue matches the first line of a value in a walk. A long value can go on in
+// further lines.
+var startsValue = regexp.MustCompile(`^\.(1(?:\.\d+)+) = `)
+
+// withoutSecrets returns the lines of a walk without the values that hold secrets, and
+// without the vendor's groups that are not known here. The notes say what it left out. If a
+// walk has no numeric OIDs, that cannot be told, and it is an error.
+func withoutSecrets(lines []string, vendorBase string) (kept, notes []string, err error) {
+	kept = []string{}
+	leaveOut, secrets := false, 0
+	var unknown []string
+	for i, line := range lines {
+		if m := startsValue.FindStringSubmatch(line); m != nil {
+			group := unknownGroup(m[1]+".", vendorBase)
+			secret := isSecret(m[1]+".", vendorBase)
+			switch {
+			case group != "" && !slices.Contains(unknown, group):
+				unknown = append(unknown, group)
+			case secret:
+				secrets++
+			}
+			leaveOut = secret || group != ""
+		} else if i == 0 {
+			return nil, nil, errors.New("the walk does not start with a numeric OID, so its secrets cannot be left out")
+		}
+		if !leaveOut {
+			kept = append(kept, line)
+		}
+	}
+	if secrets > 0 {
+		notes = append(notes, fmt.Sprintf("values left out of the walk because they can be communities, passwords or keys: %d", secrets))
+	}
+	if len(unknown) > 0 {
+		notes = append(notes, fmt.Sprintf("groups below %s left out of the walk because gngsw does not know them, and some hold keys: %s", vendorBase, strings.Join(unknown, ", ")))
+	}
+	return kept, notes, nil
+}
+
+// unknownGroup returns the group of oid, which ends with a dot, below the vendor's base, if
+// it is not one of vendorGroups.
+func unknownGroup(oid, vendorBase string) string {
+	below, ok := strings.CutPrefix(oid, vendorBase+".")
+	if vendorBase == "" || !ok {
+		return ""
+	}
+	group, _, _ := strings.Cut(below, ".")
+	if slices.Contains(vendorGroups, "."+group+".") {
+		return ""
+	}
+	return group
+}
+
+func isSecret(oid, vendorBase string) bool {
+	has := func(prefix string) bool { return strings.HasPrefix(oid, prefix) }
+	return slices.ContainsFunc(rmonCommunities, has) || vendorBase != "" &&
+		slices.ContainsFunc(secretOIDs, func(below string) bool { return has(vendorBase + below) })
+}
+
+// writePrivately writes text to a file that its owner alone may read, also if the file
+// was there before with other permissions. It writes in place, so that a symbolic link is
+// followed. If the disk is full, what was there before is lost.
+func writePrivately(path, text string) error {
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE, 0o600)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = f.Close() }() // the second time after a success, for nothing
+	info, err := f.Stat()
+	if err != nil {
+		return err
+	}
+	if info.Mode().IsRegular() { // not a pipe or /dev/null
+		if err := f.Chmod(0o600); err != nil {
+			return err
+		}
+		if err := f.Truncate(0); err != nil {
+			return err
+		}
+	}
+	if _, err := f.WriteString(text); err != nil {
+		return err
+	}
+	return f.Close()
 }
 
 // pyIsoformatUTC renders t the way Python's `datetime.now(UTC).isoformat()`
@@ -162,42 +269,6 @@ func pyIsoformatUTC(t time.Time) string {
 	return fmt.Sprintf("%s.%06d+00:00", base, microsecond)
 }
 
-// secretSubtrees are the parts of the vendor subtree that hold passwords, keys and
-// SNMP communities, as NETGEAR-SWITCHING-MIB names them. They are left out whole, since
-// nobody has compared the columns with a switch.
-var secretSubtrees = []string{
-	".1.2.1.3", // agentUserConfigTable: login accounts
-	".1.2.1.7", // agentIASUserPassword and what is beside it
-	".1.2.6",   // agentSnmpConfigGroup: communities, also those of trap receivers
-	".1.2.9",   // the group with agentTransferUploadPassword and agentTransferDownloadPassword
-	".1.2.28",  // the group with agentDynamicAuthorizationServerKey
-}
-
-// hideSecretRows leaves out the values in secretSubtrees, and the lines that go on with
-// one, from what "snmpbulkwalk -On" printed. base is the root of the vendor subtree.
-func hideSecretRows(lines []string, base string) (out []string, hidden int) {
-	out = []string{}
-	hiding := false
-	for _, line := range lines {
-		oid, _, found := strings.Cut(line, " = ")
-		if !found || !strings.HasPrefix(oid, ".1.") { // more of the value above
-			if !hiding {
-				out = append(out, line)
-			}
-			continue
-		}
-		hiding = base != "" && slices.ContainsFunc(secretSubtrees, func(tail string) bool {
-			return strings.HasPrefix(oid, "."+base+tail+".")
-		})
-		if hiding {
-			hidden++
-			line = oid + " = (left out)"
-		}
-		out = append(out, line)
-	}
-	return out, hidden
-}
-
 // defaultRawWalk shells out to net-snmp's snmpbulkwalk for a live
 // reference walk, mirroring cli/capture.py's default_raw_walk: a FIXED
 // argv list (never a shell string), so there is no injection surface even
@@ -215,7 +286,7 @@ func defaultRawWalk(ctx context.Context, host, base string) ([]string, error) {
 	wctx, cancel := context.WithTimeout(ctx, captureWalkTimeout)
 	defer cancel()
 
-	cmd := exec.CommandContext(wctx, "snmpbulkwalk", "-v2c", "-On", "-c", "public", host, base) // -On: hideSecretRows needs numbers
+	cmd := exec.CommandContext(wctx, "snmpbulkwalk", "-v2c", "-c", "public", "-On", host, base) // -On: withoutSecrets needs numbers
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
@@ -233,7 +304,12 @@ func newCaptureCmd(cc *cmdContext) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "capture OUTPUT",
 		Short: "record a real switch's state + protocol exchanges (opt-in, live)",
-		Args:  cobra.ExactArgs(1),
+		Long: "Write a snapshot of the switch and an SNMP walk of its vendor data to a file, as JSON.\n\n" +
+			"Values that hold SNMP communities, passwords or keys are left out of the walk, as far as\n" +
+			"NETGEAR's published MIBs tell, and so is vendor data that this program does not know. The\n" +
+			"file can still hold secrets, so it is readable by you alone (except on Windows, where\n" +
+			"that is not done). Read it before you give it to others.",
+		Args: cobra.ExactArgs(1),
 	}
 	var snapshotOnly bool
 	cmd.Flags().BoolVar(&snapshotOnly, "snapshot-only", false, "record only the state snapshot (skip the live raw protocol walk)")
@@ -255,6 +331,9 @@ func newCaptureCmd(cc *cmdContext) *cobra.Command {
 		}
 		if _, err := fmt.Fprintf(cc.app.Stdout, "wrote capture for %s to %s\n", record.Model, outPath); err != nil {
 			return cc.libraryError(err)
+		}
+		if !snapshotOnly {
+			say(cc.app.Stderr, "warning: ", outPath+" can hold SNMP communities and other secrets of the switch; read it before you share it")
 		}
 		for _, note := range record.Notes {
 			say(cc.app.Stderr, "note: ", note)

@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
+	"runtime"
 	"strings"
 	"time"
 
@@ -103,13 +105,21 @@ func ResolveSecret(spec *string, env func(string) (string, bool), runner SecretR
 // EnsureSecureFile returns an error wrapping [ErrConfig] if anyone but the
 // owner has any permission on the file. [LoadInventory] applies it to a file
 // that contains a literal secret; the fix is chmod 600.
+//
+// On Windows it checks only that the file is there: Go does not show who may read a
+// file, and gives the mode 0666 or 0444 for each. Keep the file where only you have
+// access, or write no secret into it.
 func EnsureSecureFile(path string) error {
 	info, err := os.Stat(path)
 	if err != nil {
 		return err
 	}
-	mode := info.Mode().Perm()
-	if mode&0o077 != 0 {
+	return checkSecretMode(runtime.GOOS, path, info.Mode().Perm())
+}
+
+// checkSecretMode is EnsureSecureFile for a file with the mode on the system goos.
+func checkSecretMode(goos, path string, mode fs.FileMode) error {
+	if goos != "windows" && mode&0o077 != 0 {
 		return fmt.Errorf("%s has insecure permissions %#o; chmod 600 it (contains a literal secret): %w", path, mode, model.ErrConfig)
 	}
 	return nil
