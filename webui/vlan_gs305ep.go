@@ -283,7 +283,7 @@ func (w *Writer) sendGS305EPVLANs(ctx context.Context, path string, form map[str
 	form["hash"] = before.hash
 	reply, err := w.session.PostForm(ctx, path, form)
 	if err != nil {
-		return err
+		return errWrite(what, err)
 	}
 	if isLoginPage(w.spec, reply) {
 		return errLoginReply(what)

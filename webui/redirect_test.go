@@ -6,9 +6,11 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"net"
 	"net/http"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/mithro/go-netgear-switch-library/model"
@@ -346,5 +348,108 @@ func TestRedirectedReadKeepsTheModelsReferer(t *testing.T) {
 	})))
 	if _, err := c.GetPage(context.Background(), "/x.html"); err != nil || direct == "" || redirected != direct {
 		t.Errorf("%v: Referer %q, then %q", err, direct, redirected)
+	}
+}
+
+// Only a redirect to the login page ends the session. After three logins in a row that
+// lasted for no request, the error of the third says that the client has stopped.
+func TestReadRedirectedElsewhereAndTheSession(t *testing.T) {
+	ctx := context.Background()
+	for _, tc := range []struct {
+		to     string
+		logins int // after three reads
+	}{
+		{"http://192.0.2.7/other.html", 1},
+		{"http://192.0.2.7" + webui.HTTPSpecs["m4300-24x"].LoginPath, 3},
+	} {
+		logins := 0
+		c := webui.NewHTTPClient("switch.invalid", "password", webui.HTTPSpecs["m4300-24x"], webui.WithTransport(roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			resp := &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: http.NoBody, Request: r}
+			switch {
+			case r.Method == http.MethodPost:
+				logins++
+				resp.Header.Set("Set-Cookie", "SID=abc; Path=/")
+			case r.URL.Path == "/x.html":
+				resp.StatusCode = http.StatusFound
+				resp.Header.Set("Location", tc.to)
+			}
+			return resp, nil
+		})))
+		var err error
+		for range 3 {
+			if _, err = c.GetPage(ctx, "/x.html"); err == nil {
+				t.Fatalf("to %q: no error", tc.to)
+			}
+		}
+		stopped := strings.Contains(err.Error(), "stopped logging in")
+		if logins != tc.logins || stopped != (tc.logins == 3) || errors.Is(err, model.ErrHTTPAuth) != stopped {
+			t.Errorf("to %q: %d logins, want %d, and %v", tc.to, logins, tc.logins, err)
+		}
+	}
+}
+
+// A logout that leads to the login page under another address has worked.
+func TestLogoutRedirectedToTheLoginPageElsewhere(t *testing.T) {
+	for to, ok := range map[string]bool{"http://192.0.2.7/login.cgi": true, "http://192.0.2.7/other.html": false} {
+		logouts := 0
+		c := webui.NewHTTPClient("switch.invalid", "password", webui.HTTPSpecs["gs305ep"], webui.WithTransport(roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			resp := &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Request: r, Body: io.NopCloser(strings.NewReader(`<input id="rand" value="1">`))}
+			switch r.URL.Path {
+			case webui.HTTPSpecs["gs305ep"].LogoutPath:
+				logouts++
+				resp.StatusCode = http.StatusFound
+				resp.Header.Set("Location", to)
+			default:
+				resp.Header.Set("Set-Cookie", "SID=abc; Path=/")
+			}
+			return resp, nil
+		})))
+		if err := c.Login(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		if err := c.Close(); (err == nil) != ok || logouts != 1 {
+			t.Errorf("to %q: %v after %d logouts", to, err, logouts)
+		}
+	}
+}
+
+// A write whose connection breaks may have been made. One that never had a connection
+// was not. Each is said once, whichever write it is.
+func TestWriteWhoseConnectionFails(t *testing.T) {
+	const unknown, unsent = "it is not known whether", "nothing was sent"
+	page := readFixture(t, "py-netgear-plus/gs308ep_vlan.html")
+	for _, tc := range []struct {
+		op, want, not string
+	}{{"read", unknown, unsent}, {"dial", unsent, unknown}} {
+		cause := &net.OpError{Op: tc.op, Net: "tcp", Err: syscall.ECONNRESET}
+		posts, broken := 0, false
+		c := webui.NewHTTPClient("switch.invalid", "password", webui.HTTPSpecs["gs305ep"], webui.WithTransport(roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			body := `<input id="rand" value="1">`
+			if broken && r.Method == http.MethodPost {
+				posts++
+				return nil, cause
+			}
+			if r.URL.Path == "/vlan.cgi" {
+				broken = true
+				body = page
+			}
+			return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Set-Cookie": {"SID=abc; Path=/"}}, Request: r, Body: io.NopCloser(strings.NewReader(body))}, nil
+		})))
+		err := mustNewWriter(t, c, "gs305ep").SetPVID(context.Background(), 2, 100, false)
+		if !errors.Is(err, model.ErrHTTP) || !errors.Is(err, syscall.ECONNRESET) || posts != 1 ||
+			strings.Count(err.Error(), tc.want) != 1 || strings.Contains(err.Error(), tc.not) || !strings.Contains(err.Error(), "PVID for port 2") {
+			t.Errorf("%s: %v after %d requests", tc.op, err, posts)
+		}
+		for name, post := range map[string]func() (string, error){
+			"form": func() (string, error) { return c.PostForm(context.Background(), "/x.cgi", nil) },
+			"file": func() (string, error) {
+				return c.PostMultipart(context.Background(), "/x.cgi", nil, webui.MultipartFile{Field: "f", Filename: "f"})
+			},
+			"xml": func() (string, error) { return c.PostXML(context.Background(), "/x.cgi", "<x/>") },
+		} {
+			if _, err := post(); err == nil || strings.Contains(err.Error(), unknown) != (tc.op == "read") {
+				t.Errorf("%s, %s: %v", tc.op, name, err)
+			}
+		}
 	}
 }
