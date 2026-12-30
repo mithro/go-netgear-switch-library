@@ -162,20 +162,29 @@ func describeCertificate(address string, version uint16, sent []*x509.Certificat
 	return out
 }
 
-// whyNotProven says why the handshake failed after the certificate was seen. Only the
-// last answer is a reason to suspect the server.
+// wrongKeyAlerts are how a handshake with RSA key exchange ends if the server does not
+// have the key: neither side can then read what the other encrypted. crypto/tls has no
+// values for them.
+var wrongKeyAlerts = []string{"tls: bad record MAC", "tls: decryption failed", "tls: error decrypting message"}
+
+// whyNotProven says why the handshake failed after the certificate was seen. "Did not
+// prove" is a reason to suspect the server; the other answers are not.
 func whyNotProven(handshake error, keyType string, bits int) string {
+	const notProven = "the server did not prove that it has the certificate's private key"
 	var timeout net.Error
 	var op *net.OpError
+	isOp := errors.As(handshake, &op)
 	switch {
+	case isOp && op.Err != nil && slices.Contains(wrongKeyAlerts, op.Err.Error()):
+		return notProven
 	case errors.Is(handshake, context.DeadlineExceeded), errors.As(handshake, &timeout) && timeout.Timeout(),
-		errors.Is(handshake, io.EOF), errors.Is(handshake, io.ErrUnexpectedEOF), errors.As(handshake, &op):
-		// An OpError is a broken connection, or an alert with which the server ended it.
+		errors.Is(handshake, io.EOF), errors.Is(handshake, io.ErrUnexpectedEOF), isOp:
+		// An OpError is a broken connection, or another alert that ended it.
 		return "the connection ended before the server could prove that it has the certificate's private key"
 	case keyType == "RSA" && bits < minCheckedBits:
 		return fmt.Sprintf("whether the server has the certificate's private key is not known, since this program does not check RSA keys below %d bits", minCheckedBits)
 	}
-	return "the server did not prove that it has the certificate's private key"
+	return notProven
 }
 
 // errSeen ends the SSH handshake once the key is known, before any login.
@@ -215,8 +224,12 @@ func HostKey(ctx context.Context, address string) (model.PresentedHostKey, error
 	if key == nil {
 		var negotiation *ssh.AlgorithmNegotiationError
 		if errors.As(err, &negotiation) { // its own text has our long list first
-			return model.PresentedHostKey{}, couldNotRead(ctx, what, address, fmt.Sprintf("the switch has no %s that this program knows, but only %s",
-				printable(negotiation.What), printable(strings.Join(negotiation.RequestedAlgorithms, ", "))), err)
+			offers := printable(strings.Join(negotiation.RequestedAlgorithms, ", "))
+			if offers == "" {
+				offers = "an empty list"
+			}
+			return model.PresentedHostKey{}, couldNotRead(ctx, what, address, fmt.Sprintf("the switch offers no %s that this program knows, but only %s",
+				printable(negotiation.What), offers), err)
 		}
 		// crypto/rsa has no error value for this. The server's key is known only once
 		// its signature was checked.
