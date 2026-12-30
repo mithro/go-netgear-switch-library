@@ -862,13 +862,14 @@ var osFanInventory = osField{name: "number of fans in the inventory",
 	}}}
 
 // oneStateExceptions are the answers that do not follow the state, with the
-// reason, by "backend operation/value" or "model backend operation/value". The
-// test fails for one that is not needed.
+// reason, by "backend operation/value" or "model backend operation/value". With
+// "=text" behind it, only while the switch has that value. The test fails for one
+// that is not needed.
 var oneStateExceptions = map[string]string{
-	"nsdp get_ports/on or off":            "NSDP has no port on/off value, so the reader says on for every port",
-	"snmp get_poe/PoE otherFault":         "a fault in the library, as in Python: snmp.DetectMap has no 6, so SNMP says unknown where the other protocols say fault",
-	"gs728tpp snmp get_poe/PoE priority":  "no capture shows which number is High over SNMP, so the library returns the number",
-	"gs110emx http get_ports/description": "a fault in the library, as in Python: this reader returns the page's Port Description column as Name",
+	"nsdp get_ports/on or off":                "NSDP has no port on/off value, so the reader says on for every port",
+	"snmp get_poe/PoE otherFault":             "a fault in the library, as in Python: snmp.DetectMap has no 6, so SNMP says unknown where the other protocols say fault",
+	"gs728tpp snmp get_poe/PoE priority=high": "no capture shows which number is High over SNMP, so the library returns the number",
+	"gs110emx http get_ports/description":     "a fault in the library, as in Python: this reader returns the page's Port Description column as Name",
 }
 
 // osNoPoEValue says which PoE values an answer does not have, and why. The keys
@@ -1232,11 +1233,13 @@ func (r *osRunner) compare(t *testing.T, writer, when string, fields []osField, 
 	for _, got := range readings {
 		name := fields[got.field].name
 		what := fmt.Sprintf("%s over %s", name, got.backend)
-		key := fmt.Sprintf("%s %s/%s", got.backend, got.op, name)
-		reason, excepted := oneStateExceptions[key]
-		if !excepted {
-			key = r.m.Key + " " + key
-			reason, excepted = oneStateExceptions[key]
+		var key, reason string
+		var excepted bool
+		anyModel := fmt.Sprintf("%s %s/%s", got.backend, got.op, name)
+		for _, k := range []string{anyModel, r.m.Key + " " + anyModel, r.m.Key + " " + anyModel + "=" + want[got.field]} {
+			if why, ok := oneStateExceptions[k]; ok {
+				key, reason, excepted = k, why, true
+			}
 		}
 		missing := osPoEMissing(r.m, got.backend, name)
 		if strings.HasPrefix(name, "PoE ") && (got.value == nil) != (missing != "") {
