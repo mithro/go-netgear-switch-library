@@ -271,8 +271,9 @@ func (t *serialTransport) Close() error {
 // types nothing and returns an error that quotes the screen. That Enter cannot be
 // avoided: it runs a command that somebody left half typed, and accepts the
 // default answer of a question that has one. While the switch boots it can stop
-// the automatic boot or choose from a boot menu, so do not call this then. Leave a console at an EXEC prompt
-// or logged out: in a configuration mode the switch refuses some commands.
+// the automatic boot or choose from a boot menu, so do not call this then. Leave a
+// console at an EXEC prompt or logged out: in a configuration mode the switch
+// refuses some commands.
 //
 // The call cannot tell whether the password was right; if not, [ShellDriver.Setup]
 // fails. A user name or password containing a control character gives an error
