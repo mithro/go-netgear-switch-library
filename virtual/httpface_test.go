@@ -2139,8 +2139,8 @@ func TestHTTPFaceGoAheadExpiredSessionReadFailsIfStillUnauthenticatedAfterRetry(
 	if !errors.Is(err, model.ErrHTTPAuth) {
 		t.Errorf("GetPage error = %v, want errors.Is(_, model.ErrHTTPAuth)", err)
 	}
-	if !strings.Contains(err.Error(), "has stopped logging in") {
-		t.Errorf("GetPage error = %q, want it to say that logging in did not help", err)
+	if !strings.Contains(err.Error(), "even after re-authenticating") {
+		t.Errorf("GetPage error = %q, want it to say the retry also failed", err)
 	}
 }
 

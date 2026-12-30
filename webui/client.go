@@ -86,6 +86,7 @@ type ClientOption func(*clientConfig)
 type clientConfig struct {
 	verifyTLS bool
 	transport http.RoundTripper
+	now       func() time.Time
 }
 
 // WithVerifyTLS enables TLS certificate verification (default off, matching
@@ -105,6 +106,21 @@ func WithVerifyTLS(verify bool) ClientOption {
 func WithTransport(rt http.RoundTripper) ClientOption {
 	return func(c *clientConfig) { c.transport = rt }
 }
+
+// WithLoginClock replaces the clock that times loginPause, for tests.
+func WithLoginClock(now func() time.Time) ClientOption {
+	return func(c *clientConfig) { c.now = now }
+}
+
+// maxUselessLogins is how many logins in a row may fail to give a working
+// session before the client stops logging in for loginPause. It is below the
+// about five sessions that fill a GS110EMX, and enough for every login that
+// restoreGoAheadPoE can need.
+const maxUselessLogins = 3
+
+// loginPause is how long a client that has stopped logging in waits before it
+// tries one more login. It is a choice, not a measured session lifetime.
+const loginPause = time.Minute
 
 // HTTPClient is the net/http-backed Session (types.go) for one switch's web
 // UI, mirroring Python HttpClient/AsyncHttpClient (dossier §6). One
@@ -134,12 +150,14 @@ type HTTPClient struct {
 	loginGate chan struct{}
 	// closeTimeout bounds Close, waiting included.
 	closeTimeout time.Duration
+	now          func() time.Time
 
 	mu          sync.Mutex
 	generation  int // counts logins; see requestDone
 	loggedIn    bool
-	fresh       bool // logged in for a request that has not been answered yet
-	useless     bool // logging in did not help that request; see requestDone
+	fresh       bool      // logged in for a request that has not been answered yet
+	useless     int       // logins in a row that did not help; see requestDone
+	pausedAt    time.Time // when useless last grew
 	closed      bool
 	token       string // Gambit session token (LoginSchemeGambit only)
 	sessionPath string // GoAhead per-session URL path (LoginSchemeXMLAPI only)
@@ -156,7 +174,7 @@ var _ Session = (*HTTPClient)(nil)
 // scheme/dialect/paths (see HTTPSpec). A host no URL can be made from is
 // reported by Login and by every other call.
 func NewHTTPClient(host, password string, spec *HTTPModelSpec, opts ...ClientOption) *HTTPClient {
-	cfg := clientConfig{verifyTLS: false}
+	cfg := clientConfig{verifyTLS: false, now: time.Now}
 	for _, opt := range opts {
 		opt(&cfg)
 	}
@@ -196,6 +214,7 @@ func NewHTTPClient(host, password string, spec *HTTPModelSpec, opts ...ClientOpt
 		originHeader:  origin,
 		loginGate:     make(chan struct{}, 1),
 		closeTimeout:  httpClientTimeout,
+		now:           cfg.now,
 		client: &http.Client{
 			Timeout:   httpClientTimeout,
 			Transport: transport,
@@ -327,16 +346,35 @@ func (c *HTTPClient) sessionGeneration() int {
 	return c.generation
 }
 
+// requestEnd is what the end of a request says about its session.
+type requestEnd int
+
+const (
+	sessionUnknown requestEnd = iota // no reply, or one that does not tell
+	sessionWorks
+	sessionLost
+)
+
+func endOf(lost bool, status int) requestEnd {
+	switch {
+	case lost:
+		return sessionLost
+	case status == http.StatusOK:
+		return sessionWorks
+	}
+	return sessionUnknown
+}
+
 // requestDone records how a request in the session numbered generation ended.
-// With lost, the switch no longer holds that session, so the next call logs in
-// again. A late reply about an old session does not discard a newer one. (Python
-// keeps using the dead session.)
+// After sessionLost the next call logs in again. A late reply about an old
+// session does not discard a newer one. (Python keeps using the dead session.)
 //
-// If the session was opened just for this request, logging in again would only
-// repeat this. Most models have no known logout, so every read would leave
-// another session on the switch. The client then stops logging in, and the
-// error returned says so. Only a call of Login starts again.
-func (c *HTTPClient) requestDone(generation int, lost bool) error {
+// If the session was opened just for this request, that login was useless. Most
+// models have no known logout, so each one may leave another session on the
+// switch. After maxUselessLogins in a row the client stops logging in for
+// loginPause, and the error returned says so. It then tries one login per
+// loginPause. A request that works, or a call of Login, ends this.
+func (c *HTTPClient) requestDone(generation int, end requestEnd) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.generation != generation {
@@ -344,23 +382,30 @@ func (c *HTTPClient) requestDone(generation int, lost bool) error {
 	}
 	fresh := c.fresh
 	c.fresh = false
-	if !lost {
+	switch end {
+	case sessionWorks:
+		c.useless = 0
+		return nil
+	case sessionUnknown:
 		return nil
 	}
 	c.loggedIn = false
 	if !fresh {
 		return nil
 	}
-	c.useless = true
+	c.useless++
+	c.pausedAt = c.now()
 	return c.uselessLoginLocked()
 }
 
 // uselessLoginLocked is the error of a client that has stopped logging in.
 func (c *HTTPClient) uselessLoginLocked() error {
-	if !c.useless {
+	left := loginPause - c.now().Sub(c.pausedAt)
+	if c.useless < maxUselessLogins || left <= 0 {
 		return nil
 	}
-	return errHTTPAuth("%s: the login was accepted, but the switch answered the first request after it as if there were none; this client has stopped logging in, so as not to use up the switch's sessions (call Login or make a new client to try again)", c.spec.ModelKey)
+	return errHTTPAuth("%s: the switch accepted the last %d logins, but answered the first request after each as if nobody had logged in; so as not to use up the switch's sessions, this client has stopped logging in for another %s (wait that long and try again; a new Switch would try at once)",
+		c.spec.ModelKey, c.useless, max(left.Round(time.Second), time.Second))
 }
 
 func (c *HTTPClient) uselessLogin() error {
@@ -398,7 +443,7 @@ func (c *HTTPClient) Login(ctx context.Context) error {
 		return err
 	}
 	c.mu.Lock()
-	c.useless = false
+	c.useless = 0
 	c.mu.Unlock()
 	return c.loginLocked(ctx)
 }
@@ -790,11 +835,11 @@ func (c *HTTPClient) getPageOnce(ctx context.Context, path string) (string, erro
 	generation := c.sessionGeneration()
 	status, text, err := c.getWithRetry(ctx, c.sessionURL(path), path)
 	if err != nil {
-		_ = c.requestDone(generation, false)
+		_ = c.requestDone(generation, sessionUnknown)
 		return "", err
 	}
 	lost := isLoginPage(c.spec, text)
-	if err := c.requestDone(generation, lost || isGambitBounce(text) || xmlAPISessionLost(c.spec, text)); err != nil {
+	if err := c.requestDone(generation, endOf(lost || isGambitBounce(text) || xmlAPISessionLost(c.spec, text), status)); err != nil {
 		return "", fmt.Errorf("GET %s: %w", path, err)
 	}
 	if err := validateResponse(status, text, fmt.Sprintf("GET %s", path), path); err != nil {
@@ -818,11 +863,11 @@ func (c *HTTPClient) PostForm(ctx context.Context, path string, data map[string]
 	body := mergeTokenField(c.spec, c.getToken(), data)
 	status, text, err := c.postOnce(ctx, path, strings.NewReader(encodeForm(body)), "application/x-www-form-urlencoded")
 	if err != nil {
-		_ = c.requestDone(generation, false)
+		_ = c.requestDone(generation, sessionUnknown)
 		return "", err
 	}
 	bounced, login := isGambitBounce(text), isLoginPage(c.spec, text)
-	stopped := c.requestDone(generation, bounced || login)
+	stopped := c.requestDone(generation, endOf(bounced || login, status))
 	if err := validateResponse(status, text, fmt.Sprintf("POST %s", path), ""); err != nil {
 		return "", err
 	}
@@ -886,11 +931,11 @@ func (c *HTTPClient) PostMultipart(ctx context.Context, path string, data map[st
 
 	status, text, err := c.postOnce(ctx, path, &buf, mw.FormDataContentType())
 	if err != nil {
-		_ = c.requestDone(generation, false)
+		_ = c.requestDone(generation, sessionUnknown)
 		return "", err
 	}
 	login := isLoginPage(c.spec, text)
-	stopped := c.requestDone(generation, login)
+	stopped := c.requestDone(generation, endOf(login, status))
 	if err := validateResponse(status, text, fmt.Sprintf("POST %s", path), ""); err != nil {
 		return "", err
 	}
@@ -918,7 +963,11 @@ func (c *HTTPClient) PostXML(ctx context.Context, path string, body string) (str
 	generation := c.sessionGeneration()
 	reqPath := c.readURL(path)
 	status, text, err := c.postOnce(ctx, reqPath, strings.NewReader(body), "application/xml; charset=utf-8")
-	_ = c.requestDone(generation, false) // a lost session is left for the next read to find
+	end := sessionUnknown // a lost session is left for the next read to find
+	if err == nil && !xmlAPISessionLost(c.spec, text) {
+		end = endOf(false, status)
+	}
+	_ = c.requestDone(generation, end)
 	if err != nil {
 		return "", err
 	}

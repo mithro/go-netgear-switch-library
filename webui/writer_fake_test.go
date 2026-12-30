@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/mithro/go-netgear-switch-library/model"
 	"github.com/mithro/go-netgear-switch-library/virtual"
@@ -489,13 +490,14 @@ func TestClientStopsLoggingInWhenThatDoesNotHelp(t *testing.T) {
 				continue // its writes are PostXML, which leaves the session to the next read
 			}
 			spec := webui.HTTPSpecs[key]
-			_, addr := startFace(t, key, newState(t, key))
+			face, addr := startFace(t, key, newState(t, key))
 			stuck, logins := true, 0
+			now := time.Unix(0, 0)
 			page := loginPage(t, key)
 			if key == "gs110emx" {
 				page = readFixture(t, "gs110emx_fw1028_session_lost.html")
 			}
-			c := webui.NewHTTPClient(addr, "password", spec, webui.WithTransport(roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			c := webui.NewHTTPClient(addr, "password", spec, webui.WithLoginClock(func() time.Time { return now }), webui.WithTransport(roundTripFunc(func(r *http.Request) (*http.Response, error) {
 				resp, err := http.DefaultTransport.RoundTrip(r)
 				if err != nil {
 					return nil, err
@@ -511,27 +513,55 @@ func TestClientStopsLoggingInWhenThatDoesNotHelp(t *testing.T) {
 				}
 				return resp, nil
 			})))
-			for n := range 10 {
+			request := func() error {
 				var err error
 				if method == http.MethodGet {
 					_, err = c.GetPage(context.Background(), spec.DashboardPath)
 				} else {
 					_, err = c.PostForm(context.Background(), spec.DashboardPath, nil)
 				}
-				if !errors.Is(err, model.ErrHTTPAuth) || !strings.Contains(err.Error(), "this client has stopped logging in") {
-					t.Errorf("%s %s %d: err = %v, want it to say that the client stopped logging in", key, method, n, err)
+				return err
+			}
+			// Ten requests make three logins, and ten more a minute later one.
+			for i, want := range []int{3, 4} {
+				for n := range 10 {
+					err := request()
+					stopped := err != nil && strings.Contains(err.Error(), "this client has stopped logging in for another 1m0s (wait that long and try again")
+					if !errors.Is(err, model.ErrHTTPAuth) || (n >= 2 || i > 0) && !stopped {
+						t.Errorf("%s %s %d/%d: err = %v, want it to say that the client stopped logging in", key, method, i, n, err)
+					}
 				}
+				if logins != want {
+					t.Errorf("%s %s: %d logins, want %d", key, method, logins, want)
+				}
+				now = now.Add(time.Minute)
 			}
-			if logins != 1 {
-				t.Errorf("%s: ten %ss took %d logins, want 1", key, method, logins)
+			// The client recovers by itself, but not before the minute is over.
+			stuck = false
+			now = now.Add(-time.Second)
+			if err := request(); err == nil || !strings.Contains(err.Error(), "for another 1s") || logins != 4 {
+				t.Errorf("%s %s: a second early: err = %v after %d logins", key, method, err, logins)
 			}
-			// Asking for a login outright tries again.
+			now = now.Add(time.Second)
+			if _, err := c.GetPage(context.Background(), spec.DashboardPath); err != nil || logins != 5 {
+				t.Errorf("%s: after the wait: err = %v after %d logins, want a working session after 5", key, err, logins)
+			}
+			// That success starts the count again, and so does Login. (The switch
+			// drops the old sessions first: a GS110EMX holds only about five.)
+			face.SimulateSessionExpiry()
+			stuck = true
+			for range 10 {
+				_ = request()
+			}
+			if logins != 8 {
+				t.Errorf("%s %s: %d logins after a working session was lost, want 8", key, method, logins)
+			}
 			stuck = false
 			if err := c.Login(context.Background()); err != nil {
 				t.Errorf("%s: Login: %v", key, err)
 			}
-			if _, err := c.GetPage(context.Background(), spec.DashboardPath); err != nil || logins != 2 {
-				t.Errorf("%s: after Login: err = %v after %d logins, want a working session after 2", key, err, logins)
+			if _, err := c.GetPage(context.Background(), spec.DashboardPath); err != nil || logins != 9 {
+				t.Errorf("%s: after Login: err = %v after %d logins, want a working session after 9", key, err, logins)
 			}
 		}
 	}
@@ -551,6 +581,27 @@ func TestClientRecoversASessionThatExpiredUnused(t *testing.T) {
 	}
 	if _, err := c.GetPage(context.Background(), emxSysinfo); err != nil {
 		t.Errorf("next call: %v", err)
+	}
+}
+
+// A session may expire any number of times if it worked in between.
+func TestClientRecoversEverySessionThatExpires(t *testing.T) {
+	face, addr := startFace(t, "gs728tpp", newState(t, "gs728tpp"))
+	spec := webui.HTTPSpecs["gs728tpp"]
+	c := webui.NewHTTPClient(addr, "password", spec)
+	for n := range 5 {
+		if _, err := c.GetPage(context.Background(), spec.VlanConfigPath); err != nil {
+			t.Errorf("read %d: %v", n, err)
+		}
+		face.SimulateGoAheadSessionExpiry(1)
+	}
+	// Twice in a row: that read fails, and the next one works.
+	face.SimulateGoAheadSessionExpiry(2)
+	if _, err := c.GetPage(context.Background(), spec.VlanConfigPath); !errors.Is(err, model.ErrHTTPAuth) || strings.Contains(err.Error(), "stopped") {
+		t.Errorf("err = %v, want a lost session", err)
+	}
+	if _, err := c.GetPage(context.Background(), spec.VlanConfigPath); err != nil {
+		t.Errorf("next read: %v", err)
 	}
 }
 

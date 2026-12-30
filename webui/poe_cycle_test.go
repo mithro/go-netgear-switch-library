@@ -170,24 +170,36 @@ func TestPoECycleRefusesAPortWithoutPoE(t *testing.T) {
 type expireAtSecondPost struct {
 	webui.Session
 	face  *virtual.HTTPFace
+	times int // how many requests are refused, the ON request included
 	posts int
 }
 
 func (s *expireAtSecondPost) PostXML(ctx context.Context, path, body string) (string, error) {
 	if s.posts++; s.posts == 2 {
-		s.face.SimulateGoAheadSessionExpiry(2) // the ON request, and the next one
+		s.face.SimulateGoAheadSessionExpiry(s.times)
 	}
 	return s.Session.PostXML(ctx, path, body)
 }
 
 // Only a read logs in again, so the port is read before it is turned back on.
+// The client's limit on logins must not keep the restore from using both of its
+// rounds. With more than six requests refused, both have been used up.
 func TestPoECycleRestoresThePortAfterTheSessionExpires(t *testing.T) {
-	st := newState(t, "gs728tpp")
-	face, addr := startFace(t, "gs728tpp", st)
-	sess := &expireAtSecondPost{face: face, Session: webui.NewHTTPClient(addr, "password", webui.HTTPSpecs["gs728tpp"])}
-	err := mustNewWriter(t, sess, "gs728tpp").CyclePoE(context.Background(), cyclePort, false)
-	if !errors.Is(err, model.ErrHTTPAuth) || !strings.Contains(err.Error(), "PoE on port 17 is on, as before this call") {
-		t.Errorf("err = %v, want the lost session and the port on", err)
+	for times := 1; times <= 9; times++ {
+		st := newState(t, "gs728tpp")
+		face, addr := startFace(t, "gs728tpp", st)
+		sess := &expireAtSecondPost{face: face, times: times, Session: webui.NewHTTPClient(addr, "password", webui.HTTPSpecs["gs728tpp"])}
+		err := mustNewWriter(t, sess, "gs728tpp").CyclePoE(context.Background(), cyclePort, false)
+		on, want := true, "PoE on port 17 is on, as before this call"
+		if times > 6 {
+			on, want = false, "PoE ON PORT 17 WAS LEFT OFF: turning it back on failed"
+		}
+		if times > 8 {
+			want = "PoE ON PORT 17 MAY HAVE BEEN LEFT OFF: turning it back on failed"
+		}
+		if !errors.Is(err, model.ErrHTTPAuth) || !strings.Contains(err.Error(), want) || st.Poe[cyclePort].Admin != on {
+			t.Errorf("%d refused: err = %v, port on = %v, want %q", times, err, st.Poe[cyclePort].Admin, want)
+		}
 	}
 }
 

@@ -745,7 +745,7 @@ func TestGetPageFailsAfterOneRetryIfStillUnauthenticated(t *testing.T) {
 	if !errors.Is(err, model.ErrHTTPAuth) {
 		t.Errorf("error = %v, want wrapping model.ErrHTTPAuth", err)
 	}
-	if !strings.Contains(err.Error(), "has stopped logging in") {
+	if !strings.Contains(err.Error(), "even after re-authenticating") {
 		t.Errorf("error = %q, want it to say the retry also failed", err)
 	}
 	if got := wcds(); got != 2 {
