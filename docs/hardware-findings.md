@@ -251,10 +251,33 @@ run against a real switch. Still open:
   GSM7252PS did, with a power row. What the others give for its power is not
   known ("N/A", "-" or no row are possible).
 - **A power that is not a number:** nil for a port with PoE off, and an error for
-  one with PoE on, except on the GS305EP, where it is nil too. An empty cell is
-  nil either way: no capture shows one, and it says only that the switch gave no
-  value. Over SNMP a FASTPATH switch has a power row for every port that is on,
-  so there a missing row is an error. A write reads no power at all.
+  one with PoE on. An empty cell is nil either way: no capture shows one, and it
+  says only that the switch gave no value. Over SNMP a FASTPATH switch has a power
+  row for every port that is on, so there a missing row is an error. A write reads
+  no power at all.
 - **Stacks, and a power supply that is off or faulty:** never captured.
-- **Budget pages:** none saved from the M4300-16X (nor its `show poe`), the
-  GS728TPP or a GS305EP.
+- **Budget pages:** none saved from the M4300-16X (nor its `show poe`) or the
+  GS728TPP. The GS305EP's two PoE pages, below, have no budget.
+
+### The GS305EP's PoE pages
+We have never saved a page of a GS305EP. Until December 2026 this library read an
+invented one, and could not have read a real one. It now follows the pages of a
+real GS305EP and GS308EPP in the ntgrrc project (`webui/testdata/http/ntgrrc`),
+whose firmware is not recorded. Its README names V1.0.0.8 and V1.0.0.10 as tested
+on the GS305EP. The pages of a GS308EP and GS308EPP in py-netgear-plus have the
+same shape, and that program reads the power in watts too.
+
+- **Seen on those pages:** the states Delivering Power, Searching and Disabled; the
+  power; the class; priority Low; mode 802.3at and 802.3af; limit type User and
+  None; detection type IEEE 802, and one that is empty.
+- **From Netgear's manual, or from what those two programs send:** the other words;
+  that IEEE 802 is 4-point detection; the requests; that `SUCCESS` is the whole
+  answer to one that worked.
+- **A PoE change carries every setting of the port.** This library sent fixed
+  values, so switching PoE could change the priority, mode, limit type and
+  detection. It now sends back what the page has, as ntgrrc does, and checks it.
+- **`DISCONNECT_TYP`:** the GS305EP page has no such setting. ntgrrc then sends the
+  field empty, and so does this library.
+- **To settle on a real switch:** save both pages, switch PoE off and on on a port
+  whose settings are not the default ones, save them again, then power-cycle the
+  port. Note each answer, the firmware, and what a refused change answers.

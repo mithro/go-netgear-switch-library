@@ -343,8 +343,14 @@ Go is right and Python main (`d4e885d`) wrong in each of these.
    something only for VLAN membership, for creating and deleting VLANs on the
    GSM7252PS, and when the session or the connection was lost. Refusals in the
    switch's reply are reported for syslog removal and the GS110EMX port and name writes.
-6. **The fake GS305EP** shows PoE state 1 as Disabled and 2 as Searching
-   (RFC 3621). Python's `_DETECT_TEXT` has them swapped.
+6. **The GS305EP's PoE pages** follow another project's captures of a real one, in
+   the parser and in the fake (`webui/poe_gs305ep.go`, `virtual/web_gs305ep.go`).
+   Python's `parse_poe_status` and its fake have an invented table instead, with
+   the power in milliwatts, so Python can read no real GS305EP, nor either library
+   the other's fake. Go also reads the configuration, sends the port's settings
+   back with a PoE change where Python's `poe_apply_form` sends fixed ones, and
+   needs the answer `SUCCESS`. Its capability table has a caveat for these four
+   operations (`caveatsOnlyInGo` in `capabilities/matrix_parity_test.go`).
 7. **A port in the switch's host** is used for the web UI (`backend_http.go`
    httpHost), and IPv6 addresses get their brackets. Python's `_http_host` always
    adds `:49152` on the M4300-16X, giving `host:8161:49152`, and adds no brackets.
@@ -358,10 +364,10 @@ Go is right and Python main (`d4e885d`) wrong in each of these.
    over SNMP; Python's waits for a port that delivered power to deliver again.
 9. **An on/off value nobody has seen is an unexpected page**, not "off" or "on":
    `adminEnable`, `adminState` and `taggingMode` on the GS728TPP, the FASTPATH PoE
-   admin mode, and Physical Mode and DHCP mode on the GS110EMX. PoE writes also
-   refuse an unknown state text on the GS305EP. Python takes them for the default
-   (`parse.py:321`, `:1347`, `:2784`, `:2957`, `:3026` and `:3088` in `35afa4a`),
-   so a write can look verified, and renaming a GS110EMX could turn its DHCP off.
+   admin mode, and Physical Mode and DHCP mode on the GS110EMX. Python takes them
+   for the default (`parse.py:321`, `:1347`, `:2784`, `:2957`, `:3026` and `:3088`
+   in `35afa4a`), so a write can look verified, and renaming a GS110EMX could turn
+   its DHCP off.
 10. **A write answered by the login page fails** (`Writer.apply`, `isLoginPage`),
     as does one answered by something that is not a FASTPATH page, or by anything
     but SUCCESS for a GS110EMX port. The error says that it is not known whether
@@ -386,10 +392,12 @@ Known gaps, in both languages. Each needs a capture from a real switch:
 
 - The GS305EP's VLAN membership page (`8021qMembe.cgi`); the fixture is synthetic.
   Until it is captured, `GetVLANs` accepts a page there that names no VLAN.
-- What the GS305EP and GS105PE answer a write with. Only their login page is
-  recognised, so a PoE reset or reboot that they refuse in another way succeeds.
+- What the GS305EP and GS105PE answer a write with, except for PoE. Only their login
+  page is recognised, so a reboot that they refuse in another way succeeds.
 - The login pages of the M4300s, GS305EP and GS105PE, and what they and the other
-  FASTPATH models send for a session that has expired.
+  FASTPATH models send for a session that has expired. A GS308EP in py-netgear-plus
+  sends a script that opens `/login.cgi`, which `isLoginPage` does not recognise: a
+  read then fails with an unexpected page instead of logging in again.
 - A refusal from the GS110EMX's port and name pages, and its reply to a rename.
 
 ## Command-line backend and gngsw (December 2026)
