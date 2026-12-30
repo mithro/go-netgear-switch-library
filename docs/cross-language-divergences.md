@@ -141,7 +141,9 @@ differs in these.
 2. **Only the one VLAN is read** for the check, and only if there are protected
    ports. Python reads every VLAN each time, which over the web and the command line
    takes a request for each. Go's command-line writer also reads just the one before
-   and after creating or deleting a VLAN and after changing its members.
+   and after creating or deleting a VLAN and after changing its members. It is an
+   error if the switch then shows another VLAN than the one asked for. Neither
+   library compares the numbers when it reads every VLAN over the command line.
 
 ## Slice 02 (SNMP read core + virtual substrate)
 
@@ -430,9 +432,9 @@ Go is right and Python main (`d4e885d`) wrong in each of these.
     the login page (#18), but passes over the other two; its
     `_check_gs110emx_apply` (`http_write.py:628`) is never called.
 11. **A membership page that names no VLAN**, of a GS105PE or a managed model, is
-    refused by `GetVLANs`.
-    Python takes it for the VLAN it asked for (`_check_membership_is_for`
-    and `_check_fastpath_membership_is_for` in `http_read.py`).
+    refused by `GetVLANs`. Python takes it for the VLAN it asked for
+    (`_check_membership_is_for` and `_check_fastpath_membership_is_for` in
+    `http_read.py`).
 12. **A host with an `@` in it is refused** (`model.CheckHost`), because what
     precedes it may be a password. Python looks the whole string up and prints it.
     The MCP server's `list_switches` still lists such a switch, without that part,

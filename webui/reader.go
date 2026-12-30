@@ -565,8 +565,9 @@ func (r *Reader) GetPVIDs(ctx context.Context) ([]model.Pvid, error) {
 // Except on the gs728tpp this takes about one request for each VLAN, so allow
 // for that in the context's deadline. The requests change which VLAN the
 // session shows, but no configuration. If the switch answers with a different
-// VLAN than the one asked for, or does not say which, the result is an error
-// wrapping [model.ErrHTTPUnexpectedPage].
+// VLAN than the one asked for, the result is an error wrapping
+// [model.ErrHTTPUnexpectedPage]. So it is if the page does not say which VLAN it
+// shows, except on the gs305ep, whose page was never captured.
 func (r *Reader) GetVLANs(ctx context.Context) ([]model.VLANInfo, error) {
 	return r.vlans(ctx, func(int) bool { return true })
 }
