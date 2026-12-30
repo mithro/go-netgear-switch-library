@@ -39,8 +39,16 @@ func parse(what string, texts []string, read func(string) ([]byte, error), show 
 	}
 	list := &List{show: show}
 	for _, text := range texts {
-		sum, err := read(text)
+		text = strings.TrimSpace(text)
+		err := wrongForm(text)
+		var sum []byte
+		if err == nil {
+			sum, err = read(text)
+		}
 		if err != nil {
+			if strings.Contains(text, "-----") || len(text) > 200 {
+				text = "what is pinned" // it could be a private key
+			}
 			return nil, fmt.Errorf("%q is not the SHA-256 fingerprint of an %s: %w: %w", text, what, err, model.ErrConfig)
 		}
 		list.sums = append(list.sums, [sha256.Size]byte(sum))
@@ -53,6 +61,29 @@ var (
 	md5Sum  = regexp.MustCompile(`^(?i:md5:.*|[0-9a-f]{32}|[0-9a-f]{2}(:[0-9a-f]{2}){15})$`)
 	sha1Sum = regexp.MustCompile(`^(?i:sha1:.*|[0-9a-f]{40}|[0-9a-f]{2}(:[0-9a-f]{2}){19})$`)
 )
+
+var (
+	keygenLine    = regexp.MustCompile(`^\d+ (SHA256|MD5):\S+ `)
+	publicKeyLine = regexp.MustCompile(`^(ssh-|ecdsa-|sk-)\S+ AAAA`)
+	hexWithPrefix = regexp.MustCompile(`^(?i:sha256:)(?i:[0-9a-f]{64}|[0-9a-f]{2}(:[0-9a-f]{2}){31})$`)
+)
+
+// wrongForm names what people copy in place of a fingerprint.
+func wrongForm(text string) error {
+	switch {
+	case strings.Contains(text, "-----BEGIN"):
+		return errors.New("it is a whole PEM file; give the fingerprint of what is in it")
+	case strings.Contains(strings.ToLower(text), "fingerprint="):
+		return errors.New(`it is a whole line from openssl; give only what is after "Fingerprint="`)
+	case keygenLine.MatchString(text):
+		return errors.New(`it is a whole line from ssh-keygen; give only the part from "SHA256:" to the next space`)
+	case publicKeyLine.MatchString(text):
+		return errors.New(`it is the public key itself; "ssh-keygen -l" shows its fingerprint`)
+	case hexWithPrefix.MatchString(text):
+		return errors.New(`it has "SHA256:" before hexadecimal digits; for a certificate leave "SHA256:" out, and an SSH host key has 43 characters of base64 there`)
+	}
+	return nil
+}
 
 // tooWeak refuses the shorter fingerprints that other programs show.
 func tooWeak(text string) error {
@@ -123,14 +154,17 @@ func (l *List) Fits(raw []byte) bool {
 	return false
 }
 
-// String is the list as shown to people.
-func (l *List) String() string {
+// Fingerprints returns the list as text that can be read again.
+func (l *List) Fingerprints() []string {
 	out := make([]string, 0, len(l.sums))
 	for _, sum := range l.sums {
 		out = append(out, l.show(sum))
 	}
-	return strings.Join(out, " or ")
+	return out
 }
+
+// String is the list as shown to people.
+func (l *List) String() string { return strings.Join(l.Fingerprints(), " or ") }
 
 // MismatchError says that a server is not the pinned one. It wraps
 // [model.ErrIdentityMismatch] and nothing else, so that no caller takes it for a wrong

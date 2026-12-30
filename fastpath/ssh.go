@@ -123,6 +123,7 @@ type sshTransport struct {
 	stdin       io.WriteCloser
 	stdout      io.Reader
 	readTimeout time.Duration
+	hostKey     *hostKeyCheck // nil if any key is accepted
 	closed      atomic.Bool
 	ended       chan struct{} // closed once the connection has ended
 	endErr      error         // why; read it after ended
@@ -154,12 +155,14 @@ func NewSSHTransport(cfg SSHConfig) (Transport, error) {
 
 	addr := net.JoinHostPort(cfg.Host, strconv.Itoa(port))
 	checkHostKey := ssh.InsecureIgnoreHostKey()
+	var pinned *hostKeyCheck
 	if cfg.HostKeySHA256 != nil {
 		want, err := pin.HostKeys(cfg.HostKeySHA256)
 		if err != nil {
 			return nil, err
 		}
-		checkHostKey = pinnedHostKey(addr, want)
+		pinned = &hostKeyCheck{addr: addr, want: want}
+		checkHostKey = pinned.check
 	}
 
 	clientCfg := &ssh.ClientConfig{
@@ -209,25 +212,51 @@ func NewSSHTransport(cfg SSHConfig) (Transport, error) {
 		return nil, fmt.Errorf("%w: SSH connect/auth failed: %w", ErrCliTransport, err)
 	}
 	_ = conn.SetDeadline(time.Time{})
+	t.hostKey = pinned
 	return t, nil
 }
 
-// pinnedHostKey accepts the host keys in want. x/crypto/ssh calls it once the server
-// has proved that it has the key, before the user name is sent, and again each time the
-// connection changes its encryption keys.
-func pinnedHostKey(addr string, want *pin.List) ssh.HostKeyCallback {
-	accepted := false
-	return func(_ string, _ net.Addr, key ssh.PublicKey) error {
-		if want.Fits(key.Marshal()) {
-			accepted = true
-			return nil
-		}
-		kept := "no user name or password was sent. A switch can have a key of each type, and the pin must be of the one shown here"
-		if accepted {
-			kept = "it had the pinned one when this connection began"
-		}
-		return want.Mismatch("the SSH server at "+addr, "host key ("+key.Type()+")", key.Marshal(), kept)
+// hostKeyCheck accepts only the host keys in want.
+type hostKeyCheck struct {
+	addr string
+	want *pin.List
+
+	mu       sync.Mutex
+	accepted bool
+	failed   error
+}
+
+// check is an ssh.HostKeyCallback. x/crypto/ssh calls it once the server has proved that
+// it has the key, before the user name is sent, and again each time the connection changes
+// its encryption keys.
+func (c *hostKeyCheck) check(_ string, _ net.Addr, key ssh.PublicKey) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.want.Fits(key.Marshal()) {
+		c.accepted = true
+		return nil
 	}
+	kept := "no user name or password was sent. A switch can have a key of each type, and the pin must be of the one shown here"
+	if c.accepted {
+		kept = "it had the pinned one when this connection began, and the login was to that one"
+	}
+	c.failed = c.want.Mismatch("the SSH server at "+c.addr, "host key ("+key.Type()+")", key.Marshal(), kept)
+	return c.failed
+}
+
+// instead returns why the check failed, or err if it did not. If the key changes later,
+// x/crypto/ssh closes the connection, and a write sees only that. A read learns why from
+// ssh.Client.Wait.
+func (c *hostKeyCheck) instead(err error) error {
+	if c == nil {
+		return err
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.failed != nil {
+		return c.failed
+	}
+	return err
 }
 
 // preferAlgorithm returns algos with prefer moved to the front, removing
@@ -388,7 +417,11 @@ func (c *watchedConn) lost() error {
 // Write implements Transport by writing to the shell channel's stdin --
 // ssh.py's `channel.sendall`.
 func (t *sshTransport) Write(p []byte) (int, error) {
-	return t.stdin.Write(p)
+	n, err := t.stdin.Write(p)
+	if err != nil {
+		err = t.hostKey.instead(err)
+	}
+	return n, err
 }
 
 // Close implements Transport, mirroring ssh.py:138-147's close() ORDER

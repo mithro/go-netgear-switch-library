@@ -779,8 +779,9 @@ inventory.
 Python has none of this. It IGNORES the two tables, as it does every unknown key: with the same
 inventory it connects to whatever answers and sends the password, and says nothing. It
 also accepts what Go refuses when it loads the file: a pin for a model where it could
-never be checked, an empty list, an MD5 fingerprint, and an unknown key in the tables
-`ssh` and `https`. To have the same, Python would need to compare the key between
+never be checked, an empty list, an MD5 fingerprint, an unknown key in the tables
+`ssh` and `https`, and what looks like a pin elsewhere in the file, such as
+`https.certificate_sha256` below the header `[switches.NAME.http]`. To have the same, Python would need to compare the key between
 `start_client` and `auth_password` of its paramiko transport, and the certificate in the
 TLS handshake, not in a connection of its own beforehand, since the next one could reach
 something else.

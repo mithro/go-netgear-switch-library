@@ -838,3 +838,49 @@ func TestUploadCertificateSCP_LaggingSessionIsReplaced(t *testing.T) {
 		t.Errorf("%d sessions, first closed: %v; want two", len(*opened), (*opened)[0].closed)
 	}
 }
+
+// changedKeySession is a session whose host key changes when changed is set.
+type changedKeySession struct {
+	fastpath.Session
+	changed bool
+}
+
+func (s *changedKeySession) Run(ctx context.Context, command string) (string, error) {
+	if s.changed {
+		return "", fmt.Errorf("%w: %w", fastpath.ErrCliTransport, model.ErrIdentityMismatch)
+	}
+	return s.Session.Run(ctx, command)
+}
+
+// A new session might get the right key again, and nobody would hear of the wrong one.
+func TestChangedHostKeyIsReportedAndNotTriedAgain(t *testing.T) {
+	for _, write := range []bool{false, true} {
+		vsw, err := virtual.NewVirtualSwitch("gsm7252ps")
+		if err != nil {
+			t.Fatal(err)
+		}
+		sw := newCLISwitch(t, "gsm7252ps", WithBackend(model.BackendSSH))
+		var opened []*changedKeySession
+		sw.openCLISession = func(context.Context, *Switch, cliTransportKind) (fastpath.Session, error) {
+			face, err := vsw.CliSession()
+			opened = append(opened, &changedKeySession{Session: face})
+			return opened[len(opened)-1], err
+		}
+		if _, err := sw.GetPorts(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		opened[0].changed = true
+		if write {
+			err = sw.SetPortEnabled(t.Context(), 2, true, Write{})
+		} else {
+			_, err = sw.GetPorts(t.Context())
+		}
+		if !errors.Is(err, model.ErrIdentityMismatch) || len(opened) != 1 || write != errors.Is(err, fastpath.ErrNothingChanged) {
+			t.Errorf("write %v: %v after %d sessions, want ErrIdentityMismatch and one", write, err, len(opened))
+		}
+		// The next call starts anew, and checks the key anew.
+		if _, err := sw.GetPorts(t.Context()); err != nil || len(opened) != 2 {
+			t.Errorf("write %v, the next call: %v, %d sessions", write, err, len(opened))
+		}
+	}
+}

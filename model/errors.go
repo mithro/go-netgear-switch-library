@@ -48,8 +48,9 @@ var (
 	ErrCertificateNotInUse = errors.New("but the switch does not use it")
 	// ErrIdentityMismatch means that the server at the switch's address presented an
 	// SSH host key or HTTPS certificate that is not the pinned one. No user name or
-	// password was sent on that connection. The switch may have a new key, or
-	// something else answers at its address.
+	// password was sent to it, unless the error says that the SSH host key changed
+	// later, on a connection that began with the pinned one. The switch may have a new
+	// key, or something else answers at its address.
 	ErrIdentityMismatch = errors.New("does not have the pinned identity")
 )
 

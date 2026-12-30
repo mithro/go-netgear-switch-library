@@ -201,7 +201,7 @@ type Switch struct {
 	httpsPort *int
 
 	// sshHostKeys and httpsCertificates are the fingerprints to accept, nil meaning
-	// that anything is. New reads them into the lists.
+	// that anything is. New reads them into the lists, and only those are used after it.
 	sshHostKeys, httpsCertificates       *[]string
 	sshHostKeyList, httpsCertificateList *pin.List
 

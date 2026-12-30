@@ -1,11 +1,16 @@
 package fastpath
 
 import (
+	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/rsa"
 	"errors"
+	"io"
+	"net"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	gossh "golang.org/x/crypto/ssh"
 
@@ -41,14 +46,123 @@ func TestPinnedHostKeyWhenItChangesLater(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := pinnedHostKey("192.0.2.1:22", want)("", nil, second); !errors.Is(err, model.ErrIdentityMismatch) || !strings.Contains(err.Error(), "no user name or password was sent") {
+	if err := (&hostKeyCheck{addr: "192.0.2.1:22", want: want}).check("", nil, second); !errors.Is(err, model.ErrIdentityMismatch) || !strings.Contains(err.Error(), "no user name or password was sent") {
 		t.Errorf("at the start: %v", err)
 	}
-	check := pinnedHostKey("192.0.2.1:22", want)
+	check := (&hostKeyCheck{addr: "192.0.2.1:22", want: want}).check
 	if err := check("", nil, first); err != nil {
 		t.Fatal(err)
 	}
 	if err := check("", nil, second); !errors.Is(err, model.ErrIdentityMismatch) || strings.Contains(err.Error(), "no user name") || !strings.Contains(err.Error(), "when this connection began") {
 		t.Errorf("later: %v", err)
+	}
+}
+
+// changingSigner is a host key that can be exchanged while connections use it.
+type changingSigner struct {
+	keys [2]gossh.Signer
+	now  atomic.Int32
+}
+
+func (s *changingSigner) PublicKey() gossh.PublicKey { return s.keys[s.now.Load()].PublicKey() }
+func (s *changingSigner) Sign(random io.Reader, data []byte) (*gossh.Signature, error) {
+	return s.keys[s.now.Load()].Sign(random, data)
+}
+
+// startRekeyingServer serves shells that send much, so that the connection soon changes
+// its encryption keys.
+func startRekeyingServer(t *testing.T, hostKey gossh.Signer) (port int) {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	config := &gossh.ServerConfig{
+		Config:           gossh.Config{RekeyThreshold: 1}, // the least that is possible
+		PasswordCallback: func(gossh.ConnMetadata, []byte) (*gossh.Permissions, error) { return nil, nil },
+	}
+	config.AddHostKey(hostKey)
+	go func() {
+		conn, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		defer func() { _ = conn.Close() }()
+		_, channels, requests, err := gossh.NewServerConn(conn, config)
+		if err != nil {
+			return
+		}
+		go gossh.DiscardRequests(requests)
+		for offered := range channels {
+			channel, requests, err := offered.Accept()
+			if err != nil {
+				return
+			}
+			go func() {
+				for request := range requests {
+					_ = request.Reply(true, nil)
+				}
+			}()
+			go func() {
+				buf := make([]byte, 64)
+				for {
+					if _, err := channel.Read(buf); err != nil {
+						return
+					}
+					// Each packet is over the limit, so the next one waits for new keys.
+					for range 4 {
+						if _, err := channel.Write([]byte(strings.Repeat("x", 1000))); err != nil {
+							return
+						}
+					}
+				}
+			}()
+		}
+	}()
+	return ln.Addr().(*net.TCPAddr).Port
+}
+
+// x/crypto/ssh closes the connection then, but the caller must hear why.
+func TestHostKeyThatChangesOnARunningConnection(t *testing.T) {
+	hostKey := &changingSigner{}
+	for i := range hostKey.keys {
+		_, private, err := ed25519.GenerateKey(rand.Reader)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if hostKey.keys[i], err = gossh.NewSignerFromKey(private); err != nil {
+			t.Fatal(err)
+		}
+	}
+	first := gossh.FingerprintSHA256(hostKey.PublicKey())
+	transport, err := NewSSHTransport(SSHConfig{Host: "127.0.0.1", Port: startRekeyingServer(t, hostKey), Username: "u", Password: "p", HostKeySHA256: []string{first}, Timeout: 10 * time.Second})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = transport.Close() }()
+	buf := make([]byte, 4096)
+	talk := func() error {
+		if _, err := transport.Write([]byte("show\r\n")); err != nil {
+			return err
+		}
+		_, err := transport.Read(buf)
+		return err
+	}
+	for range 5 { // with the same key it goes on
+		if err := talk(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	hostKey.now.Store(1)
+	_, _ = transport.Write([]byte("show\r\n")) // what comes back makes the server change keys
+	for err == nil {
+		_, err = transport.Read(buf)
+	}
+	if !errors.Is(err, model.ErrIdentityMismatch) || !strings.Contains(err.Error(), "when this connection began") {
+		t.Errorf("%v, want ErrIdentityMismatch", err)
+	}
+	if _, err := transport.Write([]byte("x")); !errors.Is(err, model.ErrIdentityMismatch) {
+		t.Errorf("a write after it: %v", err)
 	}
 }

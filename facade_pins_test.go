@@ -193,6 +193,7 @@ type relay struct {
 	to    string
 	conns []net.Conn
 	port  int
+	count int // connections since switchTo
 }
 
 func startRelay(t *testing.T, to string) *relay {
@@ -210,6 +211,7 @@ func startRelay(t *testing.T, to string) *relay {
 				return
 			}
 			r.mu.Lock()
+			r.count++
 			out, err := net.Dial("tcp", r.to)
 			if err != nil {
 				_ = in.Close()
@@ -231,7 +233,13 @@ func (r *relay) switchTo(to string) {
 	for _, conn := range r.conns {
 		_ = conn.Close()
 	}
-	r.to, r.conns = to, nil
+	r.to, r.conns, r.count = to, nil, 0
+}
+
+func (r *relay) counted() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.count
 }
 
 // Something else answers once the session is lost: it gets nothing on the reconnect.
@@ -248,6 +256,7 @@ func TestPinsAreCheckedOnReconnect(t *testing.T) {
 		{"SSH read", func(v *virtual.VirtualSwitch) int { return v.SSHPort }, model.BackendSSH, false, false},
 		{"SSH write", func(v *virtual.VirtualSwitch) int { return v.SSHPort }, model.BackendSSH, true, false},
 		{"HTTPS read", func(v *virtual.VirtualSwitch) int { return v.HTTPSPort }, model.BackendHTTP, false, true},
+		{"HTTPS write", func(v *virtual.VirtualSwitch) int { return v.HTTPSPort }, model.BackendHTTP, true, true},
 	} {
 		direct := pinnedSwitch(t, key, genuine.Host, genuine.SSHPort, genuine.HTTPSPort)
 		r := startRelay(t, at(genuine, tt.port(genuine)))
@@ -267,8 +276,11 @@ func TestPinsAreCheckedOnReconnect(t *testing.T) {
 			t.Fatalf("%s with the switch itself: %v", tt.name, err)
 		}
 		r.switchTo(at(impostor, tt.port(impostor)))
-		for range 2 {
+		for i := range 2 {
 			wantMismatch(t, tt.name, op(), virtual.Received{}, impostor.Received())
+			if got := r.counted(); got != i+1 {
+				t.Errorf("%s: %d connections after %d calls, want one for each", tt.name, got, i+1)
+			}
 		}
 		r.switchTo(at(genuine, tt.port(genuine)))
 		if err := op(); err != nil {
@@ -460,15 +472,50 @@ func TestInventoryPins(t *testing.T) {
 		"ssh.host_key_sha256 = 7":                                   "a string or a list of strings",
 		"https.certificate_sha256 = [7]":                            "a string or a list of strings",
 		"ssh = \"" + otherKey + "\"":                                "must be tables",
-		"ssh.host_key = \"" + otherKey + "\"":                       `unknown key "host_key" in the table ssh`,
+		"ssh.host_key = \"" + otherKey + "\"":                       `unknown key "host_key" in the table ssh; its only key is host_key_sha256`,
 		"ssh.certificate_sha256 = \"" + otherCertificate + "\"":     `unknown key "certificate_sha256"`,
 		"https.verify = true":                                       `unknown key "verify" in the table https`,
-		"http.certificate_sha256 = \"" + otherCertificate + "\"":    "certificate_sha256 belongs in the table https",
-		"host_key_sha256 = \"" + otherKey + "\"":                    "host_key_sha256 belongs in the table ssh",
+		"http.certificate_sha256 = \"" + otherCertificate + "\"":    "switches.x.http.certificate_sha256 would be ignored",
+		"host_key_sha256 = \"" + otherKey + "\"":                    "switches.x.host_key_sha256 would be ignored",
 		"ssh.host_key_sha256 = \"" + strings.Repeat("0", 32) + "\"": "MD5",
 	} {
 		if _, err := load(lines); !errors.Is(err, netgearswitch.ErrConfig) || !strings.Contains(err.Error(), want) || !strings.Contains(err.Error(), `switch "x"`) {
 			t.Errorf("%s: %v, want %q", lines, err, want)
+		}
+	}
+	// Anywhere else in the file it would be ignored, and nobody would notice.
+	key, certificate := fmt.Sprintf("%q", otherKey), fmt.Sprintf("%q", otherCertificate)
+	for lines, want := range map[string]string{
+		"[switches.x.http]\npassword = \"!true\"\nhttps.certificate_sha256 = " + certificate: "directly under [switches.x], above [switches.x.http]",
+		"[switches.x.http]\nssh.host_key_sha256 = " + key:                                    "directly under [switches.x], above [switches.x.http]",
+		"[ssh]\nhost_key_sha256 = " + key:                                                    "ssh would be ignored",
+		"[https]\ncertificate_sha256 = " + certificate:                                       "https would be ignored",
+		"[switch.x.ssh]\nhost_key_sha256 = " + key:                                           "switch.x.ssh would be ignored",
+		"[x.ssh]\nhost_key_sha256 = " + key:                                                  "x.ssh would be ignored",
+		"[Switches.x.https]\ncertificate_sha256 = " + certificate:                            "Switches.x.https would be ignored",
+		"\"ssh.host_key_sha256\" = " + key:                                                   `switches.x."ssh.host_key_sha256" would be ignored`,
+		"ssh_host_key_sha256 = " + key:                                                       "would be ignored",
+		"https_certificate_sha256 = " + certificate:                                          "would be ignored",
+		"SSH.host_key_sha256 = " + key:                                                       "switches.x.SSH would be ignored",
+		"ssh.Host_Key_SHA256 = " + key:                                                       `unknown key "Host_Key_SHA256"`,
+		"Https.Certificate-Sha256 = " + certificate:                                          "would be ignored",
+		"[[switches.x.sshh]]\nhost_key_sha256 = " + key:                                      "switches.x.sshh.host_key_sha256 would be ignored",
+		"[[switches.x.ssh]]\nhost_key_sha256 = " + key:                                       "must be tables",
+		"sshd.host_key_sha265 = " + key:                                                      "switches.x.sshd.host_key_sha265 would be ignored",
+		"sshd.key_sha265 = " + key:                                                           "switches.x.sshd.key_sha265 would be ignored",
+		"tls = [{ certificate = " + certificate + " }]":                                      "switches.x.tls.certificate would be ignored",
+		"[switches.x.ssh]":                                                                   "the table ssh is empty",
+		"https = {}":                                                                         "the table https is empty",
+	} {
+		if _, err := load(lines); !errors.Is(err, netgearswitch.ErrConfig) || !strings.Contains(err.Error(), want) || strings.Contains(err.Error(), "AAAA") || strings.Contains(err.Error(), "0000") {
+			t.Errorf("%s: %v, want %q", lines, err, want)
+		}
+	}
+	// The name of a switch can be anything, and so can what is no pin.
+	for _, name := range []string{"ssh", "https", "certificate-server", "host_key_sha256", "SSH"} {
+		path := writeInventory(t, "[switches."+name+"]\nmodel = \"m4300-16x\"\nhost = \"192.0.2.1\"\nnote = \"ssh\"\nssh.host_key_sha256 = "+key+"\n[places]\nshelf = 7\n", 0o644)
+		if inventory, err := netgearswitch.LoadInventory(path); err != nil || len(inventory[name].SSHHostKeySHA256) != 1 {
+			t.Errorf("a switch called %s: %+v, %v", name, inventory[name], err)
 		}
 	}
 	// FromConfig passes them on, also when they were set by hand.
@@ -484,4 +531,38 @@ func TestInventoryPins(t *testing.T) {
 	}
 	_, err = sw.GetPorts(t.Context(), overSSH())
 	wantMismatch(t, "FromConfig", err, virtual.Received{}, vsw.Received())
+}
+
+// A dotted key after a table header belongs to that table. Such a pin was ignored, and the
+// password went to whatever answered.
+func TestAPinUnderTheWrongHeaderSendsNothing(t *testing.T) {
+	vsw := startVirtualSwitch(t, "m4300-16x")
+	path := writeInventory(t, fmt.Sprintf("[switches.x]\nmodel = \"m4300-16x\"\nhost = \"%s:%d\"\n[switches.x.http]\npassword = \"password\"\nhttps.certificate_sha256 = %q\n",
+		vsw.Host, vsw.HTTPSPort, otherCertificate), 0o600)
+	inventory, err := netgearswitch.LoadInventory(path)
+	if err == nil {
+		sw, err := netgearswitch.FromConfig(inventory["x"])
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _ = sw.GetPorts(t.Context(), overHTTP())
+	}
+	if got := vsw.Received(); !errors.Is(err, netgearswitch.ErrConfig) || got != (virtual.Received{}) {
+		t.Errorf("%v, and the switch got %+v, want ErrConfig and nothing", err, got)
+	}
+}
+
+// New has read the pins, so what the caller does with the list afterwards changes nothing.
+func TestPinsDoNotFollowTheCallersList(t *testing.T) {
+	const key = "m4300-16x"
+	vsw := startVirtualSwitch(t, key)
+	plain := pinnedSwitch(t, key, vsw.Host, vsw.SSHPort, vsw.HTTPSPort)
+	keys, certificates := []string{otherKey}, []string{otherCertificate}
+	sw := pinnedSwitch(t, key, fmt.Sprintf("%s:%d", vsw.Host, vsw.HTTPSPort), vsw.SSHPort, vsw.HTTPSPort, netgearswitch.WithHTTPSCertificate(certificates...))
+	shell := pinnedSwitch(t, key, vsw.Host, vsw.SSHPort, vsw.HTTPSPort, netgearswitch.WithSSHHostKey(keys...))
+	keys[0], certificates[0] = hostKeyOf(t, plain), certificateOf(t, plain)
+	_, err := sw.GetPorts(t.Context(), overHTTP())
+	wantMismatch(t, "certificate", err, virtual.Received{}, vsw.Received())
+	_, err = shell.GetPorts(t.Context(), overSSH())
+	wantMismatch(t, "host key", err, virtual.Received{}, vsw.Received())
 }
