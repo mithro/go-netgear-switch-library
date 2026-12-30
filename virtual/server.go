@@ -25,7 +25,9 @@ package virtual
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"net"
 	"sync"
 
 	"github.com/mithro/go-netgear-switch-library/fastpath"
@@ -44,8 +46,8 @@ type VirtualSwitch struct { //nolint:revive // name is mandated by D-VIRT §5/Ta
 	// with.
 	State *State
 
-	// Host is the loopback address every bound face listens on (default
-	// "127.0.0.1"; override with WithHost).
+	// Host is the address every bound face listens on (default "127.0.0.1";
+	// override with WithHost). Start replaces a name by the address it chose.
 	Host string
 
 	// SnmpPort is the bound SNMP face's UDP port once Start has bound it (0
@@ -115,8 +117,9 @@ func WithCommunity(community string) Option {
 	return func(v *VirtualSwitch) { v.community = community }
 }
 
-// WithHost overrides the loopback address every bound face listens on
-// (default "127.0.0.1").
+// WithHost overrides the address every bound face listens on (default
+// "127.0.0.1"). Start resolves a name to one address, IPv4 if it has one, and
+// puts that in Host.
 func WithHost(host string) Option {
 	return func(v *VirtualSwitch) { v.Host = host }
 }
@@ -209,22 +212,36 @@ func NewVirtualSwitch(modelKey string, opts ...Option) (*VirtualSwitch, error) {
 // failed after partially succeeding, something is still bound"; either way
 // every socket and goroutine Start opened before the failure is already
 // closed by the time it returns.
+//
+// A second Start without a Stop between is an error, and leaves the running
+// switch as it is.
 func (v *VirtualSwitch) Start() error {
 	v.mu.Lock()
-
-	// fail unlocks v.mu (Stop() below re-locks it itself -- sync.Mutex is
-	// not re-entrant, so Start cannot call Stop while still holding the
-	// lock it took at the top of this function) and stops whatever this
-	// call has bound so far, then returns the wrapped error. Every error
-	// return in this function goes through fail instead of a bare
-	// `return fmt.Errorf(...)`, specifically so a spec-lookup failure
-	// (webui.HTTPSpec/fastpath.CLISpec, which happens before that face's
-	// own Start is even attempted) unwinds any EARLIER face that already
-	// bound successfully, not just a later face's own bind failure.
-	fail := func(err error) error {
+	if v.snmpFace != nil || v.nsdpFace != nil || v.httpFace != nil || v.sshFace != nil || v.telnetFace != nil {
 		v.mu.Unlock()
-		_ = v.Stop()
+		return errors.New("virtual: VirtualSwitch.Start: already started")
+	}
+
+	// fail stops whatever this call has bound so far and wraps err. Every error
+	// return below goes through it, so a later face's failure, or a spec lookup
+	// that fails before its face starts, never leaves an earlier face bound. It
+	// detaches the faces before unlocking, so that it cannot stop a switch that
+	// another caller starts in between.
+	fail := func(err error) error {
+		stop := v.detachLocked()
+		v.mu.Unlock()
+		_ = stop()
 		return fmt.Errorf("virtual: VirtualSwitch.Start: %w", err)
+	}
+
+	// Resolve a host name once, so that every face is on the same address and
+	// Host tells clients which. "localhost" can mean 127.0.0.1 and ::1.
+	if v.Host != "" {
+		addr, err := net.ResolveIPAddr("ip", v.Host)
+		if err != nil {
+			return fail(err)
+		}
+		v.Host = addr.String()
 	}
 
 	if v.modelInfo.HasBackend(model.BackendSNMP) {
@@ -310,6 +327,14 @@ func (v *VirtualSwitch) Start() error {
 // others; only the first error (if any) is returned.
 func (v *VirtualSwitch) Stop() error {
 	v.mu.Lock()
+	stop := v.detachLocked()
+	v.mu.Unlock()
+	return stop()
+}
+
+// detachLocked forgets every bound face and returns a function that stops
+// them. v.mu must be held; the function must be called without it.
+func (v *VirtualSwitch) detachLocked() func() error {
 	snmpFace := v.snmpFace
 	v.snmpFace = nil
 	v.SnmpPort = 0
@@ -325,35 +350,35 @@ func (v *VirtualSwitch) Stop() error {
 	telnetFace := v.telnetFace
 	v.telnetFace = nil
 	v.TelnetPort = 0
-	v.mu.Unlock()
-
-	var firstErr error
-	if snmpFace != nil {
-		if err := snmpFace.Stop(); err != nil {
-			firstErr = fmt.Errorf("virtual: VirtualSwitch.Stop: %w", err)
+	return func() error {
+		var firstErr error
+		if snmpFace != nil {
+			if err := snmpFace.Stop(); err != nil {
+				firstErr = fmt.Errorf("virtual: VirtualSwitch.Stop: %w", err)
+			}
 		}
-	}
-	if nsdpFace != nil {
-		if err := nsdpFace.Stop(); err != nil && firstErr == nil {
-			firstErr = fmt.Errorf("virtual: VirtualSwitch.Stop: %w", err)
+		if nsdpFace != nil {
+			if err := nsdpFace.Stop(); err != nil && firstErr == nil {
+				firstErr = fmt.Errorf("virtual: VirtualSwitch.Stop: %w", err)
+			}
 		}
-	}
-	if httpFace != nil {
-		if err := httpFace.Stop(); err != nil && firstErr == nil {
-			firstErr = fmt.Errorf("virtual: VirtualSwitch.Stop: %w", err)
+		if httpFace != nil {
+			if err := httpFace.Stop(); err != nil && firstErr == nil {
+				firstErr = fmt.Errorf("virtual: VirtualSwitch.Stop: %w", err)
+			}
 		}
-	}
-	if sshFace != nil {
-		if err := sshFace.Stop(); err != nil && firstErr == nil {
-			firstErr = fmt.Errorf("virtual: VirtualSwitch.Stop: %w", err)
+		if sshFace != nil {
+			if err := sshFace.Stop(); err != nil && firstErr == nil {
+				firstErr = fmt.Errorf("virtual: VirtualSwitch.Stop: %w", err)
+			}
 		}
-	}
-	if telnetFace != nil {
-		if err := telnetFace.Stop(); err != nil && firstErr == nil {
-			firstErr = fmt.Errorf("virtual: VirtualSwitch.Stop: %w", err)
+		if telnetFace != nil {
+			if err := telnetFace.Stop(); err != nil && firstErr == nil {
+				firstErr = fmt.Errorf("virtual: VirtualSwitch.Stop: %w", err)
+			}
 		}
+		return firstErr
 	}
-	return firstErr
 }
 
 // CliSession returns an in-process fastpath.Session (CliFace) bound to

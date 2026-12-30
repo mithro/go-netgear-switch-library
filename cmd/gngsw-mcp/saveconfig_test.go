@@ -23,7 +23,7 @@ func TestSaveConfigTool(t *testing.T) {
 		}
 		return jsonObjectOf(t, callTool(t, newTestSession(t, BuildServer(writeEnabledEnv(nil))), "save_config", args))
 	}
-	short := func(c *virtual.SaveConfigSim) { c.InProcess = 400 * time.Millisecond }
+	short := func(c *virtual.SaveConfigSim) { c.InProcess = 2 * time.Second }
 
 	got := save(t, "gsm7252ps", short, nil)
 	if got["ok"] != true || got["op"] != "save_config" || got["confirmed"] != true || got["in_process_seen"] != true {

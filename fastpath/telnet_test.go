@@ -250,7 +250,7 @@ func TestTelnetTransportConnectFailureWrapsErrCliTransport(t *testing.T) {
 // -- instead of blocking forever.
 func TestTelnetTransportReadTimesOutInsteadOfHanging(t *testing.T) {
 	const username, password = "admin", "s3cret"
-	const readTimeout = 500 * time.Millisecond
+	const readTimeout = 2 * time.Second // also covers the login
 	srv := newFakeTelnetServer(t, nil, "show version")
 	host, port := srv.hostPort(t)
 
@@ -289,7 +289,7 @@ func TestTelnetTransportReadTimesOutInsteadOfHanging(t *testing.T) {
 		if r.err == nil {
 			t.Fatalf("Run() = (%q, nil) against a server that never responds, want a non-nil error", r.out)
 		}
-		if elapsed > 10*readTimeout {
+		if elapsed > 3*readTimeout {
 			t.Errorf("Run() took %s to fail, want roughly bounded by Timeout=%s", elapsed, readTimeout)
 		}
 		t.Logf("Run() failed after %s (Timeout=%s): %v", elapsed, readTimeout, r.err)

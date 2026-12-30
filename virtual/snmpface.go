@@ -80,7 +80,13 @@ func (f *SnmpFace) Start() (port int, err error) {
 		return 0, fmt.Errorf("virtual: SnmpFace.Start: already started")
 	}
 
-	conn, err := net.ListenUDP("udp", &net.UDPAddr{IP: net.ParseIP(f.host), Port: f.port})
+	// Resolve f.host rather than parse it: ParseIP gives nil for a name such as
+	// "localhost", and ListenUDP takes nil to mean every interface.
+	addr, err := net.ResolveUDPAddr("udp", net.JoinHostPort(f.host, strconv.Itoa(f.port)))
+	if err != nil {
+		return 0, fmt.Errorf("virtual: SnmpFace.Start: listen udp on %s: %w", f.host, err)
+	}
+	conn, err := net.ListenUDP("udp", addr)
 	if err != nil {
 		return 0, fmt.Errorf("virtual: SnmpFace.Start: listen udp on %s: %w", f.host, err)
 	}
