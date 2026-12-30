@@ -52,6 +52,7 @@ func TestToJSONIndentTwoSpaces(t *testing.T) {
   "description": null,
   "full_duplex": null,
   "flow_control": null,
+  "flow_control_active": null,
   "speed_config": null,
   "oper_status": null
 }`

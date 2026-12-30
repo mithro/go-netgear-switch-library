@@ -331,7 +331,7 @@ func TestUploadCertificateSCP_TurnsHTTPSBackOnInANewSession(t *testing.T) {
 		}
 		return s, err
 	}
-	err := sw.UploadCertificateSCP(context.Background(), "user@host", "pw", "/staging", false)
+	err := sw.UploadCertificateSCP(context.Background(), stagedCertificate(false), true)
 	if !errors.Is(err, fastpath.ErrCliTransport) || !strings.Contains(err.Error(), "turned on at the second attempt") {
 		t.Errorf("UploadCertificateSCP = %v, want the lost session and that HTTPS is back on", err)
 	}
@@ -368,7 +368,7 @@ func TestUploadCertificateSCP_CancelledAndSessionLost(t *testing.T) {
 		}
 		return open(ctx, sw, kind)
 	}
-	err := sw.UploadCertificateSCP(ctx, "user@host", "pw", "/staging", false)
+	err := sw.UploadCertificateSCP(ctx, stagedCertificate(false), true)
 	if err == nil || !strings.Contains(err.Error(), "turned on at the second attempt") || !strings.Contains(err.Error(), "no certificate file was reported copied") {
 		t.Errorf("UploadCertificateSCP = %v, want that HTTPS is back on and nothing was copied", err)
 	}
@@ -509,7 +509,7 @@ func TestUploadCertificateSCP_ReportsWhatTheSecondAttemptFound(t *testing.T) {
 		}
 		return deafSession{s}, err
 	}
-	err := sw.UploadCertificateSCP(context.Background(), "user@host", "pw", "/staging", false)
+	err := sw.UploadCertificateSCP(context.Background(), stagedCertificate(false), true)
 	var off *fastpath.HTTPSOffError
 	if !errors.As(err, &off) || !errors.Is(err, fastpath.ErrCliTransport) || !strings.Contains(err.Error(), "left OFF") {
 		t.Errorf("UploadCertificateSCP = %v, want the lost session and that HTTPS is off", err)
@@ -532,7 +532,7 @@ func TestUploadCertificateSCP_FirstReadFails(t *testing.T) {
 				cancel()
 			}
 		}
-		err := sw.UploadCertificateSCP(ctx, "user@host", "pw", "/staging", false)
+		err := sw.UploadCertificateSCP(ctx, stagedCertificate(false), true)
 		if !errors.Is(err, fastpath.ErrCliTransport) || !strings.HasPrefix(err.Error(), "nothing was copied or changed") {
 			t.Errorf("cancelled %v: UploadCertificateSCP = %v, want only that nothing was changed", cancelled, err)
 		}
@@ -557,7 +557,7 @@ func TestUploadCertificateSCP_InjectedSessionCancelledAtFirstRead(t *testing.T) 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	sw := newCLISwitch(t, "m4300-16x", WithCLIClient(cancelledSession{cancel: cancel}))
-	err := sw.UploadCertificateSCP(ctx, "user@host", "pw", "/staging", false)
+	err := sw.UploadCertificateSCP(ctx, stagedCertificate(false), true)
 	if !errors.Is(err, context.Canceled) || !strings.HasPrefix(err.Error(), "nothing was copied or changed") {
 		t.Errorf("UploadCertificateSCP = %v, want only that nothing was changed", err)
 	}
@@ -583,7 +583,7 @@ func TestUploadCertificateSCP_SessionLostAfterTheSave(t *testing.T) {
 		t.Fatal(err)
 	}
 	sw := newCLISwitch(t, "m4300-16x", WithCLIClient(lostAfterSave{face}))
-	err = sw.UploadCertificateSCP(context.Background(), "user@host", "pw", "/staging", false)
+	err = sw.UploadCertificateSCP(context.Background(), stagedCertificate(false), true)
 	if !vsw.State.ScpCertDeploy.Saved {
 		t.Fatal("the switch has not saved, so this would test nothing")
 	}
@@ -829,7 +829,7 @@ func TestLaggingCLISession_AlsoWhenItRepeatsARead(t *testing.T) {
 // gave wrong answers.
 func TestUploadCertificateSCP_LaggingSessionIsReplaced(t *testing.T) {
 	sw, opened := switchWithLaggingSession(t, "ip http secure-server")
-	err := sw.UploadCertificateSCP(context.Background(), "user@host", "pw", "/staging", false)
+	err := sw.UploadCertificateSCP(context.Background(), stagedCertificate(false), true)
 	var off *fastpath.HTTPSOffError
 	if err == nil || errors.As(err, &off) || !strings.Contains(err.Error(), "HTTPS was turned on at the second attempt") {
 		t.Errorf("UploadCertificateSCP = %v, want HTTPS on at the second attempt", err)

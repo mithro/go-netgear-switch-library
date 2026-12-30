@@ -51,6 +51,18 @@ func (s LinkSpeed) SpeedMbps() int {
 	return linkSpeedMbps[s]
 }
 
+// FullDuplex is whether the link is full duplex. Only the codes for 10 and 100 Mbit/s
+// say so; for any other it is nil.
+func (s LinkSpeed) FullDuplex() *bool {
+	switch s {
+	case LinkSpeedFull10M, LinkSpeedFull100M:
+		return Ptr(true)
+	case LinkSpeedHalf10M, LinkSpeedHalf100M:
+		return Ptr(false)
+	}
+	return nil
+}
+
 // VLANEngine is the VLAN mode a Plus switch is in.
 type VLANEngine int
 
@@ -76,8 +88,8 @@ type NsdpPortStatus struct {
 	// Any code that is not among the constants is a link of unknown speed.
 	Speed LinkSpeed `json:"speed"`
 	// FlowControl is whether flow control is on. It matched the web UI on all
-	// 30 ports of three GS110EMX switches (2026-07-30). It is reported here
-	// only: [PortStatus.FlowControl] stays nil over NSDP.
+	// 30 ports of three GS110EMX switches (2026-07-30), with and without a link, so
+	// it is the setting. That the GS105PE and GS305EP mean the same is assumed.
 	FlowControl *bool `json:"flow_control"`
 }
 

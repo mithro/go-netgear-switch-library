@@ -128,7 +128,7 @@ var readCommands = []func(cc *cmdContext) *cobra.Command{
 func newPortsCmd(cc *cmdContext) *cobra.Command {
 	return &cobra.Command{
 		Use: "ports", Short: "show port status", Args: cobra.NoArgs,
-		Long: "Show the status of every port.\n\nAdmin is \"unknown\" where the switch does not say whether a port is turned on, which is\nso for every port over NSDP. In JSON, admin_unknown is then true and admin_enabled means\nnothing. Any word of the switch that says more follows, as in \"unknown (NA)\", and is\nadmin_text in JSON. \"disabled (D-Disable)\" is a port that the switch turned off itself.",
+		Long: "Show the status of every port.\n\nAdmin is \"unknown\" where the switch does not say whether a port is turned on, which is\nso for every port over NSDP. In JSON, admin_unknown is then true and admin_enabled means\nnothing. Any word of the switch that says more follows, as in \"unknown (NA)\", and is\nadmin_text in JSON. \"disabled (D-Disable)\" is a port that the switch turned off itself.\n\nJSON also has the duplex, flow control and configured speed, or null where the switch does\nnot tell.",
 		RunE: func(*cobra.Command, []string) error {
 			return runRead(cc, func(ctx context.Context, sw *netgearswitch.Switch) ([]netgearswitch.PortStatus, error) {
 				return sw.GetPorts(ctx)

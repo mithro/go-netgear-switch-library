@@ -6,7 +6,9 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"os"
 	"os/exec"
@@ -23,7 +25,7 @@ import (
 )
 
 // mcpServers is a running gngsw-mcp and a running ngsw-mcp.
-type mcpServers struct{ goServer, pythonServer *mcp.ClientSession }
+type mcpServers struct{ goServer, pythonServer *mcpServer }
 
 func startMCPServers(t *testing.T, writes bool) mcpServers {
 	t.Helper()
@@ -37,20 +39,7 @@ func startMCPServers(t *testing.T, writes bool) mcpServers {
 	if writes {
 		env = append(env, "NGSW_MCP_ALLOW_WRITES=1")
 	}
-	start := func(program string) *mcp.ClientSession {
-		cmd := exec.Command(program)
-		cmd.Env = env
-		client := mcp.NewClient(&mcp.Implementation{Name: "crosslang", Version: "0"}, nil)
-		ctx, cancel := context.WithTimeout(context.Background(), suiteTimeout)
-		defer cancel()
-		session, err := client.Connect(ctx, &mcp.CommandTransport{Command: cmd}, nil)
-		if err != nil {
-			t.Fatalf("starting %s: %v", program, err)
-		}
-		t.Cleanup(func() { _ = session.Close() })
-		return session
-	}
-	return mcpServers{start(goProgram("gngsw-mcp")), start(needPython(t, "ngsw-mcp"))}
+	return mcpServers{startMCPServer(t, goProgram("gngsw-mcp"), env), startMCPServer(t, needPython(t, "ngsw-mcp"), env)}
 }
 
 // mcpSchema is what a tool's input schema says of each argument: whether it is
@@ -201,10 +190,10 @@ func mcpReadTool(op string) string {
 	return op
 }
 
-func listTools(t *testing.T, session *mcp.ClientSession) map[string]*mcp.Tool {
+func listTools(t *testing.T, server *mcpServer) map[string]*mcp.Tool {
 	t.Helper()
 	out := map[string]*mcp.Tool{}
-	for tool, err := range session.Tools(context.Background(), nil) {
+	for tool, err := range server.Tools(context.Background(), nil) {
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -223,12 +212,17 @@ type mcpResult struct {
 	split bool
 }
 
-func callMCP(t *testing.T, session *mcp.ClientSession, tool string, args map[string]any) mcpResult {
+func callMCP(t *testing.T, server *mcpServer, tool string, args map[string]any) mcpResult {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 2*suiteTimeout)
-	defer cancel()
-	res, err := session.CallTool(ctx, &mcp.CallToolParams{Name: tool, Arguments: args})
+	res, stacks, err := server.call(t, 2*suiteTimeout, tool, args)
 	if err != nil {
+		// Neither is ever right, also if it happens to both servers.
+		switch program := filepath.Base(server.cmd.Path); {
+		case errors.Is(err, context.DeadlineExceeded):
+			t.Errorf("%s gave no answer to %s. It was doing this:\n%s", program, tool, stacks)
+		case errors.Is(err, io.EOF), errors.Is(err, mcp.ErrConnectionClosed):
+			t.Errorf("%s ended during %s: %v. It wrote:\n%s", program, tool, err, server.lastWords(t))
+		}
 		return mcpResult{kind: "protocol error", texts: []string{err.Error()}}
 	}
 	out := mcpResult{kind: "result"}
@@ -380,6 +374,8 @@ func mcpArguments(op string, args arguments) map[string]any {
 		out["rate"], out["duplex"] = rateText(args)
 		delete(out, "mbps")
 		delete(out, "full_duplex")
+	case "upload_certificate_scp":
+		out["force"] = true // which only Go's tool has; Python's drops it
 	}
 	return out
 }
@@ -423,7 +419,7 @@ func TestMCPResults(t *testing.T) {
 			defer other.close()
 		}
 		compare := func(op, tool, name string, mustWork bool, protected []int, args map[string]any) {
-			caller := func(name string, server *mcp.ClientSession, f *fake) contender[mcpResult] {
+			caller := func(name string, server *mcpServer, f *fake) contender[mcpResult] {
 				return contender[mcpResult]{name, f, func() mcpResult {
 					all := map[string]any{
 						"host": f.host, "model": m.Key, "community": fakeCommunity, "http_password": f.password(),
@@ -440,7 +436,7 @@ func TestMCPResults(t *testing.T) {
 					res := callMCP(t, server, tool, all)
 					res.split = server == servers.pythonServer
 					for i, text := range res.texts {
-						res.texts[i] = f.anonymous(text)
+						res.texts[i] = f.withoutOnlyGo(f.anonymous(text), res.split)
 					}
 					return res
 				}}

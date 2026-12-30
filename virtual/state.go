@@ -14,6 +14,7 @@
 package virtual
 
 import (
+	"crypto/tls"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -97,6 +98,20 @@ func (sim *PortSim) physicalMode() string {
 		return "Auto"
 	}
 	return sim.PhysicalMode
+}
+
+// speedSetting splits physicalMode, such as "100 Full" or "10G Full", into the speed
+// with its unit and the duplex: "100M" and "Full". Both are "Auto" for a port that
+// negotiates.
+func (sim *PortSim) speedSetting() (speed, duplex string) {
+	speed, duplex, forced := strings.Cut(sim.physicalMode(), " ")
+	if !forced {
+		return speed, speed
+	}
+	if !strings.HasSuffix(speed, "G") {
+		speed += "M"
+	}
+	return speed, duplex
 }
 
 // autonegAdmin/speedAdmin/duplexAdminMode return the GoAhead raw wire
@@ -515,6 +530,13 @@ type State struct {
 	// ScpCertDeploy records a certificate upload over SCP, or is nil when no
 	// such command has been received.
 	ScpCertDeploy *ScpCertDeploySim
+	// ScpFiles are the files on the SCP servers, by the URL in the copy command, such
+	// as "scp://user@host/dir/name-server.pem". The HTTPS server presents a copied
+	// one. If it is not here, the fake makes up a new certificate, since the copy
+	// succeeds all the same.
+	ScpFiles map[string]string
+	// webCertificate is what the HTTPS server presents after an upload, or nil.
+	webCertificate *tls.Certificate
 
 	// VlanMembershipPage is the layout of the FASTPATH VLAN membership page.
 	// nil on a model without that page.
@@ -723,6 +745,8 @@ func (s *State) Snapshot() *State {
 		NsdpLoopDetection:         cloneBoolPtr(s.NsdpLoopDetection),
 		UploadedCert:              cloneStringPtr(s.UploadedCert),
 		ScpCertDeploy:             cloneScpCertDeploy(s.ScpCertDeploy),
+		ScpFiles:                  maps.Clone(s.ScpFiles),
+		webCertificate:            s.webCertificate,
 		VlanMembershipPage:        cloneVlanMembershipPage(s.VlanMembershipPage),
 		SwitchportMode:            cloneIntIntMap(s.SwitchportMode),
 		SwitchportAccessVlan:      cloneIntIntMap(s.SwitchportAccessVlan),
@@ -782,6 +806,8 @@ func (s *State) Restore(snap *State) {
 	s.NsdpLoopDetection = snap.NsdpLoopDetection
 	s.UploadedCert = snap.UploadedCert
 	s.ScpCertDeploy = snap.ScpCertDeploy
+	s.ScpFiles = snap.ScpFiles
+	s.webCertificate = snap.webCertificate
 	s.VlanMembershipPage = snap.VlanMembershipPage
 	s.SwitchportMode = snap.SwitchportMode
 	s.SwitchportAccessVlan = snap.SwitchportAccessVlan
@@ -1036,6 +1062,15 @@ func cloneVlanMembershipPage(in *VlanMembershipPageSim) *VlanMembershipPageSim {
 	}
 	cp := *in
 	return &cp
+}
+
+// installCertificate makes the HTTPS server present an uploaded certificate. One that
+// does not fit its key is accepted and not used, which is assumed: nobody has tried
+// it on a switch. The caller holds the State lock.
+func (s *State) installCertificate(certPEM, keyPEM string) {
+	if pair, err := tls.X509KeyPair([]byte(certPEM), []byte(keyPEM)); err == nil {
+		s.webCertificate = &pair
+	}
 }
 
 func cloneScpCertDeploy(in *ScpCertDeploySim) *ScpCertDeploySim {

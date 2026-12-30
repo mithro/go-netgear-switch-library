@@ -23,6 +23,8 @@ const (
 	gs305epDashboardItem = "list_item"
 	// gs305epSpeedLabel stands beside the speed setting.
 	gs305epSpeedLabel = "ml510"
+	// gs305epFlowLabel stands beside the flow control.
+	gs305epFlowLabel = "ml322"
 )
 
 var (
@@ -32,7 +34,8 @@ var (
 
 // ParsePortStatus parses the gs305ep port status page (dashboard.cgi).
 // SpeedMbps is nil on a port that is down. The name that an operator gave the port
-// is its Description, as over NSDP, and Name is nil.
+// is its Description, as over NSDP, and Name is nil. SpeedConfig is nil for a
+// disabled port.
 //
 // A port is disabled by its speed setting. No capture has a disabled port; the
 // word Disable is from the list that the page offers.
@@ -49,6 +52,11 @@ func ParsePortStatus(html string) ([]model.PortStatus, error) {
 		v := item.values
 		// The page calls it a name, but an operator types it in.
 		s := model.PortStatus{Port: item.port, Description: plusDescription(htmlpkg.UnescapeString(v["portName"]))}
+		s.SpeedConfig = textSpeedSetting(v[gs305epSpeedLabel])
+		// OFF is from the captures, ON from the page's LED setting.
+		if word := v[gs305epFlowLabel]; word == "ON" || word == "OFF" {
+			s.FlowControl = model.Ptr(word == "ON")
+		}
 		adminmode.Set(&s, plusMode(v[gs305epSpeedLabel]))
 		speed := gs305epLinkSpeedRE.FindStringSubmatch(v["LinkedSpeed"])
 		switch {
@@ -59,6 +67,7 @@ func ParsePortStatus(html string) ([]model.PortStatus, error) {
 				return nil, errUnexpectedPage("dashboard.cgi: port %d: %v", item.port, err)
 			}
 			s.SpeedMbps = &mbps
+			s.FullDuplex = textDuplex(speed[0])
 		case v["LinkedSpeed"] == "No Speed" && (v["header"] == "AVAILABLE" || !s.AdminEnabled):
 			// The word of a disabled port is not known. It has no link either way.
 		default:

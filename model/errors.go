@@ -43,6 +43,9 @@ var (
 	// could not be read. It says nothing about whether there is one, or whether
 	// HTTPS or SSH is on.
 	ErrCouldNotRead = errors.New("could not be read, so nothing is known about it")
+	// ErrCertificateNotInUse means that a switch accepted a certificate, but its HTTPS
+	// server presents another one.
+	ErrCertificateNotInUse = errors.New("but the switch does not use it")
 )
 
 // lockOutError is a type of its own because text that wraps ErrProtectedPort would

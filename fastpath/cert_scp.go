@@ -90,9 +90,8 @@ func scpCopyCmd(scpSource, remoteDir, filename, dest string) string {
 // switch may use them all the same. If HTTPS could not be confirmed to be on
 // again, the error is a [*HTTPSOffError]; call [EnableHTTPS] on a new session.
 //
-// There is no force parameter and no check that the certificate is in use.
-// Connect to the HTTPS port ([ScpCertProfile].VerifyPort) afterwards and
-// compare certificates.
+// There is no force parameter, no check of the certificate and none that it is in use.
+// Switch.UploadCertificateSCP of the root package has all three.
 //
 // This sequence has not been run against a real switch. What "show ip http"
 // prints was captured on the GSM7252PS and M4300-24X only.

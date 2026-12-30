@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	netgearswitch "github.com/mithro/go-netgear-switch-library"
+	"github.com/mithro/go-netgear-switch-library/cmd/internal/resolve"
 	"github.com/mithro/go-netgear-switch-library/virtual"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -157,11 +158,20 @@ func TestUploadCertificateTool_Succeeds(t *testing.T) {
 		t.Error("upload_certificate has a 'backend' field, want none (deliberately omitted)")
 	}
 
+	before := newSwitch
+	t.Cleanup(func() { newSwitch = before })
+	newSwitch = func(p resolve.Params, opts ...resolve.Option) (*netgearswitch.Switch, error) {
+		sw, err := before(p, opts...)
+		if err == nil {
+			netgearswitch.WithHTTPSPort(vsw.HTTPSPort)(sw)
+		}
+		return sw, err
+	}
+	certPEM, keyPEM := newKeyPair(t)
 	host := fmt.Sprintf("%s:%d", vsw.Host, vsw.HTTPPort)
 	res := callTool(t, session, "upload_certificate", map[string]any{
 		"host": host, "model": "gsm7228ps", "http_password": "password", "force": true,
-		"cert_pem": "-----BEGIN CERTIFICATE-----\nFAKE\n-----END CERTIFICATE-----\n",
-		"key_pem":  "-----BEGIN PRIVATE KEY-----\nFAKEKEY\n-----END PRIVATE KEY-----\n",
+		"cert_pem": certPEM, "key_pem": keyPEM,
 	})
 	if res.IsError {
 		t.Fatalf("upload_certificate IsError = true, text = %q", textOf(t, res))
@@ -169,6 +179,9 @@ func TestUploadCertificateTool_Succeeds(t *testing.T) {
 	got := jsonObjectOf(t, res)
 	if got["ok"] != true || got["op"] != "upload_certificate" {
 		t.Errorf("upload_certificate result = %v, want ok=true op=upload_certificate", got)
+	}
+	if !strings.Contains(fmt.Sprint(got["warnings"]), "does not name") {
+		t.Errorf("warnings = %v, want that the certificate has another name", got["warnings"])
 	}
 }
 
@@ -1102,6 +1115,7 @@ func TestToolDescriptionsMatchTheLibrary(t *testing.T) {
 		"set_port_enabled":        protectedOffDoc,
 		"set_mgmt_ip":             "Needs force=true.",
 		"upload_certificate":      "Needs force=true.",
+		"upload_certificate_scp":  "Needs force=true.",
 	} {
 		if !strings.Contains(got[name], want) {
 			t.Errorf("%s: description %q does not say %q", name, got[name], want)
@@ -1127,5 +1141,40 @@ func TestCreateVlanAndSetPVIDWorkWithoutForce(t *testing.T) {
 		if got := jsonObjectOf(t, callTool(t, session, call.tool, call.args)); got["ok"] != true {
 			t.Errorf("%s without force = %v, want ok", call.tool, got)
 		}
+	}
+}
+
+// Without force nothing is sent, and a copy of the certificate is compared.
+func TestUploadCertificateSCPTool_ForceAndCopy(t *testing.T) {
+	vsw := startVirtualSwitch(t, "gsm7252ps")
+	useCommandLineOf(t, vsw, "gsm7252ps")
+	session := newTestSession(t, BuildServer(writeEnabledEnv(nil)))
+	certPEM, keyPEM := newKeyPair(t)
+	args := map[string]any{
+		"host": vsw.Host, "model": "gsm7252ps", "scp_source": "certs@192.0.2.5", "scp_password": "scp-password", "remote_dir": "/here",
+	}
+	call := func() map[string]any {
+		return jsonObjectOf(t, callTool(t, session, "upload_certificate_scp", args))
+	}
+	copies := func() int {
+		vsw.State.LockState()
+		defer vsw.State.UnlockState()
+		vsw.State.ScpFiles = map[string]string{"scp://certs@192.0.2.5/here/127-0-0-1-server.pem": certPEM + keyPEM}
+		if vsw.State.ScpCertDeploy == nil {
+			return 0
+		}
+		return len(vsw.State.ScpCertDeploy.Copies)
+	}
+	copies()
+	if got := call(); !strings.Contains(fmt.Sprint(got["error"]), "force=true") || copies() != 0 {
+		t.Errorf("without force: %v, %d copies", got, copies())
+	}
+	args["force"], args["cert_pem"] = true, "not a certificate"
+	if got := call(); !strings.Contains(fmt.Sprint(got["error"]), "no PEM certificate") || copies() != 0 {
+		t.Errorf("with a bad copy: %v, %d copies", got, copies())
+	}
+	args["cert_pem"] = certPEM
+	if got := call(); got["ok"] != true || copies() != 1 {
+		t.Errorf("with the right copy: %v, %d copies", got, copies())
 	}
 }

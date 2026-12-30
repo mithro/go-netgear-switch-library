@@ -124,7 +124,10 @@ func (s *Switch) SetPoEConfig(ctx context.Context, port int, c PoEConfig, o Writ
 
 // SetPortEnabled turns a port on or off. Turning a protected port off needs
 // Force, and over the web UI turning it on does too. The managed models support
-// it over every backend they have, and the GS110EMX over the web UI.
+// it over every backend they have, and the GS110EMX over the web UI. Its page has one
+// setting for on or off and for the speed, so turning on a port that is off sets its
+// speed to auto. If the port is plainly on already, nothing is sent, and a fixed speed
+// stays.
 //
 // The change is confirmed only if the switch then says plainly that the port is on or
 // off. For a port that it turned off itself ([PortStatus].AdminText "D-Disable") or one

@@ -272,7 +272,7 @@ func TestParseGS110EMXPortFormFieldsRejectsPageWithoutPortNo(t *testing.T) {
 // "2.5G" as "5G" -> 5000.
 func TestSpeedTextToMbpsFractionalGig(t *testing.T) {
 	html := `<table><tr class="portID">` +
-		`<td></td><td>9</td><td></td><td>Up</td><td>Auto</td><td>2.5G Full</td></tr></table>`
+		`<td></td><td>9</td><td></td><td>Up</td><td>Auto</td><td>2.5G Full</td><td>Enable</td></tr></table>`
 	ports, err := webui.ParseGS110EMXPortStatus(html)
 	if err != nil {
 		t.Fatalf("ParseGS110EMXPortStatus() error = %v", err)

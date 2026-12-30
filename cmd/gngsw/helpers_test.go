@@ -88,6 +88,7 @@ func cliBackedSwitch(t *testing.T, vsw *virtual.VirtualSwitch, modelKey string) 
 	}
 	sw, err := netgearswitch.New(m, vsw.Host,
 		netgearswitch.WithCLIClient(session),
+		netgearswitch.WithHTTPSPort(vsw.HTTPSPort),
 		netgearswitch.WithBackend(netgearswitch.BackendSSH),
 	)
 	if err != nil {

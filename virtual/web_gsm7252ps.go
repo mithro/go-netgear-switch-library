@@ -28,6 +28,7 @@ package virtual
 
 import (
 	"fmt"
+	"html"
 	"strconv"
 	"strings"
 )
@@ -58,13 +59,33 @@ func xeHeader(cols []xeHeaderCol) string {
 	return b.String()
 }
 
-// xeSpeedText mirrors Python web_gsm7252ps._speed_text: the real firmware's
-// Physical Status text ("1000 Mbps" / "10G Full ").
-func xeSpeedText(mbps int) string {
-	if mbps >= 1000 && mbps%1000 == 0 {
-		return fmt.Sprintf("%dG Full ", mbps/1000)
+// xePhysicalStatus is the Physical Status of a port on every managed model. The
+// captures have "100 Mbps Full Duplex", "1000 Mbps", "10G Full " and, without link,
+// "Unknown". Other speeds are assumed to look like the nearest of these.
+func xePhysicalStatus(sim *PortSim) string {
+	switch {
+	case !sim.Link:
+		return "Unknown"
+	case sim.Speed < 1000:
+		return fmt.Sprintf("%d Mbps Full Duplex", sim.Speed)
+	case sim.Speed == 1000:
+		return "1000 Mbps"
+	default:
+		return strconv.FormatFloat(float64(sim.Speed)/1000, 'f', -1, 64) + "G Full "
 	}
-	return fmt.Sprintf("%d Mbps", mbps)
+}
+
+// xePhysicalMode is the Physical Mode of a port on the GSM7252PS. The capture has
+// "Auto" and "10G Full "; a slower speed is assumed to look as in the Physical Status.
+func xePhysicalMode(sim *PortSim) string {
+	speed, duplex := sim.speedSetting()
+	if mbps, slow := strings.CutSuffix(speed, "M"); slow {
+		return mbps + " Mbps " + duplex + " Duplex"
+	}
+	if speed == duplex {
+		return speed
+	}
+	return speed + " " + duplex + " "
 }
 
 func xePage(body string) string {
@@ -97,34 +118,47 @@ const (
 // RenderXEPorts returns the port page of a gsm7252ps. errMsg is a refusal to
 // show, or "".
 func RenderXEPorts(state *State, errMsg string) string {
-	return RenderXEPortsWith(state, errMsg, xeIface, xePortsCheckbox, "/portsConfiguration.html")
+	return renderXEPorts(state, errMsg, xeIface, xePortsCheckbox, "/portsConfiguration.html",
+		[]xePortColumn{{"1_2_8", "Physical Mode", xePhysicalMode}})
 }
 
-// RenderXEPortsWith is RenderXEPorts for any managed model. iface gives the
-// name of a port, checkbox the name prefix of the row checkboxes, and path the
-// page's own path.
+// RenderXEPortsWith is RenderXEPorts for any managed model, without the settings
+// that only some models show. iface gives the name of a port, checkbox the name
+// prefix of the row checkboxes, and path the page's own path.
 func RenderXEPortsWith(state *State, errMsg string, iface func(int) string, checkbox, path string) string {
-	body := xeHeader([]xeHeaderCol{
+	return renderXEPorts(state, errMsg, iface, checkbox, path, nil)
+}
+
+// xePortColumn is a column that only some models have.
+type xePortColumn struct {
+	xid, header string
+	value       func(*PortSim) string
+}
+
+func renderXEPorts(state *State, errMsg string, iface func(int) string, checkbox, path string, more []xePortColumn) string {
+	header := []xeHeaderCol{
 		{"1_2_1", "Port"},
 		{"1_2_6", "Admin <br/> Mode"},
 		{"1_2_9", "Physical Status"},
 		{"1_2_10", "Link Status"},
 		{"1_2_13", "ifindex"},
-	})
+	}
+	for _, c := range more {
+		header = append(header, xeHeaderCol{c.xid, c.header})
+	}
+	body := xeHeader(header)
 	ports := xePhysicalPorts(state)
 	for index, port := range ports {
 		sim := state.Ports[port]
 		inst := fastpathInstance(index, len(ports))
 		cells := xeCell(inst, "1_2_1", iface(port))
 		cells += xeCell(inst, "1_2_6", enableDisable(sim.Admin))
-		// A down port's Physical Status reads "Unknown" on real hardware.
-		physStatus := "Unknown"
-		if sim.Link {
-			physStatus = xeSpeedText(sim.Speed)
-		}
-		cells += xeCell(inst, "1_2_9", physStatus)
+		cells += xeCell(inst, "1_2_9", xePhysicalStatus(sim))
 		cells += xeCell(inst, "1_2_10", linkUpDown(sim.Link))
 		cells += xeCell(inst, "1_2_13", strconv.Itoa(port))
+		for _, c := range more {
+			cells += xeCell(inst, c.xid, html.EscapeString(c.value(sim)))
+		}
 		body += fastpathRow(inst, cells, checkbox)
 	}
 	return fastpathPage(path, fastpathNavRows()+"<table>\n"+body+"</table>\n",

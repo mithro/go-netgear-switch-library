@@ -321,6 +321,19 @@ speak TLS 1.0 or only SSL 3, which this library does not have. Known so far:
 - SSH 1 is not supported. A server that says "SSH-1.5" and then waits looks like one
   that does not answer: `ssh-host-key` ends after 20 s with "the time ran out".
 
+## CERT-1 (open): uploading certificates
+
+No upload was recorded in full on any model. To record on a spare switch, with a made-up
+certificate: one SCP run on each FASTPATH model, with a good file and with one whose key
+does not fit, and on the S3300 and GS728TPP one upload with HTTPS on and one with it
+off. Each time what `gngsw https-certificate` shows before and after, and how long the
+new certificate takes to appear.
+
+- NETGEAR's manuals for the S3300 and GS728TPP say that a certificate can be loaded only
+  while HTTPS is off. The library does not check that; the documentation says so.
+- NETGEAR's notes for the GS728TPPv2 firmware 6.0.10.23 say that it fixes failing
+  certificate uploads. The switch that was looked at has 6.0.1.30.
+
 ## POE-1 (2026-12-30): what is not known about PoE
 The fields come from saved pages, command output and SNMP walks; no code here has
 run against a real switch. Still open:
@@ -567,24 +580,23 @@ root package refuses it; NSDP, the default, does the same job.
 
 ## PORT-1 (open): what each backend says about a port
 
-"Shown, not read" is in a capture that we have, but the library does not report it.
 "Set" is what is configured, "now" what the link does. Every backend has link and
-speed. Every one but NSDP says whether a port is on.
+speed. Every one but NSDP says whether a port is on. What a page does not say is null.
 
-| Model and backend | Also read | Shown, not read | Not there |
-|---|---|---|---|
-| GSM7252PS, S3300, M4300: command line | duplex now, set speed and duplex, set flow control | nothing; a description takes one `show port description` per port, not captured | flow control now |
-| GSM7252PS, S3300, M4300: SNMP | name, description, `ifOperStatus` | nothing; the MAU-MIB would have the set speed, not walked | duplex (GSM7252PS, M4300), flow control (GSM7252PS) |
-| GS728TPP: SNMP | the same, duplex now, flow control now | set flow control (`dot3PauseAdminMode`) | |
-| GS728TPP: web | name, description, duplex now, set speed, flow control now | set flow control (`flowControlAdminType`) | |
-| M4300: web | name | set speed and duplex, set flow control, duplex now where the text names it ("10G Full") | description |
-| S3300: web | name | the same, and the description | |
-| GSM7252PS: web | name | set speed and duplex, duplex now | description, flow control |
-| GS110EMX: web | description | set speed and duplex, set flow control, duplex now | name |
-| GS105PE: web | description (V1.6.0.17) | set speed and duplex, set flow control | name |
-| GS305EP: web, from pages of a GS308EP | description | set speed, set flow control, duplex now | name |
-| GS110EMX, GS105PE, GS305EP: NSDP | description | duplex now, from the speed code (10 and 100 Mbit/s only); flow control, which was the setting on 30 ports of three GS110EMX | name, on or off, set speed |
-| M7300, XS748T: SNMP, never tested | as the other SNMP models | not known | |
+| Model and backend | Also read | Not there |
+|---|---|---|
+| GSM7252PS, S3300, M4300: command line | duplex now, set speed and duplex, set flow control | description, which takes one `show port description` per port, not captured; flow control now |
+| GSM7252PS, S3300, M4300: SNMP | name, description, `ifOperStatus` | duplex (GSM7252PS, M4300) and flow control (GSM7252PS), as measured, and not tried on the others; set speed: the MAU-MIB would have it, not walked |
+| GS728TPP: SNMP | the same, duplex now, set flow control, flow control now | set speed |
+| GS728TPP: web | name, description, duplex now, set speed and duplex, set flow control, flow control now | |
+| M4300: web | name, set speed and duplex, set flow control, duplex now where the text names it ("10G Full", but "1000 Mbps") | description |
+| S3300: web | the same, and the description | |
+| GSM7252PS: web | name, set speed and duplex, duplex now as on the M4300 | description, flow control |
+| GS110EMX: web | description, set speed and duplex, set flow control, duplex now | name |
+| GS105PE: web | description (V1.6.0.17), set speed and duplex, set flow control | name, duplex now |
+| GS305EP: web, from pages of a GS308EP | description, set speed and duplex, set flow control, duplex now | name |
+| GS110EMX, GS105PE, GS305EP: NSDP | description, set flow control, duplex now for 10 and 100 Mbit/s | name, on or off, set speed |
+| M7300, XS748T: SNMP, never tested | as the other SNMP models | not known |
 
 - **On or off is unknown** (`AdminUnknown`) for a port whose value is missing or not
   known, with the switch's own word in `AdminText`. If no port has a known one, the read
@@ -602,8 +614,20 @@ speed. Every one but NSDP says whether a port is on.
   `Symmetric` and `Asymmetric`. All ports show `Disable`.
 - **A link of 2.5 or 5 Gbit/s over NSDP** has a speed code that is not known. It is
   reported as a link without a speed.
-- **`FlowControl` has two meanings today:** on the GS728TPP it is what the link does
-  now, elsewhere the setting.
+- **`FlowControl` is the setting** on every backend, and `FlowControlActive` what the
+  link does. Off was measured on every managed model, the GS728TPP and the GS105PE, on
+  only on the GS110EMX. The words and codes for on are assumed elsewhere, on the M4300
+  from the list in its page: Disable, Symmetric and Asymmetric. Over NSDP it is the
+  setting on the GS110EMX (30 ports of three, with and without a link); that the
+  GS105PE and GS305EP mean the same is assumed.
+- **A forced speed** was seen as "10G Full" only, on the managed models, and as 1000
+  on the GS728TPP. The words for slower ones are in the lists of the Plus switches'
+  pages. On the managed models they are assumed; a text that is not understood gives
+  null. A disabled port of a Plus switch has no set speed, because Disable is one of
+  the choices for it.
+- **Turning on a port of a GS110EMX sets its speed to auto,** because the page has one
+  setting for both. So nothing is sent for a port that is on already, and a fixed speed
+  stays. For one that is off there is no other way.
 - **`RxPackets` and `TxPackets` have two meanings:** SNMP and the command line count
   unicast packets, the web pages of the managed models all good ones.
 - **PoE port 6 of the GSM7252PS** had the detection status 6, `otherFault`. Over SNMP

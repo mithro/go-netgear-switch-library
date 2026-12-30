@@ -194,6 +194,8 @@ func mapPorts(dev model.NsdpDevice) []model.PortStatus {
 			LinkUp:       s.Speed != model.LinkSpeedDown,
 			SpeedMbps:    speedMbps,
 			Description:  labels[s.PortID],
+			FullDuplex:   s.Speed.FullDuplex(),
+			FlowControl:  s.FlowControl,
 		})
 	}
 	return out
@@ -266,9 +268,8 @@ func mapMgmtIP(dev model.NsdpDevice) model.MgmtIPConfig {
 //
 // AdminUnknown is always set, because NSDP does not distinguish a port that is
 // turned off from one with no link. SpeedMbps is nil when the link is down or the
-// speed code is not known.
-// Name, FullDuplex, FlowControl, SpeedConfig and OperStatus are always nil;
-// [Reader.GetDevice] does report flow control.
+// speed code is not known. FullDuplex is known for links of 10 and 100 Mbit/s only.
+// Name, FlowControlActive, SpeedConfig and OperStatus are always nil.
 func (r *Reader) GetPorts(ctx context.Context) ([]model.PortStatus, error) {
 	dev, err := r.device(ctx, []Tag{TagPortCount, TagPortStatus, TagPortName})
 	if err != nil {

@@ -95,7 +95,8 @@
 //	                                      --scp-password-file FILE,
 //	                                      --remote-dir DIRECTORY (default
 //	                                      /var/lib/switchcert/staging),
-//	                                      --chain
+//	                                      --chain, --cert FILE to compare with;
+//	                                      always needs --force
 //	vlan create VLAN NAME                 create a VLAN
 //	vlan delete VLAN                      delete a VLAN
 //	vlan set VLAN PORT MODE               untagged, tagged or excluded
@@ -113,6 +114,12 @@
 // and BASE-root.pem as well with --chain. BASE is the switch address with each
 // "." replaced by "-", such as 192-0-2-10. HTTPS is on afterwards, even if it was
 // off before.
+//
+// Both uploads check the certificate before they send anything, for
+// upload-certificate-scp only with --cert, and afterwards compare it with what the
+// switch presents. If the switch took it but presents another one, or could not be
+// asked, the command says so and fails. After upload-certificate that is expected while
+// HTTPS is off, as the manuals want it: turn HTTPS on and run https-certificate.
 //
 // Protected ports come from the inventory, so with --host there are none.
 //

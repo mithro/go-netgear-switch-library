@@ -183,8 +183,22 @@ has what it rests on.
    name on the GS110EMX and GS305EP, and does not read the GS105PE's.
 5. **PoE detection status 6, `otherFault`,** is a fault over SNMP. Python reports it as
    unknown.
-6. **A flow-control word** that is neither Enable nor Disable gives null on the command
-   line. Python takes it for off.
+6. **A flow-control word** that is not known gives null on the command line. Python
+   takes any but Enable for off, also Symmetric and Asymmetric, which Go takes for on.
+7. **More fields are filled.** The web pages give the set speed, the duplex, the flow
+   control and on the S3300 the description, and NSDP the duplex and the flow control.
+   Python reads these over the command line and on the GS728TPP only.
+8. **`flow_control` is the setting.** On the GS728TPP Python reports what the link does,
+   which is Go's `flow_control_active`, a field that Python does not have.
+9. **The GS105PE's fake** has flow control off, as the captured page shows. Python's
+   has it on.
+10. **Turning on a GS110EMX port that is plainly on already** sends nothing in Go, so
+   a port with a fixed speed keeps it. Python always sends the form, which sets the
+   speed to auto (`_set_gs110emx_port_enabled`). For a port that is off both send it.
+11. **The 10G ports of the fakes** have their speed fixed at "10G Full", as in the
+   captures: 49 to 52 on the GSM7252PS, 51 and 52 on the S3300, 21 to 24 on the
+   M4300-24X. Python's fakes have them on auto. The crosslang
+   tests give Python's fakes the same speeds (`FORCED_10G` in `worker.py`).
 
 ## Slice 02 (SNMP read core + virtual substrate)
 
@@ -698,6 +712,9 @@ Python main (`8128311`) does not have this.
      M4300 does with it on a trunk is unknown. SNMP on the S3300 and the web pages
      write one VLAN's members and send no mode. NSDP models have no such modes, and
      the GSM7252PS has none either.
+   - `gngsw` warns of general mode on stderr before such a write, also with `--yes` and in
+     a dry run. So it does before turning on a GS110EMX port over the web, which can set
+     its speed to auto. Python's CLI has neither warning.
 2. **The fake's `show vlan port all` has ingress filtering on for access and trunk
    ports**, as captured. Python's prints Disable for every port, so on its
    fake M4300s Go sees no trunk and does not refuse the write. Go's `show vlan`
@@ -769,6 +786,30 @@ connections by default. To have the same, Python would need:
 That the GSM7252PS speaks TLS 1.0 at most, and the M4300-24X only 1.2, is from their web
 pages; for the S3300, M4300-16X and GS728TPP the versions are assumed. Neither new
 function was run against a switch.
+
+## Checking uploaded certificates (December 2026)
+
+Python uploads whatever it is given and takes the switch's word for the result. Go:
+
+- checks the files first: that they can be read, belong together, are valid now by the
+  computer's clock and have an RSA key of at least 2048 bits, and on the GS728TPP that
+  the key is RSA at all. The 2048 bits are Go's rule, not a known limit of the switches.
+  Nothing overrides these checks, force neither. It warns if the certificate does not
+  name the switch;
+- sends the certificate and the key once each if a file holds both, where Python sends
+  the files as they are. So certificates that are only in the key's file are not sent;
+  Go warns about them. If a damaged private key is left in the certificate's file, Go
+  refuses, where Python sends it as part of the certificate;
+- looks at what the switch presents also if the reply to the upload was lost or not
+  recognised, and adds that to the error;
+- needs force for `upload_certificate_scp` too, which Python does not;
+- compares what the HTTPS server then presents with the new certificate, for up to
+  15 s, a time that is assumed. If it is another one, or could not be read, the upload
+  is an error. For SCP it can compare only if it is given a copy of the certificate
+  (`cert_pem`, `--cert`); without one it checks that the certificate changed.
+
+Python's fake has no HTTPS server, so an upload over the web UI of it ends in Go as
+"could not be read".
 
 ## PoE configuration and power budget (December 2026)
 

@@ -126,7 +126,8 @@ func speedTextToMbps(text string) (int, bool) {
 // ParseGS110EMXPortStatus parses the gs110emx port page (port_settings.html).
 // SpeedMbps is nil on a port that is down, and 2500 and 5000 are possible. The
 // page has a description but no name, so Name is nil. Unlike NSDP, this page shows whether
-// a port is administratively disabled.
+// a port is administratively disabled. Disabled is one of the choices for its speed,
+// so SpeedConfig is nil then.
 func ParseGS110EMXPortStatus(html string) ([]model.PortStatus, error) {
 	return allLinksKnown(parseGS110EMXPorts(html))
 }
@@ -139,8 +140,8 @@ func parseGS110EMXPorts(html string) (portRows, error) {
 	var out portRows
 	for _, row := range rows {
 		c := cells(row)
-		if len(c) < 6 {
-			return portRows{}, errUnexpectedPage("port_settings.html: expected >=6 <td> columns per portID row, got %d", len(c))
+		if len(c) < 7 {
+			return portRows{}, errUnexpectedPage("port_settings.html: expected >=7 <td> columns per portID row, got %d", len(c))
 		}
 		port, ok := parseIntCell(c[1])
 		if !ok {
@@ -148,18 +149,24 @@ func parseGS110EMXPorts(html string) (portRows, error) {
 		}
 		link := strings.ToLower(strings.TrimSpace(c[3]))
 		linkUp := link == "up"
-		var speed *int
-		if linkUp {
-			if v, ok := speedTextToMbps(c[5]); ok {
-				speed = model.Ptr(v)
-			}
-		}
 		mode := plusMode(c[4])
 		// No capture has a disabled port, so its status word is not known.
 		if !linkUp && link != "down" && (mode.On == nil || *mode.On) {
 			out.oddLink(port, errUnexpectedPage("port_settings.html: port %d has the status %q, want Up or Down", port, c[3]))
 		}
-		status := model.PortStatus{Port: port, Description: plusDescription(c[2]), LinkUp: linkUp, SpeedMbps: speed}
+		status := model.PortStatus{
+			Port:        port,
+			Description: plusDescription(c[2]),
+			LinkUp:      linkUp,
+			FlowControl: textFlowControl(c[6]),
+			SpeedConfig: textSpeedSetting(c[4]),
+		}
+		if linkUp {
+			if v, ok := speedTextToMbps(c[5]); ok {
+				status.SpeedMbps = &v
+			}
+			status.FullDuplex = textDuplex(c[5])
+		}
 		adminmode.Set(&status, mode)
 		out.ports = append(out.ports, status)
 	}

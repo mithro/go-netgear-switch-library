@@ -89,6 +89,12 @@ type Writer struct {
 	reader         *Reader
 }
 
+// String does not show the password.
+func (w Writer) String() string { return "nsdp.Writer for " + w.model.Key }
+
+// GoString is String.
+func (w Writer) GoString() string { return w.String() }
+
 // WriterOption configures a [Writer] in [NewWriter].
 type WriterOption func(*Writer)
 

@@ -438,7 +438,8 @@ func TestFirstMessageFitsInOnePacket(t *testing.T) {
 	}
 }
 
-// An address that nothing listens on.
+// An address that nothing listens on. The connection holds the port, so that no other
+// test can get it.
 func closedPort(t *testing.T) string {
 	t.Helper()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
@@ -446,7 +447,17 @@ func closedPort(t *testing.T) string {
 		t.Fatal(err)
 	}
 	defer func() { _ = ln.Close() }()
-	return ln.Addr().String()
+	conn, err := net.Dial("tcp", ln.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = conn.Close() })
+	accepted, err := ln.Accept() // otherwise closing the listener resets the connection
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = accepted.Close() })
+	return conn.LocalAddr().String()
 }
 
 // None of these says anything about whether there is a certificate or key.
@@ -482,7 +493,11 @@ func TestWhatCannotBeReadIsNotCalledMissing(t *testing.T) {
 			"HTTPS": func(ctx context.Context, a string) error { _, err := Certificate(ctx, a); return err },
 			"SSH":   func(ctx context.Context, a string) error { _, err := HostKey(ctx, a); return err },
 		} {
-			ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
+			limit := Timeout
+			if what == "SSH" || name == "silent" {
+				limit = 300 * time.Millisecond // some of these never end by themselves
+			}
+			ctx, cancel := context.WithTimeout(t.Context(), limit)
 			err := read(ctx, tt.address)
 			cancel()
 			if !errors.Is(err, model.ErrCouldNotRead) || !strings.Contains(err.Error(), "nothing is known") || !strings.Contains(err.Error(), tt.address) {

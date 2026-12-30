@@ -1619,8 +1619,8 @@ func (w *Writer) Reboot(ctx context.Context, force bool) error {
 }
 
 // SetPortEnabled enables or disables port. All models except gs305ep and
-// gs105pe support it. On the gs110emx, enabling a port also sets it to
-// auto-negotiation.
+// gs105pe support it. On the gs110emx, enabling a port that is off also sets it to
+// auto-negotiation, and for a port that is plainly on nothing is sent.
 func (w *Writer) SetPortEnabled(ctx context.Context, port int, enabled, force bool) error {
 	if err := w.guard(port, force); err != nil {
 		return err
@@ -1747,6 +1747,11 @@ func (w *Writer) setGS110EMXPortEnabled(ctx context.Context, path string, port i
 	before, err := beforeRows.port(port)
 	if err != nil {
 		return err
+	}
+	// The page has one setting for on or off and for the speed, so the request
+	// would undo a fixed speed.
+	if enabled && adminmode.Confirms(before, true) {
+		return nil
 	}
 	flow := fields["FLOW_CONTROL_MODE"]
 	if flow == "" {
