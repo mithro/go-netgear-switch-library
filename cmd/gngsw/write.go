@@ -5,6 +5,7 @@
 // (these strings appear verbatim in a write's "ok: <description>" success
 // line, which -- per this package's stdout-byte-parity mandate -- goes to
 // STDOUT, not just an interactive prompt).
+
 package main
 
 import (

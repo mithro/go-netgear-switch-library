@@ -6,18 +6,25 @@ import (
 	"github.com/mithro/go-netgear-switch-library/model"
 )
 
-// SaveConfigReport is a model.SaveConfigResult as the CLI and the MCP server
-// report it, mirroring Python format.save_config_report.
+// SaveConfigReport is a [model.SaveConfigResult] in the form that gngsw and
+// gngsw-mcp print. A status is its name, such as "SAVING_COMPLETE".
 type SaveConfigReport struct {
-	Model         string   `json:"model"`
-	StatusBefore  string   `json:"status_before"`
+	// Model is the registry key.
+	Model string `json:"model"`
+	// StatusBefore is the status just before the request.
+	StatusBefore string `json:"status_before"`
+	// StatusesAfter lists the statuses seen after it, in order, without
+	// repeats.
 	StatusesAfter []string `json:"statuses_after"`
-	InProcessSeen bool     `json:"in_process_seen"`
-	Confirmed     bool     `json:"confirmed"`
-	WriteVerified bool     `json:"write_verified"`
+	// InProcessSeen reports whether the switch was seen saving.
+	InProcessSeen bool `json:"in_process_seen"`
+	// Confirmed reports whether the status showed that this save ran.
+	Confirmed bool `json:"confirmed"`
+	// WriteVerified is false until a save was checked on this model's hardware.
+	WriteVerified bool `json:"write_verified"`
 }
 
-// NewSaveConfigReport builds the report of r.
+// NewSaveConfigReport returns the report of r.
 func NewSaveConfigReport(r model.SaveConfigResult) SaveConfigReport {
 	after := make([]string, len(r.StatusesAfter))
 	for i, s := range r.StatusesAfter {
@@ -33,8 +40,8 @@ func NewSaveConfigReport(r model.SaveConfigResult) SaveConfigReport {
 	}
 }
 
-// SaveConfigText renders r as text, mirroring Python format.save_config_text
-// except for why a save may go unseen.
+// SaveConfigText returns r as text for people, with an explanation if the save
+// was not confirmed.
 func SaveConfigText(r SaveConfigReport) string {
 	lines := []string{
 		"model " + r.Model,

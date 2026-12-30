@@ -1,0 +1,137 @@
+// Command gngsw reads and configures NETGEAR switches.
+//
+// Usage:
+//
+//	gngsw [flags] command [arguments]
+//
+// Name the switch with --host and --model, or with --config and --switch to
+// take it from an inventory file:
+//
+//	gngsw --host 192.0.2.10 --model gsm7252ps --community public ports
+//	gngsw --config switches.toml --switch rack1 --json vlans
+//
+// "gngsw models" lists the model keys. The inventory format is described in the
+// documentation of the netgearswitch package.
+//
+// # Flags for every command
+//
+//	--backend NAME          use snmp, nsdp, http, ssh, telnet or console, and no other
+//	--community TEXT        SNMP read community
+//	--config FILE           inventory file
+//	--host ADDRESS          switch address, with --model
+//	--http-password TEXT    admin password: web UI, SSH, telnet and NSDP writes
+//	--json                  print JSON
+//	--model KEY             model key, with --host
+//	--nsdp-interface NAME   network interface for NSDP
+//	--switch NAME           switch name in the inventory
+//	-v, --verbose           print more about errors
+//	--write-community TEXT  SNMP write community
+//
+// # Commands that read
+//
+//	capture OUTPUT   save a snapshot and an SNMP walk to a JSON file;
+//	                 --snapshot-only leaves out the walk
+//	events           the switch's own log, newest first; --limit N (default
+//	                 50), --port N
+//	hostname         host name
+//	identify         ask the switch for its model over SNMP
+//	ip               management address
+//	lldp             LLDP neighbours
+//	macs             MAC address table
+//	models           the known models; needs no switch
+//	nsdp-device      everything a Plus switch reports over NSDP
+//	poe              PoE state
+//	ports            port state
+//	pvids            default VLAN of each port
+//	sensors          temperature, fans and power supplies
+//	services         whether HTTP, HTTPS, SSH and telnet are on
+//	show             ports, VLANs, PoE and more in one snapshot
+//	stats            port counters
+//	syslog           remote logging settings
+//	users            login accounts
+//	vlans            VLANs and their ports
+//
+// # Commands that write
+//
+//	clear-poe-fault PORT                  restart PoE on a port in fault
+//	cycle-poe PORT                        turn PoE off and on
+//	describe PORT DESCRIPTION             set a port's description; '' clears it
+//	flow-control PORT on|off              802.3x flow control
+//	hostname set NAME                     set the host name
+//	ip set ADDRESS NETMASK GATEWAY        set the management address
+//	poe PORT on|off|cycle|clear-fault     control PoE
+//	port PORT up|down                     enable or disable a port
+//	pvid PORT VLAN                        set a port's default VLAN
+//	save-config                           save the running configuration over
+//	                                      SNMP; GSM7252PS and S3300 only
+//	speed PORT RATE                       fix the speed in Mbit/s, or auto;
+//	                                      --duplex (default full)
+//	syslog add ADDRESS                    add a collector; --port (default 514),
+//	                                      --severity (default 6)
+//	syslog remove ADDRESS                 remove a collector
+//	syslog set on|off                     turn remote logging on or off
+//	upload-certificate                    HTTPS certificate over the web UI;
+//	                                      --cert FILE, --key FILE; always needs
+//	                                      --force
+//	upload-certificate-scp                HTTPS certificate over SCP;
+//	                                      --scp-source USER@HOST,
+//	                                      --scp-password-file FILE,
+//	                                      --remote-dir DIRECTORY (default
+//	                                      /var/lib/switchcert/staging),
+//	                                      --chain
+//	vlan create VLAN NAME                 create a VLAN
+//	vlan delete VLAN                      delete a VLAN
+//	vlan set VLAN PORT MODE               untagged, tagged or excluded
+//
+// Each of them asks before it changes anything, and takes these flags:
+//
+//	--dry-run   print what would be done and send nothing
+//	--force     allow a write that disturbs a protected port, and the few that
+//	            always need it, such as "ip set"
+//	-y, --yes   do not ask
+//
+// For upload-certificate-scp, put BASE-server.pem in the remote directory first,
+// and BASE-root.pem as well with --chain. BASE is the switch address with each
+// "." replaced by "-", such as 192-0-2-10. HTTPS is on afterwards, even if it was
+// off before.
+//
+// Protected ports come from the inventory, so with --host there are none.
+//
+// Changes are lost when the switch restarts unless they are saved. save-config
+// does that on two models, and upload-certificate-scp as part of its work. Both
+// save everything that is running, including unsaved changes made by others.
+// save-config prints whether the switch was seen to save. Nobody has yet restarted
+// a switch to check the saved configuration.
+//
+// # Interrupting a write
+//
+// The first Ctrl-C or SIGTERM ends a write as soon as it is safe, which can take a
+// minute: over SNMP, and over the web UI of the GS728TPP, cycle-poe first puts PoE
+// back as it was, and upload-certificate-scp turns HTTPS back on. The error says
+// what is known about the change; read the setting back. The second signal stops
+// the command at once.
+//
+// # Credentials
+//
+// The SNMP read community is taken from --community, then the environment
+// variable NGSW_COMMUNITY, then the inventory. If none of them has it, it is asked
+// for, but only on a model with SNMP and not if --backend names another backend.
+// The write community is taken from --write-community, then NGSW_WRITE_COMMUNITY,
+// then the inventory. The admin password is taken from --http-password, then
+// http.password in the inventory. It serves the web UI, SSH, telnet and NSDP
+// writes, and the user name for SSH and telnet is admin. Passwords given as flags
+// are visible to other users of the computer.
+//
+// No model accepts --backend console.
+//
+// # Exit codes
+//
+//	0  success, or a dry run
+//	1  error, or the answer to the question was no
+//	2  wrong usage
+//	3  the switch did not read back as requested; for save-config also that
+//	   nothing showed that the switch saved
+//	4  refused to protect a port; see --force
+//
+// The completion command writes shell completion scripts.
+package main
