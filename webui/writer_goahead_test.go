@@ -698,11 +698,9 @@ func TestCyclePoEGoAheadProtectedPortBlocksWithoutForce(t *testing.T) {
 	}
 }
 
-// TestClearPoEFaultGoAheadSharesCyclePoEMechanism proves ClearPoEFault
-// drives the IDENTICAL goaheadPoERearm mechanism CyclePoE does (Python's
-// _goahead_poe_rearm is literally the same function for both callers) --
-// a port that was FAULTED (not delivering) merely has to resume detecting
-// (SEARCHING is enough), the loose half of goaheadPoECycleComplete.
+// TestClearPoEFaultGoAheadSharesCyclePoEMechanism proves ClearPoEFault turns
+// PoE off and on as CyclePoE does. A port that was faulted only has to resume
+// detecting (goaheadPoEFaultCleared).
 func TestClearPoEFaultGoAheadSharesCyclePoEMechanism(t *testing.T) {
 	state := newGoAheadPoEState(17, true, "4", true) // faulted before
 	state.afterDetect = "2"                          // re-detecting after -- recovers

@@ -578,7 +578,7 @@ func (w *Writer) CyclePoE(ctx context.Context, port int, force bool) error {
 		if err := w.guard(port, force); err != nil {
 			return err
 		}
-		return w.goaheadPoERearm(ctx, port)
+		return w.goaheadPoERearm(ctx, port, goaheadPoECycleComplete, "did not come back after the power cycle")
 	}
 	path, err := requirePath(w.model.Key, w.spec.PoEConfigPath, "web PoE config")
 	if err != nil {
@@ -613,8 +613,7 @@ func (w *Writer) CyclePoE(ctx context.Context, port int, force bool) error {
 //
 // GoAhead branch added by pin b26eb1f / commit f8a890f: this UI has no
 // separate clear-fault action either, so it drives the SAME off/on re-arm
-// CyclePoE does (goaheadPoERearm) -- Python's _goahead_poe_rearm is
-// literally shared by both callers, not just conceptually similar.
+// CyclePoE does (goaheadPoERearm), but only until the port is out of FAULT.
 //
 // No timeouts parameter -- see this file's package doc comment.
 func (w *Writer) ClearPoEFault(ctx context.Context, port int, force bool) error {
@@ -622,7 +621,7 @@ func (w *Writer) ClearPoEFault(ctx context.Context, port int, force bool) error 
 		if err := w.guard(port, force); err != nil {
 			return err
 		}
-		return w.goaheadPoERearm(ctx, port)
+		return w.goaheadPoERearm(ctx, port, goaheadPoEFaultCleared, "still in FAULT after clear")
 	}
 	path, err := requirePath(w.model.Key, w.spec.PoEConfigPath, "web PoE config")
 	if err != nil {
@@ -736,13 +735,16 @@ func (w *Writer) goaheadPoEWrite(ctx context.Context, port int, before, on bool)
 // model.PoeCycleComplete directly at goaheadPoERearm's one call site) purely
 // so this package's own white-box test (writer_internal_test.go) has a
 // package-local symbol to exercise without reaching into package model.
-// Shared by CyclePoE and ClearPoEFault via goaheadPoERearm below (Python's
-// _goahead_poe_rearm is the SAME function for both, unlike SnmpWriter,
-// which keeps two distinct recovery predicates -- see snmp/writer_cycle.go's
-// poeRecovered doc comment for that asymmetry, which this dialect does not
-// share).
+// ClearPoEFault has its own, goaheadPoEFaultCleared. (Python's
+// _goahead_poe_rearm uses this one for both.)
 func goaheadPoECycleComplete(before, now *model.PoEStatus) bool {
 	return model.PoeCycleComplete(before, now)
+}
+
+// goaheadPoEFaultCleared reports whether a port is out of FAULT and detecting
+// again, whatever it did before: poeRecovered in package snmp.
+func goaheadPoEFaultCleared(_, now *model.PoEStatus) bool {
+	return now.Detect == model.PoEDetectDelivering || now.Detect == model.PoEDetectSearching
 }
 
 // goaheadPoERearm power-cycles port's PD by driving its admin state off
@@ -763,7 +765,10 @@ func goaheadPoECycleComplete(before, now *model.PoEStatus) bool {
 //
 // Any failure after the off write is sent, a cancelled ctx included, goes
 // through restoreGoAheadPoE, so the port is not silently left without power.
-func (w *Writer) goaheadPoERearm(ctx context.Context, port int) (retErr error) {
+//
+// recovered says when the port is back, and timedOut what to say if that takes
+// longer than goaheadPoEOnTimeout.
+func (w *Writer) goaheadPoERearm(ctx context.Context, port int, recovered func(before, now *model.PoEStatus) bool, timedOut string) (retErr error) {
 	before, err := w.poeStatus(ctx, port)
 	if err != nil {
 		return err
@@ -786,14 +791,14 @@ func (w *Writer) goaheadPoERearm(ctx context.Context, port int) (retErr error) {
 	for {
 		status, err := w.poeStatus(ctx, port)
 		if err != nil {
-			return errUnverified(fmt.Sprintf("PoE port %d", port), err)
+			return err // PoE itself did read back as on
 		}
-		if goaheadPoECycleComplete(before, status) {
+		if recovered(before, status) {
 			return nil
 		}
 		if !w.clock().Before(deadline) {
 			return &model.WriteVerificationError{
-				Msg:    fmt.Sprintf("PoE port %d did not come back after the power cycle within %gs", port, goaheadPoEOnTimeout.Seconds()),
+				Msg:    fmt.Sprintf("PoE port %d %s within %gs", port, timedOut, goaheadPoEOnTimeout.Seconds()),
 				Before: before,
 				After:  status,
 			}
@@ -825,7 +830,8 @@ const (
 //
 // Unless the port was on and read back as on, the setting is sent again
 // whatever the port reads now: a request whose answer was lost may yet be acted
-// on.
+// on. If the port then still reads as the wrong state, it is sent once more. All
+// of this has goaheadPoERestoreTimeout to finish.
 func (w *Writer) restoreGoAheadPoE(ctx context.Context, port int, wasOn bool, onWrite onWriteState, cause error) error {
 	if !wasOn && onWrite == onNotSent {
 		return addToError(cause, fmt.Sprintf("PoE on port %d was already off before this call and was not turned on", port))
@@ -837,16 +843,26 @@ func (w *Writer) restoreGoAheadPoE(ctx context.Context, port int, wasOn bool, on
 	if !wasOn {
 		state, wrong = "off", "ON"
 	}
-	var writeErr error
-	if !wasOn || onWrite != onConfirmed {
+	send := !wasOn || onWrite != onConfirmed
+	if send {
 		// If the web session expired, a read logs in again and a write does not.
 		// Only the read after the write says how the port was left.
 		_, _ = w.poeStatus(ctx, port)
-		writeErr = w.goaheadWrite(ctx, poeAdminBody(portInterfaceName(port), wasOn), fmt.Sprintf("turning PoE port %d back %s", port, state))
 	}
-	status, readErr := w.poeStatus(ctx, port)
-	if readErr == nil && status.AdminEnabled == wasOn {
-		return addToError(cause, fmt.Sprintf("PoE on port %d is %s, as before this call", port, state))
+	var writeErr, readErr error
+	for range 2 {
+		if send {
+			writeErr = w.goaheadWrite(ctx, poeAdminBody(portInterfaceName(port), wasOn), fmt.Sprintf("turning PoE port %d back %s", port, state))
+		}
+		var status *model.PoEStatus
+		status, readErr = w.poeStatus(ctx, port)
+		if readErr != nil {
+			break
+		}
+		if status.AdminEnabled == wasOn {
+			return addToError(cause, fmt.Sprintf("PoE on port %d is %s, as before this call", port, state))
+		}
+		send = true
 	}
 	note := fmt.Sprintf("PoE ON PORT %d WAS LEFT %s", port, wrong)
 	if readErr != nil {

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/mithro/go-netgear-switch-library/model"
@@ -187,5 +188,150 @@ func TestPoECycleRestoresThePortAfterTheSessionExpires(t *testing.T) {
 	err := mustNewWriter(t, sess, "gs728tpp").CyclePoE(context.Background(), cyclePort, false)
 	if !errors.Is(err, model.ErrHTTPAuth) || !strings.Contains(err.Error(), "PoE on port 17 is on, as before this call") {
 		t.Errorf("err = %v, want the lost session and the port on", err)
+	}
+}
+
+// scripted is a GS728TPP PoE port whose requests a test takes over: onPost gets
+// the number of each write and says whether it is acted on.
+type scripted struct {
+	*goAheadPoESession
+	posts  int
+	onPost func(ctx context.Context, n int) (acted bool, err error)
+	onRead func(ctx context.Context) error
+}
+
+func (s *scripted) PostXML(ctx context.Context, path, body string) (string, error) {
+	s.posts++
+	acted, err := s.onPost(ctx, s.posts)
+	s.honourWrites = acted
+	reply, postErr := s.goAheadPoESession.PostXML(ctx, path, body)
+	if err != nil {
+		return "", err
+	}
+	return reply, postErr
+}
+
+func (s *scripted) GetPage(ctx context.Context, path string) (string, error) {
+	if s.onRead != nil {
+		if err := s.onRead(ctx); err != nil {
+			return "", err
+		}
+	}
+	return s.goAheadPoESession.GetPage(ctx, path)
+}
+
+// The writes are OFF, ON, and then those of the restore.
+func TestPoECycleRestoreIsSentOnceMore(t *testing.T) {
+	for _, tt := range []struct {
+		actsOn, posts int
+		want          string
+	}{
+		{3, 3, "PoE on port 17 is on, as before this call"},
+		{4, 4, "PoE on port 17 is on, as before this call"},
+		{5, 4, "PoE ON PORT 17 WAS LEFT OFF"},
+	} {
+		sess := &scripted{goAheadPoESession: &goAheadPoESession{newGoAheadPoEState(cyclePort, true, "2", true)}}
+		sess.onPost = func(_ context.Context, n int) (bool, error) {
+			if n == 2 {
+				return false, errInjected
+			}
+			return n == 1 || n >= tt.actsOn, nil
+		}
+		err := mustNewWriter(t, sess, "gs728tpp").CyclePoE(context.Background(), cyclePort, false)
+		if !errors.Is(err, errInjected) || !strings.Contains(err.Error(), tt.want) || sess.posts != tt.posts {
+			t.Errorf("acts on write %d: err = %v after %d writes, want %q after %d", tt.actsOn, err, sess.posts, tt.want, tt.posts)
+		}
+	}
+}
+
+// PoE read back as on after the cycle and was off again when a later read failed.
+func TestPoECycleRestoresAPortThatWentOffAgain(t *testing.T) {
+	sess := &scripted{goAheadPoESession: &goAheadPoESession{newGoAheadPoEState(cyclePort, true, "2", true)}}
+	sess.onPost = func(context.Context, int) (bool, error) { return true, nil }
+	reads := 0
+	sess.onRead = func(context.Context) error {
+		if reads++; reads == 4 { // state, OFF read back, ON read back, poll
+			sess.admin = false
+			return errInjected
+		}
+		return nil
+	}
+	err := mustNewWriter(t, sess, "gs728tpp").CyclePoE(context.Background(), cyclePort, false)
+	if !errors.Is(err, errInjected) || !strings.Contains(err.Error(), "is on, as before this call") || !sess.admin || sess.posts != 3 {
+		t.Errorf("err = %v, on=%v after %d writes, want the port on after 3", err, sess.admin, sess.posts)
+	}
+	if err != nil && strings.Contains(err.Error(), "could not be verified") {
+		t.Errorf("err = %v, but PoE had been read back as on", err)
+	}
+}
+
+// A switch that stops answering holds the caller for 60 s after the failure and
+// no longer, even though the caller's context has no end.
+func TestPoECycleRestoreGivesUpAfter60s(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		sess := &scripted{goAheadPoESession: &goAheadPoESession{newGoAheadPoEState(cyclePort, true, "2", true)}}
+		silent := false
+		hang := func(ctx context.Context) error {
+			if !silent {
+				return nil
+			}
+			<-ctx.Done()
+			return ctx.Err()
+		}
+		sess.onPost = func(ctx context.Context, n int) (bool, error) {
+			if n == 2 {
+				silent = true
+				return false, errInjected
+			}
+			return !silent, hang(ctx)
+		}
+		sess.onRead = hang
+		start := time.Now()
+		err := mustNewWriter(t, sess, "gs728tpp").CyclePoE(context.Background(), cyclePort, false)
+		if took := time.Since(start); took != 60*time.Second {
+			t.Errorf("gave up after %s, want 60s", took)
+		}
+		if !errors.Is(err, errInjected) || !strings.Contains(err.Error(), "PoE ON PORT 17 MAY HAVE BEEN LEFT OFF") {
+			t.Errorf("err = %v, want it to say that the port may be off", err)
+		}
+	})
+}
+
+// The wait for the port to come back is 60 s too, and says so. A cleared fault
+// needs only detection, so what a cycle waits for in vain is enough there.
+func TestPoERearmWaits60sForThePort(t *testing.T) {
+	for _, tt := range []struct {
+		name          string
+		before, after string
+		want          string // "" is success at once
+	}{
+		{"CyclePoE", "3", "2", "PoE port 17 did not come back after the power cycle within 60s"},
+		{"CyclePoE", "2", "4", "PoE port 17 did not come back after the power cycle within 60s"},
+		{"ClearPoEFault", "4", "4", "PoE port 17 still in FAULT after clear within 60s"},
+		{"ClearPoEFault", "3", "2", ""},
+		{"ClearPoEFault", "4", "2", ""},
+	} {
+		synctest.Test(t, func(t *testing.T) {
+			state := newGoAheadPoEState(cyclePort, true, tt.before, true)
+			state.afterDetect = tt.after
+			w := mustNewWriter(t, &goAheadPoESession{state}, "gs728tpp")
+			run := w.CyclePoE
+			if tt.name == "ClearPoEFault" {
+				run = w.ClearPoEFault
+			}
+			start := time.Now()
+			err := run(context.Background(), cyclePort, false)
+			took := time.Since(start)
+			if tt.want == "" {
+				if err != nil || took != 0 {
+					t.Errorf("%s %s to %s: err = %v after %s", tt.name, tt.before, tt.after, err, took)
+				}
+				return
+			}
+			var failed *model.WriteVerificationError
+			if !errors.As(err, &failed) || !strings.Contains(err.Error(), tt.want) || took != 60*time.Second {
+				t.Errorf("%s %s to %s: err = %v after %s, want %q", tt.name, tt.before, tt.after, err, took, tt.want)
+			}
+		})
 	}
 }
