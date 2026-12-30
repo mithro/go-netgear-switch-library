@@ -10,12 +10,9 @@ package webui
 // This file carries the shared low-level scanning helpers (source lines
 // 58-85), the two generic token scrapers (parse_login_rand/parse_csrf_hash,
 // lines 106-115) and the HTMLDialectStandard (gs305ep) dialect's own
-// dashboard.cgi/portStatistics.cgi/portPVID.cgi/
-// 8021qCf.cgi/8021qMembe.cgi parsers (lines 135-201, 1600-1698). Per the
-// source module docstring, these gs305ep parsers match only SYNTHETIC
-// fixtures headed "UNVERIFIED-pending-capture" -- their column offsets are a
-// same-family guess, not a live capture, so confirm against a real GS305EP
-// before relying on them in production. GS105PE reuses ParseVLANIDs,
+// portPVID.cgi/8021qCf.cgi/8021qMembe.cgi parsers (lines 135-201,
+// 1600-1698). For the gs305ep these pages are invented: see WEB-1 in
+// docs/hardware-findings.md. GS105PE reuses ParseVLANIDs,
 // ParseMembership, ParseSelectedVlan, ParseLoginRand and ParseCSRFHash
 // verbatim (its 8021qCf.cgi/8021qMembe.cgi/login.cgi pages share this exact
 // shape byte-for-byte with gs305ep -- see parse_gs105pe.go and dossier
@@ -177,72 +174,6 @@ func ParseCSRFHash(html string) (string, bool) {
 		return "", false
 	}
 	return m[1], true
-}
-
-// ParsePortStatus parses the gs305ep port status page (dashboard.cgi).
-// SpeedMbps is nil on a port that is down, and Name is nil on one without a
-// name.
-func ParsePortStatus(html string) ([]model.PortStatus, error) {
-	rows := rowRE.FindAllStringSubmatch(html, -1)
-	if len(rows) == 0 {
-		return nil, errUnexpectedPage(`dashboard.cgi: expected <tr class="portID"> rows, found none`)
-	}
-	out := make([]model.PortStatus, 0, len(rows))
-	for _, m := range rows {
-		c := cells(m[1])
-		if len(c) < 5 {
-			return nil, errUnexpectedPage("dashboard.cgi: expected >=5 <td> columns per portID row, got %d", len(c))
-		}
-		port, ok := parseIntCell(c[1])
-		if !ok {
-			return nil, errUnexpectedPage("dashboard.cgi: could not parse a port number from column %q", c[1])
-		}
-		linkUp := strings.Contains(strings.ToLower(c[2]), "up")
-		var speed *int
-		if linkUp {
-			speed = intCellPtr(c[2])
-		}
-		var name *string
-		if c[4] != "" {
-			name = model.Ptr(c[4])
-		}
-		out = append(out, model.PortStatus{
-			Port:         port,
-			Name:         name,
-			AdminEnabled: strings.HasPrefix(strings.ToLower(c[3]), "enable"),
-			LinkUp:       linkUp,
-			SpeedMbps:    speed,
-		})
-	}
-	return out, nil
-}
-
-// ParsePortStats parses the gs305ep counter page (portStatistics.cgi). It fills
-// RxBytes, TxBytes and RxErrors (CRC errors); the page has no packet counts or
-// transmit errors, so those are nil.
-func ParsePortStats(html string) ([]model.PortStats, error) {
-	rows := rowRE.FindAllStringSubmatch(html, -1)
-	if len(rows) == 0 {
-		return nil, errUnexpectedPage(`portStatistics.cgi: expected <tr class="portID"> rows, found none`)
-	}
-	out := make([]model.PortStats, 0, len(rows))
-	for _, m := range rows {
-		c := cells(m[1])
-		if len(c) < 4 {
-			return nil, errUnexpectedPage("portStatistics.cgi: expected >=4 <td> columns per portID row, got %d", len(c))
-		}
-		port, ok := parseIntCell(c[0])
-		if !ok {
-			return nil, errUnexpectedPage("portStatistics.cgi: could not parse a port number from column %q", c[0])
-		}
-		out = append(out, model.PortStats{
-			Port:     port,
-			RxBytes:  uint64CellPtr(c[1]),
-			TxBytes:  uint64CellPtr(c[2]),
-			RxErrors: uint64CellPtr(c[3]),
-		})
-	}
-	return out, nil
 }
 
 // pvidPairRE mirrors Python parse.parse_pvids's finditer pattern: a

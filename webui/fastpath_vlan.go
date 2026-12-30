@@ -246,7 +246,7 @@ func (w *Writer) xuiCreateVlan(ctx context.Context, vlan int, name string) error
 		return err
 	}
 	if _, exists := before[xuiVlanKey(vlan)]; exists {
-		return errUnexpectedPage("VLAN %d already exists", vlan)
+		return &vlanError{errUnexpectedPage("VLAN %d already exists", vlan)}
 	}
 	form, err := xuiVlanAddForm(page, vlan, name)
 	if err != nil {
@@ -271,7 +271,7 @@ func (w *Writer) xuiDeleteVlan(ctx context.Context, vlan int) error {
 	}
 	row, ok := page.RowFor(xuiVlanID, strconv.Itoa(vlan))
 	if !ok {
-		return errUnexpectedPage("VLAN %d not present to delete", vlan)
+		return &vlanError{errUnexpectedPage("VLAN %d not present to delete", vlan)}
 	}
 	if kind, _ := row.Field(xuiVlanType); kind != "Static" {
 		return fmt.Errorf("VLAN %d has type %q; only the request that deletes a \"Static\" VLAN is established for this web UI: %w", vlan, kind, model.ErrUnsupportedCapability)

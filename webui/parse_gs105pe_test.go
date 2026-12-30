@@ -1,6 +1,9 @@
 package webui_test
 
 import (
+	"fmt"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/mithro/go-netgear-switch-library/model"
@@ -137,6 +140,87 @@ func TestParseGS105PEStatsCombinesHiLoAsShiftThirtyTwo(t *testing.T) {
 	}
 }
 
+// Newer firmware has a column more, for the port's description. The values are
+// those that py-netgear-plus records for this page.
+func TestParseGS105PEPortStatusWithDescriptions(t *testing.T) {
+	page := readFixture(t, "py-netgear-plus/gs105pe_status.html")
+	ports, err := webui.ParseGS105PEPortStatus(page)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := portLines(ports), "1 a name on up 1000|2 a name on up 100|3 a name on down -|4 a name on up 1000|5 a name on up 1000"; got != want {
+		t.Errorf("got  %s\nwant %s", got, want)
+	}
+	for name, changed := range map[string]string{
+		"unknown status":             strings.Replace(page, ">Up\n", ">Maybe\n", 1),
+		"unknown status, no speed":   strings.Replace(page, ">Down\n", ">Maybe\n", 1),
+		"unknown setting":            strings.Replace(page, ">Auto\n", ">Sometimes\n", 1),
+		"no heading":                 strings.Replace(page, "Port Description", "Port Colour", 1),
+		"unknown link":               strings.Replace(page, ">1000M\n", ">Fast\n", 1),
+		"disabled, but with a speed": strings.Replace(strings.Replace(page, ">Up\n", ">Maybe\n", 1), ">Auto\n", ">Disable\n", 1),
+		"a port twice":               strings.Replace(page, `sel="text">2`, `sel="text">1`, 1),
+		"another column":             strings.Replace(page, `<td class="def" sel="input">`, `<td></td><td class="def" sel="input">`, 1),
+	} {
+		if changed == page {
+			t.Fatalf("%s: nothing changed", name)
+		}
+		_, err := webui.ParseGS105PEPortStatus(changed)
+		wantErrUnexpectedPage(t, err)
+	}
+	for _, status := range []string{"Down", "Disabled"} { // the word is not known
+		off := strings.NewReplacer(">Down\n", ">"+status+"\n", ">Auto\n", ">Disable\n", "a name", "&nbsp;").Replace(page)
+		ports, err = webui.ParseGS105PEPortStatus(off)
+		if err != nil || ports[2].LinkUp || ports[2].AdminEnabled || ports[2].SpeedMbps != nil || ports[2].Name != nil {
+			t.Errorf("%s: port 3 = %+v, %v, want it disabled, down and without a name", status, ports, err)
+		}
+	}
+	ports, err = webui.ParseGS105PEPortStatus(strings.NewReplacer("a name", "", ">Auto\n", ">Disable\n").Replace(page))
+	if err != nil || ports[0].Name != nil || ports[0].AdminEnabled {
+		t.Errorf("port 1 = %+v, %v, want no name and disabled", ports[0], err)
+	}
+}
+
+// A page with other columns than the two that are known is refused, unless what is
+// read from it is right all the same.
+func TestParseGS105PEPortStatusWithOtherColumns(t *testing.T) {
+	const start = `<tr class="portID">`
+	for _, file := range []string{"gs105pe_status.html", "py-netgear-plus/gs105pe_status.html"} {
+		page := readFixture(t, file)
+		ports, err := webui.ParseGS105PEPortStatus(page)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := portLines(ports)
+		n := 7
+		if strings.Contains(page, "Port Description") {
+			n = 8
+		}
+		change := func(name string, f func([]string) []string) {
+			rows := strings.Split(page, start)
+			for r, text := range rows[1:] {
+				cells := strings.Split(text, "<td")
+				rows[r+1] = strings.Join(slices.Concat(cells[:1], f(slices.Clone(cells[1:n+1])), cells[n+1:]), "<td")
+			}
+			changed := strings.Join(rows, start)
+			if changed == page {
+				t.Fatalf("%s, %s: nothing changed", file, name)
+			}
+			if got, err := webui.ParseGS105PEPortStatus(changed); err == nil && portLines(got) != want {
+				t.Errorf("%s, %s: read as %s", file, name, portLines(got))
+			}
+		}
+		for i := range n {
+			for _, text := range []string{"", "Up", "Auto", "1000M", "9"} {
+				change(fmt.Sprintf("%q added at %d", text, i), func(c []string) []string { return slices.Insert(c, i, " x>"+text+"</td>") })
+			}
+			change(fmt.Sprintf("%d missing", i), func(c []string) []string { return slices.Delete(c, i, i+1) })
+			if i > 0 {
+				change(fmt.Sprintf("%d before %d", i, i-1), func(c []string) []string { c[i], c[i-1] = c[i-1], c[i]; return c })
+			}
+		}
+	}
+}
+
 func TestParseGS105PEPortStatusRejectsMalformedPage(t *testing.T) {
 	_, err := webui.ParseGS105PEPortStatus(malformedPage)
 	wantErrUnexpectedPage(t, err)
@@ -149,8 +233,20 @@ func TestParseGS105PEPortStatusRejectsShortRow(t *testing.T) {
 }
 
 func TestParseGS105PEPortStatusRejectsUnparseablePortNumber(t *testing.T) {
-	html := `<table><tr class="portID"><td></td><td>NaN</td><td>Up</td><td>Auto</td><td>100M</td></tr></table>`
+	html := `<table><tr class="portID"><td></td><td>NaN</td><td>Up</td><td>Auto</td><td>100M</td><td>Disable</td><td>16349</td></tr></table>`
 	_, err := webui.ParseGS105PEPortStatus(html)
+	wantErrUnexpectedPage(t, err)
+}
+
+func TestParseGS105PERejectsAPortTwice(t *testing.T) {
+	const pvid = `<tr class="portID"><td></td><td>1</td><td>1</td></tr>`
+	_, err := webui.ParseGS105PEPVIDs(pvid + pvid)
+	wantErrUnexpectedPage(t, err)
+	stats := `<tr class="portID" name="portID"><td>1</td><td>` + strings.Repeat(`<input type="hidden" value="0">`, 6) + `</td></tr>`
+	if _, err := webui.ParseGS105PEStats(stats); err != nil {
+		t.Fatal(err)
+	}
+	_, err = webui.ParseGS105PEStats(stats + stats)
 	wantErrUnexpectedPage(t, err)
 }
 
@@ -275,4 +371,22 @@ func TestParseGS105PESysInfo(t *testing.T) {
 func TestParseGS105PESysInfoRejectsMalformedPage(t *testing.T) {
 	_, err := webui.ParseGS105PESysInfo(malformedPage)
 	wantErrUnexpectedPage(t, err)
+}
+
+// portLines is a list of ports as text, with "-" for what is nil.
+func portLines(ports []model.PortStatus) string {
+	lines := make([]string, 0, len(ports))
+	for _, p := range ports {
+		name, speed := "-", "-"
+		if p.Name != nil {
+			name = *p.Name
+		}
+		if p.SpeedMbps != nil {
+			speed = fmt.Sprint(*p.SpeedMbps)
+		}
+		on := map[bool]string{true: "on", false: "off"}[p.AdminEnabled]
+		link := map[bool]string{true: "up", false: "down"}[p.LinkUp]
+		lines = append(lines, fmt.Sprintf("%d %s %s %s %s", p.Port, name, on, link, speed))
+	}
+	return strings.Join(lines, "|")
 }

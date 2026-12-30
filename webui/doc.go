@@ -52,10 +52,11 @@
 // No model serves the switch's event log here. Package capabilities answers the
 // same question in code, for writes too.
 //
-// The gs305ep parsers have only been tested against hand-written pages in the
-// documented shape, except those for PoE. The PoE pages are another
-// project's captures of a real GS305EP, see testdata/http/ntgrrc. This package
-// was never used on one.
+// This package was never used on a gs305ep. Its PoE and login pages are another
+// project's captures of a real GS305EP, see testdata/http/ntgrrc. The port status
+// and counter pages are those of its sister GS308EP, see
+// testdata/http/py-netgear-plus. The VLAN and PVID pages are invented, and probably
+// not what a real one sends.
 //
 // # Why PoE on a Plus switch needs HTTP
 //
@@ -158,7 +159,8 @@
 //
 // What a switch answers to a request whose session has ended was measured only on
 // the gs110emx and gs728tpp. On the others the client looks for the fields of the
-// login page.
+// login page, and on the gs305ep and gs105pe also for a page that only opens
+// /login.cgi, which a GS308EP was seen to send.
 //
 // # Useless logins
 //

@@ -122,9 +122,8 @@ func For(m *model.SwitchModel, backend model.Backend, op Operation) Capability {
 		support, reason = cliSupport(m, op)
 	}
 	out := Capability{ModelKey: m.Key, Backend: backend, Operation: op, Support: support, Reason: reason}
-	if out.Supported() && poeOps[op.Name] && m.Key == "gs305ep" {
-		out.Caveat = "the GS305EP's PoE pages are known only from another project's captures of a real switch " +
-			"of unknown firmware; this library has never used them on one"
+	if out.Supported() && backend == model.BackendHTTP {
+		out.Caveat = webCaveat(m, op)
 	}
 	return out
 }

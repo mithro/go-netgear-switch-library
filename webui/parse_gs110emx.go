@@ -152,7 +152,7 @@ func ParseGS110EMXPortStatus(html string) ([]model.PortStatus, error) {
 			name = model.Ptr(c[2])
 		}
 		mode := strings.ToLower(strings.TrimSpace(c[4]))
-		if !gs110emxPhysicalModes[mode] {
+		if !plusSpeedSettings[mode] {
 			return nil, errUnexpectedPage("port_settings.html: port %d has Physical Mode %q, which the page does not offer", port, c[4])
 		}
 		out = append(out, model.PortStatus{
@@ -166,9 +166,9 @@ func ParseGS110EMXPortStatus(html string) ([]model.PortStatus, error) {
 	return out, nil
 }
 
-// gs110emxPhysicalModes is what the Physical Mode select offers in
-// gs110emx_port_settings.html, in lower case.
-var gs110emxPhysicalModes = map[string]bool{
+// plusSpeedSettings is what the port pages of the gs110emx, gs105pe and gs305ep
+// all offer as a port's speed, in lower case.
+var plusSpeedSettings = map[string]bool{
 	"auto": true, "disable": true, "10m half": true, "10m full": true, "100m half": true, "100m full": true,
 }
 

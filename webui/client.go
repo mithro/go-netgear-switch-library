@@ -485,10 +485,14 @@ func (c *HTTPClient) loginLocked(ctx context.Context) error {
 	if err := c.refuseUnusable(); err != nil {
 		return err
 	}
+	login := c.loginStandard
 	if c.spec.Scheme == LoginSchemeXMLAPI {
-		return c.loginXMLAPI(ctx)
+		login = c.loginXMLAPI
 	}
-	return c.loginStandard(ctx)
+	if err := login(ctx); err != nil {
+		return &loginError{err}
+	}
+	return nil
 }
 
 // ensureLoggedIn mirrors every Session method's own "if not self._logged_in:
@@ -867,7 +871,7 @@ func (c *HTTPClient) getPageOnce(ctx context.Context, path string) (string, erro
 		return "", err
 	}
 	lost := isLoginPage(c.spec, text)
-	if err := c.requestDone(ctx, generation, endOf(lost || isGambitBounce(text) || xmlAPISessionLost(c.spec, text), status)); err != nil {
+	if err := c.requestDone(ctx, generation, endOf(lost || redirectsToLogin(text) || xmlAPISessionLost(c.spec, text), status)); err != nil {
 		return "", fmt.Errorf("GET %s: %w", path, err)
 	}
 	if err := validateResponse(status, text, fmt.Sprintf("GET %s", path), path); err != nil {
@@ -1246,8 +1250,7 @@ func isGambitBounce(text string) bool {
 // counts too. A GS308EP answers with one, so its sister gs305ep is taken to. What
 // the gs105pe sends is not known.
 //
-// Not measured: the login pages of the M4300 and Plus models
-// (gs305ep_login.html is synthetic), and what any other switch but the GS110EMX
+// Not measured: the M4300 login page, and what any other switch but the GS110EMX
 // and GS728TPP sends for a dead session.
 func isLoginPage(spec *HTTPModelSpec, text string) bool {
 	if spec.Scheme == LoginSchemeXMLAPI {
@@ -1271,7 +1274,7 @@ var (
 	inputNameRE = regexp.MustCompile(`(?i)\b(?:name|id)=["']?([\w-]+)`)
 	// redirectRE matches a page that has nothing but a script that opens another
 	// page. A page with a body may well mention /login.cgi in its scripts.
-	redirectRE = regexp.MustCompile(`(?s)top\.location\.href = "([^"]*)";\s*</script>\s*</head>\s*<body>\s*</body>\s*</html>\s*$`)
+	redirectRE = regexp.MustCompile(`(?s)top\.location\.href\s*=\s*["']([^"']*)["']\s*;?\s*</script>\s*</head>\s*<body>\s*</body>\s*</html>\s*$`)
 )
 
 // errPostLoginPage is a POST answered with the login page. Unlike the GS110EMX's
@@ -1285,6 +1288,13 @@ func errPostLoginPage(path string, stopped error) error {
 	return err
 }
 
+// redirectsToLogin reports whether a page that was read says that it leads to the
+// login page. It decides both what validateResponse reports and whether the client
+// logs in again.
+func redirectsToLogin(text string) bool {
+	return isGambitBounce(text) || strings.Contains(strings.ToLower(text), "redirect to login")
+}
+
 // validateResponse mirrors Python _validate_response (source lines
 // 268-283): status>=400 is always an error wrapping model.ErrHTTP; a
 // non-empty path ALSO checks bodyText for a case-insensitive "redirect to
@@ -1294,12 +1304,51 @@ func errPostLoginPage(path string, stopped error) error {
 // check -- mirrors Python's path=None default.
 func validateResponse(status int, bodyText, context, path string) error {
 	if status >= 400 {
-		return errHTTP("%s returned HTTP %d", context, status)
+		return &statusError{context, status}
 	}
-	if path != "" && (isGambitBounce(bodyText) || strings.Contains(strings.ToLower(bodyText), "redirect to login")) {
+	if path != "" && redirectsToLogin(bodyText) {
 		return errHTTPAuth("session lost fetching %s", path)
 	}
 	return nil
+}
+
+// statusError is the HTTP status of an answer that is an error.
+type statusError struct {
+	request string
+	status  int
+}
+
+func (e *statusError) Error() string {
+	return fmt.Sprintf("%s returned HTTP %d: %v", e.request, e.status, model.ErrHTTP)
+}
+
+func (e *statusError) Unwrap() error { return model.ErrHTTP }
+
+// loginError marks an error of the login, for [IsPageError].
+type loginError struct{ error }
+
+func (e *loginError) Unwrap() error { return e.error }
+
+// vlanError marks an error about the VLAN that was asked for, for [IsPageError]: the
+// page was read well, and shows that the write is not possible.
+type vlanError struct{ error }
+
+func (e *vlanError) Unwrap() error { return e.error }
+
+// IsPageError reports whether err is about a page itself: the switch answered its
+// request with an HTTP error, or with a page that this library cannot interpret.
+// It is false for a failed login, a lost session and a failed connection, which say
+// nothing about the page that was asked for, and for a VLAN that a well-read page shows
+// to be missing or there already.
+func IsPageError(err error) bool {
+	var login *loginError
+	var vlan *vlanError
+
+	if errors.As(err, &login) || errors.As(err, &vlan) || errors.Is(err, model.ErrHTTPAuth) {
+		return false
+	}
+	var status *statusError
+	return errors.Is(err, model.ErrHTTPUnexpectedPage) || errors.As(err, &status)
 }
 
 // errHTTPAuth wraps model.ErrHTTPAuth with a formatted message, the

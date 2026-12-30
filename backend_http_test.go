@@ -11,12 +11,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync/atomic"
 	"testing"
 
+	"github.com/mithro/go-netgear-switch-library/capabilities"
 	"github.com/mithro/go-netgear-switch-library/model"
 	"github.com/mithro/go-netgear-switch-library/webui"
 )
@@ -523,5 +525,148 @@ func TestPrincipleOne_ExplicitHTTPRequestNeverInvokesSNMPBuilder(t *testing.T) {
 	}
 	if snmpBuilt {
 		t.Fatal("readVia(requested=HTTP) invoked the SNMP builder -- an explicit backend=HTTP request must NEVER fall back to (or even touch) another backend, even one the model declares and that would have happily served the op")
+	}
+}
+
+func TestLazyHTTPSessionHidesSecrets(t *testing.T) {
+	l := newLazyHTTPSession(func() (webui.Session, error) {
+		return webui.NewHTTPClient("192.0.2.1", "hunter2", webui.HTTPSpecs["gs305ep"]), nil
+	})
+	const text = "you sent hunter2"
+	if got := l.HideSecrets(text); got != text {
+		t.Errorf("without a session: %q", got)
+	}
+	if _, err := l.resolve(); err != nil {
+		t.Fatal(err)
+	}
+	if got := l.HideSecrets(text+" and 4711", "4711"); got != "you sent [hidden] and [hidden]" {
+		t.Errorf("got %q", got)
+	}
+}
+
+// An error about a page that is not known from a capture of the model says so, and
+// that NSDP may serve instead. One about the login or the connection does not.
+func TestHTTPErrorsSayWhatThePageRestsOn(t *testing.T) {
+	ctx := context.Background()
+	calls := map[string]func(*Switch) error{
+		"get_ports":           func(sw *Switch) error { _, err := sw.GetPorts(ctx); return err },
+		"get_stats":           func(sw *Switch) error { _, err := sw.GetStats(ctx); return err },
+		"get_vlans":           func(sw *Switch) error { _, err := sw.GetVLANs(ctx); return err },
+		"get_pvids":           func(sw *Switch) error { _, err := sw.GetPVIDs(ctx); return err },
+		"get_poe":             func(sw *Switch) error { _, err := sw.GetPoE(ctx); return err },
+		"set_poe":             func(sw *Switch) error { return sw.SetPoE(ctx, 1, false, Write{}) },
+		"cycle_poe":           func(sw *Switch) error { return sw.CyclePoE(ctx, 1, Write{}) },
+		"clear_poe_fault":     func(sw *Switch) error { return sw.ClearPoEFault(ctx, 1, Write{}) },
+		"set_pvid":            func(sw *Switch) error { return sw.SetPVID(ctx, 1, 1, Write{}) },
+		"set_vlan_membership": func(sw *Switch) error { return sw.SetVlanMembership(ctx, 1, 1, VlanTagged, Write{}) },
+		"create_vlan":         func(sw *Switch) error { return sw.CreateVlan(ctx, 5, "x", Write{}) },
+		"delete_vlan":         func(sw *Switch) error { return sw.DeleteVlan(ctx, 5, Write{}) },
+	}
+	status := func(code int) http.HandlerFunc {
+		return func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(code) }
+	}
+	text := func(s string) http.HandlerFunc {
+		return func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, s) }
+	}
+	drop := func(http.ResponseWriter, *http.Request) { panic(http.ErrAbortHandler) }
+	short := func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Length", "1000")
+		_, _ = io.WriteString(w, "<html>")
+	}
+	login := func(w http.ResponseWriter, _ *http.Request) {
+		http.SetCookie(w, &http.Cookie{Name: "SID", Value: "x"})
+		_, _ = io.WriteString(w, `<input id="rand" value="1">`)
+	}
+	const nsdp = "the backend nsdp has this operation too"
+	for name, c := range map[string]struct {
+		login, page http.HandlerFunc
+		hint        bool
+	}{
+		"another page":       {login, text("<html>another page</html>"), true},
+		"no such page":       {login, status(http.StatusNotFound), true},
+		"page fails":         {login, status(http.StatusInternalServerError), true},
+		"page dropped":       {login, drop, false},
+		"page cut":           {login, short, false},
+		"session gone":       {login, text(`<input name="rand"><input name="password">`), false},
+		"no login page":      {status(http.StatusNotFound), text(""), false},
+		"login fails":        {status(http.StatusInternalServerError), text(""), false},
+		"login without rand": {text("<html></html>"), text(""), false},
+		"login refused":      {text(`<input id="rand" value="1">`), text(""), false},
+		"login dropped":      {drop, text(""), false},
+		"login page cut":     {short, text(""), false},
+	} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/login.cgi" {
+				c.login(w, r)
+				return
+			}
+			c.page(w, r)
+		}))
+		sw := func(key string) *Switch {
+			m, err := model.GetModel(key)
+			if err != nil {
+				t.Fatal(err)
+			}
+			sw, err := New(m, srv.Listener.Addr().String(), WithHTTPPassword("password"), WithBackend(model.BackendHTTP))
+			if err != nil {
+				t.Fatal(err)
+			}
+			return sw
+		}
+		for op, call := range calls {
+			known, err := capabilities.ForKey("gs305ep", model.BackendHTTP, op)
+			if err != nil || known.Caveat == "" {
+				t.Fatalf("%s: caveat %q, %v", op, known.Caveat, err)
+			}
+			err = call(sw("gs305ep"))
+			if !errors.Is(err, model.ErrHTTP) || strings.Contains(err.Error(), known.Caveat) != c.hint ||
+				strings.Contains(err.Error(), nsdp) != (c.hint && !strings.Contains(op, "poe")) {
+				t.Errorf("%s, %s: %v", name, op, err)
+			}
+			// The pages of a GS105PE are captures of this project.
+			if err := call(sw("gs105pe")); err == nil || strings.Contains(err.Error(), nsdp) {
+				t.Errorf("%s, %s on a gs105pe: %v", name, op, err)
+			}
+		}
+		cancelled, cancel := context.WithCancel(ctx)
+		cancel()
+		if _, err := sw("gs305ep").GetPorts(cancelled); !errors.Is(err, context.Canceled) || strings.Contains(err.Error(), nsdp) {
+			t.Errorf("%s, cancelled: %v", name, err)
+		}
+		srv.Close()
+	}
+}
+
+// A wrapper that lost force would let a write through to a protected port.
+func TestHTTPWritesKeepPortProtection(t *testing.T) {
+	ctx := context.Background()
+	requests := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		requests++
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	defer srv.Close()
+	m, err := model.GetModel("gs305ep")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sw, err := New(m, srv.Listener.Addr().String(), WithHTTPPassword("password"), WithBackend(model.BackendHTTP), WithProtectedPorts(1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for op, call := range map[string]func(Write) error{
+		"set_poe off":         func(o Write) error { return sw.SetPoE(ctx, 1, false, o) },
+		"cycle_poe":           func(o Write) error { return sw.CyclePoE(ctx, 1, o) },
+		"clear_poe_fault":     func(o Write) error { return sw.ClearPoEFault(ctx, 1, o) },
+		"set_pvid":            func(o Write) error { return sw.SetPVID(ctx, 1, 1, o) },
+		"set_vlan_membership": func(o Write) error { return sw.SetVlanMembership(ctx, 1, 1, VlanTagged, o) },
+	} {
+		requests = 0
+		if err := call(Write{}); !errors.Is(err, model.ErrProtectedPort) || requests != 0 {
+			t.Errorf("%s without force: %v after %d requests", op, err, requests)
+		}
+		if err := call(Write{Force: true}); errors.Is(err, model.ErrProtectedPort) || requests == 0 {
+			t.Errorf("%s with force: %v after %d requests", op, err, requests)
+		}
 	}
 }
