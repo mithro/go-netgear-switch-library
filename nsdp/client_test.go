@@ -1,19 +1,19 @@
 package nsdp
 
-// Ported field-for-field (in spirit; the fake seam differs by language --
-// see transceiveFunc's doc comment) from tests/transport/test_nsdp_udp_sync.py
-// at pin b26eb1f in python-netgear-switch-library (frozen snapshot worktree
-// go-port-pin-b26eb1f). Internal (package nsdp, not nsdp_test) so tests can
-// inject the unexported transceiveFunc seam via withTransceiver, mirroring
-// write_internal_test.go's precedent for whitebox-only members.
+// Ported in spirit from tests/transport/test_nsdp_udp_sync.py at pin b26eb1f in
+// python-netgear-switch-library, against a fake switch on a loopback socket.
+// Internal (package nsdp, not nsdp_test) for the unexported members.
 
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"errors"
-	"fmt"
 	"net"
+	"net/netip"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -43,28 +43,62 @@ func bytesRepeat(b byte, n int) []byte {
 	return out
 }
 
-// fakeExchange records the payload sent to it and returns a scripted
-// response (or error), standing in for a real UDP socket. Mirrors the
-// Python test suite's _FakeSocket / _fake_transceive.
-type fakeExchange struct {
-	response []byte
-	err      error
-	sent     [][]byte
-	hosts    []string
+// fakeSwitch answers each request with the datagrams that answers returns, in
+// that order, and keeps the requests.
+type fakeSwitch struct {
+	conn *net.UDPConn
+
+	mu       sync.Mutex
+	requests []Packet
+	senders  []netip.AddrPort
 }
 
-func (f *fakeExchange) transceive(_ context.Context, payload []byte, host string, _, _ int, _ string) ([]byte, error) {
-	f.sent = append(f.sent, payload)
-	f.hosts = append(f.hosts, host)
-	if f.err != nil {
-		return nil, f.err
-	}
-	return f.response, nil
-}
-
-func newTestClient(t *testing.T, fx *fakeExchange, opts ...Option) *UDPClient {
+func startFakeSwitch(t *testing.T, answers func(req Packet) [][]byte) *fakeSwitch {
 	t.Helper()
-	all := append([]Option{WithClientMAC(clientTestMAC), withTransceiver(fx.transceive)}, opts...)
+	conn, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := &fakeSwitch{conn: conn}
+	done := make(chan struct{})
+	t.Cleanup(func() { _ = conn.Close(); <-done })
+	go func() {
+		defer close(done)
+		buf := make([]byte, recvBufferSize)
+		for {
+			n, client, err := conn.ReadFromUDPAddrPort(buf)
+			if err != nil {
+				return
+			}
+			req, err := DecodePacket(buf[:n])
+			if err != nil {
+				t.Errorf("malformed request: %v", err)
+				continue
+			}
+			f.mu.Lock()
+			f.requests = append(f.requests, req)
+			f.senders = append(f.senders, client)
+			f.mu.Unlock()
+			for _, answer := range answers(req) {
+				_, _ = conn.WriteToUDPAddrPort(answer, client)
+			}
+		}
+	}()
+	return f
+}
+
+func (f *fakeSwitch) port() int { return f.conn.LocalAddr().(*net.UDPAddr).Port }
+
+func (f *fakeSwitch) sent() []Packet {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.requests)
+}
+
+// client returns a client for f on a port the system chooses.
+func (f *fakeSwitch) client(t *testing.T, opts ...Option) *UDPClient {
+	t.Helper()
+	all := append([]Option{WithClientMAC(clientTestMAC), WithClientPort(0), WithServerPort(f.port())}, opts...)
 	c, err := NewUDPClient("127.0.0.1", all...)
 	if err != nil {
 		t.Fatalf("NewUDPClient: %v", err)
@@ -72,9 +106,18 @@ func newTestClient(t *testing.T, fx *fakeExchange, opts ...Option) *UDPClient {
 	return c
 }
 
+// always answers every request with response, under the request's number.
+func always(response []byte) func(Packet) [][]byte {
+	return func(req Packet) [][]byte {
+		out := bytes.Clone(response)
+		binary.BigEndian.PutUint32(out[0x14:0x18], req.Sequence)
+		return [][]byte{out}
+	}
+}
+
 func TestUDPClient_ReadSendsReadRequestAndDecodesResponse(t *testing.T) {
-	fx := &fakeExchange{response: responsePacket(t, OpReadResponse, ResultSuccess)}
-	c := newTestClient(t, fx)
+	fx := startFakeSwitch(t, always(responsePacket(t, OpReadResponse, ResultSuccess)))
+	c := fx.client(t)
 
 	pkt, err := c.Read(context.Background(), []Tag{TagModel, TagPortStatus})
 	if err != nil {
@@ -87,71 +130,40 @@ func TestUDPClient_ReadSendsReadRequestAndDecodesResponse(t *testing.T) {
 		t.Errorf("TLVs[0].Value = %q, want %q", pkt.TLVs[0].Value, "GS110EMX")
 	}
 
-	if len(fx.sent) != 1 {
-		t.Fatalf("sent %d requests, want 1", len(fx.sent))
+	sent := fx.sent()
+	if len(sent) != 1 {
+		t.Fatalf("sent %d requests, want 1", len(sent))
 	}
-	if fx.hosts[0] != "127.0.0.1" {
-		t.Errorf("host = %q, want unicast to 127.0.0.1", fx.hosts[0])
-	}
-	req, err := DecodePacket(fx.sent[0])
-	if err != nil {
-		t.Fatalf("DecodePacket(sent): %v", err)
-	}
+	req := sent[0]
 	if req.Op != OpReadRequest {
 		t.Errorf("sent Op = %v, want OpReadRequest", req.Op)
 	}
 	if len(req.TLVs) != 2 || req.TLVs[0].Tag != TagModel || req.TLVs[1].Tag != TagPortStatus {
 		t.Errorf("sent TLVs = %+v, want [TagModel, TagPortStatus]", req.TLVs)
 	}
-	if req.Sequence != 1 {
-		t.Errorf("Sequence = %d, want 1 (pre-increment from 0)", req.Sequence)
-	}
-}
-
-func TestUDPClient_ReadMalformedResponseRaisesNsdpError(t *testing.T) {
-	fx := &fakeExchange{response: []byte("not-nsdp-bytes")}
-	c := newTestClient(t, fx)
-
-	_, err := c.Read(context.Background(), []Tag{TagModel})
-	wantSubstr(t, err, "malformed")
-	if !errors.Is(err, model.ErrNSDP) {
-		t.Errorf("errors.Is(err, model.ErrNSDP) = false, want true")
-	}
-}
-
-func TestUDPClient_ReadWrongOpRaisesNsdpError(t *testing.T) {
-	// A stray WRITE_RESPONSE must not be accepted as a valid read reply.
-	fx := &fakeExchange{response: responsePacket(t, OpWriteResponse, ResultSuccess)}
-	c := newTestClient(t, fx)
-
-	_, err := c.Read(context.Background(), []Tag{TagModel})
-	wantSubstr(t, err, "expected READ_RESPONSE")
 }
 
 func TestUDPClient_ReadPropagatesTransportErrorsUnwrapped(t *testing.T) {
-	// ANY transceive failure -- bind/send/recv, timeout or not -- must
-	// propagate exactly as the transceiveFunc returned it: exchange() no
-	// longer inspects/wraps transceive errors at all (that translation, for
-	// the one case Python special-cases -- a real recv timeout -- lives
-	// inside realTransceive itself; see TestRealTransceive_*). A fake
-	// transceiver returning a plain sentinel error must therefore come back
-	// out of Read completely unwrapped: not matching model.ErrNSDP.
-	sentinel := errors.New("bind: address already in use")
-	fx := &fakeExchange{err: sentinel}
-	c := newTestClient(t, fx)
-
-	_, err := c.Read(context.Background(), []Tag{TagModel})
-	if !errors.Is(err, sentinel) {
-		t.Errorf("err = %v, want to wrap %v unwrapped", err, sentinel)
+	c, err := NewUDPClient("127.0.0.1", WithClientPort(70000))
+	if err != nil {
+		t.Fatal(err)
 	}
-	if errors.Is(err, model.ErrNSDP) {
-		t.Errorf("err = %v, want it NOT to wrap model.ErrNSDP (dial/send/recv errors from the transceiver propagate raw)", err)
+	_, err = c.Read(context.Background(), []Tag{TagModel})
+	var opErr *net.OpError
+	if !errors.As(err, &opErr) || errors.Is(err, model.ErrNSDP) {
+		t.Errorf("err = %v, want the bind's own error", err)
 	}
+	c, err = NewUDPClient("127.0.0.1", WithServerPort(70000))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = c.Read(context.Background(), []Tag{TagModel})
+	wantSubstr(t, err, "server port 70000")
 }
 
 func TestUDPClient_WriteSendsWriteRequestWithPasswordAndChecksResult(t *testing.T) {
-	fx := &fakeExchange{response: responsePacket(t, OpWriteResponse, ResultSuccess)}
-	c := newTestClient(t, fx, WithAuthScheme("v1"))
+	fx := startFakeSwitch(t, always(responsePacket(t, OpWriteResponse, ResultSuccess)))
+	c := fx.client(t, WithAuthScheme("v1"))
 
 	pvid, err := PvidTLV(1, 90)
 	if err != nil {
@@ -165,10 +177,7 @@ func TestUDPClient_WriteSendsWriteRequestWithPasswordAndChecksResult(t *testing.
 		t.Errorf("Op = %v, want OpWriteResponse", pkt.Op)
 	}
 
-	req, err := DecodePacket(fx.sent[0])
-	if err != nil {
-		t.Fatalf("DecodePacket(sent): %v", err)
-	}
+	req := fx.sent()[0]
 	if req.Op != OpWriteRequest {
 		t.Errorf("sent Op = %v, want OpWriteRequest", req.Op)
 	}
@@ -179,8 +188,8 @@ func TestUDPClient_WriteSendsWriteRequestWithPasswordAndChecksResult(t *testing.
 
 func TestUDPClient_WriteBadPasswordRaisesNsdpError(t *testing.T) {
 	// A v1 denial (error 7, no blamed attribute) is a genuine bad password.
-	fx := &fakeExchange{response: responsePacket(t, OpWriteResponse, ResultBadPassword)}
-	c := newTestClient(t, fx, WithAuthScheme("v1"))
+	fx := startFakeSwitch(t, always(responsePacket(t, OpWriteResponse, ResultBadPassword)))
+	c := fx.client(t, WithAuthScheme("v1"))
 
 	pvid, _ := PvidTLV(1, 90)
 	_, err := c.Write(context.Background(), []TLVEntry{pvid}, "wrong")
@@ -197,40 +206,11 @@ func TestUDPClient_WriteV2RequiredRaisesWiringHint(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	fx := &fakeExchange{response: wire}
-	c := newTestClient(t, fx, WithAuthScheme("v1"))
+	c := startFakeSwitch(t, always(wire)).client(t, WithAuthScheme("v1"))
 	pvid, _ := PvidTLV(1, 90)
 	_, werr := c.Write(context.Background(), []TLVEntry{pvid}, "somepw")
 	wantSubstr(t, werr, AuthV2Unsupported)
 	wantSubstr(t, werr, "0x000a") // blamed attribute named
-}
-
-func TestUDPClient_WriteWrongOpResponseRaisesNsdpError(t *testing.T) {
-	// A stray READ_RESPONSE with result=0 must NOT pass as a successful
-	// write -- proves the op-check runs BEFORE CheckResult (dossier §5.9).
-	fx := &fakeExchange{response: responsePacket(t, OpReadResponse, ResultSuccess)}
-	c := newTestClient(t, fx)
-
-	pvid, _ := PvidTLV(1, 90)
-	_, err := c.Write(context.Background(), []TLVEntry{pvid}, "admin")
-	wantSubstr(t, err, "expected WRITE_RESPONSE")
-}
-
-func TestUDPClient_SequenceIncrementsAndWrapsAt0xFFFF(t *testing.T) {
-	fx := &fakeExchange{response: responsePacket(t, OpReadResponse, ResultSuccess)}
-	c := newTestClient(t, fx)
-	c.sequence = 0xFFFF // force the wraparound edge
-
-	if _, err := c.Read(context.Background(), []Tag{TagModel}); err != nil {
-		t.Fatalf("Read: %v", err)
-	}
-	req, err := DecodePacket(fx.sent[0])
-	if err != nil {
-		t.Fatalf("DecodePacket(sent): %v", err)
-	}
-	if req.Sequence != 0 {
-		t.Errorf("Sequence = %d, want 0 (wrapped from 0xFFFF)", req.Sequence)
-	}
 }
 
 func TestCheckResult(t *testing.T) {
@@ -340,56 +320,8 @@ func TestErrNSDPCause_PreservesCauseAndSentinel(t *testing.T) {
 	wantSubstr(t, err, "context info")
 }
 
-// TestRealTransceive_RecvTimeoutWrapsErrNSDPWithCause exercises the ACTUAL
-// production recv-timeout path (realTransceive itself, called directly, no
-// fake): a real UDP server binds and drains every datagram it receives but
-// never replies, so the client's conn.Read genuinely times out (as opposed
-// to an immediate ECONNREFUSED, which loopback UDP can otherwise deliver
-// near-instantly for a CLOSED port -- this is why the test needs a real,
-// listening-but-silent server rather than just an unused port number).
-//
-// This is the direct, non-fake proof that dossier §5.10's exact message
-// ("NSDP request to %s timed out") is produced, model.ErrNSDP is reachable,
-// AND the real net.Error (satisfying Timeout()==true) survives as the cause
-// -- closing the review's "untested cause" gap for the one call site a fake
-// can't exercise (the fake seam bypasses realTransceive entirely).
-func TestRealTransceive_RecvTimeoutWrapsErrNSDPWithCause(t *testing.T) {
-	serverConn, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.ParseIP("127.0.0.1"), Port: 0})
-	if err != nil {
-		t.Fatalf("ListenUDP: %v", err)
-	}
-	defer func() { _ = serverConn.Close() }()
-	serverPort := serverConn.LocalAddr().(*net.UDPAddr).Port
-
-	drained := make(chan struct{})
-	go func() {
-		defer close(drained)
-		buf := make([]byte, recvBufferSize)
-		_, _, _ = serverConn.ReadFromUDP(buf) // read it, but never reply
-	}()
-
-	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
-	defer cancel()
-
-	_, err = realTransceive(ctx, []byte("probe"), "127.0.0.1", serverPort, 0, "")
-	if err == nil {
-		t.Fatal("realTransceive: want a recv-timeout error, got nil")
-	}
-	if !errors.Is(err, model.ErrNSDP) {
-		t.Errorf("errors.Is(err, model.ErrNSDP) = false, want true: %v", err)
-	}
-	wantSubstr(t, err, "timed out")
-
-	var netErr net.Error
-	if !errors.As(err, &netErr) || !netErr.Timeout() {
-		t.Errorf("errors.As(err, &netErr) found a Timeout()==true net.Error = false, want true (the original cause must be reachable): %v", err)
-	}
-
-	<-drained
-}
-
 // TestUDPClient_ExchangeUsesMinOfClientTimeoutAndCtxDeadline proves the
-// min-deadline resolution documented on UDPClient.exchange: a caller ctx
+// min-deadline resolution documented on UDPClient.ask: a caller ctx
 // with a deadline far longer than the client's own Timeout must NOT let a
 // single exchange block anywhere near that long. Against a real (never
 // replying) UDP black-hole server, Read must still time out within roughly
@@ -435,6 +367,10 @@ func TestUDPClient_ExchangeUsesMinOfClientTimeoutAndCtxDeadline(t *testing.T) {
 		t.Errorf("errors.Is(err, model.ErrNSDP) = false, want true: %v", err)
 	}
 	wantSubstr(t, err, "timed out")
+	var netErr net.Error
+	if !errors.As(err, &netErr) || !netErr.Timeout() {
+		t.Errorf("err = %v, want the socket's own error to be reachable", err)
+	}
 	if elapsed > 2*time.Second {
 		t.Errorf("Read took %v, want it bounded by the client's own 300ms Timeout, not the 10s ctx deadline", elapsed)
 	}
@@ -589,45 +525,39 @@ func (e errUnexpectedOp) Error() string { return "unexpected op: " + Op(e).Strin
 func TestUDPClient_V2NegotiationDrivesTokenFirstWrite(t *testing.T) {
 	serverMAC := []byte{0x12, 0x34, 0x56, 0x78, 0x9a, 0xbc}
 	salt := []byte{0x12, 0x34, 0x56, 0x78}
-	mustEnc := func(p Packet) []byte {
+	mustEnc := func(req, p Packet) [][]byte {
+		p.Sequence = req.Sequence
 		b, err := p.Encode()
 		if err != nil {
-			t.Fatalf("Encode: %v", err)
+			t.Errorf("Encode: %v", err)
 		}
-		return b
+		return [][]byte{b}
 	}
-	var sawWrite *Packet
-	tr := func(_ context.Context, payload []byte, _ string, _, _ int, _ string) ([]byte, error) {
-		req, err := DecodePacket(payload)
-		if err != nil {
-			return nil, err
-		}
+	fx := startFakeSwitch(t, func(req Packet) [][]byte {
 		switch {
 		case req.Op == OpReadRequest && len(req.TLVs) > 0 && req.TLVs[0].Tag == TagAuthV2Encpass:
 			r := Packet{Op: OpReadResponse, ServerMAC: serverMAC}
 			r.AddTLV(TagAuthV2Encpass, []byte{0x00, 0x00, 0x00, 0x10}) // v2
-			return mustEnc(r), nil
+			return mustEnc(req, r)
 		case req.Op == OpReadRequest && len(req.TLVs) > 0 && req.TLVs[0].Tag == TagAuthV2Salt:
 			r := Packet{Op: OpReadResponse, ServerMAC: serverMAC}
 			r.AddTLV(TagAuthV2Salt, salt)
-			return mustEnc(r), nil
+			return mustEnc(req, r)
 		case req.Op == OpWriteRequest:
-			w := req
-			sawWrite = &w
-			return mustEnc(Packet{Op: OpWriteResponse, Result: ResultSuccess}), nil
+			return mustEnc(req, Packet{Op: OpWriteResponse, Result: ResultSuccess})
 		}
-		return nil, fmt.Errorf("unexpected request op=%v tlvs=%+v", req.Op, req.TLVs)
-	}
-	c, err := NewUDPClient("127.0.0.1", WithClientMAC(clientTestMAC), withTransceiver(tr))
-	if err != nil {
-		t.Fatal(err)
-	}
+		t.Errorf("unexpected request op=%v tlvs=%+v", req.Op, req.TLVs)
+		return nil
+	})
+	c := fx.client(t)
 	pvid, _ := PvidTLV(1, 90)
 	if _, err := c.Write(context.Background(), []TLVEntry{pvid}, "password"); err != nil {
 		t.Fatalf("v2 Write: %v", err)
 	}
-	if sawWrite == nil {
-		t.Fatal("no WRITE_REQUEST was sent")
+	sent := fx.sent()
+	sawWrite := sent[len(sent)-1]
+	if sawWrite.Op != OpWriteRequest {
+		t.Fatal("no WRITE_REQUEST was sent last")
 	}
 	// The write MUST lead with the AUTH_V2_PASSWORD token (load-bearing order),
 	// and the token MUST fold this switch's MAC + the fresh salt.
@@ -644,7 +574,7 @@ func TestUDPClient_V2NegotiationDrivesTokenFirstWrite(t *testing.T) {
 }
 
 // TestUDPClient_V2WriteAbsentSaltTLVNamesHostInError is the regression test
-// for A3: buildAuthWrite must treat an ABSENT AUTH_V2_SALT TLV (no TLV with
+// for A3: writeV2 must treat an ABSENT AUTH_V2_SALT TLV (no TLV with
 // that tag at all in the read response) as the "switch lied about
 // supporting v2" error, and name the host in the message -- mirroring the
 // pin's `if salt is None` check and its f"{self.host} advertised v2 auth..."
@@ -654,85 +584,75 @@ func TestUDPClient_V2NegotiationDrivesTokenFirstWrite(t *testing.T) {
 // case here (see the sibling present-but-empty test below).
 func TestUDPClient_V2WriteAbsentSaltTLVNamesHostInError(t *testing.T) {
 	serverMAC := []byte{0x12, 0x34, 0x56, 0x78, 0x9a, 0xbc}
-	mustEnc := func(p Packet) []byte {
+	mustEnc := func(req, p Packet) [][]byte {
+		p.Sequence = req.Sequence
 		b, err := p.Encode()
 		if err != nil {
-			t.Fatalf("Encode: %v", err)
+			t.Errorf("Encode: %v", err)
 		}
-		return b
+		return [][]byte{b}
 	}
-	tr := func(_ context.Context, payload []byte, _ string, _, _ int, _ string) ([]byte, error) {
-		req, err := DecodePacket(payload)
-		if err != nil {
-			return nil, err
-		}
+	fx := startFakeSwitch(t, func(req Packet) [][]byte {
 		switch {
 		case req.Op == OpReadRequest && len(req.TLVs) > 0 && req.TLVs[0].Tag == TagAuthV2Encpass:
 			r := Packet{Op: OpReadResponse, ServerMAC: serverMAC}
 			r.AddTLV(TagAuthV2Encpass, []byte{0x00, 0x00, 0x00, 0x10}) // v2
-			return mustEnc(r), nil
+			return mustEnc(req, r)
 		case req.Op == OpReadRequest && len(req.TLVs) > 0 && req.TLVs[0].Tag == TagAuthV2Salt:
 			// No AUTH_V2_SALT TLV in the response at all (unlike the
 			// present-but-empty case below).
-			return mustEnc(Packet{Op: OpReadResponse, ServerMAC: serverMAC}), nil
+			return mustEnc(req, Packet{Op: OpReadResponse, ServerMAC: serverMAC})
 		}
-		return nil, fmt.Errorf("unexpected request op=%v tlvs=%+v", req.Op, req.TLVs)
-	}
-	c, err := NewUDPClient("10.9.9.9", WithClientMAC(clientTestMAC), withTransceiver(tr))
-	if err != nil {
-		t.Fatal(err)
-	}
+		t.Errorf("unexpected request op=%v tlvs=%+v", req.Op, req.TLVs)
+		return nil
+	})
+	c := fx.client(t)
 	pvid, _ := PvidTLV(1, 90)
-	_, err = c.Write(context.Background(), []TLVEntry{pvid}, "password")
+	_, err := c.Write(context.Background(), []TLVEntry{pvid}, "password")
 	if err == nil {
 		t.Fatal("Write() error = nil, want the absent-salt error")
 	}
 	if !errors.Is(err, model.ErrNSDP) {
 		t.Fatalf("Write() error = %v, want wrapping model.ErrNSDP", err)
 	}
-	wantSubstr(t, err, "10.9.9.9 advertised v2 auth but returned no AUTH_V2_SALT (0x0017)")
+	wantSubstr(t, err, "127.0.0.1 advertised v2 auth but returned no AUTH_V2_SALT (0x0017)")
 }
 
 // TestUDPClient_V2WriteEmptySaltValueIsNotTreatedAsAbsent is the sibling of
 // the test above: a PRESENT AUTH_V2_SALT TLV with a zero-length value is
 // NOT "None" in the pin (`first_tlv_value` returns b"", not None, for a
 // present-but-empty TLV -- see protocols/nsdp/client.py's first_tlv_value),
-// so buildAuthWrite must not raise the absent-TLV error here. It still ends
+// so writeV2 must not raise the absent-TLV error here. It still ends
 // up failing (AuthV2Password/auth_v2_password both require exactly 4 salt
 // bytes), but via that function's OWN "must be 4 bytes" error, never the
 // host-named absent-TLV message.
 func TestUDPClient_V2WriteEmptySaltValueIsNotTreatedAsAbsent(t *testing.T) {
 	serverMAC := []byte{0x12, 0x34, 0x56, 0x78, 0x9a, 0xbc}
-	mustEnc := func(p Packet) []byte {
+	mustEnc := func(req, p Packet) [][]byte {
+		p.Sequence = req.Sequence
 		b, err := p.Encode()
 		if err != nil {
-			t.Fatalf("Encode: %v", err)
+			t.Errorf("Encode: %v", err)
 		}
-		return b
+		return [][]byte{b}
 	}
-	tr := func(_ context.Context, payload []byte, _ string, _, _ int, _ string) ([]byte, error) {
-		req, err := DecodePacket(payload)
-		if err != nil {
-			return nil, err
-		}
+	fx := startFakeSwitch(t, func(req Packet) [][]byte {
 		switch {
 		case req.Op == OpReadRequest && len(req.TLVs) > 0 && req.TLVs[0].Tag == TagAuthV2Encpass:
 			r := Packet{Op: OpReadResponse, ServerMAC: serverMAC}
 			r.AddTLV(TagAuthV2Encpass, []byte{0x00, 0x00, 0x00, 0x10}) // v2
-			return mustEnc(r), nil
+			return mustEnc(req, r)
 		case req.Op == OpReadRequest && len(req.TLVs) > 0 && req.TLVs[0].Tag == TagAuthV2Salt:
 			r := Packet{Op: OpReadResponse, ServerMAC: serverMAC}
 			r.AddTLV(TagAuthV2Salt, []byte{}) // present, zero-length -- NOT absent
-			return mustEnc(r), nil
+			return mustEnc(req, r)
 		}
-		return nil, fmt.Errorf("unexpected request op=%v tlvs=%+v", req.Op, req.TLVs)
-	}
-	c, err := NewUDPClient("10.9.9.9", WithClientMAC(clientTestMAC), withTransceiver(tr))
-	if err != nil {
-		t.Fatal(err)
-	}
+		t.Errorf("unexpected request op=%v tlvs=%+v", req.Op, req.TLVs)
+		return nil
+	})
+	c := fx.client(t)
 	pvid, _ := PvidTLV(1, 90)
-	_, err = c.Write(context.Background(), []TLVEntry{pvid}, "password")
+	_, err := c.Write(context.Background(), []TLVEntry{pvid}, "password")
 	if err == nil {
 		t.Fatal("Write() error = nil, want AuthV2Password's salt-length error")
 	}

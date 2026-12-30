@@ -23,6 +23,7 @@ import (
 	"net"
 	"strconv"
 	"sync"
+	"time"
 
 	"github.com/mithro/go-netgear-switch-library/nsdp"
 )
@@ -56,9 +57,11 @@ type NsdpFace struct {
 	host  string
 	port  int // 0 (the default) asks the OS for an ephemeral port; see SetPort.
 
-	mu   sync.Mutex
-	conn *net.UDPConn
-	wg   sync.WaitGroup
+	mu      sync.Mutex
+	conn    *net.UDPConn
+	stopped chan struct{} // closed by Stop
+	replies func(request, reply nsdp.Packet) []NsdpReply
+	wg      sync.WaitGroup
 
 	// saltMu guards the v2 auth challenge: saltCounter drives a deterministic
 	// rotation (reproducible, no wall-clock/RNG, yet "rotates on every read"
@@ -121,6 +124,29 @@ func (f *NsdpFace) SetPort(port int) {
 	f.port = port
 }
 
+// NsdpReply is one datagram that [NsdpFace.SetReplies] makes the face send.
+type NsdpReply struct {
+	// Packet is what to send.
+	Packet nsdp.Packet
+	// After is how long to wait first. Later requests are served meanwhile, so
+	// replies can overtake each other.
+	After time.Duration
+}
+
+// SetReplies makes the face answer badly, to test a client. For each request it
+// would answer, it calls fn with the request and its proper reply, and sends what
+// fn returns instead, in that order. So fn can answer late, twice, not at all,
+// with a changed Sequence, or with a reply it kept from an earlier request. The
+// request takes effect on the state in any case.
+//
+// fn is called from one goroutine at a time. nil, the default, sends the proper
+// reply.
+func (f *NsdpFace) SetReplies(fn func(request, reply nsdp.Packet) []NsdpReply) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.replies = fn
+}
+
 // Start begins listening and returns the port. Calling it again without a Stop
 // is an error.
 func (f *NsdpFace) Start() (port int, err error) {
@@ -141,9 +167,10 @@ func (f *NsdpFace) Start() (port int, err error) {
 		return 0, fmt.Errorf("virtual: NsdpFace.Start: listen udp on %s: %w", f.host, err)
 	}
 	f.conn = conn
+	f.stopped = make(chan struct{})
 
 	f.wg.Add(1)
-	go f.serve(conn)
+	go f.serve(conn, f.stopped)
 
 	udpAddr, ok := conn.LocalAddr().(*net.UDPAddr)
 	if !ok {
@@ -154,12 +181,16 @@ func (f *NsdpFace) Start() (port int, err error) {
 	return udpAddr.Port, nil
 }
 
-// Stop closes the socket and waits for the serving goroutine. It does nothing
-// if the face is not running.
+// Stop closes the socket and waits for the serving goroutine. Replies that
+// [NsdpFace.SetReplies] still holds back are not sent. It does nothing if the
+// face is not running.
 func (f *NsdpFace) Stop() error {
 	f.mu.Lock()
 	conn := f.conn
 	f.conn = nil
+	if conn != nil {
+		close(f.stopped)
+	}
 	f.mu.Unlock()
 
 	if conn == nil {
@@ -178,7 +209,7 @@ func (f *NsdpFace) Stop() error {
 // silently dropped -- no response at all, matching real hardware's
 // silent-drop behavior for anything it can't parse (D-NSDP §7.2). Exits
 // when conn is closed (Stop, or any other read error).
-func (f *NsdpFace) serve(conn *net.UDPConn) {
+func (f *NsdpFace) serve(conn *net.UDPConn, stopped <-chan struct{}) {
 	defer f.wg.Done()
 	buf := make([]byte, 65535)
 	for {
@@ -200,11 +231,34 @@ func (f *NsdpFace) serve(conn *net.UDPConn) {
 			continue // unrecognized op: no response, matching real hardware
 		}
 
-		out, err := resp.Encode()
-		if err != nil {
+		f.mu.Lock()
+		replies := f.replies
+		f.mu.Unlock()
+		if replies == nil {
+			sendNSDP(conn, raddr, *resp)
 			continue
 		}
-		_, _ = conn.WriteToUDP(out, raddr)
+		for _, r := range replies(req, *resp) {
+			if r.After <= 0 {
+				sendNSDP(conn, raddr, r.Packet)
+				continue
+			}
+			f.wg.Add(1)
+			go func() {
+				defer f.wg.Done()
+				select {
+				case <-time.After(r.After):
+					sendNSDP(conn, raddr, r.Packet)
+				case <-stopped:
+				}
+			}()
+		}
+	}
+}
+
+func sendNSDP(conn *net.UDPConn, to *net.UDPAddr, p nsdp.Packet) {
+	if out, err := p.Encode(); err == nil {
+		_, _ = conn.WriteToUDP(out, to)
 	}
 }
 

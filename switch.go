@@ -85,9 +85,10 @@ func (c *resolveOnce) resolve() (*string, error) {
 // Call [Switch.Close] when done if the web UI or the command line may have been
 // used.
 //
-// Several goroutines may read over SNMP at once, and may use SSH and telnet,
-// where each call waits for the one before it to finish or for its ctx to end.
-// Use the web UI and NSDP, and write over SNMP, from one goroutine at a time.
+// Several goroutines may read over SNMP and NSDP at once, and may use SSH and
+// telnet, where each call waits for the one before it to finish or for its ctx to
+// end. NSDP requests wait for each other too, also those to different switches.
+// Use the web UI, and write over SNMP and NSDP, from one goroutine at a time.
 type Switch struct {
 	model *model.SwitchModel
 	host  string

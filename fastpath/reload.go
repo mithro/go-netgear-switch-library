@@ -37,16 +37,6 @@ var questionEndRE = regexp.MustCompile(`(?i)(?:\?|[(\[]\s*y(?:es)?\s*/\s*n(?:o)?
 // controlRE matches terminal control sequences and control characters.
 var controlRE = regexp.MustCompile(`\x1b\[[0-?]*[ -/]*[@-~]|[\x00-\x1f\x7f-\x{9f}]`)
 
-// decodeLatin1 makes one character of each byte, as Python does. A string made
-// from the bytes would hide the control characters above 0x7f from controlRE.
-func decodeLatin1(data []byte) string {
-	out := make([]rune, len(data))
-	for i, b := range data {
-		out[i] = rune(b)
-	}
-	return string(out)
-}
-
 // pendingLine is the line the switch has not ended yet, where its cursor waits.
 func pendingLine(text string) string {
 	last := text[strings.LastIndexByte(text, '\n')+1:]
