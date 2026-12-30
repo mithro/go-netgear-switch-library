@@ -771,7 +771,12 @@ In Go the inventory can say what to expect, as `ssh.host_key_sha256` and
 `WithSSHHostKey` and `WithHTTPSCertificate`. Any other key or certificate is then an
 error of its own kind, before a user name or password is sent.
 
-Python has neither. It IGNORES the two tables, as it does every unknown key: with the same
+`gngsw` has `--ssh-host-key-sha256` and `--https-certificate-sha256` for a switch given
+with `--host`. It warns if something is pinned but the password goes over a connection
+that checks nothing, and `ssh-host-key` and `https-certificate` print the lines for the
+inventory.
+
+Python has none of this. It IGNORES the two tables, as it does every unknown key: with the same
 inventory it connects to whatever answers and sends the password, and says nothing. It
 also accepts what Go refuses when it loads the file: a pin for a model where it could
 never be checked, an empty list, an MD5 fingerprint, and an unknown key in the tables

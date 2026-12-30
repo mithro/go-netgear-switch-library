@@ -52,10 +52,56 @@ func (s *Switch) checkNewCertificate(want *x509.Certificate) error {
 	case s.httpsCertificateList == nil:
 		return nil
 	case want == nil:
-		return fmt.Errorf("an HTTPS certificate is pinned, and without a copy of the new one (SCPCertificate.CertPEM) nothing says whether it is that; nothing was sent: %w", model.ErrConfig)
+		return fmt.Errorf("an HTTPS certificate is pinned, and without a copy of the new one (SCPCertificate.CertPEM, or --cert) nothing says whether it is that; nothing was sent: %w", model.ErrConfig)
 	case !s.httpsCertificateList.Fits(want.Raw):
 		return fmt.Errorf("the new certificate, with SHA-256 %s, is not a pinned one, so the web UI would be refused afterwards; add it to the pinned ones first, and take the old one out when all is done. Nothing was sent: %w",
 			presented.Fingerprint(want.Raw), model.ErrConfig)
 	}
 	return nil
+}
+
+// PinWarning says what is not protected if backend is used, in words for people: the
+// password, if a host key or certificate is pinned for this Switch but backend sends the
+// password to whatever answers. It is empty if there is no pin, if backend checks one, or
+// if it sends no password, as SNMP. Nothing in this library shows it by itself.
+func (s *Switch) PinWarning(backend model.Backend) string {
+	if s.sshHostKeyList == nil && s.httpsCertificateList == nil {
+		return ""
+	}
+	pinned, over := "an SSH host key", ""
+	if s.sshHostKeyList == nil {
+		pinned = "an HTTPS certificate"
+	}
+	switch {
+	case backend == model.BackendTelnet:
+		over = "telnet, which is not encrypted and checks nothing"
+	case backend == model.BackendSSH && s.sshHostKeyList == nil:
+		over = "SSH, where no host key is pinned"
+	case backend == model.BackendHTTP && s.httpsCertificateList == nil:
+		over = "the web UI, where no certificate is pinned"
+		if spec, err := webui.HTTPSpec(s.model); err == nil && !spec.Secure {
+			over = "the web UI, which is not encrypted and checks nothing"
+		}
+	default:
+		return ""
+	}
+	return fmt.Sprintf("%s is pinned for this switch, but the PASSWORD goes over %s; anything that answers at its address gets it", pinned, over)
+}
+
+// CheckSCPCertificate makes the checks that [Switch.UploadCertificateSCP] makes of
+// c.CertPEM before it sends anything: those of [CheckCertificate], and that it is a
+// pinned one if there is a pin. Without c.CertPEM only a pin makes it an error. It
+// contacts no switch. The warnings are those of CheckCertificate.
+func (s *Switch) CheckSCPCertificate(c SCPCertificate) (warnings []string, err error) {
+	cert, err := c.check()
+	if err != nil {
+		return nil, err
+	}
+	if err := s.checkNewCertificate(cert); err != nil {
+		return nil, err
+	}
+	if cert == nil {
+		return nil, nil
+	}
+	return warnAboutName(cert, s.host), nil
 }

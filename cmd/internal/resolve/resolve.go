@@ -53,6 +53,10 @@ type Params struct {
 	// HTTPPassword is the web UI password, also used for NSDP writes. It wins
 	// over the inventory's http.password. It is not used for SSH or telnet.
 	HTTPPassword string
+	// SSHHostKeySHA256 and HTTPSCertificateSHA256 are the fingerprints to expect of a
+	// switch given with Host, nil if there are none. For one from the inventory they
+	// must be in it.
+	SSHHostKeySHA256, HTTPSCertificateSHA256 []string
 }
 
 // String hides the communities and the password from fmt.
@@ -127,6 +131,9 @@ func Resolve(p Params, opts ...Option) (*netgearswitch.Switch, error) {
 // _from_inventory exactly (see its module-level doc comment for the
 // shared-HTTP-password-spec rationale repeated on Params.HTTPPassword).
 func fromInventory(p Params, o options) (*netgearswitch.Switch, error) {
+	if p.SSHHostKeySHA256 != nil || p.HTTPSCertificateSHA256 != nil {
+		return nil, fmt.Errorf("--ssh-host-key-sha256 and --https-certificate-sha256 are for --host; for a switch from the inventory put them there, as ssh.host_key_sha256 and https.certificate_sha256: %w", model.ErrConfig)
+	}
 	if p.Config == "" {
 		return nil, fmt.Errorf("--switch requires --config <inventory.toml>: %w", model.ErrConfig)
 	}
@@ -222,6 +229,13 @@ func fromHostModel(p Params, o options) (*netgearswitch.Switch, error) {
 	if p.HTTPPassword != "" {
 		pwResolver := httpPasswordResolver(p.HTTPPassword, nil)
 		swOpts = append(swOpts, netgearswitch.WithNSDPPasswordResolver(pwResolver), netgearswitch.WithHTTPPasswordResolver(pwResolver))
+	}
+
+	if p.SSHHostKeySHA256 != nil {
+		swOpts = append(swOpts, netgearswitch.WithSSHHostKey(p.SSHHostKeySHA256...))
+	}
+	if p.HTTPSCertificateSHA256 != nil {
+		swOpts = append(swOpts, netgearswitch.WithHTTPSCertificate(p.HTTPSCertificateSHA256...))
 	}
 
 	if backend != nil {

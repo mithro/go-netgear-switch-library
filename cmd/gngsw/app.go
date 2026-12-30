@@ -77,6 +77,7 @@ type globalFlags struct {
 	backend                            string
 	asJSON, verbose                    bool
 	needsSNMP, noCredentials           bool // set by the command, not flags
+	sshHostKeys, httpsCertificates     []string
 }
 
 // params builds a resolve.Params from f, mirroring resolve.py's own
@@ -94,6 +95,8 @@ func (f *globalFlags) params() resolve.Params {
 		NoCredentials:  f.noCredentials,
 		NSDPInterface:  f.nsdpInterface,
 		HTTPPassword:   f.httpPassword,
+
+		SSHHostKeySHA256: f.sshHostKeys, HTTPSCertificateSHA256: f.httpsCertificates,
 	}
 }
 
@@ -106,6 +109,8 @@ type cmdContext struct {
 	app   *App
 	flags *globalFlags
 	code  int
+
+	uses netgearswitch.Backend // set by a command that uses one whatever --backend says
 }
 
 // getSwitch builds the target *netgearswitch.Switch for this invocation:
@@ -115,6 +120,20 @@ type cmdContext struct {
 // prompt=prompt)). The caller MUST defer Close() on a successful result,
 // mirroring resolve.Resolve's own doc comment.
 func (cc *cmdContext) getSwitch() (*netgearswitch.Switch, error) {
+	sw, err := cc.resolveSwitch()
+	if err == nil && !cc.flags.noCredentials {
+		backend := cc.uses
+		if backend == "" {
+			backend, _ = sw.ResolveBackend() // if there is none, the command itself says so
+		}
+		if warning := sw.PinWarning(backend); warning != "" {
+			_, _ = fmt.Fprintln(cc.app.Stderr, "warning: "+warning)
+		}
+	}
+	return sw, err
+}
+
+func (cc *cmdContext) resolveSwitch() (*netgearswitch.Switch, error) {
 	p := cc.flags.params()
 	if cc.app.SwitchFactory != nil {
 		return cc.app.SwitchFactory(p)

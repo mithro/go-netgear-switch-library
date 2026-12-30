@@ -662,6 +662,7 @@ that the switch accepted the certificate, turn HTTPS on and compare what
 	_ = cmd.MarkFlagRequired("key")
 	wf := addWriteFlags(cmd)
 	cmd.RunE = func(_ *cobra.Command, _ []string) error {
+		cc.uses = netgearswitch.BackendHTTP
 		// Resolve the switch FIRST, then read the local cert/key files --
 		// mirroring main.py's _cmd_upload_certificate exactly (`switch =
 		// get_switch()` precedes the `Path(...).read_text()` calls): a
@@ -723,6 +724,7 @@ needs --force.`,
 	_ = cmd.MarkFlagRequired("scp-password-file")
 	wf := addWriteFlags(cmd)
 	cmd.RunE = func(_ *cobra.Command, _ []string) error {
+		cc.uses = netgearswitch.BackendSSH
 		// Resolve the switch FIRST, then read the local password file --
 		// see newUploadCertificateCmd's identical comment; mirrors
 		// main.py's _cmd_upload_certificate_scp exactly.
@@ -745,9 +747,9 @@ needs --force.`,
 			if certPEM, err = readTextFile(certPath); err != nil {
 				return cc.fail(safety.ExitError, "%s", err)
 			}
-			if err := cc.warnAboutCertificate(netgearswitch.CheckCertificate(certPEM, sw.Host())); err != nil {
-				return cc.libraryError(err)
-			}
+		}
+		if err := cc.warnAboutCertificate(sw.CheckSCPCertificate(netgearswitch.SCPCertificate{CertPEM: certPEM})); err != nil {
+			return cc.libraryError(err)
 		}
 		from := strings.TrimPrefix(fastpath.HideSCPPassword("scp://"+scpSource), "scp://") + remoteDir
 		description := "deploy SSL certificate over SCP from " + from
