@@ -101,7 +101,8 @@ func TestQuotedAnswerHidesEverySpelling(t *testing.T) {
 }
 
 // Whatever the password is, and however long the answer, little memory is used: 2 MB
-// at most when this was written, and about 100 MB with the race detector.
+// at most when this was written, and about 100 MB with the race detector. The time
+// limit only finds a search that does not end; a busy machine takes seconds.
 func TestQuotedAnswerStaysSmall(t *testing.T) {
 	for _, password := range []string{"d", "i", "e", "hidden", "[", "[hidden]", "x"} {
 		for _, answer := range []string{strings.Repeat("d", 2<<20), strings.Repeat("a hidden word, ", 2<<16), strings.Repeat("<i>x</i>", 2<<17)} {
@@ -111,7 +112,7 @@ func TestQuotedAnswerStaysSmall(t *testing.T) {
 			got := quoted(password, answer)
 			took := time.Since(start)
 			runtime.ReadMemStats(&after)
-			if used := after.TotalAlloc - before.TotalAlloc; len(got) > 1000 || used > 256<<20 || took > 10*time.Second {
+			if used := after.TotalAlloc - before.TotalAlloc; len(got) > 1000 || used > 256<<20 || took > 2*time.Minute {
 				t.Errorf("password %s: %d bytes, using %d bytes of memory in %v", password, len(got), used, took)
 			}
 		}

@@ -135,7 +135,8 @@ func characterPattern(r rune) string {
 
 // HideSecrets returns text with the password of the switch, the session and more
 // replaced by "[hidden]", also where they are written for HTML, an address or
-// JavaScript. It is for showing what a switch answered.
+// JavaScript. It is for showing what a switch answered. Two forms are not found: one
+// that is encoded twice, and any but the plain one of a secret over 1 KB.
 func (c *HTTPClient) HideSecrets(text string, more ...string) string {
 	secrets := append([]string{c.password, c.getToken()}, more...)
 	for _, cookie := range c.client.Jar.Cookies(c.cookieURL()) {
