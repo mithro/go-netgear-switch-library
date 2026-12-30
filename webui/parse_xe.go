@@ -35,7 +35,6 @@ package webui
 
 import (
 	"fmt"
-	"math"
 	"regexp"
 	"sort"
 	"strconv"
@@ -466,109 +465,6 @@ func ParseS3300Mgmt(htmlStr string) (model.MgmtIPConfig, error) {
 		Mode:    model.IPModeUnknown,
 		BaseMac: model.Ptr(strings.ToUpper(m[1])),
 	}, nil
-}
-
-// poeInterfaceConfiguration.html column map, from the capture's own header
-// row. Shared unchanged by gsm7252ps, gsm7228ps AND both M4300 SKUs -- this
-// particular page uses the same XE coordinate grid on all four managed
-// models (dossier D-HTTP-P §2.6/§2.7).
-const (
-	xePoeIface  = "1_2_1"
-	xePoeAdmin  = "1_2_2"
-	xePoeOutput = "1_2_15" // "Output Power" cell; unit VARIES -- see poePowerToMw
-	xePoeStatus = "1_2_17"
-)
-
-// poePowerToMw mirrors Python parse._poe_power_to_mw: FIRMWARE VARIANCE,
-// both grounded in real captures -- gsm7252ps renders integer MILLIWATTS
-// ("3500" == 3500 mW); the M4300-16X renders WATTS with two decimals
-// ("4.60" == 4600 mW) despite a shared "(mW)" column header (a firmware
-// label bug). The decimal point disambiguates. Empty/absent -> ok=false;
-// "0"/"0.00" -> 0.
-func poePowerToMw(text string) (int, bool) {
-	m := poePowerRE.FindString(text)
-	if m == "" {
-		return 0, false
-	}
-	if strings.Contains(m, ".") {
-		v, err := strconv.ParseFloat(m, 64)
-		if err != nil {
-			return 0, false
-		}
-		return int(math.Round(v * 1000)), true
-	}
-	v, err := strconv.Atoi(m)
-	if err != nil {
-		return 0, false
-	}
-	return v, true
-}
-
-var poePowerRE = regexp.MustCompile(`-?\d+(?:\.\d+)?`)
-
-// ParseXEPoE parses the PoE page (poeInterfaceConfiguration.html) of a
-// gsm7252ps, gsm7228ps or m4300-16x. PowerMw is in milliwatts for all of them,
-// although the m4300-16x page shows watts under a heading that says mW. A state
-// that is not known becomes [model.PoEDetectUnknown].
-func ParseXEPoE(htmlStr string) ([]model.PoEStatus, error) {
-	var rows []map[string]string
-	for _, r := range ParseXERows(htmlStr) {
-		if _, ok := r[xePoeIface]; !ok {
-			continue
-		}
-		if _, ok := r[xePoeStatus]; !ok {
-			continue
-		}
-		rows = append(rows, r)
-	}
-	if len(rows) == 0 {
-		return nil, errUnexpectedPage("poeInterfaceConfiguration.html: no XE PoE rows (no v_%s status cells) found", xePoeStatus)
-	}
-	// detectKeys: sorted so the substring scan below runs in a fixed,
-	// deterministic order (Go map iteration order is randomized) -- belt and
-	// braces only, since the 4 detectText keys are mutually exclusive in
-	// practice and so don't actually change which one matches first.
-	detectKeys := make([]string, 0, len(detectText))
-	for k := range detectText {
-		detectKeys = append(detectKeys, k)
-	}
-	sort.Strings(detectKeys)
-
-	out := make([]model.PoEStatus, 0, len(rows))
-	for _, r := range rows {
-		port, ok := xePortFromIface(r[xePoeIface])
-		if !ok {
-			continue
-		}
-		status := strings.ToLower(r[xePoeStatus])
-		detect := model.PoEDetectUnknown
-		for _, k := range detectKeys {
-			if strings.Contains(status, k) {
-				detect = detectText[k]
-				break
-			}
-		}
-		var power *int
-		if v, ok := poePowerToMw(r[xePoeOutput]); ok {
-			power = model.Ptr(v)
-		}
-		// The page's two values. Another one read as off made turning PoE off
-		// look verified.
-		admin := strings.ToLower(r[xePoeAdmin])
-		if admin != "enable" && admin != "disable" {
-			return nil, errUnexpectedPage("poeInterfaceConfiguration.html: PoE port %d admin mode is %q, want Enable or Disable", port, r[xePoeAdmin])
-		}
-		out = append(out, model.PoEStatus{
-			Port:         port,
-			AdminEnabled: admin == "enable",
-			Detect:       detect,
-			PowerMw:      power,
-		})
-	}
-	if len(out) == 0 {
-		return nil, errUnexpectedPage("poeInterfaceConfiguration.html: no PoE port row could be parsed")
-	}
-	return out, nil
 }
 
 // lldpRemoteInventory.html column map, from the capture's own header row.

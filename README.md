@@ -84,10 +84,11 @@ Early development. What has been checked:
 - **Nearly the same support table as Python.** For every model, backend and
   operation, a test compares this library's answer with the Python library's at
   commit
-  [`8128311`](https://github.com/mithro/python-netgear-switch-library/commit/812831147d7bda40861eb21c22e051966faf9bf8).
+  [`d4e885d`](https://github.com/mithro/python-netgear-switch-library/commit/d4e885db4478e83c32537667b410d63c75fab0bd).
   They differ on purpose in nine places, where this library refuses a write that
   cannot work or cannot be checked. This library also has `save_config`, which
-  that version of the Python library does not.
+  that version of the Python library does not. Creating and deleting a VLAN over
+  the web UI of a GSM7252PS is still missing here.
 - **Each library against the other's simulated switches.** This runs in CI, over
   the protocols the simulations share. The known differences are listed in
   [docs/cross-language-divergences.md](docs/cross-language-divergences.md) and in
@@ -104,6 +105,8 @@ What has not:
 - Saving the configuration was tried on a GSM7252PS and an S3300 with another
   program, which they accepted. This library's own save has not been run on a
   real switch, and nobody has restarted one to check the result.
+- The PoE configuration and power budget are read as saved pages, command output
+  and SNMP walks show them. These reads have not been run on a real switch.
 - The M7300-24XF and the XS748T are registered from data sheets.
 - The simulated GS305EP uses invented data.
 

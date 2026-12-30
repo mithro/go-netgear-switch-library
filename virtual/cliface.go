@@ -720,6 +720,8 @@ func (f *CliFace) run(command string) string {
 		return f.renderLLDP()
 	case f.spec.PoeCmd:
 		return f.renderPoE()
+	case f.spec.PoeBudgetCmd:
+		return f.renderPoEBudget()
 	case f.spec.EnvironmentCmd:
 		return f.renderEnvironment()
 	case f.spec.NetworkCmd:

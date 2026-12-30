@@ -244,67 +244,6 @@ func TestParseXEMacsRefuseTruncatedPage(t *testing.T) {
 	}
 }
 
-// TestPoePowerToMwFirmwareVariance mirrors test_parse.py::
-// test_poe_power_to_mw_firmware_variance via ParseXEPoE's public surface --
-// exercised directly through the small synthetic pages below since
-// poePowerToMw itself is unexported.
-func TestPoePowerToMwFirmwareVariance(t *testing.T) {
-	mk := func(output string) string {
-		return `NAME=1.0.1.v_1_2_1 VALUE="1/0/1"` +
-			`NAME=1.0.1.v_1_2_2 VALUE="Enable"` +
-			`NAME=1.0.1.v_1_2_15 VALUE="` + output + `"` +
-			`NAME=1.0.1.v_1_2_17 VALUE="Delivering power"`
-	}
-	cases := map[string]*int{
-		"3500": intPtr(3500), // gsm7252ps: integer mW, as-is
-		"4.60": intPtr(4600), // M4300-16X: decimal watts -> mW
-		"0":    intPtr(0),
-		"0.00": intPtr(0),
-		"":     nil,
-		"--":   nil,
-	}
-	for input, want := range cases {
-		poe, err := webui.ParseXEPoE(mk(input))
-		if err != nil {
-			t.Fatalf("ParseXEPoE(%q) error = %v", input, err)
-		}
-		got := poe[0].PowerMw
-		switch {
-		case want == nil && got != nil:
-			t.Errorf("poePowerToMw(%q) = %d, want nil", input, *got)
-		case want != nil && (got == nil || *got != *want):
-			t.Errorf("poePowerToMw(%q) = %v, want %d", input, got, *want)
-		}
-	}
-}
-
-func intPtr(v int) *int { return &v }
-
-// TestParseXEPoEMatchesCapture pins webui.ParseXEPoE (test_parse.py::
-// test_parse_xe_poe_matches_capture).
-func TestParseXEPoEMatchesCapture(t *testing.T) {
-	poe, err := webui.ParseXEPoE(readFixture(t, "gsm7252ps_poeInterfaceConfiguration.html"))
-	if err != nil {
-		t.Fatalf("ParseXEPoE() error = %v", err)
-	}
-	if len(poe) != 48 {
-		t.Fatalf("len(poe) = %d, want 48", len(poe))
-	}
-	byPort := make(map[int]model.PoEStatus, len(poe))
-	for _, p := range poe {
-		byPort[p.Port] = p
-	}
-	if p := byPort[1]; !p.AdminEnabled || p.Detect != model.PoEDetectDelivering || p.PowerMw == nil || *p.PowerMw != 3500 {
-		t.Errorf("poe[1] = %+v, want admin=true delivering 3500mW", p)
-	}
-	if p := byPort[48]; p.Detect != model.PoEDetectSearching || p.PowerMw == nil || *p.PowerMw != 0 {
-		t.Errorf("poe[48] = %+v, want searching 0mW", p)
-	}
-	if byPort[6].Detect != model.PoEDetectFault {
-		t.Errorf("poe[6].Detect = %v, want Fault (\"Other Fault\")", byPort[6].Detect)
-	}
-}
-
 // TestParseXELLDPMatchesCapture pins webui.ParseXELLDP (test_parse.py::
 // test_parse_xe_lldp_matches_capture).
 func TestParseXELLDPMatchesCapture(t *testing.T) {
@@ -348,7 +287,7 @@ func TestParseXEMacsPoeLLDPRejectMalformedPages(t *testing.T) {
 	if _, err := webui.ParseXEMacs(malformedPage); !errors.Is(err, model.ErrHTTPUnexpectedPage) {
 		t.Errorf("ParseXEMacs error = %v", err)
 	}
-	if _, err := webui.ParseXEPoE(malformedPage); !errors.Is(err, model.ErrHTTPUnexpectedPage) {
+	if _, err := webui.ParseXEPoE(mustSpec(t, "gsm7252ps"), malformedPage); !errors.Is(err, model.ErrHTTPUnexpectedPage) {
 		t.Errorf("ParseXEPoE error = %v", err)
 	}
 	if _, err := webui.ParseXELLDP(malformedPage); !errors.Is(err, model.ErrHTTPUnexpectedPage) {
@@ -550,10 +489,10 @@ func TestParseS3300VlansMembershipMatchesCapture(t *testing.T) {
 	}
 }
 
-// TestS3300SharesXEParsersForPortsStatsPvidsPoeLldp pins that the six
+// TestS3300SharesXEParsersForPortsStatsPvidsLldp pins that these
 // non-divergent S3300 reads use the XE parsers unchanged (test_parse.py::
 // test_s3300_shares_xe_parsers_for_ports_stats_pvids_poe_lldp).
-func TestS3300SharesXEParsersForPortsStatsPvidsPoeLldp(t *testing.T) {
+func TestS3300SharesXEParsersForPortsStatsPvidsLldp(t *testing.T) {
 	ports, err := webui.ParseXEPortStatus(readFixture(t, "gsm7228ps_portsConfiguration.html"))
 	if err != nil {
 		t.Fatalf("ParseXEPortStatus(s3300) error = %v", err)
@@ -567,13 +506,6 @@ func TestS3300SharesXEParsersForPortsStatsPvidsPoeLldp(t *testing.T) {
 	}
 	if len(pvids) == 0 {
 		t.Error("ParseXEPVIDs(s3300) returned no rows")
-	}
-	poe, err := webui.ParseXEPoE(readFixture(t, "gsm7228ps_poeInterfaceConfiguration.html"))
-	if err != nil {
-		t.Fatalf("ParseXEPoE(s3300) error = %v", err)
-	}
-	if len(poe) == 0 {
-		t.Error("ParseXEPoE(s3300) returned no rows")
 	}
 	stats, err := webui.ParseXEStats(readFixture(t, "gsm7228ps_portStatistics.html"))
 	if err != nil {

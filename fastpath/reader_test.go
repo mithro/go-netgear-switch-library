@@ -439,26 +439,6 @@ func TestReaderGetLLDP(t *testing.T) {
 // == 0 (the one documented real device-limit gap among CLI reads).
 // ---------------------------------------------------------------------
 
-func TestReaderGetPoE(t *testing.T) {
-	m := mustGetModel(t, "gsm7252ps")
-	text := readCLIFixture(t, "gsm7252ps_show_poe_port_info_all.txt")
-	session := oneShotSession(text)
-	r := mustNewReader(t, session, m)
-
-	got, err := r.GetPoE(context.Background())
-	if err != nil {
-		t.Fatalf("GetPoE: %v", err)
-	}
-	want := parsePoE(text)
-	if !reflect.DeepEqual(got, want) {
-		t.Errorf("GetPoE() = %+v, want %+v", got, want)
-	}
-	wantCmds := []string{r.spec.PoeCmd}
-	if gotCmds := session.commandsSnapshot(); !reflect.DeepEqual(gotCmds, wantCmds) {
-		t.Errorf("commands = %v, want %v", gotCmds, wantCmds)
-	}
-}
-
 func TestReaderGetPoEGatedNoPSEPorts(t *testing.T) {
 	// m4300-24x has zero PSE ports (dossier §1.6/§3.7's named "real gap vs
 	// device limit" case) -- the guard must fire BEFORE ever sending PoeCmd.

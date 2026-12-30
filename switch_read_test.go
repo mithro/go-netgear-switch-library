@@ -836,3 +836,5 @@ func mustSwitch(t *testing.T, m *model.SwitchModel, host string, opts ...SwitchO
 func (s *stubReader) GetEventLog(context.Context) (model.EventLog, error) {
 	return model.EventLog{}, nil
 }
+
+func (*stubReader) GetPoEBudget(context.Context) ([]model.PoEBudget, error) { return nil, nil }

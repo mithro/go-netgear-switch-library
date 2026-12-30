@@ -11,11 +11,10 @@ package crosslang
 // now runs, completely unchanged, against a REAL Python process talking
 // real SNMP/NSDP/HTTP wire protocol.
 //
-// Python's fake serves SNMP/NSDP/HTTP only: its FASTPATH/CLI face
-// (virtual/faces/cli.py in the pinned worktree) is in-process with no
-// socket at all -- VirtualSwitch.start() (virtual/server.py) binds an SNMP,
-// NSDP and/or HTTP face per the model's registry entry but never a CLI
-// listener -- so PythonFakeProvider's Endpoints always report SSHPort==0
+// Only SNMP, NSDP and HTTP are taken from Python's fake. Since its #38 it also
+// has SSH and telnet listeners, which this provider does not use yet: the write
+// tests drive its command line in process (see worker.py). So
+// PythonFakeProvider's Endpoints always report SSHPort==0
 // and TelnetPort==0. servedBackends (provider.go) already treats a 0 port
 // as "this provider does not serve that backend" and skips those triples
 // silently; python_fake_test.go additionally asserts SSHPort==0/

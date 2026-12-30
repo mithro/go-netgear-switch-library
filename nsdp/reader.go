@@ -20,6 +20,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/mithro/go-netgear-switch-library/internal/poe"
 	"github.com/mithro/go-netgear-switch-library/model"
 )
 
@@ -348,6 +349,24 @@ func (r *Reader) GetMACs(_ context.Context) ([]model.MacEntry, error) {
 // NSDP has no PoE information. Read it over HTTP.
 func (r *Reader) GetPoE(_ context.Context) ([]model.PoEStatus, error) {
 	return nil, unsupportedRead(NoPoEReadMsg)
+}
+
+// PoEBudgetRefusal returns why NSDP does not give the PoE power budget of model
+// m. unverified is true for a model with PoE. No known tag carries the budget,
+// but every tag was tried only on a switch without PoE.
+func PoEBudgetRefusal(m *model.SwitchModel) (reason string, unverified bool) {
+	if m.PoEPortCount == 0 {
+		return poe.NoPoE(m), false
+	}
+	return poe.MissingCapture(m, "an NSDP tag sweep of this model (no known tag carries it, "+
+		"and the one sweep made was of a GS110EMX, which has no PoE)"), true
+}
+
+// GetPoEBudget always returns an error wrapping [model.ErrUnsupportedCapability]
+// with the reason from [PoEBudgetRefusal].
+func (r *Reader) GetPoEBudget(_ context.Context) ([]model.PoEBudget, error) {
+	reason, _ := PoEBudgetRefusal(r.model)
+	return nil, fmt.Errorf("%s: %w", reason, model.ErrUnsupportedCapability)
 }
 
 // GetSensors always returns an error wrapping [model.ErrUnsupportedCapability]:

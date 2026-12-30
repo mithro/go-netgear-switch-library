@@ -700,17 +700,21 @@ func (w *Writer) requirePoE() error {
 	return nil
 }
 
-// poeStatus returns port's current PoE status via w's internal reader, or
-// nil if the port is absent from the table, mirroring Python
-// CliWriter._poe_status (cli_write.py:414-416).
+// poeStatus returns the state of port without its power and configuration, or
+// nil if the port is absent from the table. The values of other ports are not
+// read.
 func (w *Writer) poeStatus(ctx context.Context, port int) (*model.PoEStatus, error) {
-	statuses, err := w.reader.GetPoE(ctx)
+	rows, err := w.reader.poeRows(ctx)
 	if err != nil {
 		return nil, err
 	}
-	for i := range statuses {
-		if statuses[i].Port == port {
-			return &statuses[i], nil
+	for _, row := range rows {
+		if row.Port == port {
+			status, err := row.State()
+			if err != nil {
+				return nil, err
+			}
+			return &status, nil
 		}
 	}
 	return nil, nil
@@ -736,7 +740,8 @@ func (w *Writer) portStatus(ctx context.Context, port int) (*model.PortStatus, e
 // SetPoE turns PoE on port on or off. Turning it off on a protected port needs
 // force; turning it on does not. The reported state follows the command with a
 // delay, so the method polls every 2 seconds, for up to 60 seconds when turning
-// on and 30 when turning off. A cancelled ctx ends the wait.
+// on and 30 when turning off. A cancelled ctx ends the wait. A status that this
+// library does not know does not confirm the change.
 //
 // On a model without PoE ports (m4300-24x) the error wraps
 // [model.ErrUnsupportedCapability] and nothing is sent.
@@ -770,7 +775,8 @@ func (w *Writer) SetPoE(ctx context.Context, port int, on bool, force bool) erro
 		if err != nil {
 			return err
 		}
-		if after != nil && after.AdminEnabled == on {
+		// A status that is not known reads as on, but does not confirm it.
+		if after != nil && after.AdminEnabled == on && after.Detect != model.PoEDetectUnknown {
 			return nil
 		}
 		if !w.clock().Before(deadline) {

@@ -218,6 +218,8 @@ func callGo(ctx context.Context, sw *netgearswitch.Switch, op string, args argum
 		return sw.GetMACs(ctx)
 	case "get_poe":
 		return sw.GetPoE(ctx)
+	case "get_poe_budget":
+		return sw.GetPoEBudget(ctx)
 	case "get_sensors":
 		return sw.GetSensors(ctx)
 	case "get_mgmt_ip":

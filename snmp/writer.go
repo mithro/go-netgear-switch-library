@@ -16,7 +16,9 @@ package snmp
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/mithro/go-netgear-switch-library/model"
@@ -116,20 +118,20 @@ func (w *Writer) checkPort(port int) error {
 	return nil
 }
 
-// poeStatus returns port's current PoE status via the internal reader, or
-// nil if the port is absent from the walk. Mirrors Python's
-// SnmpWriter._poe_status.
+// poeStatus returns whether PoE is on for port and what the port is doing, or nil
+// if the port is absent from the walk. It does not read the power, nor the values
+// of other ports: one that is not understood must not stop a write.
 func (w *Writer) poeStatus(ctx context.Context, port int) (*model.PoEStatus, error) {
-	statuses, err := w.reader.GetPoE(ctx)
+	rows, err := w.reader.poeStateRows(ctx)
 	if err != nil {
 		return nil, err
 	}
-	for _, s := range statuses {
-		if s.Port == port {
-			return &s, nil
-		}
+	rows = slices.DeleteFunc(rows, func(row Row) bool { return !strings.HasSuffix(row.OID, fmt.Sprintf(".%d", port)) })
+	statuses, err := ParsePoe(rows, nil)
+	if err != nil || len(statuses) == 0 {
+		return nil, err
 	}
-	return nil, nil
+	return &statuses[0], nil
 }
 
 // portStatus returns port's current operational status via the internal

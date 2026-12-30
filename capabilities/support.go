@@ -95,6 +95,10 @@ func For(m *model.SwitchModel, backend model.Backend, op Operation) Capability {
 		return Capability{ModelKey: m.Key, Backend: backend, Operation: op, Support: SupportUnsupported, Reason: reason}
 	}
 
+	if op.Name == "get_poe_budget" {
+		return poeBudget(m, backend, op)
+	}
+
 	var support Support
 	var reason string
 	switch backend {

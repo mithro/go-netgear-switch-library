@@ -25,6 +25,26 @@ type (
 	// PoEStatus is the PoE state of one port, from [Switch.GetPoE]. See
 	// [model.PoEStatus].
 	PoEStatus = model.PoEStatus
+	// PoEPowerMode is the configured power-up mode of a port. See
+	// [model.PoEPowerMode].
+	PoEPowerMode = model.PoEPowerMode
+	// PoEPriority says which ports keep their power in a shortage. See
+	// [model.PoEPriority].
+	PoEPriority = model.PoEPriority
+	// PoELimitType says where a port's power limit comes from. See
+	// [model.PoELimitType].
+	PoELimitType = model.PoELimitType
+	// PoEDetectionType is how a port looks for a powered device. See
+	// [model.PoEDetectionType].
+	PoEDetectionType = model.PoEDetectionType
+	// PoEClass is the class of a powered device. See [model.PoEClass].
+	PoEClass = model.PoEClass
+	// PoEBudget is the PoE power available and in use, from
+	// [Switch.GetPoEBudget]. See [model.PoEBudget].
+	PoEBudget = model.PoEBudget
+	// PoESupplyStatus is the state of a PoE power supply. See
+	// [model.PoESupplyStatus].
+	PoESupplyStatus = model.PoESupplyStatus
 	// VLANInfo is one VLAN and its member ports, from [Switch.GetVLANs]. See
 	// [model.VLANInfo].
 	VLANInfo = model.VLANInfo
@@ -161,6 +181,63 @@ const (
 	PoEDetectDelivering = model.PoEDetectDelivering
 	PoEDetectFault      = model.PoEDetectFault
 	PoEDetectUnknown    = model.PoEDetectUnknown
+)
+
+// Power-up modes in a [PoEStatus]; see [model.PoEPowerModeDot3AF] and the
+// constants beside it.
+const (
+	PoEPowerModeDot3AF    = model.PoEPowerModeDot3AF
+	PoEPowerModeLegacy    = model.PoEPowerModeLegacy
+	PoEPowerModePreDot3AT = model.PoEPowerModePreDot3AT
+	PoEPowerModeDot3AT    = model.PoEPowerModeDot3AT
+	PoEPowerModeUPoE      = model.PoEPowerModeUPoE
+)
+
+// Priorities in a [PoEStatus]; see [model.PoEPriorityLow] and the
+// constants beside it.
+const (
+	PoEPriorityLow      = model.PoEPriorityLow
+	PoEPriorityMedium   = model.PoEPriorityMedium
+	PoEPriorityHigh     = model.PoEPriorityHigh
+	PoEPriorityCritical = model.PoEPriorityCritical
+)
+
+// Kinds of power limit in a [PoEStatus]; see [model.PoELimitTypeNone] and the
+// constants beside it.
+const (
+	PoELimitTypeNone  = model.PoELimitTypeNone
+	PoELimitTypeClass = model.PoELimitTypeClass
+	PoELimitTypeUser  = model.PoELimitTypeUser
+)
+
+// Detection types in a [PoEStatus]; see [model.PoEDetectionTypeNone] and the
+// constants beside it.
+const (
+	PoEDetectionTypeNone               = model.PoEDetectionTypeNone
+	PoEDetectionTypeLegacyOnly         = model.PoEDetectionTypeLegacyOnly
+	PoEDetectionTypeDot3AF4Point       = model.PoEDetectionTypeDot3AF4Point
+	PoEDetectionTypeDot3AF4PointLegacy = model.PoEDetectionTypeDot3AF4PointLegacy
+	PoEDetectionTypeDot3AF2Point       = model.PoEDetectionTypeDot3AF2Point
+	PoEDetectionTypeDot3AF2PointLegacy = model.PoEDetectionTypeDot3AF2PointLegacy
+)
+
+// Classes of a powered device in a [PoEStatus]; see [model.PoEClass0] and the
+// constants beside it.
+const (
+	PoEClass0       = model.PoEClass0
+	PoEClass1       = model.PoEClass1
+	PoEClass2       = model.PoEClass2
+	PoEClass3       = model.PoEClass3
+	PoEClass4       = model.PoEClass4
+	PoEClassUnknown = model.PoEClassUnknown
+)
+
+// States of the supply in a [PoEBudget]; see [model.PoESupplyOn] and the
+// constants beside it.
+const (
+	PoESupplyOn     = model.PoESupplyOn
+	PoESupplyOff    = model.PoESupplyOff
+	PoESupplyFaulty = model.PoESupplyFaulty
 )
 
 // Membership modes for [Switch.SetVlanMembership]; see [model.VlanUntagged] and

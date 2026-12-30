@@ -772,6 +772,25 @@ func TestSnapshotAndRestorePreserveNoStaticRow(t *testing.T) {
 	}
 }
 
+// A SET that fails takes the state back, and PoE with it.
+func TestRestorePutsPoEBack(t *testing.T) {
+	st, want := SeedGSM7252PS(), SeedGSM7252PS()
+	snap := st.Snapshot()
+	st.PoeConfig[1] = PoeConfigSim{Priority: "High"}
+	delete(st.PoeConfig, 2)
+	st.PoeBudget.ConsumedMw++
+	st.Poe[1].Admin = false
+	st.Restore(snap)
+	if diff := cmp.Diff(want, st, ignoreStateMutex); diff != "" {
+		t.Errorf("state after Restore (-want +got):\n%s", diff)
+	}
+	st.PoeConfig, st.PoeBudget = nil, nil
+	st.Restore(want.Snapshot())
+	if len(st.PoeConfig) != len(want.PoeConfig) || st.PoeBudget == nil {
+		t.Error("Restore did not bring the configuration and the budget back")
+	}
+}
+
 // TestCloneVlansMapNilInNilOut proves cloneVlansMap's nil-passthrough
 // contract directly: every other clone*Map/clone*Slice helper in this file
 // shares the same "nil in, nil out" rule (see e.g. TestSnapshotNilFieldsStayNil),

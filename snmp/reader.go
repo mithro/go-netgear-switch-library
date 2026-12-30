@@ -150,46 +150,6 @@ func (r *Reader) GetMACs(ctx context.Context) ([]model.MacEntry, error) {
 	return ParseMacs(cols[0], cols[1])
 }
 
-// GetPoE reads the PoE state of each PoE port.
-//
-// A model with no PoE ports, such as m4300-24x, gives an error wrapping
-// [model.ErrUnsupportedCapability] without contacting the switch. PowerMw comes
-// from a vendor column and is nil on gs728tpp, which has none. That switch is
-// also slow here: about 23 s for its 24 ports.
-func (r *Reader) GetPoE(ctx context.Context) ([]model.PoEStatus, error) {
-	if r.model.PoEPortCount == 0 {
-		return nil, fmt.Errorf("model %q has no PoE (no PSE ports): %w", r.model.Key, model.ErrUnsupportedCapability)
-	}
-	admin, err := r.client.Walk(ctx, PethPsePortAdmin)
-	if err != nil {
-		return nil, err
-	}
-	detect, err := r.client.Walk(ctx, PethPsePortDetect)
-	if err != nil {
-		return nil, err
-	}
-	// A fresh slice, not append(admin, detect...): that form can reuse
-	// admin's backing array when it has spare capacity, aliasing a slice
-	// this function received from the client -- harmless single-threaded
-	// today (admin is never read again below), but a latent trap for a
-	// future caller that keeps its own reference to admin.
-	status := make([]Row, 0, len(admin)+len(detect))
-	status = append(status, admin...)
-	status = append(status, detect...)
-	var power []Row
-	if HasVendorOids(r.model) {
-		vendor, verr := GetVendorOids(r.model)
-		if verr != nil {
-			return nil, verr
-		}
-		power, err = r.client.Walk(ctx, vendor.PoEPowerMw)
-		if err != nil {
-			return nil, err
-		}
-	}
-	return ParsePoe(status, power)
-}
-
 // GetSensors reads the fans, power supplies and temperatures.
 //
 // On gs728tpp, which has no vendor subtree, it lists the fans and power

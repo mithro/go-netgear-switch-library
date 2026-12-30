@@ -43,6 +43,9 @@ func snapshotDegrade[T any](fn func() (T, error)) (T, error) {
 // default, which has no PoE, so ask for [BackendHTTP] to get it. Any other
 // error, such as a missing credential or a timeout, ends the snapshot and is
 // returned.
+//
+// Allow a GS728TPP over SNMP several minutes: its PoE part alone takes about
+// 45 s, of which 22 s are for the priority and class.
 func (s *Switch) Snapshot(ctx context.Context, opts ...ReadOption) (model.SwitchData, error) {
 	if err := ctx.Err(); err != nil {
 		return model.SwitchData{}, err

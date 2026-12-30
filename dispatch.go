@@ -50,6 +50,8 @@ type BackendReader interface {
 	GetMACs(ctx context.Context) ([]model.MacEntry, error)
 	// GetPoE serves [Switch.GetPoE].
 	GetPoE(ctx context.Context) ([]model.PoEStatus, error)
+	// GetPoEBudget serves [Switch.GetPoEBudget].
+	GetPoEBudget(ctx context.Context) ([]model.PoEBudget, error)
 	// GetSensors serves [Switch.GetSensors].
 	GetSensors(ctx context.Context) ([]model.Sensor, error)
 	// GetMgmtIP serves [Switch.GetMgmtIP].

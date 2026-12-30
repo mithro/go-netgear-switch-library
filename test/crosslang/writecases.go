@@ -177,16 +177,16 @@ var writeOps = map[string]writeOp{
 			writeCase{name: "on", args: arguments{"enabled": true}},
 		)
 	}},
-	"set_poe": {[]string{"get_poe"}, func(f facts) []writeCase {
+	"set_poe": {[]string{"get_poe", "get_poe_budget"}, func(f facts) []writeCase {
 		return perPort(f.poePort, f.noPort, arguments{"on": false},
 			writeCase{name: "off", args: arguments{"on": false}},
 			writeCase{name: "on", args: arguments{"on": true}},
 		)
 	}},
-	"cycle_poe": {[]string{"get_poe"}, func(f facts) []writeCase {
+	"cycle_poe": {[]string{"get_poe", "get_poe_budget"}, func(f facts) []writeCase {
 		return perPort(f.poePort, f.noPort, arguments{}, writeCase{name: "cycle", args: arguments{}})
 	}},
-	"clear_poe_fault": {[]string{"get_poe"}, func(f facts) []writeCase {
+	"clear_poe_fault": {[]string{"get_poe", "get_poe_budget"}, func(f facts) []writeCase {
 		return perPort(f.poePort, f.noPort, arguments{}, writeCase{name: "clear", args: arguments{}})
 	}},
 	"set_port_description": {[]string{"get_ports"}, func(f facts) []writeCase {

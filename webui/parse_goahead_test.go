@@ -178,25 +178,6 @@ func stringsToUpper(s string) string {
 	return string(out)
 }
 
-// TestParseGoAheadPoE pins webui.ParseGoAheadPoE (test_parse.py::test_goahead_poe).
-func TestParseGoAheadPoE(t *testing.T) {
-	poe, err := webui.ParseGoAheadPoE(readFixture(t, "gs728tpp_poe.xml"))
-	if err != nil {
-		t.Fatalf("ParseGoAheadPoE() error = %v", err)
-	}
-	byPort := make(map[int]model.PoEStatus, len(poe))
-	for _, p := range poe {
-		byPort[p.Port] = p
-	}
-	if len(byPort) != 24 {
-		t.Fatalf("len(poe) = %d, want 24 (24 PoE+ ports)", len(byPort))
-	}
-	p1 := byPort[1]
-	if !p1.AdminEnabled || p1.Detect != model.PoEDetectSearching || p1.PowerMw == nil || *p1.PowerMw != 0 {
-		t.Errorf("poe[1] = %+v, want admin-enabled, Searching, 0mW", p1)
-	}
-}
-
 // TestParseGoAheadLLDP pins webui.ParseGoAheadLLDP (test_parse.py::test_goahead_lldp).
 func TestParseGoAheadLLDP(t *testing.T) {
 	nb, err := webui.ParseGoAheadLLDP(readFixture(t, "gs728tpp_lldp.xml"))

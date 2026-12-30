@@ -143,6 +143,15 @@ func TestParsePoeAcceptsStringTypedVendorMw(t *testing.T) {
 	}
 }
 
+// A power that is not a number is not the same as no reading.
+func TestParsePoeRefusesAPowerThatIsNotANumber(t *testing.T) {
+	status := []Row{NewIntRow(PethPsePortAdmin+".1.1", 1), NewIntRow(PethPsePortDetect+".1.1", 3)}
+	power := []Row{NewStrRow("1.3.6.1.4.1.4526.10.15.1.1.1.2.1.1", "n/a")}
+	if _, err := ParsePoe(status, power); !errors.Is(err, model.ErrSNMP) {
+		t.Fatalf("ParsePoe error = %v, want ErrSNMP", err)
+	}
+}
+
 // --- ParseBoxSensors ---------------------------------------------------
 
 // TestParseBoxSensorsSkipsNotSupported mirrors

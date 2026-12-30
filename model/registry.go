@@ -107,6 +107,24 @@ const (
 	SNMPVlanWriteFastpathSwitchport = "fastpath_switchport"
 )
 
+// SNMPPoEBudget says how one model fills in pethMainPseTable, where that differs
+// from RFC 3621.
+type SNMPPoEBudget struct {
+	// UnitMw is how many milliwatts one unit of its powers is. The standard says
+	// watts, but switches differ.
+	UnitMw int
+	// UnitInferred is true when the unit was not checked against the sum of the
+	// ports' power. Every budget read with it then says so.
+	UnitInferred bool
+	// ZeroNominalIsUnknown means that a nominal power of 0 is the switch not
+	// saying. Elsewhere 0 is 0.
+	ZeroNominalIsUnknown bool
+	// ThresholdOnlyGroups means that the table has a threshold for groups that
+	// have nothing else, which are left out. Elsewhere such a group is a walk
+	// that lost rows.
+	ThresholdOnlyGroups bool
+}
+
 // SwitchModel describes one switch model: what it is called, how many ports it
 // has and which backends it speaks. Get one from [GetModel] or [Models] and
 // treat it as read-only.
@@ -149,6 +167,10 @@ type SwitchModel struct {
 	// family, but firmware differs within a family, so they stay false until
 	// one is captured.
 	SNMPEventLog bool
+	// SNMPPoEBudget says how the model fills in the table of the PoE power
+	// budget. Nil means that no reading has shown its unit, and a read of the
+	// budget over SNMP is refused.
+	SNMPPoEBudget *SNMPPoEBudget
 	// SNMPReportsMgmtIP reports whether a capture of this model's SNMP agent
 	// shows the management address, netmask and gateway, all of which must be
 	// read back after setting them. Only the M4300-24X does. Compared with each
@@ -240,7 +262,11 @@ var models = []SwitchModel{
 		SNMPVendorBase:    vendorBaseFullyManaged,
 		Verified:          true,
 		SNMPCanCreateVLAN: true,
-		SnmpVlanWrite:     SNMPVlanWriteFastpathSwitchport,
+		// Watts: 14 against 14200 mW on the ports (10.1.5.20, firmware
+		// 12.0.19.15, 2026-12-30), and 199 available. Groups 2 to 8 have only a
+		// threshold and a firmware text.
+		SNMPPoEBudget: &SNMPPoEBudget{UnitMw: 1000, ThresholdOnlyGroups: true},
+		SnmpVlanWrite: SNMPVlanWriteFastpathSwitchport,
 	},
 	{
 		Key:               "gsm7252ps",
@@ -253,7 +279,11 @@ var models = []SwitchModel{
 		Verified:          true,
 		SNMPCanCreateVLAN: true,
 		SNMPEventLog:      true, // capture of 12 Dec 2026: the full 256-entry table
-		SnmpVlanWrite:     SNMPVlanWriteQBridge,
+		// Milliwatts, on two switches with firmware 10.0.0.53 (2026-12-30):
+		// 152300 against 150900 on the ports (10.1.5.22), and 37300 against
+		// 38000 (10.1.5.23).
+		SNMPPoEBudget: &SNMPPoEBudget{UnitMw: 1},
+		SnmpVlanWrite: SNMPVlanWriteQBridge,
 	},
 	{
 		// VERIFIED 2026-07-30 against real hardware: the S3300-52X-PoE+
@@ -284,16 +314,20 @@ var models = []SwitchModel{
 		// must be written in separate PDUs, egress first, or every TAGGED
 		// request silently lands as UNTAGGED. See
 		// SwitchModel.SnmpVlanSplitMembershipWrites.
-		Key:                           "gsm7228ps",
-		DisplayName:                   "GSM7228PS (S3300)",
-		Class:                         ClassSmartManagedPro,
-		PortCount:                     52,
-		PoEPortCount:                  48,
-		Backends:                      []Backend{BackendSNMP, BackendHTTP, BackendTelnet},
-		SNMPVendorBase:                vendorBaseSmartManagedPro,
-		Verified:                      true,
-		SNMPCanCreateVLAN:             true,
-		SNMPEventLog:                  true, // capture of 12 Dec 2026: the full 256-entry table
+		Key:               "gsm7228ps",
+		DisplayName:       "GSM7228PS (S3300)",
+		Class:             ClassSmartManagedPro,
+		PortCount:         52,
+		PoEPortCount:      48,
+		Backends:          []Backend{BackendSNMP, BackendHTTP, BackendTelnet},
+		SNMPVendorBase:    vendorBaseSmartManagedPro,
+		Verified:          true,
+		SNMPCanCreateVLAN: true,
+		SNMPEventLog:      true, // capture of 12 Dec 2026: the full 256-entry table
+		// Milliwatts: 130600 against 128400 on the ports (10.1.5.11, firmware
+		// 6.6.4.26, 2026-12-30). It reports 0 available, while its command line
+		// and web page say 390 W.
+		SNMPPoEBudget:                 &SNMPPoEBudget{UnitMw: 1, ZeroNominalIsUnknown: true},
 		SnmpVlanWrite:                 SNMPVlanWriteQBridge,
 		SnmpVlanSplitMembershipWrites: true,
 	},
@@ -382,7 +416,13 @@ var models = []SwitchModel{
 		// surface (membership, PVID, destroy) works over SNMP, and creation
 		// works over HTTP.
 		SNMPCanCreateVLAN: false,
-		SnmpVlanWrite:     SNMPVlanWriteQBridge,
+		// Watts, INFERRED: it has no power per port over SNMP to compare with.
+		// It read 384 available and 10 in use while ports 1, 2 and 21 delivered
+		// (10.2.5.10, firmware 6.0.1.30, 2026-12-30). In milliwatts that would be
+		// 0.01 W for three devices. To confirm it, compare with the sum of the
+		// ports' power on its web page.
+		SNMPPoEBudget: &SNMPPoEBudget{UnitMw: 1000, UnitInferred: true},
+		SnmpVlanWrite: SNMPVlanWriteQBridge,
 	},
 	{
 		// GS105PE: a real, distinct SKU from gs305ep -- a 5-port Gigabit
@@ -437,6 +477,9 @@ func Models() []*SwitchModel {
 	for i, m := range models {
 		cp := m
 		cp.Backends = append([]Backend(nil), m.Backends...)
+		if m.SNMPPoEBudget != nil {
+			cp.SNMPPoEBudget = Ptr(*m.SNMPPoEBudget)
+		}
 		out[i] = &cp
 	}
 	return out

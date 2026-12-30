@@ -186,6 +186,7 @@
 // # Not supported
 //
 //   - The switch's own event log: [Reader.GetEventLog] always returns an error.
-//   - PoE operations on m4300-24x, which has no PoE ports.
+//   - PoE operations on m4300-24x, which has no PoE ports, and GetPoEBudget on
+//     m4300-16x, whose output was never captured.
 //   - Clearing the host name ("no hostname").
 package fastpath

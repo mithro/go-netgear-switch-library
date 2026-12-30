@@ -40,7 +40,8 @@
 //	macs             MAC address table
 //	models           the known models; needs no switch
 //	nsdp-device      everything a Plus switch reports over NSDP
-//	poe              PoE state
+//	poe              PoE state and configuration of each port
+//	poe-budget       PoE power the switch can supply and is supplying
 //	ports            port state
 //	pvids            default VLAN of each port
 //	sensors          temperature, fans and power supplies

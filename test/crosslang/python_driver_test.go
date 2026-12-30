@@ -25,9 +25,7 @@ package crosslang
 // Python-fake fidelity divergence, never a value drifting from a hand-copied
 // expectation.
 //
-// CLI is driven over TELNET ONLY, never SSH: cc3_read_diff.py's own doc
-// comment explains why (no paramiko in this READ-ONLY pinned venv -- checked,
-// not guessed). cc3ServedBackends below drops BackendSSH from the served set
+// CLI is driven over TELNET ONLY, never SSH. cc3ServedBackends below drops BackendSSH from the served set
 // BEFORE calling triples(), so every SSH-backend triple capabilities.Matrix
 // would otherwise generate for m4300-24x/-16x/gsm7252ps is structurally
 // ABSENT from this suite's payload, never silently skipped after being
@@ -38,12 +36,12 @@ package crosslang
 // is still fully exercised for every FASTPATH model here -- only the
 // transport differs, and that is recorded, not hidden.
 //
-// Ten of the 185 triples this suite compares are NOT a plain Go-fake-vs-
+// Eleven of the 193 triples this suite compares are NOT a plain Go-fake-vs-
 // Python-fake differential: TestPythonLibVsGoFake_AllBackends' own doc
 // comment, referenceUnavailableInPythonFake's doc comment, and
 // cc3_read_diff.py's _KNOWN_LLDP_PORT_ID_DIVERGENCE/
-// _KNOWN_LLDP_SYSNAME_DIVERGENCE/_KNOWN_STATS_PACKETS_DIVERGENCE explain
-// exactly which ten, why, and how each substitution stays self-verifying
+// _KNOWN_STATS_PACKETS_DIVERGENCE/_KNOWN_POE_CONSUMED_DIVERGENCE explain
+// exactly which eleven, why, and how each substitution stays self-verifying
 // rather than a silent, permanent exception.
 
 import (
@@ -344,7 +342,7 @@ func buildCC3Payload(ctx context.Context, t *testing.T, modelKey string, m *mode
 // suite's coverage (a model losing a backend, a backend losing its triples)
 // would still show green per-model if every triple that DID run kept
 // passing, exactly the vacuity this number exists to catch.
-const wantCC3TripleCount = 185
+const wantCC3TripleCount = 193
 
 // TestPythonLibVsGoFake_AllBackends is CC3's own deliverable: for every
 // model in suite1Models, starts a real Go fake (virtual.GoFakeProvider,
@@ -353,12 +351,8 @@ const wantCC3TripleCount = 185
 // Python's library reads the SAME thing from the Go fake as it does from its
 // own in-process Python reference fake for every one of them -- except the
 // four documented, self-verifying substitutions below, applied to exactly
-// ten triples out of 185 (the first four discovered, root-caused and
-// reported by this suite's own first run; the LLDP triples grown from two to
-// three, joined by the sys-name substitution, and joined by the three
-// get_stats substitutions, during gate-2 hardware verification (2026-08-20)
-// once real captures let Go's fake be fixed to match hardware -- see this
-// slice's delivery reports):
+// eleven triples out of 193 (and the management addresses of
+// _KNOWN_MGMT_IP_DIVERGENCE):
 //
 //   - referenceUnavailableInPythonFake (4 triples): the Python reference
 //     fake genuinely cannot serve get_users/get_services over telnet on
@@ -366,9 +360,8 @@ const wantCC3TripleCount = 185
 //     virtual/faces/cli.py citation) -- these run a READER-PARITY check
 //     (Go-lib(Go-fake) == Python-lib(Go-fake), both reading the SAME live
 //     fake instance) instead of dropping the coverage entirely.
-//   - _KNOWN_LLDP_PORT_ID_DIVERGENCE (3 triples, defined in
-//     cc3_read_diff.py): get_lldp on m4300-24x/http, m4300-24x/telnet and
-//     m4300-16x/telnet excludes ONLY the remote_port_id field of the
+//   - _KNOWN_LLDP_PORT_ID_DIVERGENCE (1 triple, defined in
+//     cc3_read_diff.py): get_lldp on m4300-24x/http excludes ONLY the remote_port_id field of the
 //     specific rows whose Port ID is a raw MAC-subtype value. Two committed
 //     real captures (webui/testdata/http/m4300_lldpRemoteInventory.html,
 //     fastpath/testdata/cli/m4300_24x_show_lldp_remote_device_all.txt) prove
@@ -378,15 +371,11 @@ const wantCC3TripleCount = 185
 //     reference fake still emits raw, unfixed bytes for these rows), not an
 //     unresolved ambiguity -- every other field, and every other row of the
 //     same table, stays fully compared.
-//   - _KNOWN_LLDP_SYSNAME_DIVERGENCE (0 additional triples -- same 1 triple
-//     as one of the three above, m4300-16x/telnet/get_lldp, with a second,
-//     independent field-level exclusion layered on the same row):
-//     local_port 16's raw Port ID bytes happen to embed a literal ASCII LF,
-//     which used to corrupt BOTH fakes' fixed-width CLI table row
-//     identically (masking the divergence); Go's gate-2 fix removed the
-//     embedded control byte from its own rendering, so only the still-
-//     unfixed Python reference fake's row remains corrupted -- another
-//     documented Go-ahead gap, not a Go regression.
+//   - _KNOWN_POE_CONSUMED_DIVERGENCE (3 triples, defined in
+//     cc3_read_diff.py): get_poe_budget on gsm7252ps/snmp, gsm7228ps/snmp
+//     and gsm7228ps/http compares consumed_mw with the number that each fake
+//     has, not with the other's. The draw differed between two captures;
+//     Python's fake keeps both, and Go's has one state.
 //   - _KNOWN_STATS_PACKETS_DIVERGENCE (3 triples, defined in
 //     cc3_read_diff.py): get_stats on m4300-24x/snmp, m4300-24x/http and
 //     m4300-24x/telnet excludes ONLY rx_packets/tx_packets, for every port
@@ -450,7 +439,7 @@ func TestPythonLibVsGoFake_AllBackends(t *testing.T) {
 					t.Errorf("%s: driver returned no result for this triple", tr)
 					continue
 				}
-				if want, pending := pendingInPython[modelKey+"/"+key]; pending {
+				if want, pending := pendingInPython[modelKey+"/"+key]; pending && want.pythonError != "" {
 					if r.Equal || r.Error == nil || !strings.Contains(*r.Error, want.pythonError) {
 						t.Errorf("%s: %+v, want an error containing %q; if Python %s is in, remove it from pendingInPython", tr, r, want.pythonError, want.pr)
 					}

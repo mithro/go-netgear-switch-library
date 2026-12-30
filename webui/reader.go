@@ -160,17 +160,6 @@ func parseStats(spec *HTTPModelSpec, html string) ([]model.PortStats, error) {
 	}
 }
 
-func parsePoE(spec *HTTPModelSpec, html string) ([]model.PoEStatus, error) {
-	switch {
-	case isGoAheadDialect(spec):
-		return ParseGoAheadPoE(html)
-	case usesXEGrid(spec) || isM4300Dialect(spec):
-		return ParseXEPoE(html)
-	default:
-		return ParsePoEStatus(html)
-	}
-}
-
 func parseLLDP(spec *HTTPModelSpec, html string) ([]model.LLDPNeighbor, error) {
 	if isGoAheadDialect(spec) {
 		return ParseGoAheadLLDP(html)
@@ -549,20 +538,6 @@ func (r *Reader) GetStats(ctx context.Context) ([]model.PortStats, error) {
 		return nil, err
 	}
 	return parseStats(r.spec, html)
-}
-
-// GetPoE reads the PoE state of every PoE port, with power in milliwatts.
-// Supported by gs305ep, gsm7228ps, gsm7252ps, m4300-16x and gs728tpp.
-func (r *Reader) GetPoE(ctx context.Context) ([]model.PoEStatus, error) {
-	path, err := requirePath(r.model.Key, r.spec.PoEStatusPath, "PoE status")
-	if err != nil {
-		return nil, err
-	}
-	html, err := r.session.GetPage(ctx, path)
-	if err != nil {
-		return nil, err
-	}
-	return parsePoE(r.spec, html)
 }
 
 // GetPVIDs reads the PVID (the VLAN for untagged traffic) of every port. All

@@ -73,8 +73,6 @@ import json
 import sys
 from typing import Any, Callable
 
-from own_port_socket import OwnPortSocket
-
 # Operations whose result this driver KNOWS must be non-empty for every
 # model this suite's caller ever asks about: every hand-authored seed on
 # BOTH sides (virtual/seed.go and virtual/seed.py) gives every seeded model
@@ -156,18 +154,12 @@ def _strip_stats_packet_fields(rows: Any) -> Any:
 # MAC-address-subtype LLDP Port ID as UPPERCASE COLON-HEX, the same as
 # Chassis ID, never as raw bytes. Go's fake (virtual/web_gsm7252ps.go's
 # lldpPortIDText/isMACShapedLLDPID, virtual/cliface_render.go's renderLLDP)
-# was fixed to match during gate-2 and now does this correctly on every
-# backend, including telnet/CLI (not just HTTP -- see the m4300-24x/telnet
-# entry added below, alongside the pre-existing m4300-24x/http one). The
-# PINNED PYTHON REFERENCE FAKE this driver diffs against is READ-ONLY from
-# this repo and has NOT been fixed to match: its LldpSim.port_id for these
-# rows still round-trips as raw, non-ASCII/binary bytes (e.g. the 6 bytes
-# 88:A2:9E:80:87:01, mangled further by an unrelated UTF-8 re-encode on
-# faces/http.py's `Handler._send`). This is therefore now a DOCUMENTED
-# Go-fake-ahead-of-Python-fake fidelity gap, not an ambiguity pending a
-# hardware capture (the prior comment here, before that capture existed)
-# -- Go's fake is the one grounded in real hardware; the pinned Python
-# fake is the one that has drifted from it.
+# was fixed to match during gate-2 and does this correctly on every backend.
+# Python's fake does so over telnet too (its #38), but not on its web page:
+# there its LldpSim.port_id for these rows still goes out as raw bytes (e.g.
+# the 6 bytes 88:A2:9E:80:87:01, mangled further by a UTF-8 re-encode in
+# faces/http.py's `Handler._send`). Go's fake is the one grounded in real
+# hardware.
 #
 # EVERY OTHER FIELD of these same rows (local_port, remote_sys_name,
 # remote_port_desc, remote_chassis_id), and EVERY OTHER ROW of the same
@@ -181,48 +173,7 @@ def _strip_stats_packet_fields(rows: Any) -> Any:
 # forever.
 _KNOWN_LLDP_PORT_ID_DIVERGENCE: dict[tuple[str, str], frozenset[int]] = {
     ("m4300-24x", "http"): frozenset({1, 6}),
-    ("m4300-24x", "telnet"): frozenset({1, 6}),
-    ("m4300-16x", "telnet"): frozenset({16}),
 }
-
-# (model_key, backend) -> the exact set of LLDP `local_port` rows whose
-# `remote_sys_name` is ALSO excluded from the get_lldp equality check, ON
-# TOP OF remote_port_id (already excluded for the same rows by
-# _KNOWN_LLDP_PORT_ID_DIVERGENCE above) -- gate-2 hardware verification
-# finding (2026-08-20), discovered as a side effect of fixing Go's LLDP
-# Port ID rendering (see that map's own doc comment for the base fix).
-#
-# Root cause: m4300-16x's own seed data for local_port 16's raw MAC-shaped
-# LLDP ids (virtual/seed.go's SeedM4300_16X, and the pinned Python fake's
-# matching seed_m4300_16x) happens to carry the raw byte 0x0A (ASCII LF)
-# as the SECOND octet of its Port ID (00:0A:FA:24:28:1F). BEFORE the gate-2
-# fix, Go's own FASTPATH CLI renderer (cliface_render.go's renderLLDP) also
-# wrote that raw byte sequence verbatim into a fixed-width text table cell
-# -- so the embedded LF split THAT row across two physical lines on the
-# wire on BOTH fakes identically, and both readers derived the same
-# (accidentally-corrupted) remote_sys_name, which is why this divergence
-# was invisible before the fix (this exact row's `equal` check passed on
-# remote_sys_name purely by both sides being equally broken). Go's fake
-# now renders this value as clean printable hex ("00:0A:FA:24:28:1F", no
-# embedded control byte -- see _KNOWN_LLDP_PORT_ID_DIVERGENCE), so its own
-# row never breaks and remote_sys_name reads correctly. The pinned Python
-# reference fake's telnet CLI renderer is unfixed and still emits the raw,
-# LF-embedding bytes, so ITS row still splits and its own reader still
-# recovers no system name (empty/None) for this row. A genuine
-# Go-fake-ahead-of-Python-fake fidelity gap, not a Go regression: the two
-# fakes now genuinely disagree on this field, for a well-understood reason,
-# and Go's answer is the one a real device's clean text rendering would
-# produce.
-#
-# EVERY OTHER FIELD of this row, and every other row of the same table, is
-# UNCHANGED by this exclusion. Self-verifying exactly like
-# _KNOWN_LLDP_PORT_ID_DIVERGENCE: process_triple checks (before stripping)
-# whether remote_sys_name has, in the meantime, come to match WITHOUT this
-# exclusion too, and fails loudly if so.
-_KNOWN_LLDP_SYSNAME_DIVERGENCE: dict[tuple[str, str], frozenset[int]] = {
-    ("m4300-16x", "telnet"): frozenset({16}),
-}
-
 
 # (model_key, backend) -> the get_mgmt_ip fields that Python's fake serves over
 # SNMP but the real switch does not (virtual/testdata/captures/*.json: the
@@ -236,14 +187,23 @@ _KNOWN_MGMT_IP_DIVERGENCE: dict[tuple[str, str], frozenset[str]] = {
     ("gsm7228ps", "snmp"): frozenset({"gateway"}),
 }
 
+# (model_key, backend) -> consumed_mw of get_poe_budget on Go's fake and on
+# Python's. The draw changed from one capture to the next. Python's fake keeps the
+# numbers of two captures, one for SNMP and one for the web page and the command
+# line; Go's has one state behind every protocol. All other fields stay compared.
+# Self-verifying: process_triple fails if either number becomes another.
+_KNOWN_POE_CONSUMED_DIVERGENCE: dict[tuple[str, str], tuple[int, int]] = {
+    ("gsm7252ps", "snmp"): (37700, 37600),
+    ("gsm7228ps", "snmp"): (128200, 128300),
+    ("gsm7228ps", "http"): (128200, 126200),
+}
+
 
 def _strip_excluded_lldp_field(rows: Any, affected_ports: frozenset[int], field: str) -> Any:
     """Drop `field` from every row in `rows` (a normalized get_lldp list of
     dicts) whose `local_port` is in `affected_ports`. Every other row, and
-    every other field of an affected row, passes through unchanged -- the
-    shared mechanism behind both _KNOWN_LLDP_PORT_ID_DIVERGENCE (field=
-    "remote_port_id") and _KNOWN_LLDP_SYSNAME_DIVERGENCE (field=
-    "remote_sys_name"); see each map's own doc comment."""
+    every other field of an affected row, passes through unchanged. See
+    _KNOWN_LLDP_PORT_ID_DIVERGENCE."""
     if not isinstance(rows, list):
         return rows
     out = []
@@ -265,11 +225,8 @@ def _row_field(rows: Any, local_port: int, field: str) -> Any:
     matches, or the _MISSING sentinel if no such row or field exists.
     Powers the PER-FIELD staleness checks in process_triple: comparing one
     named field of one named row in isolation, rather than the whole
-    table, so one exclusion's staleness check cannot be masked by an
-    unrelated, still-genuinely-excluded field on the SAME row (exactly the
-    m4300-16x/telnet local_port 16 situation, where both
-    _KNOWN_LLDP_PORT_ID_DIVERGENCE and _KNOWN_LLDP_SYSNAME_DIVERGENCE
-    apply to the same row for two independent reasons)."""
+    table, so a difference elsewhere cannot hide that an exclusion is
+    stale."""
     if isinstance(rows, list):
         for row in rows:
             if isinstance(row, dict) and row.get("local_port") == local_port:
@@ -354,9 +311,7 @@ def build_reference_switch(model: Any, cleanup: list[Callable[[], None]]) -> Any
         kwargs["snmp_client"] = client
         kwargs["snmp_community"] = vsw.community
     if Backend.NSDP in model.backends:
-        nsdp = UdpNsdpClient(
-            vsw.host, client_port=0, server_port=vsw.port, sock_factory=OwnPortSocket
-        )
+        nsdp = UdpNsdpClient(vsw.host, client_port=0, server_port=vsw.port)
         kwargs["nsdp_client"] = nsdp
     if Backend.HTTP in model.backends:
         spec = http_spec(model)
@@ -383,12 +338,8 @@ def build_go_switch(
     announced endpoint.
 
     CLI reads are driven over TELNET ONLY, never SSH, even for models
-    go_ep reports a nonzero ssh_port for: this pinned venv has no paramiko
-    installed (checked, not guessed -- `import paramiko` fails), and this is
-    a READ-ONLY pinned snapshot of the Python reference implementation this
-    driver must never modify to add a dependency it doesn't already carry.
-    telnetlib's ShellDriver is the SAME parser/session-setup code SSH would
-    use (transport/cli/telnet.py reuses transport/cli/session.py's
+    go_ep reports a nonzero ssh_port for. Telnet's ShellDriver is the SAME
+    parser/session-setup code SSH would use (transport/cli/telnet.py reuses transport/cli/session.py's
     ShellDriver, exactly like transport/cli/ssh.py does), so CLI fidelity is
     still fully exercised for every FASTPATH model here -- only the transport
     differs. See test/crosslang/python_driver_test.go's own doc comment for
@@ -410,9 +361,7 @@ def build_go_switch(
         kwargs["snmp_client"] = client
         kwargs["snmp_community"] = go_ep["community"]
     if go_ep.get("nsdp_port"):
-        nsdp = UdpNsdpClient(
-            host, client_port=0, server_port=go_ep["nsdp_port"], sock_factory=OwnPortSocket
-        )
+        nsdp = UdpNsdpClient(host, client_port=0, server_port=go_ep["nsdp_port"])
         kwargs["nsdp_client"] = nsdp
     if go_ep.get("http_port"):
         spec = http_spec(model)
@@ -540,12 +489,11 @@ def process_triple(go_sw: Any, ref_sw: Any, backend_str: str, op_name: str, mode
     known to always carry data, even if both sides happen to agree on empty
     -- see _NEVER_EMPTY_OPS's own doc comment for why that is never a
     legitimate pass. get_lldp additionally strips remote_port_id from the
-    documented, narrowly-scoped rows in _KNOWN_LLDP_PORT_ID_DIVERGENCE, and
-    remote_sys_name from the (smaller, overlapping) set of rows in
-    _KNOWN_LLDP_SYSNAME_DIVERGENCE. get_stats additionally strips
-    rx_packets/tx_packets (every row) for the (model_key, backend) pairs in
+    documented, narrowly-scoped rows in _KNOWN_LLDP_PORT_ID_DIVERGENCE.
+    get_stats additionally strips rx_packets/tx_packets (every row) for the (model_key, backend) pairs in
     _KNOWN_STATS_PACKETS_DIVERGENCE. get_mgmt_ip over SNMP strips the fields in
-    _KNOWN_MGMT_IP_DIVERGENCE.
+    _KNOWN_MGMT_IP_DIVERGENCE, and get_poe_budget strips consumed_mw for the pairs
+    in _KNOWN_POE_CONSUMED_DIVERGENCE.
     """
     from netgear_switch.registry import Backend
 
@@ -575,12 +523,6 @@ def process_triple(go_sw: Any, ref_sw: Any, backend_str: str, op_name: str, mode
 
     lldp_stale_errors: list[str] = []
     if op_name == "get_lldp":
-        # Applied independently, each with its OWN per-field, per-row
-        # staleness check (via _row_field) so one exclusion's continued
-        # need can never mask the other one having become stale -- see
-        # _row_field's own docstring for why a whole-table comparison
-        # would not be precise enough once a single row can carry both
-        # exclusions at once (m4300-16x/telnet local_port 16 does).
         port_id_affected = _KNOWN_LLDP_PORT_ID_DIVERGENCE.get((model_key, backend_str))
         if port_id_affected:
             for port in sorted(port_id_affected):
@@ -593,19 +535,6 @@ def process_triple(go_sw: Any, ref_sw: Any, backend_str: str, op_name: str, mode
                     )
             go_norm = _strip_excluded_lldp_field(go_norm, port_id_affected, "remote_port_id")
             py_norm = _strip_excluded_lldp_field(py_norm, port_id_affected, "remote_port_id")
-
-        sysname_affected = _KNOWN_LLDP_SYSNAME_DIVERGENCE.get((model_key, backend_str))
-        if sysname_affected:
-            for port in sorted(sysname_affected):
-                if _row_field(go_norm, port, "remote_sys_name") == _row_field(py_norm, port, "remote_sys_name"):
-                    lldp_stale_errors.append(
-                        f"STALE EXCLUSION: ({model_key!r}, {backend_str!r}) local_port {port} is "
-                        "listed in _KNOWN_LLDP_SYSNAME_DIVERGENCE, but remote_sys_name now matches "
-                        "WITHOUT the exclusion too -- remove this row and let get_lldp run the "
-                        "normal, full differential for it"
-                    )
-            go_norm = _strip_excluded_lldp_field(go_norm, sysname_affected, "remote_sys_name")
-            py_norm = _strip_excluded_lldp_field(py_norm, sysname_affected, "remote_sys_name")
 
     stats_stale_error: str | None = None
     if op_name == "get_stats" and (model_key, backend_str) in _KNOWN_STATS_PACKETS_DIVERGENCE:
@@ -623,6 +552,18 @@ def process_triple(go_sw: Any, ref_sw: Any, backend_str: str, op_name: str, mode
             )
         go_norm = _strip_stats_packet_fields(go_norm)
         py_norm = _strip_stats_packet_fields(py_norm)
+
+    budget_errors: list[str] = []
+    if op_name == "get_poe_budget":
+        for side, budgets, want in zip(
+            ("Go", "Python"), (go_norm, py_norm), _KNOWN_POE_CONSUMED_DIVERGENCE.get((model_key, backend_str), ())
+        ):
+            got = [b.pop("consumed_mw") for b in budgets]
+            if got != [want]:
+                budget_errors.append(
+                    f"consumed_mw on {side}'s fake is {got}, not [{want}] as in "
+                    "_KNOWN_POE_CONSUMED_DIVERGENCE -- change or remove the entry"
+                )
 
     mgmt_stale_errors: list[str] = []
     if op_name == "get_mgmt_ip":
@@ -662,6 +603,9 @@ def process_triple(go_sw: Any, ref_sw: Any, backend_str: str, op_name: str, mode
     elif stats_stale_error is not None:
         equal = False
         error = stats_stale_error
+    elif budget_errors:
+        equal = False
+        error = "; ".join(budget_errors)
     elif mgmt_stale_errors:
         equal = False
         error = "; ".join(mgmt_stale_errors)

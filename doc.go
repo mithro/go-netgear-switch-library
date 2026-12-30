@@ -102,6 +102,11 @@
 // zero or off. The units are in the documentation of each type: speeds are in
 // Mbit/s, PoE power is in milliwatts, and each [Sensor] carries its own unit.
 //
+// [Switch.GetPoE] returns the state, power and configuration of each PoE port,
+// and [Switch.GetPoEBudget] the power that the whole switch can supply and is
+// supplying. How much of the configuration is reported depends on the model and
+// the backend: see [PoEStatus]. The library cannot change it.
+//
 // # Writing
 //
 // Each write takes a [Write], whose zero value is the safe choice:
@@ -216,11 +221,12 @@
 //
 // Tests run each operation against the simulated switches. The capability table
 // is tested against the Python library's at commit
-// 812831147d7bda40861eb21c22e051966faf9bf8. It differs in nine verdicts, where
-// this library refuses a write that cannot work or cannot be checked, and has
-// one more operation, save_config. In CI each library also runs against the
-// other's simulated switches. The known differences are listed in
-// docs/cross-language-divergences.md and in the tests.
+// d4e885db4478e83c32537667b410d63c75fab0bd. It differs in nine verdicts, where
+// this library refuses a write that cannot work or cannot be checked, and in two
+// writes that only Python has: creating and deleting a VLAN over the web UI of a
+// GSM7252PS. This library has one more operation, save_config. In CI each
+// library also runs against the other's simulated switches. The known
+// differences are listed in docs/cross-language-divergences.md and in the tests.
 //
 // On real switches, this library's reads were run on 20 August 2026 over SNMP
 // and NSDP, on an M4300-24X, a GSM7252PS and a GS110EMX. On 31 July 2026 it

@@ -1,5 +1,5 @@
 // types.go: the capability data model -- Support/OperationKind/Operation/
-// Capability plus the fixed 33-entry Operations table, ported field-for-
+// Capability plus the fixed 35-entry Operations table, ported field-for-
 // field from capabilities.py lines 62-372. See package capabilities' doc
 // comment (doc.go) for the package overview.
 
@@ -68,6 +68,9 @@ var ReadOperations = []Operation{
 	{Name: "get_lldp", Kind: OperationKindRead, Summary: "LLDP neighbour table"},
 	{Name: "get_macs", Kind: OperationKindRead, Summary: "MAC/FDB forwarding table"},
 	{Name: "get_poe", Kind: OperationKindRead, Summary: "Per-port PoE status and power draw"},
+	// get_poe_budget: every gap is a missing capture, not a limit of a switch or
+	// protocol, so no backend is ruled out here.
+	{Name: "get_poe_budget", Kind: OperationKindRead, Summary: "PoE power the switch can supply and is supplying"},
 	{Name: "get_sensors", Kind: OperationKindRead, Summary: "Fan/PSU/temperature sensors"},
 	{Name: "get_mgmt_ip", Kind: OperationKindRead, Summary: "Management IP configuration"},
 	{Name: "get_hostname", Kind: OperationKindRead, Summary: "The switch's host name"},
@@ -195,6 +198,9 @@ type Capability struct {
 	Support Support
 	// Reason says why the operation is not supported. It is empty when it is.
 	Reason string
+	// Caveat is what to know about the answer of an operation that is supported,
+	// such as a unit that is inferred. It is nearly always empty.
+	Caveat string
 }
 
 // Supported reports whether the verdict is [SupportSupported].

@@ -107,6 +107,32 @@ func osPoEField(name string, state func(*virtual.PoeSim) string, value func(netg
 		}}}
 }
 
+// osPoEConfigField is a value that PoeConfig holds. Its text is a number or the
+// library's word.
+func osPoEConfigField(name string, state func(st *virtual.State, c virtual.PoeConfigSim) string, value func(netgearswitch.PoEStatus) *string) osField {
+	f := osPoEField(name, nil, value)
+	f.state = func(st *virtual.State) string { return state(st, st.PoeConfig[osPort]) }
+	return f
+}
+
+func osPoEBudgetField(name string, state func(*virtual.PoeBudgetSim) string, value func(netgearswitch.PoEBudget) *string) osField {
+	return osField{name: name,
+		state: func(st *virtual.State) string {
+			if st.PoeBudget == nil {
+				return "none"
+			}
+			return state(st.PoeBudget)
+		},
+		reads: map[string]osRead{"get_poe_budget": func(ctx context.Context, sw *netgearswitch.Switch) (*string, error) {
+			rows, err := sw.GetPoEBudget(ctx)
+			return osOf(rows, err, func(b netgearswitch.PoEBudget) bool { return b.Group == 1 }, value)
+		}}}
+}
+
+// osPoELimitTypes are the words that the pages carry for a kind of limit, with
+// the library's.
+var osPoELimitTypes = map[string]string{"User": "user", "Dot3AF": "class"}
+
 // osNSDPDevice reads a value from the full NSDP record.
 func osNSDPDevice(value func(netgearswitch.NsdpDevice) *string) osRead {
 	return func(ctx context.Context, sw *netgearswitch.Switch) (*string, error) {
@@ -156,6 +182,60 @@ var (
 		func(p netgearswitch.PoEStatus) *string {
 			return osText(model.Ptr(p.Detect == netgearswitch.PoEDetectFault))
 		})
+
+	// What the port draws and how it is configured. No write changes the
+	// configuration.
+	osPoEPower = osPoEField("PoE power",
+		func(p *virtual.PoeSim) string {
+			if !p.Admin || p.Detect != 3 {
+				return "0"
+			}
+			return strconv.Itoa(p.PowerMw)
+		},
+		func(p netgearswitch.PoEStatus) *string { return osText(p.PowerMw) })
+	osPoEConfig = []osField{
+		osPoEConfigField("PoE priority",
+			func(_ *virtual.State, c virtual.PoeConfigSim) string { return strings.ToLower(c.Priority) },
+			func(p netgearswitch.PoEStatus) *string { return osText(p.Priority) }),
+		osPoEConfigField("PoE mode",
+			func(_ *virtual.State, c virtual.PoeConfigSim) string { return strings.ToLower(c.PowerMode) },
+			func(p netgearswitch.PoEStatus) *string { return osText(p.PowerMode) }),
+		osPoEConfigField("PoE limit type",
+			func(_ *virtual.State, c virtual.PoeConfigSim) string { return osPoELimitTypes[c.LimitType] },
+			func(p netgearswitch.PoEStatus) *string { return osText(p.LimitType) }),
+		osPoEConfigField("PoE limit",
+			func(_ *virtual.State, c virtual.PoeConfigSim) string { return strconv.Itoa(c.LimitMw) },
+			func(p netgearswitch.PoEStatus) *string { return osText(p.PowerLimitMw) }),
+		osPoEConfigField("PoE maximum power",
+			func(_ *virtual.State, c virtual.PoeConfigSim) string { return strconv.Itoa(c.MaxPowerMw) },
+			func(p netgearswitch.PoEStatus) *string { return osText(p.MaxPowerMw) }),
+		osPoEConfigField("PoE detection type",
+			func(_ *virtual.State, c virtual.PoeConfigSim) string { return strings.ToLower(c.DetectionType) },
+			func(p netgearswitch.PoEStatus) *string { return osText(p.DetectionType) }),
+		// The FASTPATH switches know the class only of a device that they power.
+		osPoEConfigField("PoE class",
+			func(st *virtual.State, c virtual.PoeConfigSim) string {
+				if st.ModelKey != "gs728tpp" && st.Poe[osPort].Detect != 3 {
+					return "unknown"
+				}
+				return strconv.Itoa(c.Class)
+			},
+			func(p netgearswitch.PoEStatus) *string { return osText(p.PdClass) }),
+	}
+	osPoEBudget = []osField{
+		osPoEBudgetField("PoE power in use",
+			func(b *virtual.PoeBudgetSim) string { return strconv.Itoa(b.ConsumedMw) },
+			func(b netgearswitch.PoEBudget) *string { return osText(b.ConsumedMw) }),
+		osPoEBudgetField("PoE power available",
+			func(b *virtual.PoeBudgetSim) string { return strconv.Itoa(b.NominalMw) },
+			func(b netgearswitch.PoEBudget) *string { return osText(b.NominalMw) }),
+		osPoEBudgetField("PoE supply status",
+			func(b *virtual.PoeBudgetSim) string { return []string{"", "on", "off", "faulty"}[b.OperStatus] },
+			func(b netgearswitch.PoEBudget) *string { return osText(b.OperStatus) }),
+		osPoEBudgetField("PoE alarm threshold",
+			func(b *virtual.PoeBudgetSim) string { return strconv.Itoa(b.ThresholdPercent) },
+			func(b netgearswitch.PoEBudget) *string { return osText(b.ThresholdPercent) }),
+	}
 
 	osPVID = osField{name: "PVID",
 		state: func(st *virtual.State) string { return strconv.Itoa(st.Pvids[osPort]) },
@@ -339,6 +419,21 @@ func osAddVlan(st *virtual.State) {
 	}
 }
 
+func osPoweringPoE(st *virtual.State) {
+	*st.Poe[osPort] = virtual.PoeSim{Admin: true, Detect: 3, PowerMw: 5000}
+	osSetPoEConfig(st, virtual.PoeConfigSim{Priority: "Low", PowerMode: "802.3at", LimitType: "User", LimitMw: 15400,
+		MaxPowerMw: 30000, DetectionType: "802.3af 4point Only", Class: 3})
+	p := st.Ports[osPort]
+	p.Admin, p.Link, p.Speed = true, true, 1000
+}
+
+// osSetPoEConfig configures the port, on a model whose configuration is known.
+func osSetPoEConfig(st *virtual.State, c virtual.PoeConfigSim) {
+	if _, ok := st.PoeConfig[osPort]; ok {
+		st.PoeConfig[osPort] = c
+	}
+}
+
 func osFaultyPoE(st *virtual.State) {
 	*st.Poe[osPort] = virtual.PoeSim{Admin: true, Detect: 4}
 	st.Ports[osPort].Link = false // the device has no power
@@ -388,11 +483,7 @@ var oneStateChanges = map[string]osChange{
 		fields: []osField{osAdmin, osLink},
 	},
 	"set_poe": {
-		prepare: func(st *virtual.State) {
-			*st.Poe[osPort] = virtual.PoeSim{Admin: true, Detect: 3, PowerMw: 5000}
-			p := st.Ports[osPort]
-			p.Admin, p.Link, p.Speed = true, true, 1000
-		},
+		prepare: osPoweringPoE,
 		steps: []osWrite{func(ctx context.Context, sw *netgearswitch.Switch, w netgearswitch.Write) error {
 			return sw.SetPoE(ctx, osPort, false, w)
 		}},
@@ -401,7 +492,8 @@ var oneStateChanges = map[string]osChange{
 			st.Poe[osPort].Admin, st.Poe[osPort].Detect = false, 1
 			st.Ports[osPort].Link = false
 		}},
-		fields: []osField{osPoE, osLink},
+		// The configuration and the budget must stay as they are.
+		fields: slices.Concat([]osField{osPoE, osLink, osPoEPower}, osPoEConfig, osPoEBudget),
 	},
 	"cycle_poe": {
 		prepare: osFaultyPoE,
@@ -656,11 +748,28 @@ var oneStateReadOnly = map[string]osChange{
 				return model.Ptr(strconv.Itoa(len(rows))), err
 			}}}},
 	},
-	// The second of the two fault codes of RFC 3621, which one reader misses.
 	"get_poe": {
-		prepare: func(st *virtual.State) { *st.Poe[osPort] = virtual.PoeSim{Admin: true, Detect: 2} },
-		direct:  []func(*virtual.State){func(st *virtual.State) { st.Poe[osPort].Detect = 6 }},
-		fields:  []osField{osPoEOtherFault},
+		prepare: osPoweringPoE,
+		direct: []func(*virtual.State){
+			func(st *virtual.State) {
+				st.Poe[osPort].PowerMw = 6100
+				c := virtual.PoeConfigSim{Priority: "Low", PowerMode: "Legacy", LimitType: "Dot3AF", LimitMw: 7000,
+					MaxPowerMw: 18000, DetectionType: "Legacy Only", Class: 2}
+				if st.ModelKey == "gs728tpp" {
+					c.Priority = "High" // the others have no known number for it over SNMP
+				}
+				osSetPoEConfig(st, c)
+			},
+			// The second of the two fault codes of RFC 3621, which one reader misses.
+			func(st *virtual.State) { *st.Poe[osPort] = virtual.PoeSim{Admin: true, Detect: 6} },
+		},
+		fields: slices.Concat([]osField{osPoEOtherFault, osPoEPower}, osPoEConfig),
+	},
+	"get_poe_budget": {
+		direct: []func(*virtual.State){func(st *virtual.State) {
+			*st.PoeBudget = virtual.PoeBudgetSim{NominalMw: 720000, ConsumedMw: 51000, OperStatus: 3, ThresholdPercent: 80}
+		}},
+		fields: osPoEBudget,
 	},
 	"get_sensors": {
 		direct: []func(*virtual.State){func(st *virtual.State) {
@@ -753,12 +862,42 @@ var osFanInventory = osField{name: "number of fans in the inventory",
 	}}}
 
 // oneStateExceptions are the answers that do not follow the state, with the
-// reason, by "backend operation/value" or "model backend operation/value". The
-// test fails for one that is not needed.
+// reason, by "backend operation/value" or "model backend operation/value". With
+// "=text" behind it, only while the switch has that value. The test fails for one
+// that is not needed.
 var oneStateExceptions = map[string]string{
-	"nsdp get_ports/on or off":            "NSDP has no port on/off value, so the reader says on for every port",
-	"snmp get_poe/PoE otherFault":         "a fault in the library, as in Python: snmp.DetectMap has no 6, so SNMP says unknown where the other protocols say fault",
-	"gs110emx http get_ports/description": "a fault in the library, as in Python: this reader returns the page's Port Description column as Name",
+	"nsdp get_ports/on or off":                "NSDP has no port on/off value, so the reader says on for every port",
+	"snmp get_poe/PoE otherFault":             "a fault in the library, as in Python: snmp.DetectMap has no 6, so SNMP says unknown where the other protocols say fault",
+	"gs728tpp snmp get_poe/PoE priority=high": "no capture shows which number is High over SNMP, so the library returns the number",
+	"gs110emx http get_ports/description":     "a fault in the library, as in Python: this reader returns the page's Port Description column as Name",
+}
+
+// osNoPoEValue says which PoE values an answer does not have, and why. The keys
+// are "backend" or "model backend"; the latter comes first. A PoE value that is
+// missing and not here, or here and not missing, fails the test.
+var osNoPoEValue = map[string]struct {
+	values []string
+	reason string
+}{
+	"snmp":           {[]string{"mode", "limit type", "limit", "maximum power", "detection type"}, "no known column has it"},
+	"gsm7228ps snmp": {[]string{"mode", "limit type", "limit", "maximum power", "detection type", "power available"}, "no known column has it, and for the power available the switch says 0"},
+	"gs728tpp snmp":  {[]string{"power", "mode", "limit type", "limit", "maximum power", "detection type"}, "no known column has it, and there is no vendor table with the power"},
+	"ssh":            {[]string{"priority", "mode", "limit type", "limit", "detection type"}, "show poe port info all has no such column"},
+	"telnet":         {[]string{"priority", "mode", "limit type", "limit", "detection type"}, "show poe port info all has no such column"},
+	"gs728tpp http":  {[]string{"mode", "limit type", "maximum power", "detection type"}, "the page's data does not have it"},
+	"gs305ep http":   {[]string{"priority", "mode", "limit type", "limit", "maximum power", "detection type", "class"}, "the only page is hand-written and does not have it"},
+}
+
+// osPoEMissing returns why the answer of a backend has no such PoE value, or "".
+func osPoEMissing(m *model.SwitchModel, b model.Backend, name string) string {
+	no, ok := osNoPoEValue[m.Key+" "+string(b)]
+	if !ok {
+		no = osNoPoEValue[string(b)]
+	}
+	if slices.Contains(no.values, strings.TrimPrefix(name, "PoE ")) {
+		return no.reason
+	}
+	return ""
 }
 
 // osDifference is a setting that a write leaves at another value than the
@@ -1094,13 +1233,22 @@ func (r *osRunner) compare(t *testing.T, writer, when string, fields []osField, 
 	for _, got := range readings {
 		name := fields[got.field].name
 		what := fmt.Sprintf("%s over %s", name, got.backend)
-		key := fmt.Sprintf("%s %s/%s", got.backend, got.op, name)
-		reason, excepted := oneStateExceptions[key]
-		if !excepted {
-			key = r.m.Key + " " + key
-			reason, excepted = oneStateExceptions[key]
+		var key, reason string
+		var excepted bool
+		anyModel := fmt.Sprintf("%s %s/%s", got.backend, got.op, name)
+		for _, k := range []string{anyModel, r.m.Key + " " + anyModel, r.m.Key + " " + anyModel + "=" + want[got.field]} {
+			if why, ok := oneStateExceptions[k]; ok {
+				key, reason, excepted = k, why, true
+			}
+		}
+		missing := osPoEMissing(r.m, got.backend, name)
+		if strings.HasPrefix(name, "PoE ") && (got.value == nil) != (missing != "") {
+			t.Errorf("%s, written over %s: %s has a value: %t; the reason for having none is %q", when, writer, what, got.value != nil, missing)
+			continue
 		}
 		switch {
+		case missing != "":
+			r.skips.add(missing, what)
 		case excepted:
 			r.skips.add(reason, what)
 			if got.value == nil || *got.value != want[got.field] {
@@ -1347,5 +1495,60 @@ func osTestModel(t *testing.T, m *model.SwitchModel) {
 				t.Run("State", func(t *testing.T) { direct(t, r, change) })
 			})
 		}
+	}
+}
+
+// Turning PoE off and on again over any protocol leaves the configuration and
+// the budget alone, and every protocol shows the same port afterwards.
+func TestPoEOffAndOnOverEveryProtocol(t *testing.T) {
+	setPoE, err := capabilities.OperationByName("set_poe")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range model.Models() {
+		if m.PoEPortCount == 0 {
+			continue
+		}
+		t.Run(m.Key, func(t *testing.T) {
+			t.Parallel()
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+			defer cancel()
+			r := newOSRunner(t, m, "set_poe", &osFindings{skips: osSkips{}, checked: map[string]bool{}})
+			off := oneStateChanges["set_poe"]
+			for _, writer := range capabilities.BackendsFor(m) {
+				if !capabilities.For(m, writer, setPoE).Supported() {
+					continue
+				}
+				want := r.expected(osChange{direct: []func(*virtual.State){off.direct[0], func(st *virtual.State) {
+					// The fake delivers power at once, but only searches after a write to
+					// the managed web pages. The link does not come back.
+					st.Poe[osPort].Admin, st.Poe[osPort].Detect = true, 3
+					if writer == model.BackendHTTP && m.Key != "gs305ep" {
+						st.Poe[osPort].Detect = 2
+					}
+				}}}, off.prepare)
+				r.reset(off.prepare)
+				for step, on := range []bool{false, true} {
+					when := fmt.Sprintf("after PoE on is %t", on)
+					if err := r.clients[writer].SetPoE(ctx, osPort, on, netgearswitch.Write{Force: true}); err != nil {
+						t.Fatalf("%s over %s: %v", when, writer, err)
+					}
+					readers := capabilities.BackendsFor(m)
+					if slices.Contains(readers, model.BackendTelnet) {
+						// The command line's PoE status lags behind by one read.
+						if _, err := r.clients[model.BackendTelnet].GetPoE(ctx); err != nil {
+							t.Fatal(err)
+						}
+					}
+					readings := r.read(ctx, t, string(writer), when, off.fields, readers)
+					values, settings := r.truth(off.fields)
+					r.compare(t, string(writer), when, off.fields, readings, values)
+					r.compareState(t, string(writer), step+1, settings, want[step])
+				}
+			}
+			if len(r.checked) == 0 {
+				t.Error("nothing was checked")
+			}
+		})
 	}
 }

@@ -233,7 +233,7 @@ func (f *HTTPFace) Stop() error {
 // un-added Python dataclass field would raise no error but also never route.
 func httpSpecPathFields(spec *webui.HTTPModelSpec) []string {
 	return []string{
-		spec.DashboardPath, spec.StatsPath, spec.PoEConfigPath, spec.PoEStatusPath,
+		spec.DashboardPath, spec.StatsPath, spec.PoEConfigPath, spec.PoEStatusPath, spec.PoEBudgetPath,
 		spec.VlanConfigPath, spec.VlanMembershipPath, spec.PvidPath, spec.RebootPath,
 		spec.LogoutPath, spec.SysinfoPath, spec.MgmtIPPath, spec.MacTablePath,
 		spec.LLDPPath, spec.CertUploadPath, spec.VlanMembershipPostPath, spec.PortConfigPath,
@@ -1532,18 +1532,7 @@ func (f *HTTPFace) renderM4300Page(path string) (string, bool) {
 		// grid, with 1/0/N ifNames) on the M4300s as on gsm7252ps.
 		return RenderXELLDP(f.state), true
 	case spec.PoEStatusPath != "" && path == spec.PoEStatusPath:
-		// The M4300-16X PoE page shares the gsm7252ps XE cell layout, but
-		// watts=true: the M4300 firmware renders the power column in
-		// decimal WATTS ("4.60"), not the gsm7252ps's integer mW. The 24X
-		// has PoEStatusPath=="" and never reaches here. Mirrors Python's
-		// exact call (web_gsm7252ps.render_poe(state, watts=True) with
-		// every OTHER argument left at its XE default -- NOT M4300's own
-		// iface/checkbox/path) -- in practice unreachable on the shipped
-		// m4300-16x spec, where PoEStatusPath==PoEConfigPath, so
-		// renderFastpathXUIPage's M4300 branch (which DOES use the
-		// M4300-specific iface/checkbox/path) always intercepts this path
-		// first; kept for exact structural fidelity with the Python source.
-		return RenderXEPoEWith(f.state, true, "", xeIface, xePoECheckbox, "RESET", "/poeInterfaceConfiguration.html"), true
+		return RenderM4300PoE(f.state, ""), true
 	default:
 		return "", false
 	}
@@ -1570,6 +1559,8 @@ func (f *HTTPFace) renderS3300Page(path string) (string, bool) {
 		return RenderS3300MacTable(f.state), true
 	case spec.PoEStatusPath:
 		return RenderS3300PoE(f.state, ""), true
+	case spec.PoEBudgetPath:
+		return RenderS3300PoEBudget(f.state), true
 	case spec.LLDPPath:
 		return RenderXELLDP(f.state), true
 	case spec.SysinfoPath:
@@ -1599,6 +1590,8 @@ func (f *HTTPFace) renderXEPage(path string) (string, bool) {
 		return RenderXEMacTable(f.state), true
 	case spec.PoEStatusPath:
 		return RenderXEPoE(f.state, ""), true
+	case spec.PoEBudgetPath:
+		return RenderXEPoEBudget(f.state), true
 	case spec.LLDPPath:
 		return RenderXELLDP(f.state), true
 	case spec.SysinfoPath:
@@ -1809,7 +1802,7 @@ func (f *HTTPFace) renderPoEStatus() string {
 				detect = t
 			}
 		}
-		fmt.Fprintf(&b, `<tr class="portID"><td>%d</td><td>%s</td><td>%d</td></tr>`, p, detect, sim.PowerMw)
+		fmt.Fprintf(&b, `<tr class="portID"><td>%d</td><td>%s</td><td>%d</td></tr>`, p, detect, sim.deliveredMw())
 	}
 	b.WriteString("</table></body></html>")
 	return b.String()

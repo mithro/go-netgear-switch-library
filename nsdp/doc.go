@@ -50,7 +50,9 @@
 // MAC table, LLDP, sensors and PoE this is a limit of the protocol: a sweep of
 // every tag on a GS110EMX (firmware 1.0.2.8, 2026-07-30) found nothing for
 // them. Turning a port on or off is refused because no tag has been shown to do
-// it. Use the HTTP backend for PoE and for port state.
+// it. Use the HTTP backend for PoE and for port state. The PoE power budget is
+// refused as unverified: that switch has no PoE, so its tags cannot show whether
+// there is one for it.
 //
 // # Limits of the data
 //

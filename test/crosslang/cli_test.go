@@ -114,21 +114,22 @@ func tail(s string) string { return strings.TrimSpace(s[max(0, len(s)-300):]) }
 
 // cliReads are the subcommands for the read operations.
 var cliReads = map[string]string{
-	"get_ports":     "ports",
-	"get_stats":     "stats",
-	"get_vlans":     "vlans",
-	"get_pvids":     "pvids",
-	"get_lldp":      "lldp",
-	"get_macs":      "macs",
-	"get_poe":       "poe",
-	"get_sensors":   "sensors",
-	"get_mgmt_ip":   "ip",
-	"get_hostname":  "hostname",
-	"get_users":     "users",
-	"get_services":  "services",
-	"get_syslog":    "syslog",
-	"get_event_log": "events",
-	"nsdp_device":   "nsdp-device",
+	"get_ports":      "ports",
+	"get_stats":      "stats",
+	"get_vlans":      "vlans",
+	"get_pvids":      "pvids",
+	"get_lldp":       "lldp",
+	"get_macs":       "macs",
+	"get_poe":        "poe",
+	"get_poe_budget": "poe-budget",
+	"get_sensors":    "sensors",
+	"get_mgmt_ip":    "ip",
+	"get_hostname":   "hostname",
+	"get_users":      "users",
+	"get_services":   "services",
+	"get_syslog":     "syslog",
+	"get_event_log":  "events",
+	"nsdp_device":    "nsdp-device",
 }
 
 // cliWrite is the command line for a write case, or nil for an operation this
