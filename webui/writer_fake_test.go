@@ -480,6 +480,80 @@ func TestClientNoticesALoginPage(t *testing.T) {
 	}
 }
 
+// If the switch accepts the login and still shows its login page, each further
+// login would only leave another session on it.
+func TestClientStopsLoggingInWhenThatDoesNotHelp(t *testing.T) {
+	for _, key := range []string{"gs305ep", "gs105pe", "gs110emx", "gsm7252ps", "m4300-24x", "gs728tpp"} {
+		for _, method := range []string{http.MethodGet, http.MethodPost} {
+			if key == "gs728tpp" && method == http.MethodPost {
+				continue // its writes are PostXML, which leaves the session to the next read
+			}
+			spec := webui.HTTPSpecs[key]
+			_, addr := startFace(t, key, newState(t, key))
+			stuck, logins := true, 0
+			page := loginPage(t, key)
+			if key == "gs110emx" {
+				page = readFixture(t, "gs110emx_fw1028_session_lost.html")
+			}
+			c := webui.NewHTTPClient(addr, "password", spec, webui.WithTransport(roundTripFunc(func(r *http.Request) (*http.Response, error) {
+				resp, err := http.DefaultTransport.RoundTrip(r)
+				if err != nil {
+					return nil, err
+				}
+				login := r.Method == http.MethodPost && (r.URL.Path == spec.LoginPath || r.URL.Path == spec.LoginPostPath) ||
+					strings.Contains(r.URL.RawQuery, "action=login")
+				if login {
+					logins++
+				} else if stuck && r.URL.Path != spec.LoginPath {
+					_ = resp.Body.Close()
+					resp.Body = io.NopCloser(strings.NewReader(page))
+					resp.ContentLength = int64(len(page))
+				}
+				return resp, nil
+			})))
+			for n := range 10 {
+				var err error
+				if method == http.MethodGet {
+					_, err = c.GetPage(context.Background(), spec.DashboardPath)
+				} else {
+					_, err = c.PostForm(context.Background(), spec.DashboardPath, nil)
+				}
+				if !errors.Is(err, model.ErrHTTPAuth) || !strings.Contains(err.Error(), "this client has stopped logging in") {
+					t.Errorf("%s %s %d: err = %v, want it to say that the client stopped logging in", key, method, n, err)
+				}
+			}
+			if logins != 1 {
+				t.Errorf("%s: ten %ss took %d logins, want 1", key, method, logins)
+			}
+			// Asking for a login outright tries again.
+			stuck = false
+			if err := c.Login(context.Background()); err != nil {
+				t.Errorf("%s: Login: %v", key, err)
+			}
+			if _, err := c.GetPage(context.Background(), spec.DashboardPath); err != nil || logins != 2 {
+				t.Errorf("%s: after Login: err = %v after %d logins, want a working session after 2", key, err, logins)
+			}
+		}
+	}
+}
+
+// A session that expired between an explicit Login and the first request is
+// replaced, once.
+func TestClientRecoversASessionThatExpiredUnused(t *testing.T) {
+	face, addr := startFace(t, "gs110emx", newState(t, "gs110emx"))
+	c := webui.NewHTTPClient(addr, "password", webui.HTTPSpecs["gs110emx"])
+	if err := c.Login(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	face.SimulateSessionExpiry()
+	if _, err := c.GetPage(context.Background(), emxSysinfo); !errors.Is(err, model.ErrHTTPAuth) || strings.Contains(err.Error(), "stopped") {
+		t.Errorf("err = %v, want a lost session", err)
+	}
+	if _, err := c.GetPage(context.Background(), emxSysinfo); err != nil {
+		t.Errorf("next call: %v", err)
+	}
+}
+
 // textReply answers every form with one text and changes nothing.
 type textReply struct {
 	webui.Session
