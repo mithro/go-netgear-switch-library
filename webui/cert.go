@@ -74,7 +74,7 @@ func rejectKnownUnimplementedCertUpload(modelKey string) error {
 		return nil
 	}
 	return fmt.Errorf(
-		"SSL-certificate upload for %q uses %s, which this HTTP writer does not perform; use SyncSwitch.upload_certificate_scp instead: %w",
+		"SSL-certificate upload for %q uses %s, which this HTTP writer does not perform; use Switch.UploadCertificateSCP instead: %w",
 		modelKey, mechanism, model.ErrKnownUnimplemented,
 	)
 }

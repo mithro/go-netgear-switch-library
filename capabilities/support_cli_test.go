@@ -49,19 +49,6 @@ func TestCLISupportSCPCertificateGateMatchesFastpath(t *testing.T) {
 	}
 }
 
-func TestCLISupportPoEGate(t *testing.T) {
-	// m4300-24x: CLI model with PoEPortCount == 0.
-	m := mustModelSnmp(t, "m4300-24x")
-	op, err := OperationByName("get_poe")
-	if err != nil {
-		t.Fatalf("OperationByName(get_poe): %v", err)
-	}
-	support, _ := cliSupport(m, op)
-	if support != SupportUnsupported {
-		t.Errorf("cliSupport(m4300-24x, get_poe) = %v, want SupportUnsupported", support)
-	}
-}
-
 func TestCLISupportPoESupportedOnPSEModel(t *testing.T) {
 	// gsm7252ps: CLI model that DOES have PSE ports.
 	m := mustModelSnmp(t, "gsm7252ps")

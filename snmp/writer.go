@@ -382,17 +382,21 @@ func (w *Writer) SetSyslogEnabled(ctx context.Context, enabled bool, _ bool) err
 }
 
 // AddSyslogCollector always returns an error wrapping
-// [model.ErrUnsupportedCapability]. Add a collector over the CLI.
+// [model.ErrUnsupportedCapability]. Add a collector over the CLI, if the model has one.
 //
 // The agent refuses to create the row. On an m4300-24x (10.1.5.13, FASTPATH
 // 12.0.13.8, 2026-08-05) the Python project tried five ways of creating one, and
 // each was answered with inconsistentValue or commitFailed. The same agent does
 // let a row be deleted.
 func (w *Writer) AddSyslogCollector(_ context.Context, _ string, _, _ int, _ bool) error {
-	return fmt.Errorf(
-		"model %q: this agent refuses to create a syslog host row (measured: createAndGo/createAndWait -> inconsistentValue, value-columns-only -> commitFailed); add it over a CLI backend: %w",
-		w.model.Key, model.ErrUnsupportedCapability,
-	)
+	reason := "the SNMP agent of an M4300-24X refused to create a syslog collector, and nobody has tried it on this model"
+	if w.model.Key == "m4300-24x" {
+		reason = "this SNMP agent refuses to create a syslog collector (measured: createAndGo and createAndWait give inconsistentValue, the values alone commitFailed)"
+	}
+	if w.model.HasBackend(model.BackendTelnet) {
+		reason += "; the command line can add one"
+	}
+	return fmt.Errorf("model %q: %s: %w", w.model.Key, reason, model.ErrUnsupportedCapability)
 }
 
 // RemoveSyslogCollector deletes the collector whose address is exactly host, as

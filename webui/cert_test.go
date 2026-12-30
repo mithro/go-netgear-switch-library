@@ -180,8 +180,8 @@ func TestUploadCertificateGsm7252psIsKnownUnimplementedPointsToSCP(t *testing.T)
 	if err == nil || !strings.Contains(err.Error(), "SCP") {
 		t.Fatalf("error = %v, want it to mention SCP", err)
 	}
-	if !strings.Contains(err.Error(), "upload_certificate_scp") {
-		t.Errorf("error = %v, want it to name upload_certificate_scp", err)
+	if !strings.Contains(err.Error(), "UploadCertificateSCP") {
+		t.Errorf("error = %v, want it to name UploadCertificateSCP", err)
 	}
 	if !errors.Is(err, model.ErrKnownUnimplemented) {
 		t.Errorf("error = %v, want model.ErrKnownUnimplemented", err)
