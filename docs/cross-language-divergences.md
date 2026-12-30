@@ -408,3 +408,43 @@ Compared with Python PR #35, which is not in Python main yet.
    For an unconfirmed save, Python's text says it may have finished before the
    first poll; Go's says it may have fallen between polls or into a late or lost
    answer.
+
+## One state behind every protocol of the fake (December 2026)
+
+A real switch has one state, so a change over any protocol shows over the
+others at once. In the fake it did not always, and Python's fake, which this one
+was ported from, still has these faults. `facade_one_state_test.go` checks it for
+every model, protocol and operation in the capability table, and with `-v` lists
+what it cannot check.
+
+1. **SNMP shows every change** (`virtual/mibview.go`). Python sorts its copy of
+   the state again only after an SNMP write, so a change over HTTP or the CLI is
+   not visible over SNMP.
+2. **A port has one switchport mode** (`State.switchportMode`). Python has one
+   for the CLI, one for SNMP and a list of ports that the web page refuses. So
+   the Go fake's M4300-16X web page refuses ports 9 to 16, which are trunks, and
+   Python's accepts them.
+   The CLI's `vlan participation` and `vlan pvid` do nothing on a trunk port
+   here, which is an assumption; in Python they take effect.
+3. **A membership change on an M4300 reaches the general-mode lists** also from
+   the CLI and the web page. In Python the next SNMP write to the port undoes it.
+4. **A port that is configured in a VLAN but not taking part** (`ConfiguredOnly`)
+   can be removed over SNMP and the CLI too, and a web page apply leaves it alone
+   unless its own cell changed.
+5. **Deleting a VLAN returns the ports that used it to VLAN 1** over every
+   protocol. That a real switch does so is an assumption.
+6. **Any difference from the saved configuration is unsaved**
+   (`State.Unsaved`), and the CLI's `write memory` saves. Python counts SNMP
+   writes.
+
+Some protocols of a real switch do disagree, and the fake keeps that: the
+configured and current members of VLAN 1 on the GSM7252PS, the sensors of its
+web page, and the CLI's PoE status, which lags behind by one read.
+
+Two faults that the test found are in both libraries and are not fixed here,
+because both must change together:
+
+- `snmp.DetectMap` has no 6, `otherFault`, so SNMP reports such a port's PoE as
+  unknown where the CLI and the web pages report a fault.
+- The GS110EMX web reader returns the page's Port Description column as `Name`;
+  NSDP returns the same text as `Description`.
