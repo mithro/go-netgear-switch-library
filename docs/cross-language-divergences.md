@@ -422,3 +422,19 @@ Compared with Python PR #35, which is not in Python main yet.
    For an unconfirmed save, Python's text says it may have finished before the
    first poll; Go's says it may have fallen between polls or into a late or lost
    answer.
+
+## PoE configuration and power budget (December 2026)
+
+Compared with Python PRs #39 (merged after the pinned commit) and #44 (still
+open).
+
+1. **A power or limit that is not a number is an error.** Python reports None for
+   such a cell in the command-line port table and in the GS728TPP's page.
+2. **Changing PoE does not need the configuration.** The writes read back only
+   the state (`poeState`), so an unknown priority word cannot fail a write.
+3. **The fake has one budget** (`virtual.State.PoeBudget`), shown over every
+   protocol. Python's keeps one for SNMP and one for the web UI and command line,
+   each with the numbers of its own capture, so three consumed powers differ:
+   the GSM7252PS over SNMP, and the S3300 over SNMP and the web UI.
+4. **The support table marks an unconfirmed unit** (`capabilities.Capability`
+   Caveat, an asterisk in the README's table); the values are the same.

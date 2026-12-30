@@ -216,3 +216,18 @@ manufactures fields no reader consumes.
   `SaveConfig` itself has not been run on a real switch.
 - **Source:** the comments in `snmp/saveconfig.go`, which give the OIDs. The raw
   output is not in this repository.
+
+## POE-1 (2026-12-30): what is not known about PoE
+The fields come from saved pages, command output and SNMP walks; no code here has
+run against a real switch. Still open:
+- **GS728TPP budget unit:** its `pethMainPseTable` gives 384 and 10 without a unit.
+  Watts is inferred, so `PowerUnitConfirmed` is false.
+- **GS728TPP power limit:** taken as milliwatts because its page accepts 0 to
+  30000.
+- **Priority over SNMP:** only code 4 (low) has been seen on the FASTPATH
+  switches.
+- **Power row of a port with PoE off:** not seen on the S3300 and M4300-16X, so a
+  missing one is accepted there, and refused for a port with PoE on.
+- **Stacks, and a power supply that is off or faulty:** never captured.
+- **Budget pages:** none saved from the M4300-16X (nor its `show poe`), the
+  GS728TPP or a GS305EP.

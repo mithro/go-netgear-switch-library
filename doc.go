@@ -102,6 +102,11 @@
 // zero or off. The units are in the documentation of each type: speeds are in
 // Mbit/s, PoE power is in milliwatts, and each [Sensor] carries its own unit.
 //
+// [Switch.GetPoE] returns the state, power and configuration of each PoE port,
+// and [Switch.GetPoEBudget] the power that the whole switch can supply and is
+// supplying. How much of the configuration is reported depends on the model and
+// the backend: see [PoEStatus]. The library cannot change it.
+//
 // # Writing
 //
 // Each write takes a [Write], whose zero value is the safe choice:

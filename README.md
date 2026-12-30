@@ -104,6 +104,8 @@ What has not:
 - Saving the configuration was tried on a GSM7252PS and an S3300 with another
   program, which they accepted. This library's own save has not been run on a
   real switch, and nobody has restarted one to check the result.
+- The PoE configuration and power budget are read as saved pages, command output
+  and SNMP walks show them. These reads have not been run on a real switch.
 - The M7300-24XF and the XS748T are registered from data sheets.
 - The simulated GS305EP uses invented data.
 
