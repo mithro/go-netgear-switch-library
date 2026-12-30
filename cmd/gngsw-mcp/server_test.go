@@ -52,7 +52,7 @@ func TestBuildServer_WritesDisabled_Registers21Tools(t *testing.T) {
 	}
 }
 
-func TestBuildServer_WritesEnabled_Registers41Tools(t *testing.T) {
+func TestBuildServer_WritesEnabled_Registers42Tools(t *testing.T) {
 	for _, truthy := range []string{"1", "true", "yes", "on", "TRUE", "Yes", " on "} {
 		t.Run(truthy, func(t *testing.T) {
 			srv := BuildServer(mapEnv(map[string]string{writeEnvVar: truthy}))
