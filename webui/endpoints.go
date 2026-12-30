@@ -46,130 +46,89 @@ import (
 //     the dossier's §1.5 prose claims; the transcribed table below has all
 //     22, copied verbatim from source lines 567-590.
 
-// LoginScheme is which of the five known Netgear web-UI login handshakes a
-// model uses, mirroring Python protocols.http.endpoints.LoginScheme. See
-// each constant's doc comment for the exact wire flow (dossier §1.1).
+// LoginScheme is the way a model's web interface logs in. The package comment
+// describes each one.
 type LoginScheme string
 
 const (
-	// LoginSchemeMergeHashCGI is the Plus SID scheme (gs305ep, gs105pe) --
-	// GROUNDED. GET login_path to scrape a `rand` nonce, POST
-	// {password_field: MergeHashMD5(password, rand)} back to login_path,
-	// success sets the CookieName cookie.
+	// LoginSchemeMergeHashCGI posts [MergeHashMD5] of the password and a random
+	// value from the login page, and receives a cookie. Used by gs305ep and
+	// gs105pe.
 	LoginSchemeMergeHashCGI LoginScheme = "merge_hash_cgi"
-	// LoginSchemeGambit is the EMx merge-hash + token scheme (gs110emx) --
-	// GROUNDED. GET login_path (NOT the POST target) for `rand`, POST
-	// {password_field: MergeHashMD5(password, rand)} to login_post_path;
-	// success returns a Gambit TOKEN (SessionTokenField), never a cookie --
-	// CookieName is "" (unused) for every LoginSchemeGambit model.
+	// LoginSchemeGambit posts the same hash but receives a token instead of a
+	// cookie, which every later request must carry. Used by gs110emx.
 	LoginSchemeGambit LoginScheme = "gambit"
-	// LoginSchemeCheetahForm is the Pro/S3300/gsm7252ps plaintext form
-	// scheme: POST {password_field: password[, username_field: username]}
-	// directly to login_path (NeedsRand is always false), success sets the
-	// CookieName cookie. No GET-for-nonce step.
+	// LoginSchemeCheetahForm posts the user name and password unhashed and
+	// receives a cookie. Used by gsm7228ps and gsm7252ps.
 	LoginSchemeCheetahForm LoginScheme = "cheetah_form"
-	// LoginSchemeCheetahV1 is the M4300 /v1 scheme: GET login_path (scrapes
-	// an optional CSRFToken), POST {username_field: username,
-	// password_field: password[, CSRFToken: token]} to login_post_path --
-	// plaintext, NeedsRand is always false. Every model using this scheme
-	// sets NeedsReferer true.
+	// LoginSchemeCheetahV1 posts the user name and password unhashed, with the
+	// CSRFToken of the login page if it has one, and receives a cookie.
+	// Requests need a Referer header. Used by m4300-24x and m4300-16x.
 	LoginSchemeCheetahV1 LoginScheme = "cheetah_v1"
-	// LoginSchemeXMLAPI is the GS728TPP GoAhead XML API: a three-step
-	// handshake (GET / for a 302 session-path redirect, GET a login query
-	// under that session path, then a sessionID response header + a body
-	// containing "<statusCode>0</statusCode>" -- never a Set-Cookie). Not a
-	// form POST at all; see dossier §1.1 for the full flow.
+	// LoginSchemeXMLAPI sends the user name and password in the query string of
+	// a GET, under a session path that the switch hands out first, and receives
+	// a session ID in a response header. Used by gs728tpp.
 	LoginSchemeXMLAPI LoginScheme = "xml_api"
 )
 
-// HTMLDialect is which family of HTML (or, for HTMLDialectGoAheadXML, XML)
-// a model's read pages are written in, selecting the whole parser set the
-// reader uses for ports/stats/PVIDs/VLAN-list, mirroring Python
-// protocols.http.endpoints.HTMLDialect. Defaults to HTMLDialectStandard.
+// HTMLDialect is the format of a model's pages, and selects the parsers that
+// [Reader] uses. It is independent of the [LoginScheme].
 type HTMLDialect string
 
 const (
-	// HTMLDialectStandard is the gs305ep CGI shape: closed
-	// `<tr class="portID">...</tr>` rows, `vlanckN` VLAN checkboxes.
+	// HTMLDialectStandard is the gs305ep format: table rows of class portID,
+	// and numbered VLAN checkboxes.
 	HTMLDialectStandard HTMLDialect = "standard"
-	// HTMLDialectGS110EMX is the real GS110EMX firmware shape: portID rows
-	// that never close (cut at the next `<tr` or `</table>` instead), VLANs
-	// listed as `<tr class="vlanID tableTr">` rows (Advanced 802.1Q).
+	// HTMLDialectGS110EMX is the gs110emx format. Its portID rows are never
+	// closed, and VLANs are listed in rows of their own.
 	HTMLDialectGS110EMX HTMLDialect = "gs110emx"
-	// HTMLDialectGS105PE is the real GS105PE status.cgi layout: its own
-	// open-row shape (subtly different from GS110EMX's) and counters
-	// carried in HIDDEN 32-bit half-pair inputs, not visible <td> text.
+	// HTMLDialectGS105PE is the gs105pe format. It has a port status page of
+	// its own, and the counters are in hidden inputs, each split into two
+	// 32-bit halves.
 	HTMLDialectGS105PE HTMLDialect = "gs105pe"
-	// HTMLDialectM4300 is the real M4300 Cheetah /v1 shape: FASTPATH hidden
-	// inputs named `<unit>.<row>.<count>.v_<a>_<b>_<c>`, each followed by a
-	// `<!-- field_name -->` comment naming the cell semantically -- cells
-	// address BY NAME, immune to column reorder.
+	// HTMLDialectM4300 is the format of both M4300 models: hidden inputs, each
+	// followed by a comment that names the field. See [ParseCheetahRows].
 	HTMLDialectM4300 HTMLDialect = "m4300"
-	// HTMLDialectXEFastpath is the "auto-generated by XE" FASTPATH shape
-	// (gsm7252ps): the same hidden-input cells as HTMLDialectM4300 but with
-	// NO field-name comment, so cells address ONLY by numeric column
-	// coordinate, scraped/hardcoded per page.
+	// HTMLDialectXEFastpath is the gsm7252ps format: the same kind of inputs
+	// without the comments, so a cell is known only by its column number. See
+	// [ParseXERows].
 	HTMLDialectXEFastpath HTMLDialect = "xe_fastpath"
-	// HTMLDialectS3300 (gsm7228ps) reuses every XE-FASTPATH parser except
-	// three model-specific pages: shifted MAC-table columns with escaped
-	// "1/gN"/"1/xgN" ifNames, a sysInfo page carrying only the base MAC
-	// (IPv4 config lives on a separate mgmt-IP page instead), and no live
-	// fan/temp sensor table (get_sensors unsupported over HTTP).
+	// HTMLDialectS3300 is the gsm7228ps (S3300-52X-PoE+) format. It is
+	// HTMLDialectXEFastpath with a different MAC address table, port names such
+	// as "1/g7" and "1/xg49", and a system page without sensors.
 	HTMLDialectS3300 HTMLDialect = "s3300"
-	// HTMLDialectGoAheadXML (gs728tpp) is the only dialect that is not
-	// HTML-scraping at all: a real (if hand-sliced) XML parse of the wcd
-	// DeviceConfiguration data block.
+	// HTMLDialectGoAheadXML is the gs728tpp format: XML data instead of HTML.
 	HTMLDialectGoAheadXML HTMLDialect = "goahead_xml"
 )
 
-// DialectHasCSRFHash reports whether dialect's pages carry an
-// `<input name="hash">` CSRF token, mirroring Python
-// protocols.http.endpoints.dialect_has_csrf_hash.
+// DialectHasCSRFHash reports whether the pages of dialect carry the CSRF input
+// named "hash". Only the gs305ep and gs105pe dialects do. [Writer.CreateVlan]
+// and [Writer.DeleteVlan] are refused on the other HTML dialects for this
+// reason; the gs728tpp writes XML and needs no token.
 //
-// MEASURED 2026-08-02, not inferred. Live probes found NO hash field on any
-// write page of gsm7252ps -- HTMLDialectXEFastpath (10.1.5.22:
-// vlanStatus, poeInterfaceConfiguration, portPvidConfiguration,
-// vlan_port_cfg, portsConfiguration) -- nor of gs110emx -- HTMLDialectGS110EMX
-// (10.1.5.25: Cf8021q, vlan_pvidsetting). Only the Plus `.cgi` pages
-// (HTMLDialectStandard, HTMLDialectGS105PE) have it -- the surface this
-// package's Plus-style form writer (webui/writer.go's requireCSRF) was
-// originally written against.
-//
-// Exported so the capabilities oracle's HTTP derivation
-// (capabilities/support_http.go) can gate the writers that scrape this
-// token (today: CreateVlan/DeleteVlan) on the SAME measured fact, one
-// definition rather than a re-derived guess. Also consulted directly by
-// webui.Writer.CreateVlan/DeleteVlan themselves via requireCSRFDialect
-// (writer.go): a dialect this predicate already knows lacks the token is
-// refused BEFORE any CSRF-scraping write is attempted, wrapping
-// model.ErrUnsupportedCapability -- mirroring Python's
-// HttpWriter.create_vlan/delete_vlan calling _require_csrf_dialect ahead of
-// _csrf, rather than letting requireCSRF discover the same fact indirectly
-// (and less legibly, via a generic "no CSRF token on page"
-// HttpUnexpectedPageError) after the page has already been fetched.
+// Measured on 2026-08-02: no such input on any write page of a gsm7252ps
+// (10.1.5.22) or a gs110emx (10.1.5.25).
 func DialectHasCSRFHash(dialect HTMLDialect) bool {
 	return dialect == HTMLDialectStandard || dialect == HTMLDialectGS105PE
 }
 
-// XuiMgmtIPFields names which fields of a FASTPATH XUI management-IP page
-// carry address/mask/gateway/method/apply, mirroring Python
-// protocols.http.endpoints.XuiMgmtIPFields. Deliberately PER MODEL, never
-// shared by dialect: the two Cheetah families (GSM72xx vs M4300) put this
-// information on different pages under different field names, and one
-// field NAME that looks shared can mean something different on two boxes
-// of the same family (see mgmtIPFieldsGSM72xx's Mode comment).
+// XuiMgmtIPFields names the inputs of a managed switch's management address
+// page. The names differ between the GSM72xx and M4300 families.
 type XuiMgmtIPFields struct {
+	// Address is the input holding the IPv4 address.
 	Address string
+	// Netmask is the input holding the netmask.
 	Netmask string
+	// Gateway is the input holding the default gateway.
 	Gateway string
-	// Mode is the field carrying the addressing METHOD; StaticValue and
-	// DHCPValue are the two values it takes.
-	Mode        string
+	// Mode is the input that says how the address is assigned.
+	Mode string
+	// StaticValue is the value of Mode for a static address.
 	StaticValue string
-	DHCPValue   string
-	// ApplyButton is the page's APPLY button field name. Its VALUE is read
-	// off the page at write time, since the button label text differs
-	// between families ("APPLY" vs "Apply").
+	// DHCPValue is the value of Mode for DHCP.
+	DHCPValue string
+	// ApplyButton is the input name of the Apply button. Its label is read from
+	// the page when writing.
 	ApplyButton string
 }
 
@@ -201,167 +160,140 @@ var mgmtIPFieldsM4300 = XuiMgmtIPFields{
 	ApplyButton: "v_3_1_1",
 }
 
-// HTTPModelSpec records how one model logs in and which page each read/
-// write op uses, mirroring Python protocols.http.endpoints.HTTPModelSpec
-// (all 43 fields -- see the SOURCE DISCREPANCIES note above; the dossier's
-// "34" is wrong). SchemeVerified/ReadsVerified mark whether that model's
-// flows are grounded in captured prior art or still
-// UNVERIFIED-pending-capture; see HTTPSpecs's per-model vars for the
-// grounding citation each one carries.
+// HTTPModelSpec describes the web interface of one model: how to log in and
+// which page serves which operation. Get one from [HTTPSpec], and treat it as
+// read-only, because the package shares it.
+//
+// An empty path means that no page for the operation is known. Either the
+// switch has none, or it has not been found. A path is what
+// [HTTPClient.GetPage] accepts; on the gs728tpp it is a query and not a file.
 type HTTPModelSpec struct {
-	ModelKey       string
-	Scheme         LoginScheme
+	// ModelKey is the key of the model in package model, such as "gs305ep".
+	ModelKey string
+	// Scheme is the login scheme.
+	Scheme LoginScheme
+	// SchemeVerified records that the login scheme is based on known working
+	// implementations or captures. It is true for every model and nothing in
+	// this module checks it.
 	SchemeVerified bool
-	LoginPath      string
-	PasswordField  string
-	// CookieName is the auth cookie name the client must see after login
-	// for a cookie-session model. "" means this model uses a TOKEN session
-	// instead (see SessionTokenField) -- the two are mutually exclusive.
-	// Only LoginSchemeGambit (gs110emx) uses a token session; every other
-	// model uses a cookie.
+	// LoginPath is the page fetched first when logging in.
+	LoginPath string
+	// PasswordField is the login form input for the password, or for its hash.
+	PasswordField string
+	// CookieName is the session cookie that a successful login must set. It is
+	// empty on the gs110emx, which uses SessionTokenField instead.
 	CookieName string
-	NeedsRand  bool
+	// NeedsRand is true if the password is hashed with a random value from the
+	// login page.
+	NeedsRand bool
 
-	DashboardPath      string
-	StatsPath          string
-	PoEConfigPath      string
-	PoEStatusPath      string
-	VlanConfigPath     string
+	// DashboardPath is the port status page.
+	DashboardPath string
+	// StatsPath is the port counter page. It is empty for the gs728tpp, whose
+	// counters are available over SNMP.
+	StatsPath string
+	// PoEConfigPath is the page that changes PoE settings. It is also empty for
+	// the gs728tpp, which can change them through XMLWritePath.
+	PoEConfigPath string
+	// PoEStatusPath is the PoE status page.
+	PoEStatusPath string
+	// VlanConfigPath is the page listing the VLANs.
+	VlanConfigPath string
+	// VlanMembershipPath is the page showing the ports of one VLAN. It is empty
+	// for the gs728tpp, where membership is on the PVID page.
 	VlanMembershipPath string
-	PvidPath           string
-	RebootPath         string
-	LogoutPath         string
+	// PvidPath is the PVID page.
+	PvidPath string
+	// RebootPath is the page that reboots the switch.
+	RebootPath string
+	// LogoutPath is the page that ends the session. If empty,
+	// [HTTPClient.Logout] does nothing.
+	LogoutPath string
 
-	// IsEPXPoE is true only for gs305ep -- feeds the PoE apply form's
-	// POW_LIMT_TYP field ("2" when true, "0" otherwise).
+	// IsEPXPoE selects the power limit type sent with a PoE change, see
+	// [PoeApplyForm]. Only true for the gs305ep.
 	IsEPXPoE bool
-	// ReadsVerified gates whether the reader may be constructed at all for
-	// this model (the "honesty gate": a model whose read parsers have not
-	// been live cross-verified stays refused rather than silently
-	// returning unverified data).
+	// ReadsVerified says that this model's reads may be used. [NewReader]
+	// refuses a model where it is false. It is true for all eight models.
 	ReadsVerified bool
 
-	// SessionTokenField is the form/query-param NAME the session token is
-	// carried under on every request once the login POST response has
-	// yielded one (e.g. "Gambit" for LoginSchemeGambit). "" means this
-	// model uses the cookie session instead -- see CookieName.
+	// SessionTokenField is the name of the parameter that carries the session
+	// token on every request: "Gambit" on the gs110emx, empty on the cookie
+	// models.
 	SessionTokenField string
-	// LoginPostPath is the login POST target, when it differs from
-	// LoginPath (the GET page the rand nonce/login form is scraped from).
-	// "" means POST goes to LoginPath itself (gs305ep, gs105pe, gsm7228ps,
-	// gsm7252ps); gs110emx GETs "/" for the nonce but POSTs to
-	// "/redirect.html", and the M4300s GET "/" but POST to
-	// "/v1/base/cheetah_login.html".
+	// LoginPostPath is where the login form is posted. Empty means LoginPath.
 	LoginPostPath string
-	// SysinfoPath is the device identity + management-IP config page. ""
-	// means this model has no such HTTP page (gs305ep/gs110emx read
-	// mgmt-IP, if at all, via a different path -- see MgmtIPPath).
+	// SysinfoPath is the system information page. What it holds depends on the
+	// model: see [SupportsSensors], [HasSysinfoHostname] and [MgmtIPPath]. It
+	// is empty for the gs305ep.
 	SysinfoPath string
-	// MgmtIPPath is a dedicated management-IP query, for a model whose
-	// mgmt-IP lives on a DIFFERENT page than SysinfoPath (set for
-	// gsm7228ps, gsm7252ps, both M4300 SKUs, and gs728tpp). "" means
-	// mgmt-IP is read from SysinfoPath (every other model), or is
-	// unsupported when that is "" too (gs305ep).
+	// MgmtIPPath is the management address page, on models that have a separate
+	// one. Empty means SysinfoPath is used; the function [MgmtIPPath] applies
+	// that rule.
 	MgmtIPPath string
-	// HTMLDialect selects the ports/stats/PVID/VLAN-list parser set --
-	// see HTMLDialect. Every HTTPModelSpec value in this file sets this
-	// explicitly (Go has no dataclass-style default; the Python default is
-	// HTMLDialectStandard).
+	// HTMLDialect is the format of the pages.
 	HTMLDialect HTMLDialect
-	// MacTablePath is the MAC/FDB table page. "" = this model exposes no
-	// FDB over HTTP (every Plus switch except the M4300s; only the managed
-	// FASTPATH/Cheetah UIs have one).
+	// MacTablePath is the MAC address table page. It is empty for the three
+	// Plus models.
 	MacTablePath string
-	// UsernameField is the username field name for schemes that need one
-	// (M4300 /v1 and the Cheetah-form models post both uname and pwd; the
-	// GoAhead XML API posts "user"). "" = password-only login.
+	// UsernameField is the login input for the user name. It is empty on models
+	// that ask only for a password.
 	UsernameField string
-	// Username is the default username sent alongside UsernameField.
-	// Mirrors Python's `username: str = "admin"` default -- every spec
-	// below sets it explicitly to "admin" where UsernameField is set.
+	// Username is the user name sent with the password where the scheme needs
+	// one. It is always "admin" there.
 	Username string
-	// NeedsReferer reports whether every request must carry a
-	// `Referer: <scheme>://<host>/` header. The M4300 /v1 UI answers 403 to
-	// any request without it (a CSRF guard).
+	// NeedsReferer is true if every request must carry Referer and Origin
+	// headers. The M4300 answers 403 otherwise.
 	NeedsReferer bool
-	// LLDPPath is the LLDP neighbour table page. "" = this model's web UI
-	// exposes no LLDP neighbour data.
+	// LLDPPath is the LLDP neighbour page. It is empty for the three Plus
+	// models.
 	LLDPPath string
 
-	// CertUploadPath is the HTTPS SSL-certificate upload target (multipart
-	// POST for the FASTPATH/S3300 form, or a raw XML POST endpoint for
-	// LoginSchemeXMLAPI -- see CertUploadFileField). "" = this model
-	// exposes no cert-upload flow through this library.
+	// CertUploadPath is where an HTTPS certificate is posted. Set for gsm7228ps
+	// and gs728tpp only.
 	CertUploadPath string
-	// CertUploadFileField is the multipart file field name (e.g.
-	// ".v_1_3_1_handle" for gsm7228ps). "" for a model with no multipart
-	// file part (gs728tpp's XML upload) or no upload flow at all.
+	// CertUploadFileField is the form field for the certificate file. It is
+	// empty for the gs728tpp, which takes XML.
 	CertUploadFileField string
-	// CertUploadFormFields are the fixed hidden form fields the upload page
-	// submits alongside the file part. Never nil; empty for a model with
-	// no multipart cert-upload flow. Treat as read-only -- see the package
-	// doc comment.
+	// CertUploadFormFields holds the fixed fields sent along with the
+	// certificate file. Set for the gsm7228ps only, and nil otherwise.
 	CertUploadFormFields map[string]string
 
-	// Secure is true when this model's web UI is HTTPS (self-signed cert --
-	// the facade leaves TLS verification off). false (the default) = plain
-	// http://. Only m4300-16x sets this.
+	// Secure is true if the web interface uses HTTPS. Only the m4300-16x sets
+	// it.
 	Secure bool
-	// VlanMembershipPostPath is the POST target of the VLAN-membership
-	// form, when it differs from the GET page in VlanMembershipPath
-	// (mirrors LoginPostPath). "" means the page POSTs back to itself
-	// (every Plus-class model: 8021qMembe.cgi, vlanMembership.html).
+	// VlanMembershipPostPath is where the VLAN membership form is posted. Empty
+	// means VlanMembershipPath.
 	VlanMembershipPostPath string
-	// WebPort is a non-standard web-UI TCP port. nil (the default) = the
-	// URL's implicit 80/443. Only m4300-16x sets this (49152).
+	// WebPort is the TCP port of the web interface, or nil for the usual 80 or
+	// 443. It is 49152 on the m4300-16x. [NewHTTPClient] does not apply it.
 	WebPort *int
-	// PortConfigPath is the per-port ADMIN-MODE write page (set_port_
-	// enabled). On every FASTPATH model this is the same page the reader
-	// scrapes for port status (DashboardPath), but it is a SEPARATE field
-	// on purpose: "the page I read status from" and "the page I write
-	// admin mode to" are different questions. "" = not discovered for this
-	// model.
+	// PortConfigPath is the page that enables and disables ports. It is empty
+	// for gs305ep and gs105pe, where none is known, and for the gs728tpp, which
+	// uses XMLWritePath.
 	PortConfigPath string
-	// MgmtIPFields names which fields of MgmtIPPath carry
-	// address/mask/gateway/method, for a model whose mgmt-IP page is a
-	// FASTPATH XUI form. nil for the Plus/GoAhead models, whose mgmt-IP
-	// pages are a different shape entirely.
+	// MgmtIPFields names the inputs of the page at MgmtIPPath. It is set for
+	// the four managed models and nil for the others.
 	MgmtIPFields *XuiMgmtIPFields
 
-	// UsersPath is the local login-account page (GetUsers). "" = no such
-	// page located for this model's UI -- deliberately NOT
-	// "userConfiguration.html", which is the SNMPv3 user page on every
-	// managed model (see _FASTPATH_USERS's Python doc comment). Only set
-	// for m4300-24x/m4300-16x and gsm7252ps; NOT set for gsm7228ps (its
-	// userManagement.html 404s -- an unbuilt implementation to find, not a
-	// device limitation).
+	// UsersPath is the page listing the login accounts. Set for gsm7252ps and
+	// the M4300 models. The gsm7228ps answers 404 for the page the others use.
 	UsersPath string
-	// HTTPServicePath/HTTPSServicePath/SSHServicePath/TelnetServicePath are
-	// the four management-service config pages (GetServices). ALL FOUR
-	// must be populated for the op to be offered -- reporting three of four
-	// would look like "this switch has no SSH" rather than "this UI does
-	// not say" (see webui.Reader's requireServicePaths). Only set for
-	// m4300-24x/m4300-16x and gsm7252ps; gsm7228ps's pages were measured to
-	// be incomplete (httpConfiguration.html carries no admin control,
-	// sshConfiguration.html 404s), so all four stay "" there and the op is
-	// refused by name rather than reporting three of four.
-	HTTPServicePath   string
-	HTTPSServicePath  string
-	SSHServicePath    string
+	// HTTPServicePath is the page with the state of the HTTP server. The four
+	// service paths are used only when all are set, see [HasServicePaths]:
+	// gsm7252ps and the M4300 models.
+	HTTPServicePath string
+	// HTTPSServicePath is the page with the state of the HTTPS server.
+	HTTPSServicePath string
+	// SSHServicePath is the page with the state of the SSH server.
+	SSHServicePath string
+	// TelnetServicePath is the page with the state of the telnet server.
 	TelnetServicePath string
-	// SyslogPath is the remote-logging configuration page (GetSyslog). ""
-	// = no such page located for this model's UI. Set for all four managed
-	// models (gsm7252ps, gsm7228ps, m4300-24x -- m4300-16x inherits it
-	// unchanged, a struct copy). See fastpathSyslog/m4300SyslogPath below
-	// for how it was found and on which hosts it was verified.
+	// SyslogPath is the remote logging page. Set for the four managed models.
 	SyslogPath string
 
-	// XMLWritePath is the single POST target every write on a GOAHEAD_XML
-	// (gs728tpp) web UI shares: the object name and action verb INSIDE the
-	// XML body select the operation, not the URL -- its SiteMap.xml lists
-	// exactly one POST target ("wcd") repeated for all 100-odd pages
-	// (LIVE-READ 2026-08-02 from 10.2.5.10). "" for every other dialect,
-	// which has no such single write endpoint at all.
+	// XMLWritePath is the one address that takes every write on the gs728tpp;
+	// the XML body says what to change. It is empty for the other models.
 	XMLWritePath string
 }
 
@@ -831,19 +763,13 @@ var httpSpecs = map[string]*HTTPModelSpec{
 	gs728tppSpec.ModelKey:  &gs728tppSpec,
 }
 
-// HTTPSpecs is the web-UI spec registry, mirroring Python's module-level
-// HTTP_SPECS mapping: model_key -> the model's HTTPModelSpec, for every one
-// of the 8 models with a webui.HTTPModelSpec ("s3300", the gsm7228ps alias,
-// deliberately does NOT appear as its own key here -- resolve it via
-// model.GetModel first, exactly as Python's get_model() does). Every entry
-// is a pointer into this package's own frozen data; treat it as read-only.
+// HTTPSpecs maps a model key to its [HTTPModelSpec], for all eight models with
+// a web interface. Aliases such as "s3300" are not keys; resolve them with
+// [model.GetModel] first. Treat the map and its values as read-only.
 var HTTPSpecs = httpSpecs
 
-// HTTPSpec returns the web-UI spec for m, mirroring Python
-// protocols.http.endpoints.http_spec: it raises (here, returns an error
-// wrapping model.ErrUnsupportedCapability) if m has no HTTP backend at all,
-// or (a defensive belt-and-braces case) has the backend flag but no
-// registered spec.
+// HTTPSpec returns the web interface description of m. The error wraps
+// [model.ErrUnsupportedCapability] if m has no HTTP backend.
 func HTTPSpec(m *model.SwitchModel) (*HTTPModelSpec, error) {
 	if !m.HasBackend(model.BackendHTTP) {
 		return nil, fmt.Errorf("model %q has no HTTP backend: %w", m.Key, model.ErrUnsupportedCapability)

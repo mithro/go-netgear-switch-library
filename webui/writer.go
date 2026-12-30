@@ -322,10 +322,20 @@ func sortedRowPorts(rows map[int]map[string]string) []int {
 
 // --- Writer ---
 
-// Writer is a model-driven web-UI write facade over one switch, mirroring
-// Python's HttpWriter/AsyncHttpWriter (byte-for-byte mirrors of each other
-// apart from await -- see reader.go's Reader doc comment for why Go's
-// context.Context-first methods need only one type here too).
+// Writer changes the configuration of one switch through its web interface.
+//
+// Unless a method says otherwise, it reads the setting back and returns a
+// [*model.WriteVerificationError] if the switch does not show the new value.
+// The change may have been made even when an error is returned, for example
+// when the connection is lost after the request; the error then says that the
+// change was sent or accepted. No method sends a separate request to save the
+// running configuration.
+//
+// Methods with a force argument return an error wrapping
+// [model.ErrProtectedPort] for a port given to [WithProtectedPorts], unless
+// force is true. An operation the model does not support returns an error
+// wrapping [model.ErrUnsupportedCapability]. A port that the switch's page does
+// not list returns one wrapping [model.ErrConfig], and nothing is changed.
 type Writer struct {
 	session        Session
 	spec           *HTTPModelSpec
@@ -341,14 +351,12 @@ type Writer struct {
 	sleep func(ctx context.Context, d time.Duration) error
 }
 
-// WriterOption configures optional Writer construction parameters (only
-// protected ports today), mirroring snmp.Writer/nsdp.Writer's functional-
-// options pattern.
+// WriterOption changes an optional setting of [NewWriter].
 type WriterOption func(*Writer)
 
-// WithProtectedPorts marks ports as protected: every disruptive write to a
-// protected port is refused unless force is passed as true, mirroring
-// Python's HttpWriter(..., protected_ports=frozenset({...})).
+// WithProtectedPorts makes the per-port methods refuse these ports unless they
+// are called with force. Use it for the port that the management connection
+// runs over. [Writer.CreateVlan] and [Writer.DeleteVlan] do not check it.
 func WithProtectedPorts(ports ...int) WriterOption {
 	return func(w *Writer) {
 		for _, p := range ports {
@@ -357,12 +365,8 @@ func WithProtectedPorts(ports ...int) WriterOption {
 	}
 }
 
-// NewWriter constructs a Writer bound to session and m, mirroring Python
-// HttpWriter.__init__ (http_write.py:497-507). Unlike NewReader, this does
-// NOT gate on HTTPModelSpec.ReadsVerified -- dossier D-HTTP-F §1.5 is
-// explicit that HttpWriter/AsyncHttpWriter never perform that check;
-// individual write ops raise per missing path via requirePath instead.
-// Construction fails only if m has no HTTP backend/spec at all.
+// NewWriter returns a Writer for a switch of model m. It sends nothing. The
+// error wraps [model.ErrUnsupportedCapability] if m has no web interface here.
 func NewWriter(session Session, m *model.SwitchModel, opts ...WriterOption) (*Writer, error) {
 	spec, err := HTTPSpec(m)
 	if err != nil {
@@ -406,12 +410,9 @@ func defaultGoAheadSleep(ctx context.Context, d time.Duration) error {
 	}
 }
 
-// WithClock overrides the Writer's time source and poll-sleep function --
-// the injectable clock/sleep seam goaheadPoERearm's poll loop uses,
-// mirroring snmp.WithClock (snmp/writer_cycle.go): tests inject a fake
-// now/sleep pair to drive the whole state machine deterministically with
-// zero real wall-clock delay. Either argument may be nil to leave that seam
-// at its default (time.Now / defaultGoAheadSleep).
+// WithClock replaces the clock and the sleep function used while waiting for a
+// PoE port to come back on a gs728tpp. It is meant for tests. A nil argument
+// keeps the default.
 func WithClock(now func() time.Time, sleep func(ctx context.Context, d time.Duration) error) WriterOption {
 	return func(w *Writer) {
 		if now != nil {
@@ -475,14 +476,13 @@ func (w *Writer) poeStatus(ctx context.Context, port int) (*model.PoEStatus, err
 	return nil, errNoPort("PoE", port, ports)
 }
 
-// SetPoE sets port's PoE admin state, mirroring Python HttpWriter.set_poe
-// (http_write.py:515-535, plus the GoAhead branch added by pin b26eb1f /
-// commit f8a890f). The XML-API check comes BEFORE requiring poe_config_path:
-// that UI has no per-op write page at all (one wcd endpoint, the body
-// selects the operation, spec.PoEConfigPath == "" for gs728tpp) so demanding
-// it would refuse a write that works. FASTPATH models drive the XUI grid
-// (xuiPoEAdmin, the gsm7252ps fix's landing site); every other model drives
-// the Plus-CGI PoEPortConfig.cgi form.
+// SetPoE switches PoE on or off for port. Supported by gs305ep, gsm7228ps,
+// gsm7252ps, m4300-16x and gs728tpp.
+//
+// On the gs305ep the request also sets the priority, power limit and detection
+// settings of the port to fixed values, see [PoeApplyForm]. If the page shows a
+// PoE state that this package does not know, that model's port is not changed
+// and the error wraps [model.ErrHTTPUnexpectedPage].
 func (w *Writer) SetPoE(ctx context.Context, port int, on, force bool) error {
 	if isGoAheadDialect(w.spec) {
 		if err := w.guard(port, force); err != nil {
@@ -569,10 +569,20 @@ func (w *Writer) xuiPoEAdmin(ctx context.Context, path string, port int, on bool
 	return nil
 }
 
-// CyclePoE power-cycles port's PD, mirroring Python HttpWriter.cycle_poe
-// (http_write.py:572-592, plus the GoAhead branch added by pin b26eb1f /
-// commit f8a890f). No timeouts parameter -- see this file's package doc
-// comment.
+// CyclePoE turns the power of a PoE port off and on again. It supports the same
+// models as [Writer.SetPoE].
+//
+// On the gs305ep and the managed models it presses the reset button of the page
+// and returns when the switch has answered. It does not check that the port
+// came back. What a gs305ep answers has not been captured, so there a nil error
+// only means that the answer was not the login page.
+//
+// The gs728tpp has no such button, so PoE is switched off and on, and the
+// method waits up to 60 seconds for the port: until it delivers power if it did
+// so before, and otherwise until it is searching for a device. PoE is then on,
+// even if it was off before. If the method fails or ctx ends in between, it
+// puts PoE back as it was, which takes up to another 60 seconds and goes on
+// after ctx has ended. The error says how PoE was left.
 func (w *Writer) CyclePoE(ctx context.Context, port int, force bool) error {
 	if isGoAheadDialect(w.spec) {
 		if err := w.guard(port, force); err != nil {
@@ -604,18 +614,10 @@ func (w *Writer) CyclePoE(ctx context.Context, port int, force bool) error {
 	return w.apply(ctx, path, PoeResetForm(port, csrf), fmt.Sprintf("PoE reset of port %d", port))
 }
 
-// ClearPoEFault clears a PoE fault on port by re-running the port's PoE
-// detection, mirroring Python HttpWriter.clear_poe_fault (http_write.py:
-// 594-622): on the managed FASTPATH models this is the SAME hidden
-// write-only "Port Reset" mechanism CyclePoE uses; on the Plus-class CGI UI
-// it is the identical PoEPortConfig.cgi reset form -- a Plus switch has no
-// separate "clear fault" action, the fault clears when detection re-runs.
-//
-// GoAhead branch added by pin b26eb1f / commit f8a890f: this UI has no
-// separate clear-fault action either, so it drives the SAME off/on re-arm
-// CyclePoE does (goaheadPoERearm), but only until the port is out of FAULT.
-//
-// No timeouts parameter -- see this file's package doc comment.
+// ClearPoEFault makes a PoE port detect its device again, which clears a fault.
+// The web interfaces have no separate action for this, so it does the same as
+// [Writer.CyclePoE], and a device on the port loses power. On the gs728tpp it
+// succeeds once the port is delivering power or searching for a device.
 func (w *Writer) ClearPoEFault(ctx context.Context, port int, force bool) error {
 	if isGoAheadDialect(w.spec) {
 		if err := w.guard(port, force); err != nil {
@@ -954,8 +956,9 @@ var pvidWriteMissing = map[string]string{
 	"m4300-16x": "its own /v1/portPvidConfiguration.html and /scripts/NetGearGlobalJS.js",
 }
 
-// PVIDWriteRefusal says why SetPVID is refused for spec's model, or "" if it is
-// not. The capability table reports the same text.
+// PVIDWriteRefusal says why [Writer.SetPVID] is not possible for the model of
+// spec, or returns "" if it is. It gives a reason for the four managed models.
+// Package capabilities reports the same text.
 func PVIDWriteRefusal(spec *HTTPModelSpec) string {
 	missing, ok := pvidWriteMissing[spec.ModelKey]
 	if !ok {
@@ -965,8 +968,14 @@ func PVIDWriteRefusal(spec *HTTPModelSpec) string {
 		spec.ModelKey, missing)
 }
 
-// SetPVID sets port's PVID, mirroring Python HttpWriter.set_pvid, except that
-// the FASTPATH models are refused before anything is sent (PVIDWriteRefusal).
+// SetPVID sets the PVID of port. The VLAN must exist; if not, the error wraps
+// [model.ErrHTTPUnexpectedPage] and nothing is changed. The gs110emx refuses a
+// VLAN that the port is not a member of.
+//
+// It works on the Plus models and the gs728tpp. On the four managed models it
+// returns an error wrapping [model.ErrUnsupportedCapability] before sending
+// anything; [PVIDWriteRefusal] gives the reason. Use SNMP or the command line
+// there.
 func (w *Writer) SetPVID(ctx context.Context, port, vlan int, force bool) error {
 	if reason := PVIDWriteRefusal(w.spec); reason != "" {
 		return fmt.Errorf("%s: %w", reason, model.ErrUnsupportedCapability)
@@ -1092,13 +1101,17 @@ func (w *Writer) setGoAheadPVID(ctx context.Context, path string, port, vlan int
 	return nil
 }
 
-// SetVlanMembership sets port's membership mode within vlanID, mirroring
-// Python HttpWriter.set_vlan_membership (http_write.py:666-691, plus the
-// GoAhead branch added by pin b26eb1f / commit f8a890f). FASTPATH models
-// route through setFastpathMembership (the vlan_port_cfg_rw.html
-// configured-view write); the GoAhead dialect routes through
-// setGoAheadMembership (VLANMembershipList); every other model uses the
-// classic Plus-CGI 8021qMembe.cgi 3-step read/apply/verify.
+// SetVlanMembership makes port a tagged or untagged member of vlanID, or
+// excludes it. Other ports keep their mode. All models support it. The PVID of
+// the port is not changed.
+//
+// On the managed models the check afterwards looks at the configured
+// membership, which can differ from the current one that [Reader.GetVLANs]
+// returns.
+//
+// On the gs305ep and gs105pe, if the switch answers with the page of another
+// VLAN, or one that does not say which VLAN it shows, the error wraps
+// [model.ErrHTTPUnexpectedPage] and nothing is changed.
 func (w *Writer) SetVlanMembership(ctx context.Context, vlanID, port int, mode model.VlanMode, force bool) error {
 	if err := w.guard(port, force); err != nil {
 		return err
@@ -1339,15 +1352,8 @@ func (w *Writer) readFastpathMembership(ctx context.Context, vlan int, getPath, 
 	return page2, nil
 }
 
-// CreateVlan creates vlanID, mirroring Python HttpWriter.create_vlan
-// (http_write.py:751-762, plus the GoAhead branch added by pin b26eb1f /
-// commit f8a890f). On the GoAhead dialect, name IS used (VLANList carries
-// VLANName); on every other dialect name stays accepted-but-unused: the
-// Plus web UI's 8021qCf.cgi form has no VLAN-name field (GROUNDED). The
-// XML-API dialect check comes BEFORE requireCSRFDialect (GAP-5): its writer
-// posts an XML body and never scrapes a token, so gs728tpp never reaches
-// that gate -- matching Python's `if _is_xml_api_dialect: ...; return` ahead
-// of `_require_csrf_dialect(...)`.
+// CreateVlan creates a VLAN. Supported by gs305ep, gs105pe and gs728tpp. name
+// is used by the gs728tpp only, since the others have no field for it.
 func (w *Writer) CreateVlan(ctx context.Context, vlanID int, name string) error {
 	if isGoAheadDialect(w.spec) {
 		return w.goaheadCreateVlan(ctx, vlanID, name)
@@ -1389,12 +1395,10 @@ func (w *Writer) CreateVlan(ctx context.Context, vlanID int, name string) error 
 	return nil
 }
 
-// DeleteVlan deletes vlanID, mirroring Python HttpWriter.delete_vlan
-// (http_write.py:764-781, plus the GoAhead branch added by pin b26eb1f /
-// commit f8a890f). force is accepted-but-unused on every dialect: VLAN
-// delete disruptiveness is guarded per-member elsewhere, matching the
-// BackendWriter signature (see write_dispatch.go). See CreateVlan's doc
-// comment for why the XML-API check precedes requireCSRFDialect (GAP-5).
+// DeleteVlan deletes a VLAN. Supported by gs305ep, gs105pe and gs728tpp. force
+// has no effect, and protected ports in the VLAN are not checked. On the
+// gs305ep and gs105pe, deleting a VLAN that does not exist returns an error
+// wrapping [model.ErrHTTPUnexpectedPage].
 func (w *Writer) DeleteVlan(ctx context.Context, vlanID int, force bool) error {
 	_ = force
 	if isGoAheadDialect(w.spec) {
@@ -1525,17 +1529,14 @@ func intSliceContains(xs []int, v int) bool {
 	return false
 }
 
-// Reboot reboots the switch, mirroring Python HttpWriter.reboot
-// (http_write.py:783-795). Capability is resolved BEFORE the force gate, so
-// a model with no reboot endpoint raises the accurate
-// UnsupportedCapabilityError rather than ProtectedPortError. Not part of
-// the root package's BackendWriter interface (which has no Reboot op yet);
-// exported here for source-fidelity completeness and for a future facade
-// task to wire up.
+// Reboot restarts the switch. Without force the error wraps
+// [model.ErrProtectedPort]. It returns when the switch has answered the request
+// and does not wait for the restart, and the session is lost. What the switch
+// answers has not been captured, so a nil error only means that it was not the
+// login page.
 //
-// Refused on the GS110EMX: its Device Restart page, sys_reload.html, is known
-// to exist, but what it submits was never captured, and the form here needs a
-// hash that switch's pages do not have.
+// It works on gs305ep and gs105pe. The other models return an error wrapping
+// [model.ErrUnsupportedCapability].
 func (w *Writer) Reboot(ctx context.Context, force bool) error {
 	rebootPath, err := requirePath(w.model.Key, w.spec.RebootPath, "web reboot")
 	if err != nil {
@@ -1566,18 +1567,9 @@ func (w *Writer) Reboot(ctx context.Context, force bool) error {
 	return w.apply(ctx, rebootPath, RebootForm(csrf), "reboot")
 }
 
-// SetPortEnabled sets port's admin mode, mirroring Python
-// HttpWriter.set_port_enabled (http_write.py:797-844, plus the GoAhead
-// branch added by pin b26eb1f / commit f8a890f). GS110EMX routes to
-// setGS110EMXPortEnabled (a genuinely different mechanism, its own
-// port_settings.html Physical Mode POST); the GoAhead dialect routes to
-// setGoAheadPortEnabled (Standard802_3List, the SAME object
-// SetPortDescription/SetPortSpeed already write, using dashboard_path
-// rather than port_config_path since this UI has no per-op write page);
-// every other managed model drives the shared FASTPATH XUI grid
-// (portsConfiguration.html). Plus-class models (gs305ep/gs105pe) have
-// port_config_path == "" at this pin and so raise via requirePath -- no
-// Plus-class implementation exists yet, honestly.
+// SetPortEnabled enables or disables port. All models except gs305ep and
+// gs105pe support it. On the gs110emx, enabling a port also sets it to
+// auto-negotiation.
 func (w *Writer) SetPortEnabled(ctx context.Context, port int, enabled, force bool) error {
 	if err := w.guard(port, force); err != nil {
 		return err
@@ -1811,13 +1803,8 @@ func (w *Writer) goaheadPortRow(ctx context.Context, path string, port int) (*mo
 	return nil, errNoPort("the ports page", port, ports)
 }
 
-// SetPortDescription labels port through the GS728TPP ports page's
-// interfaceDescription, mirroring Python HttpWriter.set_port_description.
-//
-// XML-API (GOAHEAD_XML) only for now: that page carries the field and the
-// read side already parses it. The FASTPATH XUI port pages have a
-// description column too, but its cell id has not been captured, and
-// guessing one would post into an unknown cell.
+// SetPortDescription sets the description of port. An empty string removes it.
+// Supported by the gs728tpp only.
 func (w *Writer) SetPortDescription(ctx context.Context, port int, description string, force bool) error {
 	if err := w.guard(port, force); err != nil {
 		return err
@@ -1855,24 +1842,10 @@ func (w *Writer) SetPortDescription(ctx context.Context, port int, description s
 	return nil
 }
 
-// SetPortSpeed sets port's speed/duplex through the ports page's admin
-// fields, mirroring Python HttpWriter.set_port_speed.
-//
-// XML-API only. That page's Standard802_3List carries
-// autoNegotiationAdminEnabled/speedAdmin/duplexAdminMode, the read side
-// already parses them, and the exact encoding is transcribed from the
-// page's own submit JS (see portSpeedBody, goahead_write.go). The FASTPATH
-// XUI port pages have a Speed control too, but its cell id has not been
-// captured, and guessing one would post into an unknown cell.
-//
-// A rate the page's own dropdown does not offer is refused by name: the
-// slctPortSpeed <option> set is 10/100 half-or-full, 1000 FULL ONLY, and
-// Auto. Note this UI DOES offer a forced 1000 where the FASTPATH CLI does
-// not -- which is exactly why that refusal lives in fastpath.Writer.
-// SetPortSpeed and not in model.PortSpeed itself.
-//
-// Disruptive -- applying a speed bounces the link -- so it honours
-// protected_ports.
+// SetPortSpeed sets the speed and duplex of port, which interrupts its link.
+// Supported by the gs728tpp only, for auto-negotiation, 10 and 100 Mbps half or
+// full duplex, and 1000 Mbps full duplex. Any other speed returns an error
+// wrapping [model.ErrUnsupportedCapability].
 func (w *Writer) SetPortSpeed(ctx context.Context, port int, speed model.PortSpeed, force bool) error {
 	if err := w.guard(port, force); err != nil {
 		return err
@@ -1918,33 +1891,15 @@ func (w *Writer) SetPortSpeed(ctx context.Context, port int, speed model.PortSpe
 }
 
 // SetFlowControl always returns an error wrapping
-// model.ErrUnsupportedCapability: this backend cannot configure flow
-// control on this UI. Mirrors Python HttpWriter.set_flow_control.
-//
-// Refused by name, and this one is a MEASURED absence rather than an
-// unsearched one. The GoAhead ports page publishes flowControlAdminType/
-// flowControlOperType but has no control for either: its slct* selects are
-// Admin Mode and Port Speed only, and its submit builder emits no
-// flow-control field at all (see webui/testdata/http/gs728tpp_ports.xml).
-// Flow control lives on a different page of that UI which has not been
-// captured, and the FASTPATH XUI equivalent has not either. No guard call
-// (unlike SetPortDescription/SetPortSpeed) -- mirroring Python exactly:
-// there is nothing here to protect, since nothing is ever sent. Every
-// parameter is accepted-but-unused, purely so this method's signature
-// matches the shared BackendWriter surface (see the root package's
-// write_dispatch.go).
+// [model.ErrUnsupportedCapability]. No page that changes flow control is known
+// for any model.
 func (w *Writer) SetFlowControl(_ context.Context, _ int, _ bool, _ bool) error {
 	return fmt.Errorf("model %q: this web UI's ports page reports flow control but carries no control to change it: %w", w.model.Key, model.ErrUnsupportedCapability)
 }
 
 // SetSyslogEnabled always returns an error wrapping
-// model.ErrUnsupportedCapability: this backend does not serve a
-// remote-logging toggle. Mirrors Python HttpWriter.set_syslog_enabled.
-//
-// Refused by name rather than returned empty: an empty answer here would be
-// indistinguishable from a switch that genuinely has none. Every parameter
-// is accepted-but-unused, purely so this method's signature matches the
-// shared BackendWriter surface (see the root package's write_dispatch.go).
+// [model.ErrUnsupportedCapability]. It is not implemented for the web
+// interface.
 func (w *Writer) SetSyslogEnabled(_ context.Context, _ bool, _ bool) error {
 	return fmt.Errorf("model %q: this backend does not expose a remote-logging toggle: %w", w.model.Key, model.ErrUnsupportedCapability)
 }
@@ -1989,38 +1944,19 @@ func (w *Writer) syslogPage(ctx context.Context) (XuiListPage, error) {
 }
 
 // AddSyslogCollector always returns an error wrapping
-// model.ErrUnsupportedCapability: this UI will not accept a collector ADD
-// -- established, not assumed.
-//
-// The template row is real and reachable: the page renders
-// v_g_2_1_1..v_g_2_1_7 in the served HTML, and this library can build the
-// body. What the FIRMWARE does with it, driven live against m4300-24x
-// 10.1.5.13 on 2026-08-05, is refuse -- HTTP 200 with "Error! Failed to
-// Set 'Host Address' with '<value>'" and the collector table unchanged
-// (checked through the switch's own CLI, an independent witness). Three of
-// the four fields can be made to stick and the address cannot; the
-// remaining step is one capture of a real browser Add submission to diff
-// against.
-//
-// The DELETE path on the same page DOES work and is live-verified; see
-// RemoveSyslogCollector. Add over a CLI backend. Every parameter is
-// accepted-but-unused, purely so this method's signature matches every
-// other writer.
+// [model.ErrUnsupportedCapability]; use a CLI backend. The M4300 page has a
+// form for it, but an m4300-24x (10.1.5.13, 2026-08-05) refused the request
+// with "Failed to Set 'Host Address'" and added nothing.
 func (w *Writer) AddSyslogCollector(_ context.Context, _ string, _, _ int, _ bool) error {
 	return fmt.Errorf(
 		"model %q: this web UI refuses a collector add (measured: HTTP 200 + \"Failed to Set 'Host Address'\"); the page's delete works, and the CLI backend adds: %w",
 		w.model.Key, model.ErrUnsupportedCapability)
 }
 
-// RemoveSyslogCollector removes a collector by marking its row-status
-// "Delete", mirroring Python HttpWriter.remove_syslog_collector
-// (http_write.py:1620-1650).
-//
-// The page's Delete action array writes "Delete" into the same write-only
-// cell an Add sets to "Active". The row is addressed by its OWN rendered
-// fields and checkbox, so no index arithmetic is involved -- unlike the CLI
-// and SNMP routes, whose sparse table index bit once already. force is
-// accepted-but-unused: redirecting logs cannot strand a switch.
+// RemoveSyslogCollector removes the remote logging collector whose address is
+// exactly host. Supported by the M4300 models only. If there is no such
+// collector the error wraps [model.ErrHTTPUnexpectedPage]. The last argument
+// has no effect.
 func (w *Writer) RemoveSyslogCollector(ctx context.Context, host string, _ bool) error {
 	page, err := w.syslogPage(ctx)
 	if err != nil {
@@ -2107,25 +2043,14 @@ func isASCIIPrintable(s string) bool {
 	return true
 }
 
-// SetHostname sets the host name, where this dialect's identity page
-// carries one, mirroring Python HttpWriter.set_hostname (http_write.py:
-// 1346-1387).
+// SetHostname sets the host name. Supported by gs110emx and gs728tpp. The last
+// argument has no effect.
 //
-// Two dialects, and they are nothing alike:
-//
-//   - GoAhead XML API -- DeviceBasicInfo/deviceName IS the host name
-//     (MEASURED: it reads byte-for-byte what SNMP reports through sysName).
-//   - GS110EMX -- an ordinary form POST, but the host name shares that form
-//     with the MANAGEMENT ADDRESS, so it is a read-modify-write. See
-//     setGS110EMXHostname.
-//
-// Every other dialect is refused by name rather than returned empty: an
-// empty answer here would be indistinguishable from a switch that genuinely
-// has none.
-//
-// Not force-gated: renaming cannot strand a switch and is reversible by
-// writing the old name back. force is accepted-but-unused, purely so this
-// method's signature matches every other writer.
+// The gs110emx takes 1 to 20 printable ASCII characters; any other name returns
+// an error wrapping [model.ErrUnsupportedCapability]. Its form also contains
+// the management address, which is sent back unchanged. If the address differs
+// afterwards, the [*model.WriteVerificationError] says so. The Python project
+// confirmed this form on a gs110emx (10.1.5.27, firmware 1.0.2.8, 2026-08-05).
 func (w *Writer) SetHostname(ctx context.Context, name string, _ bool) error {
 	if w.spec.HTMLDialect == HTMLDialectGS110EMX {
 		return w.setGS110EMXHostname(ctx, name)
@@ -2260,17 +2185,13 @@ func (w *Writer) setGS110EMXHostname(ctx context.Context, name string) error {
 	return nil
 }
 
-// SetMgmtIP sets the switch's static management address through its web
-// UI, mirroring Python HttpWriter.set_mgmt_ip (http_write.py:884-940).
+// SetMgmtIP gives the switch a static management address. Supported by the four
+// managed models. Without force the error wraps [model.ErrProtectedPort].
 //
-// The APPLY on this path is UNVERIFIED against live hardware, and
-// deliberately so -- applying it to a real reachable switch would move the
-// address the session is using and risk stranding the device. What IS
-// exercised here: the page/field resolution, the shared XUI apply machinery
-// (submit_flag, err_flag refusal check) SetPortEnabled/SetVlanMembership
-// already prove live, and this method's own verify-after-write readback
-// against the mock. See dossier D-HTTP-F §2.7 for the full caveat -- do not
-// treat this op as "live-verified" in the same sense as those two.
+// The change moves the address that the session itself uses. The method then
+// reads the page back from the old address, so an error can mean that the
+// change worked. It has not been tested on a real switch, only against the fake
+// one.
 func (w *Writer) SetMgmtIP(ctx context.Context, address, netmask, gateway string, force bool) error {
 	path, fields, err := requireXUIMgmtFields(w.spec)
 	if err != nil {

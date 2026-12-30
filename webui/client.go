@@ -74,13 +74,7 @@ const httpClientTimeout = 15 * time.Second
 // request -- see isDroppedConnection and getWithRetry (dossier §6.4).
 const droppedConnectionRetries = 2
 
-// ClientOption configures NewHTTPClient beyond its required host/password/
-// spec triple, mirroring Python HttpClient.__init__'s keyword-only
-// secure/verify_tls/transport parameters (dossier §6.1). secure is
-// deliberately NOT an option here: it comes from spec.Secure exactly like
-// Python's _referer_headers(spec, host, secure=secure) call derives scheme
-// from the spec, not a separately-threaded flag -- the two always agree in
-// every real caller, so a second knob here would let them drift.
+// ClientOption changes an optional setting of [NewHTTPClient].
 type ClientOption func(*clientConfig)
 
 type clientConfig struct {
@@ -89,25 +83,24 @@ type clientConfig struct {
 	now       func() time.Time
 }
 
-// WithVerifyTLS enables TLS certificate verification (default off, matching
-// Python's verify_tls=False default -- every switch web UI this library
-// talks to uses a self-signed certificate).
+// WithVerifyTLS sets whether the certificate of an HTTPS switch is checked
+// against the system's trusted roots and the host name. The default is false,
+// because the switches ship with self-signed certificates. It has no effect on
+// a model reached over plain HTTP, or together with [WithTransport].
 func WithVerifyTLS(verify bool) ClientOption {
 	return func(c *clientConfig) { c.verifyTLS = verify }
 }
 
-// WithTransport replaces the underlying http.RoundTripper entirely -- the
-// Go equivalent of Python's transport=httpx.MockTransport(...) constructor
-// parameter (dossier §6.1): a unit-test seam for controlling the wire
-// (e.g. simulating a dropped connection deterministically) without a real
-// server. When set, NewHTTPClient does NOT layer DisableKeepAlives/TLS
-// config on top -- the caller owns the whole RoundTripper, exactly as
-// passing transport= bypasses httpx's own Limits/verify handling.
+// WithTransport replaces the transport that sends the requests, for example to
+// simulate a network fault in a test. The caller's transport is used as it is:
+// the client's own settings (no connection reuse, no certificate check) are not
+// applied to it.
 func WithTransport(rt http.RoundTripper) ClientOption {
 	return func(c *clientConfig) { c.transport = rt }
 }
 
-// WithLoginClock replaces the clock that times loginPause, for tests.
+// WithLoginClock replaces the clock that times the pause after useless logins,
+// which the package comment describes. It is meant for tests.
 func WithLoginClock(now func() time.Time) ClientOption {
 	return func(c *clientConfig) { c.now = now }
 }
@@ -131,11 +124,13 @@ func withoutLoginLimit(ctx context.Context) context.Context {
 // tries one more login. It is a choice, not a measured session lifetime.
 const loginPause = time.Minute
 
-// HTTPClient is the net/http-backed Session (types.go) for one switch's web
-// UI, mirroring Python HttpClient/AsyncHttpClient (dossier §6). One
-// instance owns one login session (one cookie jar, one Gambit token slot,
-// one GoAhead session path) for one host -- never share an HTTPClient, or
-// its jar, across switches.
+// HTTPClient is the [Session] that talks to a real switch over net/http. It
+// holds one login to one switch and logs in on first use. Call
+// [HTTPClient.Close] when finished. Connections are not reused, because Plus
+// switches close idle ones.
+//
+// Goroutines that start together share one login, but see the package comment
+// on concurrency: the switch keeps state per session too.
 type HTTPClient struct {
 	spec     *HTTPModelSpec
 	password string
@@ -174,14 +169,15 @@ type HTTPClient struct {
 
 var _ Session = (*HTTPClient)(nil)
 
-// NewHTTPClient constructs a Session for one switch's web UI, mirroring
-// Python HttpClient.__init__ (dossier §6.1). host is a scheme-less
-// "ip[:port]" (the eventual http_backend.go builder forms "ip:49152" for
-// m4300-16x per spec.WebPort before calling this -- this constructor takes
-// host as-is, exactly like Python's constructor takes its host argument).
-// password is the plaintext switch password; spec selects the login
-// scheme/dialect/paths (see HTTPSpec). A host no URL can be made from is
-// reported by Login and by every other call.
+// NewHTTPClient returns a client for the switch at host, without a scheme. It
+// sends nothing. host is a name or address, with ":port" if needed and an IPv6
+// address in brackets. Any other host, such as one containing "@", makes every
+// call fail with an error wrapping [model.ErrConfig]. password is the
+// plain-text web password, and spec (from [HTTPSpec]) selects the login scheme
+// and HTTP or HTTPS.
+//
+// spec.WebPort is not applied, so the m4300-16x needs "address:49152". The root
+// package adds it.
 func NewHTTPClient(host, password string, spec *HTTPModelSpec, opts ...ClientOption) *HTTPClient {
 	cfg := clientConfig{verifyTLS: false, now: time.Now}
 	for _, opt := range opts {
@@ -252,10 +248,12 @@ func checkWebHost(host string) error {
 	return fmt.Errorf("%q is not a web-UI host: want a name or address, with :port if needed and an IPv6 address in brackets: %w", host, model.ErrConfig)
 }
 
-// Logout ends this session on the switch, freeing the slot it holds. It does
-// nothing when not logged in, or when the model has no known logout page. The
-// session is forgotten here whatever the switch answers, so a failed logout is
-// not retried with a token that may be dead.
+// Logout ends the session on the switch and frees the slot it holds. It does
+// nothing when not logged in, or when no logout page is known for the model.
+// The client forgets the session whatever the switch answers, so a failed
+// logout is not retried and the next request logs in again. It waits for a
+// login under way; if ctx ends first, it returns an error and the session is
+// kept.
 func (c *HTTPClient) Logout(ctx context.Context) error {
 	release, err := c.lockLogin(ctx)
 	if err != nil {
@@ -279,13 +277,16 @@ func (c *HTTPClient) logoutLocked(ctx context.Context) error {
 	return validateResponse(status, text, fmt.Sprintf("GET %s", path), "")
 }
 
-// Close logs out and releases idle connections. The client refuses every later
-// call. On the models with no known logout page (the GS728TPP and the managed
-// models) the switch keeps the session until it drops it itself.
+// Close logs out and closes idle connections. The client refuses every later
+// request and login, on every model, with an error wrapping [model.ErrHTTP].
 //
-// Close takes at most httpClientTimeout, including waiting for a login already
-// under way. An error means the session may still hold one of the switch's few
-// slots: a GS110EMX refuses every new login once about five have piled up.
+// Close takes at most 15 seconds, including waiting for a login already under
+// way. An error means the session may still hold one of the switch's few slots: a
+// gs110emx refuses every new login once about five have piled up.
+//
+// On a model with no known logout page, which is the gs728tpp and the managed
+// models, Close sends nothing and the session stays open until the switch drops
+// it.
 func (c *HTTPClient) Close() error {
 	defer c.client.CloseIdleConnections()
 	c.mu.Lock()
@@ -443,9 +444,24 @@ func (c *HTTPClient) getSessionPath() string {
 // Login (dossier §1.1/§6.2/§6.3/§6.8)
 // ---------------------------------------------------------------------
 
-// Login performs this model's login handshake. If the client already holds a
-// session it is logged out first, so that it is not left behind on the switch;
-// the models with no known logout page keep the old one until they drop it.
+// Login logs in and stores the cookie or token. The other methods call it when
+// needed, so a caller only needs it to check a password, or to end the pause
+// after useless logins that the package comment describes.
+//
+// If the client already holds a session, Login logs that one out first, and
+// returns the error without logging in if the logout fails. The client has then
+// forgotten the old session, so calling Login again starts a new one. On a
+// model with no known logout page the old session stays open until the switch
+// drops it.
+//
+// Only one goroutine logs in or out at a time. Waiting for another one stops
+// when ctx ends, with an error wrapping [model.ErrHTTP] and the error of ctx.
+//
+// A refused password returns an error wrapping [model.ErrHTTPAuth]. A login
+// page without the expected random value returns one wrapping
+// [model.ErrHTTPUnexpectedPage], which usually means a different model.
+//
+// Logging in after [HTTPClient.Close] is an error wrapping [model.ErrHTTP].
 func (c *HTTPClient) Login(ctx context.Context) error {
 	release, err := c.lockLogin(ctx)
 	if err != nil {
@@ -803,19 +819,14 @@ func (c *HTTPClient) readURL(path string) string {
 	return path
 }
 
-// GetPage fetches path (mirroring Python get_page, source lines 365-377,
-// updated by parity commit 64ac7c7 to survive an expired GoAhead session):
-// applies the session-path prefix / Gambit token query param, then GETs
-// with up to droppedConnectionRetries retries on a genuinely dropped
-// connection (never on an HTTP error status -- see getWithRetry).
+// GetPage fetches path, logging in first if needed, and returns the body. path
+// is one of the paths in [HTTPModelSpec]; the session token or session path is
+// added here.
 //
-// If the response says the XML_API session has expired
-// (xmlAPISessionLost), a READ re-authenticates and re-issues itself ONCE:
-// re-running a GET is safe, and the alternative is handing the caller a
-// parse error ("no <DeviceConfiguration> data block found") for what is
-// really an expired cookie. If the retried GET is STILL unauthenticated,
-// this raises model.ErrHTTPAuth rather than looping -- writes deliberately
-// do NOT do this (see PostXML).
+// A dropped connection is retried twice. A status of 400 or more returns an
+// error wrapping [model.ErrHTTP], and a lost session one wrapping
+// [model.ErrHTTPAuth]. On the gs728tpp a lost session is first renewed and the
+// request repeated once; on the other models the next call logs in again.
 func (c *HTTPClient) GetPage(ctx context.Context, path string) (string, error) {
 	if err := c.ensureLoggedIn(ctx); err != nil {
 		return "", err
@@ -864,10 +875,13 @@ func (c *HTTPClient) getPageOnce(ctx context.Context, path string) (string, erro
 	return text, nil
 }
 
-// PostForm submits data as an application/x-www-form-urlencoded POST to
-// path, mirroring Python post_form (source lines 379-393). NEVER retried
-// (dossier §6.4): a dropped connection during a write does not prove the
-// switch ignored it.
+// PostForm posts data as a URL-encoded form and returns the body of the answer.
+// It logs in first if needed and adds the session token on a gs110emx. The
+// request is never repeated.
+//
+// If the session was lost, the error wraps [model.ErrHTTPAuth] and the next
+// call logs in again. On a gs110emx the form was then not applied. On the other
+// models that is not known.
 func (c *HTTPClient) PostForm(ctx context.Context, path string, data map[string]string) (string, error) {
 	if err := c.ensureLoggedIn(ctx); err != nil {
 		return "", err
@@ -895,15 +909,10 @@ func (c *HTTPClient) PostForm(ctx context.Context, path string, data map[string]
 	return text, nil
 }
 
-// PostMultipart submits data plus file as a multipart/form-data POST to
-// path, mirroring Python post_multipart (source lines 395-409). NEVER
-// retried, same rationale as PostForm. Fields are written in sorted-key
-// order, so the wire bytes are deterministic run-to-run -- the same
-// guarantee PostForm gets for free from url.Values.Encode (which sorts its
-// keys). Python's dict iterates in insertion order, not sorted order, so the
-// two languages can put fields in a different sequence on the wire; that
-// divergence is a slice-10 cross-language watch item, same status as
-// PostForm's.
+// PostMultipart posts data and one file as multipart/form-data and returns the
+// body of the answer. Fields are sent in sorted order, then the file. The
+// request is never repeated. A lost session is reported as by
+// [HTTPClient.PostForm].
 func (c *HTTPClient) PostMultipart(ctx context.Context, path string, data map[string]string, file MultipartFile) (string, error) {
 	if err := c.ensureLoggedIn(ctx); err != nil {
 		return "", err
@@ -958,17 +967,11 @@ func (c *HTTPClient) PostMultipart(ctx context.Context, path string, data map[st
 	return text, nil
 }
 
-// PostXML submits body as a raw "application/xml; charset=utf-8" POST to
-// path (the GS728TPP GoAhead write flow), mirroring Python post_xml (source
-// lines 411-429, updated by parity commit 64ac7c7): the SAME session-path
-// prefixing GetPage applies. NEVER retried, same rationale as PostForm.
-//
-// If the response says the XML_API session has expired
-// (xmlAPISessionLost), this deliberately does NOT re-login and re-send: a
-// rejected write is not proof the switch ignored it, so re-issuing it is
-// exactly what PostForm already refuses to do for a dropped connection.
-// Instead this raises model.ErrHTTPAuth naming the write as NOT re-sent, so
-// the caller re-authenticates and retries deliberately.
+// PostXML posts body as application/xml and returns the body of the answer. The
+// gs728tpp takes all its writes this way. The request is never repeated: if the
+// session was lost the error wraps [model.ErrHTTPAuth] and the caller decides
+// whether to send it again. Call [HTTPClient.Login] or GetPage first, since
+// PostXML does not replace the lost session itself.
 func (c *HTTPClient) PostXML(ctx context.Context, path string, body string) (string, error) {
 	if err := c.ensureLoggedIn(ctx); err != nil {
 		return "", err
