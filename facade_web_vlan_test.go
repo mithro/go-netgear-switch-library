@@ -101,21 +101,25 @@ func TestDeleteVlanThatIsAProtectedPortsPVID(t *testing.T) {
 		}
 		t.Cleanup(func() { _ = vsw.Stop() })
 		for b, sw := range newOSClients(t, vsw, m, netgearswitch.WithProtectedPorts(protected)) {
-			if !capabilities.For(m, b, deleteVlan).Supported() || m.Key == "gs305ep" && b == model.BackendHTTP {
-				continue // a gs305ep's page with a port outside the VLAN of its PVID is refused
+			if !capabilities.For(m, b, deleteVlan).Supported() {
+				continue
+			}
+			want, text := model.ErrProtectedPort, "is the PVID of protected port(s) [3]"
+			if m.Key == "gs305ep" && b == model.BackendHTTP { // whose page does not show it
+				want, text = model.ErrHTTPUnexpectedPage, "no PVID is marked for port 3"
 			}
 			vsw.State.LockState()
 			vsw.State.Vlans[vlan] = &virtual.VlanSim{Name: "x", Member: map[int]bool{}, Untagged: map[int]bool{}}
 			vsw.State.Pvids[protected] = vlan
 			vsw.State.UnlockState()
 			err := sw.DeleteVlan(ctx, vlan, netgearswitch.Write{})
-			if !errors.Is(err, model.ErrProtectedPort) || !strings.Contains(err.Error(), "is the PVID of protected port(s) [3]") || vsw.State.Vlans[vlan] == nil {
+			if !errors.Is(err, want) || !strings.Contains(err.Error(), text) || vsw.State.Vlans[vlan] == nil {
 				t.Errorf("%s over %s: %v, want a refusal", m.Key, b, err)
 			}
 			tested++
 		}
 	}
-	if tested < 18 {
+	if tested < 19 {
 		t.Errorf("only %d combinations of model and backend were tested", tested)
 	}
 }

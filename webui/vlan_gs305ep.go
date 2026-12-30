@@ -49,9 +49,9 @@ type gs305epVLAN struct {
 
 type gs305epVLANPage struct {
 	vlans map[int]gs305epVLAN
-	pvids map[int]int
-	voice string // the voice VLAN, or "0"
-	cos   string // the priority of the voice VLAN
+	pvids map[int]int // 0 if the page marks none, see requirePVIDs
+	voice string      // the voice VLAN, or "0"
+	cos   string      // the priority of the voice VLAN
 	hash  string
 }
 
@@ -162,8 +162,19 @@ func (p gs305epVLANPage) addVLAN(row string) error {
 	return nil
 }
 
+// requirePVIDs refuses a page that marks no PVID for a port. That may be how the page
+// shows a port whose PVID is a VLAN that it is not in, which was never captured.
+func (p gs305epVLANPage) requirePVIDs() error {
+	for _, port := range slices.Sorted(maps.Keys(p.pvids)) {
+		if p.pvids[port] == 0 {
+			return errUnexpectedPage("vlan.cgi: no PVID is marked for port %d", port)
+		}
+	}
+	return nil
+}
+
 // gs305epPortVLANs reads the VLANs of a port, such as "1, 100*,". The star is at the
-// PVID.
+// PVID, which is 0 if there is none.
 func gs305epPortVLANs(port int, text string) (vlans []int, pvid int, err error) {
 	for _, vlan := range strings.Split(text, ",") {
 		number, starred := strings.CutSuffix(strings.TrimSpace(vlan), "*")
@@ -178,9 +189,6 @@ func gs305epPortVLANs(port int, text string) (vlans []int, pvid int, err error) 
 			pvid = id
 		}
 		vlans = append(vlans, id)
-	}
-	if pvid == 0 {
-		return nil, 0, errUnexpectedPage("vlan.cgi: no PVID is marked for port %d", port)
 	}
 	return vlans, pvid, nil
 }
@@ -226,6 +234,9 @@ func ParsePVIDs(html string) ([]model.Pvid, error) {
 	if err != nil {
 		return nil, err
 	}
+	if err := page.requirePVIDs(); err != nil {
+		return nil, err
+	}
 	out := make([]model.Pvid, 0, len(page.pvids))
 	for _, port := range slices.Sorted(maps.Keys(page.pvids)) {
 		out = append(out, model.Pvid{Port: port, Vlan: page.pvids[port]})
@@ -233,7 +244,8 @@ func ParsePVIDs(html string) ([]model.Pvid, error) {
 	return out, nil
 }
 
-// gs305epVLANPage reads the page for a write, which needs to know the voice VLAN.
+// gs305epVLANPage reads the page for a write, which needs to know the voice VLAN and
+// every PVID, to compare them afterwards.
 func (w *Writer) gs305epVLANPage(ctx context.Context) (gs305epVLANPage, error) {
 	path, err := requirePath(w.model.Key, w.spec.VlanConfigPath, "VLAN configuration")
 	if err != nil {
@@ -250,7 +262,7 @@ func (w *Writer) gs305epVLANPage(ctx context.Context) (gs305epVLANPage, error) {
 	if _, err := strconv.Atoi(page.voice); err != nil || page.cos == "" {
 		return page, errUnexpectedPage("vlan.cgi: the voice VLAN %q or its priority %q was not understood, and a change could lose it", page.voice, page.cos)
 	}
-	return page, nil
+	return page, page.requirePVIDs()
 }
 
 // vlan returns a VLAN to change, with modes that are safe to edit.

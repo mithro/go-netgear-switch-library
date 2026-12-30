@@ -286,8 +286,8 @@ const gs305epMemberCodes = "123"
 
 // renderGS305EPVLANs is vlan.cgi, which has the VLANs, their ports and the PVIDs. The
 // State has no VLAN mode and no voice VLAN, so the mode is always 4, advanced
-// 802.1Q. A PVID that is not one of the port's VLANs is listed too; that a switch
-// does so is an assumption.
+// 802.1Q. A PVID that is not one of the port's VLANs is not shown; that is an
+// assumption, as nobody has captured such a page.
 func renderGS305EPVLANs(state *State) string {
 	var b strings.Builder
 	b.WriteString("<ul bind='btns-4' class=\"tab-init\">\n")
@@ -323,11 +323,14 @@ func renderGS305EPVLANs(state *State) string {
 	for _, port := range sortedIntKeys(state.Ports) {
 		list := ""
 		for _, id := range vlans {
-			if state.Pvids[port] == id {
-				list += fmt.Sprintf("%d*, ", id)
-			} else if state.Vlans[id].Member[port] {
-				list += fmt.Sprintf("%d, ", id)
+			if !state.Vlans[id].Member[port] {
+				continue
 			}
+			list += strconv.Itoa(id)
+			if state.Pvids[port] == id {
+				list += "*"
+			}
+			list += ", "
 		}
 		fmt.Fprintf(&b, `<li class="tab-pad cols-2">
 <div class="pot-box">

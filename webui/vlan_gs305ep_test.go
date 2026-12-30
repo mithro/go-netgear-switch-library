@@ -120,7 +120,6 @@ func TestParseVLANsRefusesOtherPages(t *testing.T) {
 		"a port once more":     {change{`<span class="pot-num">2<`, `<span class="pot-num">1</span><span pvid-str>1*</span><span class="pot-num">2<`}, model.ErrHTTPUnexpectedPage},
 		"two PVIDs of a port":  {change{`>1*, 100, <`, `>1*, 100*, <`}, model.ErrHTTPUnexpectedPage},
 		"a PVID of no number":  {change{`>1*, 100, <`, `>1*, x, <`}, model.ErrHTTPUnexpectedPage},
-		"no PVID marked":       {change{`>1*, 100, <`, `>1, 100, <`}, model.ErrHTTPUnexpectedPage},
 		"PVID of no VLAN":      {change{`>1*, 100, <`, `>1, 100, 5*, <`}, model.ErrHTTPUnexpectedPage},
 		"a VLAN not in a port": {change{`>1*, 100, <`, `>1*, <`}, model.ErrHTTPUnexpectedPage},
 		"a VLAN only in one":   {change{`>1*, <`, `>1*, 100, <`}, model.ErrHTTPUnexpectedPage},
@@ -143,6 +142,14 @@ func TestParseVLANsRefusesOtherPages(t *testing.T) {
 		if _, err := webui.ParseVLANs(page); !errors.Is(err, model.ErrHTTPUnexpectedPage) {
 			t.Errorf("%s: %v", name, err)
 		}
+	}
+	// The VLANs are still known when a port has no PVID.
+	page := changedVLANPage(t, change{`>1*, 100, <`, `>1, 100, <`})
+	if _, err := webui.ParsePVIDs(page); !errors.Is(err, model.ErrHTTPUnexpectedPage) || !strings.Contains(err.Error(), "port 2") {
+		t.Errorf("no PVID marked: %v", err)
+	}
+	if vlans, err := webui.ParseVLANs(page); err != nil || len(vlans) != 2 {
+		t.Errorf("no PVID marked: ParseVLANs: %v, %v", vlans, err)
 	}
 }
 
@@ -288,6 +295,7 @@ func TestGS305EPVLANWriteReportsAMovedPVID(t *testing.T) {
 
 func TestGS305EPVLANWritesThatAreRefused(t *testing.T) {
 	noNumber := change{`id='voVid' type='hidden' value='0'`, `id='voVid' type='hidden' value='none'`}
+	noPVID := change{`>1*, 100, <`, `>1, 100, <`} // of port 2
 	pvid100 := change{`>1*, 100, <`, `>1, 100*, <`}
 	voice := change{`id='voVid' type='hidden' value='0'`, `id='voVid' type='hidden' value='100'`}
 	for name, tc := range map[string]struct {
@@ -305,6 +313,10 @@ func TestGS305EPVLANWritesThatAreRefused(t *testing.T) {
 		"voice VLAN of no number":     {noNumber, deleteVLAN(100), model.ErrHTTPUnexpectedPage},
 		"no priority":                 {change{`id='cos'`, `id='x'`}, setMode(100, 1, model.VlanTagged), model.ErrHTTPUnexpectedPage},
 		"delete the voice VLAN":       {voice, deleteVLAN(100), model.ErrConfig},
+		"no PVID, membership":         {noPVID, setMode(100, 1, model.VlanTagged), model.ErrHTTPUnexpectedPage},
+		"no PVID, create":             {noPVID, createVLAN(200, "new"), model.ErrHTTPUnexpectedPage},
+		"no PVID, delete":             {noPVID, deleteVLAN(100), model.ErrHTTPUnexpectedPage},
+		"no PVID, PVID":               {noPVID, setPVID(2, 100), model.ErrHTTPUnexpectedPage},
 		"no name in the page":         {change{">a name<", "><"}, setMode(100, 1, model.VlanTagged), model.ErrConfig},
 		"create, exists":              {change{}, createVLAN(100, "new"), model.ErrConfig},
 		"create, no name":             {change{}, createVLAN(200, ""), model.ErrConfig},

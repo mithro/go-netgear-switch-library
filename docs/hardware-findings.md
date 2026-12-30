@@ -355,7 +355,11 @@ assumption for all but the login and PoE.
   error.
 - **The page must agree with itself:** as many VLANs as `vlanNum` says, and for each
   port the same VLANs in its own row as in those of the VLANs. It is an error
-  otherwise. How a port outside the VLAN of its PVID looks was never captured.
+  otherwise.
+- **A port whose PVID is a VLAN that it is not in** was never captured. NSDP can
+  probably make one. The fake's page then marks no PVID for the port, which is an
+  assumption. From such a page the library reads the VLANs, but not the PVIDs, and it
+  changes nothing.
 - **VLAN names:** whether the switch escapes `<` or `&` on the page is not known. If it
   does not, a name with one breaks the page, and the library could not delete that VLAN.
   So it sends only printable ASCII without `<`, `>`, `&`, quotes and spaces at the ends.
@@ -363,7 +367,8 @@ assumption for all but the login and PoE.
   answers when a VLAN is added, changed, made the voice VLAN and deleted, when a port
   gets a PVID of a VLAN that it is in and of one that it is not in, and when a port is
   taken out of the VLAN of its PVID. Save `vlan.cgi` after each, once in each other
-  VLAN mode, and once with a VLAN named `a&b`.
+  VLAN mode, once with a VLAN named `a&b`, and once after NSDP gave a port a PVID of a
+  VLAN that it is not in.
 
 ## VLAN-1 (2026-12-30): creating and deleting VLANs on the GSM7252PS's web page
 
