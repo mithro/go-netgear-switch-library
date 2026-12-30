@@ -863,10 +863,7 @@ func applyGoAheadStandard802_3List(state *State, entries []goaheadStandard802_3E
 			continue
 		}
 		if admin := strings.TrimSpace(entry.AdminState); admin == "1" || admin == "2" {
-			sim.Admin = admin == "1"
-			if admin == "2" {
-				sim.Link = false
-			}
+			sim.setAdmin(admin == "1")
 		}
 		if entry.InterfaceDescription != nil {
 			if desc := strings.TrimSpace(*entry.InterfaceDescription); desc != "" {
@@ -1107,19 +1104,13 @@ func applyGoAheadPoE(state *State, interfaces []goaheadPoEInterface) {
 		if !ok {
 			continue
 		}
-		sim, exists := state.Poe[port]
-		if !exists {
-			continue
-		}
 		admin := strings.TrimSpace(iface.AdminEnable)
 		if admin != "1" && admin != "2" {
 			continue
 		}
-		sim.Admin = admin == "1"
-		if admin == "1" {
-			sim.Detect = 2
-		} else {
-			sim.Detect = 1
+		state.ApplyPoeAdmin(port, admin == "1")
+		if sim, exists := state.Poe[port]; exists && admin == "1" {
+			sim.Detect = 2 // searching: this fake has nothing attached to the port
 		}
 	}
 }
@@ -1929,17 +1920,7 @@ func (f *HTTPFace) applyPoE(form map[string]string) {
 		if err != nil {
 			return
 		}
-		sim, exists := f.state.Poe[portID+1]
-		if !exists {
-			return
-		}
-		on := form["ADMIN_MODE"] == "1"
-		sim.Admin = on
-		if on {
-			sim.Detect = 3
-		} else {
-			sim.Detect = 1
-		}
+		f.state.ApplyPoeAdmin(portID+1, form["ADMIN_MODE"] == "1")
 	case "Reset":
 		for key := range form {
 			m := standardPortFormKeyRE.FindStringSubmatch(key)

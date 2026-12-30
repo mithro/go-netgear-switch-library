@@ -238,7 +238,7 @@ func ApplyGS110EMXPortSettings(state *State, form map[string]string) string {
 			continue
 		}
 		if sim, ok := state.Ports[port]; ok {
-			sim.Admin = enabled
+			sim.setAdmin(enabled)
 		}
 	}
 	return "SUCCESS"

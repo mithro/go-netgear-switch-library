@@ -411,12 +411,7 @@ func (f *CliFace) interfaceCommand(c string, port int) (string, bool) {
 		if !exists {
 			return cliInvalid, true
 		}
-		sim.Admin = enabled
-		if !enabled {
-			// A shut port cannot stay linked -- same coherence the SNMP
-			// ifAdminStatus write applies (State.ApplyWrite).
-			sim.Link = false
-		}
+		sim.setAdmin(enabled)
 		return cliAccepted, true
 	}
 	if m := cliParticipationRE.FindStringSubmatch(c); m != nil {

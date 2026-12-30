@@ -174,6 +174,15 @@ func (sim *PortSim) duplexAdminMode() string {
 	return sim.DuplexAdminMode
 }
 
+// setAdmin switches the port on or off, whichever protocol asked. A port that
+// is off cannot stay linked.
+func (sim *PortSim) setAdmin(on bool) {
+	sim.Admin = on
+	if !on {
+		sim.Link = false
+	}
+}
+
 // NewPortSim builds a PortSim with the physical-port default IfType (6 =
 // ethernetCsmacd). Non-physical rows (LAGs, CPU, VLAN interfaces) must set
 // IfType explicitly after construction.
@@ -1340,8 +1349,9 @@ func sliceFromPortSet(ports map[int]bool) []int {
 // real PoE switch shows: admin off -> detect=1 (unused) and the data link
 // drops; admin on -> detect=3 (delivering). ONE rule shared by EVERY
 // protocol face -- the SNMP SET path (ApplyWrite's pethPsePortAdminEnable
-// branch below) and the CLI `poe`/`no poe` commands (CliFace.applyPoeAdmin,
-// cliface.go) both come through here, so the mock cannot behave differently
+// branch below), the CLI `poe`/`no poe` commands (CliFace.applyPoeAdmin,
+// cliface.go) and the web pages all come through here, so the mock cannot
+// behave differently
 // depending on which backend a test drove (which would make cross-backend
 // write parity meaningless) -- mirroring Python State.apply_poe_admin
 // verbatim (pin state.py:1135-1157), including its own docstring's framing:
@@ -1402,10 +1412,7 @@ func (s *State) ApplyWrite(oid string, value any) {
 	if port, ok := columnTail(snmp.IfAdminStatus, oid); ok {
 		if p, exists := s.Ports[port]; exists {
 			iv := mustInt(oid, value)
-			p.Admin = iv == 1
-			if iv != 1 {
-				p.Link = false
-			}
+			p.setAdmin(iv == 1)
 		}
 		return
 	}

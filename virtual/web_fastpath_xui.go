@@ -338,7 +338,7 @@ func ApplyFastpathPortAdmin(state *State, form map[string]string, checkbox strin
 			continue
 		}
 		if p, exists := state.Ports[ports[row0]]; exists {
-			p.Admin = value == "Enable"
+			p.setAdmin(value == "Enable")
 		}
 	}
 	return ""
