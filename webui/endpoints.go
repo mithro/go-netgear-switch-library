@@ -197,6 +197,10 @@ type HTTPModelSpec struct {
 	PoEConfigPath string
 	// PoEStatusPath is the PoE status page.
 	PoEStatusPath string
+	// PoEBudgetPath is the page with the PoE power available and in use. It is
+	// empty where no capture has it; see [PoEBudgetRefusal].
+	PoEBudgetPath string
+	poePage       *xePoEPage // set on the models whose PoE page ParseXEPoE reads
 	// VlanConfigPath is the page listing the VLANs.
 	VlanConfigPath string
 	// VlanMembershipPath is the page showing the ports of one VLAN. It is empty
@@ -458,6 +462,8 @@ var gsm7228psSpec = HTTPModelSpec{
 	LLDPPath:       "/lldpRemoteInventory.html",
 	PoEConfigPath:  "/poeInterfaceConfiguration.html",
 	PoEStatusPath:  "/poeInterfaceConfiguration.html",
+	PoEBudgetPath:  "/poeConfiguration.html",
+	poePage:        gsm7228psPoEPage,
 	VlanConfigPath: "/vlanStatus.html",
 	// LIVE-DISCOVERED 2026-07-30: a leaf of the firmware's own JS nav tree
 	// (GET /base/js/ng_sideNav.js), not one of the fifteen plausible
@@ -628,6 +634,7 @@ var m430016xSpec = func() HTTPModelSpec {
 	// back.
 	s.PoEStatusPath = m4300PoEConfigPath
 	s.PoEConfigPath = m4300PoEConfigPath
+	s.poePage = m430016xPoEPage
 	s.Secure = true
 	s.WebPort = intPtr(49152)
 	return s
@@ -666,6 +673,8 @@ var gsm7252psSpec = HTTPModelSpec{
 	// row is being addressed.
 	PoEConfigPath:  fastpathPoEConfig,
 	PoEStatusPath:  fastpathPoEConfig,
+	PoEBudgetPath:  "/poeConfiguration.html",
+	poePage:        gsm7252psPoEPage,
 	VlanConfigPath: "/vlanStatus.html",
 	// LIVE-DISCOVERED 2026-07-30 -- see fastpathVlanMembership.
 	VlanMembershipPath:     fastpathVlanMembership,

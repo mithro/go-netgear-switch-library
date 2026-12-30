@@ -21,3 +21,9 @@ slice: `{gsm7252ps,gsm7228ps,m4300_24x,m4300_16x}_syslog_configuration.html` --
 `syslogConfiguration.html` on all four managed models, used to verify
 `ParseXUISyslog` against real captures rather than only the virtual mock's
 own renderer.
+
+Four more are from Python PRs #39 and #44, which are not merged. They were read
+on 30 December 2026:
+`{gsm7252ps,gsm7228ps}_poeConfiguration.html`, the PoE power budget, and
+`{gsm7252ps,gsm7228ps}_xe_poeInterfaceConfiguration.js`, the script that holds
+the labels of the PoE page (`/scripts/_xe_poeInterfaceConfiguration.js`).
