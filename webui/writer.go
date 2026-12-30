@@ -1114,7 +1114,7 @@ func (w *Writer) SetVlanMembership(ctx context.Context, vlanID, port int, mode m
 // page overwrites vlan with some other VLAN's membership. The selection is the
 // reader's (GetVLANs): the GS105PE needs the page's hash, and closes the
 // connection when asked for the VLAN it is already showing. Unlike the reader,
-// a page naming no VLAN is refused too.
+// a page naming no VLAN is refused on the GS305EP too.
 func (w *Writer) readPlusMembership(ctx context.Context, path string, vlan int) (string, error) {
 	var html, csrf string
 	shown := 0 // no VLAN

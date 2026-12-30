@@ -147,3 +147,23 @@ func TestGoAheadMembershipReadBackMustListThePort(t *testing.T) {
 		t.Errorf("err = %v, want the change to be unverified", err)
 	}
 }
+
+func TestGS105PEGetVLANsRefusesAPageNamingNoVlan(t *testing.T) {
+	_, addr := startFace(t, "gs105pe", newState(t, "gs105pe"))
+	sess := &changedPage{Session: webui.NewHTTPClient(addr, "password", webui.HTTPSpecs["gs105pe"]), from: 99}
+	r, err := webui.NewReader(noSelection{sess}, mustGetModel(t, "gs105pe"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.GetVLANs(context.Background()); !errors.Is(err, model.ErrHTTPUnexpectedPage) || !strings.Contains(err.Error(), "does not say which VLAN") {
+		t.Errorf("err = %v, want the page refused", err)
+	}
+}
+
+// noSelection takes the selection off the pages a POST answers.
+type noSelection struct{ *changedPage }
+
+func (s noSelection) PostForm(ctx context.Context, path string, data map[string]string) (string, error) {
+	page, err := s.changedPage.PostForm(ctx, path, data)
+	return strings.ReplaceAll(page, " selected", ""), err
+}
