@@ -62,9 +62,28 @@ var deliberateDifferences = map[matrixKey]Support{
 	{"m4300-24x", "http", "set_pvid"}: SupportUnsupported,
 }
 
+// onlyInGo are the writes that Go has and Python does not: "Speed and flow control of
+// a port" there. They have a caveat too.
+var onlyInGo = map[matrixKey]bool{
+	{"gs105pe", "http", "set_flow_control"}:   true,
+	{"gs105pe", "http", "set_port_speed"}:     true,
+	{"gs110emx", "http", "set_flow_control"}:  true,
+	{"gs110emx", "http", "set_port_speed"}:    true,
+	{"gs305ep", "http", "set_flow_control"}:   true,
+	{"gs305ep", "http", "set_port_speed"}:     true,
+	{"gsm7228ps", "http", "set_flow_control"}: true,
+	{"gsm7228ps", "http", "set_port_speed"}:   true,
+	{"gsm7252ps", "http", "set_port_speed"}:   true,
+	{"m4300-16x", "http", "set_flow_control"}: true,
+	{"m4300-16x", "http", "set_port_speed"}:   true,
+	{"m4300-24x", "http", "set_flow_control"}: true,
+	{"m4300-24x", "http", "set_port_speed"}:   true,
+}
+
 // caveatsOnlyInGo are where Go says more of what an answer rests on. Python has
 // no caveat for them: "HTTP writes" there.
 var caveatsOnlyInGo = map[matrixKey]bool{
+	{"gs728tpp", "http", "set_port_speed"}:     true,
 	{"gs305ep", "http", "get_ports"}:           true,
 	{"gs305ep", "http", "get_stats"}:           true,
 	{"gs305ep", "http", "get_pvids"}:           true,
@@ -134,6 +153,12 @@ func TestGoMatrixMatchesPinnedPythonMatrix(t *testing.T) {
 			}
 			want.Support, want.ReasonNonEmpty = string(goSupport), true
 		}
+		if onlyInGo[k] {
+			if want.Support == string(SupportSupported) {
+				t.Errorf("%v: Python supports it too, so remove it from onlyInGo", k)
+			}
+			want.Support, want.ReasonNonEmpty, want.CaveatNonEmpty = string(SupportSupported), false, true
+		}
 		if string(c.Support) != want.Support {
 			t.Errorf("%s/%s/%s: Go Support = %q, want %q",
 				c.ModelKey, c.Backend, c.Operation.Name, c.Support, want.Support)
@@ -156,6 +181,11 @@ func TestGoMatrixMatchesPinnedPythonMatrix(t *testing.T) {
 	for k := range deliberateDifferences {
 		if !seen[k] {
 			t.Errorf("deliberateDifferences has %v, which matches no row", k)
+		}
+	}
+	for k := range onlyInGo {
+		if !seen[k] {
+			t.Errorf("onlyInGo has %v, which matches no row", k)
 		}
 	}
 	for k := range byKey {

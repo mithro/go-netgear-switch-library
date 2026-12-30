@@ -117,11 +117,10 @@ var WriteOperations = []Operation{
 	// speed byte is a link-state code). Mirrors capabilities.py:211-233.
 	{Name: "set_port_speed", Kind: OperationKindWrite, Summary: "Force a port's speed/duplex, or restore auto-negotiation",
 		Backends: []model.Backend{model.BackendHTTP, model.BackendSSH, model.BackendTelnet, model.BackendConsole}},
-	// set_flow_control: CLI only. SNMP/NSDP/HTTP all refuse by name -- HTTP is
-	// a MEASURED absence (the GoAhead ports page reports flow control but has
-	// no control for it). Mirrors capabilities.py:234-249.
+	// set_flow_control: CLI and HTTP. SNMP and NSDP refuse by name, and so do two web
+	// UIs. Python has the CLI only.
 	{Name: "set_flow_control", Kind: OperationKindWrite, Summary: "Turn IEEE 802.3x flow control on or off for a port",
-		Backends: cliBackends},
+		Backends: []model.Backend{model.BackendHTTP, model.BackendSSH, model.BackendTelnet, model.BackendConsole}},
 	{Name: "set_pvid", Kind: OperationKindWrite, Summary: "Set a port's PVID"},
 	{Name: "set_vlan_membership", Kind: OperationKindWrite, Summary: "Set a port tagged/untagged/excluded on a VLAN"},
 	{Name: "create_vlan", Kind: OperationKindWrite, Summary: "Create a VLAN"},

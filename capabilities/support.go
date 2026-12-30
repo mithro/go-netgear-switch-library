@@ -125,6 +125,9 @@ func For(m *model.SwitchModel, backend model.Backend, op Operation) Capability {
 	out := Capability{ModelKey: m.Key, Backend: backend, Operation: op, Support: support, Reason: reason}
 	if out.Supported() && backend == model.BackendHTTP {
 		out.Caveat = webCaveat(m, op)
+		if op.Name == "set_port_speed" || op.Name == "set_flow_control" {
+			out.Caveat = portSettingCaveat(m)
+		}
 	}
 	if out.Supported() && op.Name == "set_poe_config" {
 		out.Caveat = poeConfigCaveat(m, backend)

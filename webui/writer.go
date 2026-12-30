@@ -152,7 +152,7 @@ func findXUIRow(page XuiListPage, port int, column, what string) (XuiRow, error)
 // checks. A reply without an err_flag is therefore not one of these pages.
 //
 // What a Plus switch (GS305EP, GS105PE) answers a change with was never
-// captured, except on the PoE page, see applyGS305EPPoE. Refusing what looks odd
+// captured, except on the PoE page, see applyGS305EP. Refusing what looks odd
 // would be a guess that could fail good writes, so only the login page is
 // recognised. The callers read the change back. Reboot does not use apply.
 func (w *Writer) apply(ctx context.Context, path string, form map[string]string, what string) error {
@@ -1721,6 +1721,28 @@ func (w *Writer) setGoAheadPortEnabled(ctx context.Context, path string, port in
 	return nil
 }
 
+// applyGS110EMXPort sends a change to port_settings.html.
+func (w *Writer) applyGS110EMXPort(ctx context.Context, path string, form map[string]string, what string) error {
+	reply, err := w.session.PostForm(ctx, path, form)
+	if err != nil {
+		return err
+	}
+	if isLoginPage(w.spec, reply) {
+		return errLoginReply(what)
+	}
+	if msg := w.gs110emxRefusal(reply); msg != "" {
+		return errHTTP("switch refused %s; it said: %s", what, msg)
+	}
+	// The page's script shows an error unless the whole reply is SUCCESS, which
+	// is also what the switch answered when this was measured (10.1.5.25,
+	// 2026-07-30). SUCCESS does not mean that a port was changed: see
+	// GS110EMXPortAdminForm. What a refusal looks like was never captured.
+	if strings.TrimSpace(reply) != "SUCCESS" {
+		return errUnknownReply(what)
+	}
+	return nil
+}
+
 // setGS110EMXPortEnabled sets port admin mode on the GS110EMX's
 // port_settings.html, mirroring Python
 // HttpWriter._set_gs110emx_port_enabled (http_write.py:846-882). A
@@ -1758,23 +1780,9 @@ func (w *Writer) setGS110EMXPortEnabled(ctx context.Context, path string, port i
 	if flow == "" {
 		flow = "0"
 	}
-	reply, err := w.session.PostForm(ctx, path, GS110EMXPortAdminForm(port, enabled, flow))
-	if err != nil {
-		return err
-	}
 	what := fmt.Sprintf("port %d admin mode -> %v", port, enabled)
-	if isLoginPage(w.spec, reply) {
-		return errLoginReply(what)
-	}
-	if msg := w.gs110emxRefusal(reply); msg != "" {
-		return errHTTP("switch refused %s; it said: %s", what, msg)
-	}
-	// The page's script shows an error unless the whole reply is SUCCESS, which
-	// is also what the switch answered when this was measured (10.1.5.25,
-	// 2026-07-30). SUCCESS does not mean that a port was changed: see
-	// GS110EMXPortAdminForm. What a refusal looks like was never captured.
-	if strings.TrimSpace(reply) != "SUCCESS" {
-		return errUnknownReply(what)
+	if err := w.applyGS110EMXPort(ctx, path, GS110EMXPortAdminForm(port, enabled, flow), what); err != nil {
+		return err
 	}
 	afterHTML, err := w.session.GetPage(ctx, path)
 	if err != nil {
@@ -1920,15 +1928,30 @@ func (w *Writer) readAfterLinkDrop(ctx context.Context, read func() error) error
 // SetPortSpeed sets the speed and duplex of port, which interrupts its link, for
 // good if the other end does not match. If the port plainly has this setting
 // already, nothing is sent.
-// Supported by the gs728tpp only, for auto-negotiation, 10 and 100 Mbps half or
-// full duplex, and 1000 Mbps full duplex. Any other speed returns an error
-// wrapping [model.ErrUnsupportedCapability].
+//
+// Every model can be set to auto-negotiation. The fixed speeds are:
+//   - gs728tpp: 10 and 100 Mbps half or full duplex, 1000 Mbps full duplex;
+//   - gs305ep, gs105pe: 10 and 100 Mbps half or full duplex;
+//   - m4300-16x, m4300-24x: 100 Mbps half or full duplex, 10 Gbps full duplex;
+//   - gsm7228ps: the same and 10 Mbps;
+//   - gsm7252ps: 10 Gbps full duplex;
+//   - gs110emx: none.
+//
+// Any other returns an error wrapping [model.ErrUnsupportedCapability]. A list of
+// speeds to negotiate, which an M4300 can have, is replaced by all of them.
+//
+// On the gs305ep, gs105pe and gs110emx a port that is turned off has no speed, so
+// it is refused with an error wrapping [model.ErrConfig]. On the gs305ep the change
+// can reset the port's priority: see PORT-2 in docs/hardware-findings.md.
 func (w *Writer) SetPortSpeed(ctx context.Context, port int, speed model.PortSpeed, force bool) error {
 	if err := w.guard(port, force); err != nil {
 		return err
 	}
 	if !isGoAheadDialect(w.spec) {
-		return fmt.Errorf("model %q: no HTTP speed/duplex write form has been captured for this web UI dialect: %w", w.model.Key, model.ErrUnsupportedCapability)
+		if reason := webSpeedRefusal(w.spec, speed); reason != "" {
+			return fmt.Errorf("%s: %w", reason, model.ErrUnsupportedCapability)
+		}
+		return w.changePort(ctx, port, portChange{speed: &speed})
 	}
 	if !speed.Autonegotiate {
 		mbps := 0
@@ -1974,11 +1997,22 @@ func (w *Writer) SetPortSpeed(ctx context.Context, port int, speed model.PortSpe
 	return nil
 }
 
-// SetFlowControl always returns an error wrapping
-// [model.ErrUnsupportedCapability]. No page that changes flow control is known
-// for any model.
-func (w *Writer) SetFlowControl(_ context.Context, _ int, _ bool, _ bool) error {
-	return fmt.Errorf("model %q: this web UI's ports page reports flow control but carries no control to change it: %w", w.model.Key, model.ErrUnsupportedCapability)
+// SetFlowControl turns flow control on port on or off. If the port plainly has this
+// setting already, nothing is sent, also if it is on for one direction only, which an
+// M4300 can do. What it turns on is for both. The link may be interrupted.
+//
+// The gs728tpp and gsm7252ps cannot, and the gs110emx only for a port that is set to
+// auto-negotiation or turned off; the error wraps [model.ErrUnsupportedCapability].
+// On the gs305ep the change can reset the port's priority, as with
+// [Writer.SetPortSpeed].
+func (w *Writer) SetFlowControl(ctx context.Context, port int, enabled bool, force bool) error {
+	if reason := FlowControlRefusal(w.spec); reason != "" {
+		return fmt.Errorf("%s: %w", reason, model.ErrUnsupportedCapability)
+	}
+	if err := w.guard(port, force); err != nil {
+		return err
+	}
+	return w.changePort(ctx, port, portChange{flow: &enabled})
 }
 
 // SetService always returns an error wrapping [model.ErrUnsupportedCapability].

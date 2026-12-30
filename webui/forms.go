@@ -261,6 +261,9 @@ func XuiFormApplyForm(page XuiFormPage, changes map[string]string, button string
 const (
 	emxCtrlModeAuto    = "1"
 	emxCtrlModeDisable = "3"
+
+	emxFlowOff = "1"
+	emxFlowOn  = "4"
 )
 
 // emxDHCPOn/emxDHCPOff mirror Python forms.EMX_DHCP_ON/EMX_DHCP_OFF: the

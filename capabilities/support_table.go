@@ -41,8 +41,8 @@
 //	cycle_poe               ----       SHCT       SHCT       SHT
 //	clear_poe_fault         ----       SHCT       SHCT       SHT
 //	set_port_description    S-CT       S-CT       S-CT       S-T
-//	set_port_speed          --CT       --CT       --CT       --T
-//	set_flow_control        --CT       --CT       --CT       --T
+//	set_port_speed          -H*CT      -H*CT      -H*CT      -H*T
+//	set_flow_control        -H*CT      -H*CT      --CT       -H*T
 //	set_pvid                S-CT       S-CT       S-CT       S-T
 //	set_vlan_membership     SHCT       SHCT       SHCT       SHT
 //	create_vlan             S-CT       S-CT       SHCT       S-T
@@ -82,8 +82,8 @@
 //	cycle_poe               --         -H*        -          -          SH         --
 //	clear_poe_fault         --         -H*        -          -          SH         --
 //	set_port_description    N-         N-         S          S          SH         N-
-//	set_port_speed          --         --         -          -          -H         --
-//	set_flow_control        --         --         -          -          --         --
+//	set_port_speed          -H*        -H*        -          -          -H*        -H*
+//	set_flow_control        -H*        -H*        -          -          --         -H*
 //	set_pvid                NH         NH*        S          S          SH         NH
 //	set_vlan_membership     NH         NH*        S          S          SH         NH
 //	create_vlan             N?         NH*        S          S          -H         NH

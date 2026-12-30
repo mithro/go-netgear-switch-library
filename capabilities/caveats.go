@@ -36,6 +36,27 @@ var webCaveats = map[string]map[string]string{
 
 func webCaveat(m *model.SwitchModel, op Operation) string { return webCaveats[m.Key][op.Name] }
 
+// portSettingCaveats are what a change of a port's speed or flow control over the web
+// rests on, by model. None was ever tried on a real switch.
+var portSettingCaveats = map[string]string{
+	"m4300-16x": managedPortCaveat + "; 100 is from the manual, and Auto and 10G were seen on the page",
+	"m4300-24x": managedPortCaveat + "; 100 is from the manual, and Auto and 10G were seen on the page",
+	"gsm7228ps": managedPortCaveat + "; the words for fixed speeds and for flow control turned on are from the manual",
+	"gsm7252ps": managedPortCaveat + "; auto and 10G full alone, the two settings seen on the page",
+	"gs110emx":  "it is the request that switches the port, with auto and the page's own codes for flow control; fixed speeds are refused, since their codes are not known",
+	"gs105pe": "the codes are those of the page's own lists, and the request is the one that the py-netgear-plus project sends " +
+		"to switch a port",
+	"gs305ep": "the request and the codes are those of the ntgrrc and py-netgear-plus projects, and the page is read as that of " +
+		"the sister model GS308EP; it always sends the priority 0, so it can reset the port's priority, which no known page shows",
+	"gs728tpp": "the request is what the page's own script makes",
+}
+
+const managedPortCaveat = "it is the request that switches the port, with other values from the page"
+
+func portSettingCaveat(m *model.SwitchModel) string {
+	return portSettingCaveats[m.Key] + "; never tried on a real switch"
+}
+
 // poeConfigCaveat is what a change of the PoE configuration rests on. None was
 // ever tried on a real switch.
 func poeConfigCaveat(m *model.SwitchModel, backend model.Backend) string {

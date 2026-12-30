@@ -626,9 +626,13 @@ What each rests on is in PORT-2 in `hardware-findings.md`.
 3. **2500 Mbit/s** is sent as `2.5G`, read back as such, and accepted by `gngsw speed` and
    `set_port_speed`. Python sends `2500`, reads "2.5G Full" as 2 Mbit/s and refuses
    `2.5G` as a rate.
-4. **After a change of the speed on a GS728TPP** Go tries for 40 s to read it back if it
+4. **After such a change over the web** Go tries for 40 s to read it back if it
    gets no connection, since the link may be down. Python tries once.
 5. **`gngsw speed` and `gngsw flow-control` warn** that the link drops.
+6. **The web UIs** of the M4300s, S3300, GSM7252PS, GS110EMX, GS305EP and GS105PE take a
+   speed, and all but the GSM7252PS flow control (`webui/port_settings.go`). Python has
+   the speed on the GS728TPP only, and flow control on none. None of it was tried on a
+   real switch, and the capability table says so, for the GS728TPP too.
 
 ## Pages that show another item (December 2026)
 

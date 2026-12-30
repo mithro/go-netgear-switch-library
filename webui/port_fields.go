@@ -1,6 +1,7 @@
 package webui
 
 import (
+	"strconv"
 	"strings"
 
 	"github.com/mithro/go-netgear-switch-library/model"
@@ -46,6 +47,10 @@ func columnsSpeedSetting(speed, duplex string) *model.PortSpeed {
 		return nil
 	case strings.EqualFold(speed, "auto") && strings.EqualFold(duplex, "auto"):
 		return model.Ptr(model.AutoPortSpeed())
+	}
+	// The manuals list "100" and "10G".
+	if _, err := strconv.Atoi(speed); err == nil {
+		speed += "M"
 	}
 	return textSpeedSetting(speed + " " + duplex)
 }
