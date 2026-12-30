@@ -67,9 +67,12 @@ func table(headers []string, rows [][]string) string {
 }
 
 // harmless replaces control characters, invisible ones such as those that turn the
-// direction of the text, and line separators.
+// direction of the text, and line separators. The two invisible ones that Persian and
+// combined emoji need are kept. strings.Map turns bytes that are not UTF-8 into
+// U+FFFD.
 func harmless(r rune) rune {
-	if unicode.In(r, unicode.Cc, unicode.Cf, unicode.Zl, unicode.Zp) {
+	const nonJoiner, joiner = '\u200c', '\u200d'
+	if r != nonJoiner && r != joiner && unicode.In(r, unicode.Cc, unicode.Cf, unicode.Zl, unicode.Zp) {
 		return '?'
 	}
 	return r

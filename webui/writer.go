@@ -1638,7 +1638,7 @@ func (w *Writer) SetPortEnabled(ctx context.Context, port int, enabled, force bo
 	if err != nil {
 		return err
 	}
-	before, _ := row.Field(xuiPortAdmin)
+	before := xuiPortMode(row)
 	body, err := XuiRowApplyForm(page, row, map[string]string{xuiPortAdmin: xuiEnabled(enabled)}, "v_2_1_2", nil)
 	if err != nil {
 		return err
@@ -1658,15 +1658,23 @@ func (w *Writer) SetPortEnabled(ctx context.Context, port int, enabled, force bo
 	if err != nil {
 		return errUnverified(fmt.Sprintf("port %d admin mode", port), err)
 	}
-	after, _ := afterRow.Field(xuiPortAdmin)
-	if after != xuiEnabled(enabled) {
+	after := xuiPortMode(afterRow)
+	if !adminmode.Confirms(after, enabled) {
 		return &model.WriteVerificationError{
-			Msg:    fmt.Sprintf("port %d admin mode did not read back as %q on %s", port, xuiEnabled(enabled), path),
-			Before: before,
-			After:  after,
+			Msg:    fmt.Sprintf("port %d admin mode did not read back as %q on %s%s", port, xuiEnabled(enabled), path, adminmode.Said(after)),
+			Before: adminmode.Seen(before),
+			After:  adminmode.Seen(after),
 		}
 	}
 	return nil
+}
+
+// xuiPortMode has only what row says about whether the port is turned on.
+func xuiPortMode(row XuiRow) *model.PortStatus {
+	var status model.PortStatus
+	word, _ := row.Field(xuiPortAdmin)
+	adminmode.Set(&status, adminmode.Word(word))
+	return &status
 }
 
 // setGoAheadPortEnabled sets port's admin state through the GoAhead ports

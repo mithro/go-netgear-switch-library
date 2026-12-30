@@ -101,6 +101,9 @@ func TestSetPortEnabledNeedsAnAnswer(t *testing.T) {
 		if tt.want == "" && err != nil || tt.want != "" && (!errors.As(err, &mismatch) || !strings.Contains(err.Error(), tt.want)) {
 			t.Errorf("%q after turning it on = %v: err = %v, want %q", tt.word, tt.on, err, tt.want)
 		}
+		if mismatch != nil && tt.word != "" && (mismatch.Before != false || mismatch.After != tt.word) {
+			t.Errorf("%q: before %v and after %v, want off and the word", tt.word, mismatch.Before, mismatch.After)
+		}
 	}
 }
 

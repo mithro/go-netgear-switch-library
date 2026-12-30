@@ -187,8 +187,8 @@ func TestLinkWord(t *testing.T) {
 }
 
 func TestTableIsHarmless(t *testing.T) {
-	got := table([]string{"Name"}, [][]string{{"a\x1b[2J\nb\u202e\u2028\u00a0\u00e9"}})
-	if want := "Name       \na?[2J?b??\u00a0\u00e9"; got != want {
+	got := table([]string{"Name"}, [][]string{{"a\x1b[2J\nb\u202e\u2028\u00a0\u00e9\u200c\u200d\xe9"}})
+	if want := "Name          \na?[2J?b??\u00a0\u00e9\u200c\u200d\ufffd"; got != want {
 		t.Errorf("table = %q, want %q", got, want)
 	}
 }

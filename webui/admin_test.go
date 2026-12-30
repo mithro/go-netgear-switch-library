@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"regexp"
@@ -114,6 +115,8 @@ func TestSetPortEnabledNeedsAnAnswer(t *testing.T) {
 		{"gs728tpp", regexp.MustCompile(`(<linkState>)\d`), 1, "9", true, "ok"},
 		{"gs728tpp", regexp.MustCompile(`(<linkState>)\d`), 0, "9", true, "unread"},
 		{"m4300-24x", m4300, 0, "D-Disable", false, "D-Disable"},
+		{"m4300-24x", m4300, 0, "a\x1b[31mred", false, "a?[31mred"},
+		{"m4300-24x", m4300, 0, "Enable", false, true},
 		{"m4300-24x", m4300, 1, "NA", false, "ok"},
 	} {
 		st := map[string]func() *virtual.State{
@@ -148,6 +151,9 @@ func TestSetPortEnabledNeedsAnAnswer(t *testing.T) {
 		what := any("ok")
 		if errors.As(err, &mismatch) {
 			what = mismatch.After
+			if word, odd := what.(string); odd && !strings.Contains(err.Error(), fmt.Sprintf("the switch says %q, and may have stored the setting", word)) {
+				t.Errorf("%s: %v, want what the switch says", c.key, err)
+			}
 		} else if err != nil {
 			what = "unread"
 		}

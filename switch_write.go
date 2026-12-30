@@ -84,7 +84,8 @@ func (s *Switch) SetPoE(ctx context.Context, port int, on bool, o Write) error {
 // with a word that is not known, the error is a [WriteVerificationError] with that word,
 // although the switch may have stored the setting. If the switch gives this port a link
 // status that is not known, SNMP and the web UI of the FASTPATH models make the change
-// all the same, and the others refuse it before anything is sent.
+// all the same. The others refuse it before anything is sent, except the GS110EMX for a
+// port that is off.
 func (s *Switch) SetPortEnabled(ctx context.Context, port int, enabled bool, o Write) error {
 	return s.writeVia(ctx, o.Backend, func(w BackendWriter) error {
 		return w.SetPortEnabled(ctx, port, enabled, o.Force)
