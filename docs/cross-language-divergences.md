@@ -649,16 +649,17 @@ Each is a bug Python main (`23af0e1`) still has.
 
 What each rests on is in PORT-2 in `hardware-findings.md`.
 
-1. **A port that plainly has the setting already** gets no command and no request
-   (`SetPortSpeed` and `SetFlowControl` in `fastpath/writer.go`, `SetPortSpeed` in
-   `webui/writer.go`). Python sends it, which drops the link for nothing.
+1. **A forced speed or flow control that the port plainly has already** is not sent
+   again (`SetPortSpeed` and `SetFlowControl` in `fastpath/writer.go`, `SetPortSpeed` in
+   `webui/writer.go`). Python sends it, which drops the link for nothing. Both always
+   send `auto`, since a port limited to some speeds looks the same.
 2. **Flow control on an M4300** is turned on with `flowcontrol symmetric`, as in its
    manual. Python sends `flowcontrol`, and its fake refuses the longer form. Go's fake
    takes both.
 3. **2500 Mbit/s** is sent as `2.5G`, read back as such, and accepted by `gngsw speed` and
    `set_port_speed`. Python sends `2500`, reads "2.5G Full" as 2 Mbit/s and refuses
    `2.5G` as a rate.
-4. **After a change of the speed on a GS728TPP** Go tries for 40 s to read it back if it
+4. **After a change of the speed on a GS728TPP** Go tries for up to about 50 s to read it back if it
    gets no connection, since the link may be down. Python tries once.
 5. **`gngsw speed` and `gngsw flow-control` warn** that the link drops.
 

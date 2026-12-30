@@ -393,7 +393,8 @@ func TestWriterSetFlowControlGuardBlocksWithoutForce(t *testing.T) {
 	}
 }
 
-// Nothing is sent for a port that plainly has the setting already.
+// Nothing is sent for a port that plainly has the setting already. "Auto" does not say
+// that: a port with a limited list of speeds shows it too.
 func TestPortSettingsAlreadyRightSendNothing(t *testing.T) {
 	speed := func(s model.PortSpeed) func(*Writer) error {
 		return func(w *Writer) error { return w.SetPortSpeed(context.Background(), 5, s, false) }
@@ -406,9 +407,9 @@ func TestPortSettingsAlreadyRightSendNothing(t *testing.T) {
 		write                                  func(*Writer) error
 		sent                                   bool
 	}{
-		{"auto", "Auto", "Disable", "", "", speed(model.AutoPortSpeed()), false},
+		{"auto", "Auto", "Disable", "Auto", "Disable", speed(model.AutoPortSpeed()), true},
 		{"100 full", "100 Full", "Disable", "", "", speed(model.ForcedPortSpeed(100, true)), false},
-		{"2.5G full", "2.5G Full", "Disable", "", "", speed(model.ForcedPortSpeed(2500, true)), false},
+		{"10G full", "10G Full", "Disable", "", "", speed(model.ForcedPortSpeed(10000, true)), false},
 		{"another duplex", "100 Half", "Disable", "100 Full", "Disable", speed(model.ForcedPortSpeed(100, true)), true},
 		{"unknown speed", "Automatic", "Disable", "Auto", "Disable", speed(model.AutoPortSpeed()), true},
 		{"flow on", "Auto", "Enable", "", "", flow(true), false},

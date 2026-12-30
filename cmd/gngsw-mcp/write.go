@@ -194,7 +194,7 @@ func parsePortRate(rate string) (mbps int, ok bool) {
 		return n * 1000, true
 	}
 	n, err := strconv.Atoi(token)
-	if err != nil {
+	if err != nil || n < 1 {
 		return 0, false
 	}
 	return n, true
@@ -207,7 +207,8 @@ func registerSetPortSpeed(s *mcp.Server, env EnvFunc) {
 			"spelled as the switch spells it (\"100\", \"2.5G\", \"10G\"). Over the command line 1000 cannot be FORCED -- 1000BASE-T requires " +
 			"auto-negotiation. Disruptive: the link of the port drops, and stays down if the other end does not match; " +
 			"if the switch is reached through this port, you may be locked out. " +
-			"Nothing is sent if the port has this setting already.",
+			"A forced rate that the port has already is not sent again. \"auto\" is always sent: a port that negotiates from a " +
+			"limited list of speeds shows auto too, and nothing shows afterwards whether such a list is gone.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in setPortSpeedIn) (*mcp.CallToolResult, any, error) {
 		// Mirrors server.py: the rate is parsed BEFORE resolving the switch,
 		// and an unparseable rate returns a structured (non-error) result

@@ -160,7 +160,11 @@ func parseRate(text string) (int, error) {
 		}
 		return n * 1000, nil
 	}
-	return strconv.Atoi(token)
+	n, err := strconv.Atoi(token)
+	if err == nil && n < 1 {
+		err = strconv.ErrRange
+	}
+	return n, err
 }
 
 // vlanModes maps the vlan-set command's mode positional argument to
@@ -390,8 +394,9 @@ The link of the port drops, and stays down if the other end does not match. If y
 the switch through this port, you may lock yourself out. --force is only for protected
 ports; it does not make a bad speed work.
 
-If the port has this setting already, nothing is sent. So "auto" leaves a port alone that
-negotiates from a limited list of speeds.`,
+A rate that the port has already is not sent again. "auto" is always sent, and drops the
+link: a port that negotiates from a limited list of speeds shows "auto" too. For the same
+reason nothing shows afterwards whether such a list is gone.`,
 		Args: cobra.ExactArgs(2),
 	}
 	var duplex string

@@ -664,27 +664,43 @@ speed. Every one but NSDP says whether a port is on. What a page does not say is
   `flowcontrol {symmetric | asymmetric}`. This library sent the bare word, which may
   never have worked there. Neither form was recorded. The manual of an older line
   (M5300, version 10) demands the word too, and yet the GSM7252PS took the bare one, so
-  that may have worked as well. If the switch refuses, the error has its words.
+  that may have worked as well. If the switch refuses, the error has its words. On the
+  GSM7252PS the help of `flowcontrol` offered no word at all, only the end of the line.
 - **Symmetric** means that the port sends pause frames and obeys them. An asymmetric
   one only obeys them. The library reads both as on, and leaves an asymmetric port
   alone when asked to turn flow control on.
-- **2500 Mbit/s** is `2.5G` in the manual of the M4300. This library sent `2500`.
+- **The speeds that can be forced depend on the port.** Recorded by the Python project:
+  10, 100 and 10G on port 1/0/8 of the GSM7252PS, a gigabit copper port (2026-08-03);
+  100 and 10G on port 1/0/15 of the M4300-24X, which is 10GBASE-T.
+- **2500 Mbit/s** is `2.5G` in the manual of the M4300, not `2500`. That the M4300-16X
+  takes it is assumed; the ports above do not offer it.
 - **1000 Mbit/s** cannot be forced over the command line: a GSM7252PS refused it
   (2026-08-03). The manual of the M4300 lists it, but nobody has tried it there.
-- **A limited list** (`speed auto 100` in the manual) cannot be set, and whether a port
-  that has one shows more than `Auto` is not known. Nothing is sent to a port that shows
-  the wanted setting already, so `auto` leaves such a list alone.
+- **A limited list** (`speed auto 100`) cannot be set with this library. A port that has
+  one shows only `Auto`: measured on the GSM7252PS (port 1/0/8, 2026-08-03) after
+  `speed auto 1000`. So `auto` is always sent, even to a port that shows `Auto`, and
+  the read-back does not prove that the list is gone. Only a forced speed that is there
+  already is not sent again.
+- **`speed auto` on an M4300:** its manual writes `auto {10G | 5G | 2.5G | 1000 | 100}`,
+  so perhaps a speed has to follow there. The bare form was run on the GSM7252PS only.
+- **GS728TPP:** its page has `adminAdvertisementList` and `operAdvertisementList`. The
+  first is `10000000` on every port of the one capture. What the codes mean is not known,
+  so the library does not read them, and always sends `auto` here too. The page's own
+  request does not have them, so it may leave a list as it is.
 - **After the change** the setting is read back, never sent again. If the link that
   drops is the one to the switch, that takes time. Over the command line the session
   stays open, and each read waits up to 20 s for an answer; there is no new login, and
   after that the error says to read the setting back. On the GS728TPP's web page, reads
-  that get no connection are tried again for 40 s. How long a link really takes was not
-  measured.
+  that get no connection are tried again, for up to about 50 s. How long a link really
+  takes was not measured.
 
 **To record,** all of it by reading only:
 
-1. Command line of an M4300 and an S3300: `speed ?` and `flowcontrol ?` in the
-   configuration mode of a port, which change nothing.
+1. Command line of an M4300 and an S3300, with `show` commands only: `show port all`, and
+   `show running-config interface <port>` for a port with flow control on and for one
+   with a fixed speed or a limited list, if there is one. **Never `speed ?` or
+   `flowcontrol ?`:** on the GSM7252PS `flowcontrol ?` ran the command and changed the
+   configuration (2026-08-03), and so may any command with a question mark.
 2. GS110EMX: `/function.js`, the function `sendPortStatusForm()`. It turns the choices
    of the port page into the request. The codes for Auto and Disable were taken from it
    on 2026-07-31, but not those for the fixed speeds, and the file was not kept; of a
