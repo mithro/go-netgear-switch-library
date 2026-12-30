@@ -10,26 +10,28 @@ import (
 	"github.com/mithro/go-netgear-switch-library/model"
 )
 
-// SaveConfigOids are the two OIDs SaveConfig uses on one model, from
-// NETGEAR-SWITCHING-MIB agentSystemGroup:
+// SaveConfigOids holds the two OIDs that [Writer.SaveConfig] uses on one model,
+// both from agentSystemGroup of NETGEAR-SWITCHING-MIB. Get them from
+// [GetSaveConfigOids].
 //
-//   - Save is agentSaveConfig.0 (object 1): writing enable(1) starts a save.
-//   - Status is agentSaveConfigStatus.0 (object 11), read-only.
+// Do not work out other OIDs from these. Their neighbours clear the
+// configuration (.3.2.0), reset the switch (.3.10.0), erase the startup
+// configuration (.3.12.0) and restore the factory defaults (.3.13.0).
 //
-// DANGER: neighbours in the same group are destructive. agentClearConfig is
-// .3.2.0, agentResetSystem .3.10.0, agentStartupConfigErase .3.12.0 and
-// agentFactoryDefaultsErase .3.13.0. So these OIDs are written out in full,
-// never computed, and the tests spell them out again.
-//
-// Seen on 2026-12-12 on a real GSM7252PS and a real S3300: Save read 2 and
-// Status read 3; a SET of Save to 1, sent by net-snmp's snmpset, was accepted,
-// and Status then read 3, 2, 3 (2 for about 5.8 s on the GSM7252PS and 0.4 to
-// 0.9 s on the S3300). Not shown: SaveConfig itself has not been run on a real
-// switch, and nobody compared the startup configuration or restarted a switch.
+// On 2026-12-12 a real GSM7252PS and a real S3300 were asked to save by
+// net-snmp's snmpset. Before that Save read 2 and Status 3. Both accepted the
+// request, and Status then read 3, 2, 3, with 2 lasting about 5.8 s on the
+// GSM7252PS and 0.4 to 0.9 s on the S3300. SaveConfig itself has not been run
+// on a real switch, and nobody compared the startup configuration or restarted
+// a switch.
 type SaveConfigOids struct {
-	Save   string
+	// Save is agentSaveConfig.0. Writing 1 (enable) starts a save.
+	Save string
+	// Status is agentSaveConfigStatus.0, which can only be read. Its values are
+	// those of [model.SaveConfigStatus].
 	Status string
-	// WriteVerified is whether SaveConfig was checked on this model's hardware.
+	// WriteVerified reports whether SaveConfig was checked on this model's
+	// hardware. It is false for both models.
 	WriteVerified bool
 }
 
@@ -50,8 +52,9 @@ var saveConfigOids = map[string]SaveConfigOids{
 	},
 }
 
-// GetSaveConfigOids returns m's save OIDs, or an error wrapping
-// model.ErrUnsupportedCapability if m's agent is not known to answer them.
+// GetSaveConfigOids returns the save OIDs of m. Only gsm7252ps and gsm7228ps
+// (S3300) have them here, because only their agents were seen answering. Any
+// other model gives an error wrapping [model.ErrUnsupportedCapability].
 func GetSaveConfigOids(m *model.SwitchModel) (SaveConfigOids, error) {
 	if o, ok := saveConfigOids[m.Key]; ok {
 		return o, nil
@@ -66,9 +69,10 @@ func GetSaveConfigOids(m *model.SwitchModel) (SaveConfigOids, error) {
 		m.Key, strings.Join(known, ", "), model.ErrUnsupportedCapability)
 }
 
-// ParseSaveConfigStatus decodes a GET of agentSaveConfigStatus at oid. A
-// missing row, an absent object, a value that is not an INTEGER and a number
-// the MIB does not define are all errors wrapping model.ErrSNMP.
+// ParseSaveConfigStatus returns the save status from the answer to a GET of
+// oid, which is the Status of [SaveConfigOids]. A missing row, an absent
+// object, a value that is not an integer and a number the MIB does not define
+// give an error wrapping [model.ErrSNMP].
 func ParseSaveConfigStatus(rows []Row, oid string) (model.SaveConfigStatus, error) {
 	matching := rowsFor(rows, oid)
 	if len(matching) != 1 {
@@ -89,8 +93,9 @@ func ParseSaveConfigStatus(rows []Row, oid string) (model.SaveConfigStatus, erro
 	return model.SaveConfigStatus(v), nil
 }
 
-// SaveConfigTimeouts are the SaveConfig deadlines. Start from
-// DefaultSaveConfigTimeouts and change what you need.
+// SaveConfigTimeouts sets how long [Writer.SaveConfig] waits and how often it
+// reads the status. Start from [DefaultSaveConfigTimeouts] and change what you
+// need.
 type SaveConfigTimeouts struct {
 	// Timeout is how long the status may stay short of complete after the
 	// request. It is checked after each read, so a slow answer can exceed it.
@@ -105,7 +110,8 @@ type SaveConfigTimeouts struct {
 	// seen only if the answers come promptly: a read that is lost or takes
 	// longer than that can miss it, and the save is then not confirmed.
 	FastInterval time.Duration
-	FastWindow   time.Duration
+	// FastWindow is how long after the request FastInterval applies.
+	FastWindow time.Duration
 	// Settle is used only if the status was already complete or failed before
 	// the request and nothing else has been read since: how long to keep
 	// reading in case it is slow to change. Both real switches left complete
@@ -113,9 +119,8 @@ type SaveConfigTimeouts struct {
 	Settle time.Duration
 }
 
-// DefaultSaveConfigTimeouts returns the Python library's deadlines, except that
-// FastInterval limits reads to 4 a second. Python pauses 0.05 s after each read,
-// which came to about 4 a second because each of its reads took about 0.2 s.
+// DefaultSaveConfigTimeouts returns 60 s for Timeout, 1 s for PollInterval, 250
+// ms for FastInterval, 10 s for FastWindow and 3 s for Settle.
 func DefaultSaveConfigTimeouts() SaveConfigTimeouts {
 	return SaveConfigTimeouts{
 		Timeout:      60 * time.Second,
@@ -211,30 +216,29 @@ func (w *Writer) saveConfigStatus(ctx context.Context, oid string) (model.SaveCo
 	return ParseSaveConfigStatus(rows, oid)
 }
 
-// SaveConfig saves the running configuration to non-volatile memory. It sends
-// one SET request, agentSaveConfig.0 to enable(1), and then reads
-// agentSaveConfigStatus.0 until the switch says the save is complete.
+// SaveConfig saves the running configuration to non-volatile memory. It asks
+// for the save with one SET request and then reads the status until the switch
+// says the save is complete. All of the running configuration is saved,
+// including changes made by others. The last argument, force, is ignored.
 //
-// GoSNMPClient sends a SET again if no answer comes in time (10 s and one retry
-// by default). If only the answer was lost, the switch gets the request twice.
+// It works on gsm7252ps and gsm7228ps (S3300). It has not been verified on
+// hardware; see [SaveConfigOids]. An idle switch reports a complete save too,
+// so check Confirmed in the [model.SaveConfigResult].
 //
-// It has not been verified on hardware; see SaveConfigOids. See
-// model.SaveConfigResult for what the result proves.
+// [GoSNMPClient] sends a SET again if no answer comes in time (10 s and one
+// retry by default). If only the answer was lost, the switch gets the request
+// twice.
 //
-// It saves the whole running configuration, including changes made by others.
-// force is ignored: a save changes nothing the switch is running.
+// Errors, which say whether the request was sent, except for the first:
 //
-// Every error after the model check says whether the request was sent. A caller
-// that was cancelled needs to know that, so ctx is checked before the request.
-//
-// Errors:
-//   - model.ErrUnsupportedCapability: the model is not one of the two listed.
-//     Nothing is sent, not even a read.
-//   - model.ErrSNMP: the status could not be read before the request (nothing
-//     sent), the SET failed, or the status could not be read afterwards.
-//   - *model.WriteVerificationError: a save was already running (nothing sent),
-//     the switch reported savingFailed, or the status did not reach
-//     savingComplete within timeouts.Timeout.
+//   - [model.ErrUnsupportedCapability]: another model. Nothing is sent, not
+//     even a read.
+//   - [model.ErrSNMP]: the status could not be read before the request (nothing
+//     sent), the request failed, or the status could not be read afterwards.
+//   - [*model.WriteVerificationError]: a save was already running (nothing
+//     sent), the switch reported that the save failed, or it did not complete
+//     within timeouts.Timeout.
+//   - the error of ctx, if it ended first.
 func (w *Writer) SaveConfig(ctx context.Context, timeouts SaveConfigTimeouts, _ bool) (model.SaveConfigResult, error) {
 	var none model.SaveConfigResult
 	oids, err := GetSaveConfigOids(w.model)

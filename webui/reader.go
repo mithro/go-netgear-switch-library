@@ -178,10 +178,8 @@ func parseLLDP(spec *HTTPModelSpec, html string) ([]model.LLDPNeighbor, error) {
 	return ParseXELLDP(html)
 }
 
-// SupportsSensors reports whether spec's dialect has a sysInfo page carrying
-// box sensors, mirroring Python's _supports_sensors (http_read.py:178-190).
-// Exported so the capabilities oracle's HTTP derivation can reuse this exact
-// logic instead of re-deriving "does this model's web UI expose sensors".
+// SupportsSensors reports whether [Reader.GetSensors] works for the model of
+// spec: gsm7252ps, both M4300 models and gs728tpp.
 func SupportsSensors(spec *HTTPModelSpec) bool {
 	return (isM4300Dialect(spec) || isXEFastpathDialect(spec) || isGoAheadDialect(spec)) &&
 		spec.SysinfoPath != ""
@@ -396,10 +394,8 @@ func withFastpathEgress(vlans []model.VLANInfo, pages map[int]FastpathMembership
 
 // --- mgmt-IP dispatch, mirroring http_read.py lines 383-484 ---
 
-// MgmtIPPath is the page GetMgmtIP reads for this model, mirroring Python's
-// _mgmt_ip_path: spec.MgmtIPPath if named, else spec.SysinfoPath, else "" (no
-// mgmt-IP page at all -- gs305ep). Exported for the same reason as
-// SupportsSensors.
+// MgmtIPPath returns the page that [Reader.GetMgmtIP] reads for the model of
+// spec, or "" if there is none, which is the case for the gs305ep.
 func MgmtIPPath(spec *HTTPModelSpec) string {
 	if spec.MgmtIPPath != "" {
 		return spec.MgmtIPPath
@@ -502,24 +498,19 @@ func needsFastpathBaseMac(spec *HTTPModelSpec, cfg model.MgmtIPConfig) bool {
 
 // --- Reader ---
 
-// Reader is a model-driven web-UI read facade over one switch, mirroring
-// Python's HttpReader/AsyncHttpReader (which are byte-for-byte mirrors of
-// each other apart from await -- Go's context.Context-first methods cover
-// both without a separate async type, exactly as webui.Session already
-// collapses HttpSession/AsyncHttpSession, dossier D-HTTP-P §7.4).
+// Reader reads one switch through its web interface. Every method fetches fresh
+// pages; nothing is cached. A read that the model has no page for returns an
+// error wrapping [model.ErrUnsupportedCapability] without contacting the
+// switch. The other errors are listed in the package comment.
 type Reader struct {
 	session Session
 	spec    *HTTPModelSpec
 	model   *model.SwitchModel
 }
 
-// NewReader constructs a Reader bound to session and m, mirroring Python
-// HttpReader.__init__ (http_read.py:504-508): construction fails BEFORE
-// any session use if m has no HTTP backend/spec (HTTPSpec) or if the
-// model's HTTPModelSpec.ReadsVerified is false (requireVerifiedReads) --
-// the "honesty gate": a model whose HTTP reads have not been live
-// cross-verified refuses to construct rather than silently serve an
-// unverified scrape. There is no per-op re-check after that.
+// NewReader returns a Reader for a switch of model m. It sends nothing. The
+// error wraps [model.ErrUnsupportedCapability] if m has no web interface here
+// or its reads are not verified (see [HTTPModelSpec].ReadsVerified).
 func NewReader(session Session, m *model.SwitchModel) (*Reader, error) {
 	spec, err := HTTPSpec(m)
 	if err != nil {
@@ -531,8 +522,8 @@ func NewReader(session Session, m *model.SwitchModel) (*Reader, error) {
 	return &Reader{session: session, spec: spec, model: m}, nil
 }
 
-// GetPorts reads per-port link/admin/speed status, mirroring Python
-// HttpReader.get_ports (http_read.py:510-512).
+// GetPorts reads the link, speed and administrative state of every port. All
+// models support it. SpeedMbps is nil on a port that is down.
 func (r *Reader) GetPorts(ctx context.Context) ([]model.PortStatus, error) {
 	path, err := requirePath(r.model.Key, r.spec.DashboardPath, "port status")
 	if err != nil {
@@ -545,8 +536,9 @@ func (r *Reader) GetPorts(ctx context.Context) ([]model.PortStatus, error) {
 	return parsePorts(r.spec, html)
 }
 
-// GetStats reads the per-port traffic-counter snapshot, mirroring Python
-// HttpReader.get_stats (http_read.py:514-516).
+// GetStats reads the traffic counters of every port. The gs305ep, gs105pe and
+// gs110emx report bytes and receive errors, the four managed models packets and
+// errors; the other fields are nil. The gs728tpp does not support it.
 func (r *Reader) GetStats(ctx context.Context) ([]model.PortStats, error) {
 	path, err := requirePath(r.model.Key, r.spec.StatsPath, "port statistics")
 	if err != nil {
@@ -559,8 +551,8 @@ func (r *Reader) GetStats(ctx context.Context) ([]model.PortStats, error) {
 	return parseStats(r.spec, html)
 }
 
-// GetPoE reads per-port PoE status, mirroring Python HttpReader.get_poe
-// (http_read.py:518-520).
+// GetPoE reads the PoE state of every PoE port, with power in milliwatts.
+// Supported by gs305ep, gsm7228ps, gsm7252ps, m4300-16x and gs728tpp.
 func (r *Reader) GetPoE(ctx context.Context) ([]model.PoEStatus, error) {
 	path, err := requirePath(r.model.Key, r.spec.PoEStatusPath, "PoE status")
 	if err != nil {
@@ -573,8 +565,8 @@ func (r *Reader) GetPoE(ctx context.Context) ([]model.PoEStatus, error) {
 	return parsePoE(r.spec, html)
 }
 
-// GetPVIDs reads each port's default/untagged VLAN, mirroring Python
-// HttpReader.get_pvids (http_read.py:522-524).
+// GetPVIDs reads the PVID (the VLAN for untagged traffic) of every port. All
+// models support it.
 func (r *Reader) GetPVIDs(ctx context.Context) ([]model.Pvid, error) {
 	path, err := requirePath(r.model.Key, r.spec.PvidPath, "port PVIDs")
 	if err != nil {
@@ -587,20 +579,14 @@ func (r *Reader) GetPVIDs(ctx context.Context) ([]model.Pvid, error) {
 	return parsePVIDs(r.spec, html)
 }
 
-// GetVLANs reads the VLAN table, mirroring Python HttpReader.get_vlans
-// (http_read.py:526-565) -- a three-way branch, NOT a simple dispatch call
-// (dossier D-HTTP-F §1.2):
+// GetVLANs reads every VLAN with its tagged and untagged ports. All models
+// support it. Name is nil on the three Plus models.
 //
-//  1. GOAHEAD_XML: VLAN names from VlanConfigPath + per-port membership
-//     from PvidPath's inline JoinVLANList, combined by ParseGoAheadVlans.
-//  2. FASTPATH (isFastpathDialect -- all four managed models): the VLAN
-//     id/name/CURRENT-member list from VlanConfigPath, then
-//     withFastpathEgress OVERWRITES tagged_ports/untagged_ports/
-//     member_ports from the separate VLAN-Membership page -- the pin's
-//     headline fix (dossier D-HTTP-F §1.3): before it existed,
-//     tagged_ports/untagged_ports were always empty on these four models.
-//  3. Else (STANDARD/GS110EMX/GS105PE): the classic 8021qMembe.cgi-style
-//     per-VLAN POST loop.
+// Except on the gs728tpp this takes about one request for each VLAN, so allow
+// for that in the context's deadline. The requests change which VLAN the
+// session shows, but no configuration. If the switch answers with a different
+// VLAN than the one asked for, the gs105pe, gs110emx and managed models return
+// an error wrapping [model.ErrHTTPUnexpectedPage].
 func (r *Reader) GetVLANs(ctx context.Context) ([]model.VLANInfo, error) {
 	spec := r.spec
 	cfgPath, err := requirePath(r.model.Key, spec.VlanConfigPath, "VLAN configuration")
@@ -709,13 +695,9 @@ func (r *Reader) GetVLANs(ctx context.Context) ([]model.VLANInfo, error) {
 	return result, nil
 }
 
-// ReadFastpathMembership reads one VLAN's membership page from the managed
-// FASTPATH web UI, mirroring Python HttpReader.read_fastpath_membership
-// (http_read.py:567-584). The GET shows whichever VLAN the firmware last
-// selected, so any other VLAN needs the form POST the browser's own
-// screen_refresh() makes: the full field set with submt=0, which re-renders
-// WITHOUT applying. Shared by GetVLANs and (eventually) the Writer's
-// set_vlan_membership.
+// ReadFastpathMembership reads the membership page of one VLAN, with both the
+// current and the configured state. It works on the four managed models only.
+// It changes no configuration.
 func (r *Reader) ReadFastpathMembership(ctx context.Context, vlan int) (FastpathMembership, error) {
 	getPath, postPath, err := fastpathMembershipPaths(r.spec, r.model.Key)
 	if err != nil {
@@ -786,10 +768,12 @@ func (r *Reader) fastpathMembership(ctx context.Context, vlans []model.VLANInfo)
 	return pages, nil
 }
 
-// GetMACs reads the switch's MAC/FDB table, mirroring Python
-// HttpReader.get_macs (http_read.py:610-614). Only a model whose spec
-// names a MacTablePath has one at all (every Plus switch except the
-// managed FASTPATH/Cheetah UIs does not).
+// GetMACs reads the MAC address table, for addresses learned on physical ports.
+// Supported by the four managed models and the gs728tpp.
+//
+// The managed models show a long table in pages. In that case the result is an
+// error wrapping [model.ErrHTTPUnexpectedPage] and not a partial table; use
+// SNMP to read it all.
 func (r *Reader) GetMACs(ctx context.Context) ([]model.MacEntry, error) {
 	path, err := requirePath(r.model.Key, r.spec.MacTablePath, "a MAC/FDB table")
 	if err != nil {
@@ -802,9 +786,9 @@ func (r *Reader) GetMACs(ctx context.Context) ([]model.MacEntry, error) {
 	return parseMACs(r.spec, html)
 }
 
-// GetLLDP reads the LLDP neighbour table, mirroring Python
-// HttpReader.get_lldp (http_read.py:616-622). Only a model whose spec
-// names an LLDPPath has a neighbour table.
+// GetLLDP reads the LLDP neighbours. Supported by the four managed models and
+// the gs728tpp. RemotePortDesc is nil on the managed models, whose page does
+// not show it.
 func (r *Reader) GetLLDP(ctx context.Context) ([]model.LLDPNeighbor, error) {
 	path, err := requirePath(r.model.Key, r.spec.LLDPPath, "LLDP neighbours")
 	if err != nil {
@@ -817,10 +801,10 @@ func (r *Reader) GetLLDP(ctx context.Context) ([]model.LLDPNeighbor, error) {
 	return parseLLDP(r.spec, html)
 }
 
-// GetSensors reads box environmental sensors (temperature/fan/power),
-// mirroring Python HttpReader.get_sensors (http_read.py:624-630). Raises
-// (rather than returning an empty slice) when SupportsSensors is false --
-// see its doc comment for the S3300 (gsm7228ps) exclusion.
+// GetSensors reads temperatures, fans and power supplies. Temperatures are in
+// degrees Celsius; fans and power supplies have the unit "state", with 1 for
+// OK. Supported by gsm7252ps, the M4300 models (temperatures only) and
+// gs728tpp.
 func (r *Reader) GetSensors(ctx context.Context) ([]model.Sensor, error) {
 	if !SupportsSensors(r.spec) {
 		return nil, unsupportedRead(r.model.Key, "box sensors")
@@ -832,35 +816,15 @@ func (r *Reader) GetSensors(ctx context.Context) ([]model.Sensor, error) {
 	return parseSensors(r.spec, html)
 }
 
-// HasSysinfoHostname reports whether spec's dialect's identity page carries
-// the switch's host name: true for gs110emx's sysInfo.html (switch_name
-// input), gs105pe's switch_info.cgi, and the GoAhead DeviceBasicInfo section.
-//
-// The GoAhead entry corrects a claim an earlier version of this project's
-// docstring used to make -- that page carries no host-name field; it does --
-// DeviceBasicInfo/deviceName, MEASURED on the live GS728TPP (10.2.5.10,
-// firmware 6.0.1.30, 2026-08-03) reading "sw-netgear-gs728tpp", byte-for-byte
-// what SNMP reports through sysName. The FASTPATH/XE and M4300 identity
-// pages really do lack one, so those models still read the name over SNMP or
-// the CLI. Mirrors Python http_read._has_sysinfo_hostname. Exported (like
-// SupportsSensors above) so the capabilities oracle's HTTP derivation can
-// reuse this exact logic instead of re-deriving it.
+// HasSysinfoHostname reports whether [Reader.GetHostname] works for the model
+// of spec: gs105pe, gs110emx and gs728tpp.
 func HasSysinfoHostname(spec *HTTPModelSpec) bool {
 	return spec.SysinfoPath != "" && (isGS110EMXDialect(spec) || isGS105PEDialect(spec) || isGoAheadDialect(spec))
 }
 
-// GetHostname reads the switch's host name from its device-identity page,
-// mirroring Python HttpReader.get_hostname (http_read.py:684-703).
-//
-// Only the dialects whose identity page actually carries the field can serve
-// this: gs110emx's sysInfo.html and gs105pe's switch_info.cgi (both already
-// expose it as HTTPSysInfo.SwitchName), plus the GoAhead XML API's
-// DeviceBasicInfo/deviceName section (a different section of a different
-// page shape -- the GoAhead identity data is XML, not the HTTPSysInfo form
-// scrape). Every other dialect's identity page has no such field, and is
-// refused by name rather than returning "" -- an empty string is a real
-// host name on a switch that has never been named, so it must not double as
-// "this backend cannot tell you".
+// GetHostname reads the host name. Supported by gs105pe, gs110emx and gs728tpp;
+// the managed models offer it over SNMP. An empty name means the switch has not
+// been named.
 func (r *Reader) GetHostname(ctx context.Context) (string, error) {
 	if !HasSysinfoHostname(r.spec) {
 		return "", unsupportedRead(r.model.Key, "a host name field")
@@ -879,11 +843,10 @@ func (r *Reader) GetHostname(ctx context.Context) (string, error) {
 	return info.SwitchName, nil
 }
 
-// GetMgmtIP reads the switch's own management-IP configuration, mirroring
-// Python HttpReader.get_mgmt_ip (http_read.py:632-649). GoAhead/managed-
-// FASTPATH models need a SECOND page fetch (SysinfoPath) to fill BaseMac,
-// which their dedicated mgmt-IP page does not carry -- see mgmtIPFor's doc
-// comment.
+// GetMgmtIP reads the management address of the switch. All models except the
+// gs305ep support it. Mode is [model.IPModeUnknown] on the gs728tpp, whose page
+// does not say. On the managed models and the gs728tpp a second page is fetched
+// for the base MAC address.
 func (r *Reader) GetMgmtIP(ctx context.Context) (model.MgmtIPConfig, error) {
 	path := MgmtIPPath(r.spec)
 	if path == "" {
@@ -929,10 +892,8 @@ func (r *Reader) GetMgmtIP(ctx context.Context) (model.MgmtIPConfig, error) {
 	return cfg, nil
 }
 
-// GetUsers reads local login accounts, mirroring Python HttpReader.get_users
-// (http_read.py:724-734). Refuses by name on a model whose UI has no such
-// page located, rather than returning empty: an empty answer would be
-// indistinguishable from a switch that genuinely has no accounts.
+// GetUsers reads the login accounts, without passwords. Supported by gsm7252ps
+// and the M4300 models.
 func (r *Reader) GetUsers(ctx context.Context) ([]model.SwitchUser, error) {
 	path, err := requirePath(r.model.Key, r.spec.UsersPath, "local user accounts")
 	if err != nil {
@@ -945,16 +906,10 @@ func (r *Reader) GetUsers(ctx context.Context) ([]model.SwitchUser, error) {
 	return ParseXUIUsers(html)
 }
 
-// HasServicePaths reports whether spec names all four management-service
-// pages (http/https/ssh/telnet), mirroring Python http_read._service_paths's
-// all-or-nothing membership test. The S3300 is the case that motivates it --
-// its https and telnet pages parse fine, but its httpConfiguration.html
-// carries no admin control and its sshConfiguration.html 404s. Reporting the
-// two that work would read as "this switch has no SSH" -- a confident wrong
-// answer -- where refusing says only what is true: this UI cannot be asked.
-// Exported (like SupportsSensors/HasSysinfoHostname above) so the
-// capabilities oracle's HTTP derivation can reuse this exact logic instead
-// of re-deriving it.
+// HasServicePaths reports whether [Reader.GetServices] works for the model of
+// spec: gsm7252ps and the M4300 models. All four service pages are required.
+// The gsm7228ps has usable pages for HTTPS and telnet only, and a partial list
+// could be read as "this switch has no SSH".
 func HasServicePaths(spec *HTTPModelSpec) bool {
 	return spec.HTTPServicePath != "" && spec.HTTPSServicePath != "" && spec.SSHServicePath != "" && spec.TelnetServicePath != ""
 }
@@ -980,8 +935,9 @@ func requireServicePaths(modelKey string, spec *HTTPModelSpec) ([]struct{ Servic
 	return out, nil
 }
 
-// GetServices reads management-service state, one page per service,
-// mirroring Python HttpReader.get_services (http_read.py:736-746).
+// GetServices reads whether the HTTP, HTTPS, SSH and telnet servers are
+// enabled, in the order of [ServiceNames]. Port is nil where the page shows
+// none. Supported by gsm7252ps and the M4300 models. It fetches four pages.
 func (r *Reader) GetServices(ctx context.Context) ([]model.ServiceStatus, error) {
 	paths, err := requireServicePaths(r.model.Key, r.spec)
 	if err != nil {
@@ -1002,12 +958,8 @@ func (r *Reader) GetServices(ctx context.Context) ([]model.ServiceStatus, error)
 	return out, nil
 }
 
-// GetSyslog reads remote-logging configuration from this model's syslog
-// page, mirroring Python HttpReader.get_syslog (http_read.py:748-758).
-//
-// Refuses by name on a model whose UI has no such page located, rather than
-// returning empty: an empty answer would be indistinguishable from a switch
-// that genuinely logs nowhere.
+// GetSyslog reads the remote logging settings and collectors. Supported by the
+// four managed models.
 func (r *Reader) GetSyslog(ctx context.Context) (model.SyslogConfig, error) {
 	path, err := requirePath(r.model.Key, r.spec.SyslogPath, "remote-logging configuration")
 	if err != nil {

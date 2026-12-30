@@ -20,6 +20,7 @@
 // structured JSON text below is the ONLY encoding of a tool's result that
 // ever reaches the wire, with no second, encoding/json-based marshaling of
 // the same value racing it.
+
 package main
 
 import (

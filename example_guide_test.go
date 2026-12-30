@@ -1,0 +1,489 @@
+package netgearswitch_test
+
+// These examples cover each main group of operations, against simulated
+// switches from package virtual.
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log"
+	"os"
+	"path/filepath"
+	"slices"
+	"time"
+
+	netgearswitch "github.com/mithro/go-netgear-switch-library"
+	"github.com/mithro/go-netgear-switch-library/nsdp"
+	"github.com/mithro/go-netgear-switch-library/virtual"
+)
+
+// startVirtual starts a simulated switch.
+func startVirtual(key string) (*virtual.VirtualSwitch, *netgearswitch.SwitchModel) {
+	vsw, err := virtual.NewVirtualSwitch(key)
+	if err != nil {
+		log.Fatal(err)
+	}
+	if err := vsw.Start(); err != nil {
+		log.Fatal(err)
+	}
+	m, err := netgearswitch.GetModel(key)
+	if err != nil {
+		log.Fatal(err)
+	}
+	return vsw, m
+}
+
+// newSNMPSwitch returns a Switch that reads and writes vsw over SNMP.
+func newSNMPSwitch(vsw *virtual.VirtualSwitch, m *netgearswitch.SwitchModel, opts ...netgearswitch.SwitchOption) *netgearswitch.Switch {
+	opts = append([]netgearswitch.SwitchOption{
+		netgearswitch.WithSNMPCommunity("public"),
+		netgearswitch.WithSNMPWriteCommunityResolver(func() (*string, error) {
+			community := "public"
+			return &community, nil
+		}),
+	}, opts...)
+	sw, err := netgearswitch.New(m, fmt.Sprintf("%s:%d", vsw.Host, vsw.SnmpPort), opts...)
+	if err != nil {
+		log.Fatal(err)
+	}
+	return sw
+}
+
+// An inventory file describes switches by name. Secrets in it can refer to
+// environment variables or commands.
+func ExampleLoadInventory() {
+	vsw, _ := startVirtual("gsm7252ps")
+	defer vsw.Stop() //nolint:errcheck // nothing to do about it
+
+	dir, err := os.MkdirTemp("", "inventory")
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer os.RemoveAll(dir) //nolint:errcheck // temporary directory
+	path := filepath.Join(dir, "switches.toml")
+	text := fmt.Sprintf(`
+[switches.rack1]
+model = "gsm7252ps"
+host = "%s:%d"
+protected_ports = [49, 50]
+snmp.community = "public"
+snmp.write_community = "${SWITCH_WRITE_COMMUNITY}"
+`, vsw.Host, vsw.SnmpPort)
+	if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+		log.Fatal(err)
+	}
+
+	inventory, err := netgearswitch.LoadInventory(path)
+	if err != nil {
+		log.Fatal(err)
+	}
+	sw, err := netgearswitch.FromConfig(inventory["rack1"])
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer sw.Close() //nolint:errcheck // SNMP has nothing to close
+
+	ctx, cancel := context.WithTimeout(context.Background(), exampleTimeout)
+	defer cancel()
+	ports, err := sw.GetPorts(ctx)
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Println(sw.Model().DisplayName, "has", len(ports), "ports")
+	fmt.Println("protected:", inventory["rack1"].ProtectedPorts)
+	// Output:
+	// GSM7252PS has 52 ports
+	// protected: [49 50]
+}
+
+func ExampleResolveSecret() {
+	env := func(name string) (string, bool) {
+		if name == "SWITCH_PASSWORD" {
+			return "from the environment", true
+		}
+		return "", false
+	}
+	for _, spec := range []string{"${SWITCH_PASSWORD}", "!echo from a command", "a literal"} {
+		secret, err := netgearswitch.ResolveSecret(&spec, env, nil)
+		if err != nil {
+			log.Fatal(err)
+		}
+		fmt.Println(*secret)
+	}
+	spec := "${NOT_SET}"
+	_, err := netgearswitch.ResolveSecret(&spec, env, nil)
+	fmt.Println(errors.Is(err, netgearswitch.ErrCredential))
+	// Output:
+	// from the environment
+	// from a command
+	// a literal
+	// true
+}
+
+// DetectModel finds out what a switch is, so that a Switch can be made for it.
+func ExampleDetectModel() {
+	vsw, _ := startVirtual("m4300-24x")
+	defer vsw.Stop() //nolint:errcheck // nothing to do about it
+	host := fmt.Sprintf("%s:%d", vsw.Host, vsw.SnmpPort)
+
+	ctx, cancel := context.WithTimeout(context.Background(), exampleTimeout)
+	defer cancel()
+	detected, err := netgearswitch.DetectModel(ctx, host, netgearswitch.WithDetectCommunity("public"))
+	if err != nil {
+		log.Fatal(err)
+	}
+	if !detected.Matched() {
+		log.Fatal("not a known model")
+	}
+	m, err := netgearswitch.GetModel(*detected.Key)
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Println(m.DisplayName)
+	// Output:
+	// M4300-24X (XSM4324CS)
+}
+
+func ExampleSwitch_GetStats() {
+	vsw, m := startVirtual("gsm7252ps")
+	defer vsw.Stop() //nolint:errcheck // nothing to do about it
+	sw := newSNMPSwitch(vsw, m)
+	defer sw.Close() //nolint:errcheck // SNMP has nothing to close
+
+	ctx, cancel := context.WithTimeout(context.Background(), exampleTimeout)
+	defer cancel()
+	stats, err := sw.GetStats(ctx)
+	if err != nil {
+		log.Fatal(err)
+	}
+	// A counter the backend does not have is nil.
+	if s := stats[0]; s.RxBytes != nil && s.RxErrors != nil {
+		fmt.Printf("port %d: received data %t, errors %d\n", s.Port, *s.RxBytes > 0, *s.RxErrors)
+	}
+	// Output:
+	// port 1: received data true, errors 0
+}
+
+func ExampleSwitch_GetSensors() {
+	vsw, m := startVirtual("gsm7252ps")
+	defer vsw.Stop() //nolint:errcheck // nothing to do about it
+	sw := newSNMPSwitch(vsw, m)
+	defer sw.Close() //nolint:errcheck // SNMP has nothing to close
+
+	ctx, cancel := context.WithTimeout(context.Background(), exampleTimeout)
+	defer cancel()
+	sensors, err := sw.GetSensors(ctx)
+	if err != nil {
+		log.Fatal(err)
+	}
+	units := map[string]string{}
+	for _, s := range sensors {
+		units[s.Kind] = s.Unit
+	}
+	fmt.Println(units)
+	// Output:
+	// map[fan:RPM power:W]
+}
+
+// The event log is served over SNMP on two models only.
+func ExampleSwitch_GetEventLog() {
+	vsw, m := startVirtual("gsm7252ps")
+	defer vsw.Stop() //nolint:errcheck // nothing to do about it
+	if err := vsw.LogEvent("Dec 30 12:00:00 2026", "Link Up: 1/0/7"); err != nil {
+		log.Fatal(err)
+	}
+	sw := newSNMPSwitch(vsw, m)
+	defer sw.Close() //nolint:errcheck // SNMP has nothing to close
+
+	ctx, cancel := context.WithTimeout(context.Background(), exampleTimeout)
+	defer cancel()
+	events, err := sw.GetEventLog(ctx)
+	if err != nil {
+		log.Fatal(err)
+	}
+	name, err := sw.EventLogPortName(ctx, 7)
+	if err != nil {
+		log.Fatal(err)
+	}
+	latest, err := events.ForPort(name).Newest(1)
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Println(latest.Events[0].Message)
+	// Output:
+	// Link Up: 1/0/7
+}
+
+// Snapshot reads the common data over one backend. What that backend cannot
+// read is left empty.
+func ExampleSwitch_Snapshot() {
+	vsw, m := startVirtual("m4300-24x")
+	defer vsw.Stop() //nolint:errcheck // nothing to do about it
+	sw := newSNMPSwitch(vsw, m)
+	defer sw.Close() //nolint:errcheck // SNMP has nothing to close
+
+	ctx, cancel := context.WithTimeout(context.Background(), exampleTimeout)
+	defer cancel()
+	data, err := sw.Snapshot(ctx)
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Println("ports:", len(data.Ports))
+	fmt.Println("any VLANs:", len(data.Vlans) > 0)
+	fmt.Println("PoE ports:", len(data.PoE)) // this model has no PoE
+	// Output:
+	// ports: 24
+	// any VLANs: true
+	// PoE ports: 0
+}
+
+// A Plus switch reports everything it has in one NSDP exchange.
+func ExampleSwitch_NSDPDevice() {
+	vsw, m := startVirtual("gs110emx")
+	defer vsw.Stop() //nolint:errcheck // nothing to do about it
+
+	// The simulated switch is not on the standard NSDP ports. For a real one,
+	// leave out WithNSDPClient.
+	client, err := nsdp.NewUDPClient(vsw.Host, nsdp.WithServerPort(vsw.NsdpPort), nsdp.WithClientPort(0))
+	if err != nil {
+		log.Fatal(err)
+	}
+	sw, err := netgearswitch.New(m, vsw.Host, netgearswitch.WithNSDPClient(client))
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer sw.Close() //nolint:errcheck // NSDP has nothing to close
+
+	ctx, cancel := context.WithTimeout(context.Background(), exampleTimeout)
+	defer cancel()
+	device, err := sw.NSDPDevice(ctx)
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Println(device.Model, "with", *device.PortCount, "ports")
+	// Output:
+	// GS110EMX with 10 ports
+}
+
+// Moving a port to a new VLAN: create the VLAN, make the port an untagged member,
+// set the port's default VLAN, and take the port out of its other VLANs.
+func ExampleSwitch_SetVlanMembership() {
+	vsw, m := startVirtual("gsm7252ps")
+	defer vsw.Stop() //nolint:errcheck // nothing to do about it
+	sw := newSNMPSwitch(vsw, m, netgearswitch.WithProtectedPorts(49, 50))
+	defer sw.Close() //nolint:errcheck // SNMP has nothing to close
+
+	ctx, cancel := context.WithTimeout(context.Background(), exampleTimeout)
+	defer cancel()
+	const vlan, port = 200, 12
+	if err := sw.CreateVlan(ctx, vlan, "cameras", netgearswitch.Write{}); err != nil {
+		log.Fatal(err)
+	}
+	if err := sw.SetVlanMembership(ctx, vlan, port, netgearswitch.VlanUntagged, netgearswitch.Write{}); err != nil {
+		log.Fatal(err)
+	}
+	if err := sw.SetPVID(ctx, port, vlan, netgearswitch.Write{}); err != nil {
+		log.Fatal(err)
+	}
+	vlans, err := sw.GetVLANs(ctx)
+	if err != nil {
+		log.Fatal(err)
+	}
+	for _, v := range vlans {
+		if v.VlanID != vlan && slices.Contains(v.MemberPorts, port) {
+			if err := sw.SetVlanMembership(ctx, v.VlanID, port, netgearswitch.VlanExcluded, netgearswitch.Write{}); err != nil {
+				log.Fatal(err)
+			}
+		}
+	}
+
+	// Show every VLAN the port is in now.
+	vlans, err = sw.GetVLANs(ctx)
+	if err != nil {
+		log.Fatal(err)
+	}
+	for _, v := range vlans {
+		if slices.Contains(v.MemberPorts, port) {
+			fmt.Println(v.VlanID, *v.Name, "untagged:", slices.Contains(v.UntaggedPorts, port))
+		}
+	}
+	// Output:
+	// 200 cameras untagged: true
+}
+
+// Turning a protected port off is refused unless Force is set.
+func ExampleSwitch_SetPortEnabled() {
+	vsw, m := startVirtual("gsm7252ps")
+	defer vsw.Stop() //nolint:errcheck // nothing to do about it
+	sw := newSNMPSwitch(vsw, m, netgearswitch.WithProtectedPorts(49))
+	defer sw.Close() //nolint:errcheck // SNMP has nothing to close
+
+	ctx, cancel := context.WithTimeout(context.Background(), exampleTimeout)
+	defer cancel()
+	err := sw.SetPortEnabled(ctx, 49, false, netgearswitch.Write{})
+	fmt.Println("protected port refused:", errors.Is(err, netgearswitch.ErrProtectedPort))
+	err = sw.SetPortEnabled(ctx, 12, false, netgearswitch.Write{})
+	fmt.Println("other port:", err)
+	// Output:
+	// protected port refused: true
+	// other port: <nil>
+}
+
+// The PoE writes work over the web UI too, here on the GS305EP, whose default
+// backend, NSDP, has no PoE.
+func ExampleSwitch_SetPoE() {
+	vsw, m := startVirtual("gs305ep")
+	defer vsw.Stop() //nolint:errcheck // nothing to do about it
+	sw, err := netgearswitch.New(m, fmt.Sprintf("%s:%d", vsw.Host, vsw.HTTPPort),
+		netgearswitch.WithHTTPPassword("password"),
+		netgearswitch.WithBackend(netgearswitch.BackendHTTP))
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer sw.Close() //nolint:errcheck // the simulated switch goes away
+
+	ctx, cancel := context.WithTimeout(context.Background(), exampleTimeout)
+	defer cancel()
+	if err := sw.SetPoE(ctx, 1, false, netgearswitch.Write{}); err != nil {
+		log.Fatal(err)
+	}
+	poe, err := sw.GetPoE(ctx)
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Printf("port %d enabled: %t\n", poe[0].Port, poe[0].AdminEnabled)
+	// Output:
+	// port 1 enabled: false
+}
+
+// Port speed is set over the command line, so the backend has to be named.
+func ExampleSwitch_SetPortSpeed() {
+	vsw, m := startVirtual("gsm7252ps")
+	defer vsw.Stop() //nolint:errcheck // nothing to do about it
+	sw, err := netgearswitch.New(m, vsw.Host,
+		netgearswitch.WithCLIPassword("password"),
+		netgearswitch.WithSSHPort(vsw.SSHPort),
+		netgearswitch.WithBackend(netgearswitch.BackendSSH))
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer sw.Close() //nolint:errcheck // the simulated switch goes away
+
+	ctx, cancel := context.WithTimeout(context.Background(), exampleTimeout)
+	defer cancel()
+	if err := sw.SetPortSpeed(ctx, 12, netgearswitch.ForcedPortSpeed(100, true), netgearswitch.Write{}); err != nil {
+		log.Fatal(err)
+	}
+	ports, err := sw.GetPorts(ctx)
+	if err != nil {
+		log.Fatal(err)
+	}
+	for _, p := range ports {
+		if p.Port == 12 {
+			fmt.Println(p.SpeedConfig)
+		}
+	}
+	// Output:
+	// 100M full-duplex
+}
+
+func ExampleSwitch_SetHostname() {
+	vsw, m := startVirtual("gsm7252ps")
+	defer vsw.Stop() //nolint:errcheck // nothing to do about it
+	sw := newSNMPSwitch(vsw, m)
+	defer sw.Close() //nolint:errcheck // SNMP has nothing to close
+
+	ctx, cancel := context.WithTimeout(context.Background(), exampleTimeout)
+	defer cancel()
+	if err := sw.SetHostname(ctx, "rack1", netgearswitch.Write{}); err != nil {
+		log.Fatal(err)
+	}
+	name, err := sw.GetHostname(ctx)
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Println(name)
+	// Output:
+	// rack1
+}
+
+// Save the configuration, so that it survives a restart. Only the GSM7252PS and
+// S3300 support this.
+func ExampleSwitch_SaveConfig() {
+	m, err := netgearswitch.GetModel("gsm7228ps")
+	if err != nil {
+		log.Fatal(err)
+	}
+	vsw, err := virtual.NewVirtualSwitch(m.Key)
+	if err != nil {
+		log.Fatal(err)
+	}
+	vsw.State.SaveConfig.InProcess = 2 * time.Second // longer than the real switch
+	if err := vsw.Start(); err != nil {
+		log.Fatal(err)
+	}
+	defer vsw.Stop() //nolint:errcheck // nothing to do about it
+	sw := newSNMPSwitch(vsw, m)
+	defer sw.Close() //nolint:errcheck // SNMP has nothing to close
+
+	ctx, cancel := context.WithTimeout(context.Background(), exampleTimeout)
+	defer cancel()
+
+	saved, err := sw.SaveConfig(ctx, netgearswitch.Write{})
+	if err != nil {
+		log.Fatal(err)
+	}
+	if !saved.Confirmed {
+		fmt.Println("the save may have run, but nothing showed it")
+		return
+	}
+	fmt.Println(saved.StatusAfter())
+	// Output:
+	// SAVING_COMPLETE
+}
+
+func ExampleSwitch_AddSyslogCollector() {
+	vsw, m := startVirtual("gsm7252ps")
+	defer vsw.Stop() //nolint:errcheck // nothing to do about it
+	sw, err := netgearswitch.New(m, vsw.Host,
+		netgearswitch.WithCLIPassword("password"),
+		netgearswitch.WithTelnetPort(vsw.TelnetPort),
+		netgearswitch.WithBackend(netgearswitch.BackendTelnet))
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer sw.Close() //nolint:errcheck // the simulated switch goes away
+
+	ctx, cancel := context.WithTimeout(context.Background(), exampleTimeout)
+	defer cancel()
+	if err := sw.AddSyslogCollector(ctx, "192.0.2.50", 514, 6, netgearswitch.Write{}); err != nil {
+		log.Fatal(err)
+	}
+	config, err := sw.GetSyslog(ctx)
+	if err != nil {
+		log.Fatal(err)
+	}
+	for _, s := range config.Servers {
+		if s.Host == "192.0.2.50" {
+			fmt.Println(s.Host, s.Port, s.Severity)
+		}
+	}
+	// Output:
+	// 192.0.2.50 514 6
+}
+
+// Ask whether an operation is supported before trying it. No switch is
+// contacted.
+func ExampleForKey() {
+	for _, backend := range []netgearswitch.Backend{netgearswitch.BackendSNMP, netgearswitch.BackendSSH} {
+		c, err := netgearswitch.ForKey("m4300-16x", backend, "set_port_speed")
+		if err != nil {
+			log.Fatal(err)
+		}
+		fmt.Println(backend, c.Support)
+	}
+	// Output:
+	// snmp unsupported
+	// ssh supported
+}

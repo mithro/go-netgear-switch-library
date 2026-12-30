@@ -53,8 +53,16 @@ const (
 	bulkMaxRepetitions = 25
 )
 
-// GoSNMPClient is a WriteClient for one switch, speaking SNMP v2c via
-// gosnmp. Construct with NewGoSNMPClient.
+// GoSNMPClient is a [WriteClient] for one switch, speaking SNMP v2c over UDP.
+// Make it with [NewGoSNMPClient].
+//
+// Each call opens its own socket and closes it before returning, so there is no
+// Close method and the client may be used from several goroutines.
+//
+// A context deadline shortens the wait for each reply. Cancelling a context
+// that has no deadline is noticed only between attempts, so a call in progress
+// can still wait for the current timeout; use context.WithTimeout to bound a
+// call.
 type GoSNMPClient struct {
 	hostErr   error // the host cannot be used; every call reports it
 	host      string
@@ -64,23 +72,27 @@ type GoSNMPClient struct {
 	retries   int
 }
 
-// ClientOption configures a GoSNMPClient at construction time.
+// ClientOption configures a [GoSNMPClient] in [NewGoSNMPClient].
 type ClientOption func(*GoSNMPClient)
 
-// WithTimeout overrides the per-request timeout (default 10s).
+// WithTimeout sets how long to wait for the reply to each request. The default
+// is 10 s. A walk makes many requests, so it can take longer than this in
+// total.
 func WithTimeout(d time.Duration) ClientOption {
 	return func(c *GoSNMPClient) { c.timeout = d }
 }
 
-// WithRetries overrides the retry count (default 1).
+// WithRetries sets how many times an unanswered request is sent again. The
+// default is 1.
 func WithRetries(n int) ClientOption {
 	return func(c *GoSNMPClient) { c.retries = n }
 }
 
-// NewGoSNMPClient creates an SNMP v2c client for host, which may be a bare
-// hostname/IP ("switch.example.com", "10.1.5.20") or a "host:port" pair; if
-// no port is given, 161 is used. Defaults: 10s per-request timeout, 1
-// retry -- override with WithTimeout/WithRetries.
+// NewGoSNMPClient returns a client for host, given as a name or address with an
+// optional port ("192.0.2.10:1161"). The port defaults to 161, also when the
+// given port is not a valid number. Nothing is sent, so a wrong host or
+// community shows up only in the first call. If host contains "@", every call
+// returns an error wrapping [model.ErrConfig].
 func NewGoSNMPClient(host, community string, opts ...ClientOption) *GoSNMPClient {
 	h, port := splitHostPort(host)
 	c := &GoSNMPClient{
@@ -131,13 +143,11 @@ func (c *GoSNMPClient) session(ctx context.Context) *gosnmp.GoSNMP {
 	}
 }
 
-// Get performs a single SNMP GET PDU for oids, returning one Row per
-// returned varbind in response order (normally oid order). An empty oids
-// is a no-op: ([]Row(nil), nil), no I/O. A connection failure or a
-// PDU-level error-status wraps model.ErrSNMP, naming host and oids. Unlike
-// Walk, ANY absent-type varbind (NoSuchObject/NoSuchInstance/EndOfMibView)
-// in a GET response is itself an error -- a GET is a request for specific
-// OIDs, so silently answering one is never valid.
+// Get fetches the given instance OIDs in one request, one Row for each in the
+// order of the reply. With no OIDs it returns nil and sends nothing.
+//
+// It returns an error wrapping [model.ErrSNMP] if the switch does not answer,
+// if it reports an error, or if it has no value for one of the OIDs.
 func (c *GoSNMPClient) Get(ctx context.Context, oids []string) ([]Row, error) {
 	if len(oids) == 0 {
 		return nil, nil
@@ -175,46 +185,21 @@ func (c *GoSNMPClient) Get(ctx context.Context, oids []string) ([]Row, error) {
 	return rows, nil
 }
 
-// Walk retrieves every row under baseOID using repeated SNMP GETBULK
-// requests (max-repetitions 25; see bulkMaxRepetitions), subtree-bounded:
-// it stops as soon as a returned OID falls outside baseOID's subtree, or
-// the agent signals EndOfMibView or an absent-type varbind (both benign
-// walk terminators) -- in either case the rows collected so far are
-// returned with a nil error. A GetBulk transport failure or a non-absent
-// PDU-level error-status always returns an error instead: silently
-// truncating there would be indistinguishable from a genuinely complete
-// walk (D-SNMP §5.2).
+// Walk returns every row below baseOID, asking for 25 rows per request. A
+// subtree the agent does not have gives no rows and no error.
 //
-// gosnmp's own BulkWalk (walk.go) implements the same subtree-bounded,
-// terminator-tolerant loop, and was used to confirm that boundedness
-// behaviour (also pinned by TestGoSNMPClient_Walk_StopsAtSubtreeBoundary).
-// This method reimplements the GETBULK loop directly instead of calling
-// BulkWalk, because BulkWalk swallows a mid-walk PDU error-status
-// (response.Error != NoError) silently -- it just logs and stops, with no
-// way for a caller to distinguish that from a real EndOfMibView/absent
-// termination -- which would violate the mid-walk-error-must-raise rule
-// above.
-//
-// OID-monotonicity guard: RFC 3416 requires GETNEXT/GETBULK to always
-// advance strictly past the requested OID, but nothing on the wire
-// enforces that a misbehaving (buggy or malicious) agent actually does so
-// -- an agent that instead replies with the same, or a lesser, in-subtree
-// OID forever would otherwise send this loop spinning indefinitely with no
-// ctx deadline able to interrupt it (see the package doc comment on ctx
-// handling: a bare-cancel ctx with no Deadline is only observed BETWEEN
-// GetBulk attempts, never during one). So each accepted varbind's OID is
-// parsed to its numeric []int form and compared with slices.Compare
-// against the last-accepted position; anything <= 0 (not strictly
-// greater) returns an error wrapping model.ErrSNMP naming the offending
-// OID, exactly like every other drifted-response case in this package,
-// instead of looping forever.
+// If a request fails or the agent reports an error part way, Walk returns an
+// error wrapping [model.ErrSNMP] and no rows, so a short result is never passed
+// off as a complete one. An agent whose OIDs do not increase is also an error,
+// since following it could loop for ever.
 func (c *GoSNMPClient) Walk(ctx context.Context, baseOID string) ([]Row, error) {
 	return c.WalkBulk(ctx, baseOID, bulkMaxRepetitions)
 }
 
-// WalkBulk is Walk with the GETBULK max-repetitions chosen by the caller. A
-// larger value is faster but some agents answer it with truncated rows and no
-// error, so use it only where the result can be checked for completeness.
+// WalkBulk is Walk with a chosen number of rows per request. More rows are
+// faster, but some agents answer a large request with rows missing and no
+// error: a GS728TPP did so for its PoE table. Use it only where the result can
+// be checked for completeness.
 func (c *GoSNMPClient) WalkBulk(ctx context.Context, baseOID string, maxRepetitions uint32) ([]Row, error) {
 	if c.hostErr != nil {
 		return nil, c.hostErr
@@ -304,20 +289,18 @@ func walkOIDInts(oid string) ([]int, bool) {
 	return out, true
 }
 
-// Set performs a single-varbind SetMany.
+// Set writes one value. See [GoSNMPClient.SetMany].
 func (c *GoSNMPClient) Set(ctx context.Context, vb SetVarbind) error {
 	return c.SetMany(ctx, []SetVarbind{vb})
 }
 
-// SetMany performs one SNMP SET PDU covering every varbind in vbs
-// (RFC 3416: an agent applies all varbinds in a SET PDU or none, so this
-// is the atomic write primitive; Set is SetMany of one). An empty vbs is
-// a no-op: nil, no I/O. Type-letter -> wire type: i=Integer, u=Gauge32,
-// a=IpAddress, s/x=OctetString (both write raw bytes on the wire; a
-// string value is converted via []byte(s), the inverse of the read-side
-// printable-OctetString-as-string normalization). A connection/transport
-// failure or a PDU-level error-status wraps model.ErrSNMP; the
-// error-status case names the failing OID via the response's error-index.
+// SetMany writes all the values in one SET request, which the agent applies
+// completely or not at all. With no values it does nothing.
+//
+// It returns an error wrapping [model.ErrSNMP] if a value does not suit its
+// type letter, if the switch does not answer, or if the agent refuses. A
+// refusal names the OID the agent blamed. A nil error means the agent accepted
+// the request; SetMany does not read the value back.
 func (c *GoSNMPClient) SetMany(ctx context.Context, vbs []SetVarbind) error {
 	if len(vbs) == 0 {
 		return nil

@@ -187,15 +187,11 @@ func goaheadSpeedConfig(e *xmlNode) *model.PortSpeed {
 	return &v
 }
 
-// ParseGoAheadPorts parses GS728TPP's Standard802_3List section -> per-port
-// status. Only physical g<n> ports are returned; LAG aggregation rows are
-// skipped. SpeedMbps is the negotiated speedOper while the link is up, and
-// honestly nil on a down port. This is the ONE dialect whose PortStatus
-// populates Description (interfaceDescription). duplexOperMode and
-// flowControlOperType are decoded against SNMP rather than against a guess
-// -- see goaheadDuplexOper/goaheadFlowControl. Mirrors Python
-// parse.parse_goahead_ports (source lines 2847-2884). GROUNDED in
-// gs728tpp_ports.xml.
+// ParseGoAheadPorts parses the gs728tpp port data (Standard802_3List). Only
+// physical ports are returned, not LAGs. This is the only web format that fills
+// Description, FullDuplex, FlowControl and SpeedConfig. SpeedMbps is nil on a
+// port that is down. A duplex or flow control code of unknown meaning gives
+// nil.
 func ParseGoAheadPorts(body string) ([]model.PortStatus, error) {
 	sec, err := goaheadSection(body, "Standard802_3List")
 	if err != nil {
@@ -265,9 +261,8 @@ func goaheadOnOff(e *xmlNode, field, port string) (bool, error) {
 	}
 }
 
-// ParseGoAheadPVIDs parses GS728TPP's VLANInterfaceList section -> (port,
-// pvid) pairs, physical ports only. Mirrors Python parse.parse_goahead_pvids
-// (source lines 2520-2534). GROUNDED in gs728tpp_pvids_membership.xml.
+// ParseGoAheadPVIDs parses the PVIDs of the physical ports of a gs728tpp
+// (VLANInterfaceList).
 func ParseGoAheadPVIDs(body string) ([]model.Pvid, error) {
 	sec, err := goaheadSection(body, "VLANInterfaceList")
 	if err != nil {
@@ -288,9 +283,8 @@ func ParseGoAheadPVIDs(body string) ([]model.Pvid, error) {
 	return out, nil
 }
 
-// ParseGoAheadVlanNames parses GS728TPP's VLANList section ->
-// {vlan_id: name-or-nil}. Mirrors Python parse.parse_goahead_vlan_names
-// (source lines 2537-2548). GROUNDED in gs728tpp_vlans.xml.
+// ParseGoAheadVlanNames parses the gs728tpp VLAN list (VLANList) into names by
+// VLAN ID. The value is nil for a VLAN without a name.
 func ParseGoAheadVlanNames(body string) (map[int]*string, error) {
 	sec, err := goaheadSection(body, "VLANList")
 	if err != nil {
@@ -314,21 +308,20 @@ func ParseGoAheadVlanNames(body string) (map[int]*string, error) {
 	return names, nil
 }
 
-// GoAheadMembership is one VLAN's tagged/untagged physical-port sets, built
-// from GS728TPP's per-port inline JoinVLANList -- see
-// ParseGoAheadPortVlanMembership.
+// GoAheadMembership is the set of physical ports in one VLAN of a gs728tpp.
 type GoAheadMembership struct {
-	Tagged   []int
+	// Tagged lists the tagged ports in ascending order. Never nil when it comes
+	// from [ParseGoAheadPortVlanMembership].
+	Tagged []int
+	// Untagged lists the untagged ports in ascending order. Never nil when it
+	// comes from [ParseGoAheadPortVlanMembership].
 	Untagged []int
 }
 
-// ParseGoAheadPortVlanMembership parses GS728TPP's VLANInterfaceList
-// section -> {vlan_id: {tagged, untagged}}, built from each physical port's
-// inline JoinVLANList (taggingMode 1=untagged, 2=tagged), which carries the
-// complete per-port membership -- so no separate per-VLAN membership
-// request is needed on this model. Mirrors Python
-// parse.parse_goahead_port_vlan_membership (source lines 2551-2576).
-// GROUNDED in gs728tpp_pvids_membership.xml.
+// ParseGoAheadPortVlanMembership returns the VLAN membership of a gs728tpp by
+// VLAN ID. It reads the same data as [ParseGoAheadPVIDs] (VLANInterfaceList),
+// which lists the VLANs of each port. A VLAN without physical ports has no
+// entry.
 func ParseGoAheadPortVlanMembership(body string) (map[int]GoAheadMembership, error) {
 	sec, err := goaheadSection(body, "VLANInterfaceList")
 	if err != nil {
@@ -379,10 +372,9 @@ func ParseGoAheadPortVlanMembership(body string) (map[int]GoAheadMembership, err
 	return out, nil
 }
 
-// ParseGoAheadVlans combines ParseGoAheadVlanNames + names, giving the full
-// VLANInfo list (MemberPorts = tagged | untagged). Mirrors Python
-// parse.parse_goahead_vlans (source lines 2579-2596). GROUNDED in
-// gs728tpp_vlans.xml + gs728tpp_pvids_membership.xml.
+// ParseGoAheadVlans combines the gs728tpp VLAN list and membership into VLANs
+// in ascending order. vlansBody holds the VLANList data and membershipBody the
+// VLANInterfaceList data.
 func ParseGoAheadVlans(vlansBody, membershipBody string) ([]model.VLANInfo, error) {
 	names, err := ParseGoAheadVlanNames(vlansBody)
 	if err != nil {
@@ -429,12 +421,9 @@ func ParseGoAheadVlans(vlansBody, membershipBody string) ([]model.VLANInfo, erro
 	return out, nil
 }
 
-// ParseGoAheadMacs parses GS728TPP's ForwardingTable section -> the dynamic
-// MAC/FDB table. Only entries learned on a physical g<n> port are returned;
-// a LAG aggregation carries no port number and is skipped. An empty table
-// is legitimate (a freshly-booted switch) -- never an error. Mirrors Python
-// parse.parse_goahead_macs (source lines 2599-2615). GROUNDED in
-// gs728tpp_macs.xml.
+// ParseGoAheadMacs parses the gs728tpp MAC address table (ForwardingTable).
+// Entries not learned on a physical port are left out. An empty table is not an
+// error.
 func ParseGoAheadMacs(body string) ([]model.MacEntry, error) {
 	sec, err := goaheadSection(body, "ForwardingTable")
 	if err != nil {
@@ -470,10 +459,8 @@ var goaheadPoeDetect = map[string]model.PoEDetect{
 	"6": model.PoEDetectFault, // OtherFault -- still a fault
 }
 
-// ParseGoAheadPoE parses GS728TPP's PoEPSEInterfaceList section -> per-port
-// PoE status. PowerMw is outputPower (the live draw, mW). Mirrors Python
-// parse.parse_goahead_poe (source lines 2618-2644). GROUNDED in
-// gs728tpp_poe.xml.
+// ParseGoAheadPoE parses the gs728tpp PoE data (PoEPSEInterfaceList). PowerMw
+// is the power being drawn, in milliwatts.
 func ParseGoAheadPoE(body string) ([]model.PoEStatus, error) {
 	sec, err := goaheadSection(body, "PoEPSEInterfaceList")
 	if err != nil {
@@ -523,14 +510,9 @@ func canonLLDPID(text string) string {
 	return text
 }
 
-// ParseGoAheadLLDP parses GS728TPP's LLDPMEDNeighborList section -> LLDP
-// neighbours. An empty neighbour list is LEGITIMATE (a switch with no
-// neighbours), so this returns an empty (not nil) slice rather than
-// erroring -- but a missing section still errors (wrong page).
-// Chassis/port-id MACs are canonicalized to upper-case (canonLLDPID) so
-// they equal the SNMP reader's formatting exactly. Mirrors Python
-// parse.parse_goahead_lldp (source lines 2662-2685). GROUNDED in
-// gs728tpp_lldp.xml.
+// ParseGoAheadLLDP parses the gs728tpp LLDP neighbours (LLDPMEDNeighborList).
+// MAC addresses used as IDs are in upper case. Having no neighbours is not an
+// error.
 func ParseGoAheadLLDP(body string) ([]model.LLDPNeighbor, error) {
 	sec, err := goaheadSection(body, "LLDPMEDNeighborList")
 	if err != nil {
@@ -586,14 +568,10 @@ func goaheadStateSensor(entry *xmlNode, tag, name, kind string) *model.Sensor {
 	return &model.Sensor{Name: name, Kind: kind, Value: v, Unit: "state"}
 }
 
-// ParseGoAheadSensors parses GS728TPP's DiagnosticsUnitList section -> box
-// sensors. Fans and PSUs report a health STATUS code (1=OK), not RPM/watts,
-// so they are emitted as unit="state" flags; an absent slot (status 5) is
-// skipped. tempSensorValue is emitted as a numeric temperature only when it
-// is a positive reading -- a captured 0 with status 2 is not a real
-// reading and is not fabricated as 0C. Mirrors Python
-// parse.parse_goahead_sensors (source lines 2701-2725). GROUNDED in
-// gs728tpp_device_info_and_sensors.xml.
+// ParseGoAheadSensors parses the gs728tpp hardware status
+// (DiagnosticsUnitList). Fans and power supplies have the unit "state", with 1
+// for OK and 0 for anything else; ones that are not fitted are left out. A
+// temperature is included only if the switch reports a value above 0.
 func ParseGoAheadSensors(body string) ([]model.Sensor, error) {
 	sec, err := goaheadSection(body, "DiagnosticsUnitList")
 	if err != nil {
@@ -621,13 +599,9 @@ func ParseGoAheadSensors(body string) ([]model.Sensor, error) {
 	return out, nil
 }
 
-// ParseGoAheadBaseMAC parses GS728TPP's SystemInfo (DeviceBasicInfo)
-// section -> the switch's base MAC. DeviceBasicInfo/MacAddre (sic --
-// preserving the firmware's own field-name typo verbatim) carries the
-// switch's own base MAC, uppercased to match the SNMP/NSDP formatting.
-// ok=false means absent, never fabricated. Mirrors Python
-// parse.parse_goahead_base_mac (source lines 2728-2739). GROUNDED in
-// gs728tpp_device_info_and_sensors.xml.
+// ParseGoAheadBaseMAC returns the base MAC address of a gs728tpp in upper case,
+// from its system data (DeviceBasicInfo). ok is false if the field is empty or
+// missing.
 func ParseGoAheadBaseMAC(body string) (string, bool, error) {
 	sec, err := goaheadSection(body, "DeviceBasicInfo")
 	if err != nil {
@@ -640,16 +614,10 @@ func ParseGoAheadBaseMAC(body string) (string, bool, error) {
 	return mac, true, nil
 }
 
-// ParseGoAheadHostname parses GS728TPP's SystemInfo (DeviceBasicInfo)
-// section -> the switch's host name. DeviceBasicInfo/deviceName IS the host
-// name, not merely a cosmetic label: MEASURED on the live switch (10.2.5.10,
-// firmware 6.0.1.30, 2026-08-03) it reads "sw-netgear-gs728tpp", byte-for-
-// byte what SNMP reports through sysName.
-//
-// Returns the raw value including "". An empty name is a REAL state on a
-// switch that has never been named, so it must not be turned into an absent
-// marker, which the caller would read as "this backend cannot tell you".
-// Mirrors Python parse.parse_goahead_hostname (source lines 3109-3121).
+// ParseGoAheadHostname returns the host name of a gs728tpp from its system data
+// (DeviceBasicInfo). It is empty if the switch has not been named. On a real
+// switch (10.2.5.10, firmware 6.0.1.30, 2026-08-03) it was identical to the
+// SNMP sysName.
 func ParseGoAheadHostname(body string) (string, error) {
 	sec, err := goaheadSection(body, "DeviceBasicInfo")
 	if err != nil {
@@ -658,13 +626,10 @@ func ParseGoAheadHostname(body string) (string, error) {
 	return gtext(sec, "deviceName"), nil
 }
 
-// ParseGoAheadMgmtIP parses GS728TPP's IPConf_master.xml wcd response ->
-// management IP + gateway. IPv4InterfaceList/ifEntry carries the
-// address/netmask (on the mgmt VLAN interface); IPv4GatewayList/GWEntry the
-// default gateway. The page carries no DHCP/static indicator and no base
-// MAC (that is on the SystemInfo page), so Mode is Unknown and BaseMac is
-// nil rather than guessed. Mirrors Python parse.parse_goahead_mgmt_ip
-// (source lines 2742-2771). GROUNDED in gs728tpp_mgmt_ip.xml.
+// ParseGoAheadMgmtIP parses the gs728tpp management address, netmask and
+// gateway. The data does not say whether the address is static, so Mode is
+// [model.IPModeUnknown]. BaseMac is nil; [ParseGoAheadBaseMAC] reads it from
+// other data.
 func ParseGoAheadMgmtIP(body string) (model.MgmtIPConfig, error) {
 	root, err := goaheadDataBlock(body)
 	if err != nil {

@@ -85,14 +85,9 @@ func splitOpenRows(html string, startRE *regexp.Regexp) []string {
 
 var gambitTokenRE = regexp.MustCompile(`name=["']Gambit["'][^>]*value=["']([^"']*)["']`)
 
-// ParseGambitToken scrapes the GS110EMX post-login session token, mirroring
-// Python parse.parse_gambit_token (source lines 118-132): the
-// `/redirect.html` POST response's auto-submit form carries
-// `<input type="hidden" name="Gambit" value="...">` -- that value is the
-// session identity every subsequent request must carry. Returns ok=false if
-// the page has no such field at all, and ok=true with value="" if it has one
-// with an empty value (a rejected login) -- a caller checking `!ok ||
-// value == ""` catches either shape, exactly like Python's `if not token`.
+// ParseGambitToken returns the session token in the answer to a gs110emx login.
+// ok is false if the page has no such field. An empty token with ok true is a
+// refused login; [ParseLoginErrMsg] may say why.
 func ParseGambitToken(html string) (string, bool) {
 	m := gambitTokenRE.FindStringSubmatch(html)
 	if m == nil {
@@ -126,15 +121,10 @@ func speedTextToMbps(text string) (int, bool) {
 	return int(value), true
 }
 
-// ParseGS110EMXPortStatus parses GS110EMX's port_settings.html OPEN
-// `portID` rows (see splitOpenRows): [1]=port#, [2]=description (empty =>
-// nil), [3]=link ("up" exact match, trimmed+lowered), [4]=admin-mode cell
-// (AdminEnabled = c[4] lower-cased != "disable" -- this is the SPEED/MODE
-// cell doubling as admin state, not a hardcoded true: NSDP genuinely cannot
-// see admin state and always reports true, so the two backends are only
-// compared on port/link_up/speed_mbps), [5]=speed text via speedTextToMbps
-// IF link is up. Mirrors Python parse.parse_gs110emx_port_status (source
-// lines 273-317). GROUNDED in gs110emx_port_settings.html (a real capture).
+// ParseGS110EMXPortStatus parses the gs110emx port page (port_settings.html).
+// SpeedMbps is nil on a port that is down, and 2500 and 5000 are possible. Name
+// is the description of the port, or nil. Unlike NSDP, this page shows whether
+// a port is administratively disabled.
 func ParseGS110EMXPortStatus(html string) ([]model.PortStatus, error) {
 	rows := splitOpenRows(html, gs110emxRowStartRE)
 	if len(rows) == 0 {
@@ -182,9 +172,7 @@ var gs110emxPhysicalModes = map[string]bool{
 	"auto": true, "disable": true, "10m half": true, "10m full": true, "100m half": true, "100m full": true,
 }
 
-// ParseGS110EMXPVIDs parses GS110EMX's vlan_pvidsetting.html OPEN `portID`
-// rows: [1]=port#, [2]=PVID. Mirrors Python parse.parse_gs110emx_pvids
-// (source lines 320-343). GROUNDED in gs110emx_pvid.html (a real capture).
+// ParseGS110EMXPVIDs parses the gs110emx PVID page (vlan_pvidsetting.html).
 func ParseGS110EMXPVIDs(html string) ([]model.Pvid, error) {
 	rows := splitOpenRows(html, gs110emxRowStartRE)
 	if len(rows) == 0 {
@@ -208,11 +196,8 @@ func ParseGS110EMXPVIDs(html string) ([]model.Pvid, error) {
 
 var gs110emxVlanIDRowRE = regexp.MustCompile(`(?s)<tr class="vlanID tableTr">.*?<td class="def">\s*(\d+)\s*</td>`)
 
-// ParseGS110EMXVlanIDs parses GS110EMX's Cf8021q.html (Advanced 802.1Q)
-// VLAN list: each `<tr class="vlanID tableTr">` row's first
-// `<td class="def">` cell is the VID, deduplicated and sorted ascending.
-// Mirrors Python parse.parse_gs110emx_vlan_ids (source lines 346-360).
-// GROUNDED in gs110emx_cf8021q.html (a real capture).
+// ParseGS110EMXVlanIDs returns the VLAN IDs on the gs110emx VLAN page
+// (Cf8021q.html), in ascending order.
 func ParseGS110EMXVlanIDs(html string) ([]int, error) {
 	matches := gs110emxVlanIDRowRE.FindAllStringSubmatch(html, -1)
 	if len(matches) == 0 {
@@ -232,14 +217,9 @@ func ParseGS110EMXVlanIDs(html string) ([]int, error) {
 	return out, nil
 }
 
-// ParseInterfaceStats parses GS110EMX's interface_stats.html OPEN `portID`
-// rows: [0]=port, [1]=bytes received, [2]=bytes sent, [3]=CRC error packets.
-// Mirrors Python parse.parse_interface_stats (source lines 204-246).
-// GROUNDED in gs110emx_interface_stats.html. The page exposes no packet
-// counts and only ONE combined error column (mapped to RxErrors, matching
-// the same column-4 -> rx_errors convention ParsePortStats uses for
-// gs305ep); TxErrors/RxPackets/TxPackets stay nil -- this model's HTTP UI
-// never reports them.
+// ParseInterfaceStats parses the gs110emx counter page (interface_stats.html).
+// It fills RxBytes, TxBytes and RxErrors (CRC errors); the page has no packet
+// counts or transmit errors, so those are nil.
 func ParseInterfaceStats(html string) ([]model.PortStats, error) {
 	rows := splitOpenRows(html, gs110emxRowStartRE)
 	if len(rows) == 0 {
@@ -270,16 +250,9 @@ func ParseInterfaceStats(html string) ([]model.PortStats, error) {
 // order they appear.
 var emxHiddenRE = regexp.MustCompile(`(?i)<input[^>]*name="(\w+)"[^>]*value="([^"]*)"`)
 
-// ParseGS110EMXPortFormFields returns {port: {field: value}} from
-// port_settings.html's per-port OPEN rows (reusing gs110emxRowStartRE/
-// splitOpenRows -- the same "never closes a row" shape
-// ParseGS110EMXPortStatus handles), mirroring Python
-// parse.parse_gs110emx_port_form_fields (source lines 2308-2338). Used to
-// echo a port's CURRENT FLOW_CONTROL_MODE back on an admin-mode write
-// exactly as the page's own JS does -- inventing a value there would
-// silently rewrite the port's flow control as a side effect of enabling it.
-// A row without a parseable PORT_NO hidden input is skipped (not an error);
-// zero such rows across the whole page is.
+// ParseGS110EMXPortFormFields returns the hidden inputs of each port on the
+// gs110emx port page (port_settings.html), by port number and then input name.
+// [GS110EMXPortAdminForm] needs FLOW_CONTROL_MODE from it.
 func ParseGS110EMXPortFormFields(html string) (map[int]map[string]string, error) {
 	rows := splitOpenRows(html, gs110emxRowStartRE)
 	out := make(map[int]map[string]string)
@@ -329,14 +302,8 @@ func namedInputValue(html, name string) (string, bool) {
 // `<tr data-select-value="(\d+)">` scrape wrapping the DHCP-mode <select>.
 var dhcpSelectValueRE = regexp.MustCompile(`<tr data-select-value="(\d+)"`)
 
-// ParseSysInfo parses GS110EMX's sysInfo.html -> device identity + mgmt-IP
-// config, mirroring Python parse.parse_sysinfo (source lines 2360-2400,
-// dossier §2.4). GROUNDED in gs110emx_sysinfo.html (a real capture) -- see
-// HTTPSysInfo (types.go) for field provenance, including the ip_mode
-// data-select-value inference caveat. Returns an error wrapping
-// model.ErrHTTPUnexpectedPage naming whichever field(s) are missing rather
-// than fabricating a partial result -- this page is never legitimately
-// missing any of these on a real switch.
+// ParseSysInfo parses the gs110emx system page (sysInfo.html). The error names
+// every field that is missing.
 func ParseSysInfo(html string) (HTTPSysInfo, error) {
 	productName, okProduct := labeledCell(html, "Product Name")
 	serialNumber, okSerial := labeledCell(html, "Serial Number")

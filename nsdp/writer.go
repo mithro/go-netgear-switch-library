@@ -7,9 +7,9 @@ package nsdp
 // between this file and that pin is a bug in this file, not a deliberate
 // deviation, unless called out in a comment.
 //
-// Every supported write here performs the NSDP WRITE_REQUEST (v1-
-// authenticated, via WriteClient.Write) then re-reads through this Writer's
-// own internal Reader to verify (*model.WriteVerificationError with
+// Every supported write here performs the NSDP WRITE_REQUEST (authenticated
+// as the switch asks, v1 or v2, via WriteClient.Write) then re-reads through
+// this Writer's own internal Reader to verify (*model.WriteVerificationError with
 // before/after on mismatch) -- never a raw client Read call directly,
 // mirroring Python's NsdpWriter holding its own private NsdpReader.
 // Disruptive per-port writes to a protected port are refused unless
@@ -44,21 +44,10 @@ import (
 	"github.com/mithro/go-netgear-switch-library/model"
 )
 
-// NoPoEWriteMsg is the exact message SetPoE below wraps in every error it
-// returns, mirroring Python nsdp_write.py's _NO_POE module constant
-// verbatim. Exported so callers outside this package that must surface the
-// identical "NSDP has no PoE control tag" text -- without themselves calling
-// into a Writer (e.g. the root package's CyclePoE/ClearPoEFault adapter
-// stubs in backend_nsdp.go, which this package's own doc comment on Writer
-// explicitly defers to the facade layer) -- can reference this constant
-// instead of duplicating the string.
+// NoPoEWriteMsg is the reason [Writer.SetPoE] gives for refusing.
 const NoPoEWriteMsg = "NSDP has no PoE control tag (" + nsdpSweepEvidence + "); use the HTTP backend for PoE"
 
-// NoPortAdminMsg is the unsupported-write message for the one remaining
-// unsupported per-port write (SetPortEnabled), mirroring Python
-// nsdp_write.py's _NO_PORT_ADMIN verbatim. Exported for the same reason as
-// NoPoEWriteMsg: the capabilities oracle's NSDP derivation reuses this text
-// directly rather than duplicating it.
+// NoPortAdminMsg is the reason [Writer.SetPortEnabled] gives for refusing.
 const NoPortAdminMsg = "per-port admin-enable over NSDP is UNPROVEN on these Plus models: the " +
 	"measured tag inventory (GS110EMX fw 1.0.2.8) has two candidate per-port config tags " +
 	"(0x0800, 0x9400) whose semantics were never settled -- no write has been attempted " +
@@ -71,9 +60,17 @@ func unsupportedWrite(msg string) error {
 	return fmt.Errorf("%s: %w", msg, model.ErrUnsupportedCapability)
 }
 
-// Writer is a model-driven NSDP write facade, mirroring Python's
-// NsdpWriter. Every write issues the WRITE_REQUEST(s) then re-reads and
-// verifies via its own internal Reader (never a raw client call directly).
+// Writer configures one switch over NSDP. Make it with [NewWriter].
+//
+// A supported method reads the state, writes, and reads the state again. If the
+// change is not there it returns a [*model.WriteVerificationError] with both
+// states. A refusal by the switch, such as a wrong password, gives an error
+// wrapping [model.ErrNSDP]; see [CheckResult]. If a request fails after the
+// write was sent, the change may have been made.
+//
+// Operations NSDP does not have return an error wrapping
+// [model.ErrUnsupportedCapability] and send nothing. A Writer does not lock the
+// switch against other changes made at the same time.
 type Writer struct {
 	client         WriteClient
 	model          *model.SwitchModel
@@ -82,14 +79,13 @@ type Writer struct {
 	reader         *Reader
 }
 
-// WriterOption configures optional Writer construction parameters (only
-// protected-ports today) via the functional-options pattern already used by
-// snmp.Writer (see snmp/writer.go's WithProtectedPorts).
+// WriterOption configures a [Writer] in [NewWriter].
 type WriterOption func(*Writer)
 
-// WithProtectedPorts marks ports as protected: every disruptive write to a
-// protected port is refused unless force is passed as true, mirroring
-// Python's NsdpWriter(..., protected_ports=frozenset({...})).
+// WithProtectedPorts marks ports, such as the uplink, that must not be changed
+// by accident. SetPVID, SetVlanMembership and SetPortDescription refuse them
+// with [model.ErrProtectedPort] unless force is true. Giving the option twice
+// adds to the set.
 func WithProtectedPorts(ports ...int) WriterOption {
 	return func(w *Writer) {
 		for _, p := range ports {
@@ -98,16 +94,10 @@ func WithProtectedPorts(ports ...int) WriterOption {
 	}
 }
 
-// NewWriter constructs a Writer bound to c and m, authenticating every
-// subsequent write with password.
-//
-// m must have an NSDP backend (model.BackendNSDP in m.Backends); a model
-// without one returns an error wrapping model.ErrUnsupportedCapability
-// BEFORE any I/O -- this is the single capability gate for the whole
-// writer (delegated to NewReader, which performs the identical check with
-// the identical message), matching Python's _require_nsdp being called
-// once, in the constructor, before anything else. No method below
-// re-checks it.
+// NewWriter returns a Writer for a switch of model m, using its admin password.
+// It returns an error wrapping [model.ErrUnsupportedCapability] if that model
+// has no NSDP. It does not contact the switch, so a wrong password shows up
+// only in the first write.
 func NewWriter(c WriteClient, m *model.SwitchModel, password string, opts ...WriterOption) (*Writer, error) {
 	reader, err := NewReader(c, m)
 	if err != nil {
@@ -189,30 +179,13 @@ func pvidLookup(m map[int]int, port int) any {
 	return nil
 }
 
-// SetPVID sets port's default/untagged VLAN (PVID) to vlan and verifies the
-// change read back correctly. Ported from Python's NsdpWriter.set_pvid.
+// SetPVID sets the VLAN given to untagged frames arriving on a port. It does
+// not change the port's membership of the VLAN. A protected port needs force.
+// If the VLAN does not exist it returns an error wrapping [model.ErrNSDP] and
+// writes nothing.
 //
-// UNVERIFIED pending a hardware capture: PORT_PVID (0x3000) is documented
-// READ-ONLY in the reference spec, so a real switch may reject this write
-// -- the read-after verify below is the runtime guard. The guard is
-// UNCONDITIONAL (any PVID change is disruptive), and runs BEFORE the
-// VLAN-existence precondition below.
-//
-// A missing target VLAN is itself a PRECONDITION failure -- an error
-// wrapping model.ErrNSDP (via errNSDP), NOT a *model.WriteVerificationError
-// -- and issues ZERO writes, mirroring every other backend's own
-// set_pvid/SetPVID precondition (Python commit 98fb935). NsdpError (Go:
-// model.ErrNSDP), not ErrUnsupportedCapability: the operation IS supported,
-// the switch simply has no such VLAN right now. The device is not relied
-// on to catch this itself -- MEASURED on a GS728TPP (10.2.5.10, firmware
-// 6.0.1.30) over HTTP/SNMP, the equivalent write to a nonexistent VLAN is
-// silently ACCEPTED and reads back, so only a precondition check prevents a
-// port being left pointing at nothing; the same must hold here even though
-// this backend's own PVID write is otherwise unverified against hardware.
-//
-// One WRITE_REQUEST with a single PvidTLV. Verify: re-read the full PVID
-// list via the internal reader's GetPVIDs and check the exact (port, vlan)
-// pair is present.
+// The Python project confirmed this write on a GS110EMX (firmware 1.0.2.8),
+// which refuses a VLAN that the port is not a member of.
 func (w *Writer) SetPVID(ctx context.Context, port, vlan int, force bool) error {
 	if err := w.checkPort(port); err != nil {
 		return err
@@ -260,20 +233,14 @@ func (w *Writer) SetPVID(ctx context.Context, port, vlan int, force bool) error 
 	return nil
 }
 
-// SetHostname sets the switch's host name over NSDP (tag 0x0003) and
-// verifies the change read back correctly. Ported from Python's
-// NsdpWriter.set_hostname (nsdp_write.py:151-171).
+// SetHostname sets the switch's host name, which must be ASCII. The last
+// argument, force, is ignored.
 //
-// The Plus family's only write route for this: those switches have no SNMP
-// agent and no CLI, so without this they cannot be renamed at all.
+// An empty or blank name gives an error that wraps none of the model.Err
+// values, before anything is sent. A name that is not ASCII gives an error
+// wrapping [model.ErrNSDP] and nothing is written.
 //
-// Not force-gated -- renaming cannot strand a switch, and it is reversible
-// by writing the old name back. force is accepted-but-unused, purely so
-// this method's signature matches every other writer.
-//
-// name must not be empty: a bare ValueError (not wrapped in any sentinel,
-// mirroring Python's plain `raise ValueError("hostname must not be
-// empty")`) is returned before any I/O.
+// The Python project confirmed this write on a GS110EMX (firmware 1.0.2.8).
 func (w *Writer) SetHostname(ctx context.Context, name string, _ bool) error {
 	if strings.TrimSpace(name) == "" {
 		return errors.New("hostname must not be empty")
@@ -360,19 +327,16 @@ func membershipOK(after *model.VLANInfo, port int, mode model.VlanMode) bool {
 	return inMembers && (inTagged == (mode == model.VlanTagged))
 }
 
-// SetVlanMembership sets port's membership mode (untagged/tagged/excluded)
-// within vlanID and verifies the change read back correctly. Ported from
-// Python's NsdpWriter.set_vlan_membership.
+// SetVlanMembership makes a port an untagged or tagged member of a VLAN, or
+// removes it. The VLAN's other ports stay as they were read. The port's PVID is
+// not written; see [Writer.SetPVID]. A protected port needs force. The check
+// afterwards covers only this port.
 //
-// UNVERIFIED pending a hardware capture: VLAN_MEMBERS (0x2800) is
-// documented READ-ONLY in the reference spec, so a real switch may reject
-// this write -- the read-after verify below is the runtime guard. The
-// guard is UNCONDITIONAL (any membership change is disruptive). The
-// read-modify-write re-encodes the CURRENTLY READ member/tagged sets (via
-// membersAfter), widened by w.model.PortCount -- always model-derived,
-// never a fixed default width. One WRITE_REQUEST with a single
-// VlanMembersTLV. Verify: re-read vlanID via the internal reader's
-// GetVLANs and check port's membership matches mode (via membershipOK).
+// It does not refuse a VLAN that does not exist. It writes a record for it,
+// which is also how [Writer.CreateVlan] creates one.
+//
+// The Python project confirmed this write on a GS110EMX (firmware 1.0.2.8), for a
+// port changed between tagged and excluded in an existing VLAN.
 func (w *Writer) SetVlanMembership(ctx context.Context, vlanID, port int, mode model.VlanMode, force bool) error {
 	if err := checkVLANID(vlanID); err != nil {
 		return err
@@ -423,22 +387,15 @@ func mgmtIPMatches(cfg model.MgmtIPConfig, address, netmask, gateway string) boo
 		cfg.Gateway != nil && *cfg.Gateway == gateway
 }
 
-// SetMgmtIP sets the switch's own management IP (address/netmask/gateway)
-// and verifies all three fields read back correctly. Ported from Python's
-// NsdpWriter.set_mgmt_ip.
+// SetMgmtIP sets the switch's own address, netmask and gateway. It cannot turn
+// DHCP on or off. A wrong address can put the switch out of reach, so without
+// force it always returns an error wrapping [model.ErrProtectedPort]. An
+// address that is not a full IPv4 address gives an error wrapping
+// [model.ErrNSDP] and nothing is written.
 //
-// force-gated UNCONDITIONALLY: force=false ALWAYS refuses (a bad mgmt-IP
-// write can strand the entire switch), with the exact message text
-// "set_mgmt_ip can strand the switch; pass force=true to override" --
-// deliberately NOT the SNMP writer's longer "...and uses UNVERIFIED
-// OIDs..." wording; the two backends' messages are pinned separately.
-// UNVERIFIED pending a hardware capture: the NSDP write path + v1 auth are
-// unconfirmed against real hardware -- the read-after verify below is the
-// runtime guard. One WRITE_REQUEST with three IPv4 TLVs (IP_ADDRESS,
-// NETMASK, GATEWAY, in that order). Unlike the SNMP writer's per-field
-// verification message, a mismatch on ANY of the three fields raises the
-// SAME generic message, matching Python's single tuple-inequality check
-// exactly.
+// The check afterwards uses the same client. If the switch answers only on its
+// new address, that read fails although the write worked. This write has not
+// been confirmed on a real switch.
 func (w *Writer) SetMgmtIP(ctx context.Context, address, netmask, gateway string, force bool) error {
 	if !force {
 		return fmt.Errorf("set_mgmt_ip can strand the switch; pass force=true to override: %w", model.ErrProtectedPort)
@@ -479,18 +436,15 @@ func (w *Writer) SetMgmtIP(ctx context.Context, address, netmask, gateway string
 	return nil
 }
 
-// SetPoE always returns an error wrapping model.ErrUnsupportedCapability:
-// NSDP has no PoE control tag. Mirrors Python's NsdpWriter.set_poe. Every
-// parameter is accepted-but-unused, purely so this method's signature
-// matches the shared BackendWriter surface (see write_dispatch.go).
+// SetPoE always returns an error wrapping [model.ErrUnsupportedCapability]:
+// NSDP cannot control PoE. Use HTTP.
 func (w *Writer) SetPoE(_ context.Context, _ int, _ bool, _ bool) error {
 	return unsupportedWrite(NoPoEWriteMsg)
 }
 
 // SetPortEnabled always returns an error wrapping
-// model.ErrUnsupportedCapability: no per-port admin-enable is available on
-// these Plus models. Mirrors Python's NsdpWriter.set_port_enabled. Every
-// parameter is accepted-but-unused; see SetPoE's doc comment.
+// [model.ErrUnsupportedCapability]: no tag has been shown to turn a port on or
+// off. Use HTTP.
 func (w *Writer) SetPortEnabled(_ context.Context, _ int, _ bool, _ bool) error {
 	return unsupportedWrite(NoPortAdminMsg)
 }
@@ -517,18 +471,10 @@ func descriptionLookup(m map[int]*string, port int) any {
 	return nil
 }
 
-// SetPortDescription sets port's description over NSDP tag 0xB000
-// (PORT_NAME) and verifies the change read back correctly. Ported from
-// Python's NsdpWriter.set_port_description.
+// SetPortDescription sets a port's description. An empty description clears it.
+// A protected port needs force.
 //
-// UN-HARDWARE-VERIFIED, and this comment must stay attached to this method:
-// the READ encoding is measured on three real GS110EMX units -- one TLV per
-// port, byte 0 the port number and the rest the description -- and the
-// write is that same shape (PortNameTLV, write_tlv.go). The write itself
-// has NEVER been exercised against hardware: the three Plus units in this
-// fleet were powered off when it was attempted. verify-after-write below is
-// the guard that makes that safe to ship -- a wrong shape cannot pass
-// silently.
+// Writing this tag has not been confirmed on a real switch.
 func (w *Writer) SetPortDescription(ctx context.Context, port int, description string, force bool) error {
 	if err := w.checkPort(port); err != nil {
 		return err
@@ -594,16 +540,8 @@ func quoteOrNone(s *string) string {
 }
 
 // SetPortSpeed always returns an error wrapping
-// model.ErrUnsupportedCapability: this backend cannot configure a port's
-// speed. Mirrors Python's NsdpWriter.set_port_speed.
-//
-// Refused by name rather than approximated: NSDP's per-port speed byte is a
-// LINK-STATE code, not a setting -- its own value 0x00 is DOWN (see
-// LinkSpeed), which a configuration field could not mean. No speed/duplex
-// ADMIN tag has been identified in the tag inventory captured from live
-// GS110EMX units. Every parameter is accepted-but-unused, purely so this
-// method's signature matches the shared BackendWriter surface (see the root
-// package's write_dispatch.go).
+// [model.ErrUnsupportedCapability]: NSDP reports only the speed a link
+// negotiated.
 func (w *Writer) SetPortSpeed(_ context.Context, _ int, _ model.PortSpeed, _ bool) error {
 	return unsupportedWrite(fmt.Sprintf(
 		"model %q: NSDP publishes the negotiated link speed only; no speed/duplex admin tag has been identified",
@@ -612,13 +550,8 @@ func (w *Writer) SetPortSpeed(_ context.Context, _ int, _ model.PortSpeed, _ boo
 }
 
 // SetFlowControl always returns an error wrapping
-// model.ErrUnsupportedCapability: this backend cannot configure flow
-// control. Mirrors Python's NsdpWriter.set_flow_control.
-//
-// Refused by name: NSDP's PORT_STATUS carries a flow-control byte that this
-// library READS, but no write TLV for it has been identified in the tag
-// inventory captured from live GS110EMX units. Every parameter is
-// accepted-but-unused; see SetPortSpeed's doc comment.
+// [model.ErrUnsupportedCapability]: no tag that sets flow control is known.
+// [Reader.GetDevice] reports whether it is on.
 func (w *Writer) SetFlowControl(_ context.Context, _ int, _ bool, _ bool) error {
 	return unsupportedWrite(fmt.Sprintf(
 		"model %q: NSDP reports flow control but no write tag for it has been identified",
@@ -627,32 +560,19 @@ func (w *Writer) SetFlowControl(_ context.Context, _ int, _ bool, _ bool) error 
 }
 
 // SetSyslogEnabled always returns an error wrapping
-// model.ErrUnsupportedCapability: this backend does not serve a
-// remote-logging toggle. Mirrors Python's NsdpWriter.set_syslog_enabled.
-// Every parameter is accepted-but-unused, purely so this method's signature
-// matches the shared BackendWriter surface (see write_dispatch.go).
+// [model.ErrUnsupportedCapability]: NSDP has no remote-logging settings.
 func (w *Writer) SetSyslogEnabled(_ context.Context, _ bool, _ bool) error {
 	return unsupportedWrite(fmt.Sprintf("model %q: this backend does not expose a remote-logging toggle", w.model.Key))
 }
 
 // AddSyslogCollector always returns an error wrapping
-// model.ErrUnsupportedCapability: this backend cannot add a syslog
-// collector. Mirrors Python NsdpWriter.add_syslog_collector.
-//
-// Refused by name: NSDP has no logging surface at all. That is measured
-// absence -- an exhaustive tag sweep of a live GS110EMX turned up no syslog
-// tag of any kind, which is the same finding that keeps NSDP off GetSyslog.
-// Every parameter is accepted-but-unused, purely so this method's signature
-// matches the shared BackendWriter surface (see write_dispatch.go).
+// [model.ErrUnsupportedCapability]: NSDP has no remote-logging settings.
 func (w *Writer) AddSyslogCollector(_ context.Context, _ string, _, _ int, _ bool) error {
 	return unsupportedWrite(fmt.Sprintf("model %q: this backend has no grounded syslog-collector row write", w.model.Key))
 }
 
 // RemoveSyslogCollector always returns an error wrapping
-// model.ErrUnsupportedCapability: this backend cannot remove a syslog
-// collector. Mirrors Python NsdpWriter.remove_syslog_collector. See
-// AddSyslogCollector's doc comment for the measured absence this refuses
-// by name.
+// [model.ErrUnsupportedCapability]: NSDP has no remote-logging settings.
 func (w *Writer) RemoveSyslogCollector(_ context.Context, _ string, _ bool) error {
 	return unsupportedWrite(fmt.Sprintf("model %q: this backend has no grounded syslog-collector row write", w.model.Key))
 }
@@ -668,21 +588,11 @@ func vlanIDs(vlans []model.VLANInfo) []int {
 	return out
 }
 
-// CreateVlan creates vlanID by writing an EMPTY VLAN_MEMBERS record for it,
-// then verifies it appears in the device's VLAN table. Ported from Python's
-// NsdpWriter.create_vlan.
+// CreateVlan creates an 802.1Q VLAN with no ports. NSDP has no VLAN names, so
+// name is ignored. If the VLAN exists already, it returns nil and writes
+// nothing. There is no force argument, because this disrupts nothing.
 //
-// NSDP has no separate "add VLAN" action: the 802.1Q table is exactly the
-// set of ids carrying a VLAN_MEMBERS (0x2800) record, so writing one for an
-// id the switch does not yet list IS the create (ngadmin does the same --
-// ngadmin_setVLANDotConf only ever writes the membership attribute). name is
-// accepted and IGNORED: the tag carries a VLAN id and two port bitmaps, no
-// name field, and no name tag exists in the measured inventory -- a name is
-// silently unstorable here rather than pretended. Unlike Python's signature
-// this backend method takes no force parameter (Python accepts one but
-// del's it: creating an empty VLAN moves no port, so there is nothing to
-// protect). An id already present is a no-op return (no write, no error),
-// exactly like Python's early `return`.
+// Creating a VLAN this way has not been confirmed on a real switch.
 func (w *Writer) CreateVlan(ctx context.Context, vlanID int, name string) error {
 	if err := checkVLANID(vlanID); err != nil {
 		return err
@@ -716,16 +626,11 @@ func (w *Writer) CreateVlan(ctx context.Context, vlanID int, name string) error 
 	return nil
 }
 
-// DeleteVlan deletes vlanID with the VLAN_DESTROY action tag (0x2C00), then
-// verifies it is gone from the device's VLAN table. Ported from Python's
-// NsdpWriter.delete_vlan.
+// DeleteVlan deletes a VLAN and so removes every port from it. Without force it
+// always returns an error wrapping [model.ErrProtectedPort], whether or not a
+// port is protected. It does not check first that the VLAN exists.
 //
-// Grounded in ngadmin's ngadmin_VLANDestroy (see VLANDestroyTLV). Deleting a
-// VLAN drops every member port out of it, so it is force-gated exactly like
-// the other disruptive writes: force=false ALWAYS refuses (wrapping
-// model.ErrProtectedPort), regardless of whether any port is individually
-// protected -- the whole VLAN is the blast radius. verify-after-write is the
-// runtime guard.
+// The tag has not been tried on a real switch; see [VLANDestroyTLV].
 func (w *Writer) DeleteVlan(ctx context.Context, vlanID int, force bool) error {
 	if err := checkVLANID(vlanID); err != nil {
 		return err

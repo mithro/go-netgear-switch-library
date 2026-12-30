@@ -1,13 +1,9 @@
-// Package fmtx is pure output formatting for the ngsw CLI/MCP server:
-// JSON (BYTE-PARITY with Python's json.dumps) and human-readable tables.
-// Ported from src/netgear_switch/cli/format.py (the normative source;
-// that repo is read-only from here). Any discrepancy between this file
-// and the pinned Python source is a bug in this file.
+// Package fmtx formats results for the gngsw and gngsw-mcp commands, as JSON or
+// as text. The formats are those of the Python ngsw command, so that scripts
+// can use either.
 //
-// Every renderer is a pure model object(s) -> string map (matching
-// format.py's own module doc comment: "the whole module is
-// unit-testable without a switch or network"), so the whole package is
-// unit-testable with hand-derived expected strings and no live switch.
+// [Emit] is the usual entry point: it writes a value as JSON, or as text
+// through one of the Table and Text functions.
 package fmtx
 
 import (

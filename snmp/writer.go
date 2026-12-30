@@ -28,10 +28,21 @@ func poeAdminOID(port int) string {
 	return fmt.Sprintf("%s.3.1.%d", PethPsePortTable, port)
 }
 
-// Writer is a model-driven SNMP write facade: every write issues the SET(s)
-// then re-reads and verifies via its own internal Reader (never a raw
-// client Get/Walk directly), exactly mirroring Python's SnmpWriter holding
-// its own private SnmpReader. Ported from snmp_write.py -- see D-WR §2.
+// Writer configures one switch over SNMP. Make it with [NewWriter].
+//
+// Unless its comment says otherwise, a method reads the state, writes, and
+// reads the state again. If the change is not there it returns a
+// [*model.WriteVerificationError] with both states. A failed request gives an
+// error wrapping [model.ErrSNMP]; if that happens after the write was sent, the
+// change may have been made.
+//
+// Changes that would disrupt a port given to [WithProtectedPorts] return an
+// error wrapping [model.ErrProtectedPort] unless force is true. Operations the
+// model or SNMP cannot do return an error wrapping
+// [model.ErrUnsupportedCapability] and send no write.
+//
+// A Writer does not lock the switch against other changes made at the same
+// time.
 type Writer struct {
 	client         WriteClient
 	model          *model.SwitchModel
@@ -46,14 +57,13 @@ type Writer struct {
 	sleep func(ctx context.Context, d time.Duration) error
 }
 
-// WriterOption configures optional Writer construction parameters (only
-// protected-ports today) via the functional-options pattern already used by
-// this codebase's Switch/SwitchOption (see switch.go).
+// WriterOption configures a [Writer] in [NewWriter].
 type WriterOption func(*Writer)
 
-// WithProtectedPorts marks ports as protected: every disruptive write to a
-// protected port is refused unless force is passed as true, mirroring
-// Python's SnmpWriter(..., protected_ports=frozenset({...})).
+// WithProtectedPorts marks ports, such as the uplink, that must not be
+// disrupted by accident. Writes that would do so are refused with
+// [model.ErrProtectedPort] unless force is true. Giving the option twice adds
+// to the set.
 func WithProtectedPorts(ports ...int) WriterOption {
 	return func(w *Writer) {
 		for _, p := range ports {
@@ -62,15 +72,10 @@ func WithProtectedPorts(ports ...int) WriterOption {
 	}
 }
 
-// NewWriter constructs a Writer bound to client and m.
-//
-// m must have an SNMP backend (model.BackendSNMP in m.Backends); a model
-// without one returns an error wrapping model.ErrUnsupportedCapability
-// BEFORE any I/O -- this is the single capability gate for the whole
-// writer (delegated to NewReader, which performs the identical check with
-// the identical message), matching Python's _require_snmp being called
-// once, in the constructor, before anything else. No method below
-// re-checks it.
+// NewWriter returns a Writer for a switch of model m. It returns an error
+// wrapping [model.ErrUnsupportedCapability] if that model has no SNMP. It does
+// not contact the switch, so a community without write access shows up only in
+// the first write.
 func NewWriter(c WriteClient, m *model.SwitchModel, opts ...WriterOption) (*Writer, error) {
 	reader, err := NewReader(c, m)
 	if err != nil {
@@ -92,9 +97,7 @@ func NewWriter(c WriteClient, m *model.SwitchModel, opts ...WriterOption) (*Writ
 
 // guard is the single protected-port gate every disruptive op calls: it
 // refuses port when port is protected and force is false, mirroring
-// Python's SnmpWriter._guard. The message text ("force=true") is worded
-// verbatim from the Python source even though Go's parameter is a plain
-// bool, not a keyword argument -- see D-WR §2.4's pinned exact strings.
+// Python's SnmpWriter._guard. Python's message says "force=True".
 func (w *Writer) guard(port int, force bool) error {
 	if w.protectedPorts[port] && !force {
 		return fmt.Errorf("port %d is protected; pass force=true to override: %w", port, model.ErrProtectedPort)
@@ -154,15 +157,12 @@ func (w *Writer) portStatus(ctx context.Context, port int) (*model.PortStatus, e
 	return nil, nil
 }
 
-// SetPoE sets port's PoE admin state to on and verifies the change read
-// back correctly. Ported from Python's SnmpWriter.set_poe -- see D-WR §2.5.
+// SetPoE turns PoE on a port on or off. Turning a protected port off needs
+// force; turning it on does not. A model without PoE ports gives an error
+// wrapping [model.ErrUnsupportedCapability].
 //
-// The guard fires ONLY when turning PoE off (turning it on is never
-// refused, even on a protected port -- enabling power is not disruptive by
-// this library's model). One INTEGER SET (type letter "i": 1=on, 2=off) at
-// the pethPsePortTable admin column. Verify: re-read via the internal
-// reader's GetPoE; fail if the port vanished from the walk OR its
-// AdminEnabled doesn't match the requested on.
+// Only the setting is checked afterwards, not whether power has stopped or
+// started. See [Writer.CyclePoE] for that.
 func (w *Writer) SetPoE(ctx context.Context, port int, on bool, force bool) error {
 	if err := w.checkPort(port); err != nil {
 		return err
@@ -201,15 +201,8 @@ func (w *Writer) SetPoE(ctx context.Context, port int, on bool, force bool) erro
 	return nil
 }
 
-// SetPortEnabled sets port's ifAdminStatus and verifies the change read
-// back correctly. Ported from Python's SnmpWriter.set_port_enabled -- see
-// D-WR §2.8.
-//
-// Structurally identical to SetPoE: the guard fires ONLY when disabling the
-// port (enabling is never refused). One INTEGER SET (type letter "i":
-// 1=up, 2=down) at ifAdminStatus.<port>. Verify: re-read via the internal
-// reader's GetPorts; fail if the port vanished from the walk OR its
-// AdminEnabled doesn't match the requested enabled.
+// SetPortEnabled brings a port administratively up or down. Taking a protected
+// port down needs force; bringing it up does not.
 func (w *Writer) SetPortEnabled(ctx context.Context, port int, enabled bool, force bool) error {
 	if err := w.checkPort(port); err != nil {
 		return err
@@ -248,28 +241,11 @@ func (w *Writer) SetPortEnabled(ctx context.Context, port int, enabled bool, for
 	return nil
 }
 
-// SetPortDescription sets port's ifAlias, the standard per-port description
-// column, and verifies the change read back correctly. Ported from Python's
-// SnmpWriter.set_port_description -- see D-WR §2.14.
+// SetPortDescription sets a port's description (ifAlias). An empty description
+// clears it. A protected port needs force.
 //
-// WRITABILITY MEASURED 2026-08-03 on a GS728TPP (10.2.5.10, firmware
-// 6.0.1.30): a SET of ifAlias.17 was accepted and read straight back through
-// GetPorts.
-//
-// Cosmetic (moves no traffic, cannot strand a switch): the guard fires
-// UNCONDITIONALLY the way SetPVID's does -- not direction-gated like SetPoE/
-// SetPortEnabled -- but only because a protected-port write is refused by
-// convention, not because clearing a label is itself disruptive.
-//
-// One OctetString SET (type letter "s") at ifAlias.<port>. Unlike Python's
-// net-snmp CLI transport, which needed a hex-string workaround to send an
-// empty OCTET STRING (`snmpset ... s ""` is refused by the net-snmp CLI
-// itself), this package's gosnmp-based WriteClient encodes an empty Go
-// string as a genuine empty OctetString PDU directly -- see
-// toOctetBytes/toSetPDU (gosnmp.go) -- so no such workaround is needed here.
-// Verify: re-read via the internal reader's GetPorts; the reader maps an
-// empty alias to nil, so compare on that footing (want is nil when
-// description == "").
+// The Python project confirmed this write on a GS728TPP (10.2.5.10, firmware
+// 6.0.1.30) on 2026-08-03.
 func (w *Writer) SetPortDescription(ctx context.Context, port int, description string, force bool) error {
 	if err := w.checkPort(port); err != nil {
 		return err
@@ -336,17 +312,8 @@ func quoteOrNone(s *string) string {
 	return strconv.Quote(*s)
 }
 
-// SetHostname sets the switch's host name via the standard MIB-II sysName,
-// mirroring Python SnmpWriter.set_hostname (snmp_write.py:956-978).
-//
-// GROUNDED, unlike SetMgmtIP: sysName was confirmed writable on every SNMP
-// model in this fleet on 2026-08-02, by SETting each switch the value it
-// already held.
-//
-// Not force-gated: renaming a switch cannot strand it the way a mgmt-IP
-// write can, and it is trivially reversible by writing the old name back.
-// force is accepted-but-unused, purely so this method's signature matches
-// every other writer.
+// SetHostname sets the switch's host name (sysName). It works on every SNMP
+// model. The last argument, force, is ignored.
 func (w *Writer) SetHostname(ctx context.Context, name string, _ bool) error {
 	before, err := w.reader.GetHostname(ctx)
 	if err != nil {
@@ -373,29 +340,13 @@ func (w *Writer) SetHostname(ctx context.Context, name string, _ bool) error {
 	return nil
 }
 
-// SetSyslogEnabled turns remote syslog on or off, mirroring Python
-// SnmpWriter.set_syslog_enabled (snmp_write.py:916-954).
+// SetSyslogEnabled turns remote logging on or off. It does not change the
+// collectors. The last argument, force, is ignored.
 //
-// Writes the vendor logging admin-mode column (<base>.14.1.4.1.0), whose
-// enum is 1=enabled, 2=disabled -- established from captured CLI rather
-// than assumed, see oids.VendorOids.SyslogAdminMode.
-//
-// WRITABILITY MEASURED 2026-08-02 by SETting each switch the value it
-// already held, which cannot change device state but still distinguishes a
-// writable column from a read-only one: m4300-24x (10.1.5.13), gsm7252ps
-// (10.1.5.22) and gsm7228ps (10.1.5.11) all accepted it.
-//
-// VENDOR column, so a model with no Netgear subtree (gs728tpp) cannot serve
-// this -- refused by name, mirroring GetSyslog's own gate.
-//
-// Deliberately narrower than GetSyslog. Adding or removing a COLLECTOR means
-// creating a row in the host table, which needs a row-status write that has
-// not been driven against hardware; offering it here on the strength of the
-// read alone would be the inference this project refuses.
-//
-// Not force-gated: toggling log delivery cannot strand a switch and is
-// reversible by writing the old value back. force is accepted-but-unused,
-// purely so this method's signature matches every other writer.
+// It writes a vendor column, so gs728tpp gives an error wrapping
+// [model.ErrUnsupportedCapability]. The Python project found the column writable
+// on m4300-24x, gsm7252ps and gsm7228ps on 2026-08-02, by writing back the value
+// each already had.
 func (w *Writer) SetSyslogEnabled(ctx context.Context, enabled bool, _ bool) error {
 	if !HasVendorOids(w.model) {
 		return fmt.Errorf(
@@ -437,27 +388,12 @@ func (w *Writer) SetSyslogEnabled(ctx context.Context, enabled bool, _ bool) err
 }
 
 // AddSyslogCollector always returns an error wrapping
-// model.ErrUnsupportedCapability: this agent will not CREATE a syslog host
-// row. MEASURED, not assumed.
+// [model.ErrUnsupportedCapability]. Add a collector over the CLI.
 //
-// Probed on m4300-24x 10.1.5.13 (FASTPATH 12.0.13.8, 2026-08-05) with the
-// Read/Write community, against a free index. Five mechanisms, five
-// refusals, with the agent's own SMI error-status:
-//
-//	createAndGo(4) + every column, one PDU -> inconsistentValue
-//	createAndWait(5) alone                 -> inconsistentValue
-//	createAndGo(4) alone                   -> inconsistentValue
-//	the value columns alone (auto-create?) -> commitFailed
-//	active(1) at a row that does not exist -> commitFailed
-//
-// The same agent ACCEPTS a SET of every column of an EXISTING row, and
-// accepts destroy -- see RemoveSyslogCollector -- so this is the agent
-// declining row creation specifically, not a permissions problem.
-//
-// Same shape as the GS728TPP's refusal to create a VLAN row. Add over a CLI
-// backend, where the command is the device's own running-config line.
-// Every parameter is accepted-but-unused, purely so this method's signature
-// matches every other writer.
+// The agent refuses to create the row. On an m4300-24x (10.1.5.13, FASTPATH
+// 12.0.13.8, 2026-08-05) the Python project tried five ways of creating one, and
+// each was answered with inconsistentValue or commitFailed. The same agent does
+// let a row be deleted.
 func (w *Writer) AddSyslogCollector(_ context.Context, _ string, _, _ int, _ bool) error {
 	return fmt.Errorf(
 		"model %q: this agent refuses to create a syslog host row (measured: createAndGo/createAndWait -> inconsistentValue, value-columns-only -> commitFailed); add it over a CLI backend: %w",
@@ -465,24 +401,16 @@ func (w *Writer) AddSyslogCollector(_ context.Context, _ string, _, _ int, _ boo
 	)
 }
 
-// RemoveSyslogCollector removes a collector by writing RowStatus destroy(6)
-// to its row, mirroring Python SnmpWriter.remove_syslog_collector
-// (snmp_write.py:870-914).
+// RemoveSyslogCollector deletes the collector whose address is exactly host, as
+// [Reader.GetSyslog] reports it. The last argument, force, is ignored.
 //
-// LIVE-VERIFIED on m4300-24x 10.1.5.13 (2026-08-05): a throwaway collector
-// added over the CLI was destroyed with a single SET of
-// "<base>.14.1.4.5.1.7.<index> = 6", and the switch's own "show logging
-// hosts" confirmed the row was gone.
+// If there is no such collector it returns an error wrapping [model.ErrSNMP]
+// and writes nothing. On gs728tpp it returns an error wrapping
+// [model.ErrUnsupportedCapability]. If host is listed more than once, only the
+// first row is deleted, and the check afterwards then fails.
 //
-// Note the asymmetry, which is the agent's and not this library's: it
-// DESTROYS rows but refuses to CREATE them (see AddSyslogCollector).
-//
-// index is the table's own row index -- the OID instance, which GetSyslog
-// surfaces as SyslogServer.Index. It is SPARSE, so it is read fresh here
-// (never derived from a row's position) and never cached; deriving it
-// addresses the wrong row, and the agent accepts that as a silent no-op.
-//
-// force is accepted-but-unused: redirecting logs cannot strand a switch.
+// The Python project removed a collector this way from an m4300-24x (10.1.5.13)
+// on 2026-08-05, and the switch's CLI confirmed it.
 func (w *Writer) RemoveSyslogCollector(ctx context.Context, host string, _ bool) error {
 	if !HasVendorOids(w.model) {
 		return fmt.Errorf(
@@ -539,19 +467,9 @@ func (w *Writer) RemoveSyslogCollector(ctx context.Context, host string, _ bool)
 }
 
 // SetPortSpeed always returns an error wrapping
-// model.ErrUnsupportedCapability: this backend cannot configure a port's
-// speed. Mirrors Python's SnmpWriter.set_port_speed.
-//
-// Refused by name rather than approximated. What SNMP offers here is
-// ifSpeed/ifHighSpeed, and those report the rate the link NEGOTIATED --
-// writing one would be writing a counter, not a setting. The column that
-// would genuinely serve this is MAU-MIB's ifMauDefaultType/
-// ifMauAutoNegAdminStatus (mib-2.26); no switch here has been walked for it,
-// so its presence is UNKNOWN rather than absent, and the 2026-08-03 OID
-// sweep does not settle it (that sweep covered the 4526 VENDOR subtree
-// only). Use a CLI backend, or establish the MAU subtree first. Every
-// parameter is accepted-but-unused, purely so this method's signature
-// matches the shared BackendWriter surface (see write_dispatch.go).
+// [model.ErrUnsupportedCapability]. SNMP reports the speed a link negotiated,
+// and no column holding the configured speed has been found on these switches.
+// Use the CLI, or HTTP where the model supports it.
 func (w *Writer) SetPortSpeed(_ context.Context, _ int, _ model.PortSpeed, _ bool) error {
 	return fmt.Errorf(
 		"model %q: SNMP exposes only the NEGOTIATED port rate (ifSpeed); no configured speed/duplex column has been located: %w",
@@ -560,15 +478,8 @@ func (w *Writer) SetPortSpeed(_ context.Context, _ int, _ model.PortSpeed, _ boo
 }
 
 // SetFlowControl always returns an error wrapping
-// model.ErrUnsupportedCapability: this backend cannot configure flow
-// control. Mirrors Python's SnmpWriter.set_flow_control.
-//
-// Refused by name. EtherLike-MIB's dot3PauseAdminMode is the column that
-// would serve this, and it is READ on the one model that publishes it (the
-// GS728TPP) -- but no SET has ever been issued against it here, so whether
-// the agent accepts one is unknown. This library does not offer a write it
-// has never seen succeed. Every parameter is accepted-but-unused; see
-// SetPortSpeed's doc comment.
+// [model.ErrUnsupportedCapability]. No write of flow control over SNMP has been
+// tried on a real switch. Use the CLI.
 func (w *Writer) SetFlowControl(_ context.Context, _ int, _ bool, _ bool) error {
 	return fmt.Errorf(
 		"model %q: no SNMP flow-control write has been established (dot3PauseAdminMode is read-only in this library): %w",
@@ -576,27 +487,12 @@ func (w *Writer) SetFlowControl(_ context.Context, _ int, _ bool, _ bool) error 
 	)
 }
 
-// SetPVID sets port's default/untagged VLAN (PVID) to vlan and verifies the
-// change read back correctly. Ported from Python's SnmpWriter.set_pvid --
-// see D-WR §2.9.
+// SetPVID sets the VLAN given to untagged frames arriving on a port. It does
+// not change the port's membership of the VLAN. A protected port needs force.
 //
-// The guard is UNCONDITIONAL (any PVID change is disruptive, unlike SetPoE/
-// SetPortEnabled's direction-gated guard), and runs BEFORE the VLAN-
-// existence precondition below. A missing target VLAN is itself a
-// PRECONDITION failure -- an error wrapping model.ErrSNMP (via errSNMP),
-// NOT a *model.WriteVerificationError -- and issues ZERO SETs, mirroring
-// SetVlanMembership's own existence check (writer_vlan.go) and Python's
-// SnmpWriter.set_pvid (snmp_write.py, commit 98fb935). The device will NOT
-// catch this itself: MEASURED on a GS728TPP (10.2.5.10, firmware 6.0.1.30,
-// 2026-08-03), `dot1qPvid.17 := 4002` for a VLAN that does not exist is
-// ACCEPTED, reads back as 4002, and creates no VLAN -- so verify-after-
-// write would pass while the port is left pointing at nothing. Only a
-// precondition check can catch that.
-//
-// One Gauge32 SET (type letter "u", NOT "i") at dot1qPvid.<port>. Verify:
-// re-read the FULL pvid list via the internal reader's GetPVIDs and check
-// the exact (port, vlan) pair is a member -- not just that port's own row
-// changed.
+// If the VLAN does not exist it returns an error wrapping [model.ErrSNMP] and
+// writes nothing. The switch does not check this itself: a GS728TPP (10.2.5.10,
+// firmware 6.0.1.30, 2026-08-03) accepted a PVID with no VLAN behind it.
 func (w *Writer) SetPVID(ctx context.Context, port, vlan int, force bool) error {
 	if err := w.checkPort(port); err != nil {
 		return err

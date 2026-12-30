@@ -12,15 +12,12 @@ import (
 	"github.com/mithro/go-netgear-switch-library/model"
 )
 
-// ReadSystemInfo identifies a switch's model over SNMP: sysObjectID first
-// (authoritative), sysDescr fallback.
+// ReadSystemInfo asks a switch which model it is, before the model is known. It
+// sends one request.
 //
-// Deliberately a free function taking a bare Client (no model): model
-// identification exists precisely for when the caller does NOT yet
-// know/trust the model, unlike every other read in this file which requires
-// an already-known *model.SwitchModel (NewReader's _require_snmp-equivalent
-// gate). Both OIDs are fetched in ONE Get call (one PDU, two OIDs), never
-// two round-trips.
+// It tries the sysObjectID and then the text of sysDescr. An unrecognised
+// switch is not an error: Key is nil, and SysDescr and SysObjectID hold what it
+// said. If the agent does not answer, the error wraps [model.ErrSNMP].
 func ReadSystemInfo(ctx context.Context, c Client) (model.DetectedModel, error) {
 	rows, err := c.Get(ctx, []string{SysDescr, SysObjectID})
 	if err != nil {
@@ -38,22 +35,23 @@ func ReadSystemInfo(ctx context.Context, c Client) (model.DetectedModel, error) 
 	return model.DetectedModel{Key: key, SysDescr: sysDescr, SysObjectID: sysObjectID}, nil
 }
 
-// Reader is a model-driven SNMP reader: every method below joins one or more
-// walk-discovered MIB columns via the corresponding Parse* function in
-// parse.go. Vendor OIDs (see GetVendorOids) are resolved lazily, only inside
-// the three methods that need the vendor subtree (GetPoE/GetSensors/
-// GetMgmtIP) -- constructing a Reader never touches vendor OIDs.
+// Reader reads one switch over SNMP and returns the types of package model.
+// Make it with [NewReader].
+//
+// Every method contacts the switch and nothing is cached. An operation the
+// model or SNMP does not have returns an error wrapping
+// [model.ErrUnsupportedCapability]; other failures wrap [model.ErrSNMP].
+// Missing details are nil in the result. A Reader may be used from several
+// goroutines if its [Client] may.
 type Reader struct {
 	client Client
 	model  *model.SwitchModel
 }
 
-// NewReader constructs a Reader bound to client and m.
-//
-// m must have an SNMP backend (model.BackendSNMP in m.Backends); a model
-// without one (e.g. a Plus-class model, NSDP-only) returns an error wrapping
-// model.ErrUnsupportedCapability BEFORE any I/O -- this is the single
-// capability gate for the whole reader; no method below re-checks it.
+// NewReader returns a Reader for a switch of model m. It returns an error
+// wrapping [model.ErrUnsupportedCapability] if that model has no SNMP. It does
+// not contact the switch, nor check that it really is that model; use
+// [Reader.GetSystemInfo] for that.
 func NewReader(c Client, m *model.SwitchModel) (*Reader, error) {
 	if !m.HasBackend(model.BackendSNMP) {
 		return nil, fmt.Errorf("model %q has no SNMP backend: %w", m.Key, model.ErrUnsupportedCapability)
@@ -77,16 +75,9 @@ func walkAll(ctx context.Context, c Client, oids ...string) ([][]Row, error) {
 	return out, nil
 }
 
-// GetPorts reads per-port administrative/operational status, speed, name,
-// description, duplex and flow control, filtered to physical Ethernet
-// ports.
-//
-// Walks, in order: IfAdminStatus, IfOperStatus, IfHighSpeed, IfName,
-// IfAlias, IfType, Dot3StatsDuplexStatus, Dot3PauseOperMode. The two
-// EtherLike-MIB columns are walked UNCONDITIONALLY: an agent that does not
-// serve them (most models -- see ParsePortStatus) answers an empty
-// subtree, which ParsePortStatus renders as FullDuplex/FlowControl == nil,
-// never a fabricated value.
+// GetPorts reads the state of the physical ports: administrative and link
+// state, speed, name, description, duplex and flow control. See
+// [ParsePortStatus] for when a field is nil.
 func (r *Reader) GetPorts(ctx context.Context) ([]model.PortStatus, error) {
 	cols, err := walkAll(ctx, r.client,
 		IfAdminStatus, IfOperStatus, IfHighSpeed, IfName, IfAlias, IfType,
@@ -98,10 +89,8 @@ func (r *Reader) GetPorts(ctx context.Context) ([]model.PortStatus, error) {
 	return ParsePortStatus(cols[0], cols[1], cols[2], cols[3], cols[4], cols[5], cols[6], cols[7])
 }
 
-// GetStats reads the per-port traffic-counter snapshot.
-//
-// Walks, in order: the four ifHC64 counters (InOctets, OutOctets, InUcast,
-// OutUcast), IfInErrors, IfOutErrors, IfType.
+// GetStats reads the traffic counters of the physical ports. Packet counts are
+// of unicast packets only.
 func (r *Reader) GetStats(ctx context.Context) ([]model.PortStats, error) {
 	cols, err := walkAll(ctx, r.client,
 		IfHCInOctets, IfHCOutOctets, IfHCInUcast, IfHCOutUcast,
@@ -121,15 +110,8 @@ func (r *Reader) GetStats(ctx context.Context) ([]model.PortStats, error) {
 	})
 }
 
-// GetVLANs reads the VLAN table (name + member/tagged/untagged port sets),
-// completed by the dot1qVlanCurrentTable and physical-port-filtered by
-// IfType -- see ParseVlans for why both matter (a GS728TPP, measured live,
-// loses VLAN 1 without the current-table read and invents a phantom LAG
-// member port without the ifType filter).
-//
-// Walks, in order: Dot1qVlanStaticName, Dot1qVlanStaticEgress,
-// Dot1qVlanStaticUntagged, IfType, Dot1qVlanCurrentEgress,
-// Dot1qVlanCurrentUntagged.
+// GetVLANs reads the VLANs with their member, tagged and untagged ports. Only
+// physical ports are listed. See [ParseVlans].
 func (r *Reader) GetVLANs(ctx context.Context) ([]model.VLANInfo, error) {
 	cols, err := walkAll(ctx, r.client,
 		Dot1qVlanStaticName, Dot1qVlanStaticEgress, Dot1qVlanStaticUntagged,
@@ -141,9 +123,7 @@ func (r *Reader) GetVLANs(ctx context.Context) ([]model.VLANInfo, error) {
 	return ParseVlans(cols[0], cols[1], cols[2], cols[3], cols[4], cols[5])
 }
 
-// GetPVIDs reads each physical port's default/untagged VLAN (PVID).
-//
-// Walks, in order: Dot1qPvid, IfType.
+// GetPVIDs reads the VLAN given to untagged frames on each physical port.
 func (r *Reader) GetPVIDs(ctx context.Context) ([]model.Pvid, error) {
 	cols, err := walkAll(ctx, r.client, Dot1qPvid, IfType)
 	if err != nil {
@@ -152,9 +132,7 @@ func (r *Reader) GetPVIDs(ctx context.Context) ([]model.Pvid, error) {
 	return ParsePvids(cols[0], cols[1])
 }
 
-// GetLLDP reads the LLDP remote-neighbor table.
-//
-// Walks: LldpRemTable (one walk).
+// GetLLDP reads the LLDP neighbours, sorted by local port. See [ParseLldp].
 func (r *Reader) GetLLDP(ctx context.Context) ([]model.LLDPNeighbor, error) {
 	rows, err := r.client.Walk(ctx, LldpRemTable)
 	if err != nil {
@@ -163,10 +141,7 @@ func (r *Reader) GetLLDP(ctx context.Context) ([]model.LLDPNeighbor, error) {
 	return ParseLldp(rows)
 }
 
-// GetMACs reads the MAC address / forwarding-database table.
-//
-// Walks, in order: Dot1qTpFdbPort, Dot1dBasePortIfIndex. No has_mac_table
-// guard here: NewReader's SNMP-backend gate already enforced it.
+// GetMACs reads the MAC address table, sorted by port. See [ParseMacs].
 func (r *Reader) GetMACs(ctx context.Context) ([]model.MacEntry, error) {
 	cols, err := walkAll(ctx, r.client, Dot1qTpFdbPort, Dot1dBasePortIfIndex)
 	if err != nil {
@@ -175,21 +150,12 @@ func (r *Reader) GetMACs(ctx context.Context) ([]model.MacEntry, error) {
 	return ParseMacs(cols[0], cols[1])
 }
 
-// GetPoE reads the per-port PoE (Power-over-Ethernet) status.
+// GetPoE reads the PoE state of each PoE port.
 //
-// A model with zero PSE ports (e.g. m4300-24x) has no PoE at all: this
-// raises an error wrapping model.ErrUnsupportedCapability BEFORE any walk,
-// mirroring the CLI/HTTP readers, so PoE is reported unsupported
-// CONSISTENTLY across every backend rather than SNMP silently returning []
-// from an empty PethPsePortTable while CLI/HTTP raise. Otherwise walks TWO
-// column-scoped OIDs (PethPsePortAdmin, PethPsePortDetect) rather than the
-// whole PethPsePortTable -- ParsePoe honours only those two columns, and on
-// real hardware the whole-table walk is over 4x slower than the two column
-// walks combined (see PethPsePortAdmin's doc comment for the measurement;
-// parity python-netgear-switch-library commit 86af0a9) -- plus the Netgear
-// vendor per-port delivered-power (mW) column ONLY when the model has a
-// vendor OID subtree (HasVendorOids); a model with none (e.g. gs728tpp)
-// leaves power_mw honestly nil for every port.
+// A model with no PoE ports, such as m4300-24x, gives an error wrapping
+// [model.ErrUnsupportedCapability] without contacting the switch. PowerMw comes
+// from a vendor column and is nil on gs728tpp, which has none. That switch is
+// also slow here: about 23 s for its 24 ports.
 func (r *Reader) GetPoE(ctx context.Context) ([]model.PoEStatus, error) {
 	if r.model.PoEPortCount == 0 {
 		return nil, fmt.Errorf("model %q has no PoE (no PSE ports): %w", r.model.Key, model.ErrUnsupportedCapability)
@@ -224,22 +190,12 @@ func (r *Reader) GetPoE(ctx context.Context) ([]model.PoEStatus, error) {
 	return ParsePoe(status, power)
 }
 
-// GetSensors reads the switch's environmental sensors (fans, PSUs,
-// temperature).
+// GetSensors reads the fans, power supplies and temperatures.
 //
-// Two exclusive paths:
-//   - No vendor OID subtree (HasVendorOids false, e.g. gs728tpp): walks the
-//     standard ENTITY-MIB physical inventory (EntPhysicalClass,
-//     EntPhysicalName, EntPhysicalDescr, in that order) and returns
-//     ParseEntitySensors's result as-is -- an empty result here is honest
-//     (never raises).
-//   - Vendor OID subtree present: walks the vendor fan/PSU-power/temperature
-//     columns (RPM/W/C units, in that order). If ALL THREE walk completely
-//     empty, this model CLAIMS a vendor sensor subtree but the agent
-//     answered nothing for it -- raise an error wrapping
-//     model.ErrUnsupportedCapability rather than silently returning [] (the
-//     historical gs728tpp-class parity bug); partial population across the
-//     three columns is fine.
+// On gs728tpp, which has no vendor subtree, it lists the fans and power
+// supplies without readings; see [ParseEntitySensors]. On other models it reads
+// the vendor columns, and returns an error wrapping
+// [model.ErrUnsupportedCapability] if all of them are empty.
 func (r *Reader) GetSensors(ctx context.Context) ([]model.Sensor, error) {
 	if !HasVendorOids(r.model) {
 		cols, err := walkAll(ctx, r.client, EntPhysicalClass, EntPhysicalName, EntPhysicalDescr)
@@ -277,15 +233,13 @@ func (r *Reader) GetSensors(ctx context.Context) ([]model.Sensor, error) {
 	return ParseBoxSensors(columns)
 }
 
-// GetMgmtIP reads the switch's own management IP configuration (address,
-// netmask, gateway, DHCP-vs-static mode, base MAC).
+// GetMgmtIP reads the switch's own address, netmask, gateway and base MAC
+// address.
 //
-// Walks, in order: IPAdEntAddr, IPAdEntNetmask, IPRouteDest, IPRouteNextHop,
-// the vendor DHCP-mode OID (ONLY when the model has a vendor OID subtree;
-// nil rows otherwise), Dot1dBaseBridgeAddress, IPAddressIfIndex. Every read
-// here is a WALK, never a GET, so an absent DHCP-mode OID (no vendor subtree,
-// or an unpopulated vendor subtree) yields no rows rather than an error --
-// the parser maps that absence to model.IPModeUnknown.
+// Not every switch reports all of it, and what is missing is nil: the netmask
+// on the M4300-16X, and the gateway on the M4300-16X, GSM7252PS and S3300. Mode
+// is [model.IPModeUnknown] unless the switch answers an OID that has not been
+// confirmed on real hardware. See [ParseMgmtIP].
 func (r *Reader) GetMgmtIP(ctx context.Context) (model.MgmtIPConfig, error) {
 	addr, err := r.client.Walk(ctx, IPAdEntAddr)
 	if err != nil {
@@ -325,10 +279,8 @@ func (r *Reader) GetMgmtIP(ctx context.Context) (model.MgmtIPConfig, error) {
 	return ParseMgmtIP(addr, netmask, routeDest, routeNexthop, dhcp, baseMac, addrRFC4293)
 }
 
-// GetHostname reads the switch's host name from the standard MIB-II sysName
-// scalar, mirroring Python SnmpReader.get_hostname (snmp_read.py:216-222).
-// Standard, so this works on every SNMP model -- including gs728tpp, which
-// publishes no Netgear vendor subtree at all.
+// GetHostname reads the switch's host name (sysName). It may be empty. It works
+// on every SNMP model.
 func (r *Reader) GetHostname(ctx context.Context) (string, error) {
 	rows, err := r.client.Get(ctx, []string{SysName})
 	if err != nil {
@@ -337,13 +289,11 @@ func (r *Reader) GetHostname(ctx context.Context) (string, error) {
 	return ParseHostname(rows)
 }
 
-// GetSyslog reads remote-logging configuration: whether it is on, and where
-// it sends, mirroring Python SnmpReader.get_syslog (snmp_read.py:224-252).
+// GetSyslog reads whether remote logging is on and which collectors are
+// configured. For the events themselves, use [Reader.GetEventLog].
 //
-// VENDOR columns, so a model with no Netgear subtree cannot serve this.
-// gs728tpp is exactly that model -- a walk of 1.3.6.1.4.1.4526 answers
-// noSuchObject -- and it is refused by name rather than returned empty,
-// which would read as "no collectors configured".
+// It reads vendor columns, so gs728tpp gives an error wrapping
+// [model.ErrUnsupportedCapability].
 func (r *Reader) GetSyslog(ctx context.Context) (model.SyslogConfig, error) {
 	if !HasVendorOids(r.model) {
 		return model.SyslogConfig{}, fmt.Errorf(
@@ -371,14 +321,9 @@ func (r *Reader) GetSyslog(ctx context.Context) (model.SyslogConfig, error) {
 		vendor.SyslogHostAddr, vendor.SyslogHostPort, vendor.SyslogHostSeverity, vendor.SyslogHostStatus)
 }
 
-// GetUsers always returns an error wrapping model.ErrUnsupportedCapability:
-// this backend does not serve local user accounts, mirroring Python
-// SnmpReader.get_users (snmp_read.py:265-274). Refused BY NAME rather than
-// returned empty -- an empty answer here would be indistinguishable from a
-// switch that genuinely has none. Users is deliberately NOT served over
-// SNMP even though a vendor user table exists: the S3300's SNMP user table
-// (4526.11.1.2.1.3) disagrees with its own CLI (one user where the CLI
-// shows two), so the two backends do not report the same set.
+// GetUsers always returns an error wrapping [model.ErrUnsupportedCapability]. A
+// vendor user table exists, but on the S3300 it lists different accounts from
+// the CLI, so it is not used. Read the users over HTTP or the CLI.
 func (r *Reader) GetUsers(_ context.Context) ([]model.SwitchUser, error) {
 	return nil, fmt.Errorf(
 		"model %q: this backend does not expose local user accounts (no such tag/page/table on this backend): %w",
@@ -386,23 +331,17 @@ func (r *Reader) GetUsers(_ context.Context) ([]model.SwitchUser, error) {
 }
 
 // GetServices always returns an error wrapping
-// model.ErrUnsupportedCapability: this backend does not serve
-// management-service state, mirroring Python SnmpReader.get_services
-// (snmp_read.py's sibling to get_users). Refused BY NAME rather than
-// returned empty, for the same reason GetUsers is.
+// [model.ErrUnsupportedCapability]. Read the management services over HTTP or
+// the CLI.
 func (r *Reader) GetServices(_ context.Context) ([]model.ServiceStatus, error) {
 	return nil, fmt.Errorf(
 		"model %q: this backend does not expose management-service state (http/https/telnet/ssh): %w",
 		r.model.Key, model.ErrUnsupportedCapability)
 }
 
-// GetSystemInfo identifies this switch's model via ReadSystemInfo, reusing
-// this reader's already-connected client.
-//
-// Unlike every other method on Reader, the result does NOT depend on
-// r.model matching the real device -- useful to confirm/discover a switch's
-// real model via a reader that was (possibly wrongly) constructed against a
-// different model key.
+// GetSystemInfo asks the switch which model it is, as [ReadSystemInfo] does.
+// The answer does not depend on the model this Reader was made for, so it can
+// be used to check that model.
 func (r *Reader) GetSystemInfo(ctx context.Context) (model.DetectedModel, error) {
 	return ReadSystemInfo(ctx, r.client)
 }

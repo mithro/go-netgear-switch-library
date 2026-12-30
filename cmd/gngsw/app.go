@@ -1,9 +1,3 @@
-// Command gngsw is the Go port of Python's "ngsw" CLI: query and control
-// Netgear switches over the netgearswitch facade. Ported from
-// src/netgear_switch/cli/main.py (the normative source; that repo is
-// read-only from here). Any discrepancy between this package and the
-// pinned Python source is a bug in this package.
-//
 // This file defines the injectable-dependency seam (App/cmdContext) every
 // subcommand's RunE closes over, mirroring Python main()'s own
 // switch_factory/stdin/stdout/stderr/env/prompt parameters -- see
@@ -16,6 +10,7 @@
 // non-zero code) -- so the resolved code is tracked out-of-band on
 // cmdContext rather than through cobra's Execute() return value; see
 // Run's own doc comment.
+
 package main
 
 import (
@@ -30,38 +25,24 @@ import (
 	"github.com/mithro/go-netgear-switch-library/cmd/internal/safety"
 )
 
-// App bundles gngsw's injectable dependencies: the streams every command
-// reads from/writes to (never os.Stdin/os.Stdout/os.Stderr referenced
-// directly anywhere below this file), the environment lookup and
-// interactive prompt resolve.Resolve consults, and an optional
-// SwitchFactory that -- when non-nil -- REPLACES resolve.Resolve entirely,
-// mirroring Python main()'s own switch_factory parameter (the sanctioned
-// test seam the Python reference's own CLI integration tests use, per
-// tests/cli/test_cli_integration.py's doc comment). A nil SwitchFactory
-// (the production default) drives the real resolve.Resolve path.
+// App holds what gngsw takes from its surroundings, so that tests can replace
+// it.
 type App struct {
+	// Stdout receives results.
 	Stdout io.Writer
+	// Stderr receives prompts and errors.
 	Stderr io.Writer
-	Stdin  io.Reader
+	// Stdin supplies answers to prompts.
+	Stdin io.Reader
 
-	// Env overrides the environment lookup resolve.Resolve uses for
-	// NGSW_COMMUNITY/NGSW_WRITE_COMMUNITY (and the inventory path's own
-	// secret-spec resolvers). nil uses resolve.Resolve's own default
-	// (os.LookupEnv, the process's real environment).
+	// Env looks up environment variables; nil means os.LookupEnv.
 	Env func(string) (string, bool)
-	// Prompt supplies the interactive prompt resolve.Resolve falls back to
-	// for an unresolved SNMP read community. nil disables interactive
-	// prompting entirely (resolve.Resolve's own default) -- the right
-	// default for anything non-interactive; production wiring (main.go)
-	// injects resolve.NewStdinPrompt.
+	// Prompt asks for an SNMP read community that was not given; nil means
+	// never ask.
 	Prompt resolve.PromptFunc
 
-	// SwitchFactory, when non-nil, builds the target *netgearswitch.Switch
-	// directly from the resolved resolve.Params, bypassing resolve.Resolve
-	// (and therefore Env/Prompt above) entirely. Primarily for tests that
-	// want to point a command at an in-process or real-loopback
-	// virtual.VirtualSwitch without going through resolve.Resolve's
-	// network-facing client construction.
+	// SwitchFactory builds the Switch in place of the resolve package; nil
+	// means use that package. When it is set, Env and Prompt are not used.
 	SwitchFactory func(p resolve.Params) (*netgearswitch.Switch, error)
 }
 
@@ -209,16 +190,8 @@ func printVerboseChain(w io.Writer, err error) {
 	}
 }
 
-// Run builds gngsw's full command tree, executes it against argv, and
-// returns the process exit code -- the package's equivalent of main.py's
-// own main() function. Every RunE below always returns nil (see
-// cmdContext.fail's doc comment) and instead records the resolved code on
-// cc.code, so the ONLY way root.Execute() itself returns a non-nil error is
-// a genuine cobra-level flag-parsing failure (an unregistered flag, a
-// custom pflag.Value.Set failure such as an invalid --backend choice, a
-// cobra.Args arity mismatch) -- argparse's own "usage" exit-2 behavior,
-// which happens BEFORE any subcommand handler runs, mirrored here as an
-// unconditional ExitUsage.
+// Run runs gngsw with the arguments argv, without the program name, and returns
+// the exit code.
 func Run(argv []string, app *App) int {
 	cc := &cmdContext{app: app, flags: &globalFlags{}, code: safety.ExitOK}
 	root := newRootCmd(cc)

@@ -111,11 +111,9 @@ func vlanBitmap(vlans []int) []byte {
 	return data
 }
 
-// DecodeVlanBitmap is the inverse of vlanBitmap: which VLAN ids a
-// switchport bitmap names, mirroring Python snmp_write.decode_vlan_bitmap
-// (snmp_write.py:79-86). Returned in ascending order (Python returns a
-// frozenset; every caller here sorts before formatting or comparing
-// anyway -- see intSet.sorted).
+// DecodeVlanBitmap returns the VLAN IDs set in a switchport VLAN bitmap such as
+// [FastpathSwitchportAllowedVlans], in ascending order. The highest bit of the
+// first byte is VLAN 1. An empty bitmap gives an empty slice, not nil.
 func DecodeVlanBitmap(bitmap []byte) []int {
 	out := make([]int, 0)
 	for i, b := range bitmap {
@@ -185,61 +183,52 @@ func portMembership(vlans []model.VLANInfo, port int) (tagged, untagged intSet) 
 	return tagged, untagged
 }
 
-// SwitchportPlan is the exact membership a switchport write intends, plus
-// the SETs to get there -- mirroring Python snmp_write._SwitchportPlan
-// (snmp_write.py:128-134).
+// SwitchportPlan is the result of [PlanSwitchportMembership]: the membership a
+// port will have, and the writes that lead to it.
 type SwitchportPlan struct {
+	// UntaggedVlan is the one VLAN the port will be untagged in.
 	UntaggedVlan int
-	TaggedVlans  []int // ascending
-	Varbinds     []SetVarbind
+	// TaggedVlans lists the VLANs the port will be tagged in, in ascending
+	// order.
+	TaggedVlans []int
+	// Varbinds holds the values to write, each in its own request and in this
+	// order. The mode comes last so that the port never has a wrong membership
+	// on the way.
+	Varbinds []SetVarbind
 }
 
-// PlanSwitchportMembership plans a PRECISE, NON-DESTRUCTIVE membership
-// change on the FASTPATH switchport control plane, mirroring Python
-// snmp_write._plan_switchport_membership (snmp_write.py:137-280).
+// PlanSwitchportMembership works out how to change one port's membership of one
+// VLAN on an M4300 without touching its other VLANs. It does not contact a
+// switch; [Writer.SetVlanMembership] uses it for m4300-24x and m4300-16x.
 //
-// How membership is actually derived on FASTPATH 12.x -- established live
-// on 2026-07-30 against BOTH M4300 SKUs (m4300-24x @10.1.5.13 fw 12.0.13.8
-// port 1/0/8; m4300-16x @10.1.5.20 fw 12.0.19.15 port 1/0/1), by writing the
-// vendor columns and re-reading the Q-BRIDGE mirrors after every step:
+// On these switches the port's mode decides its membership. This was measured
+// on 2026-07-30 on an m4300-24x (firmware 12.0.13.8) and an m4300-16x (firmware
+// 12.0.19.15):
 //
-//   - access(1)  -> untagged member of the access VLAN (col3) and NOTHING
-//     else; col4/col6 are stored but not in force.
-//   - trunk(2)   -> untagged member of the native VLAN (col4) plus a TAGGED
-//     member of (allowed(col6) INTERSECT existing VLANs) - {native}. The
-//     native VLAN is an untagged member even when it is NOT in the allowed
-//     list (proved by removing VLAN 1 from col6 while native stayed 1).
-//   - general(3) -> membership comes from col7/col8, which answer
-//     notWritable, so this mode cannot be driven over SNMP.
+//   - access: untagged in the access VLAN and nothing else.
+//   - trunk: untagged in the native VLAN, and tagged in every other allowed
+//     VLAN that exists.
+//   - general: set by columns that refuse writes, so it cannot be used over
+//     SNMP.
 //
-// So trunk mode is a precise control plane for "exactly one untagged VLAN
-// plus an arbitrary tagged set", and that is what this plans:
+// The plan is access mode if the port will have no tagged VLAN, and trunk mode
+// otherwise. A port in general mode is therefore moved to one of these. Making
+// a port untagged in a VLAN replaces its previous untagged VLAN. A port
+// excluded from its only untagged VLAN becomes untagged in VLAN 1, since it
+// must have one.
 //
-//   - TAGGED   V -> tagged = current tagged + V, untagged unchanged (minus V)
-//   - UNTAGGED V -> untagged = V, tagged = current tagged - V
-//   - EXCLUDED V -> BOTH sets minus V, every other VLAN left alone
+// currentMode is the port's mode, nil if unknown. currentAllowed is its
+// allowed-VLAN bitmap, used only if the port is already a trunk; bits for VLANs
+// that do not exist are kept. currentTagged and currentUntagged are the VLANs
+// the port is in now, and existingVlans all VLANs of the switch.
 //
-// then expresses the result minimally: access mode when nothing is tagged
-// (the idiomatic form, and what the switch's own CLI produces), else trunk
-// mode with col4 = the untagged VLAN and col6 read-modify-written.
+// Two changes cannot be made and return an error wrapping
+// [model.ErrUnsupportedCapability]:
 //
-// Two requests cannot be honoured and are REFUSED rather than approximated
-// (precondition failure -- no SET is attempted, error wraps
-// model.ErrUnsupportedCapability):
-//
-//   - a desired state with MORE THAN ONE untagged VLAN. Reachable in
-//     practice: a general-mode port can be untagged in several VLANs
-//     (observed live on m4300-16x port 1/0/1, untagged in both 1 and 4007),
-//     and trunk/access mode can only hold one.
-//   - excluding a port from its ONLY untagged VLAN while it is a TAGGED
-//     member of the default VLAN, because the fallback below would then
-//     have to demote that VLAN from tagged to untagged -- a change to a
-//     VLAN the caller never named.
-//
-// Excluding a port from its only untagged VLAN otherwise falls back to
-// defaultVlan (see its own doc comment: the hardware has no "untagged
-// nowhere" state), which is the ONE unrequested membership this plan can
-// produce.
+//   - the port would still be untagged in more than one VLAN, which a
+//     general-mode port can be
+//   - the port would have no untagged VLAN and is tagged in VLAN 1, so falling
+//     back to VLAN 1 would change a membership that was not asked about
 func PlanSwitchportMembership(vlanID, port int, mode model.VlanMode, currentMode *int, currentAllowed []byte, currentTagged, currentUntagged []int, existingVlans []int) (*SwitchportPlan, error) {
 	curTagged := setFromSlice(currentTagged)
 	curUntagged := setFromSlice(currentUntagged)

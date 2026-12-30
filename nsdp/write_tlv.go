@@ -9,12 +9,10 @@ package nsdp
 
 import "encoding/binary"
 
-// VLANDestroyTLV builds the write-only VLAN-destroy action TLV (0x2C00): a
-// 2-byte big-endian VLAN id. Ported from pin write.py vlan_destroy_tlv,
-// GROUNDED in ngadmin's ngadmin_VLANDestroy (newShortAttr(ATTR_VLAN_DESTROY,
-// vlan)). Un-exercised on hardware; verify-after-write is the runtime guard.
-// Like PvidTLV, it refuses a VLAN id that does not fit its wire width: cutting
-// it to 16 bits would destroy a different VLAN.
+// VLANDestroyTLV returns the entry that deletes a VLAN. A number outside 0 to
+// 65535 gives an error wrapping [model.ErrNSDP]; whether the VLAN exists is not
+// checked. The tag comes from the ngadmin program and has not been tried on a
+// real switch.
 func VLANDestroyTLV(vlan int) (TLVEntry, error) {
 	if vlan < 0 || vlan > 0xFFFF {
 		return TLVEntry{}, errNSDP("NSDP VLAN_DESTROY vlan must fit a uint16 (0-65535), got %d", vlan)
@@ -24,10 +22,10 @@ func VLANDestroyTLV(vlan int) (TLVEntry, error) {
 	return TLVEntry{Tag: TagVLANDestroy, Value: v[:]}, nil
 }
 
-// PortNameTLV builds the per-port description write TLV (0xB000): the 1-based
-// port byte followed by the UTF-8 name. Same shape as the read encoding.
-// Ported from pin write.py port_name_tlv; un-exercised on hardware. It refuses
-// a port that does not fit a byte, which would name a different port.
+// PortNameTLV returns the entry that sets a port's description, in UTF-8. An
+// empty name stands for no description. A port outside 0 to 255 gives an error
+// wrapping [model.ErrNSDP]. The format is the one switches use when read;
+// writing it has not been tried on a real switch.
 func PortNameTLV(port int, name string) (TLVEntry, error) {
 	if port < 0 || port > 0xFF {
 		return TLVEntry{}, errNSDP("NSDP PORT_NAME port must fit a byte (0-255), got %d", port)
@@ -35,16 +33,8 @@ func PortNameTLV(port int, name string) (TLVEntry, error) {
 	return TLVEntry{Tag: TagPortName, Value: append([]byte{byte(port)}, name...)}, nil
 }
 
-// HostnameTLV builds the host-name write TLV (tag 0x0003), the SAME shape
-// the read side decodes: the bare name, ASCII, no length prefix and no port
-// byte (unlike PortNameTLV above, whose tag is indexed by port). Ported
-// from pin write.py hostname_tlv (write.py:160-168, pin b26eb1f), which
-// does `name.encode("ascii")` -- raising UnicodeEncodeError on any
-// non-ASCII rune BEFORE the switch is ever touched. hostname_tlv is called
-// inline as an argument of nsdp_write.py:164's `self.client.write(...)`,
-// i.e. after the "before" GetHostname read (nsdp_write.py:163) but before
-// any write I/O. Mirrored here: an error wrapping model.ErrNSDP instead of
-// silently encoding UTF-8 bytes onto the wire.
+// HostnameTLV returns the entry that sets the host name. A name that is not
+// ASCII gives an error wrapping [model.ErrNSDP].
 func HostnameTLV(name string) (TLVEntry, error) {
 	for i := 0; i < len(name); i++ {
 		if name[i] >= 0x80 {

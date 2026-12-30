@@ -12,22 +12,27 @@ const eventLogCapacity = 256
 
 // EventRowSim is one row of the switch's event table.
 type EventRowSim struct {
+	// TimeText is the event time as the switch words it.
 	TimeText string
-	Message  string
+	// Message is the event text.
+	Message string
 }
 
-// EventLogSim is the switch's own event log as the vendor <base>.1.1.2 subtree
-// holds it, mirroring Python's EventLogSim. Rows is in table-index order, as
-// the agent publishes it, not sorted by time.
-//
-// UpTimeTicks is the sysUpTime read in the same capture: a switch with no
-// clock set counts its event times from that start, so the two values only
+// EventLogSim is the switch's own event log, served over SNMP by models with a
+// vendor OID subtree. UpTimeTicks belongs to it because a switch with no clock
+// set counts its event times from the start of that uptime, so the two only
 // make sense together.
 type EventLogSim struct {
-	Total       int
-	Unviewed    int
+	// Total is the number of events logged since the switch started, including
+	// those no longer held.
+	Total int
+	// Unviewed is the number of events the switch counts as not yet viewed.
+	Unviewed int
+	// UpTimeTicks is sysUpTime, in hundredths of a second.
 	UpTimeTicks int
-	Rows        []EventRowSim
+	// Rows is the table in index order, which is not time order: the table is a
+	// ring and wraps.
+	Rows []EventRowSim
 }
 
 func (l *EventLogSim) clone() *EventLogSim {
@@ -53,7 +58,12 @@ func (l *EventLogSim) append(timeText, message string) {
 }
 
 // LogEvent logs one more event on the running switch, so the next SNMP request
-// sees it. It is for tests of a read that overlaps a busy switch's own logging.
+// sees it. It is for tests of a read that overlaps the switch's own logging. It
+// also refreshes everything else SNMP serves from State.
+//
+// The error wraps model.ErrUnsupportedCapability when the switch has not been
+// started, does not speak SNMP, or has a nil State.EventLog. It takes the State
+// lock.
 func (v *VirtualSwitch) LogEvent(timeText, message string) error {
 	v.mu.Lock()
 	view := v.snmpView

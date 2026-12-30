@@ -8,35 +8,10 @@ import (
 	"strings"
 )
 
-// ToJSON renders v as indented JSON, matching Python's format.to_json:
-// `json.dumps(jsonify(obj), indent=2)`. Python's jsonify walks dataclasses
-// (-> dict by field name), enums (-> .value) and sets/frozensets (->
-// sorted list) at runtime before handing the result to json.dumps; this
-// codebase's model types already do that translation STATICALLY via
-// struct field `json:"snake_case"` tags (matching every dataclass field
-// name), plain lowercase-valued string enum types (PoEDetect, VlanMode,
-// IPMode, ...) that marshal as their bare string value with no extra
-// step, and pre-sorted-never-nil canonical slices in place of Python's
-// frozenset (see model/types.go's VLANInfo doc comment) -- so
-// json.Marshal of a model value already produces jsonify's output, and
-// ToJSON only needs to reproduce json.dumps' own formatting:
-//
-//   - SetEscapeHTML(false): Go's encoder escapes <, > and & by default
-//     (a browser-embedding safety default irrelevant to a CLI/MCP
-//     response and NOT shared by Python's json.dumps, which never
-//     escapes them), so it must be turned off for byte parity.
-//   - SetIndent("", "  "): two-space indentation, matching indent=2.
-//   - NO trailing newline beyond what json.dumps itself produces (none --
-//     json.Encoder.Encode always appends one, which this function trims;
-//     format.py's own trailing newline comes from `print()`, reproduced
-//     by Emit below, not by ToJSON).
-//   - float64 fields render via pyFloatRepr (json.dumps' float.__repr__
-//     encoding: "3300.0", "1e+16", "NaN", ...), NOT Go's default float
-//     formatting (which would emit "3300", "10000000000000000", and
-//     fail outright on NaN/Inf). mirrorFloats does this generically, for
-//     any float64 reachable from v -- see pyfloat.go/floatmirror.go; this
-//     is DISTINCT from pyG (pyg.go), which is sensors_table's TEXT
-//     rendering (Python's f"{v:g}"), a different algorithm entirely.
+// ToJSON returns v as JSON, indented by two spaces and without a final newline.
+// It matches Python's json.dumps: <, > and & are not escaped, a whole number
+// held in a float64 keeps its ".0", and a float64 that is not a number is
+// written as NaN, which strict JSON parsers reject.
 func ToJSON(v any) (string, error) {
 	// A FRESH, cryptographically random sentinel set for THIS call only
 	// -- see jsonSentinels' doc comment (pyfloat.go) for why a fixed,
@@ -68,12 +43,8 @@ func ToJSON(v any) (string, error) {
 	return s, nil
 }
 
-// Emit writes v to w as JSON (asJSON=true, via ToJSON) or via tableFn
-// (asJSON=false), followed by exactly one trailing newline -- mirroring
-// Python format.emit's `print(to_json(obj) if ctx.as_json else
-// table_fn(obj), file=ctx.out)`. tableFn is one of this package's
-// *Table/*Text renderers, ignored entirely when asJSON (matching Python:
-// to_json(obj) is computed instead of calling table_fn at all).
+// Emit writes v to w, as JSON if asJSON is true and as tableFn(v) otherwise,
+// followed by a newline.
 func Emit[T any](w io.Writer, v T, asJSON bool, tableFn func(T) string) error {
 	var s string
 	if asJSON {

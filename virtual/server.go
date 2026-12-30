@@ -35,51 +35,34 @@ import (
 	"github.com/mithro/go-netgear-switch-library/webui"
 )
 
-// VirtualSwitch is a mock switch server: a seeded State plus its bound
-// protocol faces. Construct with NewVirtualSwitch; call Start to bind
-// whichever protocol faces this slice implements and the model supports,
-// Stop to tear them down (idempotent; safe to call before Start or more than
-// once).
+// VirtualSwitch is one fake switch: a State and a socket for each protocol the
+// model speaks. Construct it with NewVirtualSwitch, then call Start and, when
+// done, Stop.
 type VirtualSwitch struct { //nolint:revive // name is mandated by D-VIRT §5/Task 13's brief, mirroring the Python reference's VirtualSwitch class exactly; renaming to "Switch" would break that intentional parity.
-	// State is this switch's in-memory device state (D-VIRT §1), seeded (or
-	// left blank-but-valid) for the model NewVirtualSwitch was constructed
-	// with.
+	// State is the device. Hold State.LockState around any access while the
+	// switch is running. The pointer must not be replaced after Start.
 	State *State
 
-	// Host is the address every bound face listens on (default "127.0.0.1";
-	// override with WithHost). Start replaces a name by the address it chose.
+	// Host is the address the sockets listen on, "127.0.0.1" unless set with
+	// [WithHost]. If it is a name, Start replaces it with the address it stands
+	// for.
 	Host string
 
-	// SnmpPort is the bound SNMP face's UDP port once Start has bound it (0
-	// otherwise). Deliberately a field distinct from every other backend's
-	// port below -- unlike the Python reference, which reuses self.port for
-	// BOTH the SNMP and NSDP faces (they're never both live at once on any
-	// real registered model, but sharing one field is still a latent trap
-	// D-VIRT §5 calls out explicitly). See D-VIRT §8.2.
+	// SnmpPort is the UDP port of the SNMP agent, or 0 when the switch is not
+	// running or does not speak SNMP.
 	SnmpPort int
 
-	// NsdpPort is the bound NSDP face's UDP port once Start has bound it (0
-	// otherwise; 0 before Start, or on a model with no BackendNSDP). See
-	// SnmpPort's own doc comment for why this is a field distinct from
-	// every other backend's port.
+	// NsdpPort is the UDP port of the NSDP responder, or 0 when the switch is
+	// not running or does not speak NSDP.
 	NsdpPort int
-	// HTTPPort is the bound HTTP face's TCP port once Start has bound it (0
-	// otherwise; 0 before Start, or on a model with no BackendHTTP). See
-	// SnmpPort's own doc comment for why this is a field distinct from
-	// every other backend's port -- confirmed by D-HTTP-F §6.1 to match the
-	// Python reference's independent self.http_port field exactly (a
-	// {NSDP, HTTP} model such as gs305ep/gs110emx/gs105pe binds BOTH its
-	// NSDP face (NsdpPort) and its HTTP face (HTTPPort) CONCURRENTLY).
+	// HTTPPort is the TCP port of the web UI, or 0 when the switch is not
+	// running or has none. It serves plain HTTP on every model.
 	HTTPPort int
-	// SSHPort is the bound SSH CLI face's TCP port once Start has bound it
-	// (0 otherwise; 0 before Start, or on a model with no BackendSSH). See
-	// SnmpPort's own doc comment for why this is a field distinct from
-	// every other backend's port.
+	// SSHPort is the TCP port of the SSH command line, or 0 when the switch is
+	// not running or has none.
 	SSHPort int
-	// TelnetPort is the bound Telnet CLI face's TCP port once Start has
-	// bound it (0 otherwise; 0 before Start, or on a model with no
-	// BackendTelnet). See SnmpPort's own doc comment for why this is a
-	// field distinct from every other backend's port.
+	// TelnetPort is the TCP port of the Telnet command line, or 0 when the
+	// switch is not running or has none.
 	TelnetPort int
 
 	modelKey     string
@@ -108,65 +91,51 @@ type VirtualSwitch struct { //nolint:revive // name is mandated by D-VIRT §5/Ta
 	telnetFace *TelnetFace
 }
 
-// Option configures a VirtualSwitch at construction time.
+// Option configures a VirtualSwitch in NewVirtualSwitch.
 type Option func(*VirtualSwitch)
 
-// WithCommunity overrides the SNMP community string every bound face
-// requires (default "public").
+// WithCommunity sets the SNMP community for reads and writes. The default is
+// "public".
 func WithCommunity(community string) Option {
 	return func(v *VirtualSwitch) { v.community = community }
 }
 
-// WithHost overrides the address every bound face listens on (default
-// "127.0.0.1"). Start resolves a name to one address, IPv4 if it has one, and
-// puts that in Host.
+// WithHost sets the address to listen on. The default is "127.0.0.1". A name is
+// resolved to one address when the switch starts.
 func WithHost(host string) Option {
 	return func(v *VirtualSwitch) { v.Host = host }
 }
 
-// WithHTTPPassword overrides the HTTP admin password the bound HTTP face
-// requires (default "password", mirroring Python VirtualSwitch's own
-// http_password="password" constructor default).
+// WithHTTPPassword sets the web UI password. The default is "password".
 func WithHTTPPassword(password string) Option {
 	return func(v *VirtualSwitch) { v.httpPassword = password }
 }
 
-// WithCLIUsername overrides the username the bound SSH/Telnet CLI faces
-// require (default "admin", mirroring the dossier's own note that "the
-// default CLI username is hardcoded 'admin'" -- transport dossier §7.6).
+// WithCLIUsername sets the SSH and Telnet user name. The default is "admin".
 func WithCLIUsername(username string) Option {
 	return func(v *VirtualSwitch) { v.cliUsername = username }
 }
 
-// WithCLIPassword overrides the password the bound SSH/Telnet CLI faces
-// require (default "password", matching WithHTTPPassword's own default).
+// WithCLIPassword sets the SSH and Telnet password. The default is "password".
 func WithCLIPassword(password string) Option {
 	return func(v *VirtualSwitch) { v.cliPassword = password }
 }
 
-// WithPort pins the UDP port Start binds its SNMP-or-NSDP face to (default
-// 0, an ephemeral port). Mirrors the Python reference's
-// VirtualSwitch(port=...) constructor argument. Applies to whichever of
-// SnmpPort/NsdpPort the model actually binds -- no registered model has
-// both backends, so, like the Python reference's single shared self.port,
-// there is never an ambiguity about which one this pins.
+// WithPort sets the UDP port for SNMP or NSDP, whichever the model speaks; no
+// model speaks both. The default, 0, lets the operating system choose.
 func WithPort(port int) Option {
 	return func(v *VirtualSwitch) { v.requestedPort = port }
 }
 
-// WithHTTPPort pins the TCP port Start binds its HTTP face to (default 0,
-// an ephemeral port). Mirrors the Python reference's
-// VirtualSwitch(http_port=...) constructor argument.
+// WithHTTPPort sets the TCP port of the web UI. The default, 0, lets the
+// operating system choose.
 func WithHTTPPort(port int) Option {
 	return func(v *VirtualSwitch) { v.requestedHTTPPort = port }
 }
 
-// NewVirtualSwitch builds a VirtualSwitch for modelKey: resolves modelKey
-// against the model registry FIRST (an unknown key returns an error
-// wrapping model.ErrUnknownModel immediately, before any state is built or
-// option is applied), then seeds (or, for a model with no hand-authored
-// seed, default-blanks) its State via BuildState. Call Start to bind
-// protocol faces.
+// NewVirtualSwitch returns a switch of the given model with its seed data from
+// BuildState. It opens no sockets; call Start for that. The error wraps
+// model.ErrUnknownModel when modelKey is not registered.
 func NewVirtualSwitch(modelKey string, opts ...Option) (*VirtualSwitch, error) {
 	m, err := model.GetModel(modelKey) // wraps model.ErrUnknownModel on a miss
 	if err != nil {
@@ -188,33 +157,13 @@ func NewVirtualSwitch(modelKey string, opts ...Option) (*VirtualSwitch, error) {
 	return v, nil
 }
 
-// Start binds every protocol face this package implements that the model
-// supports: SNMP (bound iff the model's registry entry has
-// model.BackendSNMP), NSDP (bound iff it has model.BackendNSDP, slice 05),
-// HTTP (bound iff it has model.BackendHTTP, slice 06), and, as of slice 07
-// Task 12, SSH (bound iff it has model.BackendSSH) and Telnet (bound iff it
-// has model.BackendTelnet) -- each an independent `if` block, exactly
-// mirroring the Python reference's start(). A Plus-class model such as
-// gs110emx/gs305ep/gs105pe (registry backends {NSDP, HTTP}) binds BOTH its
-// NSDP face (NsdpPort) AND its HTTP face (HTTPPort) CONCURRENTLY
-// (D-HTTP-F §6.1), exactly like a managed model (SNMP, HTTP, SSH, Telnet)
-// binds all four of its own ports at once. A model with no face at all
-// (none of BackendSNMP/BackendNSDP/BackendHTTP/BackendSSH/BackendTelnet)
-// returns an error wrapping model.ErrUnsupportedCapability.
+// Start opens a socket for each protocol the model speaks and sets the port
+// fields. If one cannot be opened, those already open are closed and the error
+// is returned. The error wraps [model.ErrUnsupportedCapability] when the model
+// speaks none of the protocols.
 //
-// SELF-CLEANING ON A PARTIAL FAILURE: a later face's bind can fail after an
-// earlier one already succeeded (most reachably via cmd/gngsw-virtual's
-// --port/--http-port pinning a face onto an address that's already taken).
-// Every error path below therefore routes through fail, which calls this
-// same switch's own Stop() -- idempotent, and already tears down exactly
-// whichever faces are non-nil -- BEFORE returning the error, so a caller
-// never has to distinguish "Start failed, nothing to clean up" from "Start
-// failed after partially succeeding, something is still bound"; either way
-// every socket and goroutine Start opened before the failure is already
-// closed by the time it returns.
-//
-// A second Start without a Stop between is an error, and leaves the running
-// switch as it is.
+// Starting a switch that is running is an error and leaves it running. Call
+// Stop first.
 func (v *VirtualSwitch) Start() error {
 	v.mu.Lock()
 	if v.snmpFace != nil || v.nsdpFace != nil || v.httpFace != nil || v.sshFace != nil || v.telnetFace != nil {
@@ -320,11 +269,12 @@ func (v *VirtualSwitch) Start() error {
 	return nil
 }
 
-// Stop stops every bound face. Idempotent: safe to call if Start failed,
-// was never called, or Stop was already called. Stops the SNMP face first,
-// then NSDP, then HTTP, then SSH, then Telnet, regardless of whether an
-// earlier stop errored, so a failure stopping one face never leaks the
-// others; only the first error (if any) is returned.
+// Stop closes every socket, waits for the serving goroutines and sets the port
+// fields to 0. It tries every face even if one fails, and returns the first
+// error. It does nothing if the switch is not running. State is kept.
+//
+// Requests in progress on the web UI get up to 5 seconds. SSH and Telnet
+// connections are closed at once.
 func (v *VirtualSwitch) Stop() error {
 	v.mu.Lock()
 	stop := v.detachLocked()
@@ -381,20 +331,9 @@ func (v *VirtualSwitch) detachLocked() func() error {
 	}
 }
 
-// CliSession returns an in-process fastpath.Session (CliFace) bound to
-// this switch's State, mirroring Python VirtualSwitch.cli_session():
-// "Unlike the SNMP/NSDP/HTTP faces (real sockets bound in start()), the
-// CLI face is an in-process CliSession needing no socket" (server.py:
-// 130-140) -- so, unlike SnmpPort/NsdpPort/HTTPPort/SSHPort/TelnetPort,
-// this needs no Start call at all; it is available immediately after
-// NewVirtualSwitch. Errors exactly like fastpath.NewReader/NewWriter would
-// for a model with no CLI backend or no registered fastpath.CliModelSpec
-// (fastpath.CLISpec's own two-stage guard). The real SSH/Telnet listeners
-// bound during Start (SSHPort/TelnetPort, sshface.go/telnetface.go, Task
-// 12) each construct their OWN fresh *CliFace per connection the same way
-// this accessor does -- this one remains the unit-test-path seam
-// cliface_test.go drives the real fastpath.Reader/Writer against, with no
-// socket in the way at all.
+// CliSession returns a new command-line session on this switch's State, with no
+// socket and no login. It works before Start. The error is that of
+// fastpath.CLISpec for a model with no command line.
 func (v *VirtualSwitch) CliSession() (fastpath.Session, error) {
 	spec, err := fastpath.CLISpec(v.modelInfo)
 	if err != nil {
@@ -405,52 +344,38 @@ func (v *VirtualSwitch) CliSession() (fastpath.Session, error) {
 
 // --- EndpointProvider: conformance-harness seam (D-VIRT §5, slice 10) -----
 
-// Endpoints is the set of listening endpoints a started VirtualSwitch
-// exposes, for a caller (e.g. a cross-language conformance-harness client,
-// slice 10) that wants only connection details, not this package's
-// concrete VirtualSwitch type. NsdpPort mirrors VirtualSwitch.NsdpPort;
-// HTTPPort/HTTPPassword mirror VirtualSwitch.HTTPPort/httpPassword;
-// SSHPort/TelnetPort mirror VirtualSwitch.SSHPort/TelnetPort (this slice) --
-// every port field is 0 when the model the provider started has no such
-// backend (or, for a provider that only serves a subset of backends, e.g. a
-// future Python fake with no CLI listener, when this provider simply never
-// bound that face at all): a cross-language harness reads a 0 port as "this
-// provider does not serve that backend" and skips triples needing it,
-// exactly like it already does for SnmpPort/NsdpPort/HTTPPort.
+// Endpoints is how to reach a started switch. A port is 0 when the switch does
+// not serve that protocol.
 type Endpoints struct {
-	Host         string
-	SnmpPort     int
-	NsdpPort     int
-	Community    string
-	HTTPPort     int
+	// Host is the address of every port.
+	Host string
+	// SnmpPort is the SNMP UDP port.
+	SnmpPort int
+	// NsdpPort is the NSDP UDP port.
+	NsdpPort int
+	// Community is the SNMP community for reads and writes.
+	Community string
+	// HTTPPort is the web UI TCP port.
+	HTTPPort int
+	// HTTPPassword is the web UI password.
 	HTTPPassword string
-	SSHPort      int
-	TelnetPort   int
+	// SSHPort is the SSH TCP port.
+	SSHPort int
+	// TelnetPort is the Telnet TCP port.
+	TelnetPort int
 }
 
-// EndpointProvider is the conformance-harness seam a cross-language test
-// suite (slice 10) drives against: start a named model's virtual switch and
-// get back the endpoints to connect a client to, without needing to import
-// this package's concrete VirtualSwitch type at all.
+// EndpointProvider starts a fake switch by model key and says how to reach it.
+// It lets one test suite run against different implementations of the fake.
 type EndpointProvider interface {
-	// StartModel starts a virtual switch for modelKey and returns its
-	// endpoints. The switch this call started keeps running until ctx is
-	// done (see GoFakeProvider's doc comment for this Go implementation's
-	// exact cancellation contract) or the provider's CloseAll is called.
+	// StartModel starts a new switch of the given model and returns its
+	// endpoints. The switch runs until ctx is done or the provider is closed.
 	StartModel(ctx context.Context, modelKey string) (Endpoints, error)
 }
 
-// GoFakeProvider is the Go EndpointProvider implementation backing this
-// package's VirtualSwitch: each StartModel call starts one VirtualSwitch and
-// tracks it so CloseAll can stop every switch this provider has ever
-// started. Ownership is intentionally minimal for this slice: there is no
-// per-endpoint stop handle in the EndpointProvider interface itself (a
-// cross-language harness client has no Go object to hold one on), so a
-// started switch's teardown path is exactly one of: its ctx being
-// cancelled/timing out, or an explicit CloseAll -- watched on a dedicated
-// per-switch goroutine that exits on whichever comes first (never leaked
-// waiting on a ctx, e.g. context.Background(), that's never cancelled: see
-// trackedSwitch.stopCh). The zero value is ready to use.
+// GoFakeProvider is the EndpointProvider that starts VirtualSwitch values with
+// default settings. The zero value is ready to use, and it is safe for
+// concurrent use. Call CloseAll when done.
 type GoFakeProvider struct {
 	mu       sync.Mutex
 	switches []*trackedSwitch
@@ -463,13 +388,9 @@ type trackedSwitch struct {
 	stopCh chan struct{}
 }
 
-// StartModel implements EndpointProvider: builds and starts a VirtualSwitch
-// for modelKey (propagating NewVirtualSwitch/Start's errors, e.g.
-// model.ErrUnknownModel or model.ErrUnsupportedCapability, unwrapped), then
-// spawns a goroutine that stops it once EITHER ctx is done OR CloseAll runs
-// -- whichever happens first -- so a caller that only ever calls CloseAll
-// (never cancelling ctx, e.g. context.Background()) doesn't leak that
-// goroutine forever.
+// StartModel implements EndpointProvider. Every call starts another switch,
+// even for a model already running. It returns the errors of NewVirtualSwitch
+// and VirtualSwitch.Start.
 func (p *GoFakeProvider) StartModel(ctx context.Context, modelKey string) (Endpoints, error) {
 	sw, err := NewVirtualSwitch(modelKey)
 	if err != nil {
@@ -504,13 +425,8 @@ func (p *GoFakeProvider) StartModel(ctx context.Context, modelKey string) (Endpo
 	}, nil
 }
 
-// CloseAll stops every VirtualSwitch this provider has ever started via
-// StartModel, regardless of whether its ctx was ever cancelled, and forgets
-// them (a later CloseAll call is a no-op). Closes each tracked switch's
-// stopCh first so its StartModel watcher goroutine exits promptly too,
-// rather than leaking until (or forever, for an uncancelled
-// context.Background()) its ctx is done. Safe to call more than once:
-// VirtualSwitch.Stop is itself idempotent.
+// CloseAll stops every switch this provider started. It may be called more than
+// once, and StartModel may be used again after it.
 func (p *GoFakeProvider) CloseAll() error {
 	p.mu.Lock()
 	switches := p.switches

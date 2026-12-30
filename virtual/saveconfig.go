@@ -16,18 +16,17 @@ var observedSaveTime = map[string]time.Duration{
 	"gsm7228ps": 440 * time.Millisecond,
 }
 
-// SaveConfigSim is the switch's configuration-save state, mirroring Python's
-// SaveConfigSim. Only the models snmp.GetSaveConfigOids lists answer for it.
+// SaveConfigSim is how the fake saves its configuration when asked over SNMP.
+// Only gsm7252ps and gsm7228ps answer for it.
 //
-// By default a SET of enable(1) reproduces what both real switches did: the
-// status reads 3 until InProcessDelay has passed, then 2 for InProcess, then 3.
-// Only then does the running configuration count as saved. What a real switch
-// does with the configuration was not observed; "saved" is this fake's model.
+// By default a save goes as it did on both real switches: the status reads 3
+// (complete) until InProcessDelay has passed, then 2 (in process) for
+// InProcess, then 3 again. Only then does the running configuration count as
+// saved. What a real switch does with its configuration was not observed.
 //
-// Saved and running are two counters: RunningGeneration goes up on every
-// accepted SNMP write to anything else, and a completed save copies the value
-// it had at the SET to SavedGeneration. As in Python, writes over the other
-// protocols are not counted.
+// RunningGeneration goes up by one with every accepted SNMP write to anything
+// else, and a completed save copies the value it had at the request to
+// SavedGeneration. Writes over the other protocols are not counted.
 type SaveConfigSim struct {
 	// SaveValue is what agentSaveConfig reads: 2 (disable) on both switches.
 	// That a SET does not change it is an assumption.
@@ -48,14 +47,17 @@ type SaveConfigSim struct {
 	// Clock replaces time.Now if it is not nil.
 	Clock func() time.Time
 
+	// RunningGeneration counts the changes made to the configuration over SNMP.
 	RunningGeneration int
-	SavedGeneration   int
+	// SavedGeneration is the RunningGeneration that was last saved.
+	SavedGeneration int
 	// Requests counts the accepted enable(1) requests.
 	Requests int
 
-	// RequestedAt is when the save in flight was requested, or zero, and
-	// PendingGeneration is what it will save.
-	RequestedAt       time.Time
+	// RequestedAt is when the save in flight was requested, or the zero time.
+	RequestedAt time.Time
+	// PendingGeneration is the RunningGeneration that the save in flight will
+	// store.
 	PendingGeneration int
 }
 
@@ -93,7 +95,8 @@ func (c *SaveConfigSim) start() {
 	}
 }
 
-// StatusNow is the status a read sees now. It finishes a save whose time is up.
+// StatusNow returns the status a read sees now. It finishes a save whose time
+// is up, so hold the State lock.
 func (c *SaveConfigSim) StatusNow() model.SaveConfigStatus {
 	if c.RequestedAt.IsZero() {
 		return c.Status
@@ -111,7 +114,7 @@ func (c *SaveConfigSim) StatusNow() model.SaveConfigStatus {
 	return c.Status
 }
 
-// Unsaved reports whether some accepted write has not been saved.
+// Unsaved reports whether a change made over SNMP has not been saved.
 func (c *SaveConfigSim) Unsaved() bool {
 	c.StatusNow()
 	return c.RunningGeneration != c.SavedGeneration

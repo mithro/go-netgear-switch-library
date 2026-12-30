@@ -33,23 +33,16 @@ const nsdpSweepEvidence = "measured by an exhaustive NSDP tag sweep of a real GS
 	"(10.1.5.25, firmware 1.0.2.8, 2026-07-30) covering every tag in the 16-bit space; " +
 	"see the nsdp package for the full tag inventory"
 
-// NoMACsMsg is the exact message GetMACs wraps in the error it returns,
-// mirroring Python nsdp_read.py's _NO_MACS module constant verbatim.
-// Exported so callers outside this package -- notably the capabilities
-// oracle's NSDP derivation -- can reuse the identical text instead of
-// duplicating it (see nsdp.NoPoEWriteMsg's doc comment for the same
-// rationale, already established by that constant).
+// NoMACsMsg is the reason [Reader.GetMACs] gives for refusing.
 const NoMACsMsg = "NSDP has no MAC/FDB table tag (" + nsdpSweepEvidence + ")"
 
-// NoLLDPMsg is the exact message GetLLDP wraps, mirroring Python's _NO_LLDP.
+// NoLLDPMsg is the reason [Reader.GetLLDP] gives for refusing.
 const NoLLDPMsg = "NSDP has no LLDP neighbour tag (" + nsdpSweepEvidence + ")"
 
-// NoSensorsMsg is the exact message GetSensors wraps, mirroring Python's
-// _NO_SENSORS.
+// NoSensorsMsg is the reason [Reader.GetSensors] gives for refusing.
 const NoSensorsMsg = "NSDP has no environmental-sensor tag (" + nsdpSweepEvidence + ")"
 
-// NoPoEReadMsg is the exact message GetPoE wraps, mirroring Python's _NO_POE
-// (the READ-side constant; nsdp.NoPoEWriteMsg is the separate write-side one).
+// NoPoEReadMsg is the reason [Reader.GetPoE] gives for refusing.
 const NoPoEReadMsg = "NSDP has no PoE status tag (" + nsdpSweepEvidence + "); use the HTTP backend for PoE"
 
 // fullDeviceTags is every tag ParseDevice knows how to decode, requested
@@ -115,19 +108,23 @@ func unsupportedRead(msg string) error {
 	return fmt.Errorf("%s: %w", msg, model.ErrUnsupportedCapability)
 }
 
-// Reader is a model-driven NSDP reader, mirroring Python's NsdpReader.
+// Reader reads one switch over NSDP and returns the types of package model.
+// Make it with [NewReader].
+//
+// Every supported method sends one request and nothing is cached. With
+// [UDPClient], errors are those of [UDPClient.Read]. A reply that cannot be
+// decoded gives an error wrapping [model.ErrNSDP]. Operations NSDP does not
+// have return an error wrapping [model.ErrUnsupportedCapability] and send
+// nothing.
 type Reader struct {
 	client Client
 	model  *model.SwitchModel
 }
 
-// NewReader constructs a Reader bound to c and m.
-//
-// m must have an NSDP backend (model.BackendNSDP in m.Backends); a model
-// without one returns an error wrapping model.ErrUnsupportedCapability
-// BEFORE any I/O -- this is the single capability gate for the whole
-// reader; no method below re-checks it. Mirrors Python's
-// NsdpReader.__init__ calling _require_nsdp(model) first.
+// NewReader returns a Reader for a switch of model m. It returns an error
+// wrapping [model.ErrUnsupportedCapability] if that model has no NSDP. It does
+// not contact the switch, nor check that it really is that model; the Model
+// field of [Reader.GetDevice] tells.
 func NewReader(c Client, m *model.SwitchModel) (*Reader, error) {
 	if err := requireNSDP(m); err != nil {
 		return nil, err
@@ -255,14 +252,12 @@ func mapMgmtIP(dev model.NsdpDevice) model.MgmtIPConfig {
 	}
 }
 
-// GetPorts reads per-port link/speed status, mapped onto the shared
-// model.PortStatus type (see mapPorts for the exact field-mapping quirks).
+// GetPorts reads the link state, speed and description of every port.
 //
-// Requests, via device: TagPortCount, TagPortStatus, TagPortName (plus
-// TagModel, prepended by withModel), mirroring Python's
-// get_ports/[Tag.PORT_COUNT, Tag.PORT_STATUS, Tag.PORT_NAME] -- PORT_NAME
-// carries the per-port operator descriptions mapPorts folds into
-// PortStatus.Description.
+// AdminEnabled is always true, because NSDP does not distinguish a port that is
+// turned off from one with no link. SpeedMbps is nil when the link is down.
+// Name, FullDuplex, FlowControl, SpeedConfig and OperStatus are always nil;
+// [Reader.GetDevice] does report flow control.
 func (r *Reader) GetPorts(ctx context.Context) ([]model.PortStatus, error) {
 	dev, err := r.device(ctx, []Tag{TagPortCount, TagPortStatus, TagPortName})
 	if err != nil {
@@ -271,12 +266,9 @@ func (r *Reader) GetPorts(ctx context.Context) ([]model.PortStatus, error) {
 	return mapPorts(dev), nil
 }
 
-// GetStats reads the per-port traffic-counter snapshot, mapped onto the
-// shared model.PortStats type (see mapStats for the exact field-mapping
-// quirks: no packet counters, RxErrors is the CRC-error counter).
-//
-// Requests, via device: TagPortStatistics (plus TagModel), mirroring
-// Python's get_stats/[Tag.PORT_STATISTICS].
+// GetStats reads the traffic counters of every port: bytes received and sent,
+// with CRC errors as RxErrors. RxPackets, TxPackets and TxErrors are always
+// nil.
 func (r *Reader) GetStats(ctx context.Context) ([]model.PortStats, error) {
 	dev, err := r.device(ctx, []Tag{TagPortStatistics})
 	if err != nil {
@@ -285,13 +277,8 @@ func (r *Reader) GetStats(ctx context.Context) ([]model.PortStats, error) {
 	return mapStats(dev), nil
 }
 
-// GetVLANs reads the VLAN membership table, mapped onto the shared
-// model.VLANInfo type (see mapVLANs: Name is always nil).
-//
-// Requests, via device: TagPortCount, TagVLANMembers (plus TagModel),
-// mirroring Python's get_vlans/[Tag.PORT_COUNT, Tag.VLAN_MEMBERS] -- the
-// port count is needed to size the VLAN_MEMBERS bitmap correctly (see
-// ParseVlanMembers/ParseDevice's two-pass dispatch).
+// GetVLANs reads the 802.1Q VLANs with their member, tagged and untagged ports.
+// Name is always nil, because NSDP has no VLAN names.
 func (r *Reader) GetVLANs(ctx context.Context) ([]model.VLANInfo, error) {
 	dev, err := r.device(ctx, []Tag{TagPortCount, TagVLANMembers})
 	if err != nil {
@@ -300,8 +287,7 @@ func (r *Reader) GetVLANs(ctx context.Context) ([]model.VLANInfo, error) {
 	return mapVLANs(dev), nil
 }
 
-// GetPVIDs reads each port's default/untagged VLAN (PVID), mirroring
-// Python's get_pvids/[Tag.PORT_PVID] (plus TagModel).
+// GetPVIDs reads the VLAN given to untagged frames on each port.
 func (r *Reader) GetPVIDs(ctx context.Context) ([]model.Pvid, error) {
 	dev, err := r.device(ctx, []Tag{TagPortPVID})
 	if err != nil {
@@ -314,12 +300,9 @@ func (r *Reader) GetPVIDs(ctx context.Context) ([]model.Pvid, error) {
 	return out, nil
 }
 
-// GetMgmtIP reads the switch's own management IP configuration, mapped
-// onto the shared model.MgmtIPConfig type (see mapMgmtIP).
-//
-// Requests, via device: TagIPAddress, TagNetmask, TagGateway, TagDHCPMode
-// (plus TagModel), mirroring Python's
-// get_mgmt_ip/[Tag.IP_ADDRESS, Tag.NETMASK, Tag.GATEWAY, Tag.DHCP_MODE].
+// GetMgmtIP reads the switch's own address, netmask, gateway, DHCP mode and MAC
+// address. A part of the address the switch did not report is nil. Mode is
+// [model.IPModeUnknown] if it did not report whether DHCP is on.
 func (r *Reader) GetMgmtIP(ctx context.Context) (model.MgmtIPConfig, error) {
 	dev, err := r.device(ctx, []Tag{TagIPAddress, TagNetmask, TagGateway, TagDHCPMode})
 	if err != nil {
@@ -328,18 +311,8 @@ func (r *Reader) GetMgmtIP(ctx context.Context) (model.MgmtIPConfig, error) {
 	return mapMgmtIP(dev), nil
 }
 
-// GetHostname reads the switch's host name from the NSDP HOSTNAME tag
-// (0x0003), mirroring Python's NsdpReader.get_hostname (nsdp_read.py:236-
-// 246). The same value SNMP would report as sysName -- except that a Plus
-// switch has no SNMP agent at all, which is why NSDP carries it.
-//
-// A switch that has never been named answers the tag with nothing, and that
-// is a real answer rather than a failure: unlike SNMP's sysName, which is a
-// mandatory scalar, this tag is genuinely optional -- so an absent Hostname
-// maps to "", never an error.
-//
-// Requests, via device: TagHostname (plus TagModel, prepended by
-// withModel), mirroring Python's get_hostname/[Tag.HOSTNAME].
+// GetHostname reads the switch's host name. It is "" if the switch has none or
+// does not report one.
 func (r *Reader) GetHostname(ctx context.Context) (string, error) {
 	dev, err := r.device(ctx, []Tag{TagHostname})
 	if err != nil {
@@ -351,99 +324,69 @@ func (r *Reader) GetHostname(ctx context.Context) (string, error) {
 	return *dev.Hostname, nil
 }
 
-// GetDevice returns the COMPLETE raw NsdpDevice for this switch: every tag
-// ParseDevice knows how to decode, in one round trip. Unlike the other
-// Get* methods above, this returns the NSDP-native shape (including the
-// raw port-status speed byte) rather than mapping onto the shared model
-// types -- callers that need the full protocol surface use this instead of
-// the per-field ops. Mirrors Python's NsdpReader.get_device.
+// GetDevice reads everything this package can decode, in one request. The
+// result keeps the form NSDP uses: speeds are [model.LinkSpeed] codes and the
+// MAC address is in lower case. A field the switch did not report is nil. See
+// [ParseDevice].
 func (r *Reader) GetDevice(ctx context.Context) (model.NsdpDevice, error) {
 	return r.device(ctx, fullDeviceTags)
 }
 
-// GetLLDP always returns an error wrapping model.ErrUnsupportedCapability:
-// NSDP exposes no LLDP neighbor table on these Plus switches. Mirrors
-// Python's NsdpReader.get_lldp. ctx is accepted-but-unused, purely so this
-// method's signature matches the shared BackendReader surface (see
-// dispatch.go).
+// GetLLDP always returns an error wrapping [model.ErrUnsupportedCapability]:
+// NSDP has no LLDP information.
 func (r *Reader) GetLLDP(_ context.Context) ([]model.LLDPNeighbor, error) {
 	return nil, unsupportedRead(NoLLDPMsg)
 }
 
-// GetMACs always returns an error wrapping model.ErrUnsupportedCapability:
-// NSDP exposes no MAC/FDB table on these Plus switches. Mirrors Python's
-// NsdpReader.get_macs. ctx is accepted-but-unused; see GetLLDP's doc
-// comment.
+// GetMACs always returns an error wrapping [model.ErrUnsupportedCapability]:
+// NSDP has no MAC address table.
 func (r *Reader) GetMACs(_ context.Context) ([]model.MacEntry, error) {
 	return nil, unsupportedRead(NoMACsMsg)
 }
 
-// GetPoE always returns an error wrapping model.ErrUnsupportedCapability:
-// NSDP exposes no PoE status; use the HTTP backend (Slice 6) for PoE.
-// Mirrors Python's NsdpReader.get_poe. ctx is accepted-but-unused; see
-// GetLLDP's doc comment.
+// GetPoE always returns an error wrapping [model.ErrUnsupportedCapability]:
+// NSDP has no PoE information. Read it over HTTP.
 func (r *Reader) GetPoE(_ context.Context) ([]model.PoEStatus, error) {
 	return nil, unsupportedRead(NoPoEReadMsg)
 }
 
-// GetSensors always returns an error wrapping
-// model.ErrUnsupportedCapability: NSDP exposes no environmental sensors on
-// these Plus switches. Mirrors Python's NsdpReader.get_sensors. ctx is
-// accepted-but-unused; see GetLLDP's doc comment.
+// GetSensors always returns an error wrapping [model.ErrUnsupportedCapability]:
+// NSDP has no sensor readings.
 func (r *Reader) GetSensors(_ context.Context) ([]model.Sensor, error) {
 	return nil, unsupportedRead(NoSensorsMsg)
 }
 
-// NoUsersMsg is the exact message GetUsers wraps, mirroring Python
-// nsdp_read.py's inline f-string (nsdp_read.py:275-284) -- byte-identical
-// to snmp_read.py's own get_users refusal text, since both backends refuse
-// this op the same way: users is deliberately NOT served over SNMP/NSDP
-// even though a vendor table exists (the S3300's SNMP user table disagrees
-// with its own CLI), so an empty answer here would be indistinguishable
-// from a switch that genuinely has none.
+// NoUsersMsg is the reason [Reader.GetUsers] gives for refusing.
 const NoUsersMsg = "this backend does not expose local user accounts (no such tag/page/table on this backend)"
 
-// NoServicesMsg is the exact message GetServices wraps, mirroring Python
-// nsdp_read.py's get_services refusal text -- byte-identical to
-// snmp_read.py's own, for the same reason NoUsersMsg is.
+// NoServicesMsg is the reason [Reader.GetServices] gives for refusing.
 const NoServicesMsg = "this backend does not expose management-service state (http/https/telnet/ssh)"
 
-// NoSyslogMsg is the exact message GetSyslog wraps, mirroring Python
-// nsdp_read.py's get_syslog refusal text (nsdp_read.py:297-306): an
-// exhaustive live tag sweep of a GS110EMX turned up no logging surface of
-// any kind.
+// NoSyslogMsg is the reason [Reader.GetSyslog] gives for refusing.
 const NoSyslogMsg = "this backend does not expose remote-logging configuration"
 
-// GetUsers always returns an error wrapping model.ErrUnsupportedCapability:
-// NSDP exposes no local-user-account tag on these Plus switches. Mirrors
-// Python's NsdpReader.get_users. ctx is accepted-but-unused; see GetLLDP's
-// doc comment.
+// GetUsers always returns an error wrapping [model.ErrUnsupportedCapability]:
+// NSDP does not list user accounts.
 func (r *Reader) GetUsers(_ context.Context) ([]model.SwitchUser, error) {
 	return nil, fmt.Errorf("model %q: %s: %w", r.model.Key, NoUsersMsg, model.ErrUnsupportedCapability)
 }
 
 // GetServices always returns an error wrapping
-// model.ErrUnsupportedCapability: NSDP exposes no management-service tag on
-// these Plus switches. Mirrors Python's NsdpReader.get_services. ctx is
-// accepted-but-unused; see GetLLDP's doc comment.
+// [model.ErrUnsupportedCapability]: NSDP does not report the management
+// services.
 func (r *Reader) GetServices(_ context.Context) ([]model.ServiceStatus, error) {
 	return nil, fmt.Errorf("model %q: %s: %w", r.model.Key, NoServicesMsg, model.ErrUnsupportedCapability)
 }
 
-// GetSyslog always returns an error wrapping model.ErrUnsupportedCapability:
-// NSDP exposes no remote-logging tag on these Plus switches -- an
-// exhaustive live tag sweep found no logging surface of any kind. Mirrors
-// Python's NsdpReader.get_syslog. ctx is accepted-but-unused; see GetLLDP's
-// doc comment.
+// GetSyslog always returns an error wrapping [model.ErrUnsupportedCapability]:
+// NSDP has no remote-logging settings.
 func (r *Reader) GetSyslog(_ context.Context) (model.SyslogConfig, error) {
 	return model.SyslogConfig{}, fmt.Errorf("model %q: %s: %w", r.model.Key, NoSyslogMsg, model.ErrUnsupportedCapability)
 }
 
-// GetEventLog always returns an error wrapping model.ErrUnsupportedCapability:
-// this backend does not serve the switch's own event log. It is refused by
-// name because an empty answer would look like a switch that has logged
-// nothing. No tag has been captured for it, so this is a missing
-// implementation, not a proven device limit.
+// GetEventLog always returns an error wrapping
+// [model.ErrUnsupportedCapability]. No tag for the switch's event log is known;
+// whether there is one has not been established.
 func (r *Reader) GetEventLog(_ context.Context) (model.EventLog, error) {
 	return model.EventLog{}, fmt.Errorf("model %q: this backend does not expose the switch's own event log: %w",
 		r.model.Key, model.ErrUnsupportedCapability)

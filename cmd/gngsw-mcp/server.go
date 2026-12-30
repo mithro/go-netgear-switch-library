@@ -16,6 +16,7 @@
 // `_resolve` closure), writesEnabled (server.py's `writes_enabled`), the
 // backend-name parser (server.py's `_as_backend`), and BuildServer itself
 // (server.py's `build_server`).
+
 package main
 
 import (
@@ -44,14 +45,8 @@ const (
 	inventoryEnvVar = "NGSW_INVENTORY"
 )
 
-// EnvFunc is this server's injectable environment lookup, the same shape
-// resolve.WithEnv accepts -- threaded through BuildServer into every tool
-// closure (for NGSW_INVENTORY/NGSW_MCP_ALLOW_WRITES) AND into
-// resolve.Resolve itself (for NGSW_COMMUNITY/NGSW_WRITE_COMMUNITY and the
-// inventory path's own secret-spec resolvers), exactly mirroring server.py
-// passing one `env` dict everywhere. Production wiring (main.go) uses
-// os.LookupEnv; tests inject a fake map-backed lookup instead of mutating
-// the real process environment.
+// EnvFunc looks up an environment variable, like os.LookupEnv. Tests replace
+// it.
 type EnvFunc func(string) (string, bool)
 
 // selectorFields carries the 7 params every read AND write tool accepts to
@@ -182,11 +177,9 @@ func writesEnabled(env EnvFunc) bool {
 	}
 }
 
-// BuildServer constructs the full MCP server: the 2 meta tools and 15 read
-// tools are always registered; the 19 write tools are registered ONLY when
-// writesEnabled(env) -- mirroring server.py's `build_server` exactly. A nil
-// env defaults to os.LookupEnv (the process's real environment), matching
-// server.py's `env = env if env is not None else dict(os.environ)`.
+// BuildServer returns the MCP server with its tools registered. The tools that
+// write are left out unless env has NGSW_MCP_ALLOW_WRITES set to 1, true, yes
+// or on. A nil env means os.LookupEnv.
 func BuildServer(env EnvFunc) *mcp.Server {
 	if env == nil {
 		env = os.LookupEnv

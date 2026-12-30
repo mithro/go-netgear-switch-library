@@ -10,6 +10,7 @@
 // upload_certificate IS the web UI's HTTP mechanism and upload_certificate_scp
 // IS the separate CLI/SCP mechanism; a caller picks between them by NAME,
 // not by parameter.
+
 package main
 
 import (

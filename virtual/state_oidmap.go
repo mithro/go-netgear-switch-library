@@ -9,14 +9,13 @@ import (
 	"github.com/mithro/go-netgear-switch-library/snmp"
 )
 
-// OIDEntry is one projected OID's SNMP type token plus its wire value.
-// Value is byte-transparent: a Go string is already a raw byte sequence
-// (unlike Python's Unicode str, which needed an explicit latin-1
-// encode/decode step to stay wire-exact), so every OCTETSTR/IPADDR/OID
-// value here is exactly string(rawBytes) with no further transcoding.
+// OIDEntry is the type and value served for one OID.
 type OIDEntry struct {
+	// SnmpType is the type token, such as "INTEGER" or "OCTETSTR".
 	SnmpType string
-	Value    string
+	// Value is the value as text for a number and as raw bytes for a string,
+	// address or OID.
+	Value string
 }
 
 func entry(snmpType, value string) OIDEntry {
@@ -58,10 +57,10 @@ func resolveVendorOids(m *model.SwitchModel) *snmp.VendorOids {
 	return &vo
 }
 
-// OIDMap projects this state onto the full numeric OID -> (type, value)
-// view, built directly from the exact OID layouts in package snmp so a
-// protocol face can serve it. See D-VIRT §1.4 for the full conditional-
-// emission rule set this mirrors line-for-line.
+// OIDMap returns everything the model's SNMP agent serves, keyed by numeric
+// OID. A nil counter or description has no entry. On the M4300s it also fills
+// in defaults in the Switchport maps, so it needs the lock like any write. It
+// panics when ModelKey is not registered.
 func (s *State) OIDMap() map[string]OIDEntry {
 	m := s.mustModel()
 	v := resolveVendorOids(m)
@@ -382,9 +381,8 @@ func colKey(base string, index int) string {
 	return fmt.Sprintf("%s.%d", base, index)
 }
 
-// IsOIDImplemented reports whether oid does NOT fall under a subtree root
-// this model's real SNMP agent never registers at all (e.g. the RFC3621
-// PoE MIB on a non-PoE model). Delegates entirely to snmp.IsOIDImplemented.
+// IsOIDImplemented reports whether the model's agent has the subtree oid is in.
+// It is false, for example, for the PoE table on a model without PoE.
 func (s *State) IsOIDImplemented(oid string) bool {
 	return snmp.IsOIDImplemented(s.mustModel(), oid)
 }

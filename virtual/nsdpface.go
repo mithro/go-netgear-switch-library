@@ -38,11 +38,19 @@ const (
 	v2SilenceAt  = 5
 )
 
-// NsdpFace is a UDP NSDP command-responder agent serving a State. Runs its
-// receive loop on a dedicated goroutine, bound to an ephemeral UDP port on
-// host. Construct with NewNsdpFace; call Start to bind and begin serving,
-// Stop to tear down (idempotent; safe to call before Start or more than
-// once).
+// NsdpFace is a UDP NSDP responder serving a State. It listens on an ordinary
+// port, so it needs no privileges and no broadcast.
+//
+// A read is answered with only the tags asked for that the switch has. If the
+// one tag asked for is not available the answer is error 3 naming it, as
+// measured on a GS110EMX (10.1.5.25, firmware 1.0.2.8, 2026-07-30). A write is
+// applied only with the right password, by the scheme State.NsdpAuthV2 selects.
+// Malformed packets get no answer.
+//
+// With NsdpAuthV2, repeated wrong passwords lock the face: three answers of
+// error 13, three of error 14, then silence to every write until the face is
+// replaced. The counts approximate the hardware's. A successful write before
+// then resets them.
 type NsdpFace struct {
 	state *State
 	host  string
@@ -98,31 +106,23 @@ func (f *NsdpFace) saltIssued() bool {
 	return f.saltCounter != 0
 }
 
-// NewNsdpFace builds an NsdpFace serving state, bound to host (typically
-// "127.0.0.1") once Start is called. The write-auth password is read live
-// from state.NsdpPassword at each WRITE_REQUEST (not captured here at
-// construction), mirroring Python's _write_response reading
-// self._state.nsdp_password fresh on every call -- a test that mutates
-// state mid-test sees the new password take effect immediately.
+// NewNsdpFace returns an NsdpFace serving state on host, normally "127.0.0.1".
+// Nothing listens until Start. The write password is State.NsdpPassword, read
+// at each write.
 func NewNsdpFace(state *State, host string) *NsdpFace {
 	return &NsdpFace{state: state, host: host}
 }
 
-// SetPort pins the UDP port Start binds to, mirroring the Python
-// reference's VirtualSwitch(port=...) constructor argument (server.py's own
-// "self.port" -- see D-VIRT §5's shared-port-field note; SnmpFace.SetPort
-// carries the same doc comment). The default, 0, asks the OS for an
-// ephemeral port, same as before this method existed. Call before Start; a
-// call after Start has no effect until the next Start following a Stop.
+// SetPort sets the UDP port the next Start listens on. The default, 0, lets the
+// operating system choose.
 func (f *NsdpFace) SetPort(port int) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.port = port
 }
 
-// Start binds f.host:f.port (an ephemeral port when f.port is 0, the
-// default) and begins serving on a background goroutine, returning the
-// bound port. Calling Start twice without an intervening Stop is an error.
+// Start begins listening and returns the port. Calling it again without a Stop
+// is an error.
 func (f *NsdpFace) Start() (port int, err error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -154,8 +154,8 @@ func (f *NsdpFace) Start() (port int, err error) {
 	return udpAddr.Port, nil
 }
 
-// Stop closes the listening socket and waits for the serve goroutine to
-// exit. Idempotent: a Stop before Start, or a second Stop, is a no-op.
+// Stop closes the socket and waits for the serving goroutine. It does nothing
+// if the face is not running.
 func (f *NsdpFace) Stop() error {
 	f.mu.Lock()
 	conn := f.conn

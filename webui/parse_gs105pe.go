@@ -41,14 +41,9 @@ import (
 // (unlike gs110emxRowStartRE) this tolerates trailing attributes.
 var gs105peRowStartRE = regexp.MustCompile(`<tr class="portID"[^>]*>`)
 
-// ParseGS105PEPortStatus parses GS105PE's status.cgi portID rows: [1]=port,
-// [2]=link ("up" exact, trimmed+lowered), [4]=speed text ("No Speed"/"100M"/
-// "1000M") via speedTextToMbps IF link is up. Mirrors Python
-// parse.parse_gs105pe_port_status (source lines 373-411). GROUNDED in
-// gs105pe_status.html (a real capture from 10.1.5.30). AdminEnabled comes
-// from the mode cell [3] (Auto/forced speed when enabled, "Disable" when
-// not) -- hardcoding true would report an admin-disabled port as enabled.
-// Name is always nil -- this page has no description column.
+// ParseGS105PEPortStatus parses the gs105pe port status page (status.cgi).
+// SpeedMbps is nil on a port that is down. Name is always nil, because the page
+// has no names.
 func ParseGS105PEPortStatus(html string) ([]model.PortStatus, error) {
 	rows := splitOpenRows(html, gs105peRowStartRE)
 	if len(rows) == 0 {
@@ -82,9 +77,7 @@ func ParseGS105PEPortStatus(html string) ([]model.PortStatus, error) {
 	return out, nil
 }
 
-// ParseGS105PEPVIDs parses GS105PE's portPVID.cgi portID rows: [1]=port,
-// [2]=PVID. Mirrors Python parse.parse_gs105pe_pvids (source lines 414-435).
-// GROUNDED in gs105pe_pvid.html.
+// ParseGS105PEPVIDs parses the gs105pe PVID page (portPVID.cgi).
 func ParseGS105PEPVIDs(html string) ([]model.Pvid, error) {
 	rows := splitOpenRows(html, gs105peRowStartRE)
 	if len(rows) == 0 {
@@ -112,20 +105,11 @@ func ParseGS105PEPVIDs(html string) ([]model.Pvid, error) {
 // inputs live directly inside the row, not inside a labelled <td>).
 var hiddenValueRE = regexp.MustCompile(`<input type="hidden" value="(\d+)">`)
 
-// ParseGS105PEStats parses GS105PE's portStatistics.cgi -> per-port byte/CRC
-// counters. Mirrors Python parse.parse_gs105pe_stats (source lines 438-483).
-// GROUNDED in gs105pe_portstats.html, LIVE-VERIFIED against NSDP counters on
-// the same real switch (10.1.5.30).
-//
-// THE hidden 32-bit half-pair counter trap: the VISIBLE <td> cells are
-// UNRELIABLE -- the first counter's cell is left empty in the raw HTML and
-// populated client-side by page JS. The AUTHORITATIVE values are the HIDDEN
-// inputs that follow each counter cell: THREE consecutive (hi, lo) pairs --
-// Bytes Received, Bytes Sent, CRC Error Packets -- each a 64-bit counter
-// split into two 32-bit halves, reassembled EXACTLY as the source does it,
-// hi*2**32+lo (implemented here as hi<<32 | lo, its bitwise equivalent since
-// lo is always < 2**32). Requires >=6 hidden-value matches per row (3
-// pairs); fewer is an error naming the port and the count found.
+// ParseGS105PEStats parses the gs105pe counter page (portStatistics.cgi). It
+// fills RxBytes, TxBytes and RxErrors (CRC errors) as full 64-bit counters. The
+// visible cells are partly filled in by JavaScript, so the values come from the
+// hidden inputs behind them, which agreed with the NSDP counters of a real
+// switch (10.1.5.30).
 func ParseGS105PEStats(html string) ([]model.PortStats, error) {
 	rows := splitOpenRows(html, gs105peRowStartRE)
 	if len(rows) == 0 {
@@ -170,15 +154,9 @@ func ParseGS105PEStats(html string) ([]model.PortStats, error) {
 // Disable/static.
 var gs105peDHCPSelectRE = regexp.MustCompile(`(?s)<select[^>]*id="dhcpMode".*?<option value="1"[^>]*selected`)
 
-// ParseGS105PESysInfo parses GS105PE's switch_info.cgi -> device identity +
-// mgmt-IP config, mirroring Python parse.parse_gs105pe_sysinfo (source
-// lines 486-523, dossier §2.5). GROUNDED in gs105pe_switch_info.html.
-// Identity comes from the same `<td>Label</td><td>value</td>` rows
-// labeledCell reads for GS110EMX's ParseSysInfo; the mgmt IP/mask/gateway
-// come from the LOWERCASE ip_address/subnet_mask/gateway_address inputs
-// (NOT GS110EMX's uppercase IP_ADDRESS etc. -- a genuinely different
-// field-name convention between the two models despite sharing a login
-// scheme).
+// ParseGS105PESysInfo parses the gs105pe system page (switch_info.cgi). The
+// error names every field that is missing. A missing host name is not an error;
+// SwitchName is then empty.
 func ParseGS105PESysInfo(html string) (HTTPSysInfo, error) {
 	productName, okProduct := labeledCell(html, "Product Name")
 	serialNumber, okSerial := labeledCell(html, "Serial Number")

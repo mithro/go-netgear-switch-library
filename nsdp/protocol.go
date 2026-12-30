@@ -20,48 +20,48 @@ import (
 	"github.com/mithro/go-netgear-switch-library/model"
 )
 
-// Signature is the 4-byte magic value at header offset 0x18, required on
-// every decoded packet.
+// Signature is the text that identifies an NSDP packet, at offset 0x18. Treat
+// it as read-only.
 var Signature = []byte("NSDP")
 
-// EndMarker is the 4-byte TLV that unconditionally terminates every encoded
-// packet: tag 0xFFFF (TagEndOfMark), length 0.
+// EndMarker is the entry that ends every packet: [TagEndOfMark] with length 0.
+// Treat it as read-only.
 var EndMarker = []byte{0xFF, 0xFF, 0x00, 0x00}
 
-// HeaderSize is the fixed byte length of an NSDP packet header.
+// HeaderSize is the length of a packet header in bytes.
 const HeaderSize = 32
 
 // macSize is the fixed wire width of the ClientMAC/ServerMAC header fields
 // (struct format "6s").
 const macSize = 6
 
-// Result codes carried in the header's Result field.
+// Values of the Result field of a [Packet]. See also [ResultBadPasswordV2] and
+// the ones after it.
 const (
-	// ResultSuccess is the only Result value that signals success.
+	// ResultSuccess is the only value that means success.
 	ResultSuccess = 0x0000
-	// ResultBadPassword is returned by a switch that rejected v1 XOR auth
-	// (see auth.go's AuthV2Unsupported for what this usually means).
+	// ResultBadPassword means a v1 password was denied.
 	ResultBadPassword = 0x0700
 )
 
-// Op is an NSDP operation code (header byte 0x01). It is a plain numeric
-// type, not a validated/closed enum: DecodePacket rejects a wire byte
-// outside these four values (mirroring Python's Op(op_raw) constructor,
-// which raises ValueError for an unrecognized value), but nothing else in
-// this package restricts an Op variable to only these four constants.
+// Op says what a packet is. [DecodePacket] accepts only the four values below.
 type Op uint8
 
-// Op values, mirroring Python protocols.nsdp.protocol.Op.
+// Values of [Op].
 const (
-	OpReadRequest   Op = 0x01
-	OpReadResponse  Op = 0x02
-	OpWriteRequest  Op = 0x03
+	// OpReadRequest asks for the tags listed, each with an empty value.
+	OpReadRequest Op = 0x01
+	// OpReadResponse is the reply to a read.
+	OpReadResponse Op = 0x02
+	// OpWriteRequest changes settings. Its first entry carries the
+	// authentication.
+	OpWriteRequest Op = 0x03
+	// OpWriteResponse is the reply to a write.
 	OpWriteResponse Op = 0x04
 )
 
-// String renders o as its Python enum member name for error messages, or a
-// raw hex value for anything else (e.g. a value read off a malformed wire
-// packet before validation rejects it).
+// String returns the name of the operation, such as "READ_REQUEST", or its
+// number for an unknown one.
 func (o Op) String() string {
 	switch o {
 	case OpReadRequest:
@@ -86,113 +86,147 @@ func isValidOp(o Op) bool {
 	}
 }
 
-// Tag is an NSDP TLV tag identifier (16-bit big-endian on the wire).
-//
-// Unlike Op, Tag is deliberately NOT a validated/closed enum: an
-// unrecognized tag value (uncatalogued in this table, or from newer
-// firmware) must round-trip losslessly through DecodeTLV/TLVEntry.Encode
-// rather than error, mirroring Python's TLVEntry.decode falling back to the
-// raw int when Tag(tag_raw) raises ValueError. Any uint16 value is a valid
-// Tag.
+// Tag identifies what an entry holds. Any value is valid; tags this package
+// does not know are kept as they are when a packet is decoded.
 type Tag uint16
 
-// Tag values, mirroring Python protocols.nsdp.protocol.Tag (all 42 entries,
-// grouped identically for diffability against the Python source; only the
-// numeric values matter for wire compatibility).
+// Known tags. The comment on each gives the format of its value where this
+// package decodes or writes it. For the others only the name and number are
+// known here, and nothing in this package reads or writes them. "Not used"
+// marks those.
 const (
-	// Packet markers
+	// TagStartOfMark is not used.
 	TagStartOfMark Tag = 0x0000
-	TagEndOfMark   Tag = 0xFFFF
+	// TagEndOfMark ends a packet; see [EndMarker].
+	TagEndOfMark Tag = 0xFFFF
 
-	// Device identity
-	TagModel        Tag = 0x0001
-	TagHostname     Tag = 0x0003
-	TagMAC          Tag = 0x0004
-	TagLocation     Tag = 0x0005
-	TagIPAddress    Tag = 0x0006
-	TagNetmask      Tag = 0x0007
-	TagGateway      Tag = 0x0008
-	TagDHCPMode     Tag = 0x000B
+	// TagModel is the model name, such as "GS110EMX", in ASCII.
+	TagModel Tag = 0x0001
+	// TagHostname is the host name, in ASCII. It can be written.
+	TagHostname Tag = 0x0003
+	// TagMAC is the switch's MAC address, 6 bytes.
+	TagMAC Tag = 0x0004
+	// TagLocation is not used.
+	TagLocation Tag = 0x0005
+	// TagIPAddress is the management address, 4 bytes.
+	TagIPAddress Tag = 0x0006
+	// TagNetmask is the management netmask, 4 bytes.
+	TagNetmask Tag = 0x0007
+	// TagGateway is the default gateway, 4 bytes.
+	TagGateway Tag = 0x0008
+	// TagDHCPMode is one byte: 0 for a static address, anything else for DHCP.
+	TagDHCPMode Tag = 0x000B
+	// TagFirmwareVer1 is the firmware version, in ASCII.
 	TagFirmwareVer1 Tag = 0x000D
+	// TagFirmwareVer2 is not used.
 	TagFirmwareVer2 Tag = 0x000E
-	TagPortCount    Tag = 0x6000
+	// TagPortCount is the number of ports, one byte.
+	TagPortCount Tag = 0x6000
+	// TagSerialNumber is the serial number; see [ParseSerial].
 	TagSerialNumber Tag = 0x7800
 
-	// Authentication
-	TagPassword       Tag = 0x000A
-	TagAuthV2Encpass  Tag = 0x0014 // read: scheme selector (0x10=v2, else v1); see auth.go EncpassIsV2
-	TagAuthV2Salt     Tag = 0x0017 // read: fresh 4-byte salt (rotates every read); feeds AuthV2Password
-	TagAuthV2Password Tag = 0x001A // write-only: 8-byte v2 auth token (see auth.go AuthV2Password), token-first
+	// TagPassword is the v1 password at the start of a write; see
+	// [PasswordTLV].
+	TagPassword Tag = 0x000A
+	// TagAuthV2Encpass says how the switch wants the password; see
+	// [EncpassIsV2].
+	TagAuthV2Encpass Tag = 0x0014
+	// TagAuthV2Salt is the 4-byte salt for [AuthV2Password]. It changes on
+	// every read.
+	TagAuthV2Salt Tag = 0x0017
+	// TagAuthV2Password is the 8-byte v2 token at the start of a write; see
+	// [AuthV2PasswordTLV]. It cannot be read.
+	TagAuthV2Password Tag = 0x001A
 
-	// Port information
-	TagPortStatus     Tag = 0x0C00
+	// TagPortStatus is a port's link speed and flow control, one entry per
+	// port; see [ParsePortStatus].
+	TagPortStatus Tag = 0x0C00
+	// TagPortStatistics is a port's traffic counters, one entry per port; see
+	// [ParsePortStatistics].
 	TagPortStatistics Tag = 0x1000
 
-	// VLAN
+	// TagVLANEngine is the VLAN mode, one byte; see [model.VLANEngine].
 	TagVLANEngine Tag = 0x2000
-	// TagVLANPortConf is port-based (non-802.1Q) VLAN membership
-	// (pin protocol.py:151 VLAN_PORT_CONF). Catalog-only: never
-	// read/written by this package today.
+	// TagVLANPortConf is port-based VLAN membership, as opposed to 802.1Q. Not
+	// used.
 	TagVLANPortConf Tag = 0x2400
-	TagVLANMembers  Tag = 0x2800
-	// TagMaxVlan is the max simultaneous VLANs the switch supports; 0x40
-	// (=64) measured on a GS110EMX (pin protocol.py:163 MAX_VLAN).
-	// Catalog-only: never read/written by this package today.
-	TagMaxVlan  Tag = 0x6400
+	// TagVLANMembers is the ports of an 802.1Q VLAN, one entry per VLAN; see
+	// [ParseVlanMembers] and [VlanMembersTLV].
+	TagVLANMembers Tag = 0x2800
+	// TagMaxVlan is the most VLANs the switch can have; a GS110EMX answered 64.
+	// Not used.
+	TagMaxVlan Tag = 0x6400
+	// TagPortPVID is a port's PVID, one entry per port; see [ParsePortPvid] and
+	// [PvidTLV].
 	TagPortPVID Tag = 0x3000
 
-	// QoS
-	TagQOSEngine       Tag = 0x3400
+	// TagQOSEngine is the QoS mode, one byte.
+	TagQOSEngine Tag = 0x3400
+	// TagPortQOSPriority is not used.
 	TagPortQOSPriority Tag = 0x3800
 
-	// Traffic control
-	TagIngressRateLimit   Tag = 0x4C00
-	TagEgressRateLimit    Tag = 0x5000
+	// TagIngressRateLimit is not used.
+	TagIngressRateLimit Tag = 0x4C00
+	// TagEgressRateLimit is not used.
+	TagEgressRateLimit Tag = 0x5000
+	// TagBroadcastFiltering is one byte: 0 for off, anything else for on.
 	TagBroadcastFiltering Tag = 0x5400
+	// TagBroadcastBandwidth is not used.
 	TagBroadcastBandwidth Tag = 0x5800
-	TagPortMirroring      Tag = 0x5C00
+	// TagPortMirroring is the port mirroring setting; see [ParsePortMirroring].
+	TagPortMirroring Tag = 0x5C00
 
-	// IGMP
-	TagIGMPSnooping           Tag = 0x6800
-	TagBlockUnknownMulticast  Tag = 0x6C00
+	// TagIGMPSnooping is the IGMP snooping setting; see [ParseIgmpSnooping].
+	TagIGMPSnooping Tag = 0x6800
+	// TagBlockUnknownMulticast is not used.
+	TagBlockUnknownMulticast Tag = 0x6C00
+	// TagIGMPv3HeaderValidation is not used.
 	TagIGMPv3HeaderValidation Tag = 0x7000
-	TagIGMPStaticRouterPorts  Tag = 0x8000
+	// TagIGMPStaticRouterPorts is not used.
+	TagIGMPStaticRouterPorts Tag = 0x8000
 
-	// Other
-	TagLoopDetection  Tag = 0x9000
+	// TagLoopDetection is one byte: 0 for off, anything else for on.
+	TagLoopDetection Tag = 0x9000
+	// TagActiveFirmware is not used.
 	TagActiveFirmware Tag = 0x000C
 
-	// Actions (write-only)
-	TagReboot       Tag = 0x0013
+	// TagReboot restarts the switch when written. No exported function here
+	// writes it.
+	TagReboot Tag = 0x0013
+	// TagFactoryReset resets the switch to its factory settings when written.
+	// Nothing here writes it.
 	TagFactoryReset Tag = 0x0400
-	// TagVLANDestroy (write-only, 2-byte VLAN id) destroys a VLAN. GROUNDED in
-	// ngadmin's C source (lib/src/vlan.c::ngadmin_VLANDestroy builds
-	// newShortAttr(ATTR_VLAN_DESTROY, vlan)) -- the evidence that replaced this
-	// library's earlier unproven "NSDP has no VLAN create/destroy tag" claim.
-	// Un-exercised on hardware; verify-after-write is the runtime guard.
+	// TagVLANDestroy deletes a VLAN when written; see [VLANDestroyTLV].
 	TagVLANDestroy Tag = 0x2C00
-	// TagPortName (per-port description write, port byte + UTF-8 name) mirrors
-	// the read shape; un-exercised on hardware like TagVLANDestroy.
+	// TagPortName is the description of a port, one entry per port; see
+	// [ParsePortName] and [PortNameTLV].
 	TagPortName Tag = 0xB000
 )
 
-// NSDP response error codes (the high byte of the 2-byte Result field, i.e.
-// Result >> 8) and their whole-value Result forms, mirroring Python
-// protocols/nsdp/write.py's RESULT_* and protocol.py's ERROR_* constants.
-// v1 (0x0700) has been handled since slice 05; the v2 codes below are
-// consumed once CheckResult is enriched to name the blamed attribute (see the
-// progress ledger's NSDP-v2 reconciliation scope).
+// Error codes, as returned by [Packet.ErrorCode], and the Result values that
+// carry them.
 const (
-	ErrorDenied       = 0x07 // v1 XOR auth denied (ngadmin ERROR_DENIED)
-	ErrorReadOnly     = 0x03 // a READ named a write-only tag
-	ErrorWriteOnly    = 0x04 // a WRITE led with a write-only tag out of order
-	ErrorAuthRejected = 0x0D // v2 salted-auth token refused (error 13)
-	ErrorLocked       = 0x0E // v2 write lockout after repeated failures (error 14)
+	// ErrorDenied means a v1 password was denied.
+	ErrorDenied = 0x07
+	// ErrorReadOnly is the answer to reading a tag that cannot be read.
+	ErrorReadOnly = 0x03
+	// ErrorWriteOnly means a tag cannot be written. A GS110EMX also answers it
+	// to a write that starts with a malformed v2 token.
+	ErrorWriteOnly = 0x04
+	// ErrorAuthRejected means the authentication of a write was refused. See
+	// [CheckResult] for the two causes.
+	ErrorAuthRejected = 0x0D
+	// ErrorLocked means writes are locked after repeated wrong passwords.
+	ErrorLocked = 0x0E
 
+	// ResultBadPasswordV2 is the Result for [ErrorAuthRejected].
 	ResultBadPasswordV2 = 0x0D00
-	ResultLockedV2      = 0x0E00
-	ResultReadOnly      = 0x0300
-	ResultWriteOnly     = 0x0400
+	// ResultLockedV2 is the Result for [ErrorLocked].
+	ResultLockedV2 = 0x0E00
+	// ResultReadOnly is the Result for [ErrorReadOnly].
+	ResultReadOnly = 0x0300
+	// ResultWriteOnly is the Result for [ErrorWriteOnly].
+	ResultWriteOnly = 0x0400
 )
 
 // errNSDP wraps model.ErrNSDP with a formatted message, mirroring the
@@ -201,14 +235,18 @@ func errNSDP(format string, a ...any) error {
 	return fmt.Errorf("%s: %w", fmt.Sprintf(format, a...), model.ErrNSDP)
 }
 
-// TLVEntry is one NSDP TLV: a 2-byte tag, 2-byte length, then that many
-// value bytes. Mirrors Python protocols.nsdp.protocol.TLVEntry.
+// TLVEntry is one entry of a packet: a tag and its value. On the wire the
+// length stands between them.
 type TLVEntry struct {
-	Tag   Tag
+	// Tag says what the value is.
+	Tag Tag
+	// Value is the raw value. It is empty in a read request, and must be
+	// shorter than 65536 bytes.
 	Value []byte
 }
 
-// Encode returns the wire form of t: 2-byte tag, 2-byte length, then Value.
+// Encode returns the entry as sent: 2 bytes of tag, 2 bytes of length, and the
+// value.
 func (t TLVEntry) Encode() []byte {
 	out := make([]byte, 4+len(t.Value))
 	binary.BigEndian.PutUint16(out[0:2], uint16(t.Tag))
@@ -217,11 +255,9 @@ func (t TLVEntry) Encode() []byte {
 	return out
 }
 
-// DecodeTLV decodes one TLV from the start of data, returning the entry and
-// the number of bytes consumed. An unrecognized tag is kept as its raw
-// uint16 value (Tag has no validation), never an error. Returns an error
-// wrapping model.ErrNSDP if data is shorter than the 4-byte tag+length
-// header, or if the declared length exceeds the bytes actually present.
+// DecodeTLV decodes the entry at the start of data and returns it with the
+// number of bytes it takes up. The value is a copy. If data ends before the
+// entry does, the error wraps [model.ErrNSDP].
 func DecodeTLV(data []byte) (TLVEntry, int, error) {
 	if len(data) < 4 {
 		return TLVEntry{}, 0, errNSDP("NSDP TLV shorter than its 4-byte header")
@@ -238,32 +274,31 @@ func DecodeTLV(data []byte) (TLVEntry, int, error) {
 	return TLVEntry{Tag: Tag(tag), Value: value}, 4 + length, nil
 }
 
-// Packet is a full NSDP datagram: a fixed 32-byte header plus a list of
-// TLVs. Mirrors Python protocols.nsdp.protocol.NSDPPacket.
+// Packet is one NSDP datagram. See the package comment for its layout.
 type Packet struct {
-	Op        Op
-	ClientMAC []byte // exactly 6 bytes on the wire; see packMAC
-	ServerMAC []byte // exactly 6 bytes on the wire; see packMAC
-	Sequence  uint32 // full 4-byte header field (dossier §1.2: not 2 bytes + 2 reserved)
-	Result    uint16
-	// ErrorAttr is the TLV tag the switch blamed for Result (header bytes
-	// 4-5), 0 when there is no error; requests always send 0. Header bytes
-	// 4-5 are NOT reserved -- ngadmin's struct nsdp_header names this field,
-	// and it is what separates the two causes of error 13 (a v1 password
-	// offered to v2-only firmware, blamed on TagPassword, vs a genuinely bad
-	// v2 token blamed elsewhere). Consumed by CheckResult.
+	// Op says whether this is a read or a write, and a request or a reply.
+	Op Op
+	// ClientMAC is the 6-byte address of the program that made the request.
+	ClientMAC []byte
+	// ServerMAC is the 6-byte address of the switch. A reply carries the
+	// address of the switch that sent it. [UDPClient] sends zeros here in
+	// requests.
+	ServerMAC []byte
+	// Sequence is the number the client gave the request.
+	Sequence uint32
+	// Result is [ResultSuccess] or an error; see [Packet.ErrorCode].
+	Result uint16
+	// ErrorAttr is the tag the switch blames for the error in Result, or 0.
 	ErrorAttr uint16
-	TLVs      []TLVEntry
+	// TLVs holds the entries in order, without the end marker.
+	TLVs []TLVEntry
 }
 
-// ErrorCode is the high byte of Result (Result >> 8) -- the NSDP error code
-// alone (3=read-only, 4=write-only, 7=v1 denied, 13=v2 auth refused,
-// 14=lockout), mirroring Python NSDPPacket.error_code. The low byte (unk1) is
-// always 0.
+// ErrorCode returns the error code in Result, one of the Error constants, or 0
+// for success.
 func (p Packet) ErrorCode() int { return int(p.Result >> 8) }
 
-// AddTLV appends a TLVEntry to p.TLVs, mirroring Python's
-// NSDPPacket.add_tlv.
+// AddTLV appends an entry. The value is not copied.
 func (p *Packet) AddTLV(tag Tag, value []byte) {
 	p.TLVs = append(p.TLVs, TLVEntry{Tag: tag, Value: value})
 }
@@ -290,9 +325,9 @@ func packMAC(mac []byte, field string) ([]byte, error) {
 	return out, nil
 }
 
-// Encode returns the wire bytes for p: the 32-byte header (version
-// hardcoded 0x01, matching Python's encode()), the TLVs in order, then the
-// unconditional 4-byte EndMarker (which is not itself a TLVEntry in p.TLVs).
+// Encode returns the packet as sent, with the end marker. A MAC address shorter
+// than 6 bytes is filled up with zeros. A longer one, and a value of more than
+// 65535 bytes, give an error wrapping [model.ErrNSDP].
 func (p Packet) Encode() ([]byte, error) {
 	clientMAC, err := packMAC(p.ClientMAC, "client_mac")
 	if err != nil {
@@ -328,15 +363,13 @@ func (p Packet) Encode() ([]byte, error) {
 	return out, nil
 }
 
-// DecodePacket decodes a full NSDP datagram, mirroring Python
-// NSDPPacket.decode. Returns an error wrapping model.ErrNSDP if data is
-// shorter than HeaderSize, the signature doesn't match, the operation byte
-// isn't one of the four known Op values, or any contained TLV is malformed.
+// DecodePacket decodes a datagram. Anything after the end marker is ignored,
+// and a missing end marker is accepted.
 //
-// The TLV loop starts at offset HeaderSize and continues while
-// offset+4<=len(data); it stops (without appending) the instant a TLV's tag
-// equals TagEndOfMark -- any bytes after that point are never
-// validated/consumed, matching Python exactly.
+// It returns an error wrapping [model.ErrNSDP] if data is shorter than the
+// header, does not carry the signature, has an unknown operation, or contains
+// an incomplete entry. A packet that reports an error is not an error here; see
+// [CheckResult].
 func DecodePacket(data []byte) (Packet, error) {
 	if len(data) < HeaderSize {
 		return Packet{}, errNSDP("NSDP packet shorter than %d-byte header", HeaderSize)

@@ -11,7 +11,9 @@ package nsdp
 // encodings here plus the v1 XOR auth in auth.go -- is a from-scratch
 // addition with ZERO verification against real hardware: the lifted
 // gdoc2netcfg/src/nsdp prior art is READ-ONLY, so nothing in it exercises
-// writes. It stays UNVERIFIED pending a real capture; verify-after-write at
+// writes. The exception is the v2 token (see BuildWriteRequestV2), accepted
+// by a real GS110EMX.
+// The rest stays UNVERIFIED pending a real capture; verify-after-write at
 // the facade layer is the runtime guard against a silently wrong encoding.
 // Critically, the reference spec (gdoc2netcfg/docs/nsdp-protocol.md) marks
 // PORT_PVID (0x3000) and VLAN_MEMBERS (0x2800) as READ-ONLY (R), unlike
@@ -29,8 +31,8 @@ import (
 	"net"
 )
 
-// BuildReadRequest builds a READ_REQUEST packet with one length-0 TLV per
-// requested tag ("please read this"), mirroring Python write.build_read_request.
+// BuildReadRequest returns a packet asking for the given tags. [UDPClient.Read]
+// uses it with a serverMAC of zeros.
 func BuildReadRequest(clientMAC, serverMAC []byte, sequence uint32, tags []Tag) Packet {
 	pkt := Packet{
 		Op:        OpReadRequest,
@@ -44,11 +46,9 @@ func BuildReadRequest(clientMAC, serverMAC []byte, sequence uint32, tags []Tag) 
 	return pkt
 }
 
-// BuildWriteRequest builds a WRITE_REQUEST packet, mirroring Python
-// write.build_write_request: a v1-XOR-encoded PASSWORD TLV is prepended as
-// the FIRST TLV, then the caller's tlvs follow unchanged, in order. Returns
-// an error wrapping model.ErrNSDP if password contains a non-ASCII byte (see
-// EncodePasswordV1/PasswordTLV in auth.go).
+// BuildWriteRequest returns a write packet with v1 authentication: the password
+// entry, then tlvs in order. A password that is not ASCII gives an error
+// wrapping [model.ErrNSDP].
 func BuildWriteRequest(clientMAC, serverMAC []byte, sequence uint32, password string, tlvs []TLVEntry) (Packet, error) {
 	passwordTLV, err := PasswordTLV(password)
 	if err != nil {
@@ -65,15 +65,12 @@ func BuildWriteRequest(clientMAC, serverMAC []byte, sequence uint32, password st
 	return pkt, nil
 }
 
-// BuildWriteRequestV2 builds a v2-authenticated WRITE_REQUEST: the 8-byte
-// AUTH_V2_PASSWORD (0x001A) token FIRST, then the config TLVs. Mirrors Python
-// write.build_write_request_v2. The token ordering is LOAD-BEARING and
-// live-verified on a GS110EMX: leading with the token authenticates and
-// applies the write (result 0); trailing it after the config change is
-// rejected error 13, and leading with a malformed token is error 4. The
-// caller must have just read a fresh AUTH_V2_SALT so the token (computed via
-// AuthV2Password) matches the switch's stored challenge. No error return: the
-// token is pre-computed bytes, unlike the v1 builder's ASCII-password encode.
+// BuildWriteRequestV2 returns a write packet with v2 authentication: the token
+// entry, then tlvs in order. authToken comes from [AuthV2Password], with a salt
+// read just before.
+//
+// The token has to come first. On a GS110EMX a write starting with the token
+// was applied, and one ending with it was rejected with error 13.
 func BuildWriteRequestV2(clientMAC, serverMAC []byte, sequence uint32, authToken []byte, tlvs []TLVEntry) Packet {
 	pkt := Packet{
 		Op:        OpWriteRequest,
@@ -86,17 +83,9 @@ func BuildWriteRequestV2(clientMAC, serverMAC []byte, sequence uint32, authToken
 	return pkt
 }
 
-// PvidTLV builds a PORT_PVID TLV (tag 0x3000): port (1 byte) + VLAN ID
-// (big-endian uint16), mirroring Python write.pvid_tlv's
-// `bytes([port]) + struct.pack(">H", vlan)`.
-//
-// Unlike Python -- where an out-of-range port/vlan raises only when the
-// value is later packed (bytes()/struct.pack ValueError/struct.error) --
-// this returns an error wrapping model.ErrNSDP up front if port or vlan
-// can't fit their wire width. Silently truncating an out-of-range int to a
-// byte/uint16 would produce a wire-corrupting TLV; see the packMAC
-// divergence note in protocol.go for the same fail-fast philosophy, and
-// docs/cross-language-divergences.md, "Slice 05", for this one.
+// PvidTLV returns the entry that sets a port's PVID. A port above 255, a VLAN
+// above 65535 or a negative number gives an error wrapping [model.ErrNSDP];
+// whether they exist is not checked.
 func PvidTLV(port, vlan int) (TLVEntry, error) {
 	if port < 0 || port > 0xFF {
 		return TLVEntry{}, errNSDP("NSDP PORT_PVID port must fit a byte (0-255), got %d", port)
@@ -110,14 +99,14 @@ func PvidTLV(port, vlan int) (TLVEntry, error) {
 	return TLVEntry{Tag: TagPortPVID, Value: value}, nil
 }
 
-// VlanMembersTLV builds a VLAN_MEMBERS TLV (tag 0x2800): VLAN ID (big-endian
-// uint16) + a member-port bitmap + a tagged-port bitmap, each
-// ceil(portCount/8) bytes wide, mirroring Python write.vlan_members_tlv.
+// VlanMembersTLV returns the entry that sets all the ports of a VLAN. members
+// lists every member port, tagged or not, and tagged those that are tagged.
+// portCount is the number of ports of the switch, which sets the length of the
+// two bitmaps. Ports count from 1 and must not exceed portCount: a higher one
+// makes its bitmap too long.
 //
-// Returns an error wrapping model.ErrNSDP if vlan can't fit a uint16 (see
-// PvidTLV's divergence note -- the same fail-fast philosophy applies here).
-// members/tagged have no such bound: portsToBitmap grows its buffer to fit
-// any port value, exactly matching Python's ports_to_bitmap.
+// A VLAN that is negative or above 65535 gives an error wrapping
+// [model.ErrNSDP].
 func VlanMembersTLV(vlan int, members, tagged []int, portCount int) (TLVEntry, error) {
 	if vlan < 0 || vlan > 0xFFFF {
 		return TLVEntry{}, errNSDP("NSDP VLAN_MEMBERS vlan must fit a uint16 (0-65535), got %d", vlan)
@@ -130,16 +119,9 @@ func VlanMembersTLV(vlan int, members, tagged []int, portCount int) (TLVEntry, e
 	return TLVEntry{Tag: TagVLANMembers, Value: value}, nil
 }
 
-// IPv4TLV builds a TLV whose value is dotted's 4-byte IPv4 encoding, for any
-// IPv4-shaped tag (IP_ADDRESS/NETMASK/GATEWAY), mirroring Python
-// write.ipv4_tlv (which delegates to socket.inet_aton).
-//
-// Go's net.ParseIP (strict dotted-quad, unlike inet_aton's leniency toward
-// abbreviated forms like "10.1.5") is used deliberately: every call site in
-// this codebase always passes a full dotted-quad address, so the stricter
-// parse is a no-op in practice and fails fast on a malformed address rather
-// than guessing at Python's abbreviated-form semantics. See
-// docs/cross-language-divergences.md, "Slice 05".
+// IPv4TLV returns an entry holding an address, for [TagIPAddress], [TagNetmask]
+// or [TagGateway]. If dotted is not a full IPv4 address the error wraps
+// [model.ErrNSDP].
 func IPv4TLV(tag Tag, dotted string) (TLVEntry, error) {
 	ip := net.ParseIP(dotted)
 	if ip == nil {
@@ -152,8 +134,8 @@ func IPv4TLV(tag Tag, dotted string) (TLVEntry, error) {
 	return TLVEntry{Tag: tag, Value: ip4}, nil
 }
 
-// DhcpTLV builds a DHCP_MODE TLV (tag 0x000B): b"\x01" if enabled else
-// b"\x00", mirroring Python write.dhcp_tlv.
+// DhcpTLV returns the entry that turns DHCP for the management address on or
+// off. No [Writer] method uses it.
 func DhcpTLV(enabled bool) TLVEntry {
 	value := []byte{0x00}
 	if enabled {

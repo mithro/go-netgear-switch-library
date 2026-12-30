@@ -159,12 +159,8 @@ func errUnexpectedPage(format string, a ...any) error {
 
 var loginRandRE = regexp.MustCompile(`id=["']rand["'][^>]*value=["']([^"']*)["']`)
 
-// ParseLoginRand scrapes the login nonce from `<input id="rand" ...
-// value="...">`, mirroring Python parse.parse_login_rand (source lines
-// 106-109). Shared by every LoginSchemeMergeHashCGI/LoginSchemeGambit model
-// (gs305ep, gs105pe, gs110emx) -- the login page shape is identical across
-// all three. ok=false means the page carries no such field; the caller
-// decides whether that is fatal.
+// ParseLoginRand returns the random value of a gs305ep, gs105pe or gs110emx
+// login page, for [MergeHashMD5]. ok is false if the page has none.
 func ParseLoginRand(html string) (string, bool) {
 	m := loginRandRE.FindStringSubmatch(html)
 	if m == nil {
@@ -175,10 +171,8 @@ func ParseLoginRand(html string) (string, bool) {
 
 var csrfHashRE = regexp.MustCompile(`name=["']hash["'][^>]*value=["']([^"']*)["']`)
 
-// ParseCSRFHash scrapes the Plus-CGI per-page CSRF token from
-// `<input name="hash" value="...">`, mirroring Python parse.parse_csrf_hash
-// (source lines 112-115). Every Plus-CGI write form (gs305ep, gs105pe)
-// carries this on the page it is submitted from. ok=false means absent.
+// ParseCSRFHash returns the CSRF token (the input named "hash") of a gs305ep or
+// gs105pe page. ok is false if the page has none.
 func ParseCSRFHash(html string) (string, bool) {
 	m := csrfHashRE.FindStringSubmatch(html)
 	if m == nil {
@@ -187,13 +181,9 @@ func ParseCSRFHash(html string) (string, bool) {
 	return m[1], true
 }
 
-// ParsePortStatus parses gs305ep's dashboard.cgi CLOSED `portID` rows:
-// [1]=port, [2]=link/speed text (`"up" in text.lower()` => link_up, then the
-// leading digits of that same cell as speed_mbps IF up), [3]=admin
-// (lower-cased, starts with "enable"), [4]=name (empty => nil). Mirrors
-// Python parse.parse_port_status (source lines 135-166). Requires >=5 `<td>`s
-// per row; 0 rows or a short row is an error wrapping
-// model.ErrHTTPUnexpectedPage.
+// ParsePortStatus parses the gs305ep port status page (dashboard.cgi).
+// SpeedMbps is nil on a port that is down, and Name is nil on one without a
+// name.
 func ParsePortStatus(html string) ([]model.PortStatus, error) {
 	rows := rowRE.FindAllStringSubmatch(html, -1)
 	if len(rows) == 0 {
@@ -229,10 +219,9 @@ func ParsePortStatus(html string) ([]model.PortStatus, error) {
 	return out, nil
 }
 
-// ParsePortStats parses gs305ep's portStatistics.cgi CLOSED `portID` rows:
-// [0]=port, [1]=rx_bytes, [2]=tx_bytes, [3]=rx_errors (CRC). Mirrors Python
-// parse.parse_port_stats (source lines 169-201). RxPackets/TxPackets/
-// TxErrors stay nil -- this page has no such columns.
+// ParsePortStats parses the gs305ep counter page (portStatistics.cgi). It fills
+// RxBytes, TxBytes and RxErrors (CRC errors); the page has no packet counts or
+// transmit errors, so those are nil.
 func ParsePortStats(html string) ([]model.PortStats, error) {
 	rows := rowRE.FindAllStringSubmatch(html, -1)
 	if len(rows) == 0 {
@@ -258,11 +247,10 @@ func ParsePortStats(html string) ([]model.PortStats, error) {
 	return out, nil
 }
 
-// ParsePoEStatus parses gs305ep's getPoePortStatus.cgi CLOSED `portID` rows:
-// [0]=port, [1]=detect-state text (mapped via detectText, unmatched =>
-// model.PoEDetectUnknown), [2]=power_mw (bare int, no unit disambiguation
-// needed on this page). AdminEnabled = detect is not Disabled. Mirrors
-// Python parse.parse_poe_status (source lines 1600-1630).
+// ParsePoEStatus parses the gs305ep PoE status page (getPoePortStatus.cgi).
+// PowerMw is in milliwatts. A state text that is not known becomes
+// [model.PoEDetectUnknown]. AdminEnabled is false only when the state is
+// disabled.
 func ParsePoEStatus(html string) ([]model.PoEStatus, error) {
 	rows := rowRE.FindAllStringSubmatch(html, -1)
 	if len(rows) == 0 {
@@ -299,11 +287,7 @@ func ParsePoEStatus(html string) ([]model.PoEStatus, error) {
 // precondition only).
 var pvidPairRE = regexp.MustCompile(`(?s)<td[^>]*sel="text"[^>]*>(\d+).*?</td>\s*<td[^>]*sel="input"[^>]*>(\d+)</td>`)
 
-// ParsePVIDs parses gs305ep's portPVID.cgi: NOT column-index based like
-// ParsePortStatus -- it scans for `<td sel="text">(\d+)...</td>\s*
-// <td sel="input">(\d+)</td>` pairs directly across the whole page (still
-// requiring portID rows to exist first, as a page-sanity precondition).
-// Mirrors Python parse.parse_pvids (source lines 1633-1652).
+// ParsePVIDs parses the gs305ep PVID page (portPVID.cgi).
 func ParsePVIDs(html string) ([]model.Pvid, error) {
 	if !rowRE.MatchString(html) {
 		return nil, errUnexpectedPage(`portPVID.cgi: expected <tr class="portID"> rows, found none`)
@@ -326,10 +310,8 @@ func ParsePVIDs(html string) ([]model.Pvid, error) {
 
 var vlanckRE = regexp.MustCompile(`name="vlanck\d+"[^>]*value="(\d+)"`)
 
-// ParseVLANIDs parses gs305ep's (and gs105pe's, sharing the identical page
-// shape) 8021qCf.cgi VLAN checkboxes: every `name="vlanckN" value="VID"`
-// input's value, deduplicated and sorted ascending. Mirrors Python
-// parse.parse_vlan_ids (source lines 1655-1662).
+// ParseVLANIDs returns the VLAN IDs on the gs305ep or gs105pe VLAN page
+// (8021qCf.cgi), in ascending order.
 func ParseVLANIDs(html string) ([]int, error) {
 	matches := vlanckRE.FindAllStringSubmatch(html, -1)
 	if len(matches) == 0 {
@@ -354,11 +336,8 @@ var (
 	selectedVlanSelectedLastRE = regexp.MustCompile(`<option[^>]*value="(\d+)"[^>]*selected`)
 )
 
-// ParseSelectedVlan scrapes 8021qMembe.cgi's currently-selected
-// `<option ... selected ... value="N">` in the VLAN dropdown (gs305ep and
-// gs105pe share this page shape): tries `selected` before `value=` first,
-// then the reverse attribute order. Mirrors Python parse.parse_selected_vlan
-// (source lines 1665-1671). ok=false means no selected option was found.
+// ParseSelectedVlan returns the VLAN that a gs305ep or gs105pe membership page
+// (8021qMembe.cgi) is showing. ok is false if none is marked.
 func ParseSelectedVlan(html string) (int, bool) {
 	if m := selectedVlanValueFirstRE.FindStringSubmatch(html); m != nil {
 		if v, err := strconv.Atoi(m[1]); err == nil {

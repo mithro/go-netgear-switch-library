@@ -102,106 +102,97 @@ var (
 // Please specify an integer ..." (testdata/cli/gsm7228ps_vlan_brief.txt).
 var rejectionRE = regexp.MustCompile(`(?im)^\s*(?:%|command not found|invalid input|error:).*`)
 
-// ErrCliTransport mirrors Python `CliTransportError` (session.py:75-76):
-// "A CLI transport failed to connect, authenticate, or read a prompt." --
-// the one error every transport/ShellDriver failure wraps, matchable with
-// errors.Is.
+// ErrCliTransport is wrapped by failures to connect or log in, by commands that
+// could not be sent, by reads that fail or time out, and by a stream that ends
+// without a CLI prompt. Match it with errors.Is. The session is unusable
+// afterwards and should be closed.
 var ErrCliTransport = errors.New("fastpath: cli transport error")
 
-// ErrNotSent is the ErrCliTransport of a command that did not go out in full. A
-// Session that refuses a command must return it, or Writer.Reboot takes the
-// refusal for a reboot.
+// ErrNotSent is wrapped, beside [ErrCliTransport], when a command did not go
+// out in full, so the switch did not carry it out. A session also returns it
+// for every command after one whose answer never ended; open a new session
+// then.
+//
+// An implementation of [Session] that refuses a command must return it, because
+// [Writer.Reboot] takes any other [ErrCliTransport] for the reboot.
 var ErrNotSent = fmt.Errorf("%w: command not sent", ErrCliTransport)
 
-// ErrCliCommandRejected mirrors the CliWriter._run "any non-empty output =
-// reject" convention (protocol dossier §4.1): FASTPATH answers an accepted
-// configuration command with EMPTY output, so any text back ("% Invalid
-// input ...", "ERROR: ...") is treated as a rejection and returned as an
-// error, never swallowed. Nothing parses the rejection text itself, only
-// its emptiness (dossier: "the rejection-string WORDING is NOT ground
-// truth... only the empty/non-empty CONTRACT matters").
+// ErrCliCommandRejected is wrapped when the switch refuses a command: a
+// configuration command that is answered with any output at all, since an
+// accepted one prints nothing; a "show" command whose output is not what was
+// expected; or a file copy without a success message. The error text contains
+// the command and the switch's answer.
+//
+// It is also wrapped when this package refuses a command before sending it: for
+// text that the command line would misread, a VLAN that does not exist, or a
+// speed that cannot be forced.
 var ErrCliCommandRejected = errors.New("fastpath: cli command rejected")
 
 // --- Session ---------------------------------------------------------------
 
-// Session is a ready-to-use, already-authenticated FASTPATH CLI session for
-// one switch: the Go equivalent of Python's CliSession Protocol (transport
-// dossier §1.2, session.py:50-72). Setup (enable + disable paging) is the
-// responsibility of whichever transport constructs the session (ssh.go/
-// telnet.go/serial.go, Tasks 6-7) -- by the time a Session is handed to a
-// caller, ShellDriver.Setup has already run once; nothing in this
-// interface's contract requires calling it again.
+// Session is a logged-in FASTPATH shell, ready for commands: privileged mode
+// entered and paging turned off. [ShellDriver] implements it over any
+// [Transport] once Setup has run; tests can supply their own.
 //
-// A Session is one shell, so it is not safe for concurrent use: the caller must
-// finish one operation, not only one command, before starting the next. The
-// root package's Switch does.
+// It is one shell, so an operation of several commands must finish before the
+// next one starts. A Session is not safe for concurrent use unless its
+// implementation says so.
+//
+// A command that was refused or could not be sent must give an error wrapping
+// [ErrNotSent].
 type Session interface {
-	// Run issues one command and returns its output text with the echoed
-	// command line and the trailing prompt removed.
+	// Run sends one command and returns its output without the echoed command
+	// line and the trailing prompt. A command the switch rejects is not an
+	// error here: the message is returned as output.
 	Run(ctx context.Context, command string) (string, error)
 
-	// RunSCPCopy issues an interactive `copy scp://...` and drives its
-	// mid-command prompts (host-key TOFU, remote password, (y/n) overwrite
-	// confirm), returning the transcript on success. The error wraps
-	// ErrCliCommandRejected when the switch reported a failure, or did not
-	// report success, and is ready for the next command; it wraps
-	// ErrCliTransport when the session itself failed. Only the FASTPATH cert-deploy write path
-	// (a later task) uses this; a session used purely for reads never
-	// calls it.
+	// RunSCPCopy sends a "copy scp://..." command and answers the prompts that
+	// follow: "yes" to an unknown host key, scpPassword to a password prompt,
+	// "y" to an overwrite confirmation. It returns the transcript. If the
+	// switch does not report a completed copy, the error wraps
+	// [ErrCliCommandRejected], or [ErrCliTransport] if the session ended.
 	RunSCPCopy(ctx context.Context, command, scpPassword string) (string, error)
 
-	// RunWriteMemory issues command (normally "write memory") and answers
-	// its (y/n) save-config confirm. prestuff selects which of the two
-	// FASTPATH confirm dialects to drive: true pre-stuffs the "y" answer
-	// in the same write as the command (GSM7252PS, whose confirm times out
-	// too fast for a read-then-answer round trip); false waits for the
-	// (y/n) prompt then answers it (M4300).
+	// RunWriteMemory sends a command that asks for a (y/n) confirmation,
+	// normally "write memory", answers "y" and returns the transcript. With
+	// prestuff the answer is sent together with the command, for firmware whose
+	// confirmation times out too quickly (gsm7252ps); without it, the answer
+	// follows once the prompt appears (M4300).
 	RunWriteMemory(ctx context.Context, command string, prestuff bool) (string, error)
 
-	// Close releases the underlying transport.
+	// Close ends the session and releases the connection.
 	Close() error
 }
 
-// Transport is the abstract byte-level interactive-shell channel
-// ShellDriver drives -- deliberately transport-free (mirrors Python
-// ShellDriver's send/recv callables, session.py:82-84: "This is
-// deliberately transport-free so SSH, telnet and console reuse it
-// unchanged") so SSH, telnet, and console (Tasks 6-7) share this exact
-// framing logic; only how a channel's bytes are wired differs per
-// transport. Read returning 0 bytes with a non-nil error signals the
-// channel closed with no more data available right now (mirrors Python's
-// blocking recv() returning b"" on a closed channel) and is NOT itself
-// treated as a hard failure by ShellDriver's read loops -- they stop
-// reading and decide based on whatever was accumulated. Any Read call that
-// returns 0 bytes with an error OTHER than io.EOF propagates immediately
-// as a genuine failure (mirrors a Python recv() raising, e.g. a socket
-// timeout or a reset connection).
+// Transport is the byte stream of an interactive shell that has already logged
+// in. Use [NewSSHTransport], [NewTelnetTransport] or [NewSerialTransport], or
+// supply any io.ReadWriteCloser.
+//
+// Read should block for a bounded time only, because [ShellDriver] cannot
+// interrupt it. A read of 0 bytes with a nil error or io.EOF means that no more
+// output is coming; 0 bytes with any other error is reported as a failure.
 type Transport interface {
 	io.ReadWriteCloser
 }
 
-// ShellDriverConfig configures ShellDriver's session-setup handshake,
-// mirroring ShellDriver.__init__'s keyword-only parameters
-// (session.py:89-104). Zero-value fields for EnableCmd/PagingOffCmd/
-// Newline fall back to the same defaults Python's signature declares;
-// EnablePassword's zero value ("") matches Python's `enable_password: str
-// | None = None` -- "if the enable prompt asks for a password, reuse the
-// login password by default" becomes "write whatever EnablePassword holds,
-// even if empty" here, exactly as Python's `self._enable_password or ""`
-// does.
+// ShellDriverConfig holds the session setup commands for [NewShellDriver]. The
+// zero value works for every registered model whose "enable" needs no password.
 type ShellDriverConfig struct {
-	EnableCmd      string
-	PagingOffCmd   string
+	// EnableCmd enters privileged mode. Empty means "enable".
+	EnableCmd string
+	// PagingOffCmd turns off output paging. Empty means "terminal length 0".
+	PagingOffCmd string
+	// EnablePassword is sent if EnableCmd prompts for a password. Empty sends
+	// an empty line; the login password is not used in its place.
 	EnablePassword string
-	Newline        string
+	// Newline ends each line sent to the switch. Empty means "\r\n".
+	Newline string
 }
 
-// ShellDriver frames an interactive shell (a Transport's bytes) into
-// per-command text: send a command, read back until the FASTPATH prompt
-// reappears, strip the command echo and the trailing prompt. Mirrors
-// Python's ShellDriver class (session.py:79-241) field-for-field, with
-// Close folded in (see the file-level doc comment for why). Construct with
-// NewShellDriver, call Setup once, then use it as a Session.
+// ShellDriver turns the byte stream of a [Transport] into a [Session]: it sends
+// a command, reads until the FASTPATH prompt returns, and strips the echo and
+// the prompt. Create it with [NewShellDriver] and call [ShellDriver.Setup] once
+// before anything else. It has no locking; use it from one goroutine at a time.
 type ShellDriver struct {
 	transport Transport
 	cfg       ShellDriverConfig
@@ -210,13 +201,10 @@ type ShellDriver struct {
 	waiting bool
 }
 
-// NewShellDriver constructs a ShellDriver over transport, applying
-// ShellDriverConfig's Python-equivalent defaults for any zero-valued
-// field. Callers (ssh.go/telnet.go/serial.go, Tasks 6-7) must call Setup
-// once, after transport-level connect/auth has already succeeded, before
-// treating the result as a ready Session -- mirrors the docstring on
-// CliSession.run: "Setup (enable + disable paging) is the transport's
-// responsibility, done before the first `run`."
+// NewShellDriver returns a ShellDriver over a transport that has already logged
+// in, filling empty cfg fields with their defaults. It sends nothing; call
+// [ShellDriver.Setup] next. The driver takes over the transport, and closing
+// the driver closes it.
 func NewShellDriver(transport Transport, cfg ShellDriverConfig) *ShellDriver {
 	if cfg.EnableCmd == "" {
 		cfg.EnableCmd = "enable"
@@ -294,13 +282,15 @@ func (d *ShellDriver) readUntil(allowPassword bool) (string, error) {
 	return "", fmt.Errorf("%w: no CLI prompt seen before end of stream", ErrCliTransport)
 }
 
-// Setup mirrors Python `ShellDriver.setup` (session.py:124-134): consume
-// the initial banner/prompt, send the enable command, answer an enable
-// password prompt if one appears (reusing EnablePassword), then disable
-// paging. ctx is checked once up front for fail-fast cancellation; the
-// underlying blocking Read/Write calls are each Transport implementation's
-// own responsibility to bound (e.g. via a socket/serial deadline) --
-// ShellDriver itself has no way to interrupt a call already in flight.
+// Setup waits for the first prompt, enters privileged mode, answers an enable
+// password prompt with EnablePassword, and turns paging off. Call it once,
+// before any command.
+//
+// It returns an error wrapping [ErrCliTransport] if a prompt does not arrive,
+// which is also how a wrong telnet or console password shows up. It does not
+// detect a refused enable password when the switch returns to its unprivileged
+// prompt. ctx is checked only on entry. Setup does not close the transport on
+// failure.
 func (d *ShellDriver) Setup(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -334,8 +324,14 @@ func (d *ShellDriver) Setup(ctx context.Context) error {
 	return err
 }
 
-// Run implements Session, mirroring Python `ShellDriver.run`
-// (session.py:136-139).
+// Run implements [Session]. ctx is checked before the command is sent and
+// cannot interrupt the wait for the answer, which is bounded by the transport's
+// own read timeout.
+//
+// Nothing is sent, and the error wraps [ErrCliCommandRejected], if command
+// contains "?", a control character, anything outside printable ASCII, or text
+// that looks like the switch's prompt. The switch acts on a "?" at once, as a
+// request for help, and a line break would start a second command.
 func (d *ShellDriver) Run(ctx context.Context, command string) (string, error) {
 	if err := d.begin(ctx, command); err != nil {
 		return "", err
@@ -351,14 +347,13 @@ func (d *ShellDriver) Run(ctx context.Context, command string) (string, error) {
 	return cleanOutput(raw, command), nil
 }
 
-// RunSCPCopy implements Session, mirroring Python
-// `ShellDriver.run_scp_copy` (session.py:141-198) exactly, including its
-// control-flow order (failure check first every iteration, then TOFU, then
-// password, then the (y/n) confirm, then the success marker, then the
-// prompt, then end-of-stream) and its per-answered-prompt buffer reset
-// (buf, not transcript, is cleared after each answered mid-flight prompt).
-// Unlike Python, a prompt with no success marker before it is a failure: the
-// switch answers a command it rejects with just an error and the prompt.
+// RunSCPCopy implements [Session]. The host key of the SCP server is always
+// accepted. Each read is bounded by the transport's timeout, so a transfer that
+// prints nothing for longer than that fails.
+//
+// If the prompt returns without a success message, the error wraps
+// [ErrCliCommandRejected] and quotes the switch. If the session ends first, it
+// wraps [ErrCliTransport]. Passwords are left out of both.
 func (d *ShellDriver) RunSCPCopy(ctx context.Context, command, scpPassword string) (string, error) {
 	if err := checkLogin("SCP password", scpPassword); err != nil {
 		return "", err
@@ -438,11 +433,9 @@ func (d *ShellDriver) RunSCPCopy(ctx context.Context, command, scpPassword strin
 	return "", fmt.Errorf("%w: SCP copy did not complete: %q", ErrCliTransport, HideSCPPassword(command))
 }
 
-// RunWriteMemory implements Session, mirroring Python
-// `ShellDriver.run_write_memory` (session.py:200-229). Unlike RunSCPCopy,
-// there is no "succeeded but no prompt" short-circuit here -- write-memory
-// never treats a mid-transcript success phrase as itself sufficient;
-// running out of stream without a prompt is always an error.
+// RunWriteMemory implements [Session]. It returns an error wrapping
+// [ErrCliCommandRejected] if the switch prints a known error message, and one
+// wrapping [ErrCliTransport] if the prompt does not return.
 func (d *ShellDriver) RunWriteMemory(ctx context.Context, command string, prestuff bool) (string, error) {
 	if err := d.begin(ctx, command); err != nil {
 		return "", err
@@ -493,15 +486,8 @@ func (d *ShellDriver) RunWriteMemory(ctx context.Context, command string, prestu
 	return "", fmt.Errorf("%w: write memory did not complete", ErrCliTransport)
 }
 
-// Close implements Session by closing the underlying Transport. Python's
-// ShellDriver has no close method at all (each transport CLASS owns
-// teardown, suppressing exceptions -- "teardown must not raise"); Go's
-// ShellDriver folds that role in since there is no separate wrapper type
-// left to own it (see the file-level doc comment). Deliberately does NOT
-// suppress the Transport's Close error the way Python's per-transport
-// close() does -- callers that want Python's "never raise on teardown"
-// behavior can discard the error themselves, exactly as inMode's own
-// unwind does below.
+// Close closes the underlying transport and returns its error. It sends no
+// logout command.
 func (d *ShellDriver) Close() error {
 	return d.transport.Close()
 }

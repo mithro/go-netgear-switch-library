@@ -52,10 +52,10 @@ var eventMonths = map[string]time.Month{
 	"oct": time.October, "nov": time.November, "dec": time.December,
 }
 
-// EventLogRefusal says why m's SNMP agent cannot serve the event log, or ""
-// if it can. unverified distinguishes a model that merely lacks a capture
-// from one with no vendor subtree at all. The capability table and the reader
-// share it so that they cannot drift apart.
+// EventLogRefusal returns why the event log of model m cannot be read over
+// SNMP, or "" if it can. unverified is true when the only obstacle is that no
+// real switch of that model has been captured, and false when the model has no
+// vendor subtree to hold the log.
 func EventLogRefusal(m *model.SwitchModel) (reason string, unverified bool) {
 	if !HasVendorOids(m) {
 		return fmt.Sprintf("model %q registers no Netgear vendor OID subtree, and the event log "+
@@ -70,13 +70,22 @@ func EventLogRefusal(m *model.SwitchModel) (reason string, unverified bool) {
 	return "", false
 }
 
-// GetEventLog reads the switch's own event log (link up/down, PoE, spanning
-// tree), newest event first. It is not the remote-logging configuration; see
-// GetSyslog for that.
+// GetEventLog reads the switch's own event log (link up and down, PoE, spanning
+// tree), newest event first. For where the switch sends its log, use
+// [Reader.GetSyslog].
 //
-// It is read from the vendor table of the last 256 events, which takes about
-// 5 s on a real switch. Events logged during the walk do not fail the read:
-// the rows they overwrote are left out. See ParseEventLog.
+// Only gsm7252ps and gsm7228ps (S3300) are supported. Any other model gives an
+// error wrapping [model.ErrUnsupportedCapability].
+//
+// The switch keeps its last 256 events, and reading them takes about 5 s on a
+// real switch. Events logged during the read do not make it fail: the entries
+// they replaced are left out. An error wrapping [model.ErrSNMP] means the
+// switch restarted, its log was cleared, or everything was replaced during the
+// read. See [ParseEventLog] for how ages are worked out.
+//
+// Messages name a port as the switch does, for example 1/0/12 or 1/g14. To
+// select one port, look up its name with [Reader.GetPortName] and pass it to
+// the ForPort method of [model.EventLog].
 func (r *Reader) GetEventLog(ctx context.Context) (model.EventLog, error) {
 	if reason, _ := EventLogRefusal(r.model); reason != "" {
 		return model.EventLog{}, fmt.Errorf("%s: %w", reason, model.ErrUnsupportedCapability)
@@ -112,10 +121,10 @@ func (r *Reader) GetEventLog(ctx context.Context) (model.EventLog, error) {
 	}, vendor.EventLogTime, vendor.EventLogMessage)
 }
 
-// GetPortName reads the switch's own name (ifName) for physical port port,
-// which is how event-log messages spell it. It is a narrow read: two column
-// walks, not the eight GetPorts makes. A number that is not a physical port
-// of the switch is an error wrapping model.ErrConfig.
+// GetPortName returns the switch's own name (ifName) for a physical port, which
+// is how event-log messages spell it. It walks two columns where GetPorts walks
+// eight. A number that is not a physical port of the switch gives an error
+// wrapping [model.ErrConfig].
 func (r *Reader) GetPortName(ctx context.Context, port int) (string, error) {
 	cols, err := walkAll(ctx, r.client, IfName, IfType)
 	if err != nil {
@@ -124,8 +133,9 @@ func (r *Reader) GetPortName(ctx context.Context, port int) (string, error) {
 	return ParsePortName(cols[0], cols[1], port)
 }
 
-// ParsePortName returns the ifName of physical port port from an ifName and
-// an ifType walk.
+// ParsePortName returns the ifName of a physical port from a walk of [IfName]
+// and one of [IfType]. It returns an error wrapping [model.ErrConfig] if the
+// port does not exist, is not a physical port, or has no name.
 func ParsePortName(names, ifTypes []Row, port int) (string, error) {
 	physical, err := physicalPorts(ifTypes)
 	if err != nil {
@@ -155,35 +165,42 @@ func rowsFor(rows []Row, oid string) []Row {
 	return out
 }
 
-// EventLogRows holds the walks and scalars ParseEventLog joins. Total and
-// UpTime were read before the table was walked, TotalAfter and UpTimeAfter
-// after it.
+// EventLogRows is the input of [ParseEventLog]: the two table columns, and the
+// two scalars read before and after them.
 type EventLogRows struct {
+	// Total and TotalAfter are the count of events logged since the switch
+	// started. UpTime and UpTimeAfter are [SysUpTime]. The plain names were
+	// read before the table was walked and the After names after it. Times and
+	// Messages are the walks of the time and message columns.
 	Total, UpTime, Times, Messages, TotalAfter, UpTimeAfter []Row
 }
 
-// ParseEventLog turns the vendor event-log columns into a model.EventLog,
-// newest event first.
+// ParseEventLog turns the vendor event-log columns into a [model.EventLog],
+// newest event first. timeBase and messageBase are the column OIDs,
+// EventLogTime and EventLogMessage of [VendorOids].
 //
-// The table is a ring of EventLogCapacity rows: event number n, counting from
-// 0 since the switch started, lives in row n % 256. This was measured on both
-// captured switches.
+// The table is a ring of [EventLogCapacity] rows: event number n, counting from
+// 0 since the switch started, is in row n % 256. This was measured on a
+// GSM7252PS and an S3300 on 12 December 2026.
 //
-// The walk takes a few seconds, in which a busy switch logs more events. New
-// events overwrite exactly rows (T0 .. T1-1) % 256, where T0 and T1 are the
-// totals before and after, so every other row held still and its time and
-// message belong together. The result holds the events numbered below T0 that
-// were not overwritten, and EventLog.Total is T0. It is an error if nothing
-// trustworthy is left: 256 or more new events, a total or uptime that went
-// backwards (the switch restarted or its log was cleared), or a table whose
-// rows do not match its total.
+// A walk takes seconds, and a busy switch logs events meanwhile. With T0 the
+// total before and T1 the total after, new events overwrite exactly rows T0 %
+// 256 to (T1-1) % 256. The result holds the events numbered below T0 that were
+// not overwritten, and its Total is T0. It is an error wrapping [model.ErrSNMP]
+// if nothing can be trusted: 256 or more new events, a total or uptime that
+// went backwards (a restart or a cleared log), or a table whose rows do not
+// match its total.
 //
-// AgeSeconds is set only for a stamp before the year 2000, which is the
-// switch's uptime counted from 1 January 1970. sysUpTime wraps about every
-// 497 days, so the uptime is sysUpTime plus the fewest whole wraps that put it
-// no earlier than the newest such stamp, allowing 60 s of disagreement. One
-// case cannot be seen: if nothing was logged since the last wrap, every age is
-// too small by a multiple of about 497 days.
+// A switch with no clock set stamps its events from 1 January 1970 plus its
+// uptime. Only for these, recognised by a year before 2000, is AgeSeconds set.
+// On a switch with its clock set it is nil, because the switch does not state
+// its time zone.
+//
+// sysUpTime wraps about every 497 days. The uptime is taken as sysUpTime plus
+// the fewest whole wraps that put it no earlier than the newest such stamp,
+// allowing 60 s of disagreement. If nothing was logged since the last wrap,
+// every age is too small by a multiple of about 497 days, and this cannot be
+// detected.
 func ParseEventLog(in EventLogRows, timeBase, messageBase string) (model.EventLog, error) {
 	t0, ok0 := firstInt(in.Total)
 	t1, ok1 := firstInt(in.TotalAfter)

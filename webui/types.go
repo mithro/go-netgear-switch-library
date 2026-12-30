@@ -35,150 +35,121 @@ import (
 	"github.com/mithro/go-netgear-switch-library/model"
 )
 
-// MultipartFile is one file part of a multipart/form-data POST, mirroring
-// Python session.MultipartFile (source lines 15-26). Used by the
-// SSL-certificate upload flow: Field is the form field name the switch
-// expects the file under (e.g. gsm7228ps's ".v_1_3_1_handle"), Content is
-// served as Filename with MIME ContentType (e.g. "application/octet-stream").
+// MultipartFile is the file part of a multipart/form-data POST, used to upload
+// a certificate.
 type MultipartFile struct {
-	Field       string
-	Filename    string
-	Content     []byte
+	// Field is the name of the form field that carries the file.
+	Field string
+	// Filename is the file name sent to the switch.
+	Filename string
+	// Content is the file itself.
+	Content []byte
+	// ContentType is the MIME type sent with the file.
 	ContentType string
 }
 
-// Session is the transport-agnostic authenticated web-UI session interface
-// for one switch, mirroring Python session.HttpSession/AsyncHttpSession
-// (source lines 29-58) collapsed into a single Go interface: Go has no
-// separate sync/async client split, so a context.Context-first parameter on
-// every method covers what Python needed two Protocols for (dossier
-// D-HTTP-P §7.4). Both the eventual net/http-backed transport client and the
-// virtual HTTP face's own client (Part 2) implement this; http_read.go/
-// http_write.go's Go equivalents depend ONLY on this five-method surface --
-// exactly the role snmp.Client/nsdp.Client already play for their backends.
+// Session is a logged-in connection to the web interface of one switch.
+// [Reader] and [Writer] use nothing else, so a test can supply its own.
+// [HTTPClient] is the implementation for a real switch; the behaviour described
+// there is what Reader and Writer expect.
 type Session interface {
-	// Login performs this model's login handshake (dossier §1.1) and
-	// establishes the cookie/token session every other method relies on.
+	// Login logs in. The other methods must log in by themselves when needed.
 	Login(ctx context.Context) error
-	// GetPage fetches path and returns the response body, mirroring
-	// Python's get_page. Implementations retry a dropped connection (never
-	// an HTTP error status) exactly twice -- see dossier §6.4 -- but that
-	// policy is a transport-implementation detail, not part of this
-	// interface's contract.
+	// GetPage fetches path and returns the body. It may repeat a request whose
+	// connection was dropped.
 	GetPage(ctx context.Context, path string) (string, error)
-	// PostForm submits data as a application/x-www-form-urlencoded POST to
-	// path and returns the response body. NEVER retried on a dropped
-	// connection (dossier §6.4): a write's connection dropping mid-flight
-	// does not prove the switch ignored it.
+	// PostForm posts data as application/x-www-form-urlencoded and returns the
+	// body. It must not repeat a request whose connection was dropped, because
+	// the switch may have applied it.
 	PostForm(ctx context.Context, path string, data map[string]string) (string, error)
-	// PostMultipart submits data plus file as a multipart/form-data POST to
-	// path (the SSL-certificate upload flow). NEVER retried, same rationale
-	// as PostForm.
+	// PostMultipart posts data and file as multipart/form-data and returns the
+	// body. It must not repeat the request.
 	PostMultipart(ctx context.Context, path string, data map[string]string, file MultipartFile) (string, error)
-	// PostXML submits body as a raw "application/xml; charset=utf-8" POST to
-	// path (the gs728tpp GOAHEAD_XML dialect's only write mechanism). NEVER
-	// retried, same rationale as PostForm.
+	// PostXML posts body as application/xml and returns the body of the answer.
+	// It must not repeat the request.
 	PostXML(ctx context.Context, path string, body string) (string, error)
 }
 
-// HTTPSysInfo is GS110EMX sysInfo.html / GS105PE switch_info.cgi's device
-// identity + management-IP config, mirroring Python types.HttpSysInfo
-// (source lines 190-201, dossier §5.2). GROUNDED in
-// testdata/http/gs110emx_sysinfo.html (a real capture) -- see
-// ParseSysInfo/ParseGS105PESysInfo.
-//
-// IPMode is inferred from the page's own DHCP-vs-static indicator (a
-// `<tr data-select-value="N">` on GS110EMX, a `<select id="dhcpMode">` on
-// GS105PE); see each parser's own doc comment. CAVEAT (GS110EMX only): only
-// the STATIC-IP branch was directly observed in the one real capture that
-// exists -- the DHCP branch is inferred from the same <select>'s option
-// ordering, not itself captured from a real DHCP-configured device. Treat it
-// as plausible-but-unverified even though this model's
-// HTTPModelSpec.ReadsVerified is true for its grounded surface overall.
+// HTTPSysInfo is the identity and management address on the system page of a
+// gs110emx ([ParseSysInfo]) or gs105pe ([ParseGS105PESysInfo]).
 type HTTPSysInfo struct {
-	ProductName     string
-	SwitchName      string
-	SerialNumber    string
-	MacAddress      string
+	// ProductName is the product name shown by the switch.
+	ProductName string
+	// SwitchName is the host name. It is empty on a switch that has not been
+	// named.
+	SwitchName string
+	// SerialNumber is the serial number.
+	SerialNumber string
+	// MacAddress is the base MAC address in the letter case of the page.
+	MacAddress string
+	// FirmwareVersion is the version of the running firmware.
 	FirmwareVersion string
-	IPMode          model.IPMode
-	IPAddress       string
-	SubnetMask      string
-	GatewayAddress  string
+	// IPMode is static or DHCP. On the gs110emx only a page showing a static
+	// address has been captured, so the DHCP value is inferred from the order
+	// of the options.
+	IPMode model.IPMode
+	// IPAddress is the management address.
+	IPAddress string
+	// SubnetMask is the dotted netmask of the management address.
+	SubnetMask string
+	// GatewayAddress is the default gateway.
+	GatewayAddress string
 }
 
-// XuiRow is one repeating row of a FASTPATH "XE"/Cheetah XUI list page,
-// mirroring Python types.XuiRow (source lines 118-144, dossier §5.3). These
-// pages (portsConfiguration.html, poeInterfaceConfiguration.html,
-// basicAddressTable.html ...) render every cell as a hidden input whose NAME
-// is "<unit>.<row0>.<count>.v_1_2_<column>" -- e.g. "1.35.52.v_1_2_6" is
-// column 6 of the 36th row of a 52-row table on unit 1. Prefix is that
-// "<unit>.<row0>.<count>." string, taken verbatim from the device (never
-// computed from the port number: the row order is the device's, and the
-// count is the rendered row count, not the model's port count -- the PoE
-// page of a 52-port switch has 48 rows).
-//
-// Checkbox is the row's own "gecb*" selector, whose name differs per
-// firmware ("1.0.52.gecb5" on gsm7252ps, "1.0.52.gecb10" on gsm7228ps,
-// "1.0.24.gecb_1_2" on the M4300s) -- so it is scraped, not constructed. nil
-// means the parser found no checkbox with this row's prefix.
+// XuiRow is one row of a table on a managed switch's page (see [XuiListPage]).
+// Every cell is an input named "<unit>.<row>.<count>.v_<a>_<b>_<c>", for
+// example "1.35.52.v_1_2_6" for column v_1_2_6 of the 36th of 52 rows on unit
+// 1.
 type XuiRow struct {
-	Prefix   string
+	// Prefix is the "<unit>.<row>.<count>." part of the names, copied from the
+	// page. It must not be worked out from a port number: the order and number
+	// of rows are the switch's own.
+	Prefix string
+	// Checkbox is the name of the input that selects this row, which differs
+	// between firmware versions. It is nil if the row has none.
 	Checkbox *string
-	Fields   map[string]string
+	// Fields maps the full input name, prefix included, to its value.
+	// [XuiRow.Field] looks up a bare column.
+	Fields map[string]string
 }
 
-// Field returns this row's value for column (e.g. "v_1_2_6"), mirroring
-// Python XuiRow.field: ok=false when the row does not render that column at
-// all (Python returns None), distinct from a rendered-but-empty value.
+// Field returns the value of column, for example "v_1_2_6". ok is false if the
+// row does not have that column, which is different from an empty value.
 func (r XuiRow) Field(column string) (string, bool) {
 	v, ok := r.Fields[r.Prefix+column]
 	return v, ok
 }
 
-// XuiListPage is one render of a FASTPATH XUI *list* page (a table of
-// XuiRow), mirroring Python types.XuiListPage (source lines 147-183, dossier
-// §5.3). Action is the <FORM ACTION=...> of the page's SECOND form -- the
-// write form ("<page>.html/a1"); the first ("/a0") is the applet/redirect
-// form and carries no data. Hidden is that form's trailing "redirection
-// elements" block (submit_flag/submit_target/err_flag/err_msg/
-// clazz_information), echoed back on every POST. Buttons maps the page's
-// button fields to their rendered labels ("v_2_1_2" -> "APPLY"); the
-// firmware's own xuiProcessButtonActions ENABLES the clicked button's hidden
-// input before submitting, so the POST carries it.
-//
-// Tokens is the form's page-level NON-DATA fields -- in practice the
-// per-page CSRFToken the AV-era M4300-16X firmware issues, carried into
-// every apply because that firmware answers 403 Forbidden to a POST that
-// drops it.
-//
-// Nav is the page's list-NAVIGATION block: the v_* fields the firmware
-// renders in its class=deftestme navigation rows above and below the table
-// (the "Go To Port" bar), which scope the list -- e.g. v_1_1_1="1"/
-// v_1_3_1="1" plus the interface-type filter v_1_1_2="^Physical$". They are
-// ENABLED hidden inputs, so a browser submits them on every apply -- and on
-// the GSM7252PS PoE page the firmware REQUIRES one of these to resolve the
-// row at all (see forms.go's XuiRowApplyForm).
-// Template is the page's blank "v_g_<table>_<tr>_<col>" TEMPLATE row, keyed
-// by its FULL field name, mirroring Python XuiListPage.template. This is
-// the row an ADD fills in: the firmware renders it with every value empty
-// inside display:none cells, and the page's Apply button writes the
-// row-status into it. Empty for a page that renders no template row --
-// which is most of them, and is why this is a separate field rather than
-// being folded into Rows: a one-row apply must never mention it (see
-// XuiRowApplyForm, which deliberately never reads this field).
+// XuiListPage is a table page of a managed switch (gsm7228ps, gsm7252ps, M4300)
+// with everything needed to post a change back. [ParseXUIListPage] makes one
+// and [XuiRowApplyForm] turns it into a request.
 type XuiListPage struct {
-	Action   string
-	Hidden   map[string]string
-	Buttons  map[string]string
-	Rows     []XuiRow
-	Tokens   map[string]string
-	Nav      map[string]string
+	// Action is the path to post the form to.
+	Action string
+	// Hidden holds the form's control fields: submit_flag, submit_target,
+	// err_flag, err_msg and clazz_information.
+	Hidden map[string]string
+	// Buttons maps the name of each button to its label, for example "v_2_1_2"
+	// to "APPLY". The label is sent as the value and differs between models.
+	Buttons map[string]string
+	// Rows holds the rows in page order. It is empty, not an error, for a table
+	// with no rows, such as the PoE page of an m4300-24x.
+	Rows []XuiRow
+	// Tokens holds the CSRFToken of the page, if there is one. Some M4300
+	// firmware answers 403 to a POST without it.
+	Tokens map[string]string
+	// Nav holds the fields of the navigation bars around the table, which say
+	// what part of the list the form is about. The gsm7252ps refuses a PoE
+	// change that leaves them out.
+	Nav map[string]string
+	// Template holds the blank row that the page uses to add an entry, keyed by
+	// full field name ("v_g_..."). It is empty on most pages, and is never sent
+	// when changing an existing row.
 	Template map[string]string
 }
 
-// RowFor returns the row whose column renders value (e.g. the ifName cell),
-// mirroring Python XuiListPage.row_for. ok=false if no row matches.
+// RowFor returns the first row whose column has the given value, for example
+// the interface name "1/0/7". ok is false if there is none.
 func (p XuiListPage) RowFor(column, value string) (XuiRow, bool) {
 	for _, r := range p.Rows {
 		if v, ok := r.Field(column); ok && v == value {
@@ -188,19 +159,19 @@ func (p XuiListPage) RowFor(column, value string) (XuiRow, bool) {
 	return XuiRow{}, false
 }
 
-// XuiFormPage is one render of a FASTPATH XUI *detail* page (flat
-// v_<a>_<b>_<c> fields, non-repeating), mirroring Python types.XuiFormPage
-// (source lines 186-201, dossier §5.3). Same second-form/Hidden/Buttons
-// shape as XuiListPage, but Fields is not row-repeating -- ipConfiguration.html
-// and the M4300's mgmtVlanIpv4Configuration.html are of this kind. Fields is
-// every named input the form rendered, verbatim, so a re-POST can echo the
-// device's own body (the M4300-16X refuses a POST that drops its per-page
-// CSRFToken, which lives in exactly this map).
+// XuiFormPage is a page of a managed switch with single fields instead of a
+// table, such as the management address page. [ParseXUIFormPage] makes one and
+// [XuiFormApplyForm] turns it into a request.
 type XuiFormPage struct {
-	Action  string
-	Hidden  map[string]string
+	// Action is the path to post the form to.
+	Action string
+	// Hidden holds the form's control fields, as in [XuiListPage].
+	Hidden map[string]string
+	// Buttons maps the name of each button to its label.
 	Buttons map[string]string
-	Fields  map[string]string
+	// Fields maps every other input the form would submit to its value,
+	// including a CSRFToken if there is one.
+	Fields map[string]string
 }
 
 // errHTTP wraps model.ErrHTTP with a formatted message -- the general

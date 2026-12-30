@@ -51,11 +51,9 @@ import (
 // xeCellRE mirrors Python parse._XE_CELL_RE.
 var xeCellRE = regexp.MustCompile(`(?i)NAME=(\d+(?:\.\d+)+)\.v_(\d+_\d+_\d+) VALUE="([^"]*)"`)
 
-// ParseXERows groups an XE page's cells into one map per row instance, in
-// first-seen (page) order, keyed by the column COORDINATE ("1_2_10"). Cells
-// with no instance prefix -- the blank "global"/template row and page-level
-// scalars like "Total MAC Addresses" -- are deliberately not rows and are
-// skipped. Mirrors Python parse.parse_xe_rows (source lines 871-884).
+// ParseXERows returns the table rows of a managed switch's page in page order.
+// Each row maps the column number, such as "1_2_10", to its text. Fields
+// outside a table row are left out. A page without rows gives an empty slice.
 func ParseXERows(htmlStr string) []map[string]string {
 	order := make([]string, 0)
 	rows := make(map[string]map[string]string)
@@ -115,13 +113,9 @@ const (
 	xePortIfindex    = "1_2_13"
 )
 
-// ParseXEPortStatus parses GSM7252PS (and, unchanged, S3300) portsConfiguration.html
-// -> per-port status. Ifindex (column 13) is the port number, matching the
-// SNMP backend's ifIndex keying. Speed comes from Physical Status (column 9,
-// the NEGOTIATED result), NOT Physical Mode (column 8, the CONFIGURED mode,
-// reads "Auto" on an auto-negotiating port). Mirrors Python
-// parse.parse_xe_port_status (source lines 919-959). GROUNDED in
-// gsm7252ps_portsConfiguration.html and gsm7228ps_portsConfiguration.html.
+// ParseXEPortStatus parses the gsm7252ps or gsm7228ps port page
+// (portsConfiguration.html). Port is the interface index, as over SNMP.
+// SpeedMbps is the negotiated speed, or nil on a port that is down.
 func ParseXEPortStatus(htmlStr string) ([]model.PortStatus, error) {
 	var rows []map[string]string
 	for _, r := range ParseXERows(htmlStr) {
@@ -176,12 +170,9 @@ const (
 	xeStatsTxErrs = "1_1_6"
 )
 
-// ParseXEStats parses GSM7252PS/S3300 portStatistics.html -> per-port PACKET
-// counters. This page carries no octet column, so RxBytes/TxBytes are
-// honestly nil. The Interface column is required (not just used): the LLDP
-// page reuses the same 1_1_* coordinate space, so requiring it keeps a
-// wrong page from parsing into plausible garbage. Mirrors Python
-// parse.parse_xe_stats (source lines 978-1020).
+// ParseXEStats parses the gsm7252ps or gsm7228ps counter page
+// (portStatistics.html). The page counts packets, so RxBytes and TxBytes are
+// nil. Interfaces that are not physical ports are left out.
 func ParseXEStats(htmlStr string) ([]model.PortStats, error) {
 	var rows []map[string]string
 	for _, r := range ParseXERows(htmlStr) {
@@ -222,11 +213,9 @@ const (
 	xePvidConfigured = "1_2_4"
 )
 
-// ParseXEPVIDs parses GSM7252PS/S3300 portPvidConfiguration.html -> (port,
-// pvid) pairs. Uses the CONFIGURED PVID column (4), not Current (9): on the
-// real capture the two disagree on trunk-member ports, and SNMP's
-// dot1qPvid matches the CONFIGURED column. Mirrors Python
-// parse.parse_xe_pvids (source lines 1031-1057).
+// ParseXEPVIDs parses the gsm7252ps or gsm7228ps PVID page
+// (portPvidConfiguration.html). It returns the configured PVID, which is what
+// SNMP reports, and not the one in the page's "current" column.
 func ParseXEPVIDs(htmlStr string) ([]model.Pvid, error) {
 	out := make([]model.Pvid, 0)
 	for _, r := range ParseXERows(htmlStr) {
@@ -325,20 +314,16 @@ func xeVlanRows(htmlStr string, expand func(string) []int) ([]model.VLANInfo, er
 	return out, nil
 }
 
-// ParseXEVlans parses GSM7252PS vlanStatus.html -> VLANs with their egress
-// member ports, using the FASTPATH "1/0/N" egress-list syntax
-// (expandPortList). Mirrors Python parse.parse_xe_vlans (source lines
-// 1128-1135).
+// ParseXEVlans parses the gsm7252ps VLAN page (vlanStatus.html). It fills
+// MemberPorts with physical ports only. The page does not say which are tagged,
+// so TaggedPorts and UntaggedPorts are empty; [ParseFastpathMembership] has
+// them.
 func ParseXEVlans(htmlStr string) ([]model.VLANInfo, error) {
 	return xeVlanRows(htmlStr, expandPortList)
 }
 
-// ParseS3300Vlans parses gsm7228ps vlanStatus.html -> VLANs with their
-// egress member ports. The page shape is the sibling gsm7252ps XE page
-// exactly, but the Member Ports cell uses the Smart firmware's
-// "1/gN"/"1/xgN" ifNames (expandS3300PortList) instead of "1/0/N" --
-// expandPortList would read them as empty. Mirrors Python
-// parse.parse_s3300_vlans (source lines 1138-1148).
+// ParseS3300Vlans is [ParseXEVlans] for the gsm7228ps, which names its ports
+// "1/g7" and "1/xg49".
 func ParseS3300Vlans(htmlStr string) ([]model.VLANInfo, error) {
 	return xeVlanRows(htmlStr, expandS3300PortList)
 }
@@ -361,13 +346,10 @@ func macTextFullMatch(s string) bool {
 	return m != "" && m == s
 }
 
-// ParseXEMacs parses GSM7252PS basicAddressTable.html -> the MAC/FDB table.
-// Physical ports on this firmware are ONLY <unit>/0/<port> (slot MUST be
-// "0"); "lag N" and any other slot (a service/CPU interface -- e.g. the
-// switch's own base MAC, learned on 0/5/1) are SKIPPED. Refuses a
-// paginated (truncated) page the same way parse_m4300_macs does. Mirrors
-// Python parse.parse_xe_macs (source lines 1163-1209). GROUNDED in
-// gsm7252ps_basicAddressTable.html.
+// ParseXEMacs parses the gsm7252ps MAC address table (basicAddressTable.html).
+// Entries not learned on a physical port are left out, which includes the
+// switch's own address. A table that continues on further pages is an error, as
+// in [ParseM4300Macs].
 func ParseXEMacs(htmlStr string) ([]model.MacEntry, error) {
 	var rows []map[string]string
 	for _, r := range ParseXERows(htmlStr) {
@@ -433,14 +415,8 @@ const (
 	s3300MacPort = "1_2_4"
 )
 
-// ParseS3300Macs parses gsm7228ps basicAddressTable.html -> the MAC/FDB
-// table. Same XE grid as gsm7252ps but with the columns SHIFTED (see above)
-// and port names in the Smart firmware's "1/gN"/"1/xgN" form. The switch's
-// own base MAC is learned on the CPU interface (rendered "c1", status
-// "Management"), which xePortFromIface does not resolve to a physical
-// port -- skipped, the same base-MAC omission ParseXEMacs makes. Mirrors
-// Python parse.parse_s3300_macs (source lines 1223-1268). GROUNDED in
-// gsm7228ps_basicAddressTable.html.
+// ParseS3300Macs is [ParseXEMacs] for the gsm7228ps, whose table has different
+// columns and port names.
 func ParseS3300Macs(htmlStr string) ([]model.MacEntry, error) {
 	var rows []map[string]string
 	for _, r := range ParseXERows(htmlStr) {
@@ -479,11 +455,8 @@ func ParseS3300Macs(htmlStr string) ([]model.MacEntry, error) {
 
 var s3300BaseMacRE = regexp.MustCompile(`Base MAC Address</td>\s*<td[^>]*>\s*([0-9A-Fa-f:]{17})`)
 
-// ParseS3300Mgmt parses gsm7228ps sysInfo.html -> base MAC ONLY (no IPv4
-// address). This page carries only the switch's "Base MAC Address"; the
-// real IPv4 management address is on /ipConfiguration.html instead, read
-// via the shared ParseXUIMgmtIP. Mirrors Python parse.parse_s3300_mgmt
-// (source lines 1271-1295). GROUNDED in gsm7228ps_sysInfo.html.
+// ParseS3300Mgmt parses the gsm7228ps system page (sysInfo.html). Only BaseMac
+// is filled; [ParseXUIMgmtIP] reads the page with the address.
 func ParseS3300Mgmt(htmlStr string) (model.MgmtIPConfig, error) {
 	m := s3300BaseMacRE.FindStringSubmatch(htmlStr)
 	if m == nil {
@@ -533,13 +506,10 @@ func poePowerToMw(text string) (int, bool) {
 
 var poePowerRE = regexp.MustCompile(`-?\d+(?:\.\d+)?`)
 
-// ParseXEPoE parses poeInterfaceConfiguration.html -> per-port PoE status,
-// shared unchanged by gsm7252ps, gsm7228ps and both M4300 SKUs. PowerMw is
-// normalised to milliwatts by poePowerToMw so it matches the SNMP vendor mW
-// OID; the Status column's text is matched against the shared detectText
-// vocabulary ("Other Fault" -> Fault, where SNMP's own detect map has no
-// code and honestly reports Unknown). Mirrors Python parse.parse_xe_poe
-// (source lines 1313-1353).
+// ParseXEPoE parses the PoE page (poeInterfaceConfiguration.html) of a
+// gsm7252ps, gsm7228ps or m4300-16x. PowerMw is in milliwatts for all of them,
+// although the m4300-16x page shows watts under a heading that says mW. A state
+// that is not known becomes [model.PoEDetectUnknown].
 func ParseXEPoE(htmlStr string) ([]model.PoEStatus, error) {
 	var rows []map[string]string
 	for _, r := range ParseXERows(htmlStr) {
@@ -610,13 +580,9 @@ const (
 	xeLLDPPortID     = "1_1_9"
 )
 
-// ParseXELLDP parses lldpRemoteInventory.html -> LLDP neighbours.
-// RemotePortDesc is honestly nil for every neighbour: this page has no such
-// column (SNMP's lldpRemPortDesc is the source). An LLDP table with no rows
-// is LEGITIMATELY empty, so this returns an empty (not nil) slice rather
-// than erroring -- but a page that is not this page at all (no local-
-// interface cells AND no "lldp" substring anywhere) still errors. Mirrors
-// Python parse.parse_xe_lldp (source lines 1369-1402).
+// ParseXELLDP parses the LLDP neighbour page (lldpRemoteInventory.html) of any
+// of the four managed models. RemotePortDesc is always nil, because the page
+// does not show it. Having no neighbours is not an error.
 func ParseXELLDP(htmlStr string) ([]model.LLDPNeighbor, error) {
 	rows := ParseXERows(htmlStr)
 	var neighbours []map[string]string
@@ -677,11 +643,9 @@ func xeText(cellHTML string) string {
 	return strings.TrimSpace(unescapeHTML(tagRE.ReplaceAllString(cellHTML, "")))
 }
 
-// ParseXELabelledValues parses sysInfo.html -> {label: first value cell} for
-// every bold-labelled row (identity, mgmt IP, and the first UNIT column of
-// the status tables). Returns an empty map for a page with none -- the
-// caller decides whether that is fatal. Mirrors Python
-// parse.parse_xe_labelled_values (source lines 1436-1450).
+// ParseXELabelledValues returns the labelled values on a gsm7252ps system page
+// (sysInfo.html) by label. Where a label has a value for each unit, the first
+// is returned. A page without labels gives an empty map.
 func ParseXELabelledValues(htmlStr string) map[string]string {
 	out := make(map[string]string)
 	for _, m := range xeLabelRowRE.FindAllStringSubmatch(htmlStr, -1) {
@@ -784,15 +748,11 @@ func xeStateSensors(section, kind string, only map[string]bool) []model.Sensor {
 	return out
 }
 
-// ParseXESensors parses gsm7252ps sysInfo.html -> box sensors. Three
-// blocks: Temperature Status (real numeric readings; "N/A" is absent, not
-// zero, and skipped), FAN Status ("OK"/"NA" per fan, reported as
-// unit="state" health flags, never RPM) and Device Status (only the RPS and
-// Power Module rows, as kind="power" state flags -- the firmware/serial
-// rows in that same table are identity, not sensors). Returns an empty
-// slice for a page with none of those tables. Mirrors Python
-// parse.parse_xe_sensors (source lines 1529-1565). GROUNDED in
-// gsm7252ps_sysInfo.html.
+// ParseXESensors returns the sensors on a gsm7252ps system page (sysInfo.html):
+// temperatures in degrees Celsius, and fans and power supplies with the unit
+// "state", 1 for healthy and 0 for any other reported state. Sensors shown as
+// not available are left out. On a stack, names from the second unit on end in
+// "unit N". A page without sensors gives an empty slice.
 func ParseXESensors(htmlStr string) []model.Sensor {
 	out := make([]model.Sensor, 0)
 	for _, row := range xeStatusRows(xeSysinfoSection(htmlStr, "Temperature Status")) {
@@ -818,12 +778,10 @@ func ParseXESensors(htmlStr string) []model.Sensor {
 
 var xeMgmtIfaceRE = regexp.MustCompile(`^\s*([0-9.]+)\s*/\s*([0-9.]+)`)
 
-// ParseXEMgmtIP parses gsm7252ps sysInfo.html -> management IP + base MAC.
-// "IPv4 Network Interface" renders as addr/netmask inside a link to
-// ipConfiguration.html; "System MAC Address" is a plain labelled cell. The
-// page reports neither a gateway nor a DHCP/static indicator, so those stay
-// nil/Unknown rather than guessed. Mirrors Python parse.parse_xe_mgmt_ip
-// (source lines 1568-1597). GROUNDED in gsm7252ps_sysInfo.html.
+// ParseXEMgmtIP parses the gsm7252ps system page (sysInfo.html) for the base
+// MAC address, the management address and the netmask. Mode is
+// [model.IPModeUnknown] and Gateway nil, because the page has neither.
+// [ParseXUIMgmtIP] reads the page that does.
 func ParseXEMgmtIP(htmlStr string) (model.MgmtIPConfig, error) {
 	fields := ParseXELabelledValues(htmlStr)
 	var addr, netmask *string
@@ -856,38 +814,40 @@ func ParseXEMgmtIP(htmlStr string) (model.MgmtIPConfig, error) {
 // ALL FOUR managed models (gsm7252ps, gsm7228ps, m4300-24x, m4300-16x).
 // ---------------------------------------------------------------------------
 
-// FastpathMembership is one VLAN's membership as read off
-// switching/dot1q/vlan_port_cfg.html, mirroring Python types.
-// FastpathMembership (dossier D-HTTP-P §5.3). TaggedPorts/UntaggedPorts are
-// the CURRENT (operational) egress view (from hiddenTagged/hiddenUnTagged);
-// Configured is the CONFIGURED participation the write form actually
-// submits (from hiddenMem + the port grid). The two views can legitimately
-// DISAGREE on real hardware (e.g. gsm7252ps VLAN 1 ports 50/51 are
-// Current: Exclude / Configured: Include) -- reads report the current
-// view, writes set+verify the configured view.
+// FastpathMembership is the membership of one VLAN on a managed switch, from
+// [ParseFastpathMembership] or [Reader.ReadFastpathMembership].
+//
+// The page has two views, and they can differ. TaggedPorts and UntaggedPorts
+// are the current state. Configured is the configuration, which is what a write
+// changes. On one gsm7252ps, ports 50 and 51 were configured into VLAN 1 but
+// currently excluded from it.
 type FastpathMembership struct {
-	VlanID        *int
-	VlanIDs       []int
-	Name          *string
-	VlanType      *string
-	TaggedPorts   []int
+	// VlanID is the VLAN the page shows, or nil if none is selected.
+	VlanID *int
+	// VlanIDs lists every VLAN the page offers, in ascending order.
+	VlanIDs []int
+	// Name is the name of the VLAN, or nil if it has none.
+	Name *string
+	// VlanType is the type of the VLAN in the switch's own words, or nil.
+	VlanType *string
+	// TaggedPorts lists the physical ports that are currently tagged members.
+	TaggedPorts []int
+	// UntaggedPorts lists the physical ports that are currently untagged
+	// members.
 	UntaggedPorts []int
-	// HiddenMem is the raw hiddenMem field verbatim (a comma-separated wire
-	// code list, one entry per grid slot).
+	// HiddenMem is the configured membership as the form sends it: codes
+	// separated by commas, 1 tagged, 2 untagged, 3 excluded. Plus switches use
+	// 1 and 2 the other way round.
 	HiddenMem string
-	// PortSlots maps a physical port -> its 0-based slot in HiddenMem's
-	// comma list, read off the page's own grid -- NEVER computed as
-	// port-1: the grid interleaves LAG pseudo-interfaces and the two
-	// firmware generations index differently.
+	// PortSlots maps a physical port to its position in HiddenMem, counted from
+	// 0. It is read from the page, because LAGs have positions too and the
+	// order depends on the firmware.
 	PortSlots map[int]int
-	// Configured maps a physical port -> its CONFIGURED VlanMode (decoded
-	// from HiddenMem at that port's slot, cross-checked against the grid's
-	// own rendered state -- see ParseFastpathMembership).
+	// Configured maps a physical port to its configured mode.
 	Configured map[int]model.VlanMode
-	// Fields carries every rendered form field verbatim (including the
-	// M4300-16X's per-page CSRFToken), for byte-faithful re-POSTing.
+	// Fields holds every field of the form, for posting it back.
 	Fields map[string]string
-	// Action is the page's own vlan_port_cfg_rw.html POST target.
+	// Action is the path the page posts its form to.
 	Action string
 }
 
@@ -1169,11 +1129,9 @@ var (
 	fastpathErrMsgRE  = regexp.MustCompile(`(?i)name="err_msg"[^>]*value="([^"]*)"`)
 )
 
-// ParseFastpathErr scrapes every FASTPATH write-form page's own error
-// banner: err_flag/err_msg hidden fields, checked by the page's own JS
-// check_error(). The page still returns HTTP 200 on a refused write --
-// this scrape is the ONLY signal. ok=false means the page reports success.
-// Mirrors Python parse.parse_fastpath_err (source lines 1931-1946).
+// ParseFastpathErr returns the error message on a managed switch's page after a
+// write. ok is false if the page reports no error. The status of such a page is
+// 200 either way, so this is the only sign of a refusal.
 func ParseFastpathErr(htmlStr string) (string, bool) {
 	flag := fastpathErrFlagRE.FindStringSubmatch(htmlStr)
 	if flag == nil {
@@ -1194,13 +1152,9 @@ func ParseFastpathErr(htmlStr string) (string, bool) {
 	return fmt.Sprintf("err_flag=%s with no err_msg", flag[1]), true
 }
 
-// ParseFastpathMembership parses FASTPATH
-// switching/dot1q/vlan_port_cfg.html -> one VLAN's membership. Errors if
-// the page is not this page (no _rw.html form, no hiddenMem, no port grid)
-// or if it carries a wire code / grid state this parser does not know --
-// never a silently partial result. Mirrors Python
-// parse.parse_fastpath_membership (source lines 1949-2012). Shared by all
-// four managed models.
+// ParseFastpathMembership parses the VLAN membership page (vlan_port_cfg.html)
+// of any of the four managed models. The page states each port's configuration
+// twice, and a disagreement between the two is an error.
 func ParseFastpathMembership(htmlStr string) (FastpathMembership, error) {
 	loc := fastpathMemActionRE.FindStringSubmatchIndex(htmlStr)
 	if loc == nil {
@@ -1271,11 +1225,9 @@ func ParseFastpathMembership(htmlStr string) (FastpathMembership, error) {
 	}, nil
 }
 
-// FastpathHiddenMemWith mirrors Python parse.fastpath_hidden_mem_with:
-// page.HiddenMem with just port's code replaced by mode. Every other slot
-// -- including LAG pseudo-interfaces the library does not model -- is
-// preserved VERBATIM, so an apply cannot silently rewrite an interface the
-// caller never mentioned. Errors if the page never rendered port.
+// FastpathHiddenMemWith returns page.HiddenMem with the code of port changed to
+// mode and everything else, LAGs included, left alone. It returns an error
+// wrapping [model.ErrHTTPUnexpectedPage] if the page does not show port.
 func FastpathHiddenMemWith(page FastpathMembership, port int, mode model.VlanMode) (string, error) {
 	slot, ok := page.PortSlots[port]
 	if !ok {
@@ -1454,20 +1406,10 @@ func xuiButtons(htmlStr string) map[string]string {
 	return out
 }
 
-// ParseXUIListPage parses a FASTPATH XUI table page -> its write form + one
-// XuiRow per row, mirroring Python parse.parse_xui_list_page (source lines
-// 2178-2233, dossier §2.8). page names the page in any returned error
-// ("" defaults to "XUI list page").
-//
-// Raises (returns an error wrapping model.ErrHTTPUnexpectedPage) only when
-// the write form is missing. An EMPTY row slice is NOT an error and is not
-// swallowed either -- it is a real, meaningful answer the caller
-// interprets: the M4300-24X genuinely has no PoE, and its
-// /v1/poeInterfaceConfiguration.html proves it with an HTTP 200 of 28152
-// bytes carrying the correct <TITLE>NETGEAR -  PoE Port Configuration</TITLE>,
-// the full button set and ZERO <TR p="..."> rows (live 2026-07-30 on
-// 10.1.5.13). A 404 would have been a missing page; this is a present page
-// with no PSE ports.
+// ParseXUIListPage parses a table page of a managed switch into a form that can
+// be posted back with [XuiRowApplyForm]. page is a name for use in error
+// messages and may be empty. A table without rows is not an error: the
+// m4300-24x has a PoE page with none.
 func ParseXUIListPage(htmlStr, page string) (XuiListPage, error) {
 	if page == "" {
 		page = "XUI list page"
@@ -1540,10 +1482,9 @@ func ParseXUIListPage(htmlStr, page string) (XuiListPage, error) {
 	}, nil
 }
 
-// ParseXUIFormPage parses a FASTPATH XUI detail page -> its write form's
-// flat field map, mirroring Python parse.parse_xui_form_page (source lines
-// 2236-2246, dossier §2.8). page names the page in any returned error ("" =
-// "XUI page").
+// ParseXUIFormPage parses a page of a managed switch that has single fields
+// into a form that can be posted back with [XuiFormApplyForm]. page is a name
+// for use in error messages and may be empty.
 func ParseXUIFormPage(htmlStr, page string) (XuiFormPage, error) {
 	if page == "" {
 		page = "XUI page"
@@ -1581,16 +1522,12 @@ var xuiIPMode = map[string]model.IPMode{
 	"bootp":   model.IPModeDHCP,
 }
 
-// ParseXUIMgmtIP parses a FASTPATH XUI management-IP page (gsm7228ps/
-// gsm7252ps's ipConfiguration.html, both M4300 SKUs'
-// mgmtVlanIpv4Configuration.html) -> model.MgmtIPConfig (without base MAC).
-// Field names are passed in rather than assumed: the two Cheetah families
-// put the same four values under different names, and one of those names
-// means different things on two switches of the SAME family (see
-// endpoints.go's XuiMgmtIPFields). BaseMac is always nil here -- neither
-// family's mgmt page carries the switch's base MAC; the caller (Task 6's
-// Reader) merges it in from the sysinfo page separately. Mirrors Python
-// parse.parse_xui_mgmt_ip (source lines 2266-2305).
+// ParseXUIMgmtIP parses the management address page of a managed switch. The
+// four field names come from [XuiMgmtIPFields]. page is a name for use in error
+// messages and may be empty.
+//
+// Mode is static or DHCP (BOOTP counts as DHCP), or [model.IPModeUnknown] for
+// any other value. BaseMac is always nil, because it is on the system page.
 func ParseXUIMgmtIP(htmlStr string, addressField, netmaskField, gatewayField, modeField, page string) (model.MgmtIPConfig, error) {
 	if page == "" {
 		page = "XUI management-IP page"
@@ -1727,16 +1664,11 @@ const (
 	xuiUserAccessModeCoord = "1_1_5" // "Access Mode" -> Super User / Read Only
 )
 
-// ParseXUIUsers parses userManagement.html into the switch's local login
-// accounts, mirroring Python parse_xui_users (parse.py:1780-1804) EXACTLY.
-// Returns an error wrapping model.ErrHTTPUnexpectedPage if the page carries
-// NO user rows: a switch always has at least the account this very request
-// authenticated as, so an empty list means the fetch landed somewhere else --
-// "this switch has no accounts" is not an answer any device would give. The
-// password columns (1_1_3/1_1_4) are deliberately never read: gsm7252ps
-// renders them as a literal "********" and the M4300 as empty, so neither
-// carries a secret -- nor anything useful -- which is also why
-// model.SwitchUser has no password field.
+// ParseXUIUsers parses the login accounts page (userManagement.html) of a
+// gsm7252ps or M4300. AccessMode is the page's own wording, such as "Super
+// User", which can differ from what the CLI says. Passwords are not read. A
+// page without accounts is an error, because the client itself logged in with
+// one.
 func ParseXUIUsers(htmlStr string) ([]model.SwitchUser, error) {
 	var users []model.SwitchUser
 	for _, row := range ParseXERows(htmlStr) {
@@ -1764,8 +1696,8 @@ func ParseXUIUsers(htmlStr string) ([]model.SwitchUser, error) {
 // The four management-service pages (http / https / ssh / telnet)
 // ---------------------------------------------------------------------------
 
-// ServiceNames is the order GetServices reports in, mirroring Python
-// SERVICE_NAMES (parse.py:1728).
+// ServiceNames lists the services in the order [Reader.GetServices] returns
+// them. Treat it as read-only.
 var ServiceNames = []string{"http", "https", "ssh", "telnet"}
 
 // serviceFields is where one service's admin state and port live, in EITHER
@@ -1809,14 +1741,10 @@ var serviceFieldsTable = map[string]serviceFields{
 	"telnet": {XUIAdmin: "2_5_1", XUIPort: "", Radio: "", FormPort: ""},
 }
 
-// ParseServicePage parses one service's config page into its
-// model.ServiceStatus, mirroring Python parse_service_page (parse.py:
-// 1731-1758) EXACTLY: tries the XUI coordinate first, then the plain-form
-// radio group. Returns an error wrapping model.ErrHTTPUnexpectedPage when
-// NEITHER is present rather than reporting the service as disabled -- a page
-// that does not carry the control (the S3300's httpConfiguration.html
-// genuinely does not) says nothing about whether the service is running,
-// and a login redirect says nothing either.
+// ParseServicePage parses the page of one management service of a gsm7252ps or
+// M4300. service is one of [ServiceNames]. Port is nil if the page shows none.
+// A page without the on/off setting is an error; it is not reported as a
+// disabled service.
 func ParseServicePage(htmlStr, service string) (model.ServiceStatus, error) {
 	fields := serviceFieldsTable[service]
 	scalars := parseXEScalars(htmlStr)
@@ -1873,22 +1801,15 @@ func ParseServicePage(htmlStr, service string) (model.ServiceStatus, error) {
 const (
 	xuiSyslogAdminStatus = "1_1_1" // "Admin Status"    -> Enable/Disable
 	xuiSyslogLocalPort   = "1_2_1" // "Local UDP Port"   -> 514
-	// xuiSyslogHostAddress/Port/Severity are public because the (unbuilt)
-	// writer would address the same cells. The column map is the page's own
-	// xeData, read off the served M4300 page 2026-08-05 -- note the
-	// field-name HTML comments TRAIL their cell, so reading them as leading
-	// labels shifts every column by one:
-	//   2_1_1 Host Address (string)      2_1_5 row-status, WRITE-ONLY, hidden
-	//   2_1_2 Status, row-status, READ-ONLY  2_1_6 Host Index (uint, hidden)
-	//   2_1_3 Port (uint)                 2_1_7 IP Address Type (enum)
-	//   2_1_4 Severity Filter (enum)
+	// XUISyslogHostAddress is the column of the collector's address in the
+	// table of a syslog page, for the rows of [ParseXERows]. The constants
+	// XUISyslogHostPort, XUISyslogHostSeverity and XUISyslogHostIndex are the
+	// columns of its port, severity and table index.
 	XUISyslogHostAddress  = "2_1_1"
 	xuiSyslogHostStatus   = "2_1_2"
 	XUISyslogHostPort     = "2_1_3"
 	XUISyslogHostSeverity = "2_1_4"
-	// XUISyslogHostIndex is the host row's OWN table index (hidden), the
-	// handle a row-status write addresses. Public for the same reason as
-	// XUISyslogHostAddress above.
+	// XUISyslogHostIndex is the column of the switch's own index for the row.
 	XUISyslogHostIndex = "2_1_6"
 	// xuiSyslogHostAddressCol is XUISyslogHostAddress in the "v_"-prefixed
 	// bare-column form XuiListPage.RowFor/XuiRow.Field expect (they key off
@@ -1909,19 +1830,10 @@ const (
 	xuiSyslogDeleteButton = "v_4_3_1"
 )
 
-// ParseXUISyslog parses syslogConfiguration.html into model.SyslogConfig,
-// mirroring Python parse_xui_syslog (parse.py:1848-1894) EXACTLY.
-//
-// The collector rows are ordinary XUI table rows, so ParseXERows groups
-// them; the admin status and local port are page-level scalars, read by
-// coordinate above. A row whose address is absent is skipped rather than
-// defaulted -- the blank g_2_1_* template row carries no instance prefix
-// and never reaches here in the first place.
-//
-// Returns an error wrapping model.ErrHTTPUnexpectedPage if the admin-status
-// scalar is missing: that is the one field every version of this page has,
-// so its absence means the fetch landed somewhere else (a login redirect, a
-// 404 body) and an enabled=false answer would be a fabrication.
+// ParseXUISyslog parses the remote logging page (syslogConfiguration.html) of
+// any of the four managed models. LocalPort and the port of a collector are 0
+// if the page does not show them. A severity word that [model.SyslogSeverity]
+// does not know returns that function's error.
 func ParseXUISyslog(htmlStr string) (model.SyslogConfig, error) {
 	scalars := parseXEScalars(htmlStr)
 	admin, ok := scalars[xuiSyslogAdminStatus]

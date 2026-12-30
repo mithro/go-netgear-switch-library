@@ -7,11 +7,8 @@ import (
 	"unicode/utf8"
 )
 
-// Event is one entry of the switch's own event log (link up/down, PoE,
-// spanning tree), mirroring Python models.Event.
-//
-// It is distinct from the remote-logging configuration (SyslogConfig): this
-// is what the switch itself remembers, not where it sends its log.
+// Event is one entry of the switch's own event log, such as a link going up or
+// down, a PoE change or a spanning-tree change.
 type Event struct {
 	// Message is the event text exactly as the switch holds it, for example
 	// "Link Down: 1/0/12". Trailing and inner padding is the firmware's own
@@ -28,14 +25,15 @@ type Event struct {
 	AgeSeconds *int64 `json:"age_seconds"`
 }
 
-// EventLog is the switch's event log, newest event first, mirroring Python
-// models.EventLog. Events of the same second also come newest first.
+// EventLog is the log the switch keeps in memory, newest event first. It is not
+// the remote logging configuration; that is [SyslogConfig].
 type EventLog struct {
 	// Total counts every event logged since the switch started, read before
 	// the table was walked. It exceeds len(Events) once the 256-entry table
 	// has wrapped.
 	Total int64 `json:"total"`
-	// Events is never nil, so that an empty log encodes as [] in JSON.
+	// Events holds the entries, newest first. It is never nil, so an empty log
+	// encodes as [] in JSON.
 	Events []Event `json:"events"`
 }
 

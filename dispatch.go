@@ -31,70 +31,48 @@ import (
 	"github.com/mithro/go-netgear-switch-library/model"
 )
 
-// BackendReader is the read-op surface dispatch calls, mirroring the union
-// Python's _AnyReader spans (SnmpReader | NsdpReader | HttpReader |
-// CliReader): every registered backend's reader must implement all twelve
-// methods, and an op it cannot serve returns an error wrapping
-// model.ErrUnsupportedCapability rather than a panic or a fabricated zero
-// value. snmp.Reader (see snmp/reader.go) already satisfies this interface
-// verbatim -- no adapter shim is needed for the SNMP backend.
-//
-// GetUsers/GetServices were added after the original nine (slice
-// "GetUsers + GetServices reads"): mirroring Python sync_api.py's
-// get_users/get_services, both are served over the FASTPATH CLI and the
-// managed-model web UI only -- SNMP and NSDP refuse both BY NAME (see
-// snmp/reader.go and nsdp/reader.go), never fabricating an empty list.
-//
-// GetHostname was added next (slice "GetHostname + SetHostname"): mirroring
-// Python sync_api.py's get_hostname, every backend can answer it, but from a
-// different place -- SNMP's standard sysName scalar, NSDP's HOSTNAME tag
-// (0x0003), the CLI's `show hosts`, and the web UI's device-identity page on
-// the dialects whose page carries the field (GS110EMX, GS105PE, and the
-// GS728TPP's GoAhead DeviceBasicInfo/deviceName section); every other web-UI
-// dialect refuses by name rather than fabricating "".
-//
-// GetSyslog was added next (slice "GetSyslog read + SetSyslogEnabled"):
-// mirroring Python sync_api.py's get_syslog, served over SNMP (the vendor
-// `.14` logging subtree) and the FASTPATH CLI (`show logging` + `show
-// logging hosts`), which agree field-for-field on live hardware. gs728tpp is
-// refused over SNMP by name (no Netgear vendor OID subtree, so the logging
-// columns are unreadable) and NSDP is refused entirely (an exhaustive live
-// tag sweep found no logging surface); the managed-model web UI serves it
-// from the syslog configuration page, every other web-UI dialect refusing by
-// name.
+// BackendReader is what a backend implements to serve the read methods of a
+// [Switch]. A method the backend cannot serve returns an error wrapping
+// [ErrUnsupportedCapability]. Only code that adds a backend with
+// [RegisterBackend] needs it.
 type BackendReader interface {
+	// GetPorts serves [Switch.GetPorts].
 	GetPorts(ctx context.Context) ([]model.PortStatus, error)
+	// GetStats serves [Switch.GetStats].
 	GetStats(ctx context.Context) ([]model.PortStats, error)
+	// GetVLANs serves [Switch.GetVLANs].
 	GetVLANs(ctx context.Context) ([]model.VLANInfo, error)
+	// GetPVIDs serves [Switch.GetPVIDs].
 	GetPVIDs(ctx context.Context) ([]model.Pvid, error)
+	// GetLLDP serves [Switch.GetLLDP].
 	GetLLDP(ctx context.Context) ([]model.LLDPNeighbor, error)
+	// GetMACs serves [Switch.GetMACs].
 	GetMACs(ctx context.Context) ([]model.MacEntry, error)
+	// GetPoE serves [Switch.GetPoE].
 	GetPoE(ctx context.Context) ([]model.PoEStatus, error)
+	// GetSensors serves [Switch.GetSensors].
 	GetSensors(ctx context.Context) ([]model.Sensor, error)
+	// GetMgmtIP serves [Switch.GetMgmtIP].
 	GetMgmtIP(ctx context.Context) (model.MgmtIPConfig, error)
+	// GetUsers serves [Switch.GetUsers].
 	GetUsers(ctx context.Context) ([]model.SwitchUser, error)
+	// GetServices serves [Switch.GetServices].
 	GetServices(ctx context.Context) ([]model.ServiceStatus, error)
+	// GetHostname serves [Switch.GetHostname].
 	GetHostname(ctx context.Context) (string, error)
+	// GetSyslog serves [Switch.GetSyslog].
 	GetSyslog(ctx context.Context) (model.SyslogConfig, error)
+	// GetEventLog serves [Switch.GetEventLog].
 	GetEventLog(ctx context.Context) (model.EventLog, error)
 }
 
-// BackendBuilder constructs the BackendReader for one backend, given the
-// Switch requesting it -- so the builder can read whatever per-backend
-// credential/injection field the Switch already holds (an injected
-// snmp.Client, the SNMP read community, etc.) without this package needing
-// a separate options-bag type per backend. A builder that cannot serve the
-// model at all (e.g. the model has no SNMP backend) returns an error
-// wrapping model.ErrUnsupportedCapability; readVia treats that exactly like
-// an unregistered backend (see readerFor below).
+// BackendBuilder makes the [BackendReader] of one backend for sw. It is called
+// on first use and the result is kept for the life of the Switch.
 //
-// WARNING: readerFor holds s.mu for the entire duration of a builder call
-// (see below). A BackendBuilder MUST NOT call back into any Switch method
-// that itself acquires s.mu -- directly or transitively -- or it will
-// deadlock (sync.Mutex is not reentrant). In practice this means a builder
-// may freely READ a Switch's already-resolved fields (host, model, injected
-// client, community, etc.) but must never call s.readerFor/readVia or any
-// public read method on the same *Switch it was handed.
+// It runs while sw is locked. It must not do network I/O, and must not call a
+// method of sw that reads or writes the switch, which would deadlock. If it
+// cannot serve the model it returns an error wrapping
+// [ErrUnsupportedCapability].
 type BackendBuilder func(sw *Switch) (BackendReader, error)
 
 // backendPreference is the fixed backend RESOLUTION order, mirroring
@@ -131,31 +109,10 @@ var (
 	backendRegistry   = map[model.Backend]BackendBuilder{}
 )
 
-// RegisterBackend installs build as the reader constructor for backend b,
-// overwriting any builder previously registered for the same backend.
-//
-// The actual registration pattern (see backend_snmp.go): a new root-package
-// (netgearswitch) shim file per backend, whose own init() calls
-// RegisterBackend, with the BackendBuilder itself calling into that
-// backend's protocol package (snmp/, and later nsdp/, http/, ssh/ in slices
-// 05-07) to do the real work. This lives in the root package, NOT in the
-// protocol package or some external package reached via a blank `_` import,
-// because Switch's fields a builder needs (snmpClient, snmpCommunity,
-// nsdpInterface, httpPassword, host, model, ...) are all unexported: an
-// out-of-package BackendBuilder could not read them, so an
-// out-of-package builder is not possible. (This also means there is no
-// "which backends are compiled in" toggle via import graph -- every backend
-// shim in this module's own source tree registers itself unconditionally.)
-//
-// A BackendBuilder MUST NOT perform blocking I/O: readerFor (below) calls it
-// while holding s.mu for the entire call, so a builder that dials out
-// (rather than merely constructing a lazy, not-yet-connected client/session,
-// mirroring Python's transports) would serialize and stall every concurrent
-// Switch dispatch on that same *Switch. Building a *snmp.Reader or an
-// injected client wrapper is fine; opening a socket is not.
-//
-// Safe for concurrent use with itself and with any in-flight Switch
-// dispatch.
+// RegisterBackend installs build as the reader for backend b, in place of the
+// one registered before. The built-in backends register themselves, so most
+// programs never call this. It affects every [Switch] that has not used b yet,
+// and is safe for concurrent use.
 func RegisterBackend(b model.Backend, build BackendBuilder) {
 	backendRegistryMu.Lock()
 	defer backendRegistryMu.Unlock()
@@ -249,16 +206,11 @@ func resolveBackend(m *model.SwitchModel, requested *model.Backend, preference [
 	return "", fmt.Errorf("model %q declares no backend this library can dispatch to: %w", m.Key, model.ErrUnsupportedCapability)
 }
 
-// ResolveBackend returns the ONE backend an op with this optional requested
-// backend would run on, WITHOUT performing it -- mirroring Python's
-// SyncSwitch.resolve_backend (D-REC A.3/A.10.4): public so a caller can ask
-// "what would this op talk to?" for diagnostics or tests. requested is
-// 0-or-1 values, Go's stand-in for Python's `Backend | None`; callers pass
-// at most one.
-//
-// Resolution order matches every dispatch call exactly: the given requested
-// backend, else this Switch's pinned default (see WithBackend), else the
-// first backend in backendPreference the model declares.
+// ResolveBackend returns the backend a call would use, without contacting the
+// switch: the one requested, else the one from [WithBackend], else the model's
+// default. At most one argument is used. A backend the model does not have
+// returns an error wrapping [ErrUnsupportedCapability]. It does not tell
+// whether that backend supports a given operation; [For] does.
 func (s *Switch) ResolveBackend(requested ...model.Backend) (model.Backend, error) {
 	var effective *model.Backend
 	if len(requested) > 0 {
