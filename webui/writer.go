@@ -1385,8 +1385,11 @@ func (w *Writer) CreateVlan(ctx context.Context, vlanID int, name string) error 
 // just before, another VLAN may be deleted; the error then names it. Deleting a VLAN
 // that has ports was not tried on a real switch.
 //
-// The gs110emx does not delete VLAN 1, nor a VLAN that is a port's PVID. What
-// [Writer.CreateVlan] says of that model holds here too.
+// The gs110emx does not delete VLAN 1, nor a VLAN that is a port's PVID. As with
+// [Writer.CreateVlan], this was never run on a real switch, and the request also
+// carries the setting that turns 802.1Q VLANs on and off, a change of which erases
+// every VLAN. Nothing is sent unless they are on; if somebody turns them off at that
+// moment, everything may be erased.
 func (w *Writer) DeleteVlan(ctx context.Context, vlanID int, force bool) error {
 	_ = force
 	if err := model.CheckVLANID(vlanID, model.ErrHTTP); err != nil {

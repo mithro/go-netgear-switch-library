@@ -112,7 +112,7 @@ differs in these.
    (`errUnverified`, `errSentUnverified`), where Python raises a
    WriteVerificationError.
 3. **60 seconds** is the limit for a whole request to this page; in Python for each
-   wait for data.
+   wait for data. On the GS110EMX, Go gives it to the write only.
 4. **The reasons for refusing the other managed models** also name SNMP and the
    command line.
 5. **The page read back must be complete**, with the fields and buttons that come
@@ -132,7 +132,13 @@ The crosslang test therefore uses the writers. Points 2 and 3 above hold here to
    raises a plain `ValueError`.
 2. **The form must be the page's own**: its address is compared with the path that was
    read. Python posts to the path without looking at the form's address.
-3. **The refusal of the facade** names NSDP as the way to do it, and says that the
+3. **The status of 802.1Q VLANs must be unmistakable** (`emxVlanStatus`): one
+   `data-select-value` on the page in any spelling, no comment, and both buttons for
+   it as captured. Python (`_EMX_VLAN_STATUS`, `parse.py:424`) counts only the exact
+   text `<tr data-select-value="…">`. So a second status in another form, or a real one
+   beside a commented one, goes unnoticed, and the form could then erase every VLAN.
+4. **A refusal after which the change is there** says both.
+5. **The refusal of the facade** names NSDP as the way to do it, and says that the
    page can erase every VLAN.
 
 ## Deleting a VLAN, every backend (December 2026)

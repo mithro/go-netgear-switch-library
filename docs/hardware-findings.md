@@ -332,6 +332,10 @@ root package refuses it; NSDP, the default, does the same job.
   model's other pages. Also assumed: that a new VLAN has no ports, that a VLAN which
   is a PVID cannot be deleted, how the page looks with VLANs off, and what is left
   after an erase.
+- **Another program does much the same:** minkebox/minkenet, open source, sends the
+  same fields for Add (`device/switch/netgear/gs110emx/write/vlan.js`, commit
+  `12330d3`). For Delete it sends `selectedVLANs` without the `;` at the end that the
+  page's own script puts there. Whether either was tried on a switch is not known.
 - **To close it:** save the VLANs and PVIDs of a spare switch, create and delete a
   VLAN that nothing uses, compare everything over NSDP, and try the refusals. Python's
   `docs/superpowers/specs/2026-12-30-gs110emx-http-vlan-rows.md` has the steps, with

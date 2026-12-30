@@ -72,7 +72,8 @@ const httpClientTimeout = 15 * time.Second
 
 // vlanRowsTimeout is the limit for a request to VlanRowsPath. Reading, writing and
 // reading back that page took a GSM7252PS with 102 VLANs up to 17.3 s in all. How long
-// a GS110EMX takes was not measured.
+// a GS110EMX takes was not measured; there only the write gets this limit, because
+// the page is also what an ordinary read of the VLANs asks for.
 const vlanRowsTimeout = 60 * time.Second
 
 // droppedConnectionRetries is client.py's _DROPPED_CONNECTION_RETRIES: up to
@@ -1091,7 +1092,8 @@ func (c *HTTPClient) doRequest(ctx context.Context, method, path string, body io
 		client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	}
 	page, _, _ := strings.Cut(path, "?") // the GS110EMX's token follows
-	if rows := c.spec.VlanRowsPath; rows != "" && (page == rows || page == rows+"/a1") {
+	if rows := c.spec.VlanRowsPath; rows != "" && (page == rows || page == rows+"/a1") &&
+		(method == http.MethodPost || c.spec.Scheme != LoginSchemeGambit) {
 		client.Timeout = vlanRowsTimeout
 	}
 	return client.Do(req) //nolint:bodyclose // callers close resp.Body themselves (they need it before closing, to read the body).

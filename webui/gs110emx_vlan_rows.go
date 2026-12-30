@@ -40,12 +40,21 @@ var (
 	emxVlanFormRE   = regexp.MustCompile(`(?i)<form\b[^>]*>`)
 	emxVlanActionRE = regexp.MustCompile(`^<form method="post" action="([^"]*)">$`)
 	emxVlanStatusRE = regexp.MustCompile(`<tr data-select-value="([^"]*)">`)
+	emxSelectRE     = regexp.MustCompile(`(?i)data-select-value`)
+	emxInputRE      = regexp.MustCompile(`(?i)<input\b[^>]*>`)
 	emxControlRE    = regexp.MustCompile(`(?i)<(?:input|select|textarea|button)\b[^>]*>`)
 	emxNameRE       = regexp.MustCompile(`(?i)\sname\s*=\s*["']?([^"'\s>]+)`)
 
 	// emxVlanControls are the controls of the captured page, sorted. checkALL is
 	// sent only if ticked, and errMsg never, as it is disabled.
 	emxVlanControls = []string{"ACTION", "ADD_VLANID", "Gambit", "checkALL", "checkbox", "errMsg", "selectedVLANs", "status"}
+
+	// emxVlanRadios are the two buttons of the status on the captured page. Neither is
+	// checked: a script does that, from data-select-value.
+	emxVlanRadios = []string{
+		`<input class="radioStyle" type='radio' value='Disable' name='status' disabled />`,
+		`<input class="radioStyle" type='radio' value='Enable' name='status' disabled />`,
+	}
 )
 
 // emxTableRows returns the cells of each row of a page's table "tbl1". The table
@@ -91,10 +100,33 @@ func emxTableRows(html, page string, headers []string, rowTag, class string) ([]
 // the table looks then is not known.
 func parseEMXVlanRows(html string) (map[int]string, error) {
 	vlans, err := emxVlanCells(html)
-	if status := emxVlanStatusRE.FindAllStringSubmatch(html, -1); err != nil && len(status) == 1 && status[0][1] == "Disable" {
+	if status, serr := emxVlanStatus(html); err != nil && serr == nil && status == "Disable" {
 		return nil, fmt.Errorf("%w (Advanced 802.1Q VLANs are 'Disable' on this switch)", err)
 	}
 	return vlans, err
+}
+
+// emxVlanStatus returns the page's 802.1Q status. The page must say it once, in the
+// captured form: a second status, in whatever form, could be the true one, and the
+// form sent with the wrong one erases every VLAN.
+func emxVlanStatus(html string) (string, error) {
+	states := emxVlanStatusRE.FindAllStringSubmatch(html, -1)
+	if n := len(emxSelectRE.FindAllString(html, -1)); len(states) != 1 || n != 1 {
+		return "", errUnexpectedPage("Cf8021q.html: expected one 802.1Q VLAN status, found %d, and data-select-value %d times", len(states), n)
+	}
+	if strings.Contains(html, "<!--") {
+		return "", errUnexpectedPage("Cf8021q.html: the page has a comment, which the captured page has not; its 802.1Q VLAN status may be in it")
+	}
+	var radios []string
+	for _, tag := range emxInputRE.FindAllString(html, -1) {
+		if m := emxNameRE.FindStringSubmatch(tag); m != nil && strings.EqualFold(m[1], "status") {
+			radios = append(radios, tag)
+		}
+	}
+	if !slices.Equal(radios, emxVlanRadios) {
+		return "", errUnexpectedPage("Cf8021q.html: the buttons for the 802.1Q VLAN status are %q, not the captured %q", radios, emxVlanRadios)
+	}
+	return states[0][1], nil
 }
 
 func emxVlanCells(html string) (map[int]string, error) {
@@ -126,9 +158,12 @@ type emxVlanPage struct {
 
 func parseEMXVlanPage(html, path string) (emxVlanPage, error) {
 	forms := emxVlanFormRE.FindAllString(html, -1)
-	states := emxVlanStatusRE.FindAllStringSubmatch(html, -1)
-	if len(forms) != 1 || len(states) != 1 {
-		return emxVlanPage{}, errUnexpectedPage("Cf8021q.html: expected one form and one 802.1Q VLAN status, found %d and %d", len(forms), len(states))
+	if len(forms) != 1 {
+		return emxVlanPage{}, errUnexpectedPage("Cf8021q.html: expected one form, found %d", len(forms))
+	}
+	status, err := emxVlanStatus(html)
+	if err != nil {
+		return emxVlanPage{}, err
 	}
 	if m := emxVlanActionRE.FindStringSubmatch(forms[0]); m == nil || m[1] != path {
 		return emxVlanPage{}, errUnexpectedPage("Cf8021q.html: the form %q does not post to %s", forms[0], path)
@@ -145,7 +180,7 @@ func parseEMXVlanPage(html, path string) (emxVlanPage, error) {
 		}
 		names[name] = true
 	}
-	return emxVlanPage{status: states[0][1], vlans: vlans, controls: slices.Sorted(maps.Keys(names))}, nil
+	return emxVlanPage{status: status, vlans: vlans, controls: slices.Sorted(maps.Keys(names))}, nil
 }
 
 func (p emxVlanPage) table() vlanTable {
@@ -226,7 +261,7 @@ func (w *Writer) writeEMXVlan(ctx context.Context, vlan int, create bool) error 
 
 	reply, err := w.session.PostForm(ctx, w.spec.VlanRowsPath, form)
 	if err != nil {
-		return fmt.Errorf("%s: the request failed, and it is not known whether the change was applied: %w", what, err)
+		return errWrite(what, err)
 	}
 	if isLoginPage(w.spec, reply) {
 		return errLoginReply(what)
@@ -247,7 +282,10 @@ func (w *Writer) writeEMXVlan(ctx context.Context, vlan int, create bool) error 
 	if refusal != "" && maps.Equal(after, before) {
 		return errHTTP("Cf8021q.html: switch refused to %s; it said: %q", what, refusal)
 	}
-	if refusal == "" && maps.Equal(after, want) {
+	if maps.Equal(after, want) {
+		if refusal != "" {
+			return errHTTP("%s: the switch refused, saying %q, but the change was made", what, refusal)
+		}
 		return nil
 	}
 	return vlanTableError(what, vlan, note, before, after, want)

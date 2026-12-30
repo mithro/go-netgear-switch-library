@@ -104,8 +104,11 @@ func TestEMXVlanWritesSendWhatThePageSends(t *testing.T) {
 		if !maps.Equal(wire.forms[0], form) {
 			t.Errorf("%s: sent %v, the page sends %v", name, wire.forms[0], form)
 		}
-		if left := wire.left[emxVlanPath]; left < 50*time.Second {
-			t.Errorf("%s: only %v for the VLAN page", name, left)
+		if left := wire.left["POST "+emxVlanPath]; left < 50*time.Second {
+			t.Errorf("%s: only %v for the write", name, left)
+		}
+		if left := wire.left["GET "+emxVlanPath]; left > 15*time.Second {
+			t.Errorf("%s: %v for reading the page", name, left)
 		}
 	}
 }
@@ -119,11 +122,21 @@ func TestEMXVlanWritesSendNothingFromAnotherPage(t *testing.T) {
 		end    = "\t\t     </table>\n\t\t   </td>\n\t\t </tr>\n      </table>"
 		newRow = `<td><input name="checkbox"></td><td>4007</td><td></td></tr>`
 		status = `data-select-value="Enable"`
+		row    = `<tr data-select-value="Enable">`
+		off    = `name='status' disabled /><span>Disable`
+		enable = `<input class="radioStyle" type='radio' value='Enable' name='status' disabled />`
 	)
 	for _, c := range []struct{ old, new, want string }{
 		{status, `data-select-value="Disable"`, `are "Disable", not "Enable"`},
 		{status, `data-select-value=""`, `are "", not "Enable"`},
-		{status, "", "802.1Q VLAN status, found 1 and 0"},
+		{status, "", "802.1Q VLAN status, found 0"},
+		{row, row + `<tr class="a" data-select-value="Disable">`, "data-select-value 2 times"},
+		{row, "<!--" + row + "--><tr data-select-value='Disable'>", "data-select-value 2 times"},
+		{row, row + `<TR DATA-SELECT-VALUE=Disable>`, "data-select-value 2 times"},
+		{row, "<!--" + row + "-->", "has a comment"},
+		{off, `checked ` + off, "the buttons for the 802.1Q VLAN status"},
+		{enable, "", "the buttons for the 802.1Q VLAN status"},
+		{enable, enable + enable, "the buttons for the 802.1Q VLAN status"},
 		{errMsg, `<input type="hidden" name="reset" value="1">` + errMsg, "reset"},
 		{errMsg, "<select name=mode></select>" + errMsg, "mode"},
 		{errMsg, "<button>x</button>" + errMsg, "controls"},
@@ -292,6 +305,23 @@ func TestEMXVlanWritesReadBack(t *testing.T) {
 	}
 }
 
+// The switch says that it refused, but the table shows the change.
+func TestEMXVlanWriteRefusedButMade(t *testing.T) {
+	for op, write := range emxVlanWrites {
+		_, w, wire := emxVlanWriter(t)
+		wire.edit = func(method, html string) string {
+			if method == http.MethodPost {
+				return strings.Replace(html, `id="errMsg" value=""`, `id="errMsg" value="No more room!"`, 1)
+			}
+			return html
+		}
+		err := write(w)
+		if !errors.Is(err, model.ErrHTTP) || isMismatch(err) || !strings.Contains(err.Error(), `the switch refused, saying "No more room!", but the change was made`) {
+			t.Errorf("%s: %v", op, err)
+		}
+	}
+}
+
 // The race that cannot be closed must at least not look like success.
 func TestEMXVlansTurnedOffBeforeTheWrite(t *testing.T) {
 	for op, write := range emxVlanWrites {
@@ -344,6 +374,43 @@ func TestEMXVlanWriteAnsweredByTheLoginPage(t *testing.T) {
 			t.Errorf("%s: %v after %v", op, err, wire.log)
 		}
 	}
+}
+
+// On its redirect to the login page the switch has not acted, so nothing may say
+// that this is unknown.
+func TestVlanWriteWithoutASession(t *testing.T) {
+	bounce := readFixture(t, "gs110emx_fw1028_session_lost.html")
+	for op, write := range emxVlanWrites {
+		_, w, wire := emxVlanWriter(t)
+		wire.answer = bounce
+		if err := write(w); !errors.Is(err, model.ErrHTTPAuth) || !strings.Contains(err.Error(), "NOT applied") || strings.Contains(err.Error(), "not known") {
+			t.Errorf("%s: %v", op, err)
+		}
+	}
+	// The session ends before the write, and there is no new one.
+	for op, write := range xeVlanWrites {
+		_, addr := startFace(t, "gsm7252ps", virtual.SeedGSM7252PS())
+		client := webui.NewHTTPClient(addr, "password", webui.HTTPSpecs["gsm7252ps"])
+		m, err := model.GetModel("gsm7252ps")
+		if err != nil {
+			t.Fatal(err)
+		}
+		w, err := webui.NewWriter(closedBeforePost{client}, m)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := write(w); !errors.Is(err, model.ErrHTTP) || !strings.Contains(err.Error(), "nothing was sent") || strings.Contains(err.Error(), "not known") {
+			t.Errorf("%s: %v", op, err)
+		}
+	}
+}
+
+// closedBeforePost is a session that ends just before a write.
+type closedBeforePost struct{ *webui.HTTPClient }
+
+func (c closedBeforePost) PostForm(ctx context.Context, path string, data map[string]string) (string, error) {
+	_ = c.Close()
+	return c.HTTPClient.PostForm(ctx, path, data)
 }
 
 // loginReply is a session that does not notice a login page itself.
