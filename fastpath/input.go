@@ -25,7 +25,9 @@ var promptInTextRE = regexp.MustCompile(`\)\s*(?:\([^)]*\)\s*)?[#>]`)
 // scpPasswordInURLRE matches the password in scp://user:password@host.
 var scpPasswordInURLRE = regexp.MustCompile(`(scp://[^:@]*:).*@`)
 
-// HideSCPPassword replaces a password in an scp:// URL in text by ***.
+// HideSCPPassword returns text with the password of an scp:// URL,
+// "scp://user:password@host", replaced by "***". The errors of this package
+// have passed through it.
 func HideSCPPassword(text string) string {
 	return scpPasswordInURLRE.ReplaceAllString(text, "${1}***@")
 }

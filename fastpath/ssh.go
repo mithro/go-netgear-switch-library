@@ -87,21 +87,19 @@ const (
 	defaultSSHTimeout = 20 * time.Second
 )
 
-// SSHConfig configures NewSSHTransport, mirroring SshCliTransport.__init__'s
-// connection parameters (ssh.py:50-65): host/port/username/password for a
-// FASTPATH switch's SSH CLI. Auth is password-only, matching the Python
-// transport (ssh.py:101) -- there is no separate key-based auth field.
+// SSHConfig holds the parameters of [NewSSHTransport]. Password is the only
+// authentication method.
 type SSHConfig struct {
+	// Host is the switch's host name or IP address, without a port.
 	Host string
-	// Port defaults to 22 (ssh.py:57) when zero.
-	Port     int
+	// Port is the TCP port. Zero means 22.
+	Port int
+	// Username is the login name. There is no default.
 	Username string
+	// Password is the login password.
 	Password string
-	// Timeout bounds the TCP dial, the handshake and login, and every blocking
-	// Transport.Read call (one field for both, exactly like ssh.py's
-	// single self._timeout: ssh.py:100's `start_client(timeout=...)` and
-	// ssh.py:105's `channel.settimeout(...)`), defaulting to 20s
-	// (ssh.py:44,58) when zero or negative.
+	// Timeout limits connecting and logging in together, and then each read.
+	// Zero or negative means 20 seconds.
 	Timeout time.Duration
 }
 
@@ -119,13 +117,16 @@ type sshTransport struct {
 	readTimeout time.Duration
 }
 
-// NewSSHTransport dials cfg.Host:cfg.Port, authenticates with
-// cfg.Username/cfg.Password, and opens one interactive PTY shell channel --
-// the Go equivalent of SshCliTransport.connect() (ssh.py:90-110) up to (but
-// not including) ShellDriver construction/Setup, which is the caller's job
-// (see the file-level doc comment). Any failure at any step is wrapped in
-// ErrCliTransport, mirroring ssh.py:106-108's single
-// `except Exception as exc: raise CliTransportError(...)`.
+// NewSSHTransport connects to a switch over SSH, logs in with a password and
+// opens an interactive shell. Pass the result to [NewShellDriver].
+//
+// The server's host key is not verified. The key exchange
+// diffie-hellman-group14-sha1 and the host key algorithm ssh-rsa are offered
+// first, for old firmware, ahead of the current algorithms.
+//
+// A host containing "@" gives an error wrapping [model.ErrConfig]. Every other
+// error wraps [ErrCliTransport], a wrong password included. There is no context
+// parameter; cfg.Timeout bounds the call.
 func NewSSHTransport(cfg SSHConfig) (Transport, error) {
 	if err := model.CheckHost(cfg.Host); err != nil {
 		return nil, err
@@ -253,32 +254,35 @@ func newSSHShellTransport(client *ssh.Client, conn net.Conn, readTimeout time.Du
 	}, nil
 }
 
-// Read implements Transport by reading from the shell channel's stdout,
-// first arming a deadline on the underlying net.Conn -- ssh.py:105's
+// Read implements Transport by reading from the shell channel's stdout, first
+// arming a deadline on the underlying net.Conn -- ssh.py:105's
 // `channel.settimeout(self._timeout)` -- so a switch that stops responding
 // mid-session cannot block a Read forever (session.go's ctx.Err() check in
-// ShellDriver only runs once up front, never during an in-flight Read, so
-// this is the only thing that can still unblock it).
+// ShellDriver only runs once up front, never during an in-flight Read, so this
+// is the only thing that can still unblock it).
 //
 // Mechanism and consequence, since x/crypto/ssh's Channel is an in-memory
 // buffer fed by the Client's background packet-dispatch loop rather than a
-// direct socket proxy: arming the deadline does NOT cancel this specific
-// Read in isolation. If it fires while that dispatch loop is itself
-// blocked reading the next SSH packet off conn, the loop errors out and
-// tears down every channel on this connection at once (x/crypto/ssh's
-// mux.loop() calls dropAll() on any read error, deadline-caused or not) --
-// so a fired deadline surfaces here as this channel's ordinary clean-close
-// signal, bare io.EOF, not a distinguishable timeout error, and the whole
-// ssh.Client becomes unusable afterward. That is still the desired
-// recovery: ShellDriver's readUntil (session.go) breaks out of its retry
-// loop on ANY io.EOF with no prompt yet seen and returns a hard
-// ErrCliTransport-wrapped failure instead of hanging forever, and the
-// caller closes the session on any Run/Setup failure regardless, so the
-// now-unusable connection is torn down anyway.
+// direct socket proxy: arming the deadline does NOT cancel this specific Read
+// in isolation. If it fires while that dispatch loop is itself blocked reading
+// the next SSH packet off conn, the loop errors out and tears down every
+// channel on this connection at once (x/crypto/ssh's mux.loop() calls dropAll()
+// on any read error, deadline-caused or not) -- so a fired deadline surfaces
+// here as this channel's ordinary clean-close signal, bare io.EOF, not a
+// distinguishable timeout error, and the whole ssh.Client becomes unusable
+// afterward. That is still the desired recovery: ShellDriver's readUntil
+// (session.go) breaks out of its retry loop on ANY io.EOF with no prompt yet
+// seen and returns a hard ErrCliTransport-wrapped failure instead of hanging
+// forever, and the caller closes the session on any Run/Setup failure
+// regardless, so the now-unusable connection is torn down anyway.
 //
-// The deadline is cleared when Read returns. It is on the connection, which the
-// dispatch loop reads all the time, so one left armed would end an idle session
-// readTimeout after its last command.
+// A Read that completes before the deadline returns normally, and
+// SetReadDeadline is re-armed fresh (relative to "now") at the start of every
+// call, so steady traffic never trips it. The deadline is not cleared when Read
+// returns, however: if no further Read follows within readTimeout, it fires in
+// the idle dispatch loop and the connection is lost. Read's own return value
+// (data, bare io.EOF on a clean close, or otherwise) is passed through
+// unchanged, never wrapped or reinterpreted here.
 func (t *sshTransport) Read(p []byte) (int, error) {
 	if t.readTimeout > 0 {
 		_ = t.conn.SetReadDeadline(time.Now().Add(t.readTimeout))

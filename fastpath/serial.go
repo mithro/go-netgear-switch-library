@@ -75,23 +75,19 @@ const (
 	defaultSerialTimeout = 20 * time.Second
 )
 
-// SerialConfig configures NewSerialTransport, mirroring
-// ConsoleCliTransport.__init__'s connection parameters (console.py):
-// device path/baud/username/password/timeout for a FASTPATH switch's
-// serial console CLI.
+// SerialConfig holds the parameters of [NewSerialTransport].
 type SerialConfig struct {
-	// Device is the serial port path (e.g. "/dev/ttyUSB0"). There is no
-	// default -- unlike Host in SSHConfig/TelnetConfig, a console transport
-	// is never network-reachable (transport dossier §4.1: CONSOLE "is a
-	// transport option... not something auto-dispatch ever selects").
+	// Device is the path of the serial port, such as "/dev/ttyUSB0". There is
+	// no default.
 	Device string
-	// Baud defaults to 115200 (console.py:21) when zero.
-	Baud     int
+	// Baud is the line speed. Zero means 115200. The line is always 8 data
+	// bits, no parity, 1 stop bit.
+	Baud int
+	// Username is the login name. There is no default.
 	Username string
+	// Password is the login password.
 	Password string
-	// Timeout bounds every Port.Read call (go.bug.st/serial's sticky
-	// SetReadTimeout, set once after Open -- see the file-level doc
-	// comment), defaulting to 20s (console.py:22) when zero or negative.
+	// Timeout limits each read. Zero or negative means 20 seconds.
 	Timeout time.Duration
 }
 
@@ -199,21 +195,17 @@ func (t *serialTransport) Close() error {
 	return t.port.Close()
 }
 
-// NewSerialTransport opens cfg.Device at 115200 8N1 (or SerialConfig.Baud),
-// arms the per-read timeout, and drives the blind prod+User:+Password:
-// login write sequence -- the Go equivalent of ConsoleCliTransport.connect()
-// (console.py:55-78) up to (but not including) ShellDriver construction/
-// Setup, which is the caller's job (see the file-level doc comment). Any
-// failure at any step is wrapped in ErrCliTransport, mirroring
-// console.py:67-69's single `except Exception as exc: self.close(); raise
-// CliTransportError(f"console open/login failed: {exc}")`.
+// NewSerialTransport opens a switch's serial console and logs in. Pass the
+// result to [NewShellDriver].
 //
-// This function itself -- opening a real device and completing a login
-// round trip against real FASTPATH console firmware -- has no CI coverage
-// (no serial hardware/PTY harness in this task's scope); serial_test.go
-// covers everything below it (mode/timeout defaults, the login byte
-// sequence, and the post-Close io.EOF translation) against fakes. See the
-// file-level doc comment's "documented gap" note.
+// It sends an empty line, the user name and the password without waiting for
+// prompts, so a console that is already logged in receives the last two as
+// commands. The call cannot tell whether the login worked; a failure shows up
+// in [ShellDriver.Setup]. A user name or password containing a control
+// character gives an error wrapping [model.ErrCredential]; other errors wrap
+// [ErrCliTransport].
+//
+// Opening a real device is not covered by the tests.
 func NewSerialTransport(cfg SerialConfig) (Transport, error) {
 	if err := errors.Join(checkLogin("user name", cfg.Username), checkLogin("password", cfg.Password)); err != nil {
 		return nil, err

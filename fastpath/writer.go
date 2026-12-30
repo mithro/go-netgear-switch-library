@@ -36,14 +36,15 @@ import (
 	"github.com/mithro/go-netgear-switch-library/snmp"
 )
 
-// Writer is a model-driven FASTPATH CLI write facade over one already-
-// authenticated Session, mirroring Python CliWriter (cli_write.py:207-266
-// and onward). Construct with NewWriter; every write op issues its op's
-// config-mode command sequence (via run/inMode, session.go) then verifies
-// the change via w's own internal Reader -- the SAME session, SAME parsers
-// a plain read would use, exactly mirroring Python's CliWriter holding its
-// own private CliReader (cli_write.py:227, "self._reader =
-// CliReader(session, model)").
+// Writer changes a switch's settings with configuration commands on one
+// [Session], and confirms each change by reading it back on the same session. A
+// Writer does not own its session, and is not safe for concurrent use.
+//
+// Unless a method says otherwise, a command the switch refuses gives an error
+// wrapping [ErrCliCommandRejected], and a value that does not read back as
+// requested gives a [*model.WriteVerificationError]. In the second case the
+// command was accepted and may have had some effect. Nothing is saved to the
+// startup configuration.
 type Writer struct {
 	session        Session
 	spec           *CliModelSpec
@@ -63,27 +64,12 @@ type Writer struct {
 	sleep func(ctx context.Context, d time.Duration) error
 }
 
-// PoeCycleTimeouts is aliased from snmp.PoeCycleTimeouts, so
-// CyclePoE/ClearPoEFault's signatures match the root package's
-// BackendWriter interface (write_dispatch.go: `timeouts
-// snmp.PoeCycleTimeouts`) EXACTLY -- a future fastpath backend wiring can
-// satisfy BackendWriter with zero adapter code. Mirrors the root package's
-// own alias.go re-export of the identical type. fastpath already imports
-// snmp for parseVersion's DetectModelFromSysDescr reuse (parse.go), so this
-// introduces no new cross-package dependency.
+// PoeCycleTimeouts holds the deadlines of the PoE operations. It is the same
+// type as [snmp.PoeCycleTimeouts].
 type PoeCycleTimeouts = snmp.PoeCycleTimeouts
 
-// DefaultPoeCycleTimeouts returns the production PoE-cycle deadlines (30s
-// off / 60s on / 2s poll), mirroring Python's module-level
-// _DEFAULT_POE_TIMEOUTS = PoeCycleTimeouts() (cli_write.py) -- the same
-// numeric defaults as snmp.DefaultPoeCycleTimeouts, reused directly rather
-// than redeclared. SetPoE (whose public signature has no timeouts
-// parameter, matching BackendWriter.SetPoE exactly) always polls with
-// these; CyclePoE/ClearPoEFault take timeouts as an explicit per-call
-// parameter instead (matching BackendWriter.CyclePoE/ClearPoEFault), so a
-// caller wanting non-default SetPoE deadlines has no seam for that today --
-// same limitation the pin's own Go-facing surface would have if it dropped
-// the keyword-only timeouts parameter the same way.
+// DefaultPoeCycleTimeouts returns 30 seconds for off, 60 seconds for on and a 2
+// second poll interval. [Writer.SetPoE] always uses these.
 func DefaultPoeCycleTimeouts() PoeCycleTimeouts {
 	return snmp.DefaultPoeCycleTimeouts()
 }
@@ -113,16 +99,9 @@ func defaultSleep(ctx context.Context, d time.Duration) error {
 	}
 }
 
-// WithClock overrides the Writer's time source and poll-sleep function --
-// the injectable clock/sleep seam SetPoE/CyclePoE/ClearPoEFault's poll
-// loops use, mirroring Python's set_poe/cycle_poe/clear_poe_fault accepting
-// clock=time.monotonic/sleep=time.sleep as per-call keyword arguments, but
-// as a Writer-level (constructor-time) option instead -- the identical
-// adaptation snmp.WithClock already makes (snmp/writer_cycle.go) for the
-// SAME reason: tests inject a fake now/sleep pair to drive the poll state
-// machine deterministically with zero real wall-clock delay. Either
-// argument may be nil to leave that seam at its default (time.Now /
-// defaultSleep).
+// WithClock replaces the clock and the sleep function used while polling PoE
+// state, so tests need not wait. A nil argument keeps the default. sleep should
+// return early with an error when its context is cancelled.
 func WithClock(now func() time.Time, sleep func(ctx context.Context, d time.Duration) error) WriterOption {
 	return func(w *Writer) {
 		if now != nil {
@@ -134,15 +113,11 @@ func WithClock(now func() time.Time, sleep func(ctx context.Context, d time.Dura
 	}
 }
 
-// WriterOption configures optional Writer construction parameters (only
-// protected-ports today), mirroring the functional-options pattern
-// snmp.Writer/snmp.WriterOption already use (snmp/writer.go).
+// WriterOption configures a [Writer]; see [WithProtectedPorts] and [WithClock].
 type WriterOption func(*Writer)
 
-// WithProtectedPorts marks ports as protected: every disruptive write to a
-// protected port is refused unless force is passed as true, mirroring
-// Python's CliWriter(..., protected_ports=frozenset({...})) and this
-// package's snmp.WithProtectedPorts sibling exactly.
+// WithProtectedPorts names ports that disruptive writes must not touch unless
+// force is true. Repeated use adds ports.
 func WithProtectedPorts(ports ...int) WriterOption {
 	return func(w *Writer) {
 		for _, p := range ports {
@@ -151,12 +126,10 @@ func WithProtectedPorts(ports ...int) WriterOption {
 	}
 }
 
-// NewWriter constructs a Writer bound to session and m, mirroring Python
-// CliWriter.__init__ (cli_write.py:216-227): resolving m's CliModelSpec via
-// CLISpec fails immediately -- before any session use -- for a model with
-// no CLI backend or no registered spec (the SAME two-stage guard
-// NewReader/CLISpec itself documents). Builds its OWN internal Reader on
-// the SAME session, reused by every write's verify-after-write read-back.
+// NewWriter returns a Writer for a switch of model m. It sends nothing. A model
+// without a command line gives an error wrapping
+// [model.ErrUnsupportedCapability]. [CliModelSpec].WritesVerified is not
+// checked.
 func NewWriter(session Session, m *model.SwitchModel, opts ...WriterOption) (*Writer, error) {
 	spec, err := CLISpec(m)
 	if err != nil {
@@ -293,25 +266,11 @@ func formatIntList(ports []int) string {
 	return "[" + strings.Join(parts, ", ") + "]"
 }
 
-// CreateVLAN creates vlan with the given name and verifies it exists with
-// that name afterward. Ported from Python CliWriter.create_vlan
-// (cli_write.py:293-315, dossier §4.2).
-//
-// Command sequence: `vlan database` -> `vlan <vid>` -> `vlan name <vid>
-// <name>` -> `exit`. There is deliberately NO force PARAMETER here (unlike
-// Python, which accepts `force` but immediately discards it via `del
-// force`, "for signature symmetry with delete_vlan" -- Go has no such
-// symmetry requirement, and this mirrors the merged snmp.Writer.CreateVlan/
-// the root BackendWriter interface's CreateVlan exactly, which also has no
-// force parameter): creating an EMPTY VLAN adds no port membership, so it
-// is non-disruptive by construction and nothing here is ever refused.
-// Verification: re-fetch VLANs, fail if the VLAN doesn't exist OR its name
-// doesn't match (comparing `after.Name` via derefOrEmpty against name, so a
-// nil Name reads as empty string for comparison purposes, exactly mirroring
-// Python's `after.name or ""`).
-//
-// name goes out as a bare word (`vlan name` takes no spaces), so checkWord
-// decides what it may contain.
+// CreateVLAN creates vlan with the given name and checks that it exists under
+// that name. It does not check first whether the VLAN already exists. name must
+// be one word, of printable ASCII without quotes or "?". Otherwise the error
+// wraps [ErrCliCommandRejected] and nothing is sent. The VLAN table is read in
+// full before and after.
 func (w *Writer) CreateVLAN(ctx context.Context, vlan int, name string) error {
 	if err := checkWord("VLAN name", name); err != nil {
 		return err
@@ -342,17 +301,10 @@ func (w *Writer) CreateVLAN(ctx context.Context, vlan int, name string) error {
 	return nil
 }
 
-// DeleteVLAN destroys vlan and verifies it is gone afterward. Ported from
-// Python CliWriter.delete_vlan (cli_write.py:317-343, dossier §4.3).
-//
-// TWO distinct precondition/safety checks BEFORE any command is sent: (1)
-// vlan must exist -- a PRECONDITION failure (errCliCommand-wrapped
-// ErrCliCommandRejected, NOT a *model.WriteVerificationError; "no command
-// has been sent yet"); (2) unless force, refuse if vlan's member ports
-// intersect w.protectedPorts (dossier §6.2 -- a SET-INTERSECTION check,
-// distinct from guard's single-port test: destroying a VLAN strips
-// membership from EVERY member port at once). Command sequence: `vlan
-// database` -> `no vlan <vid>` -> `exit`. Verification: vlan must be gone.
+// DeleteVLAN deletes vlan and checks that it is gone. A VLAN that does not
+// exist gives an error wrapping [ErrCliCommandRejected]. If any member port is
+// protected and force is false, the error wraps [model.ErrProtectedPort].
+// Nothing is changed in either case.
 func (w *Writer) DeleteVLAN(ctx context.Context, vlan int, force bool) error {
 	before, err := w.vlan(ctx, vlan)
 	if err != nil {
@@ -398,23 +350,14 @@ func (w *Writer) DeleteVLAN(ctx context.Context, vlan int, force bool) error {
 	return nil
 }
 
-// SetVLANMembership sets port's membership mode (untagged/tagged/excluded)
-// within vlan and verifies the target port's own participation read back
-// correctly. Ported from Python CliWriter.set_vlan_membership
-// (cli_write.py:347-386, dossier §4.4).
+// SetVLANMembership makes port a tagged or untagged member of vlan, or removes
+// it. A protected port needs force. A VLAN that does not exist gives an error
+// wrapping [ErrCliCommandRejected], and nothing is changed.
 //
-// guard(port, force) runs FIRST -- protected-port refusal happens BEFORE
-// the vlan-exists check and before any command is sent at all, mirroring
-// the pin exactly. A missing vlan is a PRECONDITION failure (errCliCommand,
-// not a verification error). Command sequence: `configure` -> `interface
-// <iface>` -> [`switchport mode general` if the model has one] -> EITHER
-// `vlan participation exclude <vid>` (mode == VlanExcluded) OR `vlan
-// participation include <vid>` + (`vlan tagging <vid>` if VlanTagged else
-// `no vlan tagging <vid>`) -> `exit` `exit`. Verification is DELIBERATELY
-// SCOPED to only the target port's own participation (dossier §4.4): a
-// general-mode side effect can legitimately move OTHER vlans' membership
-// for this port ("not this VLAN's business"), so only portMode(after,
-// port) == mode is checked.
+// On every model except gsm7252ps the port is first put in "switchport mode
+// general", because membership commands have no effect on a port in access
+// mode. That mode stays in place and can change the port's membership of other
+// VLANs. Only the requested VLAN is checked afterwards.
 func (w *Writer) SetVLANMembership(ctx context.Context, vlan, port int, mode model.VlanMode, force bool) error {
 	if err := w.guard(port, force); err != nil {
 		return err
@@ -466,31 +409,12 @@ func (w *Writer) SetVLANMembership(ctx context.Context, vlan, port int, mode mod
 	return nil
 }
 
-// SetPVID sets port's default/untagged VLAN (PVID) to vlan and verifies the
-// change read back correctly. Ported from Python CliWriter.set_pvid
-// (cli_write.py:388-412, updated by commit 98fb935).
+// SetPVID sets the PVID of port, the VLAN that untagged incoming frames join,
+// and checks it. A protected port needs force. A VLAN that does not exist gives
+// an error wrapping [ErrCliCommandRejected], and nothing is changed.
 //
-// guard(port, force) runs FIRST (disruptive, always honours protected
-// ports -- unlike SetVLANMembership's "always guarded" too, this matches),
-// THEN the VLAN-existence precondition below, mirroring
-// SetVLANMembership's own w.vlan(ctx, vlan) check. A missing target VLAN
-// is a PRECONDITION failure (errCliCommand-wrapped ErrCliCommandRejected,
-// NOT a *model.WriteVerificationError) with ZERO commands sent.
-//
-// This used to be DELIBERATELY left to the switch (no library-side
-// existence check, unlike SetVLANMembership), on the assumption an unknown
-// vlan would come back as a command rejection. That assumption does not
-// hold generally: MEASURED on a GS728TPP (10.2.5.10, firmware 6.0.1.30,
-// 2026-08-03) over HTTP/SNMP, the equivalent write to a nonexistent VLAN is
-// silently ACCEPTED and reads back, creating no VLAN -- so verify-after-
-// write cannot catch it. Only a precondition check can, so every backend
-// now has one (Python commit 98fb935), including this one, even though
-// this switch's OWN CLI firmware may still reject the raw command anyway.
-//
-// Command sequence: `configure` -> `interface <iface>` -> [`switchport
-// mode general` if applicable] -> `vlan pvid <vid>` -> `exit` `exit`.
-// Verification re-reads the FULL pvid list and checks the exact (port,
-// vlan) pair, mirroring Python's dict-based before/after comparison.
+// On every model except gsm7252ps the port is first put in "switchport mode
+// general"; see [Writer.SetVLANMembership].
 func (w *Writer) SetPVID(ctx context.Context, port, vlan int, force bool) error {
 	if err := w.guard(port, force); err != nil {
 		return err
@@ -565,16 +489,10 @@ func strPtrEqual(a, b *string) bool {
 	return a == nil || *a == *b
 }
 
-// SetPortDescription labels port (`description '<text>'`), or clears it
-// with "" (`no description`). Ported from Python CliWriter.
-// set_port_description.
-//
-// Cosmetic, so no `switchport mode general` preamble is needed (unlike the
-// VLAN commands, whose effect depends on the port's mode) and it is not
-// force-gated beyond the protected-port guard.
-//
-// The text goes inside single quotes, and no way to escape one has been
-// measured, so a description with one is refused.
+// SetPortDescription labels port, or removes the label if description is empty,
+// and checks it. A protected port needs force. The text may contain spaces, but
+// no single quote, no "?" and only printable ASCII. Otherwise the error wraps
+// [ErrCliCommandRejected] and nothing is sent.
 func (w *Writer) SetPortDescription(ctx context.Context, port int, description string, force bool) error {
 	if err := w.guard(port, force); err != nil {
 		return err
@@ -634,26 +552,18 @@ func (w *Writer) speedConfig(ctx context.Context, port int) (*model.PortSpeed, e
 	return status.SpeedConfig, nil
 }
 
-// SetPortSpeed forces port's speed/duplex, or returns it to
-// auto-negotiation. Ported from Python CliWriter.set_port_speed.
+// SetPortSpeed forces the speed and duplex of port, or returns it to
+// auto-negotiation, and checks the configured value
+// ([model.PortStatus].SpeedConfig), not the negotiated one. The link goes down
+// briefly. A protected port needs force.
 //
-// DISRUPTIVE: changing either setting bounces the link, so this honours
-// protected_ports exactly as SetPVID does.
-//
-// A forced 1000 is refused HERE, before anything is sent, because it is not
-// a rate this grammar has: 1000BASE-T makes auto-negotiation mandatory, and
-// the firmware encodes that by omitting 1000 from the forced rates while
-// keeping it among the advertised ones. Measured, not inferred -- "speed
-// 1000 full-duplex" on a live gsm7252ps port answered "% Invalid input
-// detected at '^' marker." and left Physical Mode untouched. This refusal
-// wraps ErrCliCommandRejected (mirroring Python's CliCommandError), NOT
-// model.ErrUnsupportedCapability -- the OP is supported, this one rate
-// simply is not.
-//
-// Every OTHER rate is sent unchecked, deliberately: the forced rates a port
-// offers follow its PHY rather than the firmware, so the switch is the only
-// authority worth asking. One it rejects comes back as
-// ErrCliCommandRejected carrying the device's own words.
+// Build speed with [model.AutoPortSpeed] or [model.ForcedPortSpeed]. The zero
+// PortSpeed, and a forced speed without a rate or duplex, are refused with an
+// error wrapping [ErrCliCommandRejected]. So is a forced 1000 Mbit/s:
+// 1000BASE-T requires auto-negotiation, and the switch rejects the command
+// (measured on a GSM7252PS). Nothing is sent in these cases. Other rates are
+// sent as given, since what a port accepts depends on its hardware; the
+// switch's refusal comes back the same way.
 func (w *Writer) SetPortSpeed(ctx context.Context, port int, speed model.PortSpeed, force bool) error {
 	if err := w.guard(port, force); err != nil {
 		return err
@@ -711,17 +621,9 @@ func (w *Writer) flowControl(ctx context.Context, port int) (*bool, error) {
 	return status.FlowControl, nil
 }
 
-// SetFlowControl turns IEEE 802.3x flow control on or off for port (bare
-// `flowcontrol` / `no flowcontrol` toggles in interface config mode).
-// Ported from Python CliWriter.set_flow_control.
-//
-// Verified against `show port all`'s Flow Mode column, which is the
-// CONFIGURED setting -- PROVEN to move on a port whose link was DOWN
-// throughout (gsm7252ps 10.1.5.22 port 1/0/8, 2026-08-03), so it cannot be
-// reporting a negotiated result.
-//
-// Disruptive enough to honour protected_ports: enabling pause frames
-// changes how a link behaves under congestion.
+// SetFlowControl turns IEEE 802.3x flow control on port on or off, and checks
+// the configured value, which can be read while the link is down. A protected
+// port needs force.
 func (w *Writer) SetFlowControl(ctx context.Context, port int, enabled bool, force bool) error {
 	if err := w.guard(port, force); err != nil {
 		return err
@@ -812,22 +714,13 @@ func (w *Writer) portStatus(ctx context.Context, port int) (*model.PortStatus, e
 	return nil, nil
 }
 
-// SetPoE sets port's PoE admin state to on and polls until it reads back
-// correctly. Ported from Python CliWriter.set_poe (cli_write.py:441-487,
-// dossier §4.6).
+// SetPoE turns PoE on port on or off. Turning it off on a protected port needs
+// force; turning it on does not. The reported state follows the command with a
+// delay, so the method polls every 2 seconds, for up to 60 seconds when turning
+// on and 30 when turning off. A cancelled ctx ends the wait.
 //
-// requirePoE() runs FIRST, before guard -- a gated model (m4300-24x) never
-// even reaches the protected-port check. guard(port, force) fires ONLY
-// when turning PoE OFF (on == false); enabling PoE is never refused, even
-// on a protected port. Command sequence: `configure` -> `interface
-// <iface>` -> `poe` (on) or `no poe` (off) -> `exit` `exit`.
-//
-// Verification POLLS rather than reading once immediately: dossier §4.6
-// documents a MEASURED hardware fact -- PoE detect state lags the admin
-// write, so an immediate single read can report a WORKING write as a
-// failure. Deadline = w.clock() + DefaultPoeCycleTimeouts().Off (turning
-// off) or .On (turning on); the loop checks the predicate BEFORE ever
-// sleeping.
+// On a model without PoE ports (m4300-24x) the error wraps
+// [model.ErrUnsupportedCapability] and nothing is sent.
 func (w *Writer) SetPoE(ctx context.Context, port int, on bool, force bool) error {
 	if err := w.requirePoE(); err != nil {
 		return err
@@ -928,17 +821,15 @@ func (w *Writer) poeReset(
 	}
 }
 
-// CyclePoE power-cycles port's PoE via the device's own `poe reset`
-// command, polling until model.PoeCycleComplete says it has come back. Ported
-// from Python CliWriter.cycle_poe (cli_write.py:524-544, dossier §4.6).
+// CyclePoE power-cycles port with the switch's "poe reset" command and waits
+// for it to come back, for up to timeouts.On, polling every timeouts.Poll.
+// timeouts.Off is not used. A protected port needs force.
 //
-// guard(port, force) fires UNCONDITIONALLY and FIRST -- before requirePoE
-// (poeReset checks that second) -- exactly mirroring the pin's call order:
-// on m4300-24x, cycling a PROTECTED port without force returns
-// ErrProtectedPort, not ErrUnsupportedCapability, because guard never gets
-// a chance to pass through to the device-limit check. Unlike Python, a port
-// that was not delivering before need not deliver after: with nothing attached
-// it never can, so the cycle would always time out.
+// A port that was delivering power must deliver it again; for any other it is
+// enough that the port searches for a device. If that does not happen in time,
+// the result is a [*model.WriteVerificationError], although the reset was
+// carried out. On a model without PoE ports the error wraps
+// [model.ErrUnsupportedCapability].
 func (w *Writer) CyclePoE(ctx context.Context, port int, timeouts PoeCycleTimeouts, force bool) error {
 	if err := w.guard(port, force); err != nil {
 		return err
@@ -951,16 +842,10 @@ func (w *Writer) CyclePoE(ctx context.Context, port int, timeouts PoeCycleTimeou
 	)
 }
 
-// ClearPoEFault re-arms port's PoE the same way CyclePoE does, but with a
-// looser recovery predicate: detect merely needs to have LEFT the fault
-// state (delivering OR searching both count). Ported from Python
-// CliWriter.clear_poe_fault (cli_write.py:546-569, dossier §4.6) -- "exactly
-// the recovery predicate SnmpWriter.clear_poe_fault uses" (cross-backend
-// parity note in the pin).
-//
-// guard(port, force) fires UNCONDITIONALLY and FIRST, exactly like
-// CyclePoE's -- same m4300-24x protected-port-vs-device-limit ordering
-// note applies.
+// ClearPoEFault clears a PoE fault on port with the same command as
+// [Writer.CyclePoE], which interrupts power. It succeeds once the port is
+// delivering power or searching for a device. Timeouts, force and models
+// without PoE are treated as in CyclePoE.
 func (w *Writer) ClearPoEFault(ctx context.Context, port int, timeouts PoeCycleTimeouts, force bool) error {
 	if err := w.guard(port, force); err != nil {
 		return err
@@ -979,15 +864,9 @@ func (w *Writer) ClearPoEFault(ctx context.Context, port int, timeouts PoeCycleT
 // SetPortEnabled (dossier §4.7)
 // ---------------------------------------------------------------------
 
-// SetPortEnabled sets port's admin state and verifies the change read back
-// correctly with a SINGLE immediate read (no polling, unlike PoE). Ported
-// from Python CliWriter.set_port_enabled (cli_write.py:573-597, dossier
-// §4.7).
-//
-// guard(port, force) fires ONLY when DISABLING (enabled == false) --
-// enabling a port is never refused, symmetric with SetPoE's direction-gated
-// guard. Command sequence: `configure` -> `interface <iface>` -> `no
-// shutdown` (enabled) or `shutdown` (disabled) -> `exit` `exit`.
+// SetPortEnabled brings port up or takes it down administratively, and checks
+// the setting. Taking down a protected port needs force; bringing it up does
+// not.
 func (w *Writer) SetPortEnabled(ctx context.Context, port int, enabled bool, force bool) error {
 	if !enabled {
 		if err := w.guard(port, force); err != nil {
@@ -1024,23 +903,11 @@ func (w *Writer) SetPortEnabled(ctx context.Context, port int, enabled bool, for
 // SetHostname
 // ---------------------------------------------------------------------
 
-// SetHostname sets the switch's host name via global-config `hostname
-// <name>` and verifies the change read back correctly. Ported from Python
-// CliWriter.set_hostname (cli_write.py:751-793).
-//
-// Not force-gated: renaming cannot strand the switch and is reversible by
-// writing the old name back, unlike SetMgmtIP below which drops the session
-// that issues it. force is accepted-but-unused, purely so this method's
-// signature matches every other writer.
-//
-// Verified by re-reading "show hosts". That command, rather than "show
-// running-config", is deliberate and load-bearing here: the two report
-// different values on real hardware (see parseHostname's own doc comment),
-// and "show hosts" is the one that agrees with SNMP, so a CLI write
-// verified this way is also observable over SNMP.
-//
-// Nothing is persisted -- no "write memory" -- exactly like every other
-// write in this package.
+// SetHostname sets the switch's host name and checks it with "show hosts". name
+// must be one word, of printable ASCII without quotes or "?"; otherwise the
+// error wraps [ErrCliCommandRejected] and nothing is sent. An empty or blank
+// name is refused too, as clearing the name is not implemented; that error
+// wraps no sentinel. The final bool, force, is ignored.
 func (w *Writer) SetHostname(ctx context.Context, name string, _ bool) error {
 	if strings.TrimSpace(name) == "" {
 		// `hostname` with no argument is rejected by the device itself
@@ -1079,20 +946,8 @@ func (w *Writer) SetHostname(ctx context.Context, name string, _ bool) error {
 // SetSyslogEnabled
 // ---------------------------------------------------------------------
 
-// SetSyslogEnabled turns remote logging on or off (`logging syslog` in
-// global config), mirroring Python CliWriter.set_syslog_enabled
-// (cli_write.py:869-892).
-//
-// The positive form is VERBATIM from every switch's own `show
-// running-config` (all four FASTPATH models print the bare line "logging
-// syslog", read 2026-08-05). The negation is the standard FASTPATH "no" and
-// is inferred -- see LoggingSyslog; a wrong form is rejected by the device
-// and raised, never swallowed.
-//
-// Not force-gated: it changes where log messages go, not how traffic is
-// switched, and is reversible by writing the old value back. force is
-// accepted-but-unused, purely so this method's signature matches every
-// other writer.
+// SetSyslogEnabled turns remote logging on or off and checks it. The list of
+// collectors is not changed. The final bool, force, is ignored.
 func (w *Writer) SetSyslogEnabled(ctx context.Context, enabled bool, _ bool) error {
 	before, err := w.reader.GetSyslog(ctx)
 	if err != nil {
@@ -1119,22 +974,15 @@ func (w *Writer) SetSyslogEnabled(ctx context.Context, enabled bool, _ bool) err
 // AddSyslogCollector / RemoveSyslogCollector
 // ---------------------------------------------------------------------
 
-// AddSyslogCollector adds a remote syslog collector, mirroring Python
-// CliWriter.add_syslog_collector (cli_write.py:892-925).
+// AddSyslogCollector adds a remote syslog collector and checks it. host is an
+// IPv4 or IPv6 address or a host name, port a UDP port, and severity a number
+// from 0 (emergency) to 7 (debug); [model.DefaultSyslogPort] and
+// [model.DefaultSyslogSeverity] are the usual values.
 //
-// `logging host "<address>" <ipv4|ipv6|dns> <port> <severity-word>`, which
-// is VERBATIM the line all four FASTPATH models print in their own `show
-// running-config` (read 2026-08-05 -- read-only, no `?`).
-//
-// Refuses up front if a collector for host already exists: FASTPATH would
-// otherwise add a SECOND row for the same address, and the caller who
-// asked for "send logs here" would silently get duplicate delivery. A
-// precondition failure, so no command is sent (mirroring SetPVID's VLAN-
-// exists guard).
-//
-// Not force-gated, for the same reason as SetSyslogEnabled. force is
-// accepted-but-unused, purely so this method's signature matches every
-// other writer.
+// If a collector for host already exists, the error wraps
+// [ErrCliCommandRejected] and nothing is changed. A severity outside 0 to 7 is
+// also an error. This does not turn remote logging on; see
+// [Writer.SetSyslogEnabled]. The final bool, force, is ignored.
 func (w *Writer) AddSyslogCollector(ctx context.Context, host string, port, severity int, _ bool) error {
 	if err := checkWord("syslog collector", host); err != nil {
 		return err
@@ -1176,22 +1024,10 @@ func (w *Writer) AddSyslogCollector(ctx context.Context, host string, port, seve
 	return nil
 }
 
-// RemoveSyslogCollector removes the remote syslog collector for host,
-// mirroring Python CliWriter.remove_syslog_collector (cli_write.py:927-970).
-//
-// `logging host remove <index>` -- a SUBCOMMAND, not a negation, and
-// addressed by the table's OWN Index column rather than by address. Read
-// from a fresh table immediately before the write, never cached.
-//
-// THE INDEX IS SPARSE, and it is not the row's position -- measured on
-// m4300-24x 10.1.5.13 (2026-08-05): after some churn the table held Index 1
-// and Index 3, with nothing at 2. index is taken from row.Index (the
-// backend's own reader, which never invents one), NEVER derived from a
-// row's position in before.Servers.
-//
-// Refuses up front if no such collector exists, rather than sending a
-// removal for a row that is not there. force is accepted-but-unused,
-// purely so this method's signature matches every other writer.
+// RemoveSyslogCollector removes the collector whose address is exactly host,
+// and checks that it is gone. If there is none, the error wraps
+// [ErrCliCommandRejected] and nothing is changed. The final bool, force, is
+// ignored.
 func (w *Writer) RemoveSyslogCollector(ctx context.Context, host string, _ bool) error {
 	before, err := w.reader.GetSyslog(ctx)
 	if err != nil {
@@ -1234,26 +1070,17 @@ func (w *Writer) RemoveSyslogCollector(ctx context.Context, host string, _ bool)
 // SetMgmtIP (dossier §4.8)
 // ---------------------------------------------------------------------
 
-// SetMgmtIP sets the switch's own management IP (address/netmask/gateway)
-// and verifies all three fields read back correctly, raising on the FIRST
-// divergent field found. Ported from Python CliWriter.set_mgmt_ip
-// (cli_write.py:601-644, dossier §4.8).
+// SetMgmtIP sets the switch's management address, netmask and gateway, and
+// checks all three. Without force it always refuses, with an error wrapping
+// [model.ErrProtectedPort], whatever ports are protected. All three must be
+// IPv4 addresses in dotted form; otherwise the error wraps
+// [ErrCliCommandRejected] and nothing is sent.
 //
-// force=true IS UNCONDITIONALLY REQUIRED -- refused REGARDLESS of
-// protectedPorts membership (this op ignores protectedPorts entirely and
-// always demands force): "set_mgmt_ip can strand the switch (and drops the
-// CLI session it is issued over); pass force=true to proceed" -- unlike the
-// SNMP path's placeholder OIDs, these commands are the switch's real
-// documented ones, but the op can still strand the switch issuing it, and
-// is deliberately NOT live-tested for that reason.
+// A session that runs over the old address is likely to break when the address
+// changes. The method then returns an error although the change was made;
+// connect to the new address to find out. A serial console avoids this.
 //
-// Command dispatch: EXACTLY ONE of execCmds/configCmds is non-empty per
-// model (CliModelSpec.MgmtIP, spec.go) -- EXEC commands (if any) run via
-// plain run (NOT wrapped in inMode, since they are privileged-EXEC, not
-// config-mode); config commands (if any) run inside a `configure` block via
-// inMode. Verification checks address/netmask/gateway in that order,
-// stopping at the FIRST field that doesn't match -- not a combined
-// multi-field report.
+// This operation has not been tried on a real switch.
 func (w *Writer) SetMgmtIP(ctx context.Context, address, netmask, gateway string, force bool) error {
 	if !force {
 		return fmt.Errorf("set_mgmt_ip can strand the switch (and drops the CLI session it is issued over); pass force=true to proceed: %w", model.ErrProtectedPort)
@@ -1315,27 +1142,15 @@ func formatStrPtr(p *string) string {
 // Reboot (dossier §4.9)
 // ---------------------------------------------------------------------
 
-// Reboot reloads the switch. Ported from Python CliWriter.reboot
-// (cli_write.py:646-666, dossier §4.9).
+// Reboot restarts the switch, losing unsaved changes. Without force it always
+// refuses, with an error wrapping [model.ErrProtectedPort].
 //
-// force=true IS UNCONDITIONALLY REQUIRED (same pattern as SetMgmtIP):
-// "reboot is disruptive; pass force=true". Command: ReloadCmd ("reload",
-// privileged EXEC), issued via session.RunWriteMemory (reused because
-// `reload` ALSO prompts a (y/n) confirm, the same interactive shape as
-// `write memory`) with prestuff ALWAYS true, regardless of this model's own
-// WritememStuff/ScpCertProfile flag (that flag is for the SCP cert
-// deploy's `write memory`, cert_scp.go, not this).
-//
-// ErrCliTransport is EXPLICITLY CAUGHT AND SWALLOWED -- the ONE place in
-// this package where a transport-layer error is treated as SUCCESS rather
-// than propagated: "a dropped session IS the success signal" (the switch
-// tore the session down while rebooting). No read-back verification is
-// attempted at all -- impossible by definition, "the switch stops
-// answering". Any OTHER error is propagated unchanged.
-//
-// That holds only once the command has gone out, so the session is tried with
-// a read first. Unlike Python, a switch that cannot be reached, or refuses the
-// login, is then an error and not a reboot.
+// It first runs a harmless "show" command. If that fails, or the reload command
+// cannot be sent, the error says that the switch was not rebooted or wraps
+// [ErrNotSent]. After that a connection that breaks is the expected outcome, so
+// any other error wrapping [ErrCliTransport] is reported as success, a read
+// timeout included. It does not wait for the switch to come back or check that
+// it restarted.
 func (w *Writer) Reboot(ctx context.Context, force bool) error {
 	if !force {
 		return fmt.Errorf("reboot is disruptive; pass force=true: %w", model.ErrProtectedPort)

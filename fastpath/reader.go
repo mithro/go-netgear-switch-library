@@ -45,22 +45,24 @@ func unsupportedReadOp(modelKey, op string) error {
 	return fmt.Errorf("model %q CLI does not expose %s: %w", modelKey, op, model.ErrUnsupportedCapability)
 }
 
-// Reader is a model-driven FASTPATH CLI read facade over one already-
-// authenticated Session, mirroring Python CliReader (cli_read.py:52-107).
-// Construct with NewReader; every Get*/Identify method issues its op's
-// command(s) on session and parses the result with the matching parse.go
-// function.
+// Reader reads a switch's state and settings with "show" commands on one
+// [Session]. Its methods return the same model types as the other backends. A
+// Reader does not own its session: the caller closes it. Like the session, it
+// is not safe for concurrent use.
+//
+// Errors from the session are returned unchanged. If the switch refuses a
+// command or its output is not what the command is known to print, the error
+// wraps [ErrCliCommandRejected] and quotes the switch.
 type Reader struct {
 	session Session
 	spec    *CliModelSpec
 	model   *model.SwitchModel
 }
 
-// NewReader constructs a Reader bound to session and m, mirroring Python
-// `CliReader.__init__` (cli_read.py:53-56): resolving m's CliModelSpec via
-// CLISpec fails immediately -- before any session use -- for a model with
-// no CLI backend or no registered spec, exactly the same two-stage guard
-// CLISpec itself documents.
+// NewReader returns a Reader for a switch of model m. It sends nothing. A model
+// without a command line gives an error wrapping
+// [model.ErrUnsupportedCapability]. [CliModelSpec].ReadsVerified is not
+// checked.
 func NewReader(session Session, m *model.SwitchModel) (*Reader, error) {
 	spec, err := CLISpec(m)
 	if err != nil {
@@ -108,9 +110,11 @@ func hasLabel(labels ...string) func(text string) bool {
 	}
 }
 
-// GetPorts reads per-port link/admin/speed status, mirroring Python
-// `CliReader.get_ports` (dossier §3.1, cli_read.py:57-58). One command:
-// PortStatusCmd ("show port all", or a model override).
+// GetPorts returns the state and settings of each physical port, with one
+// command. Name is the interface name, such as "1/0/7". SpeedMbps and
+// FullDuplex are the negotiated values and are nil while the link is down;
+// SpeedConfig and FlowControl are settings and are reported either way.
+// Description is always nil, because this command does not show it.
 func (r *Reader) GetPorts(ctx context.Context) ([]model.PortStatus, error) {
 	text, err := r.show(ctx, r.spec.PortStatusCmd, hasTable)
 	if err != nil {
@@ -119,16 +123,13 @@ func (r *Reader) GetPorts(ctx context.Context) ([]model.PortStatus, error) {
 	return parsePortStatus(text), nil
 }
 
-// GetStats reads the per-port traffic-counter snapshot, mirroring Python
-// `CliReader.get_stats` (dossier §3.2, cli_read.py:60-74): an N+1 round
-// trip -- one GetPorts call, then one InterfaceStats command PER PHYSICAL
-// PORT THE SWITCH ITSELF REPORTED. This deliberately iterates the REAL port
-// list from GetPorts rather than r.model.PortCount: the registry's nominal
-// port count can exceed a SKU's real physical-port count (dossier §3.2's
-// m4300-24x/XSM4324CS example), and querying a phantom port would fabricate
-// an empty PortStats for it. This is a load-bearing behavioral detail, not
-// an optimization choice -- never change this to a range over
-// r.model.PortCount.
+// GetStats returns the traffic counters of each physical port. It sends one
+// command per port plus one to list the ports, one after another, so it is slow
+// on a large switch; prefer SNMP where available. The ports are those the
+// switch reports, not the model's nominal count.
+//
+// RxPackets and TxPackets count unicast packets only. A counter the switch does
+// not show is nil. If a command fails, the counters already read are discarded.
 func (r *Reader) GetStats(ctx context.Context) ([]model.PortStats, error) {
 	ports, err := r.GetPorts(ctx)
 	if err != nil {
@@ -147,14 +148,9 @@ func (r *Reader) GetStats(ctx context.Context) ([]model.PortStats, error) {
 	return out, nil
 }
 
-// GetVLANs reads the VLAN table (id/name/membership), mirroring Python
-// `CliReader.get_vlans` (dossier §3.3, cli_read.py:76-82): another N+1
-// round trip -- one VlanBriefCmd command (VLAN id + name list), then one
-// VlanDetail command PER VLAN listed there. Each detail page's own "VLAN
-// Name:" line is OVERRIDDEN by the brief page's name (parseVLANDetail's
-// name parameter) -- per dossier §2.12/§3.3, the VLAN name always comes
-// from the brief pass, never from the per-VLAN detail page, even though
-// both carry one.
+// GetVLANs returns all VLANs with their names and member ports. It sends one
+// command to list the VLANs and one more for each. Membership is the current
+// state, and only physical ports are listed, not link aggregation groups.
 func (r *Reader) GetVLANs(ctx context.Context) ([]model.VLANInfo, error) {
 	briefText, err := r.show(ctx, r.spec.VlanBriefCmd, hasTable)
 	if err != nil {
@@ -175,9 +171,7 @@ func (r *Reader) GetVLANs(ctx context.Context) ([]model.VLANInfo, error) {
 	return out, nil
 }
 
-// GetPVIDs reads each port's configured default/untagged VLAN, mirroring
-// Python `CliReader.get_pvids` (dossier §3.4, cli_read.py:84-85). One
-// command: PvidCmd ("show vlan port all").
+// GetPVIDs returns the configured PVID of each physical port, with one command.
 func (r *Reader) GetPVIDs(ctx context.Context) ([]model.Pvid, error) {
 	text, err := r.show(ctx, r.spec.PvidCmd, hasTable)
 	if err != nil {
@@ -186,13 +180,14 @@ func (r *Reader) GetPVIDs(ctx context.Context) ([]model.Pvid, error) {
 	return parsePVIDs(text), nil
 }
 
-// GetMACs reads the switch's MAC/FDB table, mirroring Python
-// `CliReader.get_macs` (dossier §3.5, cli_read.py:87-90). Gated on
-// r.model.HasMACTable() -- a MODEL-level gate unrelated to the CLI backend
-// itself; every CLI-capable model in the current registry also carries an
-// SNMP backend, so this never actually fires today, but the guard is ported
-// faithfully for a future CLI-only, non-SNMP model. Command when not gated:
-// MacTableCmd ("show mac-addr-table").
+// GetMACs returns the MAC address table, with one command. Port is the switch's
+// interface index. That equals the port number for physical ports; higher
+// values are link aggregation groups and the switch's own CPU. Addresses are in
+// upper case. Output that is neither an address table nor a known error message
+// gives an empty result.
+//
+// A model without a MAC table would give an error wrapping
+// [model.ErrUnsupportedCapability]; all models with a command line have one.
 func (r *Reader) GetMACs(ctx context.Context) ([]model.MacEntry, error) {
 	if !r.model.HasMACTable() {
 		return nil, unsupportedReadOp(r.model.Key, "a MAC/FDB table")
@@ -204,9 +199,10 @@ func (r *Reader) GetMACs(ctx context.Context) ([]model.MacEntry, error) {
 	return parseMacTable(text), nil
 }
 
-// GetLLDP reads the LLDP neighbour table, mirroring Python
-// `CliReader.get_lldp` (dossier §3.6, cli_read.py:92-93). One command:
-// LldpCmd ("show lldp remote-device all").
+// GetLLDP returns the LLDP neighbours seen on physical ports, with one command.
+// RemotePortDesc is always nil, because this command does not show it; SNMP
+// does. Output that is neither a neighbour table nor a known error message
+// gives an empty result.
 func (r *Reader) GetLLDP(ctx context.Context) ([]model.LLDPNeighbor, error) {
 	text, err := r.show(ctx, r.spec.LldpCmd, notRefused)
 	if err != nil {
@@ -215,12 +211,11 @@ func (r *Reader) GetLLDP(ctx context.Context) ([]model.LLDPNeighbor, error) {
 	return parseLLDP(text), nil
 }
 
-// GetPoE reads the per-port Power-over-Ethernet status, mirroring Python
-// `CliReader.get_poe` (dossier §3.7, cli_read.py:95-98). Gated on
-// r.model.PoEPortCount == 0 -- the one documented "real gap vs device
-// limit" case among CLI reads (a genuine hardware limitation, e.g.
-// m4300-24x has no PSE ports at all): the guard fires BEFORE ever sending
-// PoeCmd. Command when not gated: PoeCmd ("show poe port info all").
+// GetPoE returns the PoE state of each PoE port, with one command. The switch
+// prints no on/off setting here, so AdminEnabled is derived: it is false only
+// when the port's status is "Disabled". On a model without PoE ports
+// (m4300-24x) the error wraps [model.ErrUnsupportedCapability] and nothing is
+// sent.
 func (r *Reader) GetPoE(ctx context.Context) ([]model.PoEStatus, error) {
 	if r.model.PoEPortCount == 0 {
 		return nil, unsupportedReadOp(r.model.Key, "PoE (model has no PSE ports)")
@@ -232,10 +227,10 @@ func (r *Reader) GetPoE(ctx context.Context) ([]model.PoEStatus, error) {
 	return parsePoE(text), nil
 }
 
-// GetSensors reads box environmental sensors (temperature/fan/power),
-// mirroring Python `CliReader.get_sensors` (dossier §3.8, cli_read.py:
-// 100-101). One command: EnvironmentCmd ("show environment"). No model
-// gating.
+// GetSensors returns temperatures in degrees Celsius, then fan speeds in RPM,
+// then power supplies, with one command. A power supply's Value is 1 when the
+// switch calls it operational and 0 otherwise. A fan without a speed reading is
+// left out.
 func (r *Reader) GetSensors(ctx context.Context) ([]model.Sensor, error) {
 	text, err := r.show(ctx, r.spec.EnvironmentCmd, hasTable)
 	if err != nil {
@@ -244,10 +239,9 @@ func (r *Reader) GetSensors(ctx context.Context) ([]model.Sensor, error) {
 	return parseEnvironment(text), nil
 }
 
-// GetMgmtIP reads the switch's own management-IP configuration, mirroring
-// Python `CliReader.get_mgmt_ip` (dossier §3.9, cli_read.py:103-104). One
-// command: NetworkCmd ("show network", or "show ip management" on M4300).
-// No model gating.
+// GetMgmtIP returns the switch's management address settings, with one command.
+// Fields the switch does not show are nil, and Mode is then
+// [model.IPModeUnknown]. Output without an address line is an error.
 func (r *Reader) GetMgmtIP(ctx context.Context) (model.MgmtIPConfig, error) {
 	text, err := r.show(ctx, r.spec.NetworkCmd, hasLabel("IP Address"))
 	if err != nil {
@@ -256,11 +250,10 @@ func (r *Reader) GetMgmtIP(ctx context.Context) (model.MgmtIPConfig, error) {
 	return parseMgmtIP(text), nil
 }
 
-// GetUsers reads the switch's local login accounts, mirroring Python
-// `CliReader.get_users` (cli_read.py:122-129). One command: UsersCmd ("show
-// users"). The access-mode wording differs between firmware images, so
-// model.SwitchUser.AccessMode keeps the raw text and Privileged carries the
-// normalised reading -- see parseUsers.
+// GetUsers returns the local login accounts, with one command. AccessMode is
+// the switch's own wording, which varies between firmwares ("Privilege-15",
+// "Read/Write"). Privileged is the normalised form, nil if the wording is not
+// known.
 func (r *Reader) GetUsers(ctx context.Context) ([]model.SwitchUser, error) {
 	text, err := r.show(ctx, r.spec.UsersCmd, hasTable)
 	if err != nil {
@@ -269,10 +262,10 @@ func (r *Reader) GetUsers(ctx context.Context) ([]model.SwitchUser, error) {
 	return parseUsers(text), nil
 }
 
-// GetServices reads which management services are enabled and on which
-// ports, mirroring Python `CliReader.get_services` (cli_read.py:109-120).
-// Three commands, because the switch splits it that way -- and the telnet
-// one is TelnetServiceCmd ("show telnetcon"), NOT "show telnet".
+// GetServices returns the state of the HTTP, HTTPS, telnet and SSH servers, in
+// that order, with three commands. Port is nil where the firmware does not show
+// it, as for SSH on gsm7252ps. If a state is missing or is neither on nor off,
+// the whole call fails with an error wrapping [ErrCliCommandRejected].
 func (r *Reader) GetServices(ctx context.Context) ([]model.ServiceStatus, error) {
 	httpText, err := r.show(ctx, r.spec.HTTPServiceCmd, hasLabel("HTTP Mode (Unsecure)"))
 	if err != nil {
@@ -289,13 +282,9 @@ func (r *Reader) GetServices(ctx context.Context) ([]model.ServiceStatus, error)
 	return parseServices(httpText, telnetText, sshText)
 }
 
-// GetHostname reads the switch's host name from "show hosts", mirroring
-// Python `CliReader.get_hostname` (cli_read.py:143-150). One command:
-// HostsCmd ("show hosts"). No model gating.
-//
-// Deliberately NOT "show running-config": the two report different values
-// on real hardware, and only "show hosts" agrees with SNMP's sysName -- see
-// parseHostname's own doc comment.
+// GetHostname returns the switch's host name from "show hosts", which agrees
+// with the SNMP sysName. If the output has no host name field, the error wraps
+// [ErrCliCommandRejected].
 func (r *Reader) GetHostname(ctx context.Context) (string, error) {
 	text, err := r.session.Run(ctx, r.spec.HostsCmd)
 	if err != nil {
@@ -304,14 +293,10 @@ func (r *Reader) GetHostname(ctx context.Context) (string, error) {
 	return parseHostname(text)
 }
 
-// GetSyslog reads remote-logging configuration, from "show logging" +
-// its host table, mirroring Python CliReader.get_syslog (cli_read.py:
-// 131-141).
-//
-// Two commands because the switch splits it that way: the globals live in
-// LoggingCmd ("show logging") and the collectors in LoggingHostsCmd ("show
-// logging hosts"). The host table's column set differs by firmware -- see
-// parseSyslog.
+// GetSyslog returns the remote logging settings and the list of collectors,
+// with two commands. Each collector's Index is the switch's own table index.
+// Unrecognised "show logging" output gives an error wrapping
+// [ErrCliCommandRejected]; an unknown severity word is an error too.
 func (r *Reader) GetSyslog(ctx context.Context) (model.SyslogConfig, error) {
 	loggingText, err := r.session.Run(ctx, r.spec.LoggingCmd)
 	if err != nil {
@@ -324,12 +309,10 @@ func (r *Reader) GetSyslog(ctx context.Context) (model.SyslogConfig, error) {
 	return parseSyslog(loggingText, hostsText)
 }
 
-// Identify detects a switch's model from "show version" output, mirroring
-// Python `CliReader.identify` (dossier §3.10, cli_read.py:106-107). Unlike
-// every other op, this passes the GLOBAL model registry (model.Models()),
-// not just r.model -- this op is model DETECTION, so it searches the whole
-// registry rather than assuming r.model is already correct. One command:
-// VersionCmd ("show version").
+// Identify reports which registered model the switch says it is, with one
+// command. It compares against every registered model, not only the one given
+// to [NewReader]. Key is nil if none matches. SysObjectID is always nil,
+// because the command line does not show it.
 func (r *Reader) Identify(ctx context.Context) (model.DetectedModel, error) {
 	text, err := r.show(ctx, r.spec.VersionCmd, hasLabel("System Description", "Machine Model"))
 	if err != nil {
@@ -338,11 +321,9 @@ func (r *Reader) Identify(ctx context.Context) (model.DetectedModel, error) {
 	return parseVersion(text, model.Models()), nil
 }
 
-// GetEventLog always returns an error wrapping model.ErrUnsupportedCapability:
-// this backend does not serve the switch's own event log. It is refused by
-// name because an empty answer would look like a switch that has logged
-// nothing. No command has been captured for it, so this is a missing
-// implementation, not a proven device limit.
+// GetEventLog always returns an error wrapping
+// [model.ErrUnsupportedCapability]. Reading the switch's event log is not
+// implemented for the CLI; use a backend that supports it.
 func (r *Reader) GetEventLog(_ context.Context) (model.EventLog, error) {
 	return model.EventLog{}, fmt.Errorf("model %q: this backend does not expose the switch's own event log: %w",
 		r.model.Key, model.ErrUnsupportedCapability)
