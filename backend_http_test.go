@@ -11,12 +11,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync/atomic"
 	"testing"
 
+	"github.com/mithro/go-netgear-switch-library/capabilities"
 	"github.com/mithro/go-netgear-switch-library/model"
 	"github.com/mithro/go-netgear-switch-library/webui"
 )
@@ -539,5 +541,75 @@ func TestLazyHTTPSessionHidesSecrets(t *testing.T) {
 	}
 	if got := l.HideSecrets(text); got != "you sent [hidden]" {
 		t.Errorf("got %q", got)
+	}
+}
+
+// An error on a page that is not known from a capture of the model says so, and
+// that NSDP may serve instead.
+func TestHTTPReadErrorsSayWhatThePageRestsOn(t *testing.T) {
+	answer := http.StatusOK
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/login.cgi" {
+			http.SetCookie(w, &http.Cookie{Name: "SID", Value: "x"})
+			_, _ = io.WriteString(w, `<input id="rand" value="1">`)
+			return
+		}
+		w.WriteHeader(answer)
+		_, _ = io.WriteString(w, "<html>another page</html>")
+	}))
+	defer srv.Close()
+	reads := map[string]func(*Switch) error{
+		"get_ports": func(sw *Switch) error {
+			_, err := sw.GetPorts(context.Background())
+			return err
+		},
+		"get_stats": func(sw *Switch) error {
+			_, err := sw.GetStats(context.Background())
+			return err
+		},
+		"get_vlans": func(sw *Switch) error {
+			_, err := sw.GetVLANs(context.Background())
+			return err
+		},
+		"get_pvids": func(sw *Switch) error {
+			_, err := sw.GetPVIDs(context.Background())
+			return err
+		},
+		"get_poe": func(sw *Switch) error {
+			_, err := sw.GetPoE(context.Background())
+			return err
+		},
+	}
+	sw := func(key string) *Switch {
+		m, err := model.GetModel(key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sw, err := New(m, srv.Listener.Addr().String(), WithHTTPPassword("password"), WithBackend(model.BackendHTTP))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return sw
+	}
+	const nsdp = "the backend nsdp has this operation too"
+	for _, answer = range []int{http.StatusOK, http.StatusNotFound} {
+		for op, read := range reads {
+			c, err := capabilities.ForKey("gs305ep", model.BackendHTTP, op)
+			if err != nil || c.Caveat == "" {
+				t.Fatalf("%s: caveat %q, %v", op, c.Caveat, err)
+			}
+			err = read(sw("gs305ep"))
+			if !errors.Is(err, model.ErrHTTP) || !strings.Contains(err.Error(), c.Caveat) || strings.Contains(err.Error(), nsdp) != (op != "get_poe") {
+				t.Errorf("%s, HTTP %d: %v", op, answer, err)
+			}
+			// The pages of a GS105PE are captures of this project.
+			if err := read(sw("gs105pe")); err == nil || strings.Contains(err.Error(), nsdp) {
+				t.Errorf("%s on a gs105pe: %v", op, err)
+			}
+		}
+	}
+	srv.Close() // nothing answers, which says nothing about the page
+	if err := reads["get_ports"](sw("gs305ep")); err == nil || strings.Contains(err.Error(), nsdp) {
+		t.Errorf("without a server: %v", err)
 	}
 }

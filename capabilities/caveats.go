@@ -10,7 +10,7 @@ const (
 	gs305epSisterCaveat = "nobody has published this page of a GS305EP; it is read as its sister GS308EP sends it, " +
 		"in another project's captures, and this library has never used it on a GS305EP"
 	gs305epInventedCaveat = "the page this uses is invented: nobody has published the GS305EP's, and its sister GS308EP " +
-		"has its VLANs on another page, vlan.cgi, so this probably fails on a real switch; NSDP has the VLANs too"
+		"has its VLANs on another page, vlan.cgi, so this probably fails on a real switch"
 )
 
 // webCaveats are what a supported web operation rests on where that is not this

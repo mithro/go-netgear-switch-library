@@ -29,6 +29,7 @@ package netgearswitch
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"net/netip"
@@ -36,6 +37,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/mithro/go-netgear-switch-library/capabilities"
 	"github.com/mithro/go-netgear-switch-library/model"
 	"github.com/mithro/go-netgear-switch-library/snmp"
 	"github.com/mithro/go-netgear-switch-library/webui"
@@ -164,7 +166,67 @@ func buildHTTPReader(sw *Switch) (BackendReader, error) {
 	if err != nil {
 		return nil, err
 	}
-	return webui.NewReader(sw.httpSession(spec), sw.model)
+	r, err := webui.NewReader(sw.httpSession(spec), sw.model)
+	if err != nil {
+		return nil, err
+	}
+	return httpReader{r, sw.model}, nil
+}
+
+// httpReader is a webui.Reader whose errors say what a page rests on, if that is
+// not a capture of this project. Somebody whose switch sends another page should
+// learn that from the error.
+type httpReader struct {
+	*webui.Reader
+	model *model.SwitchModel
+}
+
+// GetPorts implements [BackendReader].
+func (r httpReader) GetPorts(ctx context.Context) ([]model.PortStatus, error) {
+	v, err := r.Reader.GetPorts(ctx)
+	return v, r.withCaveat("get_ports", err)
+}
+
+// GetStats implements [BackendReader].
+func (r httpReader) GetStats(ctx context.Context) ([]model.PortStats, error) {
+	v, err := r.Reader.GetStats(ctx)
+	return v, r.withCaveat("get_stats", err)
+}
+
+// GetVLANs implements [BackendReader].
+func (r httpReader) GetVLANs(ctx context.Context) ([]model.VLANInfo, error) {
+	v, err := r.Reader.GetVLANs(ctx)
+	return v, r.withCaveat("get_vlans", err)
+}
+
+// GetPVIDs implements [BackendReader].
+func (r httpReader) GetPVIDs(ctx context.Context) ([]model.Pvid, error) {
+	v, err := r.Reader.GetPVIDs(ctx)
+	return v, r.withCaveat("get_pvids", err)
+}
+
+// GetPoE implements [BackendReader].
+func (r httpReader) GetPoE(ctx context.Context) ([]model.PoEStatus, error) {
+	v, err := r.Reader.GetPoE(ctx)
+	return v, r.withCaveat("get_poe", err)
+}
+
+// withCaveat adds the caveat of op to err, if the switch answered something else
+// than was expected, and names NSDP where that has the operation.
+func (r httpReader) withCaveat(op string, err error) error {
+	var network net.Error
+	if !errors.Is(err, model.ErrHTTP) || errors.Is(err, model.ErrHTTPAuth) || errors.Is(err, errRetiredSession) || errors.As(err, &network) {
+		return err
+	}
+	c, lookupErr := capabilities.ForKey(r.model.Key, model.BackendHTTP, op)
+	if lookupErr != nil || c.Caveat == "" {
+		return err
+	}
+	hint := ""
+	if other, otherErr := capabilities.ForKey(r.model.Key, model.BackendNSDP, op); otherErr == nil && other.Support == capabilities.SupportSupported {
+		hint = "; the backend nsdp has this operation too"
+	}
+	return fmt.Errorf("%w (%s%s)", err, c.Caveat, hint)
 }
 
 // buildHTTPWriter is the WriteBackendBuilder registered for
