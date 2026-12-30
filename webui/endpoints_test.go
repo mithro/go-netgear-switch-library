@@ -186,7 +186,6 @@ func TestGS305EPSpec(t *testing.T) {
 	checkStr(t, "PvidPath", s.PvidPath, "/portPVID.cgi")
 	checkStr(t, "RebootPath", s.RebootPath, "/device_reboot.cgi")
 	checkStr(t, "LogoutPath", s.LogoutPath, "/logout.cgi")
-	checkBool(t, "IsEPXPoE", s.IsEPXPoE, true)
 	checkBool(t, "ReadsVerified", s.ReadsVerified, true)
 	if s.HTMLDialect != webui.HTMLDialectStandard {
 		t.Errorf("HTMLDialect = %v, want HTMLDialectStandard", s.HTMLDialect)
@@ -236,7 +235,6 @@ func TestGS110EMXSpec(t *testing.T) {
 	checkStr(t, "PoEStatusPath", s.PoEStatusPath, "")
 	checkStr(t, "MacTablePath", s.MacTablePath, "")
 	checkStr(t, "LLDPPath", s.LLDPPath, "")
-	checkBool(t, "IsEPXPoE", s.IsEPXPoE, false)
 	checkBool(t, "ReadsVerified", s.ReadsVerified, true)
 	if s.HTMLDialect != webui.HTMLDialectGS110EMX {
 		t.Errorf("HTMLDialect = %v, want HTMLDialectGS110EMX", s.HTMLDialect)
@@ -274,7 +272,6 @@ func TestGSM7228PSSpec(t *testing.T) {
 	checkStr(t, "PvidPath", s.PvidPath, "/portPvidConfiguration.html")
 	checkStr(t, "RebootPath", s.RebootPath, "")
 	checkStr(t, "LogoutPath", s.LogoutPath, "")
-	checkBool(t, "IsEPXPoE", s.IsEPXPoE, false)
 	checkBool(t, "ReadsVerified", s.ReadsVerified, true)
 	if s.HTMLDialect != webui.HTMLDialectS3300 {
 		t.Errorf("HTMLDialect = %v, want HTMLDialectS3300", s.HTMLDialect)
@@ -357,7 +354,6 @@ func TestGS105PESpec(t *testing.T) {
 	checkStr(t, "PoEStatusPath", s.PoEStatusPath, "")
 	checkStr(t, "PoEConfigPath", s.PoEConfigPath, "")
 	checkStr(t, "PortConfigPath", s.PortConfigPath, "")
-	checkBool(t, "IsEPXPoE", s.IsEPXPoE, false)
 }
 
 // TestM430024XSpec mirrors test_endpoints.py::

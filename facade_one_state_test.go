@@ -131,7 +131,11 @@ func osPoEBudgetField(name string, state func(*virtual.PoeBudgetSim) string, val
 
 // osPoELimitTypes are the words that the pages carry for a kind of limit, with
 // the library's.
-var osPoELimitTypes = map[string]string{"User": "user", "Dot3AF": "class"}
+var osPoELimitTypes = map[string]string{"User": "user", "Dot3AF": "class", "Class": "class"}
+
+// osPoEDetectionTypes are the words of the gs305ep's page that differ from the
+// library's.
+var osPoEDetectionTypes = map[string]string{"IEEE 802": "802.3af 4point only", "Legacy": "legacy only"}
 
 // osNSDPDevice reads a value from the full NSDP record.
 func osNSDPDevice(value func(netgearswitch.NsdpDevice) *string) osRead {
@@ -210,7 +214,12 @@ var (
 			func(_ *virtual.State, c virtual.PoeConfigSim) string { return strconv.Itoa(c.MaxPowerMw) },
 			func(p netgearswitch.PoEStatus) *string { return osText(p.MaxPowerMw) }),
 		osPoEConfigField("PoE detection type",
-			func(_ *virtual.State, c virtual.PoeConfigSim) string { return strings.ToLower(c.DetectionType) },
+			func(_ *virtual.State, c virtual.PoeConfigSim) string {
+				if word, ok := osPoEDetectionTypes[c.DetectionType]; ok {
+					return word
+				}
+				return strings.ToLower(c.DetectionType)
+			},
 			func(p netgearswitch.PoEStatus) *string { return osText(p.DetectionType) }),
 		// The FASTPATH switches know the class only of a device that they power.
 		osPoEConfigField("PoE class",
@@ -429,6 +438,10 @@ func osPoweringPoE(st *virtual.State) {
 
 // osSetPoEConfig configures the port, on a model whose configuration is known.
 func osSetPoEConfig(st *virtual.State, c virtual.PoeConfigSim) {
+	if st.ModelKey == "gs305ep" { // whose page has other words for these
+		c.LimitType = map[string]string{"User": "User", "Dot3AF": "Class"}[c.LimitType]
+		c.DetectionType = map[string]string{"802.3af 4point Only": "IEEE 802", "Legacy Only": "Legacy"}[c.DetectionType]
+	}
 	if _, ok := st.PoeConfig[osPort]; ok {
 		st.PoeConfig[osPort] = c
 	}
@@ -885,7 +898,7 @@ var osNoPoEValue = map[string]struct {
 	"ssh":            {[]string{"priority", "mode", "limit type", "limit", "detection type"}, "show poe port info all has no such column"},
 	"telnet":         {[]string{"priority", "mode", "limit type", "limit", "detection type"}, "show poe port info all has no such column"},
 	"gs728tpp http":  {[]string{"mode", "limit type", "maximum power", "detection type"}, "the page's data does not have it"},
-	"gs305ep http":   {[]string{"priority", "mode", "limit type", "limit", "maximum power", "detection type", "class"}, "the only page is hand-written and does not have it"},
+	"gs305ep http":   {[]string{"maximum power"}, "the captured pages do not have it"},
 }
 
 // osPoEMissing returns why the answer of a backend has no such PoE value, or "".

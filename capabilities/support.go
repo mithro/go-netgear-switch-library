@@ -121,7 +121,12 @@ func For(m *model.SwitchModel, backend model.Backend, op Operation) Capability {
 	default: // SSH, Telnet -- Console is always caught by the NO_BACKEND check above
 		support, reason = cliSupport(m, op)
 	}
-	return Capability{ModelKey: m.Key, Backend: backend, Operation: op, Support: support, Reason: reason}
+	out := Capability{ModelKey: m.Key, Backend: backend, Operation: op, Support: support, Reason: reason}
+	if out.Supported() && poeOps[op.Name] && m.Key == "gs305ep" {
+		out.Caveat = "the GS305EP's PoE pages are known only from another project's captures of a real switch " +
+			"of unknown firmware; this library has never used them on one"
+	}
+	return out
 }
 
 // ForKey is [For] with the model and operation given by name. An unknown model

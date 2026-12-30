@@ -140,7 +140,8 @@ func gs305epPages(t *testing.T) map[string]any {
 	return map[string]any{
 		"/dashboard.cgi":        readFixture(t, "gs305ep_dashboard.html"),
 		"/portStatistics.cgi":   readFixture(t, "gs305ep_portstats.html"),
-		"/getPoePortStatus.cgi": readFixture(t, "gs305ep_poestatus.html"),
+		"/getPoePortStatus.cgi": readFixture(t, "ntgrrc/gs305ep_getPoePortStatus.html"),
+		"/PoEPortConfig.cgi":    readFixture(t, "ntgrrc/gs305ep_PoEPortConfig.html"),
 		"/portPVID.cgi":         readFixture(t, "gs305ep_pvid.html"),
 		"/8021qCf.cgi":          readFixture(t, "gs305ep_vlancfg.html"),
 		"/8021qMembe.cgi":       gs305epMembership(readFixture(t, "gs305ep_membership.html")),
@@ -190,8 +191,8 @@ func TestGS305EPGetPortsAndPoE(t *testing.T) {
 	if byPoEPort[1].Detect != model.PoEDetectDelivering {
 		t.Errorf("poe[1].Detect = %v, want PoEDetectDelivering", byPoEPort[1].Detect)
 	}
-	if byPoEPort[1].PowerMw == nil || *byPoEPort[1].PowerMw != 12800 {
-		t.Errorf("poe[1].PowerMw = %v, want 12800", byPoEPort[1].PowerMw)
+	if byPoEPort[1].PowerMw == nil || *byPoEPort[1].PowerMw != 4400 {
+		t.Errorf("poe[1].PowerMw = %v, want 4400", byPoEPort[1].PowerMw)
 	}
 }
 

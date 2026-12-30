@@ -484,6 +484,10 @@ func registerDeleteVlan(s *mcp.Server, env EnvFunc) {
 
 // --- cycle_poe / clear_poe_fault -----------------------------------------
 
+// poeCycleDoc is what cycle_poe and clear_poe_fault leave to the caller.
+const poeCycleDoc = " Over the http backend it does not check that the port came back, except on the GS728TPP: " +
+	"read get_poe afterwards. The GS305EP has only that backend, and its PoE was never tried on a real one."
+
 type cyclePoEIn struct {
 	Port  int  `json:"port" jsonschema:"port number"`
 	Force bool `json:"force,omitempty" jsonschema:"override protected-port and other force-gates"`
@@ -495,7 +499,7 @@ func registerCyclePoE(s *mcp.Server, env EnvFunc) {
 	addTool(s, &mcp.Tool{
 		Name: "cycle_poe",
 		Description: "Power-cycle a port's PoE (off, wait, on) -- reboots the attached powered device. " +
-			"Disruptive." + protectedDoc,
+			"Disruptive." + poeCycleDoc + protectedDoc,
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in cyclePoEIn) (*mcp.CallToolResult, any, error) {
 		return runWrite(ctx, env, in.selectorFields, in.Backend, "cycle_poe", func(ctx context.Context, sw *netgearswitch.Switch, backend *model.Backend) error {
 			return sw.CyclePoE(ctx, in.Port, netgearswitch.Write{Force: in.Force, Backend: backend})
@@ -513,7 +517,7 @@ type clearPoEFaultIn struct {
 func registerClearPoEFault(s *mcp.Server, env EnvFunc) {
 	addTool(s, &mcp.Tool{
 		Name:        "clear_poe_fault",
-		Description: "Clear a port's latched PoE fault by cycling its power. Disruptive." + protectedDoc,
+		Description: "Clear a port's latched PoE fault by cycling its power. Disruptive." + poeCycleDoc + protectedDoc,
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in clearPoEFaultIn) (*mcp.CallToolResult, any, error) {
 		return runWrite(ctx, env, in.selectorFields, in.Backend, "clear_poe_fault", func(ctx context.Context, sw *netgearswitch.Switch, backend *model.Backend) error {
 			return sw.ClearPoEFault(ctx, in.Port, netgearswitch.Write{Force: in.Force, Backend: backend})

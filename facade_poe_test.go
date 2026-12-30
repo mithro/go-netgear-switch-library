@@ -78,7 +78,7 @@ func TestFacadeGetPoEReadsTheConfiguration(t *testing.T) {
 		"m4300-16x/telnet": {"12|2100|-|-|-|-|4|-|30000"},
 		"gs728tpp/snmp":    {"1|-|-|low|-|-|0|-|-"},
 		"gs728tpp/http":    {"1|0|-|low|-|-|0|30000|-"},
-		"gs305ep/http":     {"1|12800|-|-|-|-|-|-|-"},
+		"gs305ep/http":     {"1|12800|802.3at|low|user|802.3af 4point only|0|30000|-", "2|0|802.3at|low|user|802.3af 4point only|unknown|30000|-"},
 	}
 	for _, m := range netgearswitch.Models() {
 		if m.PoEPortCount == 0 {
@@ -258,7 +258,7 @@ type unreadablePower struct{ from, answers int }
 
 var (
 	webPowerRE   = regexp.MustCompile(`(v_1_2_15 VALUE=")[^"]*"`)
-	plusPowerRE  = regexp.MustCompile(`(<tr class="portID"><td>\d+</td><td>[^<]*</td><td>)\d+`)
+	plusPowerRE  = regexp.MustCompile(`(>ml574</span>\s*</div>\s*<div>\s*<span>)[^<]*`)
 	xmlPowerRE   = regexp.MustCompile(`(<outputPower>)[^<]*`)
 	tablePowerRE = regexp.MustCompile(`(?m)^(1/\S+ +\S+ +\d+ +\S+ +)(\d+ +)`)
 )
@@ -400,8 +400,7 @@ func TestPoEWritesDoNotNeedThePower(t *testing.T) {
 						u.from = 0
 						poe, err := unreadableOver(t, vsw, m, b, u).GetPoE(context.Background(), netgearswitch.WithReadBackend(b))
 						switch {
-						case m.Key == "gs305ep" || m.Key == "gs728tpp" && b == netgearswitch.BackendSNMP:
-							// The first says nil, and the second reports no power.
+						case m.Key == "gs728tpp" && b == netgearswitch.BackendSNMP: // which reports no power
 							if err != nil || poe[port-1].PowerMw != nil {
 								t.Errorf("GetPoE: %v", err)
 							}

@@ -7,7 +7,6 @@ package virtual
 import (
 	"io"
 	"net"
-	"strconv"
 	"testing"
 
 	"github.com/gosnmp/gosnmp"
@@ -70,32 +69,6 @@ func TestFromWireValue_AllTypes(t *testing.T) {
 	if got := fromWireValue(gosnmp.SnmpPDU{Value: 3.5}); got != "3.5" {
 		t.Errorf("fromWireValue(float) = %v, want \"3.5\"", got)
 	}
-}
-
-func TestHTTPFaceApplyPoE(t *testing.T) {
-	st := SeedGSM7252PS()
-	// applyPoE addresses state.Poe[portID+1]; find a seeded PoE port.
-	portZeroBased := -1
-	for p := range st.Poe {
-		portZeroBased = p - 1
-		break
-	}
-	if portZeroBased < 0 {
-		t.Skip("no PoE ports seeded")
-	}
-	f := &HTTPFace{state: st}
-	f.applyPoE(map[string]string{"ACTION": "Apply", "portID": strconv.Itoa(portZeroBased), "ADMIN_MODE": "0"})
-	if st.Poe[portZeroBased+1].Admin {
-		t.Fatalf("applyPoE Apply/ADMIN_MODE=0 did not disable PoE admin")
-	}
-	f.applyPoE(map[string]string{"ACTION": "Apply", "portID": strconv.Itoa(portZeroBased), "ADMIN_MODE": "1"})
-	if !st.Poe[portZeroBased+1].Admin {
-		t.Fatalf("applyPoE Apply/ADMIN_MODE=1 did not enable PoE admin")
-	}
-	// Malformed forms: no panic, no change.
-	f.applyPoE(map[string]string{"ACTION": "Apply"})                // missing portID
-	f.applyPoE(map[string]string{"ACTION": "Apply", "portID": "x"}) // non-numeric
-	f.applyPoE(map[string]string{"ACTION": "Nonsense"})             // unknown action
 }
 
 func TestVirtualSwitchWithHTTPPasswordOption(t *testing.T) {

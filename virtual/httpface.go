@@ -1076,7 +1076,7 @@ func applyGoAheadPVIDs(state *State, interfaces []goaheadPVIDInterface) {
 // coherent detect status) from a PoEPSEInterfaceList write, mirroring
 // Python web_gs728tpp.apply_write's "PoEPSEInterfaceList" branch: admin off
 // settles to detect DISABLED(1); admin on with nothing attached resumes
-// SEARCHING(2) -- the same coherence rule this file's applyPoE uses for the
+// SEARCHING(2) -- the same coherence rule resetGS305EPPoE uses for the
 // Plus-CGI dialect, just with different wire admin codes (1/2 here vs
 // ADMIN_MODE's "1"/"0" there). An interface name that isn't a physical PoE
 // port, or an adminEnable outside {1,2}, is a silent skip, mirroring
@@ -1363,6 +1363,9 @@ func (f *HTTPFace) dispatchApplyAndRender(path string, form map[string]string) (
 		}
 	}
 	if f.spec.HTMLDialect == webui.HTMLDialectStandard {
+		if path == f.spec.PoEConfigPath {
+			return applyGS305EPPoE(f.state, form), true
+		}
 		f.applyStandardForm(path, form)
 		return f.renderStandardPage(path, form), true
 	}
@@ -1749,7 +1752,7 @@ func (f *HTTPFace) renderStandardPage(path string, form map[string]string) strin
 	case spec.StatsPath:
 		return f.renderStats()
 	case spec.PoEStatusPath:
-		return f.renderPoEStatus()
+		return renderGS305EPPoEStatus(f.state)
 	case spec.PvidPath:
 		return f.renderPvid()
 	case spec.VlanConfigPath:
@@ -1761,7 +1764,7 @@ func (f *HTTPFace) renderStandardPage(path string, form map[string]string) strin
 		}
 		return f.renderMembership(vid)
 	case spec.PoEConfigPath:
-		return "<html><body>" + hashInput() + "</body></html>"
+		return renderGS305EPPoEConfig(f.state)
 	default:
 		return "<html><body>OK" + hashInput() + "</body></html>"
 	}
@@ -1796,30 +1799,6 @@ func (f *HTTPFace) renderStats() string {
 		sim := f.state.Ports[p]
 		fmt.Fprintf(&b, `<tr class="portID"><td>%d</td><td>%d</td><td>%d</td><td>%d</td></tr>`,
 			p, u64OrZero(sim.RxOctets), u64OrZero(sim.TxOctets), u64OrZero(sim.RxErrors))
-	}
-	b.WriteString("</table></body></html>")
-	return b.String()
-}
-
-// standardPoEDetectText is the page's word for a PoeSim.Detect code, which is
-// pethPsePortDetectionStatus: 1 disabled, 2 searching, 3 delivering, 4 fault, 6
-// other fault. That the page has one word for both faults is an assumption.
-var standardPoEDetectText = map[int]string{1: "Disabled", 2: "Searching", 3: "Delivering", 4: "Fault", 6: "Fault"}
-
-func (f *HTTPFace) renderPoEStatus() string {
-	var b strings.Builder
-	b.WriteString("<html><body>")
-	b.WriteString(hashInput())
-	b.WriteString("<table>")
-	for _, p := range sortedIntKeys(f.state.Poe) {
-		sim := f.state.Poe[p]
-		detect := "Disabled"
-		if sim.Admin {
-			if t, ok := standardPoEDetectText[sim.Detect]; ok {
-				detect = t
-			}
-		}
-		fmt.Fprintf(&b, `<tr class="portID"><td>%d</td><td>%s</td><td>%d</td></tr>`, p, detect, sim.deliveredMw())
 	}
 	b.WriteString("</table></body></html>")
 	return b.String()
@@ -1883,7 +1862,7 @@ func (f *HTTPFace) renderMembership(vid int) string {
 }
 
 // standardPortFormKeyRE mirrors web.py's `re.fullmatch(r"port(\d+)", key)`
-// scan, used by _apply_poe's Reset branch and _apply_pvid.
+// scan, used by resetGS305EPPoE and applyPvid.
 var standardPortFormKeyRE = regexp.MustCompile(`^port(\d+)$`)
 
 // standardVlanckKeyRE mirrors web.py's `re.fullmatch(r"vlanck\d+", key)`.
@@ -1893,47 +1872,12 @@ var standardVlanckKeyRE = regexp.MustCompile(`^vlanck\d+$`)
 // field-for-field from Python web.py's apply_form (lines 143-153).
 func (f *HTTPFace) applyStandardForm(path string, form map[string]string) {
 	spec := f.spec
-	if _, hasHiddenMem := form["hiddenMem"]; path == spec.PoEConfigPath {
-		f.applyPoE(form)
-	} else if path == spec.PvidPath {
+	if _, hasHiddenMem := form["hiddenMem"]; path == spec.PvidPath {
 		f.applyPvid(form)
 	} else if path == spec.VlanMembershipPath && hasHiddenMem {
 		f.applyMembership(form)
 	} else if path == spec.VlanConfigPath {
 		f.applyVlanConfig(form)
-	}
-}
-
-func (f *HTTPFace) applyPoE(form map[string]string) {
-	switch form["ACTION"] {
-	case "Apply":
-		portIDStr, ok := form["portID"]
-		if !ok {
-			return
-		}
-		portID, err := strconv.Atoi(portIDStr)
-		if err != nil {
-			return
-		}
-		f.state.ApplyPoeAdmin(portID+1, form["ADMIN_MODE"] == "1")
-	case "Reset":
-		for key := range form {
-			m := standardPortFormKeyRE.FindStringSubmatch(key)
-			if m == nil {
-				continue
-			}
-			n, err := strconv.Atoi(m[1])
-			if err != nil {
-				continue
-			}
-			if sim, exists := f.state.Poe[n+1]; exists {
-				if sim.Admin {
-					sim.Detect = 3
-				} else {
-					sim.Detect = 1
-				}
-			}
-		}
 	}
 }
 

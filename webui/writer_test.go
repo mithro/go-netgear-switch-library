@@ -77,18 +77,8 @@ func newGS305epState(honourWrites bool) *gs305epState {
 
 func (s *gs305epState) renderGet(path string) string {
 	switch path {
-	case "/getPoePortStatus.cgi":
-		var b strings.Builder
-		b.WriteString("<table>")
-		for p := 1; p <= gs305epPortCount; p++ {
-			status := "Disabled"
-			if s.poeOn[p] {
-				status = "Delivering"
-			}
-			fmt.Fprintf(&b, `<tr class="portID"><td>%d</td><td>%s</td><td>0</td></tr>`, p, status)
-		}
-		b.WriteString("</table>")
-		return b.String()
+	case "/PoEPortConfig.cgi":
+		return gs305epConfigPage(s.poeOn)
 	case "/portPVID.cgi":
 		var b strings.Builder
 		b.WriteString(`<input name="hash" value="h"><table>`)
@@ -132,7 +122,7 @@ func (s *gs305epState) renderPost(path string, data map[string]string) string {
 			portID, _ := strconv.Atoi(data["portID"])
 			s.poeOn[portID+1] = data["ADMIN_MODE"] == "1"
 		}
-		return "OK"
+		return "SUCCESS"
 	case "/portPVID.cgi":
 		if s.honourWrites {
 			for k, v := range data {

@@ -258,7 +258,7 @@ func TestGetPoEBudgetRefusesBeforeAnyRequest(t *testing.T) {
 		"m4300-24x": "has no PoE", "gs110emx": "has no PoE",
 		"m4300-16x": "needed: its PoE configuration page",
 		"gs728tpp":  "needed: the page beside",
-		"gs305ep":   "needed: a real getPoePortStatus.cgi",
+		"gs305ep":   "needed: any page or answer with the budget in it",
 	} {
 		_, err := mustNewReader(t, newFakeSession(nil), key).GetPoEBudget(context.Background())
 		if !errors.Is(err, model.ErrUnsupportedCapability) || !strings.Contains(err.Error(), want) {

@@ -314,9 +314,16 @@ func TestHTTPFaceGS305EPPoEWriteRoundTrip(t *testing.T) {
 	ctx := context.Background()
 
 	// Turn port 2's PoE OFF (portID is 0-based -> "1").
-	body := webui.PoeApplyForm(2, false, spec.IsEPXPoE, "virtualhash")
-	if _, err := client.PostForm(ctx, spec.PoEConfigPath, body); err != nil {
-		t.Fatalf("PostForm(%s) error = %v", spec.PoEConfigPath, err)
+	page, err := client.GetPage(ctx, spec.PoEConfigPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, err := webui.PoeApplyForm(2, false, page)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reply, err := client.PostForm(ctx, spec.PoEConfigPath, body); err != nil || reply != "SUCCESS" {
+		t.Fatalf("PostForm(%s) = %q, %v, want SUCCESS", spec.PoEConfigPath, reply, err)
 	}
 
 	reader, err := webui.NewReader(client, m)
@@ -339,34 +346,8 @@ func TestHTTPFaceGS305EPPoEWriteRoundTrip(t *testing.T) {
 	if port2.AdminEnabled {
 		t.Errorf("port 2 AdminEnabled after PoE-off write = true, want false")
 	}
-	// web.py's _detect_text (renderPoEStatus) renders "Disabled" whenever
-	// psim.admin is false, REGARDLESS of the underlying Detect wire code --
-	// so the readback must report PoEDetectDisabled, not whatever numeric
-	// Detect applyPoE happened to leave behind.
 	if port2.Detect != model.PoEDetectDisabled {
 		t.Errorf("port 2 Detect after PoE-off write = %v, want PoEDetectDisabled", port2.Detect)
-	}
-}
-
-// The word for each detection code: 1 disabled, 2 searching, 3 delivering,
-// 4 fault.
-func TestHTTPFaceGS305EPPoEDetectText(t *testing.T) {
-	st := SeedGS305EP()
-	for port := 1; port <= 4; port++ {
-		st.Poe[port] = &PoeSim{Admin: true, Detect: port}
-	}
-	rows, err := webui.ParsePoEStatus((&HTTPFace{state: st}).renderPoEStatus())
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := []model.PoEDetect{model.PoEDetectDisabled, model.PoEDetectSearching, model.PoEDetectDelivering, model.PoEDetectFault}
-	for i, row := range rows {
-		if row.Detect != want[i] {
-			t.Errorf("code %d reads as %v, want %v", i+1, row.Detect, want[i])
-		}
-	}
-	if len(rows) != len(want) {
-		t.Errorf("%d rows, want %d", len(rows), len(want))
 	}
 }
 

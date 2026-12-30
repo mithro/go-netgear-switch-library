@@ -225,6 +225,19 @@ var writeDifferences = known(
 	difference{"gsm72*/ssh/set_mgmt_ip/no-gateway", byLibrary(cliRejected, unverified).onlyPython(), halfWritten},
 	difference{"gsm72*/telnet/set_mgmt_ip/no-gateway", byLibrary(cliRejected, unverified).onlyPython(), halfWritten},
 
+	// Each library knows only its own fake's PoE pages of the GS305EP, except that
+	// Python presses the reset button without reading one.
+	difference{"gs305ep/http/set_poe/o*", outcomes(ok, unexpected, unexpected, ok).with("get_poe", "abbc"), inventedPoEPage},
+	difference{"gs305ep/http/set_poe/off", parts{goFake: "Go", pythonFake: "Python"}, inventedPoEPage},
+	difference{"gs305ep/http/set_poe/protected-forced", outcomes(ok, unexpected, unexpected, ok).with("get_poe", "abbc").with(goFake, "Go").with(pythonFake, "Python"), inventedPoEPage},
+	difference{"gs305ep/http/set_poe/*port*", outcomes(config, unexpected, unexpected, ok).with("get_poe", "ab"), inventedPoEPage},
+	difference{"gs305ep/http/cycle_poe/cycle", outcomes(ok, ok, unexpected, ok).with("get_poe", "ababbc"), inventedPoEPage},
+	difference{"gs305ep/http/cycle_poe/protected-forced", outcomes(ok, ok, unexpected, ok).with("get_poe", "ababbc"), inventedPoEPage},
+	difference{"gs305ep/http/cycle_poe/*port*", outcomes(config, ok, unexpected, ok).with("get_poe", "abbc"), inventedPoEPage},
+	difference{"gs305ep/http/clear_poe_fault/clear", outcomes(ok, ok, unexpected, ok).with("get_poe", "ababbc"), inventedPoEPage},
+	difference{"gs305ep/http/clear_poe_fault/protected-forced", outcomes(ok, ok, unexpected, ok).with("get_poe", "ababbc"), inventedPoEPage},
+	difference{"gs305ep/http/clear_poe_fault/*port*", outcomes(config, ok, unexpected, ok).with("get_poe", "abbc"), inventedPoEPage},
+
 	// Go refuses a web write to a port that the switch does not have. Python
 	// sends it, or fails on a page which does not list the port, and on the
 	// GS305EP and GS105PE takes some for done. *port* is no-such-port and port-zero.
@@ -234,15 +247,12 @@ var writeDifferences = known(
 	difference{"gs728tpp/http/set_port_enabled/*port*", byLibrary(config, unverified), noWebPort},
 	difference{"gsm72*/http/set_poe/*port*", byLibrary(config, unsupported), noWebPort},
 	difference{"m4300*/http/set_poe/*port*", byLibrary(config, unsupported), noWebPort},
-	difference{"gs305ep/http/set_poe/*port*", byLibrary(config, ok), noWebPort},
 	difference{"gs728tpp/http/set_poe/*port*", byLibrary(config, ok), noWebPort},
 	difference{"gsm72*/http/cycle_poe/*port*", byLibrary(config, unsupported), noWebPort},
 	difference{"m4300*/http/cycle_poe/*port*", byLibrary(config, unsupported), noWebPort},
-	difference{"gs305ep/http/cycle_poe/*port*", byLibrary(config, ok), noWebPort},
 	difference{"gs728tpp/http/cycle_poe/*port*", byLibrary(config, unverified), noWebPort},
 	difference{"gsm72*/http/clear_poe_fault/*port*", byLibrary(config, unsupported), noWebPort},
 	difference{"m4300*/http/clear_poe_fault/*port*", byLibrary(config, unsupported), noWebPort},
-	difference{"gs305ep/http/clear_poe_fault/*port*", byLibrary(config, ok), noWebPort},
 	difference{"gs728tpp/http/clear_poe_fault/*port*", byLibrary(config, unverified), noWebPort},
 	difference{"gs728tpp/http/set_port_description/*port*", byLibrary(config, unverified), noWebPort},
 	difference{"gs728tpp/http/set_port_speed/*port*", byLibrary(config, unverified), noWebPort},
@@ -281,6 +291,7 @@ const (
 	connectError     = "both fail to connect; Python has a kind of CliTransportError for that"
 	noHostnameWrite  = "Python's fake ignores a new name, which the switches take (see TagHostname in virtual/state.go)"
 	notALibraryError = "Python lets a plain OSError, ValueError or UnicodeEncodeError out where Go returns an NSDP error"
+	inventedPoEPage  = "Go and its fake follow captures of a real GS305EP, and Python and its fake an invented page"
 	noWebPort        = "Go refuses the port before it sends the write"
 	bothRefuse       = "both refuse the port, and Python with a plain ValueError"
 	noWebPVID        = "Go says that the web page is not understood (PVIDWriteRefusal in webui/writer.go); Python fails for want of a hidden field"
@@ -307,6 +318,8 @@ var mcpDifferences = known(
 	difference{"m4300-24x/http/set_vlan_membership/tagged", parts{success: "switch refused VLAN 4 port 7"}, accessRefusedOnWeb},
 	difference{"m4300-16x/http/get_users", parts{success: "no user rows on page"}, noWebUsers},
 	difference{"m4300-16x/http/get_services", parts{success: "returned HTTP 404"}, noWebServices},
+	difference{"gs305ep/http/get_poe", parts{"result": "value | error"}, inventedPoEPage},
+	difference{"gs305ep/http/snapshot", parts{"result": "value | error"}, inventedPoEPage},
 )
 
 // mcpToolDifferences are how the tools themselves differ. A description is
@@ -356,6 +369,9 @@ var cliDifferences = known(
 	difference{"m4300-24x/http/set_vlan_membership/tagged", parts{success: "switch refused VLAN 4 port 7"}, accessRefusedOnWeb},
 	difference{"m4300-16x/http/users*", parts{success: "no user rows on page"}, noWebUsers},
 	difference{"m4300-16x/http/services*", parts{success: "returned HTTP 404"}, noWebServices},
+	difference{"gs305ep/http/poe", parts{"stderr": "nothing | text", "exit": "0 | 1", "stdout": "text | nothing"}, inventedPoEPage},
+	difference{"gs305ep/http/poe --json", parts{"stderr": "nothing | text", "exit": "0 | 1", "stdout": "text | nothing"}, inventedPoEPage},
+	difference{"gs305ep/http/show*", parts{"stderr": "nothing | text", "exit": "0 | 1", "stdout": "text | nothing"}, inventedPoEPage},
 )
 
 // cliArgumentDifferences are the command lines the CLIs take differently.

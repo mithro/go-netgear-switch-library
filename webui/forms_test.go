@@ -9,36 +9,6 @@ import (
 	"github.com/mithro/go-netgear-switch-library/webui"
 )
 
-// TestPoeApplyFormGroundedFields pins webui.PoeApplyForm against
-// test_forms.py::test_poe_apply_form_grounded_fields, including the 0-based
-// portID and the is_epx-selected POW_LIMT_TYP code.
-func TestPoeApplyFormGroundedFields(t *testing.T) {
-	f := webui.PoeApplyForm(2, true, true, "h")
-	want := map[string]string{
-		"ACTION":         "Apply",
-		"portID":         "1",
-		"ADMIN_MODE":     "1",
-		"PORT_PRIO":      "0",
-		"POW_MOD":        "3",
-		"POW_LIMT_TYP":   "2",
-		"DETEC_TYP":      "2",
-		"DISCONNECT_TYP": "2",
-		"hash":           "h",
-	}
-	for k, v := range want {
-		if f[k] != v {
-			t.Errorf("PoeApplyForm()[%q] = %q, want %q", k, f[k], v)
-		}
-	}
-	off := webui.PoeApplyForm(2, false, false, "h")
-	if off["ADMIN_MODE"] != "0" {
-		t.Errorf("ADMIN_MODE = %q, want \"0\"", off["ADMIN_MODE"])
-	}
-	if off["POW_LIMT_TYP"] != "0" {
-		t.Errorf("POW_LIMT_TYP = %q, want \"0\" (non-EPx)", off["POW_LIMT_TYP"])
-	}
-}
-
 // TestPoeResetForm pins webui.PoeResetForm against test_forms.py::
 // test_poe_reset_form.
 func TestPoeResetForm(t *testing.T) {

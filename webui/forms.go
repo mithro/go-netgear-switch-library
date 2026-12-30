@@ -42,34 +42,6 @@ var plusVlanWireCode = map[model.VlanMode]string{
 	model.VlanExcluded: "3",
 }
 
-// PoeApplyForm returns the gs305ep request that switches PoE on or off for
-// port, counted from 1. isEPX is [HTTPModelSpec].IsEPXPoE and csrfHash comes
-// from [ParseCSRFHash].
-//
-// The form also carries priority, power mode, limit type, detection type and
-// disconnect type. They are sent as fixed values, not the port's current ones.
-func PoeApplyForm(port int, on, isEPX bool, csrfHash string) map[string]string {
-	admin := "0"
-	if on {
-		admin = "1"
-	}
-	limitType := "0"
-	if isEPX {
-		limitType = "2"
-	}
-	return map[string]string{
-		"ACTION":         "Apply",
-		"portID":         strconv.Itoa(port - 1),
-		"ADMIN_MODE":     admin,
-		"PORT_PRIO":      "0",
-		"POW_MOD":        "3",
-		"POW_LIMT_TYP":   limitType,
-		"DETEC_TYP":      "2",
-		"DISCONNECT_TYP": "2",
-		"hash":           csrfHash,
-	}
-}
-
 // PoeResetForm returns the gs305ep request that power-cycles port, counted from
 // 1.
 func PoeResetForm(port int, csrfHash string) map[string]string {
