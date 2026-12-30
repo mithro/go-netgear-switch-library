@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -18,10 +19,14 @@ const poeMaxRepetitions = 10
 
 // fastpathPoEPriority and standardPoEPriority name the priority codes. Only one
 // code was seen on each family (2026-12-30), and the web page of the same switch
-// calls it Low. The other codes stay numbers: FASTPATH has four levels where the
-// standard has three, so its 3 may well be medium.
+// calls it Low. The other FASTPATH codes are from the copy of the PoE MIB that
+// Netgear ships with its M4300 firmware, which has four levels where RFC 3621 has
+// three. Which list the gs728tpp follows is not known, so its other codes stay
+// numbers.
 var (
-	fastpathPoEPriority = map[int64]model.PoEPriority{4: model.PoEPriorityLow}
+	fastpathPoEPriority = map[int64]model.PoEPriority{
+		1: model.PoEPriorityCritical, 2: model.PoEPriorityHigh, 3: model.PoEPriorityMedium, 4: model.PoEPriorityLow,
+	}
 	standardPoEPriority = map[int64]model.PoEPriority{3: model.PoEPriorityLow}
 )
 
@@ -183,6 +188,100 @@ func poeColumn(rows []Row, column string) (map[int]int64, error) {
 		out[port] = value
 	}
 	return out, nil
+}
+
+// PoEConfigRefusal returns why the PoE configuration of model m cannot be changed
+// over SNMP, or "" if it can. Even then only the priority can.
+func PoEConfigRefusal(m *model.SwitchModel) string {
+	switch {
+	case m.PoEPortCount == 0:
+		return poe.NoPoE(m)
+	case !HasVendorOids(m):
+		return fmt.Sprintf("model %q: of its SNMP codes for the PoE priority only the one for low is known; use the HTTP backend", m.Key)
+	}
+	return ""
+}
+
+// poePriorityCodes has the priorities that m offers. The web page of the gsm7252ps
+// has no medium.
+func poePriorityCodes(m *model.SwitchModel) map[int64]model.PoEPriority {
+	codes := maps.Clone(fastpathPoEPriority)
+	if m.Key == "gsm7252ps" {
+		delete(codes, 3)
+	}
+	return codes
+}
+
+// SetPoEConfig changes the PoE priority of a port, on the switches with FASTPATH:
+// gsm7228ps, gsm7252ps and m4300-16x. The other settings of c, and other models,
+// give an error wrapping [model.ErrUnsupportedCapability], and nothing is sent. A
+// protected port needs force.
+//
+// This was never tried on a real switch. The codes are from Netgear's MIB, and
+// only the one for low has been seen on one. That the change does not interrupt
+// the power of the port is not known either.
+func (w *Writer) SetPoEConfig(ctx context.Context, port int, c model.PoEConfig, force bool) error {
+	if reason := PoEConfigRefusal(w.model); reason != "" {
+		return fmt.Errorf("%s: %w", reason, model.ErrUnsupportedCapability)
+	}
+	if err := poe.CheckChange(c); err != nil {
+		return err
+	}
+	if c != (model.PoEConfig{Priority: c.Priority}) {
+		return fmt.Errorf("model %q: over SNMP only the PoE priority can be changed; nothing was. For the power mode, "+
+			"limit type, power limit and detection type use the HTTP backend: %w", w.model.Key, model.ErrUnsupportedCapability)
+	}
+	code, err := poe.Code("priority", *c.Priority, poePriorityCodes(w.model))
+	if err != nil {
+		return err
+	}
+	if err := w.checkPort(port); err != nil {
+		return err
+	}
+	if err := w.guard(port, force); err != nil {
+		return err
+	}
+	before, err := w.poePriority(ctx, port)
+	if err != nil {
+		return err
+	}
+	vb, err := NewSetVarbind(poePriorityOID(port), int(code), "i")
+	if err != nil {
+		return err
+	}
+	if err := w.client.Set(ctx, vb); err != nil {
+		return err
+	}
+	after, err := w.poePriority(ctx, port)
+	if err != nil {
+		return fmt.Errorf("PoE priority of port %d: the switch accepted the change, but it could not be verified: %w", port, err)
+	}
+	if after != code {
+		return &model.WriteVerificationError{
+			Msg:    fmt.Sprintf("PoE priority of port %d did not read back as %s (code %d)", port, *c.Priority, code),
+			Before: before, After: after,
+		}
+	}
+	return nil
+}
+
+func poePriorityOID(port int) string { return fmt.Sprintf("%s.1.%d", PethPsePortPriority, port) }
+
+// poePriority returns the priority code of one port.
+func (w *Writer) poePriority(ctx context.Context, port int) (int64, error) {
+	rows, err := walkBulk(ctx, w.client, PethPsePortPriority, poeMaxRepetitions)
+	if err != nil {
+		return 0, err
+	}
+	for _, row := range rows {
+		if row.OID == poePriorityOID(port) {
+			if code, ok := row.Value.(int64); ok {
+				return code, nil
+			}
+			return 0, errOID(row.OID, "non-integer PoE priority %s", formatValue(row.Value))
+		}
+	}
+	return 0, errSNMP("port %d has no PoE priority, so it is no PoE port", port)
 }
 
 var poeSupplyStatusMap = map[int64]model.PoESupplyStatus{
