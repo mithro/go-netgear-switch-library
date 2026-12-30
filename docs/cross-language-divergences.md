@@ -154,6 +154,12 @@ The crosslang test therefore uses the writers. Points 2 and 3 above hold here to
    error if the switch then shows another VLAN than the one asked for. Neither
    library compares the numbers when it reads every VLAN over the command line.
 
+## Port status (December 2026)
+
+Python main (`23af0e1`) still behaves the other way in each of these.
+
+1. **An unknown NSDP speed code** is a link of unknown speed. Python reports no link.
+
 ## Slice 02 (SNMP read core + virtual substrate)
 
 1. **Truncated-multibyte UTF-8 replacement** (`snmp/parse.go` decodeUTF8Replace):

@@ -42,14 +42,9 @@ var linkSpeedMbps = map[LinkSpeed]int{
 }
 
 // LinkSpeedFromByte converts the byte a switch sent. A byte with no known
-// meaning, such as any code for 2.5 or 5 Gbit/s, gives [LinkSpeedDown].
-func LinkSpeedFromByte(b byte) LinkSpeed {
-	v := LinkSpeed(b)
-	if _, ok := linkSpeedMbps[v]; ok {
-		return v
-	}
-	return LinkSpeedDown
-}
+// meaning is kept: a link of unknown speed, not [LinkSpeedDown]. The codes for 2.5
+// and 5 Gbit/s are not known.
+func LinkSpeedFromByte(b byte) LinkSpeed { return LinkSpeed(b) }
 
 // SpeedMbps returns the rate in Mbit/s, or 0 for no link or an unknown code.
 func (s LinkSpeed) SpeedMbps() int {
@@ -78,6 +73,7 @@ type NsdpPortStatus struct {
 	// PortID is the port number, from 1.
 	PortID int `json:"port_id"`
 	// Speed is the link speed code; [LinkSpeedDown] means no link.
+	// Any code that is not among the constants is a link of unknown speed.
 	Speed LinkSpeed `json:"speed"`
 	// FlowControl is whether flow control is on. It matched the web UI on all
 	// 30 ports of three GS110EMX switches (2026-07-30). It is reported here

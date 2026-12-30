@@ -256,7 +256,8 @@ func mapMgmtIP(dev model.NsdpDevice) model.MgmtIPConfig {
 // GetPorts reads the link state, speed and description of every port.
 //
 // AdminEnabled is always true, because NSDP does not distinguish a port that is
-// turned off from one with no link. SpeedMbps is nil when the link is down.
+// turned off from one with no link. SpeedMbps is nil when the link is down
+// or the speed code is not known.
 // Name, FullDuplex, FlowControl, SpeedConfig and OperStatus are always nil;
 // [Reader.GetDevice] does report flow control.
 func (r *Reader) GetPorts(ctx context.Context) ([]model.PortStatus, error) {
