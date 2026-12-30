@@ -46,8 +46,9 @@ Not compared:
 - Go's descriptions of single MCP arguments, which Python's server does not have,
   and the `structuredContent` that Python's SDK sends beside the text;
 - Python's asynchronous API: the tests drive the synchronous one;
-- `save_config` and `set_poe_config`, until Python has them, and `set_service`, which
-  Python leaves out on purpose (all in `pendingWrites`), and the serial console,
+- `save_config`, `set_poe_config`, `get_snmp_access` and the writes of SNMP
+  communities, until Python has them, and `set_service`, which Python leaves out on
+  purpose (all in `pendingWrites` or `goOnlyReads`), and the serial console,
   see "Reboots and the serial console";
 - what a client does about lost packets, slow answers, cancelling and dropped
   connections, which each library's own tests cover;
@@ -917,3 +918,23 @@ web page, and the CLI's PoE status, which lags behind by one read.
 
 Two faults that the test found were in both libraries. Go has fixed them, see "Port
 status".
+
+## SNMP access (December 2026)
+
+Go has `get_snmp_access`, `add_snmp_community`, `change_snmp_community` and
+`remove_snmp_community` over SNMP, for the GSM7252PS, S3300 and both M4300s. Python has
+nothing for it. They follow the text of NETGEAR's MIB, and neither library has used the
+table on a switch, see SNMP-1 in [hardware-findings.md](hardware-findings.md). To have
+the same, Python would need:
+
+- names of communities that show nowhere unless asked for: not in tables, JSON, MCP
+  answers, `repr`, errors or logs;
+- a name for a write from a file or standard input only, and no MCP tool that adds a
+  community or shows a name;
+- the order out of service, settings, read back, on, and an error that says what is left
+  behind if a step fails;
+- to refuse, without force, what could end the access over SNMP, and with force too a
+  change of the community that the write itself uses;
+- `ngsw capture` to leave out the communities and passwords: it walks the whole vendor
+  subtree into a file. Go's did the same until now. Go also asks `snmpbulkwalk` for
+  numeric OIDs (`-On`), which it needs for that.

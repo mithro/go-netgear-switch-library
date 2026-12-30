@@ -161,7 +161,8 @@ func TestMCPTools(t *testing.T) {
 				mcpToolDifferences.check(t, name, compareTools(t, tool, pyTools[name]), nil)
 			}
 			for _, op := range capabilities.WriteOperations {
-				if writes && goTools[op.Name] == nil {
+				// There is none that adds a community: the model would see its name.
+				if writes && goTools[op.Name] == nil && op.Name != "add_snmp_community" {
 					t.Errorf("no tool for %s", op.Name)
 				}
 			}
@@ -467,7 +468,7 @@ func TestMCPResults(t *testing.T) {
 		served := func(op string) bool {
 			return !noBackendArgument[op] || supports(m, b, op) && !pythonDialsSSH(m, b)
 		}
-		for _, op := range capabilities.ReadOperations {
+		for _, op := range sharedReads() {
 			if served(op.Name) {
 				compare(op.Name, mcpReadTool(op.Name), mcpReadTool(op.Name), supports(m, b, op.Name), nil, nil)
 			}
