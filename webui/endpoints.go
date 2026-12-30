@@ -76,8 +76,8 @@ const (
 type HTMLDialect string
 
 const (
-	// HTMLDialectStandard is the gs305ep format: table rows of class portID,
-	// and numbered VLAN checkboxes.
+	// HTMLDialectStandard is the gs305ep format: lists of ports and VLANs
+	// instead of tables.
 	HTMLDialectStandard HTMLDialect = "standard"
 	// HTMLDialectGS110EMX is the gs110emx format. Its portID rows are never
 	// closed, and VLANs are listed in rows of their own.
@@ -358,9 +358,8 @@ func intPtr(v int) *int { return &v }
 // gs305epSpec: GROUNDED in py_netgear_plus/models.py (GS30xSeries /
 // GS30xEPxSeries: CRYPT_FUNCTION="merge_hash", LOGIN_TEMPLATE, PoE/VLAN CGI
 // paths) and rcfiles/bin/netgear-smp-vlan (identical merge-hash login
-// observed on GS105PE; 8021qCf.cgi/8021qMembe.cgi/portPVID.cgi field shapes
-// and 1=Untagged/2=Tagged/3=Excluded membership wire codes). Both
-// SchemeVerified and ReadsVerified are true.
+// observed on GS105PE). Both SchemeVerified and ReadsVerified are true. What
+// each page rests on is WEB-1 in docs/hardware-findings.md.
 //
 // SysinfoPath is deliberately still "" -- copying gs105pe's
 // /switch_info.cgi here was tried and rejected: the fleet units were all
@@ -379,9 +378,9 @@ var gs305epSpec = HTTPModelSpec{
 	StatsPath:          "/portStatistics.cgi",
 	PoEConfigPath:      "/PoEPortConfig.cgi",
 	PoEStatusPath:      "/getPoePortStatus.cgi",
-	VlanConfigPath:     "/8021qCf.cgi",
-	VlanMembershipPath: "/8021qMembe.cgi",
-	PvidPath:           "/portPVID.cgi",
+	VlanConfigPath:     "/vlan.cgi",          // has the PVIDs too
+	VlanMembershipPath: "/8021qAdvanced.cgi", // only for changes
+	PvidPath:           "/portPVID.cgi",      // only for changes
 	RebootPath:         "/device_reboot.cgi",
 	LogoutPath:         "/logout.cgi",
 

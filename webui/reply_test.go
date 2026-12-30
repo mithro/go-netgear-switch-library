@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"runtime"
 	"strings"
 	"testing"
@@ -70,6 +71,50 @@ func TestQuotedAnswerHidesSecrets(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+// What the GS110EMX says to its user is quoted whole, but for the password, the
+// session, and the hash of the password that the login sends.
+func TestRefusalsHideSecretsOnly(t *testing.T) {
+	const password, session = "hunter2<#>", "abcd1234"
+	said := "Wrong password: 2 tries left, 0123456789abcdef0 (hunter2<#> " + session + ")"
+	refusal := `<input name="errMsg" id="errMsg" value="` + said + `">`
+	client := func(login func(sent string) string) *webui.HTTPClient {
+		return webui.NewHTTPClient("192.0.2.1", password, webui.HTTPSpecs["gs110emx"], webui.WithTransport(roundTripFunc(
+			func(r *http.Request) (*http.Response, error) {
+				body := `<input id="rand" value="1">`
+				if r.Method == http.MethodPost {
+					sent, err := io.ReadAll(r.Body)
+					if err != nil {
+						return nil, err
+					}
+					body = refusal
+					if r.URL.Path == webui.HTTPSpecs["gs110emx"].LoginPostPath {
+						body = login(string(sent))
+					}
+				}
+				return &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(body)), Request: r}, nil
+			})))
+	}
+	loggedIn := client(func(string) string { return `<input name="Gambit" value="` + session + `">` })
+	if _, err := loggedIn.PostForm(context.Background(), "/x.html", map[string]string{}); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := loggedIn.HideSecrets(said), "Wrong password: 2 tries left, 0123456789abcdef0 ([hidden] [hidden])"; got != want {
+		t.Errorf("HideSecrets = %q, want %q", got, want)
+	}
+
+	// The refused login repeats what it was sent.
+	var hash string
+	refused := client(func(sent string) string {
+		form, _ := url.ParseQuery(sent)
+		hash = form.Get(webui.HTTPSpecs["gs110emx"].PasswordField)
+		return `<p id="login_err_msg">Wrong password: 2 tries left (` + hash + ` hunter2&lt;#&gt;)</p>`
+	})
+	_, err := refused.GetPage(context.Background(), "/x.html")
+	if err == nil || hash == "" || !strings.Contains(err.Error(), `"Wrong password: 2 tries left ([hidden] [hidden])"`) {
+		t.Errorf("login: err = %v after sending %q", err, hash)
 	}
 }
 

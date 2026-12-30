@@ -9,8 +9,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -19,7 +21,7 @@ import (
 	"github.com/mithro/go-netgear-switch-library/webui"
 )
 
-// newState is key's seeded state, with a syslog collector to remove.
+// newState is key's seeded state, with a syslog collector and a VLAN to remove.
 func newState(t *testing.T, key string) *virtual.State {
 	t.Helper()
 	seed, ok := map[string]func() *virtual.State{
@@ -35,6 +37,9 @@ func newState(t *testing.T, key string) *virtual.State {
 	}
 	st := seed()
 	st.Syslog.Collectors = []virtual.SyslogCollectorSim{{Host: "192.0.2.7", Port: 514, Severity: 6, Status: 1, Index: 1}}
+	if key == "gs305ep" { // whose VLAN 90 cannot be deleted, being a PVID
+		st.Vlans[91] = &virtual.VlanSim{Name: "spare", Member: map[int]bool{4: true}, Untagged: map[int]bool{}}
+	}
 	return st
 }
 
@@ -87,6 +92,12 @@ func TestPlusMembershipWriteChangesOnePortOfOneVlan(t *testing.T) {
 						sim.Untagged[port] = true
 					}
 					err := faceWriter(t, key, st).SetVlanMembership(context.Background(), vlan, port, mode, false)
+					if key == "gs305ep" && mode == model.VlanExcluded && st.Pvids[port] == vlan {
+						if !errors.Is(err, model.ErrConfig) || settings(t, st) != settings(t, newState(t, key)) {
+							t.Errorf("port %d out of its PVID's VLAN %d: err = %v, want a refusal", port, vlan, err)
+						}
+						continue
+					}
 					if err != nil {
 						t.Fatalf("%s VLAN %d port %d %s: %v", key, vlan, port, mode, err)
 					}
@@ -135,7 +146,7 @@ func TestPlusMembershipWriteRefusesAPageForAnotherVlan(t *testing.T) {
 	if names0 == shows1 {
 		t.Fatal("the capture no longer selects VLAN 1")
 	}
-	for _, key := range []string{"gs105pe", "gs305ep"} {
+	for _, key := range []string{"gs105pe"} {
 		for name, page := range map[string]string{"VLAN 1": shows1, "no VLAN": names0} {
 			sess := &oneMembershipPage{writerFakeSession: newWriterFakeSession(true), page: page}
 			err := mustNewWriter(t, sess, key).SetVlanMembership(context.Background(), 90, 4, model.VlanTagged, false)
@@ -150,7 +161,7 @@ func TestPlusMembershipWriteRefusesAPageForAnotherVlan(t *testing.T) {
 }
 
 func TestPlusMembershipFailureReportsTheOldMode(t *testing.T) {
-	w := mustNewWriter(t, newWriterFakeSession(false), "gs305ep")
+	w := mustNewWriter(t, newWriterFakeSession(false), "gs105pe")
 	err := w.SetVlanMembership(context.Background(), 1, 3, model.VlanExcluded, false)
 	var failed *model.WriteVerificationError
 	if !errors.As(err, &failed) {
@@ -230,7 +241,7 @@ func TestRebootNeverReportsSuccess(t *testing.T) {
 				return resp, nil
 			})))
 			err := mustNewWriter(t, c, key).Reboot(context.Background(), true)
-			if !errors.Is(err, tt.want) || !strings.Contains(err.Error(), "it is not known whether") || !strings.Contains(err.Error(), "may be rebooting") {
+			if !errors.Is(err, tt.want) || strings.Count(err.Error(), "it is not known whether") != 1 || !strings.Contains(err.Error(), "may be rebooting") {
 				t.Errorf("%s, %s: Reboot = %v, want %v and an unknown outcome", key, name, err, tt.want)
 			}
 			st.LockState()
@@ -250,6 +261,48 @@ func TestRebootAnsweredByTheLoginPage(t *testing.T) {
 	err := mustNewWriter(t, sess, "gs305ep").Reboot(context.Background(), true)
 	if !errors.Is(err, model.ErrHTTPAuth) || !strings.Contains(err.Error(), "may be rebooting") {
 		t.Errorf("Reboot = %v, want ErrHTTPAuth and an unknown outcome", err)
+	}
+}
+
+// Without a connection nothing was sent, so the switch is not rebooting.
+func TestRebootWithoutAConnection(t *testing.T) {
+	spec := webui.HTTPSpecs["gs105pe"]
+	_, addr := startFace(t, "gs105pe", newState(t, "gs105pe"))
+	c := webui.NewHTTPClient(addr, "password", spec, webui.WithTransport(roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		if r.URL.Path == spec.RebootPath {
+			return nil, &net.OpError{Op: "dial", Net: "tcp", Err: syscall.ECONNREFUSED}
+		}
+		return http.DefaultTransport.RoundTrip(r)
+	})))
+	err := mustNewWriter(t, c, "gs105pe").Reboot(context.Background(), true)
+	if !errors.Is(err, model.ErrHTTP) || !strings.Contains(err.Error(), "was not rebooted") || !strings.Contains(err.Error(), "nothing was sent") || strings.Contains(err.Error(), "not known") {
+		t.Errorf("Reboot = %v", err)
+	}
+}
+
+// Some pages show a VLAN only after a POST. If its connection breaks, the error must
+// not sound as if something may have been changed.
+func TestReadingAVLANThatNeedsAPostChangesNothing(t *testing.T) {
+	ctx := context.Background()
+	for _, key := range []string{"gsm7252ps", "m4300-24x", "gs110emx", "gs105pe"} {
+		spec := webui.HTTPSpecs[key]
+		login := spec.LoginPostPath
+		if login == "" {
+			login = spec.LoginPath
+		}
+		_, addr := startFace(t, key, newState(t, key))
+		posts := 0
+		c := webui.NewHTTPClient(addr, "password", spec, webui.WithTransport(roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			if r.Method == http.MethodPost && r.URL.Path != login {
+				posts++
+				return nil, io.EOF
+			}
+			return http.DefaultTransport.RoundTrip(r)
+		})))
+		_, err := mustNewReader(t, c, key).GetVLANs(ctx)
+		if posts != 1 || !errors.Is(err, model.ErrHTTP) || !strings.Contains(err.Error(), "to read it, which changes nothing") {
+			t.Errorf("%s: %v after %d requests", key, err, posts)
+		}
 	}
 }
 
@@ -321,7 +374,7 @@ func (s *failNth) PostForm(ctx context.Context, path string, data map[string]str
 	if page, hit, err := s.fail(); hit {
 		_, vlanPage := data["VLAN_ID"]
 		_, apply := data["hiddenMem"]
-		s.hitApply = !vlanPage || apply
+		s.hitApply = !vlanPage || apply || data["ACTION"] != ""
 		return page, err
 	}
 	return s.Session.PostForm(ctx, path, data)
@@ -341,7 +394,11 @@ func (s *failNth) PostXML(ctx context.Context, path, body string) (string, error
 type refusing struct{ webui.Session }
 
 func (refusing) PostForm(context.Context, string, map[string]string) (string, error) {
-	return `<input type="hidden" name="errMsg" id="errMsg" value="Not today">`, nil
+	return `<input type="hidden" name="errMsg" id="errMsg" value="Not today, password">`, nil
+}
+
+func (refusing) HideSecrets(text string, _ ...string) string {
+	return strings.ReplaceAll(text, "password", "[hidden]")
 }
 
 func TestGS110EMXRefusalsAreReported(t *testing.T) {
@@ -352,7 +409,7 @@ func TestGS110EMXRefusalsAreReported(t *testing.T) {
 		"SetPortEnabled": w.SetPortEnabled(context.Background(), 3, false, false),
 		"SetHostname":    w.SetHostname(context.Background(), "renamed", false),
 	} {
-		if !errors.Is(err, model.ErrHTTP) || !strings.Contains(err.Error(), "Not today") {
+		if !errors.Is(err, model.ErrHTTP) || !strings.Contains(err.Error(), "Not today, [hidden]") {
 			t.Errorf("%s: err = %v, want the switch's refusal", name, err)
 		}
 	}
@@ -387,7 +444,10 @@ func TestWriteErrorsSayWhetherTheSwitchChanged(t *testing.T) {
 	}}
 
 	for key, ops := range map[string][]writeOp{
-		"gs305ep":   {poe, pvid, create, del, member(90, 4, model.VlanTagged)},
+		"gs305ep": {poe, member(90, 4, model.VlanTagged),
+			{"SetPVID", func(ctx context.Context, w *webui.Writer) error { return w.SetPVID(ctx, 1, 1, false) }},
+			{"CreateVlan", func(ctx context.Context, w *webui.Writer) error { return w.CreateVlan(ctx, 4001, "new") }},
+			{"DeleteVlan", func(ctx context.Context, w *webui.Writer) error { return w.DeleteVlan(ctx, 91, true) }}},
 		"gs105pe":   {pvid, create, del, member(90, 4, model.VlanTagged)},
 		"gs110emx":  {admin, hostname},
 		"gsm7252ps": {poe, admin, mgmt},
