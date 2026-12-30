@@ -88,3 +88,31 @@ func TestConfirmationPromptWarnsOfGeneralMode(t *testing.T) {
 		t.Errorf("mode %d, want 2, trunk", mode)
 	}
 }
+
+// A GS110EMX port that is turned on loses its fixed speed.
+func TestPortUpWarnsOfSpeed(t *testing.T) {
+	for _, tc := range []struct {
+		model, state string
+		want         bool
+	}{
+		{"gs110emx", "up", true},
+		{"gs110emx", "down", false},
+		{"gsm7252ps", "up", false},
+	} {
+		m, err := netgearswitch.GetModel(tc.model)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sw, err := netgearswitch.New(m, "192.0.2.1", netgearswitch.WithBackend(netgearswitch.BackendHTTP), netgearswitch.WithHTTPPassword("x"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _, asked := runCLI([]string{"port", "3", tc.state}, "n\n", snmpSwitchFactory(sw))
+		_, _, dry := runCLI([]string{"port", "3", tc.state, "--dry-run"}, "", snmpSwitchFactory(sw))
+		for _, stderr := range []string{asked, dry} {
+			if got := strings.Contains(stderr, "WARNING: if the port is off, this also sets its speed to auto."); got != tc.want {
+				t.Errorf("%s, port %s: stderr %q, want the warning: %v", tc.model, tc.state, stderr, tc.want)
+			}
+		}
+	}
+}

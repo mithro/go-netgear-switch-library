@@ -122,6 +122,9 @@ func TestSetPortEnabledNeedsAnAnswer(t *testing.T) {
 		st := map[string]func() *virtual.State{
 			"gs110emx": virtual.SeedGS110EMX, "gs728tpp": virtual.SeedGS728TPP, "m4300-24x": virtual.SeedM4300_24X,
 		}[c.key]()
+		if c.key == "gs110emx" {
+			st.Ports[1].Admin = false // nothing is sent for a port that is on
+		}
 		_, addr := startFace(t, c.key, st)
 		written := false
 		answer := webui.WithTransport(roundTripFunc(func(r *http.Request) (*http.Response, error) {

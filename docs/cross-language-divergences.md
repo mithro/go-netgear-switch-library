@@ -186,6 +186,13 @@ has what it rests on.
    which is Go's `flow_control_active`, a field that Python does not have.
 9. **The GS105PE's fake** has flow control off, as the captured page shows. Python's
    has it on.
+10. **Turning on a GS110EMX port that is plainly on already** sends nothing in Go, so
+   a port with a fixed speed keeps it. Python always sends the form, which sets the
+   speed to auto (`_set_gs110emx_port_enabled`). For a port that is off both send it.
+11. **The 10G ports of the fakes** have their speed fixed at "10G Full", as in the
+   captures: 49 to 52 on the GSM7252PS, 51 and 52 on the S3300, 21 to 24 on the
+   M4300-24X. Python's fakes have them on auto. The crosslang
+   tests give Python's fakes the same speeds (`FORCED_10G` in `worker.py`).
 
 ## Slice 02 (SNMP read core + virtual substrate)
 

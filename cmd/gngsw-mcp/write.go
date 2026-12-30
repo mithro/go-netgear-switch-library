@@ -374,8 +374,9 @@ type setPortEnabledIn struct {
 
 func registerSetPortEnabled(s *mcp.Server, env EnvFunc) {
 	addTool(s, &mcp.Tool{
-		Name:        "set_port_enabled",
-		Description: "Administratively enable/disable a port. Disabling is disruptive." + protectedOffDoc,
+		Name: "set_port_enabled",
+		Description: "Administratively enable/disable a port. Disabling is disruptive." + protectedOffDoc +
+			" On a gs110emx, enabling a port that is off also sets its speed to auto; one that is on is left as it is.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in setPortEnabledIn) (*mcp.CallToolResult, any, error) {
 		return runWrite(ctx, env, in.selectorFields, in.Backend, "set_port_enabled", func(ctx context.Context, sw *netgearswitch.Switch, backend *model.Backend) error {
 			return sw.SetPortEnabled(ctx, in.Port, in.Enabled, netgearswitch.Write{Force: in.Force, Backend: backend})

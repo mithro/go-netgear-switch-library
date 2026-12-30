@@ -573,7 +573,7 @@ speed. Every one but NSDP says whether a port is on. What a page does not say is
 | Model and backend | Also read | Not there |
 |---|---|---|
 | GSM7252PS, S3300, M4300: command line | duplex now, set speed and duplex, set flow control | description, which takes one `show port description` per port, not captured; flow control now |
-| GSM7252PS, S3300, M4300: SNMP | name, description, `ifOperStatus` | duplex (GSM7252PS, M4300), flow control (GSM7252PS), set speed: the MAU-MIB would have it, not walked |
+| GSM7252PS, S3300, M4300: SNMP | name, description, `ifOperStatus` | duplex (GSM7252PS, M4300) and flow control (GSM7252PS), as measured, and not tried on the others; set speed: the MAU-MIB would have it, not walked |
 | GS728TPP: SNMP | the same, duplex now, set flow control, flow control now | set speed |
 | GS728TPP: web | name, description, duplex now, set speed and duplex, set flow control, flow control now | |
 | M4300: web | name, set speed and duplex, set flow control, duplex now where the text names it ("10G Full", but "1000 Mbps") | description |
@@ -612,8 +612,9 @@ speed. Every one but NSDP says whether a port is on. What a page does not say is
   pages. On the managed models they are assumed; a text that is not understood gives
   null. A disabled port of a Plus switch has no set speed, because Disable is one of
   the choices for it.
-- **Turning on a port of a GS110EMX sets its speed to auto,** also if it was on
-  already and had a fixed speed, because the page has one setting for both.
+- **Turning on a port of a GS110EMX sets its speed to auto,** because the page has one
+  setting for both. So nothing is sent for a port that is on already, and a fixed speed
+  stays. For one that is off there is no other way.
 - **`RxPackets` and `TxPackets` have two meanings:** SNMP and the command line count
   unicast packets, the web pages of the managed models all good ones.
 - **PoE port 6 of the GSM7252PS** had the detection status 6, `otherFault`. Over SNMP
