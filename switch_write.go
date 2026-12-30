@@ -353,8 +353,9 @@ func (s *Switch) SetMgmtIP(ctx context.Context, address, netmask, gateway string
 // a [WriteVerificationError]. The web UIs other than the GS728TPP's are not
 // checked afterwards.
 //
-// Over SNMP, the command line and the web UI of the GS728TPP, a port whose PoE
-// was off has it on afterwards.
+// Over SNMP and the web UI of the GS728TPP, a port whose PoE was off has it on
+// afterwards. Over the command line the simulated switch does the same, but that
+// has not been checked on a real one.
 //
 // Over SNMP, and the web UI of the GS728TPP, PoE is turned off and on in
 // separate requests. If the call fails or ctx ends in between, it puts PoE back

@@ -115,8 +115,8 @@
 //
 // Any other error after a write was sent, such as a lost connection or a
 // cancelled context, can mean that the change was made all the same. Read the
-// setting back before trying again. If [Switch.CyclePoE] is interrupted, it first
-// tries to put PoE back as it was.
+// setting back before trying again. Over SNMP and the web UI of the GS728TPP, an
+// interrupted [Switch.CyclePoE] first tries to put PoE back as it was.
 //
 // Name the ports that must stay up, such as the uplink, with
 // [WithProtectedPorts]. A write that would disturb one returns an error
@@ -143,6 +143,9 @@
 //
 // [Switch.UploadCertificateSCP] also saves, as part of its work. On the other
 // models use the switch's own command line or web UI.
+//
+// A [Switch] cannot restart the switch. The Writer types of the fastpath and
+// webui packages have a Reboot method.
 //
 // # Inventory files
 //

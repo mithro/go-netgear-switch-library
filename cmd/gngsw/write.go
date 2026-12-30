@@ -108,8 +108,8 @@ func (cc *cmdContext) runWriteWithSwitch(sw *netgearswitch.Switch, wf *writeFlag
 
 // interruptible runs write with a context that the first Ctrl-C or SIGTERM
 // cancels, so that the library can clean up where it knows how to: over SNMP, and
-// over HTTP on the GS728TPP, it puts a port's PoE back. The second signal kills the process, as it would
-// without this. The error is write's own.
+// over HTTP on the GS728TPP, it puts a port's PoE back. The second signal kills
+// the process, as it would without this. The error is write's own.
 func interruptible(stderr io.Writer, write func(context.Context) error) (interrupted bool, err error) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()

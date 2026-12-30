@@ -556,8 +556,9 @@ func defaultCLITransportKind(m *model.SwitchModel) cliTransportKind {
 // The files must already be on the server, in the absolute directory remoteDir:
 // BASE-server.pem, and BASE-root.pem as well if chain is true. BASE is the host
 // this Switch was created with, with every "." replaced by "-". scpSource names
-// the server as "user@host[:port]", as seen from the switch, and scpPassword is
-// its password.
+// the server as "user@host", as seen from the switch, and scpPassword is its
+// password. A port, as in "user@host:22", is passed on as given, but nobody has
+// tried whether the switches accept one.
 //
 // It turns the switch's HTTPS service off, copies the files, turns HTTPS on
 // again and saves the running configuration, including any other unsaved

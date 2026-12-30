@@ -203,3 +203,16 @@ manufactures fields no reader consumes.
   request with a full page. The fake now refuses what the switch refuses, and
   its pages are compared byte for byte with captures of all 12 VLANs.
 - **Still to do:** the Go fix has not been run against a real switch.
+
+## SAVE-1 (2026-12-12): saving the configuration over SNMP
+- **Switches:** one GSM7252PS and one S3300, asked with net-snmp's `snmpset`,
+  not with this library.
+- **Before:** `agentSaveConfig.0` read 2 and `agentSaveConfigStatus.0` read 3
+  (complete).
+- **Seen:** both accepted a SET of `agentSaveConfig.0` to 1. The status then read
+  3, 2 (in process), 3. It read 2 for about 5.8 s on the GSM7252PS and for 0.4 to
+  0.9 s on the S3300.
+- **Not shown:** nobody compared the startup configuration or restarted a switch.
+  `SaveConfig` itself has not been run on a real switch.
+- **Source:** the comments in `snmp/saveconfig.go`, which give the OIDs. The raw
+  output is not in this repository.
