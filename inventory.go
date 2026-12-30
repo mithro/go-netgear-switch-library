@@ -222,7 +222,7 @@ func checkPinPlaces(path toml.Key, value any) error {
 
 var (
 	looksLikePin = regexp.MustCompile(`hostkey|certificate|fingerprint|sha256`)
-	holdsSecret  = regexp.MustCompile(`passw|secret|token|communit|psk`)
+	holdsSecret  = regexp.MustCompile(`passw|secret|token|community|communities|psk`)
 )
 
 // checkPinPlace is checkPinPlaces for one key. The places above it were checked before.
