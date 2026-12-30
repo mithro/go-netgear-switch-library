@@ -425,6 +425,8 @@ var cliDifferences = known(
 
 // cliArgumentDifferences are the command lines the CLIs take differently.
 var cliArgumentDifferences = known(
+	difference{"secret-in-file", parts{"stderr": "nothing | text", "exit": "0 | 2", "stdout": "text | nothing"},
+		"only Go has --community-file, --write-community-file and --http-password-file"},
 	difference{"backend-upper-case", parts{"stderr": "nothing | text", "exit": "0 | 2", "stdout": "text | nothing"},
 		"deliberate, see backendFlag in cmd/gngsw/root.go: Go takes a backend's name in any case, argparse only in lower case"},
 	difference{"port-999", parts{"exit": "1 | 3"}, checkedFirst},

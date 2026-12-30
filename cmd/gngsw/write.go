@@ -629,7 +629,7 @@ HTTPS is left as it was, or the error says that it is off or not known.`,
 	var scpSource, scpPasswordFile, remoteDir string
 	var chain bool
 	cmd.Flags().StringVar(&scpSource, "scp-source", "", "SCP source the switch pulls the staged PEM from")
-	cmd.Flags().StringVar(&scpPasswordFile, "scp-password-file", "", "file holding the SCP source password")
+	cmd.Flags().StringVar(&scpPasswordFile, "scp-password-file", "", "file holding the SCP source password; - is a line of standard input")
 	cmd.Flags().StringVar(&remoteDir, "remote-dir", "/var/lib/switchcert/staging", "directory on the SCP source holding the staged PEM(s)")
 	cmd.Flags().BoolVar(&chain, "chain", false, "also copy the CA-chain PEM to nvram:sslpem-root")
 	_ = cmd.MarkFlagRequired("scp-source")
@@ -645,13 +645,10 @@ HTTPS is left as it was, or the error says that it is off or not known.`,
 		}
 		defer cc.closeSwitch(sw)
 
-		raw, err := readTextFile(scpPasswordFile)
+		cc.warnAboutSCPSource(scpSource)
+		scpPassword, err := cc.readSecret("--scp-password-file", scpPasswordFile)
 		if err != nil {
-			return cc.fail(safety.ExitError, "%s", err)
-		}
-		scpPassword := strings.TrimSpace(raw)
-		if scpPassword == "" {
-			return cc.fail(safety.ExitError, "--scp-password-file is empty")
+			return cc.libraryError(err)
 		}
 		from := strings.TrimPrefix(fastpath.HideSCPPassword("scp://"+scpSource), "scp://") + remoteDir
 		description := "deploy SSL certificate over SCP from " + from

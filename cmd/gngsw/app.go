@@ -54,11 +54,12 @@ type App struct {
 // resolve.NewStdinPrompt (echoing the typed community to stderr) is the
 // closest -- an intentional, documented deviation, not an oversight.
 func defaultApp() *App {
+	in := bufio.NewReader(os.Stdin) // one for all, or lines get lost between them
 	return &App{
 		Stdout: os.Stdout,
 		Stderr: os.Stderr,
-		Stdin:  os.Stdin,
-		Prompt: resolve.NewStdinPrompt(os.Stderr, bufio.NewReader(os.Stdin)),
+		Stdin:  in,
+		Prompt: resolve.NewStdinPrompt(os.Stderr, in),
 	}
 }
 
@@ -77,6 +78,8 @@ type globalFlags struct {
 	backend                            string
 	asJSON, verbose                    bool
 	needsSNMP, noCredentials           bool // set by the command, not flags
+
+	communityFile, writeCommunityFile, httpPasswordFile string
 }
 
 // params builds a resolve.Params from f, mirroring resolve.py's own
@@ -106,6 +109,9 @@ type cmdContext struct {
 	app   *App
 	flags *globalFlags
 	code  int
+
+	stdin     *bufio.Reader // app.Stdin, which must not be buffered twice
+	stdinFlag string        // the flag whose secret was read from stdin, if any
 }
 
 // getSwitch builds the target *netgearswitch.Switch for this invocation:
@@ -115,6 +121,9 @@ type cmdContext struct {
 // prompt=prompt)). The caller MUST defer Close() on a successful result,
 // mirroring resolve.Resolve's own doc comment.
 func (cc *cmdContext) getSwitch() (*netgearswitch.Switch, error) {
+	if err := cc.readSecrets(); err != nil {
+		return nil, err
+	}
 	p := cc.flags.params()
 	if cc.app.SwitchFactory != nil {
 		return cc.app.SwitchFactory(p)
@@ -132,7 +141,7 @@ func (cc *cmdContext) getSwitch() (*netgearswitch.Switch, error) {
 // streams builds the safety.Streams DoWrite/Confirm read from and write
 // to, mirroring cli.CliContext's out/err/inp fields.
 func (cc *cmdContext) streams() safety.Streams {
-	return safety.Streams{Out: cc.app.Stdout, Err: cc.app.Stderr, In: bufio.NewReader(cc.app.Stdin)}
+	return safety.Streams{Out: cc.app.Stdout, Err: cc.app.Stderr, In: cc.input()}
 }
 
 // fail records a plain "error: <message>" outcome at the given exit code
@@ -173,6 +182,9 @@ func (cc *cmdContext) libraryError(err error) error {
 	}
 	_, _ = fmt.Fprintf(cc.app.Stderr, "error: %s\n", err) // see fail's own doc comment on discarding this write's error.
 	cc.code = safety.ExitCodeFor(err)
+	if errors.Is(err, errStdinTwice) {
+		cc.code = safety.ExitUsage
+	}
 	return nil
 }
 

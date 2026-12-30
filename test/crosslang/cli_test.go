@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -51,8 +52,12 @@ func runProgram(t *testing.T, program, stdin string, argv []string) cliResult {
 	if err := cmd.Run(); err != nil && (!errors.As(err, &exit) || exit.ExitCode() < 0) {
 		t.Fatalf("%s %q: %v\n%s", program, argv, err, stderr.String())
 	}
-	return cliResult{cmd.ProcessState.ExitCode(), stdout.String(), stderr.String()}
+	return cliResult{cmd.ProcessState.ExitCode(), stdout.String(), argumentWarning.ReplaceAllString(stderr.String(), "")}
 }
+
+// argumentWarning is what gngsw says about a secret among its arguments, as every
+// case here has. Python says nothing; the case "secret-in-file" has none.
+var argumentWarning = regexp.MustCompile(`(?m)^warning: other users of this computer can see what is given with .*\n`)
 
 // runPythonCLI calls ngsw's main() in the worker, which saves starting Python
 // each time; TestCLIPrograms runs the installed program.
@@ -360,7 +365,7 @@ func TestCLIArguments(t *testing.T) {
 	// What must work, with something to say. The others are refusals, or may be.
 	mustWork := map[string]bool{
 		"models": true, "models-json": true, "json-before-command": true, "identify": true, "identify-json": true,
-		"backend-upper-case": true, "community-asked-for": true, "inventory": true,
+		"backend-upper-case": true, "secret-in-file": true, "community-asked-for": true, "inventory": true,
 		"events-one-port": true, "events-one-port-json": true,
 		"answer-yes": true, "protected-forced": true, "protected-dry-run": true, "poe-off": true,
 		"help": true, "help-command": true,
@@ -409,6 +414,7 @@ func TestCLIArguments(t *testing.T) {
 		{"no-such-model", "", []string{"ports", "--host", f.host, "--model", "none"}},
 		{"backend-unknown", "", append([]string{"ports", "--host", f.host, "--model", m.Key}, "--backend", "smoke")},
 		{"backend-upper-case", "", []string{"hostname", "--host", f.host, "--model", m.Key, "--community", fakeCommunity, "--backend", "SNMP"}},
+		{"secret-in-file", fakeCommunity + "\n", []string{"hostname", "--host", f.host, "--model", m.Key, "--community-file", "-"}},
 		{"backend-not-on-model", "", []string{"hostname", "--host", f.host, "--model", m.Key, "--community", fakeCommunity, "--backend", "nsdp"}},
 		{"community-asked-for", fakeCommunity + "\n", []string{"hostname", "--host", f.host, "--model", m.Key}},
 		{"community-blank", "\n", []string{"hostname", "--host", f.host, "--model", m.Key}},
