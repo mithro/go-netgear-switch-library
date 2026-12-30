@@ -276,7 +276,9 @@ Go is right and Python main (`5f0a227`) wrong in each of these.
    A host no URL can be made from is a configuration error in Go.
 8. **Power cycling on the GS728TPP** (`webui/writer.go` goaheadPoERearm) puts the
    port's PoE back as it was when a step fails or the call is cancelled, and says
-   how the port was left, as over SNMP. Python's `_goahead_poe_rearm` can leave it
+   how the port was left, as over SNMP. One step differs from SNMP: there Go waits
+   until the port is seen to be off (detection and link) before turning it on
+   again, while here it only reads the off setting back. Python's `_goahead_poe_rearm` can leave it
    off and not say so. `ClearPoEFault` is done once the port is out of FAULT, as
    over SNMP; Python's waits for a port that delivered power to deliver again.
 9. **An on/off value nobody has seen is an unexpected page**, not "off" or "on":
@@ -294,9 +296,12 @@ Go is right and Python main (`5f0a227`) wrong in each of these.
 11. **A GS105PE membership page that names no VLAN** is refused by `GetVLANs`.
     Python takes it for the VLAN it asked for (`_check_membership_is_for`,
     `http_read.py:354`).
-12. **Missing-credential errors leave out what precedes an `@` in the host**, which
-    may be a password. Python prints the host (`_dispatch.py:94`, `:117`, `:255`
-    and `:270`).
+12. **A host with an `@` in it is refused** (`model.CheckHost`), because what
+    precedes it may be a password. Python looks the whole string up and prints it.
+13. **A login that does not hold is not repeated** (`webui/client.go` requestDone):
+    if the first request after a login gets the login page, the client stops
+    logging in. Python never logs in again after the first time, except for a read
+    on the GS728TPP.
 
 Known gaps, in both languages. Each needs a capture from a real switch:
 
