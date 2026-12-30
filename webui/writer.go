@@ -1367,9 +1367,16 @@ func intSliceContains(xs []int, v int) bool {
 // the root package's BackendWriter interface (which has no Reboot op yet);
 // exported here for source-fidelity completeness and for a future facade
 // task to wire up.
+//
+// Refused on the GS110EMX: its Device Restart page, sys_reload.html, is known
+// to exist, but what it submits was never captured, and the form here needs a
+// hash that switch's pages do not have.
 func (w *Writer) Reboot(ctx context.Context, force bool) error {
 	rebootPath, err := requirePath(w.model.Key, w.spec.RebootPath, "web reboot")
 	if err != nil {
+		return err
+	}
+	if err := requireCSRFDialect(w.spec, w.model.Key, "reboot"); err != nil {
 		return err
 	}
 	if !force {

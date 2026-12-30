@@ -193,3 +193,11 @@ func TestSetPVIDIsRefusedOnTheFastpathModels(t *testing.T) {
 		}
 	}
 }
+
+func TestRebootIsRefusedOnTheGS110EMX(t *testing.T) {
+	for _, force := range []bool{false, true} {
+		sess := newXUIFakeSession(nil) // any request is an error
+		err := mustNewWriter(t, sess, "gs110emx").Reboot(context.Background(), force)
+		wantUnsupported(t, err, "Reboot")
+	}
+}
