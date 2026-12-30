@@ -1,12 +1,13 @@
 package webui_test
 
-// writer_test.go: TDD coverage for webui.Writer's Plus-CGI (gs305ep,
-// HTMLDialectStandard) write paths, ported scenario-for-scenario from
+// writer_test.go: TDD coverage for webui.Writer's Plus-CGI write paths
+// (the gs305ep's PoE, and the gs105pe's VLANs; the gs305ep's are in
+// vlan_gs305ep_test.go), ported scenario-for-scenario from
 // tests/test_http_write.py at pin b26eb1f in python-netgear-switch-library
 // (the sync HttpWriter half only -- this Go port has no separate async
 // type, see writer.go's Writer doc comment).
 //
-// gs305epState mirrors Python's _FakeGs305epState: an in-memory stateful
+// plusState mirrors Python's _FakeGs305epState: an in-memory stateful
 // fake Session that records every POSTed field set and mutates its own
 // returned pages so a verify-after-write GET reflects the write -- or, when
 // honourWrites is false, deliberately does NOT, so the writer's verify step
@@ -24,7 +25,7 @@ import (
 	"github.com/mithro/go-netgear-switch-library/webui"
 )
 
-const gs305epPortCount = 5 // gs305ep's registry port_count
+const plusPortCount = 5 // of the gs305ep and the gs105pe
 
 var wireToMode = map[string]model.VlanMode{
 	"1": model.VlanUntagged,
@@ -43,9 +44,9 @@ type postRecord struct {
 	data map[string]string
 }
 
-// gs305epState is the shared PoE/PVID/VLAN state behind writerFakeSession,
+// plusState is the shared PoE/PVID/VLAN state behind writerFakeSession,
 // mirroring Python's _FakeGs305epState.
-type gs305epState struct {
+type plusState struct {
 	poeOn        map[int]bool
 	pvids        map[int]int
 	vlanMembers  map[int]map[int]model.VlanMode
@@ -54,14 +55,14 @@ type gs305epState struct {
 	posts        []postRecord
 }
 
-func newGS305epState(honourWrites bool) *gs305epState {
-	pvids := make(map[int]int, gs305epPortCount)
-	members := make(map[int]model.VlanMode, gs305epPortCount)
-	for p := 1; p <= gs305epPortCount; p++ {
+func newPlusState(honourWrites bool) *plusState {
+	pvids := make(map[int]int, plusPortCount)
+	members := make(map[int]model.VlanMode, plusPortCount)
+	for p := 1; p <= plusPortCount; p++ {
 		pvids[p] = 1
 		members[p] = model.VlanUntagged
 	}
-	return &gs305epState{
+	return &plusState{
 		poeOn:       map[int]bool{1: true, 2: false, 3: false, 4: false},
 		pvids:       pvids,
 		vlanMembers: map[int]map[int]model.VlanMode{1: members},
@@ -75,14 +76,14 @@ func newGS305epState(honourWrites bool) *gs305epState {
 	}
 }
 
-func (s *gs305epState) renderGet(path string) string {
+func (s *plusState) renderGet(path string) string {
 	switch path {
 	case "/PoEPortConfig.cgi":
 		return gs305epConfigPage(s.poeOn)
 	case "/portPVID.cgi":
 		var b strings.Builder
 		b.WriteString(`<input name="hash" value="h"><table>`)
-		for p := 1; p <= gs305epPortCount; p++ {
+		for p := 1; p <= plusPortCount; p++ {
 			fmt.Fprintf(&b, `<tr class="portID"><td>%d</td><td sel="text">%d</td><td sel="input">%d</td></tr>`, p, p, s.pvids[p])
 		}
 		b.WriteString("</table>")
@@ -96,6 +97,8 @@ func (s *gs305epState) renderGet(path string) string {
 			i++
 		}
 		return b.String()
+	case "/8021qMembe.cgi":
+		return s.membershipPage(1)
 	default:
 		return `<input name="hash" value="h">`
 	}
@@ -114,7 +117,7 @@ func sortedVlanIDs(ids map[int]bool) []int {
 	return out
 }
 
-func (s *gs305epState) renderPost(path string, data map[string]string) string {
+func (s *plusState) renderPost(path string, data map[string]string) string {
 	s.posts = append(s.posts, postRecord{path: path, data: cloneMap(data)})
 	switch path {
 	case "/PoEPortConfig.cgi":
@@ -140,24 +143,15 @@ func (s *gs305epState) renderPost(path string, data map[string]string) string {
 		vlan, _ := strconv.Atoi(data["VLAN_ID"])
 		if hiddenMem, ok := data["hiddenMem"]; ok {
 			if s.honourWrites {
-				members := make(map[int]model.VlanMode, gs305epPortCount)
-				for i := 0; i < gs305epPortCount && i < len(hiddenMem); i++ {
+				members := make(map[int]model.VlanMode, plusPortCount)
+				for i := 0; i < plusPortCount && i < len(hiddenMem); i++ {
 					members[i+1] = wireToMode[string(hiddenMem[i])]
 				}
 				s.vlanMembers[vlan] = members
 			}
 			return "OK"
 		}
-		current := s.vlanMembers[vlan]
-		var hidden strings.Builder
-		for p := 1; p <= gs305epPortCount; p++ {
-			mode, ok := current[p]
-			if !ok {
-				mode = model.VlanExcluded
-			}
-			hidden.WriteString(modeToWire[mode])
-		}
-		return fmt.Sprintf(`<input name="hash" value="h"><option selected value="%d"><input id="hiddenMem" value="%s">`, vlan, hidden.String())
+		return s.membershipPage(vlan)
 	case "/8021qCf.cgi":
 		if s.honourWrites {
 			switch data["ACTION"] {
@@ -179,6 +173,19 @@ func (s *gs305epState) renderPost(path string, data map[string]string) string {
 	}
 }
 
+func (s *plusState) membershipPage(vlan int) string {
+	current := s.vlanMembers[vlan]
+	var hidden strings.Builder
+	for p := 1; p <= plusPortCount; p++ {
+		mode, ok := current[p]
+		if !ok {
+			mode = model.VlanExcluded
+		}
+		hidden.WriteString(modeToWire[mode])
+	}
+	return fmt.Sprintf(`<input name="hash" value="h"><option selected value="%d"><input id="hiddenMem" value="%s">`, vlan, hidden.String())
+}
+
 func cloneMap(m map[string]string) map[string]string {
 	out := make(map[string]string, len(m))
 	for k, v := range m {
@@ -187,14 +194,14 @@ func cloneMap(m map[string]string) map[string]string {
 	return out
 }
 
-// writerFakeSession is the webui.Session over gs305epState, mirroring
+// writerFakeSession is the webui.Session over plusState, mirroring
 // Python's _StatefulSession.
 type writerFakeSession struct {
-	*gs305epState
+	*plusState
 }
 
 func newWriterFakeSession(honourWrites bool) *writerFakeSession {
-	return &writerFakeSession{gs305epState: newGS305epState(honourWrites)}
+	return &writerFakeSession{plusState: newPlusState(honourWrites)}
 }
 
 func (s *writerFakeSession) Login(context.Context) error { return nil }
@@ -285,7 +292,7 @@ func TestMgmtIPWriteUnsupportedOnGs305ep(t *testing.T) {
 
 func TestSetPVIDVerifies(t *testing.T) {
 	sess := newWriterFakeSession(true)
-	w := mustNewWriter(t, sess, "gs305ep")
+	w := mustNewWriter(t, sess, "gs105pe")
 	if err := w.SetPVID(context.Background(), 3, 20, false); err != nil {
 		t.Fatalf("SetPVID() error = %v", err)
 	}
@@ -304,7 +311,7 @@ func TestSetPVIDVerifies(t *testing.T) {
 
 func TestSetPVIDWriteNotReflectedRaisesVerification(t *testing.T) {
 	sess := newWriterFakeSession(false)
-	w := mustNewWriter(t, sess, "gs305ep")
+	w := mustNewWriter(t, sess, "gs105pe")
 	err := w.SetPVID(context.Background(), 3, 20, false)
 	wantVerificationError(t, err, "SetPVID")
 }
@@ -318,7 +325,7 @@ func TestSetPVIDWriteNotReflectedRaisesVerification(t *testing.T) {
 // precondition can, and nothing may be sent when it fails.
 func TestSetPVIDRefusesAVlanThatDoesNotExist(t *testing.T) {
 	sess := newWriterFakeSession(true)
-	w := mustNewWriter(t, sess, "gs305ep")
+	w := mustNewWriter(t, sess, "gs105pe")
 	err := w.SetPVID(context.Background(), 3, 4007, false)
 	if !errors.Is(err, model.ErrHTTPUnexpectedPage) {
 		t.Fatalf("SetPVID() error = %v, want errors.Is(..., model.ErrHTTPUnexpectedPage)", err)
@@ -383,7 +390,7 @@ func (s *erroringVlanConfigSession) GetPage(ctx context.Context, path string) (s
 func TestSetPVIDPropagatesVlanConfigPageTransportError(t *testing.T) {
 	boom := errors.New("boom: transport down")
 	sess := &erroringVlanConfigSession{writerFakeSession: newWriterFakeSession(true), errPath: "/8021qCf.cgi", err: boom}
-	w := mustNewWriter(t, sess, "gs305ep")
+	w := mustNewWriter(t, sess, "gs105pe")
 	err := w.SetPVID(context.Background(), 3, 20, false)
 	if !errors.Is(err, boom) {
 		t.Fatalf("SetPVID() error = %v, want it to wrap the raw transport error fetching VlanConfigPath", err)
@@ -416,7 +423,7 @@ func TestSetPVIDPropagatesVlanConfigPageParseError(t *testing.T) {
 		overridePath:      "/8021qCf.cgi",
 		overrideBody:      "<html>not a VLAN config page at all</html>",
 	}
-	w := mustNewWriter(t, sess, "gs305ep")
+	w := mustNewWriter(t, sess, "gs105pe")
 	err := w.SetPVID(context.Background(), 3, 20, false)
 	if !errors.Is(err, model.ErrHTTPUnexpectedPage) {
 		t.Fatalf("SetPVID() error = %v, want errors.Is(..., model.ErrHTTPUnexpectedPage) (malformed VlanConfigPath page)", err)
@@ -428,7 +435,7 @@ func TestSetPVIDPropagatesVlanConfigPageParseError(t *testing.T) {
 
 func TestSetVlanMembershipVerifies(t *testing.T) {
 	sess := newWriterFakeSession(true)
-	w := mustNewWriter(t, sess, "gs305ep")
+	w := mustNewWriter(t, sess, "gs105pe")
 	if err := w.SetVlanMembership(context.Background(), 1, 3, model.VlanExcluded, false); err != nil {
 		t.Fatalf("SetVlanMembership() error = %v", err)
 	}
@@ -452,14 +459,14 @@ func TestSetVlanMembershipVerifies(t *testing.T) {
 
 func TestSetVlanMembershipWriteNotReflectedRaisesVerification(t *testing.T) {
 	sess := newWriterFakeSession(false)
-	w := mustNewWriter(t, sess, "gs305ep")
+	w := mustNewWriter(t, sess, "gs105pe")
 	err := w.SetVlanMembership(context.Background(), 1, 3, model.VlanExcluded, false)
 	wantVerificationError(t, err, "SetVlanMembership")
 }
 
 func TestCreateVlanVerifies(t *testing.T) {
 	sess := newWriterFakeSession(true)
-	w := mustNewWriter(t, sess, "gs305ep")
+	w := mustNewWriter(t, sess, "gs105pe")
 	if err := w.CreateVlan(context.Background(), 10, "irrelevant"); err != nil {
 		t.Fatalf("CreateVlan() error = %v", err)
 	}
@@ -475,7 +482,7 @@ func TestCreateVlanVerifies(t *testing.T) {
 
 func TestCreateVlanNotCreatedRaisesVerification(t *testing.T) {
 	sess := newWriterFakeSession(false)
-	w := mustNewWriter(t, sess, "gs305ep")
+	w := mustNewWriter(t, sess, "gs105pe")
 	err := w.CreateVlan(context.Background(), 10, "irrelevant")
 	wantVerificationError(t, err, "CreateVlan")
 }
@@ -483,7 +490,7 @@ func TestCreateVlanNotCreatedRaisesVerification(t *testing.T) {
 func TestDeleteVlanVerifies(t *testing.T) {
 	sess := newWriterFakeSession(true)
 	sess.vlanIDs[10] = true
-	w := mustNewWriter(t, sess, "gs305ep")
+	w := mustNewWriter(t, sess, "gs105pe")
 	if err := w.DeleteVlan(context.Background(), 10, false); err != nil {
 		t.Fatalf("DeleteVlan() error = %v", err)
 	}
@@ -500,14 +507,14 @@ func TestDeleteVlanVerifies(t *testing.T) {
 func TestDeleteVlanNotRemovedRaisesVerification(t *testing.T) {
 	sess := newWriterFakeSession(false)
 	sess.vlanIDs[10] = true
-	w := mustNewWriter(t, sess, "gs305ep")
+	w := mustNewWriter(t, sess, "gs105pe")
 	err := w.DeleteVlan(context.Background(), 10, false)
 	wantVerificationError(t, err, "DeleteVlan")
 }
 
 func TestDeleteVlanNotPresentRaisesUnexpectedPage(t *testing.T) {
 	sess := newWriterFakeSession(true)
-	w := mustNewWriter(t, sess, "gs305ep")
+	w := mustNewWriter(t, sess, "gs105pe")
 	err := w.DeleteVlan(context.Background(), 999, false)
 	if !errors.Is(err, model.ErrHTTPUnexpectedPage) {
 		t.Errorf("error = %v, want model.ErrHTTPUnexpectedPage", err)
@@ -589,7 +596,7 @@ func TestSetPortEnabledIsUnsupportedOnGs305ep(t *testing.T) {
 // refusal here; the GoAhead success/verify/forced-speed-refusal paths are
 // exercised end to end against the REAL gs728tpp virtual HTTP fake in
 // virtual/httpface_test.go, since a GoAhead XML round trip needs a stateful
-// wcd-serving fake this package's gs305epState does not model). ------------
+// wcd-serving fake this package's plusState does not model). ------------
 
 func TestSetPortDescriptionIsUnsupportedOnGs305ep(t *testing.T) {
 	w := mustNewWriter(t, newWriterFakeSession(true), "gs305ep")

@@ -11,8 +11,8 @@ import (
 
 // The pages of the GS305EP. The two PoE pages are as in the captures of a real one
 // that the ntgrrc project has (webui/testdata/http/ntgrrc). The port status and
-// counter pages are as in the py-netgear-plus project's captures of a GS308EP, a
-// sister model (webui/testdata/http/py-netgear-plus). Tests compare them.
+// counter pages and the VLAN page are as in the py-netgear-plus project's captures of
+// a GS308EP, a sister model (webui/testdata/http/py-netgear-plus). Tests compare them.
 
 // renderGS305EPDashboard is the list of ports on dashboard.cgi, and the hash. The
 // page has much more, which nothing reads. No capture has a disabled port or flow
@@ -282,4 +282,143 @@ func resetGS305EPPoE(state *State, form map[string]string) bool {
 		}
 	}
 	return done
+}
+
+// gs305epMemberCodes are the numbers of vlan.cgi: tagged, untagged, not a member.
+const gs305epMemberCodes = "123"
+
+// renderGS305EPVLANs is vlan.cgi, which has the VLANs, their ports and the PVIDs. The
+// State has no VLAN mode and no voice VLAN, so the mode is always 4, advanced
+// 802.1Q. A PVID that is not one of the port's VLANs is not shown; that is an
+// assumption, as nobody has captured such a page.
+func renderGS305EPVLANs(state *State) string {
+	var b strings.Builder
+	b.WriteString("<ul bind='btns-4' class=\"tab-init\">\n")
+	vlans := sortedIntKeys(state.Vlans)
+	for _, id := range vlans {
+		vlan := state.Vlans[id]
+		members, codes := "", ""
+		for _, port := range sortedIntKeys(state.Ports) {
+			code := 2
+			if vlan.Member[port] {
+				members += strconv.Itoa(port) + " "
+				code = 0
+				if vlan.Untagged[port] {
+					code = 1
+				}
+			}
+			codes += gs305epMemberCodes[code : code+1]
+		}
+		fmt.Fprintf(&b, `<li class="tab-pad">
+<div li-header class="li-header cols-3 child-v-top">
+<span vid-4><i class="phone-wrap"></i>%d</span><span vnm-4 class="hid-txt" untrans>%s</span><span>%s<i tab-arrow class="tab-arrow icon-expand"></i></span>
+</div>
+<input hidden-mem type='hidden' value='%s'>
+</li>
+`, id, html.EscapeString(vlan.Name), members, codes)
+	}
+	fmt.Fprintf(&b, `</ul>
+<input id='voVid' type='hidden' value='0'>
+<span id='cos' class="selectItem">6</span>
+<input type='hidden' id='vlanNum' value='%d'>
+<ul bind="pvid-tab" class="tab-init common-tab pvid-tab">
+`, len(vlans))
+	for _, port := range sortedIntKeys(state.Ports) {
+		list := ""
+		for _, id := range vlans {
+			if !state.Vlans[id].Member[port] {
+				continue
+			}
+			list += strconv.Itoa(id)
+			if state.Pvids[port] == id {
+				list += "*"
+			}
+			list += ", "
+		}
+		fmt.Fprintf(&b, `<li class="tab-pad cols-2">
+<div class="pot-box">
+<div class="pot-icon-wrapper"><span class="li-icon-pot icon-pot-empty"></span><span class="pot-num">%d</span></div>
+</div>
+<div>
+<span pvid-str class="hid-txt adjust-1">%s</span>
+</div>
+</li>
+`, port, list)
+	}
+	fmt.Fprintf(&b, "</ul>\n<input type=hidden id='hash' value=\"%s\">\n<input type=hidden id='vlanMod' value=\"4\">\n", virtualHTTPCSRFHash)
+	return b.String()
+}
+
+// applyGS305EPVLAN is what a POST to 8021qAdvanced.cgi does. The answer is the same
+// whether the change was made or not, as py-netgear-plus found; that it is the page
+// is an assumption.
+func applyGS305EPVLAN(state *State, form map[string]string) string {
+	id, err := strconv.Atoi(form["VLAN_ID"])
+	if err == nil && form["hash"] == virtualHTTPCSRFHash {
+		switch vlan := state.Vlans[id]; form["ACTION"] {
+		case "Add", "Apply":
+			if (vlan == nil) == (form["ACTION"] == "Add") {
+				setGS305EPVLAN(state, id, form)
+			}
+		case "Delete":
+			if id != 1 && !gs305epIsPVID(state, id) {
+				state.deleteVlan(id)
+			}
+		}
+	}
+	return renderGS305EPVLANs(state)
+}
+
+// setGS305EPVLAN takes all of the request: the name and every port. A change that
+// takes a port out of its PVID's VLAN is dropped, as py-netgear-plus found. So are
+// deleting such a VLAN or VLAN 1, and a change without a name; that is an assumption.
+func setGS305EPVLAN(state *State, id int, form map[string]string) {
+	member, untagged := map[int]bool{}, map[int]bool{}
+	codes := form["hiddenMem"]
+	if form["VLAN_NAME"] == "" || len(codes) != len(state.Ports) {
+		return
+	}
+	for i, port := range sortedIntKeys(state.Ports) {
+		switch strings.IndexByte(gs305epMemberCodes, codes[i]) {
+		case 0:
+			member[port] = true
+		case 1:
+			member[port], untagged[port] = true, true
+		case 2:
+			if state.Pvids[port] == id {
+				return
+			}
+		default:
+			return
+		}
+	}
+	vlan := state.Vlans[id]
+	if vlan == nil {
+		vlan = state.createVlan(id, "")
+	}
+	vlan.Name, vlan.Member, vlan.Untagged = form["VLAN_NAME"], member, untagged
+}
+
+func gs305epIsPVID(state *State, id int) bool {
+	for _, pvid := range state.Pvids {
+		if pvid == id {
+			return true
+		}
+	}
+	return false
+}
+
+// applyGS305EPPVID is what a POST to portPVID.cgi does. A VLAN that the port is not in
+// is refused as in py-netgear-plus's tests.
+func applyGS305EPPVID(state *State, form map[string]string) string {
+	port, err1 := strconv.Atoi(form["PORT"])
+	id, err2 := strconv.Atoi(form["PVID"])
+	if err1 != nil || err2 != nil || form["hash"] != virtualHTTPCSRFHash || state.Ports[port] == nil {
+		return renderGS305EPVLANs(state)
+	}
+	if vlan := state.Vlans[id]; vlan == nil || !vlan.Member[port] {
+		return fmt.Sprintf("@%d@(%d)", port, id)
+	}
+	state.Pvids[port] = id
+	return renderGS305EPVLANs(state)
 }

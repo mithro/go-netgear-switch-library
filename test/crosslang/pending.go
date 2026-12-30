@@ -23,6 +23,8 @@ var pendingInPython = map[string]pendingRead{
 	"gs305ep/http/get_ports": {pr: gs305epPages, goError: "dashboard.cgi: no port", pythonError: noPortRow},
 	"gs305ep/http/get_stats": {pr: gs305epPages, goError: "portStatistics.cgi: no port", pythonError: noPortRow},
 	"gs305ep/http/get_poe":   {pr: gs305epPages, goError: "getPoePortStatus.cgi: no port", pythonError: noPortRow},
+	"gs305ep/http/get_vlans": {pr: gs305epPages, goError: "GET /vlan.cgi returned HTTP 404", pythonError: "GET /8021qCf.cgi returned HTTP 404"},
+	"gs305ep/http/get_pvids": {pr: gs305epPages, goError: "GET /vlan.cgi returned HTTP 404", pythonError: noPortRow},
 }
 
 // notInPythonFake are the reads whose command Python's fake does not have, with

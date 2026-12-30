@@ -393,7 +393,7 @@ func TestHTTPFaceGS305EPGetStats(t *testing.T) {
 }
 
 // TestHTTPFaceGS305EPGetPVIDs reads back the seeded per-port PVIDs,
-// exercising renderPvid.
+// exercising renderGS305EPVLANs.
 func TestHTTPFaceGS305EPGetPVIDs(t *testing.T) {
 	st := SeedGS305EP()
 	m, err := model.GetModel("gs305ep")
@@ -426,9 +426,7 @@ func TestHTTPFaceGS305EPGetPVIDs(t *testing.T) {
 	}
 }
 
-// TestHTTPFaceGS305EPGetVLANs reads back the seeded VLAN table via the
-// STANDARD-dialect per-VLAN 8021qMembe.cgi POST loop (dossier §1.2 branch
-// 3), exercising renderVlanConfig + renderMembership together.
+// TestHTTPFaceGS305EPGetVLANs reads back the seeded VLAN table from vlan.cgi.
 func TestHTTPFaceGS305EPGetVLANs(t *testing.T) {
 	st := SeedGS305EP()
 	m, err := model.GetModel("gs305ep")
@@ -471,8 +469,7 @@ func TestHTTPFaceGS305EPGetVLANs(t *testing.T) {
 }
 
 // TestHTTPFaceGS305EPWriterSetPVID drives webui.Writer.SetPVID end-to-end
-// (GET-for-CSRF, POST, re-GET-to-verify), exercising applyPvid + renderPvid
-// together via the library's own public write API.
+// (GET-for-CSRF, POST, re-GET-to-verify), exercising applyGS305EPPVID via the library's own public write API.
 func TestHTTPFaceGS305EPWriterSetPVID(t *testing.T) {
 	st := SeedGS305EP()
 	m, err := model.GetModel("gs305ep")
@@ -490,8 +487,8 @@ func TestHTTPFaceGS305EPWriterSetPVID(t *testing.T) {
 	if err != nil {
 		t.Fatalf("webui.NewWriter: %v", err)
 	}
-	if err := writer.SetPVID(context.Background(), 3, 90, false); err != nil {
-		t.Fatalf("SetPVID(port=3, vlan=90) error = %v", err)
+	if err := writer.SetPVID(context.Background(), 1, 1, false); err != nil {
+		t.Fatalf("SetPVID(port=1, vlan=1) error = %v", err)
 	}
 
 	reader, err := webui.NewReader(client, m)
@@ -503,15 +500,15 @@ func TestHTTPFaceGS305EPWriterSetPVID(t *testing.T) {
 		t.Fatalf("GetPVIDs() error = %v", err)
 	}
 	for _, p := range pvids {
-		if p.Port == 3 && p.Vlan != 90 {
-			t.Errorf("port 3 PVID after SetPVID(90) = %d, want 90", p.Vlan)
+		if p.Port == 1 && p.Vlan != 1 {
+			t.Errorf("port 1 PVID after SetPVID(1) = %d, want 1", p.Vlan)
 		}
 	}
 }
 
 // TestHTTPFaceGS305EPWriterSetVlanMembership drives
-// webui.Writer.SetVlanMembership end-to-end (the 8021qMembe.cgi 3-step
-// read/apply/verify), exercising applyMembership.
+// webui.Writer.SetVlanMembership end-to-end (read, send, read again), exercising
+// setGS305EPVLAN.
 func TestHTTPFaceGS305EPWriterSetVlanMembership(t *testing.T) {
 	st := SeedGS305EP()
 	m, err := model.GetModel("gs305ep")
@@ -566,7 +563,7 @@ func TestHTTPFaceGS305EPWriterSetVlanMembership(t *testing.T) {
 
 // TestHTTPFaceGS305EPWriterCreateDeleteVlan drives
 // webui.Writer.CreateVlan/DeleteVlan end-to-end, exercising
-// applyVlanConfig's Add and Delete branches.
+// applyGS305EPVLAN's Add and Delete branches.
 func TestHTTPFaceGS305EPWriterCreateDeleteVlan(t *testing.T) {
 	st := SeedGS305EP()
 	m, err := model.GetModel("gs305ep")

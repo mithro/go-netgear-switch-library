@@ -123,7 +123,8 @@ func (s *Switch) SetFlowControl(ctx context.Context, port int, enabled bool, o W
 // backend serves it, except the web UI of the M4300s, GSM7252PS and S3300. Over
 // SSH and telnet on the M4300s and S3300 it also changes the port's switchport
 // mode, and a trunk port needs Force; see [Switch.SetVlanMembership]. What a PVID
-// set over SNMP does to a trunk port of an M4300 is not known.
+// set over SNMP does to a trunk port of an M4300 is not known. On the web UI of the
+// GS305EP the port must be in the VLAN already.
 func (s *Switch) SetPVID(ctx context.Context, port, vlan int, o Write) error {
 	return s.writeVia(ctx, o.Backend, func(w BackendWriter) error {
 		return w.SetPVID(ctx, port, vlan, o.Force)
@@ -148,15 +149,17 @@ func (s *Switch) SetPVID(ctx context.Context, port, vlan int, o Write) error {
 // not refused. [fastpath.Writer.SetVLANMembership] has the details. SNMP, the
 // default, does not have this effect and does not refuse a trunk.
 //
-// Over NSDP, a VLAN that does not exist is created.
+// Over NSDP, a VLAN that does not exist is created. The web UI of the GS305EP does
+// not remove a port from the VLAN that is its PVID.
 func (s *Switch) SetVlanMembership(ctx context.Context, vlanID, port int, mode VlanMode, o Write) error {
 	return s.writeVia(ctx, o.Backend, func(w BackendWriter) error {
 		return w.SetVlanMembership(ctx, vlanID, port, mode, o.Force)
 	})
 }
 
-// CreateVlan creates a VLAN without ports. It never needs Force. NSDP and the
-// Plus models' web UI have no VLAN names and ignore name.
+// CreateVlan creates a VLAN without ports. It never needs Force. NSDP and the web
+// UI of the GS105PE have no VLAN names and ignore name; the web UI of the GS305EP
+// needs one of 1 to 14 characters.
 //
 // SNMP, NSDP and the command line serve it, and so does the web UI of the
 // GS728TPP, GS305EP, GS105PE and GSM7252PS. On the GS728TPP the default backend, SNMP,
@@ -182,7 +185,8 @@ func (s *Switch) CreateVlan(ctx context.Context, vlanID int, name string, o Writ
 // known, on any model or backend: no capture shows such a delete.
 // The simulated switches of package virtual give these ports PVID 1, which is an
 // assumption. The delete is not refused and the PVIDs are not looked at afterwards,
-// so move such ports with [Switch.SetPVID] first, or check [Switch.GetPVIDs].
+// so move such ports with [Switch.SetPVID] first, or check [Switch.GetPVIDs]. Only
+// the web UI of the GS305EP refuses it, with [ErrConfig], even with Force.
 //
 // On the web UI of the GSM7252PS a delete takes some 8 to 18 s.
 func (s *Switch) DeleteVlan(ctx context.Context, vlanID int, o Write) error {

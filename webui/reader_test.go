@@ -142,24 +142,7 @@ func gs305epPages(t *testing.T) map[string]any {
 		"/portStatistics.cgi":   readFixture(t, "py-netgear-plus/gs308ep_portStatistics.html"),
 		"/getPoePortStatus.cgi": readFixture(t, "ntgrrc/gs305ep_getPoePortStatus.html"),
 		"/PoEPortConfig.cgi":    readFixture(t, "ntgrrc/gs305ep_PoEPortConfig.html"),
-		"/portPVID.cgi":         readFixture(t, "gs305ep_pvid.html"),
-		"/8021qCf.cgi":          readFixture(t, "gs305ep_vlancfg.html"),
-		"/8021qMembe.cgi":       gs305epMembership(readFixture(t, "gs305ep_membership.html")),
-	}
-}
-
-// gs305epMembership answers with the page of the VLAN asked for: 90 is the
-// synthetic fixture, 1 the same page with that VLAN selected and no ports.
-func gs305epMembership(vlan90 string) func(map[string]string) string {
-	vlan1 := strings.NewReplacer(
-		`<option selected value="90">`, `<option value="90">`,
-		`<option value="1">`, `<option selected value="1">`,
-		`value="21133"`, `value="33333"`).Replace(vlan90)
-	return func(data map[string]string) string {
-		if data["VLAN_ID"] == "1" {
-			return vlan1
-		}
-		return vlan90
+		"/vlan.cgi":             readFixture(t, gs308epVLANs),
 	}
 }
 
@@ -193,25 +176,6 @@ func TestGS305EPGetPortsAndPoE(t *testing.T) {
 	}
 	if byPoEPort[1].PowerMw == nil || *byPoEPort[1].PowerMw != 4400 {
 		t.Errorf("poe[1].PowerMw = %v, want 4400", byPoEPort[1].PowerMw)
-	}
-}
-
-// TestGS305EPGetPVIDs mirrors test_http_read.py::test_get_pvids.
-func TestGS305EPGetPVIDs(t *testing.T) {
-	r := mustNewReader(t, newFakeSession(gs305epPages(t)), "gs305ep")
-	pvids, err := r.GetPVIDs(context.Background())
-	if err != nil {
-		t.Fatalf("GetPVIDs() error = %v", err)
-	}
-	got := make(map[int]int, len(pvids))
-	for _, p := range pvids {
-		got[p.Port] = p.Vlan
-	}
-	want := map[int]int{1: 90, 2: 1}
-	for port, vlan := range want {
-		if got[port] != vlan {
-			t.Errorf("pvids[%d] = %d, want %d", port, got[port], vlan)
-		}
 	}
 }
 
@@ -286,35 +250,6 @@ func TestGS305EPGetStats(t *testing.T) {
 	}
 	check(1, 125<<32|3349161166, 58<<32|35078204, 0)
 	check(8, 147<<32|2274983312, 81<<32|3658408547, 0)
-}
-
-// TestGS305EPGetVLANs mirrors test_http_read.py::test_get_vlans.
-func TestGS305EPGetVLANs(t *testing.T) {
-	r := mustNewReader(t, newFakeSession(gs305epPages(t)), "gs305ep")
-	vlans, err := r.GetVLANs(context.Background())
-	if err != nil {
-		t.Fatalf("GetVLANs() error = %v", err)
-	}
-	byID := make(map[int]model.VLANInfo, len(vlans))
-	for _, v := range vlans {
-		byID[v.VlanID] = v
-	}
-	if v1, ok := byID[1]; !ok || len(v1.MemberPorts) != 0 {
-		t.Errorf("vlan1 = %+v (present: %v), want no member ports", v1, ok)
-	}
-	v90, ok := byID[90]
-	if !ok {
-		t.Fatal("vlans missing id 90")
-	}
-	if !equalInts(v90.TaggedPorts, []int{1}) {
-		t.Errorf("vlan90.TaggedPorts = %v, want [1]", v90.TaggedPorts)
-	}
-	if !equalInts(v90.UntaggedPorts, []int{2, 3}) {
-		t.Errorf("vlan90.UntaggedPorts = %v, want [2 3]", v90.UntaggedPorts)
-	}
-	if !equalInts(v90.MemberPorts, []int{1, 2, 3}) {
-		t.Errorf("vlan90.MemberPorts = %v, want [1 2 3]", v90.MemberPorts)
-	}
 }
 
 // TestGS305EPMACTableUnsupportedOnPlus mirrors test_http_read.py::
