@@ -193,6 +193,12 @@ func (r httpReader) GetVLANs(ctx context.Context) ([]model.VLANInfo, error) {
 	return v, withCaveat(r.model, "get_vlans", err)
 }
 
+// GetVLAN reads one VLAN, as [webui.Reader.GetVLAN] does.
+func (r httpReader) GetVLAN(ctx context.Context, vlan int) (*model.VLANInfo, error) {
+	v, err := r.Reader.GetVLAN(ctx, vlan)
+	return v, withCaveat(r.model, "get_vlans", err)
+}
+
 // GetPVIDs implements [BackendReader].
 func (r httpReader) GetPVIDs(ctx context.Context) ([]model.Pvid, error) {
 	v, err := r.Reader.GetPVIDs(ctx)

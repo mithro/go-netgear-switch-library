@@ -223,6 +223,8 @@ func TestWhyNotProven(t *testing.T) {
 		{"remote error", "tls: decryption failed", true},
 		{"remote error", "tls: error decrypting message", true},
 		{"local error", "tls: bad record MAC", true}, // it answered with garbage
+		{"remote error", "tls: illegal parameter", true},
+		{"local error", "tls: illegal parameter", false},
 		{"remote error", "tls: handshake failure", false},
 		{"remote error", "tls: bad certificate", false}, // it wants one from the client
 		{"remote error", "tls: internal error", false},

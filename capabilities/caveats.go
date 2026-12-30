@@ -9,8 +9,10 @@ const (
 		"of unknown firmware; this library has never used them on one"
 	gs305epSisterCaveat = "nobody has published this page of a GS305EP; it is read as its sister GS308EP sends it, " +
 		"in another project's captures, and this library has never used it on a GS305EP"
-	gs305epInventedCaveat = "the page this uses is invented: nobody has published the GS305EP's, and its sister GS308EP " +
-		"has its VLANs on another page, vlan.cgi, so this probably fails on a real switch"
+	gs305epVLANCaveat      = gs305epSisterCaveat + "; it works only in the switch's VLAN mode \"advanced 802.1Q\""
+	gs305epVLANWriteCaveat = gs305epVLANCaveat + "; the change is sent as that project sends it, " +
+		"and is refused while the switch has a voice VLAN"
+	gs305epPVIDCaveat = gs305epVLANCaveat + "; the change is sent as that project sends it"
 )
 
 // webCaveats are what a supported web operation rests on where that is not this
@@ -23,12 +25,12 @@ var webCaveats = map[string]map[string]string{
 		"clear_poe_fault":     gs305epPoECaveat,
 		"get_ports":           gs305epSisterCaveat,
 		"get_stats":           gs305epSisterCaveat,
-		"get_pvids":           gs305epInventedCaveat,
-		"get_vlans":           gs305epInventedCaveat,
-		"set_pvid":            gs305epInventedCaveat,
-		"set_vlan_membership": gs305epInventedCaveat,
-		"create_vlan":         gs305epInventedCaveat,
-		"delete_vlan":         gs305epInventedCaveat,
+		"get_pvids":           gs305epVLANCaveat,
+		"get_vlans":           gs305epVLANCaveat,
+		"set_pvid":            gs305epPVIDCaveat,
+		"set_vlan_membership": gs305epVLANWriteCaveat,
+		"create_vlan":         gs305epVLANWriteCaveat,
+		"delete_vlan":         gs305epPVIDCaveat,
 	},
 }
 

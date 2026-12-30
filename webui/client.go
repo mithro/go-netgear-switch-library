@@ -52,6 +52,7 @@ import (
 	"fmt"
 	"io"
 	"mime/multipart"
+	"net"
 	"net/http"
 	"net/http/cookiejar"
 	"net/netip"
@@ -279,6 +280,10 @@ func (c *HTTPClient) logoutLocked(ctx context.Context) error {
 	reqPath := c.sessionURL(path)
 	c.setLoggedOut() // first, so that no new call picks up the dying session
 	status, text, err := c.attemptGet(ctx, reqPath)
+	var elsewhere *elsewhereError
+	if errors.As(err, &elsewhere) && elsewhere.login {
+		return nil // the login page under another address: nobody is logged in now
+	}
 	if err != nil {
 		return wrapTransportErr("GET", path, err)
 	}
@@ -583,8 +588,11 @@ func (c *HTTPClient) loginStandard(ctx context.Context) error {
 		token, ok := ParseGambitToken(respText)
 		if !ok || token == "" {
 			// If the switch explained itself, quote it instead of guessing.
-			if said := ParseLoginErrMsg(respText); said != "" {
-				return errHTTPAuth("web-UI login refused for %s; the switch said: %q", c.spec.ModelKey, said)
+			if ParseLoginErrMsg(respText) != "" {
+				said := quoteDeviceText(loginErrRE.FindStringSubmatch(respText)[1], func(text string) string {
+					return c.HideSecrets(text, body[c.spec.PasswordField])
+				})
+				return errHTTPAuth("web-UI login refused for %s; the switch said: %s", c.spec.ModelKey, said)
 			}
 			return errHTTPAuth("web-UI login failed for %s -- no %s token returned (check password, or switch may be locked out)%s",
 				c.spec.ModelKey, c.spec.SessionTokenField, redirect)
@@ -912,7 +920,7 @@ func (c *HTTPClient) getPageOnce(ctx context.Context, path string) (string, erro
 // models that is not known.
 func (c *HTTPClient) PostForm(ctx context.Context, path string, data map[string]string) (string, error) {
 	if err := c.ensureLoggedIn(ctx); err != nil {
-		return "", &notSentError{err}
+		return "", &notSentError{error: err}
 	}
 	generation := c.sessionGeneration()
 	body := mergeTokenField(c.spec, c.getToken(), data)
@@ -942,7 +950,7 @@ func (c *HTTPClient) PostForm(ctx context.Context, path string, data map[string]
 // [HTTPClient.PostForm].
 func (c *HTTPClient) PostMultipart(ctx context.Context, path string, data map[string]string, file MultipartFile) (string, error) {
 	if err := c.ensureLoggedIn(ctx); err != nil {
-		return "", &notSentError{err}
+		return "", &notSentError{error: err}
 	}
 	generation := c.sessionGeneration()
 	body := mergeTokenField(c.spec, c.getToken(), data)
@@ -1000,7 +1008,7 @@ func (c *HTTPClient) PostMultipart(ctx context.Context, path string, data map[st
 // PostXML does not replace the lost session itself.
 func (c *HTTPClient) PostXML(ctx context.Context, path string, body string) (string, error) {
 	if err := c.ensureLoggedIn(ctx); err != nil {
-		return "", &notSentError{err}
+		return "", &notSentError{error: err}
 	}
 	generation := c.sessionGeneration()
 	reqPath := c.readURL(path)
@@ -1322,17 +1330,27 @@ func (c *HTTPClient) postOnce(ctx context.Context, path string, body io.Reader, 
 		return 0, "", &redirectedError{path: path}
 	}
 	if err != nil {
-		return 0, "", wrapTransportErr("POST", path, err)
+		return 0, "", postTransportErr(path, err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	text, err := readBody(resp)
 	if err != nil {
-		return 0, "", wrapTransportErr("POST", path, err)
+		return 0, "", postTransportErr(path, err)
 	}
 	if resp.StatusCode >= 300 && resp.StatusCode < 400 {
 		return 0, "", redirected(c.spec, path, resp)
 	}
 	return resp.StatusCode, text, nil
+}
+
+// postTransportErr is a POST whose connection failed. Only if there never was one is it
+// known that the switch did not get the request.
+func postTransportErr(path string, err error) error {
+	var network *net.OpError
+	if errors.As(err, &network) && network.Op == "dial" {
+		return &notSentError{errHTTPCause(err, "POST %s transport error; nothing was sent", path), true}
+	}
+	return &unknownOutcomeError{errHTTPCause(err, "POST %s transport error; it is not known whether the request was applied, and it was NOT re-sent", path)}
 }
 
 // postFailed ends a POST for which postOnce returned err.
@@ -1444,9 +1462,9 @@ var (
 func errPostLoginPage(path string, stopped error) error {
 	err := errHTTPAuth("POST %s: the request was sent, but the switch answered with its login page, so the session is gone; it is not known whether the request was applied, and it was NOT re-sent", path)
 	if stopped != nil {
-		return fmt.Errorf("%w; %w", err, stopped)
+		err = fmt.Errorf("%w; %w", err, stopped)
 	}
-	return err
+	return &unknownOutcomeError{err}
 }
 
 // redirectsToLogin reports whether a page that was read says that it leads to the
@@ -1605,17 +1623,35 @@ func (e *postBouncedError) Error() string {
 
 func (e *postBouncedError) Unwrap() error { return model.ErrHTTPAuth }
 
-// notSentError is a POST that was not sent, because there was no session for it.
-type notSentError struct{ error }
+// unknownOutcomeError is a POST that the switch may have acted on, and says so.
+type unknownOutcomeError struct{ error }
+
+func (e *unknownOutcomeError) Unwrap() error { return e.error }
+
+// notSentError is a POST that was not sent, because there was no session or no
+// connection for it.
+type notSentError struct {
+	error
+	said bool // the text says so already
+}
 
 func (e *notSentError) Unwrap() error { return e.error }
+
+// errSelect is the error for a POST that failed with err and that only selects the VLAN
+// that a page shows. What err says of the request would sound like a change otherwise.
+func errSelect(vlan int, err error) error {
+	return fmt.Errorf("selecting VLAN %d to read it, which changes nothing: %w", vlan, err)
+}
 
 // errWrite is the error for the write what, whose request failed with err.
 func errWrite(what string, err error) error {
 	var bounced *postBouncedError
+	var redirect *redirectedError
+	var unknown *unknownOutcomeError
 	var notSent *notSentError
 	switch {
-	case errors.As(err, &bounced):
+	case errors.As(err, &bounced), errors.As(err, &redirect), errors.As(err, &unknown),
+		errors.As(err, &notSent) && notSent.said: // which say it all
 		return fmt.Errorf("%s: %w", what, err)
 	case errors.As(err, &notSent):
 		return fmt.Errorf("%s: nothing was sent: %w", what, err)

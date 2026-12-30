@@ -44,9 +44,9 @@ package webui
 // CyclePoE/ClearPoEFault signature has no timeouts parameter (the design
 // decision above), so there is nowhere for a caller to thread one through.
 //
-// SetPVID/CreateVlan/DeleteVlan verify with ParsePVIDs/ParseVLANIDs, the
-// parsers of the Plus pages: only the Plus models reach those paths. The
-// GS110EMX and GS728TPP have their own, and the FASTPATH models are refused.
+// SetPVID/CreateVlan/DeleteVlan verify with ParseGS105PEPVIDs/ParseVLANIDs:
+// only the GS105PE reaches those paths. The GS305EP (vlan_gs305ep.go), GS110EMX
+// and GS728TPP have their own, and the FASTPATH models are refused.
 
 import (
 	"context"
@@ -935,6 +935,9 @@ func (w *Writer) SetPVID(ctx context.Context, port, vlan int, force bool) error 
 	if err := w.guard(port, force); err != nil {
 		return err
 	}
+	if isStandardDialect(w.spec) {
+		return w.setGS305EPPVID(ctx, port, vlan)
+	}
 	path, err := requirePath(w.model.Key, w.spec.PvidPath, "port PVIDs")
 	if err != nil {
 		return err
@@ -952,7 +955,7 @@ func (w *Writer) SetPVID(ctx context.Context, port, vlan int, force bool) error 
 	if err != nil {
 		return err
 	}
-	beforePairs, err := ParsePVIDs(page)
+	beforePairs, err := ParseGS105PEPVIDs(page)
 	if err != nil {
 		return err
 	}
@@ -971,7 +974,7 @@ func (w *Writer) SetPVID(ctx context.Context, port, vlan int, force bool) error 
 	if err != nil {
 		return errSentUnverified(fmt.Sprintf("PVID for port %d", port), err)
 	}
-	afterPairs, err := ParsePVIDs(afterHTML)
+	afterPairs, err := ParseGS105PEPVIDs(afterHTML)
 	if err != nil {
 		return errSentUnverified(fmt.Sprintf("PVID for port %d", port), err)
 	}
@@ -1061,9 +1064,13 @@ func (w *Writer) setGoAheadPVID(ctx context.Context, path string, port, vlan int
 // membership, which can differ from the current one that [Reader.GetVLANs]
 // returns.
 //
-// On the gs305ep and gs105pe, if the switch answers with the page of another
-// VLAN, or one that does not say which VLAN it shows, the error wraps
+// On the gs105pe, if the switch answers with the page of another VLAN, or one that
+// does not say which VLAN it shows, the error wraps
 // [model.ErrHTTPUnexpectedPage] and nothing is changed.
+//
+// On the gs305ep, excluding a port from the VLAN that is its PVID is refused with
+// an error wrapping [model.ErrConfig], because the switch would silently ignore it.
+// See [Writer.CreateVlan] for what else is refused there.
 func (w *Writer) SetVlanMembership(ctx context.Context, vlanID, port int, mode model.VlanMode, force bool) error {
 	if err := model.CheckVLANID(vlanID, model.ErrHTTP); err != nil {
 		return err
@@ -1076,6 +1083,9 @@ func (w *Writer) SetVlanMembership(ctx context.Context, vlanID, port int, mode m
 	}
 	if isGoAheadDialect(w.spec) {
 		return w.setGoAheadMembership(ctx, vlanID, port, mode)
+	}
+	if isStandardDialect(w.spec) {
+		return w.setGS305EPMembership(ctx, vlanID, port, mode)
 	}
 	path, err := requirePath(w.model.Key, w.spec.VlanMembershipPath, "VLAN membership")
 	if err != nil {
@@ -1128,35 +1138,22 @@ func (w *Writer) SetVlanMembership(ctx context.Context, vlanID, port int, mode m
 // another VLAN's. A write sends the whole port list, so starting from the wrong
 // page overwrites vlan with some other VLAN's membership. The selection is the
 // reader's (GetVLANs): the GS105PE needs the page's hash, and closes the
-// connection when asked for the VLAN it is already showing. Unlike the reader,
-// a page naming no VLAN is refused on the GS305EP too.
+// connection when asked for the VLAN it is already showing.
 func (w *Writer) readPlusMembership(ctx context.Context, path string, vlan int) (string, error) {
-	var html, csrf string
-	shown := 0 // no VLAN
-	if isGS105PEDialect(w.spec) {
-		var err error
-		if html, err = w.session.GetPage(ctx, path); err != nil {
-			return "", err
-		}
-		if csrf, err = requireCSRFHash(html); err != nil {
-			return "", err
-		}
-		shown, _ = ParseSelectedVlan(html)
-	}
-	if shown != vlan {
-		var err error
-		if html, err = w.session.PostForm(ctx, path, membershipForm(w.spec, vlan, csrf)); err != nil {
-			return "", err
-		}
-	}
-	if err := checkMembershipIsFor(w.spec, html, vlan); err != nil {
+	html, err := w.session.GetPage(ctx, path)
+	if err != nil {
 		return "", err
 	}
-	if _, ok := ParseSelectedVlan(html); !ok {
-		return "", errUnexpectedPage(
-			"%s: asked for VLAN %d but the page does not say which VLAN it shows -- refusing to edit its membership", membershipPageName(path), vlan)
+	csrf, err := requireCSRFHash(html)
+	if err != nil {
+		return "", err
 	}
-	return html, nil
+	if shown, ok := ParseSelectedVlan(html); !ok || shown != vlan {
+		if html, err = w.session.PostForm(ctx, path, membershipForm(vlan, csrf)); err != nil {
+			return "", errSelect(vlan, err)
+		}
+	}
+	return html, checkMembershipIsFor(html, vlan)
 }
 
 // --- GoAhead XML API (GS728TPP) VLAN -- pin b26eb1f / commit f8a890f -----
@@ -1295,7 +1292,7 @@ func (w *Writer) readFastpathMembership(ctx context.Context, vlan int, getPath, 
 	body := FastpathMembershipForm(page, vlan, nil, false)
 	respHTML, err := w.session.PostForm(ctx, postPath, body)
 	if err != nil {
-		return FastpathMembership{}, err
+		return FastpathMembership{}, errSelect(vlan, err)
 	}
 	page2, err := ParseFastpathMembership(respHTML)
 	if err != nil {
@@ -1307,9 +1304,15 @@ func (w *Writer) readFastpathMembership(ctx context.Context, vlan int, getPath, 
 	return page2, nil
 }
 
-// CreateVlan creates a VLAN. Supported by gs305ep, gs105pe, gs728tpp, gsm7252ps and
-// gs110emx; for the others [VLANWriteRefusal] gives the reason. name is used by
-// the gs728tpp and gsm7252ps only, since the Plus models have no field for it.
+// CreateVlan creates a VLAN without ports. Supported by gs305ep, gs105pe, gs728tpp,
+// gsm7252ps and gs110emx; for the others [VLANWriteRefusal] gives the reason. The
+// gs105pe and gs110emx have no field for name and ignore it.
+//
+// On the gs305ep the name must have 1 to 14 printable ASCII characters, without
+// < > & quotes and spaces at the ends, and a VLAN that exists is refused, both with
+// an error wrapping [model.ErrConfig]. While that switch has a voice VLAN, or is not
+// in the VLAN mode "advanced 802.1Q", it is refused with one wrapping
+// [model.ErrUnsupportedCapability].
 //
 // On the gs110emx this was NEVER RUN ON A REAL SWITCH, and this package does not hold
 // it back; see [VLANWriteUnverified]. The page also turns 802.1Q VLANs on and off,
@@ -1331,6 +1334,9 @@ func (w *Writer) CreateVlan(ctx context.Context, vlanID int, name string) error 
 	if isGoAheadDialect(w.spec) {
 		return w.goaheadCreateVlan(ctx, vlanID, name)
 	}
+	if isStandardDialect(w.spec) {
+		return w.createGS305EPVLAN(ctx, vlanID, name)
+	}
 	if isGS110EMXDialect(w.spec) {
 		return w.writeEMXVlan(ctx, vlanID, true)
 	}
@@ -1340,7 +1346,6 @@ func (w *Writer) CreateVlan(ctx context.Context, vlanID int, name string) error 
 	if err := requireVLANWrite(w.spec, "create_vlan"); err != nil {
 		return err
 	}
-	_ = name
 	path, err := requirePath(w.model.Key, w.spec.VlanConfigPath, "VLAN config")
 	if err != nil {
 		return err
@@ -1376,7 +1381,8 @@ func (w *Writer) CreateVlan(ctx context.Context, vlanID int, name string) error 
 
 // DeleteVlan deletes a VLAN, on the models of [Writer.CreateVlan]. force has no
 // effect, and protected ports in the VLAN are not checked. What becomes of ports
-// that have the VLAN as their PVID is not known: no capture shows it. On the
+// that have the VLAN as their PVID is not known: no capture shows it. The gs305ep
+// refuses that, VLAN 1 and the voice VLAN with an error wrapping [model.ErrConfig]. On the
 // gs305ep, gs105pe and gsm7252ps, deleting a VLAN that does not exist returns an
 // error wrapping [model.ErrHTTPUnexpectedPage].
 //
@@ -1397,6 +1403,9 @@ func (w *Writer) DeleteVlan(ctx context.Context, vlanID int, force bool) error {
 	}
 	if isGoAheadDialect(w.spec) {
 		return w.goaheadDeleteVlan(ctx, vlanID)
+	}
+	if isStandardDialect(w.spec) {
+		return w.deleteGS305EPVLAN(ctx, vlanID)
 	}
 	if isGS110EMXDialect(w.spec) {
 		return w.writeEMXVlan(ctx, vlanID, false)
@@ -1580,7 +1589,16 @@ func (w *Writer) Reboot(ctx context.Context, force bool) error {
 	if err == nil && isLoginPage(w.spec, reply) {
 		err = errLoginReply("reboot")
 	}
-	if err != nil {
+	var notSent *notSentError
+	var unknown *unknownOutcomeError
+	var redirect *redirectedError
+	switch {
+	case err == nil:
+	case errors.As(err, &notSent):
+		return fmt.Errorf(notRebooted, err)
+	case errors.As(err, &unknown), errors.As(err, &redirect): // which say that it is not known
+		return fmt.Errorf("reboot: the switch may be rebooting: %w", err)
+	default:
 		return fmt.Errorf("reboot: it is not known whether the switch took the request, so it may be rebooting: %w", err)
 	}
 	return errUnexpectedPage("reboot: the request was sent, but it is not known whether the switch took it, so it may be rebooting: no reply to a reboot was ever captured from this model to compare with; the switch answered %s", w.quoteReply(reply, form))
@@ -1717,8 +1735,8 @@ func (w *Writer) setGS110EMXPortEnabled(ctx context.Context, path string, port i
 	if isLoginPage(w.spec, reply) {
 		return errLoginReply(what)
 	}
-	if msg := ParseGS110EMXErrMsg(reply); msg != "" {
-		return errHTTP("switch refused %s; it said: %q", what, msg)
+	if msg := w.gs110emxRefusal(reply); msg != "" {
+		return errHTTP("switch refused %s; it said: %s", what, msg)
 	}
 	// The page's script shows an error unless the whole reply is SUCCESS, which
 	// is also what the switch answered when this was measured (10.1.5.25,
@@ -2178,8 +2196,8 @@ func (w *Writer) setGS110EMXHostname(ctx context.Context, name string) error {
 	if isLoginPage(w.spec, reply) {
 		return errLoginReply(what)
 	}
-	if msg := ParseGS110EMXErrMsg(reply); msg != "" {
-		return errHTTP("switch refused %s; it said: %q", what, msg)
+	if msg := w.gs110emxRefusal(reply); msg != "" {
+		return errHTTP("switch refused %s; it said: %s", what, msg)
 	}
 	afterHTML, err := w.session.GetPage(ctx, path)
 	if err != nil {

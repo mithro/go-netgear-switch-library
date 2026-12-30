@@ -63,6 +63,27 @@ func (w *Writer) quoteReply(reply string, form map[string]string) string {
 	return fmt.Sprintf("%q", string(runes))
 }
 
+// quoteDeviceText returns in quotes what the switch wrote in raw for the user to
+// read, such as why it refused a change. Unlike [Writer.quoteReply] it hides only
+// the secrets themselves, so as not to lose a word of the reason.
+func quoteDeviceText(raw string, hide func(string) string) string {
+	return fmt.Sprintf("%q", deviceText(hide(htmlpkg.UnescapeString(raw))))
+}
+
+// gs110emxRefusal returns the errMsg of a GS110EMX page for an error message, or ""
+// if there is none.
+func (w *Writer) gs110emxRefusal(page string) string {
+	if ParseGS110EMXErrMsg(page) == "" {
+		return ""
+	}
+	return quoteDeviceText(errMsgRE.FindStringSubmatch(page)[1], func(text string) string {
+		if s, ok := w.session.(secretHider); ok {
+			return s.HideSecrets(text)
+		}
+		return text
+	})
+}
+
 // secretHider is a session that knows its secrets. See [HTTPClient.HideSecrets].
 type secretHider interface {
 	HideSecrets(text string, more ...string) string

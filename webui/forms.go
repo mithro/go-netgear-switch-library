@@ -15,7 +15,7 @@ package webui
 //
 // Covers (dossier D-HTTP-P §3):
 //   - §3.1 Plus-CGI PoE (gs305ep): PoeApplyForm, PoeResetForm
-//   - §3.2 Plus-CGI PVID/VLAN (gs305ep, gs105pe): PvidForm,
+//   - §3.2 Plus-CGI PVID/VLAN (gs105pe): PvidForm,
 //     MembershipHiddenMem, MembershipForm, VlanAddForm, VlanDeleteForm,
 //     RebootForm
 //   - §3.3 FASTPATH VLAN Membership (NEW at 1841111): FastpathMembershipForm
@@ -52,7 +52,7 @@ func PoeResetForm(port int, csrfHash string) map[string]string {
 	}
 }
 
-// PvidForm returns the gs305ep and gs105pe request that sets the PVID of port,
+// PvidForm returns the gs105pe request that sets the PVID of port,
 // counted from 1.
 func PvidForm(port, vlan int, csrfHash string) map[string]string {
 	return map[string]string{
@@ -79,7 +79,7 @@ func MembershipHiddenMem(states map[int]model.VlanMode, portCount int) string {
 	return b.String()
 }
 
-// MembershipForm returns the gs305ep and gs105pe request that sets the
+// MembershipForm returns the gs105pe request that sets the
 // membership of all ports in vlan. hiddenMem comes from [MembershipHiddenMem].
 func MembershipForm(vlan int, hiddenMem, csrfHash string) map[string]string {
 	return map[string]string{
@@ -89,7 +89,7 @@ func MembershipForm(vlan int, hiddenMem, csrfHash string) map[string]string {
 	}
 }
 
-// VlanAddForm returns the gs305ep and gs105pe request that creates vlan. The
+// VlanAddForm returns the gs105pe request that creates vlan. The
 // form has no field for a name.
 func VlanAddForm(vlan int, csrfHash string) map[string]string {
 	return map[string]string{
@@ -100,7 +100,7 @@ func VlanAddForm(vlan int, csrfHash string) map[string]string {
 	}
 }
 
-// VlanDeleteForm returns the gs305ep and gs105pe request that deletes vlan.
+// VlanDeleteForm returns the gs105pe request that deletes vlan.
 // checkboxIndex is the N of the "vlanckN" checkbox whose value is vlan on the
 // current page.
 func VlanDeleteForm(vlan, checkboxIndex int, csrfHash string) map[string]string {

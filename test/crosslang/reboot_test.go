@@ -185,18 +185,22 @@ func rebootWithGo(t *testing.T, f *fake, timeout time.Duration) (result, text st
 
 // TestRebootsOverTheWeb: whether the Plus models took the request is never known,
 // and the others have no such page. The Go fake counts what it was sent; its
-// reply is made up, and Python's has none for a GS105PE.
+// reply is made up, and Python's has none for a GS105PE. Python's library first
+// asks the GS305EP for a page that its sister GS308EP does not have, nor Go's fake.
 func TestRebootsOverTheWeb(t *testing.T) {
 	eachModelBackend(t, func(t *testing.T, m *model.SwitchModel, b model.Backend) {
 		if b != model.BackendHTTP {
 			return
 		}
 		want := map[string]string{"Go": "UnsupportedCapabilityError", "Python": "UnsupportedCapabilityError"}
-		reboots := 0
+		reboots := map[string]int{}
 		switch m.Key {
 		case "gs305ep", "gs105pe":
 			want = map[string]string{"Go": "HttpUnexpectedPageError", "Python": "HttpUnexpectedPageError"}
-			reboots = 1
+			reboots = map[string]int{"Go": 1, "Python": 1}
+			if m.Key == "gs305ep" {
+				want["Python"], reboots["Python"] = "HttpError", 0
+			}
 		case "gs110emx": // Python looks for a hash that the page does not have
 			want["Python"] = "HttpUnexpectedPageError"
 		}
@@ -222,8 +226,8 @@ func TestRebootsOverTheWeb(t *testing.T) {
 			f.goState.LockState()
 			n := f.goState.Reboots
 			f.goState.UnlockState()
-			if got.class != class || n != reboots {
-				t.Errorf("%s: %s with %d reboots, want %s with %d", lib, got, n, class, reboots)
+			if got.class != class || n != reboots[lib] {
+				t.Errorf("%s: %s with %d reboots, want %s with %d", lib, got, n, class, reboots[lib])
 			}
 		}
 	})

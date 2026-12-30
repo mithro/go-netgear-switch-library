@@ -35,10 +35,10 @@ func TestParseLoginRandAndHash(t *testing.T) {
 }
 
 // TestParseMembershipWireCodes pins webui.ParseMembership/ParseSelectedVlan
-// against gs305ep_membership.html: hiddenMem "21133" -> ports 1..5:
+// against a page made up for it: hiddenMem "21133" -> ports 1..5:
 // 2=T,1=U,1=U,3=X,3=X (test_parse.py::test_parse_membership_wire_codes).
 func TestParseMembershipWireCodes(t *testing.T) {
-	html := readFixture(t, "gs305ep_membership.html")
+	const html = `<option selected value="90">90</option><input name="hiddenMem" id="hiddenMem" value="21133" type="hidden">`
 	mem, err := webui.ParseMembership(html, 5)
 	if err != nil {
 		t.Fatalf("ParseMembership() error = %v", err)
@@ -60,33 +60,6 @@ func TestParseMembershipWireCodes(t *testing.T) {
 	}
 }
 
-// TestParsePVIDsAndVlanIDs pins webui.ParsePVIDs/ParseVLANIDs against
-// gs305ep_pvid.html/gs305ep_vlancfg.html (test_parse.py::
-// test_parse_pvids_and_vlan_ids).
-func TestParsePVIDsAndVlanIDs(t *testing.T) {
-	pvids, err := webui.ParsePVIDs(readFixture(t, "gs305ep_pvid.html"))
-	if err != nil {
-		t.Fatalf("ParsePVIDs() error = %v", err)
-	}
-	want := []model.Pvid{{Port: 1, Vlan: 90}, {Port: 2, Vlan: 1}}
-	if len(pvids) != len(want) {
-		t.Fatalf("ParsePVIDs() = %+v, want %+v", pvids, want)
-	}
-	for i := range want {
-		if pvids[i] != want[i] {
-			t.Errorf("ParsePVIDs()[%d] = %+v, want %+v", i, pvids[i], want[i])
-		}
-	}
-	ids, err := webui.ParseVLANIDs(readFixture(t, "gs305ep_vlancfg.html"))
-	if err != nil {
-		t.Fatalf("ParseVLANIDs() error = %v", err)
-	}
-	wantIDs := []int{1, 90}
-	if len(ids) != len(wantIDs) || ids[0] != wantIDs[0] || ids[1] != wantIDs[1] {
-		t.Errorf("ParseVLANIDs() = %v, want %v", ids, wantIDs)
-	}
-}
-
 // --- malformed/unexpected page -> error wrapping model.ErrHTTPUnexpectedPage
 // (never silent/empty), mirroring test_parse.py's matching malformed-page
 // tests.
@@ -104,23 +77,6 @@ func wantErrUnexpectedPage(t *testing.T, err error) {
 	if !errors.Is(err, model.ErrHTTP) {
 		t.Errorf("error = %v, want also wrapping model.ErrHTTP (specializes it)", err)
 	}
-}
-
-func TestParsePVIDsRejectsMalformedPage(t *testing.T) {
-	_, err := webui.ParsePVIDs(malformedPage)
-	wantErrUnexpectedPage(t, err)
-}
-
-// TestParsePVIDsRejectsRowsWithoutSelCells mirrors test_parse.py::
-// test_parse_pvids_rejects_rows_without_sel_cells: portID rows present but
-// missing sel="text"/sel="input" cells (wrong shape).
-func TestParsePVIDsRejectsRowsWithoutSelCells(t *testing.T) {
-	html := `<html><table>` +
-		`<tr class="portID"><td>1</td><td>90</td></tr>` +
-		`<tr class="portID"><td>2</td><td>1</td></tr>` +
-		`</table></html>`
-	_, err := webui.ParsePVIDs(html)
-	wantErrUnexpectedPage(t, err)
 }
 
 func TestParseVLANIDsRejectsMalformedPage(t *testing.T) {

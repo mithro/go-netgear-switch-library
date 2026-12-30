@@ -167,6 +167,12 @@ func describeCertificate(address string, version uint16, sent []*x509.Certificat
 // values for them.
 var wrongKeyAlerts = []string{"tls: bad record MAC", "tls: decryption failed", "tls: error decrypting message"}
 
+// tooLargeForTheKey is what a server says if what we encrypted with the certificate's
+// key is too large for its own, which happens now and then if that is another key.
+// After the certificate the server gets nothing else from us that it could mean. When
+// we say it, it is about something that the server sent, and no reason to suspect it.
+const tooLargeForTheKey = "tls: illegal parameter"
+
 // whyNotProven says why the handshake failed after the certificate was seen. "Did not
 // prove" is a reason to suspect the server; the other answers are not.
 func whyNotProven(handshake error, keyType string, bits int) string {
@@ -175,7 +181,8 @@ func whyNotProven(handshake error, keyType string, bits int) string {
 	var op *net.OpError
 	isOp := errors.As(handshake, &op)
 	switch {
-	case isOp && op.Err != nil && slices.Contains(wrongKeyAlerts, op.Err.Error()):
+	case isOp && op.Err != nil && (slices.Contains(wrongKeyAlerts, op.Err.Error()) ||
+		op.Op == "remote error" && op.Err.Error() == tooLargeForTheKey):
 		return notProven
 	case errors.Is(handshake, context.DeadlineExceeded), errors.As(handshake, &timeout) && timeout.Timeout(),
 		errors.Is(handshake, io.EOF), errors.Is(handshake, io.ErrUnexpectedEOF), isOp:

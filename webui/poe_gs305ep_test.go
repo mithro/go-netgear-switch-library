@@ -157,7 +157,7 @@ var gs305epOtherSettings = strings.NewReplacer(
 	`class="longerDetect" value="2"`, `class="longerDetect" value="5"`)
 
 func TestPoeApplyFormNeedsTheHash(t *testing.T) {
-	page := strings.Replace(readFixture(t, gs305epConfig), `name='hash'`, `name='x'`, 1)
+	page := strings.Replace(readFixture(t, gs305epConfig), `name='hash' id='hash'`, `name='x'`, 1)
 	if form, err := webui.PoeApplyForm(1, true, page); !errors.Is(err, model.ErrHTTPUnexpectedPage) {
 		t.Errorf("%v, %v, want ErrHTTPUnexpectedPage", form, err)
 	}
@@ -222,11 +222,11 @@ func TestGS305EPPoEWritesNothingItCannotSendBack(t *testing.T) {
 		"mode twice, span last":            {strings.Replace(page, `<span class="detecTypeShow"`, `<span class="pwrMode">9</span><span class="detecTypeShow"`, 1), set, model.ErrHTTPUnexpectedPage},
 		"mode twice, span first":           {strings.Replace(page, `<input type="hidden" class="pwrMode"`, `<span class="pwrMode">9</span><input type="hidden" class="pwrMode"`, 1), set, model.ErrHTTPUnexpectedPage},
 		"detection word twice":             {strings.Replace(page, `<span class="detecTypeShow"`, `<span class="detecTypeShow"></span><span class="detecTypeShow"`, 1), set, model.ErrHTTPUnexpectedPage},
-		"no hash":                          {strings.Replace(page, `name='hash'`, `name='x'`, 1), set, model.ErrHTTPUnexpectedPage},
+		"no hash":                          {strings.Replace(page, `name='hash' id='hash'`, `name='x'`, 1), set, model.ErrHTTPUnexpectedPage},
 		"no list":                          {`<input name='hash' value="h">`, set, model.ErrHTTPUnexpectedPage},
 		"another port twice":               {strings.Replace(page, `class="port" value="3"`, `class="port" value="2"`, 1), set, model.ErrHTTPUnexpectedPage},
 		"login page":                       {gs305epLoginPage, set, model.ErrHTTPAuth},
-		"cycle, no hash":                   {strings.Replace(page, `name='hash'`, `name='x'`, 1), cycle, model.ErrHTTPUnexpectedPage},
+		"cycle, no hash":                   {strings.Replace(page, `name='hash' id='hash'`, `name='x'`, 1), cycle, model.ErrHTTPUnexpectedPage},
 		"cycle, no list":                   {`<input name='hash' value="h">`, cycle, model.ErrHTTPUnexpectedPage},
 		"cycle, login page":                {gs305epLoginPage, cycle, model.ErrHTTPAuth},
 	} {
