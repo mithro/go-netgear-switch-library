@@ -56,6 +56,7 @@ func TestWrite_ArgumentsReachTheSwitch(t *testing.T) {
 			{[]string{"speed", "3", "100", "--duplex", "half"}, "100 Half"},
 			{[]string{"speed", "3", "100"}, "100 Full"},
 			{[]string{"speed", "3", "10", "--duplex", "full"}, "10 Full"},
+			{[]string{"speed", "3", "2.5g"}, "2.5G Full"},
 			{[]string{"speed", "3", "auto"}, "Auto"},
 		}},
 		{"flow-control", func(st *virtual.State) string { return fmt.Sprint(st.Ports[3].FlowControl) }, []step{

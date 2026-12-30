@@ -68,6 +68,7 @@ func TestWriteTools_ArgumentsReachTheSwitch(t *testing.T) {
 			{"set_port_speed", map[string]any{"port": 3, "rate": "100", "duplex": "half"}, "100 Half"},
 			{"set_port_speed", map[string]any{"port": 3, "rate": "100"}, "100 Full"},
 			{"set_port_speed", map[string]any{"port": 3, "rate": "10", "duplex": "full"}, "10 Full"},
+			{"set_port_speed", map[string]any{"port": 3, "rate": "2.5G"}, "2.5G Full"},
 			{"set_port_speed", map[string]any{"port": 3, "rate": "auto"}, "Auto"},
 		}},
 		{"set_flow_control", func(st *virtual.State) string { return fmt.Sprint(st.Ports[3].FlowControl) }, []step{

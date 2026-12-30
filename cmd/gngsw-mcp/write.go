@@ -164,7 +164,7 @@ func registerSetPortDescription(s *mcp.Server, env EnvFunc) {
 
 type setPortSpeedIn struct {
 	Port   int    `json:"port" jsonschema:"port number"`
-	Rate   string `json:"rate" jsonschema:"'auto', or a forced rate spelled as the switch spells it ('100', '10G')"`
+	Rate   string `json:"rate" jsonschema:"'auto', or a forced rate spelled as the switch spells it ('100', '2.5G', '10G')"`
 	Duplex string `json:"duplex,omitempty" default:"\"full\"" jsonschema:"'full' (default) or 'half'; ignored for rate 'auto'"`
 	Force  bool   `json:"force,omitempty" jsonschema:"override protected-port and other force-gates"`
 	selectorFields
@@ -178,6 +178,9 @@ type setPortSpeedIn struct {
 // branch server.py catches around its own int() conversion.
 func parsePortRate(rate string) (mbps int, ok bool) {
 	token := strings.ToUpper(strings.TrimSpace(rate))
+	if token == "2.5G" { // the only rate that is no whole number of G
+		return 2500, true
+	}
 	if strings.HasSuffix(token, "G") {
 		n, err := strconv.Atoi(strings.TrimSuffix(token, "G"))
 		if err != nil || n < 1 || n > math.MaxInt/1000 {
@@ -196,8 +199,10 @@ func registerSetPortSpeed(s *mcp.Server, env EnvFunc) {
 	addTool(s, &mcp.Tool{
 		Name: "set_port_speed",
 		Description: "Force a port's speed/duplex, or restore auto-negotiation. rate is \"auto\", or a forced rate " +
-			"spelled as the switch spells it (\"100\", \"10G\"). 1000 cannot be FORCED -- 1000BASE-T requires " +
-			"auto-negotiation and the firmware's grammar omits it. Disruptive: applying either setting bounces the link.",
+			"spelled as the switch spells it (\"100\", \"2.5G\", \"10G\"). Over the command line 1000 cannot be FORCED -- 1000BASE-T requires " +
+			"auto-negotiation. Disruptive: the link of the port drops, and stays down if the other end does not match; " +
+			"if the switch is reached through this port, you may be locked out. " +
+			"Nothing is sent if the port has this setting already.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in setPortSpeedIn) (*mcp.CallToolResult, any, error) {
 		// Mirrors server.py: the rate is parsed BEFORE resolving the switch,
 		// and an unparseable rate returns a structured (non-error) result
@@ -217,7 +222,7 @@ func registerSetPortSpeed(s *mcp.Server, env EnvFunc) {
 			if !ok {
 				return jsonResult(map[string]any{
 					"ok":    false,
-					"error": fmt.Sprintf("not a port rate: %s (try 'auto', '100', '10G')", pyRepr(in.Rate)),
+					"error": fmt.Sprintf("not a port rate: %s (try 'auto', '100', '2.5G', '10G')", pyRepr(in.Rate)),
 				})
 			}
 			speed = netgearswitch.ForcedPortSpeed(mbps, duplex == "full")
@@ -314,7 +319,8 @@ func registerSetFlowControl(s *mcp.Server, env EnvFunc) {
 	addTool(s, &mcp.Tool{
 		Name: "set_flow_control",
 		Description: "Turn IEEE 802.3x flow control on or off for a port. Served over the FASTPATH CLI only. " +
-			"Disruptive: pause frames change how the link behaves under congestion.",
+			"Disruptive: the link may drop for a moment, and pause frames change how it behaves under congestion. " +
+			"Nothing is sent if it is so already. On an M4300, on means symmetric, and a port that is set to asymmetric counts as on.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in setFlowControlIn) (*mcp.CallToolResult, any, error) {
 		return runWrite(ctx, env, in.selectorFields, in.Backend, "set_flow_control", func(ctx context.Context, sw *netgearswitch.Switch, backend *model.Backend) error {
 			return sw.SetFlowControl(ctx, in.Port, in.Enabled, netgearswitch.Write{Force: in.Force, Backend: backend})
