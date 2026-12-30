@@ -422,8 +422,7 @@ func MgmtIPWriteRefusal(m *model.SwitchModel) (reason string, unverified bool) {
 			"(UNVERIFIED-pending-capture)", m.Key), true
 	default:
 		return fmt.Sprintf("model %q: this model's SNMP agent does not report all of its management "+
-			"address, netmask and gateway, so the write could not be verified; use another "+
-			"backend", m.Key), false
+			"address, netmask and gateway, so the write could not be verified", m.Key), false
 	}
 }
 

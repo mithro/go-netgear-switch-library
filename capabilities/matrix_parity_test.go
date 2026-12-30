@@ -108,12 +108,17 @@ func TestGoMatrixMatchesPinnedPythonMatrix(t *testing.T) {
 			want.Support, want.ReasonNonEmpty = string(goSupport), true
 		}
 		if string(c.Support) != want.Support {
-			t.Errorf("%s/%s/%s: Go Support = %q, pinned Python Support = %q",
+			t.Errorf("%s/%s/%s: Go Support = %q, want %q",
 				c.ModelKey, c.Backend, c.Operation.Name, c.Support, want.Support)
 		}
 		if (c.Reason != "") != want.ReasonNonEmpty {
-			t.Errorf("%s/%s/%s: Go reason-non-empty = %v, pinned Python reason-non-empty = %v",
+			t.Errorf("%s/%s/%s: Go reason-non-empty = %v, want %v",
 				c.ModelKey, c.Backend, c.Operation.Name, c.Reason != "", want.ReasonNonEmpty)
+		}
+	}
+	for k := range deliberateDifferences {
+		if !seen[k] {
+			t.Errorf("deliberateDifferences has %v, which matches no row", k)
 		}
 	}
 	for k := range byKey {
