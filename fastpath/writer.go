@@ -202,6 +202,49 @@ func (w *Writer) generalMode() []string {
 	return []string{w.spec.SwitchportGeneralCmd}
 }
 
+// guardTrunk refuses, without force, to put a trunk port in general mode. The
+// port then follows its general-mode VLAN lists, which usually hold only VLAN 1,
+// so it can drop out of the VLANs it carries. vlans is the current VLAN table.
+//
+// No captured command prints the mode, so it is worked out: a trunk is tagged in
+// some VLAN and filters incoming frames. In the captures of both M4300s all 32
+// access and trunk ports filter, and the 8 general ones do not. ASSUMED: the
+// S3300 is the same (its capture shows 52 ports, none filtering).
+//
+// A port without tagged VLANs passes: moving an access port is ordinary use, and
+// its general-mode lists, which would show what else changes, cannot be read.
+func (w *Writer) guardTrunk(ctx context.Context, port int, vlans []model.VLANInfo, force bool) error {
+	if force || w.spec.SwitchportGeneralCmd == "" {
+		return nil
+	}
+	var tagged []int
+	for _, v := range vlans {
+		if slices.Contains(v.TaggedPorts, port) {
+			tagged = append(tagged, v.VlanID)
+		}
+	}
+	if len(tagged) == 0 {
+		return nil
+	}
+	text, err := w.reader.show(ctx, w.spec.PvidCmd, hasTable)
+	var filters bool
+	if err == nil {
+		filters, err = parseIngressFiltering(text, port)
+	}
+	if err != nil {
+		return fmt.Errorf("cannot tell whether port %d is a trunk, so nothing was changed; pass force=true to write anyway: %w", port, err)
+	}
+	if !filters {
+		return nil // general mode already
+	}
+	sort.Ints(tagged)
+	return fmt.Errorf(
+		"port %d looks like a trunk (tagged in VLANs %s, with ingress filtering on). This write would put it in switchport mode general, "+
+			"which can take it out of its other VLANs and cut off what is behind it. Nothing was changed; pass force=true to do it anyway: %w",
+		port, formatIntList(tagged), model.ErrProtectedPort,
+	)
+}
+
 // vlan returns vlanID's current VLANInfo via w's internal reader, or nil if
 // vlanID is absent from the current VLAN table, mirroring Python
 // CliWriter._vlan (cli_write.py:281-282): re-runs the FULL GetVLANs (itself
@@ -212,12 +255,17 @@ func (w *Writer) vlan(ctx context.Context, vlanID int) (*model.VLANInfo, error) 
 	if err != nil {
 		return nil, err
 	}
+	return findVLAN(vlans, vlanID), nil
+}
+
+// findVLAN returns the entry of vlanID in vlans, or nil.
+func findVLAN(vlans []model.VLANInfo, vlanID int) *model.VLANInfo {
 	for i := range vlans {
 		if vlans[i].VlanID == vlanID {
-			return &vlans[i], nil
+			return &vlans[i]
 		}
 	}
-	return nil, nil
+	return nil
 }
 
 // portMode derives port's 3-way model.VlanMode (Excluded/Tagged/Untagged)
@@ -368,6 +416,16 @@ func (w *Writer) DeleteVLAN(ctx context.Context, vlan int, force bool) error {
 // general", because membership commands have no effect on a port in access
 // mode. That mode stays in place and can change the port's membership of other
 // VLANs. Only the requested VLAN is checked afterwards.
+//
+// So without force a trunk port is refused with [model.ErrProtectedPort], and
+// nothing is changed. No known command prints the mode, so a port counts as a
+// trunk if it is tagged in a VLAN and "show vlan port all" says that it filters
+// incoming frames. A general-mode port on which filtering was turned on looks the
+// same and also needs force. If that output cannot be understood, the error wraps
+// [ErrCliCommandRejected]; force skips the check.
+//
+// A port without tagged VLANs is not refused. An access port in another VLAN than
+// 1 can leave that VLAN for VLAN 1, so read its VLANs back.
 func (w *Writer) SetVLANMembership(ctx context.Context, vlan, port int, mode model.VlanMode, force bool) error {
 	if err := model.CheckVLANID(vlan, ErrCliCommandRejected); err != nil {
 		return err
@@ -375,12 +433,16 @@ func (w *Writer) SetVLANMembership(ctx context.Context, vlan, port int, mode mod
 	if err := w.guard(port, force); err != nil {
 		return err
 	}
-	before, err := w.vlan(ctx, vlan)
+	vlans, err := w.reader.GetVLANs(ctx)
 	if err != nil {
 		return err
 	}
+	before := findVLAN(vlans, vlan)
 	if before == nil {
 		return errCliCommand("VLAN %d does not exist", vlan)
+	}
+	if err := w.guardTrunk(ctx, port, vlans, force); err != nil {
+		return err
 	}
 	body := w.generalMode()
 	if mode == model.VlanExcluded {
@@ -427,7 +489,7 @@ func (w *Writer) SetVLANMembership(ctx context.Context, vlan, port int, mode mod
 // an error wrapping [ErrCliCommandRejected], and nothing is changed.
 //
 // On every model except gsm7252ps the port is first put in "switchport mode
-// general"; see [Writer.SetVLANMembership].
+// general", and a trunk port needs force; see [Writer.SetVLANMembership].
 func (w *Writer) SetPVID(ctx context.Context, port, vlan int, force bool) error {
 	if err := model.CheckVLANID(vlan, ErrCliCommandRejected); err != nil {
 		return err
@@ -435,12 +497,15 @@ func (w *Writer) SetPVID(ctx context.Context, port, vlan int, force bool) error 
 	if err := w.guard(port, force); err != nil {
 		return err
 	}
-	targetVlan, err := w.vlan(ctx, vlan)
+	vlans, err := w.reader.GetVLANs(ctx)
 	if err != nil {
 		return err
 	}
-	if targetVlan == nil {
+	if findVLAN(vlans, vlan) == nil {
 		return errCliCommand("VLAN %d does not exist", vlan)
+	}
+	if err := w.guardTrunk(ctx, port, vlans, force); err != nil {
+		return err
 	}
 	before, err := w.reader.GetPVIDs(ctx)
 	if err != nil {

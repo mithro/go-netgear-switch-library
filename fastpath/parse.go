@@ -717,6 +717,13 @@ func parseVLANDetail(text string, name *string) model.VLANInfo {
 const (
 	pvidIface = iota
 	pvidConfigured
+	_ // current PVID
+	_ // acceptable frame types
+	_ // ingress filtering, configured
+	pvidIngressCurrent
+	_ // GVRP
+	_ // default priority
+	pvidColumns
 )
 
 // parsePVIDs parses "show vlan port all" into one model.Pvid per physical
@@ -742,6 +749,28 @@ func parsePVIDs(text string) []model.Pvid {
 		out = append(out, model.Pvid{Port: port, Vlan: pvid})
 	}
 	return out
+}
+
+// parseIngressFiltering returns whether port filters incoming frames now, from
+// "show vlan port all". Python has no counterpart. Anything but the captured
+// format is an error.
+func parseIngressFiltering(text string, port int) (bool, error) {
+	for _, cells := range iterTableRows(text, "") {
+		if p, ok := physPort(cells[pvidIface]); !ok || p != port {
+			continue
+		}
+		if len(cells) != pvidColumns {
+			return false, errCliCommand("port %d has %d columns in the port VLAN table, not %d", port, len(cells), pvidColumns)
+		}
+		switch cells[pvidIngressCurrent] {
+		case "Enable":
+			return true, nil
+		case "Disable":
+			return false, nil
+		}
+		return false, errCliCommand("port %d has ingress filtering %q, not Enable or Disable", port, cells[pvidIngressCurrent])
+	}
+	return false, errCliCommand("port %d is not in the port VLAN table", port)
 }
 
 // ---------------------------------------------------------------------

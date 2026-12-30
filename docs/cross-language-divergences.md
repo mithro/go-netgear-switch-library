@@ -395,6 +395,33 @@ Python main (`8128311`) checks none of these.
    count, a syslog port outside 1-65535 and a forced speed below 1
    (`fastpath/writer.go`).
 
+## Trunk ports and general mode (December 2026)
+
+Python main (`8128311`) does not have this.
+
+1. **A trunk port needs force for a PVID or membership write over SSH and telnet**
+   on the M4300s and S3300 (`guardTrunk` in `fastpath/writer.go`). That write first
+   sends `switchport mode general`, after which the port follows its general-mode
+   VLAN lists and can drop out of the VLANs it carried. Go refuses with
+   `ErrProtectedPort` before it changes anything. Python
+   (`cli_write.py`, `set_vlan_membership` and `set_pvid`) goes ahead.
+   - The mode is worked out, not read: no command that prints it was ever
+     captured. A port counts as a trunk if it is tagged in a VLAN and `show vlan
+     port all` has ingress filtering on. In the captures of both M4300s that column
+     is Enable for all 32 access and trunk ports and Disable for the 8 general ones.
+     A general port with filtering turned on is therefore refused too.
+   - Measured over SNMP, on both M4300s: in general mode the general lists decide
+     the membership. ASSUMED: that the CLI command has the same effect, that the
+     S3300 behaves like the M4300s, and that filtering goes off with the change.
+   - A port without tagged VLANs is not refused, though an access port can leave its
+     VLAN for VLAN 1 as well.
+   - The other backends are not guarded. SNMP on the M4300s changes the mode too,
+     but keeps the port's other tagged VLANs and checks them all. SNMP on the S3300
+     and the web pages write one VLAN's members and send no mode. NSDP models have
+     no such modes, and the GSM7252PS has none either.
+2. **The fake's `show vlan port all` has ingress filtering on for access and trunk
+   ports**, as captured. Python's prints Disable for every port.
+
 ## Saving the configuration (December 2026)
 
 Compared with Python PR #35, which is not in Python main yet.
