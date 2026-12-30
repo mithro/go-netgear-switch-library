@@ -456,12 +456,13 @@ func TestUploadCertificate_BypassesReadsVerifiedGate(t *testing.T) {
 	spec.ReadsVerified = false
 	defer func() { spec.ReadsVerified = original }()
 
+	certPEM, keyPEM := uploadPair(t)
 	fake := &fakeHTTPSession{page: "not a real cert response"}
 	sw, err := New(httpModel("gsm7228ps", model.BackendHTTP), "10.0.0.1", WithHTTPClient(fake))
 	if err != nil {
 		t.Fatalf("New() error = %v", err)
 	}
-	err = sw.UploadCertificate(context.Background(), "cert-pem", "key-pem", true)
+	err = sw.UploadCertificate(context.Background(), certPEM, keyPEM, true)
 	// We expect a genuine ErrHTTP (the fake's canned page fails the
 	// "completed successfully" check) -- NOT ErrUnsupportedCapability from
 	// a reads_verified gate.

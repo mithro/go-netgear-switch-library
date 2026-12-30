@@ -29,11 +29,13 @@ package netgearswitch
 
 import (
 	"context"
+	"crypto/x509"
 	"fmt"
 	"net/netip"
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/mithro/go-netgear-switch-library/model"
 	"github.com/mithro/go-netgear-switch-library/snmp"
@@ -316,12 +318,19 @@ func (l *lazyHTTPSession) PostXML(ctx context.Context, path, body string) (strin
 // error wrapping [ErrKnownUnimplemented]; use [Switch.UploadCertificateSCP]
 // there. Other models return one wrapping [ErrUnsupportedCapability].
 //
-// Without force it always refuses, with an error wrapping [ErrProtectedPort],
-// since a bad certificate can lock everyone out of the web UI. Success means
-// that the switch accepted the upload; the certificate is not read back.
+// The files are checked first, see [CheckCertificate]; the error wraps [ErrConfig].
+// Without force it then always refuses, with an error wrapping [ErrProtectedPort]:
+// a bad certificate can lock everyone out of the web UI, and both models serve it
+// over plain HTTP, so the private key crosses the network unencrypted.
 //
-// Both models serve their web UI over plain HTTP, so the private key crosses the
-// network unencrypted.
+// NETGEAR's manuals for both models say that a certificate can be loaded only while
+// HTTPS is off. This does not look whether it is, nor turn it off or on.
+//
+// Success means that the switch presents the new certificate, as
+// [Switch.GetHTTPSCertificate] shows it. An error wrapping [ErrCertificateNotInUse]
+// means that the switch accepted the upload but still presents another one after
+// 15 s. One wrapping [ErrCouldNotRead] means that it accepted the upload and nothing
+// more is known, which is always so while HTTPS is off: turn it on and look again.
 func (s *Switch) UploadCertificate(ctx context.Context, certPEM, keyPEM string, force bool) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -337,5 +346,17 @@ func (s *Switch) UploadCertificate(ctx context.Context, certPEM, keyPEM string, 
 	if err != nil {
 		return err
 	}
-	return writer.UploadCertificate(ctx, certPEM, keyPEM, force)
+	var want *x509.Certificate
+	if spec.CertUploadPath != "" {
+		if want, err = checkCertificate(certPEM, keyPEM, time.Now()); err != nil {
+			return err
+		}
+		if !force {
+			return errNeedsForce("this model's web UI is plain HTTP, so the private key crosses the network unencrypted")
+		}
+	}
+	if err := writer.UploadCertificate(ctx, certPEM, keyPEM, force); err != nil {
+		return err
+	}
+	return s.confirmCertificate(ctx, "the switch accepted the certificate", want, nil)
 }

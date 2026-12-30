@@ -657,8 +657,8 @@ var oneStateChanges = map[string]osChange{
 		fields: []osField{osSyslogServers},
 	},
 	"save_config":            {unreadable: "only SNMP can start a save and only SNMP can read its status; TestUnsavedCountsEveryProtocol in virtual checks what is saved"},
-	"upload_certificate":     {unreadable: "no operation reads the certificate back"},
-	"upload_certificate_scp": {unreadable: "no operation reads the certificate back"},
+	"upload_certificate":     {unreadable: "only the switch's HTTPS server shows it, see certificate_test.go"},
+	"upload_certificate_scp": {unreadable: "only the switch's HTTPS server shows it, see certificate_test.go"},
 }
 
 func osMember(mode netgearswitch.VlanMode) osWrite {

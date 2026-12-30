@@ -98,7 +98,7 @@ func describeCertificate(address string, version uint16, sent []*x509.Certificat
 		NotBefore:          cert.NotBefore.UTC(),
 		NotAfter:           cert.NotAfter.UTC(),
 		SignatureAlgorithm: cert.SignatureAlgorithm.String(),
-		SHA256:             fingerprint(cert.Raw),
+		SHA256:             Fingerprint(cert.Raw),
 		ChainSHA256:        []string{},
 		KeyProven:          handshake == nil,
 		Warnings:           []string{},
@@ -111,7 +111,7 @@ func describeCertificate(address string, version uint16, sent []*x509.Certificat
 		out.Names = append(out.Names, ip.String())
 	}
 	for _, further := range sent[1:] {
-		out.ChainSHA256 = append(out.ChainSHA256, fingerprint(further.Raw))
+		out.ChainSHA256 = append(out.ChainSHA256, Fingerprint(further.Raw))
 	}
 
 	warn := func(format string, args ...any) { out.Warnings = append(out.Warnings, fmt.Sprintf(format, args...)) }
@@ -262,8 +262,8 @@ func weakSize(kind string, bits int) bool {
 	return (kind == "RSA" || kind == "DSA") && bits < minBits
 }
 
-// fingerprint is the SHA-256 in upper case, with a colon after each byte.
-func fingerprint(der []byte) string {
+// Fingerprint is the SHA-256 of a certificate in upper case, with a colon after each byte.
+func Fingerprint(der []byte) string {
 	return strings.ReplaceAll(fmt.Sprintf("% X", sha256.Sum256(der)), " ", ":")
 }
 

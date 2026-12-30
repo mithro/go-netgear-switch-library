@@ -391,6 +391,7 @@ var (
 	ErrNSDP                  = model.ErrNSDP
 	ErrHTTP                  = model.ErrHTTP
 	ErrCouldNotRead          = model.ErrCouldNotRead
+	ErrCertificateNotInUse   = model.ErrCertificateNotInUse
 	ErrHTTPAuth              = model.ErrHTTPAuth
 	ErrHTTPUnexpectedPage    = model.ErrHTTPUnexpectedPage
 	// ErrCliCommandRejected means the switch's command line answered a

@@ -104,6 +104,7 @@ const (
 	snmpError    = "SnmpError"
 	nsdpError    = "NsdpError"
 	cliRejected  = "CliCommandError"
+	notRead      = "certificate could not be read"
 	noVendorWalk = "but the vendor fan/PSU/temperature walk returned nothing"
 )
 
@@ -119,6 +120,13 @@ var writeDifferences = known(
 	difference{"gs110emx/http/set_hostname/space", byFake(ok, unverified), noHostnameWrite},
 	difference{"*/ssh/upload_certificate_scp/*", outcomes(ok, ok, cliRejected, ok).with(pythonFake, "Python"),
 		"Go first reads whether HTTPS is on, and Python's fake does not have show ip http"},
+
+	difference{"gsm7228ps/http/upload_certificate/forced", outcomes(ok, ok, notRead, ok), looksAfterwards},
+	difference{"gs728tpp/http/upload_certificate/forced", outcomes(ok, ok, notRead, ok), looksAfterwards},
+	difference{"gsm7228ps/http/upload_certificate/bad-cert", byLibrary(config, ok).onlyPython(), checksFiles},
+	difference{"gs728tpp/http/upload_certificate/bad-cert", byLibrary(config, ok).onlyPython(), checksFiles},
+	difference{"gsm7228ps/http/upload_certificate/bad-key", byLibrary(config, ok).onlyPython(), checksFiles},
+	difference{"gs728tpp/http/upload_certificate/bad-key", byLibrary(config, "ValueError"), checksFiles},
 
 	// Nothing listens for SSH in these.
 	difference{"m4300*/snmp/upload_certificate_scp/server", byLibrary("CliTransportError", "CliConnectError"), connectError},
@@ -293,6 +301,9 @@ const (
 	halfWritten        = "Go refuses the text before it sends anything; Python fails after it changed the switch"
 	mgmtIPUnverifiable = "Go refuses what the switch's agent would not report back; Python writes, then may fail to verify"
 
+	checksFiles      = "Go checks a certificate and its key before it sends them"
+	looksAfterwards  = "Go looks at the certificate that the switch presents afterwards, and Python's fake has no HTTPS server"
+	warnsOfName      = "Go warns that the certificate does not name the switch"
 	connectError     = "both fail to connect; Python has a kind of CliTransportError for that"
 	noHostnameWrite  = "Python's fake ignores a new name, which the switches take (see TagHostname in virtual/state.go)"
 	notALibraryError = "Python lets a plain OSError, ValueError or UnicodeEncodeError out where Go returns an NSDP error"
@@ -325,6 +336,9 @@ var mcpDifferences = known(
 	difference{"m4300-16x/http/get_users", parts{success: "no user rows on page"}, noWebUsers},
 	difference{"m4300-16x/http/get_services", parts{success: "returned HTTP 404"}, noWebServices},
 	difference{"gs305ep/http/get_poe", parts{"result": "value | error"}, inventedPoEPage},
+	difference{"gsm7228ps/http/upload_certificate/forced", parts{"result": "ok | ok"}, warnsOfName},
+	difference{"gs728tpp/http/upload_certificate/forced", parts{"result": "ok | ok"}, warnsOfName},
+	difference{"gsm7228ps/http/upload_certificate/not-forced", parts{"result": "error | error"}, warnsOfName},
 	difference{"gs305ep/http/snapshot", parts{"result": "value | error"}, inventedPoEPage},
 )
 
@@ -352,7 +366,11 @@ var mcpToolDifferences = known(
 	difference{"snapshot", parts{"description": "563c7334"},
 		"Python says that several backends are used; in both libraries it is one"},
 	difference{"upload_certificate", parts{"description": "733d9fcd"}, moreExact},
-	difference{"upload_certificate_scp", parts{"description": "ef233a89"}, moreExact},
+	difference{"upload_certificate_scp", parts{
+		"description":       "ef233a89",
+		"argument force":    `required false, {default: false, type: "boolean"} | `,
+		"argument cert_pem": `required false, {anyOf: [{type: "null"}, {type: "string"}]} | `,
+	}, "only Go needs force, and compares the certificate afterwards"},
 )
 
 var mcpArgumentDifferences = known(
@@ -375,6 +393,8 @@ var cliDifferences = known(
 	difference{"m4300-24x/http/set_vlan_membership/tagged", parts{success: "switch refused VLAN 4 port 7"}, accessRefusedOnWeb},
 	difference{"m4300-16x/http/users*", parts{success: "no user rows on page"}, noWebUsers},
 	difference{"m4300-16x/http/services*", parts{success: "returned HTTP 404"}, noWebServices},
+	difference{"gsm7228ps/http/upload_certificate/forced", parts{"stderr": "text | nothing"}, warnsOfName},
+	difference{"gs728tpp/http/upload_certificate/forced", parts{"stderr": "text | nothing"}, warnsOfName},
 	difference{"gs305ep/http/poe", parts{"stderr": "nothing | text", "exit": "0 | 1", "stdout": "text | nothing"}, inventedPoEPage},
 	difference{"gs305ep/http/poe --json", parts{"stderr": "nothing | text", "exit": "0 | 1", "stdout": "text | nothing"}, inventedPoEPage},
 	difference{"gs305ep/http/show*", parts{"stderr": "nothing | text", "exit": "0 | 1", "stdout": "text | nothing"}, inventedPoEPage},

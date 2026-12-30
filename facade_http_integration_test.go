@@ -30,8 +30,10 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"math/big"
 	"strings"
 	"testing"
+	"time"
 
 	netgearswitch "github.com/mithro/go-netgear-switch-library"
 	"github.com/mithro/go-netgear-switch-library/virtual"
@@ -58,7 +60,7 @@ func httpFacadeFor(t *testing.T, vsw *virtual.VirtualSwitch, modelKey string, op
 		t.Fatalf("GetModel(%q) error = %v", modelKey, err)
 	}
 	host := fmt.Sprintf("%s:%d", vsw.Host, vsw.HTTPPort)
-	base := []netgearswitch.SwitchOption{netgearswitch.WithHTTPPassword("password")}
+	base := []netgearswitch.SwitchOption{netgearswitch.WithHTTPPassword("password"), netgearswitch.WithHTTPSPort(max(vsw.HTTPSPort, 1))}
 	sw, err := netgearswitch.New(m, host, append(base, opts...)...)
 	if err != nil {
 		t.Fatalf("New(%q) error = %v", modelKey, err)
@@ -709,8 +711,8 @@ func TestFacadeHTTPIntegration_GS728TPPReadsAndUnsupportedStatsAndCertUpload(t *
 	// gs728tpp's GoAhead XML-API upload requires an actual parseable RSA
 	// private key (certUploadXML -> rsaPKCS1Pair), unlike gsm7228ps's
 	// multipart form below.
-	certPEM := "-----BEGIN CERTIFICATE-----\nFAKECERTDATA\n-----END CERTIFICATE-----\n"
-	if err := sw.UploadCertificate(ctx, certPEM, generateRSAKeyPEM(t), true); err != nil {
+	certPEM, keyPEM := newKeyPair(t)
+	if err := sw.UploadCertificate(ctx, certPEM, keyPEM, true); err != nil {
 		t.Fatalf("UploadCertificate() error = %v, want nil", err)
 	}
 }
@@ -749,10 +751,9 @@ func TestFacadeHTTPIntegration_GSM7228PSReadsNonVacuousSensorsUnsupportedAndCert
 		t.Errorf("GetSensors() error = %v, want wrapping ErrUnsupportedCapability (S3300 sysInfo has no live sensor table -- a real page-content gap, not the reads_verified gate)", err)
 	}
 
-	certPEM := "-----BEGIN CERTIFICATE-----\nFAKE\n-----END CERTIFICATE-----\n"
-	keyPEM := "-----BEGIN PRIVATE KEY-----\nFAKEKEY\n-----END PRIVATE KEY-----\n"
+	certPEM, keyPEM := newKeyPair(t)
 	if err := sw.UploadCertificate(ctx, certPEM, keyPEM, true); err != nil {
-		t.Fatalf("UploadCertificate() error = %v, want nil (S3300 multipart upload doesn't parse the key -- any PEM-shaped string is accepted by the mock)", err)
+		t.Fatalf("UploadCertificate() error = %v, want nil", err)
 	}
 }
 
@@ -823,19 +824,22 @@ func TestFacadeHTTPIntegration_WrongPasswordRaisesTypedError(t *testing.T) {
 // containsInt is defined in facade_integration_test.go (same package);
 // reused here as-is.
 
-// generateRSAKeyPEM returns a freshly generated RSA private key as an
-// unencrypted PKCS#8 PEM (the shape a real cert+key pair carries), mirroring
-// webui/cert_test.go's own rsaKeyPEM helper (unexported there, so
-// duplicated here for this external test package).
-func generateRSAKeyPEM(t *testing.T) string {
+// newKeyPair makes a certificate and its key, both PEM.
+func newKeyPair(t *testing.T) (certPEM, keyPEM string) {
 	t.Helper()
 	key, err := rsa.GenerateKey(rand.Reader, 2048)
 	if err != nil {
-		t.Fatalf("rsa.GenerateKey() error = %v", err)
+		t.Fatal(err)
+	}
+	template := &x509.Certificate{SerialNumber: big.NewInt(1), NotAfter: time.Now().Add(time.Hour)}
+	cert, err := x509.CreateCertificate(rand.Reader, template, template, key.Public(), key)
+	if err != nil {
+		t.Fatal(err)
 	}
 	der, err := x509.MarshalPKCS8PrivateKey(key)
 	if err != nil {
-		t.Fatalf("x509.MarshalPKCS8PrivateKey() error = %v", err)
+		t.Fatal(err)
 	}
-	return string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der}))
+	return string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: cert})),
+		string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der}))
 }

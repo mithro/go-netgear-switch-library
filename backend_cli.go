@@ -598,14 +598,12 @@ func defaultCLITransportKind(m *model.SwitchModel) cliTransportKind {
 // [ErrUnsupportedCapability]; for the S3300 and GS728TPP see
 // [Switch.UploadCertificate].
 //
-// The files must already be on the server, in the absolute directory remoteDir:
-// BASE-server.pem, and BASE-root.pem as well if chain is true. BASE is the host
-// this Switch was created with, with every "." replaced by "-". scpSource names
-// the server as "user@host", as seen from the switch, and scpPassword is its
-// password. A port, as in "user@host:22", is passed on as given, but nobody has
-// tried whether the switches accept one.
+// The files must already be on the server, in from.RemoteDir: BASE-server.pem, and
+// BASE-root.pem as well with from.Chain. BASE is the host this Switch was created
+// with, with every "." replaced by "-".
 //
-// It turns the switch's HTTPS service off, copies the files, turns HTTPS on
+// Without force it always refuses, with an error wrapping [ErrProtectedPort]. With
+// it, it turns the switch's HTTPS service off, copies the files, turns HTTPS on
 // again and saves the running configuration, including any other unsaved
 // change. HTTPS is then on, and saved as on, even if it was off before.
 //
@@ -613,21 +611,42 @@ func defaultCLITransportKind(m *model.SwitchModel) cliTransportKind {
 // a [*fastpath.HTTPSOffError], and someone may have to run "ip http
 // secure-server" on the switch.
 //
-// It needs no force. It checks that HTTPS is on, but does not read the new
-// certificate back. It was tested against recorded output and the simulated
-// switch, not against a real one.
-func (s *Switch) UploadCertificateSCP(ctx context.Context, scpSource, scpPassword, remoteDir string, chain bool) error {
+// Afterwards it looks at what the switch presents for up to 15 s. An error wrapping
+// [ErrCertificateNotInUse] means that all of the above was done but the switch does
+// not present the new certificate, and one wrapping [ErrCouldNotRead] that nothing
+// more is known. Give from.CertPEM, or the library cannot tell the new certificate
+// from any other.
+//
+// It was tested against recorded output and the simulated switch, not against a
+// real one.
+func (s *Switch) UploadCertificateSCP(ctx context.Context, from SCPCertificate, force bool) error {
 	if err := ctx.Err(); err != nil {
 		return err
+	}
+	if _, err := fastpath.ScpProfile(s.model); err != nil {
+		return err
+	}
+	want, err := from.check()
+	if err != nil {
+		return err
+	}
+	if !force {
+		return errNeedsForce("this one also turns HTTPS off for the copy and saves the whole running configuration")
 	}
 	kind := defaultCLITransportKind(s.model)
 	session, err := s.cliSession(kind)
 	if err != nil {
 		return err
 	}
+	var before *model.PresentedCertificate
+	if want == nil {
+		if got, err := s.presentedCertificate(ctx); err == nil {
+			before = &got
+		}
+	}
 	base := strings.ReplaceAll(s.host, ".", "-")
-	return s.runCLI(ctx, kind.backend(), true, func() error {
-		err := fastpath.DeployCertificateSCP(ctx, session, s.model, scpSource, scpPassword, remoteDir, base, chain)
+	err = s.runCLI(ctx, kind.backend(), true, func() error {
+		err := fastpath.DeployCertificateSCP(ctx, session, s.model, from.Source, from.Password, from.RemoteDir, base, from.Chain)
 		var off *fastpath.HTTPSOffError
 		if !errors.As(err, &off) {
 			return err
@@ -646,4 +665,8 @@ func (s *Switch) UploadCertificateSCP(ctx context.Context, scpSource, scpPasswor
 		}
 		return fmt.Errorf("%w; HTTPS was turned on at the second attempt", cause)
 	})
+	if err != nil {
+		return err
+	}
+	return s.confirmCertificate(ctx, "the certificate was copied and the configuration saved", want, before)
 }

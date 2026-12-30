@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 
+	netgearswitch "github.com/mithro/go-netgear-switch-library"
+	"github.com/mithro/go-netgear-switch-library/cmd/internal/resolve"
 	"github.com/mithro/go-netgear-switch-library/cmd/internal/safety"
 )
 
@@ -203,23 +205,19 @@ func TestWrite_SyslogAdd_BadSeverity_ExitsUsage(t *testing.T) {
 // gets pinned against, against a REAL virtual.VirtualSwitch (never a
 // SwitchFactory-injected fake protocol client for the success path).
 
-// TestWrite_UploadCertificate_Success drives upload-certificate through
-// the REAL resolve.Resolve path (--host host:port, no SwitchFactory
-// bypass) against gsm7228ps's live HTTP face -- webui.Writer.
-// UploadCertificate's S3300 multipart flow accepts any PEM-shaped string
-// without parsing it (see facade_http_integration_test.go's own
-// TestFacadeHTTPIntegration_GSM7228PSReadsNonVacuousSensorsUnsupportedAndCertUpload,
-// whose exact certPEM/keyPEM literals this test reuses).
+// TestWrite_UploadCertificate_Success drives upload-certificate against
+// gsm7228ps's live HTTP face and looks at what its HTTPS face then presents.
 func TestWrite_UploadCertificate_Success(t *testing.T) {
 	vsw := startVirtualSwitch(t, "gsm7228ps")
 	host := vsw.Host + ":" + strconv.Itoa(vsw.HTTPPort)
 	dir := t.TempDir()
+	certPEM, keyPEM := newKeyPair(t)
 	certPath := filepath.Join(dir, "cert.pem")
 	keyPath := filepath.Join(dir, "key.pem")
-	if err := os.WriteFile(certPath, []byte("-----BEGIN CERTIFICATE-----\nFAKE\n-----END CERTIFICATE-----\n"), 0o600); err != nil {
+	if err := os.WriteFile(certPath, []byte(certPEM), 0o600); err != nil {
 		t.Fatalf("WriteFile(cert) error = %v", err)
 	}
-	if err := os.WriteFile(keyPath, []byte("-----BEGIN PRIVATE KEY-----\nFAKEKEY\n-----END PRIVATE KEY-----\n"), 0o600); err != nil {
+	if err := os.WriteFile(keyPath, []byte(keyPEM), 0o600); err != nil {
 		t.Fatalf("WriteFile(key) error = %v", err)
 	}
 
@@ -227,9 +225,15 @@ func TestWrite_UploadCertificate_Success(t *testing.T) {
 		"--host", host, "--model", "gsm7228ps", "--backend", "http", "--http-password", "password",
 		"upload-certificate", "--cert", certPath, "--key", keyPath, "--force", "-y",
 	}
-	code, out, errOut := runCLI(argv, "", nil)
-	if code != safety.ExitOK {
-		t.Fatalf("exit code = %d, want 0 (stderr=%q)", code, errOut)
+	code, out, errOut := runCLI(argv, "", func(p resolve.Params) (*netgearswitch.Switch, error) {
+		m, err := netgearswitch.GetModel(p.Model)
+		if err != nil {
+			return nil, err
+		}
+		return netgearswitch.New(m, p.Host, netgearswitch.WithHTTPPassword("password"), netgearswitch.WithHTTPSPort(vsw.HTTPSPort))
+	})
+	if code != safety.ExitOK || !strings.Contains(errOut, `warning: the certificate does not name "127.0.0.1"`) {
+		t.Fatalf("exit code = %d, want 0 and a warning (stderr=%q)", code, errOut)
 	}
 	want := fmt.Sprintf("ok: upload SSL certificate (%s) + key (%s)", certPath, keyPath)
 	if !strings.Contains(out, want) {
@@ -241,12 +245,13 @@ func TestWrite_UploadCertificate_DryRun(t *testing.T) {
 	vsw := startVirtualSwitch(t, "gsm7228ps")
 	host := vsw.Host + ":" + strconv.Itoa(vsw.HTTPPort)
 	dir := t.TempDir()
+	certPEM, keyPEM := newKeyPair(t)
 	certPath := filepath.Join(dir, "cert.pem")
 	keyPath := filepath.Join(dir, "key.pem")
-	if err := os.WriteFile(certPath, []byte("cert"), 0o600); err != nil {
+	if err := os.WriteFile(certPath, []byte(certPEM), 0o600); err != nil {
 		t.Fatalf("WriteFile(cert) error = %v", err)
 	}
-	if err := os.WriteFile(keyPath, []byte("key"), 0o600); err != nil {
+	if err := os.WriteFile(keyPath, []byte(keyPEM), 0o600); err != nil {
 		t.Fatalf("WriteFile(key) error = %v", err)
 	}
 
@@ -280,7 +285,7 @@ func TestWrite_UploadCertificateSCP_Success(t *testing.T) {
 		t.Fatalf("WriteFile() error = %v", err)
 	}
 
-	argv := []string{"upload-certificate-scp", "--scp-source", "user@stagehost", "--scp-password-file", pwFile, "-y"}
+	argv := []string{"upload-certificate-scp", "--scp-source", "user@stagehost", "--scp-password-file", pwFile, "--force", "-y"}
 	code, out, errOut := runCLI(argv, "", factory)
 	if code != safety.ExitOK {
 		t.Fatalf("exit code = %d, want 0 (stderr=%q)", code, errOut)
@@ -360,5 +365,37 @@ func TestUniversalNewlines(t *testing.T) {
 		if got := universalNewlines(tc.in); got != tc.want {
 			t.Errorf("universalNewlines(%q) = %q, want %q", tc.in, got, tc.want)
 		}
+	}
+}
+
+// Both uploads check the files before the question, and a dry run does too.
+func TestWrite_UploadCertificate_BadFiles(t *testing.T) {
+	vsw := startVirtualSwitch(t, "gsm7252ps")
+	factory := snmpSwitchFactory(cliBackedSwitch(t, vsw, "gsm7252ps"))
+	certPEM, _ := newKeyPair(t)
+	_, otherKey := newKeyPair(t)
+	dir := t.TempDir()
+	file := func(name, text string) string {
+		path := filepath.Join(dir, name)
+		if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	cert, key, password := file("cert.pem", certPEM), file("key.pem", otherKey), file("pw", "scp-password")
+	for want, argv := range map[string][]string{
+		"private key cannot be used": {"upload-certificate", "--cert", cert, "--key", key, "--force"},
+		"no PEM certificate":         {"upload-certificate-scp", "--scp-source", "u@h", "--scp-password-file", password, "--cert", password, "--force"},
+		"pass force=true":            {"upload-certificate-scp", "--scp-source", "u@h", "--scp-password-file", password, "--cert", cert, "-y"},
+	} {
+		code, out, errOut := runCLI(argv, "y\n", factory)
+		if code == safety.ExitOK || !strings.Contains(errOut, want) || strings.Contains(out, "ok:") {
+			t.Errorf("%v: exit %d, %q, stderr %q; want %q", argv, code, out, errOut, want)
+		}
+	}
+	vsw.State.LockState()
+	defer vsw.State.UnlockState()
+	if vsw.State.ScpCertDeploy != nil {
+		t.Error("the switch was changed")
 	}
 }

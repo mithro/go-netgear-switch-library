@@ -55,9 +55,10 @@ func runWrite(ctx context.Context, env EnvFunc, sel selectorFields, backendName 
 	return jsonResult(writeResult(opName, opErr))
 }
 
-// runWriteNoBackend is runWrite's twin for upload_certificate/
-// upload_certificate_scp, which never parse or forward a backend at all.
-func runWriteNoBackend(ctx context.Context, env EnvFunc, sel selectorFields, opName string, action func(ctx context.Context, sw *netgearswitch.Switch) error) (*mcp.CallToolResult, any, error) {
+// runCertificateUpload is runWrite's twin for upload_certificate/
+// upload_certificate_scp, which never parse or forward a backend at all. The result
+// also has the warnings about certPEM, if any.
+func runCertificateUpload(ctx context.Context, env EnvFunc, sel selectorFields, opName, certPEM string, action func(ctx context.Context, sw *netgearswitch.Switch) error) (*mcp.CallToolResult, any, error) {
 	ctx, end, err := beginWrite(ctx, opName)
 	if err != nil {
 		return nil, nil, err
@@ -73,7 +74,11 @@ func runWriteNoBackend(ctx context.Context, env EnvFunc, sel selectorFields, opN
 	if opErr != nil && ctx.Err() != nil {
 		opErr = safety.CancelledWrite(opErr)
 	}
-	return jsonResult(writeResult(opName, opErr))
+	result := writeResult(opName, opErr)
+	if warnings, err := netgearswitch.CheckCertificate(certPEM, "", sw.Host()); err == nil && len(warnings) > 0 {
+		result["warnings"] = warnings
+	}
+	return jsonResult(result)
 }
 
 // registerWriteTools registers every write tool, in server.py's own
@@ -659,12 +664,16 @@ func registerUploadCertificate(s *mcp.Server, env EnvFunc) {
 	addTool(s, &mcp.Tool{
 		Name: "upload_certificate",
 		Description: "Upload an HTTPS SSL server certificate + private key (both PEM text) to the switch. " +
-			"Implemented for gsm7228ps/S3300; a model whose mechanism is known but not yet implemented reports " +
-			"that honestly. HIGHLY disruptive -- replaces the running certificate. Needs force=true. Deliberately " +
+			"Implemented for gsm7228ps/S3300 and gs728tpp (RSA keys only); a model whose mechanism is known but not " +
+			"yet implemented reports that honestly. HIGHLY disruptive -- replaces the running certificate, and the " +
+			"private key crosses the network unencrypted. Needs force=true. The files are checked first, and " +
+			"afterwards the certificate that the switch presents: 'error' also when it presents another one or " +
+			"could not be asked, as while HTTPS is off. According to the manuals these switches take a certificate " +
+			"only while HTTPS is off, which this does not check. Pass any 'warnings' on to the user. Deliberately " +
 			"takes NO 'backend' parameter: this op is the web UI's certificate upload specifically, and " +
 			"upload_certificate_scp is the separate CLI/SCP mechanism.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in uploadCertificateIn) (*mcp.CallToolResult, any, error) {
-		return runWriteNoBackend(ctx, env, in.selectorFields, "upload_certificate", func(ctx context.Context, sw *netgearswitch.Switch) error {
+		return runCertificateUpload(ctx, env, in.selectorFields, "upload_certificate", in.CertPEM, func(ctx context.Context, sw *netgearswitch.Switch) error {
 			return sw.UploadCertificate(ctx, in.CertPEM, in.KeyPEM, in.Force)
 		})
 	})
@@ -675,6 +684,8 @@ type uploadCertificateSCPIn struct {
 	SCPPassword string `json:"scp_password" jsonschema:"password for the SCP source"`
 	RemoteDir   string `json:"remote_dir" jsonschema:"directory on the SCP source holding the staged PEM(s)"`
 	Chain       bool   `json:"chain,omitempty" jsonschema:"also copy the CA-chain PEM to nvram:sslpem-root"`
+	CertPEM     string `json:"cert_pem,omitempty" jsonschema:"copy of the staged PEM certificate, WITHOUT the private key, to check and to compare with what the switch presents afterwards"`
+	Force       bool   `json:"force,omitempty" jsonschema:"override protected-port and other force-gates"`
 	selectorFields
 }
 
@@ -684,11 +695,16 @@ func registerUploadCertificateSCP(s *mcp.Server, env EnvFunc) {
 		Description: "Deploy an HTTPS SSL certificate over SCP to a FASTPATH switch (M4300/GSM7252PS): the switch " +
 			"pulls the PEM the CALLER has already staged on scp_source (user@host[:port]) under remote_dir. Only " +
 			"these FASTPATH models; every other model reports unsupported. HIGHLY disruptive -- replaces the " +
-			"running certificate (toggles the secure web server, which is on afterwards even if it was off). " +
+			"running certificate (toggles the secure web server, which is on afterwards even if it was off) and saves " +
+			"the whole running configuration. Needs force=true. Afterwards it compares the certificate that the " +
+			"switch presents with cert_pem, or without that only with the one before: 'error' also when it is not " +
+			"the new one or could not be read. Pass any 'warnings' on to the user. " +
 			"Takes NO 'backend' parameter: this IS the CLI/SCP mechanism, the sibling of the web UI's upload_certificate.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in uploadCertificateSCPIn) (*mcp.CallToolResult, any, error) {
-		return runWriteNoBackend(ctx, env, in.selectorFields, "upload_certificate_scp", func(ctx context.Context, sw *netgearswitch.Switch) error {
-			return sw.UploadCertificateSCP(ctx, in.SCPSource, in.SCPPassword, in.RemoteDir, in.Chain)
+		return runCertificateUpload(ctx, env, in.selectorFields, "upload_certificate_scp", in.CertPEM, func(ctx context.Context, sw *netgearswitch.Switch) error {
+			return sw.UploadCertificateSCP(ctx, netgearswitch.SCPCertificate{
+				Source: in.SCPSource, Password: in.SCPPassword, RemoteDir: in.RemoteDir, Chain: in.Chain, CertPEM: in.CertPEM,
+			}, in.Force)
 		})
 	})
 }

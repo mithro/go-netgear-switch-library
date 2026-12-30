@@ -247,8 +247,8 @@ func checkGoAheadUploadResponse(text string) error {
 // [model.ErrKnownUnimplemented], because those take a certificate by SCP, and
 // on every other model [model.ErrUnsupportedCapability].
 //
-// Success is what the switch reports in its answer; the certificate is not
-// fetched back. A refusal wraps [model.ErrHTTP]. A key that cannot be parsed is
+// Success is what the switch reports in its answer. Neither the files nor what the
+// switch presents afterwards are checked, as the root package does. A refusal wraps [model.ErrHTTP]. A key that cannot be parsed is
 // reported by a plain error with no sentinel.
 //
 // Both models serve their web interface over plain HTTP, so the private key
@@ -263,7 +263,7 @@ func (w *Writer) UploadCertificate(ctx context.Context, certPEM, keyPEM string, 
 			return err
 		}
 		if !force {
-			return fmt.Errorf("SSL-certificate upload replaces the switch's running certificate and is disruptive; pass force=true: %w", model.ErrProtectedPort)
+			return fmt.Errorf("SSL-certificate upload replaces the switch's running certificate and sends the private key over plain HTTP; pass force=true: %w", model.ErrProtectedPort)
 		}
 		resp, err := w.session.PostXML(ctx, path, body)
 		if err != nil {
@@ -276,7 +276,7 @@ func (w *Writer) UploadCertificate(ctx context.Context, certPEM, keyPEM string, 
 		return err
 	}
 	if !force {
-		return fmt.Errorf("SSL-certificate upload replaces the switch's running certificate and is disruptive; pass force=true: %w", model.ErrProtectedPort)
+		return fmt.Errorf("SSL-certificate upload replaces the switch's running certificate and sends the private key over plain HTTP; pass force=true: %w", model.ErrProtectedPort)
 	}
 	resp, err := w.session.PostMultipart(ctx, path, fields, payload)
 	if err != nil {
