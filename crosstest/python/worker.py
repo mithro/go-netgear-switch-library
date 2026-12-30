@@ -248,6 +248,8 @@ def run_op(sw: SyncSwitch, req: dict[str, Any], op: str, args: dict[str, Any]) -
             return sw._writer_for(Backend(req["backend"])).reboot(force=True)
         finally:
             hangup(req)
+    if req.get("writer"):  # what the facade holds back
+        return getattr(sw._writer_for(Backend(req["backend"])), op)(**args)
     return getattr(sw, op)(**args)
 
 

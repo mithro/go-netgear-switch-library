@@ -448,6 +448,10 @@ type State struct {
 	// older XOR scheme. See NsdpFace for what repeated failures do.
 	NsdpAuthV2 bool
 
+	// Dot1qVLANsOff is the "Advanced 802.1Q VLAN" setting of the GS110EMX's web
+	// page. Only that page reads or sets it, and changing it erases every VLAN.
+	Dot1qVLANsOff bool
+
 	// HTTPMaxSessions is how many web sessions a GS110EMX holds before it
 	// refuses a login. The default is 5, and 0 refuses every login. Only a
 	// logout frees a session.

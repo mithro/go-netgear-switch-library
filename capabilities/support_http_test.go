@@ -112,7 +112,7 @@ func TestHTTPSupportVLANWrites(t *testing.T) {
 		"gs305ep":   SupportSupported,
 		"gs105pe":   SupportSupported,
 		"gs728tpp":  SupportSupported,
-		"gs110emx":  SupportUnsupported,
+		"gs110emx":  SupportUnverified,
 		"gsm7228ps": SupportUnsupported,
 		"m4300-24x": SupportUnsupported,
 		"m4300-16x": SupportUnsupported,
@@ -124,7 +124,7 @@ func TestHTTPSupportVLANWrites(t *testing.T) {
 				t.Fatal(err)
 			}
 			support, reason := httpSupport(m, spec, op)
-			if support != want || reason != webui.VLANWriteRefusal(spec, name) || (reason == "") != (want == SupportSupported) {
+			if support != want || reason != webui.VLANWriteRefusal(spec, name)+webui.VLANWriteUnverified(spec, name) || (reason == "") != (want == SupportSupported) {
 				t.Errorf("httpSupport(%s, %s) = %v, %q; want %v", key, name, support, reason, want)
 			}
 		}
