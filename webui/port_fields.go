@@ -38,10 +38,14 @@ func textSpeedSetting(text string) *model.PortSpeed {
 }
 
 // columnsSpeedSetting is textSpeedSetting for a page with a column for each. A port
-// that negotiates has Auto in both.
+// that negotiates has Auto in both, so one Auto beside an empty cell says nothing.
 func columnsSpeedSetting(speed, duplex string) *model.PortSpeed {
-	if strings.EqualFold(speed, duplex) {
-		return textSpeedSetting(speed)
+	speed, duplex = strings.TrimSpace(speed), strings.TrimSpace(duplex)
+	switch {
+	case speed == "" || duplex == "":
+		return nil
+	case strings.EqualFold(speed, "auto") && strings.EqualFold(duplex, "auto"):
+		return model.Ptr(model.AutoPortSpeed())
 	}
 	return textSpeedSetting(speed + " " + duplex)
 }

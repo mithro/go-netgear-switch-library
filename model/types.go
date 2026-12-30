@@ -166,7 +166,9 @@ type PortStatus struct {
 	// only, and the GS105PE's page never.
 	FullDuplex *bool `json:"full_duplex"`
 	// FlowControl is whether the port is set to use IEEE 802.3x flow control. It
-	// is nil over SNMP except on the GS728TPP, and on the GSM7252PS's web page.
+	// is nil on the GSM7252PS's web page, and over SNMP where the switch does not
+	// have the columns for it: a GS728TPP has them, a GSM7252PS does not, and no
+	// other managed model was tried.
 	FlowControl *bool `json:"flow_control"`
 	// FlowControlActive is whether the link uses flow control now, which it does if
 	// both ends agreed. Only the GS728TPP tells. It is nil on a port without link.

@@ -120,6 +120,28 @@ func TestPortFieldsOfOtherWords(t *testing.T) {
 		{"gsm7228ps_portsConfiguration.html", webui.ParseXEPortStatus,
 			[]string{`v_1_2_18 VALUE="Auto"`, `v_1_2_18 VALUE="Full"`, `v_1_2_20 VALUE="Disable"`, `v_1_2_20 VALUE="Maybe"`},
 			"- -, set -, flow -, now -"},
+		// One Auto beside an empty cell, or without the other cell, says nothing.
+		{"gsm7228ps_portsConfiguration.html", webui.ParseXEPortStatus,
+			[]string{`v_1_2_17 VALUE="Auto"`, `v_1_2_17 VALUE=""`}, "- -, set -, flow off, now -"},
+		{"gsm7228ps_portsConfiguration.html", webui.ParseXEPortStatus,
+			[]string{`v_1_2_18 VALUE="Auto"`, `v_1_2_18 VALUE=""`}, "- -, set -, flow off, now -"},
+		{"gsm7228ps_portsConfiguration.html", webui.ParseXEPortStatus,
+			[]string{`v_1_2_17 VALUE="Auto"`, `v_1_2_99 VALUE="Auto"`}, "- -, set -, flow off, now -"},
+		{"gsm7228ps_portsConfiguration.html", webui.ParseXEPortStatus,
+			[]string{`v_1_2_18 VALUE="Auto"`, `v_1_2_99 VALUE="Auto"`}, "- -, set -, flow off, now -"},
+		{"m4300_ports.html", webui.ParseM4300PortStatus,
+			[]string{`v_1_2_14 VALUE="Auto"`, `v_1_2_14 VALUE=""`}, "10000 full, set -, flow off, now -"},
+		{"m4300_ports.html", webui.ParseM4300PortStatus,
+			[]string{`v_1_2_15 VALUE="Auto"`, `v_1_2_15 VALUE=""`}, "10000 full, set -, flow off, now -"},
+		{"m4300_ports.html", webui.ParseM4300PortStatus,
+			[]string{`VALUE="Auto">Auto</TD><!-- baseport_PortSpeed -->`, `VALUE="Auto">Auto</TD>`}, "10000 full, set -, flow off, now -"},
+		{"m4300_ports.html", webui.ParseM4300PortStatus,
+			[]string{`VALUE="Auto"></TD><!-- baseport_PortDuplex -->`, `VALUE="Auto"></TD>`}, "10000 full, set -, flow off, now -"},
+		// A speed without a duplex, and no text at all.
+		{"gsm7252ps_portsConfiguration.html", webui.ParseXEPortStatus,
+			[]string{`v_1_2_8 VALUE="Auto"`, `v_1_2_8 VALUE="1000 Mbps"`}, "1000 -, set -, flow -, now -"},
+		{"gsm7252ps_portsConfiguration.html", webui.ParseXEPortStatus,
+			[]string{`v_1_2_8 VALUE="Auto"`, `v_1_2_8 VALUE=""`}, "1000 -, set -, flow -, now -"},
 		// The two words that the page offers beside Disable.
 		{"m4300_ports.html", webui.ParseM4300PortStatus,
 			[]string{`v_1_2_20 VALUE="Disable"`, `v_1_2_20 VALUE="Symmetric"`}, "10000 full, set auto, flow on, now -"},
@@ -141,6 +163,8 @@ func TestPortFieldsOfOtherWords(t *testing.T) {
 		{"py-netgear-plus/gs308ep_dashboard.html", webui.ParsePortStatus,
 			[]string{`value="1000M full"`, `value="100M half"`, "<span>1000M full", "<span>100M half", "<span>Auto</span>", "<span>100M half</span>",
 				"ml322</span></div>\n<div>\n<span>OFF<", "ml322</span></div>\n<div>\n<span>ON<"}, "100 half, set 100M half-duplex, flow on, now -"},
+		{"py-netgear-plus/gs308ep_dashboard.html", webui.ParsePortStatus,
+			[]string{"ml322</span></div>\n<div>\n<span>OFF<", "ml322</span></div>\n<div>\n<span>MAYBE<"}, "1000 full, set auto, flow -, now -"},
 	} {
 		page := readFixture(t, tt.fixture)
 		for i := 0; i < len(tt.change); i += 2 {
