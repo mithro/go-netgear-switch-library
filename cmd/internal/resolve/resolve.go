@@ -43,6 +43,9 @@ type Params struct {
 	// NeedsSNMP says that the command uses SNMP whatever Backend says, as
 	// identify does, so an unknown read community is asked for.
 	NeedsSNMP bool
+	// NoCredentials says that the command needs no community or password, so an
+	// unknown read community is not asked for.
+	NoCredentials bool
 	// NSDPInterface names the network interface for NSDP. It wins over the
 	// inventory's nsdp.interface.
 	NSDPInterface string
@@ -93,6 +96,9 @@ func resolveOptions(opts []Option) options {
 // other secret; that happens on first use. The caller must close the result.
 func Resolve(p Params, opts ...Option) (*netgearswitch.Switch, error) {
 	o := resolveOptions(opts)
+	if p.NoCredentials {
+		o.prompt = nil
+	}
 
 	if p.Switch != "" {
 		return fromInventory(p, o)

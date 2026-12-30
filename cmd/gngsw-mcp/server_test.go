@@ -17,6 +17,9 @@ var readToolNames = []string{
 	"get_services", "get_syslog", "snapshot", "get_event_log", "get_device",
 }
 
+// Go's own read tools.
+var presentedToolNames = []string{"get_https_certificate", "get_ssh_host_key"}
+
 // The 21 write tool names, in server.py's own registration order.
 var writeToolNames = []string{
 	"set_pvid", "set_port_description", "set_port_speed", "add_syslog_collector",
@@ -31,13 +34,13 @@ func sortedCopy(s []string) []string {
 	return out
 }
 
-func TestBuildServer_WritesDisabled_Registers19Tools(t *testing.T) {
+func TestBuildServer_WritesDisabled_Registers21Tools(t *testing.T) {
 	srv := BuildServer(mapEnv(nil))
 	got := sortedCopy(toolNames(t, srv))
 
-	want := sortedCopy(append([]string{"list_switches", "identify"}, readToolNames...))
-	if len(got) != 19 {
-		t.Fatalf("len(tools) = %d, want 19: %v", len(got), got)
+	want := sortedCopy(slices.Concat([]string{"list_switches", "identify"}, readToolNames, presentedToolNames))
+	if len(got) != 21 {
+		t.Fatalf("len(tools) = %d, want 21: %v", len(got), got)
 	}
 	if !slices.Equal(got, want) {
 		t.Fatalf("tool names = %v, want %v", got, want)
@@ -49,15 +52,15 @@ func TestBuildServer_WritesDisabled_Registers19Tools(t *testing.T) {
 	}
 }
 
-func TestBuildServer_WritesEnabled_Registers39Tools(t *testing.T) {
+func TestBuildServer_WritesEnabled_Registers41Tools(t *testing.T) {
 	for _, truthy := range []string{"1", "true", "yes", "on", "TRUE", "Yes", " on "} {
 		t.Run(truthy, func(t *testing.T) {
 			srv := BuildServer(mapEnv(map[string]string{writeEnvVar: truthy}))
 			got := sortedCopy(toolNames(t, srv))
 
-			want := sortedCopy(append(append([]string{"list_switches", "identify"}, readToolNames...), writeToolNames...))
-			if len(got) != 40 {
-				t.Fatalf("len(tools) = %d, want 40: %v", len(got), got)
+			want := sortedCopy(slices.Concat([]string{"list_switches", "identify"}, readToolNames, presentedToolNames, writeToolNames))
+			if len(got) != 42 {
+				t.Fatalf("len(tools) = %d, want 42: %v", len(got), got)
 			}
 			if !slices.Equal(got, want) {
 				t.Fatalf("tool names = %v, want %v", got, want)
@@ -85,8 +88,8 @@ func TestBuildServer_NilEnvDefaultsToRealEnvironment(t *testing.T) {
 	t.Setenv(writeEnvVar, "")
 	srv := BuildServer(nil)
 	got := toolNames(t, srv)
-	if len(got) != 19 {
-		t.Fatalf("len(tools) with nil env = %d, want 19 (write gate closed): %v", len(got), got)
+	if len(got) != 21 {
+		t.Fatalf("len(tools) with nil env = %d, want 21 (write gate closed): %v", len(got), got)
 	}
 }
 

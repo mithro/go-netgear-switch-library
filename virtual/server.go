@@ -25,6 +25,7 @@ package virtual
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"net"
@@ -58,6 +59,10 @@ type VirtualSwitch struct { //nolint:revive // name is mandated by D-VIRT §5/Ta
 	// HTTPPort is the TCP port of the web UI, or 0 when the switch is not
 	// running or has none. It serves plain HTTP on every model.
 	HTTPPort int
+	// HTTPSPort is the TCP port of the same web UI over HTTPS, or 0 when the
+	// switch is not running or the model has no HTTPS. While https is off in
+	// State.Services, connections to it are closed at once.
+	HTTPSPort int
 	// SSHPort is the TCP port of the SSH command line, or 0 when the switch is
 	// not running or has none.
 	SSHPort int
@@ -81,11 +86,14 @@ type VirtualSwitch struct { //nolint:revive // name is mandated by D-VIRT §5/Ta
 	// field covering both SNMP and NSDP.
 	requestedPort     int
 	requestedHTTPPort int
+	httpsVersions     *tlsRange // from WithTLSVersions
+	httpsCertificate  *tls.Certificate
 
 	mu         sync.Mutex
 	snmpFace   *SnmpFace
 	nsdpFace   *NsdpFace
 	httpFace   *HTTPFace
+	httpsFace  *httpsFace
 	sshFace    *SSHFace
 	telnetFace *TelnetFace
 }
@@ -130,6 +138,21 @@ func WithPort(port int) Option {
 // operating system choose.
 func WithHTTPPort(port int) Option {
 	return func(v *VirtualSwitch) { v.requestedHTTPPort = port }
+}
+
+// WithTLSVersions sets the oldest and newest version of TLS that the HTTPS server
+// speaks, such as tls.VersionTLS12. Without it they are TLS 1.0 only on gsm7252ps and
+// 1.2 only on m4300-24x, from their web pages. The others are assumed: 1.0 only on
+// gsm7228ps, 1.2 only on m4300-16x, and 1.0 to 1.2 on gs728tpp.
+func WithTLSVersions(oldest, newest uint16) Option {
+	return func(v *VirtualSwitch) { v.httpsVersions = &tlsRange{oldest, newest} }
+}
+
+// WithHTTPSCertificate sets what the HTTPS server presents. Without it, that is a
+// new self-signed certificate with a 1024-bit RSA key, like the ones that the
+// switches make for themselves according to their manuals.
+func WithHTTPSCertificate(certificate tls.Certificate) Option {
+	return func(v *VirtualSwitch) { v.httpsCertificate = &certificate }
 }
 
 // NewVirtualSwitch returns a switch of the given model with its seed data from
@@ -228,6 +251,19 @@ func (v *VirtualSwitch) Start() error {
 		}
 		v.HTTPPort = port
 		v.httpFace = face
+
+		if versions, ok := tlsVersions[v.modelKey]; ok {
+			if v.httpsVersions != nil {
+				versions = *v.httpsVersions
+			}
+			secure := newHTTPSFace(face, versions, v.httpsCertificate)
+			port, err := secure.start()
+			if err != nil {
+				return fail(err)
+			}
+			v.HTTPSPort = port
+			v.httpsFace = secure
+		}
 	}
 
 	if v.modelInfo.HasBackend(model.BackendSSH) {
@@ -292,6 +328,9 @@ func (v *VirtualSwitch) detachLocked() func() error {
 	httpFace := v.httpFace
 	v.httpFace = nil
 	v.HTTPPort = 0
+	httpsFace := v.httpsFace
+	v.httpsFace = nil
+	v.HTTPSPort = 0
 	sshFace := v.sshFace
 	v.sshFace = nil
 	v.SSHPort = 0
@@ -307,6 +346,11 @@ func (v *VirtualSwitch) detachLocked() func() error {
 		}
 		if nsdpFace != nil {
 			if err := nsdpFace.Stop(); err != nil && firstErr == nil {
+				firstErr = fmt.Errorf("virtual: VirtualSwitch.Stop: %w", err)
+			}
+		}
+		if httpsFace != nil {
+			if err := httpsFace.stop(); err != nil && firstErr == nil {
 				firstErr = fmt.Errorf("virtual: VirtualSwitch.Stop: %w", err)
 			}
 		}
@@ -355,6 +399,8 @@ type Endpoints struct {
 	Community string
 	// HTTPPort is the web UI TCP port.
 	HTTPPort int
+	// HTTPSPort is the TCP port of the web UI over HTTPS.
+	HTTPSPort int
 	// HTTPPassword is the web UI password.
 	HTTPPassword string
 	// SSHPort is the SSH TCP port.
@@ -417,6 +463,7 @@ func (p *GoFakeProvider) StartModel(ctx context.Context, modelKey string) (Endpo
 		NsdpPort:     sw.NsdpPort,
 		Community:    sw.community,
 		HTTPPort:     sw.HTTPPort,
+		HTTPSPort:    sw.HTTPSPort,
 		HTTPPassword: sw.httpPassword,
 		SSHPort:      sw.SSHPort,
 		TelnetPort:   sw.TelnetPort,
