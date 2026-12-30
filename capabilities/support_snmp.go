@@ -17,9 +17,6 @@ import (
 // refusals below are the guards they raise themselves -- this function reads
 // the SAME model/snmp package data those guards read, never a parallel rule.
 func snmpSupport(m *model.SwitchModel, op Operation) (Support, string) {
-	if poeOps[op.Name] && m.PoEPortCount == 0 {
-		return noPSE(m)
-	}
 	if op.Name == "set_poe_config" {
 		if reason := snmp.PoEConfigRefusal(m); reason != "" {
 			return SupportUnsupported, reason
@@ -64,7 +61,7 @@ func snmpSupport(m *model.SwitchModel, op Operation) (Support, string) {
 	if op.Name == "save_config" {
 		// The writer's own refusal, so the table and the code cannot drift.
 		if _, err := snmp.GetSaveConfigOids(m); err != nil {
-			return SupportUnsupported, err.Error()
+			return SupportUnsupported, why(err)
 		}
 	}
 	if op.Name == "get_event_log" {

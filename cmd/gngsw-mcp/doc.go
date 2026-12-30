@@ -59,9 +59,9 @@
 //
 // Always available:
 //
-//	list_switches, identify, snapshot, get_device, get_event_log, get_hostname,
-//	get_https_certificate, get_lldp, get_macs, get_mgmt_ip, get_poe,
-//	get_poe_budget, get_ports, get_pvids, get_sensors, get_services,
+//	list_switches, get_support, identify, snapshot, get_device, get_event_log,
+//	get_hostname, get_https_certificate, get_lldp, get_macs, get_mgmt_ip,
+//	get_poe, get_poe_budget, get_ports, get_pvids, get_sensors, get_services,
 //	get_ssh_host_key, get_stats, get_syslog, get_users, get_vlans
 //
 // Available only if NGSW_MCP_ALLOW_WRITES is 1, true, yes or on:
@@ -78,6 +78,10 @@
 // port out of its other VLANs there; their descriptions say which trunks are
 // recognised. The server does not ask for confirmation. That
 // is up to the client.
+//
+// An SSH host key or HTTPS certificate that the inventory pins is checked before the
+// password is sent. No argument sets or skips that. A client that gives host, model and
+// a password itself does not use the inventory, nor its pins.
 //
 // get_https_certificate and get_ssh_host_key show what a switch presents to whoever
 // connects. They log in nowhere and check nothing. They take only switch, a name

@@ -232,8 +232,13 @@ func (c *GoSNMPClient) WalkBulk(ctx context.Context, baseOID string, maxRepetiti
 			return nil, fmt.Errorf("WALK %s on %s: %w: %w", baseOID, c.target(), err, model.ErrSNMP)
 		}
 		if pkt.Error != gosnmp.NoError {
-			return nil, errSNMP("WALK %s on %s: agent returned error-status %s at varbind index %d",
+			err := errSNMP("WALK %s on %s: agent returned error-status %s at varbind index %d",
 				baseOID, c.target(), pkt.Error, pkt.ErrorIndex)
+			switch pkt.Error {
+			case gosnmp.NoSuchName, gosnmp.NoAccess, gosnmp.AuthorizationError:
+				err = refusedError{err}
+			}
+			return nil, err
 		}
 		if len(pkt.Variables) == 0 {
 			break
@@ -308,8 +313,9 @@ func (c *GoSNMPClient) Set(ctx context.Context, vb SetVarbind) error {
 // refusal names the OID the agent blamed. A nil error means the agent accepted
 // the request; SetMany does not read the value back.
 //
-// A request without an answer is sent once more, so the switch may get it twice.
-// Without an answer to either, it is not known whether the values were set.
+// A request without an answer is sent again, by default once, if ctx leaves time for
+// it; see [WithRetries]. So the switch may get it more than once. If no answer comes,
+// it is not known whether the values were set.
 func (c *GoSNMPClient) SetMany(ctx context.Context, vbs []SetVarbind) error {
 	if len(vbs) == 0 {
 		return nil

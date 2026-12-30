@@ -29,6 +29,7 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
+	"github.com/mithro/go-netgear-switch-library/internal/pin"
 	"github.com/mithro/go-netgear-switch-library/model"
 )
 
@@ -51,7 +52,9 @@ const minBits = 2048
 
 // Certificate returns the certificate that the TLS server at address, a host and
 // port, presents. Every failure to get one wraps [model.ErrCouldNotRead].
-func Certificate(ctx context.Context, address string) (model.PresentedCertificate, error) {
+//
+// If expected is not nil, there is a warning if the certificate is not one of them.
+func Certificate(ctx context.Context, address string, expected *pin.List) (model.PresentedCertificate, error) {
 	const what = "the HTTPS certificate"
 	ctx, cancel := context.WithTimeout(ctx, Timeout)
 	defer cancel()
@@ -91,7 +94,11 @@ func Certificate(ctx context.Context, address string) (model.PresentedCertificat
 	if err != nil && errors.Is(ctx.Err(), context.Canceled) {
 		return model.PresentedCertificate{}, couldNotRead(ctx, what, address, "", err)
 	}
-	return describeCertificate(address, version, sent, err, time.Now()), nil
+	out := describeCertificate(address, version, sent, err, time.Now())
+	if expected != nil && !expected.Fits(sent[0].Raw) {
+		out.Warnings = append(out.Warnings, notExpected("certificate", expected))
+	}
+	return out, nil
 }
 
 // allCipherSuites are the insecure ones too.
@@ -201,7 +208,9 @@ var errSeen = errors.New("host key seen")
 // presents. A server with several keys presents the one that this library's own SSH
 // connections get, since the same types are asked for in the same order. Every
 // failure to get one wraps [model.ErrCouldNotRead].
-func HostKey(ctx context.Context, address string) (model.PresentedHostKey, error) {
+//
+// If expected is not nil, there is a warning if the key is not one of them.
+func HostKey(ctx context.Context, address string, expected *pin.List) (model.PresentedHostKey, error) {
 	const what = "the SSH host key"
 	ctx, cancel := context.WithTimeout(ctx, Timeout)
 	defer cancel()
@@ -248,7 +257,15 @@ func HostKey(ctx context.Context, address string) (model.PresentedHostKey, error
 			"the port answered, but not in a way this program understands; the switch may offer only algorithms "+
 				"this program does not have, or the port may not be SSH", err)
 	}
-	return describeHostKey(address, key), nil
+	out := describeHostKey(address, key)
+	if expected != nil && !expected.Fits(key.Marshal()) {
+		out.Warnings = append(out.Warnings, notExpected("host key", expected))
+	}
+	return out, nil
+}
+
+func notExpected(what string, expected *pin.List) string {
+	return fmt.Sprintf("this is not the pinned %s, which is %s: either the switch has a new one or this is not the switch", what, expected)
 }
 
 // hostKeyAlgorithms are all of them, ssh-rsa first as in fastpath.NewSSHTransport.
@@ -342,7 +359,7 @@ func weakSize(kind string, bits int) bool {
 
 // Fingerprint is the SHA-256 of a certificate in upper case, with a colon after each byte.
 func Fingerprint(der []byte) string {
-	return strings.ReplaceAll(fmt.Sprintf("% X", sha256.Sum256(der)), " ", ":")
+	return pin.ShowCertificate(sha256.Sum256(der))
 }
 
 // printable replaces what could disturb a terminal, and cuts the text at maxText

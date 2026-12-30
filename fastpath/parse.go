@@ -970,47 +970,45 @@ const (
 	lldpSysName
 )
 
-// parseLLDP parses "show lldp remote-device all" into one
-// model.LLDPNeighbor per neighbour row, mirroring Python parse_lldp
-// (parse.py:748-766) EXACTLY. A local-interface row printed with NO
-// neighbour (a bare "1/0/6" with empty trailing cells) is dropped by the
-// blank-Chassis-ID check -- not a zero-valued neighbour. RemotePortDesc is
-// ALWAYS nil: "this command has no port-description column (SNMP's
-// lldpRemPortDesc is the source for it)". Chassis ID is uppercased to
-// match the SNMP/HTTP backends. "lag N"/pseudo-interface local ports are
-// dropped via physPort returning ok=false.
+// parseLLDP parses "show lldp remote-device all". A port without a neighbour has a row
+// without a chassis ID. The table has no port description, no kind of ID and nothing
+// else, and a text that is too long ends in "...".
+//
+// A neighbour can put a line break in its texts, so a blank line or one of dashes does
+// not end the table here: the neighbours after it would be missing.
 func parseLLDP(text string) []model.LLDPNeighbor {
+	lines := splitLines(text)
+	ruler, ok := findAfterAndRuler(lines, "")
+	if !ok {
+		return nil
+	}
+	spans := rulerSpans(lines[ruler])
 	var out []model.LLDPNeighbor
-	for _, cells := range iterTableRows(text, "") {
-		if len(cells) == 0 {
+	for _, line := range lines[ruler+1:] {
+		cells := sliceRow(spans, line)
+		if len(cells) <= lldpSysName || cells[lldpChassis] == "" {
 			continue
 		}
 		localPort, ok := physPort(cells[lldpIface])
 		if !ok {
 			continue
 		}
-		if len(cells) <= lldpSysName || strings.TrimSpace(cells[lldpChassis]) == "" {
-			continue
-		}
-		var sysName, chassisID, portID *string
-		if v := strings.TrimSpace(cells[lldpSysName]); v != "" {
-			sysName = &v
-		}
-		if v := strings.ToUpper(strings.TrimSpace(cells[lldpChassis])); v != "" {
-			chassisID = &v
-		}
-		if v := strings.TrimSpace(cells[lldpPortID]); v != "" {
-			portID = &v
-		}
-		out = append(out, model.LLDPNeighbor{
-			LocalPort:       localPort,
-			RemoteSysName:   sysName,
-			RemotePortDesc:  nil,
-			RemoteChassisID: chassisID,
-			RemotePortID:    portID,
-		})
+		n := model.LLDPNeighbor{LocalPort: localPort}
+		n.RemoteSysName, n.RemoteSysNameCut = lldpCell(cells[lldpSysName])
+		n.RemoteChassisID, n.RemoteChassisIDCut = lldpCell(cells[lldpChassis])
+		n.RemotePortID, n.RemotePortIDCut = lldpCell(cells[lldpPortID])
+		out = append(out, n)
 	}
 	return out
+}
+
+// lldpCell is the text of a cell, and whether the switch cut it.
+func lldpCell(cell string) (*string, bool) {
+	cell = strings.TrimSpace(cell)
+	if cell == "" {
+		return nil, false
+	}
+	return &cell, strings.HasSuffix(cell, "...")
 }
 
 // Column indices for parseEnvironment's three independently-scanned

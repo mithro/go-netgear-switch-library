@@ -161,9 +161,14 @@ const (
 
 	// LldpRemTable is the LLDP remote systems table. Below it come the entry
 	// number 1, the column, a time mark, the local port and a neighbour index.
-	// [ParseLldp] uses columns 5 (chassis ID), 7 (port ID), 8 (port
-	// description) and 9 (system name).
+	// [ParseLldp] uses columns 4 and 5 (kind of chassis ID, chassis ID), 6 and 7 (the
+	// same of the port ID), 8 (port description), 9 (system name), 10 (system
+	// description), 11 and 12 (capabilities, and those turned on).
 	LldpRemTable = "1.0.8802.1.1.2.1.4.1"
+	// LldpRemManAddrTable has the management addresses of the neighbours, each in the
+	// index of its row: the column, the three numbers of the neighbour in
+	// LldpRemTable, the address family, and the address with its length in front.
+	LldpRemManAddrTable = "1.0.8802.1.1.2.1.4.2"
 
 	// PethPsePortTable is pethPsePortTable of RFC 3621 with its entry number.
 	// Below it come the column, the group and the port.

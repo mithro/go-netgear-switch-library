@@ -389,10 +389,26 @@ func TestCLIArguments(t *testing.T) {
 	// What must work, with something to say. The others are refusals, or may be.
 	mustWork := map[string]bool{
 		"models": true, "models-json": true, "json-before-command": true, "identify": true, "identify-json": true,
-		"backend-upper-case": true, "secret-in-file": true, "community-asked-for": true, "inventory": true,
+		"backend-upper-case": true, "secret-in-file": true, "community-asked-for": true, "inventory": true, "inventory-with-a-pin": true,
 		"events-one-port": true, "events-one-port-json": true,
 		"answer-yes": true, "protected-forced": true, "protected-dry-run": true, "poe-off": true,
 		"help": true, "help-command": true,
+	}
+	pinned := filepath.Join(filepath.Dir(inventory), "pinned.toml")
+	pins := filepath.Join(filepath.Dir(inventory), "useless-pin.toml")
+	text, err := os.ReadFile(inventory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for path, lines := range map[string]string{
+		// f is a GSM7252PS, whose web UI is not used over HTTPS.
+		pinned: "ssh.host_key_sha256 = [\"SHA256:" + strings.Repeat("A", 43) + "\"]",
+		pins:   "https.certificate_sha256 = \"" + strings.Repeat("0", 64) + "\"",
+	} {
+		with := strings.Replace(string(text), "[switches.b-first]\n", "[switches.b-first]\n"+lines+"\n", 1)
+		if err := os.WriteFile(path, []byte(with), 0o600); err != nil {
+			t.Fatal(err)
+		}
 	}
 	compare := func(t *testing.T, name, stdin string, argv []string) {
 		t.Helper()
@@ -449,6 +465,8 @@ func TestCLIArguments(t *testing.T) {
 		{"community-not-given", "", []string{"hostname", "--host", f.host, "--model", m.Key}},
 		{"nobody-there", "", []string{"hostname", "--host", "127.99.0.1", "--model", m.Key, "--backend", "http", "--http-password", fakePassword}},
 		{"inventory", "", append([]string{"hostname"}, byName...)},
+		{"inventory-with-a-pin", "", []string{"hostname", "--config", pinned, "--switch", "b-first"}},
+		{"inventory-with-a-useless-pin", "", []string{"hostname", "--config", pins, "--switch", "b-first"}},
 		{"inventory-no-such-switch", "", []string{"hostname", "--config", inventory, "--switch", "none"}},
 		{"inventory-missing", "", []string{"hostname", "--config", inventory + ".none", "--switch", "b-first"}},
 		{"inventory-not-given", "", []string{"hostname", "--switch", "b-first"}},

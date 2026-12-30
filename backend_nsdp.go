@@ -144,7 +144,7 @@ func buildNSDPWriter(sw *Switch) (BackendWriter, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &nsdpWriterAdapter{Writer: writer, noSaveConfig: noSaveConfig{sw.model.Key}, noPoEConfig: noPoEConfig{nsdp.NoPoEWriteMsg}}, nil
+	return &nsdpWriterAdapter{Writer: writer, noSaveConfig: noSaveConfig{sw.model.Key}, noPoEConfig: noPoEConfig{nsdp.PoERefusal(sw.model, nsdp.NoPoEWriteMsg)}}, nil
 }
 
 // nsdpWriterAdapter wraps *nsdp.Writer to satisfy the full 9-method
@@ -153,7 +153,7 @@ func buildNSDPWriter(sw *Switch) (BackendWriter, error) {
 // PoE control tag at all and the timeouts parameter's package "home" is a
 // slice-06 decision; see nsdp/writer.go's own doc comment). CyclePoE/
 // ClearPoEFault below are constant model.ErrUnsupportedCapability stubs
-// wrapping nsdp.NoPoEWriteMsg VERBATIM -- the same exported message
+// wrapping nsdp.PoERefusal's reason VERBATIM -- the same exported message
 // constant SetPoE itself wraps (mirroring Python's NsdpWriter.cycle_poe/
 // clear_poe_fault, which both raise the same _NO_POE
 // UnsupportedCapabilityError set_poe does) -- rather than calling through
@@ -172,12 +172,12 @@ type nsdpWriterAdapter struct {
 // surface (see write_dispatch.go); this is a constant stub, never a
 // disguised "turn PoE off" call.
 func (a *nsdpWriterAdapter) CyclePoE(_ context.Context, _ int, _ snmp.PoeCycleTimeouts, _ bool) error {
-	return fmt.Errorf("%s: %w", nsdp.NoPoEWriteMsg, model.ErrUnsupportedCapability)
+	return fmt.Errorf("%s: %w", a.reason, model.ErrUnsupportedCapability)
 }
 
 // ClearPoEFault always returns an error wrapping
 // model.ErrUnsupportedCapability: NSDP has no PoE control tag. See
 // CyclePoE's doc comment.
 func (a *nsdpWriterAdapter) ClearPoEFault(_ context.Context, _ int, _ snmp.PoeCycleTimeouts, _ bool) error {
-	return fmt.Errorf("%s: %w", nsdp.NoPoEWriteMsg, model.ErrUnsupportedCapability)
+	return fmt.Errorf("%s: %w", a.reason, model.ErrUnsupportedCapability)
 }

@@ -100,7 +100,7 @@ func httpSupport(m *model.SwitchModel, spec *webui.HTTPModelSpec, op Operation) 
 	}
 	path := httpPathFor(spec, op)
 	if path == "" {
-		return SupportUnsupported, fmt.Sprintf("model %q web UI has no page for %s (%s)", m.Key, op.Name, op.Summary)
+		return SupportUnsupported, fmt.Sprintf("model %q: this library knows no web page for %s (%s)", m.Key, op.Name, op.Summary)
 	}
 	return SupportSupported, ""
 }

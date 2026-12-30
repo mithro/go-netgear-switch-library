@@ -218,7 +218,7 @@ func TestGetPortsOfASmallerS3300(t *testing.T) {
 		t.Fatal("the page has no such rows")
 	}
 	end := to + strings.Index(page[to:], "</TR>") + len("</TR>")
-	smaller := page[:from] + page[end:]
+	smaller := strings.ReplaceAll(page[:from]+page[end:], ".52.v_", ".28.v_") // each cell names the number of rows
 	ports, err := mustNewReader(t, newFakeSession(map[string]any{"/portsConfiguration.html": smaller}), "gsm7228ps").GetPorts(context.Background())
 	if err != nil || len(ports) != 28 {
 		t.Errorf("%d ports, %v, want 28", len(ports), err)

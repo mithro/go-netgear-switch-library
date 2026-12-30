@@ -69,6 +69,8 @@ Each cell has one letter for each backend of the model, with the default first:
   - a question mark: that backend is unverified for the operation
   - an asterisk: the letter before it has a [Capability].Caveat
 
+A letter means that this library does it, not that it was tried on a real switch.
+
 So -HCT means that the operation works over the web UI, SSH and telnet, but not
 over SNMP. As SNMP is the default there, a caller has to name one of the others.
 `

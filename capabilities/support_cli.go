@@ -57,18 +57,15 @@ func cliSupport(m *model.SwitchModel, op Operation) (Support, string) {
 		// ask it rather than re-listing which models have a copy-scp
 		// profile, mirroring Python's identical comment on this branch.
 		if _, err := fastpath.ScpProfile(m); err != nil {
-			return SupportUnsupported, err.Error()
+			return SupportUnsupported, why(err)
 		}
 		return SupportSupported, ""
 	}
 	if op.Name == "set_service" {
 		if err := fastpath.CheckServiceWrites(m); err != nil {
-			return SupportUnsupported, err.Error()
+			return SupportUnsupported, why(err)
 		}
 		return SupportSupported, ""
-	}
-	if poeOps[op.Name] && m.PoEPortCount == 0 {
-		return noPSE(m)
 	}
 	if op.Name == "set_poe_config" {
 		return SupportUnverified, poe.NoConfigByCLI(m)

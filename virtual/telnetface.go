@@ -382,6 +382,7 @@ func (f *TelnetFace) login(w *telnetServerConn, r *bufio.Reader) bool {
 	if err != nil {
 		return false
 	}
+	f.state.received.userNames.Add(1)
 	if _, err := w.Write([]byte("Password:")); err != nil {
 		return false
 	}
@@ -389,6 +390,7 @@ func (f *TelnetFace) login(w *telnetServerConn, r *bufio.Reader) bool {
 	if err != nil {
 		return false
 	}
+	f.state.received.passwords.Add(1)
 	user := trimCRLF(userLine)
 	pass := trimCRLF(passLine)
 	return user == f.username && pass == f.password

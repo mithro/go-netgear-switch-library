@@ -28,6 +28,8 @@ import (
 	"encoding/xml"
 	"fmt"
 	"strings"
+
+	"github.com/mithro/go-netgear-switch-library/internal/lldp"
 )
 
 // goAheadAdminText/goAheadLinkText are the GoAhead wire codes (see
@@ -220,51 +222,36 @@ func RenderGS728TPPMacs(state *State) string {
 	return goAheadWcd("<ForwardingTable type=\"section\">" + rows.String() + "</ForwardingTable>")
 }
 
-// goAheadLLDPIDText renders an LLDP chassis/port-id for the wcd page. A
-// MAC-address subtype id is stored in the shared LldpSim field as the 6 raw
-// latin-1 bytes; the real GS728TPP web page renders that as lowercase
-// colon-hex (webui/testdata/http/gs728tpp_lldp.xml, e.g. deviceID
-// "2c:cf:67:bb:49:a1"). A non-MAC id (a plain interface-name string) is
-// rendered unchanged.
-//
-// Shares its "is this raw MAC bytes or text" decision with
-// web_gsm7252ps.go's isMACShapedLLDPID/lldpPortIDText rather than a bare
-// len(raw)==6 check (what Python web_gs728tpp._lldp_id_text and this
-// function both originally used): a length-6 check alone would also
-// hex-encode a genuinely textual 6-character interface-name id, corrupting
-// it. No such id happens to appear in this model's own captured seed
-// today, but the check is still wrong in general -- see
-// isMACShapedLLDPID's doc comment for the full rationale (grounded in
-// snmp/parse.go's formatPortID, which solves the identical ambiguity for
-// live SNMP-sourced LLDP values). This is a deliberate, hardware-grounded
-// improvement over the Python source it otherwise mirrors.
-func goAheadLLDPIDText(raw string) string {
-	if isMACShapedLLDPID(raw) {
-		parts := make([]string, 6)
-		for i, c := range []byte(raw) {
-			parts[i] = fmt.Sprintf("%02x", c)
-		}
-		return strings.Join(parts, ":")
+// goAheadLLDPID is an ID as on this page, which writes a MAC address in lower case.
+func goAheadLLDPID(kind, text string) string {
+	if lldp.IsMAC(kind) {
+		return strings.ToLower(text)
 	}
-	return raw
+	return text
 }
 
 // RenderGS728TPPLLDP returns the LLDP neighbours (LLDPMEDNeighborList).
 func RenderGS728TPPLLDP(state *State) string {
 	var rows strings.Builder
 	for _, n := range state.Lldp {
+		chassisSubtype, chassisKind := n.chassisKind()
+		portIDSubtype, portIDKind := n.portIDKind()
 		fmt.Fprintf(&rows,
 			"<NeighborEntry><interfaceID>%d</interfaceID>"+
 				"<interfaceType>1</interfaceType><interfaceName>g%d"+
-				"</interfaceName><deviceIDSubtype>4</deviceIDSubtype>"+
+				"</interfaceName><deviceIDSubtype>%d</deviceIDSubtype>"+
 				"<deviceID>%s</deviceID>"+
-				"<advertisedPortIDSubtype>3</advertisedPortIDSubtype>"+
+				"<advertisedPortIDSubtype>%d</advertisedPortIDSubtype>"+
 				"<advertisedPortID>%s</advertisedPortID>"+
 				"<portDescription>%s</portDescription>"+
-				"<systemName>%s</systemName></NeighborEntry>",
+				"<systemName>%s</systemName>"+
+				"<systemDescription>%s</systemDescription>"+
+				"<systemCapabilitiesSupported>%s</systemCapabilitiesSupported>"+
+				"<systemCapabilitiesEnabled>%s</systemCapabilitiesEnabled></NeighborEntry>",
 			n.LocalPort, n.LocalPort,
-			xmlEscape(goAheadLLDPIDText(n.Chassis)), xmlEscape(goAheadLLDPIDText(n.PortID)),
-			xmlEscape(n.PortDesc), xmlEscape(n.SysName))
+			chassisSubtype, xmlEscape(goAheadLLDPID(chassisKind, n.chassisText())),
+			portIDSubtype, xmlEscape(goAheadLLDPID(portIDKind, n.portIDText())),
+			xmlEscape(n.PortDesc), xmlEscape(n.SysName), xmlEscape(n.SysDesc), n.Capabilities, n.CapabilitiesEnabled)
 	}
 	return goAheadWcd("<LLDPMEDNeighborList type=\"section\">" + rows.String() + "</LLDPMEDNeighborList>")
 }
