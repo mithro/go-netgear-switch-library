@@ -86,10 +86,6 @@ const (
 	noVendorWalk = "but the vendor fan/PSU/temperature walk returned nothing"
 )
 
-// newVLANPage are the outcomes of a write to the GSM7252PS page that only Python
-// knows: Go's library refuses it, and Go's fake does not serve the page.
-var newVLANPage = outcomes(unsupported, "HttpError", unsupported, ok).with(pythonFake, "Python")
-
 // writeDifferences are the cases in which the libraries or the fakes disagree.
 var writeDifferences = known(
 	// The reference fake does not have the write.
@@ -103,9 +99,6 @@ var writeDifferences = known(
 	difference{"*/ssh/upload_certificate_scp/*", outcomes(ok, ok, cliRejected, ok).with(pythonFake, "Python"),
 		"Go first reads whether HTTPS is on, and Python's fake does not have show ip http"},
 
-	// Python's #41, which Go does not have yet.
-	difference{"gsm7252ps/http/create_vlan/new", newVLANPage, noVLANPage},
-	difference{"gsm7252ps/http/delete_vlan/existing*", newVLANPage, noVLANPage},
 	// Nothing listens for SSH in these.
 	difference{"m4300*/snmp/upload_certificate_scp/server", byLibrary("CliTransportError", "CliConnectError"), connectError},
 	difference{"m4300*/http/upload_certificate_scp/server", byLibrary("CliTransportError", "CliConnectError"), connectError},
@@ -122,6 +115,7 @@ var writeDifferences = known(
 	difference{"m4300-24x/http/set_port_enabled/protected-forced", byFakeRead("get_ports"), offHasNoLink},
 	difference{"gsm72*/snmp/delete_vlan/existing*", byFakeRead("get_pvids"), deletedPVID},
 	difference{"gs[13]05*/http/delete_vlan/existing*", byFakeRead("get_pvids"), deletedPVID},
+	difference{"gsm7252ps/http/delete_vlan/existing*", byFakeRead("get_pvids"), deletedPVID},
 	difference{"gsm7252ps/http/set_vlan_membership/excluded-from-vlan-1", byFakeRead("get_vlans"), configuredOnly},
 	difference{"m4300*/snmp/create_vlan/new", byFakeRead("get_vlans"), trunkJoins},
 	difference{"m4300*/snmp/create_vlan/no-name", byFakeRead("get_vlans"), trunkJoins},
@@ -154,7 +148,10 @@ var writeDifferences = known(
 	difference{"*/telnet/create_vlan/vlan-*", byLibrary(cliRejected, ok).onlyPython(), checkedFirst},
 	difference{"*/ssh/add_syslog_collector/bad-port", byLibrary(cliRejected, ok).onlyPython(), checkedFirst},
 	difference{"*/telnet/add_syslog_collector/bad-port", byLibrary(cliRejected, ok).onlyPython(), checkedFirst},
-	difference{"gs*/http/create_vlan/vlan-*", byLibrary("HttpError", ok).onlyPython(), checkedFirst},
+	difference{"gs[137]*/http/create_vlan/vlan-*", byLibrary("HttpError", ok).onlyPython(), checkedFirst},
+	difference{"gsm7252ps/http/create_vlan/vlan-*", byLibrary("HttpError", "ValueError"), bothRefuseVLAN},
+	difference{"gsm7252ps/http/create_vlan/name-not-ascii", byLibrary("HttpError", "ValueError"), bothRefuseVLAN},
+	difference{"gsm7252ps/http/create_vlan/name-too-long", byLibrary("HttpError", "ValueError"), bothRefuseVLAN},
 	// A VLAN 0 on Go's fake is one that neither library can read.
 	difference{"gs305ep/http/create_vlan/vlan-0", parts{"get_vlans": "aabb"}, checkedFirst},
 	difference{"gs*/http/set_pvid/vlan-0", byLibrary("HttpError", unexpected), checkedFirst},
@@ -276,12 +273,12 @@ const (
 	halfWritten        = "Go refuses the text before it sends anything; Python fails after it changed the switch"
 	mgmtIPUnverifiable = "Go refuses what the switch's agent would not report back; Python writes, then may fail to verify"
 
-	noVLANPage       = "Python creates and deletes VLANs on the GSM7252PS's web page (#41), which Go does not do yet"
 	connectError     = "both fail to connect; Python has a kind of CliTransportError for that"
 	noHostnameWrite  = "Python's fake ignores a new name, which the switches take (see TagHostname in virtual/state.go)"
 	notALibraryError = "Python lets a plain OSError, ValueError or UnicodeEncodeError out where Go returns an NSDP error"
 	noWebPort        = "Go refuses the port before it sends the write"
 	bothRefuse       = "both refuse the port, and Python with a plain ValueError"
+	bothRefuseVLAN   = "both refuse what the page does not take, and Python with a plain ValueError"
 	noWebPVID        = "Go says that the web page is not understood (PVIDWriteRefusal in webui/writer.go); Python fails for want of a hidden field"
 
 	sdkWrites         = "it is what the SDK writes by itself"

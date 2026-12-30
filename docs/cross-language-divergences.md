@@ -53,27 +53,42 @@ them all on every model with the libraries.
 
 Python main (`d4e885d`) is ahead in these.
 
-1. **Creating and deleting VLANs on the GSM7252PS's web page** (Python #41, run
-   on a real switch). Go refuses both as unsupported over HTTP; SNMP and the
-   command line do them. The two rows are in `pendingInGo` in
-   `capabilities/matrix_parity_test.go`, the cases in `test/crosslang/known.go`.
-   Go's fake does not serve that page.
-2. **An NSDP reply must answer the request** (#46): Python checks its sequence
+1. **An NSDP reply must answer the request** (#46): Python checks its sequence
    number and lets requests from one port take turns. Go checks the switch's
    address and port and the kind of reply, not the number, so an answer that comes
    late, or overlapping calls to one switch, can be taken for the answer to
    another request.
-3. **Rebooting over the command line** (#38): Python says `y` only to the reboot
+2. **Rebooting over the command line** (#38): Python says `y` only to the reboot
    questions it knows, `n` to "save changes?", and succeeds only if the switch then
    hangs up. Go sends a `y` with the command, whatever is asked, and takes a
    timeout or a new prompt without a known refusal for success.
-4. **Rebooting over the web page** (#18; GS305EP and GS105PE): no reply was ever
+3. **Rebooting over the web page** (#18; GS305EP and GS105PE): no reply was ever
    captured, so Python always reports that the outcome is unknown. Go reports
    success unless the reply is the login page.
-5. **Logging in on a serial console** (#38): Python types the user name and
+4. **Logging in on a serial console** (#38): Python types the user name and
    password only at `User:` and `Password:`. Go types them at once.
 
 The tests do not compare reboots or the serial console.
+
+## Creating and deleting VLANs on the GSM7252PS's web page (December 2026)
+
+Ported from Python #41 (`webui/fastpath_vlan.go`). The requests are the same. Go
+differs in these.
+
+1. **A number or name that the page does not take** (VLAN 4094, a name with other
+   characters or over 32 long) is refused before anything is sent. Python reads the
+   page first and lets a plain `ValueError` out.
+2. **An error after the write** names only the VLANs and settings that are not as
+   they should be; Python prints the whole table twice. If the page cannot be read
+   back, Go returns the cause and says what is known of the write
+   (`errUnverified`, `errSentUnverified`), where Python raises a
+   WriteVerificationError.
+3. **60 seconds** is the limit for a whole request to this page; in Python for each
+   wait for data.
+4. **The reasons for refusing the other managed models** also name SNMP and the
+   command line.
+5. **No check for an unverified write.** Python's facades can hold back a write that
+   has not been run on a switch (`vlan_rows_verified`). No model needs that.
 
 ## Slice 02 (SNMP read core + virtual substrate)
 
@@ -541,11 +556,14 @@ what it cannot check. SNMP shows every change in both.
    protocol. That a real switch does so is an assumption. The PVIDs of all other
    ports stay, also where SNMP set one that is not the access or native VLAN;
    what a real M4300 does with such a PVID is unknown.
-5. **A new VLAN on an M4300 has the trunk ports that allow it** at once
+5. **A VLAN made on the GSM7252PS's web page** gets the untagged bit of all 52
+   ports and 64 LAGs, and no member, as measured, on both fakes. What SNMP and the
+   command line leave there was not looked at, so neither fake sets the bits then.
+6. **A new VLAN on an M4300 has the trunk ports that allow it** at once
    (`State.createVlan`). In Python each joins at the next write to that port. The
    measured rule is that a trunk carries the allowed VLANs that exist; that it
    joins at the moment of creation is an assumption.
-6. **The M4300-16X accepts writes of the Q-BRIDGE egress list**, as the real one
+7. **The M4300-16X accepts writes of the Q-BRIDGE egress list**, as the real one
    did with no port in access mode. Python's refuses them all, because it counts
    the CPU, LAG and VLAN interfaces as access ports.
 

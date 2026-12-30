@@ -140,7 +140,7 @@ func (s *Switch) SetVlanMembership(ctx context.Context, vlanID, port int, mode V
 // Plus models' web UI have no VLAN names and ignore name.
 //
 // SNMP, NSDP and the command line serve it, and so does the web UI of the
-// GS728TPP, GS305EP and GS105PE. On the GS728TPP the default backend, SNMP,
+// GS728TPP, GS305EP, GS105PE and GSM7252PS. On the GS728TPP the default backend, SNMP,
 // cannot create a VLAN; use [BackendHTTP].
 func (s *Switch) CreateVlan(ctx context.Context, vlanID int, name string, o Write) error {
 	return s.writeVia(ctx, o.Backend, func(w BackendWriter) error {

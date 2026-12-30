@@ -237,3 +237,23 @@ run against a real switch. Still open:
 - **Stacks, and a power supply that is off or faulty:** never captured.
 - **Budget pages:** none saved from the M4300-16X (nor its `show poe`), the
   GS728TPP or a GS305EP.
+
+## VLAN-1 (2026-12-30): creating and deleting VLANs on the GSM7252PS's web page
+
+Measured by the Python project (its #41). This library sends the same requests, but
+has not sent them to a real switch.
+
+- **The page** (`webui/testdata/http/gsm7252ps_vlan_configuration_live.html`) is
+  from 10.1.5.22. `gsm7252ps_vlan_submitted_forms.json` has what it sends when its
+  buttons are pressed in a browser with the switch's own scripts.
+- **The live run** was on 10.1.5.23 (firmware 10.0.0.53, 102 VLANs): VLAN 4001 was
+  created and deleted, twice. `gsm7252ps_vlan_live_write.json` has the requests and
+  the replies. The new VLAN was Static, had no member and every untagged bit. SNMP
+  showed no change to other VLANs, PVIDs, port state, descriptions and PoE state. One
+  write took 8 to 18 s.
+- **Not measured:** how the switch refuses, a blank name, deleting a VLAN that has
+  ports, deleting VLAN 1, and which VLAN goes if the table changes between the read
+  and the delete (the request names both the row and the number).
+- **Other models.** The gsm7228ps and both M4300s have such a page too, but it was
+  never saved, so the library refuses. It would take the HTML of the page while
+  logged in, and from the M4300-16X two scripts.

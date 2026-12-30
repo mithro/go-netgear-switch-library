@@ -282,16 +282,8 @@ func requireCSRF(spec *HTTPModelSpec, html string) (string, error) {
 	return token, nil
 }
 
-// requireCSRFDialect refuses a hash-scraping write on a dialect whose pages
-// carry no token, mirroring Python's _require_csrf_dialect. A CAPABILITY
-// refusal (wraps model.ErrUnsupportedCapability), not a surprise: the
-// writer is built on the Plus form, and MEASURED probes of gsm7252ps and
-// gs110emx found no <input name="hash"> anywhere in their write pages (see
-// DialectHasCSRFHash, endpoints.go). Saying so by type is what lets the
-// facade, the capability table (capabilities/support_http.go's
-// csrfHTTPWrites gate) and the caller agree -- and what stops a bare
-// "unexpected page" from reading like a transient fault. Called BEFORE any
-// CSRF-scraping write is attempted, so nothing is sent when it refuses.
+// requireCSRFDialect refuses op on a dialect whose pages carry no CSRF token, for a
+// write that needs one. Nothing has been sent then.
 func requireCSRFDialect(spec *HTTPModelSpec, modelKey, op string) error {
 	if !DialectHasCSRFHash(spec.HTMLDialect) {
 		return fmt.Errorf("model %q web UI carries no CSRF 'hash' token, which the HTTP %s writer requires: %w", modelKey, op, model.ErrUnsupportedCapability)
@@ -1363,8 +1355,17 @@ func (w *Writer) readFastpathMembership(ctx context.Context, vlan int, getPath, 
 	return page2, nil
 }
 
-// CreateVlan creates a VLAN. Supported by gs305ep, gs105pe and gs728tpp. name
-// is used by the gs728tpp only, since the others have no field for it.
+// CreateVlan creates a VLAN. Supported by gs305ep, gs105pe, gs728tpp and
+// gsm7252ps; for the others [VLANWriteRefusal] gives the reason. name is used by
+// the gs728tpp and gsm7252ps only, since the Plus models have no field for it.
+//
+// The gsm7252ps takes the numbers 1 to 4093 and names of up to 32 letters,
+// digits, dashes, spaces and underscores; anything else gives an error wrapping
+// [model.ErrHTTP], and a VLAN that exists already one wrapping
+// [model.ErrHTTPUnexpectedPage]. Nothing is changed in these cases. The Python
+// project confirmed creating and deleting a VLAN there (10.1.5.23, firmware
+// 10.0.0.53, 2026-12-30). One write took 8 to 18 seconds. Afterwards every VLAN on
+// the page is compared, so a change by someone else at that moment is an error too.
 func (w *Writer) CreateVlan(ctx context.Context, vlanID int, name string) error {
 	if err := model.CheckVLANID(vlanID, model.ErrHTTP); err != nil {
 		return err
@@ -1372,7 +1373,10 @@ func (w *Writer) CreateVlan(ctx context.Context, vlanID int, name string) error 
 	if isGoAheadDialect(w.spec) {
 		return w.goaheadCreateVlan(ctx, vlanID, name)
 	}
-	if err := requireCSRFDialect(w.spec, w.model.Key, "create_vlan"); err != nil {
+	if w.spec.VlanRowsPath != "" {
+		return w.xuiCreateVlan(ctx, vlanID, name)
+	}
+	if err := requireVLANWrite(w.spec, "create_vlan"); err != nil {
 		return err
 	}
 	_ = name
@@ -1409,10 +1413,15 @@ func (w *Writer) CreateVlan(ctx context.Context, vlanID int, name string) error 
 	return nil
 }
 
-// DeleteVlan deletes a VLAN. Supported by gs305ep, gs105pe and gs728tpp. force
-// has no effect, and protected ports in the VLAN are not checked. On the
-// gs305ep and gs105pe, deleting a VLAN that does not exist returns an error
-// wrapping [model.ErrHTTPUnexpectedPage].
+// DeleteVlan deletes a VLAN, on the models of [Writer.CreateVlan]. force has no
+// effect, and protected ports in the VLAN are not checked. On the gs305ep, gs105pe
+// and gsm7252ps, deleting a VLAN that does not exist returns an error wrapping
+// [model.ErrHTTPUnexpectedPage].
+//
+// The gsm7252ps deletes only VLANs of type Static, so not VLAN 1. Its request names
+// the VLAN by its place in the table as well as by its number. If the table changes
+// just before, another VLAN may be deleted; the error then names it. Deleting a VLAN
+// that has ports was not tried on a real switch.
 func (w *Writer) DeleteVlan(ctx context.Context, vlanID int, force bool) error {
 	_ = force
 	if err := model.CheckVLANID(vlanID, model.ErrHTTP); err != nil {
@@ -1421,7 +1430,10 @@ func (w *Writer) DeleteVlan(ctx context.Context, vlanID int, force bool) error {
 	if isGoAheadDialect(w.spec) {
 		return w.goaheadDeleteVlan(ctx, vlanID)
 	}
-	if err := requireCSRFDialect(w.spec, w.model.Key, "delete_vlan"); err != nil {
+	if w.spec.VlanRowsPath != "" {
+		return w.xuiDeleteVlan(ctx, vlanID)
+	}
+	if err := requireVLANWrite(w.spec, "delete_vlan"); err != nil {
 		return err
 	}
 	path, err := requirePath(w.model.Key, w.spec.VlanConfigPath, "VLAN config")

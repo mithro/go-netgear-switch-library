@@ -56,7 +56,8 @@ func (c countCLI) RunWriteMemory(context.Context, string, bool) (string, error) 
 func (c countCLI) Close() error                                                 { return nil }
 
 // Every operation that takes a VLAN id, on every model and backend, refuses one
-// outside 1-4094 before it sends anything, and lets 1 and 4094 through.
+// outside 1-4094 before it sends anything, and lets 1 and 4094 through. Only the
+// GSM7252PS's web page, which stops at 4093, refuses to create 4094 too.
 func TestVLANIDRangeOnEveryBackend(t *testing.T) {
 	ctx := context.Background()
 	kinds := map[model.Backend]error{
@@ -99,6 +100,12 @@ func TestVLANIDRangeOnEveryBackend(t *testing.T) {
 					}
 					err = op(sw, vlan)
 					refused := err != nil && strings.Contains(err.Error(), fmt.Sprintf("VLAN id must be 1-4094, got %d", vlan))
+					if m.Key == "gsm7252ps" && backend == model.BackendHTTP && name == "create" && vlan == 4094 {
+						if err == nil || !strings.Contains(err.Error(), "takes 1 to 4093") || !errors.Is(err, kind) || c.sent != 0 {
+							t.Errorf("%s: err = %v after %d requests, want it refused", what, err, c.sent)
+						}
+						continue
+					}
 					switch valid := vlan == 1 || vlan == 4094; {
 					case errors.Is(err, model.ErrUnsupportedCapability):
 						if c.sent != 0 && !strings.HasPrefix(name, "delete") { // delete reads the VLANs first

@@ -170,7 +170,8 @@
 //
 // # Limits and retries
 //
-// Each request has a limit of 15 seconds. A GET whose connection is dropped is
+// Each request has a limit of 15 seconds, and one to the page that creates and
+// deletes the VLANs of a gsm7252ps 60 seconds. A GET whose connection is dropped is
 // tried up to three times in all. A POST is never repeated, because a dropped
 // connection does not show whether the switch applied it.
 //
@@ -187,7 +188,7 @@
 // setting again before repeating the write.
 //
 // A VLAN ID outside 1 to 4094 gives an error wrapping [model.ErrHTTP], and
-// nothing is sent.
+// nothing is sent. So does creating VLAN 4094 on a gsm7252ps.
 //
 // Pages are checked before they are used for a write. A port that is not on the
 // page gives an error wrapping [model.ErrConfig], and a page for another VLAN, or
@@ -195,7 +196,9 @@
 // [model.ErrHTTPUnexpectedPage]. Nothing is changed in these cases.
 //
 // [Writer.SetPVID] is not supported on the four managed models, because the
-// request their pages send has not been captured.
+// request their pages send has not been captured. For the same reason
+// [Writer.CreateVlan] and [Writer.DeleteVlan] are supported on only one of the
+// four, the gsm7252ps.
 //
 // # Errors
 //
