@@ -671,6 +671,40 @@ func TestSetMgmtIPVerifiesGatewayNotJustAddress(t *testing.T) {
 	}
 }
 
+// TestSetMgmtIPRefusedWhenFieldsCannotBeReadBack uses what each switch was
+// measured to report: the M4300-16X publishes its address only in the
+// RFC 4293 table, with no netmask or gateway, and the GSM7252PS no gateway.
+// Verification could never pass, so nothing may be sent.
+func TestSetMgmtIPRefusedWhenFieldsCannotBeReadBack(t *testing.T) {
+	gsm := mgmtIPTables("10.1.5.22", "255.255.255.0", "")
+	delete(gsm, IPRouteDest)
+	delete(gsm, IPRouteNextHop)
+	for _, tt := range []struct {
+		model, field string
+		tables       map[string][]Row
+	}{
+		{"m4300-16x", "netmask", map[string][]Row{
+			IPAddressIfIndex: {NewIntRow(IPAddressIfIndex+".1.4.10.1.5.20", 898)},
+		}},
+		{"gsm7252ps", "gateway", gsm},
+	} {
+		t.Run(tt.model, func(t *testing.T) {
+			client := newScriptedWriteClient(tt.tables, nil)
+			w, err := NewWriter(client, mustModel(t, tt.model))
+			if err != nil {
+				t.Fatalf("NewWriter: %v", err)
+			}
+			err = w.SetMgmtIP(context.Background(), "10.9.9.9", "255.255.255.0", "10.9.9.1", true)
+			if !errors.Is(err, model.ErrUnsupportedCapability) || !strings.Contains(err.Error(), tt.field) {
+				t.Errorf("SetMgmtIP error = %v, want model.ErrUnsupportedCapability naming the %s", err, tt.field)
+			}
+			if len(client.sets) != 0 {
+				t.Errorf("sets = %+v, want none", client.sets)
+			}
+		})
+	}
+}
+
 func TestSetMgmtIPNoVendorModelReturnsUnsupportedCapability(t *testing.T) {
 	client := newScriptedWriteClient(mgmtIPTables("10.1.5.20", "255.255.255.0", "10.1.5.1"), nil)
 	w, err := NewWriter(client, mustModel(t, "gs728tpp")) // no SNMP vendor OID subtree
