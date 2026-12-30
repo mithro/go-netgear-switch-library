@@ -244,6 +244,30 @@ func TestPoECycleRestoreIsSentOnceMore(t *testing.T) {
 	}
 }
 
+// The restore's first read-back fails; there is time to send and read again.
+func TestPoECycleRestoreTriesAgainAfterAFailedReadBack(t *testing.T) {
+	for _, firstActs := range []bool{true, false} {
+		sess := &scripted{goAheadPoESession: &goAheadPoESession{newGoAheadPoEState(cyclePort, true, "2", true)}}
+		sess.onPost = func(_ context.Context, n int) (bool, error) {
+			if n == 2 {
+				return false, errInjected
+			}
+			return n != 3 || firstActs, nil
+		}
+		reads := 0
+		sess.onRead = func(context.Context) error {
+			if reads++; reads == 4 { // state, OFF read back, before the restore, after it
+				return errors.New("lost read")
+			}
+			return nil
+		}
+		err := mustNewWriter(t, sess, "gs728tpp").CyclePoE(context.Background(), cyclePort, false)
+		if !errors.Is(err, errInjected) || !strings.Contains(err.Error(), "PoE on port 17 is on, as before this call") || !sess.admin || sess.posts != 4 {
+			t.Errorf("first restore acts=%v: err = %v, on=%v after %d writes, want the port on after 4", firstActs, err, sess.admin, sess.posts)
+		}
+	}
+}
+
 // PoE read back as on after the cycle and was off again when a later read failed.
 func TestPoECycleRestoresAPortThatWentOffAgain(t *testing.T) {
 	sess := &scripted{goAheadPoESession: &goAheadPoESession{newGoAheadPoEState(cyclePort, true, "2", true)}}

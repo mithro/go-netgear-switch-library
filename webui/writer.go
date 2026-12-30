@@ -830,8 +830,8 @@ const (
 //
 // Unless the port was on and read back as on, the setting is sent again
 // whatever the port reads now: a request whose answer was lost may yet be acted
-// on. If the port then still reads as the wrong state, it is sent once more. All
-// of this has goaheadPoERestoreTimeout to finish.
+// on. If the port then still reads as the wrong state, or cannot be read, it is
+// sent and read once more. All of this has goaheadPoERestoreTimeout to finish.
 func (w *Writer) restoreGoAheadPoE(ctx context.Context, port int, wasOn bool, onWrite onWriteState, cause error) error {
 	if !wasOn && onWrite == onNotSent {
 		return addToError(cause, fmt.Sprintf("PoE on port %d was already off before this call and was not turned on", port))
@@ -856,10 +856,7 @@ func (w *Writer) restoreGoAheadPoE(ctx context.Context, port int, wasOn bool, on
 		}
 		var status *model.PoEStatus
 		status, readErr = w.poeStatus(ctx, port)
-		if readErr != nil {
-			break
-		}
-		if status.AdminEnabled == wasOn {
+		if readErr == nil && status.AdminEnabled == wasOn {
 			return addToError(cause, fmt.Sprintf("PoE on port %d is %s, as before this call", port, state))
 		}
 		send = true
