@@ -145,10 +145,11 @@ func checkVLANID(vlanID int) error {
 	return nil
 }
 
-// checkPort refuses a port this model does not have, before anything is sent.
+// checkPort refuses a port above the model's PortCount, before anything is
+// sent.
 func (w *Writer) checkPort(port int) error {
 	if port < 1 || port > w.model.PortCount {
-		return errNSDP("model %q has ports 1-%d, got port %d", w.model.Key, w.model.PortCount, port)
+		return errNSDP("port %d is outside 1-%d, the port range of model %q", port, w.model.PortCount, w.model.Key)
 	}
 	return nil
 }

@@ -111,7 +111,7 @@ type SwitchModel struct {
 	Key            string
 	DisplayName    string
 	Class          SwitchClass
-	PortCount      int
+	PortCount      int // an upper bound: the M4300-24X has 24 ports, not 28
 	PoEPortCount   int
 	Backends       []Backend
 	SNMPVendorBase string // "" means Python's None (no vendor OID family)
@@ -222,7 +222,7 @@ var models = []SwitchModel{
 		Key:               "m4300-24x",
 		DisplayName:       "M4300-24X (XSM4324CS)",
 		Class:             ClassFullyManaged,
-		PortCount:         28,
+		PortCount:         28, // nominal: the switch reports 24 ports, but Python has 28 too
 		PoEPortCount:      0,
 		Backends:          []Backend{BackendSNMP, BackendHTTP, BackendSSH, BackendTelnet},
 		SNMPVendorBase:    vendorBaseFullyManaged,

@@ -111,12 +111,13 @@ func checkVLANID(vlanID int) error {
 	return nil
 }
 
-// checkPort refuses a port this model does not have, before anything is sent.
-// That includes a LAG's interface number: the reader leaves LAGs out, so a
-// write to one could not be verified.
+// checkPort refuses a port above the model's PortCount, before anything is
+// sent. PortCount is an upper bound: the M4300-24X has 24 ports, but 25-28
+// pass. A LAG's interface number is refused too: the reader leaves LAGs out,
+// so a write to one could not be verified.
 func (w *Writer) checkPort(port int) error {
 	if port < 1 || port > w.model.PortCount {
-		return errSNMP("model %q has ports 1-%d, got port %d", w.model.Key, w.model.PortCount, port)
+		return errSNMP("port %d is outside 1-%d, the port range of model %q", port, w.model.PortCount, w.model.Key)
 	}
 	return nil
 }

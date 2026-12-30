@@ -214,9 +214,12 @@ Python main (`2b56b7d`) still behaves the other way in each of these.
 
 1. **VLAN ids and ports are checked before anything is sent**
    (`checkVLANID`/`checkPort` in `nsdp/writer.go` and `snmp/writer.go`): Go
-   refuses ids outside 1-4094 and ports the model does not have. A LAG's
-   interface number counts as one: `set_vlan_membership` in Python writes it,
-   but its verification skips LAGs, so it passes whatever happened. Python only
+   refuses ids outside 1-4094 and ports above the registry's port count. That
+   count is an upper bound: it is 28 for the M4300-24X, which has 24 ports, so
+   25-28 are not caught. A LAG's interface number is refused too.
+   `set_vlan_membership` in Python writes it. On the models written through
+   Q-BRIDGE its verification then skips LAGs, so it passes whatever happened;
+   on the M4300s the switchport check always fails. Python only
    fails when a number does not fit its NSDP field, so it still sends VLAN 0 or
    4095. NSDP port 0 is worse: `ports_to_bitmap`
    (`protocols/nsdp/parsers.py:108`) then sets the bitmap's last bit, a port

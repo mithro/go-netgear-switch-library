@@ -903,7 +903,7 @@ func TestWriter_RefusesOutOfRangeVLANAndPort(t *testing.T) {
 			"SetVlanMembership":  func(w *nsdp.Writer) error { return w.SetVlanMembership(ctx, 90, port, model.VlanExcluded, true) },
 			"SetPVID":            func(w *nsdp.Writer) error { return w.SetPVID(ctx, port, 90, true) },
 		} {
-			checkRefused(t, fmt.Sprintf("%s(port %d)", name, port), "has ports 1-10", op)
+			checkRefused(t, fmt.Sprintf("%s(port %d)", name, port), "outside 1-10", op)
 		}
 	}
 }
