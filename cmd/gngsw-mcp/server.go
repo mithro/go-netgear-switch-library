@@ -126,6 +126,10 @@ func readOptsForBackend(b *model.Backend) []netgearswitch.ReadOption {
 	return []netgearswitch.ReadOption{netgearswitch.WithReadBackend(*b)}
 }
 
+// newSwitch makes the Switch for a call. Tests replace it to reach a fake that no
+// tool argument can: one whose command line is on another port than a switch's.
+var newSwitch = resolve.Resolve
+
 // resolveSwitch builds the target *netgearswitch.Switch for sel, mirroring
 // server.py's `_resolve` exactly: `switch` (with `config`, falling back to
 // $NGSW_INVENTORY) wins when given, else both `host` and `model` are
@@ -161,7 +165,7 @@ func resolveSwitch(env EnvFunc, sel selectorFields) (*netgearswitch.Switch, erro
 		NSDPInterface: sel.NSDPInterface,
 		HTTPPassword:  sel.HTTPPassword,
 	}
-	return resolve.Resolve(p, resolve.WithEnv(env))
+	return newSwitch(p, resolve.WithEnv(env))
 }
 
 // writesEnabled reports whether the write tools should be registered,

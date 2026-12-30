@@ -736,22 +736,8 @@ func TestRemoveSyslogCollectorTool_AppliesAndRoundTrips(t *testing.T) {
 // TestWriteTool_UnsupportedOpReportsHonestly above already establishes for
 // set_flow_control.
 //
-// This package's resolveSwitch (server.go) cannot reach a live FASTPATH-CLI
-// virtual face at all, on ANY model: cmd/internal/resolve.Params (and the
-// inventory-path SwitchConfig behind it) carries no ssh_port/telnet_port
-// override, and virtual.TelnetFace/SSHFace always bind an EPHEMERAL port
-// with no way to pin it (unlike WithPort/WithHTTPPort for SNMP/NSDP/HTTP) --
-// confirmed by grep across resolve.go, inventory.go and virtual/server.go.
-// The root package's OWN CLI-capable tests (facade_cli_integration_test.go)
-// only reach a live CLI face by constructing the Switch DIRECTLY with
-// netgearswitch.WithSSHPort/WithTelnetPort, bypassing resolve.Resolve
-// entirely -- a construction path this package's tool handlers never take.
-// A genuine {"ok":true} round trip for add_syslog_collector is therefore
-// not reachable through this package's actual MCP tool surface today; this
-// is a pre-existing gap in cmd/internal/resolve (also affecting cmd/gngsw's
-// own --host/--model flag path, not something introduced by or in scope
-// for this test-coverage change), not a defect in add_syslog_collector's
-// own wiring, which this test DOES prove executes correctly end-to-end.
+// TestWriteTools_ArgumentsReachTheSwitch has the call that works, over a
+// command line.
 func TestAddSyslogCollectorTool_UnsupportedOverDefaultBackend(t *testing.T) {
 	vsw := startVirtualSwitch(t, "gsm7252ps")
 	srv := BuildServer(writeEnabledEnv(nil))
