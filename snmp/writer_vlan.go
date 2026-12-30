@@ -406,6 +406,27 @@ func (w *Writer) DeleteVlan(ctx context.Context, vlanID int, force bool) error {
 	return nil
 }
 
+// MgmtIPWriteRefusal says why SetMgmtIP cannot work on m, or "" if it can.
+// unverified marks a model that merely lacks a capture. The capability table
+// and the writer share it so that they cannot drift apart.
+func MgmtIPWriteRefusal(m *model.SwitchModel) (reason string, unverified bool) {
+	switch {
+	case !HasVendorOids(m):
+		return fmt.Sprintf("model %q registers no Netgear vendor OID subtree, and the "+
+			"management-IP write columns are vendor-only", m.Key), false
+	case m.SNMPReportsMgmtIP:
+		return "", false
+	case !m.Verified:
+		return fmt.Sprintf("model %q: no capture shows that this model's SNMP agent reports its "+
+			"management address, netmask and gateway, so the write could not be verified "+
+			"(UNVERIFIED-pending-capture)", m.Key), true
+	default:
+		return fmt.Sprintf("model %q: this model's SNMP agent does not report all of its management "+
+			"address, netmask and gateway, so the write could not be verified; use another "+
+			"backend", m.Key), false
+	}
+}
+
 // SetMgmtIP sets the switch's own management IP (address/netmask/gateway)
 // and verifies all three fields read back correctly, naming whichever
 // diverged. Ported from Python's SnmpWriter.set_mgmt_ip -- see D-WR §2.13,
@@ -417,27 +438,24 @@ func (w *Writer) DeleteVlan(ctx context.Context, vlanID int, force bool) error {
 // from the Python source), since a bad mgmt-IP write can strand the ENTIRE
 // switch, not just one port. This check runs BEFORE resolving vendor OIDs,
 // so a no-vendor-subtree model (e.g. gs728tpp) with force=false still gets
-// the force-gate message, not ErrUnsupportedCapability. Only once force is
-// true does GetVendorOids run, propagating its
-// model.ErrUnsupportedCapability uncaught for a no-vendor-subtree model.
+// the force-gate message, not ErrUnsupportedCapability.
 // One SetMany, three "a" (IpAddress) varbinds against the UNVERIFIED vendor
 // mgmt-write OIDs. DHCP-mode switching is intentionally NOT offered here
 // (even its read OID is unverified). Verifies address, netmask, then
 // gateway independently, in that order, raising on the first field that
 // diverges.
 //
-// It is refused, with nothing sent, on a switch whose agent does not report
-// all three fields, because the write could never be verified. Measured by
-// comparing SNMP reads with each switch's own CLI (testdata captures): the
-// M4300-16X reports no netmask, and the M4300-16X, GSM7252PS and S3300-52X
-// (gsm7228ps) report no gateway although each has one. The M4300-24X reports
-// all three.
+// A model that cannot verify the write is refused before any I/O; see
+// MgmtIPWriteRefusal.
 func (w *Writer) SetMgmtIP(ctx context.Context, address, netmask, gateway string, force bool) error {
 	if !force {
 		return fmt.Errorf(
 			"set_mgmt_ip can strand the switch and uses UNVERIFIED OIDs; pass force=True to proceed: %w",
 			model.ErrProtectedPort,
 		)
+	}
+	if reason, _ := MgmtIPWriteRefusal(w.model); reason != "" {
+		return fmt.Errorf("%s: %w", reason, model.ErrUnsupportedCapability)
 	}
 	vo, err := GetVendorOids(w.model)
 	if err != nil {
@@ -446,17 +464,6 @@ func (w *Writer) SetMgmtIP(ctx context.Context, address, netmask, gateway string
 	before, err := w.reader.GetMgmtIP(ctx)
 	if err != nil {
 		return err
-	}
-	for _, f := range []struct {
-		name string
-		got  *string
-	}{{"address", before.Address}, {"netmask", before.Netmask}, {"gateway", before.Gateway}} {
-		if f.got == nil {
-			return fmt.Errorf(
-				"model %q: this switch does not report its management %s over SNMP, so the write could not be verified; nothing was sent, use another backend: %w",
-				w.model.Key, f.name, model.ErrUnsupportedCapability,
-			)
-		}
 	}
 	addrVb, err := NewSetVarbind(vo.MgmtWriteAddrUnverified, address, "a")
 	if err != nil {

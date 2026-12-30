@@ -57,6 +57,20 @@ func loadPythonMatrixFixture(t *testing.T) []pythonMatrixRow {
 	return rows
 }
 
+type matrixKey struct{ modelKey, backend, operation string }
+
+// deliberateDifferences are the verdicts where Go differs from Python on
+// purpose, with Go's value. Python says "supported" for each, but its write
+// cannot be verified; see "SNMP and NSDP writes" in
+// docs/cross-language-divergences.md.
+var deliberateDifferences = map[matrixKey]Support{
+	{"m4300-16x", "snmp", "set_mgmt_ip"}: SupportUnsupported,
+	{"gsm7252ps", "snmp", "set_mgmt_ip"}: SupportUnsupported,
+	{"gsm7228ps", "snmp", "set_mgmt_ip"}: SupportUnsupported,
+	{"m7300", "snmp", "set_mgmt_ip"}:     SupportUnverified,
+	{"xs748t", "snmp", "set_mgmt_ip"}:    SupportUnverified,
+}
+
 func TestGoMatrixMatchesPinnedPythonMatrix(t *testing.T) {
 	pythonRows := loadPythonMatrixFixture(t)
 
@@ -72,15 +86,14 @@ func TestGoMatrixMatchesPinnedPythonMatrix(t *testing.T) {
 			len(goCaps), len(pythonRows))
 	}
 
-	type key struct{ modelKey, backend, operation string }
-	byKey := make(map[key]pythonMatrixRow, len(pythonRows))
+	byKey := make(map[matrixKey]pythonMatrixRow, len(pythonRows))
 	for _, r := range pythonRows {
-		byKey[key{r.ModelKey, r.Backend, r.Operation}] = r
+		byKey[matrixKey{r.ModelKey, r.Backend, r.Operation}] = r
 	}
 
-	seen := make(map[key]bool, len(goCaps))
+	seen := make(map[matrixKey]bool, len(goCaps))
 	for _, c := range goCaps {
-		k := key{c.ModelKey, string(c.Backend), c.Operation.Name}
+		k := matrixKey{c.ModelKey, string(c.Backend), c.Operation.Name}
 		want, ok := byKey[k]
 		if !ok {
 			t.Errorf("Go Matrix() has row %s/%s/%s with no counterpart in the pinned Python fixture",
@@ -88,6 +101,12 @@ func TestGoMatrixMatchesPinnedPythonMatrix(t *testing.T) {
 			continue
 		}
 		seen[k] = true
+		if goSupport, ok := deliberateDifferences[k]; ok {
+			if want.Support != string(SupportSupported) {
+				t.Errorf("%v: Python no longer says supported, so remove it from deliberateDifferences", k)
+			}
+			want.Support, want.ReasonNonEmpty = string(goSupport), true
+		}
 		if string(c.Support) != want.Support {
 			t.Errorf("%s/%s/%s: Go Support = %q, pinned Python Support = %q",
 				c.ModelKey, c.Backend, c.Operation.Name, c.Support, want.Support)

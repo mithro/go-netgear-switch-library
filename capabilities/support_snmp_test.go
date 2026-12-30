@@ -36,19 +36,27 @@ func TestSNMPSupportNoPSE(t *testing.T) {
 	}
 }
 
-func TestSNMPSupportSetMgmtIPNoVendorOIDs(t *testing.T) {
-	// gs728tpp: SNMP model with SNMPVendorBase == "" (no 4526 subtree).
-	m := mustModelSnmp(t, "gs728tpp")
+func TestSNMPSupportSetMgmtIP(t *testing.T) {
 	op, err := OperationByName("set_mgmt_ip")
 	if err != nil {
 		t.Fatalf("OperationByName(set_mgmt_ip): %v", err)
 	}
-	support, reason := snmpSupport(m, op)
-	if support != SupportUnsupported {
-		t.Errorf("snmpSupport(gs728tpp, set_mgmt_ip) = %v, want SupportUnsupported", support)
-	}
-	if reason == "" {
-		t.Error("snmpSupport(gs728tpp, set_mgmt_ip) reason is empty")
+	for key, want := range map[string]Support{
+		"m4300-24x": SupportSupported,
+		"m4300-16x": SupportUnsupported, // reports no netmask or gateway
+		"gsm7252ps": SupportUnsupported, // reports no gateway
+		"gsm7228ps": SupportUnsupported, // reports no gateway
+		"gs728tpp":  SupportUnsupported, // no vendor OIDs
+		"m7300":     SupportUnverified,  // never captured
+		"xs748t":    SupportUnverified,  // never captured
+	} {
+		support, reason := snmpSupport(mustModelSnmp(t, key), op)
+		if support != want {
+			t.Errorf("snmpSupport(%s, set_mgmt_ip) = %v, want %v", key, support, want)
+		}
+		if (reason == "") != (want == SupportSupported) {
+			t.Errorf("snmpSupport(%s, set_mgmt_ip) reason = %q", key, reason)
+		}
 	}
 }
 

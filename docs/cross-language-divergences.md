@@ -230,10 +230,16 @@ Python main (`2b56b7d`) still behaves the other way in each of these.
    (`snmp_write.py:446` and `:1082`). Go also refuses to cycle a port that has
    no PoE status.
 3. **`SetMgmtIP` over SNMP is refused when it could not be verified**
-   (`snmp/writer_vlan.go`): the M4300-16X does not report its netmask, and the
+   (`MgmtIPWriteRefusal` in `snmp/writer_vlan.go`, from the registry's
+   `SNMPReportsMgmtIP`): the M4300-16X does not report its netmask, and the
    M4300-16X, GSM7252PS and S3300-52X do not report their gateway. Python
    sends the write and then always fails verification (`snmp_write.py:1008`
-   and `:1527`).
+   and `:1527`). The capability tables differ to match: Go says unsupported for
+   these three and unverified for the never captured M7300 and XS748T, where
+   Python says supported (`deliberateDifferences` in
+   `capabilities/matrix_parity_test.go`). Python's fakes still serve the
+   missing fields (`_KNOWN_MGMT_IP_DIVERGENCE` in
+   `crosstest/python/cc3_read_diff.py`).
 4. **A cancelled context ends a pending NSDP request** (`nsdp/client.go`
    realTransceive). Python's async client does this through asyncio; its sync
    client has nothing to cancel with.
