@@ -303,6 +303,20 @@ manufactures fields no reader consumes.
   11. SNMP: `show snmp-server` on an M4300, and whether SNMP stops once every community
       is deleted.
 
+## PRESENTED-1 (open): the HTTPS certificate and the SSH host key
+
+`gngsw https-certificate` and `gngsw ssh-host-key` were never run against a switch.
+Both only connect and hang up. To record from each model: the output of both, the
+result of `https-certificate` with HTTPS off, and whether a GSM7252PS or S3300 can
+speak TLS 1.0 or only SSL 3, which this library does not have. Known so far:
+
+- The web pages of the GSM7252PS and S3300 offer SSL 3 and TLS 1; that of the
+  M4300-24X offers TLS 1.0 to 1.2. For the M4300-16X and GS728TPP it is assumed that
+  they speak 1.0 to 1.2.
+- HTTPS is on port 443 of the GSM7252PS and M4300-24X, measured, and on that of the
+  S3300 and GS728TPP according to their manuals. The M4300-16X has it on 49152.
+- That a switch makes a certificate with 1024 bits for itself is from the manuals.
+
 ## POE-1 (2026-12-30): what is not known about PoE
 The fields come from saved pages, command output and SNMP walks; no code here has
 run against a real switch. Still open:

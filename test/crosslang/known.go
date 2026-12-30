@@ -24,6 +24,14 @@ var pendingWrites = map[string]string{
 	"set_service": "none: Python deliberately has no service writes",
 }
 
+// goOnlyReads are the read tools that only Go has. They use no backend, so the
+// capability table, which the read tests go through, does not have them. Once
+// Python has one, TestMCPTools fails until the entry is removed.
+var goOnlyReads = map[string]string{
+	"get_https_certificate": "none: Python does not look at certificates",
+	"get_ssh_host_key":      "none: Python does not show host keys",
+}
+
 // sharedWrites are the write operations that both libraries have.
 func sharedWrites() []capabilities.Operation {
 	return slices.DeleteFunc(slices.Clone(capabilities.WriteOperations), func(op capabilities.Operation) bool {
