@@ -4,10 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/gosnmp/gosnmp"
 
 	"github.com/mithro/go-netgear-switch-library/model"
 	"github.com/mithro/go-netgear-switch-library/snmp"
@@ -324,5 +327,82 @@ func TestRestoreUndoesASaveRequest(t *testing.T) {
 	clock.at(time.Minute)
 	if got := st.SaveConfig.StatusNow(); got != model.SaveComplete || st.SaveConfig.Requests != 0 || !st.SaveConfig.Unsaved() {
 		t.Errorf("after Restore: status %s, %+v; want no save", got, st.SaveConfig)
+	}
+}
+
+// dropFirstSetAnswer relays UDP to target and loses the first answer to a SET.
+func dropFirstSetAnswer(t *testing.T, target string) string {
+	t.Helper()
+	front, err := net.ListenPacket("udp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	t.Cleanup(func() { _ = front.Close(); <-done })
+	go func() {
+		defer close(done)
+		dropped := false
+		buf := make([]byte, 65536)
+		for {
+			n, from, err := front.ReadFrom(buf)
+			if err != nil {
+				return
+			}
+			pkt, err := gosnmp.Default.SnmpDecodePacket(buf[:n])
+			if err != nil {
+				t.Errorf("relay: %v", err)
+				return
+			}
+			answer, err := askOnce(target, buf[:n])
+			if err != nil {
+				t.Errorf("relay: %v", err)
+				return
+			}
+			if pkt.PDUType == gosnmp.SetRequest && !dropped {
+				dropped = true
+				continue
+			}
+			_, _ = front.WriteTo(answer, from)
+		}
+	}()
+	return front.LocalAddr().String()
+}
+
+func askOnce(target string, request []byte) ([]byte, error) {
+	back, err := net.Dial("udp", target)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = back.Close() }()
+	if err := back.SetDeadline(time.Now().Add(5 * time.Second)); err != nil {
+		return nil, err
+	}
+	if _, err := back.Write(request); err != nil {
+		return nil, err
+	}
+	buf := make([]byte, 65536)
+	n, err := back.Read(buf)
+	return buf[:n], err
+}
+
+// If the answer to the SET is lost, the client's retry makes the switch save a
+// second time. The result describes that second save.
+func TestSaveConfigLostAnswerSavesTwice(t *testing.T) {
+	vsw, _, _ := startSaveFake(t, "gsm7252ps", shortSave)
+	m, err := model.GetModel("gsm7252ps")
+	if err != nil {
+		t.Fatal(err)
+	}
+	relay := dropFirstSetAnswer(t, fmt.Sprintf("%s:%d", vsw.Host, vsw.SnmpPort))
+	w, err := snmp.NewWriter(snmp.NewGoSNMPClient(relay, "public", snmp.WithTimeout(time.Second)), m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := w.SaveConfig(context.Background(), quickSave(), false)
+	if err != nil || !got.Confirmed {
+		t.Errorf("%+v, %v; want confirmed", got, err)
+	}
+	if sim, unsaved := saveSim(vsw); sim.Requests != 2 || unsaved {
+		t.Errorf("%d save requests, unsaved %v; want 2 and saved", sim.Requests, unsaved)
 	}
 }

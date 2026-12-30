@@ -95,11 +95,13 @@ type SaveConfigTimeouts struct {
 	// Timeout is how long the status may stay short of complete after the
 	// request. It is checked after each read, so a slow answer can exceed it.
 	Timeout time.Duration
-	// PollInterval is the pause between reads once FastWindow has passed.
+	// PollInterval is the least time from the start of one status read to the
+	// start of the next, once FastWindow has passed.
 	PollInterval time.Duration
-	// FastInterval is the pause between reads during the first FastWindow. The
-	// S3300 showed savingInProcess for only about half a second, which a pause
-	// of one second would often step over.
+	// FastInterval is the same for the first FastWindow and for the read
+	// before the request. It must be shorter than the time savingInProcess
+	// lasts, or that state can be stepped over: the S3300 showed it from 0.142 s
+	// to 0.572 s after the SET at least, so for 0.43 s or more.
 	FastInterval time.Duration
 	FastWindow   time.Duration
 	// Settle is used only if the status was already complete before the
@@ -108,18 +110,20 @@ type SaveConfigTimeouts struct {
 	Settle time.Duration
 }
 
-// DefaultSaveConfigTimeouts returns the deadlines the Python library uses.
+// DefaultSaveConfigTimeouts returns the Python library's deadlines, except that
+// FastInterval limits reads to 4 a second. Python pauses 0.05 s after each read,
+// which came to about 4 a second because each of its reads took about 0.2 s.
 func DefaultSaveConfigTimeouts() SaveConfigTimeouts {
 	return SaveConfigTimeouts{
 		Timeout:      60 * time.Second,
 		PollInterval: time.Second,
-		FastInterval: 50 * time.Millisecond,
+		FastInterval: 250 * time.Millisecond,
 		FastWindow:   10 * time.Second,
 		Settle:       3 * time.Second,
 	}
 }
 
-// intervalAfter is the pause before the next read, elapsed after the request.
+// intervalAfter is the least time between read starts, elapsed after the request.
 func (t SaveConfigTimeouts) intervalAfter(elapsed time.Duration) time.Duration {
 	if elapsed < t.FastWindow {
 		return t.FastInterval
@@ -198,8 +202,11 @@ func (w *Writer) saveConfigStatus(ctx context.Context, oid string) (model.SaveCo
 }
 
 // SaveConfig saves the running configuration to non-volatile memory. It sends
-// exactly one SET, agentSaveConfig.0 to enable(1), and then reads
+// one SET request, agentSaveConfig.0 to enable(1), and then reads
 // agentSaveConfigStatus.0 until the switch says the save is complete.
+//
+// GoSNMPClient sends a SET again if no answer comes in time (10 s and one retry
+// by default). If only the answer was lost, the switch gets the request twice.
 //
 // It has not been verified on hardware; see SaveConfigOids. See
 // model.SaveConfigResult for what the result proves.
@@ -221,6 +228,7 @@ func (w *Writer) SaveConfig(ctx context.Context, timeouts SaveConfigTimeouts, _ 
 	if err != nil {
 		return none, err
 	}
+	readStart := w.clock()
 	before, err := w.saveConfigStatus(ctx, oids.Status)
 	if err != nil {
 		return none, err
@@ -250,17 +258,21 @@ func (w *Writer) SaveConfig(ctx context.Context, timeouts SaveConfigTimeouts, _ 
 			"Whether the configuration was saved is unknown: %w", w.model.Key, oids.Status, err)
 	}
 	for {
+		now := w.clock()
+		next := readStart.Add(timeouts.intervalAfter(now.Sub(watch.started)))
+		if pause := next.Sub(now); pause > 0 {
+			if err := w.sleep(ctx, pause); err != nil {
+				return none, unknown(err)
+			}
+		}
+		readStart = w.clock()
 		status, err := w.saveConfigStatus(ctx, oids.Status)
 		if err != nil {
 			return none, unknown(err)
 		}
-		now := w.clock()
-		result, done, err := watch.observe(status, now)
+		result, done, err := watch.observe(status, w.clock())
 		if err != nil || done {
 			return result, err
-		}
-		if err := w.sleep(ctx, timeouts.intervalAfter(now.Sub(watch.started))); err != nil {
-			return none, unknown(err)
 		}
 	}
 }

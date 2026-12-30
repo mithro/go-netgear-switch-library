@@ -37,15 +37,14 @@ var scriptTimeouts = SaveConfigTimeouts{
 // saveScript is a switch that answers successive status reads from a list; the
 // last answer repeats. An answer is a status, an int, a Row or an error.
 type saveScript struct {
-	t         *testing.T
-	answers   []any
-	setErr    error
-	sets      []SetVarbind
-	gets      [][]string
-	afterSet  int
-	now       time.Time
-	sleepErr  error
-	sleepLogs []time.Duration
+	t        *testing.T
+	answers  []any
+	setErr   error
+	sets     []SetVarbind
+	gets     [][]string
+	afterSet int
+	now      time.Time
+	sleepErr error
 }
 
 func (s *saveScript) Get(_ context.Context, oids []string) ([]Row, error) {
@@ -89,10 +88,7 @@ func (s *saveScript) run(modelKey string, timeouts SaveConfigTimeouts) (model.Sa
 	s.t.Helper()
 	w := saveWriter(s.t, s, modelKey,
 		func() time.Time { s.now = s.now.Add(500 * time.Millisecond); return s.now },
-		func(_ context.Context, d time.Duration) error {
-			s.sleepLogs = append(s.sleepLogs, d)
-			return s.sleepErr
-		})
+		func(context.Context, time.Duration) error { return s.sleepErr })
 	return w.SaveConfig(context.Background(), timeouts, false)
 }
 
@@ -337,7 +333,9 @@ func TestSaveConfigUnreadableStatus(t *testing.T) {
 func TestSaveConfigCancelledWhileWaitingSaysTheRequestWasSent(t *testing.T) {
 	s := script(t, stC, stS)
 	s.sleepErr = context.Canceled
-	_, err := s.run("gsm7252ps", scriptTimeouts)
+	timeouts := scriptTimeouts
+	timeouts.FastInterval = time.Minute // longer than the script's clock steps
+	_, err := s.run("gsm7252ps", timeouts)
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("error = %v, want context.Canceled", err)
 	}
@@ -396,11 +394,11 @@ type saveTrace struct {
 	readCost time.Duration
 	now      time.Time
 	setAt    time.Time
-	reads    int
+	starts   []time.Time // of the status reads
 }
 
 func (s *saveTrace) Get(_ context.Context, oids []string) ([]Row, error) {
-	s.reads++
+	s.starts = append(s.starts, s.now)
 	status := stC
 	if !s.setAt.IsZero() {
 		if at := s.now.Add(s.readCost / 2).Sub(s.setAt); at >= s.from && at < s.to {
@@ -449,8 +447,9 @@ func TestSaveConfigConfirmsTheRealSequences(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if !got.Confirmed || !slices.Equal(got.StatusesAfter, []model.SaveConfigStatus{stC, stS, stC}) {
-				t.Errorf("%s with %s reads: %+v, want confirmed after 3, 2, 3", key, cost, got)
+			n := len(got.StatusesAfter)
+			if !got.Confirmed || n < 2 || !slices.Equal(got.StatusesAfter[n-2:], []model.SaveConfigStatus{stS, stC}) {
+				t.Errorf("%s with %s reads: %+v, want confirmed and ending 2, 3", key, cost, got)
 			}
 		}
 	}
@@ -467,30 +466,49 @@ func TestSaveConfigNeedsTheFastPhaseForTheS3300(t *testing.T) {
 	}
 }
 
-func TestSaveConfigPollsFastThenSlowly(t *testing.T) {
-	timeouts := DefaultSaveConfigTimeouts()
+func TestSaveConfigDefaultTimeouts(t *testing.T) {
 	want := SaveConfigTimeouts{Timeout: time.Minute, PollInterval: time.Second,
-		FastInterval: 50 * time.Millisecond, FastWindow: 10 * time.Second, Settle: 3 * time.Second}
-	if timeouts != want {
-		t.Errorf("defaults %+v, want Python's %+v", timeouts, want)
+		FastInterval: 250 * time.Millisecond, FastWindow: 10 * time.Second, Settle: 3 * time.Second}
+	if got := DefaultSaveConfigTimeouts(); got != want {
+		t.Errorf("defaults %+v, want %+v", got, want)
 	}
-	for elapsed, want := range map[time.Duration]time.Duration{
-		0: timeouts.FastInterval, timeouts.FastWindow - 1: timeouts.FastInterval, timeouts.FastWindow: timeouts.PollInterval,
-	} {
-		if got := timeouts.intervalAfter(elapsed); got != want {
-			t.Errorf("pause after %s = %s, want %s", elapsed, got, want)
+}
+
+// Status reads start at most 4 times a second, then once a second, however fast
+// the switch answers. The read before the request counts too.
+func TestSaveConfigReadRate(t *testing.T) {
+	timeouts := DefaultSaveConfigTimeouts()
+	timeouts.Timeout = 30 * time.Second
+	for _, cost := range []time.Duration{0, time.Millisecond, 5 * time.Millisecond, netSnmpRead, 400 * time.Millisecond} {
+		s := &saveTrace{to: time.Hour, readCost: cost} // a save that never ends
+		if _, err := s.run(t, "gsm7252ps", timeouts); err == nil {
+			t.Fatal("a save that never ends was not an error")
+		}
+		for i := 1; i < len(s.starts); i++ {
+			// The pause is chosen when the read before it has ended.
+			least := 250 * time.Millisecond
+			if s.starts[i-1].Add(cost).Sub(s.setAt) >= timeouts.FastWindow {
+				least = time.Second
+			}
+			gap := s.starts[i].Sub(s.starts[i-1])
+			if gap < least || gap > max(least, cost+10*time.Millisecond) {
+				t.Errorf("%s reads: read %d started %s after the one before, want %s", cost, i, gap, least)
+			}
 		}
 	}
+}
 
-	// A save that never ends is read a bounded number of times.
-	timeouts.Timeout = 30 * time.Second
-	s := &saveTrace{to: time.Hour, readCost: netSnmpRead}
-	if _, err := s.run(t, "gsm7252ps", timeouts); err == nil {
-		t.Fatal("a save that never ends was not an error")
-	}
-	limit := timeouts.FastWindow/(netSnmpRead+timeouts.FastInterval) +
-		(timeouts.Timeout-timeouts.FastWindow)/(netSnmpRead+timeouts.PollInterval) + 4
-	if s.reads > int(limit) {
-		t.Errorf("%d reads, want at most %d", s.reads, limit)
+// The S3300 showed savingInProcess for at least 0.43 s (reads at 0.142 s and
+// 0.572 s). Wherever that falls between two reads, one must see it.
+func TestSaveConfigSeesTheShortestWindowAtAnyOffset(t *testing.T) {
+	const shortest = 430 * time.Millisecond
+	for _, cost := range []time.Duration{time.Millisecond, 5 * time.Millisecond, netSnmpRead} {
+		for from := time.Duration(0); from <= time.Second; from += time.Millisecond {
+			s := &saveTrace{from: from, to: from + shortest, readCost: cost}
+			got, err := s.run(t, "gsm7228ps", DefaultSaveConfigTimeouts())
+			if err != nil || !got.Confirmed {
+				t.Fatalf("in process from %s, %s reads: %+v, %v; want confirmed", from, cost, got, err)
+			}
+		}
 	}
 }

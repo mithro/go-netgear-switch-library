@@ -243,3 +243,18 @@ Python main (`2b56b7d`) still behaves the other way in each of these.
 4. **A cancelled context ends a pending NSDP request** (`nsdp/client.go`
    realTransceive). Python's async client does this through asyncio; its sync
    client has nothing to cancel with.
+
+## Saving the configuration (December 2026)
+
+Compared with Python PR #35, which is not in Python main yet.
+
+1. **Status reads are paced from start to start** (`snmp/saveconfig.go`): at
+   most 4 a second for the first 10 s, then 1 a second, counting the read before
+   the request. Python pauses 0.05 s after each read. That came to about 4 a
+   second on real hardware only because each of its reads took about 0.2 s; a Go
+   read takes milliseconds, so the same pause would give about 20 a second. The
+   S3300 showed `savingInProcess` for at least 0.43 s, so a read every 0.25 s
+   sees it at least once. `FastInterval` and `PollInterval` therefore mean the
+   time between read starts, not a pause. The first read after the request also
+   comes later than Python's, so the result often lists 2, 3 where Python's
+   lists 3, 2, 3.
