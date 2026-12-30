@@ -729,9 +729,9 @@ connections by default. To have the same, Python would need:
 - an MCP tool that takes only the name of a switch in the server's own inventory, so
   that a client cannot use it to scan ports.
 
-That the GSM7252PS and S3300 speak TLS 1.0 at most, and the M4300-24X 1.0 to 1.2, is
-from what their web pages offer; for the M4300-16X and GS728TPP it is assumed. Neither
-new function was run against a switch.
+That the GSM7252PS speaks TLS 1.0 at most, and the M4300-24X only 1.2, is from their web
+pages; for the S3300, M4300-16X and GS728TPP the versions are assumed. Neither new
+function was run against a switch.
 
 ## PoE configuration and power budget (December 2026)
 

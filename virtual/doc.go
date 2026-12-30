@@ -62,8 +62,8 @@
 // The certificate is self-signed and made when a client first connects.
 // WithHTTPSCertificate replaces it. An uploaded certificate is kept in
 // State.UploadedCert but not presented. The versions of TLS are those of the model
-// as far as known; see WithTLSVersions. SSL 3, which gsm7252ps and gsm7228ps also
-// have, is missing.
+// as far as known; see WithTLSVersions. SSL 3, which gsm7252ps also has, is
+// missing.
 //
 // # Credentials
 //

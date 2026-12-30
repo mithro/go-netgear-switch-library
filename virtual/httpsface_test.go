@@ -67,3 +67,26 @@ func TestHTTPSFaceServesTheWebPages(t *testing.T) {
 		t.Errorf("HTTPSPort = %d after Stop", vsw.HTTPSPort)
 	}
 }
+
+// The web page of the M4300-24X shows "TLS Version 1.2" and offers no other.
+func TestM4300SpeaksNothingOlderThanTLS12(t *testing.T) {
+	vsw, err := NewVirtualSwitch("m4300-24x")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := vsw.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = vsw.Stop() }()
+	for version, want := range map[uint16]bool{tls.VersionTLS10: false, tls.VersionTLS11: false, tls.VersionTLS12: true} {
+		conn, err := tls.Dial("tcp", fmt.Sprintf("%s:%d", vsw.Host, vsw.HTTPSPort), &tls.Config{
+			InsecureSkipVerify: true, MinVersion: version, MaxVersion: version, //nolint:gosec // on purpose
+		})
+		if (err == nil) != want {
+			t.Errorf("%s: %v, want an answer: %v", tls.VersionName(version), err, want)
+		}
+		if err == nil {
+			_ = conn.Close()
+		}
+	}
+}

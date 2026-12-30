@@ -310,9 +310,10 @@ Both only connect and hang up. To record from each model: the output of both, th
 result of `https-certificate` with HTTPS off, and whether a GSM7252PS or S3300 can
 speak TLS 1.0 or only SSL 3, which this library does not have. Known so far:
 
-- The web pages of the GSM7252PS and S3300 offer SSL 3 and TLS 1; that of the
-  M4300-24X offers TLS 1.0 to 1.2. For the M4300-16X and GS728TPP it is assumed that
-  they speak 1.0 to 1.2.
+- The web page of the GSM7252PS offers SSL 3 and TLS 1; that of the M4300-24X shows a
+  fixed "TLS Version 1.2". No such page of the others was captured. ASSUMED: the S3300
+  is like the GSM7252PS, the M4300-16X like the M4300-24X, and the GS728TPP speaks 1.0
+  to 1.2.
 - HTTPS is on port 443 of the GSM7252PS and M4300-24X, measured, and on that of the
   S3300 and GS728TPP according to their manuals. The M4300-16X has it on 49152.
 - That a switch makes a certificate with 1024 bits for itself is from the manuals.
