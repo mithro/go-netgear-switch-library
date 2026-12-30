@@ -41,6 +41,7 @@ import (
 	"strings"
 
 	"github.com/mithro/go-netgear-switch-library/internal/adminmode"
+	"github.com/mithro/go-netgear-switch-library/internal/lldp"
 	"github.com/mithro/go-netgear-switch-library/model"
 )
 
@@ -72,6 +73,29 @@ func ParseXERows(htmlStr string) []map[string]string {
 		out = append(out, rows[inst])
 	}
 	return out
+}
+
+// xeTableRows is ParseXERows for a page with texts that somebody else chose. The
+// GSM7252PS may not escape a quote, and then a text can add cells of its own. A cell is
+// called 1.<row>.<rows>, and every captured page has each row and each cell once, so
+// that anything else is an error.
+func xeTableRows(page, htmlStr string) ([]map[string]string, error) {
+	seen := make(map[string]bool)
+	for _, m := range xeCellRE.FindAllStringSubmatch(htmlStr, -1) {
+		cell := m[1] + ".v_" + m[2]
+		if seen[cell] {
+			return nil, errUnexpectedPage("%s: the cell %s is there twice; a text on the page may have added one", page, cell)
+		}
+		seen[cell] = true
+		seen[m[1]] = true
+	}
+	rows := ParseXERows(htmlStr)
+	for i := range rows {
+		if name := fmt.Sprintf("1.%d.%d", i, len(rows)); !seen[name] {
+			return nil, errUnexpectedPage("%s: %d rows of cells, but none is called %s; a text on the page may have added one", page, len(rows), name)
+		}
+	}
+	return rows, nil
 }
 
 // xeSmartIfaceRE mirrors Python parse._XE_SMART_IFACE_RE: the S3300-52X
@@ -128,8 +152,12 @@ const (
 // nil where the page does not name it, as for "1000 Mbps". The gsm7252ps has no
 // column for the description or for flow control.
 func ParseXEPortStatus(htmlStr string) ([]model.PortStatus, error) {
+	all, err := xeTableRows("portsConfiguration.html", htmlStr)
+	if err != nil {
+		return nil, err
+	}
 	var rows []map[string]string
-	for _, r := range ParseXERows(htmlStr) {
+	for _, r := range all {
 		if _, ok := r[xePortLink]; ok {
 			rows = append(rows, r)
 		}
@@ -332,8 +360,12 @@ func expandS3300PortList(raw string) []int {
 // untagged, so those stay empty. Mirrors Python parse._xe_vlan_rows (source
 // lines 1094-1125).
 func xeVlanRows(htmlStr string, expand func(string) []int) ([]model.VLANInfo, error) {
+	rows, err := xeTableRows("vlanStatus.html", htmlStr)
+	if err != nil {
+		return nil, err
+	}
 	out := make([]model.VLANInfo, 0)
-	for _, r := range ParseXERows(htmlStr) {
+	for _, r := range rows {
 		vidText, ok1 := r[xeVlanID]
 		_, ok2 := r[xeVlanType]
 		membersText, ok3 := r[xeVlanMembers]
@@ -519,22 +551,30 @@ func ParseS3300Mgmt(htmlStr string) (model.MgmtIPConfig, error) {
 // lldpRemoteInventory.html column map, from the capture's own header row.
 // Shared unchanged by gsm7252ps, gsm7228ps and both M4300 SKUs.
 const (
-	xeLLDPLocalIface = "1_1_1"
-	xeLLDPChassis    = "1_1_7"
-	xeLLDPSysName    = "1_1_8"
-	xeLLDPPortID     = "1_1_9"
+	xeLLDPLocalIface  = "1_1_1"
+	xeLLDPChassisKind = "1_1_6" // hidden, as in "MAC Address"
+	xeLLDPChassis     = "1_1_7"
+	xeLLDPSysName     = "1_1_8"
+	xeLLDPPortID      = "1_1_9"
+	xeLLDPMgmtAddress = "1_1_15"
 )
 
 // ParseXELLDP parses the LLDP neighbour page (lldpRemoteInventory.html) of any
-// of the four managed models. RemotePortDesc is always nil, because the page
-// does not show it. Having no neighbours is not an error.
+// of the four managed models. The page has no port description, no kind of port ID, no
+// system description and no capabilities, so those are nil. Having no neighbours is not
+// an error. A page with a cell twice, or whose rows are not as many as its cells say, is
+// one: on the GSM7252PS a quote in a neighbour's text may add cells.
 func ParseXELLDP(htmlStr string) ([]model.LLDPNeighbor, error) {
-	rows := ParseXERows(htmlStr)
+	rows, err := xeTableRows("lldpRemoteInventory.html", htmlStr)
+	if err != nil {
+		return nil, err
+	}
 	var neighbours []map[string]string
 	for _, r := range rows {
-		if _, ok := r[xeLLDPLocalIface]; ok {
-			neighbours = append(neighbours, r)
+		if _, ok := r[xeLLDPLocalIface]; !ok {
+			return nil, errUnexpectedPage("lldpRemoteInventory.html: a row without a local port (v_%s)", xeLLDPLocalIface)
 		}
+		neighbours = append(neighbours, r)
 	}
 	if len(neighbours) == 0 && !strings.Contains(strings.ToLower(htmlStr), "lldp") {
 		return nil, errUnexpectedPage("lldpRemoteInventory.html: no XE LLDP rows and no LLDP table found")
@@ -545,12 +585,25 @@ func ParseXELLDP(htmlStr string) ([]model.LLDPNeighbor, error) {
 		if !ok {
 			continue
 		}
-		var sysName, chassis, portID *string
+		var sysName, chassis, chassisKind, portID *string
+		var addresses []string // nil if the page has no such cell
 		if v := r[xeLLDPSysName]; v != "" {
 			sysName = model.Ptr(v)
 		}
 		if v := r[xeLLDPChassis]; v != "" {
-			chassis = model.Ptr(strings.ToUpper(v))
+			chassis = model.Ptr(v)
+		}
+		if v := r[xeLLDPChassisKind]; v != "" {
+			chassisKind = model.Ptr(lldp.KindFromWords(v))
+			if lldp.IsMAC(*chassisKind) && chassis != nil {
+				chassis = model.Ptr(strings.ToUpper(*chassis))
+			}
+		}
+		if v, ok := r[xeLLDPMgmtAddress]; ok {
+			addresses = []string{}
+			if v != "" {
+				addresses = append(addresses, v)
+			}
 		}
 		if v := r[xeLLDPPortID]; v != "" {
 			portID = model.Ptr(v)
@@ -561,6 +614,9 @@ func ParseXELLDP(htmlStr string) ([]model.LLDPNeighbor, error) {
 			RemotePortDesc:  nil, // no such column on this page
 			RemoteChassisID: chassis,
 			RemotePortID:    portID,
+
+			RemoteChassisIDKind: chassisKind,
+			RemoteMgmtAddresses: addresses,
 		})
 	}
 	return out, nil
@@ -1615,8 +1671,12 @@ const (
 // page without accounts is an error, because the client itself logged in with
 // one.
 func ParseXUIUsers(htmlStr string) ([]model.SwitchUser, error) {
+	rows, err := xeTableRows("userManagement.html", htmlStr)
+	if err != nil {
+		return nil, err
+	}
 	var users []model.SwitchUser
-	for _, row := range ParseXERows(htmlStr) {
+	for _, row := range rows {
 		name := strings.TrimSpace(row[xuiUserNameCoord])
 		if name == "" {
 			continue
@@ -1788,8 +1848,12 @@ func ParseXUISyslog(htmlStr string) (model.SyslogConfig, error) {
 	}
 	localPort, _ := parseIntCell(scalars[xuiSyslogLocalPort])
 
+	rows, err := xeTableRows("syslogConfiguration.html", htmlStr)
+	if err != nil {
+		return model.SyslogConfig{}, err
+	}
 	var servers []model.SyslogServer
-	for _, row := range ParseXERows(htmlStr) {
+	for _, row := range rows {
 		host := strings.TrimSpace(row[XUISyslogHostAddress])
 		if host == "" {
 			continue

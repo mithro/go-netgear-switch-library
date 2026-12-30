@@ -825,7 +825,7 @@ var oneStateReadOnly = map[string]osChange{
 			state: func(st *virtual.State) string {
 				var names []string
 				for _, n := range st.Lldp {
-					names = append(names, n.SysName)
+					names = append(names, osStartOfName(n.SysName))
 				}
 				slices.Sort(names)
 				return fmt.Sprint(names)
@@ -835,7 +835,7 @@ var oneStateReadOnly = map[string]osChange{
 				var names []string
 				for _, n := range rows {
 					if n.RemoteSysName != nil {
-						names = append(names, *n.RemoteSysName)
+						names = append(names, osStartOfName(*n.RemoteSysName))
 					} else {
 						names = append(names, "")
 					}
@@ -1691,3 +1691,6 @@ func TestPoEOffAndOnOverEveryProtocol(t *testing.T) {
 		})
 	}
 }
+
+// osStartOfName is the part of a neighbour's name that the command line shows.
+func osStartOfName(name string) string { return name[:min(len(name), 14)] }

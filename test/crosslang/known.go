@@ -427,6 +427,8 @@ var mcpToolDifferences = known(
 	difference{"create_vlan", parts{"description": "8e20e229"}, forceWhen},
 	difference{"cycle_poe", parts{"description": "81791295"}, forceWhen},
 	difference{"get_ports", parts{"description": "93b2ab93"}, onUnknown},
+	difference{"get_lldp", parts{"description": "3be3c39c"},
+		"Go says what each backend tells of a neighbour, and that the neighbour chooses it"},
 	difference{"get_stats", parts{"description": "f50d1ec9"},
 		"Go says which counter to watch on which model; see the counters in docs/cross-language-divergences.md"},
 	difference{"delete_vlan", parts{"description": "2d1294be"}, forceWhen},

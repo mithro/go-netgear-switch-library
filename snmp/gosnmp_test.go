@@ -927,3 +927,39 @@ func TestGoSNMPClient_Get_CtxDeadline_BlackHole(t *testing.T) {
 		t.Errorf("Get() took %v against a 150ms ctx deadline and a 10s client timeout; ctx deadline was not honoured", elapsed)
 	}
 }
+
+// A switch may refuse the table of management addresses; the rest of LLDP still counts.
+// No other failure to read it is hidden.
+func TestGetLLDPWithoutAddressTable(t *testing.T) {
+	for status, refused := range map[gosnmp.SNMPError]bool{
+		gosnmp.NoError:    true, // the table is missing
+		gosnmp.NoSuchName: true, gosnmp.NoAccess: true, gosnmp.AuthorizationError: true,
+		gosnmp.GenErr: false, gosnmp.TooBig: false,
+	} {
+		agent := &fakeAgent{rows: []gosnmp.SnmpPDU{
+			{Name: "." + LldpRemTable + ".1.9.0.3.1", Type: gosnmp.OctetString, Value: []byte("name")},
+		}}
+		if status != gosnmp.NoError {
+			agent.errorOnPrefix, agent.walkErrStatus = LldpRemManAddrTable, status
+		}
+		agent.start(t)
+		r, err := NewReader(NewGoSNMPClient(agent.addr(), "public", WithTimeout(2*time.Second)), mustModel(t, "gsm7252ps"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := r.GetLLDP(t.Context())
+		if _, walkErr := r.client.Walk(t.Context(), LldpRemManAddrTable); errors.Is(walkErr, errRefused) != (refused && walkErr != nil) {
+			t.Errorf("%s: %v, want a refusal: %v", status, walkErr, refused)
+		} else if refusal, ok := walkErr.(refusedError); ok && errors.Unwrap(walkErr) != refusal.error { //nolint:errorlint // the error itself is meant
+			t.Errorf("%s: --verbose, which follows one error at a time, stops at the refusal", status)
+		}
+		switch {
+		case !refused:
+			if !errors.Is(err, model.ErrSNMP) || !strings.Contains(err.Error(), "lldpRemManAddrTable") {
+				t.Errorf("%s: %v, %v, want an error that names the table", status, got, err)
+			}
+		case err != nil || len(got) != 1 || deref(got[0].RemoteSysName) != "name" || got[0].RemoteMgmtAddresses != nil:
+			t.Errorf("%s: %+v, %v, want the neighbour without addresses", status, got, err)
+		}
+	}
+}

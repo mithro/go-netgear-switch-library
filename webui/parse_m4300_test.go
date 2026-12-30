@@ -310,8 +310,9 @@ func TestCounterCells(t *testing.T) {
 	}{
 		{"m4300_portstats.html", "1810482", webui.ParseM4300Stats, func(s model.PortStats) *uint64 { return s.RxBroadcast }},
 		{"gsm7252ps_portStatistics.html", "287280", webui.ParseXEStats, func(s model.PortStats) *uint64 { return s.RxPackets }},
+		{"gs110emx_interface_stats.html", ">0<", webui.ParseInterfaceStats, func(s model.PortStats) *uint64 { return s.RxFCSErrors }},
 	} {
-		page := readFixture(t, c.fixture)
+		page, number := readFixture(t, c.fixture), strings.Trim(c.cell, "<>")
 		if !strings.Contains(page, c.cell) {
 			t.Fatalf("%s has no %s", c.fixture, c.cell)
 		}
@@ -323,12 +324,12 @@ func TestCounterCells(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			got, err := c.parse(strings.ReplaceAll(page, c.cell, cell))
+			got, err := c.parse(strings.ReplaceAll(page, c.cell, strings.Replace(c.cell, number, cell, 1)))
 			if err != nil {
 				t.Fatal(err)
 			}
 			for i, s := range before {
-				if n := c.counter(s); n == nil || strconv.FormatUint(*n, 10) != c.cell {
+				if n := c.counter(s); n == nil || strconv.FormatUint(*n, 10) != number {
 					continue
 				}
 				if n := c.counter(got[i]); (n == nil) != (want == nil) || n != nil && *n != *want {

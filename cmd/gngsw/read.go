@@ -141,7 +141,7 @@ func newPortsCmd(cc *cmdContext) *cobra.Command {
 func newStatsCmd(cc *cmdContext) *cobra.Command {
 	return &cobra.Command{
 		Use: "stats", Short: "show port RX/TX counters", Args: cobra.NoArgs,
-		Long: "Show the traffic and error counters of every port.\n\nRxPackets and TxPackets are all packets without errors. Over SNMP, TxPackets can also have\npackets that were not sent, and RxPackets leaves out dropped ones. RxErrors are the packets\nreceived with any error, and RxFCSErrors those of them with a wrong checksum (CRC) and a\nnormal length. The command line counts fragments, jabbers and alignment errors apart from\nit; whether the Plus switches include those is not known. The Plus switches (GS110EMX, GS105PE, GS305EP) count only RxFCSErrors, and the managed ones show it\non the command line only, so watch both columns. \"-\" means that the switch does not tell.\n\nJSON also has the unicast, multicast and broadcast packets, discards, other kinds of errors,\ncollisions and how often the link went down.",
+		Long: "Show the traffic and error counters of every port.\n\nRxPackets and TxPackets are all packets without errors. Over SNMP, by the standard,\nTxPackets also has packets that were not sent, and RxPackets leaves out dropped ones.\n\nRxErrors are the packets received with any error, and RxFCSErrors those of them with a\nwrong checksum (CRC) and a normal length. The command line counts fragments, jabbers and\nalignment errors apart from it. The Plus switches (GS110EMX, GS105PE, GS305EP) count only\nRxFCSErrors, and whether that includes those is not known. The managed ones show it on the\ncommand line only, so watch both columns. \"-\" means that the switch does not tell.\n\nJSON also has the unicast, multicast and broadcast packets, discards, other kinds of errors,\ncollisions and how often the link went down.",
 		RunE: func(*cobra.Command, []string) error {
 			return runRead(cc, func(ctx context.Context, sw *netgearswitch.Switch) ([]netgearswitch.PortStats, error) {
 				return sw.GetStats(ctx)
@@ -175,6 +175,7 @@ func newPvidsCmd(cc *cmdContext) *cobra.Command {
 func newLLDPCmd(cc *cmdContext) *cobra.Command {
 	return &cobra.Command{
 		Use: "lldp", Short: "show LLDP neighbours", Args: cobra.NoArgs,
+		Long: "Show the LLDP neighbours.\n\nThe command line of a switch cuts long names and puts \"...\" there; SNMP and the web\npages give all of it. In JSON, remote_sys_name_cut is then true.\n\nJSON also has the kinds of the chassis and port ID, the neighbour's description of\nitself, its capabilities and its management addresses, or null where the switch does not\ntell. SNMP is the only backend with all of them.\n\nA neighbour chooses what it says, so do not trust it. Over the command line of a switch,\none neighbour can invent others, on other ports too; SNMP does not have that fault.",
 		RunE: func(*cobra.Command, []string) error {
 			return runRead(cc, func(ctx context.Context, sw *netgearswitch.Switch) ([]netgearswitch.LLDPNeighbor, error) {
 				return sw.GetLLDP(ctx)
@@ -305,6 +306,6 @@ func newEventsCmd(cc *cmdContext) *cobra.Command {
 // result: the operation itself has already succeeded or been reported.
 func (cc *cmdContext) closeSwitch(sw *netgearswitch.Switch) {
 	if err := sw.Close(); err != nil {
-		_, _ = fmt.Fprintf(cc.app.Stderr, "warning: %s\n", err)
+		say(cc.app.Stderr, "warning: ", err.Error())
 	}
 }

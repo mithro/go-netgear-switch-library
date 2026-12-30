@@ -52,6 +52,7 @@ func TestOIDConstants(t *testing.T) {
 		{"EntPhysicalClass", snmp.EntPhysicalClass, "1.3.6.1.2.1.47.1.1.1.1.5"},
 		{"EntPhysicalName", snmp.EntPhysicalName, "1.3.6.1.2.1.47.1.1.1.1.7"},
 		{"LldpRemTable", snmp.LldpRemTable, "1.0.8802.1.1.2.1.4.1"},
+		{"LldpRemManAddrTable", snmp.LldpRemManAddrTable, "1.0.8802.1.1.2.1.4.2"},
 		{"PethPsePortTable", snmp.PethPsePortTable, "1.3.6.1.2.1.105.1.1.1"},
 		{"PethPsePortAdmin", snmp.PethPsePortAdmin, "1.3.6.1.2.1.105.1.1.1.3"},
 		{"PethPsePortDetect", snmp.PethPsePortDetect, "1.3.6.1.2.1.105.1.1.1.6"},

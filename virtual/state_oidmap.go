@@ -288,10 +288,29 @@ func (s *State) OIDMap() map[string]OIDEntry {
 	// LLDP remote neighbours across lldpRemTable columns 5/7/8/9.
 	for _, nb := range s.Lldp {
 		idx := fmt.Sprintf("%d.%d.%d", nb.TimeMark, nb.LocalPort, nb.RemIdx)
+		chassisSubtype, _ := nb.chassisKind()
+		portIDSubtype, _ := nb.portIDKind()
+		out[fmt.Sprintf("%s.1.4.%s", snmp.LldpRemTable, idx)] = entry("INTEGER", strconv.Itoa(chassisSubtype))
+		out[fmt.Sprintf("%s.1.6.%s", snmp.LldpRemTable, idx)] = entry("INTEGER", strconv.Itoa(portIDSubtype))
 		out[fmt.Sprintf("%s.1.5.%s", snmp.LldpRemTable, idx)] = entry("OCTETSTR", nb.Chassis)
 		out[fmt.Sprintf("%s.1.7.%s", snmp.LldpRemTable, idx)] = entry("OCTETSTR", nb.PortID)
 		out[fmt.Sprintf("%s.1.8.%s", snmp.LldpRemTable, idx)] = entry("OCTETSTR", nb.PortDesc)
 		out[fmt.Sprintf("%s.1.9.%s", snmp.LldpRemTable, idx)] = entry("OCTETSTR", nb.SysName)
+		// What the neighbour did not announce has no row here. Assumed: a switch might
+		// give an empty text or no capabilities.
+		if nb.SysDesc != "" {
+			out[fmt.Sprintf("%s.1.10.%s", snmp.LldpRemTable, idx)] = entry("OCTETSTR", nb.SysDesc)
+		}
+		if nb.Capabilities != "" {
+			out[fmt.Sprintf("%s.1.11.%s", snmp.LldpRemTable, idx)] = entry("OCTETSTR", lldpBits(nb.Capabilities))
+			out[fmt.Sprintf("%s.1.12.%s", snmp.LldpRemTable, idx)] = entry("OCTETSTR", lldpBits(nb.CapabilitiesEnabled))
+		}
+		if nb.MgmtAddress != "" {
+			// By the standard: family 1 is IPv4, and 4 is the length of the address.
+			address := idx + ".1.4." + nb.MgmtAddress
+			out[fmt.Sprintf("%s.1.3.%s", snmp.LldpRemManAddrTable, address)] = entry("INTEGER", "2")
+			out[fmt.Sprintf("%s.1.4.%s", snmp.LldpRemManAddrTable, address)] = entry("INTEGER", "1")
+		}
 	}
 
 	// mgmt-ip: ipAddrTable + ipRouteTable + DHCP mode.

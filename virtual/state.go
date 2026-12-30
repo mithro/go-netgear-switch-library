@@ -25,6 +25,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/mithro/go-netgear-switch-library/internal/lldp"
 	"github.com/mithro/go-netgear-switch-library/model"
 	"github.com/mithro/go-netgear-switch-library/nsdp"
 	"github.com/mithro/go-netgear-switch-library/snmp"
@@ -285,6 +286,76 @@ type LldpSim struct {
 	PortDesc string
 	// SysName is the neighbour's system name.
 	SysName string
+	// ChassisSubtype is the LLDP number of the kind of Chassis. 0 stands for 4, a MAC
+	// address, if it holds 6 bytes that are not text, and else for 7, local.
+	ChassisSubtype int
+	// PortIDSubtype is the same for PortID, where 0 stands for 3, a MAC address, or 5,
+	// an interface name. No capture tells the subtype of any but a MAC address.
+	PortIDSubtype int
+	// SysDesc is the neighbour's description of itself. "" is not announced.
+	SysDesc string
+	// Capabilities and CapabilitiesEnabled have one digit for each capability, as on
+	// the web page of the GS728TPP, such as "0011100100000000". "" is not announced.
+	Capabilities, CapabilitiesEnabled string
+	// MgmtAddress is the neighbour's IPv4 management address, or "".
+	MgmtAddress string
+	// OUIs are the codes of the vendors' additions that the neighbour announced, each
+	// with a subtype. Only an M4300-16X shows them.
+	OUIs [][2]int
+}
+
+func (n *LldpSim) chassisKind() (int, string) {
+	subtype := n.ChassisSubtype
+	switch {
+	case subtype != 0:
+	case isMACShapedLLDPID(n.Chassis):
+		subtype = 4
+	default:
+		subtype = 7
+	}
+	return subtype, lldp.ChassisKind(int64(subtype))
+}
+
+func (n *LldpSim) portIDKind() (int, string) {
+	subtype := n.PortIDSubtype
+	switch {
+	case subtype != 0:
+	case isMACShapedLLDPID(n.PortID):
+		subtype = 3
+	default:
+		subtype = 5
+	}
+	return subtype, lldp.PortKind(int64(subtype))
+}
+
+// chassisText and portIDText are the IDs as the FASTPATH models show them. That a text
+// goes out as it is, also with a line break, is assumed.
+func (n *LldpSim) chassisText() string {
+	_, kind := n.chassisKind()
+	return lldpIDText(kind, n.Chassis)
+}
+
+func (n *LldpSim) portIDText() string {
+	_, kind := n.portIDKind()
+	return lldpIDText(kind, n.PortID)
+}
+
+func lldpIDText(kind, id string) string {
+	if lldp.IsText(kind) {
+		return id
+	}
+	return lldp.ID(kind, []byte(id))
+}
+
+// lldpBits packs digits such as "00111001" into octets.
+func lldpBits(digits string) string {
+	octets := make([]byte, (len(digits)+7)/8)
+	for i := range digits {
+		if digits[i] == '1' {
+			octets[i/8] |= 0x80 >> (i % 8)
+		}
+	}
+	return string(octets)
 }
 
 // MgmtSim is the switch's management address. The base MAC is State.NsdpMac.
