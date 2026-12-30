@@ -202,7 +202,8 @@
 // Give the context a deadline. Cancelling a context does not always interrupt a
 // request that is waiting for the switch. Without a deadline an SNMP request
 // waits 10 s and is retried once, an NSDP request waits 2 s, a web UI request
-// 15 s and a command 20 s. One read can take many requests.
+// 15 s and a command 20 s. One read can take many requests, and NSDP requests
+// first wait for their turn; see package nsdp.
 //
 // Two operations go on for a while after their context has ended, so as not to
 // leave the switch in between: PoE cycling, to put PoE back, and

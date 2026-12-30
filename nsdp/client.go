@@ -9,9 +9,8 @@ package nsdp
 // deviation, unless called out in a comment.
 //
 // Go has no separate sync/async split, so only one transport client exists
-// here (UDPClient), combining the Python sync client's socket lifecycle with
-// the aio client's injectable-transceive seam for testability
-// (`transceive` plays the role of both `sock_factory` and `_udp_transceive`).
+// here (UDPClient). How it matches replies (match.go) and takes turns (turns.go)
+// follows Python main d4e885d instead.
 
 import (
 	"context"
@@ -19,8 +18,8 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/netip"
 	"os"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -37,10 +36,8 @@ const (
 	// DefaultTimeout is how long to wait for each reply.
 	DefaultTimeout = 2 * time.Second
 
-	// recvBufferSize bounds a single received datagram (dossier §5.5); a
-	// larger real response is silently truncated by the OS/kernel exactly as
-	// Python's sock.recvfrom(4096) would truncate it.
-	recvBufferSize = 4096
+	// recvBufferSize holds any UDP datagram whole.
+	recvBufferSize = 65535
 )
 
 // dummyClientMAC is used as ClientMAC when neither an explicit MAC nor an
@@ -56,8 +53,8 @@ var zeroMAC = make([]byte, 6)
 // Go 1.20+ multi-%w Errorf), so errors.Is matches either the library-wide
 // NSDP sentinel or the original underlying cause. Sibling to errNSDP
 // (protocol.go), for the handful of call sites in this file that must keep
-// a wrapped cause reachable in the error chain (a decode error behind a
-// malformed response, or the real net.Error behind a receive timeout) --
+// a wrapped cause reachable in the error chain (the real net.Error behind a
+// receive timeout, or the end of the context) --
 // see TestErrNSDPCause_PreservesCauseAndSentinel for the direct proof this
 // mechanism actually works.
 func errNSDPCause(cause error, format string, a ...any) error {
@@ -105,7 +102,8 @@ func attrName(attr uint16) string {
 //
 //   - Error 13 on [TagPassword] means a v1 password was sent to a switch that
 //     needs v2.
-//   - Error 7, or error 13 on another tag, means a wrong password.
+//   - Error 7, or error 13 on another tag, means a wrong password. Error 13 can
+//     also mean that another program wrote to the switch at the same moment.
 //   - Error 14 means the switch has locked writes after repeated wrong
 //     passwords. Wait before trying again.
 //
@@ -120,7 +118,11 @@ func CheckResult(packet Packet) error {
 	if code == ErrorAuthRejected && packet.ErrorAttr == uint16(TagPassword) {
 		return errNSDP("NSDP write rejected at %s: error %d (%s) -- %s", blamed, code, detail, AuthV2Unsupported)
 	}
-	if code == ErrorDenied || code == ErrorAuthRejected {
+	if code == ErrorAuthRejected {
+		return errNSDP("NSDP write rejected: bad password (error 0x%02x) at %s, or another program wrote to this switch "+
+			"at the same moment, which makes a write's one-time salt stale. The write was not repeated", code, blamed)
+	}
+	if code == ErrorDenied {
 		return errNSDP("NSDP write rejected: bad password (error 0x%02x) at %s", code, blamed)
 	}
 	if code == ErrorLocked {
@@ -167,25 +169,23 @@ type WriteClient interface {
 	Write(ctx context.Context, tlvs []TLVEntry, password string) (*Packet, error)
 }
 
-// transceiveFunc sends payload to host:serverPort over UDP (binding the
-// local socket to clientPort, best-effort SO_BINDTODEVICE-ing to iface if
-// non-empty) and returns the raw response datagram. realTransceive is the
-// production implementation (a real socket per call, mirroring Python's
-// per-call socket lifecycle); tests inject a fake here instead, mirroring
-// Python's dual seams: the sync client's injectable `sock_factory` and the
-// aio client's standalone `_udp_transceive` coroutine.
-type transceiveFunc func(ctx context.Context, payload []byte, host string, serverPort, clientPort int, iface string) ([]byte, error)
-
 // UDPClient is a [WriteClient] for one switch, over UDP and IPv4. Make it with
 // [NewUDPClient]; the zero value does not work. Set its fields through options,
 // not after the first call.
 //
 // Each request uses its own socket and is sent once; a lost packet is not sent
-// again. Requests go only to Host, never to a broadcast address. Do not make
-// overlapping calls to one switch. On Windows a second request from the same
-// ClientPort, even to another switch, fails while the first is waiting.
+// again. Requests go only to Host, never to a broadcast address. Only the reply
+// to that request is accepted: one from the switch's address, to a read or a
+// write as asked, with the same sequence number.
 //
-// The wait for a reply ends at once when the context does.
+// Several goroutines may use one client, or several. All requests of the program
+// from the same ClientPort take turns, also those to different switches, so a
+// switch that does not answer holds the others up for its Timeout. If another
+// program has the port, a request waits up to 10 s for it and then fails without
+// having been sent.
+//
+// Waiting for a turn, for the port and for a reply all end at once when the
+// context does.
 type UDPClient struct {
 	// Host is the switch's name or IPv4 address, without a port.
 	Host string
@@ -199,12 +199,12 @@ type UDPClient struct {
 	Interface string
 	// ClientMAC is the 6-byte sender address put in each request.
 	ClientMAC []byte
-	// Timeout is how long to wait for each reply. A context with an earlier
-	// deadline shortens it. 0 or less means [DefaultTimeout].
+	// Timeout is how long to wait for each reply, from the moment the request is
+	// sent. A context with an earlier deadline shortens it. 0 or less means
+	// [DefaultTimeout].
 	Timeout time.Duration
 
-	mu       sync.Mutex
-	sequence uint32
+	mu sync.Mutex
 	// authScheme is the configured write-auth scheme: "auto" (detect via
 	// AUTH_V2_ENCPASS on the first write), "v1", or "v2". Default "auto".
 	// resolvedScheme caches the outcome ("v1"/"v2") after the first resolve
@@ -212,7 +212,7 @@ type UDPClient struct {
 	authScheme     string
 	resolvedScheme string
 
-	transceive transceiveFunc
+	portWait time.Duration // the constant, but for tests
 }
 
 // Option configures a [UDPClient] in [NewUDPClient].
@@ -242,11 +242,6 @@ func WithInterface(iface string) Option { return func(c *UDPClient) { c.Interfac
 // WithClientMAC sets the 6-byte sender address put in each request. It takes
 // precedence over the address of the interface.
 func WithClientMAC(mac []byte) Option { return func(c *UDPClient) { c.ClientMAC = mac } }
-
-// withTransceiver overrides the real UDP transceiver with fn. Unexported:
-// only this package's own tests use it, to exercise Read/Write's
-// request-building, op-check, and CheckResult logic without a real socket.
-func withTransceiver(fn transceiveFunc) Option { return func(c *UDPClient) { c.transceive = fn } }
 
 // WithAuthScheme sets how the password is sent: "v1", "v2" or "auto". The
 // default is "auto", which asks the switch before the first write and remembers
@@ -279,7 +274,7 @@ func NewUDPClient(host string, opts ...Option) (*UDPClient, error) {
 		ServerPort: DefaultServerPort,
 		Timeout:    DefaultTimeout,
 		authScheme: "auto",
-		transceive: realTransceive,
+		portWait:   portWait,
 	}
 	for _, opt := range opts {
 		opt(c)
@@ -300,124 +295,161 @@ func NewUDPClient(host string, opts ...Option) (*UDPClient, error) {
 	return c, nil
 }
 
-// nextSeq increments and returns the client's 16-bit sequence counter,
-// mirroring Python's _next_seq: starts at 0, PRE-increments (the first
-// sequence sent is 1, not 0), wraps at 0xFFFF (dossier §5.6) even though the
-// wire header field itself is a full 32 bits (dossier §1.2).
-func (c *UDPClient) nextSeq() uint32 {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.sequence = (c.sequence + 1) & 0xFFFF
-	return c.sequence
+// timeout is how long to wait for one reply.
+func (c *UDPClient) timeout() time.Duration {
+	if c.Timeout <= 0 {
+		return DefaultTimeout
+	}
+	return c.Timeout
 }
 
-// exchange encodes req, sends it via c.transceive, and decodes the response.
-// Mirrors Python UdpNsdpClient._exchange's error ordering exactly: any
-// transceive error (bind/send/recv failure -- including a receive timeout)
-// propagates from c.transceive UNCHANGED; the recv-side timeout-to-"timed
-// out" translation happens inside the transceiveFunc itself (realTransceive
-// does this only for its actual recv step, matching Python's _exchange only
-// special-casing the recvfrom TimeoutError and letting any other OSError
-// from bind/sendto propagate raw). A decode failure becomes an error
-// wrapping model.ErrNSDP and the decode cause ("malformed NSDP response
-// from %s: %v").
+// resolve looks up the switch's address, before anything is held, so that a slow
+// name server does not keep others off the port.
+func (c *UDPClient) resolve(ctx context.Context) (netip.AddrPort, error) {
+	if c.ServerPort < 1 || c.ServerPort > 0xFFFF {
+		return netip.AddrPort{}, errNSDP("server port %d for %s is not between 1 and 65535", c.ServerPort, c.Host)
+	}
+	ctx, cancel := context.WithTimeout(ctx, c.timeout())
+	defer cancel()
+	addrs, err := net.DefaultResolver.LookupNetIP(ctx, "ip4", c.Host)
+	if err != nil {
+		return netip.AddrPort{}, err
+	}
+	return netip.AddrPortFrom(addrs[0].Unmap(), uint16(c.ServerPort)), nil
+}
+
+// takePort waits for this client's turn at its port and returns the function
+// that ends it.
+func (c *UDPClient) takePort(ctx context.Context, op Op) (end func(), err error) {
+	if c.ClientPort == 0 {
+		return func() {}, nil
+	}
+	return takeTurn(ctx, portTurn(c.ClientPort), c.what(op))
+}
+
+// what names a request in an error.
+func (c *UDPClient) what(op Op) string { return fmt.Sprintf("an NSDP %s to %s", op, c.Host) }
+
+// exchange sends req in a turn of its own and returns the answer.
+func (c *UDPClient) exchange(ctx context.Context, req Packet) (*Packet, error) {
+	address, err := c.resolve(ctx)
+	if err != nil {
+		return nil, err
+	}
+	end, err := c.takePort(ctx, req.Op)
+	if err != nil {
+		return nil, err
+	}
+	defer end()
+	return c.ask(ctx, req, address)
+}
+
+// ask sends req once from a new socket and returns the answer. The caller has the
+// turn at the port.
 //
-// Deliberate improvement over the pinned Python reference's deadline
-// handling: Python's sock.settimeout(2s) (dossier §5.5) bounds EVERY
-// recvfrom call unconditionally, regardless of how the caller got there --
-// there is no concept of a caller-supplied deadline overriding it. The
-// original Go port instead applied c.Timeout ONLY when ctx had no deadline
-// of its own, which meant a caller-supplied ctx with a large request-scoped
-// deadline (e.g. a 30s HTTP-request-lifetime ctx passed down through several
-// layers) could make a single NSDP exchange block up to THAT deadline
-// instead of c.Timeout -- diverging from Python, which always caps it at
-// ~2s. This is resolved with min-deadline semantics: the effective read
-// deadline for this exchange is min(now+c.Timeout, ctx's own deadline, if
-// any) -- so the client's own Timeout always bounds a single exchange no
-// matter how generous the caller's ctx is, while a SHORTER caller deadline
-// (or outright cancellation) still takes effect exactly as before, since
-// context.WithDeadline derives cctx from ctx and therefore still closes
-// cctx.Done() the moment ctx itself is cancelled. See
-// docs/cross-language-divergences.md, "Slice 05", for the divergence this
-// resolves (now CLOSER to Python than before, not further from it) --
-// TestUDPClient_ExchangeUsesMinOfClientTimeoutAndCtxDeadline proves a long
-// caller ctx deadline no longer defeats c.Timeout.
-func (c *UDPClient) exchange(ctx context.Context, req Packet) (Packet, error) {
+// It waits until c.Timeout after sending or until ctx's deadline, whichever comes
+// first, so a caller's generous deadline does not extend the wait, and neither do
+// datagrams that are not the answer.
+func (c *UDPClient) ask(ctx context.Context, req Packet, address netip.AddrPort) (*Packet, error) {
 	payload, err := req.Encode()
 	if err != nil {
-		return Packet{}, err
+		return nil, err
 	}
-
-	timeout := c.Timeout
-	if timeout <= 0 {
-		timeout = DefaultTimeout
-	}
-	deadlineFromTimeout := time.Now().Add(timeout)
-	effectiveDeadline := deadlineFromTimeout
-	if ctxDeadline, ok := ctx.Deadline(); ok && ctxDeadline.Before(effectiveDeadline) {
-		effectiveDeadline = ctxDeadline
-	}
-	cctx, cancel := context.WithDeadline(ctx, effectiveDeadline)
-	defer cancel()
-
-	fn := c.transceive
-	if fn == nil {
-		fn = realTransceive
-	}
-	data, err := fn(cctx, payload, c.Host, c.ServerPort, c.ClientPort, c.Interface)
+	conn, err := c.listen(ctx, c.what(req.Op))
 	if err != nil {
-		return Packet{}, err
+		return nil, err
 	}
+	defer func() { _ = conn.Close() }()
 
-	resp, err := DecodePacket(data)
-	if err != nil {
-		return Packet{}, errNSDPCause(err, "malformed NSDP response from %s: %v", c.Host, err)
+	deadline := time.Now().Add(c.timeout())
+	if d, ok := ctx.Deadline(); ok && d.Before(deadline) {
+		deadline = d
 	}
-	return resp, nil
+	if err := conn.SetReadDeadline(deadline); err != nil {
+		return nil, err
+	}
+	// A blocked read does not watch ctx, so cancelling ctx ends it by moving
+	// its deadline into the past. Registered after the deadline above is set,
+	// so that one cannot overwrite it.
+	stop := context.AfterFunc(ctx, func() { _ = conn.SetReadDeadline(time.Unix(1, 0)) })
+	defer stop()
+
+	if err := ctx.Err(); err != nil {
+		return nil, errNSDPCause(err, "nothing was sent for %s", c.what(req.Op))
+	}
+	// Not a connected socket: that would drop a reply from another port of the
+	// switch, and hide what else arrived. See match.go.
+	if _, err := conn.WriteToUDPAddrPort(payload, address); err != nil {
+		return nil, err
+	}
+	m := matcher{request: req, address: address.Addr()}
+	buf := make([]byte, recvBufferSize)
+	for {
+		n, sender, err := conn.ReadFromUDPAddrPort(buf)
+		if err != nil {
+			if ctxErr := ctx.Err(); errors.Is(ctxErr, context.Canceled) {
+				return nil, errNSDPCause(ctxErr, "NSDP request to %s cancelled before the switch answered%s", c.Host, m.unanswered())
+			}
+			var netErr net.Error
+			if errors.As(err, &netErr) && netErr.Timeout() {
+				hint := ""
+				if m.ignored == 0 {
+					hint = ". NSDP usually works only from the switch's own network, not through a router or VPN"
+				}
+				return nil, errNSDPCause(err, "NSDP request to %s timed out%s%s", c.Host, m.unanswered(), hint)
+			}
+			return nil, err
+		}
+		if reply, ok := m.match(buf[:n], sender.Addr().Unmap()); ok {
+			return reply, nil
+		}
+	}
 }
 
 // Read asks the switch for the given tags and returns its reply.
 //
-// No reply within the timeout, a malformed reply, or a reply that is not to a
-// read gives an error wrapping [model.ErrNSDP]. Other socket errors are
-// returned as they are. Read does not look at the result in the reply: pass it
-// to [CheckResult] to find out whether the switch refused.
+// Datagrams that do not answer the request are ignored. If the answer does not
+// come within the timeout, the error wraps [model.ErrNSDP] and says what came
+// instead. Waiting in vain for a turn or for the port also gives an error
+// wrapping [model.ErrNSDP]. Other socket errors are returned as they are. Read
+// does not look at the result in the reply: pass it to [CheckResult] to find out
+// whether the switch refused.
 func (c *UDPClient) Read(ctx context.Context, tags []Tag) (*Packet, error) {
-	req := BuildReadRequest(c.ClientMAC, zeroMAC, c.nextSeq(), tags)
-	resp, err := c.exchange(ctx, req)
-	if err != nil {
-		return nil, err
-	}
-	if resp.Op != OpReadResponse {
-		return nil, errNSDP("expected READ_RESPONSE from %s, got %s", c.Host, resp.Op)
-	}
-	return &resp, nil
+	return c.exchange(ctx, BuildReadRequest(c.ClientMAC, zeroMAC, nextSequence(), tags))
 }
 
 // Write sends the entries as one write authenticated with password, and returns
 // the reply. A refusal gives the error of [CheckResult]; other errors are as
-// for [UDPClient.Read].
+// for [UDPClient.Read]. The write is never sent again. If it was sent and no
+// answer came, the error says that whether it took effect is unknown.
 //
 // It can make up to three exchanges, each with its own timeout: one to learn
 // how to send the password, on the first write only, one to get a salt if the
-// switch uses v2, and the write itself. A nil error means the switch accepted
-// the write; Write does not read the values back.
+// switch uses v2, and the write itself. The last two are done in one turn, which
+// no other v2 write of this program to that switch can come between. A nil error
+// means the switch accepted the write; Write does not read the values back.
 func (c *UDPClient) Write(ctx context.Context, tlvs []TLVEntry, password string) (*Packet, error) {
-	req, err := c.buildAuthWrite(ctx, tlvs, password)
+	scheme, err := c.resolveScheme(ctx)
 	if err != nil {
 		return nil, err
 	}
-	resp, err := c.exchange(ctx, req)
+	var resp *Packet
+	if scheme == "v2" {
+		resp, err = c.writeV2(ctx, tlvs, password)
+	} else {
+		var req Packet
+		if req, err = BuildWriteRequest(c.ClientMAC, zeroMAC, nextSequence(), password, tlvs); err != nil {
+			return nil, err
+		}
+		resp, err = c.exchange(ctx, req)
+	}
 	if err != nil {
 		return nil, err
 	}
-	if resp.Op != OpWriteResponse {
-		return nil, errNSDP("expected WRITE_RESPONSE from %s, got %s", c.Host, resp.Op)
-	}
-	if err := CheckResult(resp); err != nil {
+	if err := CheckResult(*resp); err != nil {
 		return nil, err
 	}
-	return &resp, nil
+	return resp, nil
 }
 
 // firstTLVValue returns the value of the first TLV in packet with tag, or nil
@@ -467,40 +499,41 @@ func (c *UDPClient) resolveScheme(ctx context.Context) (string, error) {
 	return scheme, nil
 }
 
-// buildAuthWrite builds the authenticated WRITE_REQUEST for the resolved
-// scheme, mirroring Python nsdp_udp.py's _build_auth_write. For v2 it reads a
-// FRESH AUTH_V2_SALT (the switch rotates it every read), folds the token
-// against the salt and the switch's own MAC (the salt response's ServerMAC),
-// and builds the token-FIRST v2 write; for v1 it prepends the XOR password TLV.
-func (c *UDPClient) buildAuthWrite(ctx context.Context, tlvs []TLVEntry, password string) (Packet, error) {
-	scheme, err := c.resolveScheme(ctx)
+// writeV2 sends one v2 write. It reads a fresh AUTH_V2_SALT (the switch rotates it
+// every read), folds the token against the salt and the switch's own MAC (the salt
+// response's ServerMAC), and leads the write with that token.
+func (c *UDPClient) writeV2(ctx context.Context, tlvs []TLVEntry, password string) (*Packet, error) {
+	address, err := c.resolve(ctx)
 	if err != nil {
-		return Packet{}, err
+		return nil, err
 	}
-	if scheme == "v2" {
-		saltResp, err := c.Read(ctx, []Tag{TagAuthV2Salt})
-		if err != nil {
-			return Packet{}, err
-		}
-		// nil (not just empty) distinguishes an ABSENT AUTH_V2_SALT TLV from
-		// one present with a zero-length value: firstTLVValue returns nil
-		// only when no TLV with this tag appears in the response at all
-		// (DecodeTLV always allocates a non-nil, possibly-empty Value for a
-		// TLV that IS present). Mirrors the pin's `salt is None` check
-		// exactly (nsdp_udp.py:135-141, transport/sync/nsdp_udp.py, pin
-		// b26eb1f) -- including naming the host in the error, which Python's
-		// f-string does via self.host.
-		salt := firstTLVValue(*saltResp, TagAuthV2Salt)
-		if salt == nil {
-			return Packet{}, errNSDP("%s advertised v2 auth but returned no AUTH_V2_SALT (0x0017)", c.Host)
-		}
-		token, err := AuthV2Password(password, saltResp.ServerMAC, salt)
-		if err != nil {
-			return Packet{}, err
-		}
-		return BuildWriteRequestV2(c.ClientMAC, zeroMAC, c.nextSeq(), token, tlvs), nil
+	// The switch first, then the port: see turns.go.
+	endWrite, err := takeTurn(ctx, v2WriteTurn(address), c.what(OpWriteRequest))
+	if err != nil {
+		return nil, err
 	}
-	return BuildWriteRequest(c.ClientMAC, zeroMAC, c.nextSeq(), password, tlvs)
+	defer endWrite()
+	endPort, err := c.takePort(ctx, OpWriteRequest)
+	if err != nil {
+		return nil, err
+	}
+	defer endPort()
+
+	saltResp, err := c.ask(ctx, BuildReadRequest(c.ClientMAC, zeroMAC, nextSequence(), []Tag{TagAuthV2Salt}), address)
+	if err != nil {
+		return nil, err
+	}
+	// nil (not just empty) distinguishes an ABSENT AUTH_V2_SALT TLV from one
+	// present with a zero-length value: DecodeTLV always allocates a Value.
+	salt := firstTLVValue(*saltResp, TagAuthV2Salt)
+	if salt == nil {
+		return nil, errNSDP("%s advertised v2 auth but returned no AUTH_V2_SALT (0x0017)", c.Host)
+	}
+	token, err := AuthV2Password(password, saltResp.ServerMAC, salt)
+	if err != nil {
+		return nil, err
+	}
+	return c.ask(ctx, BuildWriteRequestV2(c.ClientMAC, zeroMAC, nextSequence(), token, tlvs), address)
 }
 
 // Compile-time interface satisfaction checks.
@@ -508,66 +541,3 @@ var (
 	_ Client      = (*UDPClient)(nil)
 	_ WriteClient = (*UDPClient)(nil)
 )
-
-// realTransceive is the production transceiveFunc: one real UDP socket per
-// call (mirroring Python's per-call socket lifecycle), ctx-aware via
-// net.Dialer (dial itself derives its deadline from ctx, set up by exchange
-// as min(now+c.Timeout, the caller's own ctx deadline, if any) -- see
-// exchange's doc comment).
-//
-// Socket options (dossier §5.3/§5.4) are applied via the platform-specific
-// controlFunc: SO_REUSEADDR for a fixed port except on Windows, and -- on
-// linux only, via a build-tagged file -- best-effort SO_BINDTODEVICE to iface, suppressing
-// any error (needs CAP_NET_RAW/root; an unprivileged caller must still
-// attempt the query rather than crash).
-//
-// The ctx deadline is applied ONLY as a read deadline (conn.SetReadDeadline,
-// not conn.SetDeadline), so it bounds the recv step alone -- matching
-// Python's _exchange, which only special-cases the recvfrom TimeoutError and
-// lets any dial/sendto failure propagate raw (dossier §5.10). Dial and write
-// failures here likewise return the raw error unchanged; only a recv-side
-// net.Error with Timeout()==true is translated into an error wrapping
-// model.ErrNSDP (via errNSDPCause, preserving the original net.Error as the
-// cause) with the "NSDP request to %s timed out" message.
-func realTransceive(ctx context.Context, payload []byte, host string, serverPort, clientPort int, iface string) ([]byte, error) {
-	dialer := &net.Dialer{
-		LocalAddr: &net.UDPAddr{Port: clientPort},
-		Control:   controlFunc(iface, clientPort == 0),
-	}
-
-	conn, err := dialer.DialContext(ctx, "udp4", net.JoinHostPort(host, strconv.Itoa(serverPort)))
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = conn.Close() }()
-
-	if _, err := conn.Write(payload); err != nil {
-		return nil, err
-	}
-
-	if dl, ok := ctx.Deadline(); ok {
-		if err := conn.SetReadDeadline(dl); err != nil {
-			return nil, err
-		}
-	}
-
-	// A blocked Read does not watch ctx, so cancelling ctx ends it by moving
-	// its deadline into the past. Registered after the deadline above is set,
-	// so that one cannot overwrite it.
-	stop := context.AfterFunc(ctx, func() { _ = conn.SetReadDeadline(time.Unix(1, 0)) })
-	defer stop()
-
-	buf := make([]byte, recvBufferSize)
-	n, err := conn.Read(buf)
-	if err != nil {
-		if ctxErr := ctx.Err(); errors.Is(ctxErr, context.Canceled) {
-			return nil, errNSDPCause(ctxErr, "NSDP request to %s cancelled before the switch answered", host)
-		}
-		var netErr net.Error
-		if errors.As(err, &netErr) && netErr.Timeout() {
-			return nil, errNSDPCause(err, "NSDP request to %s timed out", host)
-		}
-		return nil, err
-	}
-	return buf[:n], nil
-}

@@ -58,19 +58,14 @@ Python main (`d4e885d`) is ahead in these.
    command line do them. The two rows are in `pendingInGo` in
    `capabilities/matrix_parity_test.go`, the cases in `test/crosslang/known.go`.
    Go's fake does not serve that page.
-2. **An NSDP reply must answer the request** (#46): Python checks its sequence
-   number and lets requests from one port take turns. Go checks the switch's
-   address and port and the kind of reply, not the number, so an answer that comes
-   late, or overlapping calls to one switch, can be taken for the answer to
-   another request.
-3. **Rebooting over the command line** (#38): Python says `y` only to the reboot
+2. **Rebooting over the command line** (#38): Python says `y` only to the reboot
    questions it knows, `n` to "save changes?", and succeeds only if the switch then
    hangs up. Go sends a `y` with the command, whatever is asked, and takes a
    timeout or a new prompt without a known refusal for success.
-4. **Rebooting over the web page** (#18; GS305EP and GS105PE): no reply was ever
+3. **Rebooting over the web page** (#18; GS305EP and GS105PE): no reply was ever
    captured, so Python always reports that the outcome is unknown. Go reports
    success unless the reply is the login page.
-5. **Logging in on a serial console** (#38): Python types the user name and
+4. **Logging in on a serial console** (#38): Python types the user name and
    password only at `User:` and `Password:`. Go types them at once.
 
 The tests do not compare reboots or the serial console.
@@ -237,7 +232,7 @@ The tests do not compare reboots or the serial console.
    (DHCP_MODE). This only changes how a MALFORMED write degrades; every
    well-formed write's wire encoding and resulting state mutation are
    unchanged.
-5. **`UDPClient.exchange` resolves its per-exchange read deadline as
+5. **`UDPClient.ask` resolves its per-exchange read deadline as
    `min(now+c.Timeout, ctx's own deadline, if any)`** (`nsdp/client.go`):
    Python's `UdpNsdpClient`/`AsyncUdpNsdpClient` call `sock.settimeout(2s)`
    (dossier §5.5) unconditionally on every socket, bounding every single
@@ -306,9 +301,14 @@ Python main (`d4e885d`) still behaves the other way in each of these.
    `capabilities/matrix_parity_test.go`). Python's fakes still serve the
    missing fields (`_KNOWN_MGMT_IP_DIVERGENCE` in
    `crosstest/python/cc3_read_diff.py`).
-4. **A cancelled context ends a pending NSDP request** (`nsdp/client.go`
-   realTransceive). Python's async client does this through asyncio; its sync
-   client has nothing to cancel with.
+4. **A cancelled context ends a pending NSDP request** (`nsdp/client.go` ask),
+   and the wait for a turn or for the port. Python's async client does this
+   through asyncio; its sync client has nothing to cancel with.
+5. **NSDP turns need no time limit of their own** (`nsdp/turns.go`). Replies are
+   matched and requests take turns as in Python #46 (`d4e885d`). Python also
+   raises if whoever has the turn can never finish, because its event loop is
+   blocked, and starts afresh in a forked child. Neither can happen in Go. The
+   name of a switch is looked up within the timeout; in Python that has no limit.
 
 ## HTTP writes (December 2026)
 
