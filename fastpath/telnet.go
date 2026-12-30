@@ -34,7 +34,7 @@
 //     sequence "User:" (not a regex -- telnetlib.read_until does a literal
 //     substring search), writes username+"\r\n"; waits for the literal
 //     "Password:", writes password+"\r\n". No confirmation read after the
-//     password write -- ShellDriver.Setup's own first readUntil consumes
+//     password write -- ShellDriver.Setup's own first readOn consumes
 //     whatever comes back next (initial post-login banner/prompt).
 //   - Two-tier eager/blocking read (telnet.py:72-78's `lambda n:
 //     conn.read_eager() or conn.read_some()`): non-blocking read_eager()
@@ -57,7 +57,7 @@
 //   - Read arms a per-call deadline on the underlying net.Conn before every
 //     Transport.Read, exactly like ssh.go's sshTransport.Read (see that
 //     file's doc comment for the failure-mode rationale) -- session.go's
-//     10,000-iteration readUntil loop has no wall-clock bound of its own,
+//     10,000-iteration readOn loop has no wall-clock bound of its own,
 //     so a wedged/never-responding switch must be caught here.
 
 package fastpath
@@ -287,7 +287,7 @@ func (t *telnetConn) Write(p []byte) (int, error) {
 // telnetTransport adapts telnetConn to the Transport interface, arming a
 // per-Read deadline on the underlying net.Conn before every call -- see the
 // file-level doc comment and ssh.go's sshTransport.Read for the rationale
-// (a wedged switch must not hang ShellDriver's readUntil loop forever).
+// (a wedged switch must not hang ShellDriver's readOn loop forever).
 type telnetTransport struct {
 	tc          *telnetConn
 	conn        net.Conn
@@ -336,7 +336,7 @@ func (t *telnetTransport) Close() error {
 // literal substring search (telnet.py:50-53) -- NOT promptRE/passwordRE,
 // which are ShellDriver's own concern and never applied during login. A
 // wedged/never-responding server surfaces here as t.Read's own deadline
-// error, bounding this loop exactly like readUntil in session.go bounds
+// error, bounding this loop exactly like readOn in session.go bounds
 // ShellDriver's post-login reads.
 func telnetReadUntil(t *telnetTransport, needle string) (string, error) {
 	var buf strings.Builder
@@ -359,7 +359,7 @@ func telnetReadUntil(t *telnetTransport, needle string) (string, error) {
 // the literal "User:", write username+"\r\n"; wait for the literal
 // "Password:", write password+"\r\n". No confirmation read after the
 // password write -- the caller's ShellDriver.Setup performs the first real
-// readUntil against whatever comes back next.
+// readOn against whatever comes back next.
 func telnetLogin(t *telnetTransport, username, password string) error {
 	if _, err := telnetReadUntil(t, "User:"); err != nil {
 		return err

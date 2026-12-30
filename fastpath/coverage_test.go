@@ -121,7 +121,7 @@ func TestShellDriver_CancelledContextErrorPaths(t *testing.T) {
 
 func TestShellDriver_RunNoPromptBeforeEOFErrors(t *testing.T) {
 	// The transport returns text that never contains a prompt, then EOF: Run's
-	// readUntil must surface an ErrCliTransport-wrapped error, not hang or
+	// readOn must surface an ErrCliTransport-wrapped error, not hang or
 	// return the garbage as success.
 	tr := &fakeTransport{responder: func(string) string { return "garbage without any prompt\n" }}
 	d := NewShellDriver(tr, ShellDriverConfig{})

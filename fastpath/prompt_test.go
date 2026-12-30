@@ -1,0 +1,158 @@
+package fastpath
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"testing"
+)
+
+// readyDriver is a driver after Setup on a switch that echoes, whose next answers are
+// answers. Each is cut into reads of one byte, or is one read.
+func readyDriver(t *testing.T, bytewise bool, answers ...string) (*ShellDriver, *fakeTransport) {
+	t.Helper()
+	queue := &responseQueue{responses: append([]string{"enable\r\n(SW) #", "terminal length 0\r\n(SW) #"}, answers...)}
+	transport := &fakeTransport{pending: []byte("\r\n(SW) >"), responder: queue.respond}
+	if bytewise {
+		transport.chunkSize = 1
+	}
+	d := NewShellDriver(transport, ShellDriverConfig{})
+	if err := d.Setup(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if !d.shell.echoes {
+		t.Fatal("the echo was not noticed")
+	}
+	return d, transport
+}
+
+func TestAnswerIsBoundToTheEcho(t *testing.T) {
+	const command = "show vlan 1"
+	for name, tt := range map[string]struct {
+		text, want string
+		err        error
+	}{
+		"plain":                   {"show vlan 1\r\none\r\n(SW) #", "one", nil},
+		"empty":                   {"show vlan 1\r\n(SW) (Config)#", "", nil},
+		"broken line":             {"show vl\r\nan 1\r\none\r\n(SW) #", "one", nil},
+		"control characters":      {"\x1b[0Kshow vlan\x07 1\r\none\r\n\x1b[1m(SW) #\x1b[0m ", "one", nil},
+		"empty line first":        {"\r\n\r\nshow vlan 1\r\none\r\n(SW) #", "one", nil},
+		"log line first":          {"\r\n<189> link up\r\nshow vlan 1\r\none\r\n(SW) #", "one", nil},
+		"two Enters":              {"\r\n(SW) #show vlan 1\r\none\r\n(SW) #", "one", nil},
+		"two prompts after it":    {"show vlan 1\r\none\r\n(SW) #\r\n(SW) #", "one", nil},
+		"like a prompt":           {"show vlan 1\r\nx) #\r\n(other) #\r\n1 (SW) #\r\n(SW) #", "x) #\n(other) #\n1 (SW) #", nil},
+		"rest of another":         {"\r\nshow vlan 2\r\ntwo\r\n(SW) #show vlan 1\r\none\r\n(SW) #", "", ErrCliWrongAnswer},
+		"refusal of another":      {"% Invalid input\r\n(SW) #show vlan 1\r\none\r\n(SW) #", "", ErrCliWrongAnswer},
+		"answer of another only":  {"show vlan 2\r\ntwo\r\n(SW) #", "", ErrCliTransport},
+		"longer command":          {"show vlan 10\r\nten\r\n(SW) #", "", ErrCliTransport},
+		"other prompt at the end": {"show vlan 1\r\none\r\n(SW2) #", "", ErrCliTransport},
+	} {
+		for _, bytewise := range []bool{false, true} {
+			d, transport := readyDriver(t, bytewise, tt.text)
+			got, err := d.Run(context.Background(), command)
+			if got != tt.want || !errors.Is(err, tt.err) {
+				t.Errorf("%s: %q, %v, want %q, %v", name, got, err, tt.want, tt.err)
+			}
+			sent := transport.writeCount()
+			if _, err := d.Run(context.Background(), "show version"); tt.err != nil && (!errors.Is(err, ErrNotSent) || transport.writeCount() != sent) {
+				t.Errorf("%s: the session takes another command: %v", name, err)
+			}
+		}
+	}
+	// All at once, the prompt in the middle can be seen.
+	d, _ := readyDriver(t, false, "show vlan 1\r\none\r\n(SW) #\r\ntwo\r\n(SW) #")
+	if got, err := d.Run(context.Background(), command); got != "" || !errors.Is(err, ErrCliWrongAnswer) {
+		t.Errorf("a prompt in the middle: %q, %v", got, err)
+	}
+}
+
+// Without an echo only the prompt shows that "configure" was carried out.
+func TestConfigureWithoutAnEcho(t *testing.T) {
+	for answer, want := range map[string]error{"\r\n(SW) (Config)#": nil, "\r\n(SW) #": ErrCliWrongAnswer} {
+		queue := &responseQueue{responses: []string{"\r\n(SW) #", "\r\n(SW) #", answer}}
+		d := NewShellDriver(&fakeTransport{pending: []byte("\r\n(SW) >"), responder: queue.respond, chunkSize: 1}, ShellDriverConfig{})
+		if err := d.Setup(context.Background()); err != nil || d.shell.echoes {
+			t.Fatalf("Setup: %v, echo %v", err, d.shell.echoes)
+		}
+		if _, err := d.Run(context.Background(), "configure"); !errors.Is(err, want) {
+			t.Errorf("%q: %v, want %v", answer, err, want)
+		}
+	}
+}
+
+// A prompt left from before must not pass for a saved configuration, a copied file or a
+// refused reload.
+func TestDialoguesOutOfStep(t *testing.T) {
+	const left = "two\r\n(SW) #"
+	ctx := context.Background()
+	for _, bytewise := range []bool{false, true} {
+		for _, prestuff := range []bool{false, true} {
+			d, _ := readyDriver(t, bytewise, left+"write memory\r\nSave? (y/n) ", "y\r\nSaved!\r\n(SW) #")
+			if out, err := d.RunWriteMemory(ctx, "write memory", prestuff); err == nil {
+				t.Errorf("write memory: %q", out)
+			}
+		}
+		d, _ := readyDriver(t, bytewise, left)
+		if out, err := d.RunSCPCopy(ctx, "copy scp://u@h/f nvram:x", "p"); !errors.Is(err, ErrCliWrongAnswer) {
+			t.Errorf("copy: %q, %v", out, err)
+		}
+		d, transport := readyDriver(t, bytewise, left+"reload\r\nAre you sure you want to reload the stack? (y/n) ")
+		if err := d.RunReload(ctx, "reload"); !errors.Is(err, ErrCliWrongAnswer) || !strings.Contains(err.Error(), "not rebooted") {
+			t.Errorf("reload: %v", err)
+		}
+		if writes := transport.writesSnapshot(); writes[len(writes)-1] != "reload\r" {
+			t.Errorf("reload: typed %q", writes[len(writes)-1])
+		}
+		d, _ = readyDriver(t, bytewise, left+"reload\r\nrefused\r\n(SW) #")
+		if err := d.RunReload(ctx, "reload"); !errors.Is(err, ErrCliWrongAnswer) || !strings.Contains(err.Error(), "not rebooted") {
+			t.Errorf("reload, refused: %v", err)
+		}
+	}
+	// In step, they work with an echo.
+	d, _ := readyDriver(t, true, "write memory\r\nSave? (y/n) ", "y\r\nSaved!\r\n(SW) #")
+	if out, err := d.RunWriteMemory(ctx, "write memory", false); err != nil || !strings.Contains(out, "Saved!") {
+		t.Errorf("write memory in step: %q, %v", out, err)
+	}
+}
+
+// The switch asks for the enable password after "enable", and a banner before the login
+// prompt may look like one.
+func TestSetupWithAnEnablePassword(t *testing.T) {
+	queue := &responseQueue{responses: []string{"enable\r\nPassword:", "******\r\n(SW) #", "terminal length 0\r\n(SW) #", "show x\r\none\r\n(SW) #"}}
+	d := NewShellDriver(&fakeTransport{pending: []byte("(x) y\r\n(SW) >"), responder: queue.respond, chunkSize: 1}, ShellDriverConfig{EnablePassword: "secret"})
+	if err := d.Setup(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := d.Run(context.Background(), "show x"); out != "one" || err != nil {
+		t.Errorf("%q, %v", out, err)
+	}
+}
+
+// A switch may echo in a way that no test here knows. The error must then show it.
+func TestUnknownEchoIsShown(t *testing.T) {
+	d, _ := readyDriver(t, true, "sh vl 1 (expanded)\r\none\r\n(SW) #")
+	if _, err := d.Run(context.Background(), "show vlan 1"); !errors.Is(err, ErrCliTransport) || !strings.Contains(err.Error(), `in place of this one came "sh vl 1 (expanded)"`) {
+		t.Errorf("another echo: %v", err)
+	}
+	for name, tt := range map[string]struct {
+		answers []string
+		says    string // "" for a session that works, without needing the echo
+	}{
+		"only the first echo":   {[]string{"enable\r\n(SW) #", "terminal...\r\n(SW) #"}, "terminal..."},
+		"echo in another form":  {[]string{"<enable>\r\n(SW) #", "<terminal length 0>\r\n(SW) #"}, ""},
+		"echo without a prompt": {[]string{"\r\nenable\r\n(SW) #", "\r\nterminal length 0\r\n(SW) #"}, ""},
+		"another prompt":        {[]string{"\r\nswitch#", "\r\nswitch#"}, "no CLI prompt"},
+	} {
+		queue := &responseQueue{responses: append(tt.answers, "show x\r\none\r\n(SW) #")}
+		d := NewShellDriver(&fakeTransport{pending: []byte("\r\n(SW) >"), responder: queue.respond, chunkSize: 1}, ShellDriverConfig{EnablePassword: "s3cret"})
+		err := d.Setup(context.Background())
+		if (err == nil) != (tt.says == "") || err != nil && !strings.Contains(err.Error(), tt.says) {
+			t.Errorf("%s: Setup: %v, want %q", name, err, tt.says)
+		}
+		if err == nil {
+			if out, err := d.Run(context.Background(), "show x"); out != "one" || err != nil || d.shell.echoes {
+				t.Errorf("%s: %q, %v", name, out, err)
+			}
+		}
+	}
+}

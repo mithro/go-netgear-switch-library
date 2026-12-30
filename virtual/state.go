@@ -677,6 +677,8 @@ type State struct {
 	// Reload is how the command line answers "reload". The zero value is a
 	// switch that asks and reboots.
 	Reload ReloadSim
+	// Shell is what else a test can change about the command line.
+	Shell ShellSim
 
 	// mu has no Python equivalent: the pin's VirtualSwitchState is only ever
 	// touched from one goroutine-equivalent (a single asyncio event loop), so

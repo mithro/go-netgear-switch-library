@@ -58,18 +58,6 @@ import (
 
 // --- Sentinels (transport dossier §1.1, quoted/ported verbatim) -----------
 
-// promptRE mirrors Python `_PROMPT_RE` (session.py:28): FASTPATH prompts
-// look like "(GSM7252PS) #" (privileged) or "(GSM7252PS) >" (unprivileged);
-// some pages also show "(GSM7252PS) (Config)#". Match a ")" followed by an
-// optional parenthesised word and a #/> at end of the buffered output.
-// Anchored to end-of-buffer (unlike the SCP sentinels below) -- note the
-// trailing `\s*` before `$` means this is faithful under Go regexp's
-// stricter (non-multiline) `$` semantics (true end-of-text, not "before a
-// trailing newline" like Python's default `$`): any trailing whitespace/
-// newline after the prompt character is consumed by `\s*` first, so `$`
-// always lands on the true end of the buffer either way.
-var promptRE = regexp.MustCompile(`\)\s*(?:\([^)]*\)\s*)?[#>]\s*$`)
-
 // passwordRE mirrors Python `_PASSWORD_RE` (session.py:29). Also
 // end-anchored.
 var passwordRE = regexp.MustCompile(`[Pp]assword:\s*$`)
@@ -86,7 +74,7 @@ const maxReads = 10_000
 const recvChunkSize = 4096
 
 // The five SCP sentinels (transport dossier §1.1, session.py:39-47) are
-// NOT anchored to end-of-buffer (unlike promptRE/passwordRE): they appear
+// NOT anchored to end-of-buffer (unlike passwordRE): they appear
 // inline as the switch's SCP client runs, so they are matched anywhere in
 // the buffer accumulated since the last answered prompt. GROUNDED in the
 // working certbot-hook FastpathScpUpdater._send_copy regexes per the pin's
@@ -146,10 +134,15 @@ var ErrCliCommandRejected = errors.New("fastpath: cli command rejected")
 // session may be one answer behind, so do not trust what it says next. Close it and
 // open another.
 //
-// A page that was cut short is noticed only if what is left cannot be understood. If
-// a stray prompt comes between two rows of a table, the rows before it look like the
-// whole table and are returned without an error. The rest is then taken for the
-// answer to the next command.
+// [ShellDriver] also returns it when it finds the switch's own prompt where none should
+// be: before the echo of the command, after the rest of an earlier answer, or in the
+// middle of an answer.
+//
+// What cannot be excluded: if a switch prints a line break that is part of a name, a
+// neighbour can copy the whole prompt line. If a read ends just there, the rows before it
+// look like the whole table and are returned without an error. The next command on the
+// session then fails. Only a name that also foretells that command, its echo and its
+// answer could deceive it.
 var ErrCliWrongAnswer = fmt.Errorf("%w: not a known answer to this command", ErrCliCommandRejected)
 
 // errCancelledFirst is wrapped, beside the error of ctx, when ctx had ended before a
@@ -257,6 +250,7 @@ type ShellDriver struct {
 	// waiting is true from sending a command until its prompt is seen. If
 	// that never happens, later output could belong to the old command.
 	waiting bool
+	shell   shell
 	// closed is set by Close, which may come while a command is running. What
 	// Read then returns is no sign of what the switch did.
 	closed atomic.Bool
@@ -338,39 +332,6 @@ func decodeLatin1(data []byte) string {
 	return string(out)
 }
 
-// readUntil mirrors Python `_read_until` (session.py:106-119): accumulates
-// Read chunks (up to recvChunkSize bytes at a time, up to maxReads
-// iterations) until promptRE matches the whole buffer, or -- if
-// allowPassword -- passwordRE matches. Returns an error wrapping
-// ErrCliTransport if the channel closes (a 0-byte, io.EOF read) or maxReads
-// is exhausted without ever seeing a prompt, with the text so far.
-func (d *ShellDriver) readUntil(allowPassword bool) (string, error) {
-	var buf strings.Builder
-	chunk := make([]byte, recvChunkSize)
-	for i := 0; i < maxReads; i++ {
-		n, err := d.transport.Read(chunk)
-		if n > 0 {
-			buf.WriteString(decodeLatin1(chunk[:n]))
-		}
-		text := buf.String()
-		if promptRE.MatchString(text) {
-			return text, nil
-		}
-		if allowPassword && passwordRE.MatchString(text) {
-			return text, nil
-		}
-		if n == 0 {
-			if err != nil && !errors.Is(err, io.EOF) {
-				return text, fmt.Errorf("%w: read failed: %w", ErrCliTransport, err)
-			}
-			// Channel closed with no prompt seen (mirrors Python's
-			// `if not chunk: break`).
-			break
-		}
-	}
-	return buf.String(), fmt.Errorf("%w: no CLI prompt seen before end of stream", ErrCliTransport)
-}
-
 // lastWords quotes the end of what came after command instead of a prompt, which
 // may be a question. The output of a "show" command is quoted only if it ends in a
 // question, since a configuration can hold secrets.
@@ -394,8 +355,9 @@ func lastWords(command, text string) string {
 }
 
 // Setup waits for the first prompt, enters privileged mode, answers an enable
-// password prompt with EnablePassword, and turns paging off. Call it once,
-// before any command.
+// password prompt with EnablePassword, and turns paging off. It learns the switch's
+// exact prompt, and whether the switch echoes commands, so that later no text that
+// only looks like a prompt ends an answer. Call it once, before any command.
 //
 // It returns an error wrapping [ErrCliTransport] if a prompt does not arrive,
 // which is also how a wrong telnet or console password shows up. It does not
@@ -406,17 +368,25 @@ func (d *ShellDriver) Setup(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if _, err := d.readUntil(false); err != nil { // initial banner/prompt
+	// A banner can look like a prompt. That is sorted out at the end, see learnPrompt.
+	from := 0
+	promptSeen := func(text string) (bool, error) { return promptRE.MatchString(pendingLine(text[from:])), nil }
+	all, err := d.readOn("", promptSeen)
+	if err != nil {
 		return err
 	}
 	if err := d.writeLine(d.cfg.EnableCmd); err != nil {
 		return err
 	}
-	out, err := d.readUntil(true)
+	from = len(all)
+	all, err = d.readOn(all, func(text string) (bool, error) {
+		seen, _ := promptSeen(text)
+		return seen || passwordRE.MatchString(text[from:]), nil
+	})
 	if err != nil {
 		return err
 	}
-	if passwordRE.MatchString(out) {
+	if passwordRE.MatchString(all[from:]) {
 		// enable asked for a password; reuse the login password by default.
 		if err := checkLogin("enable password", d.cfg.EnablePassword); err != nil {
 			return err
@@ -424,15 +394,23 @@ func (d *ShellDriver) Setup(ctx context.Context) error {
 		if err := d.writeLine(d.cfg.EnablePassword); err != nil {
 			return err
 		}
-		if _, err := d.readUntil(false); err != nil {
+		from = len(all)
+		if all, err = d.readOn(all, promptSeen); err != nil {
 			return err
 		}
 	}
 	if err := d.writeLine(d.cfg.PagingOffCmd); err != nil {
 		return err
 	}
-	_, err = d.readUntil(false)
-	return err
+	from = len(all)
+	all, err = d.readOn(all, func(text string) (bool, error) { return d.learnPrompt(text, text[from:]), nil })
+	if err != nil {
+		if d.cfg.EnablePassword != "" {
+			all = strings.ReplaceAll(all, decodeLatin1([]byte(d.cfg.EnablePassword)), "***")
+		}
+		return fmt.Errorf("%w; the command prompt could not be told from other text; since the login the switch sent %s", err, quoteEnd(all))
+	}
+	return nil
 }
 
 // Run implements [Session]. ctx is checked before the command is sent and
@@ -441,7 +419,11 @@ func (d *ShellDriver) Setup(ctx context.Context) error {
 //
 // Nothing is sent, and the error wraps [ErrCliCommandRejected], if command
 // contains "?", a control character, anything outside printable ASCII, or text
-// that looks like the switch's prompt. The switch acts on a "?" at once, as a
+// that looks like the switch's prompt.
+//
+// If the switch turns out to be still answering an earlier command, or its own prompt
+// stands in the middle of the answer, the error wraps [ErrCliWrongAnswer] and the
+// session takes no more commands. The switch acts on a "?" at once, as a
 // request for help, and a line break would start a second command.
 func (d *ShellDriver) Run(ctx context.Context, command string) (string, error) {
 	if err := d.begin(ctx, command); err != nil {
@@ -450,12 +432,27 @@ func (d *ShellDriver) Run(ctx context.Context, command string) (string, error) {
 	if err := d.writeLine(command); err != nil {
 		return "", err
 	}
-	raw, err := d.readUntil(false)
-	if err != nil {
+	var out string
+	raw, err := d.readOn("", func(text string) (done bool, err error) {
+		if renames(command) && d.shell.rename(text, command) {
+			return true, nil
+		}
+		out, done, err = d.shell.answer(text, command)
+		return done, err
+	})
+	switch {
+	case errors.Is(err, ErrCliWrongAnswer):
+		return "", err
+	case err != nil:
+		if _, _, found := typed(raw, command); d.shell.echoes && !found {
+			err = fmt.Errorf("%w; the switch repeated earlier commands before it answered, but in place of this one came %s", err, quoteStart(raw))
+		}
 		return "", fmt.Errorf("%w%s", err, lastWords(command, raw))
+	case !d.shell.echoes && d.shell.prompt != nil && out == "" && configModeRE.MatchString(command) && !inAMode(raw):
+		return "", errOutOfStep(command, "the prompt after it is not that of a configuration mode")
 	}
 	d.waiting = false
-	return cleanOutput(raw, command), nil
+	return out, nil
 }
 
 // RunSCPCopy implements [Session]. The host key of the SCP server is always
@@ -484,7 +481,7 @@ func (d *ShellDriver) RunSCPCopy(ctx context.Context, command, scpPassword strin
 	}
 	var transcript strings.Builder
 	var buf strings.Builder
-	succeeded, failed := false, false
+	succeeded, failed, answered := false, false, false
 	chunk := make([]byte, recvChunkSize)
 	for i := 0; i < maxReads; i++ {
 		n, err := d.transport.Read(chunk)
@@ -502,6 +499,7 @@ func (d *ShellDriver) RunSCPCopy(ctx context.Context, command, scpPassword strin
 				return "", err
 			}
 			buf.Reset()
+			answered = true
 			continue
 		}
 		if !failed && scpPasswordRE.MatchString(text) {
@@ -509,6 +507,7 @@ func (d *ShellDriver) RunSCPCopy(ctx context.Context, command, scpPassword strin
 				return "", err
 			}
 			buf.Reset()
+			answered = true
 			continue
 		}
 		if !failed && scpConfirmRE.MatchString(text) {
@@ -517,12 +516,18 @@ func (d *ShellDriver) RunSCPCopy(ctx context.Context, command, scpPassword strin
 				return "", err
 			}
 			buf.Reset()
+			answered = true
 			continue
 		}
 		if scpSuccessRE.MatchString(text) {
 			succeeded = true
 		}
-		if promptRE.MatchString(text) {
+		if d.shell.atPrompt(text) {
+			// This command is long, and how a switch repeats it was not captured, so
+			// only a prompt that comes before anything else needs the echo.
+			if _, _, found := typed(text, command); d.shell.echoes && !found && !answered && !failed && !succeeded {
+				return "", errOutOfStep(command, "a prompt came before the switch repeated the command")
+			}
 			d.waiting = false
 			if failed || !succeeded {
 				said := HideSCPPassword(cleanOutput(text, command))
@@ -565,39 +570,34 @@ func (d *ShellDriver) RunWriteMemory(ctx context.Context, command string, prestu
 			return "", err
 		}
 	}
-	var transcript strings.Builder
-	var buf strings.Builder
-	chunk := make([]byte, recvChunkSize)
-	for i := 0; i < maxReads; i++ {
-		n, err := d.transport.Read(chunk)
-		if n > 0 {
-			received := decodeLatin1(chunk[:n])
-			transcript.WriteString(received)
-			buf.WriteString(received)
-		}
-		text := buf.String()
-		if !prestuff && scpConfirmRE.MatchString(text) {
-			if err := d.write("y"); err != nil {
-				return "", err
+	answeredAt := 0 // where the text after the "y" starts
+	var out string
+	transcript, err := d.readOn("", func(text string) (done bool, err error) {
+		if !prestuff && scpConfirmRE.MatchString(text[answeredAt:]) {
+			_, after, found := typed(text, command)
+			if (found || !d.shell.echoes) && scpConfirmRE.MatchString(text[max(after, answeredAt):]) {
+				answeredAt = len(text)
+				return false, d.write("y")
 			}
-			buf.Reset()
-			continue
 		}
-		if promptRE.MatchString(text) {
-			d.waiting = false
-			if said := rejectionRE.FindString(text); said != "" {
-				return "", fmt.Errorf("%w: %q: %s", ErrCliCommandRejected, command, strings.TrimSpace(said))
-			}
-			return transcript.String(), nil
+		// The prompt may follow the "y" on the same line.
+		out, done, err = d.shell.answer(text[:answeredAt]+"\n"+text[answeredAt:], command)
+		if done && !d.shell.echoes && d.shell.prompt != nil && strings.TrimSpace(out) == "" {
+			return false, errOutOfStep(command, "the switch gave a prompt and said nothing")
 		}
-		if n == 0 {
-			if err != nil && !errors.Is(err, io.EOF) {
-				return "", fmt.Errorf("%w: read failed: %w", ErrCliTransport, err)
-			}
-			break
-		}
+		return done, err
+	})
+	switch {
+	case errors.Is(err, ErrCliWrongAnswer) || errors.Is(err, ErrNotSent):
+		return "", err
+	case err != nil:
+		return "", fmt.Errorf("%w; write memory did not complete", err)
 	}
-	return "", fmt.Errorf("%w: write memory did not complete", ErrCliTransport)
+	d.waiting = false
+	if said := rejectionRE.FindString(out); said != "" {
+		return "", fmt.Errorf("%w: %q: %s", ErrCliCommandRejected, command, strings.TrimSpace(said))
+	}
+	return transcript, nil
 }
 
 // Close closes the underlying transport and returns its error. It sends no
@@ -607,20 +607,16 @@ func (d *ShellDriver) Close() error {
 	return d.transport.Close()
 }
 
-// cleanOutput mirrors Python `ShellDriver._clean` (session.py:231-241,
-// @staticmethod): drop the echoed command line (substring containment, not
-// exact equality -- tolerates a device echoing the command with extra
-// leading/trailing whitespace or control bytes on that line) and the
-// trailing prompt line(s) (a while-loop: MULTIPLE trailing prompt-matching
-// lines are all stripped).
+// cleanOutput takes the echo of command and the prompt out of what an error quotes. What
+// is returned as an answer comes from shell.answer.
 func cleanOutput(raw, command string) string {
 	normalized := strings.ReplaceAll(strings.ReplaceAll(raw, "\r\n", "\n"), "\r", "\n")
 	lines := strings.Split(normalized, "\n")
 	trimmedCmd := strings.TrimSpace(command)
-	if len(lines) > 0 && trimmedCmd != "" && strings.Contains(lines[0], trimmedCmd) {
+	if trimmedCmd != "" && strings.Contains(lines[0], trimmedCmd) {
 		lines = lines[1:]
 	}
-	for len(lines) > 0 && promptRE.MatchString(lines[len(lines)-1]) {
+	for len(lines) > 0 && promptRE.MatchString(plainLine(lines[len(lines)-1])) {
 		lines = lines[:len(lines)-1]
 	}
 	return strings.Trim(strings.Join(lines, "\n"), "\n")
@@ -659,7 +655,9 @@ func checkAccepted(command, out string) error {
 func runChanges(ctx context.Context, sess Session, commands []string) error {
 	for _, command := range commands {
 		out, err := sess.Run(ctx, command)
-		if err != nil {
+		if errors.Is(err, ErrCliWrongAnswer) {
+			return fmt.Errorf("%w; the change may have been made, so read the setting back", err)
+		} else if err != nil {
 			return err
 		}
 		if err := checkAccepted(command, out); errors.Is(err, ErrCliWrongAnswer) {

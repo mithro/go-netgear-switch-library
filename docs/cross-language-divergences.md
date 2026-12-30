@@ -698,16 +698,49 @@ get_vlans, `cli_write.py` set_port_description).
   for a MAC, LLDP or collector table that is missing. Go refuses that as well, since
   every capture has the header. No capture shows a MAC or LLDP table without rows.
 - After such an answer Go closes its session and opens a new one for the next
-  operation. It repeats nothing. Python goes on with the same session.
+  operation. A read on a session from an earlier operation is repeated once on a new
+  one, a write never. Python goes on with the same session.
 - A configuration command answered with text that is not a known refusal counts as such
   an answer too: a late echo of `interface 1/0/2` does not mean that `shutdown` was
   refused. Once a command that changes something was sent, Go's error says to read the
   setting back, even after a refusal, which can be late as well. Python calls all of
   these rejected commands.
-- A stray prompt between two rows of a table is not noticed by either library. The rows
-  before it look like a whole table, and to wait for more would slow every command.
+- A copy of the whole prompt line between two rows of a table, see the next section.
 - `show interface ethernet <port>` names no port in any capture, so neither library
   can notice counters of another port. No other command names an item.
+
+## Text that looks like the prompt (December 2026)
+
+A switch prints text that others chose: the name of a neighbour in `show lldp`, which any
+device on a port can send, port descriptions, log lines, a login banner. Go learns the
+exact prompt when a session starts, and takes only the whole last line for it
+(`fastpath/prompt.go`). An answer starts at the echo of its command.
+
+Python ends an answer wherever the text so far ends in `) #`, `) >` or the like
+(`_PROMPT_RE` in `transport/cli/session.py`). With a neighbour called `x) #`, and a read
+that stops after that row, it returns a list without the rows below, and says nothing.
+Each later command then gets the answer to the one before: a configuration command that
+the switch refused is reported as done, and the error comes with the next one. The login
+on a console has the same pattern (`console.py`). To have the same as Go, Python would
+need:
+
+- the prompt learned in `setup()`, from the text before the echo of its own command, and
+  compared as a whole line. `hostname` can change it;
+- an answer that begins at the echo of its command. A prompt and other text before that,
+  or a prompt inside the answer, means that the session is out of step: an error, and no
+  further command on it;
+- without an echo, the prompts counted in `setup()`, and after `configure` or `vlan
+  database` a prompt that names a mode, before anything is changed.
+
+Not excluded in Go: if the switch prints a line break inside a name, which nobody has
+tried, a neighbour can copy the whole prompt line. A read that ends just there gives a
+list that is too short, without an error; the next command on that session fails. Without
+an echo, a write that needs no mode first, such as `write memory`, is protected less.
+
+Measured: the whole prompt of the S3300, that it is not cut at 25 characters, and that
+the command stands right after it. Not captured: the echo itself on any model, how a long
+command is broken, the prompt after `hostname`, and the words for the VLAN and interface
+modes. So Go finds out about the echo in each session and accepts any mode in brackets.
 
 ## Numbers out of range (December 2026)
 

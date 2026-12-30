@@ -231,8 +231,9 @@ func (s *Switch) cliSession(kind cliTransportKind) (fastpath.Session, error) {
 // anything.
 //
 // A session that gave a wrong answer ([fastpath.ErrCliWrongAnswer]) may be one
-// answer behind, so it is closed and the next operation gets a new one. The one that
-// failed is not repeated.
+// answer behind, so it is closed and the next operation gets a new one. A read is
+// repeated once if the session was older than it: what an earlier answer left behind,
+// such as a neighbour's name that looks like the prompt, must not fail other reads.
 //
 // The queue outlasts Close, so an operation on the next session waits for one
 // that Close cut short. That one never gets another session: nothing could
@@ -264,10 +265,14 @@ func (s *Switch) runCLI(ctx context.Context, backend model.Backend, write bool, 
 		if err != nil {
 			return err
 		}
-		// Only a dead session matters here, and Run has dropped it. But if its host key
-		// changed, a new session would hide that.
-		if _, err := session.Run(ctx, spec.PagingOffCmd); errors.Is(err, model.ErrIdentityMismatch) {
+		// Only a session that is dead or out of step matters here. Run has dropped a dead
+		// one. But if its host key changed, a new session would hide that.
+		_, err = session.Run(ctx, spec.PagingOffCmd)
+		switch {
+		case errors.Is(err, model.ErrIdentityMismatch):
 			return fmt.Errorf("%w: %w", fastpath.ErrNothingChanged, err)
+		case errors.Is(err, fastpath.ErrCliWrongAnswer):
+			session.drop()
 		}
 	}
 	run := func() error {
@@ -280,6 +285,9 @@ func (s *Switch) runCLI(ctx context.Context, backend model.Backend, write bool, 
 	}
 	err := run()
 	sent, replaceable, lost := session.outcome()
+	if !write && replaceable && errors.Is(err, fastpath.ErrCliWrongAnswer) && ctx.Err() == nil {
+		return run()
+	}
 	switch {
 	case err == nil:
 		return nil
@@ -522,6 +530,16 @@ func (l *lazyCLISession) resolve(ctx context.Context) (fastpath.Session, error) 
 	}
 	l.session, l.sent = s, true
 	return s, nil
+}
+
+// drop closes the session. The next command opens another.
+func (l *lazyCLISession) drop() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.session != nil {
+		_ = l.session.Close()
+		l.session = nil
+	}
 }
 
 // wrote reports whether the current operation sent a command other than "show".
