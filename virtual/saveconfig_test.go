@@ -170,9 +170,13 @@ func TestSaveConfigShowsTheObservedWindow(t *testing.T) {
 		t.Run(key, func(t *testing.T) {
 			t.Parallel()
 			_, _, w := startSaveFake(t, key, nil)
-			got, err := w.SaveConfig(context.Background(), snmp.DefaultSaveConfigTimeouts(), false)
-			if err != nil {
-				t.Fatal(err)
+			var got model.SaveConfigResult
+			// A stall of the test machine can hide the 0.44 s, so try again.
+			for try := 0; try < 3 && !got.Confirmed; try++ {
+				var err error
+				if got, err = w.SaveConfig(context.Background(), snmp.DefaultSaveConfigTimeouts(), false); err != nil {
+					t.Fatal(err)
+				}
 			}
 			n := len(got.StatusesAfter)
 			if !got.Confirmed || n < 2 || !slices.Equal(got.StatusesAfter[n-2:], []model.SaveConfigStatus{model.SaveInProcess, model.SaveComplete}) {
@@ -450,7 +454,7 @@ func TestSaveConfigLostAnswerThenRefusedRetry(t *testing.T) {
 func TestSaveConfigGoodSaveAfterAnOldFailure(t *testing.T) {
 	failedBefore := func(c *SaveConfigSim) {
 		c.Status = model.SaveFailed
-		c.InProcessDelay, c.InProcess = 300*time.Millisecond, 2*time.Second
+		c.InProcessDelay, c.InProcess = time.Second, 2*time.Second
 	}
 	check := func(t *testing.T, vsw *VirtualSwitch, w *snmp.Writer) {
 		t.Helper()

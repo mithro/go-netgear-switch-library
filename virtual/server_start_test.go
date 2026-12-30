@@ -1,10 +1,13 @@
 package virtual
 
 import (
+	"context"
+	"fmt"
 	"net"
 	"testing"
 
 	"github.com/mithro/go-netgear-switch-library/model"
+	"github.com/mithro/go-netgear-switch-library/snmp"
 )
 
 func TestStartTwiceKeepsTheFirst(t *testing.T) {
@@ -62,6 +65,35 @@ func TestHostNameListensOnThatHostOnly(t *testing.T) {
 	bad := NewSnmpFace(NewMibView(BuildState(m.Key)), "public", "no such host")
 	if _, err := bad.Start(); err == nil {
 		_ = bad.Stop()
+		t.Error("a host name that does not resolve was accepted")
+	}
+}
+
+// "localhost" can be both 127.0.0.1 and ::1. The switch must report the one it
+// listens on, or a client may try the other.
+func TestHostNameIsReportedAsTheAddressInUse(t *testing.T) {
+	vsw, err := NewVirtualSwitch("gsm7252ps", WithHost("localhost"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := vsw.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = vsw.Stop() })
+	if ip := net.ParseIP(vsw.Host); ip == nil || !ip.IsLoopback() {
+		t.Fatalf("Host = %q, want a loopback address", vsw.Host)
+	}
+	client := snmp.NewGoSNMPClient(net.JoinHostPort(vsw.Host, fmt.Sprint(vsw.SnmpPort)), "public")
+	if _, err := client.Get(context.Background(), []string{"1.3.6.1.2.1.1.1.0"}); err != nil {
+		t.Errorf("SNMP to the reported host: %v", err)
+	}
+
+	unknown, err := NewVirtualSwitch("gsm7252ps", WithHost("no such host"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := unknown.Start(); err == nil {
+		_ = unknown.Stop()
 		t.Error("a host name that does not resolve was accepted")
 	}
 }
