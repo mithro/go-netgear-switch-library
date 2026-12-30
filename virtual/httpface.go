@@ -1827,8 +1827,9 @@ func (f *HTTPFace) renderStats() string {
 	return b.String()
 }
 
-// standardPoEDetectText mirrors web.py's module-level _DETECT_TEXT.
-var standardPoEDetectText = map[int]string{3: "Delivering", 1: "Searching", 2: "Disabled", 4: "Fault"}
+// standardPoEDetectText is the page's word for a PoeSim.Detect code, which is
+// pethPsePortDetectionStatus: 1 disabled, 2 searching, 3 delivering, 4 fault.
+var standardPoEDetectText = map[int]string{1: "Disabled", 2: "Searching", 3: "Delivering", 4: "Fault"}
 
 func (f *HTTPFace) renderPoEStatus() string {
 	var b strings.Builder

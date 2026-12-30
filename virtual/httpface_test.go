@@ -347,6 +347,28 @@ func TestHTTPFaceGS305EPPoEWriteRoundTrip(t *testing.T) {
 	}
 }
 
+// The word for each detection code: 1 disabled, 2 searching, 3 delivering,
+// 4 fault.
+func TestHTTPFaceGS305EPPoEDetectText(t *testing.T) {
+	st := SeedGS305EP()
+	for port := 1; port <= 4; port++ {
+		st.Poe[port] = &PoeSim{Admin: true, Detect: port}
+	}
+	rows, err := webui.ParsePoEStatus((&HTTPFace{state: st}).renderPoEStatus())
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []model.PoEDetect{model.PoEDetectDisabled, model.PoEDetectSearching, model.PoEDetectDelivering, model.PoEDetectFault}
+	for i, row := range rows {
+		if row.Detect != want[i] {
+			t.Errorf("code %d reads as %v, want %v", i+1, row.Detect, want[i])
+		}
+	}
+	if len(rows) != len(want) {
+		t.Errorf("%d rows, want %d", len(rows), len(want))
+	}
+}
+
 // TestHTTPFaceGS305EPGetStats reads back the seeded per-port traffic
 // counters, exercising renderStats (and u64OrZero's zero-default for the
 // ports the seed left unset).

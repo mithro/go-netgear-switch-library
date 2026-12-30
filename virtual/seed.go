@@ -1530,8 +1530,8 @@ func SeedGS305EP() *State {
 	pvids := map[int]int{1: 90, 2: 90, 3: 1, 4: 1, 5: 1}
 	poe := map[int]*PoeSim{
 		1: {Admin: true, Detect: 3, PowerMw: 12_800},
-		2: {Admin: true, Detect: 1, PowerMw: 0},
-		3: {Admin: true, Detect: 1, PowerMw: 0},
+		2: {Admin: true, Detect: 2, PowerMw: 0},
+		3: {Admin: true, Detect: 2, PowerMw: 0},
 		4: {Admin: false, Detect: 1, PowerMw: 0},
 	}
 
