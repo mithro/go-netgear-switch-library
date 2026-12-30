@@ -76,6 +76,23 @@ func sortedBackendNames(backends []model.Backend) string {
 	return strings.Join(names, ", ")
 }
 
+// cliBackendsOf returns the names of the backends of m that are its command line.
+func cliBackendsOf(m *model.SwitchModel) []string {
+	var names []string
+	for _, b := range []model.Backend{model.BackendSSH, model.BackendTelnet} {
+		if m.HasBackend(b) {
+			names = append(names, string(b))
+		}
+	}
+	return names
+}
+
+// why returns the reason in err without the "unsupported capability" that it wraps:
+// the verdict says that already.
+func why(err error) string {
+	return strings.TrimSuffix(err.Error(), ": "+model.ErrUnsupportedCapability.Error())
+}
+
 // For returns the verdict on one operation of m over backend. It cannot fail; a
 // backend that m does not have gives [SupportNoBackend].
 func For(m *model.SwitchModel, backend model.Backend, op Operation) Capability {
@@ -86,7 +103,10 @@ func For(m *model.SwitchModel, backend model.Backend, op Operation) Capability {
 			// transport for the CLI backend, not a network backend) -- say
 			// so explicitly, rather than implying the CLI is absent on a
 			// model whose SSH/Telnet works fine.
-			reason = "CONSOLE is a serial transport for the CLI backend, not a network backend; a model's CLI support is its SSH/TELNET entry"
+			reason = fmt.Sprintf("the console is a serial transport of the command line, which model %q does not have", m.Key)
+			if cli := cliBackendsOf(m); len(cli) > 0 {
+				reason = "the console is a serial transport of the command line, with the same operations as " + strings.Join(cli, " and ")
+			}
 		}
 		return Capability{ModelKey: m.Key, Backend: backend, Operation: op, Support: SupportNoBackend, Reason: reason}
 	}
@@ -98,6 +118,10 @@ func For(m *model.SwitchModel, backend model.Backend, op Operation) Capability {
 
 	if op.Name == "get_poe_budget" {
 		return poeBudget(m, backend, op)
+	}
+	if poeOps[op.Name] && m.PoEPortCount == 0 {
+		support, reason := noPSE(m)
+		return Capability{ModelKey: m.Key, Backend: backend, Operation: op, Support: support, Reason: reason}
 	}
 
 	var support Support
@@ -115,7 +139,7 @@ func For(m *model.SwitchModel, backend model.Backend, op Operation) Capability {
 			// matching webui.HTTPSpecs entry) -- if it ever does, fold it
 			// into UNSUPPORTED with the underlying error's own text rather
 			// than panicking or silently claiming SUPPORTED.
-			support, reason = SupportUnsupported, err.Error()
+			support, reason = SupportUnsupported, why(err)
 		} else {
 			support, reason = httpSupport(m, spec, op)
 		}
@@ -136,6 +160,12 @@ func For(m *model.SwitchModel, backend model.Backend, op Operation) Capability {
 		if spec, err := fastpath.CLISpec(m); err == nil {
 			out.Caveat = "the commands come from a manual and were never recorded on a switch: " + spec.ServiceWriteSource
 		}
+	}
+	if out.Supported() && op.Name == "save_config" {
+		out.Caveat = saveConfigCaveat
+	}
+	if out.Supported() && !m.Verified {
+		out.Caveat = dataSheetCaveat
 	}
 	return out
 }

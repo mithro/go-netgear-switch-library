@@ -49,6 +49,12 @@ Not compared:
 - `save_config` and `set_poe_config`, until Python has them, and `set_service`, which
   Python leaves out on purpose (all in `pendingWrites`), and the serial console,
   see "Reboots and the serial console";
+- `gngsw support` and the tool `get_support`, which show the capability table with its
+  reasons and caveats. Only Go has them (`goOnlyReads`);
+- the words of the reasons in the capability table. Python's send the user of a GS110EMX
+  or GS105PE to HTTP for PoE, which neither has, and that of a GS305EP or GS105PE to
+  HTTP for turning a port on or off, which neither library can do there. Go names
+  another backend only where that one works (`TestReasonsPointToWhatWorks`);
 - what a client does about lost packets, slow answers, cancelling and dropped
   connections, which each library's own tests cover;
 - `cycle_poe` and `clear_poe_fault` through the CLIs and MCP servers on more than

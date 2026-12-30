@@ -81,7 +81,8 @@ var onlyInGo = map[matrixKey]bool{
 }
 
 // caveatsOnlyInGo are where Go says more of what an answer rests on. Python has
-// no caveat for them: "HTTP writes" there.
+// no caveat for them: "HTTP writes" there. The models from data sheets, which Python
+// marks nowhere in its table, are not listed.
 var caveatsOnlyInGo = map[matrixKey]bool{
 	{"gs728tpp", "http", "set_port_speed"}:     true,
 	{"gs305ep", "http", "get_ports"}:           true,
@@ -167,7 +168,7 @@ func TestGoMatrixMatchesPinnedPythonMatrix(t *testing.T) {
 			t.Errorf("%s/%s/%s: Go reason-non-empty = %v, want %v",
 				c.ModelKey, c.Backend, c.Operation.Name, c.Reason != "", want.ReasonNonEmpty)
 		}
-		if caveatsOnlyInGo[k] {
+		if caveatsOnlyInGo[k] || c.Caveat == dataSheetCaveat {
 			if want.CaveatNonEmpty {
 				t.Errorf("%v: Python has a caveat too, so remove it from caveatsOnlyInGo", k)
 			}

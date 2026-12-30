@@ -39,6 +39,7 @@ func onlyGoWrites(m *model.SwitchModel, b model.Backend, op string) bool {
 var goOnlyReads = map[string]string{
 	"get_https_certificate": "none: Python does not look at certificates",
 	"get_ssh_host_key":      "none: Python does not show host keys",
+	"get_support":           "none: Python keeps the reasons in its library",
 }
 
 // sharedWrites are the write operations that both libraries have.

@@ -215,10 +215,7 @@ func (c Capability) Supported() bool {
 }
 
 // poeOps is the set of operations gated by a model having zero PSE ports,
-// mirroring Python's _POE_OPS. Shared by the SNMP (Task 4) and CLI (Task 7)
-// derivations -- NSDP and HTTP gate PoE differently (NSDP: no tag at all,
-// unconditionally; HTTP: a missing page, which already naturally resolves
-// to UNSUPPORTED via httpPathFor without needing this set).
+// mirroring Python's _POE_OPS. For refuses them there over every backend.
 var poeOps = map[string]bool{
 	"get_poe": true, "set_poe": true, "set_poe_config": true, "cycle_poe": true, "clear_poe_fault": true,
 }

@@ -444,10 +444,10 @@ Not known, on any model:
   22 June 2003 (`kcsinclair/mibs`, `Netgear-MIB`), ends at low(3), as RFC 3621 does.
   For the GSM7252PS and S3300 the codes are inferred: 4 for low does not fit the older
   list, and critical and high have the same codes in both. The S3300's web page has all
-  four words, so 3 is medium there. The GSM7252PS's has no medium, and the library
+  four words, so 3 should be medium there. The GSM7252PS's has no medium, and the library
   refuses it.
-- **Whether an SNMP change without an answer was made.** The client sends the request
-  once more, and then the error says so.
+- **Whether an SNMP change without an answer was made.** By default the client
+  sends the request once more. Then the error says so.
 
 To settle, on a port with a device that may lose power, noting the firmware:
 
