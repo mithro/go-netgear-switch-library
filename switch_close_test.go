@@ -2,9 +2,11 @@ package netgearswitch
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"testing"
 
+	"github.com/mithro/go-netgear-switch-library/fastpath"
 	"github.com/mithro/go-netgear-switch-library/model"
 	"github.com/mithro/go-netgear-switch-library/virtual"
 	"github.com/mithro/go-netgear-switch-library/webui"
@@ -30,6 +32,9 @@ func TestSwitchIsReusableAfterClose(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx := context.Background()
+	if err := sw.Close(); err != nil { // never used
+		t.Fatal(err)
+	}
 	for i := range 3 {
 		if _, err := sw.GetPVIDs(ctx, WithReadBackend(model.BackendHTTP)); err != nil {
 			t.Fatalf("read %d: %v", i, err)
@@ -43,5 +48,45 @@ func TestSwitchIsReusableAfterClose(t *testing.T) {
 		if n := face.HeldSessions(); n != 0 {
 			t.Fatalf("%d sessions held after Close", n)
 		}
+	}
+}
+
+// A call that overlaps Close must not open a session that nothing can close.
+func TestCallOverlappingCloseOpensNoSession(t *testing.T) {
+	face := virtual.NewHTTPFace(virtual.SeedGS110EMX(), webui.HTTPSpecs["gs110emx"], "password", "127.0.0.1")
+	port, err := face.Start()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = face.Stop() })
+	m, err := model.GetModel("gs110emx")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sw, err := New(m, fmt.Sprintf("127.0.0.1:%d", port), WithHTTPPassword("password"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	reader, err := sw.readerFor(model.BackendHTTP) // the call has begun
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := sw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := reader.GetPVIDs(context.Background()); !errors.Is(err, errRetiredSession) {
+		t.Errorf("error = %v, want errRetiredSession", err)
+	}
+	if n := face.HeldSessions(); n != 0 {
+		t.Errorf("%d sessions held", n)
+	}
+
+	cli := newLazyCLISession(func(context.Context) (fastpath.Session, error) {
+		t.Error("a retired command-line session was opened")
+		return nil, nil
+	})
+	cli.retire()
+	if _, err := cli.Run(context.Background(), "show version"); !errors.Is(err, errRetiredSession) {
+		t.Errorf("command line: error = %v, want errRetiredSession", err)
 	}
 }

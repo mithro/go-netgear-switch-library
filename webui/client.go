@@ -130,6 +130,8 @@ type HTTPClient struct {
 	// not a mutex, so that a caller can stop waiting at its deadline. Always
 	// taken before mu.
 	loginGate chan struct{}
+	// closeTimeout bounds Close, waiting included.
+	closeTimeout time.Duration
 
 	mu          sync.Mutex
 	generation  int // counts logins; see sessionLost
@@ -187,6 +189,7 @@ func NewHTTPClient(host, password string, spec *HTTPModelSpec, opts ...ClientOpt
 		refererHeader: referer,
 		originHeader:  origin,
 		loginGate:     make(chan struct{}, 1),
+		closeTimeout:  httpClientTimeout,
 		client: &http.Client{
 			Timeout:   httpClientTimeout,
 			Transport: transport,
@@ -234,7 +237,7 @@ func (c *HTTPClient) Close() error {
 	c.mu.Lock()
 	c.closed = true
 	c.mu.Unlock()
-	ctx, cancel := context.WithTimeout(context.Background(), httpClientTimeout)
+	ctx, cancel := context.WithTimeout(context.Background(), c.closeTimeout)
 	defer cancel()
 	if err := c.Logout(ctx); err != nil {
 		return fmt.Errorf("%s: the web session was left open on the switch: logout failed: %w", c.spec.ModelKey, err)
@@ -320,7 +323,8 @@ func (c *HTTPClient) getSessionPath() string {
 // ---------------------------------------------------------------------
 
 // Login performs this model's login handshake. If the client already holds a
-// session it is logged out first, so that it is not left behind on the switch.
+// session it is logged out first, so that it is not left behind on the switch;
+// the models with no known logout page keep the old one until they drop it.
 func (c *HTTPClient) Login(ctx context.Context) error {
 	release, err := c.lockLogin(ctx)
 	if err != nil {

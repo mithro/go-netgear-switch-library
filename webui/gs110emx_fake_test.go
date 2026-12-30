@@ -541,7 +541,7 @@ func TestGS110EMXEmptyPVIDReplyIsAFailure(t *testing.T) {
 		}
 		return http.DefaultTransport.RoundTrip(r)
 	}))))
-	if err := w.SetPVID(context.Background(), 2, 90, false); !errors.Is(err, model.ErrHTTP) || !strings.Contains(err.Error(), "applied nothing") {
+	if err := w.SetPVID(context.Background(), 2, 90, false); !errors.Is(err, model.ErrHTTP) || !strings.Contains(err.Error(), "not known whether") {
 		t.Errorf("error = %v", err)
 	}
 }

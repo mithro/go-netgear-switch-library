@@ -211,6 +211,7 @@ type lazyHTTPSession struct {
 	mu      sync.Mutex
 	build   func() (webui.Session, error)
 	session webui.Session
+	retired bool // set by Switch.Close; see retire
 }
 
 // newLazyHTTPSession wraps build in a lazyHTTPSession cell.
@@ -223,6 +224,9 @@ func newLazyHTTPSession(build func() (webui.Session, error)) *lazyHTTPSession {
 func (l *lazyHTTPSession) resolve() (webui.Session, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	if l.retired {
+		return nil, errRetiredSession
+	}
 	if l.session != nil {
 		return l.session, nil
 	}
@@ -234,13 +238,13 @@ func (l *lazyHTTPSession) resolve() (webui.Session, error) {
 	return s, nil
 }
 
-// builtSession returns the already-built session, if any, WITHOUT
-// triggering a build -- used only by Switch.Close() to release a session
-// that was actually built, never to force one into existence just to close
-// it.
-func (l *lazyHTTPSession) builtSession() webui.Session {
+// retire returns the session, if one was built, for Switch.Close to end, and
+// refuses to build one later. A call that overlaps Close would otherwise open a
+// session that nothing can close.
+func (l *lazyHTTPSession) retire() webui.Session {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	l.retired = true
 	return l.session
 }
 

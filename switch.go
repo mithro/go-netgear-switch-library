@@ -11,6 +11,7 @@ package netgearswitch
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -494,6 +495,10 @@ func FromConfig(cfg SwitchConfig, opts ...SwitchOption) (*Switch, error) {
 	return New(cfg.Model, cfg.Host, configOpts...)
 }
 
+// errRetiredSession is what a call gets if the Switch was closed under it. The
+// next call opens a new session.
+var errRetiredSession = errors.New("the switch was closed during this call")
+
 // Close logs out of the switch's web UI and closes the CLI shells this Switch
 // opened. It never touches a client that was injected, and SNMP and NSDP need no
 // teardown. It is safe to call at any time, including on a Switch that was
@@ -524,7 +529,7 @@ func (s *Switch) Close() error {
 
 	var err error
 	if cache != nil {
-		if closable, ok := cache.builtSession().(io.Closer); ok {
+		if closable, ok := cache.retire().(io.Closer); ok {
 			err = closable.Close()
 		}
 	}
@@ -536,7 +541,7 @@ func (s *Switch) Close() error {
 	// deliberately does NOT reproduce that bug. An INJECTED cliClient
 	// (WithCLIClient) is never closed here -- this Switch does not own it.
 	for _, c := range cliCaches {
-		if built := c.builtSession(); built != nil {
+		if built := c.retire(); built != nil {
 			_ = built.Close()
 		}
 	}
