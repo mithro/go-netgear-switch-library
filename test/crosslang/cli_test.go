@@ -304,7 +304,7 @@ func TestCLI(t *testing.T) {
 		compare("show", true, nil, "show")
 		compare("show --json", true, nil, "show", "--json")
 		for _, op := range sharedWrites() {
-			if noBackendArgument[op.Name] && pythonDialsSSH(m, b) {
+			if noBackendArgument[op.Name] && pythonDialsSSH(m, b) || onlyGoWrites(m, b, op.Name) {
 				continue
 			}
 			usual := writeOps[op.Name].usual(factsFor(m)).name
