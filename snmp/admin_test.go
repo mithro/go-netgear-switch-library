@@ -3,6 +3,7 @@ package snmp
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/mithro/go-netgear-switch-library/model"
@@ -54,6 +55,31 @@ func TestSetPortEnabledNeedsAnAnswer(t *testing.T) {
 	if err := w.SetPortEnabled(context.Background(), 5, true, false); !errors.As(err, &mismatch) {
 		t.Errorf("err = %v, want a WriteVerificationError", err)
 	}
+}
+
+// 3, testing, is off, but not because somebody turned the port off.
+func TestSetPortEnabledIsNotConfirmedByTesting(t *testing.T) {
+	client := &testingPort{newFakeWriteClient(portTables(1, 1), true)}
+	w, err := NewWriter(client, mustModel(t, "gsm7252ps"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = w.SetPortEnabled(context.Background(), 5, false, true)
+	var mismatch *model.WriteVerificationError
+	if !errors.As(err, &mismatch) || mismatch.Before != true || mismatch.After != "testing" ||
+		!strings.Contains(err.Error(), `the switch says "testing", and may have stored the setting`) {
+		t.Errorf("err = %v, want a WriteVerificationError with the word", err)
+	}
+}
+
+// testingPort has ifAdminStatus 3 for port 5 once something was written.
+type testingPort struct{ *fakeWriteClient }
+
+func (s *testingPort) Walk(ctx context.Context, base string) ([]Row, error) {
+	if base == IfAdminStatus && len(s.sets) > 0 {
+		return []Row{NewIntRow(IfAdminStatus+".5", 3)}, nil
+	}
+	return s.fakeWriteClient.Walk(ctx, base)
 }
 
 // silentPort has no ifAdminStatus for port 5 once something was written.

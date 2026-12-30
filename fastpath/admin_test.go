@@ -103,3 +103,15 @@ func TestSetPortEnabledNeedsAnAnswer(t *testing.T) {
 		}
 	}
 }
+
+// The command line refuses, before it sends anything, if the port itself has a link
+// status that is not known.
+func TestSetPortEnabledRefusesAnUnknownLink(t *testing.T) {
+	sess := newQueuedSession(ok(portStatusFixture(5, "Enable", "Maybe") +
+		"1/0/7            Enable    Auto                  Down   Enable  Enable Disable\n"))
+	w := mustNewWriter(t, sess, mustGetModel(t, "gsm7252ps"))
+	err := w.SetPortEnabled(context.Background(), 5, false, true)
+	if err == nil || !strings.Contains(err.Error(), `port 5 has the link status "Maybe"`) {
+		t.Errorf("err = %v, want the port and the word", err)
+	}
+}

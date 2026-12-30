@@ -14,6 +14,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"unicode"
 
 	"github.com/mithro/go-netgear-switch-library/model"
 )
@@ -68,7 +69,25 @@ func Number(status int64) Mode {
 func Set(p *model.PortStatus, mode Mode) {
 	p.AdminUnknown = mode.On == nil
 	p.AdminEnabled = mode.On == nil || *mode.On
-	p.AdminText = mode.Text
+	p.AdminText = printable(mode.Text)
+}
+
+// maxText is more than any known word has.
+const maxText = 40
+
+// printable replaces what could disturb a terminal, and cuts a text that is too long
+// for a table.
+func printable(text string) string {
+	runes := []rune(strings.Map(func(r rune) rune {
+		if unicode.IsPrint(r) {
+			return r
+		}
+		return '?'
+	}, text))
+	if len(runes) > maxText {
+		return string(runes[:maxText]) + "..."
+	}
+	return string(runes)
 }
 
 // Check returns an error if it is not known of any port whether it is on.
@@ -94,12 +113,13 @@ func Confirms(p *model.PortStatus, on bool) bool {
 	return p != nil && !p.AdminUnknown && p.AdminText == "" && p.AdminEnabled == on
 }
 
-// Said is the end of an error message about p: the switch's own word, if there is one.
+// Said is the end of an error message about p, read after a write that the switch did
+// not refuse: the switch's own word, if there is one.
 func Said(p *model.PortStatus) string {
 	if p == nil || p.AdminText == "" {
 		return ""
 	}
-	return fmt.Sprintf("; the switch says %q", p.AdminText)
+	return fmt.Sprintf("; the switch says %q, and may have stored the setting all the same", p.AdminText)
 }
 
 // Seen is what p shows, for a [model.WriteVerificationError]: true, false, the

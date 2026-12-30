@@ -44,6 +44,19 @@ func TestModes(t *testing.T) {
 	}
 }
 
+// The word comes from the switch, or from whoever answers in its place.
+func TestTextIsHarmless(t *testing.T) {
+	var p model.PortStatus
+	Set(&p, Word("\x1b[31mN\nA\u202e\u00e9"))
+	if p.AdminText != "?[31mN?A?\u00e9" {
+		t.Errorf("AdminText = %q", p.AdminText)
+	}
+	Set(&p, Word(strings.Repeat("\u00e9", 3000)))
+	if p.AdminText != strings.Repeat("\u00e9", 40)+"..." {
+		t.Errorf("a long word gives %q", p.AdminText)
+	}
+}
+
 func TestCheck(t *testing.T) {
 	ports := make([]model.PortStatus, 3)
 	for i := range ports {

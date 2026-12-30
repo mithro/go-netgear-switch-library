@@ -82,7 +82,9 @@ func (s *Switch) SetPoE(ctx context.Context, port int, on bool, o Write) error {
 // The change is confirmed only if the switch then says plainly that the port is on or
 // off. For a port that it turned off itself ([PortStatus].AdminText "D-Disable") or one
 // with a word that is not known, the error is a [WriteVerificationError] with that word,
-// although the switch may have stored the setting.
+// although the switch may have stored the setting. If the switch gives this port a link
+// status that is not known, SNMP and the web UI of the FASTPATH models make the change
+// all the same, and the others refuse it before anything is sent.
 func (s *Switch) SetPortEnabled(ctx context.Context, port int, enabled bool, o Write) error {
 	return s.writeVia(ctx, o.Backend, func(w BackendWriter) error {
 		return w.SetPortEnabled(ctx, port, enabled, o.Force)
