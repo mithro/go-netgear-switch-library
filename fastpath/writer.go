@@ -1294,8 +1294,8 @@ func formatStrPtr(p *string) string {
 // without an answer. Nor has it if the error wraps [ErrNotSent], or only the
 // error of ctx. If the error wraps [ErrCliTransport] and not [ErrNotSent], the
 // outcome is not known and the switch may be rebooting. After the yes that is
-// always so, whatever the switch prints. Over a serial console that is the best there is,
-// see [NewSerialTransport]. Close the session afterwards.
+// always so, whatever the switch prints. Over a serial console that is the best
+// there is, see [NewSerialTransport]. Close the session afterwards.
 //
 // The question of an M4300 was reported by one of its users, and the others are
 // assumed: no reload was captured, and none was run on a real switch.

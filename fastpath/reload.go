@@ -83,8 +83,8 @@ func quoteEnd(text string) string {
 // left without an answer is still open at the switch until the session closes; on
 // a serial console, until somebody answers it there. The gsm7252ps soon gives up
 // waiting for the answer to "write memory". If it does so here as well, which
-// nobody has tried, it prompts again before the answer, or takes the answer for a
-// command. Neither reboots it.
+// nobody has tried, it does not reboot. The error says so if its new prompt comes
+// before the "y" is sent; after that, only that the outcome is unknown.
 func (d *ShellDriver) RunReload(ctx context.Context, command string) error {
 	const notRebooted = "the switch was not rebooted"
 	if err := d.begin(ctx, command); err != nil {
