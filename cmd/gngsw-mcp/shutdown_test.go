@@ -421,8 +421,9 @@ func TestShutdownGivesUpOnAStuckWrite(t *testing.T) {
 	if err := writes.drain(stoppedContext(), &stderr, time.Now()); err == nil || !strings.Contains(err.Error(), "check the switch") {
 		t.Errorf("drain = %v, want an error", err)
 	}
-	if ctx.Err() == nil || !strings.Contains(stderr.String(), "finishing 1 write") {
-		t.Errorf("cancelled: %v, stderr %q", ctx.Err(), stderr.String())
+	waitFor(t, "the write to be cancelled", ctx.Done())
+	if !strings.Contains(stderr.String(), "finishing 1 write") {
+		t.Errorf("stderr %q", stderr.String())
 	}
 }
 

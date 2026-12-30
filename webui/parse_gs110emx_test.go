@@ -13,7 +13,7 @@ const gambitToken = "dhrelggkcbjfjgcfnbcfeekfbajfkejgpfkehbnfgbbaigdaggifhedafag
 // TestParseLoginRandGS110EMX pins ParseLoginRand against the real captured
 // GS110EMX login page (test_parse.py::test_parse_login_rand_gs110emx),
 // whose `id='rand'` uses single quotes -- exercising the mixed-quote
-// tolerance ParseLoginRand shares with the gs305ep synthetic fixture.
+// tolerance ParseLoginRand shares with the gs305ep.
 func TestParseLoginRandGS110EMX(t *testing.T) {
 	got, ok := webui.ParseLoginRand(readFixture(t, "gs110emx_login.html"))
 	if !ok || got != "1172334327" {

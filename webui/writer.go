@@ -882,7 +882,7 @@ func (w *Writer) requireVlanExists(ctx context.Context, vlan int) error {
 		}
 	}
 	sort.Ints(known)
-	return errUnexpectedPage("VLAN %d does not exist (known: %v)", vlan, known)
+	return &vlanError{errUnexpectedPage("VLAN %d does not exist (known: %v)", vlan, known)}
 }
 
 // pvidWriteMissing is what is still needed before SetPVID can be written for
@@ -1417,7 +1417,11 @@ func (w *Writer) DeleteVlan(ctx context.Context, vlanID int, force bool) error {
 	}
 	idx, ok := vlanCheckboxIndex(page, vlanID)
 	if !ok {
-		return errUnexpectedPage("VLAN %d not present to delete", vlanID)
+		missing := errUnexpectedPage("VLAN %d not present to delete", vlanID)
+		if ids, err := parseVlanIDs(w.spec, page); err != nil || len(ids) == 0 {
+			return missing // not a page with VLANs at all
+		}
+		return &vlanError{missing}
 	}
 	csrf, err := requireCSRF(w.spec, page)
 	if err != nil {
@@ -1571,17 +1575,15 @@ func (w *Writer) Reboot(ctx context.Context, force bool) error {
 	if err != nil {
 		return fmt.Errorf(notRebooted, err)
 	}
-	reply, err := w.session.PostForm(ctx, rebootPath, RebootForm(csrf))
+	form := RebootForm(csrf)
+	reply, err := w.session.PostForm(ctx, rebootPath, form)
 	if err == nil && isLoginPage(w.spec, reply) {
 		err = errLoginReply("reboot")
 	}
 	if err != nil {
 		return fmt.Errorf("reboot: it is not known whether the switch took the request, so it may be rebooting: %w", err)
 	}
-	if r := []rune(reply); len(r) > 300 {
-		reply = string(r[:300])
-	}
-	return errUnexpectedPage("reboot: the request was sent, but it is not known whether the switch took it, so it may be rebooting: no reply to a reboot was ever captured from this model to compare with; the switch answered %q", reply)
+	return errUnexpectedPage("reboot: the request was sent, but it is not known whether the switch took it, so it may be rebooting: no reply to a reboot was ever captured from this model to compare with; the switch answered %s", w.quoteReply(reply, form))
 }
 
 // SetPortEnabled enables or disables port. All models except gs305ep and

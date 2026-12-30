@@ -243,9 +243,9 @@ func (w *Writer) writeEMXVlan(ctx context.Context, vlan int, create bool) error 
 		return err
 	}
 	if _, exists := page.vlans[vlan]; create && exists {
-		return errUnexpectedPage("VLAN %d already exists", vlan)
+		return &vlanError{errUnexpectedPage("VLAN %d already exists", vlan)}
 	} else if !create && !exists {
-		return errUnexpectedPage("VLAN %d not present to delete", vlan)
+		return &vlanError{errUnexpectedPage("VLAN %d not present to delete", vlan)}
 	}
 	form, err := emxVlanForm(page, vlan, create)
 	if err != nil {
