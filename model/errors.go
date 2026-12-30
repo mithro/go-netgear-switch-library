@@ -39,6 +39,10 @@ var (
 	// ErrHTTP means a web UI request failed. [ErrHTTPAuth] and
 	// [ErrHTTPUnexpectedPage] are the two specific cases.
 	ErrHTTP = errors.New("http error")
+	// ErrCouldNotRead means that the HTTPS certificate or SSH host key of a switch
+	// could not be read. It says nothing about whether there is one, or whether
+	// HTTPS or SSH is on.
+	ErrCouldNotRead = errors.New("could not be read, so nothing is known about it")
 )
 
 // lockOutError is a type of its own because text that wraps ErrProtectedPort would

@@ -76,7 +76,8 @@
 // presents, with no known_hosts lookup, no trust on first use and no way to
 // supply a callback. It then sends the password, so a machine in the middle can
 // capture it. Telnet sends the password in clear text. Use either only on a
-// management network you trust.
+// management network you trust. The root package's Switch.GetSSHHostKey shows the
+// key without logging in.
 //
 // Older FASTPATH firmware offers only the diffie-hellman-group14-sha1 key
 // exchange and an ssh-rsa (SHA-1) host key. NewSSHTransport therefore offers

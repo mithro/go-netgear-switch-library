@@ -23,7 +23,7 @@ package main
 // unbound convention are exactly the spec's:
 //
 //	{"model": "...", "host": "127.0.0.1", "snmp_port": N, "nsdp_port": N,
-//	 "http_port": N, "ssh_port": N, "telnet_port": N, "community": "public",
+//	 "http_port": N, "https_port": N, "ssh_port": N, "telnet_port": N, "community": "public",
 //	 "password": "password"}
 //
 // PASSWORD FIELD: unlike Python (which has no CLI/SSH/Telnet concept in
@@ -315,6 +315,7 @@ type announcement struct {
 	SNMPPort   int    `json:"snmp_port,omitempty"`
 	NSDPPort   int    `json:"nsdp_port,omitempty"`
 	HTTPPort   int    `json:"http_port,omitempty"`
+	HTTPSPort  int    `json:"https_port,omitempty"`
 	SSHPort    int    `json:"ssh_port,omitempty"`
 	TelnetPort int    `json:"telnet_port,omitempty"`
 	Community  string `json:"community"`
@@ -337,6 +338,7 @@ func printAnnouncement(stdout io.Writer, s *servedSwitch, community, httpPasswor
 		SNMPPort:   s.sw.SnmpPort,
 		NSDPPort:   s.sw.NsdpPort,
 		HTTPPort:   s.sw.HTTPPort,
+		HTTPSPort:  s.sw.HTTPSPort,
 		SSHPort:    s.sw.SSHPort,
 		TelnetPort: s.sw.TelnetPort,
 		Community:  community,

@@ -192,6 +192,7 @@ func BuildServer(env EnvFunc) *mcp.Server {
 
 	registerMetaTools(s, env)
 	registerReadTools(s, env)
+	registerPresentedTools(s, env)
 	if writesEnabled(env) {
 		registerWriteTools(s, env)
 	}
