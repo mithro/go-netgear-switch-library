@@ -19,6 +19,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/mithro/go-netgear-switch-library/fastpath"
 	"github.com/mithro/go-netgear-switch-library/model"
 	"github.com/mithro/go-netgear-switch-library/webui"
 )
@@ -125,6 +126,11 @@ func For(m *model.SwitchModel, backend model.Backend, op Operation) Capability {
 	if out.Supported() && poeOps[op.Name] && m.Key == "gs305ep" {
 		out.Caveat = "the GS305EP's PoE pages are known only from another project's captures of a real switch " +
 			"of unknown firmware; this library has never used them on one"
+	}
+	if out.Supported() && op.Name == "set_service" {
+		if spec, err := fastpath.CLISpec(m); err == nil {
+			out.Caveat = "the commands come from a manual and were never recorded on a switch: " + spec.ServiceWriteSource
+		}
 	}
 	return out
 }

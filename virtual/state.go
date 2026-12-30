@@ -315,7 +315,8 @@ type SyslogSim struct {
 }
 
 // ServiceSim is one management service, such as the web UI or Telnet, as the
-// switch reports it. It does not open or close the fake's own sockets.
+// switch reports it. It does not open or close the fake's own listeners, but turning telnet
+// off ends the telnet sessions.
 type ServiceSim struct {
 	// Enabled reports whether the service is on.
 	Enabled bool
@@ -325,6 +326,10 @@ type ServiceSim struct {
 	Port *int
 	// CLIPort is the port shown on the command line, or nil when it shows none.
 	CLIPort *int
+	// NewSessions is what the command line shows for telnet after "Allow New Telnet
+	// Sessions". "" leaves the line out: it is in NETGEAR's manuals, but not in the
+	// lines kept of the two captures.
+	NewSessions string
 }
 
 // ScpCopy is one SCP copy command.

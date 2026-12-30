@@ -140,6 +140,10 @@
 // which trunks are recognised. These always need it: [Switch.SetMgmtIP], [Switch.UploadCertificate], and
 // [Switch.DeleteVlan] over NSDP. The remaining writes never do.
 //
+// [Switch.SetService] needs Force to turn off the service it uses itself, or the
+// last one that is on. The error wraps [ErrLockOut], which also matches
+// [ErrProtectedPort].
+//
 // Writes change the running configuration. On a FASTPATH switch an unsaved change
 // is lost when the switch restarts. [Switch.SaveConfig] saves it, over SNMP, on
 // the GSM7252PS and S3300 only:

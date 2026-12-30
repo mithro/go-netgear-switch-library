@@ -238,6 +238,48 @@ manufactures fields no reader consumes.
 - **Also worth reading:** `show vlan port all` before and after a trunk port enters
   general mode, on a port that is not in use, to see whether ingress filtering goes off.
 
+## SERVICES-1 (open): turning HTTP, HTTPS, SSH and telnet on and off
+- **State:** `SetService` was written from NETGEAR's manuals. Nobody has recorded what
+  a switch answers, so the fake follows the manuals too. The certificate deployment
+  sends the HTTPS pair as well.
+- **Commands**, all in privileged mode, not in configuration mode; `no` before one
+  turns the service off: `ip http server`, `ip http secure-server`,
+  `ip ssh server enable`, `ip telnet server enable`.
+
+  | Model | Manual | Our switch |
+  |---|---|---|
+  | GSM7252PS | 202-11054-02 (November 2012), version 10.0 | 10.0.0.53 |
+  | M4300-24X | 202-11997-09 (March 2026), 12.0.15 and earlier | 12.0.13.8 |
+  | M4300-16X | the same | 12.0.19.15, newer than the manual |
+  | S3300 (gsm7228ps) | none found | unsupported until recorded |
+
+- **The manuals say** that turning telnet off ends all telnet sessions. For SSH the
+  M4300 manual says that open sessions go on, but under the command that turns it on.
+- **SNMP:** neither manual has a command that turns it on or off, so it is unsupported.
+- **"Allow New Telnet Sessions"** is a line of `show telnetcon` in both manuals. The
+  lines kept of our captures do not have it, but those are excerpts. Without it the
+  library counts telnet as a way in and says that it is not known.
+- **To record** on a spare switch with a serial console, on a GSM7252PS and one M4300,
+  and if possible the M4300-16X and an S3300. `<command> ?` is not a safe way to look.
+  Note the firmware, and remove secrets:
+  1. All of `show ip http`, `show telnetcon` and `show ip ssh`, with everything on.
+  2. In privileged mode, for each service: off, show, on, show. Record questions,
+     messages, delays, and the word for "off".
+  3. The same commands in configuration mode.
+  4. Off twice and on twice.
+  5. `no ip ssh server enable` with an SSH session open: does it go on, and is a new
+     one refused? The same for telnet, from inside a telnet session.
+  6. With a web login open, HTTP off, then HTTPS off: does the login end, and does HTTP
+     redirect to HTTPS?
+  7. HTTPS on without a certificate, and SSH on without host keys: the message, the
+     state, and the "Certificate Present" and "Keys Present" lines.
+  8. `no transport input telnet` under `line telnet`: which line of `show telnetcon`
+     changes?
+  9. Change a service, restart without saving, and read it. Then the same with saving.
+  10. S3300: whether it has each command, and its three pages.
+  11. SNMP: `show snmp-server` on an M4300, and whether SNMP stops once every community
+      is deleted.
+
 ## POE-1 (2026-12-30): what is not known about PoE
 The fields come from saved pages, command output and SNMP walks; no code here has
 run against a real switch. Still open:

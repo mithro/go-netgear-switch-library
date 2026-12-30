@@ -85,6 +85,12 @@ type (
 	// SaveConfigResult is what [Switch.SaveConfig] observed. See
 	// [model.SaveConfigResult].
 	SaveConfigResult = model.SaveConfigResult
+	// SetServiceResult is what [Switch.SetService] did. See
+	// [model.SetServiceResult].
+	SetServiceResult = model.SetServiceResult
+	// Service names a management service, for [Switch.SetService]. See
+	// [model.Service].
+	Service = model.Service
 	// DetectedModel is the result of [DetectModel] and [Switch.Identify]. See
 	// [model.DetectedModel].
 	DetectedModel = model.DetectedModel
@@ -344,6 +350,16 @@ func SyslogSeverityLabel(level int) (string, error) {
 	return model.SyslogSeverityLabel(level)
 }
 
+// The management services, for [Switch.SetService]; see [model.ServiceSNMP] and the
+// constants beside it.
+const (
+	ServiceHTTP   = model.ServiceHTTP
+	ServiceHTTPS  = model.ServiceHTTPS
+	ServiceTelnet = model.ServiceTelnet
+	ServiceSSH    = model.ServiceSSH
+	ServiceSNMP   = model.ServiceSNMP
+)
+
 // The VLAN modes of a Plus switch; see [model.VLANEngineDisabled] and the
 // constants beside it.
 const (
@@ -360,6 +376,7 @@ const (
 var (
 	ErrUnsupportedCapability = model.ErrUnsupportedCapability
 	ErrProtectedPort         = model.ErrProtectedPort
+	ErrLockOut               = model.ErrLockOut
 	ErrKnownUnimplemented    = model.ErrKnownUnimplemented
 	ErrCredential            = model.ErrCredential
 	ErrConfig                = model.ErrConfig

@@ -213,6 +213,7 @@ func (s *Switch) cliSession(kind cliTransportKind) (fastpath.Session, error) {
 	lazy := newLazyCLISession(func(ctx context.Context) (fastpath.Session, error) {
 		return s.openCLISession(ctx, s, kind)
 	})
+	lazy.carrier = kind.backend()
 	s.cliSessionCache[kind] = lazy
 	return lazy, nil
 }
@@ -417,6 +418,8 @@ type lazyCLISession struct {
 	sent    bool  // the current operation has used the session
 	lost    error // why the current operation lost its session
 	reused  bool  // the current operation started with a session already open
+
+	carrier model.Backend
 }
 
 // begin starts a new operation, and reports whether a session is already open.
@@ -530,6 +533,9 @@ func (l *lazyCLISession) RunReload(ctx context.Context, command string) error {
 	}
 	return err
 }
+
+// CarriedBy says what the session runs over; see [fastpath.CarriedBy].
+func (l *lazyCLISession) CarriedBy() model.Backend { return l.carrier }
 
 // Close closes the built session if one exists (idempotent). Never builds.
 func (l *lazyCLISession) Close() error {

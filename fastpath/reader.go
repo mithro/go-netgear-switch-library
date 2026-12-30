@@ -306,19 +306,28 @@ func (r *Reader) GetUsers(ctx context.Context) ([]model.SwitchUser, error) {
 // it, as for SSH on gsm7252ps. If a state is missing or is neither on nor off,
 // the whole call fails with an error wrapping [ErrCliCommandRejected].
 func (r *Reader) GetServices(ctx context.Context) ([]model.ServiceStatus, error) {
+	states, err := r.services(ctx)
+	return states.list, err
+}
+
+func (r *Reader) services(ctx context.Context) (serviceStates, error) {
 	httpText, err := r.show(ctx, r.spec.HTTPServiceCmd, hasLabel("HTTP Mode (Unsecure)"))
 	if err != nil {
-		return nil, err
+		return serviceStates{}, err
 	}
 	telnetText, err := r.show(ctx, r.spec.TelnetServiceCmd, hasLabel("Telnet Server Admin Mode"))
 	if err != nil {
-		return nil, err
+		return serviceStates{}, err
 	}
 	sshText, err := r.show(ctx, r.spec.SSHServiceCmd, hasLabel("Administrative Mode"))
 	if err != nil {
-		return nil, err
+		return serviceStates{}, err
 	}
-	return parseServices(httpText, telnetText, sshText)
+	list, err := parseServices(httpText, telnetText, sshText)
+	if err != nil {
+		return serviceStates{}, err
+	}
+	return serviceStates{list, telnetLogins(strings.TrimSpace(serviceFields(telnetText)[telnetLoginsLabel]))}, nil
 }
 
 // GetHostname returns the switch's host name from "show hosts", which agrees

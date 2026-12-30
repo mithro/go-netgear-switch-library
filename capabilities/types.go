@@ -1,5 +1,5 @@
 // types.go: the capability data model -- Support/OperationKind/Operation/
-// Capability plus the fixed 35-entry Operations table, ported field-for-
+// Capability plus the fixed 36-entry Operations table, ported field-for-
 // field from capabilities.py lines 62-372. See package capabilities' doc
 // comment (doc.go) for the package overview.
 
@@ -137,6 +137,11 @@ var WriteOperations = []Operation{
 	// snmp.SaveConfigOids.
 	{Name: "save_config", Kind: OperationKindWrite, Summary: "Save the running configuration to non-volatile memory",
 		Backends: []model.Backend{model.BackendSNMP}},
+	// set_service: the CLI only. The commands come from NETGEAR's manuals and were
+	// never recorded on a switch, which the caveat says. Python has no such
+	// operation.
+	{Name: "set_service", Kind: OperationKindWrite, Summary: "Turn HTTP, HTTPS, SSH or telnet access on or off",
+		Backends: cliBackends},
 	// set_syslog_enabled: SNMP and the CLI only, deliberately narrow -- adding
 	// or removing a COLLECTOR is a separate op that needs a row-status write,
 	// not offered here on the strength of the toggle alone. Mirrors

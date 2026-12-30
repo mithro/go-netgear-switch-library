@@ -1,0 +1,327 @@
+package fastpath
+
+// services.go turns the switch's management services on and off. Python has no
+// counterpart.
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"strconv"
+	"strings"
+
+	"github.com/mithro/go-netgear-switch-library/model"
+)
+
+// serviceOnCmds are the commands that turn a service on; "no " before one turns it
+// off. They belong in privileged mode, not in configuration mode.
+//
+// FROM THE MANUAL, no switch's answer was recorded: see
+// CliModelSpec.ServiceWriteSource. The certificate deployment sends the HTTPS pair.
+var serviceOnCmds = map[model.Service]string{
+	model.ServiceHTTP:   "ip http server",
+	model.ServiceHTTPS:  "ip http secure-server",
+	model.ServiceTelnet: "ip telnet server enable",
+	model.ServiceSSH:    "ip ssh server enable",
+}
+
+func serviceCmd(service model.Service, on bool) string {
+	if on {
+		return serviceOnCmds[service]
+	}
+	return "no " + serviceOnCmds[service]
+}
+
+// switchService sends the command once and returns what the switch answered, which
+// is not an error by itself.
+func switchService(ctx context.Context, session Session, service model.Service, on bool) (said string, err error) {
+	return session.Run(ctx, serviceCmd(service, on))
+}
+
+// CheckServiceWrites returns nil if [Writer.SetService] works on m. Otherwise the
+// error wraps [model.ErrUnsupportedCapability] and says why.
+func CheckServiceWrites(m *model.SwitchModel) error {
+	spec, err := CLISpec(m)
+	if err != nil {
+		return err
+	}
+	if spec.ServiceWriteSource == "" {
+		return fmt.Errorf("model %q: no manual describes the command line of its S3300 firmware, and nobody has recorded "+
+			"how it turns a service on or off: %w", m.Key, model.ErrUnsupportedCapability)
+	}
+	return nil
+}
+
+// telnetLogins is what "show telnetcon" says about new telnet logins, which can be
+// blocked while the server is on.
+//
+// FROM THE MANUAL: the line is in both manuals, but not in the lines that were
+// kept of the two captures, so it may be missing.
+type telnetLogins string
+
+const telnetLoginsLabel = "Allow New Telnet Sessions"
+
+func (t telnetLogins) known() bool { return t != "" }
+
+// blocked is also true for a word that is not in the manual, since a way in must
+// not be counted on the strength of it.
+func (t telnetLogins) blocked() bool { return t.known() && !strings.EqualFold(string(t), "yes") }
+
+// serviceStates is what the three service pages say.
+type serviceStates struct {
+	list   []model.ServiceStatus
+	logins telnetLogins
+}
+
+func (s serviceStates) of(service model.Service) model.ServiceStatus {
+	for _, status := range s.list {
+		if status.Name == string(service) {
+			return status
+		}
+	}
+	return model.ServiceStatus{Name: string(service)} // parseServices returns all four
+}
+
+// on lists the services that are on.
+func (s serviceStates) on() []model.Service {
+	out := []model.Service{}
+	for _, status := range s.list {
+		if status.Enabled {
+			out = append(out, model.Service(status.Name))
+		}
+	}
+	return out
+}
+
+// waysIn lists the services other than except over which a login may work.
+func (s serviceStates) waysIn(except model.Service) []model.Service {
+	return slices.DeleteFunc(s.on(), func(service model.Service) bool {
+		return service == except || service == model.ServiceTelnet && s.logins.blocked()
+	})
+}
+
+// describe names services with their ports.
+func (s serviceStates) describe(services []model.Service) string {
+	parts := make([]string, len(services))
+	for i, service := range services {
+		parts[i] = string(service)
+		if port := s.of(service).Port; port != nil {
+			parts[i] += " (port " + strconv.Itoa(*port) + ")"
+		}
+	}
+	return strings.Join(parts, ", ")
+}
+
+// CarriedBy returns the backend that names what session runs over: BackendSSH,
+// BackendTelnet or BackendConsole. It returns "" if that is not known, as for a
+// [Transport] or a Session of the caller's own. Such a Session can say it with a
+// method CarriedBy() model.Backend.
+func CarriedBy(session Session) model.Backend {
+	if s, ok := session.(interface{ CarriedBy() model.Backend }); ok {
+		return s.CarriedBy()
+	}
+	return ""
+}
+
+// CarriedBy returns what the driver's transport is, for the transports of this
+// package; see the function [CarriedBy].
+func (d *ShellDriver) CarriedBy() model.Backend {
+	switch d.transport.(type) {
+	case *sshTransport:
+		return model.BackendSSH
+	case *telnetTransport:
+		return model.BackendTelnet
+	case *serialTransport:
+		return model.BackendConsole
+	}
+	return ""
+}
+
+// inUse says why turning service off may end the writer's own session, or returns "".
+func (w *Writer) inUse(service model.Service) string {
+	if service != model.ServiceSSH && service != model.ServiceTelnet {
+		return "" // no command line runs over the web UI
+	}
+	switch carrier := CarriedBy(w.session); carrier {
+	case model.Backend(service):
+		return fmt.Sprintf("this call itself goes over %s, so its session may end, and no new one could be opened", service)
+	case "":
+		return fmt.Sprintf("it is not known whether this session goes over %s", service)
+	}
+	return ""
+}
+
+// guardLockOut refuses, without force, to turn service off if that could cut off
+// this session or leave no way in.
+func (w *Writer) guardLockOut(service model.Service, states serviceStates, force bool) error {
+	if force {
+		return nil
+	}
+	var why []string
+	if s := w.inUse(service); s != "" {
+		why = append(why, s)
+	}
+	left := states.waysIn(service)
+	if len(left) == 0 {
+		why = append(why, "nothing else would be left to manage the switch with, except a serial console: "+
+			states.offAfter(service)+"; whether SNMP is on cannot be read")
+	}
+	if len(why) == 0 {
+		return nil
+	}
+	if len(left) > 0 {
+		why = append(why, "it would leave on: "+states.describe(left)+", which nobody has tried to log in to")
+	}
+	return fmt.Errorf("turning %s off was refused: %s. Nothing was changed; pass force=true to do it anyway: %w",
+		service, strings.Join(why, "; "), model.ErrLockOut)
+}
+
+// offAfter says why none of the other services counts as a way in.
+func (s serviceStates) offAfter(service model.Service) string {
+	if service != model.ServiceTelnet && s.of(model.ServiceTelnet).Enabled {
+		return fmt.Sprintf("telnet is on but lets nobody in (%q is %q), and the others are off", telnetLoginsLabel, string(s.logins))
+	}
+	return "the other services are off"
+}
+
+// SetService turns one of the switch's management services on or off and reads all
+// of them back, with "show ip http", "show telnetcon" and "show ip ssh". If the
+// service is as asked already, it sends nothing. It works on gsm7252ps, m4300-24x
+// and m4300-16x; gsm7228ps, and [model.ServiceSNMP] everywhere, give an error
+// wrapping [model.ErrUnsupportedCapability].
+//
+// FROM THE MANUAL, never recorded on a switch: the commands. The GSM7252PS manual
+// is for version 10.0 (the switch we know has 10.0.0.53), and the M4300 one for
+// 12.0.15 and earlier: our M4300-24X has 12.0.13.8, but our M4300-16X has 12.0.19.15,
+// which is newer.
+//
+// Without force, turning a service off gives an error wrapping [model.ErrLockOut],
+// and nothing is sent, in two cases:
+//
+//   - The session itself goes over the service, or it is not known whether it does;
+//     see [CarriedBy]. Over a serial console neither SSH nor telnet is in use.
+//   - No other of the four would be left on. Telnet does not count if the switch
+//     says that it blocks new telnet logins. The others count because they are on:
+//     whether a firewall, an access list or a password keeps you out is not known.
+//
+// The command is sent once, and a question from the switch is not answered. Any
+// output is an error wrapping [ErrCliCommandRejected] that says how the service
+// reads afterwards. If the state could not be read back, as when the switch ends
+// the session, the error says that the outcome is NOT KNOWN. An error wrapping
+// [ErrNothingChanged] came before the command.
+//
+// Turning a service on does not create a certificate or host keys, nor change who
+// may log in; the result's warnings say what to check. The change is not saved, so a
+// restart brings the old state back.
+func (w *Writer) SetService(ctx context.Context, service model.Service, on bool, force bool) (model.SetServiceResult, error) {
+	var none model.SetServiceResult
+	if err := service.CheckSwitchable(); err != nil {
+		return none, err
+	}
+	if err := CheckServiceWrites(w.model); err != nil {
+		return none, err
+	}
+	before, err := w.reader.services(ctx)
+	if err != nil {
+		return none, fmt.Errorf("%w, because the services could not be read: %w", ErrNothingChanged, err)
+	}
+	was := before.of(service)
+	if was.Enabled == on {
+		return model.SetServiceResult{Before: was, After: was, StillOn: before.on(), Warnings: []string{}}, nil
+	}
+	if !on {
+		if err := w.guardLockOut(service, before, force); err != nil {
+			return none, err
+		}
+	}
+
+	said, err := switchService(ctx, w.session, service, on)
+	if errors.Is(err, ErrNotSent) {
+		return none, fmt.Errorf("%w: %w", ErrNothingChanged, err)
+	}
+	if err != nil {
+		return none, unknownService(service, on, "", err)
+	}
+	said = strings.TrimSpace(said)
+	after, err := w.reader.services(ctx)
+	if err != nil {
+		return none, unknownService(service, on, said, err)
+	}
+	is := after.of(service)
+	if said != "" {
+		return none, errCliCommand("%q: %s; %s now reads as %s", serviceCmd(service, on), said, service, onOff(is.Enabled))
+	}
+	if is.Enabled != on {
+		return none, &model.WriteVerificationError{
+			Msg: fmt.Sprintf("%s did not read back as %s", service, onOff(on)), Before: onOff(was.Enabled), After: onOff(is.Enabled),
+		}
+	}
+	return model.SetServiceResult{
+		Before: was, After: is, Changed: true, StillOn: after.on(), Warnings: w.serviceWarnings(service, on, before, after),
+	}, nil
+}
+
+func onOff(on bool) string {
+	if on {
+		return "on"
+	}
+	return "off"
+}
+
+// unknownService is the error of a command that was sent, after which the state could
+// not be read.
+func unknownService(service model.Service, on bool, said string, err error) error {
+	answer := ""
+	if said != "" {
+		answer = fmt.Sprintf(" and answered with %q", said)
+	}
+	return fmt.Errorf("%q was sent%s, but the state could not be read back, so whether %s is %s is NOT KNOWN; "+
+		"read the setting back another way: %w", serviceCmd(service, on), answer, service, onOff(on), err)
+}
+
+// serviceWarnings says what a person should know after a change.
+func (w *Writer) serviceWarnings(service model.Service, on bool, before, after serviceStates) []string {
+	var out []string
+	if on {
+		switch service {
+		case model.ServiceHTTPS:
+			out = append(out, "HTTPS needs a certificate; whether the switch has one was not checked")
+		case model.ServiceSSH:
+			out = append(out, "SSH needs host keys; whether the switch has them was not checked")
+		default:
+			out = append(out, serviceTitle(service)+" sends passwords unencrypted")
+		}
+		out = append(out, "every user of the switch can now log in over "+serviceTitle(service)+", unless an access list or the like prevents it")
+	} else {
+		if s := w.inUse(service); s != "" {
+			out = append(out, s)
+		}
+		if left := after.waysIn(service); len(left) > 0 {
+			out = append(out, "left on: "+after.describe(left)+"; that they are on is all that is known, nobody has tried to log in")
+		} else {
+			out = append(out, "nothing is left to manage the switch with, except a serial console and perhaps SNMP")
+		}
+	}
+	if after.of(model.ServiceTelnet).Enabled {
+		switch {
+		case !after.logins.known():
+			out = append(out, fmt.Sprintf("whether telnet lets anybody in is not known: the switch does not say %q", telnetLoginsLabel))
+		case after.logins.blocked():
+			out = append(out, fmt.Sprintf("telnet is on but lets nobody in: %q is %q", telnetLoginsLabel, string(after.logins)))
+		}
+	}
+	for _, other := range model.SwitchableServices {
+		if was, is := before.of(other).Enabled, after.of(other).Enabled; other != service && was != is {
+			out = append(out, fmt.Sprintf("%s also changed, from %s to %s", other, onOff(was), onOff(is)))
+		}
+	}
+	return append(out, "the change is not saved, so a restart of the switch brings the old state back")
+}
+
+func serviceTitle(service model.Service) string {
+	if service == model.ServiceTelnet {
+		return "telnet"
+	}
+	return strings.ToUpper(string(service))
+}

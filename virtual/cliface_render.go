@@ -879,8 +879,12 @@ func enableWordShort(on bool) string {
 // INBOUND telnet server, mirroring parse_services' own doc comment.
 func (f *CliFace) renderTelnetService() string {
 	telnet := f.state.Services["telnet"]
+	newSessions := ""
+	if telnet.NewSessions != "" {
+		newSessions = "\n" + cliDotted("Allow New Telnet Sessions", telnet.NewSessions)
+	}
 	return cliDotted("Telnet Server Admin Mode", enableWordShort(telnet.Enabled)) +
-		cliServicePort(cliDotted, "Telnet Server Port", telnet)
+		cliServicePort(cliDotted, "Telnet Server Port", telnet) + newSessions
 }
 
 // renderSSHService renders "show ip ssh", whose labels carry a trailing

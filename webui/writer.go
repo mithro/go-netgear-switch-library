@@ -1890,6 +1890,13 @@ func (w *Writer) SetFlowControl(_ context.Context, _ int, _ bool, _ bool) error 
 	return fmt.Errorf("model %q: this web UI's ports page reports flow control but carries no control to change it: %w", w.model.Key, model.ErrUnsupportedCapability)
 }
 
+// SetService always returns an error wrapping [model.ErrUnsupportedCapability].
+// The switches have pages for it, but nobody has captured what they answer to a
+// change.
+func (w *Writer) SetService(_ context.Context, _ model.Service, _ bool, _ bool) (model.SetServiceResult, error) {
+	return model.SetServiceResult{}, fmt.Errorf("model %q: turning services on and off is not implemented over the web UI, only over the command line: %w", w.model.Key, model.ErrUnsupportedCapability)
+}
+
 // SetSyslogEnabled always returns an error wrapping
 // [model.ErrUnsupportedCapability]. It is not implemented for the web
 // interface.

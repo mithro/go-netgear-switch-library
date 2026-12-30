@@ -35,7 +35,7 @@ import (
 	"github.com/mithro/go-netgear-switch-library/model"
 )
 
-// The 4-or-5-step deploy_certificate_scp command vocabulary, mirroring
+// The file and save steps of the 4-or-5-step deploy_certificate_scp command vocabulary, mirroring
 // Python's module-level constants (cli_write.py:106-111) EXACTLY.
 const (
 	scpServerDest     = "nvram:sslpem-server"
@@ -43,8 +43,6 @@ const (
 	scpServerSuffix   = "-server.pem"
 	scpRootSuffix     = "-root.pem"
 	scpWriteMemoryCmd = "write memory"
-	scpHTTPSOffCmd    = "no ip http secure-server"
-	scpHTTPSOnCmd     = "ip http secure-server"
 )
 
 // ScpSourceURL returns "scp://" + scpSource + remoteDir + "/" + filename.
@@ -197,10 +195,10 @@ func (e *HTTPSOffError) Error() string {
 	var readOff *model.WriteVerificationError
 	if errors.As(e.Restore, &readOff) {
 		return fmt.Sprintf("%v; the switch's HTTPS service was left OFF: turning it on with %q failed: %v",
-			e.Cause, scpHTTPSOnCmd, e.Restore)
+			e.Cause, serviceCmd(model.ServiceHTTPS, true), e.Restore)
 	}
 	return fmt.Sprintf("%v; whether the switch's HTTPS service is on is UNKNOWN: it has to be off for the copy, and turning it on with %q could not be confirmed: %v",
-		e.Cause, scpHTTPSOnCmd, e.Restore)
+		e.Cause, serviceCmd(model.ServiceHTTPS, true), e.Restore)
 }
 
 // Unwrap returns Cause and Restore, so that errors.Is and errors.As look at
@@ -218,7 +216,7 @@ const enableHTTPSTimeout = 30 * time.Second
 func EnableHTTPS(ctx context.Context, session Session, m *model.SwitchModel) error {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), enableHTTPSTimeout)
 	defer cancel()
-	said, err := session.Run(ctx, scpHTTPSOnCmd)
+	said, err := switchService(ctx, session, model.ServiceHTTPS, true)
 	if err != nil {
 		return err
 	}
@@ -251,7 +249,7 @@ func httpsEnabled(ctx context.Context, session Session, m *model.SwitchModel) (o
 // copyCertificates turns HTTPS off and has the switch fetch the files. It
 // returns the destinations the switch reported as copied.
 func copyCertificates(ctx context.Context, session Session, scpSource, scpPassword, remoteDir, base string, chain bool) (copied []string, err error) {
-	if _, err := session.Run(ctx, scpHTTPSOffCmd); err != nil {
+	if _, err := switchService(ctx, session, model.ServiceHTTPS, false); err != nil {
 		return nil, err
 	}
 	serverCmd := scpCopyCmd(scpSource, remoteDir, base+scpServerSuffix, scpServerDest)

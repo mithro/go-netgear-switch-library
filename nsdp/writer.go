@@ -550,6 +550,14 @@ func (w *Writer) SetFlowControl(_ context.Context, _ int, _ bool, _ bool) error 
 	))
 }
 
+// SetService always returns an error wrapping [model.ErrUnsupportedCapability]: no
+// tag for the management services is known.
+func (w *Writer) SetService(_ context.Context, _ model.Service, _ bool, _ bool) (model.SetServiceResult, error) {
+	return model.SetServiceResult{}, unsupportedWrite(fmt.Sprintf(
+		"model %q: no NSDP tag for the management services has been identified", w.model.Key,
+	))
+}
+
 // SetSyslogEnabled always returns an error wrapping
 // [model.ErrUnsupportedCapability]: NSDP has no remote-logging settings.
 func (w *Writer) SetSyslogEnabled(_ context.Context, _ bool, _ bool) error {

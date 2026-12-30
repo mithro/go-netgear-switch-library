@@ -1465,7 +1465,7 @@ func (s obedientSession) Run(ctx context.Context, command string) (string, error
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
-	if _, limited := ctx.Deadline(); command == scpHTTPSOnCmd && !limited {
+	if _, limited := ctx.Deadline(); command == serviceCmd(model.ServiceHTTPS, true) && !limited {
 		return "", errors.New("turning HTTPS on has no time limit")
 	}
 	return s.restSession.Run(ctx, command)
