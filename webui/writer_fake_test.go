@@ -257,7 +257,7 @@ func TestRebootAnsweredByTheLoginPage(t *testing.T) {
 func TestRebootThatWasNotRequestedSaysSo(t *testing.T) {
 	st := newState(t, "gs305ep")
 	_, addr := startFace(t, "gs305ep", st)
-	for _, page := range []string{loginPage(t, "gs305ep"), "<html></html>"} {
+	for _, page := range []string{loginPage(t, "gs305ep"), "<html></html>", ""} { // "" fails
 		sess := &failNth{Session: webui.NewHTTPClient(addr, "password", webui.HTTPSpecs["gs305ep"]), n: 1, page: page}
 		err := mustNewWriter(t, sess, "gs305ep").Reboot(context.Background(), true)
 		if err == nil || !strings.Contains(err.Error(), "the switch was not rebooted") || strings.Contains(err.Error(), "may be") || st.Reboots != 0 {

@@ -102,11 +102,13 @@ rest is assumed (`fastpath/reload.go`).
    Waiting to select management unit)>" does. Python takes a prompt or a further
    question for "did not reboot" (`transport/cli/session.py` run_reload), which is
    wrong if the switch is going down. `reboot_test.go` has both answers.
-6. **The console login ends each line with CR**, in Python with CR LF
-   (`transport/cli/console.py`). A console that takes the LF for a second Enter
-   answers `Password:` with nothing and asks for the user again; Python may then
-   type the password there, where it is shown. Go also types nothing at "Enter new
-   password:", which Python takes for the login's password prompt.
+6. **Lines on a console end with CR**, in Python with CR LF
+   (`transport/cli/console.py`, `session.py`). A console that takes the LF for a
+   second Enter answers `Password:` with nothing and asks for the user again;
+   Python may then type the password there, where it is shown. Later each command
+   would get two prompts, and Python would take the second for the answer to the
+   next one. Go also types nothing at "Enter new password:", which
+   Python takes for the login's password prompt.
 
 The serial console is not compared, since the two would need a fake that serves
 both on a pseudo-terminal. Each library tests its own login and reload there.
