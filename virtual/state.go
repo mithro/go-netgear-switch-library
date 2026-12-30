@@ -151,8 +151,8 @@ type VlanSim struct {
 	Untagged map[int]bool
 	// ConfiguredOnly is the set of ports configured into the VLAN but not
 	// carrying it now, which `show vlan` prints as "Current: Exclude /
-	// Configured: Include". Normally empty. A GSM7252PS (10.1.5.22) has ports
-	// 1/0/50 and 1/0/51 like this in VLAN 1. SNMP's static table and the web
+	// Configured: Include". Normally empty. On a GSM7252PS (10.1.5.22) these are
+	// 1/0/50 and 1/0/51, which are in a LAG. SNMP's static table and the web
 	// page's configured grid include them; the command line's current list and
 	// the VLAN status page do not.
 	ConfiguredOnly map[int]bool

@@ -18,7 +18,9 @@ goes away or becomes another. Those that no other section describes:
    Go over SSH, and `TestPythonTakesTelnetForSSH` fails once Python is fixed.
 2. **Text that is not ASCII**, on a command line: Python sends Latin-1 and Go
    refuses it, see "Command-line backend and gngsw". No capture shows what a
-   switch does with it.
+   switch does with it. Where a switch answers with such a byte, Python reads it
+   as Latin-1 and gets "Büro", while Go passes it on and gets text that is not
+   valid UTF-8. Python is right that the caller should get readable text.
 3. **Quotes and newlines in SNMP text**: Python reads `snmpwalk`'s output, takes
    only the first line of a value and keeps the backslash before a quote. So it
    reports a port description with either as failed, though it was written.
@@ -28,6 +30,11 @@ goes away or becomes another. Those that no other section describes:
 5. **MCP text blocks**: the Python SDK sends a list as one text block for each
    item (a PVID as two, the port and the VLAN) and a string as it is. Go sends
    every result as one block of JSON. `TestMCPTextBlocks` pins it.
+6. **`show users`, `show ip http`, `show telnetcon` and `show ip ssh`** are
+   missing in Python's fake, so Go's `get_users` (the first) and `get_services`
+   (the other three) fail there over SSH and telnet (`notInPythonFake` in
+   `test/crosslang/pending.go`). Go's fake is right: a GSM7252PS and an
+   M4300-24X answered all four. That the other models have them is assumed.
 
 Not compared:
 
@@ -577,7 +584,8 @@ compare both reads through the libraries, the CLIs and the MCP servers.
    protocol. Python's keeps one for SNMP and one for the web UI and command line,
    each with the numbers of its own capture, so three consumed powers differ:
    the GSM7252PS over SNMP, and the S3300 over SNMP and the web UI
-   (`_KNOWN_POE_CONSUMED_DIVERGENCE` in `crosstest/python/cc3_read_diff.py`).
+   (`_KNOWN_POE_CONSUMED_DIVERGENCE` in `crosstest/python/cc3_read_diff.py`, and
+   `powerInUse` in `test/crosslang/known.go` for the reads after a write).
 
 ## One state behind every protocol of the fake (December 2026)
 
@@ -601,8 +609,11 @@ what it cannot check. SNMP shows every change in both.
 3. **A port that is configured in a VLAN but not taking part** (`ConfiguredOnly`)
    can be removed over SNMP and the CLI too. On the GSM7252PS these are 1/0/50
    and 1/0/51: they are in a LAG ("PC Mbr" in `gsm7252ps_show_port_all.txt`), and
-   `gsm7252ps_show_vlan_90.txt` too has both as Exclude now and Include
-   configured. A web page apply leaves such a port alone unless its own cell
+   `gsm7252ps_show_vlan_90.txt` has both as Exclude now and Include configured,
+   and `gsm7252ps_vlanStatus.html` shows them in none of its 14 VLANs. Python's
+   seed has them so in VLAN 1 only, and as members of ten others, which is wrong
+   (`_KNOWN_LAG_MEMBER_DIVERGENCE` in `crosstest/python/cc3_read_diff.py`). A web
+   page apply leaves such a port alone unless its own cell
    changed; Python's makes it a member whenever any port is written. Go is
    probably right, but that is inferred: nobody has captured an apply on that
    page.

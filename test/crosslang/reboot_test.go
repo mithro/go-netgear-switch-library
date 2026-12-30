@@ -84,7 +84,7 @@ func TestRebootsOverTheCommandLine(t *testing.T) {
 				t.Run(lib+" library, Python fake/"+c.name, func(t *testing.T) {
 					t.Parallel()
 					w := workers.borrow(t)
-					f := startPythonShell(t, w, m, b, c.unsaved)
+					f := startPythonFakeWith(t, w, m, b, map[string]any{"unsaved": c.unsaved})
 					defer f.close()
 					got, text := reboot(t, w, f, lib, c.timeout)
 					var state struct {
@@ -109,23 +109,6 @@ func mustCLISpec(t *testing.T, m *model.SwitchModel) *fastpath.CliModelSpec {
 		t.Fatal(err)
 	}
 	return spec
-}
-
-// startPythonShell serves Python's fake command line on the port of a switch.
-func startPythonShell(t *testing.T, w *worker, m *model.SwitchModel, b model.Backend, unsaved bool) *fake {
-	t.Helper()
-	host, id := nextHost()
-	port := 22
-	if b == model.BackendTelnet {
-		port = mustCLISpec(t, m).TelnetPort
-	}
-	w.must(t, "start", map[string]any{
-		"model": m.Key, "backend": b, "fake": id, "host": host, "port": port, "password": fakePassword,
-		"listen": true, "unsaved": unsaved,
-	}, nil)
-	f := &fake{lang: "Python", host: host, model: m, backend: b, worker: w, id: id}
-	f.closers = append(f.closers, func() { _ = w.request("stop", map[string]any{"fake": id}, nil) })
-	return f
 }
 
 // reboot reboots the fake over its socket with one of the libraries.

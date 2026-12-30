@@ -9,17 +9,7 @@ package crosslang
 // FIRST true cross-language check: the same suite.go/opmap.go/triples.go
 // machinery Suite 1 (go_fake_test.go) already exercised against a Go fake
 // now runs, completely unchanged, against a REAL Python process talking
-// real SNMP/NSDP/HTTP wire protocol.
-//
-// Only SNMP, NSDP and HTTP are taken from Python's fake. Since its #38 it also
-// has SSH and telnet listeners, which this provider does not use yet: the write
-// tests drive its command line in process (see worker.py). So
-// PythonFakeProvider's Endpoints always report SSHPort==0
-// and TelnetPort==0. servedBackends (provider.go) already treats a 0 port
-// as "this provider does not serve that backend" and skips those triples
-// silently; python_fake_test.go additionally asserts SSHPort==0/
-// TelnetPort==0 EXPLICITLY (a positive check of this structural exclusion,
-// not just the mechanical silent skip).
+// real SNMP, NSDP, HTTP, SSH and telnet.
 //
 // The only contact with the Python library is one `ngsw serve` subprocess and
 // its stdout announcement; see python_reference.go for which one is run.
@@ -74,12 +64,14 @@ const pythonShutdownGrace = 5 * time.Second
 //	[gsm7252ps] host=127.0.0.1
 //	    SNMP udp/47537
 //	    HTTP tcp/37861
+//	    SSH  tcp/41765
+//	    TELNET tcp/35013
 //	    community='public' http_password='password'
 //
 // -- never guessed from the source's f-strings alone.
 var (
 	pythonAnnounceModelRE = regexp.MustCompile(`^\[([^\]]+)\] host=(\S+)$`)
-	pythonAnnouncePortRE  = regexp.MustCompile(`^\s+(SNMP|NSDP|HTTP)\s+(?:udp|tcp)/(\d+)$`)
+	pythonAnnouncePortRE  = regexp.MustCompile(`^\s+(SNMP|NSDP|HTTP|SSH|TELNET)\s+(?:udp|tcp)/(\d+)$`)
 	pythonAnnounceCredRE  = regexp.MustCompile(`^\s+community='([^']*)' http_password='([^']*)'$`)
 )
 
@@ -156,6 +148,8 @@ func startPythonServe(modelKey string) (*pythonProc, <-chan pythonAnnounce, erro
 		"--http-port", "0",
 		"--community", pythonServeCommunity,
 		"--http-password", pythonServeHTTPPassword,
+		"--cli-username", cliUsername,
+		"--cli-password", cliPassword,
 	)
 	// New process group: stop() signals -pgid so a Python interpreter that
 	// ever forked a helper child (it doesn't today, but this is the
@@ -218,6 +212,10 @@ func startPythonServe(modelKey string) (*pythonProc, <-chan pythonAnnounce, erro
 					ep.NsdpPort = port
 				case "HTTP":
 					ep.HTTPPort = port
+				case "SSH":
+					ep.SSHPort = port
+				case "TELNET":
+					ep.TelnetPort = port
 				}
 			case pythonAnnounceCredRE.MatchString(line):
 				m := pythonAnnounceCredRE.FindStringSubmatch(line)

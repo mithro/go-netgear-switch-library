@@ -21,6 +21,7 @@ import (
 	"fmt"
 	"os"
 	"reflect"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -171,17 +172,29 @@ func TestCliFaceReadRoundTripGSM7252PS(t *testing.T) {
 		assertIntSlice(t, "VLAN 90 TaggedPorts", got.TaggedPorts, wantTagged)
 		assertIntSlice(t, "VLAN 90 UntaggedPorts", got.UntaggedPorts, wantUntagged)
 
-		// VLAN 1's ConfiguredOnly ports (50, 51 -- seed.go:157) must be
-		// ABSENT from MemberPorts: real "show vlan 1" reports them
-		// "Current: Exclude", exactly like vlanPortCfg_vlan1.html does
-		// (seed.go's own doc comment on VlanSim.ConfiguredOnly).
-		v1 := byID[1]
-		for _, p := range []int{50, 51} {
-			for _, m := range v1.MemberPorts {
-				if m == p {
-					t.Errorf("VLAN 1 MemberPorts contains ConfiguredOnly port %d, want absent (Current: Exclude)", p)
+	})
+
+	// The rows that are not plain members or strangers, as on the switch.
+	t.Run("show vlan 90 like the capture", func(t *testing.T) {
+		raw, err := os.ReadFile("../fastpath/testdata/cli/gsm7252ps_show_vlan_90.txt")
+		if err != nil {
+			t.Fatal(err)
+		}
+		rows := func(text string) []string {
+			var out []string
+			for line := range strings.Lines(text) {
+				if f := strings.Fields(line); len(f) == 4 && strings.HasPrefix(f[0], "1/0/") {
+					out = append(out, strings.Join(f, " "))
 				}
 			}
+			return out
+		}
+		text, err := face.Run(ctx, "show vlan 90")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, want := rows(text), rows(string(raw)); len(want) != 52 || !slices.Equal(got, want) {
+			t.Errorf("show vlan 90 prints\n%v\nand the switch\n%v", got, want)
 		}
 	})
 
