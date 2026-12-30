@@ -1,4 +1,4 @@
-// read.go: the 16 read tools, mirroring server.py's `_register_read` calls
+// read.go: the 17 read tools, mirroring server.py's `_register_read` calls
 // one-for-one -- 14 of them (every op except get_device) share the exact
 // same generic shape server.py's `_register_read` helper gives them:
 // resolve the switch, parse `backend`, call exactly one facade method with
@@ -46,7 +46,7 @@ func registerRead[T any](s *mcp.Server, env EnvFunc, name, description string, c
 		})
 }
 
-// registerReadTools registers all 16 read tools, in server.py's own
+// registerReadTools registers all 17 read tools, in server.py's own
 // registration order.
 func registerReadTools(s *mcp.Server, env EnvFunc) {
 	registerRead(s, env, "get_ports", "Per-port link status and speed.",
@@ -77,9 +77,19 @@ func registerReadTools(s *mcp.Server, env EnvFunc) {
 		func(ctx context.Context, sw *netgearswitch.Switch, opts ...netgearswitch.ReadOption) ([]netgearswitch.Sensor, error) {
 			return sw.GetSensors(ctx, opts...)
 		})
-	registerRead(s, env, "get_poe", "Per-port PoE status and delivered power.",
+	registerRead(s, env, "get_poe",
+		"Per-port PoE status, delivered power, and configuration (mode, priority, limit, detection, class) "+
+			"where this backend carries it.",
 		func(ctx context.Context, sw *netgearswitch.Switch, opts ...netgearswitch.ReadOption) ([]netgearswitch.PoEStatus, error) {
 			return sw.GetPoE(ctx, opts...)
+		})
+	registerRead(s, env, "get_poe_budget",
+		"How much PoE power the switch can supply (nominal_mw) and is supplying (consumed_mw), its power supply "+
+			"status and its alarm threshold in percent, per PSE group. Where a backend cannot read it yet, the answer "+
+			"says what is missing. nominal_mw is null where the switch does not say. When power_unit_confirmed is "+
+			"false (the GS728TPP), the unit of both powers is inferred, not measured: say so when you report them.",
+		func(ctx context.Context, sw *netgearswitch.Switch, opts ...netgearswitch.ReadOption) ([]netgearswitch.PoEBudget, error) {
+			return sw.GetPoEBudget(ctx, opts...)
 		})
 	registerRead(s, env, "get_mgmt_ip", "Management IP config and base MAC.",
 		func(ctx context.Context, sw *netgearswitch.Switch, opts ...netgearswitch.ReadOption) (netgearswitch.MgmtIPConfig, error) {

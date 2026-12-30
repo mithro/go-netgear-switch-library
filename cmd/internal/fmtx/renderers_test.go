@@ -28,19 +28,6 @@ func TestPortsTableMatchesPython(t *testing.T) {
 	}
 }
 
-func TestPoeTableMatchesPython(t *testing.T) {
-	poe := []model.PoEStatus{
-		{Port: 1, AdminEnabled: true, Detect: model.PoEDetectDelivering, PowerMw: model.Ptr(15400)},
-		{Port: 2, AdminEnabled: false, Detect: model.PoEDetectDisabled, PowerMw: nil},
-	}
-	want := "Port  Admin     Detect      Power(mW)\n" +
-		"1     enabled   delivering  15400    \n" +
-		"2     disabled  disabled    -        "
-	if got := PoeTable(poe); got != want {
-		t.Errorf("PoeTable() =\n%q\nwant\n%q", got, want)
-	}
-}
-
 func TestVlansTableMatchesPython(t *testing.T) {
 	vlans := []model.VLANInfo{
 		{VlanID: 1, Name: model.Ptr("default"), MemberPorts: []int{1, 2, 3}, TaggedPorts: []int{}, UntaggedPorts: []int{1, 2, 3}},
@@ -267,9 +254,9 @@ func TestSnapshotTextMatchesPython(t *testing.T) {
 		"1     uplink  up    enabled   1000   -          \n" +
 		"22    -       down  disabled  -      spare      \n" +
 		"## PoE\n" +
-		"Port  Admin     Detect      Power(mW)\n" +
-		"1     enabled   delivering  15400    \n" +
-		"2     disabled  disabled    -        \n" +
+		"Port  Admin     Detect      Power(mW)  Class  Priority  Mode  LimitType  Limit(mW)  Max(mW)  Detection\n" +
+		"1     enabled   delivering  15400      -      -         -     -          -          -        -        \n" +
+		"2     disabled  disabled    -          -      -         -     -          -          -        -        \n" +
 		"## VLANs\n" +
 		"VLAN  Name     Untagged  Tagged\n" +
 		"1     default  1,2,3     -     \n" +
@@ -308,7 +295,7 @@ func TestSnapshotTextNoMgmtIPMatchesPython(t *testing.T) {
 		"## Ports\n" +
 		"Port  Name  Link  Admin  Speed  Description\n" +
 		"## PoE\n" +
-		"Port  Admin  Detect  Power(mW)\n" +
+		"Port  Admin  Detect  Power(mW)  Class  Priority  Mode  LimitType  Limit(mW)  Max(mW)  Detection\n" +
 		"## VLANs\n" +
 		"VLAN  Name  Untagged  Tagged\n" +
 		"## PVIDs\n" +
