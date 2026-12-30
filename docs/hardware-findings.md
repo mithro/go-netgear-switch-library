@@ -672,8 +672,8 @@ speed. Every one but NSDP says whether a port is on. What a page does not say is
   ran on one of each (2026-07-30), with other values in the columns. On the M4300
   the columns are Autonegotiation `1_2_8`, Speed `1_2_14`, Duplex `1_2_15` and Flow
   Control `1_2_20`; on the S3300 `1_2_7`, `1_2_17`, `1_2_18` and `1_2_20`; on the
-  GSM7252PS all is in Physical Mode `1_2_8`. The words for auto were captured, on an
-  M4300 and the GSM7252PS also those for 10G (`Disable`, `10G`, `Full`; `10G Full `).
+  GSM7252PS all is in Physical Mode `1_2_8`. The words for auto and 10G were captured on
+  all of them (10G: `Disable`, `10G`, `Full`; on the GSM7252PS `10G Full `).
   The M4300's page has the lists for Autonegotiation, Duplex and Flow Control. `10` and
   `100` are from the manuals, and so is the S3300's `Enable` for flow control. The
   GSM7252PS's list was never seen, so its other speeds are refused.
@@ -686,16 +686,31 @@ speed. Every one but NSDP says whether a port is on. What a page does not say is
 - **GS305EP:** the ntgrrc and py-netgear-plus projects both send this request, with these
   codes, and want the answer `SUCCESS`. The rate limits, the description and the setting
   that is not to change are sent back from the page, which is read as that of a GS308EP.
-  **Both projects always send `priority=0`.** No known page shows a priority, so the
-  request may reset it. If the page mentions one, the library refuses.
+  **Both projects always send `priority=0`** and do not say of what. `dashboard.cgi` shows
+  no priority. `PoEPortConfig.cgi` has one for each PoE port (`portPrio`; 0 is Low), and
+  the request may set that. So the library reads that page first, refuses a port whose
+  PoE priority is not low, and one that cannot be read, and reads it back afterwards. A
+  port without PoE has none. If a tag of `dashboard.cgi` is named after a priority, the
+  library refuses too.
 - **GS105PE:** the codes are the places in the page's own lists (V1.6.0.4). The request
   with the port, speed, flow control and description is the one that py-netgear-plus
   sends to turn a port on or off. It knows two answers, `SUCCESS` and a page that says
-  `Please wait...` and for how long.
+  `Please wait...` and for how long. If that names no
+  time, it waits 4 s, and so does this library.
 - **On the last three a port is off by its speed setting.** Setting a speed would turn it
   on, so that is refused.
-- **After a change** the library reads the page again and checks that the setting is
-  there and that the port's other settings are as before.
+- **After a change** the library reads the page again. The setting must be there, and all
+  else that the page has of the port as before: on a managed switch every column of the
+  row but Media Type, Physical Status and Link Status, on a GS305EP also both rate limits
+  and the PoE priority.
+- **Auto-negotiation has a column of its own** on the M4300 and S3300. In the captures it
+  is Enable beside Auto and Auto, and Disable beside 10G and Full. Any other mix is read
+  as not known: `100` beside Enable may be a list to negotiate from.
+- **Members of a LAG** are refused without force. The managed web pages show them as
+  `Trunk Member` in Port Type, `show port all` as `PC Mbr` in Type (captured: ports 21 to
+  24 of the M4300-24X, 50 and 51 of the GSM7252PS). The M4300-16X and S3300 had none when
+  they were captured, so there the words are assumed. The page of the GS728TPP and those
+  of the smaller models show nothing of the kind to this library.
 
 - **`flowcontrol symmetric`:** the manual of the M4300 (202-11997-09) has
   `flowcontrol {symmetric | asymmetric}`. On the command line this library sent the bare
@@ -754,7 +769,8 @@ speed. Every one but NSDP says whether a port is on. What a page does not say is
    with flow control turned on, and of the GSM7252PS the list in the head of Physical Mode
    (`/scripts/_xe_portsConfiguration.js`).
 5. GS305EP: `dashboard.cgi`, and the script with `submitPortEdit()`, which says where the
-   priority comes from.
+   priority comes from. Then, on a port whose PoE priority is high, whether the request
+   changes it.
 
 ## STATS-1 (open): what each backend counts on a port
 

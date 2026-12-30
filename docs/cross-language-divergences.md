@@ -674,6 +674,8 @@ What each rests on is in PORT-2 in `hardware-findings.md`.
    speed, and all but the GSM7252PS flow control (`webui/port_settings.go`). Python has
    the speed on the GS728TPP only, and flow control on none. None of it was tried on a
    real switch, and the capability table says so, for the GS728TPP too.
+7. **A member of a LAG** is refused without force, over the command line and the web UIs of
+   the managed switches. Python does not look.
 
 ## Pages that show another item (December 2026)
 

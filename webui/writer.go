@@ -1725,7 +1725,7 @@ func (w *Writer) setGoAheadPortEnabled(ctx context.Context, path string, port in
 func (w *Writer) applyGS110EMXPort(ctx context.Context, path string, form map[string]string, what string) error {
 	reply, err := w.session.PostForm(ctx, path, form)
 	if err != nil {
-		return err
+		return errWrite(what, err)
 	}
 	if isLoginPage(w.spec, reply) {
 		return errLoginReply(what)
@@ -1957,8 +1957,12 @@ func (w *Writer) readAfterLinkDrop(ctx context.Context, read func() error) error
 // Any other returns an error wrapping [model.ErrUnsupportedCapability].
 //
 // On the gs305ep, gs105pe and gs110emx a port that is turned off has no speed, so
-// it is refused with an error wrapping [model.ErrConfig]. On the gs305ep the change
-// can reset the port's priority: see PORT-2 in docs/hardware-findings.md.
+// it is refused with an error wrapping [model.ErrConfig]. So is a gs305ep port whose
+// PoE priority is not low, since the request sends the priority 0: see PORT-2 in
+// docs/hardware-findings.md.
+//
+// On the managed switches a member of a LAG needs force; the error wraps
+// [model.ErrProtectedPort]. The other pages do not show whether a port is in one.
 func (w *Writer) SetPortSpeed(ctx context.Context, port int, speed model.PortSpeed, force bool) error {
 	if err := w.guard(port, force); err != nil {
 		return err
@@ -1967,7 +1971,7 @@ func (w *Writer) SetPortSpeed(ctx context.Context, port int, speed model.PortSpe
 		if reason := webSpeedRefusal(w.spec, speed); reason != "" {
 			return fmt.Errorf("%s: %w", reason, model.ErrUnsupportedCapability)
 		}
-		return w.changePort(ctx, port, portChange{speed: &speed})
+		return w.changePort(ctx, port, portChange{speed: &speed}, force)
 	}
 	if !speed.Autonegotiate {
 		mbps := 0
@@ -2019,7 +2023,7 @@ func (w *Writer) SetPortSpeed(ctx context.Context, port int, speed model.PortSpe
 //
 // The gs728tpp and gsm7252ps cannot, and the gs110emx only for a port that is set to
 // auto-negotiation or turned off; the error wraps [model.ErrUnsupportedCapability].
-// On the gs305ep the change can reset the port's priority, as with
+// A gs305ep port whose PoE priority is not low, and a member of a LAG, are refused as by
 // [Writer.SetPortSpeed].
 func (w *Writer) SetFlowControl(ctx context.Context, port int, enabled bool, force bool) error {
 	if reason := FlowControlRefusal(w.spec); reason != "" {
@@ -2028,7 +2032,7 @@ func (w *Writer) SetFlowControl(ctx context.Context, port int, enabled bool, for
 	if err := w.guard(port, force); err != nil {
 		return err
 	}
-	return w.changePort(ctx, port, portChange{flow: &enabled})
+	return w.changePort(ctx, port, portChange{flow: &enabled}, force)
 }
 
 // SetService always returns an error wrapping [model.ErrUnsupportedCapability].

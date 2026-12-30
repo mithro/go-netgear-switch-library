@@ -49,13 +49,13 @@ func webCaveat(m *model.SwitchModel, op Operation) string { return webCaveats[m.
 var portSettingCaveats = map[string]string{
 	"m4300-16x": managedPortCaveat + "; 100 is from the manual, and Auto and 10G were seen on the page",
 	"m4300-24x": managedPortCaveat + "; 100 is from the manual, and Auto and 10G were seen on the page",
-	"gsm7228ps": managedPortCaveat + "; the words for fixed speeds and for flow control turned on are from the manual",
+	"gsm7228ps": managedPortCaveat + "; 10, 100 and the word for flow control turned on are from the manual, and Auto and 10G were seen on the page",
 	"gsm7252ps": managedPortCaveat + "; auto and 10G full alone, the two settings seen on the page",
 	"gs110emx":  "it is the request that switches the port, with auto and the page's own codes for flow control; fixed speeds are refused, since their codes are not known",
 	"gs105pe": "the codes are those of the page's own lists, and the request is the one that the py-netgear-plus project sends " +
 		"to switch a port",
 	"gs305ep": "the request and the codes are those of the ntgrrc and py-netgear-plus projects, and the page is read as that of " +
-		"the sister model GS308EP; it always sends the priority 0, so it can reset the port's priority, which no known page shows",
+		"the sister model GS308EP; it always sends the priority 0, which may be the PoE priority, so a port whose PoE priority is not low is refused",
 	"gs728tpp": "the request is what the page's own script makes",
 }
 

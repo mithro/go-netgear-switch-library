@@ -39,7 +39,7 @@ const (
 // webForcedSpeeds are the fixed speeds that each web UI can set, with its word for
 // each. The gs110emx is not here, since its codes are not known.
 var webForcedSpeeds = map[HTMLDialect]map[forcedSpeed]string{
-	// The words are from the manuals. Of these, only 10G was seen on a page.
+	// The words are from the manuals. Of these, 10G was seen on the pages of both.
 	HTMLDialectM4300: {{100, false}: "100", {100, true}: "100", {10000, true}: "10G"},
 	HTMLDialectS3300: {{10, false}: "10", {10, true}: "10", {100, false}: "100", {100, true}: "100", {10000, true}: "10G"},
 	// The list of this page was never captured, only this value of it, which has a
@@ -134,7 +134,8 @@ func (c portChange) needless(p model.PortStatus) bool {
 
 // check compares a port before and after the change, which must be in it, and
 // nothing else changed.
-func (c portChange) check(before, after model.PortStatus) error {
+func (c portChange) check(beforePage, afterPage portPage) error {
+	before, after := beforePage.port, afterPage.port
 	what := fmt.Sprintf("port %d %s", before.Port, c)
 	if !c.isIn(after) {
 		if c.speed != nil {
@@ -155,6 +156,11 @@ func (c portChange) check(before, after model.PortStatus) error {
 	case before.AdminEnabled != after.AdminEnabled || before.AdminUnknown != after.AdminUnknown:
 		return other("admin mode", adminmode.Seen(&before), adminmode.Seen(&after))
 	}
+	for _, name := range slices.Sorted(maps.Keys(beforePage.others)) {
+		if was, is := beforePage.others[name], afterPage.others[name]; was != is {
+			return other(name, was, is)
+		}
+	}
 	return nil
 }
 
@@ -169,20 +175,30 @@ func speedEqual(a, b *model.PortSpeed) bool {
 // portPage is what the web UI shows of one port.
 type portPage struct {
 	port model.PortStatus
+	// inLAG is only known on the managed switches.
+	inLAG bool
+	// others are the settings that port does not have and the change is not to touch,
+	// as the page writes them.
+	others map[string]string
 	// request is what the page would send to make the change, and where.
-	request func(portChange) (path string, form map[string]string, err error)
+	request func() (path string, form map[string]string, err error)
 }
 
-// changePort makes one change of a port. It sends nothing if that is needless.
-func (w *Writer) changePort(ctx context.Context, port int, change portChange) error {
-	before, err := w.readPortPage(ctx, port)
+// changePort makes one change of a port. It sends nothing if that is needless. The
+// ports of a LAG must be alike, so one that is not can drop out of it.
+func (w *Writer) changePort(ctx context.Context, port int, change portChange, force bool) error {
+	before, err := w.readPortPage(ctx, port, change)
 	if err != nil {
 		return err
+	}
+	if before.inLAG && !force {
+		return fmt.Errorf("port %d is a member of a LAG, and the change may take it out of it. "+
+			"Nothing was changed; pass force=true to do it anyway: %w", port, model.ErrProtectedPort)
 	}
 	if change.needless(before.port) {
 		return nil
 	}
-	path, form, err := before.request(change)
+	path, form, err := before.request()
 	if err != nil {
 		return err
 	}
@@ -192,13 +208,13 @@ func (w *Writer) changePort(ctx context.Context, port int, change portChange) er
 	}
 	var after portPage
 	err = w.readAfterLinkDrop(ctx, func() (err error) {
-		after, err = w.readPortPage(ctx, port)
+		after, err = w.readPortPage(ctx, port, change)
 		return err
 	})
 	if err != nil {
 		return errUnverified(what, err)
 	}
-	return change.check(before.port, after.port)
+	return change.check(before, after)
 }
 
 func (w *Writer) sendPortChange(ctx context.Context, path string, form map[string]string, what string) error {
@@ -214,7 +230,17 @@ func (w *Writer) sendPortChange(ctx context.Context, path string, form map[strin
 	}
 }
 
-func (w *Writer) readPortPage(ctx context.Context, port int) (portPage, error) {
+// readPortPage reads a port for a change of it.
+func (w *Writer) readPortPage(ctx context.Context, port int, change portChange) (portPage, error) {
+	var others map[string]string
+	if w.spec.HTMLDialect == HTMLDialectStandard {
+		// Before the port page, whose hash the change must send back.
+		priority, err := w.gs305epPriority(ctx, port)
+		if err != nil {
+			return portPage{}, fmt.Errorf("the PoE priority of port %d, which the change sets to low: %w", port, err)
+		}
+		others = map[string]string{poePriority: priority}
+	}
 	path := w.spec.DashboardPath // which is PortConfigPath too, where there is one
 	html, err := w.session.GetPage(ctx, path)
 	if err != nil {
@@ -238,11 +264,17 @@ func (w *Writer) readPortPage(ctx context.Context, port int) (portPage, error) {
 		}
 		return portPage{}, errNoPort(fmt.Sprintf("%q port configuration", w.model.Key), port, numbers)
 	}
-	page := portPage{port: ports[at]}
-	page.request = func(change portChange) (string, map[string]string, error) {
-		if isFastpathDialect(w.spec) {
-			return w.managedPortRequest(html, page.port, change)
+	page := portPage{port: ports[at], others: others}
+	switch {
+	case isFastpathDialect(w.spec):
+		err := w.addManagedRow(&page, html, change)
+		return page, err
+	case w.spec.HTMLDialect == HTMLDialectStandard:
+		if err := addGS305EPLimits(&page, html); err != nil {
+			return portPage{}, err
 		}
+	}
+	page.request = func() (string, map[string]string, error) {
 		// On these switches a port is turned off by its speed setting.
 		if !adminmode.Confirms(&page.port, true) && change.speed != nil {
 			return "", nil, fmt.Errorf("%q port %d is turned off, or it is not known whether it is, and setting a speed would turn it on. Turn it on first: %w", w.model.Key, port, model.ErrConfig)
@@ -252,7 +284,7 @@ func (w *Writer) readPortPage(ctx context.Context, port int) (portPage, error) {
 			form, err := gs110emxPortRequest(html, page.port, change)
 			return path, form, err
 		case HTMLDialectStandard:
-			form, err := gs305epPortRequest(html, hash, page.port, change)
+			form, err := gs305epPortRequest(html, hash, page, change)
 			return gs305epPortSettingsPath, form, err
 		default:
 			form, err := gs105pePortRequest(html, hash, page.port, change)
@@ -262,39 +294,72 @@ func (w *Writer) readPortPage(ctx context.Context, port int) (portPage, error) {
 	return page, nil
 }
 
-// managedPortRequest is the request that turns a port on or off, with other
-// columns changed.
-func (w *Writer) managedPortRequest(html string, port model.PortStatus, change portChange) (string, map[string]string, error) {
-	page, err := ParseXUIListPage(html, w.spec.DashboardPath)
+// managedStatus are the columns that are no settings. The media type is empty on a port
+// that is down.
+var managedStatus = map[string]bool{"v_1_2_3": true, "v_1_2_9": true, "v_1_2_10": true}
+
+// managedPortType is the column that says whether a port is in a LAG.
+const managedPortType = "v_1_2_4"
+
+// addManagedRow adds what the table of a managed switch has of the port. The request is
+// the one that turns a port on or off, with other columns changed.
+func (w *Writer) addManagedRow(page *portPage, html string, change portChange) error {
+	list, err := ParseXUIListPage(html, w.spec.DashboardPath)
 	if err != nil {
-		return "", nil, err
+		return err
 	}
-	row, err := findXUIRow(page, port.Port, xuiPortIfname, fmt.Sprintf("%q port configuration", w.model.Key))
+	row, err := findXUIRow(list, page.port.Port, xuiPortIfname, fmt.Sprintf("%q port configuration", w.model.Key))
 	if err != nil {
-		return "", nil, err
+		return err
 	}
+	kind, _ := row.Field(managedPortType)
+	page.inLAG = strings.EqualFold(strings.TrimSpace(kind), "Trunk Member") // as captured
+	page.others = map[string]string{}
+	changes := w.managedChanges(change)
+	for name, value := range row.Fields {
+		column := strings.TrimPrefix(name, row.Prefix)
+		if _, set := changes[column]; !set && !managedStatus[column] {
+			page.others[columnTitle(html, column)] = value
+		}
+	}
+	page.request = func() (string, map[string]string, error) {
+		form, err := XuiRowApplyForm(list, row, changes, "v_2_1_2", nil)
+		return list.Action, form, err
+	}
+	return nil
+}
+
+// columnTitle is a column with its name in the head of the table, for an error. The
+// GSM7252PS makes the head in a script, so there it is the column alone.
+func columnTitle(html, column string) string {
+	id := strings.TrimPrefix(column, "v_")
+	head := regexp.MustCompile(`\bid=` + regexp.QuoteMeta(id) + `>\s*([^<]*[^<\s])`).FindStringSubmatch(html)
+	if head == nil {
+		return "column " + id
+	}
+	return fmt.Sprintf("%s (column %s)", head[1], id)
+}
+
+// managedChanges are the columns that a change sets, with their values.
+func (w *Writer) managedChanges(change portChange) map[string]string {
 	columns := portColumnsOf[w.spec.HTMLDialect]
-	var changes map[string]string
-	switch {
-	case change.flow != nil && *change.flow:
-		changes = map[string]string{columns.flow: columns.flowOn}
-	case change.flow != nil:
-		changes = map[string]string{columns.flow: xuiDisableValue}
-	default:
-		autoneg, speed, duplex := xuiEnableValue, "Auto", "Auto"
-		if !change.speed.Autonegotiate {
-			autoneg, speed, duplex = xuiDisableValue, w.forcedWord(*change.speed), "Half"
-			if *change.speed.FullDuplex {
-				duplex = "Full"
-			}
+	if change.flow != nil {
+		if *change.flow {
+			return map[string]string{columns.flow: columns.flowOn}
 		}
-		changes = map[string]string{columns.autoneg: autoneg, columns.speed: speed, columns.duplex: duplex}
-		if w.spec.HTMLDialect == HTMLDialectXEFastpath {
-			changes = map[string]string{xePhysicalMode: speed}
+		return map[string]string{columns.flow: xuiDisableValue}
+	}
+	autoneg, speed, duplex := xuiEnableValue, "Auto", "Auto"
+	if !change.speed.Autonegotiate {
+		autoneg, speed, duplex = xuiDisableValue, w.forcedWord(*change.speed), "Half"
+		if *change.speed.FullDuplex {
+			duplex = "Full"
 		}
 	}
-	form, err := XuiRowApplyForm(page, row, changes, "v_2_1_2", nil)
-	return page.Action, form, err
+	if w.spec.HTMLDialect == HTMLDialectXEFastpath {
+		return map[string]string{xePhysicalMode: speed}
+	}
+	return map[string]string{columns.autoneg: autoneg, columns.speed: speed, columns.duplex: duplex}
 }
 
 // forcedWord is the web UI's word for a speed that webSpeedRefusal let through.
@@ -398,18 +463,92 @@ func gs105pePortRequest(html, hash string, port model.PortStatus, change portCha
 	return form, nil
 }
 
-// gs305epPortRequest is the request that the ntgrrc and py-netgear-plus projects both
-// send to a GS305EP. They send the priority 0 always. No captured page shows a
-// priority, so what the port had is lost.
-func gs305epPortRequest(html, hash string, port model.PortStatus, change portChange) (map[string]string, error) {
-	if strings.Contains(strings.ToLower(html), "priority") {
-		return nil, errUnexpectedPage("dashboard.cgi mentions a priority, which no known page does, and the request would set that to 0; nothing was changed")
+// The names of what [gs305epPortRequest] sends beside the port's own settings.
+const (
+	poePriority  = "PoE priority"
+	ingressLimit = "ingress rate limit"
+	egressLimit  = "egress rate limit"
+)
+
+// gs305epPriority is the PoE priority of port as PoEPortConfig.cgi has it, or "" for a
+// port without PoE, which that page does not list.
+func (w *Writer) gs305epPriority(ctx context.Context, port int) (string, error) {
+	path, err := requirePath(w.model.Key, w.spec.PoEConfigPath, "web PoE config")
+	if err != nil {
+		return "", err
 	}
+	html, err := w.session.GetPage(ctx, path)
+	if err != nil {
+		return "", err
+	}
+	if _, err := requireCSRF(w.spec, html); err != nil { // which knows the login page
+		return "", err
+	}
+	configs, err := parseGS305EPPoEConfig(html)
+	if err != nil {
+		return "", err
+	}
+	at := slices.IndexFunc(configs, func(c gs305epPoEConfig) bool { return c.item.port == port })
+	if at < 0 {
+		return "", nil
+	}
+	config := configs[at]
+	if err := config.item.needs("portPrio", "portPrioShow", "detecTypeShow"); err != nil {
+		return "", err
+	}
+	code, word := config.item.values["portPrio"], config.item.values["portPrioShow"]
+	if config.unread() || code == "" || word == "" {
+		return "", errUnexpectedPage("PoEPortConfig.cgi: the switch could not read the settings of PoE port %d itself", port)
+	}
+	if code == gs305epPriorityLow && strings.EqualFold(word, "low") {
+		return "Low", nil
+	}
+	return fmt.Sprintf("%s (code %s)", word, code), nil
+}
+
+// gs305epPriorityLow is what the request sends.
+const gs305epPriorityLow = "0"
+
+func addGS305EPLimits(page *portPage, html string) error {
+	item, err := gs305epDashboardPort(html, page.port.Port)
+	page.others[ingressLimit] = item.values["ingressRate"]
+	page.others[egressLimit] = item.values["egressRate"]
+	return err
+}
+
+// gs305epDashboardPort is a port that dashboard.cgi is known to have.
+func gs305epDashboardPort(html string, port int) (gs305epItem, error) {
 	items, err := gs305epItems("dashboard.cgi", html, gs305epDashboardItem)
+	if err != nil {
+		return gs305epItem{}, err
+	}
+	return items[slices.IndexFunc(items, func(i gs305epItem) bool { return i.port == port })], nil
+}
+
+// mentionsPriority reports whether a tag of the page has the name, class or id of a
+// priority. The text does not count, since it can be what somebody called a port.
+func mentionsPriority(html string) bool {
+	return slices.ContainsFunc(htmlTags(html), func(tag htmlTag) bool {
+		return strings.Contains(strings.ToLower(tag.attrs["name"]+" "+tag.attrs["class"]+" "+tag.attrs["id"]), "prio")
+	})
+}
+
+// gs305epPortRequest is the request that the ntgrrc and py-netgear-plus projects both
+// send to a GS305EP. They send the priority 0 always, and do not say of what. The PoE
+// page has a priority for each port, where 0 is low, so any other is refused.
+func gs305epPortRequest(html, hash string, page portPage, change portChange) (map[string]string, error) {
+	port := page.port
+	if p := page.others[poePriority]; p != "" && p != "Low" {
+		return nil, fmt.Errorf("the PoE priority of port %d is %s, and the request sends the priority 0, which may set it to low. "+
+			"Nothing was changed; set the priority to low first if that is good: %w", port.Port, p, model.ErrConfig)
+	}
+	if mentionsPriority(html) {
+		return nil, errUnexpectedPage("dashboard.cgi has a priority, which no known page of it does, and the request would set that to 0; nothing was changed")
+	}
+	item, err := gs305epDashboardPort(html, port.Port)
 	if err != nil {
 		return nil, err
 	}
-	item := items[slices.IndexFunc(items, func(i gs305epItem) bool { return i.port == port.Port })]
 	if err := item.needs("Speed", "flowCtr", "ingressRate", "egressRate"); err != nil {
 		return nil, err
 	}
@@ -431,15 +570,19 @@ func gs305epPortRequest(html, hash string, port model.PortStatus, change portCha
 		"DESCRIPTION":                    textOf(port.Description),
 		"IngressRate":                    item.values["ingressRate"],
 		"EgressRate":                     item.values["egressRate"],
-		"priority":                       "0",
+		"priority":                       gs305epPriorityLow,
 		"hash":                           hash,
 	}, nil
 }
 
 var plusRefreshRE = regexp.MustCompile(`(?i)http-equiv=["']?refresh["']?\s+content\s*=\s*["']?\s*(\d+)`)
 
-// maxPlusWait is more than the 4 s that the py-netgear-plus project has as an example.
-const maxPlusWait = 30 * time.Second
+// The py-netgear-plus project has a page that says 4 s as its example, and waits 4 s if
+// a page names no time.
+const (
+	plusWait    = 4 * time.Second
+	maxPlusWait = 30 * time.Second
+)
 
 // applyGS105PEPort sends a change to status.cgi. The py-netgear-plus project knows two
 // good answers: SUCCESS, and a page that says to wait, with the seconds. Nothing is
@@ -452,12 +595,16 @@ func (w *Writer) applyGS105PEPort(ctx context.Context, path string, form map[str
 	if isLoginPage(w.spec, reply) {
 		return errLoginReply(what)
 	}
-	if m := plusRefreshRE.FindStringSubmatch(reply); m != nil && strings.Contains(reply, "Please wait...") {
-		seconds, err := strconv.Atoi(m[1])
-		if err != nil {
-			return errUnknownReply(what)
+	if strings.Contains(reply, "Please wait...") {
+		wait := plusWait
+		if m := plusRefreshRE.FindStringSubmatch(reply); m != nil {
+			seconds, err := strconv.Atoi(m[1])
+			if err != nil {
+				return errUnknownReply(what)
+			}
+			wait = min(time.Duration(seconds)*time.Second, maxPlusWait)
 		}
-		if err := w.sleep(ctx, min(time.Duration(seconds)*time.Second, maxPlusWait)); err != nil {
+		if err := w.sleep(ctx, wait); err != nil {
 			return errUnverified(what, err)
 		}
 	}
