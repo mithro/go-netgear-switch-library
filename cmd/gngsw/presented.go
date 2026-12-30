@@ -4,7 +4,9 @@ import (
 	"context"
 	"fmt"
 	"regexp"
-	"strconv"
+	"slices"
+	"strings"
+	"unicode"
 
 	netgearswitch "github.com/mithro/go-netgear-switch-library"
 	"github.com/mithro/go-netgear-switch-library/cmd/internal/fmtx"
@@ -21,12 +23,12 @@ Up to TLS 1.2 it can also mean that the switch stopped directly after it sent th
 certificate.
 
 On the M4300-16X it ends with the lines for the inventory that make gngsw expect
-this certificate.`,
+this certificate, unless one is pinned already.`,
 		RunE: func(*cobra.Command, []string) error {
-			return runPresented(cc, (*netgearswitch.Switch).GetHTTPSCertificate, func(sw *netgearswitch.Switch, c netgearswitch.PresentedCertificate) string {
+			return runPresented(cc, netgearswitch.BackendHTTP, (*netgearswitch.Switch).GetHTTPSCertificate, func(sw *netgearswitch.Switch, c netgearswitch.PresentedCertificate) string {
 				text := fmtx.CertificateText(c)
 				if c.KeyProven && canPin(sw, netgearswitch.WithHTTPSCertificate(c.SHA256)) {
-					text += cc.inventoryLines("https", "certificate_sha256", c.SHA256)
+					text += cc.inventoryLines(sw.PinnedIdentities(netgearswitch.BackendHTTP), "https", "certificate_sha256", c.SHA256)
 				}
 				return text
 			})
@@ -39,21 +41,24 @@ func newSSHHostKeyCmd(cc *cmdContext) *cobra.Command {
 		Use: "ssh-host-key", Short: "show the host key the switch presents over SSH, without logging in", Args: cobra.NoArgs,
 		Long: `Shows the host key the switch presents over SSH, without logging in.
 
-It ends with the lines for the inventory that make gngsw expect this key.`,
+It ends with the lines for the inventory that make gngsw expect this key, unless one
+is pinned already.`,
 		RunE: func(*cobra.Command, []string) error {
-			return runPresented(cc, (*netgearswitch.Switch).GetSSHHostKey, func(_ *netgearswitch.Switch, k netgearswitch.PresentedHostKey) string {
-				return fmtx.HostKeyText(k) + cc.inventoryLines("ssh", "host_key_sha256", k.SHA256)
+			return runPresented(cc, netgearswitch.BackendSSH, (*netgearswitch.Switch).GetSSHHostKey, func(sw *netgearswitch.Switch, k netgearswitch.PresentedHostKey) string {
+				return fmtx.HostKeyText(k) + cc.inventoryLines(sw.PinnedIdentities(netgearswitch.BackendSSH), "ssh", "host_key_sha256", k.SHA256)
 			})
 		},
 	}
 }
 
-// runPresented is runRead for a read that uses no backend and no credential.
-func runPresented[T any](cc *cmdContext, get func(*netgearswitch.Switch, context.Context) (T, error), text func(*netgearswitch.Switch, T) string) error {
+// runPresented is runRead for a read that uses no backend and no credential. pins is the
+// backend whose pins it compares with.
+func runPresented[T any](cc *cmdContext, pins netgearswitch.Backend, get func(*netgearswitch.Switch, context.Context) (T, error), text func(*netgearswitch.Switch, T) string) error {
 	if cc.flags.backend != "" {
 		return cc.usageError("this command uses none of the backends, so --backend has no meaning for it")
 	}
 	cc.flags.noCredentials = true
+	cc.uses = pins
 	var of *netgearswitch.Switch
 	return runRead(cc, func(ctx context.Context, sw *netgearswitch.Switch) (T, error) {
 		of = sw
@@ -70,15 +75,42 @@ func canPin(sw *netgearswitch.Switch, pin netgearswitch.SwitchOption) bool {
 var bareKey = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
 
 // inventoryLines are what to add to the inventory to expect fingerprint from now on. The
-// table is written out, so that they can go anywhere in the file.
-func (cc *cmdContext) inventoryLines(table, key, fingerprint string) string {
+// table is written out, so that they can go at its end. If something is pinned already, a
+// second table would be an error in the inventory.
+func (cc *cmdContext) inventoryLines(pinned []string, table, key, fingerprint string) string {
+	switch {
+	case slices.Contains(pinned, fingerprint):
+		return ""
+	case len(pinned) > 0:
+		return fmt.Sprintf("\n\nThis is NOT what is pinned: find out why before you change anything. If the switch has a new one,\n"+
+			"replace the old value of %s.%s in the inventory, or add this one to the list there.", table, key)
+	}
 	name := cc.flags.switchName
 	if name == "" {
 		name = "NAME" // with --host nobody knows it
 	}
 	if !bareKey.MatchString(name) {
-		name = strconv.Quote(name)
+		name = tomlString(name)
 	}
-	return fmt.Sprintf("\n\n# NOT VERIFIED: compare it with a value from elsewhere before you put this into the inventory\n[switches.%s.%s]\n%s = %q",
+	return fmt.Sprintf("\n\n# NOT VERIFIED: compare it with a value from elsewhere before you put this at the end of the inventory\n[switches.%s.%s]\n%s = %q",
 		name, table, key, fingerprint)
+}
+
+// tomlString quotes s for TOML, which does not know all escapes of Go, such as \v.
+func tomlString(s string) string {
+	var b strings.Builder
+	b.WriteByte('"')
+	for _, r := range s {
+		switch {
+		case r == '"' || r == '\\':
+			b.WriteByte('\\')
+			b.WriteRune(r)
+		case unicode.IsPrint(r):
+			b.WriteRune(r)
+		default:
+			fmt.Fprintf(&b, "\\U%08X", r)
+		}
+	}
+	b.WriteByte('"')
+	return b.String()
 }

@@ -857,8 +857,9 @@ error of its own kind, before a user name or password is sent.
 
 `gngsw` has `--ssh-host-key-sha256` and `--https-certificate-sha256` for a switch given
 with `--host`. It warns if something is pinned but the password goes over a connection
-that checks nothing, and `ssh-host-key` and `https-certificate` print the lines for the
-inventory.
+that checks nothing, and notes if a pin given as a flag is not checked, as over SNMP, the
+default. `gngsw-mcp` says neither in its results. `ssh-host-key` and `https-certificate`
+print the lines for the inventory if nothing is pinned yet.
 
 Python has none of this. It IGNORES the two tables, as it does every unknown key: with
 the same inventory it connects to whatever answers and sends the password, and says nothing. It

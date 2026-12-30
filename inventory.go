@@ -209,14 +209,15 @@ func checkPinPlaces(path toml.Key, value any) error {
 			}
 		}
 	case string:
-		// A pin can have any name, such as tls.pin, so its value counts too. The names say
-		// if it is a secret, which can be 64 hexadecimal digits as well.
+		// A pin can have any name, such as tls.pin, so its value counts too. Only 64
+		// hexadecimal digits alone can be a secret as well, and then the names say it.
 		names := path
 		if path[0] == "switches" {
 			names = path[min(2, len(path)):] // not that of the switch
 		}
+		secret := plainDigits.MatchString(strings.TrimSpace(value)) && holdsSecret.MatchString(strings.ToLower(strings.Join(names, " ")))
 		home := len(path) == 4 && path[0] == "switches" && (path[2] == "ssh" || path[2] == "https") // checked above
-		if !home && !holdsSecret.MatchString(strings.ToLower(strings.Join(names, " "))) && pin.Looks(value) {
+		if !home && !secret && pin.Looks(value) {
 			return pinError(path, "%s holds a fingerprint, which would be ignored, and a pin there protects nothing. A pin is ssh.%s or https.%s of a switch",
 				path, hostKeyField, certificateField)
 		}
@@ -227,6 +228,7 @@ func checkPinPlaces(path toml.Key, value any) error {
 var (
 	looksLikePin = regexp.MustCompile(`hostkey|certificate|fingerprint|sha256|(cert|ssl|tls|key)(sha1|md5)`)
 	holdsSecret  = regexp.MustCompile(`pass|pwd|secret|token|community|communities|credential|psk|(api|auth).?key`)
+	plainDigits  = regexp.MustCompile(`^[0-9A-Fa-f]{64}$`)
 )
 
 // checkPinPlace is checkPinPlaces for one key. The places above it were checked before.

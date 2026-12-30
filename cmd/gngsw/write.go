@@ -100,9 +100,9 @@ func (cc *cmdContext) runWriteWithSwitch(sw *netgearswitch.Switch, wf *writeFlag
 	cc.code = code
 	if err != nil {
 		if cc.flags.verbose {
-			printVerboseChain(cc.app.Stderr, err)
+			cc.printVerboseChain(err)
 		}
-		say(cc.app.Stderr, "error: ", err.Error())
+		say(cc.app.Stderr, "error: ", cc.errorText(err.Error()))
 	}
 	return nil
 }
@@ -678,7 +678,6 @@ that the switch accepted the certificate, turn HTTPS on and compare what
 	_ = cmd.MarkFlagRequired("key")
 	wf := addWriteFlags(cmd)
 	cmd.RunE = func(_ *cobra.Command, _ []string) error {
-		cc.uses = netgearswitch.BackendHTTP
 		// Resolve the switch FIRST, then read the local cert/key files --
 		// mirroring main.py's _cmd_upload_certificate exactly (`switch =
 		// get_switch()` precedes the `Path(...).read_text()` calls): a

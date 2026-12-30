@@ -1,0 +1,61 @@
+package main
+
+import (
+	"fmt"
+
+	netgearswitch "github.com/mithro/go-netgear-switch-library"
+	"github.com/mithro/go-netgear-switch-library/capabilities"
+)
+
+// operations names the library's operation of each command that uses a backend and does
+// one thing only.
+var operations = map[string]string{
+	"gngsw ports": "get_ports", "gngsw stats": "get_stats", "gngsw vlans": "get_vlans", "gngsw pvids": "get_pvids",
+	"gngsw lldp": "get_lldp", "gngsw macs": "get_macs", "gngsw sensors": "get_sensors", "gngsw poe-budget": "get_poe_budget",
+	"gngsw users": "get_users", "gngsw services": "get_services", "gngsw events": "get_event_log", "gngsw nsdp-device": "nsdp_device",
+	"gngsw ip": "get_mgmt_ip", "gngsw hostname": "get_hostname", "gngsw syslog": "get_syslog", "gngsw poe": "get_poe",
+	"gngsw set-poe-config": "set_poe_config", "gngsw port": "set_port_enabled", "gngsw describe": "set_port_description",
+	"gngsw speed": "set_port_speed", "gngsw flow-control": "set_flow_control", "gngsw set-service": "set_service",
+	"gngsw save-config": "save_config", "gngsw cycle-poe": "cycle_poe", "gngsw clear-poe-fault": "clear_poe_fault",
+	"gngsw upload-certificate": "upload_certificate", "gngsw upload-certificate-scp": "upload_certificate_scp",
+	"gngsw pvid": "set_pvid", "gngsw vlan set": "set_vlan_membership", "gngsw vlan create": "create_vlan",
+	"gngsw vlan delete": "delete_vlan", "gngsw ip set": "set_mgmt_ip", "gngsw hostname set": "set_hostname",
+	"gngsw syslog set": "set_syslog_enabled", "gngsw syslog add": "add_syslog_collector", "gngsw syslog remove": "remove_syslog_collector",
+}
+
+// remarkOnPins says on standard error what a pin does not protect in this command, and
+// which of the pins given as flags it does not check. Pins from the inventory are for all
+// commands, so the second is not said of them.
+func (cc *cmdContext) remarkOnPins(sw *netgearswitch.Switch) {
+	backend := cc.uses
+	if backend == "" {
+		var err error
+		if backend, err = sw.ResolveBackend(); err != nil {
+			return // the command itself says so
+		}
+	}
+	if op, ok := operations[cc.command]; ok {
+		if can, err := capabilities.ForKey(sw.Model().Key, backend, op); err == nil && !can.Supported() {
+			return // it is refused before anything is sent
+		}
+	}
+	if !cc.flags.noCredentials {
+		if warning := sw.PinWarning(backend); warning != "" {
+			say(cc.app.Stderr, "warning: ", warning)
+			return
+		}
+	}
+	for _, pin := range []struct {
+		flag, what string
+		given      []string
+		checked    bool
+	}{
+		{"--ssh-host-key-sha256", "SSH", cc.flags.sshHostKeys, backend == netgearswitch.BackendSSH},
+		// upload-certificate-scp compares the new certificate with it.
+		{"--https-certificate-sha256", "HTTPS", cc.flags.httpsCertificates, backend == netgearswitch.BackendHTTP || operations[cc.command] == "upload_certificate_scp"},
+	} {
+		if len(pin.given) > 0 && !pin.checked {
+			say(cc.app.Stderr, "note: ", fmt.Sprintf("%s is not checked: this command uses %s, not %s", pin.flag, backend, pin.what))
+		}
+	}
+}

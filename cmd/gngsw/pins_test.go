@@ -1,16 +1,26 @@
 package main
 
 import (
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
 	"fmt"
+	"math/big"
+	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	netgearswitch "github.com/mithro/go-netgear-switch-library"
+	"github.com/mithro/go-netgear-switch-library/capabilities"
 	"github.com/mithro/go-netgear-switch-library/cmd/internal/resolve"
 	"github.com/mithro/go-netgear-switch-library/virtual"
+	"github.com/spf13/cobra"
 )
 
 const (
@@ -101,8 +111,13 @@ func TestCertificateFlag(t *testing.T) {
 	if got := vsw.Received(); got != before {
 		t.Errorf("the switch got %+v, before %+v", got, before)
 	}
-	if code, out, errOut = runCLI(append(target, right, "ports"), "", atSwitch(vsw)); code != 0 || out == "" || errOut != "" {
-		t.Errorf("the right certificate: exit %d, %q, %q", code, out, errOut)
+	for name, pins := range map[string][]string{
+		"the right certificate": {right}, "as the second": {someCertificate, "--https-certificate-sha256", right}, "as the first": {right, "--https-certificate-sha256", someCertificate},
+	} {
+		argv := append(append(slices.Clone(target), pins...), "ports")
+		if code, out, errOut = runCLI(argv, "", atSwitch(vsw)); code != 0 || out == "" || errOut != "" {
+			t.Errorf("%s: exit %d, %q, %q", name, code, out, errOut)
+		}
 	}
 }
 
@@ -122,12 +137,12 @@ func TestPinWarnings(t *testing.T) {
 		{"m4300-16x", "telnet", certificate, someCertificate, "goes over telnet"},
 		{"m4300-16x", "http", certificate, someCertificate, ""},
 	} {
-		// hostname is not contacted: a dry run stops before that.
+		// The switch is not contacted: a dry run stops before that.
 		argv := []string{"--host", "192.0.2.1", "--model", tt.model, tt.flag, tt.value, "--http-password", "a-secret"}
 		if tt.backend != "" {
 			argv = append(argv, "--backend", tt.backend)
 		}
-		code, _, errOut := runCLI(append(argv, "hostname", "set", "x", "--dry-run"), "", nil)
+		code, _, errOut := runCLI(append(argv, "port", "2", "up", "--dry-run"), "", nil)
 		warned := strings.Contains(errOut, "warning: ") && strings.Contains(errOut, "PASSWORD")
 		if code != 0 || warned != (tt.want != "") || !strings.Contains(errOut, tt.want) || strings.Contains(errOut, "a-secret") {
 			t.Errorf("%s over %q with %s: exit %d, %q, want %q", tt.model, tt.backend, tt.flag, code, errOut, tt.want)
@@ -164,15 +179,15 @@ func TestPrintedInventoryLines(t *testing.T) {
 		{"gsm7252ps", "ssh-host-key", "ssh", "ssh"},
 		{"m4300-16x", "https-certificate", "http", "https"},
 	} {
-		for _, name := range []string{"rack-1", "rack 1.a"} {
+		for _, name := range []string{"rack-1", "rack 1.a", "a\"\\\v\u202e\u00e9"} {
 			vsw := startVirtualSwitch(t, tt.model)
 			host := vsw.Host // the inventory cannot name an SSH port
 			if tt.backend == "http" {
 				host = fmt.Sprintf("%s:%d", vsw.Host, vsw.HTTPSPort)
 			}
 			quoted := name
-			if strings.Contains(name, " ") {
-				quoted = fmt.Sprintf("%q", name)
+			if name != "rack-1" {
+				quoted = tomlString(name)
 			}
 			path := filepath.Join(t.TempDir(), "inventory.toml")
 			text := fmt.Sprintf("[switches.%s]\nmodel = %q\nhost = %q\nhttp.password = \"password\"\n", quoted, tt.model, host)
@@ -200,6 +215,10 @@ func TestPrintedInventoryLines(t *testing.T) {
 			if code, _, errOut := runCLI(target, "", fromInventory(vsw)); code != 0 {
 				t.Errorf("%s: with the lines pasted: exit %d, %q", tt.command, code, errOut)
 			}
+			again := []string{"--config", path, "--switch", name, tt.command}
+			if code, out, _ := runCLI(again, "", fromInventory(vsw)); code != 0 || strings.Contains(out, "[switches.") || strings.Contains(out, "NOT") {
+				t.Errorf("%s: already pinned: exit %d, %q", tt.command, code, out)
+			}
 			// With one digit changed the switch is another.
 			i = strings.LastIndex(lines, "= \"") + len("= \"SHA256:")
 			other := byte('0')
@@ -209,6 +228,10 @@ func TestPrintedInventoryLines(t *testing.T) {
 			write(text + "\n" + lines[:i] + string(other) + lines[i+1:])
 			if code, _, errOut := runCLI(target, "", fromInventory(vsw)); code == 0 || !strings.Contains(errOut, "pinned identity") {
 				t.Errorf("%s: with another value: exit %d, %q", tt.command, code, errOut)
+			}
+			if code, out, _ := runCLI(again, "", fromInventory(vsw)); code != 0 || strings.Contains(out, "[switches.") || !strings.Contains(out, "This is NOT what is pinned") ||
+				!strings.Contains(out, "replace the old value of "+tt.table+".") {
+				t.Errorf("%s: another one is pinned: exit %d, %q", tt.command, code, out)
 			}
 		}
 	}
@@ -250,4 +273,207 @@ func TestUploadCertificateSCPDryRunChecksThePin(t *testing.T) {
 	if code == 0 || !strings.Contains(errOut, "without a copy") || !strings.Contains(errOut, "SSH, where no host key is pinned") {
 		t.Errorf("exit %d, %q", code, errOut)
 	}
+}
+
+// Each command must be here, or the warning below may be wrong about it.
+func TestOperationOfEveryCommand(t *testing.T) {
+	none := []string{ // they use no backend, or several operations, or always the same backend
+		"gngsw", "gngsw models", "gngsw support", "gngsw identify", "gngsw show", "gngsw capture", "gngsw https-certificate", "gngsw ssh-host-key",
+	}
+	left := len(operations)
+	var walk func(*cobra.Command)
+	walk = func(cmd *cobra.Command) {
+		path := cmd.CommandPath()
+		op, ok := operations[path]
+		if ok {
+			left--
+			if _, err := capabilities.OperationByName(op); err != nil {
+				t.Errorf("%s: %v", path, err)
+			}
+		}
+		if cmd.Runnable() && ok == slices.Contains(none, path) && path != "gngsw vlan" {
+			t.Errorf("%s: operation %q", path, op)
+		}
+		for _, sub := range cmd.Commands() {
+			walk(sub)
+		}
+	}
+	walk(newRootCmd(&cmdContext{app: &App{}, flags: &globalFlags{}}))
+	if left != 0 {
+		t.Errorf("%d operations of no command", left)
+	}
+}
+
+// A backend that refuses the command gets no password, so there is no warning of one.
+func TestNoPinWarningIfTheBackendRefuses(t *testing.T) {
+	refused := 0
+	for _, model := range []string{"gsm7252ps", "m4300-16x"} {
+		vsw := startVirtualSwitch(t, model)
+		for _, backend := range []string{"snmp", "http", "telnet"} {
+			for command, args := range map[string]string{
+				"ports": "", "stats": "", "vlans": "", "pvids": "", "lldp": "", "macs": "", "sensors": "", "poe-budget": "", "users": "",
+				"services": "", "events": "", "nsdp-device": "", "ip": "", "hostname": "", "syslog": "", "poe": "", "set-poe-config": "2 --priority high",
+				"port": "2 up", "describe": "2 x", "speed": "2 auto", "flow-control": "2 on", "set-service": "ssh on", "save-config": "",
+				"cycle-poe": "2", "clear-poe-fault": "2", "pvid": "2 1", "vlan set": "1 2 tagged", "vlan create": "77 x", "vlan delete": "77",
+				"ip set": "192.0.2.9 255.255.255.0 192.0.2.1", "hostname set": "x", "syslog set": "on", "syslog add": "192.0.2.3", "syslog remove": "192.0.2.3",
+			} {
+				can, err := capabilities.ForKey(model, netgearswitch.Backend(backend), operations["gngsw "+command])
+				if err != nil {
+					t.Fatal(err)
+				}
+				read := can.Operation.Kind == capabilities.OperationKindRead
+				if can.Supported() && read {
+					continue // see TestPinWarnings
+				}
+				host := vsw.Host
+				if backend == "http" {
+					host = fmt.Sprintf("%s:%d", vsw.Host, max(vsw.HTTPPort, vsw.HTTPSPort))
+				}
+				argv := append([]string{"--host", host, "--model", model, "--backend", backend, "--ssh-host-key-sha256", someKey}, strings.Fields(command+" "+args)...)
+				switch {
+				case can.Supported():
+					argv = append(argv, "--dry-run")
+				case !read:
+					argv = append(argv, "--yes", "--force")
+				}
+				before := vsw.Received()
+				code, _, errOut := runCLI(argv, "", atSwitch(vsw))
+				warned := strings.Contains(errOut, "PASSWORD")
+				if can.Supported() && (code != 0 || warned != (backend != "snmp") || (backend == "snmp") != strings.Contains(errOut, "note: --ssh-host-key-sha256 is not checked: this command uses snmp, not SSH")) {
+					t.Errorf("%s over %s on %s: exit %d, %q", command, backend, model, code, errOut)
+				}
+				if !can.Supported() {
+					refused++
+					if got := vsw.Received(); code == 0 || warned || strings.Contains(errOut, "note: ") || got != before {
+						t.Errorf("%s over %s on %s, which cannot: exit %d, %q; the switch got %+v, before %+v", command, backend, model, code, errOut, got, before)
+					}
+				}
+			}
+		}
+	}
+	if refused < 20 {
+		t.Errorf("only %d refusals", refused)
+	}
+}
+
+// A pin given as a flag protects nothing over another protocol, and SNMP is the default.
+func TestNoteAboutAPinThatIsNotChecked(t *testing.T) {
+	const key, certificate = "--ssh-host-key-sha256 " + someKey + " ", "--https-certificate-sha256 " + someCertificate + " "
+	const keyNote, certificateNote = "note: --ssh-host-key-sha256 is not checked", "note: --https-certificate-sha256 is not checked"
+	password := filepath.Join(t.TempDir(), "pw")
+	if err := os.WriteFile(password, []byte("pw\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for line, want := range map[string][]string{
+		key + "port 2 up --dry-run":                                                                   {keyNote + ": this command uses snmp, not SSH"},
+		key + certificate + "port 2 up --dry-run":                                                     {keyNote, certificateNote + ": this command uses snmp, not HTTPS"},
+		key + certificate + "--backend ssh port 2 up --dry-run":                                       {certificateNote},
+		key + certificate + "--backend http port 2 up --dry-run":                                      {keyNote},
+		key + certificate + "--backend telnet port 2 up --dry-run":                                    {"warning: an SSH host key is pinned"},
+		key + "--backend ssh identify":                                                                {keyNote + ": this command uses snmp"},
+		key + "--backend telnet identify":                                                             {keyNote + ": this command uses snmp"},
+		key + "https-certificate":                                                                     {keyNote + ": this command uses http"},
+		certificate + "ssh-host-key":                                                                  {certificateNote + ": this command uses ssh"},
+		key + "ssh-host-key":                                                                          nil,
+		certificate + "https-certificate":                                                             nil,
+		key + "upload-certificate --cert x --key x --dry-run":                                         nil, // refused on this model
+		certificate + "upload-certificate --cert x --key x --dry-run":                                 nil,
+		key + certificate + "upload-certificate-scp --scp-source a@b --scp-password-file x --dry-run": nil,
+		"port 2 up --dry-run":                                                                         nil,
+	} {
+		_, _, errOut := runCLI(append([]string{"--host", "127.0.0.1", "--model", "m4300-16x", "--community", "public", "--http-password-file", password}, strings.Fields(line)...), "", closedPorts(t))
+		if got := strings.Count(errOut, "note: ") + strings.Count(errOut, "warning: an"); got != len(want) {
+			t.Errorf("%s: %q, want %q", line, errOut, want)
+		}
+		for _, w := range want {
+			if !strings.Contains(errOut, w) {
+				t.Errorf("%s: %q, want %q", line, errOut, w)
+			}
+		}
+	}
+}
+
+// The inventory's pins are for all commands, so there is no note about them.
+func TestNoNoteAboutAPinFromTheInventory(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "inventory.toml")
+	if err := os.WriteFile(path, []byte("[switches.a]\nmodel = \"m4300-16x\"\nhost = \"192.0.2.1\"\nssh.host_key_sha256 = \""+someKey+"\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if code, _, errOut := runCLI([]string{"--config", path, "--switch", "a", "hostname", "set", "x", "--dry-run"}, "", nil); code != 0 || errOut != "" {
+		t.Errorf("exit %d, %q", code, errOut)
+	}
+}
+
+// closedPorts makes the Switch that the flags ask for, at ports where nothing answers.
+func closedPorts(t *testing.T) func(resolve.Params) (*netgearswitch.Switch, error) {
+	t.Helper()
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := listener.Addr().(*net.TCPAddr).Port
+	_ = listener.Close()
+	return atSwitch(&virtual.VirtualSwitch{Host: "127.0.0.1", SSHPort: port, TelnetPort: port, HTTPSPort: port})
+}
+
+// Whoever has a copy of a certificate can present it, but not prove that it has the key.
+func TestNoInventoryLinesForAnUnprovenCertificate(t *testing.T) {
+	own, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	template := &x509.Certificate{SerialNumber: big.NewInt(1), NotAfter: time.Now().Add(time.Hour)}
+	der, err := x509.CreateCertificate(rand.Reader, template, template, &own.PublicKey, own)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for key, proven := range map[*rsa.PrivateKey]bool{own: true, other: false} {
+		listener, err := tls.Listen("tcp", "127.0.0.1:0", &tls.Config{MinVersion: tls.VersionTLS12, Certificates: []tls.Certificate{{Certificate: [][]byte{der}, PrivateKey: key}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = listener.Close() })
+		go func() {
+			for {
+				conn, err := listener.Accept()
+				if err != nil {
+					return
+				}
+				_ = conn.(*tls.Conn).Handshake()
+				_ = conn.Close()
+			}
+		}()
+		at := atSwitch(&virtual.VirtualSwitch{Host: "127.0.0.1", HTTPSPort: listener.Addr().(*net.TCPAddr).Port, SSHPort: 1, TelnetPort: 1})
+		code, out, errOut := runCLI([]string{"--host", "127.0.0.1", "--model", "m4300-16x", "https-certificate"}, "", at)
+		if code != 0 || strings.Contains(out, "[switches.NAME.https]") != proven || !strings.Contains(out, map[bool]string{true: "key proven:  yes", false: "key proven:  no"}[proven]) {
+			t.Errorf("proven %v: exit %d, %q, %q", proven, code, out, errOut)
+		}
+	}
+}
+
+// remarkOnPins says nothing about upload-certificate, which goes over the web UI whatever
+// --backend says: where it works, nothing can be pinned.
+func TestNoModelWithAPinTakesACertificateOverTheWeb(t *testing.T) {
+	for _, m := range netgearswitch.Models() {
+		can, err := capabilities.ForKey(m.Key, netgearswitch.BackendHTTP, "upload_certificate")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if can.Supported() && (canPin(mustNew(t, m), netgearswitch.WithSSHHostKey(someKey)) || canPin(mustNew(t, m), netgearswitch.WithHTTPSCertificate(someCertificate))) {
+			t.Errorf("%s: upload-certificate must set cc.uses now", m.Key)
+		}
+	}
+}
+
+func mustNew(t *testing.T, m *netgearswitch.SwitchModel) *netgearswitch.Switch {
+	t.Helper()
+	sw, err := netgearswitch.New(m, "192.0.2.1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return sw
 }

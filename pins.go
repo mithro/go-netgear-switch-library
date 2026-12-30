@@ -60,6 +60,19 @@ func (s *Switch) checkNewCertificate(want *x509.Certificate) error {
 	return nil
 }
 
+// PinnedIdentities returns the fingerprints that this Switch accepts over backend: of the
+// SSH host key for [BackendSSH], of the certificate for [BackendHTTP]. It is nil if none is
+// pinned there, and for every other backend.
+func (s *Switch) PinnedIdentities(backend model.Backend) []string {
+	switch {
+	case backend == model.BackendSSH && s.sshHostKeyList != nil:
+		return s.sshHostKeyList.Fingerprints()
+	case backend == model.BackendHTTP && s.httpsCertificateList != nil:
+		return s.httpsCertificateList.Fingerprints()
+	}
+	return nil
+}
+
 // PinWarning says what is not protected if backend is used, in words for people: the
 // password, if a host key or certificate is pinned for this Switch but backend sends the
 // password to whatever answers. It is empty if there is no pin, if backend checks one, or
