@@ -3,6 +3,8 @@ on:
   push:
     branches: [main]
   pull_request:
+  schedule:
+    - cron: '17 3 * * 1' # Mondays, with every cross-language case
 permissions:
   contents: read
 jobs:
@@ -51,4 +53,7 @@ jobs:
       # The tests run in a network namespace of their own, and fail without one.
       # -e: a system without this setting may not need it.
       - run: sudo sysctl -e -w kernel.apparmor_restrict_unprivileged_userns=0
-      - run: make crosslang JAIL= CROSSLANG_FLAGS="${{ matrix.flags }}"
+      - run: make crosslang JAIL=
+        env:
+          CROSSLANG_FLAGS: ${{ matrix.flags }}
+          NGSW_CROSSLANG_ALL: ${{ github.event_name == 'schedule' && '1' || '' }}

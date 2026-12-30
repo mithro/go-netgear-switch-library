@@ -4,6 +4,7 @@ package crosslang
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -52,52 +53,108 @@ func startMCPServers(t *testing.T, writes bool) mcpServers {
 	return mcpServers{start(goProgram("gngsw-mcp")), start(needPython(t, "ngsw-mcp"))}
 }
 
-// mcpSchema is what a client can tell from a tool's input schema: for each
-// argument its types, whether it is required, and its default.
-func mcpSchema(t *testing.T, tool *mcp.Tool) map[string]string {
+// mcpSchema is what a tool's input schema says of each argument: whether it is
+// required, and every keyword, in the one of several ways to say the same thing
+// that Python's has. Words for people are left to compareTools.
+func mcpSchema(t *testing.T, tool *mcp.Tool) (args map[string]string, rest map[string]any) {
 	t.Helper()
 	raw, err := json.Marshal(tool.InputSchema)
 	if err != nil {
 		t.Fatal(err)
 	}
-	type property struct {
-		Type    any             `json:"type"`
-		AnyOf   []property      `json:"anyOf"`
-		Default json.RawMessage `json:"default"`
-	}
-	var schema struct {
-		Properties map[string]property `json:"properties"`
-		Required   []string            `json:"required"`
-	}
-	if err := json.Unmarshal(raw, &schema); err != nil {
+	if err := json.Unmarshal(raw, &rest); err != nil {
 		t.Fatal(err)
 	}
-	out := map[string]string{}
-	for name, p := range schema.Properties {
-		var types []string
-		for _, alt := range append(p.AnyOf, p) {
-			switch v := alt.Type.(type) {
-			case string:
-				types = append(types, v)
-			case []any:
-				for _, one := range v {
-					types = append(types, fmt.Sprint(one))
-				}
+	required, _ := rest["required"].([]any)
+	properties, _ := rest["properties"].(map[string]any)
+	delete(rest, "required")
+	delete(rest, "properties")
+	args = map[string]string{}
+	for name, p := range properties {
+		p := p.(map[string]any)
+		delete(p, "description")
+		delete(p, "title")
+		if types, ok := p["type"].([]any); ok {
+			var anyOf []any
+			for _, one := range types {
+				anyOf = append(anyOf, map[string]any{"type": one})
 			}
+			p["anyOf"] = anyOf
+			delete(p, "type")
 		}
-		slices.Sort(types)
-		def := string(p.Default)
-		if def == "" {
-			def = "null" // "default": null and no default say the same thing
+		if def, ok := p["default"]; ok && def == nil {
+			delete(p, "default") // "default": null and no default say the same
 		}
-		out[name] = fmt.Sprintf("%s, required %t, default %s",
-			strings.Join(types, " or "), slices.Contains(schema.Required, name), def)
+		args[name] = fmt.Sprintf("required %t, %s", slices.Contains(required, any(name)), render(p, true))
 	}
-	return out
+	return args, rest
+}
+
+// compareTools compares all that the servers say of a tool.
+func compareTools(t *testing.T, goTool, pyTool *mcp.Tool) findings {
+	t.Helper()
+	found := findings{}
+	differ := func(part, a, b string) {
+		if a != b {
+			found[part] = finding{a + " | " + b, fmt.Sprintf("  Go     %s\n  Python %s", a, b)}
+		}
+	}
+	yes := func(b bool) string {
+		if b {
+			return "yes"
+		}
+		return "no"
+	}
+	g, goRest := mcpSchema(t, goTool)
+	p, pyRest := mcpSchema(t, pyTool)
+	for arg := range maps.Keys(merged(g, p)) {
+		differ("argument "+arg, g[arg], p[arg])
+	}
+	unknown := func(rest map[string]any) string {
+		v, there := rest["additionalProperties"]
+		switch {
+		case v == false:
+			return "refused"
+		case !there || v == true:
+			return "dropped"
+		}
+		return fmt.Sprint(v)
+	}
+	differ("unknown arguments", unknown(goRest), unknown(pyRest))
+	differ("titles", yes(goRest["title"] != nil), yes(pyRest["title"] != nil))
+	differ("output schema", yes(goTool.OutputSchema != nil), yes(pyTool.OutputSchema != nil))
+	for _, rest := range []map[string]any{goRest, pyRest} {
+		delete(rest, "additionalProperties")
+		delete(rest, "title")
+	}
+	// Whatever else there is, in the schema or beside it.
+	left := func(tool *mcp.Tool, rest map[string]any) string {
+		other := *tool
+		other.Description, other.InputSchema, other.OutputSchema = "", rest, nil
+		raw, err := json.Marshal(other)
+		if err != nil {
+			t.Fatal(err)
+		}
+		text, err := canonicalJSON(raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return text
+	}
+	differ("anything else", left(goTool, goRest), left(pyTool, pyRest))
+	words := func(tool *mcp.Tool) string {
+		return strings.ReplaceAll(strings.Join(strings.Fields(tool.Description), " "), "``", "")
+	}
+	if a, b := words(goTool), words(pyTool); a != b {
+		sum := sha256.Sum256([]byte(b))
+		found["description"] = finding{fmt.Sprintf("%x", sum[:4]), fmt.Sprintf("  Go     %s\n  Python %s", a, b)}
+	}
+	return found
 }
 
 // TestMCPTools compares the tools both servers list, with writes enabled and
-// not, and every argument of each.
+// not, and all that is said of each. Go also describes the arguments one by one,
+// which Python's server never does; those words are compared with nothing.
 func TestMCPTools(t *testing.T) {
 	for _, writes := range []bool{false, true} {
 		t.Run(fmt.Sprintf("writes=%t", writes), func(t *testing.T) {
@@ -112,12 +169,7 @@ func TestMCPTools(t *testing.T) {
 				if pyTools[name] == nil {
 					continue
 				}
-				g, p := mcpSchema(t, tool), mcpSchema(t, pyTools[name])
-				for arg := range maps.Keys(merged(g, p)) {
-					if g[arg] != p[arg] {
-						t.Errorf("%s argument %s:\n  Go     %q\n  Python %q", name, arg, g[arg], p[arg])
-					}
-				}
+				mcpToolDifferences.check(t, name, compareTools(t, tool, pyTools[name]))
 			}
 			for _, op := range capabilities.WriteOperations {
 				if writes && goTools[op.Name] == nil {
@@ -130,6 +182,9 @@ func TestMCPTools(t *testing.T) {
 				}
 			}
 		})
+	}
+	if wholeRun() {
+		mcpToolDifferences.checkAllUsed(t)
 	}
 }
 
@@ -163,6 +218,9 @@ func listTools(t *testing.T, session *mcp.ClientSession) map[string]*mcp.Tool {
 type mcpResult struct {
 	kind  string
 	texts []string
+	// split is true for Python's: its SDK does not send a value as one block of
+	// JSON (see mcpValues).
+	split bool
 }
 
 func callMCP(t *testing.T, session *mcp.ClientSession, tool string, args map[string]any) mcpResult {
@@ -190,8 +248,8 @@ func callMCP(t *testing.T, session *mcp.ClientSession, tool string, args map[str
 // mcpValues gives both servers' data in canonical form. Go always sends one
 // block of JSON. The Python SDK sends a list as one block for each item, and a
 // string as it is (see TestMCPTextBlocks), so what Go sent says how to put
-// Python's together.
-func mcpValues(goRes, pyRes mcpResult) (goValue, pyValue string) {
+// Python's together. With anyOrder, rows in another order are the same.
+func mcpValues(goRes, pyRes mcpResult, anyOrder bool) (goValue, pyValue string) {
 	parse := func(text string) (value any, canonical string) {
 		// Both write a reading that is not a number as Python does, which is
 		// not JSON.
@@ -208,13 +266,17 @@ func mcpValues(goRes, pyRes mcpResult) (goValue, pyValue string) {
 			}
 			return value, canonicalGo(object)
 		}
-		canonical, err := canonicalJSON(json.RawMessage(text))
+		canonical, err := canonicalText(json.RawMessage(text), anyOrder)
 		if err != nil {
 			canonical = "not JSON: " + text
 		}
 		return value, canonical
 	}
 	value, goValue := parse(strings.Join(goRes.texts, ""))
+	if !pyRes.split {
+		_, pyValue = parse(strings.Join(pyRes.texts, ""))
+		return goValue, pyValue
+	}
 	switch value := value.(type) {
 	case []any:
 		texts := pyRes.texts
@@ -236,13 +298,34 @@ func mcpValues(goRes, pyRes mcpResult) (goValue, pyValue string) {
 	return goValue, pyValue
 }
 
-func compareMCP(goRes, pyRes mcpResult) map[string]string {
-	found := map[string]string{}
+// answer sums a result up: "value", or for a write "ok", "error" or
+// "unsupported", or the kind of what is not a result.
+func (r mcpResult) answer() string {
+	if r.kind != "result" {
+		return r.kind
+	}
+	var object map[string]any
+	if json.Unmarshal([]byte(strings.Join(r.texts, "")), &object) != nil || object["op"] == nil {
+		return "value"
+	}
+	for _, k := range []string{"unsupported", "error", "ok"} {
+		if v, there := object[k]; there && v != false && v != nil {
+			return k
+		}
+	}
+	return "error"
+}
+
+// compareMCP adds to found how two results differ.
+func compareMCP(found findings, goRes, pyRes mcpResult) findings {
+	how := goRes.answer() + " | " + pyRes.answer()
 	if goRes.kind != pyRes.kind {
-		found["kind"] = fmt.Sprintf("  Go     %s: %s\n  Python %s: %s", goRes.kind, shorten(goRes.texts), pyRes.kind, shorten(pyRes.texts))
+		found["kind"] = finding{how, fmt.Sprintf("  first  %s: %s\n  second %s: %s", goRes.kind, shorten(goRes.texts), pyRes.kind, shorten(pyRes.texts))}
 	} else if goRes.kind == "result" {
-		if g, p := mcpValues(goRes, pyRes); g != p {
-			found["result"] = "  Go, then Python, " + firstDifference(g, p)
+		if g, p := mcpValues(goRes, pyRes, true); g != p {
+			found["result"] = finding{how, "  " + firstDifference(g, p)}
+		} else if g, p := mcpValues(goRes, pyRes, false); g != p {
+			found["order"] = finding{how, "  " + firstDifference(g, p)}
 		}
 	}
 	return found
@@ -305,54 +388,56 @@ func TestMCPResults(t *testing.T) {
 	for range maxWorkers() {
 		pool <- startMCPServers(t, true)
 	}
-	waited := map[string]bool{}
 	eachModelBackend(t, func(t *testing.T, m *model.SwitchModel, b model.Backend) {
-		wait := map[string]bool{}
-		for _, op := range sharedWrites() {
-			key := op.Name + "/" + string(b)
-			if waitTools[op.Name] && !waited[key] && supports(m, b, op.Name) && factsFor(m).powers {
-				waited[key], wait[op.Name] = true, true
-			}
-		}
 		t.Parallel()
 		servers := <-pool
 		defer func() { pool <- servers }()
 		f := startGoFake(t, m, b)
-		defer f.close()
-
-		selector := map[string]any{
-			"host": f.host, "model": m.Key, "community": fakeCommunity, "http_password": f.password(),
+		defer func() { f.close() }()
+		other := f
+		if pythonDialsSSH(m, b) {
+			other = startGoFake(t, m, model.BackendSSH)
+			defer other.close()
 		}
 		compare := func(op, tool string, args map[string]any) {
-			all := maps.Clone(selector)
-			if !noBackendArgument[op] {
-				all["backend"] = string(b)
+			caller := func(name string, server *mcp.ClientSession, f *fake) contender[mcpResult] {
+				return contender[mcpResult]{name, f, func() mcpResult {
+					all := map[string]any{
+						"host": f.host, "model": m.Key, "community": fakeCommunity, "http_password": f.password(),
+					}
+					if !noBackendArgument[op] {
+						all["backend"] = string(f.backend)
+					}
+					maps.Copy(all, args)
+					res := callMCP(t, server, tool, all)
+					res.split = server == servers.pythonServer
+					for i, text := range res.texts {
+						res.texts[i] = f.anonymous(text)
+					}
+					return res
+				}}
 			}
-			maps.Copy(all, args)
 			name := strings.Join([]string{m.Key, string(b), tool}, "/")
 			t.Run(tool, func(t *testing.T) {
 				if m.HasBackend(model.BackendNSDP) {
 					nsdpTurn.Lock()
 					defer nsdpTurn.Unlock()
 				}
-				var results []mcpResult
-				var states []string
-				for _, server := range []*mcp.ClientSession{servers.goServer, servers.pythonServer} {
-					results = append(results, callMCP(t, server, tool, all))
-					states = append(states, f.state(t))
-					f.reset(t)
+				second := caller("Python", servers.pythonServer, f)
+				if other != f {
+					second = caller("Go over SSH", servers.goServer, other)
 				}
-				found := compareMCP(results[0], results[1])
-				if states[0] != states[1] {
-					found["state"] = "  after Go, then after Python, " + firstDifference(states[0], states[1])
+				goRes, pyRes, found := runBoth(t, caller("Go", servers.goServer, f), second)
+				compareMCP(found, goRes, pyRes)
+				if kind := goRes.answer(); (op == "snapshot" || supports(m, b, op)) && kind != "ok" && kind != "value" {
+					found[success] = finding{shorten(goRes.texts), "  supported, but Go says " + shorten(goRes.texts)}
 				}
-				found = transportOnly(found, b, strings.Join(results[1].texts, ""))
 				mcpDifferences.check(t, name, found)
 			})
 		}
 		// served says whether this is the backend on which to call op.
 		served := func(op string) bool {
-			return !noBackendArgument[op] || supports(m, b, op) && !(b == model.BackendTelnet && m.HasBackend(model.BackendSSH))
+			return !noBackendArgument[op] || supports(m, b, op) && !pythonDialsSSH(m, b)
 		}
 		for _, op := range capabilities.ReadOperations {
 			if served(op.Name) {
@@ -362,10 +447,10 @@ func TestMCPResults(t *testing.T) {
 		compare("snapshot", "snapshot", nil)
 		seed := factsFor(m)
 		for _, op := range sharedWrites() {
-			if !served(op.Name) || waitTools[op.Name] && !wait[op.Name] && supports(m, b, op.Name) {
+			if !served(op.Name) || waitTools[op.Name] && supports(m, b, op.Name) && !waitsOn(m, b, op.Name) {
 				continue
 			}
-			compare(op.Name, op.Name, mcpArguments(op.Name, writeOps[op.Name].cases(seed)[0].args))
+			compare(op.Name, op.Name, mcpArguments(op.Name, writeOps[op.Name].usual(seed)))
 		}
 	})
 	t.Cleanup(func() {
@@ -384,8 +469,12 @@ func TestMCPArguments(t *testing.T) {
 		t.Fatal(err)
 	}
 	f := startGoFake(t, m, model.BackendSNMP)
-	defer f.close()
+	defer func() { f.close() }()
 	inventory := writeInventory(t, f)
+	atHost := filepath.Join(t.TempDir(), "at.toml")
+	if err := os.WriteFile(atHost, []byte("[switches.s]\nmodel = 'gs110emx'\nhost = 'admin:fake-only@192.0.2.1'\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	sel := func(extra map[string]any) map[string]any {
 		out := map[string]any{"host": f.host, "model": m.Key, "community": fakeCommunity}
 		maps.Copy(out, extra)
@@ -399,6 +488,7 @@ func TestMCPArguments(t *testing.T) {
 		{"nulls", "get_hostname", sel(map[string]any{"switch": nil, "config": nil, "backend": nil})},
 		{"inventory", "get_hostname", map[string]any{"switch": "b-first", "config": inventory}},
 		{"list", "list_switches", map[string]any{"config": inventory}},
+		{"list-password-in-host", "list_switches", map[string]any{"config": atHost}},
 		{"list-no-config", "list_switches", map[string]any{}},
 		{"list-no-file", "list_switches", map[string]any{"config": inventory + ".none"}},
 		{"no-selector", "get_ports", map[string]any{}},
@@ -424,15 +514,14 @@ func TestMCPArguments(t *testing.T) {
 		{"protected-forced", "set_port_enabled", map[string]any{"switch": "b-first", "config": inventory, "port": 2, "enabled": false, "force": true}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			goRes := callMCP(t, servers.goServer, c.tool, c.args)
-			goState := f.state(t)
-			f.reset(t)
-			found := compareMCP(goRes, callMCP(t, servers.pythonServer, c.tool, c.args))
-			if s := f.state(t); s != goState {
-				found["state"] = "  after Go, then after Python, " + firstDifference(goState, s)
-			}
-			f.reset(t)
-			mcpArgumentDifferences.check(t, c.name, found)
+			goRes, pyRes, found := runBoth(t,
+				contender[mcpResult]{"Go", f, func() mcpResult { return callMCP(t, servers.goServer, c.tool, c.args) }},
+				contender[mcpResult]{"Python", f, func() mcpResult {
+					res := callMCP(t, servers.pythonServer, c.tool, c.args)
+					res.split = true
+					return res
+				}})
+			mcpArgumentDifferences.check(t, c.name, compareMCP(found, goRes, pyRes))
 		})
 	}
 	mcpArgumentDifferences.checkAllUsed(t)

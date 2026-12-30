@@ -7,6 +7,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -149,11 +152,18 @@ func (pythonSession) Close() error { return nil }
 
 // goError names a Go error as the Python library names the same one.
 func goError(err error) outcome {
-	// Where Python raises ValueError for an argument nothing could be done with,
-	// Go returns an error that wraps none of its own kinds.
-	class := "ValueError"
+	// No fake is slow, so running out of time is a fault wherever it happens,
+	// whatever kind of error it is wrapped in.
+	class := "unclassified"
 	var verify *netgearswitch.WriteVerificationError
+	var network net.Error
 	switch {
+	case errors.Is(err, context.DeadlineExceeded):
+		class = "timeout"
+	case errors.Is(err, context.Canceled):
+		class = "cancelled"
+	case errors.As(err, &network) && network.Timeout():
+		class = "timeout"
 	case errors.As(err, &verify):
 		class = "WriteVerificationError"
 	case errors.Is(err, model.ErrUnsupportedCapability):
@@ -180,6 +190,8 @@ func goError(err error) outcome {
 		class = "CliCommandError"
 	case errors.Is(err, fastpath.ErrCliTransport):
 		class = "CliTransportError"
+	case slices.ContainsFunc(plainErrors, func(text string) bool { return strings.Contains(err.Error(), text) }):
+		class = "ValueError"
 	}
 	return outcome{class: class, text: err.Error()}
 }

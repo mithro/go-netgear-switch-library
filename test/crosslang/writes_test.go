@@ -3,6 +3,7 @@
 package crosslang
 
 import (
+	"cmp"
 	"crypto/sha256"
 	"flag"
 	"fmt"
@@ -80,31 +81,33 @@ func TestWrites(t *testing.T) {
 			}
 			// Agreeing that nothing works would prove little.
 			var ran, worked atomic.Int64
+			goOutcomes := make([]outcome, len(cases)) // each written by its own case
 			if support == capabilities.SupportSupported {
 				t.Cleanup(func() {
 					if int(ran.Load()) < len(cases) {
 						return // narrowed by -run
 					}
-					found := map[string]string{}
+					found := findings{}
 					if worked.Load() == 0 {
-						found["success"] = "  every case was refused or failed, though the operation is supported"
+						found[success] = finding{goOutcomes[0].String(), "  every case was refused or failed, though the operation is supported"}
 					}
 					writeDifferences.check(t, strings.Join([]string{m.Key, string(b), op.Name}, "/"), found)
 				})
 			}
-			for _, c := range cases {
+			for i, c := range cases {
 				t.Run(op.Name+"/"+c.name, func(t *testing.T) {
 					t.Parallel()
 					w := workers.borrow(t)
 					name := strings.Join([]string{m.Key, string(b), op.Name, c.name}, "/")
-					found, class := compareWrite(t, w, m, b, op.Name, spec, c)
-					if support != capabilities.SupportSupported && class == "" {
+					found, got := compareWrite(t, w, m, b, op.Name, spec, c)
+					if support != capabilities.SupportSupported && got.class == "" {
 						t.Errorf("%s succeeded, but the capability table says %s", name, support)
 					}
-					ran.Add(1)
-					if class == "" {
+					goOutcomes[i] = got
+					if got.class == "" {
 						worked.Add(1)
 					}
+					ran.Add(1)
 					writeDifferences.check(t, name, found)
 				})
 			}
@@ -117,19 +120,25 @@ func TestWrites(t *testing.T) {
 	})
 }
 
-// compareWrite returns what differed, by name, and the first outcome's class.
-func compareWrite(t *testing.T, w *worker, m *model.SwitchModel, b model.Backend, op string, spec writeOp, c writeCase) (map[string]string, string) {
+// compareWrite returns what differed, and what Go made of Go's fake.
+func compareWrite(t *testing.T, w *worker, m *model.SwitchModel, b model.Backend, op string, spec writeOp, c writeCase) (findings, outcome) {
 	t.Helper()
-	found := map[string]string{}
+	found := findings{}
 	var outcomes agreement
+	var first *outcome
 	readings := map[string]*agreement{}
 	for _, lang := range []string{"Go", "Python"} {
 		var states agreement
+		before := ""
 		for _, lib := range libraries {
 			f := w.useFake(t, lang, m, b)
 			who := fmt.Sprintf("%s library, %s fake", lib.name, lang)
+			before = f.pristine
 			got := lib.run(t, w, f, op, c.args, c.protected)
-			outcomes.add(got.class, who+": "+got.String())
+			if first == nil {
+				first = &got
+			}
+			outcomes.add(cmp.Or(got.class, "ok"), who+": "+got.String())
 			state := f.state(t)
 			states.add(state, who)
 			if got.class != "" {
@@ -147,13 +156,19 @@ func compareWrite(t *testing.T, w *worker, m *model.SwitchModel, b model.Backend
 				}
 			}
 		}
-		states.report(found, "state of the "+lang+" fake", true)
+		if s := states.values; s[0] != s[1] {
+			found["state of the "+lang+" fake"] = finding{changedBy(before, s[0], s[1]), states.detail(true)}
+		}
 	}
-	outcomes.report(found, "outcome", false)
+	if outcomes.differ() {
+		found["outcome"] = finding{strings.Join(outcomes.values, " | "), outcomes.detail(false)}
+	}
 	for read, a := range readings {
-		a.report(found, read, true)
+		if a.differ() {
+			found[read] = finding{a.pattern(), a.detail(true)}
+		}
 	}
-	return found, outcomes.values[0]
+	return found, *first
 }
 
 // readOnce reads each state of a fake once with each library: many cases leave
@@ -180,22 +195,37 @@ func (a *agreement) add(value, who string) {
 	a.who = append(a.who, who)
 }
 
-// report records in found, under name, each value that is not like the first.
-func (a *agreement) report(found map[string]string, name string, long bool) {
+func (a *agreement) differ() bool {
+	return slices.ContainsFunc(a.values, func(v string) bool { return v != a.values[0] })
+}
+
+// pattern gives equal values the same letter: "aabb" for two, then two others.
+func (a *agreement) pattern() string {
+	var seen []string
+	out := make([]byte, len(a.values))
+	for i, v := range a.values {
+		n := slices.Index(seen, v)
+		if n < 0 {
+			n, seen = len(seen), append(seen, v)
+		}
+		out[i] = byte('a' + n) //nolint:gosec // at most eight values
+	}
+	return string(out)
+}
+
+// detail is who said what, or, for long values, where each that is not like the
+// first parts from it.
+func (a *agreement) detail(long bool) string {
+	if !long {
+		return "  " + strings.Join(a.who, "\n  ")
+	}
 	var lines []string
 	for i, v := range a.values {
 		if v != a.values[0] {
-			if long {
-				lines = append(lines, fmt.Sprintf("  %s | %s, %s", a.who[0], a.who[i], firstDifference(a.values[0], v)))
-				continue
-			}
-			lines = append(a.who[:len(a.who):len(a.who)], "")
-			break
+			lines = append(lines, fmt.Sprintf("  %s | %s, %s", a.who[0], a.who[i], firstDifference(a.values[0], v)))
 		}
 	}
-	if lines != nil {
-		found[name] = strings.TrimSpace(strings.Join(lines, "\n  "))
-	}
+	return strings.Join(lines, "\n")
 }
 
 func supports(m *model.SwitchModel, b model.Backend, op string) bool {

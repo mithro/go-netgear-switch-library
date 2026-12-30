@@ -37,6 +37,18 @@ type writeOp struct {
 	cases func(f facts) []writeCase
 }
 
+// usual are the arguments of the one case that the CLI and MCP tests run: the
+// first, or the one that is forced, since the table takes force for granted.
+func (o writeOp) usual(f facts) arguments {
+	cases := o.cases(f)
+	for _, c := range cases {
+		if c.args["force"] == true {
+			return c.args
+		}
+	}
+	return cases[0].args
+}
+
 // facts are what a model's seed offers the cases to act on.
 type facts struct {
 	port       int

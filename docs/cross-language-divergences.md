@@ -8,15 +8,48 @@ compare.
 
 ## Writes, MCP servers and CLIs
 
-The tests hold these themselves, each with its reason, as named differences
-that fail once the libraries agree: see `test/crosslang/known.go`.
-Two are only in how the comparison is made:
+`test/crosslang/known.go` has every difference that the write, MCP and CLI tests
+find, case by case: what each side does, and why. A test fails when one of them
+goes away or becomes another. Those that no other section describes:
 
-1. **MCP text blocks**: the Python SDK sends a list as one text block for each
+1. **Telnet becomes SSH** (`_dispatch.py:237` `build_sync_cli_client`): asked for telnet,
+   Python's CLI and MCP server use SSH on every model that has it. They cannot be
+   compared with Go's over telnet there, so the tests compare Go over telnet with
+   Go over SSH, and `TestPythonTakesTelnetForSSH` fails once Python is fixed.
+2. **Text that is not ASCII**, on a command line: Python sends Latin-1 and Go
+   refuses it, see "Command-line backend and gngsw". No capture shows what a
+   switch does with it.
+3. **Quotes and newlines in SNMP text**: Python reads `snmpwalk`'s output, takes
+   only the first line of a value and keeps the backslash before a quote. So it
+   reports a port description with either as failed, though it was written.
+4. **GS110EMX web VLANs and PVIDs**: Python cannot read the pages that the switch
+   serves, so its `vlans`, `show`, `set_pvid` and `set_vlan_membership` fail.
+   Python pull request #17 has the fix.
+5. **Arguments**: Python's MCP server drops an argument that a tool does not have
+   and turns `"2"` into 2; Go's refuses both. Go's CLI takes `--backend` in any
+   case but no shortened option names, and no spaces around a port number.
+6. **MCP text blocks**: the Python SDK sends a list as one text block for each
    item (a PVID as two, the port and the VLAN) and a string as it is. Go sends
    every result as one block of JSON. `TestMCPTextBlocks` pins it.
-2. **Wording**: help, usage and error text are each library's own. Exit codes,
-   stdout and which operation failed are compared.
+
+Not compared:
+
+- the wording of help, usage and errors, and which stream a CLI writes them to
+  beyond what stdout holds. Exit codes, stdout and the kind of error are compared;
+- Go's descriptions of single MCP arguments, which Python's server does not have,
+  and the `structuredContent` that Python's SDK sends beside the text;
+- Python's asynchronous API: the tests drive the synchronous one;
+- `save_config`, until Python has it (`pendingWrites`), and the serial console,
+  which no fake serves;
+- what a client does about lost packets, slow answers, cancelling and dropped
+  connections, which each library's own tests cover;
+- `cycle_poe` and `clear_poe_fault` through the CLIs and MCP servers on more than
+  one model for each backend, since they wait for seconds. The libraries
+  themselves are compared on every model.
+
+Unusual arguments (`detail` in `writecases.go`) run on the first model of each
+class for a backend. The weekly CI run, or `NGSW_CROSSLANG_ALL=1`, has them on
+every model.
 
 ## Slice 02 (SNMP read core + virtual substrate)
 
@@ -279,7 +312,8 @@ Go is right and Python main (`5f0a227`) wrong in each of these.
 4. **A port the switch does not have** is refused by every write with a config
    error, before anything is sent. Python sends the write, and passes when it asks
    for what a missing port reads as: PoE off (`_poe_admin`), an empty description
-   or no VLAN membership (GS728TPP), or any power cycle on a GS305EP. Where Python
+   or no VLAN membership (GS728TPP), any power cycle on a GS305EP, or a PVID on a
+   GS105PE, whose fakes both store it. Where Python
    does refuse, it says unsupported or unexpected page instead.
 5. **Errors after a write** say what is known of it: that the switch accepted the
    change but it could not be verified (`errUnverified`), or, where nobody has

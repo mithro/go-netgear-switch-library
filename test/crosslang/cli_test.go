@@ -60,13 +60,21 @@ func runPythonCLI(t *testing.T, w *worker, stdin string, argv []string) cliResul
 	return out
 }
 
-func compareCLI(goRes, pyRes cliResult) map[string]string {
-	found := map[string]string{}
-	if goRes.Exit != pyRes.Exit {
-		found["exit"] = fmt.Sprintf("  Go     %d: %s\n  Python %d: %s", goRes.Exit, tail(goRes.Stderr), pyRes.Exit, tail(pyRes.Stderr))
+// compareCLI adds to found how two results differ.
+func compareCLI(found findings, a, b cliResult) findings {
+	if a.Exit != b.Exit {
+		found["exit"] = finding{fmt.Sprintf("%d | %d", a.Exit, b.Exit),
+			fmt.Sprintf("  first  %d: %s\n  second %d: %s", a.Exit, tail(a.Stderr), b.Exit, tail(b.Stderr))}
 	}
-	if goRes.Stdout != pyRes.Stdout {
-		found["stdout"] = "  Go, then Python, " + firstDifference(fmt.Sprintf("%q", goRes.Stdout), fmt.Sprintf("%q", pyRes.Stdout))
+	if a.Stdout != b.Stdout {
+		amount := func(s string) string {
+			if s == "" {
+				return "nothing"
+			}
+			return "text"
+		}
+		found["stdout"] = finding{amount(a.Stdout) + " | " + amount(b.Stdout),
+			"  " + firstDifference(fmt.Sprintf("%q", a.Stdout), fmt.Sprintf("%q", b.Stdout))}
 	}
 	return found
 }
@@ -170,39 +178,46 @@ func cliSelector(f *fake) []string {
 }
 
 // TestCLI runs the subcommand for every operation on every model and backend,
-// supported or not, reads both as text and as JSON, with each CLI against the
-// same Go fake; writes must leave it in the same state.
+// supported or not, reads both as text and as JSON, with each CLI against a Go
+// fake; writes must leave it in the same state. What the capability table says
+// is supported must work.
 func TestCLI(t *testing.T) {
-	waited := map[string]bool{}
 	eachModelBackend(t, func(t *testing.T, m *model.SwitchModel, b model.Backend) {
-		wait := map[string]bool{}
-		for _, op := range sharedWrites() {
-			key := op.Name + "/" + string(b)
-			if waitTools[op.Name] && !waited[key] && supports(m, b, op.Name) && factsFor(m).powers {
-				waited[key], wait[op.Name] = true, true
-			}
-		}
 		t.Parallel()
 		w := workers.borrow(t)
 		f := startGoFake(t, m, b)
-		defer f.close()
-		compare := func(name string, argv ...string) {
+		defer func() { f.close() }()
+		other := f
+		if pythonDialsSSH(m, b) {
+			other = startGoFake(t, m, model.BackendSSH)
+			defer other.close()
+		}
+		compare := func(name string, supported bool, argv ...string) {
 			t.Run(name, func(t *testing.T) {
 				if m.HasBackend(model.BackendNSDP) {
 					nsdpTurn.Lock()
 					defer nsdpTurn.Unlock()
 				}
-				argv = append(argv, cliSelector(f)...)
-				goRes := runProgram(t, goProgram("gngsw"), "", argv)
-				goState := f.state(t)
-				f.reset(t)
-				pyRes := runPythonCLI(t, w, "", argv)
-				found := compareCLI(goRes, pyRes)
-				if s := f.state(t); s != goState {
-					found["state"] = "  after Go, then after Python, " + firstDifference(goState, s)
+				gngsw := func(name string, f *fake) contender[cliResult] {
+					return contender[cliResult]{name, f, func() cliResult {
+						res := runProgram(t, goProgram("gngsw"), "", append(argv[:len(argv):len(argv)], cliSelector(f)...))
+						res.Stdout = f.anonymous(res.Stdout)
+						return res
+					}}
 				}
-				f.reset(t)
-				found = transportOnly(found, b, pyRes.Stderr)
+				second := contender[cliResult]{"Python", f, func() cliResult {
+					res := runPythonCLI(t, w, "", append(argv[:len(argv):len(argv)], cliSelector(f)...))
+					res.Stdout = f.anonymous(res.Stdout)
+					return res
+				}}
+				if other != f {
+					second = gngsw("Go over SSH", other)
+				}
+				goRes, pyRes, found := runBoth(t, gngsw("Go", f), second)
+				compareCLI(found, goRes, pyRes)
+				if supported && goRes.Exit != 0 {
+					found[success] = finding{goRes.Stderr, "  supported, but Go says " + tail(goRes.Stderr)}
+				}
 				cliDifferences.check(t, strings.Join([]string{m.Key, string(b), name}, "/"), found)
 			})
 		}
@@ -212,21 +227,22 @@ func TestCLI(t *testing.T) {
 				t.Errorf("cliReads has no command for %s", op.Name)
 				continue
 			}
-			compare(command, command)
-			if supports(m, b, op.Name) {
-				compare(command+" --json", command, "--json")
+			supported := supports(m, b, op.Name)
+			compare(command, supported, command)
+			if supported {
+				compare(command+" --json", supported, command, "--json")
 			}
 		}
-		compare("show", "show")
-		compare("show --json", "show", "--json")
+		compare("show", true, "show")
+		compare("show --json", true, "show", "--json")
 		seed := factsFor(m)
 		for _, op := range sharedWrites() {
 			supported := supports(m, b, op.Name)
-			if waitTools[op.Name] && !wait[op.Name] && supported ||
-				noBackendArgument[op.Name] && b == model.BackendTelnet && m.HasBackend(model.BackendSSH) {
+			if waitTools[op.Name] && supported && !waitsOn(m, b, op.Name) ||
+				noBackendArgument[op.Name] && pythonDialsSSH(m, b) {
 				continue
 			}
-			compare(op.Name, append(cliWrite(t, op.Name, writeOps[op.Name].cases(seed)[0].args), "--yes")...)
+			compare(op.Name, supported, append(cliWrite(t, op.Name, writeOps[op.Name].usual(seed)), "--yes")...)
 		}
 	})
 	t.Cleanup(func() {
@@ -234,6 +250,33 @@ func TestCLI(t *testing.T) {
 			cliDifferences.checkAllUsed(t)
 		}
 	})
+}
+
+// TestPythonTakesTelnetForSSH holds the reason given by pythonDialsSSH: asked
+// for telnet, on a fake that has nothing else, Python fails to connect over SSH.
+func TestPythonTakesTelnetForSSH(t *testing.T) {
+	server := startMCPServers(t, false).pythonServer
+	for _, m := range model.Models() {
+		if !m.HasBackend(model.BackendTelnet) || !pythonDialsSSH(m, model.BackendTelnet) {
+			continue
+		}
+		t.Run(m.Key, func(t *testing.T) {
+			w := workers.borrow(t)
+			f := startGoFake(t, m, model.BackendTelnet)
+			defer f.close()
+			const why = "SSH connect/auth failed"
+			res := runPythonCLI(t, w, "", append([]string{"hostname"}, cliSelector(f)...))
+			if res.Exit == 0 || !strings.Contains(res.Stderr, why) {
+				t.Errorf("the Python CLI no longer dials SSH: change pythonDialsSSH. Exit %d: %s", res.Exit, res.Stderr)
+			}
+			got := callMCP(t, server, "get_hostname", map[string]any{
+				"host": f.host, "model": m.Key, "http_password": f.password(), "backend": "telnet",
+			})
+			if !strings.Contains(strings.Join(got.texts, ""), why) {
+				t.Errorf("the Python MCP server no longer dials SSH: change pythonDialsSSH. It says %s", shorten(got.texts))
+			}
+		})
+	}
 }
 
 // TestCLIArguments compares the ways to run a write (dry run, confirmed,
@@ -245,20 +288,15 @@ func TestCLIArguments(t *testing.T) {
 		t.Fatal(err)
 	}
 	f := startGoFake(t, m, model.BackendSNMP)
-	defer f.close()
+	defer func() { f.close() }()
 	inventory := writeInventory(t, f)
 
 	compare := func(t *testing.T, name, stdin string, argv []string) {
 		t.Helper()
-		goRes := runProgram(t, goProgram("gngsw"), stdin, argv)
-		goState := f.state(t)
-		f.reset(t)
-		found := compareCLI(goRes, runPythonCLI(t, w, stdin, argv))
-		if s := f.state(t); s != goState {
-			found["state"] = "  after Go, then after Python, " + firstDifference(goState, s)
-		}
-		f.reset(t)
-		cliArgumentDifferences.check(t, name, found)
+		goRes, pyRes, found := runBoth(t,
+			contender[cliResult]{"Go", f, func() cliResult { return runProgram(t, goProgram("gngsw"), stdin, argv) }},
+			contender[cliResult]{"Python", f, func() cliResult { return runPythonCLI(t, w, stdin, argv) }})
+		cliArgumentDifferences.check(t, name, compareCLI(found, goRes, pyRes))
 	}
 
 	// A dry run says what it would do and sends nothing, so every case of every
@@ -359,8 +397,8 @@ func TestCLIPrograms(t *testing.T) {
 	} {
 		t.Run(strconv.Itoa(i), func(t *testing.T) {
 			argv = append(argv, cliSelector(f)...)
-			for part, detail := range compareCLI(runProgram(t, goProgram("gngsw"), "", argv), runProgram(t, needPython(t, "ngsw"), "", argv)) {
-				t.Errorf("%q: %s differs:\n%s", argv, part, detail)
+			for part, detail := range compareCLI(findings{}, runProgram(t, goProgram("gngsw"), "", argv), runProgram(t, needPython(t, "ngsw"), "", argv)) {
+				t.Errorf("%q: %s differs:\n%s", argv, part, detail.detail)
 			}
 		})
 	}
@@ -370,16 +408,20 @@ func TestCLIPrograms(t *testing.T) {
 func TestComparisonsSeeDifferences(t *testing.T) {
 	base := cliResult{Stdout: "1 up\n"}
 	for part, other := range map[string]cliResult{"stdout": {Stdout: "1 up \n"}, "exit": {Exit: 1, Stdout: "1 up\n"}} {
-		if found := compareCLI(base, other); len(found) != 1 || found[part] == "" {
+		if found := compareCLI(findings{}, base, other); len(found) != 1 || found[part].how == "" {
 			t.Errorf("compareCLI with a different %s = %v", part, found)
 		}
 	}
-	if found := compareCLI(base, base); len(found) != 0 {
+	if found := compareCLI(findings{}, base, base); len(found) != 0 {
 		t.Errorf("compareCLI of a result with itself = %v", found)
 	}
-	a, b := mcpResult{"result", []string{`{"a": 1}`}}, mcpResult{"result", []string{`{"a": 2}`}}
-	if compareMCP(a, b)["result"] == "" || len(compareMCP(a, a)) != 0 {
+	a, b := mcpResult{"result", []string{`{"a": 1}`}, false}, mcpResult{"result", []string{`{"a": 2}`}, true}
+	if compareMCP(findings{}, a, b)["result"].how == "" || len(compareMCP(findings{}, a, a)) != 0 {
 		t.Error("compareMCP does not tell two results apart")
+	}
+	c, d := mcpResult{"result", []string{`[{"a": 1}, {"a": 2}]`}, false}, mcpResult{"result", []string{`{"a": 2}`, `{"a": 1}`}, true}
+	if found := compareMCP(findings{}, c, d); len(found) != 1 || found["order"].how == "" {
+		t.Errorf("compareMCP of a list and its reverse = %v", found)
 	}
 	x, y := canonicalGo(struct {
 		N []float64 `json:"n"`

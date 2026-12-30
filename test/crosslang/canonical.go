@@ -19,16 +19,19 @@ import (
 // field names are the JSON ones, both libraries' names for a field being the
 // same by design, and rows are sorted because neither library promises an order.
 
-func canonicalGo(v any) string { return render(fromGo(reflect.ValueOf(v))) }
+func canonicalGo(v any) string { return render(fromGo(reflect.ValueOf(v)), true) }
 
-func canonicalJSON(raw json.RawMessage) (string, error) {
+func canonicalJSON(raw json.RawMessage) (string, error) { return canonicalText(raw, true) }
+
+// canonicalText is canonicalJSON, with rows left in their order unless anyOrder.
+func canonicalText(raw json.RawMessage, anyOrder bool) (string, error) {
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.UseNumber()
 	var v any
 	if err := dec.Decode(&v); err != nil {
 		return "", err
 	}
-	return render(v), nil
+	return render(v, anyOrder), nil
 }
 
 func fromGo(v reflect.Value) any {
@@ -79,7 +82,7 @@ func fromGo(v reflect.Value) any {
 	}
 }
 
-func render(v any) string {
+func render(v any, anyOrder bool) string {
 	switch x := v.(type) {
 	case nil:
 		return "null"
@@ -93,16 +96,18 @@ func render(v any) string {
 	case []any:
 		rows := make([]string, len(x))
 		for i, e := range x {
-			rows[i] = render(e)
+			rows[i] = render(e, anyOrder)
 			if pair, ok := e.([]any); ok { // a (port, VLAN) pair: order matters
 				parts := make([]string, len(pair))
 				for j, p := range pair {
-					parts[j] = render(p)
+					parts[j] = render(p, anyOrder)
 				}
 				rows[i] = "(" + strings.Join(parts, ", ") + ")"
 			}
 		}
-		slices.Sort(rows)
+		if anyOrder {
+			slices.Sort(rows)
+		}
 		return "[" + strings.Join(rows, ", ") + "]"
 	case map[string]any:
 		keys := make([]string, 0, len(x))
@@ -112,7 +117,7 @@ func render(v any) string {
 		sort.Strings(keys)
 		fields := make([]string, len(keys))
 		for i, k := range keys {
-			fields[i] = k + ": " + render(x[k])
+			fields[i] = k + ": " + render(x[k], anyOrder)
 		}
 		return "{" + strings.Join(fields, ", ") + "}"
 	default:

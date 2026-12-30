@@ -141,6 +141,20 @@ func (f *fake) reset(t *testing.T) {
 	}
 }
 
+// refresh makes a Go fake as good as new. An HTTP or NSDP one gets another
+// address: a program that is being started just then can hold the old listener
+// for a moment after it is closed.
+func (f *fake) refresh(t *testing.T) {
+	t.Helper()
+	switch f.backend {
+	case model.BackendHTTP, model.BackendNSDP: // see renew
+		f.close()
+		*f = *startGoFake(t, f.model, f.backend)
+	default:
+		f.reset(t)
+	}
+}
+
 func (w *worker) closeIdle() {
 	for _, fakes := range w.idle {
 		for _, f := range fakes {
