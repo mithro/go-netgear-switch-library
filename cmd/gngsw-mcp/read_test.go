@@ -142,29 +142,6 @@ func TestGetDeviceTool_AgainstVirtualSwitch(t *testing.T) {
 	}
 }
 
-// TestGetDeviceTool_MismatchedBackendIsUnsupported proves a `backend` other
-// than "nsdp" (or omitted) refuses HONESTLY (the structured "unsupported"
-// shape) rather than either crashing (the pinned Python reference's actual
-// behaviour, see registerGetDevice's doc comment) or silently ignoring the
-// override and running over NSDP anyway.
-func TestGetDeviceTool_MismatchedBackendIsUnsupported(t *testing.T) {
-	srv := BuildServer(mapEnv(nil))
-	session := newTestSession(t, srv)
-
-	// No live switch needed: resolveSwitch only needs to construct
-	// (host/model are enough; the mismatch is caught before any op runs).
-	res := callTool(t, session, "get_device", map[string]any{
-		"host": "127.0.0.1", "model": "gs110emx", "backend": "http",
-	})
-	if res.IsError {
-		t.Fatalf("get_device(backend=http) IsError = true, text = %q", textOf(t, res))
-	}
-	got := jsonObjectOf(t, res)
-	if got["unsupported"] != true || got["op"] != "get_device" {
-		t.Errorf("get_device(backend=http) = %v, want unsupported=true op=get_device", got)
-	}
-}
-
 // TestGetPoETool_PerCallBackendOverride proves a tool's `backend` param
 // genuinely changes which protocol serves the op: gs305ep's PoE data is
 // only reachable over HTTP in this test (its NSDP face isn't started at

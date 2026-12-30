@@ -6,6 +6,49 @@ conformance suite treats everything NOT listed here as a parity bug. Each
 entry: where, what differs, why accepted, and what the cross-tests must (not)
 compare.
 
+## Writes, MCP servers and CLIs
+
+`test/crosslang/known.go` has every difference that the write, MCP and CLI tests
+find, case by case: what each side does, and why. A test fails when one of them
+goes away or becomes another. Those that no other section describes:
+
+1. **Telnet becomes SSH** (`_dispatch.py:237` `build_sync_cli_client`): asked
+   for telnet, Python's CLI and MCP server use SSH on every model that has it. They cannot be
+   compared with Go's over telnet there, so the tests compare Go over telnet with
+   Go over SSH, and `TestPythonTakesTelnetForSSH` fails once Python is fixed.
+2. **Text that is not ASCII**, on a command line: Python sends Latin-1 and Go
+   refuses it, see "Command-line backend and gngsw". No capture shows what a
+   switch does with it.
+3. **Quotes and newlines in SNMP text**: Python reads `snmpwalk`'s output, takes
+   only the first line of a value and keeps the backslash before a quote. So it
+   reports a port description with either as failed, though it was written.
+4. **Arguments**: Python's MCP server drops an argument that a tool does not have
+   and turns `"2"` into 2; Go's refuses both. Go's CLI takes `--backend` in any
+   case but no shortened option names, and no spaces around a port number.
+5. **MCP text blocks**: the Python SDK sends a list as one text block for each
+   item (a PVID as two, the port and the VLAN) and a string as it is. Go sends
+   every result as one block of JSON. `TestMCPTextBlocks` pins it.
+
+Not compared:
+
+- the wording of help, usage and errors, and which stream a CLI writes them to
+  beyond what stdout holds. Exit codes, stdout, whether stderr is empty and the
+  kind of error are compared;
+- Go's descriptions of single MCP arguments, which Python's server does not have,
+  and the `structuredContent` that Python's SDK sends beside the text;
+- Python's asynchronous API: the tests drive the synchronous one;
+- `save_config`, until Python has it (`pendingWrites`), and the serial console,
+  which no fake serves;
+- what a client does about lost packets, slow answers, cancelling and dropped
+  connections, which each library's own tests cover;
+- `cycle_poe` and `clear_poe_fault` through the CLIs and MCP servers on more than
+  one model for each backend, or on a port that is not there, since they wait for
+  seconds. The libraries themselves are compared in full.
+
+Through the CLIs and MCP servers every case of a write runs on the first model
+that has it over a backend, and the usual one on the others. `TestWrites` runs
+them all on every model with the libraries.
+
 ## Slice 02 (SNMP read core + virtual substrate)
 
 1. **Truncated-multibyte UTF-8 replacement** (`snmp/parse.go` decodeUTF8Replace):
@@ -243,6 +286,13 @@ Python main (`2b56b7d`) still behaves the other way in each of these.
 4. **A cancelled context ends a pending NSDP request** (`nsdp/client.go`
    realTransceive). Python's async client does this through asyncio; its sync
    client has nothing to cancel with.
+5. **A client port chosen by the system is not shared** (`controlFunc` in
+   `nsdp/sockopts_linux.go`): Python sets SO_REUSEADDR for client port 0 too
+   (`transport/sync/nsdp_udp.py:79`, `transport/aio/nsdp_udp.py:67`), so Linux
+   may choose the port of its own fake, which sets it as well. The fake then
+   answers itself and the request times out, about once in 28,000 requests.
+   The default client port, 63321, is not affected.
+   `crosstest/python/own_port_socket.py` keeps our drivers clear of it.
 
 ## HTTP writes (December 2026)
 
@@ -260,7 +310,8 @@ Go is right and Python main (`5f0a227`) wrong in each of these.
 4. **A port the switch does not have** is refused by every write with a config
    error, before anything is sent. Python sends the write, and passes when it asks
    for what a missing port reads as: PoE off (`_poe_admin`), an empty description
-   or no VLAN membership (GS728TPP), or any power cycle on a GS305EP. Where Python
+   or no VLAN membership (GS728TPP), any power cycle on a GS305EP, or a PVID on a
+   GS105PE, whose fakes both store it. Where Python
    does refuse, it says unsupported or unexpected page instead.
 5. **Errors after a write** say what is known of it: that the switch accepted the
    change but it could not be verified (`errUnverified`), or, where nobody has
@@ -467,8 +518,13 @@ what it cannot check.
 3. **A membership change on an M4300 reaches the general-mode lists** also from
    the CLI and the web page. In Python the next SNMP write to the port undoes it.
 4. **A port that is configured in a VLAN but not taking part** (`ConfiguredOnly`)
-   can be removed over SNMP and the CLI too. A web page apply leaves it alone
-   unless its own cell changed, which is an assumption.
+   can be removed over SNMP and the CLI too. On the GSM7252PS these are 1/0/50
+   and 1/0/51: they are in a LAG ("PC Mbr" in `gsm7252ps_show_port_all.txt`), and
+   `gsm7252ps_show_vlan_90.txt` too has both as Exclude now and Include
+   configured. A web page apply leaves such a port alone unless its own cell
+   changed; Python's makes it a member whenever any port is written. Go is
+   probably right, but that is inferred: nobody has captured an apply on that
+   page.
 5. **Deleting a VLAN returns the ports that used it to VLAN 1** over every
    protocol. That a real switch does so is an assumption. The PVIDs of all other
    ports stay, also where SNMP set one that is not the access or native VLAN;

@@ -88,6 +88,28 @@ func TestToJSONArrayNeverNull(t *testing.T) {
 	}
 }
 
+// A reader that finds nothing may return a nil slice, at any depth.
+func TestToJSONNilSlicesAreEmptyArrays(t *testing.T) {
+	for _, v := range []any{
+		[]model.PortStatus(nil),
+		model.SyslogConfig{},
+		&model.SyslogConfig{},
+		model.SwitchData{Vlans: []model.VLANInfo{{VlanID: 1}}, Sensors: []model.Sensor{{Value: 1}}},
+	} {
+		got, err := ToJSON(v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, line := range strings.Split(got, "\n") {
+			for _, name := range []string{"null", `"servers": null`, `"poe": null`, `"tagged_ports": null`} {
+				if strings.TrimSuffix(strings.TrimSpace(line), ",") == name {
+					t.Errorf("ToJSON(%T) has %s", v, name)
+				}
+			}
+		}
+	}
+}
+
 // TestToJSONSwitchDataCanonical confirms SwitchData.Canonical() (this
 // codebase's own null->[] normalisation for the aggregate snapshot type)
 // composes correctly with ToJSON, matching Python's default-()-fields

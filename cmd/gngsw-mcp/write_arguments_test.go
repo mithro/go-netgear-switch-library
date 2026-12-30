@@ -1,0 +1,167 @@
+package main
+
+import (
+	"fmt"
+	"testing"
+
+	netgearswitch "github.com/mithro/go-netgear-switch-library"
+	"github.com/mithro/go-netgear-switch-library/cmd/internal/resolve"
+	"github.com/mithro/go-netgear-switch-library/virtual"
+)
+
+// useCommandLineOf makes every tool call reach vsw's command line, whatever
+// host it names. Tests that use it must not run in parallel.
+func useCommandLineOf(t *testing.T, vsw *virtual.VirtualSwitch, modelKey string) {
+	t.Helper()
+	before := newSwitch
+	t.Cleanup(func() { newSwitch = before })
+	newSwitch = func(resolve.Params, ...resolve.Option) (*netgearswitch.Switch, error) {
+		m, err := netgearswitch.GetModel(modelKey)
+		if err != nil {
+			return nil, err
+		}
+		session, err := vsw.CliSession()
+		if err != nil {
+			return nil, err
+		}
+		return netgearswitch.New(m, vsw.Host,
+			netgearswitch.WithCLIClient(session), netgearswitch.WithBackend(netgearswitch.BackendSSH))
+	}
+}
+
+// TestWriteTools_ArgumentsReachTheSwitch gives the write tools values other than
+// their defaults, and more than one where there is a choice, and looks at what
+// the switch then holds: {"ok":true} proves nothing about the port. The steps
+// of a tool run in order on one switch.
+func TestWriteTools_ArgumentsReachTheSwitch(t *testing.T) {
+	type step struct {
+		tool string
+		args map[string]any
+		want string
+	}
+	for _, tc := range []struct {
+		name  string
+		state func(st *virtual.State) string
+		steps []step
+	}{
+		{"set_port_enabled", func(st *virtual.State) string { return fmt.Sprint(st.Ports[3].Admin, st.Ports[4].Admin) }, []step{
+			{"set_port_enabled", map[string]any{"port": 3, "enabled": false}, "false true"},
+			{"set_port_enabled", map[string]any{"port": 3, "enabled": true}, "true true"},
+			{"set_port_enabled", map[string]any{"port": 4, "enabled": false}, "true false"},
+		}},
+		{"set_poe", func(st *virtual.State) string { return fmt.Sprint(st.Poe[3].Admin, st.Poe[4].Admin) }, []step{
+			{"set_poe", map[string]any{"port": 3, "on": false}, "false true"},
+			{"set_poe", map[string]any{"port": 3, "on": true}, "true true"},
+			{"set_poe", map[string]any{"port": 4, "on": false}, "true false"},
+		}},
+		{"set_port_description", func(st *virtual.State) string {
+			if d := st.Ports[3].Description; d != nil {
+				return *d
+			}
+			return ""
+		}, []step{
+			{"set_port_description", map[string]any{"port": 3, "description": "north wall"}, "north wall"},
+			{"set_port_description", map[string]any{"port": 3, "description": "south wall"}, "south wall"},
+			{"set_port_description", map[string]any{"port": 3, "description": ""}, ""},
+		}},
+		{"set_port_speed", func(st *virtual.State) string { return st.Ports[3].PhysicalMode }, []step{
+			{"set_port_speed", map[string]any{"port": 3, "rate": "100", "duplex": "half"}, "100 Half"},
+			{"set_port_speed", map[string]any{"port": 3, "rate": "100"}, "100 Full"},
+			{"set_port_speed", map[string]any{"port": 3, "rate": "10", "duplex": "full"}, "10 Full"},
+			{"set_port_speed", map[string]any{"port": 3, "rate": "auto"}, "Auto"},
+		}},
+		{"set_flow_control", func(st *virtual.State) string { return fmt.Sprint(st.Ports[3].FlowControl) }, []step{
+			{"set_flow_control", map[string]any{"port": 3, "enabled": true}, "true"},
+			{"set_flow_control", map[string]any{"port": 3, "enabled": false}, "false"},
+		}},
+		{"set_pvid", func(st *virtual.State) string { return fmt.Sprint(st.Pvids[3], st.Pvids[4]) }, []step{
+			{"set_pvid", map[string]any{"port": 3, "vlan": 20}, "20 90"},
+			{"set_pvid", map[string]any{"port": 4, "vlan": 5}, "20 5"},
+		}},
+		{"set_vlan_membership", func(st *virtual.State) string {
+			v := st.Vlans[20]
+			return fmt.Sprintf("member %t untagged %t", v.Member[3], v.Untagged[3])
+		}, []step{
+			{"set_vlan_membership", map[string]any{"vlan": 20, "port": 3, "mode": "untagged"}, "member true untagged true"},
+			{"set_vlan_membership", map[string]any{"vlan": 20, "port": 3, "mode": "tagged"}, "member true untagged false"},
+			{"set_vlan_membership", map[string]any{"vlan": 20, "port": 3, "mode": "excluded"}, "member false untagged false"},
+		}},
+		{"create_and_delete_vlan", func(st *virtual.State) string {
+			var out string
+			for _, id := range []int{500, 501} {
+				if v := st.Vlans[id]; v != nil {
+					out += fmt.Sprintf("%d=%s;", id, v.Name)
+				}
+			}
+			return out
+		}, []step{
+			{"create_vlan", map[string]any{"vlan": 500, "name": "cameras"}, "500=cameras;"},
+			{"create_vlan", map[string]any{"vlan": 501, "name": "phones"}, "500=cameras;501=phones;"},
+			{"delete_vlan", map[string]any{"vlan": 500}, "501=phones;"},
+		}},
+		{"set_mgmt_ip", func(st *virtual.State) string {
+			return st.Mgmt.Address + " " + st.Mgmt.Netmask + " " + st.Mgmt.Gateway
+		}, []step{
+			{"set_mgmt_ip", map[string]any{
+				"address": "192.0.2.10", "netmask": "255.255.255.128", "gateway": "192.0.2.1", "force": true,
+			}, "192.0.2.10 255.255.255.128 192.0.2.1"},
+		}},
+		{"set_hostname", func(st *virtual.State) string { return st.Hostname }, []step{
+			{"set_hostname", map[string]any{"name": "rack-7"}, "rack-7"},
+		}},
+		{"set_syslog_enabled", func(st *virtual.State) string { return fmt.Sprint(st.Syslog.AdminMode) }, []step{
+			{"set_syslog_enabled", map[string]any{"enabled": false}, "2"},
+			{"set_syslog_enabled", map[string]any{"enabled": true}, "1"},
+		}},
+		{"add_and_remove_syslog_collector", func(st *virtual.State) string {
+			var out string
+			for _, c := range st.Syslog.Collectors {
+				if c.Host != "10.1.5.1" { // the seed's
+					out += fmt.Sprintf("%s:%d/%d;", c.Host, c.Port, c.Severity)
+				}
+			}
+			return out
+		}, []step{
+			{"add_syslog_collector", map[string]any{"host_address": "192.0.2.7", "port": 1514, "severity": 3}, "192.0.2.7:1514/3;"},
+			{"add_syslog_collector", map[string]any{"host_address": "192.0.2.8"}, "192.0.2.7:1514/3;192.0.2.8:514/6;"},
+			{"remove_syslog_collector", map[string]any{"host_address": "192.0.2.7"}, "192.0.2.8:514/6;"},
+		}},
+		{"upload_certificate_scp", func(st *virtual.State) string {
+			var out string
+			for _, c := range st.ScpCertDeploy.Copies {
+				out += c.Source + ";"
+			}
+			return out
+		}, []step{
+			{"upload_certificate_scp", map[string]any{
+				"scp_source": "certs@192.0.2.5", "scp_password": "staging-password", "remote_dir": "/here",
+			}, "scp://certs@192.0.2.5/here/127-0-0-1-server.pem;"},
+			{"upload_certificate_scp", map[string]any{
+				"scp_source": "certs@192.0.2.5", "scp_password": "staging-password", "remote_dir": "/there", "chain": true,
+			}, "scp://certs@192.0.2.5/here/127-0-0-1-server.pem;" +
+				"scp://certs@192.0.2.5/there/127-0-0-1-server.pem;scp://certs@192.0.2.5/there/127-0-0-1-root.pem;"},
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			vsw := startVirtualSwitch(t, "gsm7252ps")
+			useCommandLineOf(t, vsw, "gsm7252ps")
+			session := newTestSession(t, BuildServer(writeEnabledEnv(nil)))
+			for _, s := range tc.steps {
+				args := map[string]any{"host": vsw.Host, "model": "gsm7252ps"}
+				for k, v := range s.args {
+					args[k] = v
+				}
+				res := callTool(t, session, s.tool, args)
+				if res.IsError || jsonObjectOf(t, res)["ok"] != true {
+					t.Fatalf("%s %v = %s, want ok", s.tool, s.args, textOf(t, res))
+				}
+				vsw.State.LockState()
+				got := tc.state(vsw.State)
+				vsw.State.UnlockState()
+				if got != s.want {
+					t.Errorf("%s %v: the switch has %q, want %q", s.tool, s.args, got, s.want)
+				}
+			}
+		})
+	}
+}

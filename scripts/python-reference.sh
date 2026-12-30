@@ -13,5 +13,5 @@ fi
 git -C "$dir" fetch -q --depth 1 "$url" "$ref"
 git -C "$dir" checkout -q --detach FETCH_HEAD
 cd "$dir"
-uv sync -q --frozen --python 3.12 --extra async --extra http --extra ssh
+uv sync -q --frozen --python 3.12 --extra async --extra http --extra ssh --extra mcp
 echo "Python library at $(git rev-parse --short HEAD) in $dir"

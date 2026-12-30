@@ -2,27 +2,9 @@ package capabilities
 
 // matrix_parity_test.go: the capstone faithfulness gate. Pins Matrix(nil,
 // nil)'s verdicts against a golden fixture generated directly from the
-// pinned Python capabilities.py (commit 8128311's matrix()):
-//
-//	uv run --extra async --extra http python3 -c "
-//	import json
-//	from netgear_switch.capabilities import matrix
-//	rows = [
-//	    {
-//	        'model_key': c.model_key,
-//	        'backend': c.backend.name.lower(),
-//	        'operation': c.operation.name,
-//	        'support': c.support.value,
-//	        'reason_nonempty': bool(c.reason),
-//	    }
-//	    for c in matrix()
-//	]
-//	rows.sort(key=lambda r: (r['model_key'], r['backend'], r['operation']))
-//	print(json.dumps(rows, indent=2))
-//	" > testdata/python_matrix_8128311.json
-//
-// run from a checkout of that commit, with the output redirected into this
-// repo.
+// pinned Python library: its parity/capabilities.json at the commit named in
+// test/crosslang/PYTHON_COMMIT. TestCapabilityFixture there fails when the copy
+// is not that commit's.
 //
 // Deliberately does NOT compare reason text byte-for-byte -- this plan's
 // Global Constraints document why (Go and Python's reason prose has already
@@ -46,7 +28,7 @@ type pythonMatrixRow struct {
 
 func loadPythonMatrixFixture(t *testing.T) []pythonMatrixRow {
 	t.Helper()
-	data, err := os.ReadFile("testdata/python_matrix_8128311.json")
+	data, err := os.ReadFile("testdata/python_matrix.json")
 	if err != nil {
 		t.Fatalf("reading golden fixture: %v", err)
 	}

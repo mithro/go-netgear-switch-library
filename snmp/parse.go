@@ -984,7 +984,8 @@ func ParseMacs(fdb, bridgePorts []Row) ([]model.MacEntry, error) {
 			VlanID: model.Ptr(vlanID),
 		})
 	}
-	sort.Slice(result, func(i, j int) bool {
+	// Stable: one address on two VLANs stays in the order the switch gave.
+	sort.SliceStable(result, func(i, j int) bool {
 		if result[i].Port != result[j].Port {
 			return result[i].Port < result[j].Port
 		}

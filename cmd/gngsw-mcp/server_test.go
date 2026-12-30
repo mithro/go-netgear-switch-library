@@ -2,6 +2,7 @@ package main
 
 import (
 	"os"
+	"path/filepath"
 	"slices"
 	"sort"
 	"testing"
@@ -95,7 +96,7 @@ func TestParseBackendName(t *testing.T) {
 		want    *model.Backend
 		wantErr bool
 	}{
-		{"", nil, false},
+		{"", nil, true},
 		{"snmp", backendPtr(model.BackendSNMP), false},
 		{"NSDP", backendPtr(model.BackendNSDP), false},
 		{"Http", backendPtr(model.BackendHTTP), false},
@@ -106,7 +107,7 @@ func TestParseBackendName(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			got, err := parseBackendName(c.name)
+			got, err := parseBackendName(&c.name)
 			if c.wantErr {
 				if err == nil {
 					t.Fatalf("parseBackendName(%q) error = nil, want an error", c.name)
@@ -120,6 +121,12 @@ func TestParseBackendName(t *testing.T) {
 				t.Errorf("parseBackendName(%q) = %v, want %v", c.name, got, c.want)
 			}
 		})
+	}
+}
+
+func TestParseBackendName_NilIsTheDefault(t *testing.T) {
+	if got, err := parseBackendName(nil); got != nil || err != nil {
+		t.Errorf("parseBackendName(nil) = %v, %v, want nil, nil", got, err)
 	}
 }
 
@@ -143,14 +150,38 @@ func TestListInventorySwitches_NGSWInventoryEnvFallback(t *testing.T) {
 	if len(entries) != 2 {
 		t.Fatalf("len(entries) = %d, want 2: %+v", len(entries), entries)
 	}
-	if entries[0].Name != "alpha" || entries[1].Name != "zeta" {
-		t.Errorf("entries = %+v, want sorted [alpha, zeta]", entries)
+	if entries[0].Name != "zeta" || entries[1].Name != "alpha" {
+		t.Fatalf("entries = %+v, want [zeta, alpha], as in the file", entries)
 	}
-	if entries[0].Model != "not-a-real-model-key" || entries[0].Host != "10.0.0.2" {
-		t.Errorf("entries[0] = %+v, want model=not-a-real-model-key host=10.0.0.2 (unregistered model key listed as-is)", entries[0])
+	if entries[1].Model != "not-a-real-model-key" || entries[1].Host != "10.0.0.2" {
+		t.Errorf("entries[1] = %+v, want model=not-a-real-model-key host=10.0.0.2 (unregistered model key listed as-is)", entries[1])
 	}
-	if entries[1].Model != "gsm7228ps" || entries[1].Host != "10.0.0.1" {
-		t.Errorf("entries[1] = %+v, want model=gsm7228ps host=10.0.0.1", entries[1])
+	if entries[0].Model != "gsm7228ps" || entries[0].Host != "10.0.0.1" {
+		t.Errorf("entries[0] = %+v, want model=gsm7228ps host=10.0.0.1", entries[0])
+	}
+}
+
+func TestListInventorySwitches_FileOrderOfInlineAndDottedTables(t *testing.T) {
+	for name, text := range map[string]string{
+		"inline": `switches = {z = {host = "192.0.2.1"}, a = {host = "192.0.2.2"}, m = {host = "192.0.2.3"}}`,
+		"dotted": "switches.z.host = '192.0.2.1'\nswitches.a.host = '192.0.2.2'\nswitches.m.host = '192.0.2.3'",
+		"nested": "[switches]\nz.host = '192.0.2.1'\n[switches.a]\nhost = '192.0.2.2'\n[switches.m]\nhost = '192.0.2.3'",
+	} {
+		path := filepath.Join(t.TempDir(), "inventory.toml")
+		if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		entries, err := listInventorySwitches(path, mapEnv(nil))
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		var names []string
+		for _, e := range entries {
+			names = append(names, e.Name)
+		}
+		if !slices.Equal(names, []string{"z", "a", "m"}) {
+			t.Errorf("%s: names = %v, want z, a, m", name, names)
+		}
 	}
 }
 
