@@ -92,7 +92,7 @@ func TestMacsTableMatchesPython(t *testing.T) {
 	}
 }
 
-func TestStatsTableMatchesPython(t *testing.T) {
+func TestStatsTable(t *testing.T) {
 	stats := []model.PortStats{
 		{
 			Port:      1,
@@ -103,9 +103,11 @@ func TestStatsTableMatchesPython(t *testing.T) {
 			RxErrors:  func() *uint64 { v := uint64(0); return &v }(),
 			TxErrors:  nil,
 		},
+		{Port: 2, RxFCSErrors: func() *uint64 { v := uint64(7); return &v }()}, // a Plus switch
 	}
-	want := "Port  RxBytes    TxBytes    RxPackets  TxPackets  RxErrors  TxErrors\n" +
-		"1     123456789  987654321  1000       2000       0         -       "
+	want := "Port  RxBytes    TxBytes    RxPackets  TxPackets  RxErrors  RxFCSErrors  TxErrors\n" +
+		"1     123456789  987654321  1000       2000       0         -            -       \n" +
+		"2     -          -          -          -          -         7            -       "
 	if got := StatsTable(stats); got != want {
 		t.Errorf("StatsTable() =\n%q\nwant\n%q", got, want)
 	}

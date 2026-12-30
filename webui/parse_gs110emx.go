@@ -282,8 +282,8 @@ func ParseGS110EMXVlanIDs(html string) ([]int, error) {
 }
 
 // ParseInterfaceStats parses the gs110emx counter page (interface_stats.html).
-// It fills RxBytes, TxBytes and RxErrors (CRC errors); the page has no packet
-// counts or transmit errors, so those are nil.
+// It fills RxBytes, TxBytes and RxFCSErrors (CRC errors); the page has no other
+// counters, so those are nil.
 func ParseInterfaceStats(html string) ([]model.PortStats, error) {
 	rows := splitOpenRows(html, gs110emxRowStartRE)
 	if len(rows) == 0 {
@@ -300,10 +300,10 @@ func ParseInterfaceStats(html string) ([]model.PortStats, error) {
 			return nil, errUnexpectedPage("interface_stats.html: could not parse a port number from column %q", c[0])
 		}
 		out = append(out, model.PortStats{
-			Port:     port,
-			RxBytes:  uint64CellPtr(c[1]),
-			TxBytes:  uint64CellPtr(c[2]),
-			RxErrors: uint64CellPtr(c[3]),
+			Port:        port,
+			RxBytes:     uint64CellPtr(c[1]),
+			TxBytes:     uint64CellPtr(c[2]),
+			RxFCSErrors: uint64CellPtr(c[3]),
 		})
 	}
 	return out, nil

@@ -193,21 +193,15 @@ func mapPorts(dev model.NsdpDevice) []model.PortStatus {
 	return out
 }
 
-// mapStats maps dev.PortStatistics onto []model.PortStats, mirroring
-// Python's module-level _stats: NSDP PORT_STATISTICS has no packet
-// counters (RxPackets/TxPackets always nil) and no separate TX error
-// counter (TxErrors always nil); RxErrors reports the CRC-error counter.
+// mapStats maps dev.PortStatistics. NSDP counts bytes and CRC errors only.
 func mapStats(dev model.NsdpDevice) []model.PortStats {
 	out := make([]model.PortStats, 0, len(dev.PortStatistics))
 	for _, s := range dev.PortStatistics {
 		out = append(out, model.PortStats{
-			Port:      s.PortID,
-			RxBytes:   model.Ptr(s.BytesReceived),
-			TxBytes:   model.Ptr(s.BytesSent),
-			RxPackets: nil,
-			TxPackets: nil,
-			RxErrors:  model.Ptr(s.CrcErrors),
-			TxErrors:  nil,
+			Port:        s.PortID,
+			RxBytes:     model.Ptr(s.BytesReceived),
+			TxBytes:     model.Ptr(s.BytesSent),
+			RxFCSErrors: model.Ptr(s.CrcErrors),
 		})
 	}
 	return out
@@ -271,8 +265,7 @@ func (r *Reader) GetPorts(ctx context.Context) ([]model.PortStatus, error) {
 }
 
 // GetStats reads the traffic counters of every port: bytes received and sent,
-// with CRC errors as RxErrors. RxPackets, TxPackets and TxErrors are always
-// nil.
+// and CRC errors as RxFCSErrors. All other counters are nil.
 func (r *Reader) GetStats(ctx context.Context) ([]model.PortStats, error) {
 	dev, err := r.device(ctx, []Tag{TagPortStatistics})
 	if err != nil {

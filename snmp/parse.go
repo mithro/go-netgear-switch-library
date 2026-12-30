@@ -7,7 +7,9 @@ package snmp
 
 import (
 	"fmt"
+	"maps"
 	"math"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -15,6 +17,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/mithro/go-netgear-switch-library/internal/adminmode"
+	"github.com/mithro/go-netgear-switch-library/internal/counters"
 	"github.com/mithro/go-netgear-switch-library/model"
 )
 
@@ -342,69 +345,62 @@ type PortStatsCols struct {
 	// [IfOutErrors]. IfTypes is a walk of [IfType]; leave it empty to keep
 	// every interface.
 	InOctets, OutOctets, InUcast, OutUcast, InErrors, OutErrors, IfTypes []Row
+	// These are walks of [IfHCInMulticast], [IfHCInBroadcast], [IfHCOutMulticast],
+	// [IfHCOutBroadcast], [IfInDiscards] and [IfOutDiscards].
+	InMulticast, InBroadcast, OutMulticast, OutBroadcast, InDiscards, OutDiscards []Row
 }
 
 // ParsePortStats builds the traffic counters from the walks in cols, sorted by
 // port. If cols.IfTypes has rows, only physical ports are returned. A counter
-// the switch did not report is nil, not 0. The packet counts are of unicast
-// packets only. A malformed row gives an error wrapping [model.ErrSNMP].
+// the switch did not report is nil, not 0. RxPackets and TxPackets are the sums of the
+// unicast, multicast and broadcast packets, and nil for a port that does not have all
+// three. The columns are walked one after the other, so a sum is not of one moment. A
+// malformed row gives an error wrapping [model.ErrSNMP].
 func ParsePortStats(cols PortStatsCols) ([]model.PortStats, error) {
-	rxBytes, err := IndexIntColumn(cols.InOctets, IfHCInOctets)
-	if err != nil {
-		return nil, err
-	}
-	txBytes, err := IndexIntColumn(cols.OutOctets, IfHCOutOctets)
-	if err != nil {
-		return nil, err
-	}
-	rxPackets, err := IndexIntColumn(cols.InUcast, IfHCInUcast)
-	if err != nil {
-		return nil, err
-	}
-	txPackets, err := IndexIntColumn(cols.OutUcast, IfHCOutUcast)
-	if err != nil {
-		return nil, err
-	}
-	rxErrors, err := IndexIntColumn(cols.InErrors, IfInErrors)
-	if err != nil {
-		return nil, err
-	}
-	txErrors, err := IndexIntColumn(cols.OutErrors, IfOutErrors)
-	if err != nil {
-		return nil, err
-	}
 	physical, err := physicalPorts(cols.IfTypes)
 	if err != nil {
 		return nil, err
 	}
+	byPort := map[int]*model.PortStats{}
+	for _, col := range []struct {
+		rows  []Row
+		oid   string
+		field func(*model.PortStats) **uint64
+	}{
+		{cols.InOctets, IfHCInOctets, func(s *model.PortStats) **uint64 { return &s.RxBytes }},
+		{cols.OutOctets, IfHCOutOctets, func(s *model.PortStats) **uint64 { return &s.TxBytes }},
+		{cols.InUcast, IfHCInUcast, func(s *model.PortStats) **uint64 { return &s.RxUnicast }},
+		{cols.OutUcast, IfHCOutUcast, func(s *model.PortStats) **uint64 { return &s.TxUnicast }},
+		{cols.InErrors, IfInErrors, func(s *model.PortStats) **uint64 { return &s.RxErrors }},
+		{cols.OutErrors, IfOutErrors, func(s *model.PortStats) **uint64 { return &s.TxErrors }},
+		{cols.InMulticast, IfHCInMulticast, func(s *model.PortStats) **uint64 { return &s.RxMulticast }},
+		{cols.InBroadcast, IfHCInBroadcast, func(s *model.PortStats) **uint64 { return &s.RxBroadcast }},
+		{cols.OutMulticast, IfHCOutMulticast, func(s *model.PortStats) **uint64 { return &s.TxMulticast }},
+		{cols.OutBroadcast, IfHCOutBroadcast, func(s *model.PortStats) **uint64 { return &s.TxBroadcast }},
+		{cols.InDiscards, IfInDiscards, func(s *model.PortStats) **uint64 { return &s.RxDiscards }},
+		{cols.OutDiscards, IfOutDiscards, func(s *model.PortStats) **uint64 { return &s.TxDiscards }},
+	} {
+		values, err := IndexIntColumn(col.rows, col.oid)
+		if err != nil {
+			return nil, err
+		}
+		for port, value := range values {
+			if byPort[port] == nil {
+				byPort[port] = &model.PortStats{Port: port}
+			}
+			*col.field(byPort[port]) = model.Ptr(uint64(value))
+		}
+	}
 
-	ports := filterPhysical(
-		sortedUnion(rxBytes, txBytes, rxPackets, txPackets, rxErrors, txErrors),
-		physical,
-	)
+	ports := filterPhysical(slices.Sorted(maps.Keys(byPort)), physical)
 	result := make([]model.PortStats, 0, len(ports))
 	for _, p := range ports {
-		result = append(result, model.PortStats{
-			Port:      p,
-			RxBytes:   uint64PtrIfPresent(rxBytes, p),
-			TxBytes:   uint64PtrIfPresent(txBytes, p),
-			RxPackets: uint64PtrIfPresent(rxPackets, p),
-			TxPackets: uint64PtrIfPresent(txPackets, p),
-			RxErrors:  uint64PtrIfPresent(rxErrors, p),
-			TxErrors:  uint64PtrIfPresent(txErrors, p),
-		})
+		stats := byPort[p]
+		stats.RxPackets = counters.Sum(stats.RxUnicast, stats.RxMulticast, stats.RxBroadcast)
+		stats.TxPackets = counters.Sum(stats.TxUnicast, stats.TxMulticast, stats.TxBroadcast)
+		result = append(result, *stats)
 	}
 	return result, nil
-}
-
-// uint64PtrIfPresent returns a pointer to m[p] as uint64, or nil when p has
-// no entry in m -- an absent counter stays nil, never a fabricated 0.
-func uint64PtrIfPresent(m map[int]int64, p int) *uint64 {
-	v, ok := m[p]
-	if !ok {
-		return nil
-	}
-	return model.Ptr(uint64(v))
 }
 
 // DecodePortBitmap returns the ports set in a Q-BRIDGE port bitmap, in
