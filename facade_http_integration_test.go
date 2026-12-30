@@ -225,12 +225,12 @@ func TestFacadeHTTPIntegration_GS110EMXReadsNonVacuousAndSetPortEnabledRoundTrip
 	}
 	foundRumpus := false
 	for _, p := range ports {
-		if p.Port == 8 && p.Description != nil && *p.Description == "rumpus" && p.Name == nil {
+		if p.Port == 8 && p.Description != nil && *p.Description == "rumpus" && p.Name == nil && !p.AdminUnknown {
 			foundRumpus = true
 		}
 	}
 	if !foundRumpus {
-		t.Error("GetPorts() over HTTP: no port 8 with the description \"rumpus\" and no name")
+		t.Error("GetPorts() over HTTP: no port 8 with the description \"rumpus\" that says whether it is on (over NSDP that is unknown)")
 	}
 
 	mgmt, err := sw.GetMgmtIP(ctx, overHTTP())

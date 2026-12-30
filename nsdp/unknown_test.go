@@ -19,4 +19,9 @@ func TestPortsWithUnknownSpeed(t *testing.T) {
 	if p := ports[1]; p.LinkUp || p.SpeedMbps != nil {
 		t.Errorf("speed code 0: link %v, speed %v, want no link", p.LinkUp, p.SpeedMbps)
 	}
+	for _, p := range ports {
+		if !p.AdminUnknown {
+			t.Errorf("port %d claims to know whether it is on", p.Port)
+		}
+	}
 }

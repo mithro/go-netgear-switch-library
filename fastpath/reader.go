@@ -111,7 +111,12 @@ var (
 	isSyslogHosts      = hasColumns("Index", "IP Address/Hostname")
 )
 
-func isPortTable(text string) bool { return hasPortColumns(text) && len(parsePortStatus(text)) > 0 }
+// isPortTable also takes a table with a value that is not known, for parsePortStatus to
+// name it.
+func isPortTable(text string) bool {
+	ports, err := parsePortStatus(text)
+	return hasPortColumns(text) && (len(ports) > 0 || err != nil)
+}
 
 func isPVIDTable(text string) bool { return hasPVIDColumns(text) && len(parsePVIDs(text)) > 0 }
 
@@ -155,13 +160,14 @@ func hasLabel(labels ...string) func(text string) bool {
 // command. Name is the interface name, such as "1/0/7". SpeedMbps and
 // FullDuplex are the negotiated values and are nil while the link is down;
 // SpeedConfig and FlowControl are settings and are reported either way.
-// Description is always nil, because this command does not show it.
+// Description is always nil, because this command does not show it. An admin
+// mode or link status of unknown meaning is an error wrapping [ErrCliCommandRejected].
 func (r *Reader) GetPorts(ctx context.Context) ([]model.PortStatus, error) {
 	text, err := r.show(ctx, r.spec.PortStatusCmd, isPortTable)
 	if err != nil {
 		return nil, err
 	}
-	return parsePortStatus(text), nil
+	return parsePortStatus(text)
 }
 
 // GetStats returns the traffic counters of each physical port. It sends one

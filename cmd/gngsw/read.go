@@ -73,6 +73,7 @@ var readCommands = []func(cc *cmdContext) *cobra.Command{
 func newPortsCmd(cc *cmdContext) *cobra.Command {
 	return &cobra.Command{
 		Use: "ports", Short: "show port status", Args: cobra.NoArgs,
+		Long: "Show the status of every port.\n\nAdmin is \"unknown\" where the switch does not say whether a port is turned on, which is\nso for every port over NSDP. In JSON, admin_unknown is then true and admin_enabled means\nnothing.",
 		RunE: func(*cobra.Command, []string) error {
 			return runRead(cc, func(ctx context.Context, sw *netgearswitch.Switch) ([]netgearswitch.PortStatus, error) {
 				return sw.GetPorts(ctx)

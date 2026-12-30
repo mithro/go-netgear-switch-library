@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"math"
 	"reflect"
+	"regexp"
 	"slices"
 	"sort"
 	"strconv"
@@ -19,7 +20,11 @@ import (
 // field names are the JSON ones, both libraries' names for a field being the
 // same by design, and rows are sorted because neither library promises an order.
 
-func canonicalGo(v any) string { return render(fromGo(reflect.ValueOf(v)), true) }
+func canonicalGo(v any) string {
+	plain := fromGo(reflect.ValueOf(v))
+	dropOnlyInGo(plain)
+	return render(plain, true)
+}
 
 func canonicalJSON(raw json.RawMessage) (string, error) { return canonicalText(raw, true) }
 
@@ -31,7 +36,44 @@ func canonicalText(raw json.RawMessage, anyOrder bool) (string, error) {
 	if err := dec.Decode(&v); err != nil {
 		return "", err
 	}
+	dropOnlyInGo(v)
 	return render(v, anyOrder), nil
+}
+
+// onlyInGo are the fields of a row that Python's library does not have, by a
+// field that both have and only such rows have. They are left out of every
+// comparison. TestFieldsOnlyInGo fails when Python has one.
+var onlyInGo = map[string][]string{
+	"link_up": {"admin_unknown"},
+}
+
+// jsonLineOnlyInGo is a line of a program's JSON with such a field.
+var jsonLineOnlyInGo = func() *regexp.Regexp {
+	var fields []string
+	for _, f := range onlyInGo {
+		fields = append(fields, f...)
+	}
+	return regexp.MustCompile(`(?m)^ *"(` + strings.Join(fields, "|") + `)": .*\n`)
+}()
+
+func dropOnlyInGo(v any) {
+	switch x := v.(type) {
+	case []any:
+		for _, e := range x {
+			dropOnlyInGo(e)
+		}
+	case map[string]any:
+		for known, fields := range onlyInGo {
+			if _, ok := x[known]; ok {
+				for _, f := range fields {
+					delete(x, f)
+				}
+			}
+		}
+		for _, e := range x {
+			dropOnlyInGo(e)
+		}
+	}
 }
 
 func fromGo(v reflect.Value) any {

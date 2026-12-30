@@ -879,7 +879,7 @@ var osFanInventory = osField{name: "number of fans in the inventory",
 // "=text" behind it, only while the switch has that value. The test fails for one
 // that is not needed.
 var oneStateExceptions = map[string]string{
-	"nsdp get_ports/on or off":                "NSDP has no port on/off value, so the reader says on for every port",
+	"nsdp get_ports/on or off":                "NSDP has no port on/off value, so it is unknown for every port",
 	"gs728tpp snmp get_poe/PoE priority=high": "no capture shows which number is High over SNMP, so the library returns the number",
 }
 

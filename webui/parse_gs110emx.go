@@ -39,12 +39,14 @@ package webui
 // trailing attribute on the open tag.
 
 import (
+	"fmt"
 	"maps"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 
+	"github.com/mithro/go-netgear-switch-library/internal/adminmode"
 	"github.com/mithro/go-netgear-switch-library/model"
 )
 
@@ -141,26 +143,43 @@ func ParseGS110EMXPortStatus(html string) ([]model.PortStatus, error) {
 		if !ok {
 			return nil, errUnexpectedPage("port_settings.html: could not parse a port number from column %q", c[1])
 		}
-		linkUp := strings.ToLower(strings.TrimSpace(c[3])) == "up"
+		link := strings.ToLower(strings.TrimSpace(c[3]))
+		linkUp := link == "up"
 		var speed *int
 		if linkUp {
 			if v, ok := speedTextToMbps(c[5]); ok {
 				speed = model.Ptr(v)
 			}
 		}
-		mode := strings.ToLower(strings.TrimSpace(c[4]))
-		if !plusSpeedSettings[mode] {
-			return nil, errUnexpectedPage("port_settings.html: port %d has Physical Mode %q, which the page does not offer", port, c[4])
+		on, err := plusPortOn(c[4])
+		if err != nil {
+			return nil, errUnexpectedPage("port_settings.html: port %d: %v", port, err)
 		}
-		out = append(out, model.PortStatus{
-			Port:         port,
-			Description:  plusDescription(c[2]),
-			AdminEnabled: mode != "disable",
-			LinkUp:       linkUp,
-			SpeedMbps:    speed,
-		})
+		// No capture has a disabled port, so its status word is not known.
+		if !linkUp && link != "down" && (on == nil || *on) {
+			return nil, errUnexpectedPage("port_settings.html: port %d has the status %q, want Up or Down", port, c[3])
+		}
+		status := model.PortStatus{Port: port, Description: plusDescription(c[2]), LinkUp: linkUp, SpeedMbps: speed}
+		adminmode.Set(&status, on)
+		out = append(out, status)
+	}
+	if err := adminmode.Check(out); err != nil {
+		return nil, errUnexpectedPage("port_settings.html: %v", err)
 	}
 	return out, nil
+}
+
+// plusPortOn reads from a port's speed setting whether the port is on: Disable is
+// one of the choices. It is nil for an empty text.
+func plusPortOn(setting string) (*bool, error) {
+	mode := strings.ToLower(strings.TrimSpace(setting))
+	if mode == "" {
+		return nil, nil
+	}
+	if !plusSpeedSettings[mode] {
+		return nil, fmt.Errorf("the speed setting %q is not one that the page offers", setting)
+	}
+	return model.Ptr(mode != "disable"), nil
 }
 
 // plusDescription is the text an operator gave a port, or nil for none, which can

@@ -156,14 +156,24 @@ The crosslang test therefore uses the writers. Points 2 and 3 above hold here to
 
 ## Port status (December 2026)
 
-Python main (`23af0e1`) still behaves the other way in each of these.
+Python main (`23af0e1`) still behaves the other way in each of these. The rule for
+whether a port is on is in `internal/adminmode`.
 
-1. **An unknown NSDP speed code** is a link of unknown speed. Python reports no link.
-2. **PoE detection status 6, `otherFault`,** is a fault over SNMP. Python reports it as
-   unknown.
-3. **The text that an operator gave a port** is its `description` on the web pages of
+1. **A port that does not say whether it is on** has `admin_unknown`, a field that
+   Python does not have, and `gngsw ports` prints "unknown". That is every port over
+   NSDP, which Python reports as on. The crosslang tests leave the field out
+   (`onlyInGo`).
+2. **A word or number that is not known** for on or off, or for the link, is an error,
+   and so is a page or walk where no port has one. Python takes anything but the word
+   for on as off, or on the Plus switches' pages anything but Disable as on.
+3. **An unknown NSDP speed code** is a link of unknown speed. Python reports no link.
+4. **The text that an operator gave a port** is its `description` on the web pages of
    the GS110EMX, GS105PE and GS305EP too, and `name` is null. Python gives it as the
    name on the GS110EMX and GS305EP, and does not read the GS105PE's.
+5. **PoE detection status 6, `otherFault`,** is a fault over SNMP. Python reports it as
+   unknown.
+6. **A flow-control word** that is neither Enable nor Disable gives null on the command
+   line. Python takes it for off.
 
 ## Slice 02 (SNMP read core + virtual substrate)
 

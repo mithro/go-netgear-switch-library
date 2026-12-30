@@ -58,8 +58,8 @@
 //
 // NSDP reports less than other backends, and the shared types show this:
 //
-//   - A port's AdminEnabled is always true, because a port that is turned off
-//     looks like one with no link.
+//   - Whether a port is turned on is not known (AdminUnknown), because one that is
+//     turned off looks like one with no link.
 //   - The text an operator gave a port is its Description. Name is nil.
 //   - The counters have bytes and CRC errors but no packet counts.
 //   - VLANs have no names.

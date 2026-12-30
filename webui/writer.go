@@ -1670,7 +1670,7 @@ func (w *Writer) setGoAheadPortEnabled(ctx context.Context, path string, port in
 	if err != nil {
 		return errUnverified(fmt.Sprintf("port %d admin mode", port), err)
 	}
-	if afterRow.AdminEnabled != enabled {
+	if afterRow.AdminUnknown || afterRow.AdminEnabled != enabled {
 		return &model.WriteVerificationError{
 			Msg:    fmt.Sprintf("port %d did not read back as enabled=%v", port, enabled),
 			Before: beforeRow.AdminEnabled,
@@ -1755,11 +1755,11 @@ func (w *Writer) setGS110EMXPortEnabled(ctx context.Context, path string, port i
 }
 
 // adminEnabledFor returns statuses[i].AdminEnabled for the row whose Port
-// equals port, or nil if absent -- mirrors Python's
+// equals port, or nil if absent or unknown -- mirrors Python's
 // `next((p.admin_enabled for p in status if p.port == port), None)`.
 func adminEnabledFor(statuses []model.PortStatus, port int) *bool {
 	for _, s := range statuses {
-		if s.Port == port {
+		if s.Port == port && !s.AdminUnknown {
 			v := s.AdminEnabled
 			return &v
 		}

@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/mithro/go-netgear-switch-library/internal/adminmode"
 	"github.com/mithro/go-netgear-switch-library/model"
 )
 
@@ -46,12 +47,13 @@ func ParsePortStatus(html string) ([]model.PortStatus, error) {
 			return nil, err
 		}
 		v := item.values
-		setting := strings.ToLower(v[gs305epSpeedLabel])
-		if !plusSpeedSettings[setting] {
-			return nil, errUnexpectedPage("dashboard.cgi: port %d has the speed setting %q, which the page does not offer", item.port, v[gs305epSpeedLabel])
+		on, err := plusPortOn(v[gs305epSpeedLabel])
+		if err != nil {
+			return nil, errUnexpectedPage("dashboard.cgi: port %d: %v", item.port, err)
 		}
 		// The page calls it a name, but an operator types it in.
-		s := model.PortStatus{Port: item.port, AdminEnabled: setting != "disable", Description: plusDescription(htmlpkg.UnescapeString(v["portName"]))}
+		s := model.PortStatus{Port: item.port, Description: plusDescription(htmlpkg.UnescapeString(v["portName"]))}
+		adminmode.Set(&s, on)
 		speed := gs305epLinkSpeedRE.FindStringSubmatch(v["LinkedSpeed"])
 		switch {
 		case v["header"] == "UP" && speed != nil:
@@ -67,6 +69,9 @@ func ParsePortStatus(html string) ([]model.PortStatus, error) {
 			return nil, errUnexpectedPage("dashboard.cgi: port %d is %q with speed %q, which is not known", item.port, v["header"], v["LinkedSpeed"])
 		}
 		out = append(out, s)
+	}
+	if err := adminmode.Check(out); err != nil {
+		return nil, errUnexpectedPage("dashboard.cgi: %v", err)
 	}
 	return out, nil
 }

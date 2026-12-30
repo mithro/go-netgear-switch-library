@@ -40,6 +40,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/mithro/go-netgear-switch-library/internal/adminmode"
 	"github.com/mithro/go-netgear-switch-library/model"
 )
 
@@ -138,7 +139,14 @@ func ParseXEPortStatus(htmlStr string) ([]model.PortStatus, error) {
 		if !ok {
 			return nil, errUnexpectedPage("portsConfiguration.html: row without an identifiable port: %v", r)
 		}
-		linkUp := strings.Contains(strings.ToLower(r[xePortLink]), "up")
+		linkUp, err := managedLink("portsConfiguration.html", port, r[xePortLink])
+		if err != nil {
+			return nil, err
+		}
+		on, err := adminmode.Word(r[xePortAdmin])
+		if err != nil {
+			return nil, errUnexpectedPage("portsConfiguration.html: port %d: %v", port, err)
+		}
 		var namePtr *string
 		if name != "" {
 			namePtr = model.Ptr(name)
@@ -149,15 +157,31 @@ func ParseXEPortStatus(htmlStr string) ([]model.PortStatus, error) {
 				speed = model.Ptr(v)
 			}
 		}
-		out = append(out, model.PortStatus{
-			Port:         port,
-			Name:         namePtr,
-			AdminEnabled: strings.ToLower(r[xePortAdmin]) == "enable",
-			LinkUp:       linkUp,
-			SpeedMbps:    speed,
-		})
+		status := model.PortStatus{
+			Port:      port,
+			Name:      namePtr,
+			LinkUp:    linkUp,
+			SpeedMbps: speed,
+		}
+		adminmode.Set(&status, on)
+		out = append(out, status)
+	}
+	if err := adminmode.Check(out); err != nil {
+		return nil, errUnexpectedPage("portsConfiguration.html: %v", err)
 	}
 	return out, nil
+}
+
+// managedLink reads the Link Status of a managed switch's port page.
+func managedLink(page string, port int, text string) (bool, error) {
+	switch strings.ToLower(strings.TrimSpace(text)) {
+	case "link up":
+		return true, nil
+	case "link down":
+		return false, nil
+	default:
+		return false, errUnexpectedPage("%s: port %d has the link status %q, want Link Up or Link Down", page, port, text)
+	}
 }
 
 // portStatistics.html column map, from the capture's own header row.

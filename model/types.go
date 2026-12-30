@@ -137,10 +137,15 @@ type PortStatus struct {
 	Port int `json:"port"`
 	// Name is the switch's own name for the port, such as "1/0/12" or "1/g14".
 	Name *string `json:"name"`
-	// AdminEnabled is whether the port is enabled in the configuration. Over
-	// NSDP it is always true, since the protocol does not tell a disabled port
-	// from one without link.
+	// AdminEnabled is whether the port is turned on. A port that the switch turned
+	// off itself is not. If AdminUnknown is set, AdminEnabled is true but says
+	// nothing.
 	AdminEnabled bool `json:"admin_enabled"`
+	// AdminUnknown is whether the switch did not say if the port is turned on.
+	// That is so for every port over NSDP, which does not tell a disabled port
+	// from one without link. Another backend sets it only for a port whose value
+	// is missing.
+	AdminUnknown bool `json:"admin_unknown"`
 	// LinkUp is whether the port has link.
 	LinkUp bool `json:"link_up"`
 	// SpeedMbps is the rate the link is running at, in Mbit/s. The configured

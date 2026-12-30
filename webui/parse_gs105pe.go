@@ -32,6 +32,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/mithro/go-netgear-switch-library/internal/adminmode"
 	"github.com/mithro/go-netgear-switch-library/model"
 )
 
@@ -84,12 +85,13 @@ func ParseGS105PEPortStatus(html string) ([]model.PortStatus, error) {
 			return nil, errUnexpectedPage("status.cgi: port %d occurs more than once", port)
 		}
 		seen[port] = true
-		link, mode := strings.ToLower(c[2]), strings.ToLower(c[3])
-		if link != "up" && link != "down" && (mode != "disable" || c[4] != "No Speed") {
-			return nil, errUnexpectedPage("status.cgi: port %d has the status %q, want Up or Down", port, c[2])
+		on, err := plusPortOn(c[3])
+		if err != nil {
+			return nil, errUnexpectedPage("status.cgi: port %d: %v", port, err)
 		}
-		if !plusSpeedSettings[mode] {
-			return nil, errUnexpectedPage("status.cgi: port %d has the speed setting %q, which the page does not offer", port, c[3])
+		link := strings.ToLower(c[2])
+		if link != "up" && link != "down" && (on == nil || *on || c[4] != "No Speed") {
+			return nil, errUnexpectedPage("status.cgi: port %d has the status %q, want Up or Down", port, c[2])
 		}
 		var speed *int
 		if link == "up" {
@@ -99,13 +101,12 @@ func ParseGS105PEPortStatus(html string) ([]model.PortStatus, error) {
 			}
 			speed = &v
 		}
-		out = append(out, model.PortStatus{
-			Port:         port,
-			Description:  description,
-			AdminEnabled: mode != "disable",
-			LinkUp:       link == "up",
-			SpeedMbps:    speed,
-		})
+		status := model.PortStatus{Port: port, Description: description, LinkUp: link == "up", SpeedMbps: speed}
+		adminmode.Set(&status, on)
+		out = append(out, status)
+	}
+	if err := adminmode.Check(out); err != nil {
+		return nil, errUnexpectedPage("status.cgi: %v", err)
 	}
 	return out, nil
 }

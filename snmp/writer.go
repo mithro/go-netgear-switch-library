@@ -224,7 +224,7 @@ func (w *Writer) SetPortEnabled(ctx context.Context, port int, enabled bool, for
 	if err != nil {
 		return err
 	}
-	if after == nil || after.AdminEnabled != enabled {
+	if after == nil || after.AdminUnknown || after.AdminEnabled != enabled {
 		return &model.WriteVerificationError{
 			Msg:    fmt.Sprintf("admin state for port %d did not read back as %v", port, enabled),
 			Before: before,

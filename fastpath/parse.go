@@ -39,6 +39,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/mithro/go-netgear-switch-library/internal/adminmode"
 	"github.com/mithro/go-netgear-switch-library/model"
 	"github.com/mithro/go-netgear-switch-library/snmp"
 )
@@ -506,12 +507,13 @@ func parseVersion(text string, models []*model.SwitchModel) model.DetectedModel 
 // Physical Status cell ("1000 Full" carries speed and duplex together).
 // FlowControl comes from the Flow Mode column, located BY HEADER NAME (see
 // portFlowHeader) -- NOT gated on link_up, unlike the two fields above: a
-// down port still has a configured Flow Mode. SpeedConfig comes from
+// down port still has a configured Flow Mode. It is nil for a word other than
+// Enable and Disable. SpeedConfig comes from
 // Physical Mode (parsePhysicalMode) and is likewise reported whether the
 // port is up or down -- it is a setting, not a negotiation result.
 // Description is ALWAYS nil: "this command carries no ifAlias column"
 // (honest omission, not a bug).
-func parsePortStatus(text string) []model.PortStatus {
+func parsePortStatus(text string) ([]model.PortStatus, error) {
 	flowCol, flowOK := findFlowColumn(headerColumns(text, ""))
 	var out []model.PortStatus
 	for _, cells := range iterTableRows(text, "") {
@@ -522,7 +524,14 @@ func parsePortStatus(text string) []model.PortStatus {
 		if !ok {
 			continue
 		}
-		linkUp := strings.ToLower(cells[portLink]) == "up"
+		linkUp := strings.EqualFold(cells[portLink], "up")
+		if !linkUp && !strings.EqualFold(cells[portLink], "down") {
+			return nil, errCliCommand("port %d has the link status %q, want Up or Down", port, cells[portLink])
+		}
+		on, err := adminmode.Word(cells[portAdmin])
+		if err != nil {
+			return nil, errCliCommand("port %d: %v", port, err)
+		}
 		var speed *int
 		var fullDuplex *bool
 		if linkUp {
@@ -535,23 +544,30 @@ func parsePortStatus(text string) []model.PortStatus {
 		}
 		var flowControl *bool
 		if flowOK && flowCol < len(cells) {
-			v := strings.ToLower(strings.TrimSpace(cells[flowCol])) == "enable"
-			flowControl = &v
+			switch strings.ToLower(strings.TrimSpace(cells[flowCol])) {
+			case "enable":
+				flowControl = model.Ptr(true)
+			case "disable":
+				flowControl = model.Ptr(false)
+			}
 		}
 		name := cells[portIntf]
-		out = append(out, model.PortStatus{
-			Port:         port,
-			Name:         &name,
-			AdminEnabled: strings.ToLower(cells[portAdmin]) == "enable",
-			LinkUp:       linkUp,
-			SpeedMbps:    speed,
-			Description:  nil,
-			FullDuplex:   fullDuplex,
-			FlowControl:  flowControl,
-			SpeedConfig:  parsePhysicalMode(cells[portPhysMode]),
-		})
+		status := model.PortStatus{
+			Port:        port,
+			Name:        &name,
+			LinkUp:      linkUp,
+			SpeedMbps:   speed,
+			FullDuplex:  fullDuplex,
+			FlowControl: flowControl,
+			SpeedConfig: parsePhysicalMode(cells[portPhysMode]),
+		}
+		adminmode.Set(&status, on)
+		out = append(out, status)
 	}
-	return out
+	if err := adminmode.Check(out); err != nil {
+		return nil, errCliCommand("%v", err)
+	}
+	return out, nil
 }
 
 // parsePortDescription parses the "Description" field of `show port

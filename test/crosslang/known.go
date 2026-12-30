@@ -303,6 +303,7 @@ const (
 	moreExact         = "Go says more exactly what both do"
 	moreBackends      = "Python names only the command line, but SNMP and some web pages have it too"
 	valueErrorEscapes = "both libraries raise a plain argument error, which only Python's server passes on as a failed call"
+	onUnknown         = "Go says that NSDP does not tell whether a port is on; Python says that it is on"
 	notItsName        = "Go reports the text that an operator gave a port as its description, as over NSDP; Python, from this page, as its name"
 	otherFault        = "port 6 has the detection status otherFault, which Go reports as a fault and Python over SNMP as unknown"
 	noSensors         = "nobody has captured this model's sensors, so its fake has none"
@@ -346,6 +347,7 @@ var mcpToolDifferences = known(
 	difference{"clear_poe_fault", parts{"description": "8a0814bb"}, forceWhen},
 	difference{"create_vlan", parts{"description": "8e20e229"}, forceWhen},
 	difference{"cycle_poe", parts{"description": "81791295"}, forceWhen},
+	difference{"get_ports", parts{"description": "93b2ab93"}, onUnknown},
 	difference{"delete_vlan", parts{"description": "2d1294be"}, forceWhen},
 	difference{"set_poe", parts{"description": "d51fa338"}, forceWhen},
 	difference{"set_port_enabled", parts{"description": "2ba18417"}, forceWhen},
@@ -383,6 +385,8 @@ var cliDifferences = known(
 	difference{"gs305ep/http/stats*", parts{"stderr": "nothing | text", "exit": "0 | 1", "stdout": "text | nothing"}, inventedPage},
 	difference{"gs305ep/http/poe", parts{"stderr": "nothing | text", "exit": "0 | 1", "stdout": "text | nothing"}, inventedPage},
 	difference{"gs305ep/http/poe --json", parts{"stderr": "nothing | text", "exit": "0 | 1", "stdout": "text | nothing"}, inventedPage},
+	difference{"gs*/nsdp/ports", parts{"stdout": "text | text"}, onUnknown},
+	difference{"gs*/nsdp/show", parts{"stdout": "text | text"}, onUnknown},
 	difference{"gs110emx/http/ports*", parts{"stdout": "text | text"}, notItsName},
 	difference{"gs110emx/http/show*", parts{"stdout": "text | text"}, notItsName},
 	difference{"gsm7252ps/snmp/poe", parts{"stdout": "text | text"}, otherFault},
