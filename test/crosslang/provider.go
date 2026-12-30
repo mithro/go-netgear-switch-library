@@ -39,12 +39,11 @@ type Provider = virtual.EndpointProvider
 // modelKey carries ONE deliberate, documented exception on top of that
 // mechanical port check: m4300-16x's HTTP backend is excluded here even
 // though GoFakeProvider genuinely binds a live HTTPPort for it. Its
-// webui.HTTPModelSpec (webui/endpoints.go) sets BOTH Secure=true (so
-// backend_http.go's buildDefaultHTTPSession/httpHost pick an "https://"
-// scheme) AND a fixed WebPort=49152 (httpHost unconditionally appends
-// ":49152" to whatever host string it is given) -- so a *netgearswitch.
-// Switch can only ever be told to dial https://host:49152 for this model,
-// never this fake's own ephemeral, plain-HTTP HTTPPort. This is not
+// webui.HTTPModelSpec (webui/endpoints.go) sets Secure=true, so
+// webui.NewHTTPClient always uses "https://" for this model, and this fake's
+// HTTPPort is plain HTTP. The port is no obstacle: httpHost (backend_http.go)
+// uses one given in the host, and adds the model's 49152 only when there is
+// none. This is not
 // something this test harness can route around: every existing HTTP
 // integration test for m4300-16x in this repo (virtual/httpface_test.go's
 // TestHTTPFaceSecurePOSTRequiresOriginHeader and friends) bypasses the
@@ -54,8 +53,7 @@ type Provider = virtual.EndpointProvider
 // (correctly) marks m4300-16x/http Supported -- a REAL switch's HTTPS
 // port 49152 works fine -- so this is a harness-reachability exclusion,
 // not a capabilities-table correction; a future slice giving this harness
-// a way to run a real TLS listener (or to override WebPort) could remove
-// it.
+// a way to run a real TLS listener could remove it.
 func servedBackends(modelKey string, ep virtual.Endpoints) map[model.Backend]int {
 	served := map[model.Backend]int{}
 	if ep.SnmpPort != 0 {
