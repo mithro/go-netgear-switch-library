@@ -85,7 +85,14 @@ func (cc *cmdContext) runWriteWithSwitch(sw *netgearswitch.Switch, wf *writeFlag
 		Description: description,
 		Warning:     warning,
 		Action: func() error {
-			return interruptible(cc.app.Stderr, func(ctx context.Context) error { return action(ctx, sw) })
+			interrupted, err := interruptible(cc.app.Stderr, func(ctx context.Context) error { return action(ctx, sw) })
+			switch {
+			case !interrupted:
+				return err
+			case err != nil:
+				return safety.CancelledWrite(err)
+			}
+			return errors.New("interrupted, but the change had already been made")
 		},
 	})
 	cc.code = code
@@ -101,8 +108,8 @@ func (cc *cmdContext) runWriteWithSwitch(sw *netgearswitch.Switch, wf *writeFlag
 // interruptible runs write with a context that the first Ctrl-C or SIGTERM
 // cancels, so that the library can clean up where it knows how to: over SNMP it
 // turns a port's PoE back on. The second signal kills the process, as it would
-// without this.
-func interruptible(stderr io.Writer, write func(context.Context) error) error {
+// without this. The error is write's own.
+func interruptible(stderr io.Writer, write func(context.Context) error) (interrupted bool, err error) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	signals := make(chan os.Signal, 1)
@@ -120,14 +127,8 @@ func interruptible(stderr io.Writer, write func(context.Context) error) error {
 		case <-ctx.Done():
 		}
 	}()
-	err := write(ctx)
-	switch {
-	case ctx.Err() == nil:
-		return err
-	case err != nil:
-		return safety.CancelledWrite(err)
-	}
-	return errors.New("interrupted, but the change had already been made")
+	err = write(ctx)
+	return ctx.Err() != nil, err
 }
 
 // parseIntArg parses a positional argument as a decimal integer, mirroring
@@ -375,7 +376,8 @@ Exit codes:
 
 After exit code 3, or an error once the request was sent, the configuration may
 or may not have been saved. The command does not start a save while one is
-running.`,
+running. An interrupted save (Ctrl-C) exits with 1, or with 3 if the switch had
+already reported a failure; the message says whether a save was requested.`,
 		Args: cobra.NoArgs,
 	}
 	wf := addWriteFlags(cmd)
@@ -399,13 +401,11 @@ running.`,
 			return nil
 		}
 		var result model.SaveConfigResult
-		ended := false
-		err = interruptible(cc.app.Stderr, func(ctx context.Context) (err error) {
+		interrupted, err := interruptible(cc.app.Stderr, func(ctx context.Context) (err error) {
 			result, err = sw.SaveConfig(ctx, netgearswitch.Write{Force: wf.force})
-			ended = err == nil
 			return err
 		})
-		if err != nil && !ended {
+		if err != nil { // it says whether a save was requested
 			return cc.libraryError(err)
 		}
 		report := fmtx.NewSaveConfigReport(result)
@@ -416,7 +416,7 @@ running.`,
 		if !result.Confirmed {
 			cc.code = safety.ExitVerify
 		}
-		if err != nil { // interrupted, but the report above is the outcome
+		if interrupted { // the report above is the outcome
 			return cc.libraryError(errors.New("interrupted once the save had ended"))
 		}
 		return nil

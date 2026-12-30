@@ -11,10 +11,12 @@ import (
 	"os/exec"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
 
+	netgearswitch "github.com/mithro/go-netgear-switch-library"
 	"github.com/mithro/go-netgear-switch-library/cmd/internal/safety"
 )
 
@@ -35,7 +37,8 @@ func TestInterruptedCycleProcess(t *testing.T) {
 }
 
 // holdAfterSet relays SNMP to a virtual switch. Once it has relayed the first
-// SET and its answer, it holds everything until open is closed.
+// SET and its answer, it holds everything until open is closed. set is closed
+// when the first request to be held arrives.
 func holdAfterSet(t *testing.T, target string) (addr string, set <-chan struct{}, open chan struct{}) {
 	t.Helper()
 	front, err := net.ListenPacket("udp", "127.0.0.1:0")
@@ -49,6 +52,7 @@ func holdAfterSet(t *testing.T, target string) (addr string, set <-chan struct{}
 	stopped := make(chan struct{})
 	t.Cleanup(func() { close(stopped); _ = front.Close(); _ = back.Close() })
 	done := make(chan struct{})
+	var once sync.Once
 	open = make(chan struct{})
 	go func() {
 		buf := make([]byte, 65536)
@@ -58,6 +62,7 @@ func holdAfterSet(t *testing.T, target string) (addr string, set <-chan struct{}
 				return
 			}
 			if held {
+				once.Do(func() { close(done) })
 				select {
 				case <-open:
 				case <-stopped:
@@ -74,7 +79,6 @@ func holdAfterSet(t *testing.T, target string) (addr string, set <-chan struct{}
 			_, _ = front.WriteTo(buf[:n], client)
 			if isSet && !held {
 				held = true
-				close(done)
 			}
 		}
 	}()
@@ -152,37 +156,55 @@ func TestInterruptedPoECycle(t *testing.T) {
 	}
 }
 
-// A save that has been requested is interrupted. gngsw must end by itself and
-// say that the save may have happened.
+// A save is interrupted while gngsw waits for the first status after its
+// request. That status either ends the save, or leaves its outcome unknown.
 func TestInterruptedSaveConfig(t *testing.T) {
-	vsw := startVirtualSwitch(t, "gsm7228ps")
-	host, requested, open := holdAfterSet(t, net.JoinHostPort(vsw.Host, strconv.Itoa(vsw.SnmpPort)))
-	cmd := exec.Command(os.Args[0], "-test.run=^TestInterruptedCycleProcess$")
-	cmd.Env = append(os.Environ(), cycleHostEnv+"="+host, cycleCommandEnv+"=save-config --yes")
-	stderr, err := cmd.StderrPipe()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := cmd.Start(); err != nil {
-		t.Fatal(err)
-	}
-	select {
-	case <-requested:
-	case <-time.After(20 * time.Second):
-		t.Fatal("the save was not requested")
-	}
-	if err := cmd.Process.Signal(syscall.SIGINT); err != nil {
-		t.Fatal(err)
-	}
-	var said strings.Builder
-	for lines := bufio.NewScanner(stderr); lines.Scan(); {
-		said.WriteString(lines.Text() + "\n")
-		if strings.HasPrefix(lines.Text(), "interrupted:") {
-			close(open)
+	for _, tt := range []struct {
+		ends           bool
+		stdout, stderr string
+	}{
+		{true, "CONFIRMED", "interrupted once the save had ended"},
+		{false, "", "the save request WAS sent"},
+	} {
+		vsw := startVirtualSwitch(t, "gsm7228ps")
+		vsw.State.LockState()
+		vsw.State.SaveConfig.InProcess = time.Hour
+		if tt.ends {
+			vsw.State.SaveConfig.InProcess = 0
+			vsw.State.SaveConfig.Status = netgearswitch.SaveNotInitiated
 		}
-	}
-	_ = cmd.Wait()
-	if code := cmd.ProcessState.ExitCode(); code <= 0 || !strings.Contains(said.String(), "may have been made") {
-		t.Errorf("exit code %d, said %q", code, said.String())
+		vsw.State.UnlockState()
+		host, requested, open := holdAfterSet(t, net.JoinHostPort(vsw.Host, strconv.Itoa(vsw.SnmpPort)))
+		cmd := exec.Command(os.Args[0], "-test.run=^TestInterruptedCycleProcess$")
+		cmd.Env = append(os.Environ(), cycleHostEnv+"="+host, cycleCommandEnv+"=save-config --yes")
+		var stdout bytes.Buffer
+		cmd.Stdout = &stdout
+		stderr, err := cmd.StderrPipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := cmd.Start(); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case <-requested:
+		case <-time.After(20 * time.Second):
+			t.Fatal("the save was not requested")
+		}
+		if err := cmd.Process.Signal(syscall.SIGINT); err != nil {
+			t.Fatal(err)
+		}
+		var said strings.Builder
+		for lines := bufio.NewScanner(stderr); lines.Scan(); {
+			said.WriteString(lines.Text() + "\n")
+			if strings.HasPrefix(lines.Text(), "interrupted:") {
+				close(open)
+			}
+		}
+		_ = cmd.Wait()
+		if code := cmd.ProcessState.ExitCode(); code != safety.ExitError || !strings.Contains(said.String(), tt.stderr) ||
+			strings.Contains(said.String(), "setting back") || !strings.Contains(strings.ToUpper(stdout.String()), tt.stdout) {
+			t.Errorf("ends %v: exit code %d, stdout %q, stderr %q", tt.ends, code, stdout.String(), said.String())
+		}
 	}
 }

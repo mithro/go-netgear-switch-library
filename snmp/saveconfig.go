@@ -224,6 +224,9 @@ func (w *Writer) saveConfigStatus(ctx context.Context, oid string) (model.SaveCo
 // It saves the whole running configuration, including changes made by others.
 // force is ignored: a save changes nothing the switch is running.
 //
+// Every error after the model check says whether the request was sent. A caller
+// that was cancelled needs to know that, so ctx is checked before the request.
+//
 // Errors:
 //   - model.ErrUnsupportedCapability: the model is not one of the two listed.
 //     Nothing is sent, not even a read.
@@ -240,8 +243,11 @@ func (w *Writer) SaveConfig(ctx context.Context, timeouts SaveConfigTimeouts, _ 
 	}
 	readStart := w.clock()
 	before, err := w.saveConfigStatus(ctx, oids.Status)
+	if err == nil {
+		err = ctx.Err()
+	}
 	if err != nil {
-		return none, err
+		return none, fmt.Errorf("save_config on model %q: no save request was sent: %w", w.model.Key, err)
 	}
 	if before == model.SaveInProcess {
 		// A second request could not be told apart from the running save.

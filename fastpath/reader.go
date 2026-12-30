@@ -237,7 +237,7 @@ func (r *Reader) GetPoE(ctx context.Context) ([]model.PoEStatus, error) {
 // 100-101). One command: EnvironmentCmd ("show environment"). No model
 // gating.
 func (r *Reader) GetSensors(ctx context.Context) ([]model.Sensor, error) {
-	text, err := r.show(ctx, r.spec.EnvironmentCmd, notRefused)
+	text, err := r.show(ctx, r.spec.EnvironmentCmd, hasTable)
 	if err != nil {
 		return nil, err
 	}
@@ -262,7 +262,7 @@ func (r *Reader) GetMgmtIP(ctx context.Context) (model.MgmtIPConfig, error) {
 // model.SwitchUser.AccessMode keeps the raw text and Privileged carries the
 // normalised reading -- see parseUsers.
 func (r *Reader) GetUsers(ctx context.Context) ([]model.SwitchUser, error) {
-	text, err := r.show(ctx, r.spec.UsersCmd, notRefused)
+	text, err := r.show(ctx, r.spec.UsersCmd, hasTable)
 	if err != nil {
 		return nil, err
 	}

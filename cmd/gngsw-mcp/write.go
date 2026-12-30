@@ -555,9 +555,7 @@ func registerSaveConfig(s *mcp.Server, env EnvFunc) {
 		}
 		result, err := sw.SaveConfig(ctx, netgearswitch.Write{Force: in.Force, Backend: backend})
 		if err != nil {
-			if ctx.Err() != nil {
-				err = safety.CancelledWrite(err)
-			}
+			// If cancelled, err says whether a save was requested.
 			return jsonResult(writeResult(name, err))
 		}
 		return jsonResult(saveConfigOutcome{OK: result.Confirmed, Op: name, SaveConfigReport: fmtx.NewSaveConfigReport(result)})

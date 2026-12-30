@@ -180,8 +180,8 @@ func (e *HTTPSOffError) Error() string {
 
 func (e *HTTPSOffError) Unwrap() []error { return []error{e.Cause, e.Restore} }
 
-// enableHTTPSTimeout limits EnableHTTPS. A silent switch fails each command
-// after 20 s, and gngsw-mcp allows 75 s for two attempts.
+// enableHTTPSTimeout limits EnableHTTPS. It is checked between commands, so a
+// command that the switch does not answer can take it past the limit.
 const enableHTTPSTimeout = 30 * time.Second
 
 // EnableHTTPS turns m's HTTPS service on and checks that it is. It is what

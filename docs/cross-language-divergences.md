@@ -278,8 +278,8 @@ Each is a bug Python main still has; the file and line are at `2b56b7d`.
    line break in a VLAN name runs whatever follows it.
 6. **A refused read is an error** (`fastpath/reader.go` show): Python parses
    the refusal as an empty table, or as all-unknown values (`cli_read.py:62` to
-   `:130`, `:165`). MAC, LLDP, sensor, user and syslog tables may be empty, and
-   no capture shows what is printed then, so there only the refusals in
+   `:130`, `:165`). MAC, LLDP and syslog tables may be empty, and no capture
+   shows what is printed then, so there only the refusals in
    `rejectionRE` are errors.
 7. **Power-cycling PoE on an empty port succeeds** (`fastpath/writer.go`
    CyclePoE): Go uses the rule the SNMP and HTTP backends already use in both

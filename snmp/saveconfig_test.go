@@ -316,6 +316,8 @@ func TestSaveConfigUnreadableStatus(t *testing.T) {
 			s := script(t, bad)
 			if _, err := s.run("gsm7252ps", scriptTimeouts); !errors.Is(err, model.ErrSNMP) {
 				t.Errorf("before the request: error = %v, want ErrSNMP", err)
+			} else {
+				checkText(t, err, []string{"no save request was sent"}, []string{"WAS sent"})
 			}
 			if len(s.sets) != 0 {
 				t.Errorf("sent %v with an unreadable status", s.sets)
@@ -533,4 +535,15 @@ func TestSaveConfigWaitsForAnOldFailureToSettle(t *testing.T) {
 	if _, err := s.run("gsm7252ps", timeouts); !errors.As(err, &verr) || s.afterSet != 1 {
 		t.Errorf("without Settle: error %v after %d reads, want a failure after 1", err, s.afterSet)
 	}
+}
+
+func TestSaveConfigCancelledBeforeTheRequestSendsNothing(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	s := script(t, stC)
+	_, err := saveWriter(t, s, "gsm7252ps", nil, nil).SaveConfig(ctx, scriptTimeouts, false)
+	if !errors.Is(err, context.Canceled) || len(s.sets) != 0 {
+		t.Fatalf("error = %v after %d requests, want context.Canceled and none", err, len(s.sets))
+	}
+	checkText(t, err, []string{"no save request was sent"}, nil)
 }
