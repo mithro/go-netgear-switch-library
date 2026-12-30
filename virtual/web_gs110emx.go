@@ -32,6 +32,7 @@ package virtual
 
 import (
 	"fmt"
+	"html"
 	"strconv"
 	"strings"
 )
@@ -88,7 +89,7 @@ func RenderGS110EMXSysinfo(state *State, token string) string {
 	replacer := strings.NewReplacer(
 		"__GAMBIT__", token,
 		"__PRODUCT_NAME__", productName,
-		"__SWITCH_NAME__", state.Hostname,
+		"__SWITCH_NAME__", html.EscapeString(state.Hostname),
 		"__SERIAL__", state.Serial,
 		"__MAC__", formatGS110EMXMac(state.NsdpMac),
 		"__FIRMWARE__", state.Firmware,
@@ -192,7 +193,7 @@ func RenderGS110EMXPortSettings(state *State, token string) string {
 		}
 		row := strings.NewReplacer(
 			"__PORT__", strconv.Itoa(port),
-			"__DESC__", desc,
+			"__DESC__", html.EscapeString(desc),
 			"__LINK__", link,
 			"__MODE__", mode,
 			"__PHYSMODE__", physMode,

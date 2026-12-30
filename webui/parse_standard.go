@@ -83,12 +83,13 @@ var detectText = map[string]model.PoEDetect{
 }
 
 // cells mirrors Python parse._cells: every `<td>`'s inner HTML in rowHTML,
-// tags stripped and whitespace trimmed, in document order.
+// tags stripped, whitespace trimmed and entities decoded, in document order.
+// The GS110EMX sends a port named "Nicole's Room" as "Nicole&#39;s Room".
 func cells(rowHTML string) []string {
 	matches := tdRE.FindAllStringSubmatch(rowHTML, -1)
 	out := make([]string, len(matches))
 	for i, m := range matches {
-		out[i] = strings.TrimSpace(tagRE.ReplaceAllString(m[1], ""))
+		out[i] = unescapeHTML(strings.TrimSpace(tagRE.ReplaceAllString(m[1], "")))
 	}
 	return out
 }

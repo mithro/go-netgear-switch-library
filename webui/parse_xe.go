@@ -723,14 +723,10 @@ func xeStatusRows(section string) []xeStatusRow {
 			continue
 		}
 		c := cells(rowHTML)
-		unescaped := make([]string, len(c))
-		for i, v := range c {
-			unescaped[i] = unescapeHTML(v)
-		}
-		if len(unescaped) < 2 || unescaped[0] == "" {
+		if len(c) < 2 || c[0] == "" {
 			continue
 		}
-		out = append(out, xeStatusRow{Label: unescaped[0], Values: unescaped[1:]})
+		out = append(out, xeStatusRow{Label: c[0], Values: c[1:]})
 	}
 	return out
 }

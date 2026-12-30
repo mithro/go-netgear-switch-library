@@ -312,7 +312,7 @@ func namedInputValue(html, name string) (string, bool) {
 	if m == nil {
 		return "", false
 	}
-	return m[1], true
+	return unescapeHTML(m[1]), true
 }
 
 // dhcpSelectValueRE mirrors Python parse.parse_sysinfo's inline
