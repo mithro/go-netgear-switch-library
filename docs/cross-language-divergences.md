@@ -159,6 +159,8 @@ The crosslang test therefore uses the writers. Points 2 and 3 above hold here to
 Python main (`23af0e1`) still behaves the other way in each of these.
 
 1. **An unknown NSDP speed code** is a link of unknown speed. Python reports no link.
+2. **PoE detection status 6, `otherFault`,** is a fault over SNMP. Python reports it as
+   unknown.
 
 ## Slice 02 (SNMP read core + virtual substrate)
 
@@ -772,10 +774,7 @@ Some protocols of a real switch do disagree, and the fake keeps that: the
 configured and current members of VLAN 1 on the GSM7252PS, the sensors of its
 web page, and the CLI's PoE status, which lags behind by one read.
 
-Two faults that the test found are in both libraries and are not fixed here,
-because both must change together:
+A fault that the test found is in both libraries and is not fixed here:
 
-- `snmp.DetectMap` has no 6, `otherFault`, so SNMP reports such a port's PoE as
-  unknown where the CLI and the web pages report a fault.
 - The GS110EMX web reader returns the page's Port Description column as `Name`;
   NSDP returns the same text as `Description`.

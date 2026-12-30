@@ -1010,6 +1010,7 @@ var DetectMap = map[int64]model.PoEDetect{
 	2: model.PoEDetectSearching,
 	3: model.PoEDetectDelivering,
 	4: model.PoEDetectFault,
+	6: model.PoEDetectFault, // otherFault; 5 is test
 }
 
 // poeKey groups pethPsePortTable rows by their (group, port)
