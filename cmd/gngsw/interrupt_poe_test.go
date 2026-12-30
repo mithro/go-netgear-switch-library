@@ -203,7 +203,7 @@ func TestInterruptedSaveConfig(t *testing.T) {
 		}
 		_ = cmd.Wait()
 		if code := cmd.ProcessState.ExitCode(); code != safety.ExitError || !strings.Contains(said.String(), tt.stderr) ||
-			strings.Contains(said.String(), "setting back") || !strings.Contains(strings.ToUpper(stdout.String()), tt.stdout) {
+			strings.Contains(said.String(), "setting back") || strings.Contains(stdout.String(), "NOT CONFIRMED") || !strings.Contains(stdout.String(), tt.stdout) {
 			t.Errorf("ends %v: exit code %d, stdout %q, stderr %q", tt.ends, code, stdout.String(), said.String())
 		}
 	}

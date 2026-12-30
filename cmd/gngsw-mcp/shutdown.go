@@ -269,7 +269,7 @@ func (c *patientConn) Read(ctx context.Context) (jsonrpc.Message, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if n := len(c.calls) + c.unsent; n > 0 {
-		_, _ = fmt.Fprintf(c.t.stderr, "gngsw-mcp: the client hung up; %d call(s) went unanswered\n", n)
+		_, _ = fmt.Fprintf(c.t.stderr, "gngsw-mcp: the input ended or could not be read; %d call(s) went unanswered\n", n)
 	}
 	return msg, err
 }

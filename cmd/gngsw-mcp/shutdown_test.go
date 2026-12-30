@@ -646,3 +646,60 @@ func TestOldCancellationDoesNotShortenAWrite(t *testing.T) {
 		end()
 	}
 }
+
+// scriptedInput is a connection that reads the calls given and then ends.
+type scriptedInput struct {
+	mcp.Connection
+	calls []jsonrpc.Message
+}
+
+func (s *scriptedInput) Read(context.Context) (jsonrpc.Message, error) {
+	if len(s.calls) == 0 {
+		return nil, io.EOF
+	}
+	msg := s.calls[0]
+	s.calls = s.calls[1:]
+	return msg, nil
+}
+
+func (s *scriptedInput) Write(context.Context, jsonrpc.Message) error { return nil }
+
+func (s *scriptedInput) Connect(context.Context) (mcp.Connection, error) { return s, nil }
+
+// An answer that could not be written leaves its call unanswered.
+func TestUnansweredCallsIncludeAnswersThatCouldNotBeWritten(t *testing.T) {
+	ctx := context.Background()
+	input := &scriptedInput{}
+	var ids []jsonrpc.ID
+	for n := range 3 {
+		id, err := jsonrpc.MakeID(float64(n))
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, id)
+		input.calls = append(input.calls, &jsonrpc.Request{ID: id, Method: "tools/call"})
+	}
+	var broken atomic.Bool
+	var stderr strings.Builder
+	conn, err := (&patientTransport{Transport: brokenOutput{Transport: input, broken: &broken}, stderr: &stderr, ctx: ctx, hungUp: make(chan struct{})}).Connect(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range ids {
+		if _, err := conn.Read(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for n, id := range ids {
+		broken.Store(n > 0)
+		if err := conn.Write(ctx, &jsonrpc.Response{ID: id}); (err != nil) != (n > 0) {
+			t.Fatalf("answer %d: %v", n, err)
+		}
+	}
+	if _, err := conn.Read(ctx); !errors.Is(err, io.EOF) {
+		t.Errorf("Read = %v, want the end of the input", err)
+	}
+	if !strings.Contains(stderr.String(), "2 call(s) went unanswered") {
+		t.Errorf("stderr = %q, want 2 unanswered calls", stderr.String())
+	}
+}
