@@ -1,0 +1,358 @@
+package snmp
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"strconv"
+	"strings"
+	"testing"
+
+	"github.com/google/go-cmp/cmp"
+
+	"github.com/mithro/go-netgear-switch-library/model"
+)
+
+// everyPort is a PoE column that holds value on ports 1 to n.
+func everyPort(column string, n int, value int64) []Row {
+	rows := make([]Row, 0, n)
+	for port := 1; port <= n; port++ {
+		rows = append(rows, NewIntRow(fmt.Sprintf("%s.1.%d", column, port), value))
+	}
+	return rows
+}
+
+// readWalk reads the numbers of a capture in testdata. Texts are left out.
+func readWalk(t *testing.T, name string) []Row {
+	t.Helper()
+	data, err := os.ReadFile("testdata/" + name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rows []Row
+	for _, line := range strings.Split(strings.TrimSpace(string(data)), "\n") {
+		oid, value, _ := strings.Cut(line, " = ")
+		kind, text, _ := strings.Cut(value, ": ")
+		if kind == "STRING" {
+			continue
+		}
+		n, err := strconv.ParseInt(text, 10, 64)
+		if err != nil {
+			t.Fatalf("%s: %q: %v", name, line, err)
+		}
+		rows = append(rows, NewIntRow(strings.TrimPrefix(oid, "."), n))
+	}
+	return rows
+}
+
+// under returns the rows below base.
+func under(rows []Row, base string) []Row {
+	var out []Row
+	for _, r := range rows {
+		if strings.HasPrefix(r.OID, base+".") {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+// captureTables is what a switch answers to GetPoE: the priority and class of a
+// capture, and a state that fits them. On the FASTPATH switches the ports with a
+// class were the ones delivering power.
+func captureTables(t *testing.T, m *model.SwitchModel, name string) map[string][]Row {
+	t.Helper()
+	rows := readWalk(t, name)
+	tables := map[string][]Row{
+		PethPsePortAdmin:    everyPort(PethPsePortAdmin, m.PoEPortCount, 1),
+		PethPsePortDetect:   everyPort(PethPsePortDetect, m.PoEPortCount, 2),
+		PethPsePortPriority: under(rows, PethPsePortPriority),
+		PethPsePortClass:    under(rows, PethPsePortClass),
+	}
+	if HasVendorOids(m) {
+		vendor, err := GetVendorOids(m)
+		if err != nil {
+			t.Fatal(err)
+		}
+		tables[vendor.PoEPowerMw] = everyPort(vendor.PoEPowerMw, m.PoEPortCount, 0)
+		for _, r := range tables[PethPsePortClass] {
+			port, err := strconv.Atoi(r.OID[strings.LastIndex(r.OID, ".")+1:])
+			if err != nil {
+				t.Fatal(err)
+			}
+			tables[PethPsePortDetect][port-1].Value = int64(3)
+		}
+	}
+	return tables
+}
+
+func poeReader(t *testing.T, key string, tables map[string][]Row) (*Reader, *fakeReaderClient) {
+	t.Helper()
+	c := newFakeReaderClient(tables)
+	r, err := NewReader(c, mustModel(t, key))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return r, c
+}
+
+func TestGetPoEReadsPriorityAndClassOfEveryCapture(t *testing.T) {
+	for _, tc := range []struct {
+		key, file string
+		classes   map[model.PoEClass]int
+	}{
+		{"gsm7252ps", "gsm7252ps_poe.txt", map[model.PoEClass]int{"0": 5, "3": 2, "4": 23, "unknown": 18}},
+		{"gsm7228ps", "gsm7228ps_poe.txt", map[model.PoEClass]int{"0": 12, "3": 7, "4": 13, "unknown": 16}},
+		{"m4300-16x", "m4300_16x_poe.txt", map[model.PoEClass]int{"3": 1, "4": 2, "unknown": 13}},
+		{"gs728tpp", "gs728tpp_poe.txt", map[model.PoEClass]int{"0": 24}},
+	} {
+		t.Run(tc.key, func(t *testing.T) {
+			r, c := poeReader(t, tc.key, captureTables(t, mustModel(t, tc.key), tc.file))
+			poe, err := r.GetPoE(context.Background())
+			if err != nil {
+				t.Fatal(err)
+			}
+			classes := map[model.PoEClass]int{}
+			for _, p := range poe {
+				classes[*p.PdClass]++
+				if *p.Priority != model.PoEPriorityLow {
+					t.Errorf("port %d has priority %q, want low", p.Port, *p.Priority)
+				}
+				if (p.PowerMw == nil) != (tc.key == "gs728tpp") {
+					t.Errorf("port %d has power %v", p.Port, p.PowerMw)
+				}
+				if p.PowerMode != nil || p.LimitType != nil || p.PowerLimitMw != nil || p.MaxPowerMw != nil || p.DetectionType != nil {
+					t.Errorf("port %d has a value that SNMP does not carry: %+v", p.Port, p)
+				}
+			}
+			if diff := cmp.Diff(tc.classes, classes); diff != "" {
+				t.Errorf("classes (-want +got):\n%s", diff)
+			}
+			if len(poe) != r.model.PoEPortCount {
+				t.Errorf("%d ports, want %d", len(poe), r.model.PoEPortCount)
+			}
+			for _, oid := range c.walked {
+				if oid == PethPsePortTable {
+					t.Error("walked the whole table, which is very slow on a real switch")
+				}
+			}
+		})
+	}
+}
+
+func TestGetPoEKeepsAPriorityNoCaptureNames(t *testing.T) {
+	m := mustModel(t, "gsm7252ps")
+	tables := captureTables(t, m, "gsm7252ps_poe.txt")
+	tables[PethPsePortPriority][0].Value = int64(2)
+	r, _ := poeReader(t, m.Key, tables)
+	poe, err := r.GetPoE(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if *poe[0].Priority != "2" {
+		t.Errorf("priority = %q, want the switch's own number", *poe[0].Priority)
+	}
+}
+
+func TestGetPoERefusesAnIncompleteAnswer(t *testing.T) {
+	last := func(rows []Row) []Row { return rows[:len(rows)-1] }
+	for _, tc := range []struct {
+		name, key string
+		change    func(map[string][]Row)
+		want      string
+	}{
+		{"port missing", "gsm7252ps", func(tb map[string][]Row) {
+			tb[PethPsePortAdmin], tb[PethPsePortDetect] = last(tb[PethPsePortAdmin]), last(tb[PethPsePortDetect])
+		}, "did not list [48]"},
+		{"port twice", "gsm7252ps", func(tb map[string][]Row) {
+			tb[PethPsePortAdmin] = append(tb[PethPsePortAdmin], NewIntRow(PethPsePortAdmin+".2.5", 1))
+			tb[PethPsePortDetect] = append(tb[PethPsePortDetect], NewIntRow(PethPsePortDetect+".2.5", 2))
+		}, "port 5 occurs more than once"},
+		{"port too many", "gsm7252ps", func(tb map[string][]Row) {
+			tb[PethPsePortAdmin] = append(tb[PethPsePortAdmin], NewIntRow(PethPsePortAdmin+".1.49", 1))
+			tb[PethPsePortDetect] = append(tb[PethPsePortDetect], NewIntRow(PethPsePortDetect+".1.49", 2))
+		}, "also listed port 49"},
+		{"power missing", "gsm7252ps", func(tb map[string][]Row) {
+			power := "1.3.6.1.4.1.4526.10.15.1.1.1.2"
+			tb[power] = last(tb[power])
+		}, "port 48 has no row in the vendor power column"},
+		{"priority missing", "gsm7252ps", func(tb map[string][]Row) {
+			tb[PethPsePortPriority] = last(tb[PethPsePortPriority])
+		}, "port 48 missing priority"},
+		{"priority twice", "gsm7252ps", func(tb map[string][]Row) {
+			tb[PethPsePortPriority] = append(tb[PethPsePortPriority], NewIntRow(PethPsePortPriority+".2.5", 4))
+		}, "a second row for PoE port 5"},
+		{"class not a number", "gsm7252ps", func(tb map[string][]Row) {
+			tb[PethPsePortClass][0].Value = "x"
+		}, "non-integer PoE value"},
+		{"class missing", "gs728tpp", func(tb map[string][]Row) {
+			tb[PethPsePortClass] = last(tb[PethPsePortClass])
+		}, "port 24 missing class"},
+		{"class unknown", "gs728tpp", func(tb map[string][]Row) {
+			tb[PethPsePortClass][0].Value = int64(6)
+		}, "class code 6, outside 1-5"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := mustModel(t, tc.key)
+			tables := captureTables(t, m, tc.key+"_poe.txt")
+			tc.change(tables)
+			r, _ := poeReader(t, tc.key, tables)
+			_, err := r.GetPoE(context.Background())
+			if !errors.Is(err, model.ErrSNMP) || !strings.Contains(err.Error(), tc.want) {
+				t.Errorf("error = %v, want ErrSNMP with %q", err, tc.want)
+			}
+		})
+	}
+}
+
+func TestGetPoEAllowsAPortThatIsOffToLackAPower(t *testing.T) {
+	tables := captureTables(t, mustModel(t, "gsm7252ps"), "gsm7252ps_poe.txt")
+	power := "1.3.6.1.4.1.4526.10.15.1.1.1.2"
+	tables[power] = tables[power][:47]
+	tables[PethPsePortAdmin][47].Value = int64(2)
+	r, _ := poeReader(t, "gsm7252ps", tables)
+	poe, err := r.GetPoE(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if poe[47].PowerMw != nil {
+		t.Errorf("power = %d, want nil", *poe[47].PowerMw)
+	}
+}
+
+// stoppingClient answers a port as delivering in the first reading only.
+type stoppingClient struct {
+	*fakeReaderClient
+	stops bool
+	reads int
+}
+
+func (c *stoppingClient) Walk(ctx context.Context, base string) ([]Row, error) {
+	if base == PethPsePortDetect {
+		c.reads++
+		if c.reads > 1 && c.stops {
+			c.tables[PethPsePortDetect][0].Value = int64(2)
+		}
+	}
+	return c.fakeReaderClient.Walk(ctx, base)
+}
+
+func TestGetPoEReadsAgainWhenADeliveringPortHasNoClass(t *testing.T) {
+	for _, stops := range []bool{true, false} {
+		m := mustModel(t, "gsm7252ps")
+		tables := captureTables(t, m, "gsm7252ps_poe.txt")
+		tables[PethPsePortClass] = tables[PethPsePortClass][1:] // port 1
+		c := &stoppingClient{fakeReaderClient: newFakeReaderClient(tables), stops: stops}
+		r, err := NewReader(c, m)
+		if err != nil {
+			t.Fatal(err)
+		}
+		poe, err := r.GetPoE(context.Background())
+		if c.reads != 2 {
+			t.Errorf("stops=%v: %d readings, want 2", stops, c.reads)
+		}
+		if stops && (err != nil || *poe[0].PdClass != model.PoEClassUnknown) {
+			t.Errorf("a port that stopped delivering: %v, %v", poe, err)
+		}
+		if !stops && !errors.Is(err, model.ErrSNMP) {
+			t.Errorf("a class that stays missing: error = %v, want ErrSNMP", err)
+		}
+	}
+}
+
+// A write checks itself without the two columns it does not change. On a
+// GS728TPP they take as long as the ones it needs.
+func TestAWriteDoesNotReadPriorityOrClass(t *testing.T) {
+	r, c := poeReader(t, "gs728tpp", captureTables(t, mustModel(t, "gs728tpp"), "gs728tpp_poe.txt"))
+	if _, err := r.poeState(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if diff := cmp.Diff([]string{PethPsePortAdmin, PethPsePortDetect}, c.walked); diff != "" {
+		t.Errorf("walks (-want +got):\n%s", diff)
+	}
+}
+
+func TestGetPoEBudgetOfEveryCapture(t *testing.T) {
+	on := model.PoESupplyOn
+	budget := func(nominal *int, consumed, threshold int, confirmed bool) []model.PoEBudget {
+		return []model.PoEBudget{{Group: 1, NominalMw: nominal, ConsumedMw: &consumed, OperStatus: &on,
+			ThresholdPercent: &threshold, PowerUnitConfirmed: confirmed}}
+	}
+	for _, tc := range []struct {
+		key, file string
+		want      []model.PoEBudget
+	}{
+		{"gsm7252ps", "gsm7252ps_poe.txt", budget(model.Ptr(384000), 150700, 90, true)},
+		{"gsm7252ps", "gsm7252ps_s2_main_pse.txt", budget(model.Ptr(384000), 37600, 90, true)},
+		{"gsm7228ps", "gsm7228ps_poe.txt", budget(nil, 128300, 95, true)},
+		{"m4300-16x", "m4300_16x_poe.txt", budget(model.Ptr(199000), 14000, 90, true)},
+		{"gs728tpp", "gs728tpp_poe.txt", budget(model.Ptr(384000), 10000, 95, false)},
+	} {
+		t.Run(tc.file, func(t *testing.T) {
+			r, c := poeReader(t, tc.key, map[string][]Row{PethMainPseTable: under(readWalk(t, tc.file), PethMainPseTable)})
+			got, err := r.GetPoEBudget(context.Background())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if diff := cmp.Diff(tc.want, got); diff != "" {
+				t.Errorf("(-want +got):\n%s", diff)
+			}
+			if diff := cmp.Diff([]string{PethMainPseTable}, c.walked); diff != "" {
+				t.Errorf("walks (-want +got):\n%s", diff)
+			}
+		})
+	}
+}
+
+func TestParsePoEBudgetRefusesWhatItCannotMean(t *testing.T) {
+	row := func(column string, group int, v int64) Row { return NewIntRow(fmt.Sprintf("%s.%d", column, group), v) }
+	good := []Row{row(PethMainPsePower, 1, 384000), row(PethMainPseOperStatus, 1, 1),
+		row(PethMainPseConsumption, 1, 100), row(PethMainPseThreshold, 1, 90)}
+	with := func(i int, v int64) []Row {
+		out := append([]Row(nil), good...)
+		out[i].Value = v
+		return out
+	}
+	for name, rows := range map[string][]Row{
+		"nothing":                nil,
+		"no consumption":         append(append([]Row(nil), good[:2]...), good[3]),
+		"a group with threshold": append(append([]Row(nil), good...), row(PethMainPseThreshold, 2, 90)),
+		"status 4":               with(1, 4),
+		"negative nominal":       with(0, -1),
+		"negative consumption":   with(2, -1),
+		"threshold 0":            with(3, 0),
+		"threshold 100":          with(3, 100),
+		"a text":                 append(append([]Row(nil), good[1:]...), NewStrRow(PethMainPsePower+".1", "384 W")),
+	} {
+		if got, err := ParsePoEBudget(rows, model.SNMPPoEBudget{UnitMw: 1}); !errors.Is(err, model.ErrSNMP) {
+			t.Errorf("%s: %+v, %v; want ErrSNMP", name, got, err)
+		}
+	}
+	// 0 is 0 unless the model is known to mean something else by it.
+	got, err := ParsePoEBudget(with(0, 0), model.SNMPPoEBudget{UnitMw: 1})
+	if err != nil || got[0].NominalMw == nil || *got[0].NominalMw != 0 {
+		t.Errorf("nominal 0: %+v, %v", got, err)
+	}
+}
+
+func TestGetPoEBudgetRefusesBeforeAnyWalk(t *testing.T) {
+	unmeasured := *mustModel(t, "gsm7252ps")
+	unmeasured.SNMPPoEBudget = nil
+	for want, m := range map[string]*model.SwitchModel{
+		"has no PoE":      mustModel(t, "m4300-24x"),
+		"is not measured": &unmeasured,
+	} {
+		c := newFakeReaderClient(nil)
+		r, err := NewReader(c, m)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = r.GetPoEBudget(context.Background())
+		if !errors.Is(err, model.ErrUnsupportedCapability) || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: error = %v, want %q", m.Key, err, want)
+		}
+		if len(c.walked) != 0 {
+			t.Errorf("%s: walked %v", m.Key, c.walked)
+		}
+	}
+}

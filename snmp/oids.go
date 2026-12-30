@@ -167,6 +167,26 @@ const (
 	// PethPsePortDetect is pethPsePortDetectionStatus. See [DetectMap] for its
 	// values.
 	PethPsePortDetect = PethPsePortTable + ".6"
+	// PethPsePortPriority is pethPsePortPowerPriority. Switches number the
+	// priorities differently.
+	PethPsePortPriority = PethPsePortTable + ".7"
+	// PethPsePortClass is pethPsePortPowerClassifications: 1 is class 0, and 5 is
+	// class 4.
+	PethPsePortClass = PethPsePortTable + ".10"
+
+	// PethMainPseTable is pethMainPseTable of RFC 3621 with its entry number.
+	// Below it come the column and the PSE group.
+	PethMainPseTable = "1.3.6.1.2.1.105.1.3.1.1"
+	// PethMainPsePower is pethMainPsePower, the power available. The unit differs
+	// between models; see [model.SNMPPoEBudget].
+	PethMainPsePower = PethMainPseTable + ".2"
+	// PethMainPseOperStatus is pethMainPseOperStatus: 1 on, 2 off, 3 faulty.
+	PethMainPseOperStatus = PethMainPseTable + ".3"
+	// PethMainPseConsumption is pethMainPseConsumptionPower, in the same unit as
+	// [PethMainPsePower].
+	PethMainPseConsumption = PethMainPseTable + ".4"
+	// PethMainPseThreshold is pethMainPseUsageThreshold, in percent.
+	PethMainPseThreshold = PethMainPseTable + ".5"
 
 	// IPAdEntAddr is ipAdEntAddr, the switch's IP addresses (RFC 1213).
 	IPAdEntAddr = "1.3.6.1.2.1.4.20.1.1"
@@ -353,7 +373,7 @@ func UnimplementedRoots(m *model.SwitchModel) []string {
 	if m.PoEPortCount > 0 {
 		return []string{}
 	}
-	roots := []string{PethPsePortTable}
+	roots := []string{PethPsePortTable, PethMainPseTable}
 	if HasVendorOids(m) {
 		roots = append(roots, vendorOidsFor(m.SNMPVendorBase).PoEPowerMw)
 	}

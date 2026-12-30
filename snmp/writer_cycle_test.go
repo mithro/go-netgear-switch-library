@@ -252,9 +252,9 @@ func TestClearPoEFaultRecoversDetect(t *testing.T) {
 	if err := w.ClearPoEFault(context.Background(), 5, timeouts, true); err != nil {
 		t.Fatalf("ClearPoEFault: %v", err)
 	}
-	statuses, err := w.reader.GetPoE(context.Background())
+	statuses, err := w.reader.poeState(context.Background())
 	if err != nil {
-		t.Fatalf("GetPoE: %v", err)
+		t.Fatalf("poeState: %v", err)
 	}
 	var detect model.PoEDetect
 	for _, s := range statuses {

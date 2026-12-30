@@ -1023,9 +1023,9 @@ type poeKey struct{ group, port int }
 // wrapping [model.ErrSNMP].
 //
 // powerMw is a walk of the vendor power column (PoEPowerMw of [VendorOids]),
-// matched by the last component of its OID. Rows there that are not numbers are
-// ignored. PowerMw is nil, not 0, for a port with no reading, which is every
-// port of a model with no vendor subtree.
+// matched by the last component of its OID. A row there that is not a number is
+// an error too. PowerMw is nil, not 0, for a port with no reading, which is every
+// port of a model with no vendor subtree. The configuration fields are nil.
 func ParsePoe(status, powerMw []Row) ([]model.PoEStatus, error) {
 	prefix := PethPsePortTable + "."
 	cols := make(map[poeKey]map[int]int64)
@@ -1064,27 +1064,15 @@ func ParsePoe(status, powerMw []Row) ([]model.PoEStatus, error) {
 		cols[key][column] = value
 	}
 
-	// Vendor mW keyed by the FINAL suffix component only; non-int
-	// component or value is silently skipped, never an error. The value
-	// accepts int64 OR a numeric string via parseSensorReading (shared
-	// with ParseBoxSensors below): Python's int(row.value) coerces either
-	// transparently, and the vendor mW column has been observed on real
-	// hardware as a STRING-typed Gauge32 reading (Python's own test
-	// constructs it as SnmpRow(oid, "12800", "Gauge32")) -- the same
-	// vendor-subtree risk that forced the dual-type handling in
-	// ParseBoxSensors applies here too.
+	// The power may arrive as a number or as text; see parseSensorReading.
 	mw := make(map[int]int64)
 	for _, row := range powerMw {
-		parts := strings.Split(row.OID, ".")
-		idx, err := strconv.Atoi(parts[len(parts)-1])
-		if err != nil {
-			continue
-		}
+		port, err := strconv.Atoi(row.OID[strings.LastIndex(row.OID, ".")+1:])
 		v, ok := parseSensorReading(row.Value)
-		if !ok {
-			continue
+		if err != nil || !ok {
+			return nil, errOID(row.OID, "non-integer PoE power %s", formatValue(row.Value))
 		}
-		mw[idx] = v
+		mw[port] = v
 	}
 
 	keys := make([]poeKey, 0, len(cols))

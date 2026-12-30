@@ -46,8 +46,8 @@
 //   - VLANs and PVIDs: Q-BRIDGE-MIB
 //   - MAC table: Q-BRIDGE-MIB, mapped to interfaces through BRIDGE-MIB
 //   - LLDP neighbours: LLDP-MIB
-//   - PoE: POWER-ETHERNET-MIB (RFC 3621); the delivered power is a vendor
-//     column
+//   - PoE and its power budget: POWER-ETHERNET-MIB (RFC 3621); the delivered
+//     power of a port is a vendor column
 //   - management address: the RFC 1213 address and route tables, with the RFC
 //     4293 address table as a fallback for the M4300-16X
 //   - host name: sysName
@@ -70,7 +70,7 @@
 //
 //   - every model: GetUsers, GetServices, SetPortSpeed, SetFlowControl,
 //     AddSyslogCollector
-//   - models without PoE ports: GetPoE and the PoE writes
+//   - models without PoE ports: GetPoE, GetPoEBudget and the PoE writes
 //   - gs728tpp: the vendor operations listed above, and CreateVlan, because its
 //     agent refuses to create a VLAN row
 //   - every model except gsm7252ps and gsm7228ps: GetEventLog, SaveConfig

@@ -49,6 +49,12 @@ func TestOIDConstants(t *testing.T) {
 		{"PethPsePortTable", snmp.PethPsePortTable, "1.3.6.1.2.1.105.1.1.1"},
 		{"PethPsePortAdmin", snmp.PethPsePortAdmin, "1.3.6.1.2.1.105.1.1.1.3"},
 		{"PethPsePortDetect", snmp.PethPsePortDetect, "1.3.6.1.2.1.105.1.1.1.6"},
+		{"PethPsePortPriority", snmp.PethPsePortPriority, "1.3.6.1.2.1.105.1.1.1.7"},
+		{"PethPsePortClass", snmp.PethPsePortClass, "1.3.6.1.2.1.105.1.1.1.10"},
+		{"PethMainPsePower", snmp.PethMainPsePower, "1.3.6.1.2.1.105.1.3.1.1.2"},
+		{"PethMainPseOperStatus", snmp.PethMainPseOperStatus, "1.3.6.1.2.1.105.1.3.1.1.3"},
+		{"PethMainPseConsumption", snmp.PethMainPseConsumption, "1.3.6.1.2.1.105.1.3.1.1.4"},
+		{"PethMainPseThreshold", snmp.PethMainPseThreshold, "1.3.6.1.2.1.105.1.3.1.1.5"},
 		{"IPAdEntAddr", snmp.IPAdEntAddr, "1.3.6.1.2.1.4.20.1.1"},
 		{"IPAdEntIfIndex", snmp.IPAdEntIfIndex, "1.3.6.1.2.1.4.20.1.2"},
 		{"IPAdEntNetmask", snmp.IPAdEntNetmask, "1.3.6.1.2.1.4.20.1.3"},
@@ -235,7 +241,7 @@ func TestUnimplementedRoots(t *testing.T) {
 			t.Fatalf("GetModel(m4300-24x) error: %v", err)
 		}
 		got := snmp.UnimplementedRoots(m)
-		want := []string{snmp.PethPsePortTable, "1.3.6.1.4.1.4526.10.15.1.1.1.2"}
+		want := []string{snmp.PethPsePortTable, snmp.PethMainPseTable, "1.3.6.1.4.1.4526.10.15.1.1.1.2"}
 		if len(got) != len(want) {
 			t.Fatalf("UnimplementedRoots(m4300-24x) = %v, want %v", got, want)
 		}
@@ -253,7 +259,7 @@ func TestUnimplementedRoots(t *testing.T) {
 			t.Fatalf("GetModel(gs110emx) error: %v", err)
 		}
 		got := snmp.UnimplementedRoots(m)
-		want := []string{snmp.PethPsePortTable}
+		want := []string{snmp.PethPsePortTable, snmp.PethMainPseTable}
 		if len(got) != len(want) {
 			t.Fatalf("UnimplementedRoots(gs110emx) = %v, want %v", got, want)
 		}
