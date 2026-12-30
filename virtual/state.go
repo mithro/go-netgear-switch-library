@@ -211,11 +211,12 @@ type VlanSim struct {
 // property there; a method here since Go has no property syntax).
 func (v *VlanSim) Configured() map[int]bool {
 	out := make(map[int]bool, len(v.Member)+len(v.ConfiguredOnly))
-	for p := range v.Member {
-		out[p] = true
-	}
-	for p := range v.ConfiguredOnly {
-		out[p] = true
+	for _, set := range []map[int]bool{v.Member, v.ConfiguredOnly} {
+		for p, in := range set {
+			if in {
+				out[p] = true
+			}
+		}
 	}
 	return out
 }

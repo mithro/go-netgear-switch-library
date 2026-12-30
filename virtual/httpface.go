@@ -1808,8 +1808,9 @@ func (f *HTTPFace) renderStats() string {
 }
 
 // standardPoEDetectText is the page's word for a PoeSim.Detect code, which is
-// pethPsePortDetectionStatus: 1 disabled, 2 searching, 3 delivering, 4 fault.
-var standardPoEDetectText = map[int]string{1: "Disabled", 2: "Searching", 3: "Delivering", 4: "Fault"}
+// pethPsePortDetectionStatus: 1 disabled, 2 searching, 3 delivering, 4 fault, 6
+// other fault. That the page has one word for both faults is an assumption.
+var standardPoEDetectText = map[int]string{1: "Disabled", 2: "Searching", 3: "Delivering", 4: "Fault", 6: "Fault"}
 
 func (f *HTTPFace) renderPoEStatus() string {
 	var b strings.Builder
