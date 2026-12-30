@@ -354,6 +354,9 @@ func (s *State) applySwitchportMembership(port int) {
 //
 // Only physical ports follow the write. The LAGs stay in the VLANs they were
 // captured in, as their modes were not read.
+//
+// Taking a VLAN from a trunk whose native VLAN it is leaves the port a member,
+// by the measured native-VLAN rule. The answer to such a write was not measured.
 func (s *State) reconcileQbridgeMembership(vid int, incoming map[int]bool) {
 	for _, port := range xePhysicalPorts(s) {
 		s.switchportDefaults(port)
@@ -367,10 +370,14 @@ func (s *State) reconcileQbridgeMembership(vid int, incoming map[int]bool) {
 			}
 			s.SwitchportAllowedVlans[port] = vlanBitmapBytes(allowed)
 		case snmp.SwitchportModeGeneral:
-			// The egress write auto-UNTAGS on this firmware (col7 gained
-			// the VLAN) -- the same class of side effect the S3300 shows.
+			// The egress write auto-UNTAGS a port it adds on this firmware
+			// (col7 gained the VLAN) -- the same class of side effect the
+			// S3300 shows. ASSUMED: a port that is already a tagged member
+			// stays tagged, as on the S3300.
 			if incoming[port] {
-				s.SwitchportGeneralUntagged[port][vid] = true
+				if !s.SwitchportGeneralTagged[port][vid] {
+					s.SwitchportGeneralUntagged[port][vid] = true
+				}
 			} else {
 				delete(s.SwitchportGeneralUntagged[port], vid)
 				delete(s.SwitchportGeneralTagged[port], vid)

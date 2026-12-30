@@ -379,6 +379,23 @@ func TestSwitchportEndToEndQBridgeEgressAcceptedWithoutAccessPorts(t *testing.T)
 		t.Errorf("undoing the write left %v, want %v", after, before)
 	}
 
+	// A port that is already a tagged member stays tagged.
+	const tagged = 2
+	st.LockState()
+	st.SwitchportGeneralTagged[tagged][other] = true
+	st.applySwitchportMembership(tagged)
+	st.UnlockState()
+	before, _ = read()
+	if v := before[other]; !slices.Contains(v.TaggedPorts, tagged) {
+		t.Fatalf("VLAN %d is %+v; want port %d tagged", other, v, tagged)
+	}
+	if err := set(other, before[other].MemberPorts); err != nil {
+		t.Fatal(err)
+	}
+	if after, _ := read(); !reflect.DeepEqual(after, before) {
+		t.Errorf("writing back a list with a tagged port left %v, want %v", after, before)
+	}
+
 	st.LockState()
 	defer st.UnlockState()
 	want := SeedM4300_16X()
