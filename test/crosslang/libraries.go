@@ -148,6 +148,11 @@ func (s pythonSession) RunWriteMemory(_ context.Context, command string, prestuf
 	return s.call("run_write_memory", map[string]any{"prestuff": prestuff}, command)
 }
 
+func (s pythonSession) RunReload(_ context.Context, command string) error {
+	_, err := s.call("run_reload", map[string]any{}, command)
+	return err
+}
+
 func (pythonSession) Close() error { return nil }
 
 // goError names a Go error as the Python library names the same one.

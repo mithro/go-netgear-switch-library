@@ -38,6 +38,8 @@ from netgear_switch.virtual.faces.http import VirtualHttpFace  # noqa: E402
 from netgear_switch.virtual.faces.mibview import StateMibView  # noqa: E402
 from netgear_switch.virtual.faces.nsdp import VirtualNsdpFace  # noqa: E402
 from netgear_switch.virtual.faces.snmp import VirtualSnmpFace  # noqa: E402
+from netgear_switch.virtual.faces.ssh import VirtualSshFace  # noqa: E402
+from netgear_switch.virtual.faces.telnet import VirtualTelnetFace  # noqa: E402
 from netgear_switch.virtual.server import VirtualSwitch  # noqa: E402
 from netgear_switch.virtual.state import (  # noqa: E402
     PortSim,
@@ -133,6 +135,20 @@ def start(req: dict[str, Any]) -> dict[str, Any]:
         face = VirtualHttpFace(
             state, http_spec(model), host=host, password=req["password"], port=req["port"]
         )
+    elif req.get("listen"):  # the CLI on a socket, for the reload dialogue
+        listener = VirtualSshFace if backend is Backend.SSH else VirtualTelnetFace
+        state.mark_saved()
+        if req["unsaved"]:
+            state.hostname = "unsaved"
+        assert state.unsaved_changes == req["unsaved"]
+        face = listener(
+            state,
+            cli_spec(model),
+            username="admin",
+            password=req["password"],
+            host=host,
+            port=req["port"],
+        )
     fake = Fake(model, state, face)
     fake.seed = copy.deepcopy(state)
     fake.view = view
@@ -193,11 +209,14 @@ def connection(req: dict[str, Any], model: Any) -> Any:
     from netgear_switch.transport.cli.telnet import TelnetCliTransport
 
     host, spec = req["host"], cli_spec(model)
+    limit = {"timeout": req["cli_timeout"]} if "cli_timeout" in req else {}
     if host not in CONNECTIONS:
         CONNECTIONS[host] = (
-            SshCliTransport(host, "admin", req["password"], spec)
+            SshCliTransport(host, "admin", req["password"], spec, **limit)
             if req["backend"] == "ssh"
-            else TelnetCliTransport(host, "admin", req["password"], spec, port=spec.telnet_port)
+            else TelnetCliTransport(
+                host, "admin", req["password"], spec, port=spec.telnet_port, **limit
+            )
         )
     return Kept(CONNECTIONS[host])
 
@@ -232,6 +251,12 @@ def build_switch(req: dict[str, Any], cleanup: list[Any]) -> SyncSwitch:
     return sw
 
 
+def run_op(sw: SyncSwitch, req: dict[str, Any], op: str, args: dict[str, Any]) -> Any:
+    if op == "reboot":  # the facade has none, only its writers do
+        return sw._writer_for(Backend(req["backend"])).reboot(force=True)
+    return getattr(sw, op)(**args)
+
+
 def lib(req: dict[str, Any]) -> dict[str, Any]:
     """Run one facade operation and report its value or the class it raised."""
     op, args = req["op"], dict(req.get("args") or {})
@@ -244,7 +269,7 @@ def lib(req: dict[str, Any]) -> dict[str, Any]:
         args["timeouts"] = PoeCycleTimeouts(**req["timeouts"])
     cleanup: list[Any] = []
     try:
-        value = getattr(build_switch(req, cleanup), op)(**args)
+        value = run_op(build_switch(req, cleanup), req, op, args)
     except Exception as exc:  # noqa: BLE001 -- the error is the result
         hangup(req)
         return {"class": type(exc).__name__, "text": str(exc)}
