@@ -130,6 +130,8 @@ func (r *Reader) GetPorts(ctx context.Context) ([]model.PortStatus, error) {
 //
 // RxPackets and TxPackets count unicast packets only. A counter the switch does
 // not show is nil. If a command fails, the counters already read are discarded.
+// The switch does not say which port its counters belong to, so an answer that
+// belongs to another port cannot be noticed.
 func (r *Reader) GetStats(ctx context.Context) ([]model.PortStats, error) {
 	ports, err := r.GetPorts(ctx)
 	if err != nil {
@@ -150,7 +152,8 @@ func (r *Reader) GetStats(ctx context.Context) ([]model.PortStats, error) {
 
 // GetVLANs returns all VLANs with their names and member ports. It sends one
 // command to list the VLANs and one more for each. Membership is the current
-// state, and only physical ports are listed, not link aggregation groups.
+// state, and only physical ports are listed, not link aggregation groups. It
+// fails if the switch answers with another VLAN than the one asked for.
 func (r *Reader) GetVLANs(ctx context.Context) ([]model.VLANInfo, error) {
 	vlans, _, err := r.readVLANs(ctx)
 	return vlans, err
@@ -172,18 +175,20 @@ func (r *Reader) GetVLAN(ctx context.Context, vlan int) (*model.VLANInfo, error)
 			return nil, err
 		}
 		info := parseVLANDetail(detail, &row.name)
-		if info.VlanID != vlan {
-			return nil, errCliCommand("asked for VLAN %d, but the switch showed VLAN %d", vlan, info.VlanID)
-		}
 		return &info, nil
 	}
 	return nil, nil
 }
 
+// showVLAN returns the page of vlan, and an error if the switch shows another one.
 func (r *Reader) showVLAN(ctx context.Context, vlan int) (string, error) {
-	return r.show(ctx, r.spec.VlanDetail(vlan), func(text string) bool {
+	text, err := r.show(ctx, r.spec.VlanDetail(vlan), func(text string) bool {
 		return vlanHeaderRE.MatchString(text) && hasTable(text)
 	})
+	if err != nil {
+		return "", err
+	}
+	return text, checkVLANPage(text, vlan)
 }
 
 // vlanOutput is the switch's own text behind a VLAN table. The parsers skip what

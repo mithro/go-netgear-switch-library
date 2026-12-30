@@ -259,20 +259,24 @@ func TestReaderGetStatsGSM7228PSUplinkIface(t *testing.T) {
 // OVERRIDING the detail page's own name.
 // ---------------------------------------------------------------------
 
+// asPageOf returns a captured page with the VLAN number of command.
+func asPageOf(page, command string) string {
+	return vlanHeaderRE.ReplaceAllString(page, "VLAN ID: "+command[strings.LastIndex(command, " ")+1:])
+}
+
 func TestReaderGetVLANs(t *testing.T) {
 	m := mustGetModel(t, "gsm7252ps")
 	briefText := readCLIFixture(t, "gsm7252ps_show_vlan_brief.txt")
 	// Only one real per-VLAN detail capture exists for gsm7252ps (VLAN 90);
-	// reused as the canned response for every "show vlan <id>" command --
-	// see the file-level doc comment for why that's still a real fixture,
-	// not hand-crafted text.
+	// reused for every "show vlan <id>" command, with the number that was
+	// asked for.
 	detailText := readCLIFixture(t, "gsm7252ps_show_vlan_90.txt")
 	session := &fakeCliSession{
 		respond: func(command string) (string, error) {
 			if command == "show vlan brief" {
 				return briefText, nil
 			}
-			return detailText, nil
+			return asPageOf(detailText, command), nil
 		},
 	}
 	r := mustNewReader(t, session, m)
@@ -291,7 +295,7 @@ func TestReaderGetVLANs(t *testing.T) {
 	for _, row := range brief {
 		wantCmds = append(wantCmds, r.spec.VlanDetail(row.vlan))
 		name := row.name
-		want = append(want, parseVLANDetail(detailText, &name))
+		want = append(want, parseVLANDetail(asPageOf(detailText, r.spec.VlanDetail(row.vlan)), &name))
 	}
 
 	if !reflect.DeepEqual(got, want) {
@@ -315,7 +319,7 @@ func TestReaderGetVLANsM4300Rename(t *testing.T) {
 			if command == "show vlan" {
 				return briefText, nil
 			}
-			return detailText, nil
+			return asPageOf(detailText, command), nil
 		},
 	}
 	r := mustNewReader(t, session, m)
@@ -333,7 +337,7 @@ func TestReaderGetVLANsM4300Rename(t *testing.T) {
 	for _, row := range brief {
 		wantCmds = append(wantCmds, r.spec.VlanDetail(row.vlan))
 		name := row.name
-		want = append(want, parseVLANDetail(detailText, &name))
+		want = append(want, parseVLANDetail(asPageOf(detailText, r.spec.VlanDetail(row.vlan)), &name))
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("GetVLANs() = %+v, want %+v", got, want)

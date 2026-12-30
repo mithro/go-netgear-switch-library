@@ -598,7 +598,7 @@ func (w *Writer) described(ctx context.Context, port int) (*string, error) {
 	if err != nil {
 		return nil, err
 	}
-	return parsePortDescription(text)
+	return parsePortDescription(text, w.spec.Iface(port))
 }
 
 // strPtrEqual reports whether a and b are both nil, or both non-nil with

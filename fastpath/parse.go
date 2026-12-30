@@ -31,6 +31,7 @@
 package fastpath
 
 import (
+	"cmp"
 	"fmt"
 	"regexp"
 	"slices"
@@ -566,12 +567,17 @@ func parsePortStatus(text string) []model.PortStatus {
 //
 // Returns nil for an unset description (the label is present with an empty
 // value, exactly as above) so it matches what every other backend reports
-// for an absent label, rather than a pointer to "". This command exists
+// for an absent label, rather than a pointer to "". Unlike Python it refuses a
+// page of another port than iface, or one that names none. This command exists
 // because "show port all" carries NO description column -- which is why
 // parsePortStatus honestly reports Description=nil and why a CLI
 // description write has to verify itself through here instead.
-func parsePortDescription(text string) (*string, error) {
-	value, ok := labelledValues(text)["Description"]
+func parsePortDescription(text, iface string) (*string, error) {
+	fields := labelledValues(text)
+	if shown := fields["Interface"]; shown != iface {
+		return nil, errCliCommand("asked for the description of port %s, but the switch showed port %q", iface, shown)
+	}
+	value, ok := fields["Description"]
 	if !ok {
 		return nil, errCliCommand("show port description: no 'Description' field in the output")
 	}
@@ -732,18 +738,13 @@ func checkVLANCount(brief string) error {
 	return nil
 }
 
-// taggedInVLAN returns whether a port is tagged on the page of "show vlan <vlan>",
-// now or as configured. Unlike parseVLANDetail, which skips what it does not
-// understand, it returns an error for anything but the captured format. Python has
-// no counterpart.
-//
-// iface is the port's full name, because in a stack 2/0/1 is another port than
-// 1/0/1. ASSUMED: that a stack lists its ports so; none was captured.
-func taggedInVLAN(text string, vlan int, iface string) (bool, error) {
-	lines := splitLines(text)
+// checkVLANPage returns an error unless text is the page of vlan and of no other,
+// as "show vlan <vlan>" prints it. An answer to an earlier command would otherwise
+// pass for this one. Python has no counterpart.
+func checkVLANPage(text string, vlan int) error {
 	var ids []string
 	names := 0
-	for _, line := range lines {
+	for _, line := range splitLines(text) {
 		// A name can hold "VLAN ID: 7" itself, so its line is only counted.
 		if strings.HasPrefix(line, "VLAN Name:") {
 			names++
@@ -753,9 +754,27 @@ func taggedInVLAN(text string, vlan int, iface string) (bool, error) {
 			ids = append(ids, m[1])
 		}
 	}
-	if names != 1 || len(ids) != 1 || ids[0] != strconv.Itoa(vlan) {
-		return false, errCliCommand("the answer for VLAN %d is not the page of that VLAN", vlan)
+	if len(ids) == 1 && ids[0] == strconv.Itoa(vlan) {
+		if names == 1 {
+			return nil
+		}
+		return errCliCommand("the page of VLAN %d has %d name lines, not 1", vlan, names)
 	}
+	return errCliCommand("asked for VLAN %d, but the switch showed VLAN %s", vlan, cmp.Or(strings.Join(ids, " and "), "none"))
+}
+
+// taggedInVLAN returns whether a port is tagged on the page of "show vlan <vlan>",
+// now or as configured. Unlike parseVLANDetail, which skips what it does not
+// understand, it returns an error for anything but the captured format. Python has
+// no counterpart.
+//
+// iface is the port's full name, because in a stack 2/0/1 is another port than
+// 1/0/1. ASSUMED: that a stack lists its ports so; none was captured.
+func taggedInVLAN(text string, vlan int, iface string) (bool, error) {
+	if err := checkVLANPage(text, vlan); err != nil {
+		return false, err
+	}
+	lines := splitLines(text)
 	// All lines count: iterTableRows would stop at a blank one.
 	var found [][]string
 	if ruler, ok := findAfterAndRuler(lines, ""); ok {
