@@ -51,9 +51,9 @@ func (s SecretFiles) Read(flag, path string) (secret, warning string, err error)
 		if s.StdinFile != nil {
 			if info, err := s.StdinFile.Stat(); err == nil {
 				open = othersMayUse(info)
-				if info.Mode()&fs.ModeCharDevice != 0 { // a terminal
-					notice, wait = "type the line for "+flag+" and press Enter; it is SHOWN as you type", 0
-				}
+			}
+			if isTerminal(s.StdinFile) {
+				notice, wait = "type the line for "+flag+" and press Enter; it is SHOWN as you type", 0
 			}
 		}
 		s.noticeAfter(wait, notice, func() { text, err = readLine(s.Stdin) })

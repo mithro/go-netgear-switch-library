@@ -21,7 +21,7 @@ var (
 		regexp.MustCompile(`is served only over|knows no web page|has no MAC/FDB table tag`): regexp.MustCompile(``),
 	}
 	// advice is a backend that an error sends the reader to.
-	advice = regexp.MustCompile(`(?i)\buse the (\w+) backend|\bthe (command line) can`)
+	advice = regexp.MustCompile(`(?i)\buse the (\w+) backend|\bthe (command line) can|\b(?:the|a) (CLI) backend`)
 )
 
 // What the table refuses, the library refuses for the same reason, and an error
@@ -49,13 +49,16 @@ func TestRefusalsAsTheTableSays(t *testing.T) {
 					t.Errorf("%s: %v, and the table says %s", cell, err, c.Reason)
 					continue
 				}
+				if op.Name == "add_syslog_collector" && strings.Contains(err.Error(), "measured") != (m.Key == "m4300-24x") {
+					t.Errorf("%s: it was measured on the M4300-24X only: %v", cell, err)
+				}
 				if !sameReason(err.Error(), c.Reason) {
 					t.Errorf("%s: the library says\n%v\nand the table\n%s", cell, err, c.Reason)
 				}
 				for _, to := range advice.FindAllStringSubmatch(err.Error(), -1) {
 					advised++
 					other := model.Backend(strings.ToLower(to[1]))
-					if to[2] != "" {
+					if to[2] != "" || to[3] != "" {
 						other = model.BackendTelnet
 					}
 					if !capabilities.For(m, other, op).Supported() {

@@ -11,6 +11,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"strings"
 	"testing"
 
 	"github.com/mithro/go-netgear-switch-library/model"
@@ -447,6 +449,35 @@ func TestPortCommandsOfTheManuals(t *testing.T) {
 		}
 		if got := spec.PortSpeed(model.ForcedPortSpeed(2500, true)); got != "speed 2.5G full-duplex" {
 			t.Errorf("%s: %q", key, got)
+		}
+	}
+}
+
+// Captured: ports 21 to 24 of the M4300-24X and 50 and 51 of the GSM7252PS are in a LAG.
+func TestPortSettingsOfLAGMembers(t *testing.T) {
+	for key, ports := range map[string]map[int]bool{
+		"m4300-24x": {20: false, 21: true, 24: true}, "gsm7252ps": {49: false, 50: true, 51: true, 52: false},
+	} {
+		table, err := os.ReadFile("testdata/cli/" + strings.ReplaceAll(key, "-", "_") + "_show_port_all.txt")
+		if err != nil {
+			t.Fatal(err)
+		}
+		m := mustGetModel(t, key)
+		for port, member := range ports {
+			for name, write := range map[string]func(*Writer, bool) error{
+				"speed": func(w *Writer, force bool) error {
+					return w.SetPortSpeed(context.Background(), port, model.AutoPortSpeed(), force)
+				},
+				"flow control": func(w *Writer, force bool) error { return w.SetFlowControl(context.Background(), port, true, force) },
+			} {
+				for _, force := range []bool{false, true} {
+					sess := newQueuedSession(ok(string(table)), ok(""), ok(""), ok(""), ok(""), ok(""), ok(string(table)))
+					err := write(mustNewWriter(t, sess, m), force)
+					if refused := member && !force; errors.Is(err, model.ErrProtectedPort) != refused || (len(sess.calls) == 1) != refused {
+						t.Errorf("%s port %d, %s, force %v: %v after %d commands", key, port, name, force, err, len(sess.calls))
+					}
+				}
+			}
 		}
 	}
 }

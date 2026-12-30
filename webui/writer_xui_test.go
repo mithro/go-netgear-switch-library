@@ -1024,6 +1024,33 @@ func TestGS110EMXSetPortEnabledRoundTrip(t *testing.T) {
 	}
 }
 
+// The request has the port's description, if it has one, and a description that is
+// gone afterwards is no success.
+func TestGS110EMXSetPortEnabledKeepsTheDescription(t *testing.T) {
+	page := readFixture(t, "gs110emx_port_settings.html") // port 8 is described
+	head, row, _ := strings.Cut(page, `name="PORT_NO" value="8"`)
+	off := head + `name="PORT_NO" value="8"` + strings.Replace(row, `sel="select">Auto`, `sel="select">Disable`, 1)
+	for _, tc := range []struct{ name, page, after, want string }{
+		{"rumpus", page, off, ""},
+		{"a &amp; b 100%", strings.ReplaceAll(page, "rumpus", "a &amp; b 100%"), strings.ReplaceAll(off, "rumpus", "a &amp; b 100%"), ""},
+		{"rumpus", page, strings.ReplaceAll(off, "rumpus", ""), "description changed too"},
+	} {
+		s := &changeSession{page: tc.page, after: tc.after, reply: "SUCCESS"}
+		err := mustNewWriter(t, s, "gs110emx").SetPortEnabled(context.Background(), 8, false, false)
+		if tc.want == "" && err != nil || tc.want != "" && !strings.Contains(fmt.Sprint(err), tc.want) {
+			t.Errorf("%s: %v, want %q", tc.name, err, tc.want)
+		}
+		if len(s.forms) != 1 || s.forms[0]["PORT_DESCRIPTION"] != strings.ReplaceAll(tc.name, "&amp;", "&") {
+			t.Errorf("%s: sent %v", tc.name, s.forms)
+		}
+	}
+	s := &changeSession{page: page, after: page, reply: "SUCCESS"}
+	_ = mustNewWriter(t, s, "gs110emx").SetPortEnabled(context.Background(), 1, false, false)
+	if _, sent := s.forms[0]["PORT_DESCRIPTION"]; sent {
+		t.Errorf("a description for port 1, which has none: %v", s.forms)
+	}
+}
+
 func TestGS110EMXSetPortEnabledWriteNotReflectedRaisesVerification(t *testing.T) {
 	sess := newGS110EMXFakeSession()
 	sess.honourWrites = false

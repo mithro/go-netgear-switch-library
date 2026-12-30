@@ -475,7 +475,7 @@ func TestMCPResults(t *testing.T) {
 		}
 		compare("snapshot", "snapshot", "snapshot", true, nil, nil)
 		for _, op := range sharedWrites() {
-			if !served(op.Name) {
+			if !served(op.Name) || onlyGoWrites(m, b, op.Name) {
 				continue
 			}
 			usual := writeOps[op.Name].usual(factsFor(m)).name

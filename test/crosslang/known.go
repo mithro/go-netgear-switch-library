@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/mithro/go-netgear-switch-library/capabilities"
+	"github.com/mithro/go-netgear-switch-library/model"
 )
 
 // This file is every disagreement between the libraries that the write, CLI and
@@ -30,6 +31,13 @@ var pendingWrites = map[string]string{
 }
 
 const snmpAccess = "none yet: Python has nothing for SNMP access"
+
+// onlyGoWrites reports whether only Go has the write op on m over b. The other tests
+// leave it out, and TestWrites checks that Python refuses it still.
+func onlyGoWrites(m *model.SwitchModel, b model.Backend, op string) bool {
+	return b == model.BackendHTTP && m.Key != "gs728tpp" && supports(m, b, op) &&
+		(op == "set_port_speed" || op == "set_flow_control")
+}
 
 // goOnlyReads are the read tools that only Go has. The capability table has only
 // get_snmp_access of them, since the others use no backend; see sharedReads. Once
@@ -161,9 +169,6 @@ var writeDifferences = known(
 	// libraries agree with each other on each fake. See "One state behind every
 	// protocol of the fake" in docs/cross-language-divergences.md. *[ht] is ssh
 	// and telnet.
-	// The port is on already.
-	difference{"gs110emx/http/set_port_enabled/on", parts{}.with(goFake, "Python"),
-		"Go sends nothing for a port that is on, so a fixed speed stays, and Python sets it to auto"},
 	difference{"gsm7252ps/http/set_port_enabled/off", byFakeRead("get_ports"), offHasNoLink},
 	difference{"gsm7252ps/http/set_port_enabled/protected-forced", byFakeRead("get_ports"), offHasNoLink},
 	difference{"m4300-24x/http/set_port_enabled/off", byFakeRead("get_ports"), offHasNoLink},

@@ -146,7 +146,7 @@ func docFlags(text string) map[string]string {
 		if i == 0 {
 			continue
 		}
-		name := regexp.MustCompile(`^[a-z-]+`).FindString(part)
+		name := regexp.MustCompile(`^[a-z0-9-]+`).FindString(part)
 		flags[name] = ""
 		if m := regexp.MustCompile(`\(default\s+([^)]+)\)`).FindStringSubmatch(part); m != nil {
 			flags[name] = m[1]
@@ -164,7 +164,7 @@ func commandFlags(set *pflag.FlagSet, skip map[string]string) map[string]string 
 			return
 		}
 		flags[f.Name] = f.DefValue
-		if f.DefValue == "false" || f.DefValue == "0" {
+		if f.DefValue == "false" || f.DefValue == "0" || f.DefValue == "[]" {
 			flags[f.Name] = ""
 		}
 	})

@@ -663,15 +663,67 @@ speed. Every one but NSDP says whether a port is on. What a page does not say is
 | Model and backend | Speed and duplex | Flow control |
 |---|---|---|
 | GSM7252PS: command line | `speed auto`, `speed 100 full-duplex`: run on a real one by the Python project (port 1/0/8, 2026-08-03) | `flowcontrol`, `no flowcontrol`: the same |
-| M4300: command line | the same commands, in its manual but not tried | `flowcontrol symmetric`, from the manual, not tried |
+| M4300: command line | `speed 100 full-duplex` as in its manual, `speed auto` without the list that its manual shows; neither tried | `flowcontrol symmetric`, from the manual, not tried |
 | S3300: command line | the same commands, not tried; no manual was found | `flowcontrol`, not tried |
 | GS728TPP: web | from the page's own script, not tried by this library | refused |
-| everything else | refused | refused |
+| M4300-16X, M4300-24X: web | `portsConfiguration.html`: auto, 100 half and full, 10G full | on (`Symmetric`), off |
+| S3300: web | the same, and 10 half and full | on (`Enable`), off |
+| GSM7252PS: web | the same page: auto, 10G full | refused: the page has none |
+| GS110EMX: web | `port_settings.html`: auto | on, off, if the port is set to auto or turned off |
+| GS305EP: web | `port_status.cgi`: auto, 10 and 100 half and full | on, off |
+| GS105PE: web | `status.cgi`: auto, 10 and 100 half and full | on, off |
+| SNMP and NSDP, every model | refused | refused |
+
+**None of the web changes was tried on a real switch.** What each rests on:
+
+- **Managed switches:** the request that turns a port on or off, which the Python project
+  ran on one of each (2026-07-30), with other values in the columns. On the M4300
+  the columns are Autonegotiation `1_2_8`, Speed `1_2_14`, Duplex `1_2_15` and Flow
+  Control `1_2_20`; on the S3300 `1_2_7`, `1_2_17`, `1_2_18` and `1_2_20`; on the
+  GSM7252PS all is in Physical Mode `1_2_8`. The words for auto and 10G were captured on
+  all of them (10G: `Disable`, `10G`, `Full`; on the GSM7252PS `10G Full `).
+  The M4300's page has the lists for Autonegotiation, Duplex and Flow Control. `10` and
+  `100` are from the manuals, and so is the S3300's `Enable` for flow control. The
+  GSM7252PS's list was never seen, so its other speeds are refused.
+- **GS110EMX:** the request that turns a port on or off, which was measured. The page
+  shows a fixed speed as one code (`PHYSICAL_MODE`) and sends three others, which only
+  `function.js` tells. So a fixed speed cannot be set, and flow control not on a port that
+  has one. The port's description goes with it, as in that script (`sendPortStatusForm()`,
+  quoted in the Python project's `endpoints.py`). `set_port_enabled` left it out until
+  now. It was tried on a port without one, so whether the switch clears it is not known.
+- **GS305EP:** the ntgrrc and py-netgear-plus projects both send this request, with these
+  codes, and want the answer `SUCCESS`. The rate limits, the description and the setting
+  that is not to change are sent back from the page, which is read as that of a GS308EP.
+  **Both projects always send `priority=0`** and do not say of what. `dashboard.cgi` shows
+  no priority. `PoEPortConfig.cgi` has one for each PoE port (`portPrio`; 0 is Low), and
+  the request may set that. So the library reads that page first, refuses a port whose
+  PoE priority is not low, and one that cannot be read, and reads it back afterwards. A
+  port without PoE has none. If a tag of `dashboard.cgi` is named after a priority, the
+  library refuses too.
+- **GS105PE:** the codes are the places in the page's own lists (V1.6.0.4). The request
+  with the port, speed, flow control and description is the one that py-netgear-plus
+  sends to turn a port on or off. It knows two answers, `SUCCESS` and a page that says
+  `Please wait...` and for how long. If that names no time, it waits
+  4 s, and so does this library.
+- **On the last three a port is off by its speed setting.** Setting a speed would turn it
+  on, so that is refused.
+- **After a change** the library reads the page again. The setting must be there, and all
+  else that the page has of the port as before: on a managed switch every column of the
+  row but Media Type, Physical Status and Link Status, on a GS305EP also both rate limits
+  and the PoE priority.
+- **Auto-negotiation has a column of its own** on the M4300 and S3300. In the captures it
+  is Enable beside Auto and Auto, and Disable beside 10G and Full. Any other mix is read
+  as not known: `100` beside Enable may be a list to negotiate from.
+- **Members of a LAG** are refused without force. The managed web pages show them as
+  `Trunk Member` in Port Type, `show port all` as `PC Mbr` in Type (captured: ports 21 to
+  24 of the M4300-24X, 50 and 51 of the GSM7252PS). The M4300-16X and S3300 had none when
+  they were captured, so there the words are assumed. The page of the GS728TPP and those
+  of the smaller models show nothing of the kind to this library.
 
 - **`flowcontrol symmetric`:** the manual of the M4300 (202-11997-09) has
-  `flowcontrol {symmetric | asymmetric}`. This library sent the bare word, which may
-  never have worked there. Neither form was recorded. The manual of an older line
-  (M5300, version 10) demands the word too, and yet the GSM7252PS took the bare one, so
+  `flowcontrol {symmetric | asymmetric}`. On the command line this library sent the bare
+  word, which may never have worked there. Neither form was recorded. The manual of an
+  older line (M5300, version 10) demands the word too, and yet the GSM7252PS took the bare one, so
   that may have worked as well. If the switch refuses, the error has its words. On the
   GSM7252PS the help of `flowcontrol` offered no word at all, only the end of the line.
 - **Symmetric** means that the port sends pause frames and obeys them. An asymmetric
@@ -691,6 +743,9 @@ speed. Every one but NSDP says whether a port is on. What a page does not say is
   already is not sent again.
 - **`speed auto` on an M4300:** its manual writes `auto {10G | 5G | 2.5G | 1000 | 100}`,
   so perhaps a speed has to follow there. The bare form was run on the GSM7252PS only.
+- **Over the web** `auto` is always sent too. The manual of the M4300 says that its web
+  page takes a list in Speed. Whether it then shows it is not known. Our request writes
+  `Auto`.
 - **GS728TPP:** its page has `adminAdvertisementList` and `operAdvertisementList`. The
   first is `10000000` on every port of the one capture. What the codes mean is not known,
   so the library does not read them, and always sends `auto` here too. The page's own
@@ -698,9 +753,9 @@ speed. Every one but NSDP says whether a port is on. What a page does not say is
 - **After the change** the setting is read back, never sent again. If the link that
   drops is the one to the switch, that takes time. Over the command line the session
   stays open, and each read waits up to 20 s for an answer; there is no new login, and
-  after that the error says to read the setting back. On the GS728TPP's web page, reads
-  that get no connection are tried again, for up to about 50 s. How long a link really
-  takes was not measured.
+  after that the error says to read the setting back. On the web pages, reads that
+  get no connection are tried again, for up to about 50 s. How long a link really takes
+  was not measured.
 
 **To record,** all of it by reading only:
 
@@ -712,11 +767,18 @@ speed. Every one but NSDP says whether a port is on. What a page does not say is
 2. GS110EMX: `/function.js`, the function `sendPortStatusForm()`. It turns the choices
    of the port page into the request. The codes for Auto and Disable were taken from it
    on 2026-07-31, but not those for the fixed speeds, and the file was not kept; of a
-   later fetch there is only the checksum.
+   later fetch there is only the checksum. Also the port page with a description that has
+   a space, `&` or `%`, to see how it is written there.
 3. SNMP walks for the set speed and flow control: `1.3.6.1.4.1.4526.10.1.2.13` on the
    GSM7252PS and an M4300, `1.3.6.1.4.1.4526.11.1.2.13` on the S3300 (the number is
    assumed), and `1.3.6.1.2.1.26` (MAU) on every model. Netgear's MIB has columns there
    that can be written. Until then SNMP refuses both.
+4. The port page of each switch in this table with one port set to a fixed speed and one
+   with flow control turned on, and of the GSM7252PS the list in the head of Physical Mode
+   (`/scripts/_xe_portsConfiguration.js`).
+5. GS305EP: `dashboard.cgi`, and the script with `submitPortEdit()`, which says where the
+   priority comes from. Then, on a port whose PoE priority is high, whether the request
+   changes it.
 
 ## STATS-1 (open): what each backend counts on a port
 

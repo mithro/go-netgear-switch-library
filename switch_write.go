@@ -153,10 +153,10 @@ func (s *Switch) SetPortDescription(ctx context.Context, port int, description s
 
 // SetPortSpeed fixes the speed and duplex of a port with [ForcedPortSpeed], or
 // lets it negotiate with [AutoPortSpeed]. Other values of speed are not valid.
-// The link drops for a moment. A protected port needs Force. Only the command
-// line serves it, and the web UI of the GS728TPP; name the backend, since SNMP
-// is the default on those models. The command line refuses to fix 1000 Mbit/s,
-// which needs negotiation.
+// The link drops for a moment. A protected port needs Force. The command
+// line and the web UIs serve it; name the backend, since neither is the default.
+// Which speeds can be fixed depends on the model and the backend: see
+// fastpath.Writer.SetPortSpeed and webui.Writer.SetPortSpeed.
 //
 // A fixed speed that the port has already is not sent again. AutoPortSpeed is always
 // sent, since a port limited to some speeds looks the same.
@@ -167,8 +167,8 @@ func (s *Switch) SetPortSpeed(ctx context.Context, port int, speed PortSpeed, o 
 }
 
 // SetFlowControl turns IEEE 802.3x flow control on a port on or off. A
-// protected port needs Force. Only the command line serves it, so name
-// [BackendSSH] or [BackendTelnet].
+// protected port needs Force. The command line serves it, and the web UI
+// of most models. Name the backend, since neither is the default.
 func (s *Switch) SetFlowControl(ctx context.Context, port int, enabled bool, o Write) error {
 	return s.writeVia(ctx, o.Backend, func(w BackendWriter) error {
 		return w.SetFlowControl(ctx, port, enabled, o.Force)
