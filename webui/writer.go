@@ -152,8 +152,8 @@ func findXUIRow(page XuiListPage, port int, column, what string) (XuiRow, error)
 // What a Plus switch (GS305EP, GS105PE) answers a change with was never
 // captured. Refusing what looks odd would be a guess that could fail good
 // writes, so only the login page is recognised. The callers read the change
-// back, except for a PoE reset and a reboot, which leave nothing to read: for
-// those, nil means only that the reply was not the login page.
+// back, except for a PoE reset, which leaves nothing to read: for that, nil means
+// only that the reply was not the login page. Reboot does not use apply.
 func (w *Writer) apply(ctx context.Context, path string, form map[string]string, what string) error {
 	reply, err := w.session.PostForm(ctx, path, form)
 	if err != nil {
@@ -1546,13 +1546,19 @@ func intSliceContains(xs []int, v int) bool {
 	return false
 }
 
-// Reboot restarts the switch. Without force the error wraps
-// [model.ErrProtectedPort]. It returns when the switch has answered the request
-// and does not wait for the restart, and the session is lost. What the switch
-// answers has not been captured, so a nil error only means that it was not the
-// login page.
+// Reboot asks the switch to restart. Without force the error wraps
+// [model.ErrProtectedPort].
 //
-// It works on gs305ep and gs105pe. The other models return an error wrapping
+// It always returns an error, also when the switch does restart. No reply to this
+// request was ever captured, so nothing that a switch answers is known to mean
+// yes or no. After any reply the error wraps [model.ErrHTTPUnexpectedPage], quotes
+// the reply and says that the outcome is not known. If the connection dropped, as
+// the restart itself may cause, it wraps [model.ErrHTTP], and if the login page
+// came, [model.ErrHTTPAuth]. The request is sent once. Look at the switch itself
+// before trying again.
+//
+// It works on gs305ep and gs105pe; whether their form needs more than its hash is
+// not known either. The other models return an error wrapping
 // [model.ErrUnsupportedCapability].
 func (w *Writer) Reboot(ctx context.Context, force bool) error {
 	rebootPath, err := requirePath(w.model.Key, w.spec.RebootPath, "web reboot")
@@ -1573,15 +1579,26 @@ func (w *Writer) Reboot(ctx context.Context, force bool) error {
 	if err != nil {
 		return err
 	}
+	const notRebooted = "reboot: the switch was not rebooted: %w"
 	page, err := w.session.GetPage(ctx, landingPath)
 	if err != nil {
-		return err
+		return fmt.Errorf(notRebooted, err)
 	}
 	csrf, err := requireCSRF(w.spec, page)
 	if err != nil {
-		return err
+		return fmt.Errorf(notRebooted, err)
 	}
-	return w.apply(ctx, rebootPath, RebootForm(csrf), "reboot")
+	reply, err := w.session.PostForm(ctx, rebootPath, RebootForm(csrf))
+	if err == nil && isLoginPage(w.spec, reply) {
+		err = errLoginReply("reboot")
+	}
+	if err != nil {
+		return fmt.Errorf("reboot: it is not known whether the switch took the request, so it may be rebooting: %w", err)
+	}
+	if r := []rune(reply); len(r) > 300 {
+		reply = string(r[:300])
+	}
+	return errUnexpectedPage("reboot: the request was sent, but it is not known whether the switch took it, so it may be rebooting: no reply to a reboot was ever captured from this model to compare with; the switch answered %q", reply)
 }
 
 // SetPortEnabled enables or disables port. All models except gs305ep and

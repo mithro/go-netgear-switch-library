@@ -44,11 +44,15 @@
 package virtual
 
 import (
+	"bufio"
 	"context"
 	"fmt"
+	"io"
+	"net"
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/mithro/go-netgear-switch-library/fastpath"
 	"github.com/mithro/go-netgear-switch-library/model"
@@ -675,7 +679,7 @@ func (f *CliFace) setHTTPS(on bool) {
 // delegate to, mirroring Python VirtualCliFace.run.
 func (f *CliFace) run(command string) string {
 	c := strings.TrimSpace(command)
-	if cliSetupRE.MatchString(c) {
+	if c == "" || cliSetupRE.MatchString(c) { // Enter alone only gets a new prompt
 		return ""
 	}
 	if c == "no ip http secure-server" {
@@ -799,9 +803,9 @@ func (f *CliFace) RunSCPCopy(ctx context.Context, command, _ string) (string, er
 
 // RunWriteMemory executes a command that asks for confirmation. "write memory"
 // saves the configuration at once, see State.Unsaved, and sets Saved in
-// State.ScpCertDeploy; "reload" adds one to State.Reboots, and
-// the session and the switch carry on. The last argument, which says how the
-// confirmation is sent, has no effect. It takes the State lock.
+// State.ScpCertDeploy. It refuses "reload", which is for RunReload. The last
+// argument, which says how the confirmation is sent, has no effect. It takes the
+// State lock.
 func (f *CliFace) RunWriteMemory(ctx context.Context, command string, _ bool) (string, error) {
 	if err := ctx.Err(); err != nil {
 		return "", err
@@ -810,14 +814,60 @@ func (f *CliFace) RunWriteMemory(ctx context.Context, command string, _ bool) (s
 	defer f.state.UnlockState()
 	c := strings.TrimSpace(command)
 	if c == "reload" {
-		f.state.Reboots++
-		return "", nil
+		return "", fmt.Errorf("%w: reload is for RunReload", fastpath.ErrCliCommandRejected)
 	}
 	d := f.deploy()
 	d.Commands = append(d.Commands, c)
 	d.Saved = true
 	f.state.saveNow()
 	return "", nil
+}
+
+// RunReload holds the dialogue that the SSH and telnet faces hold, see ReloadSim,
+// with the library's own client. In the faces the session ends with a reboot; this
+// one carries on, so that a test need not make another. It takes the State lock.
+func (f *CliFace) RunReload(ctx context.Context, command string) error {
+	client, server := net.Pipe()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		defer func() { _ = server.Close() }()
+		cliListenerLoop(ctx, server, bufio.NewReader(server), f, "in-process")
+	}()
+	// A net.Pipe holds nothing, and the face may still be printing when the
+	// client answers. A terminal line lets both happen at once.
+	typed := make(chan string, 8)
+	go func() {
+		for text := range typed {
+			_, _ = io.WriteString(client, text) // fails once the face has hung up
+		}
+	}()
+	driver := fastpath.NewShellDriver(pipeTransport{client, typed}, fastpath.ShellDriverConfig{})
+	defer func() {
+		close(typed)
+		_ = driver.Close()
+		<-done
+	}()
+	if err := driver.Setup(ctx); err != nil {
+		return err
+	}
+	return driver.RunReload(ctx, command)
+}
+
+// pipeTransport gives up on a silent face after a second.
+type pipeTransport struct {
+	net.Conn
+	typed chan<- string
+}
+
+func (t pipeTransport) Write(p []byte) (int, error) {
+	t.typed <- string(p)
+	return len(p), nil
+}
+
+func (t pipeTransport) Read(p []byte) (int, error) {
+	_ = t.SetReadDeadline(time.Now().Add(time.Second))
+	return t.Conn.Read(p)
 }
 
 // Close does nothing and returns nil.

@@ -153,7 +153,9 @@
 // models use the switch's own command line or web UI.
 //
 // A [Switch] cannot restart the switch. The Writer types of the fastpath and
-// webui packages have a Reboot method.
+// webui packages have a Reboot method. Over SSH and telnet it returns nil once the
+// switch has gone down. Over a serial console or the web page nothing shows that,
+// so there it always returns an error, which says that the outcome is not known.
 //
 // # Inventory files
 //

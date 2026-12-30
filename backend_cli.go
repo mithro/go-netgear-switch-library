@@ -518,6 +518,19 @@ func (l *lazyCLISession) RunWriteMemory(ctx context.Context, command string, pre
 	return l.do(ctx, func(s fastpath.Session) (string, error) { return s.RunWriteMemory(ctx, command, prestuff) })
 }
 
+// RunReload builds (on first use) then delegates. The session has ended
+// afterwards, so it is closed whatever came of it.
+func (l *lazyCLISession) RunReload(ctx context.Context, command string) error {
+	_, err := l.do(ctx, func(s fastpath.Session) (string, error) { return "", s.RunReload(ctx, command) })
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.session != nil {
+		_ = l.session.Close()
+		l.session = nil
+	}
+	return err
+}
+
 // Close closes the built session if one exists (idempotent). Never builds.
 func (l *lazyCLISession) Close() error {
 	l.mu.Lock()

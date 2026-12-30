@@ -65,6 +65,9 @@ import (
 	"io"
 	"net"
 	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"golang.org/x/crypto/ssh"
@@ -109,12 +112,15 @@ type SSHConfig struct {
 // channel.recv/channel.sendall), and Close tears down the channel then the
 // client connection (ssh.py:138-147's close() order).
 type sshTransport struct {
-	conn        net.Conn
+	conn        *watchedConn
 	client      *ssh.Client
 	session     *ssh.Session
 	stdin       io.WriteCloser
 	stdout      io.Reader
 	readTimeout time.Duration
+	closed      atomic.Bool
+	ended       chan struct{} // closed once the connection has ended
+	endErr      error         // why; read it after ended
 }
 
 // NewSSHTransport connects to a switch over SSH, logs in with a password and
@@ -163,10 +169,11 @@ func NewSSHTransport(cfg SSHConfig) (Transport, error) {
 	// sshTransport.Read's doc comment); ssh.Client/ssh.Session never
 	// expose the conn themselves.
 	addr := net.JoinHostPort(cfg.Host, strconv.Itoa(port))
-	conn, err := net.DialTimeout("tcp", addr, timeout)
+	dialled, err := net.DialTimeout("tcp", addr, timeout)
 	if err != nil {
 		return nil, fmt.Errorf("%w: SSH connect/auth failed: %w", ErrCliTransport, err)
 	}
+	conn := &watchedConn{Conn: dialled}
 	// One limit for the handshake, the login and opening the shell: none of
 	// them has a timeout of its own (ClientConfig.Timeout is for ssh.Dial).
 	_ = conn.SetDeadline(time.Now().Add(timeout))
@@ -210,7 +217,7 @@ func preferAlgorithm(prefer string, algos []string) []string {
 // conn is the raw net.Conn client was built on (retained for Read's
 // deadline) and readTimeout is the per-Read deadline duration (see
 // sshTransport.Read).
-func newSSHShellTransport(client *ssh.Client, conn net.Conn, readTimeout time.Duration) (*sshTransport, error) {
+func newSSHShellTransport(client *ssh.Client, conn *watchedConn, readTimeout time.Duration) (*sshTransport, error) {
 	session, err := client.NewSession()
 	if err != nil {
 		return nil, err
@@ -244,14 +251,20 @@ func newSSHShellTransport(client *ssh.Client, conn net.Conn, readTimeout time.Du
 		_ = session.Close()
 		return nil, err
 	}
-	return &sshTransport{
+	t := &sshTransport{
 		conn:        conn,
 		client:      client,
 		session:     session,
 		stdin:       stdin,
 		stdout:      stdout,
 		readTimeout: readTimeout,
-	}, nil
+		ended:       make(chan struct{}),
+	}
+	go func() {
+		t.endErr = client.Wait()
+		close(t.ended)
+	}()
+	return t, nil
 }
 
 // Read implements Transport by reading from the shell channel's stdout, first
@@ -263,32 +276,76 @@ func newSSHShellTransport(client *ssh.Client, conn net.Conn, readTimeout time.Du
 //
 // Mechanism and consequence, since x/crypto/ssh's Channel is an in-memory
 // buffer fed by the Client's background packet-dispatch loop rather than a
-// direct socket proxy: arming the deadline does NOT cancel this specific Read
-// in isolation. If it fires while that dispatch loop is itself blocked reading
-// the next SSH packet off conn, the loop errors out and tears down every
-// channel on this connection at once (x/crypto/ssh's mux.loop() calls dropAll()
-// on any read error, deadline-caused or not) -- so a fired deadline surfaces
-// here as this channel's ordinary clean-close signal, bare io.EOF, not a
-// distinguishable timeout error, and the whole ssh.Client becomes unusable
-// afterward. That is still the desired recovery: ShellDriver's readUntil
-// (session.go) breaks out of its retry loop on ANY io.EOF with no prompt yet
-// seen and returns a hard ErrCliTransport-wrapped failure instead of hanging
-// forever, and the caller closes the session on any Run/Setup failure
-// regardless, so the now-unusable connection is torn down anyway.
+// direct socket proxy: the deadline fires in that loop, which then ends every
+// channel on this connection at once, and the whole ssh.Client is unusable
+// afterwards. The channel itself reports that as bare io.EOF, exactly like a
+// switch that hung up. RunReload must tell the two apart, so watchedConn keeps
+// the reason and Read returns it.
 //
 // A Read that completes before the deadline returns normally, and
 // SetReadDeadline is re-armed fresh (relative to "now") at the start of every
-// call, so steady traffic never trips it. The deadline is not cleared when Read
-// returns, however: if no further Read follows within readTimeout, it fires in
-// the idle dispatch loop and the connection is lost. Read's own return value
-// (data, bare io.EOF on a clean close, or otherwise) is passed through
-// unchanged, never wrapped or reinterpreted here.
+// call, so steady traffic never trips it. It is cleared when Read returns, so an
+// idle session is not lost. io.EOF is returned only if the switch closed the shell
+// or the connection, or after Close. A connection that this side gave up because
+// of a protocol error, such as a bad MAC, ends the channel in the same way, so
+// Read asks the connection why it ended.
 func (t *sshTransport) Read(p []byte) (int, error) {
 	if t.readTimeout > 0 {
 		_ = t.conn.SetReadDeadline(time.Now().Add(t.readTimeout))
 		defer func() { _ = t.conn.SetReadDeadline(time.Time{}) }()
 	}
-	return t.stdout.Read(p)
+	n, err := t.stdout.Read(p)
+	if errors.Is(err, io.EOF) && !t.closed.Load() {
+		if cause := t.conn.lost(); cause != nil {
+			return n, cause
+		}
+		select {
+		case <-t.ended:
+			if !closedByPeer(t.endErr) {
+				return n, fmt.Errorf("the SSH connection failed: %w", t.endErr)
+			}
+		case <-time.After(sshEndWait): // only the shell was closed
+		}
+	}
+	return n, err
+}
+
+// sshEndWait is how long Read waits for the reason after the shell has ended. A
+// failed connection gives it at once; if only the shell closed, there is none.
+const sshEndWait = 500 * time.Millisecond
+
+// closedByPeer reports whether err, from ssh.Client.Wait, means that the switch
+// ended the connection. x/crypto/ssh does not export its type for a disconnect
+// message, so that one is known by its text.
+func closedByPeer(err error) bool {
+	return err == nil || errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) ||
+		strings.HasPrefix(err.Error(), "ssh: disconnect, reason")
+}
+
+// watchedConn keeps the error that ended reading from a connection, unless it
+// was an orderly io.EOF.
+type watchedConn struct {
+	net.Conn
+	mu    sync.Mutex
+	cause error
+}
+
+func (c *watchedConn) Read(p []byte) (int, error) {
+	n, err := c.Conn.Read(p)
+	if err != nil && !errors.Is(err, io.EOF) {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		if c.cause == nil {
+			c.cause = err
+		}
+	}
+	return n, err
+}
+
+func (c *watchedConn) lost() error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.cause
 }
 
 // Write implements Transport by writing to the shell channel's stdin --
@@ -302,6 +359,7 @@ func (t *sshTransport) Write(p []byte) (int, error) {
 // -- see the file-level doc comment for why this file returns real errors
 // instead of swallowing them.
 func (t *sshTransport) Close() error {
+	t.closed.Store(true)
 	sessErr := t.session.Close()
 	clientErr := t.client.Close()
 	return errors.Join(sessErr, clientErr)

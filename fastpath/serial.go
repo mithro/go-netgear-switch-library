@@ -18,15 +18,9 @@
 //     DataBits=8 and Parity/StopBits are set explicitly here) to match the
 //     RESULT of pyserial's defaults byte-for-byte, documented as an
 //     explicit choice rather than left to chance.
-//   - Login (`_login`, console.py:48-53): a BLIND write sequence with NO
-//     reads at all (unlike telnet's `_login`, which waits for each literal
-//     prompt) -- "prod the console (it may already be at a prompt)" with a
-//     bare "\r\n", then unconditionally write username+"\r\n" and
-//     password+"\r\n" in immediate succession, trusting the device's own
-//     line-buffering and ShellDriver.Setup's first readUntil (session.go)
-//     to resync. serialLogin below is a pure function over any io.Writer so
-//     this exact byte sequence is unit-testable without a real port (see
-//     serial_test.go).
+//   - Login (Python d4e885d's `_login` and `_wait_for`): one Enter, since a
+//     console shows nothing until a key is pressed, and then each credential
+//     only at the prompt that asks for it. See serialLogin.
 //   - Per-read timeout (console.py:63-65's `timeout=self._timeout`,
 //     default 20s per `_DEFAULT_TIMEOUT = 20.0`, console.py:22): unlike
 //     ssh.go/telnet.go (which re-arm a net.Conn deadline before every
@@ -35,14 +29,9 @@
 //     automatically, exactly matching pyserial's `timeout=` constructor
 //     argument (also a persistent per-read bound, not re-armed per call).
 //     On timeout with no bytes received, go.bug.st/serial's Read returns
-//     (0, nil) -- NOT an error -- which is the EXACT SAME shape as
-//     pyserial's ser.read(n) returning b"" on timeout; session.go's
-//     readUntil (mirroring session.py's `if not chunk: break`) already
-//     treats a (0, nil) Read as "channel closed, no prompt seen yet" and
-//     fails the op with ErrCliTransport rather than retrying -- so a single
-//     unanswered read already bounds the op exactly like the Python
-//     transport, with no extra translation needed for the timeout case
-//     itself.
+//     (0, nil), which would read as the end of the stream. A serial line has
+//     none, so serialTransport.Read makes it an os.ErrDeadlineExceeded, as
+//     Python's _recv raises TimeoutError.
 //   - Bare io.EOF on OUR OWN Close (the one case session.go's Transport
 //     contract cares about, mirroring ssh.go/telnet.go): go.bug.st/serial's
 //     Read on an already-closed port returns *serial.PortError{code:
@@ -62,6 +51,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
+	"regexp"
+	"slices"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -87,7 +80,8 @@ type SerialConfig struct {
 	Username string
 	// Password is the login password.
 	Password string
-	// Timeout limits each read. Zero or negative means 20 seconds.
+	// Timeout limits each read, and ten times as long limits the login. Zero or
+	// negative means 20 seconds.
 	Timeout time.Duration
 }
 
@@ -120,22 +114,96 @@ func serialTimeout(cfg SerialConfig) time.Duration {
 	return cfg.Timeout
 }
 
-// serialLogin mirrors Python `_login` (console.py:48-53) exactly: a BLIND
-// write sequence with NO reads at all. w is any io.Writer so this exact
-// byte sequence is unit-testable against an in-memory buffer without a real
-// serial port (serial_test.go).
-func serialLogin(w io.Writer, username, password string) error {
-	// "Prod the console (it may already be at a prompt)".
-	if _, err := w.Write([]byte("\r\n")); err != nil {
+// consoleUserRE matches the prompt for the user name. "User:" is recorded over
+// telnet; that the console asks the same is ASSUMED.
+var consoleUserRE = regexp.MustCompile(`(?i)^(?:user(?:\s*name)?|login)\s*:$`)
+
+// consolePasswordRE matches a line that asks for the password to log in with, and
+// no other one: "Enter new password:" wants something else typed.
+var consolePasswordRE = regexp.MustCompile(`(?i)^(?:enter )?password\s*:$`)
+
+const (
+	// serialSettle is how long the console must be quiet before the line it shows
+	// is taken for a prompt: a read may return half of a longer line.
+	serialSettle = 300 * time.Millisecond
+	// serialLoginTimeouts is how many times the read timeout the login may take,
+	// however often the console prints something.
+	serialLoginTimeouts = 10
+)
+
+// serialLogin logs in, typing each credential only where it is asked for.
+//
+// The line may be in any state, a (y/n) question included, and a user name or
+// password typed into that would answer it. Enter alone makes the switch show
+// where it is, and a silent line shows nothing without it. So that one Enter
+// cannot be avoided: it runs a command somebody left half typed, and accepts the
+// default of a question that has one.
+//
+// Each line ends with a CR alone. A console that took the LF of a CR LF for a
+// second Enter would answer "Password:" with nothing and ask for the user again,
+// perhaps just as the password is typed.
+func serialLogin(port serialPort, username, password string, timeout time.Duration) error {
+	deadline := time.Now().Add(serialLoginTimeouts * timeout)
+	send := func(text string) error { _, err := port.Write([]byte(text)); return err }
+
+	if err := send("\r"); err != nil {
 		return err
 	}
-	if _, err := w.Write([]byte(username + "\r\n")); err != nil {
+	found, err := serialWaitFor(port, password, timeout, deadline, promptRE, consoleUserRE)
+	if err != nil {
 		return err
 	}
-	if _, err := w.Write([]byte(password + "\r\n")); err != nil {
+	if found == promptRE {
+		return send("\r") // logged in already: a prompt for Setup to read
+	}
+	if err := send(username + "\r"); err != nil {
 		return err
 	}
-	return nil
+	if _, err := serialWaitFor(port, password, timeout, deadline, consolePasswordRE); err != nil {
+		return err
+	}
+	return send(password + "\r")
+}
+
+// serialWaitFor reads until the console waits on a line that one of wanted
+// matches, and returns that one. The error quotes the screen, without password.
+func serialWaitFor(port serialPort, password string, timeout time.Duration, deadline time.Time, wanted ...*regexp.Regexp) (*regexp.Regexp, error) {
+	quote := func(text string) string {
+		if password != "" { // as the screen would show it
+			text = strings.ReplaceAll(text, decodeLatin1([]byte(password)), "***")
+		}
+		return quoteEnd(text)
+	}
+	screen := ""
+	chunk := make([]byte, recvChunkSize)
+	for {
+		line := pendingLine(screen)
+		wait := timeout
+		at := slices.IndexFunc(wanted, func(re *regexp.Regexp) bool { return re.MatchString(line) })
+		if at >= 0 {
+			wait = min(wait, serialSettle)
+		}
+		left := time.Until(deadline)
+		if left <= 0 {
+			return nil, fmt.Errorf("not logged in within %s; the console shows %s", serialLoginTimeouts*timeout, quote(screen))
+		}
+		if err := port.SetReadTimeout(min(wait, left)); err != nil {
+			return nil, err
+		}
+		n, err := port.Read(chunk)
+		switch {
+		case n > 0:
+			screen += decodeLatin1(chunk[:n])
+		case err != nil:
+			return nil, err
+		case at >= 0:
+			return wanted[at], nil
+		case isQuestion(line):
+			return nil, fmt.Errorf("the console is waiting for an answer to %s; no user name or password was typed into it. Answer it at the console first", quote(line))
+		default:
+			return nil, fmt.Errorf("no login or command prompt on the console; it shows %s", quote(screen))
+		}
+	}
 }
 
 // serialPort is the minimal subset of go.bug.st/serial's Port interface
@@ -164,20 +232,18 @@ func newSerialTransport(port serialPort) *serialTransport {
 	return &serialTransport{port: port}
 }
 
-// Read implements Transport, delegating straight to the serialPort's Read
-// -- go.bug.st/serial's sticky per-read timeout (set once in
-// NewSerialTransport) already bounds every call the same way pyserial's
-// timeout= does, so no per-call deadline arming is needed here (contrast
-// with ssh.go/telnet.go's net.Conn.SetReadDeadline, which must be re-armed
-// before every Read). If this transport's own Close has already run,
-// translate whatever error the underlying port now reports to bare io.EOF
-// -- see the file-level doc comment for why this is done via our own
-// closed flag rather than pattern-matching go.bug.st/serial's specific
-// *serial.PortError type.
+// Read implements Transport. go.bug.st/serial's read timeout is set once, in
+// NewSerialTransport, and bounds every call. A read that ran out of time is an
+// error, because a serial line has no end of stream. If this transport's own
+// Close has already run, whatever error the port now reports becomes bare
+// io.EOF, see the file-level doc comment.
 func (t *serialTransport) Read(p []byte) (int, error) {
 	n, err := t.port.Read(p)
-	if err != nil && t.closed.Load() {
+	switch {
+	case err != nil && t.closed.Load():
 		return n, io.EOF
+	case err == nil && n == 0 && len(p) > 0:
+		return 0, fmt.Errorf("nothing received on the serial line: %w", os.ErrDeadlineExceeded)
 	}
 	return n, err
 }
@@ -198,14 +264,25 @@ func (t *serialTransport) Close() error {
 // NewSerialTransport opens a switch's serial console and logs in. Pass the
 // result to [NewShellDriver].
 //
-// It sends an empty line, the user name and the password without waiting for
-// prompts, so a console that is already logged in receives the last two as
-// commands. The call cannot tell whether the login worked; a failure shows up
-// in [ShellDriver.Setup]. A user name or password containing a control
-// character gives an error wrapping [model.ErrCredential]; other errors wrap
-// [ErrCliTransport].
+// A console may be in any state. The call presses Enter once and looks at the
+// line the switch then waits on. At "User:" it types the user name, and only at
+// the "Password:" that follows the password. At a command prompt, whatever its
+// mode, it types neither. At anything else, a (y/n) question for instance, it
+// types nothing and returns an error that quotes the screen. That Enter cannot be
+// avoided: it runs a command that somebody left half typed, and accepts the
+// default answer of a question that has one. While the switch boots it can stop
+// the automatic boot or choose from a boot menu, so do not call this then. Leave a
+// console at an EXEC prompt or logged out: in a configuration mode the switch
+// refuses some commands.
 //
-// Opening a real device is not covered by the tests.
+// The call cannot tell whether the password was right; if not, [ShellDriver.Setup]
+// fails. A user name or password containing a control character gives an error
+// wrapping [model.ErrCredential]; other errors wrap [ErrCliTransport].
+//
+// Closing the transport ends nothing at the switch: it stays logged in, and an
+// answer that is still on its way reaches whoever opens the line next. No switch's
+// console was captured. That it asks for the login as telnet does is assumed, and
+// the tests use a simulated switch on a pseudo-terminal.
 func NewSerialTransport(cfg SerialConfig) (Transport, error) {
 	if err := errors.Join(checkLogin("user name", cfg.Username), checkLogin("password", cfg.Password)); err != nil {
 		return nil, err
@@ -217,15 +294,13 @@ func NewSerialTransport(cfg SerialConfig) (Transport, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%w: console open/login failed: %w", ErrCliTransport, err)
 	}
-	if err := port.SetReadTimeout(timeout); err != nil {
+	err = serialLogin(port, cfg.Username, cfg.Password, timeout)
+	if err == nil {
+		err = port.SetReadTimeout(timeout)
+	}
+	if err != nil {
 		_ = port.Close()
 		return nil, fmt.Errorf("%w: console open/login failed: %w", ErrCliTransport, err)
 	}
-
-	t := newSerialTransport(port)
-	if err := serialLogin(t, cfg.Username, cfg.Password); err != nil {
-		_ = port.Close()
-		return nil, fmt.Errorf("%w: console open/login failed: %w", ErrCliTransport, err)
-	}
-	return t, nil
+	return newSerialTransport(port), nil
 }

@@ -197,6 +197,88 @@ func TestSetPVIDIsRefusedOnTheFastpathModels(t *testing.T) {
 	}
 }
 
+// Whatever comes back, and if nothing does, the error says that the switch may be
+// rebooting. The request is sent once.
+func TestRebootNeverReportsSuccess(t *testing.T) {
+	for _, key := range []string{"gs305ep", "gs105pe"} {
+		for name, tt := range map[string]struct {
+			reply string // "" for the fake's own
+			err   error  // instead of a reply
+			want  error
+		}{
+			"a reply":           {"", nil, model.ErrHTTPUnexpectedPage},
+			"login page":        {loginPage(t, key), nil, model.ErrHTTPAuth},
+			"connection closed": {"", io.EOF, model.ErrHTTP},
+		} {
+			st := newState(t, key)
+			_, addr := startFace(t, key, st)
+			spec, posts := webui.HTTPSpecs[key], 0
+			c := webui.NewHTTPClient(addr, "password", spec, webui.WithTransport(roundTripFunc(func(r *http.Request) (*http.Response, error) {
+				resp, err := http.DefaultTransport.RoundTrip(r)
+				if err != nil || r.URL.Path != spec.RebootPath {
+					return resp, err
+				}
+				posts++
+				if tt.err != nil {
+					_ = resp.Body.Close()
+					return nil, tt.err
+				}
+				if tt.reply != "" {
+					_ = resp.Body.Close()
+					resp.Body, resp.ContentLength = io.NopCloser(strings.NewReader(tt.reply)), int64(len(tt.reply))
+				}
+				return resp, nil
+			})))
+			err := mustNewWriter(t, c, key).Reboot(context.Background(), true)
+			if !errors.Is(err, tt.want) || !strings.Contains(err.Error(), "it is not known whether") || !strings.Contains(err.Error(), "may be rebooting") {
+				t.Errorf("%s, %s: Reboot = %v, want %v and an unknown outcome", key, name, err, tt.want)
+			}
+			st.LockState()
+			reboots := st.Reboots
+			st.UnlockState()
+			if posts != 1 || reboots != 1 {
+				t.Errorf("%s, %s: %d requests, %d reboots, want one", key, name, posts, reboots)
+			}
+		}
+	}
+}
+
+// The same with a Session that passes the login page on.
+func TestRebootAnsweredByTheLoginPage(t *testing.T) {
+	_, addr := startFace(t, "gs305ep", newState(t, "gs305ep"))
+	sess := &failNth{Session: webui.NewHTTPClient(addr, "password", webui.HTTPSpecs["gs305ep"]), n: 2, page: loginPage(t, "gs305ep")}
+	err := mustNewWriter(t, sess, "gs305ep").Reboot(context.Background(), true)
+	if !errors.Is(err, model.ErrHTTPAuth) || !strings.Contains(err.Error(), "may be rebooting") {
+		t.Errorf("Reboot = %v, want ErrHTTPAuth and an unknown outcome", err)
+	}
+}
+
+// No other model has a web reboot, and those say so before they ask for force.
+func TestRebootThatWasNotRequestedSaysSo(t *testing.T) {
+	st := newState(t, "gs305ep")
+	_, addr := startFace(t, "gs305ep", st)
+	for _, page := range []string{loginPage(t, "gs305ep"), "<html></html>", ""} { // "" fails
+		sess := &failNth{Session: webui.NewHTTPClient(addr, "password", webui.HTTPSpecs["gs305ep"]), n: 1, page: page}
+		err := mustNewWriter(t, sess, "gs305ep").Reboot(context.Background(), true)
+		if err == nil || !strings.Contains(err.Error(), "the switch was not rebooted") || strings.Contains(err.Error(), "may be") || st.Reboots != 0 {
+			t.Errorf("Reboot = %v with %d reboots, want it to say that nothing was sent", err, st.Reboots)
+		}
+	}
+}
+
+func TestRebootIsUnsupportedElsewhere(t *testing.T) {
+	for key := range webui.HTTPSpecs {
+		if key == "gs305ep" || key == "gs105pe" {
+			continue
+		}
+		sess := newWriterFakeSession(true)
+		wantUnsupported(t, mustNewWriter(t, sess, key).Reboot(context.Background(), false), key+" Reboot")
+		if len(sess.posts) != 0 {
+			t.Errorf("%s: posted %v", key, sess.posts)
+		}
+	}
+}
+
 func TestRebootIsRefusedOnTheGS110EMX(t *testing.T) {
 	for _, force := range []bool{false, true} {
 		sess := newXUIFakeSession(nil) // any request is an error
@@ -399,13 +481,12 @@ func loginPage(t *testing.T, key string) string {
 }
 
 // resets are the writes that leave nothing to read back, so the reply is all
-// there is.
+// there is. Reboot trusts no reply, see TestRebootNeverReportsSuccess.
 func resets(key string) []writeOp {
 	cycle := writeOp{"CyclePoE", func(ctx context.Context, w *webui.Writer) error { return w.CyclePoE(ctx, 1, false) }}
 	clearFault := writeOp{"ClearPoEFault", func(ctx context.Context, w *webui.Writer) error { return w.ClearPoEFault(ctx, 1, false) }}
-	reboot := writeOp{"Reboot", func(ctx context.Context, w *webui.Writer) error { return w.Reboot(ctx, true) }}
 	return map[string][]writeOp{
-		"gs305ep":   {cycle, clearFault, reboot},
+		"gs305ep":   {cycle, clearFault},
 		"gsm7252ps": {cycle, clearFault},
 	}[key]
 }
