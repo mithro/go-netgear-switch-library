@@ -880,9 +880,9 @@ default. `gngsw-mcp` says neither in its results. `ssh-host-key` and `https-cert
 print the lines for the inventory if nothing is pinned yet.
 
 Python has none of this. It IGNORES the two tables, as it does every unknown key: with
-the same inventory it connects to whatever answers and sends the password, and says nothing. It
-also accepts what Go refuses when it loads the file: a pin for a model where it could
-never be checked, an empty list, an MD5 fingerprint, an unknown key in the tables
+the same inventory it connects to whatever answers and sends the password, and says
+nothing. It also accepts what Go refuses when it loads the file: a pin for a model where
+it could never be checked, an empty list, an MD5 fingerprint, an unknown key in the tables
 `ssh` and `https`, and what looks like a pin elsewhere in the file by its
 name or value, such as `https.certificate_sha256` below the header
 `[switches.NAME.http]`, or a fingerprint called `tls.pin`.

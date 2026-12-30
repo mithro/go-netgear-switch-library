@@ -82,6 +82,9 @@ func (cc *cmdContext) inventoryLines(pinned []string, table, key, fingerprint st
 	case slices.Contains(pinned, fingerprint):
 		return ""
 	case len(pinned) > 0:
+		if cc.flags.switchName == "" { // the pin was given as a flag
+			return "\n\nThis is NOT what is pinned: find out why before you change the fingerprint in the flag."
+		}
 		return fmt.Sprintf("\n\nThis is NOT what is pinned: find out why before you change anything. If the switch has a new one,\n"+
 			"replace the old value of %s.%s in the inventory, or add this one to the list there.", table, key)
 	}

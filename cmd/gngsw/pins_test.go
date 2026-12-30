@@ -3,9 +3,11 @@ package main
 import (
 	"crypto/rand"
 	"crypto/rsa"
+	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
+	"encoding/pem"
 	"fmt"
 	"math/big"
 	"net"
@@ -255,7 +257,7 @@ func TestNoPinWarningWithoutALogin(t *testing.T) {
 		return atSwitch(vsw)(p)
 	}
 	code, out, errOut := runCLI([]string{"--host", vsw.Host, "--model", "gsm7252ps", "--ssh-host-key-sha256", someKey, "ssh-host-key"}, "", telnet)
-	if code != 0 || errOut != "" || !strings.Contains(out, "this is not the pinned host key") {
+	if code != 0 || errOut != "" || !strings.Contains(out, "this is not the pinned host key") || !strings.Contains(out, "the fingerprint in the flag") {
 		t.Errorf("exit %d, %q, %q", code, out, errOut)
 	}
 }
@@ -270,8 +272,22 @@ func TestUploadCertificateSCPDryRunChecksThePin(t *testing.T) {
 		"--host", "192.0.2.1", "--model", "m4300-16x", "--http-password", "a-secret", "--https-certificate-sha256", someCertificate,
 		"upload-certificate-scp", "--scp-source", "user@host", "--scp-password-file", password, "--dry-run",
 	}, "", nil)
-	if code == 0 || !strings.Contains(errOut, "without a copy") || !strings.Contains(errOut, "SSH, where no host key is pinned") {
+	if code == 0 || !strings.Contains(errOut, "without a copy") || strings.Contains(errOut, "SSH, where no host key is pinned") { // nothing is sent
 		t.Errorf("exit %d, %q", code, errOut)
+	}
+
+	certPEM, _ := newKeyPair(t)
+	block, _ := pem.Decode([]byte(certPEM))
+	file := filepath.Join(t.TempDir(), "cert.pem")
+	if err := os.WriteFile(file, []byte(certPEM), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	code, _, errOut = runCLI([]string{
+		"--host", "192.0.2.1", "--model", "m4300-16x", "--http-password", "a-secret", "--https-certificate-sha256", fmt.Sprintf("%x", sha256.Sum256(block.Bytes)),
+		"upload-certificate-scp", "--scp-source", "user@host", "--scp-password-file", password, "--cert", file, "--dry-run",
+	}, "", nil)
+	if strings.Count(errOut, "SSH, where no host key is pinned") != 1 {
+		t.Errorf("exit %d, %q, want one warning about the password", code, errOut)
 	}
 }
 

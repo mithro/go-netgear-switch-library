@@ -772,7 +772,7 @@ needs --force.`,
 		// Resolve the switch FIRST, then read the local password file --
 		// see newUploadCertificateCmd's identical comment; mirrors
 		// main.py's _cmd_upload_certificate_scp exactly.
-		sw, err := cc.getSwitch()
+		sw, err := cc.resolveSwitch()
 		if err != nil {
 			return cc.libraryError(err)
 		}
@@ -791,6 +791,7 @@ needs --force.`,
 		if err := cc.warnAboutCertificate(sw.CheckSCPCertificate(netgearswitch.SCPCertificate{CertPEM: certPEM})); err != nil {
 			return cc.libraryError(err)
 		}
+		cc.remarkOnPins(sw) // only now, since nothing is sent if the check fails
 		from := strings.TrimPrefix(fastpath.HideSCPPassword("scp://"+scpSource), "scp://") + remoteDir
 		description := "deploy SSL certificate over SCP from " + from
 		warning := "WARNING: this replaces the switch's running HTTPS certificate (disables + re-enables the secure web server); stage the PEM on the SCP source first."

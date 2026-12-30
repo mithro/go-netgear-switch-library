@@ -74,9 +74,10 @@
 // https-certificate and ssh-host-key log in nowhere and send no password, and
 // --backend is refused with them. They check nothing: compare the fingerprint with
 // one you trust. As text, not with --json, they end with the lines for the inventory
-// that make gngsw expect what they show, if nothing is pinned yet. If they fail, nothing is known about the certificate or key. That
-// does not mean that there is none, or that HTTPS or SSH is off. HTTPS is looked
-// for on port 443, on the M4300-16X on 49152, and SSH on port 22.
+// that make gngsw expect what they show, if nothing is pinned yet. If they fail,
+// nothing is known about the certificate or key. That does not mean that there is
+// none, or that HTTPS or SSH is off. HTTPS is looked for on port 443, on the
+// M4300-16X on 49152, and SSH on port 22.
 //
 // # Commands that write
 //
