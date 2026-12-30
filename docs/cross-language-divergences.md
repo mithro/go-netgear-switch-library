@@ -246,31 +246,33 @@ Python main (`2b56b7d`) still behaves the other way in each of these.
 
 ## HTTP writes (December 2026)
 
-Go is right and Python main (8128311) wrong in each of these.
+Go is right and Python main (`5f0a227`) wrong in each of these.
 
 1. **PVID writes on the M4300s, GSM7252PS and GSM7228PS** are refused as
    unsupported (`webui/writer.go` PVIDWriteRefusal). Python calls them supported,
    but its writer needs a `hash` their page does not have, so it always fails.
-   `capabilities/matrix_parity_test.go` lists the four rows.
-2. **VLAN membership writes on the GS105PE** select the VLAN with the page's hash
-   and refuse a page for another VLAN. Python main can write another VLAN's port
-   list; its branch `fix/plus-http-vlan-writes` has the same fix.
-3. **The M4300 service port `0/15/1`** is left out of the MAC table. Python
+   The four rows are in `deliberateDifferences` in
+   `capabilities/matrix_parity_test.go`.
+2. **The M4300 service port `0/15/1`** is left out of the MAC table. Python
    reports it as port 1 (`parse_m4300_macs`).
-4. **Reboot on the GS110EMX** is refused as unsupported: the form of its restart
+3. **Reboot on the GS110EMX** is refused as unsupported: the form of its restart
    page was never captured. Python fails looking for a hash.
-5. **PoE on a port that has none** is an error. Python's `_poe_admin` calls such a
-   port "off", so turning it off succeeds.
-6. **Errors after an accepted write** say the change was accepted but not verified
-   (`errUnverified`), and "before" is the old value. Refusals in the switch's
-   reply are reported for syslog removal and the GS110EMX port and name writes.
-7. **The fake GS305EP** shows PoE state 1 as Disabled and 2 as Searching
+4. **A port the switch does not have** is refused by every write with a config
+   error, before anything is sent. Python sends the write, and passes when it asks
+   for what a missing port reads as: PoE off (`_poe_admin`), an empty description
+   or no VLAN membership (GS728TPP), or any power cycle on a GS305EP. Where Python
+   does refuse, it says unsupported or unexpected page instead.
+5. **Errors after an accepted write** say the change was accepted but not verified
+   (`errUnverified`). Python does this only for VLAN membership on the Plus models. Refusals in the
+   switch's reply are reported for syslog removal and the GS110EMX port and name
+   writes.
+6. **The fake GS305EP** shows PoE state 1 as Disabled and 2 as Searching
    (RFC 3621). Python's `_DETECT_TEXT` has them swapped.
-8. **A port in the switch's host** is used for the web UI (`backend_http.go`
+7. **A port in the switch's host** is used for the web UI (`backend_http.go`
    httpHost), and IPv6 addresses get their brackets. Python's `_http_host` always
    adds `:49152` on the M4300-16X, giving `host:8161:49152`, and adds no brackets.
    A host no URL can be made from is a configuration error in Go.
-9. **Power cycling on the GS728TPP** (`webui/writer.go` goaheadPoERearm) puts the
+8. **Power cycling on the GS728TPP** (`webui/writer.go` goaheadPoERearm) puts the
    port's PoE back as it was when a step fails or the call is cancelled, and says
-   how the port was left. Python's `_goahead_poe_rearm` can leave it off and not
-   say so.
+   how the port was left, as over SNMP. Python's `_goahead_poe_rearm` can leave it
+   off and not say so.
