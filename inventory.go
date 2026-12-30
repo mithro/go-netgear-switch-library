@@ -97,6 +97,9 @@ func switchFromTable(name string, table map[string]any) (cfg SwitchConfig, hasLi
 	if !modelIsStr || !hostIsStr {
 		return SwitchConfig{}, false, fmt.Errorf("switch %q: 'model' and 'host' must be strings: %w", name, model.ErrConfig)
 	}
+	if err := model.CheckHost(host); err != nil {
+		return SwitchConfig{}, false, fmt.Errorf("switch %q: %w", name, err)
+	}
 
 	snmp, snmpOK := subtable(table, "snmp")
 	http, httpOK := subtable(table, "http")

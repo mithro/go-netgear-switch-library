@@ -41,7 +41,7 @@ func init() {
 // deliberately NOT unified with the write-side gate (D-FAC trap #1).
 func requireSNMPCommunity(host string, community *string) (string, error) {
 	if community == nil {
-		return "", fmt.Errorf("no SNMP read community configured for %q: %w", model.HostForDisplay(host), model.ErrCredential)
+		return "", fmt.Errorf("no SNMP read community configured for %q: %w", host, model.ErrCredential)
 	}
 	return *community, nil
 }
@@ -98,7 +98,7 @@ func buildSNMPReader(sw *Switch) (BackendReader, error) {
 // write side must still reject.
 func requireSNMPWriteCommunity(host string, community *string) (string, error) {
 	if community == nil || *community == "" {
-		return "", fmt.Errorf("no SNMP write community configured for %q: %w", model.HostForDisplay(host), model.ErrCredential)
+		return "", fmt.Errorf("no SNMP write community configured for %q: %w", host, model.ErrCredential)
 	}
 	return *community, nil
 }

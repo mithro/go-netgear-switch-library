@@ -266,6 +266,9 @@ func WithAuthScheme(scheme string) Option {
 //     Python's __init__ exactly);
 //  3. else the dummy MAC 00:00:00:00:00:01 is used.
 func NewUDPClient(host string, opts ...Option) (*UDPClient, error) {
+	if err := model.CheckHost(host); err != nil {
+		return nil, err
+	}
 	c := &UDPClient{
 		Host:       host,
 		ClientPort: DefaultClientPort,

@@ -68,6 +68,8 @@ import (
 	"time"
 
 	"golang.org/x/crypto/ssh"
+
+	"github.com/mithro/go-netgear-switch-library/model"
 )
 
 // Legacy algorithm identifiers old FASTPATH firmware requires, mirroring
@@ -125,6 +127,9 @@ type sshTransport struct {
 // ErrCliTransport, mirroring ssh.py:106-108's single
 // `except Exception as exc: raise CliTransportError(...)`.
 func NewSSHTransport(cfg SSHConfig) (Transport, error) {
+	if err := model.CheckHost(cfg.Host); err != nil {
+		return nil, err
+	}
 	port := cfg.Port
 	if port == 0 {
 		port = defaultSSHPort

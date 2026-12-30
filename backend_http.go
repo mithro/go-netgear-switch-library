@@ -55,7 +55,7 @@ func init() {
 // see each one's own doc comment.
 func requireHTTPPassword(host string, password *string) (string, error) {
 	if password == nil || *password == "" {
-		return "", fmt.Errorf("no HTTP password configured for %q: %w", model.HostForDisplay(host), model.ErrCredential)
+		return "", fmt.Errorf("no HTTP password configured for %q: %w", host, model.ErrCredential)
 	}
 	return *password, nil
 }

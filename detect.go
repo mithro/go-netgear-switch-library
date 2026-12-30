@@ -63,6 +63,9 @@ func DetectModel(ctx context.Context, host string, opts ...DetectOption) (model.
 	if err := ctx.Err(); err != nil {
 		return model.DetectedModel{}, err
 	}
+	if err := model.CheckHost(host); err != nil {
+		return model.DetectedModel{}, err
+	}
 
 	var cfg detectConfig
 	for _, opt := range opts {

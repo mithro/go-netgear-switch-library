@@ -176,7 +176,7 @@ func buildCLIWriter(sw *Switch, kind cliTransportKind) (BackendWriter, error) {
 // CLI password here, not an unconfigured one.
 func requireCLIPassword(host string, password *string) (string, error) {
 	if password == nil {
-		return "", fmt.Errorf("no CLI password configured for %q: %w", model.HostForDisplay(host), model.ErrCredential)
+		return "", fmt.Errorf("no CLI password configured for %q: %w", host, model.ErrCredential)
 	}
 	return *password, nil
 }

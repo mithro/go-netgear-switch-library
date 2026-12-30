@@ -82,7 +82,8 @@ type identifyIn struct {
 // unchanged) and NO permission/secure-file check -- deliberately NOT the
 // same code path as netgearswitch.LoadInventory (used by the read/write
 // tools' own resolveSwitch), which performs both and would abort listing
-// the ENTIRE inventory over one bad entry. path falls back to
+// the ENTIRE inventory over one bad entry. A host with an "@" does abort the
+// listing: it may hold a password, which must not be shown. path falls back to
 // $NGSW_INVENTORY when empty, mirroring `config or env.get(_INVENTORY_ENV)`.
 //
 // Entries are returned SORTED BY NAME for determinism: Go's decoded
@@ -120,6 +121,11 @@ func listInventorySwitches(configArg string, env EnvFunc) ([]inventoryEntry, err
 	entries := make([]inventoryEntry, 0, len(names))
 	for _, name := range names {
 		spec, _ := switchesRaw[name].(map[string]any)
+		if host, ok := spec["host"].(string); ok {
+			if err := model.CheckHost(host); err != nil {
+				return nil, fmt.Errorf("switch %q: %w", name, err)
+			}
+		}
 		entries = append(entries, inventoryEntry{
 			Name:  name,
 			Model: spec["model"],

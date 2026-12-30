@@ -525,19 +525,3 @@ func TestPrincipleOne_ExplicitHTTPRequestNeverInvokesSNMPBuilder(t *testing.T) {
 		t.Fatal("readVia(requested=HTTP) invoked the SNMP builder -- an explicit backend=HTTP request must NEVER fall back to (or even touch) another backend, even one the model declares and that would have happily served the op")
 	}
 }
-
-// A password somebody put in the host must not reach the error.
-func TestMissingCredentialErrorsHideAPasswordInTheHost(t *testing.T) {
-	for name, require := range map[string]func(string, *string) (string, error){
-		"HTTP":       requireHTTPPassword,
-		"CLI":        requireCLIPassword,
-		"NSDP":       requireNSDPPassword,
-		"SNMP read":  requireSNMPCommunity,
-		"SNMP write": requireSNMPWriteCommunity,
-	} {
-		_, err := require("admin:not-a-secret@192.0.2.7", nil)
-		if !errors.Is(err, model.ErrCredential) || strings.Contains(err.Error(), "secret") || !strings.Contains(err.Error(), `"192.0.2.7"`) {
-			t.Errorf("%s: err = %v", name, err)
-		}
-	}
-}

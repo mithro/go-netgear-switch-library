@@ -205,8 +205,11 @@ func NewHTTPClient(host, password string, spec *HTTPModelSpec, opts ...ClientOpt
 // checkWebHost refuses a host that is not a name or address with an optional
 // port, an IPv6 address being in brackets.
 func checkWebHost(host string) error {
+	if err := model.CheckHost(host); err != nil {
+		return err
+	}
 	u, err := url.Parse("http://" + host)
-	ok := err == nil && host != "" && u.Host != "" && u.User == nil &&
+	ok := err == nil && host != "" && u.Host != "" &&
 		u.Path == "" && u.RawQuery == "" && u.Fragment == "" && !strings.ContainsAny(host, "?#") &&
 		u.Hostname() != "" && !strings.HasSuffix(host, ":")
 	if ok && strings.Contains(u.Hostname(), ":") {
@@ -216,7 +219,7 @@ func checkWebHost(host string) error {
 	if ok {
 		return nil
 	}
-	return fmt.Errorf("%q is not a web-UI host: want a name or address, with :port if needed and an IPv6 address in brackets: %w", model.HostForDisplay(host), model.ErrConfig)
+	return fmt.Errorf("%q is not a web-UI host: want a name or address, with :port if needed and an IPv6 address in brackets: %w", host, model.ErrConfig)
 }
 
 // Logout ends this session on the switch, freeing the slot it holds. It does
