@@ -72,6 +72,10 @@
 // force argument overrides them. The server does not ask for confirmation. That
 // is up to the client.
 //
+// On a GS728TPP get_poe over SNMP takes about 45 seconds, because the switch
+// answers slowly. That is longer than some clients wait, so raise the client's
+// timeout or pass backend "http".
+//
 // A tool returns the same JSON as "gngsw --json". An operation the switch or
 // backend does not support returns an object with "unsupported", "op" and
 // "detail" in place of the data; one this library does not implement has
