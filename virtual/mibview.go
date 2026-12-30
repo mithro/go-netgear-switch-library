@@ -27,32 +27,37 @@ type ViewEntry struct {
 }
 
 // MibView is a sorted view of a State's OID map supporting GET and GETNEXT.
-// Construct with NewMibView; call Rebuild after any write that bypassed
-// ApplyWrite/ApplyWriteUncommitted (those two already rebuild appropriately
-// themselves).
+// Construct with NewMibView. The caller of any method must hold State's lock if
+// another goroutine can reach the State.
+//
+// The view sorts itself again when State.generation has moved since it last
+// did, so a change through any protocol shows in the next Get or GetNext.
+// Sorting for every request would be simpler, but takes about 6 ms on the
+// largest model, and a walk makes over a hundred requests.
 type MibView struct {
 	state   *State
 	entries []ViewEntry
+	// built is the State.generation that entries shows.
+	built uint64
 	// saveStatus is the OID of the one value that changes with time rather than
 	// with a write (see SaveConfigSim), or nil.
 	saveStatus []int
 }
 
-// NewMibView builds a MibView over state, loading its initial sorted
-// snapshot from state.OIDMap().
+// NewMibView builds a MibView over state.
 func NewMibView(state *State) *MibView {
 	v := &MibView{state: state}
 	if save := state.saveOids(); save != nil {
 		v.saveStatus, _ = oidToInts(save.Status)
 	}
-	v.Rebuild()
+	v.rebuild()
 	return v
 }
 
 // oidToInts parses a dotted-decimal OID string (with or without a leading
 // dot) into its component ints. Returns ok=false for anything that isn't
 // purely numeric dotted components -- never panics on its own, since
-// snmpface.go also feeds this untrusted wire input; Rebuild below is the
+// snmpface.go also feeds this untrusted wire input; rebuild below is the
 // one caller that treats a false ok as an internal-data bug (State.OIDMap()
 // is trusted to only ever produce canonical numeric OID strings).
 func oidToInts(oid string) ([]int, bool) {
@@ -82,24 +87,23 @@ func intsToOID(oid []int) string {
 	return strings.Join(parts, ".")
 }
 
-// Rebuild recomputes the sorted view from the current State.OIDMap().
-// Called by NewMibView, by ApplyWrite (every write), and once by a SET
-// face's caller after an atomic multi-varbind PDU commits fully (see
-// ApplyWriteUncommitted). The sort key is the numeric []int OID compared
-// with slices.Compare -- NEVER a lexicographic string compare of the OID
-// text, since e.g. ".8.2" must sort before ".8.10".
-func (v *MibView) Rebuild() {
+// rebuild recomputes the sorted view from the current State.OIDMap(). The sort
+// key is the numeric []int OID compared with slices.Compare -- NEVER a
+// lexicographic string compare of the OID text, since e.g. ".8.2" must sort
+// before ".8.10".
+func (v *MibView) rebuild() {
 	m := v.state.OIDMap()
 	entries := make([]ViewEntry, 0, len(m))
 	for oid, e := range m {
 		ints, ok := oidToInts(oid)
 		if !ok {
-			panic(fmt.Sprintf("virtual: MibView.Rebuild: State.OIDMap produced non-numeric OID %q", oid))
+			panic(fmt.Sprintf("virtual: MibView: State.OIDMap produced non-numeric OID %q", oid))
 		}
 		entries = append(entries, ViewEntry{OID: ints, Type: e.SnmpType, Value: e.Value})
 	}
 	slices.SortFunc(entries, func(a, b ViewEntry) int { return slices.Compare(a.OID, b.OID) })
 	v.entries = entries
+	v.built = v.state.generation
 }
 
 // search returns the index of the leftmost entry whose OID is >= oid
@@ -107,8 +111,12 @@ func (v *MibView) Rebuild() {
 // State.OIDMap() is a map keyed by a canonical OID string, entries can never
 // contain a duplicate OID, so this single search doubles as both Get's
 // bisect_left+eq check and (via the +1-on-match adjustment in GetNext)
-// GetNext's bisect_right.
+// GetNext's bisect_right. Every read comes through here, so this is where the
+// view catches up with the State.
 func (v *MibView) search(oid []int) (int, bool) {
+	if v.built != v.state.generation {
+		v.rebuild()
+	}
 	return slices.BinarySearchFunc(v.entries, oid, func(e ViewEntry, target []int) int {
 		return slices.Compare(e.OID, target)
 	})
@@ -151,20 +159,8 @@ func (v *MibView) GetNext(oid []int) (entry *ViewEntry, ok bool) {
 	return v.at(i), true
 }
 
-// ApplyWrite mutates the underlying state via a single committed write, then
-// rebuilds the sorted view so subsequent reads reflect it.
+// ApplyWrite applies one SET varbind to the underlying state.
 func (v *MibView) ApplyWrite(oid string, value any) {
-	v.state.ApplyWrite(oid, value)
-	v.Rebuild()
-}
-
-// ApplyWriteUncommitted mutates the underlying state WITHOUT rebuilding the
-// sorted view. For an atomic multi-varbind SET (snmpface.go's handleSet):
-// the comparatively expensive Rebuild is deferred until the whole PDU has
-// committed successfully, once, rather than once per varbind. Callers MUST
-// call Rebuild themselves once every varbind in the PDU has applied without
-// error.
-func (v *MibView) ApplyWriteUncommitted(oid string, value any) {
 	v.state.ApplyWrite(oid, value)
 }
 
@@ -175,11 +171,7 @@ func (v *MibView) SnapshotState() *State {
 }
 
 // RestoreState restores the underlying state in place from a prior
-// SnapshotState result, discarding any writes applied since. The sorted
-// view itself needs no rebuild after a restore: if the caller took the
-// snapshot before making any changes and only ever reaches this on a failed
-// atomic SET, the state (and thus the view) is back to exactly what it was
-// before that SET began.
+// SnapshotState result, discarding any writes applied since.
 func (v *MibView) RestoreState(snapshot *State) {
 	v.state.Restore(snapshot)
 }
@@ -190,8 +182,8 @@ func (v *MibView) IsWritableOID(oid string) bool {
 }
 
 // LockState is a passthrough to State.LockState: a face's SET handler must
-// hold this across a whole atomic write (snapshot, per-varbind apply,
-// rebuild), not just the individual State mutations inside it, so no other
+// hold this across a whole atomic write (snapshot, then per-varbind
+// apply), not just the individual State mutations inside it, so no other
 // goroutine (another face, or a test reading State directly) ever observes
 // a partial write or races with one. See State.LockState's own doc comment
 // for the full contract -- this is a Go-only concern with no Python

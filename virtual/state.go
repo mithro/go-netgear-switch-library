@@ -683,6 +683,14 @@ type State struct {
 	// Restore) -- a real, -race-confirmed bug, not a theoretical one. See
 	// Restore's own doc comment for the fix.
 	mu *sync.Mutex
+
+	// generation goes up each time the lock is taken by anyone who might change
+	// a field, which is everyone but SnmpFace's reads. Counting locks rather
+	// than changes means that no write path, old or new, can forget to say that
+	// it changed something; the cost is a needless MibView rebuild after a read
+	// over another protocol. Guarded by mu, and never goes back: Restore counts
+	// as one more change.
+	generation uint64
 }
 
 // NewState builds a blank-but-valid State for modelKey, with the same
@@ -742,9 +750,16 @@ func NewState(modelKey string) *State {
 // would make *State satisfy sync.Locker while State (the value type) does
 // not -- exactly the shape go vet's copylocks check flags on any value
 // copy of State, e.g. a State{...} struct literal (Snapshot builds one).
-func (s *State) LockState() { s.mu.Lock() }
+func (s *State) LockState() {
+	s.mu.Lock()
+	s.generation++
+}
 
-// UnlockState releases the lock acquired by LockState.
+// lockForSNMPRead is LockState for a caller that changes nothing a MibView
+// shows, so the view need not be rebuilt.
+func (s *State) lockForSNMPRead() { s.mu.Lock() }
+
+// UnlockState releases the lock acquired by LockState or lockForSNMPRead.
 func (s *State) UnlockState() { s.mu.Unlock() }
 
 // SysinfoSensors returns the sensor set the HTTP sysInfo page renders:
@@ -860,6 +875,7 @@ func (s *State) Snapshot() *State {
 // `*s = *snap` would still execute the racy write as part of that bulk
 // copy first.
 func (s *State) Restore(snap *State) {
+	s.generation++
 	s.ModelKey = snap.ModelKey
 	s.Ports = snap.Ports
 	s.Vlans = snap.Vlans
@@ -1369,6 +1385,7 @@ func (s *State) ApplyPoeAdmin(port int, on bool) {
 // (delivering). See the section doc comment above for the full dispatch
 // contract.
 func (s *State) ApplyWrite(oid string, value any) {
+	s.generation++ // for a caller with a State of its own, which takes no lock
 	v := resolveVendorOids(s.mustModel())
 
 	// The save trigger is not a configuration change. It is matched on the exact

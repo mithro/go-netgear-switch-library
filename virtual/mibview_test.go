@@ -176,8 +176,7 @@ func TestMibViewExhaustiveWalkVisitsEverySeededOIDOnce(t *testing.T) {
 }
 
 // TestMibViewApplyWriteRebuildsImmediately confirms ApplyWrite (the
-// committed single-write path, as opposed to ApplyWriteUncommitted) is
-// visible to a subsequent Get without any separate Rebuild call.
+// SET write path) is visible to a subsequent Get.
 func TestMibViewApplyWriteRebuildsImmediately(t *testing.T) {
 	st := ifOperStatusState()
 	v := NewMibView(st)
@@ -200,4 +199,31 @@ func TestMibViewApplyWriteRebuildsImmediately(t *testing.T) {
 	if entry.Value != "42" {
 		t.Errorf("Get(dot1qPvid.1) after ApplyWrite = %q, want \"42\"", entry.Value)
 	}
+}
+
+// A change that did not come through the view, as from HTTP or the CLI, shows
+// in the next read, and so does undoing it.
+func TestMibViewShowsAChangeMadeUnderTheLock(t *testing.T) {
+	st := NewState("gsm7252ps")
+	st.Hostname = "before"
+	v := NewMibView(st)
+	sysName, _ := oidToInts(snmp.SysName)
+	check := func(want string) {
+		t.Helper()
+		st.lockForSNMPRead()
+		defer st.UnlockState()
+		if got, ok := v.Get(sysName); !ok || got.Value != want {
+			t.Errorf("sysName = %+v, %v; want %q", got, ok, want)
+		}
+	}
+	check("before")
+	st.LockState()
+	snap := st.Snapshot()
+	st.Hostname = "after"
+	st.UnlockState()
+	check("after")
+	st.LockState()
+	st.Restore(snap)
+	st.UnlockState()
+	check("before")
 }

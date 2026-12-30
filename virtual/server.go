@@ -101,7 +101,6 @@ type VirtualSwitch struct { //nolint:revive // name is mandated by D-VIRT §5/Ta
 
 	mu         sync.Mutex
 	snmpFace   *SnmpFace
-	snmpView   *MibView
 	nsdpFace   *NsdpFace
 	httpFace   *HTTPFace
 	sshFace    *SSHFace
@@ -245,8 +244,7 @@ func (v *VirtualSwitch) Start() error {
 	}
 
 	if v.modelInfo.HasBackend(model.BackendSNMP) {
-		view := NewMibView(v.State)
-		face := NewSnmpFace(view, v.community, v.Host)
+		face := NewSnmpFace(NewMibView(v.State), v.community, v.Host)
 		face.SetPort(v.requestedPort)
 		port, err := face.Start()
 		if err != nil {
@@ -254,7 +252,6 @@ func (v *VirtualSwitch) Start() error {
 		}
 		v.SnmpPort = port
 		v.snmpFace = face
-		v.snmpView = view
 	}
 
 	if v.modelInfo.HasBackend(model.BackendNSDP) {

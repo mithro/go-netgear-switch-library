@@ -56,19 +56,18 @@ func (l *EventLogSim) append(timeText, message string) {
 // sees it. It is for tests of a read that overlaps a busy switch's own logging.
 func (v *VirtualSwitch) LogEvent(timeText, message string) error {
 	v.mu.Lock()
-	view := v.snmpView
+	running := v.snmpFace != nil
 	v.mu.Unlock()
-	if view == nil {
+	if !running {
 		return fmt.Errorf("model %q serves no event log on a running SNMP face: %w",
 			v.modelInfo.Key, model.ErrUnsupportedCapability)
 	}
-	view.LockState()
-	defer view.UnlockState()
+	v.State.LockState()
+	defer v.State.UnlockState()
 	if v.State.EventLog == nil {
 		return fmt.Errorf("model %q serves no event log on a running SNMP face: %w",
 			v.modelInfo.Key, model.ErrUnsupportedCapability)
 	}
 	v.State.EventLog.append(timeText, message)
-	view.Rebuild()
 	return nil
 }
