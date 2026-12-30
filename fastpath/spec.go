@@ -193,8 +193,9 @@ type CliModelSpec struct {
 	// Which rates a port accepts depends on its hardware.
 	PortSpeedForcedCmd string
 	// PortFlowControlCmd turns on IEEE 802.3x flow control. The Python project
-	// ran it and PortNoFlowControlCmd on a GSM7252PS (10.1.5.22 port 1/0/8,
-	// 2026-08-03).
+	// ran "flowcontrol" and PortNoFlowControlCmd on a GSM7252PS (10.1.5.22 port
+	// 1/0/8, 2026-08-03). An M4300 gets the "flowcontrol symmetric" of its manual,
+	// where the word is not optional. Neither form was recorded on one.
 	PortFlowControlCmd string
 	// PortNoFlowControlCmd turns flow control off.
 	PortNoFlowControlCmd string
@@ -338,20 +339,24 @@ func (s *CliModelSpec) PortDescriptionShow(port int) string {
 // fastpathRate renders mbps the way FASTPATH spells a port rate in a
 // "speed" command, mirroring Python's module-level fastpath_rate
 // (commands.py:81-90): sub-gigabit rates go as bare Mbit/s ("100"), gigabit
-// multiples take the "G" suffix ("10000" -> "10G"). Not a lookup table --
+// multiples take the "G" suffix ("10000" -> "10G"), and so does 2500, which the
+// manual of the M4300 writes "2.5G" and Python "2500". Not a lookup table --
 // this is a formatting rule applied to whatever rate the caller asks for,
 // including one this firmware doesn't have; the device's own "% Invalid
 // input" is what surfaces for that, through the writer's
 // treat-any-output-as-failure convention.
 func fastpathRate(mbps int) string {
-	if mbps >= 1000 && mbps%1000 == 0 {
+	switch {
+	case mbps == 2500:
+		return "2.5G"
+	case mbps >= 1000 && mbps%1000 == 0:
 		return fmt.Sprintf("%dG", mbps/1000)
 	}
 	return strconv.Itoa(mbps)
 }
 
 // PortSpeed returns the interface command that applies speed. Rates are written
-// as FASTPATH expects them: "100" for 100 Mbit/s, "10G" for 10000. The rate is
+// as FASTPATH expects them: "100" for 100 Mbit/s, "2.5G" for 2500. The rate is
 // not checked against what the port supports.
 //
 // Build speed with [model.AutoPortSpeed] or [model.ForcedPortSpeed]. A
@@ -497,6 +502,8 @@ type M4300Overrides struct {
 	MgmtIPExecCmds []string
 	// MgmtIPConfigCmds replaces [CliModelSpec].MgmtIPConfigCmds.
 	MgmtIPConfigCmds []string
+	// PortFlowControlCmd replaces [CliModelSpec].PortFlowControlCmd.
+	PortFlowControlCmd string
 }
 
 // M4300OverridesValue holds the commands used for m4300-24x and m4300-16x.
@@ -513,9 +520,10 @@ var M4300OverridesValue = M4300Overrides{
 		"ip management address {address} {netmask}",
 		"ip default-gateway {gateway}",
 	},
+	PortFlowControlCmd: "flowcontrol symmetric", // from the manual; see the field
 }
 
-// applyM4300Overrides sets exactly the 4 M4300Overrides fields on s,
+// applyM4300Overrides sets exactly the M4300Overrides fields on s,
 // leaving every other field at whatever newCliModelSpec already set,
 // mirroring Python's `CliModelSpec(..., **_M4300_OVERRIDES)` splat.
 func applyM4300Overrides(s *CliModelSpec) {
@@ -523,6 +531,7 @@ func applyM4300Overrides(s *CliModelSpec) {
 	s.NetworkCmd = M4300OverridesValue.NetworkCmd
 	s.MgmtIPExecCmds = M4300OverridesValue.MgmtIPExecCmds
 	s.MgmtIPConfigCmds = M4300OverridesValue.MgmtIPConfigCmds
+	s.PortFlowControlCmd = M4300OverridesValue.PortFlowControlCmd
 }
 
 // newCliModelSpec builds a CliModelSpec with every field set to the Python
@@ -623,7 +632,7 @@ var gsm7252psSpec = func() CliModelSpec {
 const m4300ServiceSource = "NETGEAR 202-11997-09 (March 2026) for version 12.0.15 and earlier; "
 
 // m430024xSpec: real captured transcript, live CLI-verified. Takes exactly
-// the 4 M4300Overrides fields; everything else (including
+// the M4300Overrides fields; everything else (including
 // SwitchportGeneralCmd and IfaceTemplate) stays the base default
 // (commands.py:298-300). PoE is absent on this SKU.
 var m430024xSpec = func() CliModelSpec {

@@ -147,6 +147,9 @@ func parseIntArg(s, name string) (int, error) {
 // parseRate mirrors main.py's _parse_rate: "100" -> 100, "10G" -> 10000.
 func parseRate(text string) (int, error) {
 	token := strings.ToUpper(strings.TrimSpace(text))
+	if token == "2.5G" { // the only rate that is no whole number of G
+		return 2500, nil
+	}
 	if strings.HasSuffix(token, "G") {
 		n, err := strconv.Atoi(strings.TrimSuffix(token, "G"))
 		if err != nil {
@@ -157,7 +160,11 @@ func parseRate(text string) (int, error) {
 		}
 		return n * 1000, nil
 	}
-	return strconv.Atoi(token)
+	n, err := strconv.Atoi(token)
+	if err == nil && n < 1 {
+		err = strconv.ErrRange
+	}
+	return n, err
 }
 
 // vlanModes maps the vlan-set command's mode positional argument to
@@ -379,7 +386,18 @@ func newSpeedCmd(cc *cmdContext) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "speed PORT RATE",
 		Short: "force a port's speed/duplex, or restore auto-negotiation",
-		Args:  cobra.ExactArgs(2),
+		Long: `Force a port's speed and duplex, or restore auto-negotiation. RATE is auto, or a rate
+such as 100, 2.5G or 10G. Which ones a port takes depends on the port. The command line
+of the managed switches does not force 1000: gigabit over copper is always negotiated.
+
+The link of the port drops, and stays down if the other end does not match. If you reach
+the switch through this port, you may lock yourself out. --force is only for protected
+ports; it does not make a bad speed work.
+
+A rate that the port has already is not sent again. "auto" is always sent, and drops the
+link: a port that negotiates from a limited list of speeds shows "auto" too. For the same
+reason nothing shows afterwards whether such a list is gone.`,
+		Args: cobra.ExactArgs(2),
 	}
 	var duplex string
 	cmd.Flags().StringVar(&duplex, "duplex", "full", "duplex for a forced rate (default: full; ignored for 'auto')")
@@ -402,12 +420,16 @@ func newSpeedCmd(cc *cmdContext) *cobra.Command {
 		} else {
 			rate, perr := parseRate(rateArg)
 			if perr != nil {
-				return cc.usageError("not a port rate: %s (try 'auto', '100' or '10G')", pyRepr(rateArg))
+				return cc.usageError("not a port rate: %s (try 'auto', '100', '2.5G' or '10G')", pyRepr(rateArg))
 			}
 			speed = netgearswitch.ForcedPortSpeed(rate, duplex == "full")
 			description = fmt.Sprintf("force port %d to %d Mbit/s %s-duplex", port, rate, duplex)
 		}
-		return cc.runWrite(wf, description, "", func(ctx context.Context, sw *netgearswitch.Switch) error {
+		warn := func(*netgearswitch.Switch) string {
+			return fmt.Sprintf("WARNING: the link of port %d drops, and stays down if the other end does not match. "+
+				"If you reach the switch through this port, you may lock yourself out.", port)
+		}
+		return cc.runWarnedWrite(wf, description, warn, func(ctx context.Context, sw *netgearswitch.Switch) error {
 			return sw.SetPortSpeed(ctx, port, speed, netgearswitch.Write{Force: wf.force})
 		})
 	}
@@ -420,7 +442,11 @@ func newFlowControlCmd(cc *cmdContext) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "flow-control PORT on|off",
 		Short: "turn IEEE 802.3x flow control on or off for a port",
-		Args:  cobra.ExactArgs(2),
+		Long: `Turn IEEE 802.3x flow control on or off for a port. If it is so already, nothing is sent.
+
+An M4300 has two kinds. "on" sets symmetric, where the port sends and obeys pause frames.
+A port that is set to asymmetric, where it only obeys them, counts as on and is left alone.`,
+		Args: cobra.ExactArgs(2),
 	}
 	wf := addWriteFlags(cmd)
 	cmd.RunE = func(_ *cobra.Command, args []string) error {
@@ -433,7 +459,10 @@ func newFlowControlCmd(cc *cmdContext) *cobra.Command {
 			return cc.usageError("invalid state %q: must be 'on' or 'off'", state)
 		}
 		description := fmt.Sprintf("turn flow control %s for port %d", state, port)
-		return cc.runWrite(wf, description, "", func(ctx context.Context, sw *netgearswitch.Switch) error {
+		warn := func(*netgearswitch.Switch) string {
+			return fmt.Sprintf("WARNING: the link of port %d may drop for a moment.", port)
+		}
+		return cc.runWarnedWrite(wf, description, warn, func(ctx context.Context, sw *netgearswitch.Switch) error {
 			return sw.SetFlowControl(ctx, port, state == "on", netgearswitch.Write{Force: wf.force})
 		})
 	}

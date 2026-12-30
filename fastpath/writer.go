@@ -694,7 +694,13 @@ func (w *Writer) speedConfig(ctx context.Context, port int) (*model.PortSpeed, e
 // SetPortSpeed forces the speed and duplex of port, or returns it to
 // auto-negotiation, and checks the configured value
 // ([model.PortStatus].SpeedConfig), not the negotiated one. The link goes down
-// briefly. A protected port needs force.
+// briefly, or for good if the other end does not match. A protected port needs
+// force.
+//
+// A forced speed that the port plainly has already is not sent again.
+// [model.AutoPortSpeed] is always sent: a port that negotiates from a limited list
+// reads as Auto too, as a GSM7252PS did after "speed auto 1000". So the check
+// afterwards does not show that the list is gone.
 //
 // Build speed with [model.AutoPortSpeed] or [model.ForcedPortSpeed]. The zero
 // PortSpeed, and a forced speed without a rate or duplex, are refused with an
@@ -723,6 +729,9 @@ func (w *Writer) SetPortSpeed(ctx context.Context, port int, speed model.PortSpe
 	before, err := w.speedConfig(ctx, port)
 	if err != nil {
 		return err
+	}
+	if !speed.Autonegotiate && before != nil && before.Equal(speed) {
+		return nil
 	}
 	if err := inMode(
 		ctx, w.session,
@@ -765,7 +774,11 @@ func (w *Writer) flowControl(ctx context.Context, port int) (*bool, error) {
 
 // SetFlowControl turns IEEE 802.3x flow control on port on or off, and checks
 // the configured value, which can be read while the link is down. A protected
-// port needs force.
+// port needs force. The link may drop for a moment.
+//
+// If the port plainly has this setting already, nothing is sent. On an M4300, on
+// means symmetric: the port sends and obeys pause frames. One that is set to
+// asymmetric, where it only obeys them, counts as on and is left alone.
 func (w *Writer) SetFlowControl(ctx context.Context, port int, enabled bool, force bool) error {
 	if err := w.guard(port, force); err != nil {
 		return err
@@ -773,6 +786,9 @@ func (w *Writer) SetFlowControl(ctx context.Context, port int, enabled bool, for
 	before, err := w.flowControl(ctx, port)
 	if err != nil {
 		return err
+	}
+	if before != nil && *before == enabled {
+		return nil
 	}
 	if err := inMode(
 		ctx, w.session,
