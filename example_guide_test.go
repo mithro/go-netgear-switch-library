@@ -379,6 +379,34 @@ func ExampleSwitch_SetPoE() {
 	// port 1 enabled: false
 }
 
+// Only the web UI can change the power limit. The settings that are not named stay.
+func ExampleSwitch_SetPoEConfig() {
+	vsw, m := startVirtual("gsm7252ps")
+	defer vsw.Stop() //nolint:errcheck // nothing to do about it
+	sw, err := netgearswitch.New(m, fmt.Sprintf("%s:%d", vsw.Host, vsw.HTTPPort),
+		netgearswitch.WithHTTPPassword("password"),
+		netgearswitch.WithBackend(netgearswitch.BackendHTTP))
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer sw.Close() //nolint:errcheck // the simulated switch goes away
+
+	ctx, cancel := context.WithTimeout(context.Background(), exampleTimeout)
+	defer cancel()
+	limitType, limit := netgearswitch.PoELimitTypeUser, 7000
+	change := netgearswitch.PoEConfig{LimitType: &limitType, PowerLimitMw: &limit}
+	if err := sw.SetPoEConfig(ctx, 3, change, netgearswitch.Write{}); err != nil {
+		log.Fatal(err)
+	}
+	poe, err := sw.GetPoE(ctx)
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Printf("port %d: limit %d mW, priority %s\n", poe[2].Port, *poe[2].PowerLimitMw, *poe[2].Priority)
+	// Output:
+	// port 3: limit 7000 mW, priority low
+}
+
 // Port speed is set over the command line, so the backend has to be named.
 func ExampleSwitch_SetPortSpeed() {
 	vsw, m := startVirtual("gsm7252ps")

@@ -110,6 +110,8 @@ func (f *fakeWriter) SetPoE(_ context.Context, port int, on bool, force bool) er
 	return f.err
 }
 
+func (f *fakeWriter) SetPoEConfig(context.Context, int, model.PoEConfig, bool) error { return f.err }
+
 func (f *fakeWriter) SetPortEnabled(_ context.Context, port int, enabled bool, force bool) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()

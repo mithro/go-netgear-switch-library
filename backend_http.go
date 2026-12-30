@@ -279,6 +279,11 @@ func (a *httpWriterAdapter) SetPoE(ctx context.Context, port int, on, force bool
 	return withCaveat(a.model, "set_poe", a.Writer.SetPoE(ctx, port, on, force))
 }
 
+// SetPoEConfig implements [BackendWriter].
+func (a *httpWriterAdapter) SetPoEConfig(ctx context.Context, port int, c model.PoEConfig, force bool) error {
+	return withCaveat(a.model, "set_poe_config", a.Writer.SetPoEConfig(ctx, port, c, force))
+}
+
 // SetPVID implements [BackendWriter].
 func (a *httpWriterAdapter) SetPVID(ctx context.Context, port, vlan int, force bool) error {
 	return withCaveat(a.model, "set_pvid", a.Writer.SetPVID(ctx, port, vlan, force))

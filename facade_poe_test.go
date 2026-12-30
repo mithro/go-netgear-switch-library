@@ -188,6 +188,49 @@ func TestFacadeGetPoEBudgetRefusals(t *testing.T) {
 	}
 }
 
+// Where the default backend cannot change a setting, the error names the one that
+// can, and nothing is tried: there is no switch, and no password.
+func TestFacadeSetPoEConfigNamesTheBackend(t *testing.T) {
+	limit := netgearswitch.PoEConfig{PowerLimitMw: model.Ptr(7000)}
+	priority := netgearswitch.PoEConfig{Priority: model.Ptr(netgearswitch.PoEPriorityHigh)}
+	for _, tc := range []struct {
+		key     string
+		backend *netgearswitch.Backend
+		change  netgearswitch.PoEConfig
+	}{
+		{"gs305ep", nil, priority},
+		{"gs728tpp", nil, priority},
+		{"gsm7252ps", model.Ptr(netgearswitch.BackendSSH), priority},
+		{"gsm7228ps", model.Ptr(netgearswitch.BackendTelnet), limit},
+	} {
+		m, err := netgearswitch.GetModel(tc.key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sw, err := netgearswitch.New(m, "192.0.2.1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		err = sw.SetPoEConfig(context.Background(), 1, tc.change, netgearswitch.Write{Backend: tc.backend})
+		if !errors.Is(err, netgearswitch.ErrUnsupportedCapability) || !strings.Contains(err.Error(), "use the HTTP backend") {
+			t.Errorf("%s: %v", tc.key, err)
+		}
+	}
+	// Force reaches the backend, and without it a protected port stays as it is.
+	vsw := startVirtualSwitch(t, "m4300-16x")
+	protected := writableFacadeFor(t, vsw, "m4300-16x", netgearswitch.WithProtectedPorts(1))
+	if err := protected.SetPoEConfig(context.Background(), 1, priority, netgearswitch.Write{}); !errors.Is(err, netgearswitch.ErrProtectedPort) {
+		t.Errorf("a protected port: %v", err)
+	}
+	if err := protected.SetPoEConfig(context.Background(), 1, priority, netgearswitch.Write{Force: true}); err != nil {
+		t.Errorf("a protected port with force: %v", err)
+	}
+	err := writableFacadeFor(t, vsw, "m4300-16x").SetPoEConfig(context.Background(), 1, limit, netgearswitch.Write{})
+	if !errors.Is(err, netgearswitch.ErrUnsupportedCapability) || !strings.Contains(err.Error(), "use the HTTP backend") {
+		t.Errorf("limit over SNMP: %v", err)
+	}
+}
+
 // changedPages rewrites the pages of a web client from the given read on. change
 // has pairs, as for strings.NewReplacer. In a form it puts the old values back,
 // since the switch of such a page would take what it shows.

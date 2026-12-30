@@ -41,6 +41,7 @@ var operationFacadeMethod = map[string]string{
 	"nsdp_device":             "NSDPDevice",
 	"set_port_enabled":        "SetPortEnabled",
 	"set_poe":                 "SetPoE",
+	"set_poe_config":          "SetPoEConfig",
 	"cycle_poe":               "CyclePoE",
 	"clear_poe_fault":         "ClearPoEFault",
 	"set_port_description":    "SetPortDescription",

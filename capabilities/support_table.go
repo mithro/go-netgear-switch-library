@@ -37,6 +37,7 @@
 //	nsdp_device             ----       ----       ----       ---
 //	set_port_enabled        SHCT       SHCT       SHCT       SHT
 //	set_poe                 ----       SHCT       SHCT       SHT
+//	set_poe_config          ----       S*H*??     S*H*??     S*H*?
 //	cycle_poe               ----       SHCT       SHCT       SHT
 //	clear_poe_fault         ----       SHCT       SHCT       SHT
 //	set_port_description    S-CT       S-CT       S-CT       S-T
@@ -76,6 +77,7 @@
 //	nsdp_device             N-         N-         -          -          --         N-
 //	set_port_enabled        -H         --         S          S          SH         --
 //	set_poe                 --         -H*        -          -          SH         --
+//	set_poe_config          --         -H*        -          -          -H*        --
 //	cycle_poe               --         -H*        -          -          SH         --
 //	clear_poe_fault         --         -H*        -          -          SH         --
 //	set_port_description    N-         N-         S          S          SH         N-

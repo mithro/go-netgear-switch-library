@@ -125,6 +125,9 @@ func For(m *model.SwitchModel, backend model.Backend, op Operation) Capability {
 	if out.Supported() && backend == model.BackendHTTP {
 		out.Caveat = webCaveat(m, op)
 	}
+	if out.Supported() && op.Name == "set_poe_config" {
+		out.Caveat = poeConfigCaveat(m, backend)
+	}
 	return out
 }
 

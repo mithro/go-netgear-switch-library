@@ -15,12 +15,13 @@ import (
 // failing test names the entry, or the case and the parts for a new one.
 
 // pendingWrites are the write operations that only Go has, with the Python pull
-// request that adds each. No test here runs them. Once Python has one,
+// request that adds each, if there is one. No test here runs them. Once Python has one,
 // TestMCPTools fails until the entry is removed, and TestWrites and TestCLI then
 // ask for its cases (writeOps, cliWrite, and the calls in libraries.go and
 // worker.py).
 var pendingWrites = map[string]string{
-	"save_config": "#35",
+	"save_config":    "#35",
+	"set_poe_config": "no pull request yet",
 }
 
 // sharedWrites are the write operations that both libraries have.
