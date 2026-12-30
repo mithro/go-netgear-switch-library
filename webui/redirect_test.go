@@ -93,28 +93,79 @@ func TestPostIsNeverRedirected(t *testing.T) {
 	}
 }
 
-// A login is not sent twice either. Its cookie counts, whatever the status.
-func TestLoginIsNeverRedirected(t *testing.T) {
-	for _, cookie := range []string{"", "SID=abc; Path=/"} {
-		sent := 0
-		c := webui.NewHTTPClient("switch.invalid", "password", webui.HTTPSpecs["gsm7252ps"], webui.WithTransport(roundTripFunc(func(r *http.Request) (*http.Response, error) {
-			resp := &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: http.NoBody, Request: r}
-			if r.Method == http.MethodPost {
-				sent++
-				resp.StatusCode = http.StatusTemporaryRedirect
-				resp.Header.Set("Location", r.URL.Path)
-				if cookie != "" {
-					resp.Header.Set("Set-Cookie", cookie)
+// What M4300 and Plus switches answer to a login was never recorded. Their cookie may
+// come from a page behind a redirect, but the password goes out once, to the switch.
+func TestLoginRedirects(t *testing.T) {
+	const self, far = "http://switch.invalid", "http://other.invalid"
+	for _, key := range []string{"gsm7252ps", "m4300-24x", "gs305ep"} {
+		for _, c := range []struct {
+			status   int
+			to       string
+			atOnce   bool // the redirect itself has the cookie
+			requests int  // those that follow the login
+			ok       bool
+		}{
+			{301, "/next", false, 1, true},
+			{302, "/next", false, 1, true},
+			{303, "/next", false, 1, true},
+			{302, self + ":80/next", false, 1, true},
+			{302, "https://switch.invalid/next", false, 1, true},
+			{302, "https://switch.invalid/down", false, 1, false}, // which goes back to http
+			{307, "/next", false, 0, false},
+			{308, "/next", false, 0, false},
+			{302, far + "/next", false, 0, false},
+			{302, self + ":81/next", false, 0, false},
+			{302, "/far", false, 1, false}, // which goes to another host
+			{302, "/loop", false, 9, false},
+			{302, far + "/next", true, 0, true},
+			{307, "/next", true, 0, true},
+		} {
+			name := fmt.Sprintf("%s, %d to %q", key, c.status, c.to)
+			cookie := webui.HTTPSpecs[key].CookieName + "=abc; Path=/"
+			passwords, after := 0, []string{}
+			client := webui.NewHTTPClient("switch.invalid", "password", webui.HTTPSpecs[key], webui.WithTransport(roundTripFunc(func(r *http.Request) (*http.Response, error) {
+				resp := &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Request: r, Body: io.NopCloser(strings.NewReader(`<input id="rand" value="1">`))}
+				redirect := func(status int, to string) {
+					resp.StatusCode = status
+					resp.Header.Set("Location", to)
 				}
+				if r.Method == http.MethodPost {
+					passwords++
+					redirect(c.status, c.to)
+					if c.atOnce {
+						resp.Header.Set("Set-Cookie", cookie)
+					}
+					return resp, nil
+				}
+				if passwords == 0 {
+					return resp, nil // the login page
+				}
+				after = append(after, r.URL.String())
+				if r.Body != nil && r.Body != http.NoBody {
+					t.Errorf("%s: %s has a body", name, r.URL)
+				}
+				switch r.URL.Path {
+				case "/next":
+					resp.Header.Set("Set-Cookie", cookie)
+				case "/loop":
+					redirect(302, "/loop")
+				case "/far":
+					redirect(302, far+"/next")
+				case "/down":
+					redirect(302, self+"/next")
+				}
+				return resp, nil
+			})))
+			err := client.Login(context.Background())
+			if passwords != 1 || len(after) != c.requests {
+				t.Errorf("%s: the password was sent %d times, then %v", name, passwords, after)
 			}
-			return resp, nil
-		})))
-		err := c.Login(context.Background())
-		if sent != 1 {
-			t.Errorf("the login was sent %d times", sent)
-		}
-		if cookie == "" && (!errors.Is(err, model.ErrHTTPAuth) || !strings.Contains(err.Error(), "HTTP 307")) || cookie != "" && err != nil {
-			t.Errorf("cookie %q: %v", cookie, err)
+			if (err == nil) != c.ok || err != nil && !errors.Is(err, model.ErrHTTP) {
+				t.Errorf("%s: %v", name, err)
+			}
+			if !c.ok && c.to != "/loop" && !strings.Contains(err.Error(), "not followed") {
+				t.Errorf("%s: %v does not name the redirect", name, err)
+			}
 		}
 	}
 }

@@ -177,8 +177,9 @@
 // gs110emx. A GET whose connection is dropped is
 // tried up to three times in all. A POST is never repeated, because a dropped
 // connection does not show whether the switch applied it. For the same reason a POST
-// never follows a redirect: it is an error that says so, and wraps [model.ErrHTTPAuth]
-// if the redirect leads to the login page.
+// does not follow a redirect: it is an error that says so, and wraps
+// [model.ErrHTTPAuth] if the redirect leads to the login page. Only the login follows
+// a 301, 302 or 303, with a GET and on the same host. The password is sent once.
 //
 // # Writes
 //

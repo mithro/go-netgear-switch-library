@@ -21,8 +21,8 @@ package webui
 //     switches -- that would leak SID cookies between hosts).
 //   - follow_redirects=True for a GET, except the XML_API login's first
 //     one, which uses CheckRedirect: http.ErrUseLastResponse to read the
-//     302's Location header itself (doRequestNoRedirect). A POST never
-//     follows one: see postOnce.
+//     302's Location header itself (doRequestNoRedirect). A POST does not
+//     follow one (see postOnce), except the login's (see postLogin).
 //
 // Login dispatch (Login): every scheme except LoginSchemeXMLAPI shares one
 // GET-then-POST flow (loginStandard) -- even LoginSchemeCheetahForm, whose
@@ -557,7 +557,7 @@ func (c *HTTPClient) loginStandard(ctx context.Context) error {
 		postPath = c.spec.LoginPath
 	}
 
-	resp2, err := c.doRequest(ctx, http.MethodPost, postPath, strings.NewReader(encodeForm(body)), "application/x-www-form-urlencoded")
+	resp2, err := c.postLogin(ctx, postPath, strings.NewReader(encodeForm(body)))
 	if err != nil {
 		return errHTTPCause(err, "web-UI login transport error")
 	}
@@ -569,9 +569,9 @@ func (c *HTTPClient) loginStandard(ctx context.Context) error {
 	if err := validateResponse(resp2.StatusCode, respText, fmt.Sprintf("POST %s", postPath), ""); err != nil {
 		return err
 	}
-	redirect := "" // the login's own cookie counts even so; no captured login answers with one
+	redirect := "" // a cookie that came with it counts even so
 	if resp2.StatusCode >= 300 {
-		redirect = fmt.Sprintf("; the switch answered HTTP %d, a redirect to %q, which is not followed", resp2.StatusCode, redirected(c.spec, postPath, resp2).to)
+		redirect = fmt.Sprintf("; the switch answered HTTP %d, a redirect to %q, which is not followed", resp2.StatusCode, loginRedirectTarget(resp2))
 	}
 
 	if c.spec.SessionTokenField != "" {
@@ -1097,6 +1097,53 @@ func (c *HTTPClient) doRequest(ctx context.Context, method, path string, body io
 		client.Timeout = vlanRowsTimeout
 	}
 	return client.Do(req) //nolint:bodyclose // callers close resp.Body themselves (they need it before closing, to read the body).
+}
+
+// postLogin posts the login form. What the M4300 and Plus models answer to it was
+// never recorded, and their cookie could come from a page behind a redirect. So a 301,
+// 302 or 303 is followed, with a GET that has no body. The password is sent once and
+// to one place: a 307 or 308, which asks for the form again, is not followed, nor is a
+// redirect to another host.
+func (c *HTTPClient) postLogin(ctx context.Context, path string, form io.Reader) (*http.Response, error) {
+	req, err := c.newRequest(ctx, http.MethodPost, path, form, "application/x-www-form-urlencoded")
+	if err != nil {
+		return nil, err
+	}
+	client := *c.client
+	client.CheckRedirect = func(next *http.Request, via []*http.Request) error {
+		if next.Method != http.MethodGet || !sameSwitch(via[len(via)-1].URL, next.URL) {
+			return http.ErrUseLastResponse
+		}
+		if len(via) >= 10 { // as net/http does by itself
+			return errors.New("stopped after 10 redirects")
+		}
+		return nil
+	}
+	return client.Do(req) //nolint:bodyclose // caller closes resp.Body.
+}
+
+// sameSwitch reports whether a redirect stays on the same host and scheme, or goes from
+// http to https on the same host.
+func sameSwitch(from, to *url.URL) bool {
+	if !strings.EqualFold(from.Hostname(), to.Hostname()) {
+		return false
+	}
+	port := func(u *url.URL) string {
+		if u.Port() == "" {
+			return map[string]string{"http": "80", "https": "443"}[u.Scheme]
+		}
+		return u.Port()
+	}
+	return from.Scheme == to.Scheme && port(from) == port(to) || from.Scheme == "http" && to.Scheme == "https"
+}
+
+// loginRedirectTarget is where resp redirects to, without the query.
+func loginRedirectTarget(resp *http.Response) string {
+	to, err := resp.Location()
+	if err != nil {
+		return ""
+	}
+	return to.Scheme + "://" + to.Host + to.Path
 }
 
 // doRequestNoRedirect sends a GET that does NOT follow redirects, mirroring
