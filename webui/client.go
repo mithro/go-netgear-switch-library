@@ -1329,13 +1329,22 @@ type loginError struct{ error }
 
 func (e *loginError) Unwrap() error { return e.error }
 
+// vlanError marks an error about the VLAN that was asked for, for [IsPageError]: the
+// page was read well, and shows that the write is not possible.
+type vlanError struct{ error }
+
+func (e *vlanError) Unwrap() error { return e.error }
+
 // IsPageError reports whether err is about a page itself: the switch answered its
 // request with an HTTP error, or with a page that this library cannot interpret.
 // It is false for a failed login, a lost session and a failed connection, which say
-// nothing about the page that was asked for.
+// nothing about the page that was asked for, and for a VLAN that a well-read page shows
+// to be missing or there already.
 func IsPageError(err error) bool {
 	var login *loginError
-	if errors.As(err, &login) || errors.Is(err, model.ErrHTTPAuth) {
+	var vlan *vlanError
+
+	if errors.As(err, &login) || errors.As(err, &vlan) || errors.Is(err, model.ErrHTTPAuth) {
 		return false
 	}
 	var status *statusError

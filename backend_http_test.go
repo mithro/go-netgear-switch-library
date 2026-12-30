@@ -636,3 +636,37 @@ func TestHTTPErrorsSayWhatThePageRestsOn(t *testing.T) {
 		srv.Close()
 	}
 }
+
+// A wrapper that lost force would let a write through to a protected port.
+func TestHTTPWritesKeepPortProtection(t *testing.T) {
+	ctx := context.Background()
+	requests := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		requests++
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	defer srv.Close()
+	m, err := model.GetModel("gs305ep")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sw, err := New(m, srv.Listener.Addr().String(), WithHTTPPassword("password"), WithBackend(model.BackendHTTP), WithProtectedPorts(1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for op, call := range map[string]func(Write) error{
+		"set_poe off":         func(o Write) error { return sw.SetPoE(ctx, 1, false, o) },
+		"cycle_poe":           func(o Write) error { return sw.CyclePoE(ctx, 1, o) },
+		"clear_poe_fault":     func(o Write) error { return sw.ClearPoEFault(ctx, 1, o) },
+		"set_pvid":            func(o Write) error { return sw.SetPVID(ctx, 1, 1, o) },
+		"set_vlan_membership": func(o Write) error { return sw.SetVlanMembership(ctx, 1, 1, VlanTagged, o) },
+	} {
+		requests = 0
+		if err := call(Write{}); !errors.Is(err, model.ErrProtectedPort) || requests != 0 {
+			t.Errorf("%s without force: %v after %d requests", op, err, requests)
+		}
+		if err := call(Write{Force: true}); errors.Is(err, model.ErrProtectedPort) || requests == 0 {
+			t.Errorf("%s with force: %v after %d requests", op, err, requests)
+		}
+	}
+}

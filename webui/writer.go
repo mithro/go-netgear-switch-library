@@ -882,7 +882,7 @@ func (w *Writer) requireVlanExists(ctx context.Context, vlan int) error {
 		}
 	}
 	sort.Ints(known)
-	return errUnexpectedPage("VLAN %d does not exist (known: %v)", vlan, known)
+	return &vlanError{errUnexpectedPage("VLAN %d does not exist (known: %v)", vlan, known)}
 }
 
 // pvidWriteMissing is what is still needed before SetPVID can be written for
@@ -1399,7 +1399,11 @@ func (w *Writer) DeleteVlan(ctx context.Context, vlanID int, force bool) error {
 	}
 	idx, ok := vlanCheckboxIndex(page, vlanID)
 	if !ok {
-		return errUnexpectedPage("VLAN %d not present to delete", vlanID)
+		missing := errUnexpectedPage("VLAN %d not present to delete", vlanID)
+		if ids, err := parseVlanIDs(w.spec, page); err != nil || len(ids) == 0 {
+			return missing // not a page with VLANs at all
+		}
+		return &vlanError{missing}
 	}
 	csrf, err := requireCSRF(w.spec, page)
 	if err != nil {
