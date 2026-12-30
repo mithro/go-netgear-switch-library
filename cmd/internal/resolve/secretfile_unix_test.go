@@ -22,7 +22,7 @@ func TestReadSecretFileWaitsForANamedPipe(t *testing.T) {
 		notices = append(notices, text)
 		go func() { _ = os.WriteFile(path, []byte("hunter2\n"), 0o600) }()
 	}}
-	got, warning, err := files.Read("--x-file", path)
+	got, warning, err := readInTime(t, files, "--x-file", path)
 	if err != nil || got != "hunter2" || warning != "" {
 		t.Errorf("%q, %q, %v", got, warning, err)
 	}

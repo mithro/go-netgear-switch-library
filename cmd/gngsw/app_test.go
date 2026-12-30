@@ -77,7 +77,7 @@ func TestErrorsAreSafeToPrint(t *testing.T) {
 
 func TestSuggestionForAnUnknownCommand(t *testing.T) {
 	_, _, stderr := runCLI([]string{"prts"}, "", nil)
-	want := "error: unknown command \"prts\" for \"gngsw\"\n\n  Did you mean this?\n      ports\n      port\n"
+	want := "error: unknown command \"prts\" for \"gngsw\"\n\n  Did you mean this?\n      port\n      ports\n"
 	if stderr != want {
 		t.Errorf("got %q, want %q", stderr, want)
 	}

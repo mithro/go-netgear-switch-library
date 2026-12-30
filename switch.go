@@ -381,7 +381,7 @@ func WithHTTPSPort(port int) SwitchOption {
 // password is sent. No other way to reach the switch is tried instead.
 //
 // It protects SSH only. The password still goes out unprotected if telnet or the web UI
-// is used. The library allows that without a warning.
+// is used. The library allows that; [Switch.PinWarning] tells.
 //
 // [New] returns an error wrapping [ErrConfig] if there is no fingerprint or one cannot
 // be read, if the model has no SSH, or together with [WithCLIClient].
@@ -400,7 +400,8 @@ func WithSSHHostKey(fingerprints ...string) SwitchOption {
 // certificate is accepted.
 //
 // It protects the web UI only. The password still goes out unprotected if telnet is
-// used, or SSH without [WithSSHHostKey]. The library allows that without a warning.
+// used, or SSH without [WithSSHHostKey]. The library allows that; [Switch.PinWarning]
+// tells.
 //
 // [New] returns an error wrapping [ErrConfig] if there is no fingerprint or one cannot
 // be read, if the web UI of the model is not used over HTTPS, or together with

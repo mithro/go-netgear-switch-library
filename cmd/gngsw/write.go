@@ -100,9 +100,9 @@ func (cc *cmdContext) runWriteWithSwitch(sw *netgearswitch.Switch, wf *writeFlag
 	cc.code = code
 	if err != nil {
 		if cc.flags.verbose {
-			printVerboseChain(cc.app.Stderr, err)
+			cc.printVerboseChain(err)
 		}
-		say(cc.app.Stderr, "error: ", err.Error())
+		say(cc.app.Stderr, "error: ", cc.errorText(err.Error()))
 	}
 	return nil
 }
@@ -800,10 +800,11 @@ needs --force.`,
 	_ = cmd.MarkFlagRequired("scp-password-file")
 	wf := addWriteFlags(cmd)
 	cmd.RunE = func(_ *cobra.Command, _ []string) error {
+		cc.uses = netgearswitch.BackendSSH
 		// Resolve the switch FIRST, then read the local password file --
 		// see newUploadCertificateCmd's identical comment; mirrors
 		// main.py's _cmd_upload_certificate_scp exactly.
-		sw, err := cc.getSwitch()
+		sw, err := cc.resolveSwitch()
 		if err != nil {
 			return cc.libraryError(err)
 		}
@@ -818,10 +819,11 @@ needs --force.`,
 			if certPEM, err = readTextFile(certPath); err != nil {
 				return cc.fail(safety.ExitError, "%s", err)
 			}
-			if err := cc.warnAboutCertificate(netgearswitch.CheckCertificate(certPEM, sw.Host())); err != nil {
-				return cc.libraryError(err)
-			}
 		}
+		if err := cc.warnAboutCertificate(sw.CheckSCPCertificate(netgearswitch.SCPCertificate{CertPEM: certPEM})); err != nil {
+			return cc.libraryError(err)
+		}
+		cc.remarkOnPins(sw) // only now, since nothing is sent if the check fails
 		from := strings.TrimPrefix(fastpath.HideSCPPassword("scp://"+scpSource), "scp://") + remoteDir
 		description := "deploy SSL certificate over SCP from " + from
 		warning := "WARNING: this replaces the switch's running HTTPS certificate (disables + re-enables the secure web server); stage the PEM on the SCP source first."

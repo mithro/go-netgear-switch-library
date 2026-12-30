@@ -83,6 +83,9 @@ func newRootCmd(cc *cmdContext) *cobra.Command {
 		},
 	}
 
+	root.SetFlagErrorFunc(flagError)
+	root.PersistentPreRun = func(cmd *cobra.Command, _ []string) { cc.command = cmd.CommandPath() }
+
 	pf := root.PersistentFlags()
 	pf.StringVar(&cc.flags.config, "config", "", "TOML inventory file")
 	pf.StringVar(&cc.flags.switchName, "switch", "", "switch name from the inventory")
@@ -99,6 +102,8 @@ func newRootCmd(cc *cmdContext) *cobra.Command {
 		root.MarkFlagsMutuallyExclusive(flag, flag+"-file")
 	}
 	pf.Var(backendFlag{&cc.flags.backend}, "backend", "run the operation over EXACTLY this backend (snmp/nsdp/http/ssh/telnet/console) instead of the model's default; the operation fails if that backend cannot serve it -- it is never re-routed to another protocol")
+	pf.StringArrayVar(&cc.flags.sshHostKeys, "ssh-host-key-sha256", nil, "SHA-256 fingerprint of the SSH host key to expect at --host, as ssh-host-key shows it; can be given more than once; checked only by a command that uses SSH, see --backend, which then sends nothing if the key is another")
+	pf.StringArrayVar(&cc.flags.httpsCertificates, "https-certificate-sha256", nil, "SHA-256 fingerprint of the certificate to expect at --host, as https-certificate shows it, for the M4300-16X; can be given more than once; checked only by a command that uses the web UI, see --backend, which then sends nothing if the certificate is another, and by the certificate uploads")
 	pf.BoolVar(&cc.flags.asJSON, "json", false, "emit machine-readable JSON output")
 	pf.BoolVarP(&cc.flags.verbose, "verbose", "v", false, "print diagnostics on error")
 
