@@ -73,6 +73,8 @@ import json
 import sys
 from typing import Any, Callable
 
+from own_port_socket import OwnPortSocket
+
 # Operations whose result this driver KNOWS must be non-empty for every
 # model this suite's caller ever asks about: every hand-authored seed on
 # BOTH sides (virtual/seed.go and virtual/seed.py) gives every seeded model
@@ -352,7 +354,9 @@ def build_reference_switch(model: Any, cleanup: list[Callable[[], None]]) -> Any
         kwargs["snmp_client"] = client
         kwargs["snmp_community"] = vsw.community
     if Backend.NSDP in model.backends:
-        nsdp = UdpNsdpClient(vsw.host, client_port=0, server_port=vsw.port)
+        nsdp = UdpNsdpClient(
+            vsw.host, client_port=0, server_port=vsw.port, sock_factory=OwnPortSocket
+        )
         kwargs["nsdp_client"] = nsdp
     if Backend.HTTP in model.backends:
         spec = http_spec(model)
@@ -406,7 +410,9 @@ def build_go_switch(
         kwargs["snmp_client"] = client
         kwargs["snmp_community"] = go_ep["community"]
     if go_ep.get("nsdp_port"):
-        nsdp = UdpNsdpClient(host, client_port=0, server_port=go_ep["nsdp_port"])
+        nsdp = UdpNsdpClient(
+            host, client_port=0, server_port=go_ep["nsdp_port"], sock_factory=OwnPortSocket
+        )
         kwargs["nsdp_client"] = nsdp
     if go_ep.get("http_port"):
         spec = http_spec(model)

@@ -45,6 +45,7 @@ from netgear_switch.virtual.state import (  # noqa: E402
     VirtualSwitchState,
     VlanSim,
 )
+from own_port_socket import OwnPortSocket  # noqa: E402
 
 
 
@@ -210,7 +211,7 @@ def build_switch(req: dict[str, Any], cleanup: list[Any]) -> SyncSwitch:
         # Port 0: the default client port can serve only one switch at a time.
         from netgear_switch.transport.sync.nsdp_udp import UdpNsdpClient
 
-        client = UdpNsdpClient(host, client_port=0)
+        client = UdpNsdpClient(host, client_port=0, sock_factory=OwnPortSocket)
         kwargs = {"nsdp_client": client, "nsdp_write_client": client}
     elif backend in (Backend.SSH, Backend.TELNET):
         if req.get("fake") is not None:
