@@ -51,6 +51,7 @@ var operationFacadeMethod = map[string]string{
 	"delete_vlan":             "DeleteVlan",
 	"set_mgmt_ip":             "SetMgmtIP",
 	"set_hostname":            "SetHostname",
+	"save_config":             "SaveConfig",
 	"set_syslog_enabled":      "SetSyslogEnabled",
 	"add_syslog_collector":    "AddSyslogCollector",
 	"remove_syslog_collector": "RemoveSyslogCollector",

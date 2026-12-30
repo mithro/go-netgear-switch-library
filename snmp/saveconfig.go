@@ -1,0 +1,266 @@
+package snmp
+
+import (
+	"context"
+	"fmt"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/mithro/go-netgear-switch-library/model"
+)
+
+// SaveConfigOids are the two OIDs SaveConfig uses on one model, from
+// NETGEAR-SWITCHING-MIB agentSystemGroup:
+//
+//   - Save is agentSaveConfig.0 (object 1): writing enable(1) starts a save.
+//   - Status is agentSaveConfigStatus.0 (object 11), read-only.
+//
+// DANGER: neighbours in the same group are destructive. agentClearConfig is
+// .3.2.0, agentResetSystem .3.10.0, agentStartupConfigErase .3.12.0 and
+// agentFactoryDefaultsErase .3.13.0. So these OIDs are written out in full,
+// never computed, and the tests spell them out again.
+//
+// Seen on 2026-12-12 on a real GSM7252PS and a real S3300: Save read 2 and
+// Status read 3; a SET of Save to 1, sent by net-snmp's snmpset, was accepted,
+// and Status then read 3, 2, 3 (2 for about 5.8 s on the GSM7252PS and 0.4 to
+// 0.9 s on the S3300). Not shown: SaveConfig itself has not been run on a real
+// switch, and nobody compared the startup configuration or restarted a switch.
+type SaveConfigOids struct {
+	Save   string
+	Status string
+	// WriteVerified is whether SaveConfig was checked on this model's hardware.
+	WriteVerified bool
+}
+
+// saveConfigEnable is the only value SaveConfig ever writes, enable(1).
+const saveConfigEnable = 1
+
+// saveConfigOids lists the models whose agent was read answering both OIDs.
+// The M4300 shares the 4526.10 subtree, but nobody has read these objects
+// there, so it is not listed.
+var saveConfigOids = map[string]SaveConfigOids{
+	"gsm7252ps": {
+		Save:   "1.3.6.1.4.1.4526.10.1.3.1.0",
+		Status: "1.3.6.1.4.1.4526.10.1.3.11.0",
+	},
+	"gsm7228ps": { // the S3300
+		Save:   "1.3.6.1.4.1.4526.11.1.3.1.0",
+		Status: "1.3.6.1.4.1.4526.11.1.3.11.0",
+	},
+}
+
+// GetSaveConfigOids returns m's save OIDs, or an error wrapping
+// model.ErrUnsupportedCapability if m's agent is not known to answer them.
+func GetSaveConfigOids(m *model.SwitchModel) (SaveConfigOids, error) {
+	if o, ok := saveConfigOids[m.Key]; ok {
+		return o, nil
+	}
+	known := make([]string, 0, len(saveConfigOids))
+	for key := range saveConfigOids {
+		known = append(known, key)
+	}
+	sort.Strings(known)
+	return SaveConfigOids{}, fmt.Errorf("model %q: saving the running configuration over SNMP is only supported on %s "+
+		"(the models whose agent was read answering the save objects); no other model's agent has been checked: %w",
+		m.Key, strings.Join(known, ", "), model.ErrUnsupportedCapability)
+}
+
+// ParseSaveConfigStatus decodes a GET of agentSaveConfigStatus at oid. A
+// missing row, an absent object, a value that is not an INTEGER and a number
+// the MIB does not define are all errors wrapping model.ErrSNMP.
+func ParseSaveConfigStatus(rows []Row, oid string) (model.SaveConfigStatus, error) {
+	matching := rowsFor(rows, oid)
+	if len(matching) != 1 {
+		return 0, errSNMP("expected exactly one answer for agentSaveConfigStatus (%s), got %d", oid, len(matching))
+	}
+	row := matching[0]
+	if AbsentTypes[row.SnmpType] {
+		return 0, errSNMP("agentSaveConfigStatus (%s) is absent on this agent (%s)", oid, row.SnmpType)
+	}
+	v, ok := row.Value.(int64)
+	if !ok {
+		return 0, errSNMP("agentSaveConfigStatus (%s) is not an INTEGER: %#v", oid, row.Value)
+	}
+	if v < int64(model.SaveNotInitiated) || v > int64(model.SaveFailed) {
+		return 0, errSNMP("agentSaveConfigStatus (%s) answered %d, which is not one of notInitiated(1), "+
+			"savingInProcess(2), savingComplete(3), savingFailed(4)", oid, v)
+	}
+	return model.SaveConfigStatus(v), nil
+}
+
+// SaveConfigTimeouts are the SaveConfig deadlines. Start from
+// DefaultSaveConfigTimeouts and change what you need.
+type SaveConfigTimeouts struct {
+	// Timeout is how long the status may stay short of complete after the
+	// request. It is checked after each read, so a slow answer can exceed it.
+	Timeout time.Duration
+	// PollInterval is the pause between reads once FastWindow has passed.
+	PollInterval time.Duration
+	// FastInterval is the pause between reads during the first FastWindow. The
+	// S3300 showed savingInProcess for only about half a second, which a pause
+	// of one second would often step over.
+	FastInterval time.Duration
+	FastWindow   time.Duration
+	// Settle is used only if the status was already complete before the
+	// request: how long to keep reading in case it is slow to leave complete.
+	// Both real switches left it within 0.15 s.
+	Settle time.Duration
+}
+
+// DefaultSaveConfigTimeouts returns the deadlines the Python library uses.
+func DefaultSaveConfigTimeouts() SaveConfigTimeouts {
+	return SaveConfigTimeouts{
+		Timeout:      60 * time.Second,
+		PollInterval: time.Second,
+		FastInterval: 50 * time.Millisecond,
+		FastWindow:   10 * time.Second,
+		Settle:       3 * time.Second,
+	}
+}
+
+// intervalAfter is the pause before the next read, elapsed after the request.
+func (t SaveConfigTimeouts) intervalAfter(elapsed time.Duration) time.Duration {
+	if elapsed < t.FastWindow {
+		return t.FastInterval
+	}
+	return t.PollInterval
+}
+
+// saveWatch decides what a sequence of status reads means. It does no I/O.
+type saveWatch struct {
+	modelKey string
+	oids     SaveConfigOids
+	before   model.SaveConfigStatus
+	timeouts SaveConfigTimeouts
+	started  time.Time
+
+	seen     []model.SaveConfigStatus
+	settleBy time.Time // zero until the first unproven complete
+}
+
+func (w *saveWatch) failure(format string, args ...any) error {
+	return &model.WriteVerificationError{
+		Msg: fmt.Sprintf("model %q: %s. Status before the request: %s; after: %v. "+
+			"The running configuration is NOT known to be saved", w.modelKey, fmt.Sprintf(format, args...), w.before, w.seen),
+		Before: w.before,
+		After:  w.seen,
+	}
+}
+
+// observe takes one status read at now. done is false while polling must go on.
+func (w *saveWatch) observe(status model.SaveConfigStatus, now time.Time) (result model.SaveConfigResult, done bool, err error) {
+	if len(w.seen) == 0 || w.seen[len(w.seen)-1] != status {
+		w.seen = append(w.seen, status)
+	}
+	switch status {
+	case model.SaveFailed:
+		stale := ""
+		if w.before == status && len(w.seen) == 1 {
+			stale = "; it read savingFailed before the request too, and nothing else since, so this may be the earlier failure"
+		}
+		return result, false, w.failure("the switch reports the save FAILED (savingFailed, %s)%s", w.oids.Status, stale)
+	case model.SaveComplete:
+		// An idle switch reads complete too, so only a change around the
+		// request shows that this save ran. seen has more than one entry only
+		// if some other status was read before this one.
+		confirmed := w.before != model.SaveComplete || len(w.seen) > 1
+		if !confirmed {
+			if w.settleBy.IsZero() {
+				w.settleBy = now.Add(w.timeouts.Settle)
+			}
+			if now.Before(w.settleBy) {
+				return result, false, nil
+			}
+		}
+		return model.SaveConfigResult{
+			ModelKey:      w.modelKey,
+			StatusBefore:  w.before,
+			StatusesAfter: w.seen,
+			Confirmed:     confirmed,
+			WriteVerified: w.oids.WriteVerified,
+		}, true, nil
+	default:
+		if !now.Before(w.started.Add(w.timeouts.Timeout)) {
+			return result, false, w.failure("after the save request the status did not reach savingComplete within %s (%s)",
+				formatSeconds(w.timeouts.Timeout), w.oids.Status)
+		}
+		return result, false, nil
+	}
+}
+
+func (w *Writer) saveConfigStatus(ctx context.Context, oid string) (model.SaveConfigStatus, error) {
+	rows, err := w.client.Get(ctx, []string{oid})
+	if err != nil {
+		return 0, err
+	}
+	return ParseSaveConfigStatus(rows, oid)
+}
+
+// SaveConfig saves the running configuration to non-volatile memory. It sends
+// exactly one SET, agentSaveConfig.0 to enable(1), and then reads
+// agentSaveConfigStatus.0 until the switch says the save is complete.
+//
+// It has not been verified on hardware; see SaveConfigOids. See
+// model.SaveConfigResult for what the result proves.
+//
+// It saves the whole running configuration, including changes made by others.
+// force is ignored: a save changes nothing the switch is running.
+//
+// Errors:
+//   - model.ErrUnsupportedCapability: the model is not one of the two listed.
+//     Nothing is sent, not even a read.
+//   - model.ErrSNMP: the status could not be read before the request (nothing
+//     sent), the SET failed, or the status could not be read afterwards.
+//   - *model.WriteVerificationError: a save was already running (nothing sent),
+//     the switch reported savingFailed, or the status did not reach
+//     savingComplete within timeouts.Timeout.
+func (w *Writer) SaveConfig(ctx context.Context, timeouts SaveConfigTimeouts, _ bool) (model.SaveConfigResult, error) {
+	var none model.SaveConfigResult
+	oids, err := GetSaveConfigOids(w.model)
+	if err != nil {
+		return none, err
+	}
+	before, err := w.saveConfigStatus(ctx, oids.Status)
+	if err != nil {
+		return none, err
+	}
+	if before == model.SaveInProcess {
+		// A second request could not be told apart from the running save.
+		return none, &model.WriteVerificationError{
+			Msg: fmt.Sprintf("model %q: a save is already in process (%s reads savingInProcess); "+
+				"not sending another request. Nothing was sent", w.model.Key, oids.Status),
+			Before: before,
+			After:  before,
+		}
+	}
+	vb, err := NewSetVarbind(oids.Save, saveConfigEnable, "i")
+	if err != nil {
+		return none, err
+	}
+	if err := w.client.Set(ctx, vb); err != nil {
+		return none, fmt.Errorf("save_config on model %q: SET %s = %d (INTEGER enable) failed. If the switch refused it, "+
+			"nothing was saved; if only its answer was lost, the request may have been carried out. "+
+			"The running configuration is NOT known to be saved: %w", w.model.Key, oids.Save, saveConfigEnable, err)
+	}
+
+	watch := saveWatch{modelKey: w.model.Key, oids: oids, before: before, timeouts: timeouts, started: w.clock()}
+	unknown := func(err error) error {
+		return fmt.Errorf("save_config on model %q: the save request WAS sent but its status could not be followed (%s). "+
+			"Whether the configuration was saved is unknown: %w", w.model.Key, oids.Status, err)
+	}
+	for {
+		status, err := w.saveConfigStatus(ctx, oids.Status)
+		if err != nil {
+			return none, unknown(err)
+		}
+		now := w.clock()
+		result, done, err := watch.observe(status, now)
+		if err != nil || done {
+			return result, err
+		}
+		if err := w.sleep(ctx, timeouts.intervalAfter(now.Sub(watch.started))); err != nil {
+			return none, unknown(err)
+		}
+	}
+}

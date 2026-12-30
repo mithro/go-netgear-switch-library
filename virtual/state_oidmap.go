@@ -354,6 +354,12 @@ func (s *State) OIDMap() map[string]OIDEntry {
 		}
 	}
 
+	if save := s.saveOids(); save != nil {
+		out[save.Save] = entry("INTEGER", strconv.Itoa(s.SaveConfig.SaveValue))
+		// The value now. MibView reads this one again at each request.
+		out[save.Status] = entry("INTEGER", s.saveStatusValue())
+	}
+
 	// The switch's own event log, with the sysUpTime it is read against. Only
 	// for a model with a captured table.
 	if v != nil && s.EventLog != nil {

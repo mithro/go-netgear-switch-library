@@ -153,26 +153,9 @@ type WriteRequest struct {
 // streams.Out and return (ExitOK, nil). Mirrors safety.py's do_write
 // exactly.
 func DoWrite(streams Streams, req WriteRequest) (int, error) {
-	if req.DryRun {
-		if _, err := fmt.Fprintf(streams.Out, "DRY-RUN: would %s on %s (nothing sent)\n", req.Description, req.Host); err != nil {
-			return ExitError, err
-		}
-		return ExitOK, nil
-	}
-
-	prompt := fmt.Sprintf("About to %s on %s.", req.Description, req.Host)
-	if req.Warning != "" {
-		prompt = req.Warning + "\n" + prompt
-	}
-	ok, err := Confirm(streams, prompt, req.AssumeYes)
-	if err != nil {
-		return ExitError, err
-	}
-	if !ok {
-		if _, err := fmt.Fprintln(streams.Err, "aborted: no changes made"); err != nil {
-			return ExitError, err
-		}
-		return ExitError, nil
+	approved, code, err := Approve(streams, req)
+	if err != nil || !approved {
+		return code, err
 	}
 
 	if err := req.Action(); err != nil {
@@ -183,4 +166,33 @@ func DoWrite(streams Streams, req WriteRequest) (int, error) {
 		return ExitError, err
 	}
 	return ExitOK, nil
+}
+
+// Approve is DoWrite without the action and its "ok: ..." line, for a command
+// that reports its own outcome. approved is true only if the write should go
+// ahead. If it is false, code is the exit code: ExitOK for a dry run, ExitError
+// for a declined prompt. req.Action is not used.
+func Approve(streams Streams, req WriteRequest) (approved bool, code int, err error) {
+	if req.DryRun {
+		if _, err := fmt.Fprintf(streams.Out, "DRY-RUN: would %s on %s (nothing sent)\n", req.Description, req.Host); err != nil {
+			return false, ExitError, err
+		}
+		return false, ExitOK, nil
+	}
+
+	prompt := fmt.Sprintf("About to %s on %s.", req.Description, req.Host)
+	if req.Warning != "" {
+		prompt = req.Warning + "\n" + prompt
+	}
+	ok, err := Confirm(streams, prompt, req.AssumeYes)
+	if err != nil {
+		return false, ExitError, err
+	}
+	if !ok {
+		if _, err := fmt.Fprintln(streams.Err, "aborted: no changes made"); err != nil {
+			return false, ExitError, err
+		}
+		return false, ExitError, nil
+	}
+	return true, ExitOK, nil
 }

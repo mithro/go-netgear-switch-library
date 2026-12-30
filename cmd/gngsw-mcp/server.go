@@ -183,7 +183,7 @@ func writesEnabled(env EnvFunc) bool {
 }
 
 // BuildServer constructs the full MCP server: the 2 meta tools and 15 read
-// tools are always registered; the 18 write tools are registered ONLY when
+// tools are always registered; the 19 write tools are registered ONLY when
 // writesEnabled(env) -- mirroring server.py's `build_server` exactly. A nil
 // env defaults to os.LookupEnv (the process's real environment), matching
 // server.py's `env = env if env is not None else dict(os.environ)`.
