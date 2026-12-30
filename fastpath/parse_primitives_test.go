@@ -3,6 +3,7 @@ package fastpath
 import (
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -391,5 +392,23 @@ func TestParseSliceRowCountsCharacters(t *testing.T) {
 	got := sliceRow(rulerSpans("----- ------- ------"), "77    üäößéàè Static")
 	if want := []string{"77", "üäößéàè", "Static"}; !slices.Equal(got, want) {
 		t.Errorf("sliceRow() = %q, want %q", got, want)
+	}
+}
+
+func TestCheckVLANPage(t *testing.T) {
+	const page = "VLAN ID: 5\nVLAN Name: %s\nVLAN Type: Static\n"
+	named := func(name string) string { return strings.Replace(page, "%s", name, 1) }
+	for text, says := range map[string]string{
+		named("net"):                                "",
+		named("VLAN ID: 7"):                         "",
+		"VLAN Name: VLAN ID: 5\n":                   "showed VLAN none",
+		strings.Replace(named("net"), "5", "55", 1): "showed VLAN 55",
+		named("net") + strings.Replace(named("two"), "5", "6", 1): "showed VLAN 5 and 6",
+		named("net") + named("net"):                               "showed VLAN 5 and 5",
+	} {
+		err := checkVLANPage(text, 5)
+		if (err == nil) != (says == "") || err != nil && !strings.Contains(err.Error(), says) {
+			t.Errorf("checkVLANPage(%q) = %v, want %q", text, err, says)
+		}
 	}
 }

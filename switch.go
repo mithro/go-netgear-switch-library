@@ -363,6 +363,10 @@ func WithTelnetPort(port int) SwitchOption {
 // whichever of [BackendSSH] and [BackendTelnet] is asked for. Use it to work
 // over a serial console. The caller keeps ownership: [Switch.Close] does not
 // close it.
+//
+// A session that this library opened is replaced after an error wrapping
+// [ErrCliWrongAnswer] or [ErrCliTransport]. This one cannot be, so the caller has to
+// open another, and a new Switch for it.
 func WithCLIClient(session fastpath.Session) SwitchOption {
 	return func(sw *Switch) { sw.cliClient = session }
 }

@@ -31,6 +31,7 @@
 package fastpath
 
 import (
+	"cmp"
 	"fmt"
 	"regexp"
 	"slices"
@@ -556,7 +557,8 @@ func parsePortStatus(text string) []model.PortStatus {
 // parsePortDescription parses the "Description" field of `show port
 // description <iface>`, mirroring Python parse_port_description EXACTLY.
 //
-// GROUNDED in live output from a GSM7252PS (10.1.5.22, 2026-08-03):
+// GROUNDED in live output from a GSM7252PS (10.1.5.22, 2026-08-03). ASSUMED: that
+// the M4300s and the S3300 print the same, with the port's full name in Interface.
 //
 //	Interface....... 1/0/8
 //	ifIndex......... 8
@@ -566,14 +568,22 @@ func parsePortStatus(text string) []model.PortStatus {
 //
 // Returns nil for an unset description (the label is present with an empty
 // value, exactly as above) so it matches what every other backend reports
-// for an absent label, rather than a pointer to "". This command exists
+// for an absent label, rather than a pointer to "". Unlike Python it refuses a
+// page of another port than iface, or one that names none. This command exists
 // because "show port all" carries NO description column -- which is why
 // parsePortStatus honestly reports Description=nil and why a CLI
 // description write has to verify itself through here instead.
-func parsePortDescription(text string) (*string, error) {
-	value, ok := labelledValues(text)["Description"]
+func parsePortDescription(text, iface string) (*string, error) {
+	fields := labelledValues(text)
+	if shown := fields["Interface"]; shown != iface {
+		if shown == "" {
+			return nil, errAnswer(text, "asked for the description of port %s, but the answer names no port: %q", iface, truncateWords(text, 200))
+		}
+		return nil, errAnswer(text, "asked for the description of port %s, but the switch showed port %q", iface, shown)
+	}
+	value, ok := fields["Description"]
 	if !ok {
-		return nil, errCliCommand("show port description: no 'Description' field in the output")
+		return nil, errAnswer(text, "show port description: no 'Description' field in the output")
 	}
 	if value == "" {
 		return nil, nil
@@ -732,18 +742,16 @@ func checkVLANCount(brief string) error {
 	return nil
 }
 
-// taggedInVLAN returns whether a port is tagged on the page of "show vlan <vlan>",
-// now or as configured. Unlike parseVLANDetail, which skips what it does not
-// understand, it returns an error for anything but the captured format. Python has
-// no counterpart.
+// checkVLANPage returns an error unless text is the page of vlan and of no other,
+// as "show vlan <vlan>" prints it. An answer to an earlier command would otherwise
+// pass for this one. Python has no counterpart.
 //
-// iface is the port's full name, because in a stack 2/0/1 is another port than
-// 1/0/1. ASSUMED: that a stack lists its ports so; none was captured.
-func taggedInVLAN(text string, vlan int, iface string) (bool, error) {
-	lines := splitLines(text)
+// ASSUMED for the S3300, of which no such page was captured: that it prints one ID
+// line and one name line, as the GSM7252PS and both M4300s do.
+func checkVLANPage(text string, vlan int) error {
 	var ids []string
 	names := 0
-	for _, line := range lines {
+	for _, line := range splitLines(text) {
 		// A name can hold "VLAN ID: 7" itself, so its line is only counted.
 		if strings.HasPrefix(line, "VLAN Name:") {
 			names++
@@ -753,9 +761,24 @@ func taggedInVLAN(text string, vlan int, iface string) (bool, error) {
 			ids = append(ids, m[1])
 		}
 	}
-	if names != 1 || len(ids) != 1 || ids[0] != strconv.Itoa(vlan) {
-		return false, errCliCommand("the answer for VLAN %d is not the page of that VLAN", vlan)
+	if len(ids) == 1 && ids[0] == strconv.Itoa(vlan) {
+		if names == 1 {
+			return nil
+		}
+		return errAnswer(text, "the page of VLAN %d has %d name lines, not 1", vlan, names)
 	}
+	return errAnswer(text, "asked for VLAN %d, but the switch showed VLAN %s", vlan, cmp.Or(strings.Join(ids, " and "), "none"))
+}
+
+// taggedInVLAN returns whether a port is tagged on the page of "show vlan <vlan>",
+// now or as configured. The page must have passed checkVLANPage. Unlike
+// parseVLANDetail, which skips what it does not understand, it returns an error for
+// anything but the captured format. Python has no counterpart.
+//
+// iface is the port's full name, because in a stack 2/0/1 is another port than
+// 1/0/1. ASSUMED: that a stack lists its ports so; none was captured.
+func taggedInVLAN(text string, vlan int, iface string) (bool, error) {
+	lines := splitLines(text)
 	// All lines count: iterTableRows would stop at a blank one.
 	var found [][]string
 	if ruler, ok := findAfterAndRuler(lines, ""); ok {
@@ -1142,9 +1165,9 @@ func parseSyslog(loggingText, hostsText string) (model.SyslogConfig, error) {
 	enabledText, hasEnabled := fields["Syslog Logging"]
 	portText, hasPort := fields["Logging Client Local Port"]
 	if !hasEnabled || !hasPort {
-		return model.SyslogConfig{}, fmt.Errorf(
-			"%w: `show logging` did not return a logging block (no 'Syslog Logging'/'Logging Client Local Port' line); the device said: %s",
-			ErrCliCommandRejected, truncateWords(loggingText, 200))
+		return model.SyslogConfig{}, errAnswer(loggingText,
+			"`show logging` did not return a logging block (no 'Syslog Logging'/'Logging Client Local Port' line); the device said: %s",
+			truncateWords(loggingText, 200))
 	}
 	enabled := strings.EqualFold(strings.TrimSpace(enabledText), "enabled")
 	localPort, ok := parseInt(portText)
@@ -1217,8 +1240,7 @@ func parseSyslog(loggingText, hostsText string) (model.SyslogConfig, error) {
 func parseHostname(text string) (string, error) {
 	name, ok := labelledValues(text)["Host name"]
 	if !ok {
-		return "", fmt.Errorf("%w: `show hosts` output carries no 'Host name' field; got: %s",
-			ErrCliCommandRejected, truncateWords(text, 200))
+		return "", errAnswer(text, "`show hosts` output carries no 'Host name' field; got: %s", truncateWords(text, 200))
 	}
 	return name, nil
 }
@@ -1430,7 +1452,7 @@ func serviceState(text, label string) (on bool, shown string, err error) {
 	if shown != "" { // the word itself, which a user needs to report
 		return false, "", errCliCommand("the switch says %q for %q, which is neither on nor off", truncateWords(shown, 200), label)
 	}
-	return false, "", errCliCommand("the switch does not say whether %q is on or off: %s", label, truncateWords(text, 200))
+	return false, "", errAnswer(text, "the switch does not say whether %q is on or off: %s", label, truncateWords(text, 200))
 }
 
 // parseIntPtr returns a pointer to the integer value of text, or nil when
