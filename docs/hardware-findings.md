@@ -237,3 +237,24 @@ manufactures fields no reader consumes.
   for the port on every page, and assumes that the S3300 lists all ports.
 - **Also worth reading:** `show vlan port all` before and after a trunk port enters
   general mode, on a port that is not in use, to see whether ingress filtering goes off.
+
+## POE-1 (2026-12-30): what is not known about PoE
+The fields come from saved pages, command output and SNMP walks; no code here has
+run against a real switch. Still open:
+- **GS728TPP budget unit:** its `pethMainPseTable` gives 384 and 10 without a unit.
+  Watts is inferred, so `PowerUnitConfirmed` is false.
+- **GS728TPP power limit:** taken as milliwatts because its page accepts 0 to
+  30000.
+- **Priority over SNMP:** only code 4 (low) has been seen on the FASTPATH
+  switches.
+- **A port with PoE off:** no command output shows one, and over SNMP only a
+  GSM7252PS did, with a power row. What the others give for its power is not
+  known ("N/A", "-" or no row are possible).
+- **A power that is not a number:** nil for a port with PoE off, and an error for
+  one with PoE on, except on the GS305EP, where it is nil too. An empty cell is
+  nil either way: no capture shows one, and it says only that the switch gave no
+  value. Over SNMP a FASTPATH switch has a power row for every port that is on,
+  so there a missing row is an error. A write reads no power at all.
+- **Stacks, and a power supply that is off or faulty:** never captured.
+- **Budget pages:** none saved from the M4300-16X (nor its `show poe`), the
+  GS728TPP or a GS305EP.

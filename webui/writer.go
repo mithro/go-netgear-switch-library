@@ -450,8 +450,9 @@ func (w *Writer) poeAdmin(ctx context.Context, port int) (bool, error) {
 	return status.AdminEnabled, nil
 }
 
-// poeStatus returns port's row of the PoE status page, read with this dialect's
-// parser. A port the page does not list is an error: reported as "off", it made
+// poeStatus returns the state of port from the PoE status page. It does not read
+// the configuration, nor the values of other ports, and a power it cannot read
+// is no error. A port the page does not list is one: reported as "off", it made
 // SetPoE(off) succeed on no port at all.
 func (w *Writer) poeStatus(ctx context.Context, port int) (*model.PoEStatus, error) {
 	path, err := requirePath(w.model.Key, w.spec.PoEStatusPath, "PoE status")
@@ -462,16 +463,20 @@ func (w *Writer) poeStatus(ctx context.Context, port int) (*model.PoEStatus, err
 	if err != nil {
 		return nil, err
 	}
-	rows, err := parsePoE(w.spec, html)
+	rows, err := poeRows(w.spec, html)
 	if err != nil {
 		return nil, err
 	}
 	ports := make([]int, 0, len(rows))
-	for i := range rows {
-		if rows[i].Port == port {
-			return &rows[i], nil
+	for _, row := range rows {
+		if row.Port == port {
+			status, err := row.State()
+			if err != nil {
+				return nil, err
+			}
+			return &status, nil
 		}
-		ports = append(ports, rows[i].Port)
+		ports = append(ports, row.Port)
 	}
 	return nil, errNoPort("PoE", port, ports)
 }

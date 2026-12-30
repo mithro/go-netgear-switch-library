@@ -233,15 +233,7 @@ func (s *State) OIDMap() map[string]OIDEntry {
 		out[colKey(snmp.Dot1qPvid, port)] = entry("Gauge32", strconv.Itoa(pv))
 	}
 
-	for port, psim := range s.Poe {
-		out[fmt.Sprintf("%s.3.1.%d", snmp.PethPsePortTable, port)] = entry("INTEGER", boolToStatus(psim.Admin))
-		out[fmt.Sprintf("%s.6.1.%d", snmp.PethPsePortTable, port)] = entry("INTEGER", strconv.Itoa(psim.Detect))
-		// Per-port delivered power (mW) is a Netgear vendor column; a
-		// no-vendor model (gs728tpp) exposes no such column at all.
-		if v != nil {
-			out[fmt.Sprintf("%s.1.%d", v.PoEPowerMw, port)] = entry("Gauge32", strconv.Itoa(psim.PowerMw))
-		}
-	}
+	s.addPoEOIDs(out, v)
 
 	// Vendor box sensors (fan RPM / PSU watts / temperature) -- only for a
 	// model with a vendor subtree. Entirely skipped (not just individually

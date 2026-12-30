@@ -215,6 +215,28 @@ func ExampleSwitch_GetEventLog() {
 	// Link Up: 1/0/7
 }
 
+// The PoE power of the whole switch. A value the switch does not report is nil.
+func ExampleSwitch_GetPoEBudget() {
+	vsw, m := startVirtual("gsm7252ps")
+	defer vsw.Stop() //nolint:errcheck // nothing to do about it
+	sw := newSNMPSwitch(vsw, m)
+	defer sw.Close() //nolint:errcheck // SNMP has nothing to close
+
+	ctx, cancel := context.WithTimeout(context.Background(), exampleTimeout)
+	defer cancel()
+	budget, err := sw.GetPoEBudget(ctx)
+	if err != nil {
+		log.Fatal(err)
+	}
+	for _, b := range budget {
+		if b.NominalMw != nil && b.ConsumedMw != nil {
+			fmt.Printf("%.1f of %d W in use\n", float64(*b.ConsumedMw)/1000, *b.NominalMw/1000)
+		}
+	}
+	// Output:
+	// 37.7 of 384 W in use
+}
+
 // Snapshot reads the common data over one backend. What that backend cannot
 // read is left empty.
 func ExampleSwitch_Snapshot() {

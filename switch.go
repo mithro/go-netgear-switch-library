@@ -18,6 +18,7 @@ import (
 	"sort"
 	"sync"
 
+	"github.com/mithro/go-netgear-switch-library/capabilities"
 	"github.com/mithro/go-netgear-switch-library/fastpath"
 	"github.com/mithro/go-netgear-switch-library/model"
 	"github.com/mithro/go-netgear-switch-library/nsdp"
@@ -697,7 +698,11 @@ func (s *Switch) GetMACs(ctx context.Context, opts ...ReadOption) ([]model.MacEn
 }
 
 // GetPoE returns the Power over Ethernet state of each port that supplies
-// power. A model without such ports returns an error wrapping
+// power, with the configuration that the backend reports: the web UI of the
+// managed switches has all of it, SNMP the priority and class, and the command
+// line the maximum power and class. What is not reported is nil.
+//
+// A model without such ports returns an error wrapping
 // [ErrUnsupportedCapability]. On the GS305EP only the web UI serves it, which
 // is not the default backend.
 func (s *Switch) GetPoE(ctx context.Context, opts ...ReadOption) ([]model.PoEStatus, error) {
@@ -705,6 +710,45 @@ func (s *Switch) GetPoE(ctx context.Context, opts ...ReadOption) ([]model.PoESta
 	var out []model.PoEStatus
 	err := s.readVia(ctx, o.backend, func(r BackendReader) error {
 		v, err := r.GetPoE(ctx)
+		if err != nil {
+			return err
+		}
+		out = v
+		return nil
+	})
+	return out, err
+}
+
+// GetPoEBudget returns the PoE power that the switch can supply and is
+// supplying, for each group of ports with a power supply of its own. Every
+// switch that was read has one group.
+//
+// It is served where a capture shows the values: over SNMP by all the managed
+// models with PoE, and over the web UI and command line by the GSM7252PS and the
+// S3300. Otherwise the error wraps [ErrUnsupportedCapability] and says what is
+// missing. If PowerUnitConfirmed is false, as on the GS728TPP, the unit of the
+// powers is inferred.
+func (s *Switch) GetPoEBudget(ctx context.Context, opts ...ReadOption) ([]model.PoEBudget, error) {
+	o := resolveReadOptions(opts)
+	requested := o.backend
+	if requested == nil {
+		requested = s.backend
+	}
+	chosen, err := resolveBackend(s.model, requested, backendPreference)
+	if err != nil {
+		return nil, err
+	}
+	// Refuse before a password is asked for.
+	c, err := capabilities.ForKey(s.model.Key, chosen, "get_poe_budget")
+	if err != nil {
+		return nil, err
+	}
+	if !c.Supported() {
+		return nil, s.cannotServe(chosen, requested, fmt.Errorf("%s: %w", c.Reason, model.ErrUnsupportedCapability))
+	}
+	var out []model.PoEBudget
+	err = s.readVia(ctx, o.backend, func(r BackendReader) error {
+		v, err := r.GetPoEBudget(ctx)
 		if err != nil {
 			return err
 		}

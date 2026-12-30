@@ -1,7 +1,6 @@
 #!/bin/sh
 # Install the reference Python library for the cross-language tests, at the
-# commit in test/crosslang/PYTHON_COMMIT or the ref given as $1. Python 3.12:
-# the library's telnet transport needs telnetlib, which 3.13 removed.
+# commit in test/crosslang/PYTHON_COMMIT or the ref given as $1.
 set -eu
 cd "$(dirname "$0")/.."
 ref=${1:-$(cat test/crosslang/PYTHON_COMMIT)}

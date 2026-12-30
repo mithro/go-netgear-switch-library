@@ -448,55 +448,6 @@ func ParseGoAheadMacs(body string) ([]model.MacEntry, error) {
 	return out, nil
 }
 
-// goaheadPoeDetect mirrors Python parse._GOAHEAD_POE_DETECT: the
-// detectionStatus wire code. Code 5 (Test) has no RFC3621 detect
-// equivalent and is honestly PoEDetectUnknown, not invented.
-var goaheadPoeDetect = map[string]model.PoEDetect{
-	"1": model.PoEDetectDisabled,
-	"2": model.PoEDetectSearching,
-	"3": model.PoEDetectDelivering,
-	"4": model.PoEDetectFault,
-	"6": model.PoEDetectFault, // OtherFault -- still a fault
-}
-
-// ParseGoAheadPoE parses the gs728tpp PoE data (PoEPSEInterfaceList). PowerMw
-// is the power being drawn, in milliwatts.
-func ParseGoAheadPoE(body string) ([]model.PoEStatus, error) {
-	sec, err := goaheadSection(body, "PoEPSEInterfaceList")
-	if err != nil {
-		return nil, err
-	}
-	out := make([]model.PoEStatus, 0)
-	for _, iface := range sec.findAll("Interface") {
-		port, ok := goaheadPortNum(gtext(iface, "interfaceName"))
-		if !ok {
-			continue
-		}
-		detect, known := goaheadPoeDetect[gtext(iface, "detectionStatus")]
-		if !known {
-			detect = model.PoEDetectUnknown
-		}
-		var power *int
-		if v, ok := parseIntCell(gtext(iface, "outputPower")); ok {
-			power = model.Ptr(v)
-		}
-		admin, err := goaheadOnOff(iface, "adminEnable", fmt.Sprintf("PoE port %d", port))
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, model.PoEStatus{
-			Port:         port,
-			AdminEnabled: admin,
-			Detect:       detect,
-			PowerMw:      power,
-		})
-	}
-	if len(out) == 0 {
-		return nil, errUnexpectedPage("PoEPSEInterfaceList: no PoE port row could be parsed")
-	}
-	return out, nil
-}
-
 var macColonHexRE = regexp.MustCompile(`^[0-9a-fA-F]{2}(:[0-9a-fA-F]{2}){5}$`)
 
 // canonLLDPID mirrors Python parse._canon_lldp_id: a MAC-address subtype id

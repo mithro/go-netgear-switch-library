@@ -106,6 +106,9 @@ type CliModelSpec struct {
 	// PoeCmd shows the PoE state of all ports. It is set even on m4300-24x,
 	// which has no PoE.
 	PoeCmd string
+	// PoeBudgetCmd shows the PoE power available and in use. It is empty where
+	// its output was never captured, which is on the M4300s.
+	PoeBudgetCmd string
 	// EnvironmentCmd shows temperatures, fans and power supplies.
 	EnvironmentCmd string
 	// NetworkCmd shows the management address: "show ip management" on the
@@ -605,6 +608,7 @@ func newCliModelSpec(modelKey string, captured, readsVerified bool) CliModelSpec
 var gsm7252psSpec = func() CliModelSpec {
 	s := newCliModelSpec("gsm7252ps", true, true)
 	s.SwitchportGeneralCmd = ""
+	s.PoeBudgetCmd = "show poe"
 	return s
 }()
 
@@ -645,6 +649,7 @@ var gsm7228psSpec = func() CliModelSpec {
 	// 49 and 51 lead to other switches. Their mode was not read.
 	s.TelnetPort = 60000
 	s.VlanBriefCmd = "show vlan"
+	s.PoeBudgetCmd = "show poe"
 	// NetworkCmd deliberately left at its base default "show network" --
 	// NOT overridden, unlike the M4300s.
 	s.IfaceTemplate = "1/g{port}"

@@ -1248,3 +1248,5 @@ func TestBuildSNMPWriter_NoSNMPBackendModelErrors(t *testing.T) {
 func (f *fakeVLANReader) GetEventLog(context.Context) (model.EventLog, error) {
 	return model.EventLog{}, nil
 }
+
+func (*fakeVLANReader) GetPoEBudget(context.Context) ([]model.PoEBudget, error) { return nil, nil }

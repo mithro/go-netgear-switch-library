@@ -188,18 +188,19 @@ func RenderGS728TPPVlans(state *State) string {
 func RenderGS728TPPPoE(state *State) string {
 	var rows strings.Builder
 	for _, p := range sortedIntKeys(state.Poe) {
-		sim := state.Poe[p]
+		sim, config := state.Poe[p], state.PoeConfig[p]
 		fmt.Fprintf(&rows,
 			"<Interface><interfaceName>g%d</interfaceName>"+
 				"<interfaceType>1</interfaceType><interfaceID>%d</interfaceID>"+
 				"<adminEnable>%s</adminEnable>"+
 				"<detectionStatus>%d</detectionStatus>"+
-				"<poweredDevice></poweredDevice><powerPriority>3</powerPriority>"+
-				"<powerClassification>1</powerClassification>"+
+				"<poweredDevice></poweredDevice><powerPriority>%s</powerPriority>"+
+				"<powerClassification>%d</powerClassification>"+
 				"<outputVoltage>0</outputVoltage><outputCurrent>0</outputCurrent>"+
 				"<outputPower>%d</outputPower>"+
-				"<powerLimit>30000</powerLimit></Interface>",
-			p, p, goAheadAdminText(sim.Admin), sim.Detect, sim.PowerMw)
+				"<powerLimit>%d</powerLimit></Interface>",
+			p, p, goAheadAdminText(sim.Admin), sim.Detect, goAheadPoEPriority(config.Priority), config.Class+1,
+			sim.deliveredMw(), config.LimitMw)
 	}
 	return goAheadWcd("<PoEPSEInterfaceList type=\"section\">" + rows.String() + "</PoEPSEInterfaceList>")
 }

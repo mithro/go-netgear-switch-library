@@ -108,18 +108,18 @@ func fullReaderTables(t *testing.T) map[string][]Row {
 		},
 		Dot1qTpFdbPort:       {NewIntRow(Dot1qTpFdbPort+".5.200.0.132.137.113.112", 1)},
 		Dot1dBasePortIfIndex: intRows(Dot1dBasePortIfIndex, map[int]int64{1: 1}),
-		PethPsePortTable: {
-			NewIntRow(PethPsePortTable+".3.1.1", 1),
-			NewIntRow(PethPsePortTable+".6.1.1", 3),
-		},
-		vendor.PoEPowerMw:  {NewIntRow(vendor.PoEPowerMw+".1.1", 12800)},
-		vendor.BoxFan:      {NewStrRow(vendor.BoxFan+".0", "3500")},
-		vendor.BoxPSUPower: {NewStrRow(vendor.BoxPSUPower+".0", "45")},
-		vendor.BoxTemp:     {NewStrRow(vendor.BoxTemp+".0", "30")},
-		IPAdEntAddr:        {NewStrRow(IPAdEntAddr+".10.1.5.20", "10.1.5.20")},
-		IPAdEntNetmask:     {NewStrRow(IPAdEntNetmask+".10.1.5.20", "255.255.255.0")},
-		IPRouteDest:        {NewStrRow(IPRouteDest+".0.0.0.0", "0.0.0.0")},
-		IPRouteNextHop:     {NewStrRow(IPRouteNextHop+".0.0.0.0", "10.1.5.1")},
+		PethPsePortAdmin:     everyPort(PethPsePortAdmin, 48, 1),
+		PethPsePortDetect:    everyPort(PethPsePortDetect, 48, 3),
+		PethPsePortPriority:  everyPort(PethPsePortPriority, 48, 4),
+		PethPsePortClass:     everyPort(PethPsePortClass, 48, 5),
+		vendor.PoEPowerMw:    everyPort(vendor.PoEPowerMw, 48, 12800),
+		vendor.BoxFan:        {NewStrRow(vendor.BoxFan+".0", "3500")},
+		vendor.BoxPSUPower:   {NewStrRow(vendor.BoxPSUPower+".0", "45")},
+		vendor.BoxTemp:       {NewStrRow(vendor.BoxTemp+".0", "30")},
+		IPAdEntAddr:          {NewStrRow(IPAdEntAddr+".10.1.5.20", "10.1.5.20")},
+		IPAdEntNetmask:       {NewStrRow(IPAdEntNetmask+".10.1.5.20", "255.255.255.0")},
+		IPRouteDest:          {NewStrRow(IPRouteDest+".0.0.0.0", "0.0.0.0")},
+		IPRouteNextHop:       {NewStrRow(IPRouteNextHop+".0.0.0.0", "10.1.5.1")},
 		Dot1dBaseBridgeAddress: {
 			NewBytesRow(Dot1dBaseBridgeAddress+".0", []byte{0x28, 0xC6, 0x8E, 0x00, 0x00, 0x01}),
 		},
@@ -359,38 +359,6 @@ func TestGetMACsWalksTwoOIDsInOrderAndJoinsFields(t *testing.T) {
 	}
 }
 
-// --- GetPoE: the zero-PSE guard is the parity-critical case -------------
-
-func TestGetPoEWalksTwoColumnsThenVendorMwAndJoins(t *testing.T) {
-	fc := newFakeReaderClient(fullReaderTables(t))
-	m := mustModel(t, "gsm7252ps")
-	r, err := NewReader(fc, m)
-	if err != nil {
-		t.Fatalf("NewReader: %v", err)
-	}
-	vendor, err := GetVendorOids(m)
-	if err != nil {
-		t.Fatalf("GetVendorOids: %v", err)
-	}
-	poe, err := r.GetPoE(context.Background())
-	if err != nil {
-		t.Fatalf("GetPoE: %v", err)
-	}
-	want := []string{PethPsePortAdmin, PethPsePortDetect, vendor.PoEPowerMw}
-	if diff := cmp.Diff(want, fc.walked); diff != "" {
-		t.Errorf("walked OIDs mismatch (-want +got):\n%s", diff)
-	}
-	if len(poe) != 1 {
-		t.Fatalf("len(poe) = %d, want 1", len(poe))
-	}
-	if poe[0].Detect != model.PoEDetectDelivering {
-		t.Errorf("Detect = %v, want Delivering", poe[0].Detect)
-	}
-	if poe[0].PowerMw == nil || *poe[0].PowerMw != 12800 {
-		t.Errorf("PowerMw = %v, want 12800", poe[0].PowerMw)
-	}
-}
-
 // TestGetPoERaisesForZeroPSEModelBeforeAnyWalk mirrors
 // test_get_poe_raises_for_zero_pse_model: m4300-24x has PoEPortCount == 0.
 // GetPoE MUST raise UnsupportedCapabilityError -- consistent with the
@@ -411,34 +379,6 @@ func TestGetPoERaisesForZeroPSEModelBeforeAnyWalk(t *testing.T) {
 	}
 	if len(fc.walked) != 0 {
 		t.Errorf("walked = %v, want no walks at all (guard must fire before I/O)", fc.walked)
-	}
-}
-
-// TestGetPoENoVendorOidsLeavesPowerHonestlyNil mirrors the gs728tpp code
-// path: a model WITH PoE but no vendor OID subtree walks only the two
-// standard PoE columns, never a vendor mW column, and every port's PowerMw
-// is nil rather than fabricated.
-func TestGetPoENoVendorOidsLeavesPowerHonestlyNil(t *testing.T) {
-	tables := map[string][]Row{
-		PethPsePortTable: {
-			NewIntRow(PethPsePortTable+".3.1.1", 1),
-			NewIntRow(PethPsePortTable+".6.1.1", 3),
-		},
-	}
-	fc := newFakeReaderClient(tables)
-	r, err := NewReader(fc, mustModel(t, "gs728tpp"))
-	if err != nil {
-		t.Fatalf("NewReader: %v", err)
-	}
-	poe, err := r.GetPoE(context.Background())
-	if err != nil {
-		t.Fatalf("GetPoE: %v", err)
-	}
-	if diff := cmp.Diff([]string{PethPsePortAdmin, PethPsePortDetect}, fc.walked); diff != "" {
-		t.Errorf("walked OIDs mismatch (-want +got):\n%s", diff)
-	}
-	if len(poe) != 1 || poe[0].PowerMw != nil {
-		t.Errorf("poe = %+v, want one port with PowerMw == nil", poe)
 	}
 }
 

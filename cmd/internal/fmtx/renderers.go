@@ -25,20 +25,6 @@ func PortsTable(ports []model.PortStatus) string {
 	return table([]string{"Port", "Name", "Link", "Admin", "Speed", "Description"}, rows)
 }
 
-// PoeTable returns the PoE states as a table.
-func PoeTable(entries []model.PoEStatus) string {
-	rows := make([][]string, len(entries))
-	for i, e := range entries {
-		rows[i] = []string{
-			strconv.Itoa(e.Port),
-			enabledWord(e.AdminEnabled),
-			string(e.Detect),
-			intOrDash(e.PowerMw),
-		}
-	}
-	return table([]string{"Port", "Admin", "Detect", "Power(mW)"}, rows)
-}
-
 // VlansTable returns the VLANs as a table.
 func VlansTable(vlans []model.VLANInfo) string {
 	rows := make([][]string, len(vlans))

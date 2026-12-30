@@ -67,7 +67,7 @@ func newModelsCmd(cc *cmdContext) *cobra.Command {
 // newRootCmd in this exact order.
 var readCommands = []func(cc *cmdContext) *cobra.Command{
 	newPortsCmd, newStatsCmd, newVlansCmd, newPvidsCmd, newLLDPCmd, newMacsCmd,
-	newSensorsCmd, newUsersCmd, newServicesCmd, newEventsCmd, newShowCmd, newIdentifyCmd, newNSDPDeviceCmd,
+	newSensorsCmd, newPoeBudgetCmd, newUsersCmd, newServicesCmd, newEventsCmd, newShowCmd, newIdentifyCmd, newNSDPDeviceCmd,
 }
 
 func newPortsCmd(cc *cmdContext) *cobra.Command {
@@ -199,6 +199,20 @@ func newNSDPDeviceCmd(cc *cmdContext) *cobra.Command {
 			return runRead(cc, func(ctx context.Context, sw *netgearswitch.Switch) (netgearswitch.NsdpDevice, error) {
 				return sw.NSDPDevice(ctx)
 			}, fmtx.NsdpDeviceText)
+		},
+	}
+}
+
+func newPoeBudgetCmd(cc *cmdContext) *cobra.Command {
+	return &cobra.Command{
+		Use: "poe-budget",
+		Short: "show how much PoE power the switch can supply and is supplying " +
+			"(the GS728TPP's unit is not confirmed)",
+		Args: cobra.NoArgs,
+		RunE: func(*cobra.Command, []string) error {
+			return runRead(cc, func(ctx context.Context, sw *netgearswitch.Switch) ([]netgearswitch.PoEBudget, error) {
+				return sw.GetPoEBudget(ctx)
+			}, fmtx.PoeBudgetTable)
 		},
 	}
 }

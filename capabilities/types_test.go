@@ -12,14 +12,14 @@ import (
 )
 
 func TestOperationTableShape(t *testing.T) {
-	if len(ReadOperations) != 15 {
-		t.Errorf("len(ReadOperations) = %d, want 15", len(ReadOperations))
+	if len(ReadOperations) != 16 {
+		t.Errorf("len(ReadOperations) = %d, want 16", len(ReadOperations))
 	}
 	if len(WriteOperations) != 19 {
 		t.Errorf("len(WriteOperations) = %d, want 19", len(WriteOperations))
 	}
-	if len(Operations) != 34 {
-		t.Errorf("len(Operations) = %d, want 34", len(Operations))
+	if len(Operations) != 35 {
+		t.Errorf("len(Operations) = %d, want 35", len(Operations))
 	}
 	for _, op := range ReadOperations {
 		if op.Kind != OperationKindRead {
@@ -36,7 +36,7 @@ func TestOperationTableShape(t *testing.T) {
 func TestOperationNamesExactAndOrdered(t *testing.T) {
 	wantRead := []string{
 		"get_ports", "get_stats", "get_vlans", "get_pvids", "get_lldp",
-		"get_macs", "get_poe", "get_sensors", "get_mgmt_ip", "get_hostname",
+		"get_macs", "get_poe", "get_poe_budget", "get_sensors", "get_mgmt_ip", "get_hostname",
 		"get_users", "get_services", "get_syslog", "get_event_log", "nsdp_device",
 	}
 	wantWrite := []string{

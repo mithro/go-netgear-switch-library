@@ -40,11 +40,14 @@
 //	gs305ep    MergeHashCGI     Standard      counters, PoE
 //	gs105pe    MergeHashCGI     GS105PE       counters, management IP, host name
 //	gs110emx   Gambit           GS110EMX      counters, management IP, host name
-//	gsm7228ps  CheetahForm      S3300         counters, PoE, LLDP, MACs, management IP, syslog
+//	gsm7228ps  CheetahForm      S3300         counters, PoE and its power budget, LLDP, MACs, management IP, syslog
 //	gsm7252ps  CheetahForm      XEFastpath    as gsm7228ps, and sensors, users, services
 //	m4300-24x  CheetahV1        M4300         as gsm7252ps, without PoE (it has none)
-//	m4300-16x  CheetahV1        M4300         as gsm7252ps
+//	m4300-16x  CheetahV1        M4300         as gsm7252ps, without the PoE power budget
 //	gs728tpp   XMLAPI           GoAheadXML    PoE, LLDP, MACs, sensors, management IP, host name
+//
+// The m4300-16x, gs728tpp and gs305ep have PoE, but no page with the power
+// budget has been saved from them, so [Reader.GetPoEBudget] refuses them.
 //
 // No model serves the switch's event log here. Package capabilities answers the
 // same question in code, for writes too.

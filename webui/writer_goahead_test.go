@@ -507,7 +507,8 @@ func (s *goAheadPoEState) page() string {
 	return fmt.Sprintf(
 		`<?xml version="1.0" encoding="UTF-8" ?><ResponseData><DeviceConfiguration><PoEPSEInterfaceList type="section">`+
 			`<Interface><interfaceName>g%d</interfaceName><interfaceType>1</interfaceType><interfaceID>%d</interfaceID>`+
-			`<adminEnable>%s</adminEnable><detectionStatus>%s</detectionStatus><outputPower>0</outputPower></Interface>`+
+			`<adminEnable>%s</adminEnable><detectionStatus>%s</detectionStatus><outputPower>0</outputPower>`+
+			`<powerPriority>3</powerPriority><powerLimit>30000</powerLimit><powerClassification>1</powerClassification></Interface>`+
 			`</PoEPSEInterfaceList></DeviceConfiguration></ResponseData>`,
 		s.port, s.port, adminEnable, detect,
 	)

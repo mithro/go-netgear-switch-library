@@ -12,7 +12,7 @@ compare.
 find, case by case: what each side does, and why. A test fails when one of them
 goes away or becomes another. Those that no other section describes:
 
-1. **Telnet becomes SSH** (`_dispatch.py:237` `build_sync_cli_client`): asked
+1. **Telnet becomes SSH** (`_dispatch.py:265` `build_sync_cli_client`): asked
    for telnet, Python's CLI and MCP server use SSH on every model that has it. They cannot be
    compared with Go's over telnet there, so the tests compare Go over telnet with
    Go over SSH, and `TestPythonTakesTelnetForSSH` fails once Python is fixed.
@@ -48,6 +48,32 @@ Not compared:
 Through the CLIs and MCP servers every case of a write runs on the first model
 that has it over a backend, and the usual one on the others. `TestWrites` runs
 them all on every model with the libraries.
+
+## New in Python and not in Go yet (December 2026)
+
+Python main (`d4e885d`) is ahead in these.
+
+1. **Creating and deleting VLANs on the GSM7252PS's web page** (Python #41, run
+   on a real switch). Go refuses both as unsupported over HTTP; SNMP and the
+   command line do them. The two rows are in `pendingInGo` in
+   `capabilities/matrix_parity_test.go`, the cases in `test/crosslang/known.go`.
+   Go's fake does not serve that page.
+2. **An NSDP reply must answer the request** (#46): Python checks its sequence
+   number and lets requests from one port take turns. Go checks the switch's
+   address and port and the kind of reply, not the number, so an answer that comes
+   late, or overlapping calls to one switch, can be taken for the answer to
+   another request.
+3. **Rebooting over the command line** (#38): Python says `y` only to the reboot
+   questions it knows, `n` to "save changes?", and succeeds only if the switch then
+   hangs up. Go sends a `y` with the command, whatever is asked, and takes a
+   timeout or a new prompt without a known refusal for success.
+4. **Rebooting over the web page** (#18; GS305EP and GS105PE): no reply was ever
+   captured, so Python always reports that the outcome is unknown. Go reports
+   success unless the reply is the login page.
+5. **Logging in on a serial console** (#38): Python types the user name and
+   password only at `User:` and `Password:`. Go types them at once.
+
+The tests do not compare reboots or the serial console.
 
 ## Slice 02 (SNMP read core + virtual substrate)
 
@@ -242,18 +268,15 @@ them all on every model with the libraries.
 
 These are deliberate, not gaps to close here.
 
-1. **A lost web session is replaced** (`webui/client.go` sessionLost): the call
-   that finds the session gone fails, and the next one logs in. Python PR #18
-   reports the loss too but keeps using the dead session.
-2. **Names are decoded** (`webui/parse_standard.go` cells): Go decodes HTML
+1. **Names are decoded** (`webui/parse_standard.go` cells): Go decodes HTML
    entities in table cells and input values. Python main returns them encoded
    (its issue #23).
-3. **The MCP server checks Origin itself and ends idle HTTP sessions after an
+2. **The MCP server checks Origin itself and ends idle HTTP sessions after an
    hour** (`cmd/gngsw-mcp/main.go`). Python relies on its SDK's checks.
 
 ## SNMP and NSDP writes (December 2026)
 
-Python main (`2b56b7d`) still behaves the other way in each of these.
+Python main (`d4e885d`) still behaves the other way in each of these.
 
 1. **VLAN ids and ports are checked before anything is sent**
    (`model.CheckVLANID`, and `checkPort` in `nsdp/writer.go` and `snmp/writer.go`): Go
@@ -270,14 +293,14 @@ Python main (`2b56b7d`) still behaves the other way in each of these.
 2. **A PoE cycle that fails puts the port back as it was**
    (`snmp/writer_cycle.go` restorePoE), also after a cancelled context, and the
    error says whether PoE is on. Python leaves the port off without saying so
-   (`snmp_write.py:446` and `:1082`). Go also refuses to cycle a port that has
+   (`snmp_write.py` _poe_rearm). Go also refuses to cycle a port that has
    no PoE status.
 3. **`SetMgmtIP` over SNMP is refused when it could not be verified**
    (`MgmtIPWriteRefusal` in `snmp/writer_vlan.go`, from the registry's
    `SNMPReportsMgmtIP`): the M4300-16X does not report its netmask, and the
    M4300-16X, GSM7252PS and S3300-52X do not report their gateway. Python
-   sends the write and then always fails verification (`snmp_write.py:1008`
-   and `:1527`). The capability tables differ to match: Go says unsupported for
+   sends the write and then always fails verification (`snmp_write.py`
+   set_mgmt_ip). The capability tables differ to match: Go says unsupported for
    these three and unverified for the never captured M7300 and XS748T, where
    Python says supported (`deliberateDifferences` in
    `capabilities/matrix_parity_test.go`). Python's fakes still serve the
@@ -286,17 +309,10 @@ Python main (`2b56b7d`) still behaves the other way in each of these.
 4. **A cancelled context ends a pending NSDP request** (`nsdp/client.go`
    realTransceive). Python's async client does this through asyncio; its sync
    client has nothing to cancel with.
-5. **A client port chosen by the system is not shared** (`controlFunc` in
-   `nsdp/sockopts_linux.go`): Python sets SO_REUSEADDR for client port 0 too
-   (`transport/sync/nsdp_udp.py:79`, `transport/aio/nsdp_udp.py:67`), so Linux
-   may choose the port of its own fake, which sets it as well. The fake then
-   answers itself and the request times out, about once in 28,000 requests.
-   The default client port, 63321, is not affected.
-   `crosstest/python/own_port_socket.py` keeps our drivers clear of it.
 
 ## HTTP writes (December 2026)
 
-Go is right and Python main (`5f0a227`) wrong in each of these.
+Go is right and Python main (`d4e885d`) wrong in each of these.
 
 1. **PVID writes on the M4300s, GSM7252PS and GSM7228PS** are refused as
    unsupported (`webui/writer.go` PVIDWriteRefusal). Python calls them supported,
@@ -317,8 +333,9 @@ Go is right and Python main (`5f0a227`) wrong in each of these.
    change but it could not be verified (`errUnverified`), or, where nobody has
    recorded what a good reply looks like, only that it was sent
    (`errSentUnverified`: the Plus models and the GS110EMX's name). Python says
-   something only for VLAN membership on the Plus models. Refusals in the switch's
-   reply are reported for syslog removal and the GS110EMX port and name writes.
+   something only for VLAN membership, for creating and deleting VLANs on the
+   GSM7252PS, and when the session or the connection was lost. Refusals in the
+   switch's reply are reported for syslog removal and the GS110EMX port and name writes.
 6. **The fake GS305EP** shows PoE state 1 as Disabled and 2 as Searching
    (RFC 3621). Python's `_DETECT_TEXT` has them swapped.
 7. **A port in the switch's host** is used for the web UI (`backend_http.go`
@@ -341,12 +358,12 @@ Go is right and Python main (`5f0a227`) wrong in each of these.
 10. **A write answered by the login page fails** (`Writer.apply`, `isLoginPage`),
     as does one answered by something that is not a FASTPATH page, or by anything
     but SUCCESS for a GS110EMX port. The error says that it is not known whether
-    the change was made, and the next call logs in again. Python passes over such a
-    reply, so `cycle_poe`, `clear_poe_fault` and `reboot` succeed; its
-    `_check_gs110emx_apply` (`http_write.py:557`) is never called.
+    the change was made, and the next call logs in again. Python does the same for
+    the login page (#18), but passes over the other two; its
+    `_check_gs110emx_apply` (`http_write.py:628`) is never called.
 11. **A GS105PE membership page that names no VLAN** is refused by `GetVLANs`.
-    Python takes it for the VLAN it asked for (`_check_membership_is_for`,
-    `http_read.py:354`).
+    Python takes it for the VLAN it asked for (`_check_membership_is_for`
+    in `http_read.py`).
 12. **A host with an `@` in it is refused** (`model.CheckHost`), because what
     precedes it may be a password. Python looks the whole string up and prints it.
     The MCP server's `list_switches` still lists such a switch, without that part,
@@ -355,8 +372,8 @@ Go is right and Python main (`5f0a227`) wrong in each of these.
     three in a row whose first request got the login page, the client stops logging
     in for a minute, and then tries one login a minute until a request works.
     A GS728TPP write that is refused is not counted. Putting a port's PoE back
-    after a failed power cycle is not limited. Python never logs in again after the
-    first time, except for a read on the GS728TPP.
+    after a failed power cycle is not limited. Python logs in again each time,
+    without a limit.
 
 Known gaps, in both languages. Each needs a capture from a real switch:
 
@@ -370,21 +387,21 @@ Known gaps, in both languages. Each needs a capture from a real switch:
 
 ## Command-line backend and gngsw (December 2026)
 
-Each is a bug Python main still has; the file and line are at `2b56b7d`.
+Each is a bug Python main (`d4e885d`) still has.
 
 1. **The SNMP community prompt follows `--backend`**
    (`cmd/internal/resolve/resolve.go` usesSNMP): Python asks for a community
    whenever the model has SNMP, even with `--backend http`
-   (`cli/resolve.py:115`, `:166`). Both ask for `identify`, which always uses
+   (`cli/resolve.py:119`, `:171`). Both ask for `identify`, which always uses
    SNMP.
 2. **Command-line operations on one Switch are queued** (`backend_cli.go`
    runCLI): Python lets two threads write to one shell at once
-   (`transport/cli/session.py:136`). Go also leaves a configuration mode when
-   the caller's context ends during a write.
+   (`transport/cli/session.py` `ShellTransport` has no lock). Go also leaves a
+   configuration mode when the caller's context ends during a write.
 3. **A dead command-line session is replaced** (`backend_cli.go` runCLI): a
    read is repeated once on a new session. A write is never repeated; its error
-   says the outcome is unknown. Python keeps the dead session for good
-   (`sync_api.py:111` _LazyCliSession), and its close() leaves it open.
+   says the outcome is unknown. Python too replaces the session now (#38), but
+   repeats no read.
    A call that Close cuts short fails and opens no other session. A write
    cancelled once under way says that the change may have been made.
 4. **A failed certificate copy does not leave HTTPS off**
@@ -394,52 +411,49 @@ Each is a bug Python main still has; the file and line are at `2b56b7d`.
    fails. HTTPS that was off stays off after a failed copy, but is on after a
    successful one, as in Python. The error names the files that were
    copied, and hides a password in the SCP source. Python stops with HTTPS off
-   (`cli_write.py:131`). A copy also needs the switch's success message, and a
-   rejected `write memory` is an error; Python accepts a bare prompt for both
-   (`transport/cli/session.py:192`, `:200`).
+   (`cli_write.py:107` deploy_certificate_scp). A copy also needs the switch's
+   success message, and a rejected `write memory` is an error; Python accepts a
+   bare prompt for both (`transport/cli/session.py` run_scp_copy,
+   run_write_memory).
 5. **Text that could carry a second command is refused** (`fastpath/input.go`):
    control characters, `?`, anything outside printable ASCII, text that looks
    like a prompt, quotes, and spaces where one word is expected. Passwords may
    not contain a control character. Python formats the text straight into the
-   command (`cli_write.py:294`, `:389`, `:751`, `:797`, `:894`, `:107`), so a
+   command (`cli_write.py`), so a
    line break in a VLAN name runs whatever follows it.
 6. **A refused read is an error** (`fastpath/reader.go` show): Python parses
-   the refusal as an empty table, or as all-unknown values (`cli_read.py:62` to
-   `:130`, `:165`). MAC, LLDP and syslog tables may be empty, and no capture
-   shows what is printed then, so there only the refusals in
+   the refusal as an empty table, or as all-unknown values (`cli_read.py`),
+   except for the PoE table and budget. MAC, LLDP and syslog tables may be empty,
+   and no capture shows what is printed then, so there only the refusals in
    `rejectionRE` are errors. A management service whose line is missing, or says
    neither on nor off, is an error too (`fastpath/parse.go` serviceState); Python
-   reports it as disabled (`protocols/cli/parse.py:746`).
+   reports it as disabled (`protocols/cli/parse.py` parse_services).
 7. **Power-cycling PoE on an empty port succeeds** (`fastpath/writer.go`
    CyclePoE): Go uses the rule the SNMP and HTTP backends already use in both
    libraries. Python's command-line backend waits for power that cannot come and
-   fails (`cli_write.py:672`).
-8. **`Reboot` fails when the switch was not reached** (`fastpath/writer.go`):
-   Python takes every transport error, a failed login included, for a reboot
-   (`cli_write.py:842`).
-9. **MCP tool descriptions say when force is needed** (`cmd/gngsw-mcp`):
+   fails (`cli_write.py:677`).
+8. **MCP tool descriptions say when force is needed** (`cmd/gngsw-mcp`):
    Python's say every disruptive write needs `force=true`, that `snapshot`
    picks a backend per field and that `remove_syslog_collector` is command-line
-   only (`mcp/server.py:471`, `:343`, `:599`). None of that is what either
+   only (`mcp/server.py`). None of that is what either
    library does.
-10. **An interrupted write is cleaned up** (`cmd/gngsw/write.go` interruptible,
+9. **An interrupted write is cleaned up** (`cmd/gngsw/write.go` interruptible,
     `cmd/gngsw-mcp/shutdown.go`): the first Ctrl-C or SIGTERM cancels the write
     and lets the library clean up, and the second kills. What is put back is up
     to the operation: a PoE cycle over SNMP, or over HTTP on the GS728TPP, puts
     the port back as it was, and a certificate copy turns HTTPS back on. After a signal, or when its client
     hangs up, the MCP server lets a write finish for 5 s, then cancels it and
     waits up to 75 s. Python
-    installs no handler for either command (`cli/main.py:1112`,
-    `mcp/server.py:1022`), so a signal can leave a PoE port off.
+    installs no handler for either command, so a signal can leave a PoE port off.
 
 ## Numbers out of range (December 2026)
 
-Python main (`8128311`) checks none of these.
+Python main (`d4e885d`) checks none of these.
 
 1. **The web UI and command-line writers refuse a VLAN id outside 1-4094 before
    sending anything**, as SNMP and NSDP do (`model.CheckVLANID`). Python sends it
-   (`cli_write.py:294`, `http_write.py:1088`), or reads the VLAN table and says
-   that the VLAN does not exist. The GS728TPP's own page allows PVID 4095; both
+   (`create_vlan` in `cli_write.py` and `http_write.py`), or reads the VLAN table
+   and says that the VLAN does not exist. The GS728TPP's own page allows PVID 4095; both
    libraries refuse it, as the switch does not list such a VLAN. It allows no VLAN
    4094, which is left to the switch to refuse.
 2. **The command-line writer also refuses** a port outside 1 to the registry's port
@@ -526,18 +540,37 @@ Compared with Python PR #35, which is not in Python main yet.
    first poll; Go's says it may have fallen between polls or into a late or lost
    answer.
 
+## PoE configuration and power budget (December 2026)
+
+Compared with Python PRs #39 and #44, both in Python main (`d4e885d`). The tests
+compare both reads through the libraries, the CLIs and the MCP servers.
+
+1. **A power or limit that is not a number is an error.** Python reports None for
+   such a cell in the command-line port table and in the GS728TPP's page.
+   On a port with PoE off, Go gives nil as well: no capture shows what a switch
+   prints there.
+2. **A PoE write reads only the state of its own port**: whether PoE is on, and
+   what the port is doing. Python reads and checks the whole table, with the
+   power, so a value it does not understand, or a port the switch leaves out,
+   fails the write or its verification. Over SNMP neither reads the
+   configuration for a write, but Python reads the power of every port.
+   Over the command line, a status that Go does not know does not confirm that
+   PoE was turned on (`fastpath/writer.go` SetPoE); Python takes it for on.
+3. **The fake has one budget** (`virtual.State.PoeBudget`), shown over every
+   protocol. Python's keeps one for SNMP and one for the web UI and command line,
+   each with the numbers of its own capture, so three consumed powers differ:
+   the GSM7252PS over SNMP, and the S3300 over SNMP and the web UI
+   (`_KNOWN_POE_CONSUMED_DIVERGENCE` in `crosstest/python/cc3_read_diff.py`).
+
 ## One state behind every protocol of the fake (December 2026)
 
 A real switch has one state, so a change over any protocol shows over the
 others at once. In the fake it did not always, and Python's fake, which this one
 was ported from, still has these faults. `facade_one_state_test.go` checks it for
 every model, protocol and operation in the capability table, and with `-v` lists
-what it cannot check.
+what it cannot check. SNMP shows every change in both.
 
-1. **SNMP shows every change** (`virtual/mibview.go`). Python sorts its copy of
-   the state again only after an SNMP write, so a change over HTTP or the CLI is
-   not visible over SNMP.
-2. **A port has one switchport mode** (`State.switchportMode`). Python has one
+1. **A port has one switchport mode** (`State.switchportMode`). Python has one
    for the CLI, one for SNMP and a list of ports that the web page refuses. So
    the Go fake's M4300-16X web page refuses ports 9 to 16, which are trunks, and
    Python's accepts them. The CLI's `vlan participation`, `vlan tagging` and
@@ -546,9 +579,9 @@ what it cannot check.
    mode only. It is also assumed that `switchport mode access` or `trunk` over
    the CLI of the S3300 changes no membership, and that its web page still
    accepts such a port.
-3. **A membership change on an M4300 reaches the general-mode lists** also from
+2. **A membership change on an M4300 reaches the general-mode lists** also from
    the CLI and the web page. In Python the next SNMP write to the port undoes it.
-4. **A port that is configured in a VLAN but not taking part** (`ConfiguredOnly`)
+3. **A port that is configured in a VLAN but not taking part** (`ConfiguredOnly`)
    can be removed over SNMP and the CLI too. On the GSM7252PS these are 1/0/50
    and 1/0/51: they are in a LAG ("PC Mbr" in `gsm7252ps_show_port_all.txt`), and
    `gsm7252ps_show_vlan_90.txt` too has both as Exclude now and Include
@@ -556,20 +589,17 @@ what it cannot check.
    changed; Python's makes it a member whenever any port is written. Go is
    probably right, but that is inferred: nobody has captured an apply on that
    page.
-5. **Deleting a VLAN returns the ports that used it to VLAN 1** over every
+4. **Deleting a VLAN returns the ports that used it to VLAN 1** over every
    protocol. That a real switch does so is an assumption. The PVIDs of all other
    ports stay, also where SNMP set one that is not the access or native VLAN;
    what a real M4300 does with such a PVID is unknown.
-6. **A new VLAN on an M4300 has the trunk ports that allow it** at once
+5. **A new VLAN on an M4300 has the trunk ports that allow it** at once
    (`State.createVlan`). In Python each joins at the next write to that port. The
    measured rule is that a trunk carries the allowed VLANs that exist; that it
    joins at the moment of creation is an assumption.
-7. **The M4300-16X accepts writes of the Q-BRIDGE egress list**, as the real one
+6. **The M4300-16X accepts writes of the Q-BRIDGE egress list**, as the real one
    did with no port in access mode. Python's refuses them all, because it counts
    the CPU, LAG and VLAN interfaces as access ports.
-8. **Any difference from the saved configuration is unsaved**
-   (`State.Unsaved`), and the CLI's `write memory` saves. A change that is
-   undone is not unsaved. Python counts SNMP writes.
 
 Some protocols of a real switch do disagree, and the fake keeps that: the
 configured and current members of VLAN 1 on the GSM7252PS, the sensors of its

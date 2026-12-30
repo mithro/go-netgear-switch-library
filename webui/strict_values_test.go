@@ -31,7 +31,7 @@ func TestParsersRefuseAnUnknownSetting(t *testing.T) {
 			func(s string) error { return discard(webui.ParseGoAheadPortVlanMembership(s)) }},
 		{"FASTPATH PoE", "gsm7252ps_poeInterfaceConfiguration.html", `NAME=1.0.48.v_1_2_2 VALUE="Enable"`,
 			[]string{`NAME=1.0.48.v_1_2_2 VALUE=""`, `NAME=1.0.48.v_1_2_2 VALUE="Auto"`},
-			func(s string) error { return discard(webui.ParseXEPoE(s)) }},
+			func(s string) error { return discard(webui.ParseXEPoE(mustSpec(t, "gsm7252ps"), s)) }},
 		{"GS110EMX ports", "gs110emx_port_settings.html", `sel="select">Auto`,
 			[]string{`sel="select">`, `sel="select">Suspended`},
 			func(s string) error { return discard(webui.ParseGS110EMXPortStatus(s)) }},

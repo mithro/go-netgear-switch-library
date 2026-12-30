@@ -140,3 +140,9 @@ management` (M4300s, dossier §1.5/§1.6 command rename)
   `parseInterfaceCounters` is exhaustively tested against the 3 models
   that do have one; nothing is fabricated for the 4th, matching the same
   policy already used for `parseVLANDetail`/gsm7228ps above.
+
+## PoE power budget
+
+`gsm7252ps_show_poe.txt` and `gsm7228ps_show_poe.txt` are the output of
+`show poe` on two real switches, read on 30 December 2026. They are byte copies
+of the fixtures in Python PR #44.

@@ -73,8 +73,8 @@ type Client interface {
 
 // BulkWalker is an optional extension of [Client] for a transport that lets the
 // caller choose how many rows the agent returns per request.
-// [Reader.GetEventLog] uses it when the client has it, and Client.Walk
-// otherwise.
+// [Reader.GetEventLog] and the PoE reads use it when the client has it, and
+// Client.Walk otherwise.
 type BulkWalker interface {
 	// WalkBulk is Client.Walk with a chosen GETBULK max-repetitions.
 	WalkBulk(ctx context.Context, baseOID string, maxRepetitions uint32) ([]Row, error)

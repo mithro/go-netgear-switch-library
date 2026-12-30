@@ -44,29 +44,30 @@ import (
 // interface{} and a validator") was deliberately rejected: the right
 // non-degenerate assertion genuinely differs by Go return type (a slice's
 // length against a model-specific expectation, a string's emptiness, a
-// struct's own field-by-field shape), and forcing all fourteen through one
+// struct's own field-by-field shape), and forcing them all through one
 // generic checker would only weaken every one of them to the least
 // common denominator.
 type readCheck func(ctx context.Context, t *testing.T, sw *netgearswitch.Switch, backend model.Backend, m *model.SwitchModel)
 
-// readOps maps every one of capabilities.ReadOperations' 14 Name values to
+// readOps maps every one of capabilities.ReadOperations' Name values to
 // its readCheck.
 var readOps = map[string]readCheck{
-	"get_ports":     checkGetPorts,
-	"get_stats":     checkGetStats,
-	"get_vlans":     checkGetVLANs,
-	"get_pvids":     checkGetPVIDs,
-	"get_lldp":      checkGetLLDP,
-	"get_macs":      checkGetMACs,
-	"get_poe":       checkGetPoE,
-	"get_sensors":   checkGetSensors,
-	"get_mgmt_ip":   checkGetMgmtIP,
-	"get_hostname":  checkGetHostname,
-	"get_users":     checkGetUsers,
-	"get_services":  checkGetServices,
-	"get_syslog":    checkGetSyslog,
-	"get_event_log": checkGetEventLog,
-	"nsdp_device":   checkNsdpDevice,
+	"get_ports":      checkGetPorts,
+	"get_stats":      checkGetStats,
+	"get_vlans":      checkGetVLANs,
+	"get_pvids":      checkGetPVIDs,
+	"get_lldp":       checkGetLLDP,
+	"get_macs":       checkGetMACs,
+	"get_poe":        checkGetPoE,
+	"get_poe_budget": checkGetPoEBudget,
+	"get_sensors":    checkGetSensors,
+	"get_mgmt_ip":    checkGetMgmtIP,
+	"get_hostname":   checkGetHostname,
+	"get_users":      checkGetUsers,
+	"get_services":   checkGetServices,
+	"get_syslog":     checkGetSyslog,
+	"get_event_log":  checkGetEventLog,
+	"nsdp_device":    checkNsdpDevice,
 }
 
 // expectedPortRows is the number of GetPorts()/GetPVIDs() rows this Go
@@ -405,6 +406,17 @@ func checkGetPoE(ctx context.Context, t *testing.T, sw *netgearswitch.Switch, ba
 	}
 	if len(poe) != m.PoEPortCount {
 		t.Errorf("GetPoE() over %s returned %d entries, want %d (model.PoEPortCount)", backend, len(poe), m.PoEPortCount)
+	}
+}
+
+func checkGetPoEBudget(ctx context.Context, t *testing.T, sw *netgearswitch.Switch, backend model.Backend, _ *model.SwitchModel) {
+	t.Helper()
+	budget, err := sw.GetPoEBudget(ctx, netgearswitch.WithReadBackend(backend))
+	if err != nil {
+		t.Fatalf("GetPoEBudget() over %s error = %v", backend, err)
+	}
+	if len(budget) == 0 || budget[0].ConsumedMw == nil {
+		t.Errorf("GetPoEBudget() over %s = %+v, want a group that reports the power in use", backend, budget)
 	}
 }
 

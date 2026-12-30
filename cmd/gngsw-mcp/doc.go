@@ -56,8 +56,9 @@
 // Always available:
 //
 //	list_switches, identify, snapshot, get_device, get_event_log, get_hostname,
-//	get_lldp, get_macs, get_mgmt_ip, get_poe, get_ports, get_pvids, get_sensors,
-//	get_services, get_stats, get_syslog, get_users, get_vlans
+//	get_lldp, get_macs, get_mgmt_ip, get_poe, get_poe_budget, get_ports,
+//	get_pvids, get_sensors, get_services, get_stats, get_syslog, get_users,
+//	get_vlans
 //
 // Available only if NGSW_MCP_ALLOW_WRITES is 1, true, yes or on:
 //
@@ -73,6 +74,10 @@
 // port out of its other VLANs there; their descriptions say which trunks are
 // recognised. The server does not ask for confirmation. That
 // is up to the client.
+//
+// On a GS728TPP get_poe over SNMP takes about 45 seconds, because the switch
+// answers slowly. That is longer than some clients wait, so raise the client's
+// timeout or pass backend "http".
 //
 // A tool returns the same JSON as "gngsw --json". An operation the switch or
 // backend does not support returns an object with "unsupported", "op" and
