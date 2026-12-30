@@ -629,7 +629,7 @@ func (w *Writer) CreateVlan(ctx context.Context, vlanID int, name string) error 
 // always returns an error wrapping [model.ErrProtectedPort], whether or not a
 // port is protected. It does not check first that the VLAN exists.
 //
-// The tag has not been tried on a real switch; see [VLANDestroyTLV].
+// It was tried on a real GS110EMX only; see [VLANDestroyTLV].
 func (w *Writer) DeleteVlan(ctx context.Context, vlanID int, force bool) error {
 	if err := model.CheckVLANID(vlanID, model.ErrNSDP); err != nil {
 		return err

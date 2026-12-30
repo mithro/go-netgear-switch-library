@@ -33,6 +33,9 @@ package virtual
 import (
 	"fmt"
 	"html"
+	"maps"
+	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -270,24 +273,116 @@ func ApplyGS110EMXPvid(state *State, token string, form map[string]string) strin
 	return RenderGS110EMXPvid(state, token, "")
 }
 
-// RenderGS110EMXCf8021q returns the Cf8021q.html page: the VLANs and their
-// member ports.
-func RenderGS110EMXCf8021q(state *State, token string) string {
+// RenderGS110EMXCf8021q returns the Cf8021q.html page, the VLANs and their member
+// ports, byte-identical to the captured page for the same values. errMsg is the
+// reason a write was refused, or "". How the page looks with 802.1Q VLANs off is
+// ASSUMED: its script reads the state from the attribute that is set here.
+func RenderGS110EMXCf8021q(state *State, token, errMsg string) string {
 	var rows strings.Builder
 	for _, vid := range sortedIntKeys(state.Vlans) {
-		vsim := state.Vlans[vid]
-		members := make([]string, 0, len(vsim.Member))
-		for _, p := range sortedIntKeys(vsim.Member) {
-			members = append(members, strconv.Itoa(p))
+		members := ""
+		for _, p := range sortedIntKeys(state.Vlans[vid].Member) {
+			members += strconv.Itoa(p) + " "
 		}
-		row := strings.NewReplacer(
-			"__VID__", strconv.Itoa(vid),
-			"__MEMBERS__", strings.Join(members, " ")+" ",
-		).Replace(gs110emxCf8021qRow)
-		rows.WriteString(row)
+		rows.WriteString(strings.NewReplacer("__VID__", strconv.Itoa(vid), "__MEMBERS__", members).Replace(gs110emxCf8021qRow))
 	}
-	return strings.ReplaceAll(gs110emxCf8021qPrefix, "__GAMBIT__", token) +
-		rows.String() + gs110emxCf8021qSuffix
+	status := "Enable"
+	if state.Dot1qVLANsOff {
+		status = "Disable"
+	}
+	return strings.NewReplacer("__GAMBIT__", token, "__STATUS__", status).Replace(gs110emxCf8021qPrefix) +
+		rows.String() + strings.ReplaceAll(gs110emxCf8021qSuffix, "__ERRMSG__", errMsg)
+}
+
+var gs110emxSelectedVLANsRE = regexp.MustCompile(`^(?:[0-9]+;)+$`)
+
+// HandleGS110EMXCf8021q answers a GET or POST of Cf8021q.html with the reply body.
+// The fields are those of gs110emx_vlan_submitted_forms.json, what the captured page
+// sent when its buttons were pressed in a browser.
+//
+// EVERY ANSWER TO A POST IS ASSUMED: none was ever sent to a real switch.
+//
+//   - A status other than the current one erases every VLAN setting. The page's
+//     script warns of it; that VLAN 1 with every port is what remains is a guess.
+//   - A form that the page's buttons do not send changes nothing and gets an empty
+//     body, as the membership page was measured to do.
+//   - A refusal is the page with errMsg set, as measured on the membership and PVID
+//     pages. The texts are made up, the one about a PVID after those pages' own.
+//   - A new VLAN has no ports, as measured for one created over NSDP.
+func HandleGS110EMXCf8021q(state *State, token string, form map[string]string) string {
+	if len(form) == 0 {
+		return RenderGS110EMXCf8021q(state, token, "")
+	}
+	status := form["status"]
+	if status != "Enable" && status != "Disable" {
+		return ""
+	}
+	if off := status == "Disable"; off != state.Dot1qVLANsOff {
+		state.Dot1qVLANsOff = off
+		all := &VlanSim{Member: map[int]bool{}, Untagged: map[int]bool{}}
+		for port := 1; port <= state.mustModel().PortCount; port++ {
+			all.Member[port], all.Untagged[port] = true, true
+		}
+		state.Vlans = map[int]*VlanSim{1: all}
+		for port := range state.Pvids {
+			state.Pvids[port] = 1
+		}
+		return RenderGS110EMXCf8021q(state, token, "")
+	}
+	if state.Dot1qVLANsOff {
+		return RenderGS110EMXCf8021q(state, token, "") // the page hides Add and Delete
+	}
+	fields := []string{"ACTION", "ADD_VLANID", "Gambit", "selectedVLANs", "status"}
+	if form["ACTION"] == "Delete" {
+		fields = append(fields, "checkbox") // a ticked row, with an empty value
+	}
+	slices.Sort(fields)
+	if !slices.Equal(slices.Sorted(maps.Keys(form)), fields) {
+		return ""
+	}
+	refuse := func(format string, args ...any) string {
+		return RenderGS110EMXCf8021q(state, token, fmt.Sprintf(format, args...))
+	}
+	switch form["ACTION"] {
+	case "Add":
+		vid, err := strconv.Atoi(form["ADD_VLANID"])
+		if err != nil || vid < 0 || form["selectedVLANs"] != "" {
+			return ""
+		}
+		if vid < 1 || vid > 4094 {
+			return refuse("VLAN %d is out of range.", vid)
+		}
+		if state.Vlans[vid] != nil {
+			return refuse("VLAN %d already exists.", vid)
+		}
+		state.createVlan(vid, "")
+	case "Delete":
+		if form["ADD_VLANID"] != "" || form["checkbox"] != "" || !gs110emxSelectedVLANsRE.MatchString(form["selectedVLANs"]) {
+			return ""
+		}
+		var vids []int
+		for _, text := range strings.Split(strings.TrimSuffix(form["selectedVLANs"], ";"), ";") {
+			vid, err := strconv.Atoi(text)
+			if err != nil || state.Vlans[vid] == nil {
+				return refuse("VLAN %s does not exist.", text)
+			}
+			if vid == 1 {
+				return refuse("VLAN 1 can not be removed.")
+			}
+			for _, port := range sortedIntKeys(state.Pvids) {
+				if state.Pvids[port] == vid {
+					return refuse("You can not remove VLAN %d. Change the PVID of port %d first!", vid, port)
+				}
+			}
+			vids = append(vids, vid)
+		}
+		for _, vid := range vids {
+			state.deleteVlan(vid)
+		}
+	default:
+		return ""
+	}
+	return RenderGS110EMXCf8021q(state, token, "")
 }
 
 // gs110emxMemImage maps a hiddenMem wire code to the CSS class the page paints

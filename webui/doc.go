@@ -174,10 +174,16 @@
 //
 // # Limits and retries
 //
-// Each request has a limit of 15 seconds, and one to the page that creates and
-// deletes the VLANs of a gsm7252ps 60 seconds. A GET whose connection is dropped is
+// Each request has a limit of 15 seconds. It is 60 seconds for one to the page that
+// creates and deletes the VLANs of a gsm7252ps, and for the write to that page of a
+// gs110emx. A GET whose connection is dropped is
 // tried up to three times in all. A POST is never repeated, because a dropped
-// connection does not show whether the switch applied it.
+// connection does not show whether the switch applied it. For the same reason a POST
+// does not follow a redirect: it is an error that says so, and wraps
+// [model.ErrHTTPAuth] if the redirect leads to the login page. Only the login follows
+// a 301, 302 or 303, with a GET and on the same host. The password is sent once. A
+// read follows a redirect on the same host only. If one leads to the login page
+// elsewhere, the session is gone, and the next call logs in again.
 //
 // # Writes
 //
@@ -202,7 +208,8 @@
 // [Writer.SetPVID] is not supported on the four managed models, because the
 // request their pages send has not been captured. For the same reason
 // [Writer.CreateVlan] and [Writer.DeleteVlan] are supported on only one of the
-// four, the gsm7252ps.
+// four, the gsm7252ps. On the gs110emx they were never run on a real switch, and
+// this package does not hold them back; see [VLANWriteUnverified].
 //
 // # Errors
 //
