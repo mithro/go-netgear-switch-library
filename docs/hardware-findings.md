@@ -389,3 +389,56 @@ root package refuses it; NSDP, the default, does the same job.
   VLAN that nothing uses, compare everything over NSDP, and try the refusals. Python's
   `docs/superpowers/specs/2026-12-30-gs110emx-http-vlan-rows.md` has the steps, with
   the recovery. Then set `VlanRowsVerified` in `webui/endpoints.go`, in both libraries.
+
+## PORT-1 (open): what each backend says about a port
+
+"Shown, not read" is in a capture that we have, but the library does not report it.
+"Set" is what is configured, "now" what the link does. Every backend has link and
+speed. Every one but NSDP says whether a port is on.
+
+| Model and backend | Also read | Shown, not read | Not there |
+|---|---|---|---|
+| GSM7252PS, S3300, M4300: command line | duplex now, set speed and duplex, set flow control | nothing; a description takes one `show port description` per port, not captured | flow control now |
+| GSM7252PS, S3300, M4300: SNMP | name, description, `ifOperStatus` | nothing; the MAU-MIB would have the set speed, not walked | duplex (GSM7252PS, M4300), flow control (GSM7252PS) |
+| GS728TPP: SNMP | the same, duplex now, flow control now | set flow control (`dot3PauseAdminMode`) | |
+| GS728TPP: web | name, description, duplex now, set speed, flow control now | set flow control (`flowControlAdminType`) | |
+| M4300: web | name | set speed and duplex, set flow control, duplex now where the text names it ("10G Full") | description |
+| S3300: web | name | the same, and the description | |
+| GSM7252PS: web | name | set speed and duplex, duplex now | description, flow control |
+| GS110EMX: web | description | set speed and duplex, set flow control, duplex now | name |
+| GS105PE: web | description (V1.6.0.17) | set speed and duplex, set flow control | name |
+| GS305EP: web, from pages of a GS308EP | description | set speed, set flow control, duplex now | name |
+| GS110EMX, GS105PE, GS305EP: NSDP | description | duplex now, from the speed code (10 and 100 Mbit/s only); flow control, which was the setting on 30 ports of three GS110EMX | name, on or off, set speed |
+| M7300, XS748T: SNMP, never tested | as the other SNMP models | not known | |
+
+- **On or off is unknown** in the sense of `AdminUnknown` for one port without a value.
+  A word or number that no one can explain fails the read, and so does a page or walk
+  where no port has a value (package `internal/adminmode`). Measured are Enable and
+  Disable, and `ifAdminStatus` 1 and 2. Assumed: 3, testing, is off (RFC 2863: it
+  passes no packets), and `D-Disable`, a port that the switch shut by itself, is off.
+  The second is from the
+  [LANCOM LCOS SX manual](https://www.lancom-systems.de/docs/LCOS-SX/CLI-Reference/5.30/EN/V5/6_1_14_show-port.html),
+  whose `show port` has the same columns; a post in Netgear's forum shows it for an
+  M4300, which was seen in a search result only.
+- **A link of 2.5 or 5 Gbit/s over NSDP** has a speed code that is not known. It is
+  reported as a link without a speed.
+- **`FlowControl` has two meanings today:** on the GS728TPP it is what the link does
+  now, elsewhere the setting.
+- **`RxPackets` and `TxPackets` have two meanings:** SNMP and the command line count
+  unicast packets, the web pages of the managed models all good ones.
+- **PoE port 6 of the GSM7252PS** had the detection status 6, `otherFault`. Over SNMP
+  it is now a fault, as on the web page and the command line.
+
+**To record,** all of it by reading only:
+
+1. GS305EP: `dashboard.cgi` and `portStatistics.cgi`, with the firmware.
+2. SNMP walks of `1.3.6.1.2.1.10.7` (EtherLike) and `1.3.6.1.2.1.26` (MAU) on the
+   S3300, both M4300 and the GS728TPP, and of `1.3.6.1.2.1.31.1.1.1` and
+   `1.0.8802.1.1.2.1.4` (LLDP) on one of each.
+3. Command line: `show port description <port>`, `show interface <port>` and
+   `show lldp remote-device detail <port>`.
+4. NSDP port status next to the web page on a GS105PE and a GS305EP, and on a GS110EMX
+   with a 2.5 or 5 Gbit/s link.
+5. Any page or walk with flow control on, half duplex, a forced speed, a disabled port
+   or one that the switch shut. No capture of a managed model has flow control on.
+6. GS728TPP: the LLDP page with a real neighbour.

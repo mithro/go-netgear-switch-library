@@ -157,7 +157,8 @@ The crosslang test therefore uses the writers. Points 2 and 3 above hold here to
 ## Port status (December 2026)
 
 Python main (`23af0e1`) still behaves the other way in each of these. The rule for
-whether a port is on is in `internal/adminmode`.
+whether a port is on is in `internal/adminmode`, and PORT-1 in `hardware-findings.md`
+has what it rests on.
 
 1. **A port that does not say whether it is on** has `admin_unknown`, a field that
    Python does not have, and `gngsw ports` prints "unknown". That is every port over

@@ -301,11 +301,13 @@ type PortStats struct {
 	RxBytes *uint64 `json:"rx_bytes"`
 	// TxBytes counts bytes sent.
 	TxBytes *uint64 `json:"tx_bytes"`
-	// RxPackets counts packets received. SNMP and the command line count
-	// unicast packets only. It is nil over NSDP.
+	// RxPackets counts packets received, but not the same ones on every backend,
+	// so compare it only with the same backend's. SNMP and the command line count
+	// unicast packets. The web pages of the managed switches count all packets
+	// without errors, broadcast and multicast included. It is nil over NSDP and
+	// on the Plus switches' web pages.
 	RxPackets *uint64 `json:"rx_packets"`
-	// TxPackets counts packets sent. SNMP and the command line count unicast
-	// packets only. It is nil over NSDP.
+	// TxPackets counts packets sent, with the same differences as RxPackets.
 	TxPackets *uint64 `json:"tx_packets"`
 	// RxErrors counts receive errors. Over NSDP it is the CRC error count.
 	RxErrors *uint64 `json:"rx_errors"`
