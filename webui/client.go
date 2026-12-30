@@ -863,7 +863,7 @@ func (c *HTTPClient) getPageOnce(ctx context.Context, path string) (string, erro
 		return "", err
 	}
 	lost := isLoginPage(c.spec, text)
-	if err := c.requestDone(ctx, generation, endOf(lost || isGambitBounce(text) || xmlAPISessionLost(c.spec, text), status)); err != nil {
+	if err := c.requestDone(ctx, generation, endOf(lost || redirectsToLogin(text) || xmlAPISessionLost(c.spec, text), status)); err != nil {
 		return "", fmt.Errorf("GET %s: %w", path, err)
 	}
 	if err := validateResponse(status, text, fmt.Sprintf("GET %s", path), path); err != nil {
@@ -1260,7 +1260,7 @@ var (
 	inputNameRE = regexp.MustCompile(`(?i)\b(?:name|id)=["']?([\w-]+)`)
 	// redirectRE matches a page that has nothing but a script that opens another
 	// page. A page with a body may well mention /login.cgi in its scripts.
-	redirectRE = regexp.MustCompile(`(?s)top\.location\.href = "([^"]*)";\s*</script>\s*</head>\s*<body>\s*</body>\s*</html>\s*$`)
+	redirectRE = regexp.MustCompile(`(?s)top\.location\.href\s*=\s*["']([^"']*)["']\s*;?\s*</script>\s*</head>\s*<body>\s*</body>\s*</html>\s*$`)
 )
 
 // errPostLoginPage is a POST answered with the login page. Unlike the GS110EMX's
@@ -1274,6 +1274,13 @@ func errPostLoginPage(path string, stopped error) error {
 	return err
 }
 
+// redirectsToLogin reports whether a page that was read says that it leads to the
+// login page. It decides both what validateResponse reports and whether the client
+// logs in again.
+func redirectsToLogin(text string) bool {
+	return isGambitBounce(text) || strings.Contains(strings.ToLower(text), "redirect to login")
+}
+
 // validateResponse mirrors Python _validate_response (source lines
 // 268-283): status>=400 is always an error wrapping model.ErrHTTP; a
 // non-empty path ALSO checks bodyText for a case-insensitive "redirect to
@@ -1285,7 +1292,7 @@ func validateResponse(status int, bodyText, context, path string) error {
 	if status >= 400 {
 		return errHTTP("%s returned HTTP %d", context, status)
 	}
-	if path != "" && (isGambitBounce(bodyText) || strings.Contains(strings.ToLower(bodyText), "redirect to login")) {
+	if path != "" && redirectsToLogin(bodyText) {
 		return errHTTPAuth("session lost fetching %s", path)
 	}
 	return nil
