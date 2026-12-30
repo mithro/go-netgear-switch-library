@@ -19,6 +19,7 @@ import (
 	"strings"
 
 	netgearswitch "github.com/mithro/go-netgear-switch-library"
+	"github.com/mithro/go-netgear-switch-library/cmd/internal/safety"
 	"github.com/mithro/go-netgear-switch-library/model"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -45,6 +46,9 @@ func runWrite(ctx context.Context, env EnvFunc, sel selectorFields, backendStr, 
 		return nil, nil, err
 	}
 	opErr := action(ctx, sw, backend)
+	if opErr != nil && ctx.Err() != nil {
+		opErr = safety.CancelledWrite(opErr)
+	}
 	return jsonResult(writeResult(opName, opErr))
 }
 
@@ -63,6 +67,9 @@ func runWriteNoBackend(ctx context.Context, env EnvFunc, sel selectorFields, opN
 	defer closeSwitch(sw)
 
 	opErr := action(ctx, sw)
+	if opErr != nil && ctx.Err() != nil {
+		opErr = safety.CancelledWrite(opErr)
+	}
 	return jsonResult(writeResult(opName, opErr))
 }
 

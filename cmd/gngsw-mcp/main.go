@@ -133,7 +133,10 @@ func run(ctx context.Context, opts options, env EnvFunc, stderr io.Writer) error
 // serveStdio serves the one client of transport.
 func serveStdio(ctx context.Context, transport mcp.Transport, writes *writeTracker, env EnvFunc, stderr io.Writer) error {
 	server := writes.trackedServer(env)
-	return writes.serve(ctx, stderr, func(ctx context.Context) error { return server.Run(ctx, transport) })
+	hungUp := make(chan struct{})
+	return writes.serve(ctx, stderr, hungUp, func(ctx context.Context) error {
+		return server.Run(ctx, &patientTransport{Transport: transport, ctx: ctx, hungUp: hungUp})
+	})
 }
 
 // serveOn announces ln, warns if other machines can reach it, and serves.
@@ -143,7 +146,7 @@ func serveOn(ctx context.Context, ln net.Listener, writes *writeTracker, env Env
 		_, _ = fmt.Fprintf(stderr, "gngsw-mcp: %s\n", warning)
 	}
 	server := writes.trackedServer(env)
-	return writes.serve(ctx, stderr, func(ctx context.Context) error { return serveHTTP(ctx, server, ln, sessionIdle) })
+	return writes.serve(ctx, stderr, nil, func(ctx context.Context) error { return serveHTTP(ctx, server, ln, sessionIdle) })
 }
 
 // main runs the server over stdio by default, or over streamable HTTP for a
@@ -157,8 +160,17 @@ func main() {
 		fmt.Fprintf(os.Stderr, "gngsw-mcp: %s\n", err)
 		os.Exit(2)
 	}
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	context.AfterFunc(ctx, stop) // a second signal kills at once
+	ctx, stop := context.WithCancel(context.Background())
+	signals := make(chan os.Signal, 1)
+	signal.Notify(signals, os.Interrupt, syscall.SIGTERM)
+	go func() {
+		<-signals
+		signal.Stop(signals) // before anything else, so that a second signal kills at once
+		stop()
+	}()
+	// A client that has gone away breaks stdout and stderr. A message to them
+	// must not kill the server during a write.
+	signal.Ignore(syscall.SIGPIPE)
 	err = run(ctx, opts, os.LookupEnv, os.Stderr)
 	stop()
 	if err != nil && !errors.Is(err, context.Canceled) {
