@@ -578,16 +578,20 @@ func newUploadCertificateCmd(cc *cmdContext) *cobra.Command {
 		Short: "upload an HTTPS SSL certificate + private key",
 		Long: `Upload an HTTPS SSL certificate + private key over the web UI (S3300, GS728TPP).
 
-The files are checked before anything is sent. NETGEAR's manuals say that these
-switches take a certificate only while HTTPS is off; this command does not look
-whether it is. Afterwards it compares the certificate that the switch presents, and
-fails if that is another one or could not be read, as while HTTPS is off. It always
-needs --force.`,
+The files are checked before anything is sent. If one file holds both the
+certificate and the key, give it as --cert and as --key.
+
+NETGEAR's manuals say that these switches take a certificate only while HTTPS is
+off; this command does not look whether it is. Afterwards it compares the
+certificate that the switch presents, for up to 15 s, and fails if that is another
+one or could not be read. While HTTPS is off that failure is EXPECTED: if it says
+that the switch accepted the certificate, turn HTTPS on and compare what
+"gngsw https-certificate" shows. It always needs --force.`,
 		Args: cobra.NoArgs,
 	}
 	var certPath, keyPath string
 	cmd.Flags().StringVar(&certPath, "cert", "", "PEM certificate file")
-	cmd.Flags().StringVar(&keyPath, "key", "", "PEM private-key file")
+	cmd.Flags().StringVar(&keyPath, "key", "", "PEM private-key file; can be the same as --cert")
 	_ = cmd.MarkFlagRequired("cert")
 	_ = cmd.MarkFlagRequired("key")
 	wf := addWriteFlags(cmd)
@@ -616,7 +620,7 @@ needs --force.`,
 		description := fmt.Sprintf("upload SSL certificate (%s) + key (%s)", certPath, keyPath)
 		warning := "WARNING: uploading a certificate replaces the switch's running certificate and restarts its web server. " +
 			"The private key crosses the network unencrypted."
-		if err := cc.warnAboutCertificate(certPEM, keyPEM, sw.Host()); err != nil {
+		if err := cc.warnAboutCertificate(sw.CheckCertificateAndKey(certPEM, keyPEM)); err != nil {
 			return cc.libraryError(err)
 		}
 		return cc.runWriteWithSwitch(sw, wf, description, warning, func(ctx context.Context, sw *netgearswitch.Switch) error {
@@ -675,7 +679,7 @@ needs --force.`,
 			if certPEM, err = readTextFile(certPath); err != nil {
 				return cc.fail(safety.ExitError, "%s", err)
 			}
-			if err := cc.warnAboutCertificate(certPEM, "", sw.Host()); err != nil {
+			if err := cc.warnAboutCertificate(netgearswitch.CheckCertificate(certPEM, sw.Host())); err != nil {
 				return cc.libraryError(err)
 			}
 		}
@@ -691,10 +695,9 @@ needs --force.`,
 	return cmd
 }
 
-// warnAboutCertificate prints what is odd about the files, so that it is seen before
-// the question, and returns an error if they cannot be used.
-func (cc *cmdContext) warnAboutCertificate(certPEM, keyPEM, host string) error {
-	warnings, err := netgearswitch.CheckCertificate(certPEM, keyPEM, host)
+// warnAboutCertificate prints the warnings of a check, so that they are seen before
+// the question, and returns its error.
+func (cc *cmdContext) warnAboutCertificate(warnings []string, err error) error {
 	for _, warning := range warnings {
 		_, _ = fmt.Fprintln(cc.app.Stderr, "warning: "+warning)
 	}

@@ -74,6 +74,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/mithro/go-netgear-switch-library/internal/hidden"
 	"github.com/mithro/go-netgear-switch-library/model"
 )
 
@@ -412,4 +413,17 @@ func NewTelnetTransport(cfg TelnetConfig) (Transport, error) {
 		return nil, fmt.Errorf("%w: telnet connect/login failed: %w", ErrCliTransport, err)
 	}
 	return t, nil
+}
+
+// String hides the password from fmt.
+func (c TelnetConfig) String() string { return fmt.Sprintf("%+v", c.shown()) }
+
+// GoString hides the password from fmt.
+func (c TelnetConfig) GoString() string { return fmt.Sprintf("%#v", c.shown()) }
+
+func (c TelnetConfig) shown() any {
+	type plain TelnetConfig
+	p := plain(c)
+	p.Password = hidden.Text(p.Password)
+	return p
 }

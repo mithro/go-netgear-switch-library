@@ -743,9 +743,15 @@ function was run against a switch.
 
 Python uploads whatever it is given and takes the switch's word for the result. Go:
 
-- checks the files first: that they can be read, belong together, are valid today and
-  have an RSA key of at least 2048 bits. It warns if the certificate does not name the
-  switch;
+- checks the files first: that they can be read, belong together, are valid now by the
+  computer's clock and have an RSA key of at least 2048 bits, and on the GS728TPP that
+  the key is RSA at all. The 2048 bits are Go's rule, not a known limit of the switches.
+  Nothing overrides these checks, force neither. It warns if the certificate does not
+  name the switch;
+- sends the certificate and the key once each if a file holds both, where Python sends
+  the files as they are;
+- looks at what the switch presents also if the reply to the upload was lost or not
+  recognised, and adds that to the error;
 - needs force for `upload_certificate_scp` too, which Python does not;
 - compares what the HTTPS server then presents with the new certificate, for up to
   15 s, a time that is assumed. If it is another one, or could not be read, the upload

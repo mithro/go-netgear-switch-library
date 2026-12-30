@@ -52,6 +52,8 @@ import (
 	"regexp"
 	"strings"
 	"sync/atomic"
+
+	"github.com/mithro/go-netgear-switch-library/internal/hidden"
 )
 
 // --- Sentinels (transport dossier §1.1, quoted/ported verbatim) -----------
@@ -281,6 +283,12 @@ func NewShellDriver(transport Transport, cfg ShellDriverConfig) *ShellDriver {
 	}
 	return &ShellDriver{transport: transport, cfg: cfg}
 }
+
+// String does not show the enable password.
+func (d *ShellDriver) String() string { return "fastpath.ShellDriver" }
+
+// GoString is String.
+func (d *ShellDriver) GoString() string { return d.String() }
 
 // writeLine mirrors Python `_write_line` (session.py:120-122): writes
 // text+Newline as raw bytes.
@@ -697,4 +705,17 @@ func inMode(ctx context.Context, sess Session, enter, body []string, exitCmd str
 		entered++
 	}
 	return runChanges(ctx, sess, body)
+}
+
+// String hides the password from fmt.
+func (c ShellDriverConfig) String() string { return fmt.Sprintf("%+v", c.shown()) }
+
+// GoString hides the password from fmt.
+func (c ShellDriverConfig) GoString() string { return fmt.Sprintf("%#v", c.shown()) }
+
+func (c ShellDriverConfig) shown() any {
+	type plain ShellDriverConfig
+	p := plain(c)
+	p.EnablePassword = hidden.Text(p.EnablePassword)
+	return p
 }

@@ -399,3 +399,36 @@ func TestWrite_UploadCertificate_BadFiles(t *testing.T) {
 		t.Error("the switch was changed")
 	}
 }
+
+// A key that cannot work is refused in a dry run too, and nothing is said to be ready.
+func TestWrite_UploadCertificate_EmptyKey(t *testing.T) {
+	certPEM, keyPEM := newKeyPair(t)
+	dir := t.TempDir()
+	both, empty := filepath.Join(dir, "both.pem"), filepath.Join(dir, "empty.pem")
+	for path, text := range map[string]string{both: certPEM + keyPEM, empty: ""} {
+		if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, modelKey := range []string{"gsm7228ps", "gs728tpp"} {
+		vsw := startVirtualSwitch(t, modelKey)
+		for _, last := range []string{"--dry-run", "-y"} {
+			argv := []string{
+				"--host", vsw.Host + ":" + strconv.Itoa(vsw.HTTPPort), "--model", modelKey, "--http-password", "password",
+				"upload-certificate", "--force", last, "--cert", both, "--key",
+			}
+			code, out, errOut := runCLI(append(argv, empty), "", nil)
+			vsw.State.LockState()
+			sent := vsw.State.UploadedCert != nil
+			vsw.State.UnlockState()
+			if code != safety.ExitError || out != "" || !strings.Contains(errOut, "the private key is empty") || sent {
+				t.Errorf("%s %s with an empty key: exit %d, sent %v, %q, %q", modelKey, last, code, sent, out, errOut)
+			}
+			if last == "--dry-run" {
+				if code, out, errOut := runCLI(append(argv, both), "", nil); code != safety.ExitOK || !strings.Contains(out, "would upload") {
+					t.Errorf("%s with one file for both: exit %d, %q, %q", modelKey, code, out, errOut)
+				}
+			}
+		}
+	}
+}

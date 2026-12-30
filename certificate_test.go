@@ -11,14 +11,18 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"io"
 	"math/big"
+	"net/http"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/mithro/go-netgear-switch-library/fastpath"
 	"github.com/mithro/go-netgear-switch-library/internal/presented"
 	"github.com/mithro/go-netgear-switch-library/model"
 	"github.com/mithro/go-netgear-switch-library/virtual"
+	"github.com/mithro/go-netgear-switch-library/webui"
 )
 
 // newPair makes a certificate and key for the test; none belongs in the repository.
@@ -48,11 +52,18 @@ func uploadPair(t *testing.T) (certPEM, keyPEM string) { return newPair(t, 2048,
 func shortWait(t *testing.T) {
 	t.Helper()
 	wait, poll := certificateWait, certificatePoll
-	certificateWait, certificatePoll = 100*time.Millisecond, 10*time.Millisecond
+	certificateWait, certificatePoll = time.Second, 10*time.Millisecond // a look has to fit in
 	t.Cleanup(func() { certificateWait, certificatePoll = wait, poll })
 }
 
 func TestCheckCertificate(t *testing.T) {
+	switchAt := func(host string) *Switch {
+		sw, err := New(modelOf(t, "gsm7228ps"), host)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return sw
+	}
 	cert, key := uploadPair(t)
 	_, otherKey := uploadPair(t)
 	small, smallKey := newPair(t, 1024, nil)
@@ -62,17 +73,20 @@ func TestCheckCertificate(t *testing.T) {
 		{"good", cert, key, "switch.example", "", ""},
 		{"good, with a port", cert, key, "switch.example:8080", "", ""},
 		{"key first in one file", key + cert, key, "switch.example", "", ""},
-		{"no key to look at", cert, "", "switch.example", "", ""},
+		{"key and certificate in one file, given twice", cert + key, cert + key, "switch.example", "", ""},
+		{"an empty key", cert, "", "switch.example", "the private key is empty", ""},
+		{"a blank key", cert, " \n", "switch.example", "give that file as the key too", ""},
+		{"an empty key beside a file with both", cert + key, "", "switch.example", "the private key is empty", ""},
 		{"another name", cert, key, "192.0.2.1", "", `does not name "192.0.2.1"`},
 		{"another key", cert, otherKey, "switch.example", "private key cannot be used", ""},
 		{"no key in the file", cert, "nothing", "switch.example", "private key cannot be used", ""},
-		{"1024 bits", small, smallKey, "switch.example", "1024 bits", ""},
+		{"1024 bits", small, smallKey, "switch.example", "this library sends none below 2048", ""},
 		{"ended", old, oldKey, "switch.example", "no longer valid", ""},
 		{"not begun", early, earlyKey, "switch.example", "not valid yet", ""},
 		{"no certificate", "nothing", key, "switch.example", "no PEM certificate", ""},
 		{"a broken one", "-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n", key, "switch.example", "cannot be read", ""},
 	} {
-		warnings, err := CheckCertificate(tt.cert, tt.key, tt.host)
+		warnings, err := switchAt(tt.host).CheckCertificateAndKey(tt.cert, tt.key)
 		if tt.says == "" && err != nil || tt.says != "" && (!errors.Is(err, ErrConfig) || !strings.Contains(err.Error(), tt.says)) {
 			t.Errorf("%s: %v, want %q", tt.name, err, tt.says)
 		}
@@ -88,8 +102,210 @@ func TestCheckCertificate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := CheckCertificate(cert, string(pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: der})), "switch.example"); !errors.Is(err, ErrConfig) {
+	if _, err := switchAt("switch.example").CheckCertificateAndKey(cert, string(pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: der}))); !errors.Is(err, ErrConfig) {
 		t.Errorf("a key of another type: %v", err)
+	}
+	if warnings, err := CheckCertificate(cert, "other.example"); err != nil || len(warnings) != 1 {
+		t.Errorf("without a key to look at: %q, %v", warnings, err)
+	}
+	now := time.Now()
+	for _, file := range []string{old, early} {
+		if _, err := checkCertificate(file, now); err == nil || !strings.Contains(err.Error(), "this computer's clock says "+clock(now)) || strings.Count(err.Error(), " UTC") != 2 {
+			t.Errorf("%v, want both times in UTC", err)
+		}
+	}
+}
+
+func modelOf(t *testing.T, key string) *model.SwitchModel {
+	t.Helper()
+	m, err := model.GetModel(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return m
+}
+
+func ecPair(t *testing.T) (certPEM, keyPEM string) {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	template := &x509.Certificate{SerialNumber: big.NewInt(1), NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour)}
+	cert, err := x509.CreateCertificate(rand.Reader, template, template, key.Public(), key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	der, err := x509.MarshalPKCS8PrivateKey(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: cert})), string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der}))
+}
+
+// What cannot work is refused with ErrConfig, and the switch gets nothing.
+func TestUploadCertificateSendsNoBadFiles(t *testing.T) {
+	shortWait(t)
+	for _, key := range []string{"gsm7228ps", "gs728tpp"} {
+		vsw, sw := startFake(t, key)
+		uploaded := func() string {
+			vsw.State.LockState()
+			defer vsw.State.UnlockState()
+			if vsw.State.UploadedCert == nil {
+				return ""
+			}
+			return *vsw.State.UploadedCert
+		}
+		certPEM, keyPEM := uploadPair(t)
+		ecCert, ecKey := ecPair(t)
+		for name, pair := range map[string][2]string{"empty key": {certPEM, ""}, "empty key, both in one file": {certPEM + keyPEM, ""}, "EC": {ecCert, ecKey}} {
+			if name == "EC" && key != "gs728tpp" {
+				continue
+			}
+			if err := sw.UploadCertificate(t.Context(), pair[0], pair[1], true); !errors.Is(err, ErrConfig) || uploaded() != "" {
+				t.Errorf("%s, %s: %v, sent %q", key, name, err, uploaded())
+			}
+		}
+		if _, err := sw.CheckCertificateAndKey(ecCert, ecKey); (err != nil) != (key == "gs728tpp") {
+			t.Errorf("%s: check of an EC key: %v", key, err)
+		}
+
+		// One file with both, in either order, is taken apart.
+		for _, both := range []string{certPEM + keyPEM, keyPEM + certPEM} {
+			if err := sw.UploadCertificate(t.Context(), both, both, true); err != nil {
+				t.Errorf("%s with one file for both: %v", key, err)
+			}
+			keys := map[string]int{"gsm7228ps": 1, "gs728tpp": 0}[key] // the GS728TPP takes it in a field of its own
+			if got := uploaded(); strings.Count(got, "BEGIN CERTIFICATE") != 1 || strings.Count(got, "PRIVATE KEY") != 2*keys {
+				t.Errorf("%s was sent %q", key, got)
+			}
+		}
+	}
+}
+
+// tampered changes what happens to an upload on its way.
+type tampered func(*http.Request) (*http.Response, error)
+
+func (f tampered) RoundTrip(r *http.Request) (*http.Response, error) {
+	if r.Method != http.MethodPost || r.ContentLength < 1000 { // the login is shorter
+		return http.DefaultTransport.RoundTrip(r)
+	}
+	return f(r)
+}
+
+// If the outcome is not known, what the switch presents is in the error.
+func TestUploadCertificateOutcomeNotKnown(t *testing.T) {
+	shortWait(t)
+	reply := func(r *http.Request, body string) *http.Response {
+		return &http.Response{StatusCode: 200, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(body)), Request: r}
+	}
+	pass := func(r *http.Request) error {
+		resp, err := http.DefaultTransport.RoundTrip(r)
+		if err == nil {
+			_ = resp.Body.Close()
+		}
+		return err
+	}
+	for _, key := range []string{"gsm7228ps", "gs728tpp"} {
+		for _, tt := range []struct {
+			name, says string
+			https      bool
+			on         tampered
+		}{
+			{"taken, reply lost", "it IS IN USE", true, func(r *http.Request) (*http.Response, error) {
+				return nil, errors.Join(pass(r), io.ErrUnexpectedEOF)
+			}},
+			{"taken, unknown page", "it IS IN USE", true, func(r *http.Request) (*http.Response, error) {
+				return reply(r, "<html>Welcome</html>"), pass(r)
+			}},
+			{"not taken, reply lost", "The new certificate is not in use", true, func(*http.Request) (*http.Response, error) { return nil, io.ErrUnexpectedEOF }},
+			{"HTTPS off", "Nor does looking help", false, func(r *http.Request) (*http.Response, error) { return reply(r, "<html>Welcome</html>"), pass(r) }},
+		} {
+			vsw, sw := startFake(t, key)
+			setHTTPS(vsw, tt.https)
+			spec, err := webui.HTTPSpec(sw.model)
+			if err != nil {
+				t.Fatal(err)
+			}
+			sw.httpClient = webui.NewHTTPClient(sw.host, "password", spec, webui.WithTransport(tt.on))
+			certPEM, keyPEM := uploadPair(t)
+			err = sw.UploadCertificate(t.Context(), certPEM, keyPEM, true)
+			if !errors.Is(err, webui.ErrUploadNotKnown) || !errors.Is(err, ErrHTTP) || !strings.Contains(err.Error(), tt.says) || errors.Is(err, ErrCertificateNotInUse) {
+				t.Errorf("%s, %s: %v", key, tt.name, err)
+			}
+		}
+
+		// A refusal, and a login that failed, are no reason to look.
+		_, sw := startFake(t, key)
+		sw.readCertificate = func(context.Context) (model.PresentedCertificate, error) {
+			t.Errorf("%s: looked", key)
+			return model.PresentedCertificate{}, model.ErrCouldNotRead
+		}
+		spec, err := webui.HTTPSpec(sw.model)
+		if err != nil {
+			t.Fatal(err)
+		}
+		certPEM, keyPEM := uploadPair(t)
+		sw.httpClient = webui.NewHTTPClient(sw.host, "wrong", spec)
+		if err := sw.UploadCertificate(t.Context(), certPEM, keyPEM, true); !errors.Is(err, ErrHTTP) || errors.Is(err, webui.ErrUploadNotKnown) {
+			t.Errorf("%s with a wrong password: %v", key, err)
+		}
+		sw.httpClient = webui.NewHTTPClient(sw.host, "password", spec, webui.WithTransport(tampered(func(r *http.Request) (*http.Response, error) {
+			return reply(r, `<?xml version="1.0" ?><ResponseData><statusCode>7</statusCode><statusString>Error: bad file</statusString></ResponseData>`), nil
+		})))
+		if err := sw.UploadCertificate(t.Context(), certPEM, keyPEM, true); !errors.Is(err, ErrHTTP) || errors.Is(err, webui.ErrUploadNotKnown) {
+			t.Errorf("%s refused: %v", key, err)
+		}
+	}
+}
+
+// brokenSave is a session that breaks off once the configuration was saved.
+type brokenSave struct{ fastpath.Session }
+
+func (s brokenSave) RunWriteMemory(ctx context.Context, command string, prestuff bool) (string, error) {
+	_, err := s.Session.RunWriteMemory(ctx, command, prestuff)
+	return "", errors.Join(err, fastpath.ErrCliTransport)
+}
+
+func TestUploadCertificateSCPLooksWhenTheConnectionBreaks(t *testing.T) {
+	shortWait(t)
+	vsw, sw := startFake(t, "gsm7252ps")
+	certPEM, keyPEM := uploadPair(t)
+	vsw.State.LockState()
+	vsw.State.ScpFiles = map[string]string{"scp://user@host/staging/" + strings.ReplaceAll(vsw.Host, ".", "-") + "-server.pem": certPEM + keyPEM}
+	vsw.State.UnlockState()
+	sw.openCLISession = func(context.Context, *Switch, cliTransportKind) (fastpath.Session, error) {
+		session, err := vsw.CliSession()
+		return brokenSave{session}, err
+	}
+	from := stagedCertificate(false)
+	from.CertPEM = certPEM
+	if err := sw.UploadCertificateSCP(t.Context(), from, true); !errors.Is(err, fastpath.ErrCliTransport) || !strings.Contains(err.Error(), "it IS IN USE") {
+		t.Errorf("%v, want what the switch presents in it", err)
+	}
+
+	sw.openCLISession = func(context.Context, *Switch, cliTransportKind) (fastpath.Session, error) {
+		return nil, fastpath.ErrCliTransport
+	}
+	_ = sw.Close()
+	sw.readCertificate = func(context.Context) (model.PresentedCertificate, error) {
+		t.Error("looked, though nothing was sent")
+		return model.PresentedCertificate{}, model.ErrCouldNotRead
+	}
+	if err := sw.UploadCertificateSCP(t.Context(), from, true); !errors.Is(err, fastpath.ErrCliTransport) {
+		t.Errorf("no connection: %v", err)
+	}
+}
+
+func TestSCPCertificateHidesThePassword(t *testing.T) {
+	c := SCPCertificate{Source: "user:in-source@host", Password: "in-field", RemoteDir: "/staging"}
+	for _, format := range []string{"%v", "%+v", "%#v", "%s"} {
+		for _, value := range []any{c, &c, []SCPCertificate{c}} {
+			got := fmt.Sprintf(format, value)
+			if strings.Contains(got, "in-") || format != "%#v" && !strings.Contains(got, "/staging") {
+				t.Errorf("%s: %s", format, got)
+			}
+		}
 	}
 }
 
@@ -261,7 +477,38 @@ func TestConfirmCertificateWaits(t *testing.T) {
 		t.Errorf("cancelled: %v", err)
 	}
 
-	shortWait(t)
+	// A look that takes too long is cut off, and what the one before saw is kept.
+	certificateWait = 100 * time.Millisecond
+	hang := func(ctx context.Context) (model.PresentedCertificate, error) {
+		select {
+		case <-ctx.Done():
+		case <-time.After(10 * time.Second):
+			t.Error("the look was not cut off")
+		}
+		return model.PresentedCertificate{}, fmt.Errorf("%w: %w", model.ErrCouldNotRead, ctx.Err())
+	}
+	sw.readCertificate = hang
+	if err := sw.confirmCertificate(t.Context(), "sent", want, nil); !errors.Is(err, ErrCouldNotRead) {
+		t.Errorf("a silent server: %v", err)
+	}
+	first := true
+	sw.readCertificate = func(ctx context.Context) (model.PresentedCertificate, error) {
+		if first {
+			first = false
+			return model.PresentedCertificate{Address: "192.0.2.1:443", SHA256: "old", KeyProven: true}, nil
+		}
+		return hang(ctx)
+	}
+	if err := sw.confirmCertificate(t.Context(), "sent", want, nil); !errors.Is(err, ErrCertificateNotInUse) || !strings.Contains(err.Error(), "192.0.2.1:443 presents another one") {
+		t.Errorf("silent at the second look: %v", err)
+	}
+	sw.readCertificate = func(context.Context) (model.PresentedCertificate, error) {
+		return model.PresentedCertificate{SHA256: "ca", ChainSHA256: []string{presented.Fingerprint(want.Raw)}, KeyProven: true}, nil
+	}
+	if err := sw.confirmCertificate(t.Context(), "sent", want, nil); !errors.Is(err, ErrCertificateNotInUse) || !strings.Contains(err.Error(), "must come first in the file") {
+		t.Errorf("a CA certificate first: %v", err)
+	}
+
 	sw.readCertificate = func(context.Context) (model.PresentedCertificate, error) {
 		return model.PresentedCertificate{SHA256: presented.Fingerprint(want.Raw), Warnings: []string{"the connection ended", "old"}}, nil
 	}

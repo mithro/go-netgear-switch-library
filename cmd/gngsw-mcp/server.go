@@ -189,6 +189,7 @@ func BuildServer(env EnvFunc) *mcp.Server {
 		env = os.LookupEnv
 	}
 	s := mcp.NewServer(&mcp.Implementation{Name: "netgear-switch", Version: serverVersion}, nil)
+	s.AddReceivingMiddleware(hideSecrets)
 
 	registerMetaTools(s, env)
 	registerReadTools(s, env)

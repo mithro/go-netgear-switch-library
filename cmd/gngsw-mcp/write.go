@@ -75,7 +75,7 @@ func runCertificateUpload(ctx context.Context, env EnvFunc, sel selectorFields, 
 		opErr = safety.CancelledWrite(opErr)
 	}
 	result := writeResult(opName, opErr)
-	if warnings, err := netgearswitch.CheckCertificate(certPEM, "", sw.Host()); err == nil && len(warnings) > 0 {
+	if warnings, err := netgearswitch.CheckCertificate(certPEM, sw.Host()); err == nil && len(warnings) > 0 {
 		result["warnings"] = warnings
 	}
 	return jsonResult(result)
@@ -668,8 +668,9 @@ func registerUploadCertificate(s *mcp.Server, env EnvFunc) {
 			"yet implemented reports that honestly. HIGHLY disruptive -- replaces the running certificate, and the " +
 			"private key crosses the network unencrypted. Needs force=true. The files are checked first, and " +
 			"afterwards the certificate that the switch presents: 'error' also when it presents another one or " +
-			"could not be asked, as while HTTPS is off. According to the manuals these switches take a certificate " +
-			"only while HTTPS is off, which this does not check. Pass any 'warnings' on to the user. Deliberately " +
+			"could not be asked. According to the manuals these switches take a certificate only while HTTPS is off, " +
+			"which this does not check; 'error' then says that the switch accepted it and that it could not be read, " +
+			"as expected, and the next step is to turn HTTPS on and call get_https_certificate. Pass any 'warnings' on to the user. Deliberately " +
 			"takes NO 'backend' parameter: this op is the web UI's certificate upload specifically, and " +
 			"upload_certificate_scp is the separate CLI/SCP mechanism.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in uploadCertificateIn) (*mcp.CallToolResult, any, error) {

@@ -365,3 +365,31 @@ func TestUploadCertificateSaysWhenTheOutcomeIsNotKnown(t *testing.T) {
 		}
 	}
 }
+
+// The key is looked for behind whatever else is in the file, and every key that the
+// GS728TPP cannot take is a configuration error.
+func TestUploadCertificateGs728tppFindsTheKey(t *testing.T) {
+	sess := newXMLCertSpySession(goAheadUploadOK)
+	w := mustNewWriter(t, sess, "gs728tpp")
+	both := certPEMFixture + "\n" + rsaKeyPEM(t)
+	if err := w.UploadCertificate(context.Background(), both, both, true); err != nil || len(sess.calls) != 1 {
+		t.Fatalf("one file for both: %v, %d calls", err, len(sess.calls))
+	}
+	for name, key := range map[string]string{
+		"EC in PKCS#8": ecKeyPEM(t), "EC": "-----BEGIN EC PRIVATE KEY-----\nAAAA\n-----END EC PRIVATE KEY-----\n",
+		"no key": certPEMFixture, "empty": "", "broken": "-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----\n",
+	} {
+		if err := w.UploadCertificate(context.Background(), certPEMFixture, key, true); !errors.Is(err, model.ErrConfig) || len(sess.calls) != 1 {
+			t.Errorf("%s: %v, %d calls, want ErrConfig and none more", name, err, len(sess.calls))
+		}
+	}
+}
+
+func TestHTTPClientHidesThePassword(t *testing.T) {
+	client := webui.NewHTTPClient("192.0.2.1", "do-not-show", webui.HTTPSpecs["gs728tpp"])
+	for _, format := range []string{"%v", "%+v", "%#v"} {
+		if got := fmt.Sprintf(format, client); got != "webui.HTTPClient for gs728tpp" {
+			t.Errorf("%s: %s", format, got)
+		}
+	}
+}

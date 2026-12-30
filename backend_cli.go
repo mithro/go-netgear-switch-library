@@ -611,7 +611,8 @@ func defaultCLITransportKind(m *model.SwitchModel) cliTransportKind {
 // a [*fastpath.HTTPSOffError], and someone may have to run "ip http
 // secure-server" on the switch.
 //
-// Afterwards it looks at what the switch presents for up to 15 s. An error wrapping
+// Afterwards it looks at what the switch presents for up to 15 s, also if the
+// connection broke off on the way and from.CertPEM is given. An error wrapping
 // [ErrCertificateNotInUse] means that all of the above was done but the switch does
 // not present the new certificate, and one wrapping [ErrCouldNotRead] that nothing
 // more is known. Give from.CertPEM, or the library cannot tell the new certificate
@@ -665,6 +666,9 @@ func (s *Switch) UploadCertificateSCP(ctx context.Context, from SCPCertificate, 
 		}
 		return fmt.Errorf("%w; HTTPS was turned on at the second attempt", cause)
 	})
+	if own := s.ownCLISession(kind.backend()); err != nil && want != nil && errors.Is(err, fastpath.ErrCliTransport) && own != nil && own.wrote() {
+		return s.lookAfterUnknown(ctx, err, want) // the connection broke off after something was sent
+	}
 	if err != nil {
 		return err
 	}

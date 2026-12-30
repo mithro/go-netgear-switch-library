@@ -113,7 +113,8 @@
 // Both uploads check the certificate before they send anything, for
 // upload-certificate-scp only with --cert, and afterwards compare it with what the
 // switch presents. If the switch took it but presents another one, or could not be
-// asked, the command says so and fails.
+// asked, the command says so and fails. After upload-certificate that is expected while
+// HTTPS is off, as the manuals want it: turn HTTPS on and run https-certificate.
 //
 // Protected ports come from the inventory, so with --host there are none.
 //

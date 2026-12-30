@@ -237,6 +237,12 @@ func NewHTTPClient(host, password string, spec *HTTPModelSpec, opts ...ClientOpt
 	}
 }
 
+// String does not show the password or the session.
+func (c *HTTPClient) String() string { return "webui.HTTPClient for " + c.spec.ModelKey }
+
+// GoString is String.
+func (c *HTTPClient) GoString() string { return c.String() }
+
 // checkWebHost refuses a host that is not a name or address with an optional
 // port, an IPv6 address being in brackets.
 func checkWebHost(host string) error {

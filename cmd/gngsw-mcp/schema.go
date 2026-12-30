@@ -1,6 +1,8 @@
 package main
 
 import (
+	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"reflect"
@@ -21,6 +23,35 @@ func addTool[In any](s *mcp.Server, tool *mcp.Tool, handler mcp.ToolHandlerFor[I
 	}
 	tool.InputSchema = schema
 	mcp.AddTool(s, tool, handler)
+}
+
+// secretArguments are the arguments of any tool whose value must not be repeated.
+var secretArguments = []string{"community", "http_password", "key_pem", "scp_password"}
+
+// hideSecrets answers a call that has something other than text in a secret argument.
+// The SDK would refuse it as well, but with the whole value in its message, and that ends
+// up in the client's logs.
+func hideSecrets(next mcp.MethodHandler) mcp.MethodHandler {
+	return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
+		params, ok := req.GetParams().(*mcp.CallToolParamsRaw)
+		if !ok || params == nil {
+			return next(ctx, method, req)
+		}
+		var given map[string]json.RawMessage
+		if json.Unmarshal(params.Arguments, &given) != nil {
+			return next(ctx, method, req) // no object, which the SDK refuses without showing it
+		}
+		for _, name := range secretArguments {
+			value := bytes.TrimSpace(given[name])
+			if len(value) == 0 || value[0] == '"' || string(value) == "null" {
+				continue
+			}
+			var res mcp.CallToolResult
+			res.SetError(fmt.Errorf("argument %q must be a string; what was given is not shown here, as it may hold a secret", name))
+			return &res, nil
+		}
+		return next(ctx, method, req)
+	}
 }
 
 func inputSchema[In any]() (*jsonschema.Schema, error) {

@@ -6,59 +6,96 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/pem"
+	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
+	"github.com/mithro/go-netgear-switch-library/fastpath"
+	"github.com/mithro/go-netgear-switch-library/internal/hidden"
 	"github.com/mithro/go-netgear-switch-library/internal/presented"
 	"github.com/mithro/go-netgear-switch-library/model"
+	"github.com/mithro/go-netgear-switch-library/webui"
 )
 
 // minRSABits is the smallest RSA key that is uploaded.
 const minRSABits = 2048
 
-// CheckCertificate returns an error wrapping [ErrConfig] if a switch could not use
-// certPEM, or browsers would refuse it whatever the switch: it cannot be read, is not
-// valid today, has an RSA key below 2048 bits, or does not belong to keyPEM. An empty
-// keyPEM is not looked at. Of several certificates the first must be the switch's.
+// CheckCertificate returns an error wrapping [ErrConfig] if certPEM cannot be read, is
+// not valid now by this computer's clock, or has an RSA key below 2048 bits. That last
+// one is a rule of this library; whether the switches take smaller keys is not known. Of
+// several certificates the first must be the switch's. It does not look for a private
+// key; [Switch.CheckCertificateAndKey] does.
 //
 // The warning is for a certificate that does not name host, which is how the switch
 // is reached. That is not an error, since others may use another name. host can have
-// a port. [Switch.UploadCertificate] makes the same checks but cannot return the
-// warning.
-func CheckCertificate(certPEM, keyPEM, host string) (warnings []string, err error) {
-	cert, err := checkCertificate(certPEM, keyPEM, time.Now())
+// a port.
+func CheckCertificate(certPEM, host string) (warnings []string, err error) {
+	cert, err := checkCertificate(certPEM, time.Now())
 	if err != nil {
 		return nil, err
 	}
+	return warnAboutName(cert, host), nil
+}
+
+// CheckCertificateAndKey makes the checks that [Switch.UploadCertificate] makes before it
+// sends anything: those of [CheckCertificate], that keyPEM has the private key of the
+// certificate, not encrypted, and on the GS728TPP that it is an RSA key. It contacts no
+// switch. The warnings are those of CheckCertificate for the host of this Switch.
+func (s *Switch) CheckCertificateAndKey(certPEM, keyPEM string) (warnings []string, err error) {
+	cert, err := s.checkPair(certPEM, keyPEM, time.Now())
+	if err != nil {
+		return nil, err
+	}
+	return warnAboutName(cert, s.host), nil
+}
+
+func warnAboutName(cert *x509.Certificate, host string) (warnings []string) {
 	name, _ := splitHost(host)
 	if err := cert.VerifyHostname(name); err != nil {
 		warnings = append(warnings, fmt.Sprintf("the certificate does not name %q, so programs that check it will refuse the switch under that name", name))
 	}
-	return warnings, nil
+	return warnings
 }
 
-func checkCertificate(certPEM, keyPEM string, now time.Time) (*x509.Certificate, error) {
+func (s *Switch) checkPair(certPEM, keyPEM string, now time.Time) (*x509.Certificate, error) {
+	cert, err := checkCertificate(certPEM, now)
+	if err != nil {
+		return nil, err
+	}
+	if strings.TrimSpace(keyPEM) == "" {
+		return nil, badCertificate("the private key is empty; if it is in the same file as the certificate, give that file as the key too")
+	}
+	if _, err := tls.X509KeyPair([]byte(certPEM), []byte(keyPEM)); err != nil {
+		return nil, badCertificate("the private key cannot be used with it: %w", err)
+	}
+	if spec, err := webui.HTTPSpec(s.model); err == nil && spec.HTMLDialect == webui.HTMLDialectGoAheadXML {
+		if _, ok := cert.PublicKey.(*rsa.PublicKey); !ok {
+			return nil, badCertificate("model %q takes only RSA keys, and this is one of type %s", s.model.Key, cert.PublicKeyAlgorithm)
+		}
+	}
+	return cert, nil
+}
+
+func checkCertificate(certPEM string, now time.Time) (*x509.Certificate, error) {
 	cert, err := firstCertificate(certPEM)
 	if err != nil {
 		return nil, err
 	}
 	if now.After(cert.NotAfter) {
-		return nil, badCertificate("it is no longer valid: it ended on %s", cert.NotAfter.UTC().Format(time.DateOnly))
+		return nil, badCertificate("it is no longer valid: it ended at %s, and this computer's clock says %s", clock(cert.NotAfter), clock(now))
 	}
 	if now.Before(cert.NotBefore) {
-		return nil, badCertificate("it is not valid yet: it starts on %s", cert.NotBefore.UTC().Format(time.DateOnly))
+		return nil, badCertificate("it is not valid yet: it starts at %s, and this computer's clock says %s", clock(cert.NotBefore), clock(now))
 	}
 	if key, ok := cert.PublicKey.(*rsa.PublicKey); ok && key.N.BitLen() < minRSABits {
-		return nil, badCertificate("its RSA key has %d bits, and at least %d are needed", key.N.BitLen(), minRSABits)
-	}
-	if keyPEM != "" {
-		if _, err := tls.X509KeyPair([]byte(certPEM), []byte(keyPEM)); err != nil {
-			return nil, badCertificate("the private key cannot be used with it: %w", err)
-		}
+		return nil, badCertificate("its RSA key has %d bits, and this library sends none below %d, whether or not the switch would take it", key.N.BitLen(), minRSABits)
 	}
 	return cert, nil
 }
+
+func clock(t time.Time) string { return t.UTC().Format("2006-01-02 15:04:05 UTC") }
 
 func firstCertificate(certPEM string) (*x509.Certificate, error) {
 	for rest := []byte(certPEM); ; {
@@ -80,8 +117,8 @@ func badCertificate(format string, args ...any) error {
 	return fmt.Errorf("the certificate was not sent, because %w: %w", fmt.Errorf(format, args...), model.ErrConfig)
 }
 
-// certificateWait is how long a switch gets to present a new certificate, and
-// certificatePoll how long to wait between looks. Both are assumed: nobody has
+// certificateWait is how long a switch gets to present a new certificate, the last look
+// included, and certificatePoll how long to wait between looks. Both are assumed: nobody has
 // measured how long a web server takes to restart.
 var certificateWait, certificatePoll = 15 * time.Second, time.Second
 
@@ -90,19 +127,26 @@ var certificateWait, certificatePoll = 15 * time.Second, time.Second
 // done says what the switch has already accepted.
 func (s *Switch) confirmCertificate(ctx context.Context, done string, want *x509.Certificate, before *model.PresentedCertificate) error {
 	deadline := time.Now().Add(certificateWait)
+	var wrong error
 	for {
-		got, err := s.presentedCertificate(ctx)
-		var wrong error
+		look, cancel := context.WithDeadline(ctx, deadline)
+		got, err := s.presentedCertificate(look)
+		cutShort := err != nil && ctx.Err() == nil && look.Err() != nil
+		cancel()
 		switch {
+		case cutShort && wrong != nil: // the look before says more
+			return wrong
 		case err != nil:
 			wrong = fmt.Errorf("%s, but whether the switch uses it is NOT KNOWN; if HTTPS is off, turn it on and compare the certificate it presents: %w", done, err)
 		case want == nil && before == nil:
-			return fmt.Errorf("%s, but whether the switch uses it is NOT KNOWN: it presents the one with SHA-256 %s, and nothing says what the new one is or what was there before: %w",
-				done, got.SHA256, model.ErrCouldNotRead)
+			return fmt.Errorf("%s, but whether the switch uses it is NOT KNOWN: %s presents the one with SHA-256 %s, and nothing says what the new one is or what was there before: %w",
+				done, got.Address, got.SHA256, model.ErrCouldNotRead)
+		case want != nil && slices.Contains(got.ChainSHA256, presented.Fingerprint(want.Raw)):
+			wrong = notInUse(done, got.Address+" sends it only after another one, with SHA-256 "+got.SHA256+", which is what programs take for the switch's; the switch's own certificate must come first in the file")
 		case want != nil && got.SHA256 != presented.Fingerprint(want.Raw):
-			wrong = notInUse(done, "it presents another one, with SHA-256 "+got.SHA256)
+			wrong = notInUse(done, got.Address+" presents another one, with SHA-256 "+got.SHA256+elsewhere)
 		case want == nil && got.SHA256 == before.SHA256:
-			wrong = notInUse(done, "it still presents the one it had before, with SHA-256 "+got.SHA256+"; that is as it should be only if the same one was sent again")
+			wrong = notInUse(done, got.Address+" still presents the one it had before, with SHA-256 "+got.SHA256+"; that is as it should be only if the same one was sent again"+elsewhere)
 		case !got.KeyProven:
 			// The first warning says why; the connection may just have broken off.
 			wrong = fmt.Errorf("%s and the switch presents it, but whether HTTPS works with it is NOT KNOWN: %s: %w",
@@ -119,6 +163,25 @@ func (s *Switch) confirmCertificate(ctx context.Context, done string, want *x509
 		case <-time.After(certificatePoll):
 		}
 	}
+}
+
+// elsewhere ends the errors that say that another certificate is in use.
+const elsewhere = ". If the switch's HTTPS server is not at that address, this says nothing about it"
+
+// lookAfterUnknown adds to err, the error of an upload whose result is not known, what
+// the switch presents. It stays an error, but a person can tell what to do next.
+func (s *Switch) lookAfterUnknown(ctx context.Context, err error, want *x509.Certificate) error {
+	if ctx.Err() != nil {
+		return err
+	}
+	looked := s.confirmCertificate(ctx, "its HTTPS server was asked for the certificate", want, nil)
+	if looked == nil {
+		return fmt.Errorf("%w. But the switch does present the new certificate, so it IS IN USE", err)
+	}
+	if errors.Is(looked, model.ErrCertificateNotInUse) {
+		return fmt.Errorf("%w. The new certificate is not in use: %s", err, looked.Error())
+	}
+	return fmt.Errorf("%w. Nor does looking help: %s", err, looked.Error())
 }
 
 func notInUse(done, why string) error {
@@ -158,7 +221,21 @@ func (c SCPCertificate) check() (*x509.Certificate, error) {
 	if c.CertPEM == "" {
 		return nil, nil
 	}
-	return checkCertificate(c.CertPEM, "", time.Now())
+	return checkCertificate(c.CertPEM, time.Now())
+}
+
+// String hides the password from fmt.
+func (c SCPCertificate) String() string { return fmt.Sprintf("%+v", c.shown()) }
+
+// GoString hides the password from fmt.
+func (c SCPCertificate) GoString() string { return fmt.Sprintf("%#v", c.shown()) }
+
+func (c SCPCertificate) shown() any {
+	type plain SCPCertificate
+	p := plain(c)
+	p.Source = strings.TrimPrefix(fastpath.HideSCPPassword("scp://"+p.Source), "scp://")
+	p.Password = hidden.Text(p.Password)
+	return p
 }
 
 // errNeedsForce is the refusal of both uploads without force.

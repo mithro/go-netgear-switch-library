@@ -58,6 +58,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/mithro/go-netgear-switch-library/internal/hidden"
 	"go.bug.st/serial"
 )
 
@@ -303,4 +304,17 @@ func NewSerialTransport(cfg SerialConfig) (Transport, error) {
 		return nil, fmt.Errorf("%w: console open/login failed: %w", ErrCliTransport, err)
 	}
 	return newSerialTransport(port), nil
+}
+
+// String hides the password from fmt.
+func (c SerialConfig) String() string { return fmt.Sprintf("%+v", c.shown()) }
+
+// GoString hides the password from fmt.
+func (c SerialConfig) GoString() string { return fmt.Sprintf("%#v", c.shown()) }
+
+func (c SerialConfig) shown() any {
+	type plain SerialConfig
+	p := plain(c)
+	p.Password = hidden.Text(p.Password)
+	return p
 }
