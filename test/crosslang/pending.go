@@ -14,7 +14,13 @@ type pendingRead struct {
 
 // pendingInPython is keyed "model/backend/operation". Once the fix is in
 // PYTHON_COMMIT the suites fail until the entry is removed.
-var pendingInPython = map[string]pendingRead{}
+var pendingInPython = map[string]pendingRead{
+	"gs305ep/http/get_poe": {
+		pr:          "support for the GS305EP's captured PoE pages (no pull request yet)",
+		goError:     "no PoE port (list item of class poePortStatusListItem)",
+		pythonError: `expected <tr class="portID"> rows, found none`,
+	},
+}
 
 // notInPythonFake are the reads whose command Python's fake does not have, with
 // what this library then says. Go's fake has them, in the form that Python's own
