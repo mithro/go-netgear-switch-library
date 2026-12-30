@@ -149,6 +149,8 @@ var writeDifferences = known(
 	// The port is on already.
 	difference{"gs110emx/http/set_port_enabled/on", parts{}.with(goFake, "Python"),
 		"Go sends nothing for a port that is on, so a fixed speed stays, and Python sets it to auto"},
+	difference{"*/*[ht]/set_port_speed/auto", parts{}.with(goFake, "Python"), autoAlready},
+	difference{"gs728tpp/http/set_port_speed/auto", parts{}.with(goFake, "Python"), autoAlready},
 	difference{"gsm7252ps/http/set_port_enabled/off", byFakeRead("get_ports"), offHasNoLink},
 	difference{"gsm7252ps/http/set_port_enabled/protected-forced", byFakeRead("get_ports"), offHasNoLink},
 	difference{"m4300-24x/http/set_port_enabled/off", byFakeRead("get_ports"), offHasNoLink},
@@ -354,6 +356,8 @@ const (
 	notALibraryError = "Python lets a plain OSError, ValueError or UnicodeEncodeError out where Go returns an NSDP error"
 	inventedPage     = "Go and its fake follow captures of a real GS305EP or GS308EP, and Python and its fake an invented page"
 	everyVLANIsAPVID = "Go does not delete the VLAN of a PVID, and on this fake every VLAN is one"
+	autoAlready      = "Go sends nothing for a port that is set to auto, and Go's fake keeps no record of auto until it is sent"
+	linkDrops        = "Go's says that the link drops, and that nothing is sent for a setting that is there"
 	noWebPort        = "Go refuses the port before it sends the write"
 	bothRefuse       = "both refuse the port, and Python with a plain ValueError"
 	bothRefuseVLAN   = "both refuse what the page does not take, and Python with a plain ValueError"
@@ -419,6 +423,8 @@ var mcpToolDifferences = known(
 	difference{"delete_vlan", parts{"description": "2d1294be"}, forceWhen},
 	difference{"set_poe", parts{"description": "d51fa338"}, forceWhen},
 	difference{"set_port_enabled", parts{"description": "2ba18417"}, forceWhen},
+	difference{"set_flow_control", parts{"description": "ee89b272"}, linkDrops},
+	difference{"set_port_speed", parts{"description": "481ecbf6"}, linkDrops},
 	difference{"set_pvid", parts{"description": "b4856127"}, forceWhen},
 	difference{"set_vlan_membership", parts{"description": "385ee567"}, forceWhen},
 	difference{"remove_syslog_collector", parts{"description": "68cf3feb"}, moreBackends},
@@ -434,6 +440,7 @@ var mcpToolDifferences = known(
 )
 
 var mcpArgumentDifferences = known(
+	difference{"bad-rate", parts{"result": "value | value"}, "only Go takes 2.5G, and names it"},
 	difference{"list-password-in-host", parts{"result": "value | value"},
 		"Go shows a host without the password that somebody put in it, and Python shows all of it"},
 	difference{"number-as-text", parts{"kind": "tool error | ok", "state": "Python"},
