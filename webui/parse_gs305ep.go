@@ -51,7 +51,7 @@ func ParsePortStatus(html string) ([]model.PortStatus, error) {
 			return nil, errUnexpectedPage("dashboard.cgi: port %d has the speed setting %q, which the page does not offer", item.port, v[gs305epSpeedLabel])
 		}
 		s := model.PortStatus{Port: item.port, AdminEnabled: setting != "disable"}
-		if name := htmlpkg.UnescapeString(v["portName"]); name != "" {
+		if name := htmlpkg.UnescapeString(v["portName"]); strings.TrimSpace(name) != "" { // also a lone &nbsp;
 			s.Name = &name
 		}
 		speed := gs305epLinkSpeedRE.FindStringSubmatch(v["LinkedSpeed"])

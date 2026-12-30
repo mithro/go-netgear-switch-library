@@ -113,3 +113,16 @@ func TestParsePortStats(t *testing.T) {
 		wantErrUnexpectedPage(t, err)
 	}
 }
+
+func TestParsePortStatusTakesABlankForNoName(t *testing.T) {
+	page := strings.ReplaceAll(readFixture(t, "py-netgear-plus/gs308ep_dashboard.html"), "a name", "&nbsp;")
+	ports, err := webui.ParsePortStatus(page)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range ports {
+		if p.Name != nil {
+			t.Errorf("port %d has the name %q", p.Port, *p.Name)
+		}
+	}
+}

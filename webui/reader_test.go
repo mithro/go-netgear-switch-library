@@ -215,6 +215,31 @@ func TestGS305EPGetPVIDs(t *testing.T) {
 	}
 }
 
+// A page that ends between two ports looks whole, but is not.
+func TestGetPortsRefusesACutPage(t *testing.T) {
+	for key, tc := range map[string]struct {
+		path, file, start string
+		keep              int
+	}{
+		"gs305ep":   {"/dashboard.cgi", "py-netgear-plus/gs308ep_dashboard.html", `<li class="list_item`, 4},
+		"gs105pe":   {"/status.cgi", "gs105pe_status.html", `<tr class="portID">`, 4},
+		"m4300-24x": {"/v1/portsConfiguration.html", "m4300_ports.html", `<TR p="1.23.240"`, 0},
+	} {
+		page := readFixture(t, tc.file)
+		parts := strings.SplitAfterN(page, tc.start, tc.keep+2)
+		if len(parts) != tc.keep+2 {
+			t.Fatalf("%s: the page has no %s", key, tc.start)
+		}
+		cut := strings.TrimSuffix(strings.Join(parts[:tc.keep+1], ""), tc.start)
+		for page, whole := range map[string]bool{page: true, cut: false} {
+			_, err := mustNewReader(t, newFakeSession(map[string]any{tc.path: page}), key).GetPorts(context.Background())
+			if whole && err != nil || !whole && !errors.Is(err, model.ErrHTTPUnexpectedPage) {
+				t.Errorf("%s, whole = %v: err = %v", key, whole, err)
+			}
+		}
+	}
+}
+
 // TestGS305EPGetStats mirrors test_http_read.py::test_get_stats.
 func TestGS305EPGetStats(t *testing.T) {
 	r := mustNewReader(t, newFakeSession(gs305epPages(t)), "gs305ep")

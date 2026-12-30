@@ -51,6 +51,9 @@ var gs105peDescribedRE = regexp.MustCompile(`>Port</td>\s*<td[^>]*>Port Descript
 // Firmware V1.6.0.17 has a column with the port's description that V1.6.0.4 does
 // not have. Name is that description. It is nil where the port or the page has
 // none. Any other set of columns is an error.
+//
+// No capture has a disabled port, so its status word is not known. Any is
+// accepted if the port is disabled and its linked speed is "No Speed".
 func ParseGS105PEPortStatus(html string) ([]model.PortStatus, error) {
 	rows := splitOpenRows(html, gs105peRowStartRE)
 	if len(rows) == 0 {
@@ -62,6 +65,7 @@ func ParseGS105PEPortStatus(html string) ([]model.PortStatus, error) {
 		columns = 8
 	}
 	out := make([]model.PortStatus, 0, len(rows))
+	seen := map[int]bool{}
 	for _, row := range rows {
 		c := cells(row)
 		if len(c) != columns {
@@ -69,7 +73,7 @@ func ParseGS105PEPortStatus(html string) ([]model.PortStatus, error) {
 		}
 		var name *string
 		if described {
-			if c[2] != "" {
+			if strings.TrimSpace(c[2]) != "" { // also a lone &nbsp;
 				name = model.Ptr(c[2])
 			}
 			c = append(c[:2:2], c[3:]...)
@@ -78,8 +82,12 @@ func ParseGS105PEPortStatus(html string) ([]model.PortStatus, error) {
 		if !ok {
 			return nil, errUnexpectedPage("status.cgi: could not parse a port number from column %q", c[1])
 		}
+		if seen[port] {
+			return nil, errUnexpectedPage("status.cgi: port %d occurs more than once", port)
+		}
+		seen[port] = true
 		link, mode := strings.ToLower(c[2]), strings.ToLower(c[3])
-		if link != "up" && link != "down" {
+		if link != "up" && link != "down" && (mode != "disable" || c[4] != "No Speed") {
 			return nil, errUnexpectedPage("status.cgi: port %d has the status %q, want Up or Down", port, c[2])
 		}
 		if !plusSpeedSettings[mode] {
@@ -111,6 +119,7 @@ func ParseGS105PEPVIDs(html string) ([]model.Pvid, error) {
 		return nil, errUnexpectedPage(`portPVID.cgi: expected <tr class="portID"> rows, found none`)
 	}
 	out := make([]model.Pvid, 0, len(rows))
+	seen := map[int]bool{}
 	for _, row := range rows {
 		c := cells(row)
 		if len(c) < 3 {
@@ -121,6 +130,10 @@ func ParseGS105PEPVIDs(html string) ([]model.Pvid, error) {
 		if !portOK || !pvidOK {
 			return nil, errUnexpectedPage("portPVID.cgi: could not parse port/PVID from row %v", c)
 		}
+		if seen[port] {
+			return nil, errUnexpectedPage("portPVID.cgi: port %d occurs more than once", port)
+		}
+		seen[port] = true
 		out = append(out, model.Pvid{Port: port, Vlan: pvid})
 	}
 	return out, nil
@@ -161,6 +174,7 @@ func ParseGS105PEStats(html string) ([]model.PortStats, error) {
 		return nil, errUnexpectedPage(`portStatistics.cgi: expected <tr class="portID"> rows, found none`)
 	}
 	out := make([]model.PortStats, 0, len(rows))
+	seen := map[int]bool{}
 	for _, row := range rows {
 		c := cells(row)
 		var port int
@@ -171,6 +185,10 @@ func ParseGS105PEStats(html string) ([]model.PortStats, error) {
 		if !ok {
 			return nil, errUnexpectedPage("portStatistics.cgi: could not parse a port number from row %v", c)
 		}
+		if seen[port] {
+			return nil, errUnexpectedPage("portStatistics.cgi: port %d occurs more than once", port)
+		}
+		seen[port] = true
 		stats, err := hiddenCounters(port, row)
 		if err != nil {
 			return nil, err

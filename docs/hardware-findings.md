@@ -331,6 +331,9 @@ assumption for all but the login and PoE.
   switch, whose `switch_info.cgi`, saved with it, says GS105PE and V1.6.0.17. A
   GS105Ev2 (V1.6.0.15) and a GS305E have the same columns. The heading "Port
   Description" tells the two forms apart, and a page with other columns is refused.
+- **A disabled port on the GS105PE's `status.cgi`** was not seen either. Its status
+  word is not known, so any is accepted if the setting is Disable and the linked speed
+  "No Speed", as on the GS305EP.
 - **Not known of the GS105PE:** what it sends when a session has ended, and which
   firmware first had the descriptions.
 - **To settle on a GS305EP:** note the firmware, and save `dashboard.cgi`,

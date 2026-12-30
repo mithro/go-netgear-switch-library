@@ -1,8 +1,8 @@
 # Pages of a GS305EP and a GS308EPP
 
-These are the PoE pages of two real switches, and the login page of one, saved by the ntgrrc project
-(<https://github.com/nitram509/ntgrrc>, `test-data/`, commit `11e4250`), under its
-MIT licence, which is in `LICENSE` here. The firmware of the switches is not
+These are the PoE pages of two real switches, and the login page of one, saved by the
+ntgrrc project (<https://github.com/nitram509/ntgrrc>, `test-data/`, commit
+`11e4250`), under its MIT licence, which is in `LICENSE` here. The firmware of the switches is not
 recorded there. The two pages of a switch are from different moments.
 
 Changed here: the session hash is zeros, and every port name is "a name".

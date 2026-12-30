@@ -152,17 +152,27 @@ func TestParseGS105PEPortStatusWithDescriptions(t *testing.T) {
 		t.Errorf("got  %s\nwant %s", got, want)
 	}
 	for name, changed := range map[string]string{
-		"unknown status":  strings.Replace(page, ">Up\n", ">Maybe\n", 1),
-		"unknown setting": strings.Replace(page, ">Auto\n", ">Sometimes\n", 1),
-		"no heading":      strings.Replace(page, "Port Description", "Port Colour", 1),
-		"unknown link":    strings.Replace(page, ">1000M\n", ">Fast\n", 1),
-		"another column":  strings.Replace(page, `<td class="def" sel="input">`, `<td></td><td class="def" sel="input">`, 1),
+		"unknown status":             strings.Replace(page, ">Up\n", ">Maybe\n", 1),
+		"unknown status, no speed":   strings.Replace(page, ">Down\n", ">Maybe\n", 1),
+		"unknown setting":            strings.Replace(page, ">Auto\n", ">Sometimes\n", 1),
+		"no heading":                 strings.Replace(page, "Port Description", "Port Colour", 1),
+		"unknown link":               strings.Replace(page, ">1000M\n", ">Fast\n", 1),
+		"disabled, but with a speed": strings.Replace(strings.Replace(page, ">Up\n", ">Maybe\n", 1), ">Auto\n", ">Disable\n", 1),
+		"a port twice":               strings.Replace(page, `sel="text">2`, `sel="text">1`, 1),
+		"another column":             strings.Replace(page, `<td class="def" sel="input">`, `<td></td><td class="def" sel="input">`, 1),
 	} {
 		if changed == page {
 			t.Fatalf("%s: nothing changed", name)
 		}
 		_, err := webui.ParseGS105PEPortStatus(changed)
 		wantErrUnexpectedPage(t, err)
+	}
+	for _, status := range []string{"Down", "Disabled"} { // the word is not known
+		off := strings.NewReplacer(">Down\n", ">"+status+"\n", ">Auto\n", ">Disable\n", "a name", "&nbsp;").Replace(page)
+		ports, err = webui.ParseGS105PEPortStatus(off)
+		if err != nil || ports[2].LinkUp || ports[2].AdminEnabled || ports[2].SpeedMbps != nil || ports[2].Name != nil {
+			t.Errorf("%s: port 3 = %+v, %v, want it disabled, down and without a name", status, ports, err)
+		}
 	}
 	ports, err = webui.ParseGS105PEPortStatus(strings.NewReplacer("a name", "", ">Auto\n", ">Disable\n").Replace(page))
 	if err != nil || ports[0].Name != nil || ports[0].AdminEnabled {
@@ -225,6 +235,18 @@ func TestParseGS105PEPortStatusRejectsShortRow(t *testing.T) {
 func TestParseGS105PEPortStatusRejectsUnparseablePortNumber(t *testing.T) {
 	html := `<table><tr class="portID"><td></td><td>NaN</td><td>Up</td><td>Auto</td><td>100M</td><td>Disable</td><td>16349</td></tr></table>`
 	_, err := webui.ParseGS105PEPortStatus(html)
+	wantErrUnexpectedPage(t, err)
+}
+
+func TestParseGS105PERejectsAPortTwice(t *testing.T) {
+	const pvid = `<tr class="portID"><td></td><td>1</td><td>1</td></tr>`
+	_, err := webui.ParseGS105PEPVIDs(pvid + pvid)
+	wantErrUnexpectedPage(t, err)
+	stats := `<tr class="portID" name="portID"><td>1</td><td>` + strings.Repeat(`<input type="hidden" value="0">`, 6) + `</td></tr>`
+	if _, err := webui.ParseGS105PEStats(stats); err != nil {
+		t.Fatal(err)
+	}
+	_, err = webui.ParseGS105PEStats(stats + stats)
 	wantErrUnexpectedPage(t, err)
 }
 

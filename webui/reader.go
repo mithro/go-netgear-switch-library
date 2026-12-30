@@ -512,7 +512,8 @@ func NewReader(session Session, m *model.SwitchModel) (*Reader, error) {
 }
 
 // GetPorts reads the link, speed and administrative state of every port. All
-// models support it. SpeedMbps is nil on a port that is down.
+// models support it. SpeedMbps is nil on a port that is down. A page with fewer
+// ports than the model has is an error wrapping [model.ErrHTTPUnexpectedPage].
 func (r *Reader) GetPorts(ctx context.Context) ([]model.PortStatus, error) {
 	path, err := requirePath(r.model.Key, r.spec.DashboardPath, "port status")
 	if err != nil {
@@ -522,7 +523,18 @@ func (r *Reader) GetPorts(ctx context.Context) ([]model.PortStatus, error) {
 	if err != nil {
 		return nil, err
 	}
-	return parsePorts(r.spec, html)
+	ports, err := parsePorts(r.spec, html)
+	if err != nil {
+		return nil, err
+	}
+	want := r.model.PortCount
+	if r.model.Key == "m4300-24x" {
+		want = 24 // the model's 28 is nominal, and its captured page has 24
+	}
+	if len(ports) < want { // the page may have been cut short
+		return nil, errUnexpectedPage("%s: %d ports, but a %s has %d", path, len(ports), r.model.Key, want)
+	}
+	return ports, nil
 }
 
 // GetStats reads the traffic counters of every port. The gs305ep, gs105pe and
