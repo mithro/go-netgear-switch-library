@@ -60,10 +60,12 @@
 // # HTTPS
 //
 // The certificate is self-signed and made when a client first connects.
-// WithHTTPSCertificate replaces it. An uploaded certificate is kept in
-// State.UploadedCert but not presented. The versions of TLS are those of the model
-// as far as known; see WithTLSVersions. SSL 3, which gsm7252ps and gsm7228ps also
-// have, is missing.
+// WithHTTPSCertificate replaces it. An uploaded certificate is presented at once,
+// also one copied over SCP, see State.ScpFiles. One that does not fit its key is
+// accepted and then not used. Both are assumed. NETGEAR's manuals say that the
+// gsm7228ps and gs728tpp take a certificate only while HTTPS is off; the fakes take
+// it always. The versions of TLS are those of the model as far as known; see
+// WithTLSVersions. SSL 3, which gsm7252ps and gsm7228ps also have, is missing.
 //
 // # Credentials
 //

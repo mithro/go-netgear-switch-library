@@ -93,7 +93,7 @@ type VirtualSwitch struct { //nolint:revive // name is mandated by D-VIRT §5/Ta
 	snmpFace   *SnmpFace
 	nsdpFace   *NsdpFace
 	httpFace   *HTTPFace
-	httpsFace  *httpsFace
+	httpsFace  *HTTPSFace
 	sshFace    *SSHFace
 	telnetFace *TelnetFace
 }
@@ -257,7 +257,7 @@ func (v *VirtualSwitch) Start() error {
 				versions = *v.httpsVersions
 			}
 			secure := newHTTPSFace(face, versions, v.httpsCertificate)
-			port, err := secure.start()
+			port, err := secure.Start()
 			if err != nil {
 				return fail(err)
 			}
@@ -350,7 +350,7 @@ func (v *VirtualSwitch) detachLocked() func() error {
 			}
 		}
 		if httpsFace != nil {
-			if err := httpsFace.stop(); err != nil && firstErr == nil {
+			if err := httpsFace.Stop(); err != nil && firstErr == nil {
 				firstErr = fmt.Errorf("virtual: VirtualSwitch.Stop: %w", err)
 			}
 		}
