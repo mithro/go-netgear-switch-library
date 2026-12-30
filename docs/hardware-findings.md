@@ -663,7 +663,7 @@ speed. Every one but NSDP says whether a port is on. What a page does not say is
 | Model and backend | Speed and duplex | Flow control |
 |---|---|---|
 | GSM7252PS: command line | `speed auto`, `speed 100 full-duplex`: run on a real one by the Python project (port 1/0/8, 2026-08-03) | `flowcontrol`, `no flowcontrol`: the same |
-| M4300: command line | the same commands, in its manual but not tried | `flowcontrol symmetric`, from the manual, not tried |
+| M4300: command line | `speed 100 full-duplex` as in its manual, `speed auto` without the list that its manual shows; neither tried | `flowcontrol symmetric`, from the manual, not tried |
 | S3300: command line | the same commands, not tried; no manual was found | `flowcontrol`, not tried |
 | GS728TPP: web | from the page's own script, not tried by this library | refused |
 | M4300-16X, M4300-24X: web | `portsConfiguration.html`: auto, 100 half and full, 10G full | on (`Symmetric`), off |

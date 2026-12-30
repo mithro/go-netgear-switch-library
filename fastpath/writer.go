@@ -722,7 +722,8 @@ func (w *Writer) portToChange(ctx context.Context, port int, force bool) (*model
 // A forced speed that the port plainly has already is not sent again.
 // [model.AutoPortSpeed] is always sent: a port that negotiates from a limited list
 // reads as Auto too, as a GSM7252PS did after "speed auto 1000". So the check
-// afterwards does not show that the list is gone.
+// afterwards does not show that the list is gone. On an M4300 the bare "speed auto" was
+// never tried, and its manual may want a list of speeds after it.
 //
 // Build speed with [model.AutoPortSpeed] or [model.ForcedPortSpeed]. The zero
 // PortSpeed, and a forced speed without a rate or duplex, are refused with an

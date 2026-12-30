@@ -398,7 +398,8 @@ ports and LAG members; it does not make a bad speed work.
 
 A rate that the port has already is not sent again. "auto" is always sent, and drops the
 link: a port that negotiates from a limited list of speeds shows "auto" too. For the same
-reason nothing shows afterwards whether such a list is gone.
+reason nothing shows afterwards whether such a list is gone. On an M4300 "auto" was never
+tried over the command line; its manual may want a list of speeds after it.
 
 A member of a LAG is refused without --force, over the command line and the web UIs of
 the managed switches. The GS728TPP's page and those of the smaller models do not show

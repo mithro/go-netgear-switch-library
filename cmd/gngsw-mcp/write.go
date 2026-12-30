@@ -213,7 +213,8 @@ func registerSetPortSpeed(s *mcp.Server, env EnvFunc) {
 			"auto-negotiation. Disruptive: the link of the port drops, and stays down if the other end does not match; " +
 			"if the switch is reached through this port, you may be locked out. " +
 			"A forced rate that the port has already is not sent again. \"auto\" is always sent: a port that negotiates from a " +
-			"limited list of speeds shows auto too, and nothing shows afterwards whether such a list is gone. " + portChangeNote,
+			"limited list of speeds shows auto too, and nothing shows afterwards whether such a list is gone. " +
+			"On an M4300 \"auto\" was never tried over the command line; its manual may want a list of speeds after it. " + portChangeNote,
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in setPortSpeedIn) (*mcp.CallToolResult, any, error) {
 		// Mirrors server.py: the rate is parsed BEFORE resolving the switch,
 		// and an unparseable rate returns a structured (non-error) result
