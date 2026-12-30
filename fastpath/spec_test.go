@@ -381,6 +381,7 @@ func TestM4300Overrides(t *testing.T) {
 			"ip management address {address} {netmask}",
 			"ip default-gateway {gateway}",
 		},
+		PortFlowControlCmd: "flowcontrol symmetric",
 	}
 	got := fastpath.M4300OverridesValue
 	if got.VlanBriefCmd != want.VlanBriefCmd {

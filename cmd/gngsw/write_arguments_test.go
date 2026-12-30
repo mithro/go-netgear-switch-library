@@ -56,6 +56,7 @@ func TestWrite_ArgumentsReachTheSwitch(t *testing.T) {
 			{[]string{"speed", "3", "100", "--duplex", "half"}, "100 Half"},
 			{[]string{"speed", "3", "100"}, "100 Full"},
 			{[]string{"speed", "3", "10", "--duplex", "full"}, "10 Full"},
+			{[]string{"speed", "3", "10g"}, "10G Full"},
 			{[]string{"speed", "3", "auto"}, "Auto"},
 		}},
 		{"flow-control", func(st *virtual.State) string { return fmt.Sprint(st.Ports[3].FlowControl) }, []step{
@@ -141,5 +142,14 @@ func TestWrite_ArgumentsReachTheSwitch(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// 2.5G is on the M4300-16X alone, which is assumed.
+func TestSpeed2500(t *testing.T) {
+	vsw := startVirtualSwitch(t, "m4300-16x")
+	code, _, errOut := runCLI([]string{"speed", "3", "2.5g", "-y"}, "", snmpSwitchFactory(cliBackedSwitch(t, vsw, "m4300-16x")))
+	if got := vsw.State.Ports[3].PhysicalMode; code != safety.ExitOK || got != "2.5G Full" {
+		t.Errorf("exit %d, the switch has %q: %s", code, got, errOut)
 	}
 }

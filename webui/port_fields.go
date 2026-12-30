@@ -1,6 +1,7 @@
 package webui
 
 import (
+	"strconv"
 	"strings"
 
 	"github.com/mithro/go-netgear-switch-library/model"
@@ -37,15 +38,26 @@ func textSpeedSetting(text string) *model.PortSpeed {
 	return model.Ptr(model.ForcedPortSpeed(mbps, *duplex))
 }
 
-// columnsSpeedSetting is textSpeedSetting for a page with a column for each. A port
-// that negotiates has Auto in both, so one Auto beside an empty cell says nothing.
-func columnsSpeedSetting(speed, duplex string) *model.PortSpeed {
+// columnsSpeedSetting is textSpeedSetting for a page with a column for each, and one for
+// auto-negotiation. In every capture a port that negotiates has Enable, Auto and Auto,
+// and one with a fixed speed Disable beside it. Anything else is not known: a speed
+// beside Enable may be a list of what to negotiate.
+func columnsSpeedSetting(autoneg, speed, duplex string) *model.PortSpeed {
 	speed, duplex = strings.TrimSpace(speed), strings.TrimSpace(duplex)
-	switch {
-	case speed == "" || duplex == "":
+	auto := strings.EqualFold(speed, "auto") && strings.EqualFold(duplex, "auto")
+	switch strings.ToLower(strings.TrimSpace(autoneg)) {
+	case "enable":
+		if auto {
+			return model.Ptr(model.AutoPortSpeed())
+		}
 		return nil
-	case strings.EqualFold(speed, "auto") && strings.EqualFold(duplex, "auto"):
-		return model.Ptr(model.AutoPortSpeed())
+	case "disable":
+	default:
+		return nil
+	}
+	// The manuals list "100" and "10G".
+	if _, err := strconv.Atoi(speed); err == nil {
+		speed += "M"
 	}
 	return textSpeedSetting(speed + " " + duplex)
 }

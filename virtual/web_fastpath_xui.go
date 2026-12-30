@@ -44,6 +44,7 @@ package virtual
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -316,6 +317,67 @@ func ApplyFastpathMgmtIP(state *State, spec *webui.HTTPModelSpec, form map[strin
 // the name prefix of the row checkboxes and ports the port of each row. A port
 // that is disabled loses its link.
 func ApplyFastpathPortAdmin(state *State, form map[string]string, checkbox string, ports []int) string {
+	return applyFastpathPorts(state, form, checkbox, ports, fastpathPortColumns{})
+}
+
+// fastpathPortColumns are the columns of a port page with the speed and flow control,
+// without their "v_". One that is "" is not on the page.
+type fastpathPortColumns struct {
+	autoneg, speed, duplex string
+	flow, flowOn           string
+	physicalMode           string // the GSM7252PS has the speed and the duplex in one
+}
+
+// apply sets the speed and flow control of a port as in the row prefix of form, and
+// returns the refusal, or "". Which words the switches take, and what they answer to
+// others, was never captured, but for one message in the page of an M4300.
+func (c fastpathPortColumns) apply(sim *PortSim, prefix string, form map[string]string) string {
+	mode, flow := sim.physicalMode(), sim.FlowControl
+	refused := func(what, value string) string {
+		return fmt.Sprintf("Error! Invalid String:Unable to set '%s' with '%s'.", what, value)
+	}
+	if value, sent := form[prefix+"v_"+c.physicalMode]; sent && c.physicalMode != "" {
+		switch strings.TrimSpace(value) {
+		case "Auto", "10G Full":
+			mode = strings.TrimSpace(value)
+		default:
+			if value != xePhysicalMode(sim) {
+				return refused("Physical Mode", value)
+			}
+		}
+	}
+	if speed, sent := form[prefix+"v_"+c.speed]; sent && c.speed != "" {
+		duplex, auto := form[prefix+"v_"+c.duplex], form[prefix+"v_"+c.autoneg] == "Enable"
+		nowSpeed, nowDuplex := managedSpeedSetting(sim)
+		switch {
+		case speed == nowSpeed && duplex == nowDuplex && auto == (speed == "Auto"):
+		case auto && speed == "Auto" && duplex == "Auto":
+			mode = "Auto"
+		case !auto && slices.Contains([]string{"10", "100", "10G"}, speed) && (duplex == "Full" || duplex == "Half"):
+			mode = speed + " " + duplex
+		default:
+			return refused("Speed", speed)
+		}
+	}
+	if value, sent := form[prefix+"v_"+c.flow]; sent && c.flow != "" {
+		if value != c.flowOn && value != "Disable" {
+			return refused("Flow Control", value)
+		}
+		flow = value == c.flowOn
+	}
+	sim.setPhysicalMode(mode)
+	sim.FlowControl = flow
+	return ""
+}
+
+// managedSpeedSetting is speedSetting in the words of the port pages of an M4300 and an
+// S3300. "10G" was captured, and "10" and "100" are from the manuals.
+func managedSpeedSetting(sim *PortSim) (speed, duplex string) {
+	speed, duplex = sim.speedSetting()
+	return strings.TrimSuffix(speed, "M"), duplex
+}
+
+func applyFastpathPorts(state *State, form map[string]string, checkbox string, ports []int, columns fastpathPortColumns) string {
 	if !fastpathIsApply(form) {
 		return ""
 	}
@@ -336,6 +398,9 @@ func ApplyFastpathPortAdmin(state *State, form map[string]string, checkbox strin
 			continue
 		}
 		if p, exists := state.Ports[ports[row0]]; exists {
+			if msg := columns.apply(p, prefix, form); msg != "" {
+				return msg
+			}
 			p.setAdmin(value == "Enable")
 		}
 	}

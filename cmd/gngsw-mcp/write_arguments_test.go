@@ -1,7 +1,9 @@
 package main
 
 import (
+	"context"
 	"fmt"
+	"strings"
 	"testing"
 
 	netgearswitch "github.com/mithro/go-netgear-switch-library"
@@ -68,6 +70,7 @@ func TestWriteTools_ArgumentsReachTheSwitch(t *testing.T) {
 			{"set_port_speed", map[string]any{"port": 3, "rate": "100", "duplex": "half"}, "100 Half"},
 			{"set_port_speed", map[string]any{"port": 3, "rate": "100"}, "100 Full"},
 			{"set_port_speed", map[string]any{"port": 3, "rate": "10", "duplex": "full"}, "10 Full"},
+			{"set_port_speed", map[string]any{"port": 3, "rate": "10g"}, "10G Full"},
 			{"set_port_speed", map[string]any{"port": 3, "rate": "auto"}, "Auto"},
 		}},
 		{"set_flow_control", func(st *virtual.State) string { return fmt.Sprint(st.Ports[3].FlowControl) }, []step{
@@ -163,5 +166,40 @@ func TestWriteTools_ArgumentsReachTheSwitch(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// 2.5G is on the M4300-16X alone, which is assumed.
+func TestSetPortSpeed2500(t *testing.T) {
+	vsw := startVirtualSwitch(t, "m4300-16x")
+	useCommandLineOf(t, vsw, "m4300-16x")
+	session := newTestSession(t, BuildServer(writeEnabledEnv(nil)))
+	res := callTool(t, session, "set_port_speed", map[string]any{"host": vsw.Host, "model": "m4300-16x", "port": 3, "rate": "2.5G"})
+	if got := vsw.State.Ports[3].PhysicalMode; res.IsError || got != "2.5G Full" {
+		t.Errorf("the switch has %q: %s", got, textOf(t, res))
+	}
+}
+
+// The descriptions of the tools say what the request does besides.
+func TestPortSettingToolsSayWhatElseTheyDo(t *testing.T) {
+	session := newTestSession(t, BuildServer(writeEnabledEnv(nil)))
+	tools, err := session.ListTools(context.Background(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := 0
+	for _, tool := range tools.Tools {
+		if tool.Name != "set_port_speed" && tool.Name != "set_flow_control" {
+			continue
+		}
+		seen++
+		for _, want := range []string{"a port with another PoE priority is refused", "A member of a LAG is refused without force"} {
+			if !strings.Contains(tool.Description, want) {
+				t.Errorf("%s does not say %q: %s", tool.Name, want, tool.Description)
+			}
+		}
+	}
+	if seen != 2 {
+		t.Errorf("%d tools found, want 2", seen)
 	}
 }

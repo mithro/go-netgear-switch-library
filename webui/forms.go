@@ -261,6 +261,9 @@ func XuiFormApplyForm(page XuiFormPage, changes map[string]string, button string
 const (
 	emxCtrlModeAuto    = "1"
 	emxCtrlModeDisable = "3"
+
+	emxFlowOff = "1"
+	emxFlowOn  = "4"
 )
 
 // emxDHCPOn/emxDHCPOff mirror Python forms.EMX_DHCP_ON/EMX_DHCP_OFF: the
@@ -302,7 +305,8 @@ func GS110EMXSwitchInfoForm(switchName, dhcpMode, ipAddress, subnetMask, gateway
 // port. Enabling sets the port to auto-negotiation, also if it is on already with a
 // fixed speed. flowControlMode must be the
 // port's current FLOW_CONTROL_MODE from [ParseGS110EMXPortFormFields], or the
-// request changes flow control as well.
+// request changes flow control as well. For a port with a description, add it as
+// PORT_DESCRIPTION, as the page's own script does.
 //
 // The session token is added by [HTTPClient].
 func GS110EMXPortAdminForm(port int, enabled bool, flowControlMode string) map[string]string {

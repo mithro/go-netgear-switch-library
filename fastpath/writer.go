@@ -691,10 +691,39 @@ func (w *Writer) speedConfig(ctx context.Context, port int) (*model.PortSpeed, e
 	return status.SpeedConfig, nil
 }
 
+// portToChange returns port as "show port all" has it before a change of its speed or
+// flow control. Without force it refuses a member of a LAG: the ports of a LAG must be
+// alike, so one that is not can drop out of it.
+func (w *Writer) portToChange(ctx context.Context, port int, force bool) (*model.PortStatus, error) {
+	text, err := w.reader.show(ctx, w.spec.PortStatusCmd, isPortTable)
+	if err != nil {
+		return nil, err
+	}
+	status, err := findPort(text, port)
+	if err != nil {
+		return nil, err
+	}
+	if status == nil {
+		return nil, errCliCommand("switch reports no port %d", port)
+	}
+	if !force && inLAG(text, port) {
+		return nil, fmt.Errorf("port %d is a member of a LAG, and the change may take it out of it. "+
+			"Nothing was changed; pass force=true to do it anyway: %w", port, model.ErrProtectedPort)
+	}
+	return status, nil
+}
+
 // SetPortSpeed forces the speed and duplex of port, or returns it to
 // auto-negotiation, and checks the configured value
 // ([model.PortStatus].SpeedConfig), not the negotiated one. The link goes down
-// briefly. A protected port needs force.
+// briefly, or for good if the other end does not match. A protected port needs
+// force, and so does a member of a LAG.
+//
+// A forced speed that the port plainly has already is not sent again.
+// [model.AutoPortSpeed] is always sent: a port that negotiates from a limited list
+// reads as Auto too, as a GSM7252PS did after "speed auto 1000". So the check
+// afterwards does not show that the list is gone. On an M4300 the bare "speed auto" was
+// never tried, and its manual may want a list of speeds after it.
 //
 // Build speed with [model.AutoPortSpeed] or [model.ForcedPortSpeed]. The zero
 // PortSpeed, and a forced speed without a rate or duplex, are refused with an
@@ -720,9 +749,13 @@ func (w *Writer) SetPortSpeed(ctx context.Context, port int, speed model.PortSpe
 				"advertised rate. Use model.AutoPortSpeed() instead.",
 		)
 	}
-	before, err := w.speedConfig(ctx, port)
+	was, err := w.portToChange(ctx, port, force)
 	if err != nil {
 		return err
+	}
+	before := was.SpeedConfig
+	if !speed.Autonegotiate && before != nil && before.Equal(speed) {
+		return nil
 	}
 	if err := inMode(
 		ctx, w.session,
@@ -765,14 +798,22 @@ func (w *Writer) flowControl(ctx context.Context, port int) (*bool, error) {
 
 // SetFlowControl turns IEEE 802.3x flow control on port on or off, and checks
 // the configured value, which can be read while the link is down. A protected
-// port needs force.
+// port needs force, and so does a member of a LAG. The link may drop for a moment.
+//
+// If the port plainly has this setting already, nothing is sent. On an M4300, on
+// means symmetric: the port sends and obeys pause frames. One that is set to
+// asymmetric, where it only obeys them, counts as on and is left alone.
 func (w *Writer) SetFlowControl(ctx context.Context, port int, enabled bool, force bool) error {
 	if err := w.guard(port, force); err != nil {
 		return err
 	}
-	before, err := w.flowControl(ctx, port)
+	was, err := w.portToChange(ctx, port, force)
 	if err != nil {
 		return err
+	}
+	before := was.FlowControl
+	if before != nil && *before == enabled {
+		return nil
 	}
 	if err := inMode(
 		ctx, w.session,
@@ -848,7 +889,16 @@ func (w *Writer) poeStatus(ctx context.Context, port int) (*model.PoEStatus, err
 // CliWriter._port_status (cli_write.py:596-597, used by SetPortEnabled
 // below). An unknown link status of another port is no error.
 func (w *Writer) portStatus(ctx context.Context, port int) (*model.PortStatus, error) {
-	statuses, odd, err := w.reader.portRows(ctx)
+	text, err := w.reader.show(ctx, w.spec.PortStatusCmd, isPortTable)
+	if err != nil {
+		return nil, err
+	}
+	return findPort(text, port)
+}
+
+// findPort returns port from the output of "show port all", or nil if it is not there.
+func findPort(text string, port int) (*model.PortStatus, error) {
+	statuses, odd, err := parsePortRows(text)
 	if err != nil {
 		return nil, err
 	}

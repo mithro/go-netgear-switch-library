@@ -117,6 +117,13 @@ func (sim *PortSim) physicalMode() string {
 	return sim.PhysicalMode
 }
 
+// setPhysicalMode sets PhysicalMode, but leaves "" for Auto alone.
+func (sim *PortSim) setPhysicalMode(mode string) {
+	if mode != sim.physicalMode() {
+		sim.PhysicalMode = mode
+	}
+}
+
 // speedSetting splits physicalMode, such as "100 Full" or "10G Full", into the speed
 // with its unit and the duplex: "100M" and "Full". Both are "Auto" for a port that
 // negotiates.

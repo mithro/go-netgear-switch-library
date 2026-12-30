@@ -52,6 +52,16 @@ func TestWrites(t *testing.T) {
 				t.Errorf("writeOps has no cases for %s", op.Name)
 				continue
 			}
+			if onlyGoWrites(m, b, op.Name) {
+				t.Run(op.Name+"/only-go", func(t *testing.T) {
+					t.Parallel()
+					w := workers.borrow(t)
+					if got := runPython(t, w, w.useFake(t, "Go", m, b), op.Name, spec.usual(f).args, nil); got.class != unsupported {
+						t.Errorf("Python says %s, not that it has none; if it has this now, change onlyGoWrites", got)
+					}
+				})
+				continue
+			}
 			support := capabilities.For(m, b, op).Support
 			if facadeChoosesTransport[op.Name] && b == model.BackendTelnet && m.HasBackend(model.BackendSSH) {
 				continue // the same call as over SSH

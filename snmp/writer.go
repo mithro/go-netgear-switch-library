@@ -389,7 +389,7 @@ func (w *Writer) SetSyslogEnabled(ctx context.Context, enabled bool, _ bool) err
 // each was answered with inconsistentValue or commitFailed. The same agent does
 // let a row be deleted.
 func (w *Writer) AddSyslogCollector(_ context.Context, _ string, _, _ int, _ bool) error {
-	reason := "the SNMP agent of an M4300-24X refused to create a syslog collector, and nobody has tried it on this model"
+	reason := "the SNMP agent of an M4300-24X refused to create a syslog collector, and we know of nobody who tried it on this model"
 	if w.model.Key == "m4300-24x" {
 		reason = "this SNMP agent refuses to create a syslog collector (measured: createAndGo and createAndWait give inconsistentValue, the values alone commitFailed)"
 	}

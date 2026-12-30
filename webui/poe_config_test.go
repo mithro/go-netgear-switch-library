@@ -20,15 +20,20 @@ import (
 type changeSession struct {
 	webui.Session
 	page, after, reply string
+	poe, poeAfter      string // the GS305EP's PoE page
 	forms              []map[string]string
 	bodies             []string
 }
 
-func (s *changeSession) GetPage(context.Context, string) (string, error) {
-	if len(s.forms)+len(s.bodies) > 0 {
-		return s.after, nil
+func (s *changeSession) GetPage(_ context.Context, path string) (string, error) {
+	page, after := s.page, s.after
+	if s.poe != "" && path == "/PoEPortConfig.cgi" {
+		page, after = s.poe, s.poeAfter
 	}
-	return s.page, nil
+	if len(s.forms)+len(s.bodies) > 0 {
+		return after, nil
+	}
+	return page, nil
 }
 
 func (s *changeSession) PostForm(_ context.Context, _ string, form map[string]string) (string, error) {
