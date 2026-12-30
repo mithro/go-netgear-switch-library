@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -262,13 +263,14 @@ func TestCLI(t *testing.T) {
 				gngsw := func(name string, f *fake) contender[cliResult] {
 					return contender[cliResult]{name, f, func() cliResult {
 						res := runProgram(t, goProgram("gngsw"), "", append(argv[:len(argv):len(argv)], cliSelectorFor(t, f, protected)...))
-						res.Stdout = f.anonymous(res.Stdout)
+						res.Stdout = f.withoutOnlyGo(f.anonymous(res.Stdout), false)
+						res.Stderr = withoutGoWarning(res.Stderr)
 						return res
 					}}
 				}
 				second := contender[cliResult]{"Python", f, func() cliResult {
 					res := runPythonCLI(t, w, "", append(argv[:len(argv):len(argv)], cliSelectorFor(t, f, protected)...))
-					res.Stdout = f.anonymous(res.Stdout)
+					res.Stdout = f.withoutOnlyGo(f.anonymous(res.Stdout), true)
 					return res
 				}}
 				if other != f {
@@ -317,6 +319,27 @@ func TestCLI(t *testing.T) {
 			cliDifferences.checkAllUsed(t)
 		}
 	})
+}
+
+// goWarning is the line that gngsw prints above a write, with --yes too, if this
+// switch and backend make the write do more than its name says. Python's CLI has none.
+var goWarning = regexp.MustCompile(`\AWARNING: (over (ssh|telnet) this puts the port in switchport mode general, [^\n]*|unless the port is on already, this also sets its speed to auto\.)\n`)
+
+func withoutGoWarning(stderr string) string { return goWarning.ReplaceAllString(stderr, "") }
+
+func TestWithoutGoWarning(t *testing.T) {
+	const general = "WARNING: over ssh this puts the port in switchport mode general, which can take it out of its other VLANs.\n"
+	for in, want := range map[string]string{
+		general:                    "",
+		general + "error: no\n":    "error: no\n",
+		general + general:          general,
+		"error: no\n" + general:    "error: no\n" + general,
+		"WARNING: something new\n": "WARNING: something new\n",
+	} {
+		if got := withoutGoWarning(in); got != want {
+			t.Errorf("%q becomes %q, want %q", in, got, want)
+		}
+	}
 }
 
 // TestPythonTakesTelnetForSSH holds the reason given by pythonDialsSSH: asked

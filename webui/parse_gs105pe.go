@@ -47,7 +47,9 @@ var gs105peRowStartRE = regexp.MustCompile(`<tr class="portID"[^>]*>`)
 var gs105peDescribedRE = regexp.MustCompile(`>Port</td>\s*<td[^>]*>Port Description</td>`)
 
 // ParseGS105PEPortStatus parses the gs105pe port status page (status.cgi).
-// SpeedMbps is nil on a port that is down.
+// SpeedMbps is nil on a port that is down. The page does not say the duplex of a
+// link, so FullDuplex is always nil. SpeedConfig is nil for a disabled port, since
+// that is one of the choices for its speed.
 //
 // Firmware V1.6.0.17 has a column with the port's description that V1.6.0.4 does
 // not have. Description is nil where the port or the page has none. The page has no
@@ -98,7 +100,14 @@ func ParseGS105PEPortStatus(html string) ([]model.PortStatus, error) {
 			}
 			speed = &v
 		}
-		status := model.PortStatus{Port: port, Description: description, LinkUp: link == "up", SpeedMbps: speed}
+		status := model.PortStatus{
+			Port:        port,
+			Description: description,
+			LinkUp:      link == "up",
+			SpeedMbps:   speed,
+			FlowControl: textFlowControl(c[5]),
+			SpeedConfig: textSpeedSetting(c[3]),
+		}
 		adminmode.Set(&status, mode)
 		out = append(out, status)
 	}

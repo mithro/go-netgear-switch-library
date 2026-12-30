@@ -507,8 +507,8 @@ func parseVersion(text string, models []*model.SwitchModel) model.DetectedModel 
 // Physical Status cell ("1000 Full" carries speed and duplex together).
 // FlowControl comes from the Flow Mode column, located BY HEADER NAME (see
 // portFlowHeader) -- NOT gated on link_up, unlike the two fields above: a
-// down port still has a configured Flow Mode. It is nil for a word other than
-// Enable and Disable. SpeedConfig comes from
+// down port still has a configured Flow Mode. It is nil for a word that
+// is not known. SpeedConfig comes from
 // Physical Mode (parsePhysicalMode) and is likewise reported whether the
 // port is up or down -- it is a setting, not a negotiation result.
 // Description is ALWAYS nil: "this command carries no ifAlias column"
@@ -561,7 +561,9 @@ func parsePortRows(text string) (out []model.PortStatus, odd map[int]error, err 
 		var flowControl *bool
 		if flowOK && flowCol < len(cells) {
 			switch strings.ToLower(strings.TrimSpace(cells[flowCol])) {
-			case "enable":
+			// Symmetric and Asymmetric are what an M4300's web page offers. What its
+			// command line prints for them was never captured.
+			case "enable", "symmetric", "asymmetric":
 				flowControl = model.Ptr(true)
 			case "disable":
 				flowControl = model.Ptr(false)

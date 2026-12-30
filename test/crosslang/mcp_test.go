@@ -436,7 +436,7 @@ func TestMCPResults(t *testing.T) {
 					res := callMCP(t, server, tool, all)
 					res.split = server == servers.pythonServer
 					for i, text := range res.texts {
-						res.texts[i] = f.anonymous(text)
+						res.texts[i] = f.withoutOnlyGo(f.anonymous(text), res.split)
 					}
 					return res
 				}}

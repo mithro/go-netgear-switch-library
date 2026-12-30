@@ -41,16 +41,6 @@ func m4300Cell(instance, xid, value, field string) string {
 		xid, xid, instance, xid, value, value, field)
 }
 
-// m4300SpeedText mirrors Python web_m4300._speed_text (distinct from
-// xeSpeedText's "N Mbps"/"NG Full " -- this dialect renders "NM Full"/
-// "NG Full", no trailing space).
-func m4300SpeedText(mbps int) string {
-	if mbps >= 1000 && mbps%1000 == 0 {
-		return fmt.Sprintf("%dG Full", mbps/1000)
-	}
-	return fmt.Sprintf("%dM Full", mbps)
-}
-
 func m4300Page(body string) string {
 	return "<html><body><form>\n" + body + "</form></body></html>\n"
 }
@@ -88,11 +78,16 @@ func RenderM4300Ports(state *State, errMsg string) string {
 		cells := m4300Cell(inst, "1_2_1", m4300Iface(port), "baseinterfaceListing_Interfaces")
 		cells += m4300Cell(inst, "1_2_6", enableDisable(sim.Admin), "baseport_AdminMode")
 		cells += m4300Cell(inst, "1_2_10", linkUpDown(sim.Link), "baseport_LinkStatus2")
-		physStatus := ""
-		if sim.Link {
-			physStatus = m4300SpeedText(sim.Speed)
+		speed, duplex := sim.speedSetting()
+		flow := "Disable"
+		if sim.FlowControl {
+			flow = "Symmetric" // the page offers Asymmetric too, but no Enable
 		}
-		cells += m4300Cell(inst, "1_2_9", physStatus, "baseport_PhysicalStatus")
+		cells += m4300Cell(inst, "1_2_8", enableDisable(speed == duplex), "baseport_AutoNegotiation")
+		cells += m4300Cell(inst, "1_2_14", speed, "baseport_PortSpeed")
+		cells += m4300Cell(inst, "1_2_15", duplex, "baseport_PortDuplex")
+		cells += m4300Cell(inst, "1_2_20", flow, "baseport_FlowControlMode")
+		cells += m4300Cell(inst, "1_2_9", xePhysicalStatus(sim), "baseport_PhysicalStatus")
 		cells += m4300Cell(inst, "1_2_13", strconv.Itoa(port), "baseport_ifIndex")
 		body += fastpathRow(inst, cells, m4300PortsCheckbox)
 	}

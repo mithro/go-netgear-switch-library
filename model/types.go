@@ -160,19 +160,23 @@ type PortStatus struct {
 	// FullDuplex is whether the link negotiated full duplex. It is nil on a
 	// port without link and where the backend cannot tell.
 	//
-	// The FASTPATH command line and the GS728TPP's web UI report it. SNMP
-	// reports it only where the agent serves dot3StatsDuplexStatus: the
-	// GS728TPP does, the M4300 does not (measured 2026-08-02).
+	// SNMP reports it only where the agent serves dot3StatsDuplexStatus: the
+	// GS728TPP does, the M4300 does not (measured 2026-08-02). The web pages of the
+	// managed switches name it for some speeds only, NSDP for 10 and 100 Mbit/s
+	// only, and the GS105PE's page never.
 	FullDuplex *bool `json:"full_duplex"`
-	// FlowControl is whether IEEE 802.3x flow control is on. The FASTPATH
-	// command line and the GS728TPP report it, the latter over both SNMP and
-	// HTTP. The GSM7252PS's SNMP agent serves only pause counters, so it is nil
-	// there.
+	// FlowControl is whether the port is set to use IEEE 802.3x flow control. It
+	// is nil on the GSM7252PS's web page, and over SNMP where the switch does not
+	// have the columns for it: a GS728TPP has them, a GSM7252PS does not, and no
+	// other managed model was tried.
 	FlowControl *bool `json:"flow_control"`
+	// FlowControlActive is whether the link uses flow control now, which it does if
+	// both ends agreed. Only the GS728TPP tells. It is nil on a port without link.
+	FlowControlActive *bool `json:"flow_control_active"`
 	// SpeedConfig is the configured speed and duplex, as opposed to what the
-	// link negotiated. The FASTPATH command line and the GS728TPP's web UI
-	// report it. It is nil over SNMP and NSDP, which report only the running
-	// rate.
+	// link negotiated. The command line and the web pages report it. It is nil over
+	// SNMP and NSDP, and for a disabled port on the web pages of the Plus switches,
+	// where that is one of the choices for the speed.
 	SpeedConfig *PortSpeed `json:"speed_config"`
 	// OperStatus is the IF-MIB ifOperStatus value (RFC 2863): 1 up, 2 down, 3
 	// testing, 4 unknown, 5 dormant, 6 notPresent, 7 lowerLayerDown. Only SNMP

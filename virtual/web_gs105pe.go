@@ -99,15 +99,18 @@ func gs105peMembershipReply(state *State, form map[string]string) string {
 	return RenderGS105PEVlanMembership(state, requested)
 }
 
-// gs105peSpeedText converts state speed (Mbps) to status.cgi speed text,
-// the inverse of webui.speedTextToMbps so a state -> page -> reader round
-// trip reproduces the state value exactly. Mirrors Python
-// web_gs105pe._speed_text.
-func gs105peSpeedText(mbps int) string {
-	if mbps >= 1000 && mbps%1000 == 0 {
-		return strconv.Itoa(mbps/1000) + "G"
+// plusSpeedSetting is the speed setting of a port on the pages of the Plus switches,
+// which is also where they show that a port is disabled.
+func plusSpeedSetting(sim *PortSim) string {
+	speed, duplex := sim.speedSetting()
+	switch {
+	case !sim.Admin:
+		return "Disable"
+	case speed == duplex:
+		return speed
+	default:
+		return speed + " " + duplex // "100M Full"
 	}
-	return strconv.Itoa(mbps) + "M"
 }
 
 // RenderGS105PEStatus returns the status.cgi page: link and speed of each port.
@@ -121,11 +124,7 @@ func RenderGS105PEStatus(state *State) string {
 		}
 		speed := "No Speed"
 		if sim.Link {
-			speed = gs105peSpeedText(sim.Speed)
-		}
-		mode := "Auto"
-		if !sim.Admin {
-			mode = "Disable" // the cell that webui.ParseGS105PEPortStatus reads
+			speed = fmt.Sprintf("%dM", sim.Speed) // "1000M" in the capture
 		}
 		fmt.Fprintf(&rows, "<tr class=\"portID\">\n"+
 			"<td class=\"def firstCol def_center\"><input type=\"checkbox\"></td>\n"+
@@ -133,9 +132,9 @@ func RenderGS105PEStatus(state *State) string {
 			"<td class=\"def\" sel=\"text\">%s</td>\n"+
 			"<td class=\"def\" sel=\"text\">%s</td>\n"+
 			"<td class=\"def\" sel=\"text\">%s</td>\n"+
-			"<td class=\"def\" sel=\"text\">Disable</td>\n"+
+			"<td class=\"def\" sel=\"text\">%s</td>\n"+
 			"<td class=\"def\" sel=\"text\">16349</td>\n",
-			port, link, mode, speed)
+			port, link, plusSpeedSetting(sim), speed, enableDisable(sim.FlowControl))
 	}
 	return "<html><body><form method=post action=status.cgi>" +
 		"<table id=\"tbl1\">\n" + rows.String() + "</table></form></body></html>\n"

@@ -313,7 +313,11 @@ others, protected ones too. A protected port needs --force for every change.`,
 // --- port PORT up|down --------------------------------------------------
 
 func newPortCmd(cc *cmdContext) *cobra.Command {
-	cmd := &cobra.Command{Use: "port PORT up|down", Short: "bring a port up or down", Args: cobra.ExactArgs(2)}
+	cmd := &cobra.Command{Use: "port PORT up|down", Short: "bring a port up or down", Args: cobra.ExactArgs(2), Long: `Bring a port up or down.
+
+A GS110EMX has one setting for on or off and for the speed. So bringing up a port
+that is down by its setting also sets its speed to auto. If the port is on already,
+nothing is sent and a fixed speed stays.`}
 	wf := addWriteFlags(cmd)
 	cmd.RunE = func(_ *cobra.Command, args []string) error {
 		port, err := parseIntArg(args[0], "port")
@@ -326,11 +330,21 @@ func newPortCmd(cc *cmdContext) *cobra.Command {
 		}
 		enabled := state == "up"
 		description := fmt.Sprintf("set port %d %s", port, state)
-		return cc.runWrite(wf, description, "", func(ctx context.Context, sw *netgearswitch.Switch) error {
+		warn := func(sw *netgearswitch.Switch) string { return portUpWarning(sw, enabled) }
+		return cc.runWarnedWrite(wf, description, warn, func(ctx context.Context, sw *netgearswitch.Switch) error {
 			return sw.SetPortEnabled(ctx, port, enabled, netgearswitch.Write{Force: wf.force})
 		})
 	}
 	return cmd
+}
+
+// portUpWarning returns "" if turning on a port leaves its speed alone.
+func portUpWarning(sw *netgearswitch.Switch, enabled bool) string {
+	backend, err := sw.ResolveBackend()
+	if !enabled || sw.Model().Key != "gs110emx" || err != nil || backend != model.BackendHTTP {
+		return "" // the write itself reports err
+	}
+	return "WARNING: unless the port is on already, this also sets its speed to auto."
 }
 
 // --- describe PORT DESCRIPTION -----------------------------------------
@@ -781,15 +795,23 @@ in a VLAN. Not recognised, and so not refused: a trunk that carries only its nat
 VLAN, and a member of a LAG.`
 
 // runPortVlanWrite is runWrite for the writes that can put the port in general
-// mode. Where they do, it warns before the question and in a dry run.
+// mode. Where they do, it warns.
 func (cc *cmdContext) runPortVlanWrite(wf *writeFlags, description string, action func(ctx context.Context, sw *netgearswitch.Switch) error) error {
+	warn := func(sw *netgearswitch.Switch) string { return generalModeWarning(sw, wf.force) }
+	return cc.runWarnedWrite(wf, description, warn, action)
+}
+
+// runWarnedWrite is runWrite with a warning that depends on the switch, so the help
+// alone does not tell whether it applies. It is also printed if nothing is asked: in a
+// dry run, and with --yes.
+func (cc *cmdContext) runWarnedWrite(wf *writeFlags, description string, warn func(*netgearswitch.Switch) string, action func(ctx context.Context, sw *netgearswitch.Switch) error) error {
 	sw, err := cc.getSwitch()
 	if err != nil {
 		return cc.libraryError(err)
 	}
 	defer cc.closeSwitch(sw)
-	warning := generalModeWarning(sw, wf.force)
-	if wf.dryRun && warning != "" {
+	warning := warn(sw)
+	if (wf.dryRun || wf.yes) && warning != "" {
 		_, _ = fmt.Fprintln(cc.app.Stderr, warning)
 	}
 	return cc.runWriteWithSwitch(sw, wf, description, warning, action)
