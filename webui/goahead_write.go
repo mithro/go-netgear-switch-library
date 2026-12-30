@@ -263,6 +263,17 @@ func poeAdminBody(portName string, enabled bool) string {
 	return goaheadWriteBody("PoEPSEInterfaceList", "set", entry)
 }
 
+// poePriorityBody changes the priority of a port. It is assumed that the switch
+// leaves adminEnable alone where the entry has none, as it leaves powerPriority
+// alone for poeAdminBody.
+func poePriorityBody(portName, code string) string {
+	return goaheadWriteBody("PoEPSEInterfaceList", "set", goaheadWrapped("Interface", []keyValue{
+		{"interfaceName", portName},
+		{"interfaceType", interfacePhysical},
+		{"powerPriority", code},
+	}))
+}
+
 // vlanCreateBody builds the VLANList body that creates (or renames) one
 // VLAN, mirroring Python goahead.vlan_create_body EXACTLY.
 //

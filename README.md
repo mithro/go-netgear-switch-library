@@ -86,8 +86,9 @@ Early development. What has been checked:
   commit
   [`23af0e1`](https://github.com/mithro/python-netgear-switch-library/commit/23af0e1119b277defd88f52578aaeba4429299f1).
   They differ on purpose in nine places, where this library refuses a write that
-  cannot work or cannot be checked. This library also has `save_config`
-  and `set_service`, which that version of the Python library does not.
+  cannot work or cannot be checked. This library also has `save_config`,
+  `set_poe_config` and `set_service`, which that version of the Python library
+  does not.
 - **Each library against the other's simulated switches.** This runs in CI, over
   the protocols the simulations share. The known differences are listed in
   [docs/cross-language-divergences.md](docs/cross-language-divergences.md) and in
@@ -106,6 +107,9 @@ What has not:
   real switch, and nobody has restarted one to check the result.
 - The PoE configuration and power budget are read as saved pages, command output
   and SNMP walks show them. These reads have not been run on a real switch.
+- Changing the PoE configuration (`set_poe_config`) was never tried on a real switch
+  by anyone we know of. Its requests follow saved pages, Netgear's MIB and another
+  project's code.
 - The M7300-24XF and the XS748T are registered from data sheets.
 - The PoE pages of the GS305EP are known only from another project's captures of a
   real one, of unknown firmware. Nobody has used this library's PoE on a GS305EP.

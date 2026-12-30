@@ -7,9 +7,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
+	"net/http"
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -103,8 +106,38 @@ func TestPoECycleLeavesThePortAsItWas(t *testing.T) {
 				if !strings.Contains(err.Error(), want) {
 					t.Errorf("wasOn=%v, request %d %s: err = %v, want it to say %q", wasOn, n, how, err, want)
 				}
+				between := ""
+				switch {
+				case !wasOn || n == 1:
+				case n < onRequest:
+					between = "it may have been off in between"
+				default: // OFF had been read back
+					between = "it was off in between"
+				}
+				if !strings.Contains(err.Error(), between) || between == "" && strings.Contains(err.Error(), "in between") {
+					t.Errorf("wasOn=%v, request %d %s: err = %v, want %q", wasOn, n, how, err, between)
+				}
 			}
 		}
+	}
+}
+
+// Without a connection for the off request the port was never off.
+func TestPoECycleWhoseOffRequestWasNotSent(t *testing.T) {
+	st := newState(t, "gs728tpp")
+	_, addr := startFace(t, "gs728tpp", st)
+	posts := 0
+	c := webui.NewHTTPClient(addr, "password", webui.HTTPSpecs["gs728tpp"], webui.WithTransport(roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		if r.Method == http.MethodPost {
+			if posts++; posts == 1 {
+				return nil, &net.OpError{Op: "dial", Net: "tcp", Err: syscall.ECONNREFUSED}
+			}
+		}
+		return http.DefaultTransport.RoundTrip(r)
+	})))
+	err := mustNewWriter(t, c, "gs728tpp").CyclePoE(context.Background(), cyclePort, false)
+	if err == nil || !strings.Contains(err.Error(), "this request was not sent") || !strings.Contains(err.Error(), "is on, as before this call") || strings.Contains(err.Error(), "in between") {
+		t.Errorf("err = %v", err)
 	}
 }
 

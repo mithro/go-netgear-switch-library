@@ -99,8 +99,8 @@ var gs305epPoEFields = map[string]string{
 // captured page of a GS305EP does not.
 const gs305epLongerDetect = "longerDetect"
 
-// gs305epLimitByClass is the limit type Class.
-const gs305epLimitByClass = "1"
+// gs305epLimitByUser is the limit type User.
+const gs305epLimitByUser = "2"
 
 func parseGS305EPPoEConfig(html string) ([]gs305epPoEConfig, error) {
 	items, err := gs305epItems("PoEPortConfig.cgi", html, gs305epConfigItem)
@@ -257,8 +257,73 @@ func (r *Reader) getGS305EPPoE(ctx context.Context, statusPage string) ([]model.
 	return statuses, nil
 }
 
-// setGS305EPPoE switches PoE on or off for port. path is PoEPortConfig.cgi.
-func (w *Writer) setGS305EPPoE(ctx context.Context, path string, port int, on bool) error {
+// The codes of the settings. Only 0, 3, 2 and 2 have been seen on a GS305EP, beside
+// their words. The others are those that ntgrrc sends.
+var (
+	gs305epPriorityCodes = map[string]model.PoEPriority{
+		"0": model.PoEPriorityLow, "2": model.PoEPriorityHigh, "3": model.PoEPriorityCritical,
+	}
+	gs305epModeCodes = map[string]model.PoEPowerMode{
+		"0": model.PoEPowerModeDot3AF, "1": model.PoEPowerModeLegacy, "2": model.PoEPowerModePreDot3AT, "3": model.PoEPowerModeDot3AT,
+	}
+	gs305epLimitTypeCodes = map[string]model.PoELimitType{
+		"0": model.PoELimitTypeNone, "1": model.PoELimitTypeClass, gs305epLimitByUser: model.PoELimitTypeUser,
+	}
+	gs305epDetectionCodes = map[string]model.PoEDetectionType{
+		"1": model.PoEDetectionTypeLegacyOnly, "2": model.PoEDetectionTypeDot3AF4Point, "3": model.PoEDetectionTypeDot3AF4PointLegacy,
+	}
+)
+
+// gs305epMaxLimitMw is the highest limit that this library sends. The page does not
+// say how much a port can deliver. ntgrrc takes the limit that the first port shows
+// for the maximum, which is 30.0 W on its saved page.
+const gs305epMaxLimitMw = 30000
+
+// changes puts the settings of c into form, the request that would leave them all
+// as they are.
+func (c gs305epPoEConfig) changes(form map[string]string, config model.PoEConfig) error {
+	before, err := c.status()
+	if err != nil {
+		return err
+	}
+	before.MaxPowerMw = model.Ptr(gs305epMaxLimitMw)
+	if err := poe.CheckLimit(config, before, 100); err != nil {
+		return err
+	}
+	if config.PowerLimitMw != nil {
+		form["POW_LIMT"] = fmt.Sprintf("%d.%d", *config.PowerLimitMw/1000, *config.PowerLimitMw%1000/100)
+	}
+	return errors.Join(
+		putCode(form, "PORT_PRIO", "priority", config.Priority, gs305epPriorityCodes),
+		putCode(form, "POW_MOD", "power mode", config.PowerMode, gs305epModeCodes),
+		putCode(form, "POW_LIMT_TYP", "limit type", config.LimitType, gs305epLimitTypeCodes),
+		putCode(form, "DETEC_TYP", "detection type", config.DetectionType, gs305epDetectionCodes),
+	)
+}
+
+// putCode puts the code of want into form, unless want is nil.
+func putCode[T ~string](form map[string]string, field, setting string, want *T, codes map[string]T) error {
+	if want == nil {
+		return nil
+	}
+	code, err := poe.Code(setting, *want, codes)
+	if err != nil {
+		return err
+	}
+	form[field] = code
+	return nil
+}
+
+// status is what the configuration page alone says of the port.
+func (c gs305epPoEConfig) status() (model.PoEStatus, error) {
+	s := model.PoEStatus{Port: c.item.port, AdminEnabled: c.on}
+	err := c.addTo(&s)
+	return s, err
+}
+
+// changeGS305EPPoE changes the settings of port in config, and switches PoE on or
+// off unless on is nil. path is PoEPortConfig.cgi.
+func (w *Writer) changeGS305EPPoE(ctx context.Context, path string, port int, on *bool, config model.PoEConfig) error {
 	page, err := w.session.GetPage(ctx, path)
 	if err != nil {
 		return err
@@ -270,12 +335,22 @@ func (w *Writer) setGS305EPPoE(ctx context.Context, path string, port int, on bo
 	if err != nil {
 		return err
 	}
-	form, err := PoeApplyForm(port, on, page)
+	change, wantOn := "configuration", before.on
+	if on != nil {
+		change, wantOn = fmt.Sprintf("admin -> %v", *on), *on
+	}
+	form, err := PoeApplyForm(port, wantOn, page)
 	if err != nil {
 		return err
 	}
+	configured := config != (model.PoEConfig{})
+	if configured {
+		if err := before.changes(form, config); err != nil {
+			return err
+		}
+	}
 	what := fmt.Sprintf("PoE port %d", port)
-	err = w.applyGS305EPPoE(ctx, path, form, fmt.Sprintf("%s admin -> %v", what, on))
+	err = w.applyGS305EPPoE(ctx, path, form, what+" "+change)
 	if errors.Is(err, model.ErrHTTPUnexpectedPage) {
 		return fmt.Errorf("%w; %s", err, w.gs305epPoENow(ctx, path, port))
 	}
@@ -293,11 +368,17 @@ func (w *Writer) setGS305EPPoE(ctx context.Context, path string, port int, on bo
 	if err != nil {
 		return errUnverified(what, err)
 	}
-	if after.on != on {
-		return &model.WriteVerificationError{Msg: fmt.Sprintf("%s did not read back as on=%v", what, on), Before: before.on, After: after.on}
+	if after.on != wantOn {
+		return &model.WriteVerificationError{Msg: fmt.Sprintf("%s did not read back as on=%v", what, wantOn), Before: before.on, After: after.on}
+	}
+	if configured {
+		// The words, since most codes were never seen beside theirs.
+		if err := verifyGS305EPPoE(config, before, after); err != nil {
+			return err
+		}
 	}
 	// The request set the others too.
-	if kept["POW_LIMT_TYP"] == gs305epLimitByClass {
+	if kept["POW_LIMT_TYP"] != gs305epLimitByUser {
 		// The switch may then show a limit that follows the device, which PoE off or
 		// on can change. That it does has not been seen.
 		delete(kept, "POW_LIMT")
@@ -305,12 +386,24 @@ func (w *Writer) setGS305EPPoE(ctx context.Context, path string, port int, on bo
 	for _, name := range slices.Sorted(maps.Keys(kept)) {
 		if kept[name] != form[name] {
 			return &model.WriteVerificationError{
-				Msg:    fmt.Sprintf("%s reads back as on=%v, but %s changed as well", what, on, name),
+				Msg:    fmt.Sprintf("%s reads back as on=%v, but %s changed as well", what, wantOn, name),
 				Before: form[name], After: kept[name],
 			}
 		}
 	}
 	return nil
+}
+
+func verifyGS305EPPoE(config model.PoEConfig, before, after gs305epPoEConfig) error {
+	was, err := before.status()
+	if err != nil {
+		return err
+	}
+	is, err := after.status()
+	if err != nil {
+		return errUnverified(fmt.Sprintf("PoE port %d", was.Port), err)
+	}
+	return poe.Verify(config, was, is)
 }
 
 // gs305epPoENow says whether PoE is on for port, for an error message.
@@ -351,7 +444,7 @@ func (w *Writer) resetGS305EPPoE(ctx context.Context, path string, port int) err
 func (w *Writer) applyGS305EPPoE(ctx context.Context, path string, form map[string]string, what string) error {
 	reply, err := w.session.PostForm(ctx, path, form)
 	if err != nil {
-		return err
+		return errWrite(what, err)
 	}
 	if isLoginPage(w.spec, reply) {
 		return errLoginReply(what)

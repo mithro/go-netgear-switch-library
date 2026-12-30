@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -187,31 +188,87 @@ func TestFacadeGetPoEBudgetRefusals(t *testing.T) {
 	}
 }
 
-// changedPages rewrites the pages of a web client from the given read on.
+// Where the default backend cannot change a setting, the error names the one that
+// can, and nothing is tried: there is no switch, and no password.
+func TestFacadeSetPoEConfigNamesTheBackend(t *testing.T) {
+	limit := netgearswitch.PoEConfig{PowerLimitMw: model.Ptr(7000)}
+	priority := netgearswitch.PoEConfig{Priority: model.Ptr(netgearswitch.PoEPriorityHigh)}
+	for _, tc := range []struct {
+		key     string
+		backend *netgearswitch.Backend
+		change  netgearswitch.PoEConfig
+	}{
+		{"gs305ep", nil, priority},
+		{"gs728tpp", nil, priority},
+		{"gsm7252ps", model.Ptr(netgearswitch.BackendSSH), priority},
+		{"gsm7228ps", model.Ptr(netgearswitch.BackendTelnet), limit},
+	} {
+		m, err := netgearswitch.GetModel(tc.key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sw, err := netgearswitch.New(m, "192.0.2.1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		err = sw.SetPoEConfig(context.Background(), 1, tc.change, netgearswitch.Write{Backend: tc.backend})
+		if !errors.Is(err, netgearswitch.ErrUnsupportedCapability) || !strings.Contains(err.Error(), "use the HTTP backend") {
+			t.Errorf("%s: %v", tc.key, err)
+		}
+	}
+	// Force reaches the backend, and without it a protected port stays as it is.
+	vsw := startVirtualSwitch(t, "m4300-16x")
+	protected := writableFacadeFor(t, vsw, "m4300-16x", netgearswitch.WithProtectedPorts(1))
+	if err := protected.SetPoEConfig(context.Background(), 1, priority, netgearswitch.Write{}); !errors.Is(err, netgearswitch.ErrProtectedPort) {
+		t.Errorf("a protected port: %v", err)
+	}
+	if err := protected.SetPoEConfig(context.Background(), 1, priority, netgearswitch.Write{Force: true}); err != nil {
+		t.Errorf("a protected port with force: %v", err)
+	}
+	err := writableFacadeFor(t, vsw, "m4300-16x").SetPoEConfig(context.Background(), 1, limit, netgearswitch.Write{})
+	if !errors.Is(err, netgearswitch.ErrUnsupportedCapability) || !strings.Contains(err.Error(), "use the HTTP backend") {
+		t.Errorf("limit over SNMP: %v", err)
+	}
+}
+
+// changedPages rewrites the pages of a web client from the given read on. change
+// has pairs, as for strings.NewReplacer. In a form it puts the old values back,
+// since the switch of such a page would take what it shows.
 type changedPages struct {
 	webui.Session
 	from, reads int
-	change      *strings.Replacer
+	change      []string
 }
 
 func (s *changedPages) GetPage(ctx context.Context, path string) (string, error) {
 	page, err := s.Session.GetPage(ctx, path)
 	if s.reads++; s.reads >= s.from {
-		page = s.change.Replace(page)
+		page = strings.NewReplacer(s.change...).Replace(page)
 	}
 	return page, err
+}
+
+func (s *changedPages) PostForm(ctx context.Context, path string, form map[string]string) (string, error) {
+	back := slices.Clone(s.change)
+	slices.Reverse(back)
+	sent := map[string]string{}
+	for name, value := range form {
+		value = strings.NewReplacer(back...).Replace(`VALUE="` + value + `"`)
+		sent[name] = strings.TrimSuffix(strings.TrimPrefix(value, `VALUE="`), `"`)
+	}
+	return s.Session.PostForm(ctx, path, sent)
 }
 
 // A setting that GetPoE refuses, on any port, before or after a write, must not
 // stop turning PoE off or on, nor make the result look unverified.
 func TestPoEWebWritesDoNotNeedTheConfiguration(t *testing.T) {
-	for key, change := range map[string]*strings.Replacer{
-		"gs728tpp": strings.NewReplacer("<powerPriority>3<", "<powerPriority>4<",
-			"<powerClassification>1<", "<powerClassification>6<", "<powerLimit>30000<", "<powerLimit>max<"),
-		"gsm7252ps": strings.NewReplacer(`VALUE="Low"`, `VALUE="Urgent"`, `VALUE="Class4"`, `VALUE="Class9"`,
-			`VALUE="15400"`, `VALUE="max"`, "Detection Type", "Detection"),
-		"gsm7228ps": strings.NewReplacer(`VALUE="30000"`, `VALUE="max"`),
-		"m4300-16x": strings.NewReplacer(`VALUE="30.00"`, `VALUE="max"`),
+	for key, change := range map[string][]string{
+		"gs728tpp": {"<powerPriority>3<", "<powerPriority>4<",
+			"<powerClassification>1<", "<powerClassification>6<", "<powerLimit>30000<", "<powerLimit>max<"},
+		"gsm7252ps": {`VALUE="Low"`, `VALUE="Urgent"`, `VALUE="Class4"`, `VALUE="Class9"`,
+			`VALUE="15400"`, `VALUE="max"`, "Detection Type", "Detection"},
+		"gsm7228ps": {`VALUE="30000"`, `VALUE="max"`},
+		"m4300-16x": {`VALUE="30.00"`, `VALUE="max"`},
 	} {
 		for from := 1; from <= 6; from++ {
 			vsw := startVirtualSwitch(t, key)

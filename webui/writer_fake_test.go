@@ -275,7 +275,7 @@ func TestRebootWithoutAConnection(t *testing.T) {
 		return http.DefaultTransport.RoundTrip(r)
 	})))
 	err := mustNewWriter(t, c, "gs105pe").Reboot(context.Background(), true)
-	if !errors.Is(err, model.ErrHTTP) || !strings.Contains(err.Error(), "was not rebooted") || !strings.Contains(err.Error(), "nothing was sent") || strings.Contains(err.Error(), "not known") {
+	if !errors.Is(err, model.ErrHTTP) || !strings.Contains(err.Error(), "was not rebooted") || !strings.Contains(err.Error(), "this request was not sent") || strings.Contains(err.Error(), "not known") {
 		t.Errorf("Reboot = %v", err)
 	}
 }
@@ -284,7 +284,31 @@ func TestRebootWithoutAConnection(t *testing.T) {
 // not sound as if something may have been changed.
 func TestReadingAVLANThatNeedsAPostChangesNothing(t *testing.T) {
 	ctx := context.Background()
-	for _, key := range []string{"gsm7252ps", "m4300-24x", "gs110emx", "gs105pe"} {
+	getVLANs := func(t *testing.T, c *webui.HTTPClient, key string) error {
+		_, err := mustNewReader(t, c, key).GetVLANs(ctx)
+		return err
+	}
+	readOne := func(t *testing.T, c *webui.HTTPClient, key string) error {
+		_, err := mustNewReader(t, c, key).ReadFastpathMembership(ctx, 90)
+		return err
+	}
+	// A write reads the VLAN first.
+	setMembership := func(t *testing.T, c *webui.HTTPClient, key string) error {
+		return mustNewWriter(t, c, key).SetVlanMembership(ctx, 90, 3, model.VlanTagged, false)
+	}
+	for _, tt := range []struct {
+		op, key string
+		call    func(*testing.T, *webui.HTTPClient, string) error
+	}{
+		{"GetVLANs", "gsm7252ps", getVLANs},
+		{"GetVLANs", "m4300-24x", getVLANs},
+		{"GetVLANs", "gs110emx", getVLANs},
+		{"GetVLANs", "gs105pe", getVLANs},
+		{"ReadFastpathMembership", "gsm7252ps", readOne},
+		{"SetVlanMembership", "gs105pe", setMembership},
+		{"SetVlanMembership", "gsm7252ps", setMembership},
+	} {
+		key := tt.key
 		spec := webui.HTTPSpecs[key]
 		login := spec.LoginPostPath
 		if login == "" {
@@ -299,9 +323,9 @@ func TestReadingAVLANThatNeedsAPostChangesNothing(t *testing.T) {
 			}
 			return http.DefaultTransport.RoundTrip(r)
 		})))
-		_, err := mustNewReader(t, c, key).GetVLANs(ctx)
+		err := tt.call(t, c, key)
 		if posts != 1 || !errors.Is(err, model.ErrHTTP) || !strings.Contains(err.Error(), "to read it, which changes nothing") {
-			t.Errorf("%s: %v after %d requests", key, err, posts)
+			t.Errorf("%s, %s: %v after %d requests", key, tt.op, err, posts)
 		}
 	}
 }

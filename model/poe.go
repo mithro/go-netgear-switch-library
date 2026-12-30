@@ -76,6 +76,25 @@ const (
 	PoEDetectionTypeDot3AF2PointLegacy PoEDetectionType = "802.3af 2point and legacy"
 )
 
+// PoEConfig is a change to the PoE configuration of a port. A nil field stays as
+// it is. The words are those of [PoEStatus], in any case; which of them a switch
+// takes depends on the model.
+type PoEConfig struct {
+	// Priority says how long the port keeps its power in a shortage.
+	Priority *PoEPriority
+	// PowerMode is the power-up mode.
+	PowerMode *PoEPowerMode
+	// LimitType says where the port's power limit comes from. With
+	// [PoELimitTypeUser] the limit that the switch has stored counts, if
+	// PowerLimitMw is nil. If that is not a valid one, the change is refused.
+	LimitType *PoELimitType
+	// PowerLimitMw is the power limit, in milliwatts. It counts only with the limit
+	// type [PoELimitTypeUser], so the port must have that type or be given it.
+	PowerLimitMw *int
+	// DetectionType is how the port looks for a powered device.
+	DetectionType *PoEDetectionType
+}
+
 // PoEClass is the IEEE 802.3 class of a powered device.
 type PoEClass string
 

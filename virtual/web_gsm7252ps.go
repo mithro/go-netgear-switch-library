@@ -376,7 +376,7 @@ func ApplyXEPoE(state *State, form map[string]string) string {
 }
 
 // ApplyXEPoEWith is ApplyXEPoE for any managed model. The form either sets
-// whether PoE is enabled or resets ports, by the button it names, and only
+// whether PoE is enabled, with the configuration, or resets ports, by the button it names, and only
 // checked rows change.
 //
 // unitRequired refuses a form without the page's unit field. The GSM7252PS
@@ -423,6 +423,12 @@ func ApplyXEPoEWith(state *State, form map[string]string, checkbox string, unitR
 		}
 		if admin != "Enable" && admin != "Disable" {
 			return fmt.Sprintf("Error! Failed to Set 'Admin <br/> Mode' with '%s'", admin)
+		}
+		if refusal := state.setXEPoEConfig(ports[row0], func(column string) (string, bool) {
+			value, ok := form[prefix+column]
+			return value, ok
+		}); refusal != "" {
+			return refusal
 		}
 		if on := admin == "Enable"; on != sim.Admin {
 			state.ApplyPoeAdmin(ports[row0], on)

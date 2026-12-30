@@ -222,7 +222,15 @@ func (w *Writer) restorePoE(ctx context.Context, port int, before *model.PoEStat
 	status, readErr := w.poeStatus(ctx, port)
 	known := readErr == nil && status != nil
 	if known && status.AdminEnabled == before.AdminEnabled {
-		return addToError(cause, fmt.Sprintf("PoE on port %d is %s, as before this call", port, state))
+		note := fmt.Sprintf("PoE on port %d is %s, as before this call", port, state)
+		switch {
+		case !before.AdminEnabled:
+		case onSet == onNotSent:
+			note += ", but it may have been off in between"
+		default: // poeIsOff: PoE was disabled, or searching without a link
+			note += ", but it was off in between"
+		}
+		return addToError(cause, note)
 	}
 	note := fmt.Sprintf("PoE ON PORT %d WAS LEFT %s", port, wrong)
 	if !known {

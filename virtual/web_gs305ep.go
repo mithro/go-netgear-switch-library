@@ -257,7 +257,9 @@ func setGS305EPPoE(state *State, form map[string]string) bool {
 		state.PoeConfig = map[int]PoeConfigSim{}
 	}
 	state.PoeConfig[port] = c
-	state.ApplyPoeAdmin(port, admin == "1")
+	if on := admin == "1"; on != state.Poe[port].Admin {
+		state.ApplyPoeAdmin(port, on)
+	}
 	return true
 }
 

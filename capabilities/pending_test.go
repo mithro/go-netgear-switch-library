@@ -1,11 +1,12 @@
 package capabilities
 
 // pendingInPython lists the operations that are not in the pinned Python
-// library yet, with the Python pull request that adds each. It is the
+// library yet, with the Python pull request that adds each, if there is one. It is the
 // operation-level twin of test/crosslang/pending.go. An entry fails
 // TestGoMatrixMatchesPinnedPythonMatrix once the fixture contains it, and must
 // then be removed so that its rows are compared.
 var pendingInPython = map[string]string{
-	"save_config": "#35",
-	"set_service": "none: Python deliberately has no service writes",
+	"save_config":    "#35",
+	"set_poe_config": "no pull request yet",
+	"set_service":    "none: Python deliberately has no service writes",
 }

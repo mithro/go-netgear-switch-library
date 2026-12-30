@@ -329,7 +329,9 @@ run against a real switch. Still open:
 - **GS728TPP power limit:** taken as milliwatts because its page accepts 0 to
   30000.
 - **Priority over SNMP:** only code 4 (low) has been seen on the FASTPATH
-  switches.
+  switches. 1 critical, 2 high and 3 medium are from the PoE MIB that Netgear
+  offers for the M4300, see POE-2; RFC 3621 ends at 3, low. The GS728TPP
+  gives 3 for low, so it seems to follow the RFC, but it lists no names over SNMP.
 - **A port with PoE off:** no command output shows one, and over SNMP only a
   GSM7252PS did, with a power row. What the others give for its power is not
   known ("N/A", "-" or no row are possible).
@@ -378,6 +380,69 @@ watts too.
   whether the switch has a longer detection setting, in the page or in a saved
   configuration, and whether the empty `DISCONNECT_TYP` changes it. With the limit
   type Class, see whether the limit shown changes with the device.
+
+## POE-2 (2026-12-31): changing the PoE configuration
+
+`SetPoEConfig` was never tried on a real switch, on any model or backend.
+
+| Where | Settings | What it rests on |
+|---|---|---|
+| GSM7252PS, S3300 and M4300-16X, web | all five | the request that switches PoE on and off, which the Python project measured, with other values in it. The values are the lists of our saved pages and scripts |
+| GS728TPP, web | priority | the page's own list of codes. That a request may leave out the other settings is assumed; the measured one that switches PoE does |
+| GS305EP, web | all five | ntgrrc's requests. 0 (low), 3 (802.3at), 2 (user) and 2 (IEEE 802) are on its saved page beside their words, the other codes only in ntgrrc |
+| GSM7252PS, S3300 and M4300-16X, SNMP | priority | `pethPsePortPowerPriority`, read-write in Netgear's MIB, whose codes are above |
+
+Refused, with the reason in the capability table:
+
+- **The command line.** Netgear's manual has `poe priority`, `poe high-power`, `poe
+  power limit` and `poe detection`, and `show poe port configuration all` to read them
+  back. No answer of the last was ever saved, so a change could not be checked.
+- **SNMP on the GS728TPP.** Its code 2 may be medium or high.
+- **Mode, limit and detection over SNMP.** Netgear's MIB has columns for them in its
+  own subtree (group 15), which nobody has read.
+- **The GS728TPP's power limit.** Its page takes 0 to 30000 without a unit, and the
+  manual says up to 15.4 W.
+- **NSDP** has no PoE at all.
+
+Not known, on any model:
+
+- **Whether a change interrupts the power of the port.** The library neither waits
+  for that nor looks: read `get_poe` some seconds later.
+- **What "Disable" means as the GSM7252PS's power mode.** The pages of the other two
+  show 802.3af for it. The library reads and writes the word as it is, and refuses
+  802.3af there.
+- **Whether a switch changes something besides**, such as the limit when the mode
+  changes. The library compares all that the page shows and reports it as an error.
+- **Whether the switch answers a value out of range** with an error or changes it
+  silently. The library refuses limits below 3000 mW or above the port's own maximum.
+- **The highest limit on the GS305EP.** Its page shows no maximum. ntgrrc takes the
+  limit that the first port has now, which is 30.0 W on its saved page. This library
+  always allows up to 30 W.
+- **The codes 1 to 3 of the priority over SNMP.** Only 4, low, was seen on a switch,
+  on all three models. critical(1), high(2), medium(3) and low(4) are in
+  `power_ethernet.my` (SHA-256 `8ebddfa3…b18463`, dated 24 November 2003 inside) of the
+  archive that Netgear offers for the M4300:
+  `downloads.netgear.com/docs/m4300/enu/230-11706-02/mib_files.zip` (SHA-256
+  `7d7e6e8d…9eef72`, files of 23 July 2018, no firmware version given). An older copy, of
+  22 June 2003 (`kcsinclair/mibs`, `Netgear-MIB`), ends at low(3), as RFC 3621 does.
+  For the GSM7252PS and S3300 the codes are inferred: 4 for low does not fit the older
+  list, and critical and high have the same codes in both. The S3300's web page has all
+  four words, so 3 is medium there. The GSM7252PS's has no medium, and the library
+  refuses it.
+- **Whether an SNMP change without an answer was made.** The client sends the request
+  once more, and then the error says so.
+
+To settle, on a port with a device that may lose power, noting the firmware:
+
+1. FASTPATH: save `poeInterfaceConfiguration.html` before and after each of the five
+   settings is changed in a browser, with the request, and `show poe port configuration
+   all` and a walk of `1.3.6.1.2.1.105.1.1.1.7` and of group 15 of the vendor subtree
+   beside each.
+2. GS728TPP: the PoE page, its request, and the same standard column, before and after
+   the priority is set to each value; the unit of the limit, from its help page.
+3. GS305EP: both PoE pages and each request.
+4. For each change: whether the link of the device drops, and `get_poe` every second
+   for half a minute.
 
 ## WEB-1 (2026-12-30): what the Plus switches' web pages rest on
 

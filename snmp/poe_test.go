@@ -141,16 +141,16 @@ func TestGetPoEReadsPriorityAndClassOfEveryCapture(t *testing.T) {
 	}
 }
 
-func TestGetPoEKeepsAPriorityNoCaptureNames(t *testing.T) {
+func TestGetPoEKeepsAnUnknownPriority(t *testing.T) {
 	m := mustModel(t, "gsm7252ps")
 	tables := captureTables(t, m, "gsm7252ps_poe.txt")
-	tables[PethPsePortPriority][0].Value = int64(2)
+	tables[PethPsePortPriority][0].Value = int64(5)
 	r, _ := poeReader(t, m.Key, tables)
 	poe, err := r.GetPoE(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if *poe[0].Priority != "2" {
+	if *poe[0].Priority != "5" {
 		t.Errorf("priority = %q, want the switch's own number", *poe[0].Priority)
 	}
 }
@@ -229,15 +229,15 @@ func TestOnlyAPortThatIsOffMayLackAPower(t *testing.T) {
 	}
 }
 
-// The codes of RFC 3621, and the only priority that is known on each family. A
-// FASTPATH switch has four levels, so its 3 is not known to be medium.
+// The classes of RFC 3621. The priorities of a FASTPATH switch are those of
+// Netgear's own MIB, and of the GS728TPP only one is known.
 func TestPoECodes(t *testing.T) {
 	for _, tc := range []struct {
 		key, column string
 		want        map[int64]string
 	}{
 		{"gsm7252ps", PethPsePortClass, map[int64]string{1: "0", 2: "1", 3: "2", 4: "3", 5: "4"}},
-		{"gsm7252ps", PethPsePortPriority, map[int64]string{1: "1", 2: "2", 3: "3", 4: "low"}},
+		{"gsm7252ps", PethPsePortPriority, map[int64]string{1: "critical", 2: "high", 3: "medium", 4: "low", 5: "5"}},
 		{"gs728tpp", PethPsePortPriority, map[int64]string{1: "1", 2: "2", 3: "low"}},
 	} {
 		for code, want := range tc.want {

@@ -134,7 +134,7 @@ func TestHTTPSupportVLANWrites(t *testing.T) {
 func TestHTTPSupportXMLAPIWrites(t *testing.T) {
 	m, spec := mustHTTPSpec(t, "gs728tpp")
 	for _, opName := range []string{
-		"set_vlan_membership", "set_port_enabled", "set_poe", "set_pvid",
+		"set_vlan_membership", "set_port_enabled", "set_poe", "set_poe_config", "set_pvid",
 		"create_vlan", "delete_vlan", "cycle_poe", "clear_poe_fault",
 		"set_port_description", "set_hostname", "set_port_speed",
 	} {
