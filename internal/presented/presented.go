@@ -20,6 +20,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"slices"
 	"strings"
@@ -34,6 +35,16 @@ import (
 // Timeout limits each function of this package, connecting included. A context can
 // make it shorter.
 const Timeout = 20 * time.Second
+
+// What is shown of what the other side sends, which chooses its length.
+const (
+	maxText  = 300 // characters of one name or error
+	maxNames = 20
+	maxChain = 10
+)
+
+// minCheckedBits is the size below which crypto/rsa refuses to check a signature.
+const minCheckedBits = 1024
 
 // minBits is the RSA and DSA key size below which a warning is given.
 const minBits = 2048
@@ -58,6 +69,9 @@ func Certificate(ctx context.Context, address string) (model.PresentedCertificat
 		InsecureSkipVerify: true,             //nolint:gosec // showing any certificate is the purpose; nothing is sent
 		MinVersion:         tls.VersionTLS10, //nolint:gosec // old switches have nothing newer
 		CipherSuites:       allCipherSuites(),
+		// Without the large post-quantum key the first message fits in one packet.
+		// Some old servers cannot read one that comes in two.
+		CurvePreferences: []tls.CurveID{tls.X25519, tls.CurveP256, tls.CurveP384, tls.CurveP521},
 		// Called before the server has proved that it has the key, so that the
 		// certificate is known even if that then fails.
 		VerifyConnection: func(state tls.ConnectionState) error {
@@ -72,7 +86,10 @@ func Certificate(ctx context.Context, address string) (model.PresentedCertificat
 		}
 		return model.PresentedCertificate{}, couldNotRead(ctx, what, address,
 			"the port answered, but not in a way this program understands; the switch may offer only SSL 3 or "+
-				"ciphers this program does not have, or the port may not be HTTPS", err)
+				"ciphers this program does not have, or a certificate it cannot read, or the port may not be HTTPS", err)
+	}
+	if err != nil && errors.Is(ctx.Err(), context.Canceled) {
+		return model.PresentedCertificate{}, couldNotRead(ctx, what, address, "", err)
 	}
 	return describeCertificate(address, version, sent, err, time.Now()), nil
 }
@@ -98,7 +115,7 @@ func describeCertificate(address string, version uint16, sent []*x509.Certificat
 		NotBefore:          cert.NotBefore.UTC(),
 		NotAfter:           cert.NotAfter.UTC(),
 		SignatureAlgorithm: cert.SignatureAlgorithm.String(),
-		SHA256:             fingerprint(cert.Raw),
+		SHA256:             Fingerprint(cert.Raw),
 		ChainSHA256:        []string{},
 		KeyProven:          handshake == nil,
 		Warnings:           []string{},
@@ -110,13 +127,21 @@ func describeCertificate(address string, version uint16, sent []*x509.Certificat
 	for _, ip := range cert.IPAddresses {
 		out.Names = append(out.Names, ip.String())
 	}
-	for _, further := range sent[1:] {
-		out.ChainSHA256 = append(out.ChainSHA256, fingerprint(further.Raw))
+	names, chain := len(out.Names), len(sent)-1
+	out.Names = out.Names[:min(names, maxNames)]
+	for _, further := range sent[1:min(len(sent), 1+maxChain)] {
+		out.ChainSHA256 = append(out.ChainSHA256, Fingerprint(further.Raw))
 	}
 
 	warn := func(format string, args ...any) { out.Warnings = append(out.Warnings, fmt.Sprintf(format, args...)) }
 	if handshake != nil {
-		warn("the server did not prove that it has the certificate's private key: %s", printable(handshake.Error()))
+		warn("%s: %s", whyNotProven(handshake, out.KeyType, out.KeyBits), printable(handshake.Error()))
+	}
+	if names > maxNames {
+		warn("the certificate has more names: the first %d are shown, and %d more are not", maxNames, names-maxNames)
+	}
+	if chain > maxChain {
+		warn("the server sent more certificates with it: the first %d are shown, and %d more are not", maxChain, chain-maxChain)
 	}
 	switch {
 	case now.After(cert.NotAfter):
@@ -135,6 +160,22 @@ func describeCertificate(address string, version uint16, sent []*x509.Certificat
 		warn("the switch offered nothing newer than %s, which is no longer secure", out.TLSVersion)
 	}
 	return out
+}
+
+// whyNotProven says why the handshake failed after the certificate was seen. Only the
+// last answer is a reason to suspect the server.
+func whyNotProven(handshake error, keyType string, bits int) string {
+	var timeout net.Error
+	var op *net.OpError
+	switch {
+	case errors.Is(handshake, context.DeadlineExceeded), errors.As(handshake, &timeout) && timeout.Timeout(),
+		errors.Is(handshake, io.EOF), errors.Is(handshake, io.ErrUnexpectedEOF), errors.As(handshake, &op):
+		// An OpError is a broken connection, or an alert with which the server ended it.
+		return "the connection ended before the server could prove that it has the certificate's private key"
+	case keyType == "RSA" && bits < minCheckedBits:
+		return fmt.Sprintf("whether the server has the certificate's private key is not known, since this program does not check RSA keys below %d bits", minCheckedBits)
+	}
+	return "the server did not prove that it has the certificate's private key"
 }
 
 // errSeen ends the SSH handshake once the key is known, before any login.
@@ -172,6 +213,17 @@ func HostKey(ctx context.Context, address string) (model.PresentedHostKey, error
 		},
 	})
 	if key == nil {
+		var negotiation *ssh.AlgorithmNegotiationError
+		if errors.As(err, &negotiation) { // its own text has our long list first
+			return model.PresentedHostKey{}, couldNotRead(ctx, what, address, fmt.Sprintf("the switch has no %s that this program knows, but only %s",
+				printable(negotiation.What), printable(strings.Join(negotiation.RequestedAlgorithms, ", "))), err)
+		}
+		// crypto/rsa has no error value for this. The server's key is known only once
+		// its signature was checked.
+		if err != nil && strings.Contains(err.Error(), "-bit keys are insecure") {
+			return model.PresentedHostKey{}, couldNotRead(ctx, what, address,
+				fmt.Sprintf("the switch has an RSA key below %d bits, and this program does not check keys this small", minCheckedBits), err)
+		}
 		return model.PresentedHostKey{}, couldNotRead(ctx, what, address,
 			"the port answered, but not in a way this program understands; the switch may offer only algorithms "+
 				"this program does not have, or the port may not be SSH", err)
@@ -226,6 +278,12 @@ func dial(ctx context.Context, address string) (net.Conn, error) {
 	return conn, nil
 }
 
+// shownError is an error whose text may come from the other side.
+type shownError struct{ error }
+
+func (e shownError) Error() string { return printable(e.error.Error()) }
+func (e shownError) Unwrap() error { return e.error }
+
 // couldNotRead is the error for a failure. If answered is empty, nothing answered.
 func couldNotRead(ctx context.Context, what, address, answered string, err error) error {
 	var timeout net.Error
@@ -241,7 +299,7 @@ func couldNotRead(ctx context.Context, what, address, answered string, err error
 	if ctx.Err() != nil && !errors.Is(err, ctx.Err()) {
 		err = fmt.Errorf("%w: %w", ctx.Err(), err)
 	}
-	return fmt.Errorf("%s at %s %w: %s: %w", what, address, model.ErrCouldNotRead, why, err)
+	return fmt.Errorf("%s at %s %w: %s: %w", what, address, model.ErrCouldNotRead, why, shownError{err})
 }
 
 func keySize(key any) (kind string, bits int) {
@@ -262,18 +320,22 @@ func weakSize(kind string, bits int) bool {
 	return (kind == "RSA" || kind == "DSA") && bits < minBits
 }
 
-// fingerprint is the SHA-256 in upper case, with a colon after each byte.
-func fingerprint(der []byte) string {
+// Fingerprint is the SHA-256 in upper case, with a colon after each byte.
+func Fingerprint(der []byte) string {
 	return strings.ReplaceAll(fmt.Sprintf("% X", sha256.Sum256(der)), " ", ":")
 }
 
-// printable replaces what could disturb a terminal: the text comes from whoever
-// answered.
+// printable replaces what could disturb a terminal, and cuts the text at maxText
+// characters: it comes from whoever answered.
 func printable(text string) string {
-	return strings.Map(func(r rune) rune {
+	text = strings.Map(func(r rune) rune {
 		if unicode.IsPrint(r) && r != unicode.ReplacementChar {
 			return r
 		}
 		return '?'
 	}, text)
+	if runes := []rune(text); len(runes) > maxText {
+		return string(runes[:maxText]) + "..."
+	}
+	return text
 }

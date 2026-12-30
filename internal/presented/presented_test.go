@@ -1,7 +1,9 @@
 package presented
 
 import (
+	"bytes"
 	"context"
+	"crypto"
 	"crypto/dsa" //nolint:staticcheck // old switches have DSA host keys
 	"crypto/ecdsa"
 	"crypto/elliptic"
@@ -11,8 +13,10 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/binary"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"io"
 	"math/big"
 	"net"
@@ -189,6 +193,199 @@ func TestCertificateWithoutItsKey(t *testing.T) {
 	}
 }
 
+// cutOff passes on what the server says up to the message after the certificate, and
+// then calls then. TLS 1.2 sends all of these in the clear. Go looks at a certificate
+// only when the next message is there, so one that comes alone could not be read.
+type cutOff struct {
+	net.Conn
+	certificate []byte
+	then        func()
+}
+
+func (c cutOff) Write(data []byte) (int, error) {
+	at := bytes.Index(data, c.certificate)
+	if at < 0 {
+		return c.Conn.Write(data)
+	}
+	for start, after := 0, 0; after < 2; {
+		end := start + 5 + int(data[start+3])<<8 + int(data[start+4])
+		if _, err := c.Conn.Write(data[start:end]); err != nil {
+			return 0, err
+		}
+		if start = end; end > at {
+			after++
+		}
+	}
+	c.then()
+	return 0, io.ErrClosedPipe
+}
+
+// The certificate is known, but the connection ends before the proof.
+func TestCertificateWhenTheConnectionEndsAfterIt(t *testing.T) {
+	cert := newCertificate(t, 2048, nil)
+	server := func(then func(net.Conn)) string {
+		return listen(t, func(conn net.Conn) {
+			_ = tls.Server(cutOff{conn, cert.Certificate[0], func() { then(conn) }}, &tls.Config{
+				Certificates: []tls.Certificate{cert}, MaxVersion: tls.VersionTLS12,
+			}).Handshake()
+		})
+	}
+	stall := func(conn net.Conn) { _, _ = io.Copy(io.Discard, conn) }
+	const ended = "the connection ended before the server could prove"
+
+	for name, address := range map[string]string{"stalls": server(stall), "hangs up": server(func(conn net.Conn) { _ = conn.Close() })} {
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		got, err := Certificate(ctx, address)
+		cancel()
+		if err != nil || got.KeyProven || got.SHA256 != Fingerprint(cert.Certificate[0]) || len(got.Warnings) != 1 || !strings.Contains(got.Warnings[0], ended) {
+			t.Errorf("%s: %+v, %v; want the certificate and %q", name, got, err, ended)
+		}
+	}
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	address := server(func(conn net.Conn) {
+		time.AfterFunc(200*time.Millisecond, cancel)
+		stall(conn)
+	})
+	if got, err := Certificate(ctx, address); !errors.Is(err, context.Canceled) || !errors.Is(err, model.ErrCouldNotRead) || got.SHA256 != "" {
+		t.Errorf("cancelled: %+v, %v; want an error", got, err)
+	}
+}
+
+// A server that insists on a certificate from the client ends the handshake.
+func TestCertificateOfAServerThatWantsOne(t *testing.T) {
+	address, _ := tlsServer(t, &tls.Config{
+		Certificates: []tls.Certificate{newCertificate(t, 2048, nil)}, MaxVersion: tls.VersionTLS12, ClientAuth: tls.RequireAnyClientCert,
+	})
+	got, err := Certificate(t.Context(), address)
+	if err != nil || got.KeyProven || len(got.Warnings) != 1 || !strings.Contains(got.Warnings[0], "the connection ended before") {
+		t.Errorf("%+v, %v", got, err)
+	}
+}
+
+// smallKey is an RSA key that crypto/rsa refuses to use. Its signatures are junk.
+type smallKey struct{ rsa.PublicKey }
+
+func (k smallKey) Public() crypto.PublicKey { return &k.PublicKey }
+
+func (k smallKey) Sign(io.Reader, []byte, crypto.SignerOpts) ([]byte, error) {
+	return make([]byte, k.Size()), nil
+}
+
+func newSmallKey() smallKey {
+	n := new(big.Int).Lsh(big.NewInt(1), 767)
+	return smallKey{rsa.PublicKey{N: n.Add(n, big.NewInt(1)), E: 65537}}
+}
+
+// signed returns a certificate for key that signer signed, and signer's own.
+func signed(t *testing.T, key crypto.PublicKey) [][]byte {
+	t.Helper()
+	signer := newCertificate(t, 2048, func(c *x509.Certificate) {
+		c.Subject.CommonName, c.IsCA, c.BasicConstraintsValid = "ca.example", true, true
+	})
+	parent, err := x509.ParseCertificate(signer.Certificate[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	der, err := x509.CreateCertificate(rand.Reader, &x509.Certificate{
+		SerialNumber: big.NewInt(2), Subject: pkix.Name{CommonName: "switch.example"}, NotBefore: parent.NotBefore, NotAfter: parent.NotAfter,
+	}, parent, key, signer.PrivateKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return [][]byte{der, signer.Certificate[0]}
+}
+
+func TestKeysTooSmallToCheck(t *testing.T) {
+	key := newSmallKey()
+	address, _ := tlsServer(t, &tls.Config{Certificates: []tls.Certificate{{Certificate: signed(t, key.Public()), PrivateKey: key}}, MaxVersion: tls.VersionTLS12})
+	got, err := Certificate(t.Context(), address)
+	if err != nil || got.KeyProven || got.KeyBits != 768 || !strings.Contains(got.Warnings[0], "does not check RSA keys below 1024 bits") {
+		t.Errorf("HTTPS: %+v, %v", got, err)
+	}
+	address, _ = sshServer(t, &ssh.ServerConfig{}, key)
+	if got, err := HostKey(t.Context(), address); !errors.Is(err, model.ErrCouldNotRead) || !strings.Contains(err.Error(), "does not check keys this small") || strings.Contains(err.Error(), "may offer") {
+		t.Errorf("SSH: %+v, %v", got, err)
+	}
+}
+
+func TestCertificateSignedByAnother(t *testing.T) {
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	chain := signed(t, key.Public())
+	address, _ := tlsServer(t, &tls.Config{Certificates: []tls.Certificate{{Certificate: chain, PrivateKey: key}}}) //nolint:gosec // a test server
+	got, err := Certificate(t.Context(), address)
+	if err != nil || got.Subject != "CN=switch.example" || got.Issuer != "CN=ca.example" || got.SelfSigned || !got.KeyProven ||
+		got.SHA256 != Fingerprint(chain[0]) || !slices.Equal(got.ChainSHA256, []string{Fingerprint(chain[1])}) {
+		t.Errorf("%+v, %v", got, err)
+	}
+}
+
+// Whoever answers chooses how much there is to show.
+func TestLongAnswersAreCut(t *testing.T) {
+	cert := newCertificate(t, 2048, func(c *x509.Certificate) {
+		c.Subject.CommonName = strings.Repeat("n", 1000)
+		for i := range 30 {
+			c.DNSNames = append(c.DNSNames, fmt.Sprintf("n%d.example", i))
+		}
+	})
+	for range 14 {
+		cert.Certificate = append(cert.Certificate, cert.Certificate[0])
+	}
+	address, _ := tlsServer(t, &tls.Config{Certificates: []tls.Certificate{cert}}) //nolint:gosec // a test server
+	got, err := Certificate(t.Context(), address)
+	if err != nil || len(got.Names) != 20 || len(got.ChainSHA256) != 10 || len(got.Subject) > 310 {
+		t.Errorf("%d names, %d more certificates, %d characters, %v", len(got.Names), len(got.ChainSHA256), len(got.Subject), err)
+	}
+	if text := strings.Join(got.Warnings, "\n"); !strings.Contains(text, "and 12 more") || !strings.Contains(text, "and 4 more") {
+		t.Errorf("warnings: %s", text)
+	}
+}
+
+// An SSH server's list of algorithms ends up in the error.
+func TestHostileSSHServerCannotWriteToTheTerminal(t *testing.T) {
+	list := func(text string) []byte {
+		return append(binary.BigEndian.AppendUint32(nil, uint32(len(text))), text...)
+	} //nolint:gosec // short
+	address := listen(t, func(conn net.Conn) {
+		body := append([]byte{20}, make([]byte, 16)...)
+		for range 10 {
+			body = append(body, list("\x1b[2Jevil\r\n"+strings.Repeat("x", 2000))...)
+		}
+		body = append(body, 0, 0, 0, 0, 0)
+		padding := 16 - (len(body)+5)%8
+		packet := binary.BigEndian.AppendUint32(nil, uint32(len(body)+1+padding)) //nolint:gosec // short
+		packet = append(append(append(packet, byte(padding)), body...), make([]byte, padding)...)
+		_, _ = conn.Write(append([]byte("SSH-2.0-x\r\n"), packet...))
+		_, _ = io.Copy(io.Discard, conn)
+	})
+	_, err := HostKey(t.Context(), address)
+	if !errors.Is(err, model.ErrCouldNotRead) || !strings.Contains(err.Error(), "?[2Jevil") || strings.ContainsAny(err.Error(), "\x1b\r\n") || len(err.Error()) > 900 {
+		t.Errorf("%d characters: %q", len(err.Error()), err)
+	}
+	var negotiation *ssh.AlgorithmNegotiationError
+	if !errors.As(err, &negotiation) {
+		t.Errorf("%T is not wrapped", negotiation)
+	}
+}
+
+// Some old servers cannot read a first message that comes in two packets.
+func TestFirstMessageFitsInOnePacket(t *testing.T) {
+	size := make(chan int, 1)
+	address := listen(t, func(conn net.Conn) {
+		header := make([]byte, 5)
+		_, _ = io.ReadFull(conn, header)
+		size <- 5 + int(header[3])<<8 + int(header[4])
+	})
+	_, _ = Certificate(t.Context(), address)
+	if got := <-size; got < 100 || got > 1200 {
+		t.Errorf("the first message has %d bytes, want at most 1200", got)
+	}
+}
+
 // An address that nothing listens on.
 func closedPort(t *testing.T) string {
 	t.Helper()
@@ -214,15 +411,19 @@ func TestWhatCannotBeReadIsNotCalledMissing(t *testing.T) {
 	// A ServerHello of SSL 3: a record of type 22 with version 3.0, holding a
 	// message of type 2 with 38 bytes: version, random, no session, RC4-SHA, null.
 	ssl3 := "\x16\x03\x00\x00\x2a\x02\x00\x00\x26\x03\x00" + strings.Repeat("r", 32) + "\x00\x00\x05\x00"
+	junk := tls.Certificate{Certificate: [][]byte{[]byte("junk")}, PrivateKey: newCertificate(t, 2048, nil).PrivateKey}
 	for name, tt := range map[string]struct {
 		address string
 		says    string
 	}{
-		"refused":           {closedPort(t), "no connection to that port"},
-		"silent":            {listen(t, silent), "the time ran out"},
-		"hangs up":          {listen(t, func(net.Conn) {}), "the port answered"},
-		"plain HTTP":        {listen(t, answer("HTTP/1.1 400 Bad Request\r\n\r\n")), "the port answered"},
-		"SSL 3":             {listen(t, answer(ssl3)), "SSL 3"},
+		"refused":    {closedPort(t), "no connection to that port"},
+		"silent":     {listen(t, silent), "the time ran out"},
+		"hangs up":   {listen(t, func(net.Conn) {}), "the port answered"},
+		"plain HTTP": {listen(t, answer("HTTP/1.1 400 Bad Request\r\n\r\n")), "the port answered"},
+		"SSL 3":      {listen(t, answer(ssl3)), "SSL 3"},
+		"bad certificate": {listen(t, func(conn net.Conn) {
+			_ = tls.Server(conn, &tls.Config{Certificates: []tls.Certificate{junk}, MaxVersion: tls.VersionTLS12}).Handshake() //nolint:gosec // a test server
+		}), "a certificate it cannot read"},
 		"no common version": {listen(t, answer("\x15\x03\x00\x00\x02\x02\x46")), "SSL 3"},
 	} {
 		for what, read := range map[string]func(context.Context, string) error{

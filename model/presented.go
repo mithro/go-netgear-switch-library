@@ -18,7 +18,8 @@ type PresentedCertificate struct {
 	// SelfSigned is true if Issuer and Subject are the same. The signature is not
 	// checked.
 	SelfSigned bool `json:"self_signed"`
-	// Names are the host names and IP addresses it is valid for.
+	// Names are the host names and IP addresses it is valid for, 20 at most. A
+	// warning says how many more there are.
 	Names []string `json:"names"`
 	// NotBefore is when it starts being valid, in UTC.
 	NotBefore time.Time `json:"not_before"`
@@ -32,10 +33,13 @@ type PresentedCertificate struct {
 	SignatureAlgorithm string `json:"signature_algorithm"`
 	// SHA256 is the fingerprint, as "openssl x509 -fingerprint -sha256" prints it.
 	SHA256 string `json:"sha256"`
-	// ChainSHA256 are the fingerprints of the further certificates sent with it.
+	// ChainSHA256 are the fingerprints of the further certificates sent with it, 10 at
+	// most. A warning says how many more there are.
 	ChainSHA256 []string `json:"chain_sha256"`
 	// KeyProven is true if the switch also proved that it has the certificate's
-	// private key. If it is false, the first of Warnings says why.
+	// private key. If it is false, the first of Warnings says why. It is also false
+	// if the connection ended too early, if the key is too small to be checked, or
+	// with TLS 1.2 or older if the server insists on a certificate from the client.
 	KeyProven bool `json:"key_proven"`
 	// Warnings are sentences for a person about what is weak or wrong.
 	Warnings []string `json:"warnings"`
