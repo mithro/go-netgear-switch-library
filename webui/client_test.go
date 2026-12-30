@@ -14,6 +14,7 @@ package webui_test
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io"
@@ -1504,5 +1505,38 @@ func TestCloseReportsAFailedLogout(t *testing.T) {
 	}
 	if err := client.Close(); err != nil || logouts != 1 {
 		t.Errorf("second Close() = %v after %d logouts, want nil and no second logout", err, logouts)
+	}
+}
+
+// A pin replaces no other check, and one that could never be checked stops every call.
+func TestWithCertificateSHA256(t *testing.T) {
+	requests := 0
+	server := httptest.NewTLSServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { requests++ }))
+	defer server.Close()
+	right := fmt.Sprintf("%x", sha256.Sum256(server.Certificate().Raw))
+	secure, plain := webui.HTTPSpecs["m4300-16x"], webui.HTTPSpecs["gs305ep"]
+	get := func(spec *webui.HTTPModelSpec, opts ...webui.ClientOption) error {
+		requests = 0
+		_, err := webui.NewHTTPClient(trimScheme(server.URL), "secret", spec, opts...).GetPage(t.Context(), "/x")
+		return err
+	}
+	if err := get(secure, webui.WithCertificateSHA256(right), webui.WithVerifyTLS(true)); err == nil || errors.Is(err, model.ErrIdentityMismatch) || requests != 0 {
+		t.Errorf("pinned but not trusted: %v, %d requests", err, requests)
+	}
+	if _ = get(secure, webui.WithCertificateSHA256(right)); requests == 0 {
+		t.Error("pinned: no request came")
+	}
+	if err := get(secure, webui.WithCertificateSHA256(strings.Repeat("0", 64))); !errors.Is(err, model.ErrIdentityMismatch) || requests != 0 {
+		t.Errorf("another one: %v, %d requests", err, requests)
+	}
+	for name, err := range map[string]error{
+		"plain HTTP":      get(plain, webui.WithCertificateSHA256(right)),
+		"other transport": get(secure, webui.WithCertificateSHA256(right), webui.WithTransport(http.DefaultTransport)),
+		"none":            get(secure, webui.WithCertificateSHA256()),
+		"not one":         get(secure, webui.WithCertificateSHA256("x")),
+	} {
+		if !errors.Is(err, model.ErrConfig) || requests != 0 {
+			t.Errorf("%s: %v, want ErrConfig", name, err)
+		}
 	}
 }

@@ -20,6 +20,7 @@ import (
 
 	"github.com/mithro/go-netgear-switch-library/capabilities"
 	"github.com/mithro/go-netgear-switch-library/fastpath"
+	"github.com/mithro/go-netgear-switch-library/internal/pin"
 	"github.com/mithro/go-netgear-switch-library/model"
 	"github.com/mithro/go-netgear-switch-library/nsdp"
 	"github.com/mithro/go-netgear-switch-library/snmp"
@@ -199,6 +200,11 @@ type Switch struct {
 	// httpsPort is where GetHTTPSCertificate connects; nil means the model's own.
 	httpsPort *int
 
+	// sshHostKeys and httpsCertificates are the fingerprints to accept, nil meaning
+	// that anything is. New reads them into the lists.
+	sshHostKeys, httpsCertificates       *[]string
+	sshHostKeyList, httpsCertificateList *pin.List
+
 	// cliSessionMu guards cliSessionCache below.
 	cliSessionMu sync.Mutex
 	// cliSessionCache holds the lazily-built DEFAULT fastpath.Session per
@@ -365,6 +371,44 @@ func WithHTTPSPort(port int) SwitchOption {
 	return func(sw *Switch) { p := port; sw.httpsPort = &p }
 }
 
+// WithSSHHostKey makes SSH accept only a switch that presents one of the host keys
+// with these SHA-256 fingerprints, as [Switch.GetSSHHostKey] and "ssh-keygen -l" show
+// them. Give two while the key is being changed. Without this option any key is
+// accepted, and so is any machine that answers in place of the switch: it gets the
+// password.
+//
+// Another key gives an error wrapping [ErrIdentityMismatch] before the user name or
+// password is sent. No other way to reach the switch is tried instead.
+//
+// It protects SSH only. The password still goes out unprotected if telnet or the web UI
+// is used. The library allows that without a warning.
+//
+// [New] returns an error wrapping [ErrConfig] if there is no fingerprint or one cannot
+// be read, if the model has no SSH, or together with [WithCLIClient].
+func WithSSHHostKey(fingerprints ...string) SwitchOption {
+	return func(sw *Switch) { sw.sshHostKeys = &fingerprints }
+}
+
+// WithHTTPSCertificate makes the web UI accept only a switch that presents one of the
+// certificates with these SHA-256 fingerprints, as [Switch.GetHTTPSCertificate] shows
+// them. It is for the M4300-16X, the only model whose web UI is used over HTTPS. Give two
+// while the certificate is being changed: [Switch.UploadCertificateSCP] refuses to
+// install one that is not in the list.
+//
+// Another certificate gives an error wrapping [ErrIdentityMismatch] before anything is
+// requested. No other way to reach the switch is tried instead. Without this option any
+// certificate is accepted.
+//
+// It protects the web UI only. The password still goes out unprotected if telnet is
+// used, or SSH without [WithSSHHostKey]. The library allows that without a warning.
+//
+// [New] returns an error wrapping [ErrConfig] if there is no fingerprint or one cannot
+// be read, if the web UI of the model is not used over HTTPS, or together with
+// [WithHTTPClient].
+func WithHTTPSCertificate(fingerprints ...string) SwitchOption {
+	return func(sw *Switch) { sw.httpsCertificates = &fingerprints }
+}
+
 // WithTelnetPort sets the TCP port for telnet. The default depends on the
 // model: 60000 on the S3300, 23 elsewhere.
 func WithTelnetPort(port int) SwitchOption {
@@ -420,7 +464,8 @@ func sortedUniquePorts(ports []int) []int {
 //
 // A nil m, or a host that contains "@", returns an error wrapping [ErrConfig].
 // An "@" usually means that a user name or password was put in front of the
-// host. The error does not show it.
+// host. The error does not show it. A pin that cannot be used is an error too, see
+// [WithSSHHostKey] and [WithHTTPSCertificate].
 func New(m *model.SwitchModel, host string, opts ...SwitchOption) (*Switch, error) {
 	if m == nil {
 		return nil, fmt.Errorf("netgearswitch.New: model must not be nil: %w", model.ErrConfig)
@@ -449,6 +494,9 @@ func New(m *model.SwitchModel, host string, opts ...SwitchOption) (*Switch, erro
 	if sw.cliPassword == nil {
 		sw.cliPassword = sw.httpPassword
 	}
+	if err := sw.readPins(); err != nil {
+		return nil, err
+	}
 	return sw, nil
 }
 
@@ -461,12 +509,14 @@ func New(m *model.SwitchModel, host string, opts ...SwitchOption) (*Switch, erro
 //     [WithNSDPPasswordResolver]
 //   - NSDP interface: [WithNSDPInterface]
 //   - protected ports: [WithProtectedPorts]
+//   - pinned SSH host keys: [WithSSHHostKey]
+//   - pinned HTTPS certificates: [WithHTTPSCertificate]
 //
 // opts are applied afterwards and can replace any of these. SSH and telnet use
 // the web UI password too, unless opts has [WithCLIPassword]. The errors are
 // those of [New].
 func FromConfig(cfg SwitchConfig, opts ...SwitchOption) (*Switch, error) {
-	configOpts := make([]SwitchOption, 0, 7+len(opts))
+	configOpts := make([]SwitchOption, 0, 9+len(opts))
 
 	if cfg.SNMPCommunity != nil {
 		configOpts = append(configOpts, WithSNMPCommunity(*cfg.SNMPCommunity))
@@ -489,6 +539,12 @@ func FromConfig(cfg SwitchConfig, opts ...SwitchOption) (*Switch, error) {
 		return cfg.HTTPPassword(os.LookupEnv, nil)
 	}))
 	configOpts = append(configOpts, WithProtectedPorts(cfg.ProtectedPorts...))
+	if cfg.SSHHostKeySHA256 != nil {
+		configOpts = append(configOpts, WithSSHHostKey(cfg.SSHHostKeySHA256...))
+	}
+	if cfg.HTTPSCertificateSHA256 != nil {
+		configOpts = append(configOpts, WithHTTPSCertificate(cfg.HTTPSCertificateSHA256...))
+	}
 	configOpts = append(configOpts, opts...)
 
 	return New(cfg.Model, cfg.Host, configOpts...)

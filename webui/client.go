@@ -65,6 +65,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/mithro/go-netgear-switch-library/internal/pin"
 	"github.com/mithro/go-netgear-switch-library/model"
 )
 
@@ -88,6 +89,7 @@ type ClientOption func(*clientConfig)
 
 type clientConfig struct {
 	verifyTLS bool
+	pinned    *[]string
 	transport http.RoundTripper
 	now       func() time.Time
 }
@@ -98,6 +100,19 @@ type clientConfig struct {
 // a model reached over plain HTTP, or together with [WithTransport].
 func WithVerifyTLS(verify bool) ClientOption {
 	return func(c *clientConfig) { c.verifyTLS = verify }
+}
+
+// WithCertificateSHA256 makes the client accept only a switch that presents one of the
+// certificates with these fingerprints: 64 hexadecimal digits each, with or without
+// colons. Only the switch's own certificate is compared, not those sent with it.
+// Another one gives an error wrapping [model.ErrIdentityMismatch], and the switch gets
+// no request. Every other check stays as it is, that of [WithVerifyTLS] too.
+//
+// If it could never be checked, because the model uses plain HTTP or [WithTransport] is
+// given too, every call fails with an error wrapping [model.ErrConfig]. So it does if a
+// fingerprint cannot be read, or none is given.
+func WithCertificateSHA256(fingerprints ...string) ClientOption {
+	return func(c *clientConfig) { c.pinned = &fingerprints }
 }
 
 // WithTransport replaces the transport that sends the requests, for example to
@@ -144,7 +159,7 @@ type HTTPClient struct {
 	spec     *HTTPModelSpec
 	password string
 	baseURL  string // "<scheme>://<host>", no trailing slash
-	hostErr  error  // the host cannot be used; every call reports it
+	unusable error  // the host or a pin cannot be used; every call reports it
 
 	// refererHeader/originHeader are "" unless spec.NeedsReferer -- computed
 	// once at construction and sent on EVERY request (dossier §6.6): Go's
@@ -198,14 +213,21 @@ func NewHTTPClient(host, password string, spec *HTTPModelSpec, opts ...ClientOpt
 		scheme = "https"
 	}
 
+	unusable := checkWebHost(host)
+	tlsConfig := &tls.Config{
+		InsecureSkipVerify: !cfg.verifyTLS, //nolint:gosec // switch web UIs use self-signed certs; matches Python's verify=False default.
+	}
+	if cfg.pinned != nil {
+		want, err := pinnedCertificates(*cfg.pinned, spec, cfg.transport)
+		if unusable == nil {
+			unusable = err
+		}
+		tlsConfig.VerifyConnection = pinnedCertificate(host, want)
+	}
+
 	transport := cfg.transport
 	if transport == nil {
-		transport = &http.Transport{
-			DisableKeepAlives: true,
-			TLSClientConfig: &tls.Config{
-				InsecureSkipVerify: !cfg.verifyTLS, //nolint:gosec // switch web UIs use self-signed certs; matches Python's verify=False default.
-			},
-		}
+		transport = &http.Transport{DisableKeepAlives: true, TLSClientConfig: tlsConfig}
 	}
 
 	// nil PublicSuffixList: this jar is scoped to exactly one host for
@@ -223,7 +245,7 @@ func NewHTTPClient(host, password string, spec *HTTPModelSpec, opts ...ClientOpt
 		spec:          spec,
 		password:      password,
 		baseURL:       scheme + "://" + host,
-		hostErr:       checkWebHost(host),
+		unusable:      unusable,
 		refererHeader: referer,
 		originHeader:  origin,
 		loginGate:     make(chan struct{}, 1),
@@ -242,6 +264,29 @@ func (c *HTTPClient) String() string { return "webui.HTTPClient for " + c.spec.M
 
 // GoString is String.
 func (c *HTTPClient) GoString() string { return c.String() }
+
+func pinnedCertificates(fingerprints []string, spec *HTTPModelSpec, given http.RoundTripper) (*pin.List, error) {
+	switch {
+	case !spec.Secure:
+		return nil, fmt.Errorf("%s: a certificate is pinned, but the web UI of this model is used over plain HTTP, where it could never be checked: %w", spec.ModelKey, model.ErrConfig)
+	case given != nil:
+		return nil, fmt.Errorf("%s: a certificate is pinned, but it could never be checked with the transport given to WithTransport: %w", spec.ModelKey, model.ErrConfig)
+	}
+	return pin.Certificates(fingerprints)
+}
+
+// pinnedCertificate accepts the certificates in want. crypto/tls calls it before the
+// server has proved that it has the key. The handshake then goes on to check that, and
+// net/http sends nothing until it is complete.
+func pinnedCertificate(host string, want *pin.List) func(tls.ConnectionState) error {
+	return func(state tls.ConnectionState) error {
+		cert := state.PeerCertificates[0].Raw // crypto/tls refuses a server that sends none
+		if want.Fits(cert) {
+			return nil
+		}
+		return want.Mismatch("the web server at "+host, "certificate", cert, "no request, and so no password, was sent to it")
+	}
+}
 
 // checkWebHost refuses a host that is not a name or address with an optional
 // port, an IPv6 address being in brackets.
@@ -332,8 +377,8 @@ func (c *HTTPClient) lockLogin(ctx context.Context) (release func(), err error) 
 // refuseUnusable is the error of every call on a closed client, or on one whose
 // host is no good.
 func (c *HTTPClient) refuseUnusable() error {
-	if c.hostErr != nil {
-		return c.hostErr
+	if c.unusable != nil {
+		return c.unusable
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -1264,7 +1309,7 @@ func encodeForm(data map[string]string) string {
 // NOT catch and so does NOT retry). Only this narrower class is retried;
 // see getWithRetry.
 func isDroppedConnection(err error) bool {
-	if err == nil {
+	if err == nil || errors.Is(err, model.ErrIdentityMismatch) {
 		return false
 	}
 	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
@@ -1353,7 +1398,7 @@ func (c *HTTPClient) postOnce(ctx context.Context, path string, body io.Reader, 
 // known that the switch did not get the request.
 func postTransportErr(path string, err error) error {
 	var network *net.OpError
-	if errors.As(err, &network) && network.Op == "dial" {
+	if errors.Is(err, model.ErrIdentityMismatch) || errors.As(err, &network) && network.Op == "dial" {
 		return &notSentError{errHTTPCause(err, "POST %s transport error; this request was not sent", path), true}
 	}
 	return &unknownOutcomeError{errHTTPCause(err, "POST %s transport error; it is not known whether the request was applied, and it was NOT re-sent", path)}
@@ -1553,7 +1598,14 @@ func errHTTPAuth(format string, a ...any) error {
 // net/http puts the request URL in its errors. Ours can carry the session token
 // or, on the GS728TPP's login, the password, so only the reason is kept. A redirect's
 // address can carry the token too.
+//
+// A server that is not the pinned one is no HTTP failure, and its error says all there is
+// to say.
 func errHTTPCause(cause error, format string, a ...any) error {
+	var other *pin.MismatchError
+	if errors.As(cause, &other) {
+		return other
+	}
 	var urlErr *url.Error
 	if errors.As(cause, &urlErr) {
 		cause = urlErr.Err

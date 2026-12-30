@@ -1,0 +1,152 @@
+// Package pin compares what a server presents with the SHA-256 fingerprints that
+// the user expects.
+package pin
+
+import (
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"regexp"
+	"strings"
+
+	"github.com/mithro/go-netgear-switch-library/model"
+)
+
+// List is one or more SHA-256 fingerprints, of which one has to fit.
+type List struct {
+	sums [][sha256.Size]byte
+	show func([sha256.Size]byte) string
+}
+
+// HostKeys reads fingerprints of SSH host keys, such as "SHA256:" and 43 characters of
+// base64. The prefix and the padding at the end are optional. Every error wraps
+// [model.ErrConfig].
+func HostKeys(texts []string) (*List, error) {
+	return parse("SSH host key", texts, hostKeySum, showHostKey)
+}
+
+// Certificates reads fingerprints of certificates: 64 hexadecimal digits, with a colon
+// after each byte or without any. Every error wraps [model.ErrConfig].
+func Certificates(texts []string) (*List, error) {
+	return parse("HTTPS certificate", texts, certificateSum, ShowCertificate)
+}
+
+func parse(what string, texts []string, read func(string) ([]byte, error), show func([sha256.Size]byte) string) (*List, error) {
+	if len(texts) == 0 {
+		return nil, fmt.Errorf("the list of pinned %s fingerprints is empty; leave it out if there is nothing to check: %w", what, model.ErrConfig)
+	}
+	list := &List{show: show}
+	for _, text := range texts {
+		sum, err := read(text)
+		if err != nil {
+			return nil, fmt.Errorf("%q is not the SHA-256 fingerprint of an %s: %w: %w", text, what, err, model.ErrConfig)
+		}
+		list.sums = append(list.sums, [sha256.Size]byte(sum))
+	}
+	return list, nil
+}
+
+var (
+	hexSum  = regexp.MustCompile(`^(?i:[0-9a-f]{64}|[0-9a-f]{2}(:[0-9a-f]{2}){31})$`)
+	md5Sum  = regexp.MustCompile(`^(?i:md5:.*|[0-9a-f]{32}|[0-9a-f]{2}(:[0-9a-f]{2}){15})$`)
+	sha1Sum = regexp.MustCompile(`^(?i:sha1:.*|[0-9a-f]{40}|[0-9a-f]{2}(:[0-9a-f]{2}){19})$`)
+)
+
+// tooWeak refuses the shorter fingerprints that other programs show.
+func tooWeak(text string) error {
+	switch {
+	case md5Sum.MatchString(text):
+		return errors.New("it is an MD5 fingerprint, and another key can be made to fit one; take the SHA-256 one")
+	case sha1Sum.MatchString(text):
+		return errors.New("it is a SHA-1 fingerprint, which is not accepted; take the SHA-256 one")
+	}
+	return nil
+}
+
+func hostKeySum(text string) ([]byte, error) {
+	if text == "" {
+		return nil, errors.New("it is empty")
+	}
+	if err := tooWeak(text); err != nil {
+		return nil, err
+	}
+	if hexSum.MatchString(text) {
+		return nil, errors.New(`it looks like that of a certificate; an SSH host key has "SHA256:" and 43 characters`)
+	}
+	const prefix = "SHA256:"
+	if len(text) > len(prefix) && strings.EqualFold(text[:len(prefix)], prefix) {
+		text = text[len(prefix):]
+	}
+	// Strict, since the last character has two bits that no fingerprint uses.
+	sum, err := base64.RawStdEncoding.Strict().DecodeString(strings.TrimSuffix(text, "="))
+	if err != nil || len(sum) != sha256.Size || strings.ContainsAny(text, "\r\n") {
+		return nil, errors.New(`want "SHA256:" and 43 characters, as "gngsw ssh-host-key" and "ssh-keygen -l" show it`)
+	}
+	return sum, nil
+}
+
+func certificateSum(text string) ([]byte, error) {
+	if text == "" {
+		return nil, errors.New("it is empty")
+	}
+	if err := tooWeak(text); err != nil {
+		return nil, err
+	}
+	if !hexSum.MatchString(text) {
+		if _, err := hostKeySum(text); err == nil {
+			return nil, errors.New("it looks like that of an SSH host key; a certificate has 64 hexadecimal digits")
+		}
+		return nil, errors.New(`want 64 hexadecimal digits, with or without colons, as "gngsw https-certificate" shows them`)
+	}
+	return hex.DecodeString(strings.ReplaceAll(text, ":", ""))
+}
+
+func showHostKey(sum [sha256.Size]byte) string {
+	return "SHA256:" + base64.RawStdEncoding.EncodeToString(sum[:])
+}
+
+// ShowCertificate writes sum in upper case, with a colon after each byte.
+func ShowCertificate(sum [sha256.Size]byte) string {
+	return strings.ReplaceAll(fmt.Sprintf("% X", sum), " ", ":")
+}
+
+// Fits reports whether raw, a certificate or a host key as sent, is in the list.
+func (l *List) Fits(raw []byte) bool {
+	sum := sha256.Sum256(raw)
+	for _, want := range l.sums {
+		if sum == want {
+			return true
+		}
+	}
+	return false
+}
+
+// String is the list as shown to people.
+func (l *List) String() string {
+	out := make([]string, 0, len(l.sums))
+	for _, sum := range l.sums {
+		out = append(out, l.show(sum))
+	}
+	return strings.Join(out, " or ")
+}
+
+// MismatchError says that a server is not the pinned one. It wraps
+// [model.ErrIdentityMismatch] and nothing else, so that no caller takes it for a wrong
+// password or a broken connection.
+type MismatchError struct{ text string }
+
+// Error names the server and both fingerprints.
+func (e *MismatchError) Error() string { return e.text }
+
+// Unwrap returns [model.ErrIdentityMismatch].
+func (e *MismatchError) Unwrap() error { return model.ErrIdentityMismatch }
+
+// Mismatch is the error for raw, which the server presented as its what. kept says
+// what was not sent to it.
+func (l *List) Mismatch(server, what string, raw []byte, kept string) error {
+	return &MismatchError{fmt.Sprintf("%s %v: its %s is %s, and pinned is %s; %s. "+
+		"Either the switch has a new one or this is not the switch: find out which before you change the pin",
+		server, model.ErrIdentityMismatch, what, l.show(sha256.Sum256(raw)), l, kept)}
+}

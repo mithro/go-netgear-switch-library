@@ -320,6 +320,10 @@ speak TLS 1.0 or only SSL 3, which this library does not have. Known so far:
 - That a switch makes a certificate with 1024 bits for itself is from the manuals.
 - SSH 1 is not supported. A server that says "SSH-1.5" and then waits looks like one
   that does not answer: `ssh-host-key` ends after 20 s with "the time ran out".
+- NOT KNOWN, and it decides how much work a pinned key or certificate is: whether they
+  stay the same after a restart, a firmware update and a reset to factory settings, and
+  whether the M4300-16X makes a new certificate each time HTTPS is turned on. To record:
+  both outputs before and after each.
 
 ## CERT-1 (open): uploading certificates
 

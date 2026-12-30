@@ -751,7 +751,7 @@ library has run the commands on one, see SERVICES-1 in
 Go has `get_https_certificate` and `get_ssh_host_key` (`Switch.GetHTTPSCertificate`,
 `Switch.GetSSHHostKey`, `gngsw https-certificate` and `gngsw ssh-host-key`). Python has
 neither. Both libraries accept any certificate and any host key on their other
-connections by default. To have the same, Python would need:
+connections by default; see the next section. To have the same, Python would need:
 
 - to connect without a login, and to accept old TLS versions for this one connection
   only, not for its web client;
@@ -764,6 +764,24 @@ That the GSM7252PS speaks TLS 1.0 at most, and the M4300-24X only 1.2, is from t
 pages; for the S3300, M4300-16X and GS728TPP the versions are assumed. Neither new
 function was run against a switch.
 
+## Pinning the SSH host key and the HTTPS certificate (December 2026)
+
+In Go the inventory can say what to expect, as `ssh.host_key_sha256` and
+`https.certificate_sha256`, one SHA-256 fingerprint or a list, and so can the options
+`WithSSHHostKey` and `WithHTTPSCertificate`. Any other key or certificate is then an
+error of its own kind, before a user name or password is sent.
+
+Python has neither. It IGNORES the two tables, as it does every unknown key: with the same
+inventory it connects to whatever answers and sends the password, and says nothing. It
+also accepts what Go refuses when it loads the file: a pin for a model where it could
+never be checked, an empty list, an MD5 fingerprint, and an unknown key in the tables
+`ssh` and `https`. To have the same, Python would need to compare the key between
+`start_client` and `auth_password` of its paramiko transport, and the certificate in the
+TLS handshake, not in a connection of its own beforehand, since the next one could reach
+something else.
+
+No pin was ever checked against a real switch.
+
 ## Checking uploaded certificates (December 2026)
 
 Python uploads whatever it is given and takes the switch's word for the result. Go:
@@ -775,6 +793,7 @@ Python uploads whatever it is given and takes the switch's word for the result. 
   name the switch;
 - sends the certificate and the key once each if a file holds both, where Python sends
   the files as they are;
+- refuses to install a certificate by SCP that is not a pinned one, where one is pinned;
 - looks at what the switch presents also if the reply to the upload was lost or not
   recognised, and adds that to the error;
 - needs force for `upload_certificate_scp` too, which Python does not;

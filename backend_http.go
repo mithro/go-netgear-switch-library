@@ -116,7 +116,11 @@ func buildDefaultHTTPSession(sw *Switch, spec *webui.HTTPModelSpec) (webui.Sessi
 	if err != nil {
 		return nil, err
 	}
-	return webui.NewHTTPClient(httpHost(sw.host, spec), required, spec), nil
+	var opts []webui.ClientOption
+	if sw.httpsCertificates != nil {
+		opts = append(opts, webui.WithCertificateSHA256(*sw.httpsCertificates...))
+	}
+	return webui.NewHTTPClient(httpHost(sw.host, spec), required, spec, opts...), nil
 }
 
 // httpSession returns s's injected webui.Session as-is (WithHTTPClient), or

@@ -73,6 +73,7 @@ import (
 	"golang.org/x/crypto/ssh"
 
 	"github.com/mithro/go-netgear-switch-library/internal/hidden"
+	"github.com/mithro/go-netgear-switch-library/internal/pin"
 	"github.com/mithro/go-netgear-switch-library/model"
 )
 
@@ -102,6 +103,9 @@ type SSHConfig struct {
 	Username string
 	// Password is the login password.
 	Password string
+	// HostKeySHA256 are the fingerprints of the host keys to accept, such as
+	// "SHA256:" and 43 characters. Nil accepts any key. An empty list is an error.
+	HostKeySHA256 []string
 	// Timeout limits connecting and logging in together, and then each read.
 	// Zero or negative means 20 seconds.
 	Timeout time.Duration
@@ -127,13 +131,14 @@ type sshTransport struct {
 // NewSSHTransport connects to a switch over SSH, logs in with a password and
 // opens an interactive shell. Pass the result to [NewShellDriver].
 //
-// The server's host key is not verified. The key exchange
-// diffie-hellman-group14-sha1 and the host key algorithm ssh-rsa are offered
-// first, for old firmware, ahead of the current algorithms.
+// The server's host key is checked only if cfg.HostKeySHA256 is set. Another key then
+// gives an error wrapping [model.ErrIdentityMismatch], before the user name is sent.
+// The key exchange diffie-hellman-group14-sha1 and the host key algorithm ssh-rsa are
+// offered first, for old firmware, ahead of the current algorithms.
 //
-// A host containing "@" gives an error wrapping [model.ErrConfig]. Every other
-// error wraps [ErrCliTransport], a wrong password included. There is no context
-// parameter; cfg.Timeout bounds the call.
+// A host containing "@" and a fingerprint that is none give an error wrapping
+// [model.ErrConfig]. Every other error wraps [ErrCliTransport], a wrong password
+// included. There is no context parameter; cfg.Timeout bounds the call.
 func NewSSHTransport(cfg SSHConfig) (Transport, error) {
 	if err := model.CheckHost(cfg.Host); err != nil {
 		return nil, err
@@ -147,13 +152,23 @@ func NewSSHTransport(cfg SSHConfig) (Transport, error) {
 		timeout = defaultSSHTimeout
 	}
 
+	addr := net.JoinHostPort(cfg.Host, strconv.Itoa(port))
+	checkHostKey := ssh.InsecureIgnoreHostKey()
+	if cfg.HostKeySHA256 != nil {
+		want, err := pin.HostKeys(cfg.HostKeySHA256)
+		if err != nil {
+			return nil, err
+		}
+		checkHostKey = pinnedHostKey(addr, want)
+	}
+
 	clientCfg := &ssh.ClientConfig{
 		User: cfg.Username,
 		Auth: []ssh.AuthMethod{ssh.Password(cfg.Password)},
 		// paramiko.Transport (ssh.py:98) does no host-key check at all
 		// (never paramiko.SSHClient) -- match that exactly, not a TOFU
-		// or known_hosts check.
-		HostKeyCallback: ssh.InsecureIgnoreHostKey(),
+		// or known_hosts check, unless the caller pinned a key.
+		HostKeyCallback: checkHostKey,
 		// Belt-and-suspenders legacy host-key algorithm, moved to the
 		// front (ssh.py:70-88's _prefer_legacy_algorithms).
 		HostKeyAlgorithms: preferAlgorithm(legacySSHHostKeyAlgo, ssh.SupportedAlgorithms().HostKeys),
@@ -169,7 +184,6 @@ func NewSSHTransport(cfg SSHConfig) (Transport, error) {
 	// sshTransport -- Read needs it to arm a per-call deadline (see
 	// sshTransport.Read's doc comment); ssh.Client/ssh.Session never
 	// expose the conn themselves.
-	addr := net.JoinHostPort(cfg.Host, strconv.Itoa(port))
 	dialled, err := net.DialTimeout("tcp", addr, timeout)
 	if err != nil {
 		return nil, fmt.Errorf("%w: SSH connect/auth failed: %w", ErrCliTransport, err)
@@ -181,6 +195,10 @@ func NewSSHTransport(cfg SSHConfig) (Transport, error) {
 	sconn, chans, reqs, err := ssh.NewClientConn(conn, addr, clientCfg)
 	if err != nil {
 		_ = conn.Close()
+		var other *pin.MismatchError
+		if errors.As(err, &other) {
+			return nil, other
+		}
 		return nil, fmt.Errorf("%w: SSH connect/auth failed: %w", ErrCliTransport, err)
 	}
 	client := ssh.NewClient(sconn, chans, reqs)
@@ -192,6 +210,24 @@ func NewSSHTransport(cfg SSHConfig) (Transport, error) {
 	}
 	_ = conn.SetDeadline(time.Time{})
 	return t, nil
+}
+
+// pinnedHostKey accepts the host keys in want. x/crypto/ssh calls it once the server
+// has proved that it has the key, before the user name is sent, and again each time the
+// connection changes its encryption keys.
+func pinnedHostKey(addr string, want *pin.List) ssh.HostKeyCallback {
+	accepted := false
+	return func(_ string, _ net.Addr, key ssh.PublicKey) error {
+		if want.Fits(key.Marshal()) {
+			accepted = true
+			return nil
+		}
+		kept := "no user name or password was sent. A switch can have a key of each type, and the pin must be of the one shown here"
+		if accepted {
+			kept = "it had the pinned one when this connection began"
+		}
+		return want.Mismatch("the SSH server at "+addr, "host key ("+key.Type()+")", key.Marshal(), kept)
+	}
 }
 
 // preferAlgorithm returns algos with prefer moved to the front, removing

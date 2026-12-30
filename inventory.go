@@ -1,6 +1,7 @@
 package netgearswitch
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"sort"
@@ -32,6 +33,12 @@ type SwitchConfig struct {
 	// NSDPInterface is the network interface from nsdp.interface, or nil when
 	// not set.
 	NSDPInterface *string
+	// SSHHostKeySHA256 are the fingerprints from ssh.host_key_sha256, or nil when not
+	// set. See [WithSSHHostKey].
+	SSHHostKeySHA256 []string
+	// HTTPSCertificateSHA256 are the fingerprints from https.certificate_sha256, or nil
+	// when not set. See [WithHTTPSCertificate].
+	HTTPSCertificateSHA256 []string
 	// ProtectedPorts lists the ports from protected_ports, sorted and without
 	// duplicates.
 	ProtectedPorts []int
@@ -156,7 +163,86 @@ func switchFromTable(name string, table map[string]any) (cfg SwitchConfig, hasLi
 		NSDPInterface:          asStringPtr(nsdp["interface"]),
 		ProtectedPorts:         ports,
 	}
+	if err := cfg.readPins(table); err != nil {
+		if errors.Is(err, model.ErrConfig) {
+			return SwitchConfig{}, false, fmt.Errorf("switch %q: %w", name, err)
+		}
+		return SwitchConfig{}, false, fmt.Errorf("switch %q: %w: %w", name, err, model.ErrConfig)
+	}
 	return cfg, hasLiteral, nil
+}
+
+const (
+	hostKeyField     = "host_key_sha256"
+	certificateField = "certificate_sha256"
+)
+
+// readPins reads the fingerprints of ssh.host_key_sha256 and https.certificate_sha256.
+// Unlike elsewhere, an unknown key in these tables is an error, and so are these two
+// anywhere else: a pin with a typing error in its name would protect nothing.
+func (c *SwitchConfig) readPins(table map[string]any) error {
+	for place, value := range table {
+		sub, _ := value.(map[string]any)
+		for key := range sub {
+			if place == "ssh" && key != hostKeyField || place == "https" && key != certificateField {
+				return fmt.Errorf("unknown key %q in the table %s", key, place)
+			}
+		}
+	}
+	for field, home := range map[string]string{hostKeyField: "ssh", certificateField: "https"} {
+		wrong := []any{table}
+		for place, value := range table {
+			if place != home {
+				wrong = append(wrong, value)
+			}
+		}
+		for _, place := range wrong {
+			if sub, ok := place.(map[string]any); ok && sub[field] != nil {
+				return fmt.Errorf("%s belongs in the table %s", field, home)
+			}
+		}
+	}
+
+	ssh, sshOK := subtable(table, "ssh")
+	https, httpsOK := subtable(table, "https")
+	if !sshOK || !httpsOK {
+		return fmt.Errorf("ssh and https must be tables")
+	}
+	var err error
+	if value := ssh[hostKeyField]; value != nil {
+		if c.SSHHostKeySHA256, err = fingerprints("ssh."+hostKeyField, value); err != nil {
+			return err
+		}
+		if _, err := readHostKeyPins(c.Model, c.SSHHostKeySHA256); err != nil {
+			return err
+		}
+	}
+	if value := https[certificateField]; value != nil {
+		if c.HTTPSCertificateSHA256, err = fingerprints("https."+certificateField, value); err != nil {
+			return err
+		}
+		if _, err := readCertificatePins(c.Model, c.HTTPSCertificateSHA256); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// fingerprints takes one string or a list of them. The result is never nil.
+func fingerprints(field string, value any) ([]string, error) {
+	list, ok := value.([]any)
+	if !ok {
+		list = []any{value}
+	}
+	out := make([]string, 0, len(list))
+	for _, item := range list {
+		text, ok := item.(string)
+		if !ok {
+			return nil, fmt.Errorf("%s must be a string or a list of strings", field)
+		}
+		out = append(out, text)
+	}
+	return out, nil
 }
 
 // protectedPorts extracts and validates the optional protected_ports list
@@ -200,8 +286,8 @@ func protectedPorts(table map[string]any) ([]int, error) {
 //
 // A missing or mistyped field, or a file that holds a literal secret and is
 // readable by others, returns an error wrapping [ErrConfig]. An unknown model
-// returns one wrapping [ErrUnknownModel]. Unknown keys are ignored. An error
-// opening or parsing the file is returned as it is.
+// returns one wrapping [ErrUnknownModel]. Unknown keys are ignored, except in the
+// tables ssh and https. An error opening or parsing the file is returned as it is.
 func LoadInventory(path string) (map[string]SwitchConfig, error) {
 	return LoadInventoryEnv(path, os.LookupEnv)
 }

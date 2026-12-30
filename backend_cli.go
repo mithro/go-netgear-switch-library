@@ -338,6 +338,10 @@ func buildDefaultCLISession(ctx context.Context, sw *Switch, kind cliTransportKi
 	var transport fastpath.Transport
 	switch kind {
 	case cliTransportSSH:
+		var hostKeys []string
+		if sw.sshHostKeys != nil {
+			hostKeys = *sw.sshHostKeys
+		}
 		port := 22
 		if sw.sshPort != nil {
 			port = *sw.sshPort
@@ -347,6 +351,8 @@ func buildDefaultCLISession(ctx context.Context, sw *Switch, kind cliTransportKi
 			Port:     port,
 			Username: sw.cliUsername,
 			Password: required,
+
+			HostKeySHA256: hostKeys,
 		})
 	case cliTransportTelnet:
 		port := spec.TelnetPort
@@ -620,6 +626,10 @@ func defaultCLITransportKind(m *model.SwitchModel) cliTransportKind {
 // more is known. Give from.CertPEM, or the library cannot tell the new certificate
 // from any other.
 //
+// With [WithHTTPSCertificate] the new certificate must be in that list already. If it is
+// not, or from.CertPEM is empty, the error wraps [ErrConfig] and nothing is sent, with
+// force too.
+//
 // It was tested against recorded output and the simulated switch, not against a
 // real one.
 func (s *Switch) UploadCertificateSCP(ctx context.Context, from SCPCertificate, force bool) error {
@@ -631,6 +641,9 @@ func (s *Switch) UploadCertificateSCP(ctx context.Context, from SCPCertificate, 
 	}
 	want, err := from.check()
 	if err != nil {
+		return err
+	}
+	if err := s.checkNewCertificate(want); err != nil {
 		return err
 	}
 	if !force {
