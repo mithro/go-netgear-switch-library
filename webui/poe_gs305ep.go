@@ -28,8 +28,8 @@ const (
 	// gs305epPowerLabel stands beside the output power, in watts. The page's
 	// script turns the ml numbers into words.
 	gs305epPowerLabel = "ml574"
-	// gs305epPoEDone is the whole answer to a change that was made.
-	gs305epPoEDone = "SUCCESS"
+	// gs305epDone is the whole answer to a change that was made.
+	gs305epDone = "SUCCESS"
 )
 
 var gs305epClassRE = regexp.MustCompile(`^ml003@(\d)@$`)
@@ -350,7 +350,7 @@ func (w *Writer) changeGS305EPPoE(ctx context.Context, path string, port int, on
 		}
 	}
 	what := fmt.Sprintf("PoE port %d", port)
-	err = w.applyGS305EPPoE(ctx, path, form, what+" "+change)
+	err = w.applyGS305EP(ctx, path, form, what+" "+change)
 	if errors.Is(err, model.ErrHTTPUnexpectedPage) {
 		return fmt.Errorf("%w; %s", err, w.gs305epPoENow(ctx, path, port))
 	}
@@ -436,12 +436,12 @@ func (w *Writer) resetGS305EPPoE(ctx context.Context, path string, port int) err
 	if _, err := findGS305EPPoEConfig(page, port); err != nil { // only to see that the port has PoE
 		return err
 	}
-	return w.applyGS305EPPoE(ctx, path, PoeResetForm(port, hash), fmt.Sprintf("PoE reset of port %d", port))
+	return w.applyGS305EP(ctx, path, PoeResetForm(port, hash), fmt.Sprintf("PoE reset of port %d", port))
 }
 
-// applyGS305EPPoE is [Writer.apply] for PoEPortConfig.cgi, the one page of a Plus
-// switch whose good answer is known.
-func (w *Writer) applyGS305EPPoE(ctx context.Context, path string, form map[string]string, what string) error {
+// applyGS305EP is [Writer.apply] for PoEPortConfig.cgi and port_status.cgi, whose good
+// answer is known.
+func (w *Writer) applyGS305EP(ctx context.Context, path string, form map[string]string, what string) error {
 	reply, err := w.session.PostForm(ctx, path, form)
 	if err != nil {
 		return errWrite(what, err)
@@ -449,7 +449,7 @@ func (w *Writer) applyGS305EPPoE(ctx context.Context, path string, form map[stri
 	if isLoginPage(w.spec, reply) {
 		return errLoginReply(what)
 	}
-	if strings.TrimSpace(reply) != gs305epPoEDone {
+	if strings.TrimSpace(reply) != gs305epDone {
 		return fmt.Errorf("%w; it answered %s", errUnknownReply(what), w.quoteReply(reply, form))
 	}
 	return nil

@@ -98,6 +98,11 @@ func httpSupport(m *model.SwitchModel, spec *webui.HTTPModelSpec, op Operation) 
 			return SupportUnsupported, reason
 		}
 	}
+	if op.Name == "set_flow_control" {
+		if reason := webui.FlowControlRefusal(spec); reason != "" {
+			return SupportUnsupported, reason
+		}
+	}
 	path := httpPathFor(spec, op)
 	if path == "" {
 		return SupportUnsupported, fmt.Sprintf("model %q: this library knows no web page for %s (%s)", m.Key, op.Name, op.Summary)
@@ -207,21 +212,12 @@ func httpPathFor(spec *webui.HTTPModelSpec, op Operation) string {
 		// Only the XML-API dialect has a grounded description write; every
 		// other dialect is handled by the branch above returning "" for it.
 		"set_port_description": "",
-		// Same shape: the FASTPATH XUI Speed control's cell id was never
-		// captured, so only the XML-API branch above answers for this op.
-		"set_port_speed": "",
-		// No dialect has a captured flow-control write form -- including the
-		// XML-API one, whose ports page reports the field but offers no
-		// control for it (the xmlAPIWrites entry is absent for the same
-		// reason). Unreachable in practice: set_flow_control's Operation.
-		// Backends restricts it to the CLI backends before httpSupport is
-		// ever asked, but kept for symmetry with the pinned Python source.
-		"set_flow_control": "",
+		"set_port_speed":       spec.DashboardPath,
+		"set_flow_control":     spec.DashboardPath,
 		// The add is refused on every dialect -- the M4300 firmware rejects
 		// the body (see webui.Writer.AddSyslogCollector) and the others
 		// render no usable template row at all. Unreachable in practice for
-		// the same reason as set_flow_control above (Operation.Backends is
-		// CLI-only), kept for symmetry.
+		// that reason (Operation.Backends is CLI-only), kept for symmetry.
 		"add_syslog_collector": "",
 		"upload_certificate":   spec.CertUploadPath,
 	}

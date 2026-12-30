@@ -141,6 +141,7 @@ const (
 
 	// The S3300 alone has these.
 	s3300PortDescription = "1_2_2"
+	s3300PortAutoneg     = "1_2_7"
 	s3300PortSpeed       = "1_2_17"
 	s3300PortDuplex      = "1_2_18"
 	s3300PortFlow        = "1_2_20"
@@ -192,7 +193,7 @@ func ParseXEPortStatus(htmlStr string) ([]model.PortStatus, error) {
 		}
 		setting := textSpeedSetting(r[xePortPhysMode])
 		if speed, ok := r[s3300PortSpeed]; ok {
-			setting = columnsSpeedSetting(speed, r[s3300PortDuplex])
+			setting = columnsSpeedSetting(r[s3300PortAutoneg], speed, r[s3300PortDuplex])
 		}
 		status := model.PortStatus{
 			Port:        port,

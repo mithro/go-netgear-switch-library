@@ -3,6 +3,7 @@ package model
 import (
 	"errors"
 	"fmt"
+	"strconv"
 )
 
 // Sentinel errors. Every failure this library classifies wraps one of these, so
@@ -88,5 +89,20 @@ type WriteVerificationError struct {
 
 // Error returns the message with the before and after states.
 func (e *WriteVerificationError) Error() string {
-	return fmt.Sprintf("%s (before=%v after=%v)", e.Msg, e.Before, e.After)
+	return fmt.Sprintf("%s (before=%v after=%v)", e.Msg, shown(e.Before), shown(e.After))
+}
+
+// shown is a state as text. A pointer without a String method would print as an address.
+func shown(state any) any {
+	switch v := state.(type) {
+	case *bool:
+		if v != nil {
+			return *v
+		}
+	case *string:
+		if v != nil {
+			return strconv.Quote(*v)
+		}
+	}
+	return state
 }

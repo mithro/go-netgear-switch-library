@@ -160,3 +160,42 @@ func TestPortSettingsWarnOfTheLink(t *testing.T) {
 		}
 	}
 }
+
+// The GS305EP's request for speed and flow control may change the PoE priority.
+func TestPortSettingsWarnOfThePriority(t *testing.T) {
+	const warning = " The request also sends the priority 0, which may set the port's PoE priority to low; a port with another one is refused.\n"
+	for _, tc := range []struct {
+		model   string
+		backend netgearswitch.Backend
+		want    int
+	}{
+		{"gs305ep", netgearswitch.BackendHTTP, 1},
+		{"gs305ep", netgearswitch.BackendNSDP, 0}, // which cannot do it
+		{"gsm7252ps", netgearswitch.BackendHTTP, 0},
+	} {
+		m, err := netgearswitch.GetModel(tc.model)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sw, err := netgearswitch.New(m, "127.0.0.1:1", netgearswitch.WithBackend(tc.backend), netgearswitch.WithHTTPPassword("x"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, args := range [][]string{{"speed", "3", "100"}, {"flow-control", "3", "on"}} {
+			for _, flags := range [][]string{nil, {"--dry-run"}, {"--yes"}} { // nothing listens there
+				_, _, stderr := runCLI(append(slices.Clone(args), flags...), "n\n", snmpSwitchFactory(sw))
+				if strings.Count(stderr, warning) != tc.want {
+					t.Errorf("%s over %s, %v %v: stderr %q, want the warning %d times", tc.model, tc.backend, args, flags, stderr, tc.want)
+				}
+			}
+		}
+	}
+	for _, command := range []string{"speed", "flow-control"} {
+		_, help, _ := runCLI([]string{command, "--help"}, "", nil)
+		for _, want := range []string{"a port whose PoE priority\nis not low is refused", "A member of a LAG is refused without --force"} {
+			if !strings.Contains(help, want) {
+				t.Errorf("the help of %s does not say %q:\n%s", command, want, help)
+			}
+		}
+	}
+}

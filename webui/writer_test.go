@@ -610,22 +610,16 @@ func TestSetPortDescriptionProtectedPortBlocksWithoutForce(t *testing.T) {
 	wantProtectedPort(t, err, "SetPortDescription(protected, no force)")
 }
 
-func TestSetPortSpeedIsUnsupportedOnGs305ep(t *testing.T) {
-	w := mustNewWriter(t, newWriterFakeSession(true), "gs305ep")
-	err := w.SetPortSpeed(context.Background(), 2, model.AutoPortSpeed(), false)
-	wantUnsupported(t, err, "SetPortSpeed")
-}
-
 func TestSetPortSpeedProtectedPortBlocksWithoutForce(t *testing.T) {
 	w := mustNewWriter(t, newWriterFakeSession(true), "gs305ep", webui.WithProtectedPorts(2))
 	err := w.SetPortSpeed(context.Background(), 2, model.AutoPortSpeed(), false)
 	wantProtectedPort(t, err, "SetPortSpeed(protected, no force)")
 }
 
-func TestSetFlowControlIsUnsupportedOnGs305ep(t *testing.T) {
-	w := mustNewWriter(t, newWriterFakeSession(true), "gs305ep")
+func TestSetFlowControlProtectedPortBlocksWithoutForce(t *testing.T) {
+	w := mustNewWriter(t, newWriterFakeSession(true), "gs305ep", webui.WithProtectedPorts(2))
 	err := w.SetFlowControl(context.Background(), 2, true, false)
-	wantUnsupported(t, err, "SetFlowControl")
+	wantProtectedPort(t, err, "SetFlowControl(protected, no force)")
 }
 
 // TestSetSyslogEnabledIsUnsupportedEverywhere proves HTTP refuses

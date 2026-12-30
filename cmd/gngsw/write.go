@@ -389,14 +389,25 @@ func newSpeedCmd(cc *cmdContext) *cobra.Command {
 		Long: `Force a port's speed and duplex, or restore auto-negotiation. RATE is auto, or a rate
 such as 100, 2.5G or 10G. Which ones a port takes depends on the port. The command line
 of the managed switches does not force 1000: gigabit over copper is always negotiated.
+The web UIs know fewer speeds, and that of the GS110EMX only "auto"; the error lists
+what a model has.
 
 The link of the port drops, and stays down if the other end does not match. If you reach
 the switch through this port, you may lock yourself out. --force is only for protected
-ports; it does not make a bad speed work.
+ports and LAG members; it does not make a bad speed work.
 
 A rate that the port has already is not sent again. "auto" is always sent, and drops the
 link: a port that negotiates from a limited list of speeds shows "auto" too. For the same
-reason nothing shows afterwards whether such a list is gone.`,
+reason nothing shows afterwards whether such a list is gone. On an M4300 "auto" was never
+tried over the command line; its manual may want a list of speeds after it.
+
+A member of a LAG is refused without --force, over the command line and the web UIs of
+the managed switches. The GS728TPP's page and those of the smaller models do not show
+membership, so there it is not noticed.
+
+On a GS305EP the request over the web also sends the priority 0, always, as in the projects
+it comes from. That may be the PoE priority, where 0 is low. So a port whose PoE priority
+is not low is refused, and the PoE priority is read back afterwards.`,
 		Args: cobra.ExactArgs(2),
 	}
 	var duplex string
@@ -425,15 +436,25 @@ reason nothing shows afterwards whether such a list is gone.`,
 			speed = netgearswitch.ForcedPortSpeed(rate, duplex == "full")
 			description = fmt.Sprintf("force port %d to %d Mbit/s %s-duplex", port, rate, duplex)
 		}
-		warn := func(*netgearswitch.Switch) string {
+		warn := func(sw *netgearswitch.Switch) string {
 			return fmt.Sprintf("WARNING: the link of port %d drops, and stays down if the other end does not match. "+
-				"If you reach the switch through this port, you may lock yourself out.", port)
+				"If you reach the switch through this port, you may lock yourself out.", port) + priorityWarning(sw)
 		}
 		return cc.runWarnedWrite(wf, description, warn, func(ctx context.Context, sw *netgearswitch.Switch) error {
 			return sw.SetPortSpeed(ctx, port, speed, netgearswitch.Write{Force: wf.force})
 		})
 	}
 	return cmd
+}
+
+// priorityWarning returns "" if a change of a port's speed or flow control sends no
+// priority.
+func priorityWarning(sw *netgearswitch.Switch) string {
+	backend, err := sw.ResolveBackend()
+	if sw.Model().Key != "gs305ep" || err != nil || backend != model.BackendHTTP {
+		return "" // the write itself reports err
+	}
+	return " The request also sends the priority 0, which may set the port's PoE priority to low; a port with another one is refused."
 }
 
 // --- flow-control PORT on|off -------------------------------------------
@@ -445,7 +466,18 @@ func newFlowControlCmd(cc *cmdContext) *cobra.Command {
 		Long: `Turn IEEE 802.3x flow control on or off for a port. If it is so already, nothing is sent.
 
 An M4300 has two kinds. "on" sets symmetric, where the port sends and obeys pause frames.
-A port that is set to asymmetric, where it only obeys them, counts as on and is left alone.`,
+A port that is set to asymmetric, where it only obeys them, counts as on and is left alone.
+
+The web UIs of the GSM7252PS and GS728TPP cannot change it, and that of the GS110EMX not
+on a port with a fixed speed.
+
+A member of a LAG is refused without --force, over the command line and the web UIs of
+the managed switches. The GS728TPP's page and those of the smaller models do not show
+membership, so there it is not noticed.
+
+On a GS305EP the request over the web also sends the priority 0, always, as in the projects
+it comes from. That may be the PoE priority, where 0 is low. So a port whose PoE priority
+is not low is refused, and the PoE priority is read back afterwards.`,
 		Args: cobra.ExactArgs(2),
 	}
 	wf := addWriteFlags(cmd)
@@ -459,8 +491,8 @@ A port that is set to asymmetric, where it only obeys them, counts as on and is 
 			return cc.usageError("invalid state %q: must be 'on' or 'off'", state)
 		}
 		description := fmt.Sprintf("turn flow control %s for port %d", state, port)
-		warn := func(*netgearswitch.Switch) string {
-			return fmt.Sprintf("WARNING: the link of port %d may drop for a moment.", port)
+		warn := func(sw *netgearswitch.Switch) string {
+			return fmt.Sprintf("WARNING: the link of port %d may drop for a moment.", port) + priorityWarning(sw)
 		}
 		return cc.runWarnedWrite(wf, description, warn, func(ctx context.Context, sw *netgearswitch.Switch) error {
 			return sw.SetFlowControl(ctx, port, state == "on", netgearswitch.Write{Force: wf.force})

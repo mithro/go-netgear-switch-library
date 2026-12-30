@@ -113,6 +113,38 @@ func plusSpeedSetting(sim *PortSim) string {
 	}
 }
 
+// plusSpeedList is the list for a port's speed on the pages of the GS105PE and GS305EP.
+// The code of each is its place, from 1.
+var plusSpeedList = []string{"Auto", "Disable", "10M Half", "10M Full", "100M Half", "100M Full"}
+
+// setPlusPort makes a change of a port's speed and flow control, which a request has
+// both of. It returns false, and changes nothing, if the request is not a whole one.
+func setPlusPort(state *State, form map[string]string) bool {
+	var sim *PortSim
+	for key := range form {
+		if m := standardPortFormKeyRE.FindStringSubmatch(key); m != nil {
+			port, err := strconv.Atoi(m[1])
+			if err != nil || sim != nil {
+				return false
+			}
+			if sim = state.Ports[port]; sim == nil {
+				return false
+			}
+		}
+	}
+	speed, err := strconv.Atoi(form["SPEED"])
+	flow := form["FLOW_CONTROL"]
+	if sim == nil || err != nil || speed < 1 || speed > len(plusSpeedList) || flow != "1" && flow != "2" {
+		return false
+	}
+	sim.setAdmin(speed != 2)
+	if speed != 2 {
+		sim.setPhysicalMode(strings.Replace(plusSpeedList[speed-1], "M ", " ", 1))
+	}
+	sim.FlowControl = flow == "1"
+	return true
+}
+
 // RenderGS105PEStatus returns the status.cgi page: link and speed of each port.
 func RenderGS105PEStatus(state *State) string {
 	var rows strings.Builder
@@ -137,7 +169,7 @@ func RenderGS105PEStatus(state *State) string {
 			port, link, plusSpeedSetting(sim), speed, enableDisable(sim.FlowControl))
 	}
 	return "<html><body><form method=post action=status.cgi>" +
-		"<table id=\"tbl1\">\n" + rows.String() + "</table></form></body></html>\n"
+		"<table id=\"tbl1\">\n" + rows.String() + gs105peHashInput + "</table></form></body></html>\n"
 }
 
 // gs105peHalves renders one 64-bit counter as its (hi, lo) 32-bit hidden
