@@ -84,9 +84,10 @@
 //   - SSH and telnet: the web UI password, to read as well, or [WithCLIPassword]
 //     if theirs is different. [WithCLIUsername] if the login is not "admin".
 //
-// Neither web UI certificates nor SSH host keys are checked, and SNMPv2c, NSDP,
-// HTTP and telnet are not encrypted. Use this library on a management network
-// you trust.
+// Neither web UI certificates nor SSH host keys are checked. To compare them with
+// what you expect, read them with [Switch.GetHTTPSCertificate] and
+// [Switch.GetSSHHostKey]; neither logs in. SNMPv2c, NSDP, HTTP and telnet are not
+// encrypted. Use this library on a management network you trust.
 //
 // For a serial console, open a session with package fastpath, pass it to
 // [WithCLIClient], and name [BackendSSH], or [BackendTelnet] on the S3300.

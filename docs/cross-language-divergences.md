@@ -746,6 +746,24 @@ library has run the commands on one, see SERVICES-1 in
 - the lines that say that nobody gets in although a service is on, such as "Allow New
   Telnet Sessions" and "Keys Present", which its parser ignores.
 
+## Showing the HTTPS certificate and the SSH host key (December 2026)
+
+Go has `get_https_certificate` and `get_ssh_host_key` (`Switch.GetHTTPSCertificate`,
+`Switch.GetSSHHostKey`, `gngsw https-certificate` and `gngsw ssh-host-key`). Python has
+neither. Both libraries accept any certificate and any host key on their other
+connections by default. To have the same, Python would need:
+
+- to connect without a login, and to accept old TLS versions for this one connection
+  only, not for its web client;
+- an error of its own kind for "could not be read" (refused, timed out, SSL 3 only),
+  since that does not mean that there is no certificate or that HTTPS is off;
+- an MCP tool that takes only the name of a switch in the server's own inventory, so
+  that a client cannot use it to scan ports.
+
+That the GSM7252PS speaks TLS 1.0 at most, and the M4300-24X only 1.2, is from their web
+pages; for the S3300, M4300-16X and GS728TPP the versions are assumed. Neither new
+function was run against a switch.
+
 ## PoE configuration and power budget (December 2026)
 
 Compared with Python PRs #39 and #44, both in Python main (`23af0e1`). The tests

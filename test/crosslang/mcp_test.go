@@ -161,7 +161,7 @@ func TestMCPTools(t *testing.T) {
 			servers := startMCPServers(t, writes)
 			goTools, pyTools := listTools(t, servers.goServer), listTools(t, servers.pythonServer)
 			g, p := slices.Sorted(maps.Keys(goTools)), slices.Sorted(maps.Keys(pyTools))
-			g = slices.DeleteFunc(g, func(tool string) bool { return pendingWrites[tool] != "" })
+			g = slices.DeleteFunc(g, func(tool string) bool { return pendingWrites[tool] != "" || goOnlyReads[tool] != "" })
 			if !slices.Equal(g, p) {
 				t.Errorf("tools:\n  Go     %v\n  Python %v", g, p)
 			}

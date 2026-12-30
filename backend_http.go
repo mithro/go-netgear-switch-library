@@ -30,7 +30,6 @@ package netgearswitch
 import (
 	"context"
 	"fmt"
-	"net"
 	"net/netip"
 	"strconv"
 	"strings"
@@ -66,13 +65,7 @@ func requireHTTPPassword(host string, password *string) (string, error) {
 // that. An IPv6 address may be written with or without brackets. Anything else
 // is returned unchanged for webui.NewHTTPClient to judge.
 func httpHost(host string, spec *webui.HTTPModelSpec) string {
-	name, port, err := net.SplitHostPort(host)
-	if err != nil {
-		name, port = host, ""
-		if strings.HasPrefix(host, "[") && strings.HasSuffix(host, "]") {
-			name = host[1 : len(host)-1]
-		}
-	}
+	name, port := splitHost(host)
 	if addr, err := netip.ParseAddr(name); err == nil && addr.Is6() {
 		name = "[" + strings.ReplaceAll(name, "%", "%25") + "]" // a zone's % is escaped in a URL
 	} else if strings.ContainsAny(name, ":[]") {
