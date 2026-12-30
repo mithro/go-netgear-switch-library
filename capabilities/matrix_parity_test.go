@@ -74,13 +74,32 @@ var deliberateDifferences = map[matrixKey]Support{
 func TestGoMatrixMatchesPinnedPythonMatrix(t *testing.T) {
 	pythonRows := loadPythonMatrixFixture(t)
 
-	goCaps, err := Matrix(nil, nil)
+	inPython := make(map[string]bool)
+	for _, r := range pythonRows {
+		inPython[r.Operation] = true
+	}
+	for op, pr := range pendingInPython {
+		if inPython[op] {
+			t.Errorf("%s is in the pinned Python fixture: Python %s is in; remove it from pendingInPython", op, pr)
+		}
+		if _, err := OperationByName(op); err != nil {
+			t.Errorf("pendingInPython names an operation Go does not have: %v", err)
+		}
+	}
+
+	var ops []Operation
+	for _, op := range Operations {
+		if _, pending := pendingInPython[op.Name]; !pending {
+			ops = append(ops, op)
+		}
+	}
+	goCaps, err := Matrix(nil, ops)
 	if err != nil {
-		t.Fatalf("Matrix(nil, nil): %v", err)
+		t.Fatalf("Matrix(nil, ops): %v", err)
 	}
 	if len(goCaps) != len(pythonRows) {
 		t.Fatalf("len(Matrix()) = %d, want %d (pinned Python row count) -- "+
-			"if the difference is a multiple of 33 (the op count), check "+
+			"if the difference is a multiple of 33 (the Python op count), check "+
 			"model/registry.go's per-model backend counts against the pinned "+
 			"registry.py first",
 			len(goCaps), len(pythonRows))

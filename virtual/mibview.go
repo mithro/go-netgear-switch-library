@@ -33,12 +33,18 @@ type ViewEntry struct {
 type MibView struct {
 	state   *State
 	entries []ViewEntry
+	// saveStatus is the OID of the one value that changes with time rather than
+	// with a write (see SaveConfigSim), or nil.
+	saveStatus []int
 }
 
 // NewMibView builds a MibView over state, loading its initial sorted
 // snapshot from state.OIDMap().
 func NewMibView(state *State) *MibView {
 	v := &MibView{state: state}
+	if save := state.saveOids(); save != nil {
+		v.saveStatus, _ = oidToInts(save.Status)
+	}
 	v.Rebuild()
 	return v
 }
@@ -118,7 +124,16 @@ func (v *MibView) Get(oid []int) (entry *ViewEntry, ok bool) {
 	if !found {
 		return nil, false
 	}
-	return &v.entries[i], true
+	return v.at(i), true
+}
+
+// at returns entry i, with the save status read from the state now.
+func (v *MibView) at(i int) *ViewEntry {
+	e := &v.entries[i]
+	if v.saveStatus != nil && slices.Equal(e.OID, v.saveStatus) {
+		e.Value = v.state.saveStatusValue()
+	}
+	return e
 }
 
 // GetNext performs GETNEXT lookup: bisect_right (strictly greater -- GETNEXT
@@ -133,7 +148,7 @@ func (v *MibView) GetNext(oid []int) (entry *ViewEntry, ok bool) {
 	if i >= len(v.entries) {
 		return nil, false
 	}
-	return &v.entries[i], true
+	return v.at(i), true
 }
 
 // ApplyWrite mutates the underlying state via a single committed write, then

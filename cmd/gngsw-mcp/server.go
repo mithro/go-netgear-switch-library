@@ -1,5 +1,5 @@
 // Command gngsw-mcp is the Go port of Python's "ngsw-mcp" MCP server: it
-// exposes the netgearswitch facade's read/write API as 36 MCP tools over
+// exposes the netgearswitch facade's read/write API as 37 MCP tools over
 // stdio or streamable HTTP, built on the official Go MCP SDK
 // (github.com/modelcontextprotocol/go-sdk/mcp). Ported from
 // src/netgear_switch/mcp/server.py (the normative source; that repo is
@@ -183,7 +183,7 @@ func writesEnabled(env EnvFunc) bool {
 }
 
 // BuildServer constructs the full MCP server: the 2 meta tools and 15 read
-// tools are always registered; the 18 write tools are registered ONLY when
+// tools are always registered; the 19 write tools are registered ONLY when
 // writesEnabled(env) -- mirroring server.py's `build_server` exactly. A nil
 // env defaults to os.LookupEnv (the process's real environment), matching
 // server.py's `env = env if env is not None else dict(os.environ)`.

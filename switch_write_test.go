@@ -91,6 +91,12 @@ type fakeWriter struct {
 		force    bool
 	}
 
+	saveConfigCall *struct {
+		timeouts snmp.SaveConfigTimeouts
+		force    bool
+	}
+	saveConfigResult model.SaveConfigResult
+
 	err error // returned by whichever method is called, if non-nil
 }
 
@@ -235,6 +241,16 @@ func (f *fakeWriter) RemoveSyslogCollector(_ context.Context, host string, force
 		force bool
 	}{host, force}
 	return f.err
+}
+
+func (f *fakeWriter) SaveConfig(_ context.Context, timeouts snmp.SaveConfigTimeouts, force bool) (model.SaveConfigResult, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.saveConfigCall = &struct {
+		timeouts snmp.SaveConfigTimeouts
+		force    bool
+	}{timeouts, force}
+	return f.saveConfigResult, f.err
 }
 
 func (f *fakeWriter) CyclePoE(_ context.Context, port int, timeouts snmp.PoeCycleTimeouts, force bool) error {

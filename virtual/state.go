@@ -529,6 +529,9 @@ type State struct {
 	// against. nil for a model with no capture of the table: it then serves
 	// neither, so the fake claims no more than the captures prove.
 	EventLog *EventLogSim
+	// SaveConfig is the configuration-save state, projected only for the models
+	// whose agent was read answering the save objects.
+	SaveConfig SaveConfigSim
 
 	ModelName    string
 	Serial       string
@@ -709,6 +712,7 @@ func NewState(modelKey string) *State {
 		Syslog:                    SyslogSim{AdminMode: 2, LocalPort: 514},
 		NsdpPassword:              "password",
 		HTTPMaxSessions:           5,
+		SaveConfig:                newSaveConfigSim(modelKey),
 		NsdpMac:                   [6]byte{0x28, 0xc6, 0x8e, 0x00, 0x00, 0x01},
 		NsdpPortMirroringSources:  map[int]bool{},
 		VlanMembershipLockedPorts: map[int]bool{},
@@ -791,6 +795,7 @@ func (s *State) Snapshot() *State {
 		Services:                  cloneServicesMap(s.Services),
 		Syslog:                    cloneSyslogSim(s.Syslog),
 		EventLog:                  s.EventLog.clone(),
+		SaveConfig:                s.SaveConfig,
 		ModelName:                 s.ModelName,
 		Serial:                    s.Serial,
 		Firmware:                  s.Firmware,
@@ -871,6 +876,7 @@ func (s *State) Restore(snap *State) {
 	s.Services = snap.Services
 	s.Syslog = snap.Syslog
 	s.EventLog = snap.EventLog
+	s.SaveConfig = snap.SaveConfig
 	s.ModelName = snap.ModelName
 	s.Serial = snap.Serial
 	s.Firmware = snap.Firmware
@@ -1365,6 +1371,16 @@ func (s *State) ApplyPoeAdmin(port int, on bool) {
 func (s *State) ApplyWrite(oid string, value any) {
 	v := resolveVendorOids(s.mustModel())
 
+	// The save trigger is not a configuration change. It is matched on the exact
+	// OID, so no destructive neighbour in its group can reach it.
+	if save := s.saveOids(); save != nil && oid == save.Save {
+		s.applySaveRequest(mustInt(oid, value))
+		return
+	}
+	// Every other accepted write changes the running configuration. Restore
+	// undoes this if the PDU is rejected.
+	s.SaveConfig.RunningGeneration++
+
 	// 1. ifAdminStatus.<port>
 	if port, ok := columnTail(snmp.IfAdminStatus, oid); ok {
 		if p, exists := s.Ports[port]; exists {
@@ -1713,6 +1729,10 @@ var errSyslogRowCreateRefused = fmt.Errorf("virtual: syslog host row does not ex
 func (s *State) IsWritableOID(oid string) bool {
 	v := resolveVendorOids(s.mustModel())
 
+	// Exactly the save trigger. Its destructive neighbours are not writable.
+	if save := s.saveOids(); save != nil && oid == save.Save {
+		return true
+	}
 	if _, ok := columnTail(snmp.IfAdminStatus, oid); ok {
 		return true
 	}

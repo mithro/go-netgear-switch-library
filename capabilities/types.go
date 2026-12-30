@@ -107,8 +107,9 @@ var ReadOperations = []Operation{
 	{Name: "nsdp_device", Kind: OperationKindRead, Summary: "Full NSDP device record", Backends: []model.Backend{model.BackendNSDP}},
 }
 
-// WriteOperations are the 18 write-kind operations, in the pinned Python
-// source's exact order (capabilities.py:188-372).
+// WriteOperations are the 19 write-kind operations, in the pinned Python
+// source's exact order (capabilities.py:188-372). save_config is not in Python
+// main yet; it is placed where Python PR #35 puts it.
 var WriteOperations = []Operation{
 	{Name: "set_port_enabled", Kind: OperationKindWrite, Summary: "Bring a port up or down"},
 	{Name: "set_poe", Kind: OperationKindWrite, Summary: "Enable or disable PoE on a port"},
@@ -139,6 +140,13 @@ var WriteOperations = []Operation{
 	// writable against real hardware. Mirrors capabilities.py:250-299.
 	{Name: "set_hostname", Kind: OperationKindWrite, Summary: "Set the switch's host name",
 		Backends: []model.Backend{model.BackendSNMP, model.BackendNSDP, model.BackendHTTP, model.BackendSSH, model.BackendTelnet, model.BackendConsole}},
+	// save_config: SNMP only, on the GSM7252PS and S3300 only. That is the scope
+	// of the implementation, not a finding about the hardware: the FASTPATH CLI
+	// has "write memory", HTTP and NSDP were not looked at, and nobody has read
+	// the save objects on the other SNMP models. Not verified on hardware; see
+	// snmp.SaveConfigOids.
+	{Name: "save_config", Kind: OperationKindWrite, Summary: "Save the running configuration to non-volatile memory",
+		Backends: []model.Backend{model.BackendSNMP}},
 	// set_syslog_enabled: SNMP and the CLI only, deliberately narrow -- adding
 	// or removing a COLLECTOR is a separate op that needs a row-status write,
 	// not offered here on the strength of the toggle alone. Mirrors
@@ -162,7 +170,7 @@ var WriteOperations = []Operation{
 	{Name: "upload_certificate_scp", Kind: OperationKindWrite, Summary: "Deploy an HTTPS certificate via FASTPATH copy scp://", Backends: cliBackends},
 }
 
-// Operations is ReadOperations followed by WriteOperations, 32 entries
+// Operations is ReadOperations followed by WriteOperations, 34 entries
 // total, mirroring Python's OPERATIONS = READ_OPERATIONS + WRITE_OPERATIONS.
 var Operations = append(append([]Operation{}, ReadOperations...), WriteOperations...)
 

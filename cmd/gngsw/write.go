@@ -305,6 +305,76 @@ func newFlowControlCmd(cc *cmdContext) *cobra.Command {
 	return cmd
 }
 
+// --- save-config --------------------------------------------------------
+
+// newSaveConfigCmd does not use runWrite, which prints "ok: ..." once the call
+// returns: a save that is not confirmed is neither an error nor "ok". It exits 0
+// only for a confirmed save, and 3 (safety.ExitVerify) for an unconfirmed one.
+func newSaveConfigCmd(cc *cmdContext) *cobra.Command {
+	cmd := &cobra.Command{
+		Use: "save-config",
+		Short: "save the running configuration to non-volatile memory " +
+			"(SNMP; GSM7252PS and S3300 only; accepted by both on 2026-12-12, " +
+			"not yet checked by a restart)",
+		Long: `Save the running configuration to non-volatile memory, over SNMP, on the
+GSM7252PS and S3300 only. This saves everything that is running, including
+unsaved changes made by others.
+
+Both switches accepted the request on 2026-12-12. Nobody has yet restarted one
+to check the saved configuration.
+
+Exit codes:
+  0  the save is confirmed: the switch's save status changed around the
+     request and ended complete (also for --dry-run)
+  1  error: the switch or backend cannot do this, the request failed, the
+     status could not be read, or you answered no
+  2  wrong usage
+  3  not confirmed: the status read complete all along, so the save may have
+     run but nothing showed it; or the switch reported a failure, did not
+     finish in time, or was already saving
+
+After exit code 3, or an error once the request was sent, the configuration may
+or may not have been saved. The command does not start a save while one is
+running.`,
+		Args: cobra.NoArgs,
+	}
+	wf := addWriteFlags(cmd)
+	cmd.RunE = func(*cobra.Command, []string) error {
+		sw, err := cc.getSwitch()
+		if err != nil {
+			return cc.libraryError(err)
+		}
+		defer cc.closeSwitch(sw)
+		approved, code, err := safety.Approve(cc.streams(), safety.WriteRequest{
+			DryRun:      wf.dryRun,
+			AssumeYes:   wf.yes,
+			Host:        sw.Host(),
+			Description: "save the running configuration to non-volatile memory",
+		})
+		if err != nil {
+			return cc.libraryError(err)
+		}
+		if !approved {
+			cc.code = code
+			return nil
+		}
+		result, err := sw.SaveConfig(context.Background(), netgearswitch.Write{Force: wf.force})
+		if err != nil {
+			return cc.libraryError(err)
+		}
+		report := fmtx.NewSaveConfigReport(result)
+		if err := fmtx.Emit(cc.app.Stdout, report, cc.flags.asJSON, fmtx.SaveConfigText); err != nil {
+			return cc.libraryError(err)
+		}
+		cc.code = safety.ExitOK
+		if !result.Confirmed {
+			cc.code = safety.ExitVerify
+		}
+		return nil
+	}
+	return cmd
+}
+
 // --- cycle-poe PORT / clear-poe-fault PORT ------------------------------
 
 func newCyclePoECmd(cc *cmdContext) *cobra.Command {
