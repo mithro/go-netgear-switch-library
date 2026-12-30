@@ -56,6 +56,10 @@ func byLibrary(goLib, pyLib string) parts { return outcomes(goLib, pyLib, goLib,
 // byFake are outcomes that do not depend on the library.
 func byFake(goFake, pyFake string) parts { return outcomes(goFake, goFake, pyFake, pyFake) }
 
+// byFakeRead is a reading that depends on the fake alone, after a write that
+// every library made of either fake; see with.
+func byFakeRead(read string) parts { return parts{read: "aaaabbbb"} }
+
 // with adds a part to p: the state of a fake, which says who changed it, or a
 // reading. A reading that follows a write is given a letter by its value, for
 // each write that worked, in the order of outcomes, as read by Go and then by
@@ -95,6 +99,29 @@ var writeDifferences = known(
 	difference{"*/ssh/upload_certificate_scp/*", outcomes(ok, ok, cliRejected, ok).with(pythonFake, "Python"),
 		"Go first reads whether HTTPS is on, and Python's fake does not have show ip http"},
 
+	// Go's fake has one state behind every protocol; Python's does not. The
+	// libraries agree with each other on each fake. See "One state behind every
+	// protocol of the fake" in docs/cross-language-divergences.md. *[ht] is ssh
+	// and telnet.
+	difference{"gsm7252ps/http/set_port_enabled/off", byFakeRead("get_ports"), offHasNoLink},
+	difference{"gsm7252ps/http/set_port_enabled/protected-forced", byFakeRead("get_ports"), offHasNoLink},
+	difference{"m4300-24x/http/set_port_enabled/off", byFakeRead("get_ports"), offHasNoLink},
+	difference{"m4300-24x/http/set_port_enabled/protected-forced", byFakeRead("get_ports"), offHasNoLink},
+	difference{"gsm72*/snmp/delete_vlan/existing*", byFakeRead("get_pvids"), deletedPVID},
+	difference{"gs[13]05*/http/delete_vlan/existing*", byFakeRead("get_pvids"), deletedPVID},
+	difference{"gsm7252ps/http/set_vlan_membership/excluded-from-vlan-1", byFakeRead("get_vlans"), configuredOnly},
+	difference{"m4300*/snmp/create_vlan/new", byFakeRead("get_vlans"), trunkJoins},
+	difference{"m4300*/snmp/create_vlan/no-name", byFakeRead("get_vlans"), trunkJoins},
+	difference{"m4300*/snmp/create_vlan/name-*", byFakeRead("get_vlans"), trunkJoins},
+	difference{"m4300*/*[ht]/create_vlan/new", byFakeRead("get_vlans"), trunkJoins},
+	// Go refuses this text (see checkedText), so only Python's library writes it.
+	difference{"m4300*/*[ht]/create_vlan/name-not-ascii", byLibrary(cliRejected, ok).onlyPython().with("get_vlans", "abcc"), checkedText + "; " + trunkJoins},
+	difference{"m4300-16x/http/set_vlan_membership/trunk-to-untagged", byFake("HttpError", ok), trunkRefusedOnWeb},
+	// The write puts the port in general mode first.
+	difference{"m4300*/*[ht]/set_vlan_membership/trunk-to-untagged", byFakeRead("get_vlans"), generalLists},
+	difference{"m4300*/*[ht]/set_pvid/trunk", byFakeRead("get_vlans"), generalLists},
+	difference{"m4300-24x/*[ht]/set_vlan_membership/member-to-*", byFakeRead("get_vlans"), generalLists},
+
 	// Go checks VLAN IDs and ports before it sends anything, and Python sends
 	// them. See "SNMP and NSDP writes" in docs/cross-language-divergences.md.
 	difference{"*/snmp/create_vlan/vlan-0", byLibrary(snmpError, ok).onlyPython(), checkedFirst},
@@ -119,17 +146,16 @@ var writeDifferences = known(
 	difference{"gs305ep/nsdp/set_vlan_membership/no-such-port", byLibrary(nsdpError, unverified), checkedFirst},
 	difference{"*/nsdp/set_vlan_membership/port-zero", byLibrary(nsdpError, unverified).onlyPython(), checkedFirst},
 	difference{"*/nsdp/set_port_description/port-zero", byLibrary(nsdpError, unverified), checkedFirst},
-	// Go's fake counts even a write to a port it does not have, as unsaved.
-	difference{"*/snmp/set_port_description/no-such-port", byLibrary(snmpError, unverified).with(goFake, "Python"), checkedFirst},
-	difference{"*/snmp/set_port_description/port-zero", byLibrary(snmpError, unverified).with(goFake, "Python"), checkedFirst},
-	difference{"*/snmp/set_port_enabled/no-such-port", byLibrary(snmpError, unverified).with(goFake, "Python"), checkedFirst},
-	difference{"*/snmp/set_port_enabled/port-zero", byLibrary(snmpError, unverified).with(goFake, "Python"), checkedFirst},
-	difference{"*/snmp/set_poe/no-such-port", byLibrary(snmpError, unverified).with(goFake, "Python"), checkedFirst},
-	difference{"*/snmp/set_poe/port-zero", byLibrary(snmpError, unverified).with(goFake, "Python"), checkedFirst},
-	difference{"*/snmp/cycle_poe/no-such-port", byLibrary(snmpError, unverified).with(goFake, "Python"), checkedFirst},
-	difference{"*/snmp/cycle_poe/port-zero", byLibrary(snmpError, unverified).with(goFake, "Python"), checkedFirst},
-	difference{"*/snmp/clear_poe_fault/no-such-port", byLibrary(snmpError, unverified).with(goFake, "Python"), checkedFirst},
-	difference{"*/snmp/clear_poe_fault/port-zero", byLibrary(snmpError, unverified).with(goFake, "Python"), checkedFirst},
+	difference{"*/snmp/set_port_description/no-such-port", byLibrary(snmpError, unverified), checkedFirst},
+	difference{"*/snmp/set_port_description/port-zero", byLibrary(snmpError, unverified), checkedFirst},
+	difference{"*/snmp/set_port_enabled/no-such-port", byLibrary(snmpError, unverified), checkedFirst},
+	difference{"*/snmp/set_port_enabled/port-zero", byLibrary(snmpError, unverified), checkedFirst},
+	difference{"*/snmp/set_poe/no-such-port", byLibrary(snmpError, unverified), checkedFirst},
+	difference{"*/snmp/set_poe/port-zero", byLibrary(snmpError, unverified), checkedFirst},
+	difference{"*/snmp/cycle_poe/no-such-port", byLibrary(snmpError, unverified), checkedFirst},
+	difference{"*/snmp/cycle_poe/port-zero", byLibrary(snmpError, unverified), checkedFirst},
+	difference{"*/snmp/clear_poe_fault/no-such-port", byLibrary(snmpError, unverified), checkedFirst},
+	difference{"*/snmp/clear_poe_fault/port-zero", byLibrary(snmpError, unverified), checkedFirst},
 
 	// Go refuses a write that it could not verify.
 	difference{"gsm72*/snmp/set_mgmt_ip/forced", outcomes(unsupported, unverified, unsupported, ok).onlyPython(), mgmtIPUnverifiable},
@@ -154,8 +180,8 @@ var writeDifferences = known(
 	// space where one word is expected; Python sends what it is given. See
 	// "Command-line backend and gngsw" in docs/cross-language-divergences.md.
 	// Python sends other text as Latin-1, which both fakes take.
-	difference{"*/ssh/create_vlan/name-not-ascii", byLibrary(cliRejected, ok).onlyPython().with("get_vlans", "abbb"), checkedText},
-	difference{"*/telnet/create_vlan/name-not-ascii", byLibrary(cliRejected, ok).onlyPython().with("get_vlans", "abbb"), checkedText},
+	difference{"gs*/ssh/create_vlan/name-not-ascii", byLibrary(cliRejected, ok).onlyPython().with("get_vlans", "abbb"), checkedText},
+	difference{"gs*/telnet/create_vlan/name-not-ascii", byLibrary(cliRejected, ok).onlyPython().with("get_vlans", "abbb"), checkedText},
 	difference{"*/ssh/set_hostname/not-ascii", byLibrary(cliRejected, ok).onlyPython().with("get_hostname", "abbb"), checkedText},
 	difference{"*/telnet/set_hostname/not-ascii", byLibrary(cliRejected, ok).onlyPython().with("get_hostname", "abbb"), checkedText},
 	difference{"*/ssh/set_hostname/space", byLibrary(cliRejected, ok).onlyPython(), checkedText},
@@ -215,6 +241,13 @@ var writeDifferences = known(
 )
 
 const (
+	offHasNoLink       = "a port that is off has no link; Python's fake drops it over SNMP and the command line, but not on this web page"
+	deletedPVID        = "on Go's fake the ports whose PVID was the VLAN return to VLAN 1, which Python's does only over NSDP and the command line; what a switch does is not known"
+	configuredOnly     = "Python's web page also makes members of ports 50 and 51, which are configured but take no part; what a switch does is not known"
+	trunkJoins         = "a trunk carries the VLANs that exist and that it allows, which was measured; Python's fake adds a new one at the port's next SNMP write"
+	trunkRefusedOnWeb  = "Go's fake refuses a trunk port on this page, as the switch does one in access mode; that a trunk is refused is assumed"
+	accessRefusedOnWeb = "the switch refuses a port in access mode on this page, which was measured on this model; all its ports are in access or trunk mode"
+	generalLists       = "in general mode a port has the VLANs of its general-mode lists, which was measured over SNMP; Python's command line leaves it those that it had"
 	checkedFirst       = "Go refuses the number before it sends anything"
 	checkedText        = "Go refuses the text before it sends anything"
 	halfWritten        = "Go refuses the text before it sends anything; Python fails after it changed the switch"
@@ -245,6 +278,7 @@ var mcpDifferences = known(
 
 	difference{"m7300/snmp/get_sensors", parts{success: noVendorWalk}, noSensors},
 	difference{"xs748t/snmp/get_sensors", parts{success: noVendorWalk}, noSensors},
+	difference{"m4300-24x/http/set_vlan_membership/tagged", parts{success: "switch refused VLAN 4 port 7"}, accessRefusedOnWeb},
 	difference{"m4300-16x/http/get_users", parts{success: "no user rows on page"}, noWebUsers},
 	difference{"m4300-16x/http/get_services", parts{success: "returned HTTP 404"}, noWebServices},
 )
@@ -293,6 +327,7 @@ var mcpArgumentDifferences = known(
 var cliDifferences = known(
 	difference{"m7300/snmp/sensors*", parts{success: noVendorWalk}, noSensors},
 	difference{"xs748t/snmp/sensors*", parts{success: noVendorWalk}, noSensors},
+	difference{"m4300-24x/http/set_vlan_membership/tagged", parts{success: "switch refused VLAN 4 port 7"}, accessRefusedOnWeb},
 	difference{"m4300-16x/http/users*", parts{success: "no user rows on page"}, noWebUsers},
 	difference{"m4300-16x/http/services*", parts{success: "returned HTTP 404"}, noWebServices},
 )
@@ -301,7 +336,7 @@ var cliDifferences = known(
 var cliArgumentDifferences = known(
 	difference{"backend-upper-case", parts{"stderr": "nothing | text", "exit": "0 | 2", "stdout": "text | nothing"},
 		"deliberate, see backendFlag in cmd/gngsw/root.go: Go takes a backend's name in any case, argparse only in lower case"},
-	difference{"port-999", parts{"exit": "1 | 3", "state": "Python"}, checkedFirst},
+	difference{"port-999", parts{"exit": "1 | 3"}, checkedFirst},
 	difference{"port-negative", parts{"exit": "2 | 1"},
 		"cobra takes -2 for an option, and says so; argparse takes it for a port, which Python then sends to the switch"},
 	difference{"port-spaces", parts{"stderr": "text | nothing", "exit": "2 | 0", "stdout": "nothing | text", "state": "Python"},

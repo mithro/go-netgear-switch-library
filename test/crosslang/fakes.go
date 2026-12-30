@@ -102,6 +102,10 @@ func (f *fake) renew(t *testing.T) bool {
 // seedState is what a fake starts with: the library's seed, with something added
 // for each write to act on where the seed has nothing. The worker's furnish()
 // does the same to Python's.
+//
+// It has the switchport defaults of an M4300 already: the fake fills them in when
+// it is first read, and a library that refuses before it reads anything would
+// seem to leave another state than one that does not.
 func seedState(modelKey string) *virtual.State {
 	st := virtual.BuildState(modelKey)
 	if len(st.Syslog.Collectors) == 0 {
@@ -116,6 +120,7 @@ func seedState(modelKey string) *virtual.State {
 		st.Vlans[1] = &virtual.VlanSim{Name: "default", Member: all, Untagged: maps.Clone(all)}
 		st.Vlans[2] = &virtual.VlanSim{Name: "two", Member: map[int]bool{3: true}, Untagged: map[int]bool{}}
 	}
+	st.OIDMap()
 	return st
 }
 

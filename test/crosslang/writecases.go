@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/mithro/go-netgear-switch-library/model"
+	"github.com/mithro/go-netgear-switch-library/snmp"
 )
 
 // writeCase is one use of a write operation. Nothing here says what should
@@ -68,37 +69,61 @@ func programCases(m *model.SwitchModel, b model.Backend, op string) []writeCase 
 
 // facts are what a model's seed offers the cases to act on.
 type facts struct {
-	port       int
-	poePort    int // powers something, if any port does
-	powers     bool
-	noPort     int
-	vlan       int // exists, and is not VLAN 1
-	memberPort int // a member of vlan, or 0
-	freeVLAN   int
-	collector  string // configured already
-	cert, key  string
+	port    int
+	poePort int // powers something, if any port does
+	powers  bool
+	noPort  int
+	vlan    int // exists, and is not VLAN 1
+	member  int // a port in vlan, or 0
+	// vlanPort is port, or, if that is a trunk, one that is in VLAN 1 alone.
+	vlanPort int
+	// memberPort is a port in memberVLAN that is no trunk, or 0.
+	memberPort, memberVLAN int
+	trunkPort              int // or 0
+	freeVLAN               int
+	collector              string // configured already
+	cert, key              string
 }
 
 func factsFor(m *model.SwitchModel) facts {
 	st := seedState(m.Key)
-	f := facts{port: 2, poePort: 2, noPort: 999, vlan: 2, freeVLAN: 777}
+	f := facts{port: 2, poePort: 2, noPort: 999, freeVLAN: 777}
 	for p := m.PortCount; p > 0; p-- {
 		if poe := st.Poe[p]; poe != nil && poe.PowerMw > 0 {
 			f.poePort, f.powers = p, true
 		}
 	}
-	ids := slices.Sorted(maps.Keys(st.Vlans))
-	for _, id := range ids {
-		if id != 1 {
-			f.vlan = id
-			for _, p := range slices.Sorted(maps.Keys(st.Vlans[id].Member)) {
-				if p <= m.PortCount {
-					f.memberPort = p
-					break
-				}
-			}
-			break
+	trunk := func(p int) bool { return st.SwitchportMode[p] == snmp.SwitchportModeTrunk }
+	f.vlanPort = f.port
+	for p := m.PortCount; p > 0; p-- {
+		if trunk(p) {
+			f.trunkPort = p
+		} else if trunk(f.port) && st.Pvids[p] == 1 {
+			f.vlanPort = p
 		}
+	}
+	for _, id := range slices.Sorted(maps.Keys(st.Vlans)) {
+		if id == 1 {
+			continue
+		}
+		first := f.vlan == 0
+		if first {
+			f.vlan = id
+		}
+		for _, p := range slices.Sorted(maps.Keys(st.Vlans[id].Member)) {
+			if p > m.PortCount {
+				break
+			}
+			if first && f.member == 0 {
+				f.member = p
+			}
+			if f.memberPort == 0 && !trunk(p) {
+				f.memberPort, f.memberVLAN = p, id
+			}
+		}
+	}
+	if f.vlan == 0 {
+		f.vlan = 2
 	}
 	f.collector = st.Syslog.Collectors[0].Host
 	f.cert, f.key = testCertificate()
@@ -193,19 +218,23 @@ var writeOps = map[string]writeOp{
 		)
 	}},
 	"set_pvid": {[]string{"get_pvids", "get_vlans"}, func(f facts) []writeCase {
-		return perPort(f.port, f.noPort, arguments{"vlan": f.vlan},
+		cases := perPort(f.vlanPort, f.noPort, arguments{"vlan": f.vlan},
 			writeCase{name: "existing-vlan", args: arguments{"vlan": f.vlan}},
 			writeCase{name: "vlan-1", args: arguments{"vlan": 1}},
 			writeCase{name: "no-such-vlan", args: arguments{"vlan": f.freeVLAN}},
 			writeCase{name: "vlan-0", args: arguments{"vlan": 0}},
 			writeCase{name: "vlan-4095", args: arguments{"vlan": 4095}},
 		)
+		if f.trunkPort != 0 {
+			cases = append(cases, writeCase{name: "trunk", args: arguments{"port": f.trunkPort, "vlan": f.vlan}})
+		}
+		return cases
 	}},
 	"set_vlan_membership": {[]string{"get_vlans", "get_pvids"}, func(f facts) []writeCase {
 		member := func(vlan int, mode model.VlanMode) arguments {
 			return arguments{"vlan": vlan, "mode": string(mode)}
 		}
-		cases := perPort(f.port, f.noPort, member(f.vlan, model.VlanTagged),
+		cases := perPort(f.vlanPort, f.noPort, member(f.vlan, model.VlanTagged),
 			writeCase{name: "tagged", args: member(f.vlan, model.VlanTagged)},
 			writeCase{name: "untagged", args: member(f.vlan, model.VlanUntagged)},
 			writeCase{name: "excluded", args: member(f.vlan, model.VlanExcluded)},
@@ -214,10 +243,15 @@ var writeOps = map[string]writeOp{
 		)
 		if f.memberPort != 0 {
 			for _, mode := range []model.VlanMode{model.VlanTagged, model.VlanUntagged, model.VlanExcluded} {
-				args := member(f.vlan, mode)
+				args := member(f.memberVLAN, mode)
 				args["port"] = f.memberPort
 				cases = append(cases, writeCase{name: "member-to-" + string(mode), args: args})
 			}
+		}
+		if f.trunkPort != 0 {
+			args := member(f.vlan, model.VlanUntagged)
+			args["port"] = f.trunkPort
+			cases = append(cases, writeCase{name: "trunk-to-untagged", args: args})
 		}
 		return cases
 	}},
@@ -241,8 +275,8 @@ var writeOps = map[string]writeOp{
 			{name: "no-such-vlan", args: arguments{"vlan": f.freeVLAN}},
 			{name: "vlan-1", args: arguments{"vlan": 1, "force": true}},
 		}
-		if f.memberPort != 0 {
-			cases = append(cases, writeCase{name: "protected", args: arguments{"vlan": f.vlan}, protected: []int{f.memberPort}})
+		if f.member != 0 {
+			cases = append(cases, writeCase{name: "protected", args: arguments{"vlan": f.vlan}, protected: []int{f.member}})
 		}
 		return cases
 	}},
