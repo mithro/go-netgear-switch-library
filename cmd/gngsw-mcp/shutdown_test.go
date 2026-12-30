@@ -197,7 +197,7 @@ func TestShutdownLetsAWriteEnd(t *testing.T) {
 				writes := newWriteTracker()
 				tool, args := "set_hostname", map[string]any{"host": host, "model": "gsm7228ps", "community": "public", "name": "late"}
 				if !finishes {
-					writes.finish = 50 * time.Millisecond
+					writes.brief, writes.finish = 0, 50*time.Millisecond
 					host, seen = silentWebSwitch(t)
 					tool, args = "set_pvid", map[string]any{"host": host, "model": "gs110emx", "http_password": "x", "backend": "http", "port": 1, "vlan": 1}
 				}
@@ -251,16 +251,113 @@ func TestShutdownIsQuickWithNoWriteRunning(t *testing.T) {
 	}
 }
 
+// stoppedContext is that of a server that got a signal.
+func stoppedContext() context.Context {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	return ctx
+}
+
+// A write that puts something back is cancelled while there is time for that. Any
+// other goes on until nearly the end, and longer still if only its client is gone.
+func TestTimeLeftForAWrite(t *testing.T) {
+	limits := newWriteTracker()
+	for what, longest := range map[string]time.Duration{
+		"PoE":   limits.brief + limits.restore + limits.calls + answerTime,
+		"other": limits.finish + limits.calls + answerTime,
+	} {
+		if longest >= 90*time.Second {
+			t.Errorf("%s: the server can take %v to stop, and systemd waits 90 s", what, longest)
+		}
+	}
+	if limits.finish < 60*time.Second || limits.hungUp < limits.finish {
+		t.Errorf("a write gets %v, and %v without its client; one web page request alone may take 60 s", limits.finish, limits.hungUp)
+	}
+
+	const short, long = 50 * time.Millisecond, time.Hour
+	for _, c := range []struct {
+		op                    string
+		signal                bool
+		hungUp, brief, finish time.Duration
+		cancelled             bool
+	}{
+		{"cycle_poe", true, long, short, long, true},
+		{"clear_poe_fault", true, long, short, long, true},
+		{"upload_certificate_scp", true, long, short, long, true},
+		{"create_vlan", true, long, short, long, false},
+		{"create_vlan", true, long, 0, short, true},
+		{"cycle_poe", false, long, short, short, false},
+		{"create_vlan", false, long, short, short, false},
+		{"create_vlan", false, short, long, long, true},
+	} {
+		writes := newWriteTracker()
+		writes.hungUp, writes.brief, writes.finish = c.hungUp, c.brief, c.finish
+		clientCtx, gone := context.WithCancel(context.WithValue(context.Background(), trackerKey{}, trackedCall{writes: writes}))
+		writeCtx, end, err := beginWrite(clientCtx, c.op)
+		if err != nil {
+			t.Fatal(err)
+		}
+		gone()
+		ctx := context.Background()
+		if c.signal {
+			ctx = stoppedContext()
+		}
+		drained := make(chan error, 1)
+		go func() { drained <- writes.drain(ctx, io.Discard) }()
+		select {
+		case <-writeCtx.Done():
+			if !c.cancelled {
+				t.Errorf("%+v: the write was cancelled", c)
+			}
+		case <-time.After(6 * short):
+			if c.cancelled {
+				t.Errorf("%+v: the write goes on", c)
+			}
+		}
+		end()
+		if err := waitFor(t, "drain", drained); err != nil {
+			t.Error(err)
+		}
+	}
+}
+
+// A client on stdio hangs up while its write is still running and a signal
+// follows: the time for the signal counts from then on.
+func TestSignalAfterAHangUp(t *testing.T) {
+	writes := newWriteTracker()
+	writes.reads, writes.brief, writes.finish = 0, 0, 0
+	host, seen := silentWebSwitch(t)
+	serverEnd, clientEnd := mcp.NewInMemoryTransports()
+	ctx, signal := context.WithCancel(context.Background())
+	defer signal()
+	done := make(chan error, 1)
+	go func() { done <- serveStdio(ctx, serverEnd, writes, writeEnabledEnv(nil), io.Discard) }()
+	session, err := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "0"}, nil).Connect(context.Background(), clientEnd, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	go func() { _, _ = session.CallTool(context.Background(), silentWrite(host)) }()
+	waitFor(t, "the write to start", seen)
+	go func() { _ = session.Close() }()
+	time.Sleep(200 * time.Millisecond)
+	if writes.runningNow() != 1 {
+		t.Error("the write ended when the client hung up")
+	}
+	signal()
+	waitForNoWrite(t, writes)
+	_ = waitFor(t, "the server", done)
+}
+
 func TestShutdownGivesUpOnAStuckWrite(t *testing.T) {
 	writes := newWriteTracker()
-	writes.finish, writes.restore = time.Millisecond, time.Millisecond
-	ctx, end, err := beginWrite(context.WithValue(context.Background(), trackerKey{}, trackedCall{writes: writes}))
+	writes.finish, writes.brief, writes.restore = time.Millisecond, time.Millisecond, time.Millisecond
+	ctx, end, err := beginWrite(context.WithValue(context.Background(), trackerKey{}, trackedCall{writes: writes}), "set_pvid")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer end()
 	var stderr strings.Builder
-	if err := writes.drain(&stderr, writes.finish); err == nil || !strings.Contains(err.Error(), "check the switch") {
+	if err := writes.drain(stoppedContext(), &stderr); err == nil || !strings.Contains(err.Error(), "check the switch") {
 		t.Errorf("drain = %v, want an error", err)
 	}
 	if ctx.Err() == nil || !strings.Contains(stderr.String(), "finishing 1 write") {
@@ -317,7 +414,7 @@ func TestShutdownRestoresAnInterruptedPoECycle(t *testing.T) {
 			t.Fatal("PoE is off before the cycle")
 		}
 		writes := newWriteTracker()
-		writes.finish = 10 * time.Millisecond
+		writes.brief = 10 * time.Millisecond
 		session, stop, done := startServer(t, tt.transport, writes)
 		result := make(chan string, 1)
 		go func() {
@@ -373,7 +470,7 @@ func TestClientCancellationReachesAWriteAtOnce(t *testing.T) {
 	for _, transport := range []string{transportStdio, transportHTTP} {
 		host, seen := silentWebSwitch(t)
 		writes := newWriteTracker()
-		writes.finish = time.Hour
+		writes.hungUp = time.Hour
 		session, _, _ := startServer(t, transport, writes)
 		ctx, cancel := context.WithCancel(context.Background())
 		ended := make(chan struct{})
@@ -447,7 +544,7 @@ func TestWriteOutlivesABrokenConnection(t *testing.T) {
 		host, seen, open := gatedSwitch(t, net.JoinHostPort(vsw.Host, strconv.Itoa(vsw.SnmpPort)), false)
 		call := setHostnameLate(host)
 		if !finishes {
-			writes.finish = 10 * time.Millisecond
+			writes.hungUp = 10 * time.Millisecond
 			host, seen = silentWebSwitch(t)
 			call = silentWrite(host)
 		}
@@ -479,13 +576,13 @@ func TestWriteOutlivesABrokenConnection(t *testing.T) {
 
 func TestDrainLeavesTimeForTheAnswer(t *testing.T) {
 	writes := newWriteTracker()
-	_, end, err := beginWrite(context.WithValue(context.Background(), trackerKey{}, trackedCall{writes: writes}))
+	_, end, err := beginWrite(context.WithValue(context.Background(), trackerKey{}, trackedCall{writes: writes}), "set_pvid")
 	if err != nil {
 		t.Fatal(err)
 	}
 	var ended time.Time
 	time.AfterFunc(20*time.Millisecond, func() { ended = time.Now(); end() })
-	if err := writes.drain(io.Discard, writes.finish); err != nil {
+	if err := writes.drain(stoppedContext(), io.Discard); err != nil {
 		t.Fatal(err)
 	}
 	if took := time.Since(ended); took < answerTime {
@@ -497,7 +594,7 @@ func TestServeWaitsForWritesWhenTheTransportEnds(t *testing.T) {
 	writes := newWriteTracker()
 	broken := errors.New("listener closed")
 	err := writes.serve(context.Background(), io.Discard, nil, func(ctx context.Context) error {
-		_, end, err := beginWrite(context.WithValue(ctx, trackerKey{}, trackedCall{writes: writes}))
+		_, end, err := beginWrite(context.WithValue(ctx, trackerKey{}, trackedCall{writes: writes}), "set_pvid")
 		if err != nil {
 			t.Error(err)
 		}
@@ -512,7 +609,7 @@ func TestServeWaitsForWritesWhenTheTransportEnds(t *testing.T) {
 func TestBeginWriteRefusesACancelledCall(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.WithValue(context.Background(), trackerKey{}, trackedCall{writes: newWriteTracker()}))
 	cancel()
-	if _, _, err := beginWrite(ctx); !errors.Is(err, context.Canceled) || !strings.Contains(err.Error(), "nothing was sent") {
+	if _, _, err := beginWrite(ctx, "set_pvid"); !errors.Is(err, context.Canceled) || !strings.Contains(err.Error(), "nothing was sent") {
 		t.Errorf("beginWrite = %v", err)
 	}
 }
@@ -543,6 +640,12 @@ func TestEveryWriteToolIsTracked(t *testing.T) {
 	reads, all := names(mapEnv(nil)), names(writeEnabledEnv(nil))
 	if len(all) <= len(reads) {
 		t.Fatal("no write tools found")
+	}
+
+	for name := range putsBack {
+		if all[name] == nil || reads[name] != nil {
+			t.Errorf("%s is not a write tool", name)
+		}
 	}
 
 	writes := newWriteTracker()
@@ -622,7 +725,7 @@ func (s *syncBuffer) String() string {
 func TestServerEndsWhenACallIsStuckAfterAHangUp(t *testing.T) {
 	host, seen := silentWebSwitch(t)
 	writes := newWriteTracker()
-	writes.finish = 10 * time.Millisecond
+	writes.reads = 10 * time.Millisecond
 	in, client := io.Pipe()
 	out, answers := io.Pipe()
 	go func() { _, _ = io.Copy(io.Discard, out) }()
@@ -653,7 +756,7 @@ func TestInterruptedSaveConfigSaysItWasRequested(t *testing.T) {
 	vsw := startVirtualSwitch(t, "gsm7228ps")
 	host, requested, open := gatedSwitch(t, net.JoinHostPort(vsw.Host, strconv.Itoa(vsw.SnmpPort)), true)
 	writes := newWriteTracker()
-	writes.finish = 10 * time.Millisecond
+	writes.brief, writes.finish = 0, 10*time.Millisecond
 	session, stop, done := startServer(t, transportStdio, writes)
 	result := make(chan string, 1)
 	go func() {
@@ -667,7 +770,7 @@ func TestInterruptedSaveConfigSaysItWasRequested(t *testing.T) {
 	}()
 	waitFor(t, "the save to be requested", requested)
 	stop()
-	waitFor(t, "the write to be cancelled", writes.cancel)
+	waitFor(t, "the write to be cancelled", writes.cancelIt)
 	close(open)
 	got := waitFor(t, "the result", result)
 	if !strings.Contains(got, "the save request WAS sent") || strings.Contains(got, "setting back") {
@@ -681,12 +784,12 @@ func TestInterruptedSaveConfigSaysItWasRequested(t *testing.T) {
 func TestOldCancellationDoesNotShortenAWrite(t *testing.T) {
 	for _, old := range []bool{true, false} {
 		writes := newWriteTracker()
-		writes.finish = time.Hour
+		writes.hungUp = time.Hour
 		if old {
 			writes.match = time.Millisecond
 		}
 		ctx, hangUp := context.WithCancel(context.WithValue(context.Background(), trackerKey{}, trackedCall{writes: writes}))
-		writeCtx, end, err := beginWrite(ctx)
+		writeCtx, end, err := beginWrite(ctx, "set_pvid")
 		if err != nil {
 			t.Fatal(err)
 		}

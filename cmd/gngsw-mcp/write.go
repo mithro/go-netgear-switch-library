@@ -33,7 +33,7 @@ import (
 // server.py's `sw = resolver(...); chosen = _as_backend(backend); return
 // _write(name, lambda: sw.method(..., backend=chosen))` shape exactly.
 func runWrite(ctx context.Context, env EnvFunc, sel selectorFields, backendName *string, opName string, action func(ctx context.Context, sw *netgearswitch.Switch, backend *model.Backend) error) (*mcp.CallToolResult, any, error) {
-	ctx, end, err := beginWrite(ctx)
+	ctx, end, err := beginWrite(ctx, opName)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -58,7 +58,7 @@ func runWrite(ctx context.Context, env EnvFunc, sel selectorFields, backendName 
 // runWriteNoBackend is runWrite's twin for upload_certificate/
 // upload_certificate_scp, which never parse or forward a backend at all.
 func runWriteNoBackend(ctx context.Context, env EnvFunc, sel selectorFields, opName string, action func(ctx context.Context, sw *netgearswitch.Switch) error) (*mcp.CallToolResult, any, error) {
-	ctx, end, err := beginWrite(ctx)
+	ctx, end, err := beginWrite(ctx, opName)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -548,7 +548,7 @@ func registerSaveConfig(s *mcp.Server, env EnvFunc) {
 			"changed around the request and ended complete. False without an 'error' means the save may have run; " +
 			"nothing showed that it did.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in saveConfigIn) (*mcp.CallToolResult, any, error) {
-		ctx, end, err := beginWrite(ctx)
+		ctx, end, err := beginWrite(ctx, name)
 		if err != nil {
 			return nil, nil, err
 		}
