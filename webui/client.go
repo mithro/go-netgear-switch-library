@@ -69,6 +69,10 @@ import (
 // _TIMEOUT = 15.0 (dossier §6.1).
 const httpClientTimeout = 15 * time.Second
 
+// vlanRowsTimeout is the limit for a request to VlanRowsPath. Reading, writing and
+// reading back that page took a GSM7252PS with 102 VLANs up to 17.3 s in all.
+const vlanRowsTimeout = 60 * time.Second
+
 // droppedConnectionRetries is client.py's _DROPPED_CONNECTION_RETRIES: up to
 // 2 retries (3 attempts total) of a GET whose connection was dropped mid-
 // request -- see isDroppedConnection and getWithRetry (dossier §6.4).
@@ -1077,7 +1081,13 @@ func (c *HTTPClient) doRequest(ctx context.Context, method, path string, body io
 	if err != nil {
 		return nil, err
 	}
-	return c.client.Do(req) //nolint:bodyclose // callers close resp.Body themselves (they need it before closing, to read the body).
+	client := c.client
+	if rows := c.spec.VlanRowsPath; rows != "" && (path == rows || path == rows+"/a1") {
+		slow := *c.client
+		slow.Timeout = vlanRowsTimeout
+		client = &slow
+	}
+	return client.Do(req) //nolint:bodyclose // callers close resp.Body themselves (they need it before closing, to read the body).
 }
 
 // doRequestNoRedirect sends a GET that does NOT follow redirects, mirroring

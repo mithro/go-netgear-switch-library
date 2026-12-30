@@ -218,6 +218,8 @@
 // leave the switch in between: PoE cycling, to put PoE back, and
 // [Switch.UploadCertificateSCP], to turn HTTPS back on.
 //
+// A request to the page that creates and deletes a GSM7252PS's VLANs may take 60 s.
+//
 // If the switch has closed an SSH or telnet session, the next call opens a new
 // one. A read that was cut off is repeated once; a write never is.
 //
@@ -232,11 +234,10 @@
 // Tests run each operation against the simulated switches. The capability table
 // is tested against the Python library's at commit
 // d4e885db4478e83c32537667b410d63c75fab0bd. It differs in nine verdicts, where
-// this library refuses a write that cannot work or cannot be checked, and in two
-// writes that only Python has: creating and deleting a VLAN over the web UI of a
-// GSM7252PS. This library has one more operation, save_config. In CI each
-// library also runs against the other's simulated switches. The known
-// differences are listed in docs/cross-language-divergences.md and in the tests.
+// this library refuses a write that cannot work or cannot be checked. This library
+// has one more operation, save_config. In CI each library also runs against the
+// other's simulated switches. The known differences are listed in
+// docs/cross-language-divergences.md and in the tests.
 //
 // On real switches, this library's reads were run on 20 August 2026 over SNMP
 // and NSDP, on an M4300-24X, a GSM7252PS and a GS110EMX. On 31 July 2026 it

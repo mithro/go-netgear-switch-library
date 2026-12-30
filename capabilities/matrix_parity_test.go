@@ -79,13 +79,6 @@ var caveatsOnlyInGo = map[matrixKey]bool{
 	{"gs305ep", "http", "delete_vlan"}:         true,
 }
 
-// pendingInGo are the writes that Python supports and Go does not have yet, with
-// the Python pull request that added each. Go says that they are unsupported.
-var pendingInGo = map[matrixKey]string{
-	{"gsm7252ps", "http", "create_vlan"}: "#41",
-	{"gsm7252ps", "http", "delete_vlan"}: "#41",
-}
-
 func TestGoMatrixMatchesPinnedPythonMatrix(t *testing.T) {
 	pythonRows := loadPythonMatrixFixture(t)
 
@@ -141,12 +134,6 @@ func TestGoMatrixMatchesPinnedPythonMatrix(t *testing.T) {
 			}
 			want.Support, want.ReasonNonEmpty = string(goSupport), true
 		}
-		if pr, ok := pendingInGo[k]; ok {
-			if want.Support != string(SupportSupported) || c.Support != SupportUnsupported {
-				t.Errorf("%v: Python says %s and Go %s; remove it from pendingInGo (Python %s)", k, want.Support, c.Support, pr)
-			}
-			want.Support, want.ReasonNonEmpty = string(SupportUnsupported), true
-		}
 		if string(c.Support) != want.Support {
 			t.Errorf("%s/%s/%s: Go Support = %q, want %q",
 				c.ModelKey, c.Backend, c.Operation.Name, c.Support, want.Support)
@@ -169,11 +156,6 @@ func TestGoMatrixMatchesPinnedPythonMatrix(t *testing.T) {
 	for k := range deliberateDifferences {
 		if !seen[k] {
 			t.Errorf("deliberateDifferences has %v, which matches no row", k)
-		}
-	}
-	for k := range pendingInGo {
-		if !seen[k] {
-			t.Errorf("pendingInGo has %v, which matches no row", k)
 		}
 	}
 	for k := range byKey {

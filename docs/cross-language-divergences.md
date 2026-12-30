@@ -58,16 +58,6 @@ Through the CLIs and MCP servers every case of a write runs on the first model
 that has it over a backend, and the usual one on the others. `TestWrites` runs
 them all on every model with the libraries.
 
-## New in Python and not in Go yet (December 2026)
-
-Python main (`d4e885d`) is ahead in this.
-
-1. **Creating and deleting VLANs on the GSM7252PS's web page** (Python #41, run
-   on a real switch). Go refuses both as unsupported over HTTP; SNMP and the
-   command line do them. The two rows are in `pendingInGo` in
-   `capabilities/matrix_parity_test.go`, the cases in `test/crosslang/known.go`.
-   Go's fake does not serve that page.
-
 ## Reboots and the serial console (December 2026)
 
 Go follows Python #18 and #38 here. `TestRebootsOverTheCommandLine` and
@@ -106,6 +96,45 @@ rest is assumed (`fastpath/reload.go`).
 
 The serial console is not compared, since the two would need a fake that serves
 both on a pseudo-terminal. Each library tests its own login and reload there.
+
+## Creating and deleting VLANs on the GSM7252PS's web page (December 2026)
+
+Ported from Python #41 (`webui/fastpath_vlan.go`). The requests are the same. Go
+differs in these.
+
+1. **A number or name that the page does not take** (VLAN 4094, a name with other
+   characters or over 32 long) is refused before anything is sent. Python reads the
+   page first and lets a plain `ValueError` out.
+2. **An error after the write** names only the VLANs and settings that are not as
+   they should be, and says so if the requested VLAN is not among them; Python prints
+   the whole table twice. If the page cannot be read
+   back, Go returns the cause and says what is known of the write
+   (`errUnverified`, `errSentUnverified`), where Python raises a
+   WriteVerificationError.
+3. **60 seconds** is the limit for a whole request to this page; in Python for each
+   wait for data.
+4. **The reasons for refusing the other managed models** also name SNMP and the
+   command line.
+5. **The page read back must be complete**, with the fields and buttons that come
+   after the table. Python checks that only before the write (`_vlan_page_without_reset`),
+   so a page cut off in the last row can make an ignored delete look done.
+6. **The form must be the page's own**: its address and `submit_target` are compared
+   with the path that was read. Python posts to whatever address the form names.
+7. **No check for an unverified write.** Python's facades can hold back a write that
+   has not been run on a switch (`vlan_rows_verified`). No model needs that.
+
+## Deleting a VLAN, every backend (December 2026)
+
+1. **Force is also needed if a protected port has the VLAN as its PVID**, member or
+   not (`guardVLANDeleteMembers` in `switch_write.go`). Python looks at the members
+   only (`_guard_vlan_delete_members`). What a switch does with such a port is not
+   known.
+2. **Only the one VLAN is read** for the check, and only if there are protected
+   ports. Python reads every VLAN each time, which over the web and the command line
+   takes a request for each. Go's command-line writer also reads just the one before
+   and after creating or deleting a VLAN and after changing its members. It is an
+   error if the switch then shows another VLAN than the one asked for. Neither
+   library compares the numbers when it reads every VLAN over the command line.
 
 ## Slice 02 (SNMP read core + virtual substrate)
 
@@ -418,9 +447,11 @@ Go is right and Python main (`d4e885d`) wrong in each of these.
     the change was made, and the next call logs in again. Python does the same for
     the login page (#18), but passes over the other two; its
     `_check_gs110emx_apply` (`http_write.py:628`) is never called.
-11. **A GS105PE membership page that names no VLAN** is refused by `GetVLANs`.
-    Python takes it for the VLAN it asked for (`_check_membership_is_for`
-    in `http_read.py`).
+11. **A membership page that names no VLAN**, of a GS105PE or a managed model, is
+    refused by `GetVLANs` and by a membership write. Python takes it for the VLAN it
+    asked for (`_check_membership_is_for` and `_check_fastpath_membership_is_for` in
+    `http_read.py`, `_require_fastpath_membership_for` in `http_write.py`), so a
+    write can give that VLAN the members of another one.
 12. **A host with an `@` in it is refused** (`model.CheckHost`), because what
     precedes it may be a password. Python looks the whole string up and prints it.
     The MCP server's `list_switches` still lists such a switch, without that part,
@@ -506,8 +537,8 @@ Each is a bug Python main (`d4e885d`) still has.
     and lets the library clean up, and the second kills. What is put back is up
     to the operation: a PoE cycle over SNMP, or over HTTP on the GS728TPP, puts
     the port back as it was, and a certificate copy turns HTTPS back on. After a signal, or when its client
-    hangs up, the MCP server lets a write finish for 5 s, then cancels it and
-    waits up to 75 s. Python
+    hangs up, the MCP server lets a running write finish, within the limits in
+    `cmd/gngsw-mcp/doc.go`. Python
     installs no handler for either command, so a signal can leave a PoE port off.
 
 ## Numbers out of range (December 2026)
@@ -662,11 +693,14 @@ what it cannot check. SNMP shows every change in both.
    protocol. That a real switch does so is an assumption. The PVIDs of all other
    ports stay, also where SNMP set one that is not the access or native VLAN;
    what a real M4300 does with such a PVID is unknown.
-5. **A new VLAN on an M4300 has the trunk ports that allow it** at once
+5. **A VLAN made on the GSM7252PS's web page** gets the untagged bit of all 52
+   ports and 64 LAGs, and no member, as measured, on both fakes. What SNMP and the
+   command line leave there was not looked at, so neither fake sets the bits then.
+6. **A new VLAN on an M4300 has the trunk ports that allow it** at once
    (`State.createVlan`). In Python each joins at the next write to that port. The
    measured rule is that a trunk carries the allowed VLANs that exist; that it
    joins at the moment of creation is an assumption.
-6. **The M4300-16X accepts writes of the Q-BRIDGE egress list**, as the real one
+7. **The M4300-16X accepts writes of the Q-BRIDGE egress list**, as the real one
    did with no port in access mode. Python's refuses them all, because it counts
    the CPU, LAG and VLAN interfaces as access ports.
 

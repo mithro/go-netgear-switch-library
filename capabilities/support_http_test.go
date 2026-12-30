@@ -105,35 +105,29 @@ func TestHTTPSupportSetMgmtIPNeedsBothPageAndFields(t *testing.T) {
 	}
 }
 
-func TestHTTPSupportCSRFGate(t *testing.T) {
-	op, err := OperationByName("create_vlan")
-	if err != nil {
-		t.Fatalf("OperationByName(create_vlan): %v", err)
-	}
-	// gsm7252ps: XE_FASTPATH dialect, no CSRF hash on its write pages.
-	m, spec := mustHTTPSpec(t, "gsm7252ps")
-	support, reason := httpSupport(m, spec, op)
-	if support != SupportUnsupported {
-		t.Errorf("httpSupport(gsm7252ps, create_vlan) = %v, want SupportUnsupported (no CSRF hash)", support)
-	}
-	if !strings.Contains(reason, "CSRF") {
-		t.Errorf("httpSupport(gsm7252ps, create_vlan) reason = %q, want it to mention CSRF", reason)
-	}
-	// gs305ep: STANDARD dialect, has the CSRF hash.
-	m2, spec2 := mustHTTPSpec(t, "gs305ep")
-	support2, _ := httpSupport(m2, spec2, op)
-	if support2 != SupportSupported {
-		t.Errorf("httpSupport(gs305ep, create_vlan) = %v, want SupportSupported (CSRF hash present)", support2)
-	}
-	// gs728tpp: GoAhead XML-API dialect, exempt from the CSRF gate entirely
-	// (its writer never scrapes a token).
-	m3, spec3 := mustHTTPSpec(t, "gs728tpp")
-	support3, reason3 := httpSupport(m3, spec3, op)
-	if support3 != SupportSupported {
-		t.Errorf("httpSupport(gs728tpp, create_vlan) = %v, want SupportSupported (XML-API dialect is CSRF-exempt)", support3)
-	}
-	if reason3 != "" {
-		t.Errorf("httpSupport(gs728tpp, create_vlan) reason = %q, want empty", reason3)
+// The table gives the writer's own reason, or none where the writer works.
+func TestHTTPSupportVLANWrites(t *testing.T) {
+	for key, want := range map[string]Support{
+		"gsm7252ps": SupportSupported,
+		"gs305ep":   SupportSupported,
+		"gs105pe":   SupportSupported,
+		"gs728tpp":  SupportSupported,
+		"gs110emx":  SupportUnsupported,
+		"gsm7228ps": SupportUnsupported,
+		"m4300-24x": SupportUnsupported,
+		"m4300-16x": SupportUnsupported,
+	} {
+		m, spec := mustHTTPSpec(t, key)
+		for _, name := range []string{"create_vlan", "delete_vlan"} {
+			op, err := OperationByName(name)
+			if err != nil {
+				t.Fatal(err)
+			}
+			support, reason := httpSupport(m, spec, op)
+			if support != want || reason != webui.VLANWriteRefusal(spec, name) || (reason == "") != (want == SupportSupported) {
+				t.Errorf("httpSupport(%s, %s) = %v, %q; want %v", key, name, support, reason, want)
+			}
+		}
 	}
 }
 

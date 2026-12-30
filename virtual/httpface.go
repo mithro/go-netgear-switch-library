@@ -234,7 +234,7 @@ func (f *HTTPFace) Stop() error {
 func httpSpecPathFields(spec *webui.HTTPModelSpec) []string {
 	return []string{
 		spec.DashboardPath, spec.StatsPath, spec.PoEConfigPath, spec.PoEStatusPath, spec.PoEBudgetPath,
-		spec.VlanConfigPath, spec.VlanMembershipPath, spec.PvidPath, spec.RebootPath,
+		spec.VlanConfigPath, spec.VlanRowsPath, spec.VlanMembershipPath, spec.PvidPath, spec.RebootPath,
 		spec.LogoutPath, spec.SysinfoPath, spec.MgmtIPPath, spec.MacTablePath,
 		spec.LLDPPath, spec.CertUploadPath, spec.VlanMembershipPostPath, spec.PortConfigPath,
 		spec.UsersPath, spec.HTTPServicePath, spec.HTTPSServicePath, spec.SSHServicePath,
@@ -243,7 +243,7 @@ func httpSpecPathFields(spec *webui.HTTPModelSpec) []string {
 }
 
 // xuiWriteHTTPPaths returns {"<page>.html/a1": "<page>.html"} for every XUI
-// write page (PortConfigPath/PoEConfigPath/MgmtIPPath/SyslogPath -- the
+// write page (PortConfigPath/PoEConfigPath/MgmtIPPath/VlanRowsPath/SyslogPath -- the
 // syslog page posts collector row add/delete to its own /a1), mirroring
 // Python's _xui_write_paths: on real managed-model firmware every one of
 // these pages GETs at "<page>.html" and POSTs to "<page>.html/a1" (its
@@ -257,7 +257,7 @@ func httpSpecPathFields(spec *webui.HTTPModelSpec) []string {
 // own dialect gate never lets a POST reach here for those models.
 func xuiWriteHTTPPaths(spec *webui.HTTPModelSpec) map[string]string {
 	out := map[string]string{}
-	for _, p := range []string{spec.PortConfigPath, spec.PoEConfigPath, spec.MgmtIPPath, spec.SyslogPath} {
+	for _, p := range []string{spec.PortConfigPath, spec.PoEConfigPath, spec.MgmtIPPath, spec.SyslogPath, spec.VlanRowsPath} {
 		if p != "" {
 			out[p+"/a1"] = p
 		}
@@ -1428,6 +1428,9 @@ func (f *HTTPFace) renderFastpathXUIPage(path string, form map[string]string) (s
 	pagePath := path
 	if orig, aliased := xuiWriteHTTPPaths(f.spec)[path]; aliased {
 		pagePath = orig
+	}
+	if pagePath == f.spec.VlanRowsPath && f.spec.VlanRowsPath != "" {
+		return AnswerXEVlanConfig(f.state, pagePath, form), true
 	}
 	if pagePath == f.spec.SyslogPath && f.spec.SyslogPath != "" {
 		// Collector row add/delete. Only the M4300 pages carry the metadata

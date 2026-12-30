@@ -15,15 +15,19 @@ import (
 // writeTracker lets the writes in progress end before the server stops. A write
 // cut off half way can leave a port without power, or HTTPS off.
 type writeTracker struct {
-	finish  time.Duration // how long a write may take to finish by itself
-	restore time.Duration // how long a cancelled one may take to put things back
-	calls   time.Duration // how long the server may then take to stop
+	hungUp  time.Duration // how long a write may go on once its client has gone
+	finish  time.Duration // how long it may once the server has to stop
+	brief   time.Duration // the same for one that puts things back if cancelled
+	restore time.Duration // how long putting them back may take
+	reads   time.Duration // how long to wait for reads once the client has gone
+	calls   time.Duration // how long the server may take to stop after the writes
 
 	mu       sync.Mutex
 	stopping bool
 	running  int
 	wg       sync.WaitGroup
-	cancel   chan struct{} // closed to cancel the running writes
+	cancel   chan struct{} // closed to cancel the writes that put things back
+	cancelIt chan struct{} // closed to cancel the others
 	// told holds, for each running write, its session and a channel that gets a
 	// value when the client of that session cancels a request.
 	told map[*toldCancel]struct{}
@@ -37,12 +41,26 @@ type toldCancel struct {
 	c       chan struct{}
 }
 
-// newWriteTracker uses limits that add up to less than the 90 s systemd waits.
-// Putting a port's PoE back, over SNMP or a GS728TPP's web UI, is the longest
-// repair, at up to 60 s.
+// putsBack are the writes that undo their first half if they are cancelled.
+var putsBack = map[string]bool{"cycle_poe": true, "clear_poe_fault": true, "upload_certificate_scp": true}
+
+// newWriteTracker returns the limits in use.
+//
+// A server that is told to stop has 90 s before systemd kills it, and brief,
+// restore and calls together stay below that. Putting a port's PoE back, over SNMP
+// or a GS728TPP's web UI, is the longest repair, at up to 60 s, and the request
+// under way may have to end first. So a PoE cycle gets only 10 s, and is then cut
+// short with the power back on. Any other write has
+// nothing to put back, so cancelling it early gains nothing, and it gets nearly all
+// of the time: a VLAN on the GSM7252PS's web page took up to 18 s.
+//
+// Nothing hurries a server whose client is gone. A PoE cycle may take the longest:
+// 30 s to go off and 60 s to come back, and on a GS728TPP over SNMP 23 s more for
+// each of the reads before and at the end of these.
 func newWriteTracker() *writeTracker {
-	return &writeTracker{finish: 5 * time.Second, restore: 75 * time.Second, calls: 3 * time.Second,
-		cancel: make(chan struct{}), told: map[*toldCancel]struct{}{}, match: time.Second}
+	return &writeTracker{hungUp: 3 * time.Minute, finish: 80 * time.Second, brief: 10 * time.Second,
+		restore: 75 * time.Second, reads: 5 * time.Second, calls: 3 * time.Second,
+		cancel: make(chan struct{}), cancelIt: make(chan struct{}), told: map[*toldCancel]struct{}{}, match: time.Second}
 }
 
 type trackerKey struct{}
@@ -83,13 +101,13 @@ func (w *writeTracker) clientCancelled(session mcp.Session) {
 	}
 }
 
-// beginWrite must be called before a write, and end after it. The write must
-// use the context returned.
+// beginWrite must be called before the write op, the tool's name, and end after
+// it. The write must use the context returned.
 //
 // The SDK cancels a request's context both when the client cancels the request
 // and when the connection ends. Only the first cancels the write at once. After
-// the second it has w.finish to end by itself.
-func beginWrite(ctx context.Context) (writeCtx context.Context, end func(), err error) {
+// the second it has w.hungUp to end by itself.
+func beginWrite(ctx context.Context, op string) (writeCtx context.Context, end func(), err error) {
 	call, ok := ctx.Value(trackerKey{}).(trackedCall)
 	if !ok {
 		return ctx, func() {}, nil
@@ -108,6 +126,10 @@ func beginWrite(ctx context.Context) (writeCtx context.Context, end func(), err 
 	told := &toldCancel{session: call.session, c: make(chan struct{}, 1)}
 	w.told[told] = struct{}{}
 	writeCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	stop := w.cancelIt
+	if putsBack[op] {
+		stop = w.cancel
+	}
 	go func() {
 		defer cancel()
 		var last time.Time // when the client last cancelled something
@@ -115,7 +137,7 @@ func beginWrite(ctx context.Context) (writeCtx context.Context, end func(), err 
 			select {
 			case <-writeCtx.Done():
 				return
-			case <-w.cancel:
+			case <-stop:
 				return
 			case <-told.c:
 				last = time.Now()
@@ -127,9 +149,9 @@ func beginWrite(ctx context.Context) (writeCtx context.Context, end func(), err 
 		}
 		select {
 		case <-writeCtx.Done():
-		case <-w.cancel:
+		case <-stop:
 		case <-told.c:
-		case <-time.After(w.finish):
+		case <-time.After(w.hungUp):
 		}
 	}()
 	return writeCtx, func() {
@@ -146,9 +168,11 @@ func beginWrite(ctx context.Context) (writeCtx context.Context, end func(), err 
 // drops results not yet sent, and the SDK does not say when one has been.
 const answerTime = 500 * time.Millisecond
 
-// drain refuses new writes and waits for the running ones to end, cancelling
-// them after finish. It returns at once if there are none.
-func (w *writeTracker) drain(stderr io.Writer, finish time.Duration) error {
+// drain refuses new writes and waits for the running ones to end, cancelling them
+// when their time is up. It returns at once if there are none. Unless ctx is done,
+// the server is only stopping because its client is gone, since when gone says; the
+// writes then have w.hungUp from that time, and are all cancelled after it.
+func (w *writeTracker) drain(ctx context.Context, stderr io.Writer, gone time.Time) error {
 	w.mu.Lock()
 	w.stopping = true
 	running := w.running
@@ -163,18 +187,31 @@ func (w *writeTracker) drain(stderr io.Writer, finish time.Duration) error {
 		time.Sleep(answerTime)
 		close(ended)
 	}()
+	brief, finish := w.brief, w.finish
 	select {
 	case <-ended:
 		return nil
-	case <-time.After(finish):
+	case <-ctx.Done():
+	case <-time.After(w.hungUp - time.Since(gone)):
+		if ctx.Err() == nil {
+			brief, finish = 0, 0
+		}
 	}
-	close(w.cancel)
-	select {
-	case <-ended:
-		return nil
-	case <-time.After(w.restore):
+	start := time.Now()
+	for _, step := range []struct {
+		after  time.Duration
+		cancel chan struct{}
+	}{{brief, w.cancel}, {finish, w.cancelIt}, {max(brief+w.restore, finish), nil}} {
+		select {
+		case <-ended:
+			return nil
+		case <-time.After(step.after - time.Since(start)):
+		}
+		if step.cancel != nil {
+			close(step.cancel)
+		}
 	}
-	return fmt.Errorf("stopped with a write still running after %s; check the switch", w.finish+w.restore)
+	return fmt.Errorf("stopped with a write still running after %s; check the switch", time.Since(start).Round(time.Second))
 }
 
 // serve runs serve until it ends, ctx does, or the client hangs up, and lets the
@@ -184,22 +221,23 @@ func (w *writeTracker) serve(ctx context.Context, stderr io.Writer, hungUp <-cha
 	defer stop()
 	done := make(chan error, 1)
 	go func() { done <- serve(serveCtx) }()
-	finish := w.finish
+	var gone time.Time
 	select {
 	case err := <-done:
-		return errors.Join(err, w.drain(stderr, finish))
+		return errors.Join(err, w.drain(ctx, stderr, time.Now()))
 	case <-ctx.Done():
 	case <-hungUp:
-		// serve ends by itself once every call has been answered.
+		gone = time.Now()
+		// serve ends by itself once every call has been answered. That can take
+		// long for a read, and nobody wants its answer.
 		select {
 		case err := <-done:
-			return errors.Join(err, w.drain(stderr, finish))
+			return errors.Join(err, w.drain(ctx, stderr, gone))
 		case <-ctx.Done():
-		case <-time.After(finish):
-			finish = 0
+		case <-time.After(w.reads):
 		}
 	}
-	if err := w.drain(stderr, finish); err != nil {
+	if err := w.drain(ctx, stderr, gone); err != nil {
 		return err
 	}
 	stop()

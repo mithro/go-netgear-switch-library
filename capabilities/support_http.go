@@ -12,22 +12,12 @@ package capabilities
 // that calls the real webui.HTTPSpec).
 
 import (
+	"cmp"
 	"fmt"
 
 	"github.com/mithro/go-netgear-switch-library/model"
 	"github.com/mithro/go-netgear-switch-library/webui"
 )
-
-// csrfHTTPWrites are the HTTP writes implemented by scraping the Plus
-// dialect's CSRF token, mirroring Python's _CSRF_HTTP_WRITES
-// (capabilities.py:104-112). A dialect without that token cannot serve any
-// of them -- see webui.DialectHasCSRFHash for the measurement.
-//
-// The XML-API dialect is exempt, and not as a special case: its writer
-// posts an XML body and never scrapes a token, so "does this UI carry an
-// <input name='hash'>" is not a question about it (see isXMLAPIDialect's
-// use in httpSupport below).
-var csrfHTTPWrites = map[string]bool{"create_vlan": true, "delete_vlan": true}
 
 // isXMLAPIDialect reports whether spec's dialect writes by POSTing an XML
 // body to one endpoint, mirroring Python's http_write._is_xml_api_dialect.
@@ -94,15 +84,10 @@ func httpSupport(m *model.SwitchModel, spec *webui.HTTPModelSpec, op Operation) 
 				mechanism)
 		}
 	}
-	if csrfHTTPWrites[op.Name] && !isXMLAPIDialect(spec) && !webui.DialectHasCSRFHash(spec.HTMLDialect) {
-		// These writers scrape an <input name="hash"> before posting, and
-		// this dialect's pages do not carry one -- MEASURED on gsm7252ps and
-		// gs110emx, see webui.DialectHasCSRFHash. Driving them raises an
-		// unexpected-page error on real hardware, so claiming support here
-		// would publish a support table that contradicts the device.
-		return SupportUnsupported, fmt.Sprintf(
-			"model %q web UI carries no CSRF 'hash' token, which the HTTP %s writer requires",
-			m.Key, op.Name)
+	if op.Name == "create_vlan" || op.Name == "delete_vlan" {
+		if reason := webui.VLANWriteRefusal(spec, op.Name); reason != "" {
+			return SupportUnsupported, reason
+		}
 	}
 	if op.Name == "set_pvid" {
 		if reason := webui.PVIDWriteRefusal(spec); reason != "" {
@@ -209,8 +194,8 @@ func httpPathFor(spec *webui.HTTPModelSpec, op Operation) string {
 		"clear_poe_fault":     spec.PoEConfigPath,
 		"set_pvid":            spec.PvidPath,
 		"set_vlan_membership": spec.VlanMembershipPath,
-		"create_vlan":         spec.VlanConfigPath,
-		"delete_vlan":         spec.VlanConfigPath,
+		"create_vlan":         cmp.Or(spec.VlanRowsPath, spec.VlanConfigPath),
+		"delete_vlan":         cmp.Or(spec.VlanRowsPath, spec.VlanConfigPath),
 		"set_port_enabled":    spec.PortConfigPath,
 		// Only the XML-API dialect has a grounded description write; every
 		// other dialect is handled by the branch above returning "" for it.

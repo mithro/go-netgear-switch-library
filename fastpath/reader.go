@@ -156,6 +156,36 @@ func (r *Reader) GetVLANs(ctx context.Context) ([]model.VLANInfo, error) {
 	return vlans, err
 }
 
+// GetVLAN is [Reader.GetVLANs] for one VLAN, with two commands. It returns nil if
+// the switch does not have the VLAN, and an error if it shows another one.
+func (r *Reader) GetVLAN(ctx context.Context, vlan int) (*model.VLANInfo, error) {
+	brief, err := r.show(ctx, r.spec.VlanBriefCmd, hasTable)
+	if err != nil {
+		return nil, err
+	}
+	for _, row := range parseVLANBrief(brief) {
+		if row.vlan != vlan {
+			continue
+		}
+		detail, err := r.showVLAN(ctx, vlan)
+		if err != nil {
+			return nil, err
+		}
+		info := parseVLANDetail(detail, &row.name)
+		if info.VlanID != vlan {
+			return nil, errCliCommand("asked for VLAN %d, but the switch showed VLAN %d", vlan, info.VlanID)
+		}
+		return &info, nil
+	}
+	return nil, nil
+}
+
+func (r *Reader) showVLAN(ctx context.Context, vlan int) (string, error) {
+	return r.show(ctx, r.spec.VlanDetail(vlan), func(text string) bool {
+		return vlanHeaderRE.MatchString(text) && hasTable(text)
+	})
+}
+
 // vlanOutput is the switch's own text behind a VLAN table. The parsers skip what
 // they do not understand; guardTrunk needs to notice it.
 type vlanOutput struct {
@@ -180,9 +210,7 @@ func (r *Reader) readVLANs(ctx context.Context) ([]model.VLANInfo, vlanOutput, e
 	brief := parseVLANBrief(briefText)
 	out := make([]model.VLANInfo, 0, len(brief))
 	for _, row := range brief {
-		detailText, err := r.show(ctx, r.spec.VlanDetail(row.vlan), func(text string) bool {
-			return vlanHeaderRE.MatchString(text) && hasTable(text)
-		})
+		detailText, err := r.showVLAN(ctx, row.vlan)
 		if err != nil {
 			return nil, output, err
 		}
