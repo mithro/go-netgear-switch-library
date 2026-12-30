@@ -354,10 +354,10 @@ type PortStats struct {
 	TxBytes *uint64 `json:"tx_bytes"`
 	// RxPackets counts all packets received without errors: unicast, multicast and
 	// broadcast. Over SNMP it is the sum of the three, which are read one after the
-	// other, and nil if the switch does not have all three for the port. By the
-	// standard (RFC 2863) SNMP counts only packets that were passed on, so those of
-	// RxDiscards are not in it; that the switches count these too is assumed. It is nil
-	// over NSDP and on the Plus switches' web pages.
+	// other, and nil if the switch does not have all three for the port or the sum does
+	// not fit in 64 bits. By the standard (RFC 2863) SNMP counts only packets that were
+	// passed on, so those of RxDiscards are not in it; that the switches count these too
+	// is assumed. It is nil over NSDP and on the Plus switches' web pages.
 	RxPackets *uint64 `json:"rx_packets"`
 	// TxPackets counts all packets sent: without errors on the command line, whose
 	// words are "Transmitted Successfully". Over SNMP it is a sum as for RxPackets, and

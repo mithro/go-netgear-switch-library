@@ -350,12 +350,13 @@ type PortStatsCols struct {
 	InMulticast, InBroadcast, OutMulticast, OutBroadcast, InDiscards, OutDiscards []Row
 }
 
-// ParsePortStats builds the traffic counters from the walks in cols, sorted by
-// port. If cols.IfTypes has rows, only physical ports are returned. A counter
-// the switch did not report is nil, not 0. RxPackets and TxPackets are the sums of the
-// unicast, multicast and broadcast packets, and nil for a port that does not have all
-// three. The columns are walked one after the other, so a sum is not of one moment. A
-// malformed row gives an error wrapping [model.ErrSNMP].
+// ParsePortStats builds the traffic counters from the walks in cols, sorted by port.
+// If cols.IfTypes has rows, only physical ports are returned. A counter the switch
+// did not report is nil, not 0. RxPackets and TxPackets are the sums of the unicast,
+// multicast and broadcast packets, and nil for a port that does not have all three
+// or if a sum does not fit in 64 bits. The columns are walked one after the other,
+// so a sum is not of one moment. A malformed row gives an error wrapping
+// [model.ErrSNMP].
 func ParsePortStats(cols PortStatsCols) ([]model.PortStats, error) {
 	physical, err := physicalPorts(cols.IfTypes)
 	if err != nil {

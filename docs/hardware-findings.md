@@ -701,8 +701,9 @@ them.
   the web pages' "Collision Frames" are their sum is assumed. Frames given up after too
   many collisions are left out.
 - **Left out:** packets by size, rates, link flaps, pause frames, "Not Forwarded",
-  "Total Transmit Packets Discarded", overruns, the counters of protocols such as spanning tree, and the time since the
-  counters were cleared. NSDP has 24 more bytes for each port whose meaning is not known.
+  "Total Transmit Packets Discarded", overruns, the counters of protocols such as
+  spanning tree, and the time since the counters were cleared. NSDP has 24 more bytes
+  for each port whose meaning is not known.
 
 **To record,** all of it by reading only:
 
