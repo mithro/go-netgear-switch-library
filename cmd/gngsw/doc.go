@@ -15,17 +15,21 @@
 //
 // # Flags for every command
 //
-//	--backend NAME          use snmp, nsdp, http, ssh, telnet or console, and no other
-//	--community TEXT        SNMP read community
-//	--config FILE           inventory file
-//	--host ADDRESS          switch address, with --model
-//	--http-password TEXT    admin password: web UI, SSH, telnet and NSDP writes
-//	--json                  print JSON
-//	--model KEY             model key, with --host
-//	--nsdp-interface NAME   network interface for NSDP
-//	--switch NAME           switch name in the inventory
-//	-v, --verbose           print more about errors
-//	--write-community TEXT  SNMP write community
+//	--backend NAME               use snmp, nsdp, http, ssh, telnet or console, and no
+//	                             other
+//	--community TEXT             SNMP read community
+//	--community-file FILE        file with the SNMP read community
+//	--config FILE                inventory file
+//	--host ADDRESS               switch address, with --model
+//	--http-password TEXT         admin password: web UI, SSH, telnet and NSDP writes
+//	--http-password-file FILE    file with the admin password
+//	--json                       print JSON
+//	--model KEY                  model key, with --host
+//	--nsdp-interface NAME        network interface for NSDP
+//	--switch NAME                switch name in the inventory
+//	-v, --verbose                print more about errors
+//	--write-community TEXT       SNMP write community
+//	--write-community-file FILE  file with the SNMP write community
 //
 // # Commands that read
 //
@@ -153,14 +157,30 @@
 //
 // # Credentials
 //
-// The SNMP read community is taken from --community, then the environment
-// variable NGSW_COMMUNITY, then the inventory. If none of them has it, it is asked
-// for, but only on a model with SNMP and not if --backend names another backend.
-// The write community is taken from --write-community, then NGSW_WRITE_COMMUNITY,
-// then the inventory. The admin password is taken from --http-password, then
-// http.password in the inventory. It serves the web UI, SSH, telnet and NSDP
-// writes, and the user name for SSH and telnet is admin. Passwords given as flags
-// are visible to other users of the computer.
+// The SNMP read community is taken from --community or --community-file, then the
+// environment variable NGSW_COMMUNITY, then the inventory. If none of them has it, it
+// is asked for, but only on a model with SNMP and not if --backend names another
+// backend. The write community is taken from --write-community or
+// --write-community-file, then NGSW_WRITE_COMMUNITY, then the inventory. The admin
+// password is taken from --http-password or --http-password-file, then http.password
+// in the inventory. It serves the web UI, SSH, telnet and NSDP writes, and the user
+// name for SSH and telnet is admin.
+//
+// Other users of the computer may be able to see the arguments of a running program, so
+// --community, --write-community, --http-password and a password in --scp-source give
+// a warning, even if the command then fails. The read community "public" does not,
+// since everybody knows it. Use a file or the inventory instead.
+//
+// A file holds the secret as its only line. The line break at the end is not part of
+// it, but spaces are, with a warning. Bytes that are not UTF-8 are sent as they are. An
+// empty file is an error. If the permissions let other users read or change the file
+// there is a warning, also for a file on standard input, though not on Windows, where
+// this is not checked. The name "-" stands for one line of standard input, and only one
+// flag can have it. At a terminal gngsw says what to type, and what is typed is shown.
+// The next line answers the question before a write; without one, and without --yes,
+// nothing is changed:
+//
+//	gngsw --host 192.0.2.10 --model gsm7252ps --http-password-file - --backend http ports <pw.txt
 //
 // No model accepts --backend console.
 //
