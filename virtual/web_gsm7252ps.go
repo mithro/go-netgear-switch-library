@@ -94,19 +94,15 @@ const (
 	xePoECheckbox   = "gecb234"
 )
 
-// RenderXEPorts renders /portsConfiguration.html -- per-port admin/link/
-// speed + ifindex, using the GSM7252PS's own iface/checkbox/path. Mirrors
-// Python web_gsm7252ps.render_ports's default-argument call shape.
+// RenderXEPorts returns the port page of a gsm7252ps. errMsg is a refusal to
+// show, or "".
 func RenderXEPorts(state *State, errMsg string) string {
 	return RenderXEPortsWith(state, errMsg, xeIface, xePortsCheckbox, "/portsConfiguration.html")
 }
 
-// RenderXEPortsWith is the full parametrized form RenderXEPorts and the
-// M4300/S3300 renderers share -- this IS the write page as well as the read
-// page (set_port_enabled), so it is rendered with the real XUI scaffolding:
-// two forms, <TR p=...> rows each carrying their own gecb checkbox, the
-// redirection block and the CANCEL/APPLY buttons. Mirrors Python
-// web_gsm7252ps.render_ports.
+// RenderXEPortsWith is RenderXEPorts for any managed model. iface gives the
+// name of a port, checkbox the name prefix of the row checkboxes, and path the
+// page's own path.
 func RenderXEPortsWith(state *State, errMsg string, iface func(int) string, checkbox, path string) string {
 	body := xeHeader([]xeHeaderCol{
 		{"1_2_1", "Port"},
@@ -150,22 +146,20 @@ func linkUpDown(link bool) string {
 	return "Link Down"
 }
 
-// ApplyXEPorts applies a portsConfiguration.html POST for the GSM7252PS's
-// own checkbox; returns the firmware err_msg. Mirrors Python
-// web_gsm7252ps.apply_ports's default-argument call shape.
+// ApplyXEPorts applies a form of the gsm7252ps port page and returns the
+// refusal message, or "" if it was applied.
 func ApplyXEPorts(state *State, form map[string]string) string {
 	return ApplyXEPortsWith(state, form, xePortsCheckbox)
 }
 
-// ApplyXEPortsWith is the full parametrized form the M4300/S3300 appliers
-// share. Mirrors Python web_gsm7252ps.apply_ports.
+// ApplyXEPortsWith is ApplyXEPorts for any managed model; checkbox is as for
+// RenderXEPortsWith.
 func ApplyXEPortsWith(state *State, form map[string]string, checkbox string) string {
 	return ApplyFastpathPortAdmin(state, form, checkbox, xePhysicalPorts(state))
 }
 
-// RenderXEPortStatistics renders /portStatistics.html -- PACKET counters
-// (this page has no octets). Mirrors Python
-// web_gsm7252ps.render_port_statistics.
+// RenderXEPortStatistics returns the port statistics page. It counts packets;
+// the switch shows no byte counts there.
 func RenderXEPortStatistics(state *State) string {
 	body := xeHeader([]xeHeaderCol{
 		{"1_1_103", "Interface"},
@@ -187,8 +181,8 @@ func RenderXEPortStatistics(state *State) string {
 	return xePage(body)
 }
 
-// RenderXEPvids renders /portPvidConfiguration.html -- Configured + Current
-// PVID columns. Mirrors Python web_gsm7252ps.render_pvids.
+// RenderXEPvids returns the PVID page, with the configured and the current PVID
+// of each port.
 func RenderXEPvids(state *State) string {
 	body := xeHeader([]xeHeaderCol{
 		{"1_2_1", "Interface"},
@@ -237,8 +231,8 @@ func xeVlanEgressParts(vsim *VlanSim, portCount int, iface func(int) string) str
 	return strings.Join(parts, ", ")
 }
 
-// RenderXEVlans renders /vlanStatus.html -- VLANs with their egress port
-// list. Mirrors Python web_gsm7252ps.render_vlans.
+// RenderXEVlans returns the VLAN status page: each VLAN with the ports that
+// carry it.
 func RenderXEVlans(state *State) string {
 	portCount := state.mustModel().PortCount
 	body := xeHeader([]xeHeaderCol{
@@ -266,10 +260,7 @@ func vlanDefaultOrStatic(vid int) string {
 	return "Static"
 }
 
-// RenderXEMacTable renders /basicAddressTable.html -- the learned MAC/FDB
-// table. The "Total MAC Addresses" scalar the real page carries is
-// rendered too, with the true row count. Mirrors Python
-// web_gsm7252ps.render_mac_table.
+// RenderXEMacTable returns the MAC table page.
 func RenderXEMacTable(state *State) string {
 	body := fmt.Sprintf(
 		"<TR id=1_1 class=deftestme>\n"+
@@ -324,25 +315,16 @@ func xeDetectText(detect int) string {
 	}
 }
 
-// RenderXEPoE renders /poeInterfaceConfiguration.html for the GSM7252PS's
-// own watts/iface/checkbox/reset-label/path. Mirrors Python
-// web_gsm7252ps.render_poe's default-argument call shape.
+// RenderXEPoE returns the PoE page of a gsm7252ps. errMsg is a refusal to show,
+// or "".
 func RenderXEPoE(state *State, errMsg string) string {
 	return RenderXEPoEWith(state, false, errMsg, xeIface, xePoECheckbox, "RESET", "/poeInterfaceConfiguration.html")
 }
 
-// RenderXEPoEWith is the full parametrized form the M4300/S3300 renderers
-// share -- per-port PoE admin/status/power. watts selects the "Output
-// Power" cell format to MATCH the emulated firmware: the gsm7252ps renders
-// integer milliwatts (watts=false, e.g. "3500"); the M4300-16X renders
-// watts with two decimals (watts=true, e.g. "4.60"). Both decode back to
-// the same milliwatts via webui's PoE power parser.
-//
-// Also the WRITE page (set_poe/cycle_poe/clear_poe_fault), so it carries
-// the real scaffolding INCLUDING the hidden write-only "Port Reset" column
-// v_1_2_20 that every row renders as "Reset" on real hardware, and the
-// extra RESET button v_2_1_3 its APPLY-sibling page does not have. Mirrors
-// Python web_gsm7252ps.render_poe.
+// RenderXEPoEWith is RenderXEPoE for any managed model. With watts true, power
+// is shown in watts with two decimals, as on the M4300-16X; otherwise in whole
+// milliwatts, as on the GSM7252PS. resetLabel is the text of the button that
+// power-cycles a port. The other arguments are as for RenderXEPortsWith.
 func RenderXEPoEWith(state *State, watts bool, errMsg string, iface func(int) string, checkbox, resetLabel, path string) string {
 	body := xeHeader([]xeHeaderCol{
 		{"1_2_1", "Port"},
@@ -397,26 +379,19 @@ func xeNoListUnitRefusal(form map[string]string, prefix string) string {
 	return strings.Join(lines, "\r\n")
 }
 
-// ApplyXEPoE applies a poeInterfaceConfiguration.html POST for the
-// GSM7252PS's own checkbox with unit_required=true. Mirrors Python
-// web_gsm7252ps.apply_poe's default-argument call shape.
+// ApplyXEPoE applies a form of the gsm7252ps PoE page and returns the refusal
+// message, or "" if it was applied.
 func ApplyXEPoE(state *State, form map[string]string) string {
 	return ApplyXEPoEWith(state, form, xePoECheckbox, true)
 }
 
-// ApplyXEPoEWith is the full parametrized form the M4300/S3300 appliers
-// share. Two distinct operations share the page, exactly as on hardware:
-// APPLY (v_2_1_2) writes the Admin Mode column, RESET (v_2_1_3) consumes
-// the write-only v_1_2_20 column and re-runs detection. Only CHECKED rows
-// are touched.
+// ApplyXEPoEWith is ApplyXEPoE for any managed model. The form either sets
+// whether PoE is enabled or resets ports, by the button it names, and only
+// checked rows change.
 //
-// unitRequired reproduces a MEASURED per-firmware difference, not a guess.
-// The GSM7252PS PoE rows carry no hidden Unit key column, so its firmware
-// takes the list scope from the page's urlListUnit field and refuses the
-// whole row without it (unitRequired=true -- this model's own renderer).
-// The gsm7228ps and both M4300 PoE pages DO render a per-row v_1_2_21
-// "Unit" key and accept the same body with no page-level unit at all, so
-// those callers pass false. Mirrors Python web_gsm7252ps.apply_poe.
+// unitRequired refuses a form without the page's unit field. The GSM7252PS
+// firmware does this; the gsm7228ps and the M4300s carry the unit in each row
+// and do not. checkbox is as for RenderXEPortsWith.
 func ApplyXEPoEWith(state *State, form map[string]string, checkbox string, unitRequired bool) string {
 	if !fastpathIsApply(form) {
 		return ""
@@ -469,9 +444,8 @@ func ApplyXEPoEWith(state *State, form map[string]string, checkbox string, unitR
 	return ""
 }
 
-// RenderXELLDP renders /lldpRemoteInventory.html -- LLDP neighbours. This
-// page has NO remote-port-DESCRIPTION column, so LldpSim.PortDesc is
-// deliberately not rendered. Mirrors Python web_gsm7252ps.render_lldp.
+// RenderXELLDP returns the LLDP neighbour page. It has no column for
+// LldpSim.PortDesc.
 func RenderXELLDP(state *State) string {
 	body := xeHeader([]xeHeaderCol{
 		{"1_1_1", "Port"},
@@ -590,10 +564,8 @@ func xeStatusTable(title string, rows []xeStatusRow) string {
 
 type xeStatusRow struct{ Label, Value string }
 
-// RenderXESysinfo renders /base/system/management/sysInfo.html -- mgmt IP,
-// base MAC and the three status tables. Renders the model's HTTP sysInfo
-// sensor set (state.SysinfoSensors()), which on this device is DIFFERENT
-// from its SNMP set. Mirrors Python web_gsm7252ps.render_sysinfo.
+// RenderXESysinfo returns the system information page: management address, base
+// MAC and state.SysinfoSensors.
 func RenderXESysinfo(state *State) string {
 	mac := formatMacUpper(state.NsdpMac)
 	sensors := state.SysinfoSensors()

@@ -60,35 +60,33 @@ func s3300Iface(port int) string {
 	}
 }
 
-// RenderS3300Ports renders /portsConfiguration.html in the Smart firmware's
-// spelling -- same XE grid as gsm7252ps, but the Port cell is
-// "1/g12"/"1/xg49", not "1/0/12". Mirrors Python web_gsm7228ps.render_ports.
+// RenderS3300Ports returns the port page of a gsm7228ps. Ports are named
+// "1/g12" and "1/xg49". errMsg is a refusal to show, or "".
 func RenderS3300Ports(state *State, errMsg string) string {
 	return RenderXEPortsWith(state, errMsg, s3300Iface, s3300PortsCheckbox, "/portsConfiguration.html")
 }
 
-// ApplyS3300Ports mirrors Python web_gsm7228ps.apply_ports.
+// ApplyS3300Ports applies a form of the port page and returns the refusal
+// message, or "" if it was applied.
 func ApplyS3300Ports(state *State, form map[string]string) string {
 	return ApplyXEPortsWith(state, form, s3300PortsCheckbox)
 }
 
-// RenderS3300PoE renders /poeInterfaceConfiguration.html in the Smart
-// firmware's spelling. Mirrors Python web_gsm7228ps.render_poe.
+// RenderS3300PoE returns the PoE page of a gsm7228ps. errMsg is a refusal to
+// show, or "".
 func RenderS3300PoE(state *State, errMsg string) string {
 	return RenderXEPoEWith(state, false, errMsg, s3300Iface, s3300PoECheckbox, "RESET", "/poeInterfaceConfiguration.html")
 }
 
-// ApplyS3300PoE mirrors Python web_gsm7228ps.apply_poe: unitRequired=false
-// -- this firmware's PoE rows carry their own hidden v_1_2_21 "Unit" key,
-// so the row is self-identifying and the apply lands with no page-level
-// unit field.
+// ApplyS3300PoE applies a form of the PoE page and returns the refusal message,
+// or "" if it was applied. The form needs no unit field, unlike that of
+// ApplyXEPoE.
 func ApplyS3300PoE(state *State, form map[string]string) string {
 	return ApplyXEPoEWith(state, form, s3300PoECheckbox, false)
 }
 
-// RenderS3300Vlans renders /vlanStatus.html -- VLANs with their egress port
-// list (S3300 ifNames), with LAG ifIndexes rendered "lag N" -- not expanded
-// into physical ports. Mirrors Python web_gsm7228ps.render_vlans.
+// RenderS3300Vlans returns the VLAN status page of a gsm7228ps. Link
+// aggregation groups appear as "lag N".
 func RenderS3300Vlans(state *State) string {
 	portCount := state.mustModel().PortCount
 	body := xeHeader([]xeHeaderCol{
@@ -116,10 +114,9 @@ func s3300EscapeSlash(text string) string {
 	return strings.ReplaceAll(text, "/", "&#x2F;")
 }
 
-// RenderS3300MacTable renders /basicAddressTable.html -- the learned
-// MAC/FDB table (S3300 columns): VLAN in v_1_2_2, MAC in v_1_2_3, escaped
-// port ifName in v_1_2_4, status in v_1_2_5 -- the shifted layout
-// webui.ParseS3300Macs reads. Mirrors Python web_gsm7228ps.render_mac_table.
+// RenderS3300MacTable returns the MAC table page of a gsm7228ps. Its columns
+// are one to the right of those on the GSM7252PS, so it needs
+// webui.ParseS3300Macs.
 func RenderS3300MacTable(state *State) string {
 	body := fmt.Sprintf(
 		"<TR id=1_1 class=deftestme>\n"+
@@ -152,11 +149,8 @@ func RenderS3300MacTable(state *State) string {
 	return xePage(body)
 }
 
-// RenderS3300Sysinfo renders /base/system/management/sysInfo.html -- Base
-// MAC Address only. The S3300 Smart UI's statically-reachable sysInfo
-// exposes the switch's base MAC but NOT the IPv4 management address (that
-// page is behind a JS-only menu), and carries no live fan/temp sensor
-// table. Mirrors Python web_gsm7228ps.render_sysinfo.
+// RenderS3300Sysinfo returns the system information page of a gsm7228ps. It
+// shows the base MAC, and no management address or sensors, as on the switch.
 func RenderS3300Sysinfo(state *State) string {
 	mac := formatMacUpper(state.NsdpMac)
 	return "<html><body><form>\n<table>\n" +

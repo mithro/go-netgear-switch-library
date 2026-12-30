@@ -18,18 +18,22 @@ import (
 	"strings"
 )
 
-// ViewEntry is one MibView row: a numeric OID plus the SNMP type token and
-// wire value State.OIDMap() projected for it (see OIDEntry).
+// ViewEntry is one row of a MibView.
 type ViewEntry struct {
-	OID   []int
-	Type  string
+	// OID is the numeric object identifier, one element per arc.
+	OID []int
+	// Type is the SNMP type token, as in OIDEntry.SnmpType.
+	Type string
+	// Value is the value, as in OIDEntry.Value.
 	Value string
 }
 
-// MibView is a sorted view of a State's OID map supporting GET and GETNEXT.
-// Construct with NewMibView; call Rebuild after any write that bypassed
-// ApplyWrite/ApplyWriteUncommitted (those two already rebuild appropriately
-// themselves).
+// MibView is a sorted copy of what a State serves over SNMP. It does not follow
+// the State: call Rebuild after changing the State by any route other than
+// ApplyWrite. Construct it with NewMibView.
+//
+// A MibView takes no lock itself. When other goroutines use the State, hold
+// LockState around each call.
 type MibView struct {
 	state   *State
 	entries []ViewEntry
@@ -38,8 +42,7 @@ type MibView struct {
 	saveStatus []int
 }
 
-// NewMibView builds a MibView over state, loading its initial sorted
-// snapshot from state.OIDMap().
+// NewMibView returns a MibView of state as it is now.
 func NewMibView(state *State) *MibView {
 	v := &MibView{state: state}
 	if save := state.saveOids(); save != nil {
@@ -82,12 +85,8 @@ func intsToOID(oid []int) string {
 	return strings.Join(parts, ".")
 }
 
-// Rebuild recomputes the sorted view from the current State.OIDMap().
-// Called by NewMibView, by ApplyWrite (every write), and once by a SET
-// face's caller after an atomic multi-varbind PDU commits fully (see
-// ApplyWriteUncommitted). The sort key is the numeric []int OID compared
-// with slices.Compare -- NEVER a lexicographic string compare of the OID
-// text, since e.g. ".8.2" must sort before ".8.10".
+// Rebuild takes a new copy from the State. Rows are in numeric OID order, so
+// ".8.2" comes before ".8.10".
 func (v *MibView) Rebuild() {
 	m := v.state.OIDMap()
 	entries := make([]ViewEntry, 0, len(m))
@@ -114,11 +113,9 @@ func (v *MibView) search(oid []int) (int, bool) {
 	})
 }
 
-// Get performs an exact-match lookup: bisect_left plus an equality check.
-// ok=false means "no instance at this exact OID within an IMPLEMENTED
-// subtree" (-> the caller's face maps that to NoSuchInstance); callers MUST
-// check IsImplemented(oid) FIRST -- see the package doc's three-way
-// exception rule (D-VIRT §2.9).
+// Get returns the row at exactly oid, or nil and false when there is none. Call
+// IsImplemented first to tell a missing row from a table the model does not
+// have.
 func (v *MibView) Get(oid []int) (entry *ViewEntry, ok bool) {
 	i, found := v.search(oid)
 	if !found {
@@ -136,10 +133,8 @@ func (v *MibView) at(i int) *ViewEntry {
 	return e
 }
 
-// GetNext performs GETNEXT lookup: bisect_right (strictly greater -- GETNEXT
-// never returns the same OID it was asked about). ok=false means "past the
-// end of the view" (-> the caller's face maps that to EndOfMibView); same
-// IsImplemented-first caveat as Get.
+// GetNext returns the first row after oid, never oid itself, or nil and false
+// at the end of the view. Call IsImplemented first, as for Get.
 func (v *MibView) GetNext(oid []int) (entry *ViewEntry, ok bool) {
 	i, found := v.search(oid)
 	if found {
@@ -151,63 +146,48 @@ func (v *MibView) GetNext(oid []int) (entry *ViewEntry, ok bool) {
 	return v.at(i), true
 }
 
-// ApplyWrite mutates the underlying state via a single committed write, then
-// rebuilds the sorted view so subsequent reads reflect it.
+// ApplyWrite applies one write to the State and rebuilds the view. It panics
+// where State.ApplyWrite does.
 func (v *MibView) ApplyWrite(oid string, value any) {
 	v.state.ApplyWrite(oid, value)
 	v.Rebuild()
 }
 
-// ApplyWriteUncommitted mutates the underlying state WITHOUT rebuilding the
-// sorted view. For an atomic multi-varbind SET (snmpface.go's handleSet):
-// the comparatively expensive Rebuild is deferred until the whole PDU has
-// committed successfully, once, rather than once per varbind. Callers MUST
-// call Rebuild themselves once every varbind in the PDU has applied without
-// error.
+// ApplyWriteUncommitted applies one write to the State without rebuilding the
+// view. Use it for a group of writes that succeed or fail together, and call
+// Rebuild once after the last. It panics where State.ApplyWrite does.
 func (v *MibView) ApplyWriteUncommitted(oid string, value any) {
 	v.state.ApplyWrite(oid, value)
 }
 
-// SnapshotState snapshots the underlying state, for atomic multi-varbind SET
-// rollback. See State.Snapshot/RestoreState.
+// SnapshotState returns a copy of the State to give to RestoreState if a group
+// of writes fails.
 func (v *MibView) SnapshotState() *State {
 	return v.state.Snapshot()
 }
 
-// RestoreState restores the underlying state in place from a prior
-// SnapshotState result, discarding any writes applied since. The sorted
-// view itself needs no rebuild after a restore: if the caller took the
-// snapshot before making any changes and only ever reaches this on a failed
-// atomic SET, the state (and thus the view) is back to exactly what it was
-// before that SET began.
+// RestoreState puts the State back as it was at SnapshotState. The view needs
+// no rebuild if none was done since.
 func (v *MibView) RestoreState(snapshot *State) {
 	v.state.Restore(snapshot)
 }
 
-// IsWritableOID is a passthrough to State.IsWritableOID.
+// IsWritableOID calls State.IsWritableOID.
 func (v *MibView) IsWritableOID(oid string) bool {
 	return v.state.IsWritableOID(oid)
 }
 
-// LockState is a passthrough to State.LockState: a face's SET handler must
-// hold this across a whole atomic write (snapshot, per-varbind apply,
-// rebuild), not just the individual State mutations inside it, so no other
-// goroutine (another face, or a test reading State directly) ever observes
-// a partial write or races with one. See State.LockState's own doc comment
-// for the full contract -- this is a Go-only concern with no Python
-// equivalent.
+// LockState locks the State. Hold it across a whole group of writes, from
+// SnapshotState to Rebuild, so that no other goroutine sees half of it. See
+// State.LockState.
 func (v *MibView) LockState() { v.state.LockState() }
 
-// UnlockState is a passthrough to State.UnlockState, releasing the lock
-// LockState acquired.
+// UnlockState releases the lock taken by LockState.
 func (v *MibView) UnlockState() { v.state.UnlockState() }
 
-// IsImplemented reports false if oid falls under a subtree root this
-// model's SNMP agent has no registration for at all (e.g. the RFC3621 PoE
-// MIB on a non-PoE model) -- see State.IsOIDImplemented. A face checks this
-// BEFORE calling Get/GetNext: a real agent answers noSuchObject for such a
-// request rather than this view's flat bisect silently finding whatever
-// unrelated OID happens to sort next.
+// IsImplemented reports whether the model's agent has the subtree oid is in.
+// When it is false an agent answers noSuchObject, for example for the PoE table
+// on a model without PoE.
 func (v *MibView) IsImplemented(oid []int) bool {
 	return v.state.IsOIDImplemented(intsToOID(oid))
 }

@@ -95,8 +95,7 @@ func goAheadFlowControlText(on bool) string {
 	return "2"
 }
 
-// RenderGS728TPPPorts renders the Standard802_3List wcd section. Mirrors
-// Python web_gs728tpp.render_ports/_port_entry.
+// RenderGS728TPPPorts returns the port list (Standard802_3List).
 func RenderGS728TPPPorts(state *State) string {
 	var rows strings.Builder
 	for _, p := range physicalGS728TPPPorts(state) {
@@ -135,9 +134,8 @@ func RenderGS728TPPPorts(state *State) string {
 	return goAheadWcd("<Standard802_3List type=\"section\">" + rows.String() + "</Standard802_3List>")
 }
 
-// RenderGS728TPPPvidsMembership renders the VLANInterfaceList wcd section
-// (PVID + per-VLAN join list per port). Mirrors Python
-// web_gs728tpp.render_pvids_membership.
+// RenderGS728TPPPvidsMembership returns the PVID and VLANs of each port
+// (VLANInterfaceList).
 func RenderGS728TPPPvidsMembership(state *State) string {
 	var rows strings.Builder
 	for _, p := range physicalGS728TPPPorts(state) {
@@ -171,8 +169,7 @@ func RenderGS728TPPPvidsMembership(state *State) string {
 	return goAheadWcd("<VLANInterfaceList type=\"section\">" + rows.String() + "</VLANInterfaceList>")
 }
 
-// RenderGS728TPPVlans renders the VLANList wcd section. Mirrors Python
-// web_gs728tpp.render_vlans.
+// RenderGS728TPPVlans returns the VLANs (VLANList).
 func RenderGS728TPPVlans(state *State) string {
 	var rows strings.Builder
 	for _, vid := range sortedIntKeys(state.Vlans) {
@@ -187,8 +184,7 @@ func RenderGS728TPPVlans(state *State) string {
 	return goAheadWcd("<VLANList type=\"section\">" + rows.String() + "</VLANList>")
 }
 
-// RenderGS728TPPPoE renders the PoEPSEInterfaceList wcd section. Mirrors
-// Python web_gs728tpp.render_poe.
+// RenderGS728TPPPoE returns the PoE ports (PoEPSEInterfaceList).
 func RenderGS728TPPPoE(state *State) string {
 	var rows strings.Builder
 	for _, p := range sortedIntKeys(state.Poe) {
@@ -208,8 +204,7 @@ func RenderGS728TPPPoE(state *State) string {
 	return goAheadWcd("<PoEPSEInterfaceList type=\"section\">" + rows.String() + "</PoEPSEInterfaceList>")
 }
 
-// RenderGS728TPPMacs renders the ForwardingTable wcd section. Mirrors
-// Python web_gs728tpp.render_macs.
+// RenderGS728TPPMacs returns the MAC table (ForwardingTable).
 func RenderGS728TPPMacs(state *State) string {
 	var rows strings.Builder
 	for _, m := range state.Macs {
@@ -253,8 +248,7 @@ func goAheadLLDPIDText(raw string) string {
 	return raw
 }
 
-// RenderGS728TPPLLDP renders the LLDPMEDNeighborList wcd section. Mirrors
-// Python web_gs728tpp.render_lldp.
+// RenderGS728TPPLLDP returns the LLDP neighbours (LLDPMEDNeighborList).
 func RenderGS728TPPLLDP(state *State) string {
 	var rows strings.Builder
 	for _, n := range state.Lldp {
@@ -274,8 +268,8 @@ func RenderGS728TPPLLDP(state *State) string {
 	return goAheadWcd("<LLDPMEDNeighborList type=\"section\">" + rows.String() + "</LLDPMEDNeighborList>")
 }
 
-// RenderGS728TPPMgmtIP renders the IPv4InterfaceList/IPv4GatewayList wcd
-// sections. Mirrors Python web_gs728tpp.render_mgmt_ip.
+// RenderGS728TPPMgmtIP returns the management address and gateway
+// (IPv4InterfaceList and IPv4GatewayList).
 func RenderGS728TPPMgmtIP(state *State) string {
 	m := state.Mgmt
 	data := "<IPv4InterfaceList type=\"section\"><ifEntry>" +
@@ -288,12 +282,9 @@ func RenderGS728TPPMgmtIP(state *State) string {
 	return goAheadWcd(data)
 }
 
-// RenderGS728TPPDeviceInfoAndSensors renders DeviceBasicInfo (cosmetic
-// identity) + DiagnosticsUnitList (the sensors the library actually reads
-// back via webui.ParseGoAheadSensors). The DiagnosticsUnitList fields come
-// from state.SysinfoSensors() (each SensorSim carries the XML tag in
-// Instance and the wire code in Raw). Mirrors Python
-// web_gs728tpp.render_device_info_and_sensors.
+// RenderGS728TPPDeviceInfoAndSensors returns the identity (DeviceBasicInfo) and
+// the sensors (DiagnosticsUnitList). The sensors are state.SysinfoSensors, with
+// the XML tag in Instance and the status code in Raw.
 func RenderGS728TPPDeviceInfoAndSensors(state *State) string {
 	var diag strings.Builder
 	for _, s := range state.SysinfoSensors() {
@@ -333,10 +324,8 @@ var goAheadWcdRoutes = []goAheadWcdRoute{
 	{"NeighborsInformation_master", RenderGS728TPPLLDP},
 }
 
-// RenderGS728TPPWcd routes a (percent-decoded) wcd?{file=..}{Object}..
-// query to its renderer, ok=false if this face serves no such wcd query
-// (the caller 404s, never fabricating a page). Mirrors Python
-// web_gs728tpp.render_wcd.
+// RenderGS728TPPWcd returns the answer to a wcd query, which must be
+// percent-decoded. It returns "" and false for a query the fake does not serve.
 func RenderGS728TPPWcd(state *State, query string) (string, bool) {
 	for _, route := range goAheadWcdRoutes {
 		if strings.Contains(query, route.Needle) {
@@ -346,19 +335,10 @@ func RenderGS728TPPWcd(state *State, query string) (string, bool) {
 	return "", false
 }
 
-// UnauthenticatedResponse renders what the switch answers a "wcd" request
-// with no valid session, mirroring Python web_gs728tpp.unauthenticated_
-// response (parity commit 64ac7c7).
-//
-// CAPTURED from the live GS728TPP (10.2.5.10, firmware 6.0.1.30) by issuing
-// a request with a stale sessionID cookie. Note what it is NOT: not a 302,
-// not a 401, and not an empty body -- it is HTTP 200 carrying a normal
-// <ResponseData> envelope whose ActionStatus says statusCode 4. That detail
-// is the whole point of reproducing it: a mock that redirected instead
-// (this one used to) would let a client's session-expiry handling look
-// correct while missing the case real hardware actually produces --
-// webui.HTTPClient's own session-expiry detection (client.go's
-// xmlAPISessionLost) keys off exactly this status code.
+// UnauthenticatedResponse returns what a GS728TPP answers to a wcd request with
+// no valid session: status 200 and an ordinary envelope with statusCode 4, not
+// a redirect or a 401. Captured from 10.2.5.10 on firmware 6.0.1.30 with a
+// stale session cookie.
 func UnauthenticatedResponse() string {
 	return "<?xml version='1.0' encoding='UTF-8'?>\n<ResponseData>\n<ActionStatus>\n" +
 		"<version>1.0</version>\n<requestURL>wcd</requestURL>\n" +

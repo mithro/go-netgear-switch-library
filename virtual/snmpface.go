@@ -35,11 +35,13 @@ import (
 	"github.com/gosnmp/gosnmp"
 )
 
-// SnmpFace is an SNMPv2c command-responder agent serving a MibView. Runs its
-// receive loop on a dedicated goroutine, bound to an ephemeral UDP port on
-// host (or a caller-pinned one, see SetPort). Construct with NewSnmpFace;
-// call Start to bind and begin serving, Stop to tear down (idempotent; safe
-// to call before Start or more than once).
+// SnmpFace is a UDP SNMP v2c agent serving a MibView. A packet with another
+// version or community, or that cannot be decoded, gets no answer.
+//
+// GET and its variants answer every variable, with noSuchObject, noSuchInstance
+// or endOfMibView for one that is absent. A SET applies all its variables or
+// none, and a refusal is an SNMP error status. The view is rebuilt after a
+// successful SET.
 type SnmpFace struct {
 	view      *MibView
 	community string
@@ -51,28 +53,23 @@ type SnmpFace struct {
 	wg   sync.WaitGroup
 }
 
-// NewSnmpFace builds an SnmpFace serving view, accepting only requests
-// whose community string matches community, bound to host (typically
-// "127.0.0.1") once Start is called.
+// NewSnmpFace returns an SnmpFace serving view on host, normally "127.0.0.1".
+// community is required for reads and writes alike. Nothing listens until
+// Start.
 func NewSnmpFace(view *MibView, community, host string) *SnmpFace {
 	return &SnmpFace{view: view, community: community, host: host}
 }
 
-// SetPort pins the UDP port Start binds to, mirroring the Python
-// reference's VirtualSwitch(port=...) constructor argument (server.py's own
-// "self.port" -- see D-VIRT §5's shared-port-field note). The default, 0,
-// asks the OS for an ephemeral port, same as before this method existed.
-// Call before Start; a call after Start has no effect until the next Start
-// following a Stop.
+// SetPort sets the UDP port the next Start listens on. The default, 0, lets the
+// operating system choose.
 func (f *SnmpFace) SetPort(port int) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.port = port
 }
 
-// Start binds f.host:f.port (an ephemeral port when f.port is 0, the
-// default) and begins serving on a background goroutine, returning the
-// bound port. Calling Start twice without an intervening Stop is an error.
+// Start begins listening and returns the port. Calling it again without a Stop
+// is an error.
 func (f *SnmpFace) Start() (port int, err error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -104,8 +101,8 @@ func (f *SnmpFace) Start() (port int, err error) {
 	return udpAddr.Port, nil
 }
 
-// Stop closes the listening socket and waits for the serve goroutine to
-// exit. Idempotent: a Stop before Start, or a second Stop, is a no-op.
+// Stop closes the socket and waits for the serving goroutine. It does nothing
+// if the face is not running.
 func (f *SnmpFace) Stop() error {
 	f.mu.Lock()
 	conn := f.conn
