@@ -341,7 +341,7 @@ func (s *Switch) readVia(ctx context.Context, requested *model.Backend, fn func(
 		return err
 	}
 
-	if err := s.runCLI(ctx, chosen, func() error { return fn(reader) }); err != nil {
+	if err := s.runCLI(ctx, chosen, false, func() error { return fn(reader) }); err != nil {
 		if errors.Is(err, model.ErrUnsupportedCapability) {
 			return s.cannotServe(chosen, effective, err)
 		}

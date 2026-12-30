@@ -201,6 +201,9 @@ type Switch struct {
 	// Python's SyncSwitch._built_cli_client. Closed by Close().
 	cliSessionCache map[cliTransportKind]*lazyCLISession
 
+	// openCLISession is buildDefaultCLISession, except in tests.
+	openCLISession func(context.Context, *Switch, cliTransportKind) (fastpath.Session, error)
+
 	// cliTurn has room for one operation: the one now using a CLI session.
 	// See runCLI.
 	cliTurn chan struct{}
@@ -431,6 +434,7 @@ func New(m *model.SwitchModel, host string, opts ...SwitchOption) (*Switch, erro
 		httpPassword:       newResolveOnce(nil),
 		cliUsername:        "admin",
 		cliSessionCache:    make(map[cliTransportKind]*lazyCLISession),
+		openCLISession:     buildDefaultCLISession,
 		cliTurn:            make(chan struct{}, 1),
 		protectedPorts:     []int{},
 		readerCache:        make(map[model.Backend]BackendReader),

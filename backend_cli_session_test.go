@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mithro/go-netgear-switch-library/fastpath"
 	"github.com/mithro/go-netgear-switch-library/model"
 	"github.com/mithro/go-netgear-switch-library/virtual"
 )
@@ -157,5 +158,130 @@ func TestCLIOperations_WaitingEndsWithTheContext(t *testing.T) {
 	defer cancel()
 	if _, err := sw.GetPorts(ctx); !errors.Is(err, context.DeadlineExceeded) {
 		t.Errorf("GetPorts while waiting = %v, want DeadlineExceeded", err)
+	}
+}
+
+// mortalSession is a virtual switch's shell that dies, as a dropped
+// connection does, when it is sent dieOn.
+type mortalSession struct {
+	fastpath.Session
+	dieOn  string
+	dead   bool
+	closed bool
+	sent   []string
+}
+
+func (m *mortalSession) Run(ctx context.Context, command string) (string, error) {
+	m.sent = append(m.sent, command)
+	if m.dead || command == m.dieOn {
+		m.dead = true
+		return "", fmt.Errorf("%w: gone", fastpath.ErrCliTransport)
+	}
+	return m.Session.Run(ctx, command)
+}
+
+func (m *mortalSession) Close() error {
+	m.closed = true
+	return nil
+}
+
+// switchWithMortalSessions returns a Switch and the list of sessions it opens.
+func switchWithMortalSessions(t *testing.T) (*Switch, *[]*mortalSession) {
+	t.Helper()
+	vsw, err := virtual.NewVirtualSwitch("gsm7252ps")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sw := newCLISwitch(t, "gsm7252ps", WithBackend(model.BackendSSH))
+	opened := &[]*mortalSession{}
+	sw.openCLISession = func(context.Context, *Switch, cliTransportKind) (fastpath.Session, error) {
+		face, err := vsw.CliSession()
+		if err != nil {
+			return nil, err
+		}
+		*opened = append(*opened, &mortalSession{Session: face})
+		return (*opened)[len(*opened)-1], nil
+	}
+	return sw, opened
+}
+
+func TestDeadCLISession_IsReplacedForReads(t *testing.T) {
+	sw, opened := switchWithMortalSessions(t)
+	ctx := context.Background()
+	for i := range 2 {
+		if i == 1 {
+			(*opened)[0].dead = true
+		}
+		if ports, err := sw.GetPorts(ctx); err != nil || len(ports) == 0 {
+			t.Fatalf("GetPorts %d = %d ports, %v", i, len(ports), err)
+		}
+	}
+	if len(*opened) != 2 || !(*opened)[0].closed {
+		t.Errorf("%d sessions opened, first closed = %v; want 2 and the dead one closed", len(*opened), (*opened)[0].closed)
+	}
+
+	// A new session that dies too is a real fault, so it is reported.
+	(*opened)[1].dead = true
+	open := sw.openCLISession
+	sw.openCLISession = func(ctx context.Context, sw *Switch, kind cliTransportKind) (fastpath.Session, error) {
+		s, err := open(ctx, sw, kind)
+		s.(*mortalSession).dead = true
+		return s, err
+	}
+	if _, err := sw.GetPorts(ctx); !errors.Is(err, fastpath.ErrCliTransport) {
+		t.Errorf("GetPorts on a switch that always hangs up = %v, want ErrCliTransport", err)
+	}
+	if len(*opened) != 3 {
+		t.Errorf("%d sessions opened, want 3: a read is repeated only once", len(*opened))
+	}
+}
+
+func TestDeadCLISession_WriteIsNeverRepeated(t *testing.T) {
+	sw, opened := switchWithMortalSessions(t)
+	ctx := context.Background()
+	if _, err := sw.GetPorts(ctx); err != nil {
+		t.Fatal(err)
+	}
+	const create = "vlan 3001"
+	(*opened)[0].dieOn = create
+	err := sw.CreateVlan(ctx, 3001, "once", Write{})
+	if !errors.Is(err, fastpath.ErrCliTransport) || !strings.Contains(err.Error(), "read the setting back") {
+		t.Errorf("CreateVlan on a dying session = %v; want it to say the outcome is unknown", err)
+	}
+	if last := (*opened)[0].sent[len((*opened)[0].sent)-1]; len(*opened) != 1 || last != create {
+		t.Errorf("after the failure: %d sessions, last command %q; want nothing more sent", len(*opened), last)
+	}
+	if _, err := sw.GetPorts(ctx); err != nil {
+		t.Errorf("the next read = %v, want a new session to serve it", err)
+	}
+}
+
+func TestDeadCLISession_IsReplacedBeforeAWrite(t *testing.T) {
+	sw, opened := switchWithMortalSessions(t)
+	ctx := context.Background()
+	if _, err := sw.GetPorts(ctx); err != nil {
+		t.Fatal(err)
+	}
+	(*opened)[0].dead = true
+	if err := sw.CreateVlan(ctx, 3001, "idle", Write{}); err != nil {
+		t.Errorf("CreateVlan after an idle session died = %v", err)
+	}
+	if len(*opened) != 2 {
+		t.Errorf("%d sessions opened, want 2", len(*opened))
+	}
+}
+
+func TestSwitchClose_CLISessionIsReopenedOnNextUseAndClosedAgain(t *testing.T) {
+	sw, opened := switchWithMortalSessions(t)
+	for range 2 {
+		if _, err := sw.GetPorts(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		if err := sw.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(*opened) != 2 || !(*opened)[0].closed || !(*opened)[1].closed {
+		t.Errorf("%d sessions opened, want 2, each closed", len(*opened))
 	}
 }

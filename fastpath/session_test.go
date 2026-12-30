@@ -758,3 +758,34 @@ func TestInModeUnwindsAfterTheContextEnds(t *testing.T) {
 		t.Errorf("%d exits were sent, want 2", exits)
 	}
 }
+
+// TestShellDriverRefusesCommandsAfterAnUnfinishedOne: the late answer to the
+// first command must not be taken for the answer to the second.
+func TestShellDriverRefusesCommandsAfterAnUnfinishedOne(t *testing.T) {
+	transport := &fakeTransport{}
+	d := NewShellDriver(transport, ShellDriverConfig{})
+	if _, err := d.Run(context.Background(), "show version"); !errors.Is(err, ErrCliTransport) {
+		t.Fatalf("Run with no answer = %v, want ErrCliTransport", err)
+	}
+	transport.pending = []byte("show version\r\nlate answer\r\n(SW) #")
+	out, err := d.Run(context.Background(), "show port all")
+	if !errors.Is(err, ErrCliTransport) || out != "" {
+		t.Errorf("Run after that = %q, %v; want ErrCliTransport", out, err)
+	}
+	if n := transport.writeCount(); n != 1 {
+		t.Errorf("%d commands were sent, want only the first", n)
+	}
+}
+
+func TestShellDriverWriteFailureIsATransportError(t *testing.T) {
+	d := NewShellDriver(brokenTransport{}, ShellDriverConfig{})
+	if _, err := d.Run(context.Background(), "show version"); !errors.Is(err, ErrCliTransport) {
+		t.Errorf("Run = %v, want ErrCliTransport", err)
+	}
+}
+
+type brokenTransport struct{}
+
+func (brokenTransport) Write([]byte) (int, error) { return 0, errors.New("broken pipe") }
+func (brokenTransport) Read([]byte) (int, error)  { return 0, io.EOF }
+func (brokenTransport) Close() error              { return nil }

@@ -34,6 +34,7 @@ package netgearswitch
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -210,7 +211,7 @@ func (s *Switch) cliSession(kind cliTransportKind) (fastpath.Session, error) {
 		return cached, nil
 	}
 	lazy := newLazyCLISession(func(ctx context.Context) (fastpath.Session, error) {
-		return buildDefaultCLISession(ctx, s, kind)
+		return s.openCLISession(ctx, s, kind)
 	})
 	s.cliSessionCache[kind] = lazy
 	return lazy, nil
@@ -220,7 +221,16 @@ func (s *Switch) cliSession(kind cliTransportKind) (fastpath.Session, error) {
 // operation is using this Switch. A shell has one input and one output, and a
 // write leaves it in a configuration mode between its commands, so operations
 // must not overlap. On another backend op just runs. Waiting ends with ctx.
-func (s *Switch) runCLI(ctx context.Context, backend model.Backend, op func() error) error {
+//
+// A session this Switch opened may have died since it was last used. A read is
+// then done once more on a new one. A write is not: the switch may have acted
+// on the command that failed. So a write first checks an old session with the
+// command that ended its login, and replaces it before sending anything.
+//
+// The queue outlasts Close, so an operation on the next session waits for one
+// that Close cut short. That one never gets another session: nothing could
+// close it.
+func (s *Switch) runCLI(ctx context.Context, backend model.Backend, write bool, op func() error) error {
 	if backend != model.BackendSSH && backend != model.BackendTelnet {
 		return op()
 	}
@@ -230,7 +240,42 @@ func (s *Switch) runCLI(ctx context.Context, backend model.Backend, op func() er
 		return ctx.Err()
 	}
 	defer func() { <-s.cliTurn }()
-	return op()
+
+	session := s.ownCLISession(backend)
+	if session == nil {
+		return op()
+	}
+	if session.begin() && write {
+		spec, err := fastpath.CLISpec(s.model)
+		if err != nil {
+			return err
+		}
+		// Only a dead session matters here, and Run has dropped it.
+		_, _ = session.Run(ctx, spec.PagingOffCmd)
+	}
+	session.begin()
+	err := op()
+	switch lost, replaceable := session.lostSession(); {
+	case err == nil || !lost:
+		return err
+	case write:
+		return fmt.Errorf("the command-line session failed during this write, so the switch may have done all, part or none of it; read the setting back before trying again: %w", err)
+	case replaceable:
+		session.begin()
+		return op()
+	}
+	return err
+}
+
+// ownCLISession returns the session this Switch opens itself for backend, or
+// nil when it has none, for instance because one was injected.
+func (s *Switch) ownCLISession(backend model.Backend) *lazyCLISession {
+	s.cliSessionMu.Lock()
+	defer s.cliSessionMu.Unlock()
+	if backend == model.BackendTelnet {
+		return s.cliSessionCache[cliTransportTelnet]
+	}
+	return s.cliSessionCache[cliTransportSSH]
 }
 
 // buildDefaultCLISession resolves sw's OWN cliPassword cell, dials the
@@ -340,11 +385,58 @@ func (a *cliWriterAdapter) SetVlanMembership(ctx context.Context, vlanID, port i
 // it. Unlike lazyHTTPSession, Close is load-bearing: a CLI session is a live
 // socket, and Switch.Close closes every built one (Python's SyncSwitch.close
 // forgets to -- a real leak this port refuses to reproduce).
+//
+// A session that fails is closed and forgotten, but only the next operation
+// (begin) gets a new one. A new shell starts outside every configuration mode,
+// so the rest of the failed operation must not run on it.
 type lazyCLISession struct {
 	mu      sync.Mutex
 	build   func(ctx context.Context) (fastpath.Session, error)
 	session fastpath.Session
-	retired bool // set by Switch.Close; see retire
+	retired bool  // set by Switch.Close; see retire
+	sent    bool  // the current operation has used the session
+	lost    error // why the current operation lost its session
+	reused  bool  // the current operation started with a session already open
+}
+
+// begin starts a new operation, and reports whether a session is already open.
+func (l *lazyCLISession) begin() bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.sent, l.lost = false, nil
+	l.reused = l.session != nil
+	return l.reused
+}
+
+// lostSession reports whether the current operation lost its session, and
+// whether a new one may serve it: that session was older than the operation,
+// and Close has not ended this holder.
+func (l *lazyCLISession) lostSession() (lost, replaceable bool) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.lost != nil, l.reused && !l.retired
+}
+
+// do runs one command, and drops the session if the command broke it.
+func (l *lazyCLISession) do(ctx context.Context, command func(fastpath.Session) (string, error)) (string, error) {
+	s, err := l.resolve(ctx)
+	if err != nil {
+		return "", err
+	}
+	out, err := command(s)
+	if errors.Is(err, fastpath.ErrCliTransport) {
+		l.mu.Lock()
+		defer l.mu.Unlock()
+		if l.retired {
+			err = fmt.Errorf("%w: %w", errRetiredSession, err)
+		}
+		if l.session == s { // else Close took it
+			_ = s.Close()
+			l.session = nil
+		}
+		l.lost = err
+	}
+	return out, err
 }
 
 func newLazyCLISession(build func(ctx context.Context) (fastpath.Session, error)) *lazyCLISession {
@@ -356,17 +448,25 @@ func newLazyCLISession(build func(ctx context.Context) (fastpath.Session, error)
 func (l *lazyCLISession) resolve(ctx context.Context) (fastpath.Session, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	if l.lost != nil {
+		return nil, fmt.Errorf("the command-line session has failed: %w", l.lost)
+	}
 	if l.retired {
-		return nil, errRetiredSession
+		err := fmt.Errorf("%w: %w", errRetiredSession, fastpath.ErrCliTransport)
+		if l.sent { // Close came between two commands of one operation
+			l.lost = err
+		}
+		return nil, err
 	}
 	if l.session != nil {
+		l.sent = true
 		return l.session, nil
 	}
 	s, err := l.build(ctx)
 	if err != nil {
 		return nil, err
 	}
-	l.session = s
+	l.session, l.sent = s, true
 	return s, nil
 }
 
@@ -376,37 +476,26 @@ func (l *lazyCLISession) resolve(ctx context.Context) (fastpath.Session, error) 
 func (l *lazyCLISession) retire() fastpath.Session {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	l.retired = true
-	return l.session
+	s := l.session
+	l.retired, l.session = true, nil
+	return s
 }
 
 var _ fastpath.Session = (*lazyCLISession)(nil)
 
 // Run builds (on first use) then delegates.
 func (l *lazyCLISession) Run(ctx context.Context, command string) (string, error) {
-	s, err := l.resolve(ctx)
-	if err != nil {
-		return "", err
-	}
-	return s.Run(ctx, command)
+	return l.do(ctx, func(s fastpath.Session) (string, error) { return s.Run(ctx, command) })
 }
 
 // RunSCPCopy builds (on first use) then delegates.
 func (l *lazyCLISession) RunSCPCopy(ctx context.Context, command, scpPassword string) (string, error) {
-	s, err := l.resolve(ctx)
-	if err != nil {
-		return "", err
-	}
-	return s.RunSCPCopy(ctx, command, scpPassword)
+	return l.do(ctx, func(s fastpath.Session) (string, error) { return s.RunSCPCopy(ctx, command, scpPassword) })
 }
 
 // RunWriteMemory builds (on first use) then delegates.
 func (l *lazyCLISession) RunWriteMemory(ctx context.Context, command string, prestuff bool) (string, error) {
-	s, err := l.resolve(ctx)
-	if err != nil {
-		return "", err
-	}
-	return s.RunWriteMemory(ctx, command, prestuff)
+	return l.do(ctx, func(s fastpath.Session) (string, error) { return s.RunWriteMemory(ctx, command, prestuff) })
 }
 
 // Close closes the built session if one exists (idempotent). Never builds.
@@ -492,7 +581,7 @@ func (s *Switch) UploadCertificateSCP(ctx context.Context, scpSource, scpPasswor
 		return err
 	}
 	base := strings.ReplaceAll(s.host, ".", "-")
-	return s.runCLI(ctx, kind.backend(), func() error {
+	return s.runCLI(ctx, kind.backend(), true, func() error {
 		return fastpath.DeployCertificateSCP(ctx, session, s.model, scpSource, scpPassword, remoteDir, base, chain)
 	})
 }

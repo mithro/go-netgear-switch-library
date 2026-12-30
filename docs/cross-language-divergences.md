@@ -256,3 +256,7 @@ Each is a bug Python main still has; the file and line are at `2b56b7d`.
    runCLI): Python lets two threads write to one shell at once
    (`transport/cli/session.py:136`). Go also leaves a configuration mode when
    the caller's context ends during a write.
+3. **A dead command-line session is replaced** (`backend_cli.go` runCLI): a
+   read is repeated once on a new session. A write is never repeated; its error
+   says the outcome is unknown. Python keeps the dead session for good
+   (`sync_api.py:111` _LazyCliSession), and its close() leaves it open.

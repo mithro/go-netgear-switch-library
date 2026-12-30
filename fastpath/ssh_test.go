@@ -309,3 +309,49 @@ func TestSSHTransportReadTimesOutInsteadOfHanging(t *testing.T) {
 		t.Fatal("Run() did not return within 10s -- read deadline was not applied, hang not bounded")
 	}
 }
+
+// TestSSHTransportIdleSessionSurvives: the read timeout is for a command the
+// switch does not answer, not for the time between two commands.
+func TestSSHTransportIdleSessionSurvives(t *testing.T) {
+	const timeout = 300 * time.Millisecond
+	host, port := newLegacySSHTestServer(t, "admin", "s3cret", map[string]string{"show version": "ok"})
+	transport, err := NewSSHTransport(SSHConfig{Host: host, Port: port, Username: "admin", Password: "s3cret", Timeout: timeout})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = transport.Close() }()
+	driver := NewShellDriver(transport, ShellDriverConfig{})
+	if err := driver.Setup(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(3 * timeout)
+	if out, err := driver.Run(context.Background(), "show version"); err != nil || out != "ok" {
+		t.Errorf("Run after an idle spell = %q, %v; want \"ok\"", out, err)
+	}
+}
+
+// TestSSHHandshakeTimesOut: a device that accepts the connection and then says
+// nothing.
+func TestSSHHandshakeTimesOut(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = ln.Close() }()
+	done := make(chan error, 1)
+	go func() {
+		_, err := NewSSHTransport(SSHConfig{
+			Host: "127.0.0.1", Port: ln.Addr().(*net.TCPAddr).Port,
+			Username: "admin", Password: "s3cret", Timeout: 200 * time.Millisecond,
+		})
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if !errors.Is(err, ErrCliTransport) {
+			t.Errorf("NewSSHTransport = %v, want ErrCliTransport", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("NewSSHTransport is still waiting for the handshake")
+	}
+}

@@ -192,6 +192,9 @@ type ShellDriverConfig struct {
 type ShellDriver struct {
 	transport Transport
 	cfg       ShellDriverConfig
+	// waiting is true from sending a command until its prompt is seen. If
+	// that never happens, later output could belong to the old command.
+	waiting bool
 }
 
 // NewShellDriver constructs a ShellDriver over transport, applying
@@ -217,8 +220,28 @@ func NewShellDriver(transport Transport, cfg ShellDriverConfig) *ShellDriver {
 // writeLine mirrors Python `_write_line` (session.py:120-122): writes
 // text+Newline as raw bytes.
 func (d *ShellDriver) writeLine(text string) error {
-	_, err := d.transport.Write([]byte(text + d.cfg.Newline))
-	return err
+	return d.write(text + d.cfg.Newline)
+}
+
+// write sends text as it is.
+func (d *ShellDriver) write(text string) error {
+	if _, err := d.transport.Write([]byte(text)); err != nil {
+		return fmt.Errorf("%w: write failed: %w", ErrCliTransport, err)
+	}
+	return nil
+}
+
+// begin is called before each command. It refuses to send one on a session
+// whose previous command never finished.
+func (d *ShellDriver) begin(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if d.waiting {
+		return fmt.Errorf("%w: an earlier command on this session never finished; open a new session", ErrCliTransport)
+	}
+	d.waiting = true
+	return nil
 }
 
 // readUntil mirrors Python `_read_until` (session.py:106-119): accumulates
@@ -294,7 +317,7 @@ func (d *ShellDriver) Setup(ctx context.Context) error {
 // Run implements Session, mirroring Python `ShellDriver.run`
 // (session.py:136-139).
 func (d *ShellDriver) Run(ctx context.Context, command string) (string, error) {
-	if err := ctx.Err(); err != nil {
+	if err := d.begin(ctx); err != nil {
 		return "", err
 	}
 	if err := d.writeLine(command); err != nil {
@@ -304,6 +327,7 @@ func (d *ShellDriver) Run(ctx context.Context, command string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	d.waiting = false
 	return cleanOutput(raw, command), nil
 }
 
@@ -314,7 +338,7 @@ func (d *ShellDriver) Run(ctx context.Context, command string) (string, error) {
 // prompt, then end-of-stream) and its per-answered-prompt buffer reset
 // (buf, not transcript, is cleared after each answered mid-flight prompt).
 func (d *ShellDriver) RunSCPCopy(ctx context.Context, command, scpPassword string) (string, error) {
-	if err := ctx.Err(); err != nil {
+	if err := d.begin(ctx); err != nil {
 		return "", err
 	}
 	if err := d.writeLine(command); err != nil {
@@ -350,7 +374,7 @@ func (d *ShellDriver) RunSCPCopy(ctx context.Context, command, scpPassword strin
 		}
 		if scpConfirmRE.MatchString(text) {
 			// FASTPATH's (y/n) overwrite confirm takes a single keystroke.
-			if _, err := d.transport.Write([]byte("y")); err != nil {
+			if err := d.write("y"); err != nil {
 				return "", err
 			}
 			buf.Reset()
@@ -360,6 +384,7 @@ func (d *ShellDriver) RunSCPCopy(ctx context.Context, command, scpPassword strin
 			succeeded = true
 		}
 		if promptRE.MatchString(text) {
+			d.waiting = false
 			return transcript.String(), nil
 		}
 		if n == 0 {
@@ -381,14 +406,14 @@ func (d *ShellDriver) RunSCPCopy(ctx context.Context, command, scpPassword strin
 // never treats a mid-transcript success phrase as itself sufficient;
 // running out of stream without a prompt is always an error.
 func (d *ShellDriver) RunWriteMemory(ctx context.Context, command string, prestuff bool) (string, error) {
-	if err := ctx.Err(); err != nil {
+	if err := d.begin(ctx); err != nil {
 		return "", err
 	}
 	if prestuff {
 		// GSM7252PS pre-stuffs the "y" answer in the SAME write as the
 		// command, because that image's confirm has a tiny timeout that a
 		// read-then-answer round trip races.
-		if _, err := d.transport.Write([]byte(command + "\ry\r")); err != nil {
+		if err := d.write(command + "\ry\r"); err != nil {
 			return "", err
 		}
 	} else {
@@ -407,13 +432,14 @@ func (d *ShellDriver) RunWriteMemory(ctx context.Context, command string, prestu
 		}
 		text := buf.String()
 		if !prestuff && scpConfirmRE.MatchString(text) {
-			if _, err := d.transport.Write([]byte("y")); err != nil {
+			if err := d.write("y"); err != nil {
 				return "", err
 			}
 			buf.Reset()
 			continue
 		}
 		if promptRE.MatchString(text) {
+			d.waiting = false
 			return transcript.String(), nil
 		}
 		if n == 0 {
