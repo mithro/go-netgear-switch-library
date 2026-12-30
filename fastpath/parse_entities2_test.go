@@ -596,8 +596,7 @@ func TestParseInterfaceCounters(t *testing.T) {
 }
 
 // On every captured port, all packets without errors are the unicast, multicast and
-// broadcast ones, in both directions, and the errors are those of the six kinds. The
-// sum over SNMP rests on that.
+// broadcast ones, in both directions, and the errors are those of the six kinds.
 func TestCapturedCountersAddUp(t *testing.T) {
 	files, err := filepath.Glob("testdata/cli/*show_interface_ethernet*")
 	if err != nil || len(files) < 3 {

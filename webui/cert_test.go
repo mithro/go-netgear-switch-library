@@ -365,3 +365,45 @@ func TestUploadCertificateSaysWhenTheOutcomeIsNotKnown(t *testing.T) {
 		}
 	}
 }
+
+// The key is looked for behind whatever else is in the file, and every key that the
+// GS728TPP cannot take is a configuration error.
+func TestUploadCertificateGs728tppFindsTheKey(t *testing.T) {
+	sess := newXMLCertSpySession(goAheadUploadOK)
+	w := mustNewWriter(t, sess, "gs728tpp")
+	certificate := string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: []byte("one that PEM can decode")}))
+	both := certificate + rsaKeyPEM(t)
+	if err := w.UploadCertificate(context.Background(), both, both, true); err != nil || len(sess.calls) != 1 {
+		t.Fatalf("one file for both: %v, %d calls", err, len(sess.calls))
+	}
+	for name, key := range map[string]string{
+		"EC in PKCS#8": ecKeyPEM(t), "EC": "-----BEGIN EC PRIVATE KEY-----\nAAAA\n-----END EC PRIVATE KEY-----\n",
+		"no key": certificate, "empty": "", "broken": "-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----\n",
+	} {
+		if err := w.UploadCertificate(context.Background(), certPEMFixture, key, true); !errors.Is(err, model.ErrConfig) || len(sess.calls) != 1 {
+			t.Errorf("%s: %v, %d calls, want ErrConfig and none more", name, err, len(sess.calls))
+		}
+	}
+}
+
+func TestHTTPClientHidesThePassword(t *testing.T) {
+	client := webui.NewHTTPClient("192.0.2.1", "do-not-show", webui.HTTPSpecs["gs728tpp"])
+	for _, format := range []string{"%v", "%+v", "%#v"} {
+		if got := fmt.Sprintf(format, client); got != "webui.HTTPClient for gs728tpp" {
+			t.Errorf("%s: %s", format, got)
+		}
+	}
+}
+
+// A damaged key beside the certificate cannot be taken out, so nothing is sent.
+func TestUploadCertificateWithADamagedKeyBesideIt(t *testing.T) {
+	key := rsaKeyPEM(t)
+	damaged := certPEMFixture + "\n" + strings.Replace(key, "-----BEGIN", "-----BEGN", 1)
+	form, xml := newCertSpySession(s3300UploadSuccess), newXMLCertSpySession(goAheadUploadOK)
+	for modelKey, sess := range map[string]webui.Session{"gsm7228ps": form, "gs728tpp": xml} {
+		err := mustNewWriter(t, sess, modelKey).UploadCertificate(context.Background(), damaged, key, true)
+		if !errors.Is(err, model.ErrConfig) || len(form.calls)+len(xml.calls) != 0 {
+			t.Errorf("%s: %v, want ErrConfig and nothing sent", modelKey, err)
+		}
+	}
+}

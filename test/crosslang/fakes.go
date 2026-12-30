@@ -9,6 +9,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -235,7 +236,35 @@ func startGoFake(t *testing.T, m *model.SwitchModel, backend model.Backend) *fak
 	if proxyPort != 0 {
 		f.closers = append(f.closers, startProxy(t, host, proxyPort, port, secure))
 	}
+	if !secure {
+		startHTTPS(t, f)
+	}
 	return f
+}
+
+// startHTTPS starts the HTTPS server of a Go fake, which shows what an upload did to
+// the certificate. Python's fake has none.
+func startHTTPS(t *testing.T, f *fake) {
+	t.Helper()
+	spec, err := webui.HTTPSpec(f.model)
+	if err != nil {
+		return // a model without a web UI
+	}
+	srv, err := virtual.NewHTTPSFace(virtual.NewHTTPFace(f.goState, spec, fakePassword, f.host), f.model.Key)
+	if errors.Is(err, model.ErrUnsupportedCapability) {
+		return
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv.SetPort(443)
+	if spec.Secure {
+		srv.SetPort(webPort(spec))
+	}
+	if _, err := srv.Start(); err != nil {
+		t.Fatalf("Go fake %s/https: %v", f.model.Key, err)
+	}
+	f.closers = append(f.closers, func() { _ = srv.Stop() })
 }
 
 // startPythonFake runs inside w.

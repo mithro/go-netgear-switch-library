@@ -188,10 +188,7 @@ func ParseM4300Stats(htmlStr string) ([]model.PortStats, error) {
 			return nil, errUnexpectedPage("portStatistics.html: row without an identifiable port")
 		}
 		count := func(name string) *uint64 {
-			if v, ok := cheetahInt(r, name); ok {
-				return model.Ptr(uint64(v))
-			}
-			return nil
+			return uint64CellPtr(r[name])
 		}
 		out = append(out, model.PortStats{
 			Port:      port,

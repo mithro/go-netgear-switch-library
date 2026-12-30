@@ -202,19 +202,29 @@ backend, and is null where the switch does not tell.
 
 | Field | Backends | Old meaning, still Python's | New meaning in Go |
 |---|---|---|---|
-| `rx_packets`, `tx_packets` | SNMP, SSH, telnet | unicast packets | all packets without errors; the old number is in `rx_unicast`, `tx_unicast` |
+| `rx_packets`, `tx_packets` | SNMP, SSH, telnet | unicast packets | all packets, without errors (over SNMP see below); the old number is in `rx_unicast`, `tx_unicast` |
 | `rx_packets`, `tx_packets` | web pages of the managed models | all packets without errors | the same |
 | `rx_errors` | NSDP and web pages of the GS110EMX, GS105PE and GS305EP | CRC errors | null; the old number is in `rx_fcs_errors` |
 | `rx_errors` | all others | packets with any error | the same |
 
 - Over SNMP `rx_packets` is the sum of `ifHCInUcastPkts`, `ifHCInMulticastPkts` and
-  `ifHCInBroadcastPkts`, and null for a port without one of them.
+  `ifHCInBroadcastPkts`, and null for a port without one of them, or if the sum does not
+  fit in 64 bits. By RFC 2863 the `ifHCOut...Pkts` also count packets that were discarded
+  or not sent, and the `ifHCIn...Pkts` only those passed on, without dropped ones. That
+  the switches count otherwise is assumed, and Go subtracts nothing.
+- `rx_fcs_errors` is packets with a wrong checksum and a normal length. The command line
+  counts fragments, jabbers and alignment errors apart from it; whether the "CRC Error
+  Packets" of the Plus switches include those is not known.
+- A counter on a web page must be a plain number as a whole, else it is null. Python takes
+  the first digits, so it reads "1,810,482" as 1. No capture has such a cell.
 - New fields, which Python does not have: `rx_unicast`, `rx_multicast`, `rx_broadcast`,
   `tx_unicast`, `tx_multicast`, `tx_broadcast`, `rx_discards`, `tx_discards`,
   `rx_fcs_errors`, `rx_alignment_errors`, `rx_too_short`, `rx_fragments`, `rx_jabbers`,
   `collisions` and `link_down_events`. `gngsw stats` has a column for `rx_fcs_errors`.
 - The crosslang tests put Go's numbers back into the old fields and compare those
-  (`test/crosslang/counters.go`). They fail once Python follows.
+  (`test/crosslang/counters.go`). They fail once Python has the new fields, but
+  not over SNMP for the new meaning of `rx_packets` alone, since Python's fake has no
+  multicast and broadcast columns there.
 
 ## LLDP neighbours (December 2026)
 
@@ -750,6 +760,9 @@ Python main (`8128311`) does not have this.
      M4300 does with it on a trunk is unknown. SNMP on the S3300 and the web pages
      write one VLAN's members and send no mode. NSDP models have no such modes, and
      the GSM7252PS has none either.
+   - `gngsw` warns of general mode on stderr before such a write, also with `--yes` and in
+     a dry run. So it does before turning on a GS110EMX port over the web, which can set
+     its speed to auto. Python's CLI has neither warning.
 2. **The fake's `show vlan port all` has ingress filtering on for access and trunk
    ports**, as captured. Python's prints Disable for every port, so on its
    fake M4300s Go sees no trunk and does not refuse the write. Go's `show vlan`
@@ -821,6 +834,30 @@ connections by default. To have the same, Python would need:
 That the GSM7252PS speaks TLS 1.0 at most, and the M4300-24X only 1.2, is from their web
 pages; for the S3300, M4300-16X and GS728TPP the versions are assumed. Neither new
 function was run against a switch.
+
+## Checking uploaded certificates (December 2026)
+
+Python uploads whatever it is given and takes the switch's word for the result. Go:
+
+- checks the files first: that they can be read, belong together, are valid now by the
+  computer's clock and have an RSA key of at least 2048 bits, and on the GS728TPP that
+  the key is RSA at all. The 2048 bits are Go's rule, not a known limit of the switches.
+  Nothing overrides these checks, force neither. It warns if the certificate does not
+  name the switch;
+- sends the certificate and the key once each if a file holds both, where Python sends
+  the files as they are. So certificates that are only in the key's file are not sent;
+  Go warns about them. If a damaged private key is left in the certificate's file, Go
+  refuses, where Python sends it as part of the certificate;
+- looks at what the switch presents also if the reply to the upload was lost or not
+  recognised, and adds that to the error;
+- needs force for `upload_certificate_scp` too, which Python does not;
+- compares what the HTTPS server then presents with the new certificate, for up to
+  15 s, a time that is assumed. If it is another one, or could not be read, the upload
+  is an error. For SCP it can compare only if it is given a copy of the certificate
+  (`cert_pem`, `--cert`); without one it checks that the certificate changed.
+
+Python's fake has no HTTPS server, so an upload over the web UI of it ends in Go as
+"could not be read".
 
 ## PoE configuration and power budget (December 2026)
 

@@ -2,6 +2,7 @@ package webui_test
 
 import (
 	"errors"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -298,4 +299,42 @@ func equalInts(got, want []int) bool {
 		}
 	}
 	return true
+}
+
+// A counter that is not a plain number is nil, on every page that shows one.
+func TestCounterCells(t *testing.T) {
+	for _, c := range []struct {
+		fixture, cell string
+		parse         func(string) ([]model.PortStats, error)
+		counter       func(model.PortStats) *uint64
+	}{
+		{"m4300_portstats.html", "1810482", webui.ParseM4300Stats, func(s model.PortStats) *uint64 { return s.RxBroadcast }},
+		{"gsm7252ps_portStatistics.html", "287280", webui.ParseXEStats, func(s model.PortStats) *uint64 { return s.RxPackets }},
+	} {
+		page := readFixture(t, c.fixture)
+		if !strings.Contains(page, c.cell) {
+			t.Fatalf("%s has no %s", c.fixture, c.cell)
+		}
+		for cell, want := range map[string]*uint64{
+			"-1": nil, "1,810,482": nil, "1 810 482": nil, "": nil, "N/A": nil, "18446744073709551616": nil,
+			"18446744073709551615": model.Ptr(uint64(18446744073709551615)),
+		} {
+			before, err := c.parse(page)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := c.parse(strings.ReplaceAll(page, c.cell, cell))
+			if err != nil {
+				t.Fatal(err)
+			}
+			for i, s := range before {
+				if n := c.counter(s); n == nil || strconv.FormatUint(*n, 10) != c.cell {
+					continue
+				}
+				if n := c.counter(got[i]); (n == nil) != (want == nil) || n != nil && *n != *want {
+					t.Errorf("%s: %q on port %d gives %v, want %v", c.fixture, cell, s.Port, n, want)
+				}
+			}
+		}
+	}
 }

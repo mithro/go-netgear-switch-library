@@ -237,6 +237,12 @@ func NewHTTPClient(host, password string, spec *HTTPModelSpec, opts ...ClientOpt
 	}
 }
 
+// String does not show the password or the session.
+func (c *HTTPClient) String() string { return "webui.HTTPClient for " + c.spec.ModelKey }
+
+// GoString is String.
+func (c *HTTPClient) GoString() string { return c.String() }
+
 // checkWebHost refuses a host that is not a name or address with an optional
 // port, an IPv6 address being in brackets.
 func checkWebHost(host string) error {
@@ -1636,6 +1642,11 @@ type notSentError struct {
 }
 
 func (e *notSentError) Unwrap() error { return e.error }
+
+// NotSent marks err, from a [Session], as the reason why a request was not sent at all.
+// A [Writer] otherwise has to say that the change may have been made. The errors of
+// [HTTPClient] are marked already.
+func NotSent(err error) error { return &notSentError{error: err} }
 
 // errSelect is the error for a POST that failed with err and that only selects the VLAN
 // that a page shows. What err says of the request would sound like a change otherwise.

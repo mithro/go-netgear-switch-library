@@ -72,6 +72,7 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
+	"github.com/mithro/go-netgear-switch-library/internal/hidden"
 	"github.com/mithro/go-netgear-switch-library/model"
 )
 
@@ -363,4 +364,18 @@ func (t *sshTransport) Close() error {
 	sessErr := t.session.Close()
 	clientErr := t.client.Close()
 	return errors.Join(sessErr, clientErr)
+}
+
+// String hides the password from fmt, which does not call it for a value in an
+// unexported field of another struct.
+func (c SSHConfig) String() string { return fmt.Sprintf("%+v", c.shown()) }
+
+// GoString hides the password from fmt.
+func (c SSHConfig) GoString() string { return fmt.Sprintf("%#v", c.shown()) }
+
+func (c SSHConfig) shown() any {
+	type plain SSHConfig
+	p := plain(c)
+	p.Password = hidden.Text(p.Password)
+	return p
 }

@@ -232,7 +232,7 @@ func TestGetPortsPopulatesFullDuplexAndFlowControlWhenEtherLikeServed(t *testing
 
 // --- GetStats --------------------------------------------------------------
 
-func TestGetStatsWalksSevenOIDsInOrderAndJoinsFields(t *testing.T) {
+func TestGetStatsWalksThirteenOIDsInOrderAndJoinsFields(t *testing.T) {
 	fc := newFakeReaderClient(fullReaderTables(t))
 	r, err := NewReader(fc, mustModel(t, "gsm7252ps"))
 	if err != nil {

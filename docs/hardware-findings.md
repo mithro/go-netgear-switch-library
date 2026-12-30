@@ -329,6 +329,19 @@ speak TLS 1.0 or only SSL 3, which this library does not have. Known so far:
 - SSH 1 is not supported. A server that says "SSH-1.5" and then waits looks like one
   that does not answer: `ssh-host-key` ends after 20 s with "the time ran out".
 
+## CERT-1 (open): uploading certificates
+
+No upload was recorded in full on any model. To record on a spare switch, with a made-up
+certificate: one SCP run on each FASTPATH model, with a good file and with one whose key
+does not fit, and on the S3300 and GS728TPP one upload with HTTPS on and one with it
+off. Each time what `gngsw https-certificate` shows before and after, and how long the
+new certificate takes to appear.
+
+- NETGEAR's manuals for the S3300 and GS728TPP say that a certificate can be loaded only
+  while HTTPS is off. The library does not check that; the documentation says so.
+- NETGEAR's notes for the GS728TPPv2 firmware 6.0.10.23 say that it fixes failing
+  certificate uploads. The switch that was looked at has 6.0.1.30.
+
 ## POE-1 (2026-12-30): what is not known about PoE
 The fields come from saved pages, command output and SNMP walks; no code here has
 run against a real switch. Still open:
@@ -661,6 +674,14 @@ them.
   directions on all three captured ports that show the four numbers
   (`*_show_interface_ethernet_1_0_1.txt`; all are 0 on the one of the M4300-16X). No other
   capture has them side by side. `TestCapturedCountersAddUp` checks every such capture.
+- **Over SNMP the standard counts otherwise.** By RFC 2863 `ifHCOutUcastPkts` and the two
+  like it also have the packets that were discarded or not sent, and `ifHCInUcastPkts` and
+  the like only those passed on, without the dropped ones. That these switches count the
+  packets that were sent and received, as on the command line, is assumed. Nothing is
+  subtracted.
+- **FCS errors** are packets with a wrong checksum and a normal length. The command line
+  counts fragments, jabbers and alignment errors apart from them. Whether the "CRC Error
+  Packets" of the Plus switches include those is not known.
 - **Receive errors** are the same number over SNMP and on the web page: 188 and 98 on
   ports 9 and 12 of the GSM7252PS, 5 on port 1 of the M4300-24X. On the command line the
   one port with errors had 6, all of them FCS errors.
@@ -674,19 +695,22 @@ them.
 - **Discards** are "Receive Packets Discarded" and "Transmit Packets Discarded" on the
   command line. That `ifInDiscards` and `ifOutDiscards` count the same is assumed. The
   M4300-24X also had 120944 "Total Received Packets Not Forwarded" beside 0 discarded
-  ones, which might be what SNMP counts.
+  ones, which might be what SNMP counts. They are exactly its 12782 pause frames and
+  108162 of "Unacceptable Frame Type".
 - **Collisions** are the single and multiple collision frames of the command line. That
   the web pages' "Collision Frames" are their sum is assumed. Frames given up after too
   many collisions are left out.
 - **Left out:** packets by size, rates, link flaps, pause frames, "Not Forwarded",
-  overruns, the counters of protocols such as spanning tree, and the time since the
+  "Total Transmit Packets Discarded", overruns, the counters of protocols such as spanning tree, and the time since the
   counters were cleared. NSDP has 24 more bytes for each port whose meaning is not known.
 
 **To record,** all of it by reading only:
 
 1. SNMP walks of `1.3.6.1.2.1.2.2.1` and `1.3.6.1.2.1.31.1.1.1` together with `show
    interface ethernet` and the web page, for the same port at the same time. Best is a
-   port with discards, broadcast traffic or a half-duplex link.
+   port with discards, broadcast traffic or a half-duplex link. A port with
+   `ifOutDiscards` above 0, read over SNMP and the command line at the same time, shows
+   whether the packets sent include the discarded ones.
 2. SNMP walks of `1.3.6.1.2.1.10.7` (EtherLike: FCS errors and collisions) and
    `1.3.6.1.2.1.16.1` (RMON: too short, fragments, jabbers) on one of each model.
 3. `show interface ethernet <port>` on the S3300.

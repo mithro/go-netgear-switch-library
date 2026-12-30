@@ -35,10 +35,12 @@ import (
 	"crypto/rsa"
 	"crypto/x509"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"regexp"
 	"strings"
 
+	"github.com/mithro/go-netgear-switch-library/internal/pempart"
 	"github.com/mithro/go-netgear-switch-library/model"
 )
 
@@ -81,8 +83,22 @@ func rejectKnownUnimplementedCertUpload(modelKey string) error {
 // the single file S3300 firmware expects, mirroring Python's
 // _combine_cert_key_pem: cert + "\n" + key, after trimming any trailing
 // newline(s) off cert so exactly one separates the two blocks.
-func combineCertKeyPEM(certPEM, keyPEM string) string {
-	return strings.TrimRight(certPEM, "\n") + "\n" + keyPEM
+//
+// Either file may hold both, as many programs write them. Each part is sent once.
+func combineCertKeyPEM(certPEM, keyPEM string) (string, error) {
+	certPEM, err := certificateOnly(certPEM)
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimRight(certPEM, "\n") + "\n" + pempart.WithoutCertificates(keyPEM), nil
+}
+
+func certificateOnly(certPEM string) (string, error) {
+	text, err := pempart.WithoutKey(certPEM)
+	if err != nil {
+		return "", fmt.Errorf("the certificate was not sent, because %w: %w", err, model.ErrConfig)
+	}
+	return text, nil
 }
 
 // certUploadMultipart returns the (path, form fields, file part) for spec's
@@ -93,10 +109,14 @@ func certUploadMultipart(spec *HTTPModelSpec, certPEM, keyPEM string) (string, m
 	if spec.CertUploadPath == "" || spec.CertUploadFileField == "" {
 		return "", nil, MultipartFile{}, fmt.Errorf("model %q has no known SSL-certificate upload mechanism: %w", spec.ModelKey, model.ErrUnsupportedCapability)
 	}
+	content, err := combineCertKeyPEM(certPEM, keyPEM)
+	if err != nil {
+		return "", nil, MultipartFile{}, err
+	}
 	payload := MultipartFile{
 		Field:       spec.CertUploadFileField,
 		Filename:    certFilename,
-		Content:     []byte(combineCertKeyPEM(certPEM, keyPEM)),
+		Content:     []byte(content),
 		ContentType: "application/octet-stream",
 	}
 	fields := make(map[string]string, len(spec.CertUploadFormFields))
@@ -123,19 +143,24 @@ func certUploadMultipart(spec *HTTPModelSpec, certPEM, keyPEM string) (string, m
 // "could not parse ... as an unencrypted PEM" error Python's
 // password=None-implies-unencrypted rejection produces.
 func rsaPKCS1Pair(keyPEM string) (privatePKCS1, publicPKCS1 string, err error) {
-	block, _ := pem.Decode([]byte(keyPEM))
-	if block == nil {
-		return "", "", fmt.Errorf("could not parse the private key as an unencrypted PEM: no PEM block found in input")
+	var block *pem.Block
+	for rest := []byte(keyPEM); block == nil || !pempart.IsPrivateKey(block.Type); {
+		if block, rest = pem.Decode(rest); block == nil {
+			return "", "", fmt.Errorf("could not parse the private key as an unencrypted PEM: there is no private key in it: %w", model.ErrConfig)
+		}
+	}
+	if block.Type == "EC PRIVATE KEY" {
+		return "", "", fmt.Errorf("GS728TPP SSL-certificate upload requires an RSA private key; got an EC key: %w", model.ErrConfig)
 	}
 	key, err1 := x509.ParsePKCS1PrivateKey(block.Bytes)
 	if err1 != nil {
 		parsed, err2 := x509.ParsePKCS8PrivateKey(block.Bytes)
 		if err2 != nil {
-			return "", "", fmt.Errorf("could not parse the private key as an unencrypted PEM: %w", err2)
+			return "", "", fmt.Errorf("could not parse the private key as an unencrypted PEM: %w: %w", err2, model.ErrConfig)
 		}
 		rsaKey, ok := parsed.(*rsa.PrivateKey)
 		if !ok {
-			return "", "", fmt.Errorf("GS728TPP SSL-certificate upload requires an RSA private key; got %T", parsed)
+			return "", "", fmt.Errorf("GS728TPP SSL-certificate upload requires an RSA private key; got %T: %w", parsed, model.ErrConfig)
 		}
 		key = rsaKey
 	}
@@ -178,13 +203,15 @@ func buildGS728TPPCertXML(certPEM, publicPEM, privatePEM string) string {
 
 // certUploadXML returns the (path, xml body) for spec's GoAhead XML-API
 // SSL-cert upload, or an error wrapping model.ErrUnsupportedCapability if it
-// has no upload endpoint. Mirrors Python's _cert_upload_xml. Returns a
-// non-sentinel error (mirroring Python's ValueError) from rsaPKCS1Pair for a
-// non-RSA key, unwrapped -- a caller-input mistake, not a device-capability
-// question.
+// has no upload endpoint. Mirrors Python's _cert_upload_xml. A key it cannot use
+// gives an error wrapping model.ErrConfig, where Python has a ValueError.
 func certUploadXML(spec *HTTPModelSpec, certPEM, keyPEM string) (string, string, error) {
 	if spec.CertUploadPath == "" {
 		return "", "", fmt.Errorf("model %q has no known SSL-certificate upload mechanism: %w", spec.ModelKey, model.ErrUnsupportedCapability)
+	}
+	certPEM, err := certificateOnly(certPEM)
+	if err != nil {
+		return "", "", err
 	}
 	privatePKCS1, publicPKCS1, err := rsaPKCS1Pair(keyPEM)
 	if err != nil {
@@ -212,7 +239,7 @@ func checkMultipartCertResponse(text string) error {
 	if m := multipartErrorRE.FindStringSubmatch(text); m != nil {
 		return fmt.Errorf("S3300 SSL-certificate upload was not accepted: %s: %w", strings.TrimSpace(m[1]), model.ErrHTTP)
 	}
-	return fmt.Errorf("S3300 SSL-certificate upload was sent, but the reply has no 'completed successfully' marker, so it is not known whether it was applied: %w", model.ErrHTTP)
+	return fmt.Errorf("S3300 SSL-certificate upload was sent, but the reply has no 'completed successfully' marker, so it is not known whether it was applied: %w", ErrUploadNotKnown)
 }
 
 // checkGoAheadUploadResponse returns an error wrapping model.ErrHTTP if a
@@ -225,7 +252,7 @@ func checkMultipartCertResponse(text string) error {
 func checkGoAheadUploadResponse(text string) error {
 	match := uploadStatusRE.FindStringSubmatch(text)
 	if match == nil {
-		return fmt.Errorf("GS728TPP cert upload: the certificate was sent, but the switch's reply was not recognised (no <statusCode>), so it is not known whether it was applied: %w", model.ErrHTTP)
+		return fmt.Errorf("GS728TPP cert upload: the certificate was sent, but the switch's reply was not recognised (no <statusCode>), so it is not known whether it was applied: %w", ErrUploadNotKnown)
 	}
 	if match[1] != "0" {
 		reason := "unknown error"
@@ -235,6 +262,19 @@ func checkGoAheadUploadResponse(text string) error {
 		return fmt.Errorf("GS728TPP cert upload failed (statusCode=%s): %s: %w", match[1], reason, model.ErrHTTP)
 	}
 	return nil
+}
+
+// ErrUploadNotKnown means that a certificate was sent, but the answer was lost or not
+// recognised. It also matches [model.ErrHTTP].
+var ErrUploadNotKnown = fmt.Errorf("%w: the switch may or may not have taken the certificate", model.ErrHTTP)
+
+// uploadFailed is the error for a request that failed with err.
+func uploadFailed(err error) error {
+	var notSent *notSentError
+	if errors.As(err, &notSent) {
+		return err
+	}
+	return fmt.Errorf("%w: %w", err, ErrUploadNotKnown)
 }
 
 // UploadCertificate replaces the HTTPS server certificate of the switch.
@@ -247,9 +287,11 @@ func checkGoAheadUploadResponse(text string) error {
 // [model.ErrKnownUnimplemented], because those take a certificate by SCP, and
 // on every other model [model.ErrUnsupportedCapability].
 //
-// Success is what the switch reports in its answer; the certificate is not
-// fetched back. A refusal wraps [model.ErrHTTP]. A key that cannot be parsed is
-// reported by a plain error with no sentinel.
+// Success is what the switch reports in its answer. Neither the files nor what the
+// switch presents afterwards are checked, as the root package does. A refusal wraps
+// [model.ErrHTTP], and a lost or unknown answer [ErrUploadNotKnown]. A key that cannot
+// be used by the gs728tpp wraps [model.ErrConfig], and so does a damaged private key in
+// certPEM. Certificates that are only in keyPEM are not sent.
 //
 // Both models serve their web interface over plain HTTP, so the private key
 // crosses the network unencrypted.
@@ -263,11 +305,11 @@ func (w *Writer) UploadCertificate(ctx context.Context, certPEM, keyPEM string, 
 			return err
 		}
 		if !force {
-			return fmt.Errorf("SSL-certificate upload replaces the switch's running certificate and is disruptive; pass force=true: %w", model.ErrProtectedPort)
+			return fmt.Errorf("SSL-certificate upload replaces the switch's running certificate and sends the private key over plain HTTP; pass force=true: %w", model.ErrProtectedPort)
 		}
 		resp, err := w.session.PostXML(ctx, path, body)
 		if err != nil {
-			return err
+			return uploadFailed(err)
 		}
 		return checkGoAheadUploadResponse(resp)
 	}
@@ -276,14 +318,14 @@ func (w *Writer) UploadCertificate(ctx context.Context, certPEM, keyPEM string, 
 		return err
 	}
 	if !force {
-		return fmt.Errorf("SSL-certificate upload replaces the switch's running certificate and is disruptive; pass force=true: %w", model.ErrProtectedPort)
+		return fmt.Errorf("SSL-certificate upload replaces the switch's running certificate and sends the private key over plain HTTP; pass force=true: %w", model.ErrProtectedPort)
 	}
 	resp, err := w.session.PostMultipart(ctx, path, fields, payload)
 	if err != nil {
-		return err
+		return uploadFailed(err)
 	}
 	if isLoginPage(w.spec, resp) {
-		return errLoginReply("SSL-certificate upload")
+		return uploadFailed(errLoginReply("SSL-certificate upload"))
 	}
 	return checkMultipartCertResponse(resp)
 }

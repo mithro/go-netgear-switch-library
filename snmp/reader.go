@@ -91,7 +91,8 @@ func (r *Reader) GetPorts(ctx context.Context) ([]model.PortStatus, error) {
 
 // GetStats reads the traffic counters of the physical ports. The switch has no counter
 // of all packets, so RxPackets and TxPackets are sums; see [ParsePortStats]. That the
-// models have the multicast, broadcast and discard columns is assumed.
+// models have the multicast, broadcast and discard columns is assumed. It takes 13 walks,
+// and if one of them fails, GetStats fails.
 func (r *Reader) GetStats(ctx context.Context) ([]model.PortStats, error) {
 	cols, err := walkAll(ctx, r.client,
 		IfHCInOctets, IfHCOutOctets, IfHCInUcast, IfHCOutUcast,

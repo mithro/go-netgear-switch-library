@@ -105,6 +105,7 @@ const (
 	snmpError    = "SnmpError"
 	nsdpError    = "NsdpError"
 	cliRejected  = "CliCommandError"
+	notRead      = "certificate could not be read"
 	noVendorWalk = "but the vendor fan/PSU/temperature walk returned nothing"
 )
 
@@ -124,6 +125,13 @@ var writeDifferences = known(
 	difference{"gs110emx/http/set_hostname/space", byFake(ok, unverified), noHostnameWrite},
 	difference{"*/ssh/upload_certificate_scp/*", outcomes(ok, ok, cliRejected, ok).with(pythonFake, "Python"),
 		"Go first reads whether HTTPS is on, and Python's fake does not have show ip http"},
+
+	difference{"gsm7228ps/http/upload_certificate/forced", outcomes(ok, ok, notRead, ok), looksAfterwards},
+	difference{"gs728tpp/http/upload_certificate/forced", outcomes(ok, ok, notRead, ok), looksAfterwards},
+	difference{"gsm7228ps/http/upload_certificate/bad-cert", byLibrary(config, ok).onlyPython(), checksFiles},
+	difference{"gs728tpp/http/upload_certificate/bad-cert", byLibrary(config, ok).onlyPython(), checksFiles},
+	difference{"gsm7228ps/http/upload_certificate/bad-key", byLibrary(config, ok).onlyPython(), checksFiles},
+	difference{"gs728tpp/http/upload_certificate/bad-key", byLibrary(config, "ValueError"), checksFiles},
 
 	// Nothing listens for SSH in these.
 	difference{"m4300*/snmp/upload_certificate_scp/server", byLibrary("CliTransportError", "CliConnectError"), connectError},
@@ -334,6 +342,9 @@ const (
 	halfWritten        = "Go refuses the text before it sends anything; Python fails after it changed the switch"
 	mgmtIPUnverifiable = "Go refuses what the switch's agent would not report back; Python writes, then may fail to verify"
 
+	checksFiles      = "Go checks a certificate and its key before it sends them"
+	looksAfterwards  = "Go looks at the certificate that the switch presents afterwards, and Python's fake has no HTTPS server"
+	warnsOfName      = "Go warns that the certificate does not name the switch"
 	connectError     = "both fail to connect; Python has a kind of CliTransportError for that"
 	noHostnameWrite  = "Python's fake ignores a new name, which the switches take (see TagHostname in virtual/state.go)"
 	notALibraryError = "Python lets a plain OSError, ValueError or UnicodeEncodeError out where Go returns an NSDP error"
@@ -381,6 +392,9 @@ var mcpDifferences = known(
 	difference{"gs305ep/http/get_pvids", parts{"result": "value | error"}, inventedPage},
 	difference{"gs305ep/http/delete_vlan/existing-forced", parts{success: "set another PVID first"}, everyVLANIsAPVID},
 	difference{"gs305ep/http/snapshot", parts{"result": "value | error"}, inventedPage},
+	difference{"gsm7228ps/http/upload_certificate/forced", parts{"result": "ok | ok"}, warnsOfName},
+	difference{"gs728tpp/http/upload_certificate/forced", parts{"result": "ok | ok"}, warnsOfName},
+	difference{"gsm7228ps/http/upload_certificate/not-forced", parts{"result": "error | error"}, warnsOfName},
 )
 
 // mcpToolDifferences are how the tools themselves differ. A description is
@@ -412,7 +426,11 @@ var mcpToolDifferences = known(
 	difference{"snapshot", parts{"description": "563c7334"},
 		"Python says that several backends are used; in both libraries it is one"},
 	difference{"upload_certificate", parts{"description": "733d9fcd"}, moreExact},
-	difference{"upload_certificate_scp", parts{"description": "ef233a89"}, moreExact},
+	difference{"upload_certificate_scp", parts{
+		"description":       "ef233a89",
+		"argument force":    `required false, {default: false, type: "boolean"} | `,
+		"argument cert_pem": `required false, {anyOf: [{type: "null"}, {type: "string"}]} | `,
+	}, "only Go needs force, and compares the certificate afterwards"},
 )
 
 var mcpArgumentDifferences = known(
@@ -452,10 +470,19 @@ var cliDifferences = known(
 	difference{"gsm7252ps/snmp/poe --json", parts{"stdout": "text | text"}, otherFault},
 	difference{"gsm7252ps/snmp/show*", parts{"stdout": "text | text"}, otherFault},
 	difference{"gs305ep/http/show*", parts{"stderr": "nothing | text", "exit": "0 | 1", "stdout": "text | nothing"}, inventedPage},
+	difference{"gsm7228ps/http/upload_certificate/forced", parts{"stderr": "text | nothing"}, warnsOfName},
+	difference{"gs728tpp/http/upload_certificate/forced", parts{"stderr": "text | nothing"}, warnsOfName},
 )
+
+// refusesDryRun is when Go refuses what Python only says it would do.
+var refusesDryRun = parts{"stderr": "text | nothing", "stdout": "nothing | text", "exit": "1 | 0"}
 
 // cliArgumentDifferences are the command lines the CLIs take differently.
 var cliArgumentDifferences = known(
+	difference{"dry-run/upload_certificate/forced", parts{"stderr": "text | nothing"}, warnsOfName},
+	difference{"dry-run/upload_certificate/not-forced", parts{"stderr": "text | nothing"}, warnsOfName},
+	difference{"dry-run/upload_certificate/bad-key", refusesDryRun, checksFiles},
+	difference{"dry-run/upload_certificate/bad-cert", refusesDryRun, checksFiles},
 	difference{"backend-upper-case", parts{"stderr": "nothing | text", "exit": "0 | 2", "stdout": "text | nothing"},
 		"deliberate, see backendFlag in cmd/gngsw/root.go: Go takes a backend's name in any case, argparse only in lower case"},
 	difference{"port-999", parts{"exit": "1 | 3"}, checkedFirst},
