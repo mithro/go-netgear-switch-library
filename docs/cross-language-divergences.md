@@ -177,8 +177,15 @@ has what it rests on.
    name on the GS110EMX and GS305EP, and does not read the GS105PE's.
 5. **PoE detection status 6, `otherFault`,** is a fault over SNMP. Python reports it as
    unknown.
-6. **A flow-control word** that is neither Enable nor Disable gives null on the command
-   line. Python takes it for off.
+6. **A flow-control word** that is not known gives null on the command line. Python
+   takes any but Enable for off, also Symmetric and Asymmetric, which Go takes for on.
+7. **More fields are filled.** The web pages give the set speed, the duplex, the flow
+   control and on the S3300 the description, and NSDP the duplex and the flow control.
+   Python reads these over the command line and on the GS728TPP only.
+8. **`flow_control` is the setting.** On the GS728TPP Python reports what the link does,
+   which is Go's `flow_control_active`, a field that Python does not have.
+9. **The GS105PE's fake** has flow control off, as the captured page shows. Python's
+   has it on.
 
 ## Slice 02 (SNMP read core + virtual substrate)
 
