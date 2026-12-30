@@ -589,6 +589,19 @@ func parsePortRows(text string) (out []model.PortStatus, odd map[int]error, err 
 	return out, odd, nil
 }
 
+// inLAG reports whether "show port all" has port as a member of a LAG. The captures of
+// the GSM7252PS and the M4300-24X have such ports.
+func inLAG(text string, port int) bool {
+	for _, cells := range iterTableRows(text, "") {
+		if len(cells) > portType {
+			if p, ok := physPort(cells[portIntf]); ok && p == port {
+				return strings.EqualFold(strings.TrimSpace(cells[portType]), "PC Mbr")
+			}
+		}
+	}
+	return false
+}
+
 // parsePortDescription parses the "Description" field of `show port
 // description <iface>`, mirroring Python parse_port_description EXACTLY.
 //
