@@ -1258,8 +1258,8 @@ func TestCliFaceRenderPortsM4300StackCapableColumnDoesNotShiftFlowMode(t *testin
 	if p1 := byPort[1]; p1.FlowControl == nil || *p1.FlowControl {
 		t.Errorf("port 1 FlowControl = %v, want false (unmutated, measured value)", p1.FlowControl)
 	}
-	// Physical Mode defaults to "Auto" for every seeded M4300 port (no seed
-	// forces one) -- SpeedConfig must decode that.
+	// Physical Mode defaults to "Auto" for the seeded M4300 ports but the
+	// last four -- SpeedConfig must decode that.
 	if p1 := byPort[1]; p1.SpeedConfig == nil || !p1.SpeedConfig.Autonegotiate {
 		t.Errorf("port 1 SpeedConfig = %+v, want Auto", byPort[1].SpeedConfig)
 	}

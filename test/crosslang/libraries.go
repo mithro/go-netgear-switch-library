@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -67,11 +68,11 @@ func runPython(t *testing.T, w *worker, f *fake, op string, args arguments, prot
 	if reply.Class != "" {
 		return outcome{class: reply.Class, text: reply.Text}
 	}
-	value, err := canonicalJSON(reply.Value)
+	value, err := fromJSON(reply.Value)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return outcome{value: value}
+	return outcome{value: f.canonicalWithoutOnlyGo(value, true)}
 }
 
 func askPython(t *testing.T, w *worker, f *fake, op string, args arguments, protected []int) pythonReply {
@@ -120,7 +121,7 @@ func runGo(t *testing.T, w *worker, f *fake, op string, args arguments, protecte
 	if err != nil {
 		return goError(err)
 	}
-	return outcome{value: canonicalGo(value)}
+	return outcome{value: f.canonicalWithoutOnlyGo(fromGo(reflect.ValueOf(value)), false)}
 }
 
 // goError names a Go error as the Python library names the same one.

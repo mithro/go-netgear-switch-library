@@ -3,6 +3,7 @@ package virtual
 import (
 	"fmt"
 	"html"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -28,10 +29,10 @@ func renderGS305EPDashboard(state *State) string {
 			// The State has no duplex.
 			link, speed = `<span class="text-success-1">UP</span>`, fmt.Sprintf("%dM full", sim.Speed)
 		}
-		setting, code := "Auto", "1"
-		if !sim.Admin {
-			setting, code = "Disable", "2"
-		}
+		// The codes are the places in the page's list, of which only Auto was seen in use.
+		setting := plusSpeedSetting(sim)
+		code := strconv.Itoa(1 + slices.Index([]string{"Auto", "Disable", "10M Half", "10M Full", "100M Half", "100M Full"}, setting))
+		setting = strings.NewReplacer("Full", "full", "Half", "half").Replace(setting)
 		flow, flowCode := "OFF", "2"
 		if sim.FlowControl {
 			flow, flowCode = "ON", "1"

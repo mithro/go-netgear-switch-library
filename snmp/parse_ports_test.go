@@ -214,49 +214,35 @@ func TestParsePortStatusEmptyAliasIsNoneNotEmptyString(t *testing.T) {
 	}
 }
 
-// TestParsePortStatusDuplexAndPauseDecoding pins the EtherLike-MIB decode:
-// dot3StatsDuplexStatus 2/3 -> false/true, 1 (unknown) or an absent row ->
-// nil; dot3PauseOperMode 1 -> false (disabled), any other present value ->
-// true, an absent row -> nil. Four ports exercise the four combinations.
+// TestParsePortStatusDuplexAndPauseDecoding: the setting and the flow control in use
+// are two columns, and what is not known is nil.
 func TestParsePortStatusDuplexAndPauseDecoding(t *testing.T) {
-	admin := intRows(IfAdminStatus, map[int]int64{1: 1, 2: 1, 3: 1, 4: 1})
-	oper := intRows(IfOperStatus, map[int]int64{1: 1, 2: 1, 3: 1, 4: 1})
-	duplex := intRows(Dot3StatsDuplexStatus, map[int]int64{1: 3, 2: 2, 3: 1 /* unknown */})
-	// port 4 has NO duplex row at all.
-	pause := intRows(Dot3PauseOperMode, map[int]int64{1: 4 /* enabledXmitAndRcv */, 2: 1 /* disabled */, 3: 2})
-	// port 4 has NO pause row at all.
-
-	ports, err := ParsePortStatus(admin, oper, nil, nil, nil, nil, duplex, pause)
-	if err != nil {
-		t.Fatalf("ParsePortStatus: %v", err)
-	}
-	byPort := make(map[int]model.PortStatus, len(ports))
-	for _, p := range ports {
-		byPort[p.Port] = p
-	}
-	if fd := byPort[1].FullDuplex; fd == nil || !*fd {
-		t.Errorf("port 1 FullDuplex = %v, want true", fd)
-	}
-	if fc := byPort[1].FlowControl; fc == nil || !*fc {
-		t.Errorf("port 1 FlowControl = %v, want true", fc)
-	}
-	if fd := byPort[2].FullDuplex; fd == nil || *fd {
-		t.Errorf("port 2 FullDuplex = %v, want false", fd)
-	}
-	if fc := byPort[2].FlowControl; fc == nil || *fc {
-		t.Errorf("port 2 FlowControl = %v, want false", fc)
-	}
-	if fd := byPort[3].FullDuplex; fd != nil {
-		t.Errorf("port 3 FullDuplex = %v, want nil (dot3StatsDuplexStatus 1 == unknown)", *fd)
-	}
-	if fc := byPort[3].FlowControl; fc == nil || !*fc {
-		t.Errorf("port 3 FlowControl = %v, want true", fc)
-	}
-	if fd := byPort[4].FullDuplex; fd != nil {
-		t.Errorf("port 4 FullDuplex = %v, want nil (no row at all)", *fd)
-	}
-	if fc := byPort[4].FlowControl; fc != nil {
-		t.Errorf("port 4 FlowControl = %v, want nil (no row at all)", *fc)
+	yes, no := model.Ptr(true), model.Ptr(false)
+	for port, tt := range []struct {
+		oper, duplex, set, now  int64
+		fullDuplex, flow, inUse *bool
+	}{
+		{1, 3, 4, 1, yes, yes, no},
+		{1, 2, 1, 4, no, no, yes},
+		{1, 1, 2, 3, nil, yes, yes},
+		{1, 3, 3, 2, yes, yes, yes},
+		{2, 1, 4, 4, nil, yes, nil}, // no link
+		{1, 3, 0, 0, yes, nil, nil}, // no such rows
+		{1, 3, 5, 5, yes, nil, nil}, // not in the RFC
+	} {
+		var pause []Row
+		if tt.set != 0 {
+			pause = append(intRows(Dot3PauseAdminMode, map[int]int64{port: tt.set}), intRows(Dot3PauseOperMode, map[int]int64{port: tt.now})...)
+		}
+		ports, err := ParsePortStatus(intRows(IfAdminStatus, map[int]int64{port: 1}), intRows(IfOperStatus, map[int]int64{port: tt.oper}),
+			nil, nil, nil, nil, intRows(Dot3StatsDuplexStatus, map[int]int64{port: tt.duplex}), pause)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := []*bool{ports[0].FullDuplex, ports[0].FlowControl, ports[0].FlowControlActive}
+		if diff := cmp.Diff([]*bool{tt.fullDuplex, tt.flow, tt.inUse}, got); diff != "" {
+			t.Errorf("%+v: full duplex, flow control, in use (-want +got):\n%s", tt, diff)
+		}
 	}
 }
 
@@ -433,6 +419,7 @@ func TestParsePortStatusPropagatesColumnErrors(t *testing.T) {
 		{"ifTypes", nil, nil, nil, nil, nil, badInt(IfType), nil, nil},
 		{"duplex", nil, nil, nil, nil, nil, nil, badInt(Dot3StatsDuplexStatus), nil},
 		{"pause", nil, nil, nil, nil, nil, nil, nil, badInt(Dot3PauseOperMode)},
+		{"pause setting", nil, nil, nil, nil, nil, nil, nil, badInt(Dot3PauseAdminMode)},
 	}
 	for _, tt := range cases {
 		t.Run(tt.name, func(t *testing.T) {

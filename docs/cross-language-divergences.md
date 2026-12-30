@@ -177,8 +177,22 @@ has what it rests on.
    name on the GS110EMX and GS305EP, and does not read the GS105PE's.
 5. **PoE detection status 6, `otherFault`,** is a fault over SNMP. Python reports it as
    unknown.
-6. **A flow-control word** that is neither Enable nor Disable gives null on the command
-   line. Python takes it for off.
+6. **A flow-control word** that is not known gives null on the command line. Python
+   takes any but Enable for off, also Symmetric and Asymmetric, which Go takes for on.
+7. **More fields are filled.** The web pages give the set speed, the duplex, the flow
+   control and on the S3300 the description, and NSDP the duplex and the flow control.
+   Python reads these over the command line and on the GS728TPP only.
+8. **`flow_control` is the setting.** On the GS728TPP Python reports what the link does,
+   which is Go's `flow_control_active`, a field that Python does not have.
+9. **The GS105PE's fake** has flow control off, as the captured page shows. Python's
+   has it on.
+10. **Turning on a GS110EMX port that is plainly on already** sends nothing in Go, so
+   a port with a fixed speed keeps it. Python always sends the form, which sets the
+   speed to auto (`_set_gs110emx_port_enabled`). For a port that is off both send it.
+11. **The 10G ports of the fakes** have their speed fixed at "10G Full", as in the
+   captures: 49 to 52 on the GSM7252PS, 51 and 52 on the S3300, 21 to 24 on the
+   M4300-24X. Python's fakes have them on auto. The crosslang
+   tests give Python's fakes the same speeds (`FORCED_10G` in `worker.py`).
 
 ## Slice 02 (SNMP read core + virtual substrate)
 
@@ -692,6 +706,9 @@ Python main (`8128311`) does not have this.
      M4300 does with it on a trunk is unknown. SNMP on the S3300 and the web pages
      write one VLAN's members and send no mode. NSDP models have no such modes, and
      the GSM7252PS has none either.
+   - `gngsw` warns of general mode on stderr before such a write, also with `--yes` and in
+     a dry run. So it does before turning on a GS110EMX port over the web, which can set
+     its speed to auto. Python's CLI has neither warning.
 2. **The fake's `show vlan port all` has ingress filtering on for access and trunk
    ports**, as captured. Python's prints Disable for every port, so on its
    fake M4300s Go sees no trunk and does not refuse the write. Go's `show vlan`
@@ -776,15 +793,16 @@ with `--host`. It warns if something is pinned but the password goes over a conn
 that checks nothing, and `ssh-host-key` and `https-certificate` print the lines for the
 inventory.
 
-Python has none of this. It IGNORES the two tables, as it does every unknown key: with the same
-inventory it connects to whatever answers and sends the password, and says nothing. It
+Python has none of this. It IGNORES the two tables, as it does every unknown key: with
+the same inventory it connects to whatever answers and sends the password, and says nothing. It
 also accepts what Go refuses when it loads the file: a pin for a model where it could
 never be checked, an empty list, an MD5 fingerprint, an unknown key in the tables
 `ssh` and `https`, and what looks like a pin elsewhere in the file, such as
-`https.certificate_sha256` below the header `[switches.NAME.http]`. To have the same, Python would need to compare the key between
-`start_client` and `auth_password` of its paramiko transport, and the certificate in the
-TLS handshake, not in a connection of its own beforehand, since the next one could reach
-something else.
+`https.certificate_sha256` below the header `[switches.NAME.http]`.
+
+To have the same, Python would need to compare the key between `start_client` and
+`auth_password` of its paramiko transport, and the certificate in the TLS handshake, not
+in a connection of its own beforehand, since the next one could reach something else.
 
 No pin was ever checked against a real switch.
 

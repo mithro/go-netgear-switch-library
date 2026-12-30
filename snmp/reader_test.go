@@ -150,7 +150,7 @@ func TestNewReaderConstructsForManagedModel(t *testing.T) {
 
 // --- GetPorts ------------------------------------------------------------
 
-func TestGetPortsWalksSixOIDsInOrderAndJoinsFields(t *testing.T) {
+func TestGetPortsWalksOIDsInOrderAndJoinsFields(t *testing.T) {
 	fc := newFakeReaderClient(fullReaderTables(t))
 	r, err := NewReader(fc, mustModel(t, "gsm7252ps"))
 	if err != nil {
@@ -162,7 +162,7 @@ func TestGetPortsWalksSixOIDsInOrderAndJoinsFields(t *testing.T) {
 	}
 	want := []string{
 		IfAdminStatus, IfOperStatus, IfHighSpeed, IfName, IfAlias, IfType,
-		Dot3StatsDuplexStatus, Dot3PauseOperMode,
+		Dot3StatsDuplexStatus, Dot3PauseAdminMode, Dot3PauseOperMode,
 	}
 	if diff := cmp.Diff(want, fc.walked); diff != "" {
 		t.Errorf("walked OIDs mismatch (-want +got):\n%s", diff)
@@ -197,6 +197,7 @@ func TestGetPortsWalksSixOIDsInOrderAndJoinsFields(t *testing.T) {
 func TestGetPortsPopulatesFullDuplexAndFlowControlWhenEtherLikeServed(t *testing.T) {
 	tables := fullReaderTables(t)
 	tables[Dot3StatsDuplexStatus] = intRows(Dot3StatsDuplexStatus, map[int]int64{1: 3}) // fullDuplex
+	tables[Dot3PauseAdminMode] = intRows(Dot3PauseAdminMode, map[int]int64{1: 4})       // on in both directions
 	tables[Dot3PauseOperMode] = intRows(Dot3PauseOperMode, map[int]int64{1: 1})         // disabled
 	fc := newFakeReaderClient(tables)
 	r, err := NewReader(fc, mustModel(t, "gs728tpp"))
@@ -213,8 +214,8 @@ func TestGetPortsPopulatesFullDuplexAndFlowControlWhenEtherLikeServed(t *testing
 	if ports[0].FullDuplex == nil || !*ports[0].FullDuplex {
 		t.Errorf("FullDuplex = %v, want true", ports[0].FullDuplex)
 	}
-	if ports[0].FlowControl == nil || *ports[0].FlowControl {
-		t.Errorf("FlowControl = %v, want false (dot3PauseOperMode 1 == disabled)", ports[0].FlowControl)
+	if set, now := ports[0].FlowControl, ports[0].FlowControlActive; set == nil || !*set || now == nil || *now {
+		t.Errorf("flow control is set to %v and in use %v, want true and false", set, now)
 	}
 	// SNMP never populates SpeedConfig on any model measured so far.
 	if ports[0].SpeedConfig != nil {
@@ -251,7 +252,7 @@ func TestGetStatsWalksSevenOIDsInOrderAndJoinsFields(t *testing.T) {
 
 // --- GetVLANs / GetPVIDs -----------------------------------------------
 
-func TestGetVLANsWalksSixOIDsInOrderAndJoinsFields(t *testing.T) {
+func TestGetVLANsWalksOIDsInOrderAndJoinsFields(t *testing.T) {
 	fc := newFakeReaderClient(fullReaderTables(t))
 	r, err := NewReader(fc, mustModel(t, "gsm7252ps"))
 	if err != nil {

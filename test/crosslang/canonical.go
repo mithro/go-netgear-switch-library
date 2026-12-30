@@ -30,21 +30,27 @@ func canonicalJSON(raw json.RawMessage) (string, error) { return canonicalText(r
 
 // canonicalText is canonicalJSON, with rows left in their order unless anyOrder.
 func canonicalText(raw json.RawMessage, anyOrder bool) (string, error) {
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	dec.UseNumber()
-	var v any
-	if err := dec.Decode(&v); err != nil {
+	v, err := fromJSON(raw)
+	if err != nil {
 		return "", err
 	}
 	dropOnlyInGo(v)
 	return render(v, anyOrder), nil
 }
 
+func fromJSON(raw json.RawMessage) (any, error) {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	var v any
+	err := dec.Decode(&v)
+	return v, err
+}
+
 // onlyInGo are the fields of a row that Python's library does not have, by a
 // field that both have and only such rows have. They are left out of every
 // comparison. TestFieldsOnlyInGo fails when Python has one.
 var onlyInGo = map[string][]string{
-	"link_up": {"admin_unknown", "admin_text"},
+	"link_up": {"admin_unknown", "admin_text", "flow_control_active"},
 }
 
 // jsonLineOnlyInGo is a line of a program's JSON with such a field.
@@ -55,6 +61,57 @@ var jsonLineOnlyInGo = func() *regexp.Regexp {
 	}
 	return regexp.MustCompile(`(?m)^ *"(` + strings.Join(fields, "|") + `)": .*\n`)
 }()
+
+// readOnlyByGo are the fields of a port that Go reads over a backend and Python gives
+// as null, by model and backend.
+var readOnlyByGo = map[string][]string{
+	"gsm7252ps/http": {"full_duplex", "speed_config"},
+	"gsm7228ps/http": {"full_duplex", "speed_config", "flow_control", "description"},
+	"m4300-24x/http": {"full_duplex", "speed_config", "flow_control"},
+	"m4300-16x/http": {"full_duplex", "speed_config", "flow_control"},
+	"gs110emx/http":  {"full_duplex", "speed_config", "flow_control"},
+	"gs305ep/http":   {"full_duplex", "speed_config", "flow_control"},
+	"gs105pe/http":   {"speed_config", "flow_control"},
+	"gs110emx/nsdp":  {"full_duplex", "flow_control"},
+	"gs305ep/nsdp":   {"full_duplex", "flow_control"},
+	"gs105pe/nsdp":   {"full_duplex", "flow_control"},
+}
+
+func (f *fake) readOnlyByGo() []string { return readOnlyByGo[f.model.Key+"/"+string(f.backend)] }
+
+// canonicalWithoutOnlyGo is a library's plain answer in canonical form, without those
+// fields. They go before the rows are sorted by their text. From Python's answer only
+// a null is taken, so a difference shows up once Python reads the field too.
+func (f *fake) canonicalWithoutOnlyGo(plain any, python bool) string {
+	dropOnlyInGo(plain)
+	if rows, ok := plain.([]any); ok {
+		for _, row := range rows {
+			port, ok := row.(map[string]any)
+			if _, has := port["link_up"]; !ok || !has {
+				continue
+			}
+			for _, field := range f.readOnlyByGo() {
+				if v, has := port[field]; has && (!python || v == nil) {
+					delete(port, field)
+				}
+			}
+		}
+	}
+	return render(plain, true)
+}
+
+// withoutOnlyGo does the same with the JSON that a program printed.
+func (f *fake) withoutOnlyGo(text string, python bool) string {
+	fields := f.readOnlyByGo()
+	if len(fields) == 0 || !strings.Contains(text, "link_up") {
+		return text
+	}
+	value := `(?:null|true|false|"(?:[^"\\]|\\.)*"|\{[^{}]*\})`
+	if python {
+		value = "null"
+	}
+	return regexp.MustCompile(`"?\b(?:`+strings.Join(fields, "|")+`)"?: ?`+value+`,?\s*`).ReplaceAllString(text, "")
+}
 
 func dropOnlyInGo(v any) {
 	switch x := v.(type) {

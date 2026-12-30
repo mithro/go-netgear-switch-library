@@ -100,6 +100,20 @@ func (sim *PortSim) physicalMode() string {
 	return sim.PhysicalMode
 }
 
+// speedSetting splits physicalMode, such as "100 Full" or "10G Full", into the speed
+// with its unit and the duplex: "100M" and "Full". Both are "Auto" for a port that
+// negotiates.
+func (sim *PortSim) speedSetting() (speed, duplex string) {
+	speed, duplex, forced := strings.Cut(sim.physicalMode(), " ")
+	if !forced {
+		return speed, speed
+	}
+	if !strings.HasSuffix(speed, "G") {
+		speed += "M"
+	}
+	return speed, duplex
+}
+
 // autonegAdmin/speedAdmin/duplexAdminMode return the GoAhead raw wire
 // fields, defaulting to the live GS728TPP's own per-port defaults
 // ("1"/"1000"/"3") when unset -- mirroring PortSim's Python dataclass
