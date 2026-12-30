@@ -108,12 +108,20 @@ func TestHostileLLDPNeighbour(t *testing.T) {
 		{TimeMark: 1, LocalPort: 1, RemIdx: 1, Chassis: "\x02\x00\x00\x00\x00\x01", PortID: "1", SysName: "first"},
 		{TimeMark: 1, LocalPort: 2, RemIdx: 2, Chassis: "\x02\x00\x00\x00\x00\x02", PortID: "2", SysName: name},
 		{TimeMark: 1, LocalPort: 3, RemIdx: 3, Chassis: "\x02\x00\x00\x00\x00\x03", PortID: "3", SysName: "last"},
-	}, func(t *testing.T, _ *model.SwitchModel, b model.Backend, got []netgearswitch.LLDPNeighbor) {
+	}, func(t *testing.T, m *model.SwitchModel, b model.Backend, got []netgearswitch.LLDPNeighbor) {
 		if len(got) != 3 || *got[0].RemoteSysName != "first" || *got[2].RemoteSysName != "last" || got[2].LocalPort != 3 || got[1].LocalPort != 2 {
 			t.Fatalf("got %+v, want ports 1, 2 and 3", got)
 		}
-		if whole := b == model.BackendSNMP; whole && *got[1].RemoteSysName != name {
-			t.Errorf("port 2 has the name %q, want %q", *got[1].RemoteSysName, name)
+		want := name
+		switch {
+		case b == model.BackendHTTP && m.Key == "gs728tpp":
+			want = strings.ReplaceAll(name, "\x1b", "\ufffd") // XML has no way to write it
+		case b == model.BackendHTTP && m.Key != "gsm7252ps", b == model.BackendSNMP:
+		default:
+			return // the texts are not escaped, or cut
+		}
+		if *got[1].RemoteSysName != want {
+			t.Errorf("port 2 has the name %q, want %q", *got[1].RemoteSysName, want)
 		}
 	})
 }
