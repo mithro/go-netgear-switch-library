@@ -528,6 +528,14 @@ func TestInventoryPins(t *testing.T) {
 			}
 		}
 	}
+	// A secret can only be 64 digits alone. Under its name the other forms are fingerprints too.
+	for _, key := range []string{"ssh_auth_key", "auth.key", "credentials.ssh_key", "http.password_cert"} {
+		for _, value := range []string{otherKey, strings.TrimSuffix(strings.Repeat("Ab:", 32), ":"), "SHA256:" + otherCertificate, "sha256 Fingerprint=" + strings.TrimSuffix(strings.Repeat("00:", 32), ":")} {
+			if _, err := load(fmt.Sprintf("%s = %q", key, value)); !errors.Is(err, netgearswitch.ErrConfig) || !strings.Contains(err.Error(), "would be ignored") {
+				t.Errorf("%s = %q: %v", key, value, err)
+			}
+		}
+	}
 	// None of these is a pin.
 	for _, line := range []string{
 		"http.password = \"" + otherCertificate + "\"", "snmp.community = \"" + otherCertificate + "\"",
@@ -536,6 +544,7 @@ func TestInventoryPins(t *testing.T) {
 		"api_key = \"" + otherCertificate + "\"", "secrets.web = \"" + otherCertificate + "\"",
 		"mac = \"00:11:22:33:44:55\"", "commit = \"" + strings.Repeat("a", 40) + "\"", "id = \"" + strings.Repeat("0", 32) + "\"",
 		"note = \"the old key was " + otherKey + "\"", "address = \"2001:0db8:0000:0000:0000:0000:0000:0001\"",
+		"vlans = \"10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25\"", "vlans = \"10-11-12-13-14-15-16-17-18-19-20-21-22-23-24-25-26-27-28-29\"",
 		"[racks.access_ha1]\nshelf = 7", "[groups]\naccess_ha1 = [\"x\"]",
 	} {
 		if _, err := load(line); err != nil {

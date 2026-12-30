@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	netgearswitch "github.com/mithro/go-netgear-switch-library"
 	"github.com/mithro/go-netgear-switch-library/cmd/internal/resolve"
@@ -77,11 +78,11 @@ func TestSecretsAmongTheArgumentsGiveAWarning(t *testing.T) {
 	}
 }
 
-// Others could see it, whatever becomes of the command. Only for a command that does not
-// exist there is no warning, since cobra then parses no flags.
+// Others could see it, whatever becomes of the command.
 func TestSecretsWarnWhereNothingIsDone(t *testing.T) {
 	for name, argv := range map[string][]string{
 		"no switch":      {"models", "--http-password", "hunter2"},
+		"wrong command":  {"prts", "--http-password", "hunter2"},
 		"wrong argument": {"--http-password", "hunter2", "ports", "extra"},
 		"given twice":    {"ports", "--http-password", "hunter1", "--http-password", "hunter2"},
 		"both forms":     {"ports", "--http-password", "hunter2", "--http-password-file", "x"},
@@ -202,6 +203,34 @@ func TestPasswordAndAnswerOnStandardInput(t *testing.T) {
 		vsw.State.UnlockState()
 		if code != tt.code || changed != (tt.code == safety.ExitOK) || strings.Contains(stdout+stderr, secret) {
 			t.Errorf("%s: exit %d, changed %v, %s%s", tt.name, code, changed, stdout, stderr)
+		}
+	}
+}
+
+// What a person must do is not part of the output, which can go to another program.
+func TestNoticesGoToStandardError(t *testing.T) {
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = r.Close() }()
+	inputs := map[string]*os.File{"waiting for a line": r}
+	if runtime.GOOS != "windows" {
+		zero, err := os.Open("/dev/zero") // taken for a terminal
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = zero.Close() }()
+		inputs["type the line"] = zero
+	}
+	timer := time.AfterFunc(1500*time.Millisecond, func() { _ = w.Close() }) // the notice comes after one second
+	defer timer.Stop()
+	for want, stdin := range inputs {
+		var stdout, stderr strings.Builder
+		app := newApp(stdin, &stdout, &stderr)
+		app.SwitchFactory = func(resolve.Params) (*netgearswitch.Switch, error) { return nil, errors.New("no switch") }
+		if code := Run([]string{"ports", "--http-password-file", "-"}, app); code == safety.ExitOK || stdout.String() != "" || !strings.Contains(stderr.String(), want) {
+			t.Errorf("exit %d, stdout %q, stderr %q, want %q in the second only", code, stdout.String(), stderr.String(), want)
 		}
 	}
 }
