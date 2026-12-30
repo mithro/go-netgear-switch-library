@@ -106,6 +106,7 @@ func newRootCmd(cc *cmdContext) *cobra.Command {
 	root.AddCommand(newDescribeCmd(cc))
 	root.AddCommand(newSpeedCmd(cc))
 	root.AddCommand(newFlowControlCmd(cc))
+	root.AddCommand(newSetServiceCmd(cc))
 	root.AddCommand(newSaveConfigCmd(cc))
 	root.AddCommand(newCyclePoECmd(cc))
 	root.AddCommand(newClearPoEFaultCmd(cc))

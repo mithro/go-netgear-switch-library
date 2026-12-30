@@ -50,6 +50,7 @@
 //	set_mgmt_ip             SHCT       -HCT       -HCT       -HT
 //	set_hostname            S-CT       S-CT       S-CT       S-T
 //	save_config             ----       ----       S---       S--
+//	set_service             --C*T*     --C*T*     --C*T*     ---
 //	set_syslog_enabled      S-CT       S-CT       S-CT       S-T
 //	add_syslog_collector    --CT       --CT       --CT       --T
 //	remove_syslog_collector SHCT       SHCT       S-CT       S-T
@@ -90,6 +91,7 @@
 //	set_mgmt_ip             N-         N-         ?          ?          --         N-
 //	set_hostname            NH         N-         S          S          SH         N-
 //	save_config             --         --         -          -          --         --
+//	set_service             --         --         -          -          --         --
 //	set_syslog_enabled      --         --         S          S          --         --
 //	add_syslog_collector    --         --         -          -          --         --
 //	remove_syslog_collector --         --         S          S          --         --

@@ -215,6 +215,10 @@ func (f *fakeWriter) SetHostname(_ context.Context, name string, force bool) err
 	return f.err
 }
 
+func (f *fakeWriter) SetService(context.Context, model.Service, bool, bool) (model.SetServiceResult, error) {
+	return model.SetServiceResult{}, f.err
+}
+
 func (f *fakeWriter) SetSyslogEnabled(_ context.Context, enabled bool, force bool) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()

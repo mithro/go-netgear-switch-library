@@ -22,6 +22,7 @@ import (
 var pendingWrites = map[string]string{
 	"save_config":    "#35",
 	"set_poe_config": "no pull request yet",
+	"set_service":    "none: Python deliberately has no service writes",
 }
 
 // sharedWrites are the write operations that both libraries have.

@@ -214,6 +214,7 @@ func (s *Switch) cliSession(kind cliTransportKind) (fastpath.Session, error) {
 	lazy := newLazyCLISession(func(ctx context.Context) (fastpath.Session, error) {
 		return s.openCLISession(ctx, s, kind)
 	})
+	lazy.carrier = kind.backend()
 	s.cliSessionCache[kind] = lazy
 	return lazy, nil
 }
@@ -280,6 +281,8 @@ func (s *Switch) runCLI(ctx context.Context, backend model.Backend, write bool, 
 		return nil
 	case write && errors.Is(err, fastpath.ErrNothingChanged):
 		return err
+	case write && sent && !session.wrote() && (ctx.Err() != nil || lost != nil):
+		return fmt.Errorf("%w: %w", fastpath.ErrNothingChanged, err)
 	case write && sent && ctx.Err() != nil:
 		return cancelledWrite(err)
 	case lost == nil:
@@ -425,17 +428,21 @@ type lazyCLISession struct {
 	mu      sync.Mutex
 	build   func(ctx context.Context) (fastpath.Session, error)
 	session fastpath.Session
-	retired bool  // set by Switch.Close; see retire
-	sent    bool  // the current operation has used the session
-	lost    error // why the current operation lost its session
-	reused  bool  // the current operation started with a session already open
+	retired bool // set by Switch.Close; see retire
+	sent    bool // the current operation has used the session
+	// changing is true once the current operation sent more than "show" commands.
+	changing bool
+	lost     error // why the current operation lost its session
+	reused   bool  // the current operation started with a session already open
+
+	carrier model.Backend
 }
 
 // begin starts a new operation, and reports whether a session is already open.
 func (l *lazyCLISession) begin() bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	l.sent, l.lost = false, nil
+	l.sent, l.changing, l.lost = false, false, nil
 	l.reused = l.session != nil
 	return l.reused
 }
@@ -450,10 +457,15 @@ func (l *lazyCLISession) outcome() (sent, replaceable bool, lost error) {
 }
 
 // do runs one command, and drops the session if the command broke it.
-func (l *lazyCLISession) do(ctx context.Context, command func(fastpath.Session) (string, error)) (string, error) {
+func (l *lazyCLISession) do(ctx context.Context, text string, command func(fastpath.Session) (string, error)) (string, error) {
 	s, err := l.resolve(ctx)
 	if err != nil {
 		return "", err
+	}
+	if ctx.Err() == nil && !strings.HasPrefix(text, "show ") { // else nothing goes out
+		l.mu.Lock()
+		l.changing = true
+		l.mu.Unlock()
 	}
 	out, err := command(s)
 	if errors.Is(err, fastpath.ErrCliTransport) {
@@ -502,6 +514,13 @@ func (l *lazyCLISession) resolve(ctx context.Context) (fastpath.Session, error) 
 	return s, nil
 }
 
+// wrote reports whether the current operation sent a command other than "show".
+func (l *lazyCLISession) wrote() bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.changing
+}
+
 // retire returns the session, if one was built, for Switch.Close to end, and
 // refuses to build one later. A call that overlaps Close would otherwise open a
 // session that nothing can close.
@@ -517,23 +536,23 @@ var _ fastpath.Session = (*lazyCLISession)(nil)
 
 // Run builds (on first use) then delegates.
 func (l *lazyCLISession) Run(ctx context.Context, command string) (string, error) {
-	return l.do(ctx, func(s fastpath.Session) (string, error) { return s.Run(ctx, command) })
+	return l.do(ctx, command, func(s fastpath.Session) (string, error) { return s.Run(ctx, command) })
 }
 
 // RunSCPCopy builds (on first use) then delegates.
 func (l *lazyCLISession) RunSCPCopy(ctx context.Context, command, scpPassword string) (string, error) {
-	return l.do(ctx, func(s fastpath.Session) (string, error) { return s.RunSCPCopy(ctx, command, scpPassword) })
+	return l.do(ctx, command, func(s fastpath.Session) (string, error) { return s.RunSCPCopy(ctx, command, scpPassword) })
 }
 
 // RunWriteMemory builds (on first use) then delegates.
 func (l *lazyCLISession) RunWriteMemory(ctx context.Context, command string, prestuff bool) (string, error) {
-	return l.do(ctx, func(s fastpath.Session) (string, error) { return s.RunWriteMemory(ctx, command, prestuff) })
+	return l.do(ctx, command, func(s fastpath.Session) (string, error) { return s.RunWriteMemory(ctx, command, prestuff) })
 }
 
 // RunReload builds (on first use) then delegates. The session has ended
 // afterwards, so it is closed whatever came of it.
 func (l *lazyCLISession) RunReload(ctx context.Context, command string) error {
-	_, err := l.do(ctx, func(s fastpath.Session) (string, error) { return "", s.RunReload(ctx, command) })
+	_, err := l.do(ctx, command, func(s fastpath.Session) (string, error) { return "", s.RunReload(ctx, command) })
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.session != nil {
@@ -542,6 +561,9 @@ func (l *lazyCLISession) RunReload(ctx context.Context, command string) error {
 	}
 	return err
 }
+
+// CarriedBy says what the session runs over; see [fastpath.CarriedBy].
+func (l *lazyCLISession) CarriedBy() model.Backend { return l.carrier }
 
 // Close closes the built session if one exists (idempotent). Never builds.
 func (l *lazyCLISession) Close() error {

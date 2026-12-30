@@ -23,6 +23,7 @@ import (
 	"strings"
 
 	"github.com/mithro/go-netgear-switch-library/capabilities"
+	"github.com/mithro/go-netgear-switch-library/fastpath"
 	"github.com/mithro/go-netgear-switch-library/model"
 	"github.com/mithro/go-netgear-switch-library/snmp"
 	"github.com/mithro/go-netgear-switch-library/webui"
@@ -33,7 +34,8 @@ import (
 type Write struct {
 	// Force allows a write that would otherwise be refused with
 	// [ErrProtectedPort]: one that disturbs a protected port, one that takes a
-	// trunk port out of trunk mode (see [Switch.SetVlanMembership]), or one of
+	// trunk port out of trunk mode (see [Switch.SetVlanMembership]), one that could
+	// cut off access to the switch (see [Switch.SetService]), or one of
 	// the few that always need it, [Switch.SetMgmtIP] and, over NSDP,
 	// [Switch.DeleteVlan].
 	Force bool
@@ -382,6 +384,56 @@ func (s *Switch) SetHostname(ctx context.Context, name string, o Write) error {
 	return s.writeVia(ctx, o.Backend, func(w BackendWriter) error {
 		return w.SetHostname(ctx, name, o.Force)
 	})
+}
+
+// SetService turns HTTP, HTTPS, SSH or telnet access to the switch on or off, and
+// reads the state back. If the service is as asked already, nothing is sent. Read
+// the Warnings of the result: they say what else the service needs, such as a
+// certificate, and what is not known.
+//
+// Only the command line serves it, on the GSM7252PS, M4300-24X and M4300-16X, so
+// name SSH or telnet in Backend. [ServiceSNMP], and the S3300, return an error
+// wrapping [ErrUnsupportedCapability].
+//
+// The commands come from NETGEAR's manuals and nobody has recorded them on a
+// switch. The one for the M4300s is for firmware 12.0.15 and earlier, and our
+// M4300-16X has a newer one. See [fastpath.Writer.SetService].
+//
+// Without Force, two things are refused with an error wrapping [ErrLockOut], which
+// says what would be lost: turning off the service that the call itself goes over,
+// and turning off the last one that lets anybody in, as far as the switch says. With
+// [WithCLIClient] the call goes over what [fastpath.CarriedBy] says of that session;
+// if that is nothing, turning off SSH or telnet needs Force. With Force the switch
+// may end the session, and then the error says that the outcome is NOT KNOWN. The
+// command is never sent twice.
+//
+// The check and the command are two steps: two callers that turn off each other's
+// service at the same time can close every way in without Force.
+//
+// The change is not saved: a restart brings the old state back. [Switch.SaveConfig]
+// saves it on the GSM7252PS.
+func (s *Switch) SetService(ctx context.Context, service Service, on bool, o Write) (SetServiceResult, error) {
+	if err := service.CheckSwitchable(); err != nil {
+		return SetServiceResult{}, err
+	}
+	var result SetServiceResult
+	err := s.writeVia(ctx, o.Backend, func(w BackendWriter) error {
+		var err error
+		result, err = w.SetService(ctx, service, on, o.Force)
+		return err
+	})
+	if errors.Is(err, ErrUnsupportedCapability) || errors.Is(err, ErrCredential) {
+		// The general hint names every other backend of the model, and a missing
+		// password or community is not worth asking for if it would not help.
+		if why := fastpath.CheckServiceWrites(s.model); why != nil {
+			return result, why
+		}
+		if o.Backend == nil && s.backend == nil {
+			return result, fmt.Errorf("model %q: only the command line turns services on and off; request backend ssh or telnet: %w",
+				s.model.Key, ErrUnsupportedCapability)
+		}
+	}
+	return result, err
 }
 
 // SaveConfigOption configures one [Switch.SaveConfig] call.

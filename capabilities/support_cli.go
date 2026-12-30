@@ -61,6 +61,12 @@ func cliSupport(m *model.SwitchModel, op Operation) (Support, string) {
 		}
 		return SupportSupported, ""
 	}
+	if op.Name == "set_service" {
+		if err := fastpath.CheckServiceWrites(m); err != nil {
+			return SupportUnsupported, err.Error()
+		}
+		return SupportSupported, ""
+	}
 	if poeOps[op.Name] && m.PoEPortCount == 0 {
 		return noPSE(m)
 	}

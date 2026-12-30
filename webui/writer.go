@@ -1154,7 +1154,7 @@ func (w *Writer) readPlusMembership(ctx context.Context, path string, vlan int) 
 	}
 	if shown, ok := ParseSelectedVlan(html); !ok || shown != vlan {
 		if html, err = w.session.PostForm(ctx, path, membershipForm(vlan, csrf)); err != nil {
-			return "", err
+			return "", errSelect(vlan, err)
 		}
 	}
 	return html, checkMembershipIsFor(html, vlan)
@@ -1296,7 +1296,7 @@ func (w *Writer) readFastpathMembership(ctx context.Context, vlan int, getPath, 
 	body := FastpathMembershipForm(page, vlan, nil, false)
 	respHTML, err := w.session.PostForm(ctx, postPath, body)
 	if err != nil {
-		return FastpathMembership{}, err
+		return FastpathMembership{}, errSelect(vlan, err)
 	}
 	page2, err := ParseFastpathMembership(respHTML)
 	if err != nil {
@@ -1593,7 +1593,16 @@ func (w *Writer) Reboot(ctx context.Context, force bool) error {
 	if err == nil && isLoginPage(w.spec, reply) {
 		err = errLoginReply("reboot")
 	}
-	if err != nil {
+	var notSent *notSentError
+	var unknown *unknownOutcomeError
+	var redirect *redirectedError
+	switch {
+	case err == nil:
+	case errors.As(err, &notSent):
+		return fmt.Errorf(notRebooted, err)
+	case errors.As(err, &unknown), errors.As(err, &redirect): // which say that it is not known
+		return fmt.Errorf("reboot: the switch may be rebooting: %w", err)
+	default:
 		return fmt.Errorf("reboot: it is not known whether the switch took the request, so it may be rebooting: %w", err)
 	}
 	return errUnexpectedPage("reboot: the request was sent, but it is not known whether the switch took it, so it may be rebooting: no reply to a reboot was ever captured from this model to compare with; the switch answered %s", w.quoteReply(reply, form))
@@ -1927,6 +1936,13 @@ func (w *Writer) SetPortSpeed(ctx context.Context, port int, speed model.PortSpe
 // for any model.
 func (w *Writer) SetFlowControl(_ context.Context, _ int, _ bool, _ bool) error {
 	return fmt.Errorf("model %q: this web UI's ports page reports flow control but carries no control to change it: %w", w.model.Key, model.ErrUnsupportedCapability)
+}
+
+// SetService always returns an error wrapping [model.ErrUnsupportedCapability].
+// The switches have pages for it, but nobody has captured what they answer to a
+// change.
+func (w *Writer) SetService(_ context.Context, _ model.Service, _ bool, _ bool) (model.SetServiceResult, error) {
+	return model.SetServiceResult{}, fmt.Errorf("model %q: turning services on and off is not implemented over the web UI, only over the command line: %w", w.model.Key, model.ErrUnsupportedCapability)
 }
 
 // SetSyslogEnabled always returns an error wrapping

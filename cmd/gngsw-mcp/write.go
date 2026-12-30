@@ -95,6 +95,7 @@ func registerWriteTools(s *mcp.Server, env EnvFunc) {
 	registerDeleteVlan(s, env)
 	registerCyclePoE(s, env)
 	registerClearPoEFault(s, env)
+	registerSetService(s, env)
 	registerSaveConfig(s, env)
 	registerSetMgmtIP(s, env)
 	registerUploadCertificate(s, env)
@@ -556,6 +557,50 @@ func registerClearPoEFault(s *mcp.Server, env EnvFunc) {
 		return runWrite(ctx, env, in.selectorFields, in.Backend, "clear_poe_fault", func(ctx context.Context, sw *netgearswitch.Switch, backend *model.Backend) error {
 			return sw.ClearPoEFault(ctx, in.Port, netgearswitch.Write{Force: in.Force, Backend: backend})
 		})
+	})
+}
+
+// --- set_service --------------------------------------------------------
+
+type setServiceIn struct {
+	Service string `json:"service" jsonschema:"http, https, ssh or telnet"`
+	Enabled bool   `json:"enabled" jsonschema:"true to turn the service on, false to turn it off"`
+	Force   bool   `json:"force,omitempty" jsonschema:"allow a change that could lock everybody out"`
+	selectorFields
+	backendField
+}
+
+type setServiceOutcome struct {
+	OK bool   `json:"ok"`
+	Op string `json:"op"`
+	model.SetServiceResult
+}
+
+func registerSetService(s *mcp.Server, env EnvFunc) {
+	const name = "set_service"
+	addTool(s, &mcp.Tool{
+		Name: name,
+		Description: "Turn http, https, ssh or telnet access to the switch on or off, and read it back. Needs backend " +
+			"\"ssh\" or \"telnet\"; GSM7252PS, M4300-24X and M4300-16X only. The commands come from NETGEAR's manuals and " +
+			"nobody has recorded them on a switch. Refused without force=true: turning off the service that the call " +
+			"itself goes over, and the last one that lets anybody in, as far as the switch says. The check and the command " +
+			"are two steps: do not turn off two services at the same time, since that can lock everybody out. The refusal says what would be lost; do not use force=true " +
+			"unless the user has agreed to that. With it the session may end before the state is read back, which is " +
+			"an error saying that the outcome is NOT KNOWN: do not repeat the call, use get_services over another backend. " +
+			"Turning a service on creates no certificate or host keys. Pass the returned 'warnings' on to the user. " +
+			"Nothing is saved: a restart of the switch brings the old state back. SNMP cannot be turned on or off.",
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, in setServiceIn) (*mcp.CallToolResult, any, error) {
+		var result model.SetServiceResult
+		var done bool
+		res, out, err := runWrite(ctx, env, in.selectorFields, in.Backend, name, func(ctx context.Context, sw *netgearswitch.Switch, backend *model.Backend) (err error) {
+			result, err = sw.SetService(ctx, model.Service(in.Service), in.Enabled, netgearswitch.Write{Force: in.Force, Backend: backend})
+			done = err == nil
+			return err
+		})
+		if !done {
+			return res, out, err
+		}
+		return jsonResult(setServiceOutcome{OK: true, Op: name, SetServiceResult: result})
 	})
 }
 

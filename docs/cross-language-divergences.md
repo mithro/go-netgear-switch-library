@@ -46,8 +46,8 @@ Not compared:
 - Go's descriptions of single MCP arguments, which Python's server does not have,
   and the `structuredContent` that Python's SDK sends beside the text;
 - Python's asynchronous API: the tests drive the synchronous one;
-- `save_config` and `set_poe_config`, until Python has them (`pendingWrites`), and
-  the serial console,
+- `save_config` and `set_poe_config`, until Python has them, and `set_service`, which
+  Python leaves out on purpose (all in `pendingWrites`), and the serial console,
   see "Reboots and the serial console";
 - what a client does about lost packets, slow answers, cancelling and dropped
   connections, which each library's own tests cover;
@@ -700,6 +700,26 @@ Compared with Python PR #35, which is not in Python main yet.
    For an unconfirmed save, Python's text says it may have finished before the
    first poll; Go's says it may have fallen between polls or into a late or lost
    answer.
+
+## Turning services on and off (December 2026)
+
+Go has `set_service` (`Switch.SetService`, `gngsw set-service`) for HTTP, HTTPS, SSH
+and telnet over the command line of the GSM7252PS and both M4300s. Python has no
+service writes, on purpose: `ip ssh ?` and `ip telnet ?` gave "Unrecognized command"
+when it looked for them (`docs/superpowers/specs/2026-08-02-snmp-surface-findings.md`
+there). It asked in configuration mode; NETGEAR's manuals put the commands in
+privileged mode. The same notes show `ip http secure-server` in the running
+configuration of a real M4300, which is the only evidence from a switch. Neither
+library has run the commands on one, see SERVICES-1 in
+[hardware-findings.md](hardware-findings.md). To have the same, Python would need:
+
+- the commands in privileged mode, sent once, with any output taken as an error;
+- to know what a session runs over, so that it can refuse to cut itself off;
+- to refuse to turn off the last service that lets anybody in, with an error of its
+  own kind;
+- to read the state back, and to say that the outcome is not known if it cannot;
+- the lines that say that nobody gets in although a service is on, such as "Allow New
+  Telnet Sessions" and "Keys Present", which its parser ignores.
 
 ## PoE configuration and power budget (December 2026)
 

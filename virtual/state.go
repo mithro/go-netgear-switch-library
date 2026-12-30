@@ -315,7 +315,8 @@ type SyslogSim struct {
 }
 
 // ServiceSim is one management service, such as the web UI or Telnet, as the
-// switch reports it. It does not open or close the fake's own sockets.
+// switch reports it. It does not open or close the fake's own listeners, but turning
+// telnet off ends the telnet sessions.
 type ServiceSim struct {
 	// Enabled reports whether the service is on.
 	Enabled bool
@@ -325,6 +326,18 @@ type ServiceSim struct {
 	Port *int
 	// CLIPort is the port shown on the command line, or nil when it shows none.
 	CLIPort *int
+	// NewSessions is what the command line shows for telnet after "Allow New Telnet
+	// Sessions". "" leaves the line out: it is in NETGEAR's manuals, but not in the
+	// lines kept of the two captures.
+	NewSessions string
+	// MaxSessions is the number of sessions allowed, as the command line shows it, or
+	// nil to leave the line out. For SSH the line was captured on a GSM7252PS and an
+	// M4300-24X; for the others it is from the manual of the M4300.
+	MaxSessions *int
+	// Present is what the command line shows for HTTPS after "Certificate Present", or
+	// for SSH after "Keys Present". "" leaves the line out: both are from the manual
+	// of the M4300. Saved web pages show "Both" for the keys.
+	Present string
 }
 
 // ScpCopy is one SCP copy command.
@@ -903,6 +916,7 @@ func cloneServicesMap(in map[string]ServiceSim) map[string]ServiceSim {
 	for k, v := range in {
 		v.Port = cloneIntPtr(v.Port)
 		v.CLIPort = cloneIntPtr(v.CLIPort)
+		v.MaxSessions = cloneIntPtr(v.MaxSessions)
 		out[k] = v
 	}
 	return out

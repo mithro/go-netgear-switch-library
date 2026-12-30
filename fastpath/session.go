@@ -179,7 +179,8 @@ func notSent(err error) bool {
 type Session interface {
 	// Run sends one command and returns its output without the echoed command
 	// line and the trailing prompt. A command the switch rejects is not an
-	// error here: the message is returned as output.
+	// error here: the message is returned as output. An error can quote the end of
+	// what the switch sent, so a secret in command or in the answer may be in it.
 	Run(ctx context.Context, command string) (string, error)
 
 	// RunSCPCopy sends a "copy scp://..." command and answers the prompts that
@@ -334,7 +335,7 @@ func decodeLatin1(data []byte) string {
 // iterations) until promptRE matches the whole buffer, or -- if
 // allowPassword -- passwordRE matches. Returns an error wrapping
 // ErrCliTransport if the channel closes (a 0-byte, io.EOF read) or maxReads
-// is exhausted without ever seeing a prompt.
+// is exhausted without ever seeing a prompt, with the text so far.
 func (d *ShellDriver) readUntil(allowPassword bool) (string, error) {
 	var buf strings.Builder
 	chunk := make([]byte, recvChunkSize)
@@ -352,14 +353,36 @@ func (d *ShellDriver) readUntil(allowPassword bool) (string, error) {
 		}
 		if n == 0 {
 			if err != nil && !errors.Is(err, io.EOF) {
-				return "", fmt.Errorf("%w: read failed: %w", ErrCliTransport, err)
+				return text, fmt.Errorf("%w: read failed: %w", ErrCliTransport, err)
 			}
 			// Channel closed with no prompt seen (mirrors Python's
 			// `if not chunk: break`).
 			break
 		}
 	}
-	return "", fmt.Errorf("%w: no CLI prompt seen before end of stream", ErrCliTransport)
+	return buf.String(), fmt.Errorf("%w: no CLI prompt seen before end of stream", ErrCliTransport)
+}
+
+// lastWords quotes the end of what came after command instead of a prompt, which
+// may be a question. The output of a "show" command is quoted only if it ends in a
+// question, since a configuration can hold secrets.
+func lastWords(command, text string) string {
+	question := pendingLine(text)
+	said := strings.TrimSpace(controlRE.ReplaceAllStringFunc(cleanOutput(text, command), func(c string) string {
+		if c == "\n" {
+			return c
+		}
+		return ""
+	}))
+	switch {
+	case said == "":
+		return "; the switch said nothing"
+	case !strings.HasPrefix(command, "show "):
+		return "; the switch last said " + quoteEnd(said)
+	case isQuestion(question):
+		return fmt.Sprintf("; the switch asked %q", question)
+	}
+	return ""
 }
 
 // Setup waits for the first prompt, enters privileged mode, answers an enable
@@ -421,7 +444,7 @@ func (d *ShellDriver) Run(ctx context.Context, command string) (string, error) {
 	}
 	raw, err := d.readUntil(false)
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("%w%s", err, lastWords(command, raw))
 	}
 	d.waiting = false
 	return cleanOutput(raw, command), nil

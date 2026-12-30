@@ -8,4 +8,5 @@ package capabilities
 var pendingInPython = map[string]string{
 	"save_config":    "#35",
 	"set_poe_config": "no pull request yet",
+	"set_service":    "none: Python deliberately has no service writes",
 }

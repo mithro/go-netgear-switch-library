@@ -9,8 +9,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -239,7 +241,7 @@ func TestRebootNeverReportsSuccess(t *testing.T) {
 				return resp, nil
 			})))
 			err := mustNewWriter(t, c, key).Reboot(context.Background(), true)
-			if !errors.Is(err, tt.want) || !strings.Contains(err.Error(), "it is not known whether") || !strings.Contains(err.Error(), "may be rebooting") {
+			if !errors.Is(err, tt.want) || strings.Count(err.Error(), "it is not known whether") != 1 || !strings.Contains(err.Error(), "may be rebooting") {
 				t.Errorf("%s, %s: Reboot = %v, want %v and an unknown outcome", key, name, err, tt.want)
 			}
 			st.LockState()
@@ -259,6 +261,48 @@ func TestRebootAnsweredByTheLoginPage(t *testing.T) {
 	err := mustNewWriter(t, sess, "gs305ep").Reboot(context.Background(), true)
 	if !errors.Is(err, model.ErrHTTPAuth) || !strings.Contains(err.Error(), "may be rebooting") {
 		t.Errorf("Reboot = %v, want ErrHTTPAuth and an unknown outcome", err)
+	}
+}
+
+// Without a connection nothing was sent, so the switch is not rebooting.
+func TestRebootWithoutAConnection(t *testing.T) {
+	spec := webui.HTTPSpecs["gs105pe"]
+	_, addr := startFace(t, "gs105pe", newState(t, "gs105pe"))
+	c := webui.NewHTTPClient(addr, "password", spec, webui.WithTransport(roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		if r.URL.Path == spec.RebootPath {
+			return nil, &net.OpError{Op: "dial", Net: "tcp", Err: syscall.ECONNREFUSED}
+		}
+		return http.DefaultTransport.RoundTrip(r)
+	})))
+	err := mustNewWriter(t, c, "gs105pe").Reboot(context.Background(), true)
+	if !errors.Is(err, model.ErrHTTP) || !strings.Contains(err.Error(), "was not rebooted") || !strings.Contains(err.Error(), "nothing was sent") || strings.Contains(err.Error(), "not known") {
+		t.Errorf("Reboot = %v", err)
+	}
+}
+
+// Some pages show a VLAN only after a POST. If its connection breaks, the error must
+// not sound as if something may have been changed.
+func TestReadingAVLANThatNeedsAPostChangesNothing(t *testing.T) {
+	ctx := context.Background()
+	for _, key := range []string{"gsm7252ps", "m4300-24x", "gs110emx", "gs105pe"} {
+		spec := webui.HTTPSpecs[key]
+		login := spec.LoginPostPath
+		if login == "" {
+			login = spec.LoginPath
+		}
+		_, addr := startFace(t, key, newState(t, key))
+		posts := 0
+		c := webui.NewHTTPClient(addr, "password", spec, webui.WithTransport(roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			if r.Method == http.MethodPost && r.URL.Path != login {
+				posts++
+				return nil, io.EOF
+			}
+			return http.DefaultTransport.RoundTrip(r)
+		})))
+		_, err := mustNewReader(t, c, key).GetVLANs(ctx)
+		if posts != 1 || !errors.Is(err, model.ErrHTTP) || !strings.Contains(err.Error(), "to read it, which changes nothing") {
+			t.Errorf("%s: %v after %d requests", key, err, posts)
+		}
 	}
 }
 

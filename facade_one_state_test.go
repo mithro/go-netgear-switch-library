@@ -641,6 +641,19 @@ var oneStateChanges = map[string]osChange{
 		direct: []func(*virtual.State){func(st *virtual.State) { st.Hostname = "after" }},
 		fields: []osField{osHostname},
 	},
+	"set_service": {
+		prepare: osServicesOn,
+		steps: []osWrite{func(ctx context.Context, sw *netgearswitch.Switch, w netgearswitch.Write) error {
+			_, err := sw.SetService(ctx, netgearswitch.ServiceHTTP, false, w)
+			return err
+		}},
+		direct: []func(*virtual.State){func(st *virtual.State) {
+			http := st.Services["http"]
+			http.Enabled = false
+			st.Services["http"] = http
+		}},
+		fields: []osField{osServiceField("http")},
+	},
 	"set_syslog_enabled": {
 		prepare: func(st *virtual.State) { st.Syslog.AdminMode = 2 },
 		steps: []osWrite{func(ctx context.Context, sw *netgearswitch.Switch, w netgearswitch.Write) error {
@@ -676,6 +689,22 @@ func osMember(mode netgearswitch.VlanMode) osWrite {
 	}
 }
 
+func osServicesOn(st *virtual.State) {
+	for _, name := range []string{"http", "https", "ssh", "telnet"} { // no page is served unless all are there
+		st.Services[name] = virtual.ServiceSim{Enabled: true}
+	}
+}
+
+func osServiceField(name string) osField {
+	return osField{name: name + " on or off",
+		state: func(st *virtual.State) string { return fmt.Sprint(st.Services[name].Enabled) },
+		reads: map[string]osRead{"get_services": func(ctx context.Context, sw *netgearswitch.Switch) (*string, error) {
+			rows, err := sw.GetServices(ctx)
+			return osOf(rows, err, func(s netgearswitch.ServiceStatus) bool { return s.Name == name },
+				func(s netgearswitch.ServiceStatus) *string { return osText(&s.Enabled) })
+		}}}
+}
+
 // oneStateReadOnly has an entry for each read operation with values that no
 // write operation changes: the change is made in State only.
 var oneStateReadOnly = map[string]osChange{
@@ -704,19 +733,9 @@ var oneStateReadOnly = map[string]osChange{
 			}}}},
 	},
 	"get_services": {
-		prepare: func(st *virtual.State) {
-			for _, name := range []string{"http", "https", "ssh", "telnet"} { // no page is served unless all are there
-				st.Services[name] = virtual.ServiceSim{Enabled: true}
-			}
-		},
-		direct: []func(*virtual.State){func(st *virtual.State) { st.Services["telnet"] = virtual.ServiceSim{Enabled: false} }},
-		fields: []osField{{name: "telnet on or off",
-			state: func(st *virtual.State) string { return fmt.Sprint(st.Services["telnet"].Enabled) },
-			reads: map[string]osRead{"get_services": func(ctx context.Context, sw *netgearswitch.Switch) (*string, error) {
-				rows, err := sw.GetServices(ctx)
-				return osOf(rows, err, func(s netgearswitch.ServiceStatus) bool { return s.Name == "telnet" },
-					func(s netgearswitch.ServiceStatus) *string { return osText(&s.Enabled) })
-			}}}},
+		prepare: osServicesOn,
+		direct:  []func(*virtual.State){func(st *virtual.State) { st.Services["telnet"] = virtual.ServiceSim{Enabled: false} }},
+		fields:  []osField{osServiceField("telnet")},
 	},
 	"get_stats": {
 		prepare: func(st *virtual.State) {
