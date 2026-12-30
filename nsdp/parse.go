@@ -40,8 +40,8 @@ func ParseMAC(data []byte) (string, error) {
 }
 
 // ParsePortStatus decodes a [TagPortStatus] value: the port, its link speed and
-// whether flow control is on. An unknown speed code decodes as
-// [model.LinkSpeedDown]. FlowControl is never nil here. A value that is not 3
+// whether flow control is on. An unknown speed code is kept, as a link of unknown
+// speed. FlowControl is never nil here. A value that is not 3
 // bytes gives an error wrapping [model.ErrNSDP].
 func ParsePortStatus(data []byte) (model.NsdpPortStatus, error) {
 	if len(data) != 3 {

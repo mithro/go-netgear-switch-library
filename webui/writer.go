@@ -58,6 +58,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mithro/go-netgear-switch-library/internal/adminmode"
 	"github.com/mithro/go-netgear-switch-library/model"
 )
 
@@ -156,7 +157,7 @@ func findXUIRow(page XuiListPage, port int, column, what string) (XuiRow, error)
 func (w *Writer) apply(ctx context.Context, path string, form map[string]string, what string) error {
 	reply, err := w.session.PostForm(ctx, path, form)
 	if err != nil {
-		return err
+		return errWrite(what, err)
 	}
 	if isLoginPage(w.spec, reply) {
 		return errLoginReply(what)
@@ -442,8 +443,7 @@ func (w *Writer) poeAdmin(ctx context.Context, port int) (bool, error) {
 
 // poeStatus returns the state of port from the PoE status page. It does not read
 // the configuration, nor the values of other ports, and a power it cannot read
-// is no error. A port the page does not list is one: reported as "off", it made
-// SetPoE(off) succeed on no port at all.
+// is no error. A port the page does not list is one.
 func (w *Writer) poeStatus(ctx context.Context, port int) (*model.PoEStatus, error) {
 	path, err := requirePath(w.model.Key, w.spec.PoEStatusPath, "PoE status")
 	if err != nil {
@@ -457,18 +457,15 @@ func (w *Writer) poeStatus(ctx context.Context, port int) (*model.PoEStatus, err
 	if err != nil {
 		return nil, err
 	}
-	ports := make([]int, 0, len(rows))
-	for _, row := range rows {
-		if row.Port == port {
-			status, err := row.State()
-			if err != nil {
-				return nil, err
-			}
-			return &status, nil
-		}
-		ports = append(ports, row.Port)
+	row, err := poeRowOf(rows, port)
+	if err != nil {
+		return nil, err
 	}
-	return nil, errNoPort("PoE", port, ports)
+	status, err := row.State()
+	if err != nil {
+		return nil, err
+	}
+	return &status, nil
 }
 
 // SetPoE switches PoE on or off for port. Supported by gs305ep, gsm7228ps,
@@ -498,7 +495,7 @@ func (w *Writer) SetPoE(ctx context.Context, port int, on, force bool) error {
 	if isFastpathDialect(w.spec) {
 		return w.xuiPoEAdmin(ctx, path, port, on)
 	}
-	return w.setGS305EPPoE(ctx, path, port, on)
+	return w.changeGS305EPPoE(ctx, path, port, &on, model.PoEConfig{})
 }
 
 // xuiPoEAdmin drives poeInterfaceConfiguration.html's admin-mode column,
@@ -511,22 +508,12 @@ func (w *Writer) xuiPoEAdmin(ctx context.Context, path string, port int, on bool
 	if err != nil {
 		return err
 	}
-	page, err := ParseXUIListPage(html, path)
-	if err != nil {
-		return err
-	}
-	row, err := findXUIRow(page, port, xuiPoEIfname, fmt.Sprintf("%q PoE", w.model.Key))
+	row, err := w.applyXUIPoE(ctx, path, html, port, map[string]string{xuiPoEAdmin: xuiEnabled(on)},
+		fmt.Sprintf("PoE port %d admin -> %v", port, on))
 	if err != nil {
 		return err
 	}
 	before, _ := row.Field(xuiPoEAdmin)
-	body, err := XuiRowApplyForm(page, row, map[string]string{xuiPoEAdmin: xuiEnabled(on)}, "v_2_1_2", xuiPoEApplyOmits)
-	if err != nil {
-		return err
-	}
-	if err := w.apply(ctx, page.Action, body, fmt.Sprintf("PoE port %d admin -> %v", port, on)); err != nil {
-		return err
-	}
 	after, err := w.poeAdmin(ctx, port)
 	if err != nil {
 		return errUnverified(fmt.Sprintf("PoE port %d", port), err)
@@ -539,6 +526,24 @@ func (w *Writer) xuiPoEAdmin(ctx context.Context, path string, port int, on bool
 		}
 	}
 	return nil
+}
+
+// applyXUIPoE sends the row of port as html, the page at path, has it, but for
+// changes. It returns that row.
+func (w *Writer) applyXUIPoE(ctx context.Context, path, html string, port int, changes map[string]string, what string) (XuiRow, error) {
+	page, err := ParseXUIListPage(html, path)
+	if err != nil {
+		return XuiRow{}, err
+	}
+	row, err := findXUIRow(page, port, xuiPoEIfname, fmt.Sprintf("%q PoE", w.model.Key))
+	if err != nil {
+		return XuiRow{}, err
+	}
+	body, err := XuiRowApplyForm(page, row, changes, "v_2_1_2", xuiPoEApplyOmits)
+	if err != nil {
+		return XuiRow{}, err
+	}
+	return row, w.apply(ctx, page.Action, body, what)
 }
 
 // CyclePoE turns the power of a PoE port off and on again. It supports the same
@@ -809,7 +814,16 @@ func (w *Writer) restoreGoAheadPoE(ctx context.Context, port int, wasOn bool, on
 		var status *model.PoEStatus
 		status, readErr = w.poeStatus(ctx, port)
 		if readErr == nil && status.AdminEnabled == wasOn {
-			return addToError(cause, fmt.Sprintf("PoE on port %d is %s, as before this call", port, state))
+			note := fmt.Sprintf("PoE on port %d is %s, as before this call", port, state)
+			var notSent *notSentError
+			switch {
+			case !wasOn:
+			case onWrite != onNotSent: // the off write was read back
+				note += ", but it was off in between"
+			case !errors.As(cause, &notSent):
+				note += ", but it may have been off in between"
+			}
+			return addToError(cause, note)
 		}
 		send = true
 	}
@@ -1637,7 +1651,7 @@ func (w *Writer) SetPortEnabled(ctx context.Context, port int, enabled, force bo
 	if err != nil {
 		return err
 	}
-	before, _ := row.Field(xuiPortAdmin)
+	before := xuiPortMode(row)
 	body, err := XuiRowApplyForm(page, row, map[string]string{xuiPortAdmin: xuiEnabled(enabled)}, "v_2_1_2", nil)
 	if err != nil {
 		return err
@@ -1657,15 +1671,23 @@ func (w *Writer) SetPortEnabled(ctx context.Context, port int, enabled, force bo
 	if err != nil {
 		return errUnverified(fmt.Sprintf("port %d admin mode", port), err)
 	}
-	after, _ := afterRow.Field(xuiPortAdmin)
-	if after != xuiEnabled(enabled) {
+	after := xuiPortMode(afterRow)
+	if !adminmode.Confirms(after, enabled) {
 		return &model.WriteVerificationError{
-			Msg:    fmt.Sprintf("port %d admin mode did not read back as %q on %s", port, xuiEnabled(enabled), path),
-			Before: before,
-			After:  after,
+			Msg:    fmt.Sprintf("port %d admin mode did not read back as %q on %s%s", port, xuiEnabled(enabled), path, adminmode.Said(after)),
+			Before: adminmode.Seen(before),
+			After:  adminmode.Seen(after),
 		}
 	}
 	return nil
+}
+
+// xuiPortMode has only what row says about whether the port is turned on.
+func xuiPortMode(row XuiRow) *model.PortStatus {
+	var status model.PortStatus
+	word, _ := row.Field(xuiPortAdmin)
+	adminmode.Set(&status, adminmode.Word(word))
+	return &status
 }
 
 // setGoAheadPortEnabled sets port's admin state through the GoAhead ports
@@ -1688,11 +1710,11 @@ func (w *Writer) setGoAheadPortEnabled(ctx context.Context, path string, port in
 	if err != nil {
 		return errUnverified(fmt.Sprintf("port %d admin mode", port), err)
 	}
-	if afterRow.AdminEnabled != enabled {
+	if !adminmode.Confirms(afterRow, enabled) {
 		return &model.WriteVerificationError{
-			Msg:    fmt.Sprintf("port %d did not read back as enabled=%v", port, enabled),
-			Before: beforeRow.AdminEnabled,
-			After:  afterRow.AdminEnabled,
+			Msg:    fmt.Sprintf("port %d did not read back as enabled=%v%s", port, enabled, adminmode.Said(afterRow)),
+			Before: adminmode.Seen(beforeRow),
+			After:  adminmode.Seen(afterRow),
 		}
 	}
 	return nil
@@ -1718,11 +1740,14 @@ func (w *Writer) setGS110EMXPortEnabled(ctx context.Context, path string, port i
 	if !ok {
 		return errNoPort(fmt.Sprintf("%q port configuration", w.model.Key), port, sortedRowPorts(rows))
 	}
-	beforeStatus, err := ParseGS110EMXPortStatus(html)
+	beforeRows, err := parseGS110EMXPorts(html)
 	if err != nil {
 		return err
 	}
-	was := adminEnabledFor(beforeStatus, port)
+	before, err := beforeRows.port(port)
+	if err != nil {
+		return err
+	}
 	flow := fields["FLOW_CONTROL_MODE"]
 	if flow == "" {
 		flow = "0"
@@ -1749,37 +1774,19 @@ func (w *Writer) setGS110EMXPortEnabled(ctx context.Context, path string, port i
 	if err != nil {
 		return errUnverified(fmt.Sprintf("port %d admin mode", port), err)
 	}
-	afterStatus, err := ParseGS110EMXPortStatus(afterHTML)
+	afterRows, err := parseGS110EMXPorts(afterHTML)
 	if err != nil {
 		return errUnverified(fmt.Sprintf("port %d admin mode", port), err)
 	}
-	got := adminEnabledFor(afterStatus, port)
-	if got == nil || *got != enabled {
-		var gotAny any
-		if got != nil {
-			gotAny = *got
-		}
-		var wasAny any
-		if was != nil {
-			wasAny = *was
-		}
-		return &model.WriteVerificationError{
-			Msg:    fmt.Sprintf("port %d admin mode did not read back as %v on %s", port, enabled, path),
-			Before: wasAny,
-			After:  gotAny,
-		}
+	after, err := afterRows.port(port)
+	if err != nil {
+		return errUnverified(fmt.Sprintf("port %d admin mode", port), err)
 	}
-	return nil
-}
-
-// adminEnabledFor returns statuses[i].AdminEnabled for the row whose Port
-// equals port, or nil if absent -- mirrors Python's
-// `next((p.admin_enabled for p in status if p.port == port), None)`.
-func adminEnabledFor(statuses []model.PortStatus, port int) *bool {
-	for _, s := range statuses {
-		if s.Port == port {
-			v := s.AdminEnabled
-			return &v
+	if !adminmode.Confirms(after, enabled) {
+		return &model.WriteVerificationError{
+			Msg:    fmt.Sprintf("port %d admin mode did not read back as %v on %s%s", port, enabled, path, adminmode.Said(after)),
+			Before: adminmode.Seen(before),
+			After:  adminmode.Seen(after),
 		}
 	}
 	return nil
@@ -1814,7 +1821,7 @@ func (w *Writer) goaheadWrite(ctx context.Context, body, what string) error {
 	}
 	resp, err := w.session.PostXML(ctx, path, body)
 	if err != nil {
-		return err
+		return errWrite(what, err)
 	}
 	return checkGoAheadStatus(resp, what)
 }
@@ -1826,16 +1833,16 @@ func (w *Writer) goaheadPortRow(ctx context.Context, path string, port int) (*mo
 	if err != nil {
 		return nil, err
 	}
-	rows, err := ParseGoAheadPorts(html)
+	rows, err := parseGoAheadPortRows(html)
 	if err != nil {
 		return nil, err
 	}
-	ports := make([]int, 0, len(rows))
-	for i := range rows {
-		if rows[i].Port == port {
-			return &rows[i], nil
-		}
-		ports = append(ports, rows[i].Port)
+	if row, err := rows.port(port); row != nil {
+		return row, err
+	}
+	ports := make([]int, 0, len(rows.ports))
+	for _, p := range rows.ports {
+		ports = append(ports, p.Port)
 	}
 	return nil, errNoPort("the ports page", port, ports)
 }

@@ -46,6 +46,7 @@ func TestToJSONIndentTwoSpaces(t *testing.T) {
   "port": 1,
   "name": null,
   "admin_enabled": true,
+  "admin_unknown": false,
   "link_up": false,
   "speed_mbps": null,
   "description": null,

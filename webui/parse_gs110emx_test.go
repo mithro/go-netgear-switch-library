@@ -75,8 +75,8 @@ func TestParseGS110EMXPortStatus(t *testing.T) {
 	if p1.SpeedMbps != nil {
 		t.Errorf("port 1 SpeedMbps = %v, want nil (link down)", p1.SpeedMbps)
 	}
-	if p1.Name != nil {
-		t.Errorf("port 1 Name = %v, want nil (blank description)", p1.Name)
+	if p1.Name != nil || p1.Description != nil {
+		t.Errorf("port 1 has the name %v and description %v, want neither", p1.Name, p1.Description)
 	}
 	p8 := by[8]
 	if !p8.LinkUp {
@@ -85,8 +85,8 @@ func TestParseGS110EMXPortStatus(t *testing.T) {
 	if p8.SpeedMbps == nil || *p8.SpeedMbps != 1000 {
 		t.Errorf("port 8 SpeedMbps = %v, want 1000 (\"1000M Full\")", p8.SpeedMbps)
 	}
-	if p8.Name == nil || *p8.Name != "rumpus" {
-		t.Errorf("port 8 Name = %v, want \"rumpus\"", p8.Name)
+	if p8.Name != nil || p8.Description == nil || *p8.Description != "rumpus" {
+		t.Errorf("port 8 has the name %v and description %v, want none and rumpus", p8.Name, p8.Description)
 	}
 }
 

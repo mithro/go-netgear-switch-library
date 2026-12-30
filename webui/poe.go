@@ -38,6 +38,19 @@ type xePoEPage struct {
 	// The browser takes it from a script, _xe_poeInterfaceConfiguration.js, which
 	// this library does not fetch. The M4300 has it in the page itself.
 	labels map[[2]string]string
+	// offers are the values that the page lets a user choose, by column.
+	offers map[string][]string
+}
+
+// xePoEOffers are the choices of the three captured pages, which differ only in
+// the priorities.
+func xePoEOffers(priorities ...string) map[string][]string {
+	return map[string][]string{
+		xePoePriority:  priorities,
+		xePoeMode:      {"Disable", "Legacy", "Pre-802.3at", "802.3at"},
+		xePoeLimitType: {"None", "Dot3AF", "User"},
+		xePoeDetection: {"Legacy Only", "802.3af 4point Only", "802.3af 4point and Legacy"},
+	}
 }
 
 func xePoEHeadings(admin, mode, output, unit string) map[string]string {
@@ -52,12 +65,16 @@ var (
 	gsm7252psPoEPage = &xePoEPage{
 		headings: xePoEHeadings("Admin Mode", "High Power Mode", "Ouput Power", "(mW)"), //nolint:misspell // the page spells it so
 		labels:   map[[2]string]string{{xePoeLimitType, "Dot3AF"}: "Class"},
+		offers:   xePoEOffers("Low", "High", "Critical"),
 	}
 	gsm7228psPoEPage = &xePoEPage{
 		headings: xePoEHeadings("Port Power", "Power Mode", "Output Power", "(mW)"),
 		labels:   map[[2]string]string{{xePoeLimitType, "Dot3AF"}: "Class", {xePoeMode, "Disable"}: "802.3af"},
+		offers:   xePoEOffers("Low", "Medium", "High", "Critical"),
 	}
-	m430016xPoEPage = &xePoEPage{headings: xePoEHeadings("Port Power", "Power Mode", "Output Power", "(W)")}
+	m430016xPoEPage = &xePoEPage{
+		headings: xePoEHeadings("Port Power", "Power Mode", "Output Power", "(W)"),
+		offers:   xePoEOffers("Low", "Medium", "High", "Critical")}
 )
 
 // xePoEPages has the page of each model that serves it, by [HTTPModelSpec]
@@ -111,13 +128,7 @@ func xePoERows(spec *HTTPModelSpec, html string) ([]poe.Row, error) {
 	if err := page.checkHeadings(headings, xePoEStateColumns); err != nil {
 		return nil, err
 	}
-	labels := maps.Clone(page.labels)
-	if labels == nil {
-		labels = map[[2]string]string{}
-	}
-	for _, m := range xeLabelRE.FindAllStringSubmatch(html, -1) {
-		labels[[2]string{m[1], m[2]}] = m[3]
-	}
+	labels := page.allLabels(html)
 	var out []poe.Row
 	for _, cells := range ParseXERows(html) {
 		if port, ok := xePortFromIface(cells[xePoePort]); ok {
@@ -134,6 +145,18 @@ func xePoERows(spec *HTTPModelSpec, html string) ([]poe.Row, error) {
 		return nil, errUnexpectedPage("poeInterfaceConfiguration.html: no PoE port row (v_%s)", xePoePort)
 	}
 	return out, nil
+}
+
+// allLabels adds the labels that the page itself has.
+func (page *xePoEPage) allLabels(html string) map[[2]string]string {
+	labels := maps.Clone(page.labels)
+	if labels == nil {
+		labels = map[[2]string]string{}
+	}
+	for _, m := range xeLabelRE.FindAllStringSubmatch(html, -1) {
+		labels[[2]string{m[1], m[2]}] = m[3]
+	}
+	return labels
 }
 
 func (page *xePoEPage) checkHeadings(headings map[string]string, columns []string) error {
@@ -342,6 +365,19 @@ func goaheadCode[T any](e *xmlNode, field, where string, codes map[string]T) (*T
 		return nil, errUnexpectedPage("%s: %s is %q, a code the page does not list", where, field, code)
 	}
 	return &v, nil
+}
+
+// poeRowOf finds port among rows. A port that is not there is an error: reported
+// as "off", it made SetPoE(off) succeed on no port at all.
+func poeRowOf(rows []poe.Row, port int) (poe.Row, error) {
+	ports := make([]int, 0, len(rows))
+	for _, row := range rows {
+		if row.Port == port {
+			return row, nil
+		}
+		ports = append(ports, row.Port)
+	}
+	return poe.Row{}, errNoPort("PoE", port, ports)
 }
 
 // poeRows finds the ports on the PoE page of the model that spec describes.

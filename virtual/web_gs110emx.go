@@ -152,7 +152,7 @@ func RenderGS110EMXPortSettings(state *State, token string) string {
 	var rows strings.Builder
 	for _, port := range sortedIntKeys(state.Ports) {
 		sim := state.Ports[port]
-		desc := sim.Name
+		desc := ""
 		if sim.Description != nil {
 			desc = *sim.Description
 		}

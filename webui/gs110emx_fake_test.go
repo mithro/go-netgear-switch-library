@@ -215,15 +215,15 @@ func TestGS110EMXWriteRefusals(t *testing.T) {
 func TestGS110EMXNamesAreDecoded(t *testing.T) {
 	const name = `Nicole's "A&B" <Room> &lt;`
 	st := emxState(t)
-	st.Ports[6].Name = name
+	st.Ports[6].Description = model.Ptr(name)
 	st.Hostname = name
 	r, _ := emxClients(t, st)
 	ports, err := r.GetPorts(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := ports[5].Name; got == nil || *got != name {
-		t.Errorf("port 6 name = %v, want %q", got, name)
+	if got := ports[5].Description; got == nil || *got != name {
+		t.Errorf("port 6 description = %v, want %q", got, name)
 	}
 	host, err := r.GetHostname(context.Background())
 	if err != nil || host != name {

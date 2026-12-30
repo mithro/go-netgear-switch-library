@@ -17,12 +17,25 @@ func PortsTable(ports []model.PortStatus) string {
 			strconv.Itoa(p.Port),
 			strOrDash(p.Name),
 			linkWord(p.LinkUp),
-			enabledWord(p.AdminEnabled),
+			adminWord(p),
 			intOrDash(p.SpeedMbps),
 			strOrDash(p.Description),
 		}
 	}
 	return table([]string{"Port", "Name", "Link", "Admin", "Speed", "Description"}, rows)
+}
+
+// adminWord says whether a port is turned on, or "unknown" where that is not known,
+// with the switch's own word if it says more, as in "unknown (NA)".
+func adminWord(p model.PortStatus) string {
+	word := enabledWord(p.AdminEnabled)
+	if p.AdminUnknown {
+		word = "unknown"
+	}
+	if p.AdminText != "" {
+		word += " (" + p.AdminText + ")"
+	}
+	return word
 }
 
 // VlansTable returns the VLANs as a table.

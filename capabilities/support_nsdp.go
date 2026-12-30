@@ -32,6 +32,7 @@ var nsdpRefusals = map[string]string{
 	"get_sensors":      nsdp.NoSensorsMsg,
 	"get_poe":          nsdp.NoPoEReadMsg,
 	"set_poe":          nsdp.NoPoEWriteMsg,
+	"set_poe_config":   nsdp.NoPoEWriteMsg,
 	"cycle_poe":        nsdp.NoPoEWriteMsg,
 	"clear_poe_fault":  nsdp.NoPoEWriteMsg,
 	"set_port_enabled": nsdp.NoPortAdminMsg,

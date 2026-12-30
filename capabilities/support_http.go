@@ -33,7 +33,7 @@ func isXMLAPIDialect(spec *webui.HTTPModelSpec) bool {
 // shared, so a missing entry means nobody has established what body that
 // operation sends, and guessing one would write something unintended.
 //
-// All 11 ops below are ACTUALLY implemented in webui.Writer (real body
+// All ops below are ACTUALLY implemented in webui.Writer (real body
 // builders in webui/goahead_write.go + isGoAheadDialect/isXMLAPIDialect
 // branches in webui/writer.go): set_port_description, set_hostname and
 // set_port_speed landed first (C3/C4); set_poe, cycle_poe, clear_poe_fault,
@@ -44,6 +44,7 @@ var xmlAPIWrites = map[string]bool{
 	"set_vlan_membership": true,
 	"set_port_enabled":    true,
 	"set_poe":             true,
+	"set_poe_config":      true, // the priority alone
 	"set_pvid":            true,
 	"create_vlan":         true,
 	"delete_vlan":         true,
@@ -193,6 +194,7 @@ func httpPathFor(spec *webui.HTTPModelSpec, op Operation) string {
 		"get_syslog":          spec.SyslogPath,
 		"get_users":           spec.UsersPath,
 		"set_poe":             spec.PoEConfigPath,
+		"set_poe_config":      spec.PoEConfigPath,
 		"cycle_poe":           spec.PoEConfigPath,
 		"clear_poe_fault":     spec.PoEConfigPath,
 		"set_pvid":            spec.PvidPath,

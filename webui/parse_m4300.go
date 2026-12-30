@@ -36,6 +36,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/mithro/go-netgear-switch-library/internal/adminmode"
 	"github.com/mithro/go-netgear-switch-library/model"
 )
 
@@ -136,7 +137,10 @@ func ParseM4300PortStatus(htmlStr string) ([]model.PortStatus, error) {
 		if !ok {
 			return nil, errUnexpectedPage("portsConfiguration.html: row without baseport_ifIndex")
 		}
-		linkUp := strings.Contains(strings.ToLower(r["baseport_LinkStatus2"]), "up")
+		linkUp, err := managedLink("portsConfiguration.html", port, r["baseport_LinkStatus2"])
+		if err != nil {
+			return nil, err
+		}
 		var name *string
 		if v := r["baseinterfaceListing_Interfaces"]; v != "" {
 			name = model.Ptr(v)
@@ -147,13 +151,17 @@ func ParseM4300PortStatus(htmlStr string) ([]model.PortStatus, error) {
 				speed = model.Ptr(v)
 			}
 		}
-		out = append(out, model.PortStatus{
-			Port:         port,
-			Name:         name,
-			AdminEnabled: strings.ToLower(r["baseport_AdminMode"]) == "enable",
-			LinkUp:       linkUp,
-			SpeedMbps:    speed,
-		})
+		status := model.PortStatus{
+			Port:      port,
+			Name:      name,
+			LinkUp:    linkUp,
+			SpeedMbps: speed,
+		}
+		adminmode.Set(&status, adminmode.Word(r["baseport_AdminMode"]))
+		out = append(out, status)
+	}
+	if err := adminmode.Check(out); err != nil {
+		return nil, errUnexpectedPage("portsConfiguration.html: %v", err)
 	}
 	return out, nil
 }

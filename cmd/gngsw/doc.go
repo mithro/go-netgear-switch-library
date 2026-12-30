@@ -77,6 +77,9 @@
 //	pvid PORT VLAN                        set a port's default VLAN
 //	save-config                           save the running configuration over
 //	                                      SNMP; GSM7252PS and S3300 only
+//	set-poe-config PORT                   change a port's PoE settings;
+//	                                      --priority, --power-mode, --limit-type,
+//	                                      --limit-mw, --detection
 //	set-service SERVICE on|off            http, https, ssh or telnet access;
 //	                                      GSM7252PS and M4300 only, over
 //	                                      the ssh or telnet backend

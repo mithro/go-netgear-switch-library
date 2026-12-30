@@ -133,11 +133,10 @@ func assertPoeMatchesCapture(t *testing.T, seed *State, capture model.SwitchData
 		if psim.Admin != r.AdminEnabled {
 			t.Errorf("PoE port %d admin = %v, want %v", port, psim.Admin, r.AdminEnabled)
 		}
-		// Mirror ParsePoe exactly: a detect code outside RFC3621's 1-4 (e.g.
-		// the gsm7252ps's "Other Fault" code 6 on port 6) maps to UNKNOWN,
-		// never a fabricated/zero-value PoEDetect.
+		// The capture was written by a library that did not know code 6,
+		// otherFault, which port 6 of the gsm7252ps had.
 		detect, ok := snmp.DetectMap[int64(psim.Detect)]
-		if !ok {
+		if !ok || psim.Detect == 6 {
 			detect = model.PoEDetectUnknown
 		}
 		if detect != r.Detect {

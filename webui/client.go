@@ -1348,7 +1348,7 @@ func (c *HTTPClient) postOnce(ctx context.Context, path string, body io.Reader, 
 func postTransportErr(path string, err error) error {
 	var network *net.OpError
 	if errors.As(err, &network) && network.Op == "dial" {
-		return &notSentError{errHTTPCause(err, "POST %s transport error; nothing was sent", path), true}
+		return &notSentError{errHTTPCause(err, "POST %s transport error; this request was not sent", path), true}
 	}
 	return &unknownOutcomeError{errHTTPCause(err, "POST %s transport error; it is not known whether the request was applied, and it was NOT re-sent", path)}
 }
@@ -1629,7 +1629,7 @@ type unknownOutcomeError struct{ error }
 func (e *unknownOutcomeError) Unwrap() error { return e.error }
 
 // notSentError is a POST that was not sent, because there was no session or no
-// connection for it.
+// connection for it. An earlier request of the same call may have been sent.
 type notSentError struct {
 	error
 	said bool // the text says so already
@@ -1654,7 +1654,7 @@ func errWrite(what string, err error) error {
 		errors.As(err, &notSent) && notSent.said: // which say it all
 		return fmt.Errorf("%s: %w", what, err)
 	case errors.As(err, &notSent):
-		return fmt.Errorf("%s: nothing was sent: %w", what, err)
+		return fmt.Errorf("%s: this request was not sent: %w", what, err)
 	}
 	return fmt.Errorf("%s: the request failed, and it is not known whether the change was applied: %w", what, err)
 }

@@ -361,7 +361,10 @@ func TestParsePortStatus(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			got := parsePortStatus(readCLIFixture(t, tc.fixture))
+			got, err := parsePortStatus(readCLIFixture(t, tc.fixture))
+			if err != nil {
+				t.Fatal(err)
+			}
 			want := wantPorts(tc.want)
 			if !reflect.DeepEqual(got, want) {
 				t.Fatalf("parsePortStatus(%s) mismatch:\n got %d ports: %+v\nwant %d ports: %+v",

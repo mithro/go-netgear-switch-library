@@ -36,7 +36,10 @@ func renderGS305EPDashboard(state *State) string {
 		if sim.FlowControl {
 			flow, flowCode = "ON", "1"
 		}
-		name := html.EscapeString(sim.Name)
+		name := ""
+		if sim.Description != nil {
+			name = html.EscapeString(*sim.Description)
+		}
 		fmt.Fprintf(&b, `<li class="list_item index_li">
 <div name='isShowPot%d' class="li_header_content">
 <i class="mid_title_icon icon_color_gray icon_sm accordion_icon accordion_plus pull-right">
@@ -253,7 +256,9 @@ func setGS305EPPoE(state *State, form map[string]string) bool {
 		state.PoeConfig = map[int]PoeConfigSim{}
 	}
 	state.PoeConfig[port] = c
-	state.ApplyPoeAdmin(port, admin == "1")
+	if on := admin == "1"; on != state.Poe[port].Admin {
+		state.ApplyPoeAdmin(port, on)
+	}
 	return true
 }
 

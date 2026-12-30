@@ -1,5 +1,5 @@
 // types.go: the capability data model -- Support/OperationKind/Operation/
-// Capability plus the fixed 36-entry Operations table, ported field-for-
+// Capability plus the fixed Operations table, ported field-for-
 // field from capabilities.py lines 62-372. See package capabilities' doc
 // comment (doc.go) for the package overview.
 
@@ -103,6 +103,8 @@ var ReadOperations = []Operation{
 var WriteOperations = []Operation{
 	{Name: "set_port_enabled", Kind: OperationKindWrite, Summary: "Bring a port up or down"},
 	{Name: "set_poe", Kind: OperationKindWrite, Summary: "Enable or disable PoE on a port"},
+	// set_poe_config: the reasons in support_*.go say what each backend lacks.
+	{Name: "set_poe_config", Kind: OperationKindWrite, Summary: "Change a port's PoE priority, power mode, limit or detection type"},
 	{Name: "cycle_poe", Kind: OperationKindWrite, Summary: "Power-cycle a PoE port"},
 	{Name: "clear_poe_fault", Kind: OperationKindWrite, Summary: "Clear a latched PoE fault"},
 	// set_port_description: every backend serves this (Backends: nil, "any
@@ -219,7 +221,7 @@ func (c Capability) Supported() bool {
 // unconditionally; HTTP: a missing page, which already naturally resolves
 // to UNSUPPORTED via httpPathFor without needing this set).
 var poeOps = map[string]bool{
-	"get_poe": true, "set_poe": true, "cycle_poe": true, "clear_poe_fault": true,
+	"get_poe": true, "set_poe": true, "set_poe_config": true, "cycle_poe": true, "clear_poe_fault": true,
 }
 
 // noPSE returns the UNSUPPORTED verdict for a PoE op on a model with zero

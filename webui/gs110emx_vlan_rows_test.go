@@ -399,7 +399,7 @@ func TestVlanWriteWithoutASession(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := write(w); !errors.Is(err, model.ErrHTTP) || !strings.Contains(err.Error(), "nothing was sent") || strings.Contains(err.Error(), "not known") {
+		if err := write(w); !errors.Is(err, model.ErrHTTP) || !strings.Contains(err.Error(), "this request was not sent") || strings.Contains(err.Error(), "not known") {
 			t.Errorf("%s: %v", op, err)
 		}
 	}

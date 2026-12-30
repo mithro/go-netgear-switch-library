@@ -20,6 +20,11 @@ func snmpSupport(m *model.SwitchModel, op Operation) (Support, string) {
 	if poeOps[op.Name] && m.PoEPortCount == 0 {
 		return noPSE(m)
 	}
+	if op.Name == "set_poe_config" {
+		if reason := snmp.PoEConfigRefusal(m); reason != "" {
+			return SupportUnsupported, reason
+		}
+	}
 	if op.Name == "create_vlan" && !m.SNMPCanCreateVLAN {
 		// Reuse the writer's OWN refusal text (snmp.Writer.CreateVlan,
 		// snmp/writer_vlan.go's requireSNMPVLANCreation, pin b26eb1f /

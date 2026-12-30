@@ -107,6 +107,7 @@ func newRootCmd(cc *cmdContext) *cobra.Command {
 		root.AddCommand(newCmd(cc))
 	}
 	root.AddCommand(newPoeCmd(cc))
+	root.AddCommand(newSetPoEConfigCmd(cc))
 	root.AddCommand(newPortCmd(cc))
 	root.AddCommand(newDescribeCmd(cc))
 	root.AddCommand(newSpeedCmd(cc))
