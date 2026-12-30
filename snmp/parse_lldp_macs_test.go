@@ -3,6 +3,7 @@ package snmp
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -440,10 +441,12 @@ func TestParseLldpEverything(t *testing.T) {
 		RemoteCapabilities:  []string{"bridge", "wlan-access-point", "router", "station-only"},
 		// 0x28
 		RemoteCapabilitiesEnabled: []string{"bridge", "router"},
-		RemoteMgmtAddresses:       []string{"10.1.5.22", "fe80::1", "AB:CD"},
+		RemoteMgmtAddresses:       []string{"10.1.5.22", "fe80::1", "family 6: AB:CD"},
 	}, {
 		LocalPort:       50,
 		RemoteChassisID: model.Ptr("31:2F:30:2F:32"), // its kind is missing
+
+		RemoteMgmtAddresses: []string{}, // it has none
 	}}
 	if diff := cmp.Diff(want, n); diff != "" {
 		t.Errorf("-want +got:\n%s", diff)
@@ -457,13 +460,55 @@ func TestParseLldpRefuses(t *testing.T) {
 		"number as ID":     {{lldpRow(5, int64(5))}},
 		"capabilities":     {{lldpRow(9, "a"), lldpRow(11, int64(5))}},
 		"enabled":          {{lldpRow(9, "a"), lldpRow(12, int64(5))}},
-		"short index":      {nil, {addressRow("7.1")}},
-		"word in address":  {nil, {addressRow("7.1.4.10.1.5.x")}},
-		"address octet":    {nil, {addressRow("7.1.4.10.1.5.256")}},
-		"address too long": {nil, {addressRow("7.1.4.10.1.5.22.1")}},
+		"nobody's address": {nil, {NewIntRow(LldpRemManAddrTable+".1.3.75.49", 2)}},
 	} {
-		if _, err := ParseLldp(rows[0], rows[1]); !errors.Is(err, model.ErrSNMP) {
+		if _, err := ParseLldp(rows[0], rows[1]); !errors.Is(err, model.ErrSNMP) || strings.Contains(name, "nobody") && !strings.Contains(err.Error(), "lldpRemManAddrTable") {
 			t.Errorf("%s: %v, want an SNMP error", name, err)
+		}
+	}
+}
+
+// A row that cannot be read costs its own neighbour the addresses, and no other.
+func TestParseLldpUnreadableAddress(t *testing.T) {
+	other := Row{OID: lldpBase + ".9.75.50.8", Value: "other"}
+	none := Row{OID: lldpBase + ".9.75.51.9", Value: "none"}
+	for _, index := range []string{
+		"7", "7.1", "7.1.0", "7.6.0", "7.1.4", "7.1.4.10.1.5.x", "7.1.4.10.1.5.256", "7.1.4.10.1.5.22.1", "7.1.5.10.1.5.22.1", "7.2.4.10.1.5.22",
+	} {
+		for _, rows := range [][]Row{
+			{addressRow(index), addressRow("7.1.4.10.1.5.22")},
+			{addressRow("7.1.4.10.1.5.22"), addressRow(index)},
+		} {
+			rows = append(rows, NewIntRow(LldpRemManAddrTable+".1.3.75.50.8.1.4.10.1.5.23", 2))
+			n, err := ParseLldp([]Row{lldpRow(9, "a"), other, none}, rows)
+			if err != nil || len(n) != 3 {
+				t.Fatalf("%s: %v, %v", index, n, err)
+			}
+			if n[0].RemoteMgmtAddresses != nil || !slices.Equal(n[1].RemoteMgmtAddresses, []string{"10.1.5.23"}) || n[2].RemoteMgmtAddresses == nil {
+				t.Errorf("%s: %#v, %#v, %#v; want nil, 10.1.5.23 and an empty list", index,
+					n[0].RemoteMgmtAddresses, n[1].RemoteMgmtAddresses, n[2].RemoteMgmtAddresses)
+			}
+		}
+	}
+	n, err := ParseLldp([]Row{lldpRow(9, "a")}, nil)
+	if err != nil || n[0].RemoteMgmtAddresses != nil {
+		t.Errorf("without the table: %#v, %v, want nil", n, err)
+	}
+}
+
+// Two neighbours can have the same port and index at different times (the time mark).
+func TestParseLldpTimeMark(t *testing.T) {
+	n, err := ParseLldp([]Row{
+		NewStrRow(lldpBase+".9.75.49.7", "old"), NewStrRow(lldpBase+".9.76.49.7", "new"),
+	}, []Row{
+		NewIntRow(LldpRemManAddrTable+".1.3.75.49.7.1.4.10.1.5.22", 2), NewIntRow(LldpRemManAddrTable+".1.3.76.49.7.1.4.10.1.5.23", 2),
+	})
+	if err != nil || len(n) != 2 {
+		t.Fatalf("%v, %v, want two neighbours", n, err)
+	}
+	for i, want := range []struct{ name, address string }{{"old", "10.1.5.22"}, {"new", "10.1.5.23"}} {
+		if *n[i].RemoteSysName != want.name || !slices.Equal(n[i].RemoteMgmtAddresses, []string{want.address}) {
+			t.Errorf("neighbour %d is %q at %q, want %v", i, *n[i].RemoteSysName, n[i].RemoteMgmtAddresses, want)
 		}
 	}
 }

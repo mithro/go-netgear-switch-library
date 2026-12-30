@@ -734,14 +734,21 @@ The Plus switches have no list of neighbours.
   WLAN access point, router and station in the order of IEEE 802.1AB.
 - **Assumed over SNMP,** by the standard: the kinds (columns 4 and 6), the description,
   the capabilities and the table of management addresses. No walk with them is in the
-  repository. An address whose index does not fit the standard is an error.
+  repository. So a switch without the table of management addresses, or that refuses it,
+  gives null for them, and an address whose index does not fit the standard gives null for
+  that neighbour. Neither makes the whole read fail.
 - **The command line cuts names,** as in `sw-netgear-gsm ...`. That it cuts IDs the same
   way is assumed. The flag follows the dots, not the length, so a name that itself ends in
   `...` is taken for a cut one.
-- **Not told apart:** a neighbour with a line break in a text can add a row to the table of
-  the command line. The page of the GSM7252PS does not write a slash as an entity, as the
-  other models do, so a quote could add a row there. Whether a switch passes such texts on
-  is not known. SNMP keeps each text apart.
+- **Not told apart:** a neighbour with a line break in a text can add rows to the table of
+  the command line, on any port. Whether a switch passes such texts on is not known. SNMP
+  keeps each text apart.
+- **A quote on the web page:** the page of the GSM7252PS does not write a slash as an
+  entity, as the other models do, so a quote in a text could add cells or replace true
+  ones. A cell is called `1.<row>.<rows>`, and all captured pages with such cells have
+  every row and every cell exactly once (31, 2, 4 and 11 neighbours). Go refuses the page
+  otherwise, also those of ports, VLANs, users and syslog. So such a neighbour can make the
+  read over HTTP fail, or cut its own text short, but not change or invent another.
 - **Left out:** the vendors' additions (OUI) that the M4300-16X lists, power over MDI, VLANs
   and the time to live.
 

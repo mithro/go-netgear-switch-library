@@ -7,6 +7,7 @@ package snmp
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/mithro/go-netgear-switch-library/model"
@@ -140,13 +141,20 @@ func (r *Reader) GetPVIDs(ctx context.Context) ([]model.Pvid, error) {
 	return ParsePvids(cols[0], cols[1])
 }
 
-// GetLLDP reads the LLDP neighbours, sorted by local port. See [ParseLldp].
+// GetLLDP reads the LLDP neighbours, sorted by local port. See [ParseLldp]. Where the
+// switch has no table of management addresses, or refuses it, RemoteMgmtAddresses is nil
+// and the rest is given. Any other failure to read that table, such as no answer, is an
+// error.
 func (r *Reader) GetLLDP(ctx context.Context) ([]model.LLDPNeighbor, error) {
-	tables, err := walkAll(ctx, r.client, LldpRemTable, LldpRemManAddrTable)
+	neighbours, err := r.client.Walk(ctx, LldpRemTable)
 	if err != nil {
 		return nil, err
 	}
-	return ParseLldp(tables[0], tables[1])
+	addresses, err := r.client.Walk(ctx, LldpRemManAddrTable)
+	if err != nil && !errors.Is(err, errRefused) {
+		return nil, fmt.Errorf("the table of LLDP management addresses (lldpRemManAddrTable): %w", err)
+	}
+	return ParseLldp(neighbours, addresses)
 }
 
 // GetMACs reads the MAC address table, sorted by port. See [ParseMacs].

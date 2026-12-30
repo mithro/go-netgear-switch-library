@@ -807,6 +807,11 @@ type lldpKey struct {
 // text; without a kind it is given as its octets. A neighbour with neither an ID nor a
 // name or port description is left out. A malformed index or value gives an error
 // wrapping [model.ErrSNMP].
+//
+// RemoteMgmtAddresses is empty for a neighbour without a row in addresses. It is nil if
+// one of the neighbour's rows there cannot be read, and for all neighbours if addresses
+// is empty, since the switch may not have that table. A row there that does not even
+// say whose it is gives an error.
 func ParseLldp(rows, addresses []Row) ([]model.LLDPNeighbor, error) {
 	prefix := LldpRemTable + ".1."
 	grouped := make(map[lldpKey]map[int]Row)
@@ -839,6 +844,9 @@ func ParseLldp(rows, addresses []Row) ([]model.LLDPNeighbor, error) {
 	for _, key := range order {
 		cols := grouped[key]
 		n := model.LLDPNeighbor{RemoteMgmtAddresses: managed[key]}
+		if _, ok := managed[key]; !ok && len(managed) > 0 {
+			n.RemoteMgmtAddresses = []string{}
+		}
 		if n.RemoteChassisID, n.RemoteChassisIDKind, err = lldpID(cols, 4, 5, lldp.ChassisKind); err != nil {
 			return nil, err
 		}
@@ -911,46 +919,50 @@ func lldpCapabilities(cols map[int]Row, column int) ([]string, error) {
 }
 
 // lldpAddresses are the management addresses of each neighbour, in the order of the
-// walk. Each address has a row for every column.
+// walk, or nil if one of them cannot be read. Each address has a row for every column.
 func lldpAddresses(rows []Row) (map[lldpKey][]string, error) {
 	prefix := LldpRemManAddrTable + ".1."
 	out := make(map[lldpKey][]string)
+	unread := make(map[lldpKey]bool)
 	for _, row := range rows {
 		if !strings.HasPrefix(row.OID, prefix) {
 			continue
 		}
 		parts := strings.Split(row.OID[len(prefix):], ".")
-		if len(parts) < 6 {
-			return nil, errOID(row.OID, "malformed index of an LLDP management address")
-		}
-		numbers := make([]int, 0, len(parts)-4)
-		for _, part := range parts[4:] {
-			n, err := strconv.Atoi(part)
-			if err != nil {
-				return nil, errOID(row.OID, "malformed index of an LLDP management address")
-			}
-			numbers = append(numbers, n)
-		}
-		octets := make([]byte, 0, len(numbers))
-		for _, n := range numbers[2:] {
-			if n < 0 || n > 255 {
-				return nil, errOID(row.OID, "%d in an LLDP management address is not an octet", n)
-			}
-			octets = append(octets, byte(n))
-		}
-		if numbers[1] != len(octets) {
-			return nil, errOID(row.OID, "an LLDP management address of %d octets has %d", numbers[1], len(octets))
-		}
-		address, ok := lldp.Address(numbers[0], octets)
-		if !ok {
-			address = lldp.Hex(octets)
+		if len(parts) < 4 {
+			return nil, errOID(row.OID, "malformed index in the table of LLDP management addresses (lldpRemManAddrTable)")
 		}
 		key := lldpKey{parts[1], parts[2], parts[3]}
-		if !slices.Contains(out[key], address) {
+		address, ok := lldpAddress(parts[4:])
+		switch {
+		case !ok || unread[key]:
+			unread[key] = true
+			out[key] = nil
+		case !slices.Contains(out[key], address):
 			out[key] = append(out[key], address)
 		}
 	}
 	return out, nil
+}
+
+// lldpAddress reads an address from its index: its family, its length and its octets.
+func lldpAddress(index []string) (string, bool) {
+	numbers := make([]int, len(index))
+	for i, part := range index {
+		n, err := strconv.Atoi(part)
+		if err != nil || n < 0 || i > 0 && n > 255 {
+			return "", false
+		}
+		numbers[i] = n
+	}
+	if len(numbers) < 3 || numbers[1] != len(numbers)-2 {
+		return "", false
+	}
+	octets := make([]byte, 0, numbers[1])
+	for _, n := range numbers[2:] {
+		octets = append(octets, byte(n))
+	}
+	return lldp.Address(numbers[0], octets)
 }
 
 // ParseMacs builds the MAC address table from walks of [Dot1qTpFdbPort] and

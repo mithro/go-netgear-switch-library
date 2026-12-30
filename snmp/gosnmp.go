@@ -232,8 +232,13 @@ func (c *GoSNMPClient) WalkBulk(ctx context.Context, baseOID string, maxRepetiti
 			return nil, fmt.Errorf("WALK %s on %s: %w: %w", baseOID, c.target(), err, model.ErrSNMP)
 		}
 		if pkt.Error != gosnmp.NoError {
-			return nil, errSNMP("WALK %s on %s: agent returned error-status %s at varbind index %d",
+			err := errSNMP("WALK %s on %s: agent returned error-status %s at varbind index %d",
 				baseOID, c.target(), pkt.Error, pkt.ErrorIndex)
+			switch pkt.Error {
+			case gosnmp.NoSuchName, gosnmp.NoAccess, gosnmp.AuthorizationError:
+				err = refusedError{err}
+			}
+			return nil, err
 		}
 		if len(pkt.Variables) == 0 {
 			break

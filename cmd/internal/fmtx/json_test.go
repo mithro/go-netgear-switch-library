@@ -481,7 +481,12 @@ func TestToJSONEscapesInvisible(t *testing.T) {
 }
 
 func TestMessage(t *testing.T) {
-	if got, want := Message("a\x1b[2J\u202e\nok: b\r\n"), "a?[2J?\n  ok: b"; got != want {
-		t.Errorf("got %q, want %q", got, want)
+	for text, want := range map[string]string{
+		"a\x1b[2J\u202e\nok: b\r\n": "a?[2J?\n  ok: b",
+		"a\r\n\r\n\tb\rc\td":        "a\n\n      b?c    d",
+	} {
+		if got := Message(text); got != want {
+			t.Errorf("got %q, want %q", got, want)
+		}
 	}
 }

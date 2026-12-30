@@ -126,8 +126,8 @@ func TestHostileLLDPNeighbour(t *testing.T) {
 	})
 }
 
-// A neighbour can make up another one where the switch prints texts as they are.
-// Nothing tells the two apart, which the documentation of LLDPNeighbor says.
+// A neighbour can make up another one on the command line. Nothing tells the two apart,
+// which the documentation of LLDPNeighbor says.
 func TestForgedLLDPNeighbour(t *testing.T) {
 	eachLLDPBackend(t, []virtual.LldpSim{{
 		TimeMark: 1, LocalPort: 1, RemIdx: 1, Chassis: "\x02\x00\x00\x00\x00\x01", PortID: "\r\n1/0/3      9", PortIDSubtype: 7, SysName: "      forged",

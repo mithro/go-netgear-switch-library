@@ -74,3 +74,22 @@ func TestErrorsAreSafeToPrint(t *testing.T) {
 		}
 	}
 }
+
+func TestSuggestionForAnUnknownCommand(t *testing.T) {
+	_, _, stderr := runCLI([]string{"prts"}, "", nil)
+	want := "error: unknown command \"prts\" for \"gngsw\"\n\n  Did you mean this?\n      ports\n      port\n"
+	if stderr != want {
+		t.Errorf("got %q, want %q", stderr, want)
+	}
+}
+
+func TestWarningsAreSafeToPrint(t *testing.T) {
+	var stderr strings.Builder
+	cc := &cmdContext{app: &App{Stderr: &stderr}}
+	if err := cc.warnAboutCertificate([]string{"issued by \x1b[2J\nok: done"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if want := "warning: issued by ?[2J\n  ok: done\n"; stderr.String() != want {
+		t.Errorf("got %q, want %q", stderr.String(), want)
+	}
+}

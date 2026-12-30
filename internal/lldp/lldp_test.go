@@ -19,9 +19,10 @@ func TestID(t *testing.T) {
 		{PortKind(4), "\x01\x0a\x01\x05\x16", "10.1.5.22"},
 		{ChassisKind(5), "\x02\xfe\x80\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x01", "fe80::1"},
 		{ChassisKind(5), "\x02\x0a\x01\x05\x16", "02:0A:01:05:16"},
-		{ChassisKind(5), "\x06\x0a\x01\x05\x16", "06:0A:01:05:16"},
+		{ChassisKind(5), "\x06\x0a\x01\x05\x16", "family 6: 0A:01:05:16"},
 		{ChassisKind(9), "abc", "61:62:63"},
 		{ChassisKind(4), "", ""},
+		{ChassisKind(5), "\x06", "06"}, // a family without an address
 	} {
 		if got := ID(c.kind, []byte(c.octets)); got != c.want {
 			t.Errorf("ID(%q, %q) = %q, want %q", c.kind, c.octets, got, c.want)

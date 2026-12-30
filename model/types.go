@@ -256,10 +256,11 @@ type VLANInfo struct {
 // LLDPNeighbor is a device that announced itself over LLDP on one port. A nil
 // field was not announced or not reported.
 //
-// The neighbour chooses all of this, so do not trust it. On the command line, and on
-// the web page of the GSM7252PS, one that puts a line break or a quote in a text can
-// also make up further neighbours, on any port. They cannot be told from true ones.
-// SNMP does not have that fault.
+// The neighbour chooses all of this, so do not trust it. Over the command line, one
+// that puts a line break in a text can also make up further neighbours, on any port.
+// They cannot be told from true ones. On the web page of the GSM7252PS, a quote can cut
+// that text short, and one that adds or replaces a neighbour makes the read fail.
+// SNMP has neither fault.
 type LLDPNeighbor struct {
 	// LocalPort is the port of this switch the neighbour is on.
 	LocalPort int `json:"local_port"`
@@ -300,9 +301,12 @@ type LLDPNeighbor struct {
 	RemoteCapabilities []string `json:"remote_capabilities" nil:"null"`
 	// RemoteCapabilitiesEnabled is which of them are turned on.
 	RemoteCapabilitiesEnabled []string `json:"remote_capabilities_enabled" nil:"null"`
-	// RemoteMgmtAddresses are the addresses to manage the neighbour at. It is nil if
-	// none was announced or the backend does not tell. SNMP gives all of them, and the
-	// web pages of the FASTPATH models one.
+	// RemoteMgmtAddresses are the addresses to manage the neighbour at. It is empty for
+	// a neighbour that announced none, and nil if that is not known: the backend does
+	// not tell, or the switch gave an address that cannot be read. SNMP gives all of
+	// them, and nil for all neighbours if the switch lists no address at all. The web
+	// pages of the FASTPATH models give one. An address that is neither IPv4 nor IPv6
+	// comes with its IANA family number, as "family 6: XX:XX:XX".
 	RemoteMgmtAddresses []string `json:"remote_mgmt_addresses" nil:"null"`
 }
 

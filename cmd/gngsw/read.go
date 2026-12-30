@@ -174,7 +174,7 @@ func newPvidsCmd(cc *cmdContext) *cobra.Command {
 func newLLDPCmd(cc *cmdContext) *cobra.Command {
 	return &cobra.Command{
 		Use: "lldp", Short: "show LLDP neighbours", Args: cobra.NoArgs,
-		Long: "Show the LLDP neighbours.\n\nThe command line of a switch cuts long names and puts \"...\" there; SNMP and the web\npages give all of it. In JSON, remote_sys_name_cut is then true.\n\nJSON also has the kinds of the chassis and port ID, the neighbour's description of\nitself, its capabilities and its management addresses, or null where the switch does not\ntell. SNMP is the only backend with all of them.\n\nA neighbour chooses what it says, so do not trust it.",
+		Long: "Show the LLDP neighbours.\n\nThe command line of a switch cuts long names and puts \"...\" there; SNMP and the web\npages give all of it. In JSON, remote_sys_name_cut is then true.\n\nJSON also has the kinds of the chassis and port ID, the neighbour's description of\nitself, its capabilities and its management addresses, or null where the switch does not\ntell. SNMP is the only backend with all of them.\n\nA neighbour chooses what it says, so do not trust it. Over the command line of a switch,\none neighbour can invent others, on other ports too; SNMP does not have that fault.",
 		RunE: func(*cobra.Command, []string) error {
 			return runRead(cc, func(ctx context.Context, sw *netgearswitch.Switch) ([]netgearswitch.LLDPNeighbor, error) {
 				return sw.GetLLDP(ctx)

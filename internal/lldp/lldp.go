@@ -82,10 +82,18 @@ func Hex(octets []byte) string {
 	return strings.ReplaceAll(fmt.Sprintf("% X", octets), " ", ":")
 }
 
-// Address is the text of an IPv4 or IPv6 address, by its IANA address family number.
+// Address is the text of an address, by its IANA address family number. An address that
+// is not IPv4 or IPv6 comes with its family, as "family 6: XX:XX:XX". It reports false
+// for one that is empty or does not fit its family.
 func Address(family int, octets []byte) (string, bool) {
+	if len(octets) == 0 {
+		return "", false
+	}
+	if family != 1 && family != 2 {
+		return fmt.Sprintf("family %d: %s", family, Hex(octets)), true
+	}
 	address, ok := netip.AddrFromSlice(octets)
-	if !ok || family == 1 != address.Is4() || family == 2 != address.Is6() {
+	if !ok || address.Is4() != (family == 1) {
 		return "", false
 	}
 	return address.String(), true

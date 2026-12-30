@@ -248,11 +248,18 @@ Python main (`23af0e1`) still behaves the other way in each of these.
    `remote_sys_name_cut`, `remote_chassis_id_cut` and `remote_port_id_cut`, which are true
    if the command line cut the text. Go walks a second table over SNMP for the addresses.
 4. **A blank line or one of dashes does not end the table** on the command line, since a
-   neighbour can put one in its name. Python leaves out the neighbours after it.
+   neighbour can put one in its name. Python leaves out the neighbours after it. A line
+   that looks like the prompt, as from a neighbour called `x) #`, still ends the output in
+   both libraries.
 5. **`error:` and `--verbose` lines of `gngsw`** have a `?` for each control or invisible
-   character, and their further lines are indented. JSON has such characters as `\uXXXX`.
+   character, spaces for a tab, and their further lines are indented. JSON has such
+   characters as `\uXXXX`.
 6. **Go's fake** cuts long names on the command line as the captures show, and has the
    web page's hidden columns. Python's shows the whole name.
+7. **A web page of a managed switch with a cell twice, or with other rows than its cells
+   announce, is an error** (LLDP, ports, VLANs, users and syslog, except the M4300's own
+   format of ports and VLANs). Python takes the last of two cells, so that a quote in a
+   name on the GSM7252PS can hide, rename or invent neighbours.
 
 ## Slice 02 (SNMP read core + virtual substrate)
 

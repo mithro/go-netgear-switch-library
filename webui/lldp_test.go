@@ -96,3 +96,55 @@ func TestLLDPOtherKinds(t *testing.T) {
 		t.Errorf("got %v, %v, want Room-a", got, err)
 	}
 }
+
+// On the GSM7252PS a quote in a name may add cells. Each of these made a neighbour
+// vanish, changed one or added one.
+func TestLLDPForgedCells(t *testing.T) {
+	page := readFixture(t, "gsm7252ps_lldpRemoteInventory.html")
+	last := strings.LastIndex(page, "NAME=1.30.31.v_1_1_8 VALUE=\"")
+	if last < 0 {
+		t.Fatal("no last name in the capture")
+	}
+	for name, cells := range map[string]string{
+		"hidden and renamed": `NAME=1.0.31.v_1_1_1 VALUE="lag 1" NAME=1.1.31.v_1_1_8 VALUE="FAKE"`,
+		"same text":          `NAME=1.0.31.v_1_1_1 VALUE="1/0/1"`,
+		"one more row":       `NAME=1.31.31.v_1_1_1 VALUE="1/0/9"`,
+		"other total":        `NAME=1.31.32.v_1_1_1 VALUE="1/0/9"`,
+		"existing row":       `NAME=1.5.32.v_1_1_1 VALUE="1/0/9"`,
+		"other unit":         `NAME=2.0.31.v_1_1_1 VALUE="1/0/9"`,
+		"longer name":        `NAME=1.0.0.31.v_1_1_1 VALUE="1/0/9"`,
+	} {
+		forged := page[:last] + strings.Replace(page[last:], `VALUE="`, `VALUE="x" `+cells+` y="`, 1)
+		if got, err := webui.ParseXELLDP(forged); !errors.Is(err, model.ErrHTTPUnexpectedPage) {
+			t.Errorf("%s: %d neighbours and %v, want an unexpected page", name, len(got), err)
+		}
+	}
+	missing := strings.ReplaceAll(page, "NAME=1.4.31.v_", "NAME=1.4.31.w_")
+	if _, err := webui.ParseXELLDP(missing); !errors.Is(err, model.ErrHTTPUnexpectedPage) {
+		t.Errorf("a row is missing: %v, want an unexpected page", err)
+	}
+	if _, err := webui.ParseXELLDP(strings.Replace(page, "NAME=1.4.31.v_1_1_1 ", "NAME=x ", 1)); !errors.Is(err, model.ErrHTTPUnexpectedPage) {
+		t.Errorf("a row has no port: %v, want an unexpected page", err)
+	}
+}
+
+// The other pages with cells of that kind that show texts are checked the same way.
+func TestForgedCellsOnOtherPages(t *testing.T) {
+	for fixture, parse := range map[string]func(string) error{
+		"gsm7228ps_portsConfiguration.html":   func(s string) error { _, err := webui.ParseXEPortStatus(s); return err },
+		"gsm7252ps_vlanStatus.html":           func(s string) error { _, err := webui.ParseXEVlans(s); return err },
+		"gsm7228ps_vlanStatus.html":           func(s string) error { _, err := webui.ParseS3300Vlans(s); return err },
+		"gsm7252ps_user_management.html":      func(s string) error { _, err := webui.ParseXUIUsers(s); return err },
+		"gsm7252ps_syslog_configuration.html": func(s string) error { _, err := webui.ParseXUISyslog(s); return err },
+	} {
+		page := readFixture(t, fixture)
+		if err := parse(page); err != nil {
+			t.Errorf("%s: %v", fixture, err)
+		}
+		first := strings.Index(page, "NAME=1.0.")
+		cell := page[first : first+strings.Index(page[first:], " ")]
+		if err := parse(page + cell + ` VALUE="1"`); !errors.Is(err, model.ErrHTTPUnexpectedPage) {
+			t.Errorf("%s with %s twice: %v, want an unexpected page", fixture, cell, err)
+		}
+	}
+}

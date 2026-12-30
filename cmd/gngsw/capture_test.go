@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -233,5 +234,23 @@ func TestCaptureCmd_SwitchResolutionFails_ExitsError(t *testing.T) {
 	}
 	if !strings.Contains(errOut, "boom: no such switch") {
 		t.Errorf("stderr = %q, want it to contain the resolution error", errOut)
+	}
+}
+
+// The note about a failed walk quotes the program that failed.
+func TestCaptureNotesAreSafeToPrint(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("needs a shell script")
+	}
+	dir := t.TempDir()
+	script := "#!/bin/sh\nprintf 'bad\\033[2J\\nok: done' >&2\nexit 1\n"
+	if err := os.WriteFile(filepath.Join(dir, "snmpbulkwalk"), []byte(script), 0o700); err != nil { //nolint:gosec // the test runs it
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	vsw := startVirtualSwitch(t, "gsm7252ps")
+	code, _, stderr := runCLI([]string{"capture", filepath.Join(dir, "capture.json")}, "", snmpSwitchFactory(snmpSwitch(t, vsw, "gsm7252ps")))
+	if code != safety.ExitOK || !strings.Contains(stderr, "note: ") || !strings.Contains(stderr, "bad?[2J\n  ok: done") {
+		t.Errorf("exit %d, %q", code, stderr)
 	}
 }
