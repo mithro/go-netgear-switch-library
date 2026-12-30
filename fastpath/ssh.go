@@ -402,7 +402,8 @@ func (t *sshTransport) Close() error {
 	return errors.Join(sessErr, clientErr)
 }
 
-// String hides the password from fmt.
+// String hides the password from fmt, which does not call it for a value in an
+// unexported field of another struct.
 func (c SSHConfig) String() string { return fmt.Sprintf("%+v", c.shown()) }
 
 // GoString hides the password from fmt.

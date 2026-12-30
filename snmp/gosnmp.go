@@ -73,10 +73,10 @@ type GoSNMPClient struct {
 }
 
 // String does not show the community.
-func (c *GoSNMPClient) String() string { return "snmp.GoSNMPClient" }
+func (c GoSNMPClient) String() string { return "snmp.GoSNMPClient" }
 
 // GoString is String.
-func (c *GoSNMPClient) GoString() string { return c.String() }
+func (c GoSNMPClient) GoString() string { return c.String() }
 
 // ClientOption configures a [GoSNMPClient] in [NewGoSNMPClient].
 type ClientOption func(*GoSNMPClient)

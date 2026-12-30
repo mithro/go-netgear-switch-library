@@ -57,8 +57,8 @@ func runWrite(ctx context.Context, env EnvFunc, sel selectorFields, backendName 
 
 // runCertificateUpload is runWrite's twin for upload_certificate/
 // upload_certificate_scp, which never parse or forward a backend at all. The result
-// also has the warnings about certPEM, if any.
-func runCertificateUpload(ctx context.Context, env EnvFunc, sel selectorFields, opName, certPEM string, action func(ctx context.Context, sw *netgearswitch.Switch) error) (*mcp.CallToolResult, any, error) {
+// also has the warnings of check, if any.
+func runCertificateUpload(ctx context.Context, env EnvFunc, sel selectorFields, opName string, check func(sw *netgearswitch.Switch) ([]string, error), action func(ctx context.Context, sw *netgearswitch.Switch) error) (*mcp.CallToolResult, any, error) {
 	ctx, end, err := beginWrite(ctx, opName)
 	if err != nil {
 		return nil, nil, err
@@ -75,7 +75,7 @@ func runCertificateUpload(ctx context.Context, env EnvFunc, sel selectorFields, 
 		opErr = safety.CancelledWrite(opErr)
 	}
 	result := writeResult(opName, opErr)
-	if warnings, err := netgearswitch.CheckCertificate(certPEM, sw.Host()); err == nil && len(warnings) > 0 {
+	if warnings, err := check(sw); err == nil && len(warnings) > 0 {
 		result["warnings"] = warnings
 	}
 	return jsonResult(result)
@@ -686,7 +686,7 @@ func registerSetMgmtIP(s *mcp.Server, env EnvFunc) {
 // --- upload_certificate / upload_certificate_scp -------------------------
 
 type uploadCertificateIn struct {
-	CertPEM string `json:"cert_pem" jsonschema:"PEM certificate text"`
+	CertPEM string `json:"cert_pem" jsonschema:"PEM certificate text, the switch's own first and then its chain; chain certificates that are only in key_pem are not sent"`
 	KeyPEM  string `json:"key_pem" jsonschema:"PEM private-key text"`
 	Force   bool   `json:"force,omitempty" jsonschema:"override protected-port and other force-gates"`
 	selectorFields
@@ -706,7 +706,9 @@ func registerUploadCertificate(s *mcp.Server, env EnvFunc) {
 			"takes NO 'backend' parameter: this op is the web UI's certificate upload specifically, and " +
 			"upload_certificate_scp is the separate CLI/SCP mechanism.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in uploadCertificateIn) (*mcp.CallToolResult, any, error) {
-		return runCertificateUpload(ctx, env, in.selectorFields, "upload_certificate", in.CertPEM, func(ctx context.Context, sw *netgearswitch.Switch) error {
+		return runCertificateUpload(ctx, env, in.selectorFields, "upload_certificate", func(sw *netgearswitch.Switch) ([]string, error) {
+			return sw.CheckCertificateAndKey(in.CertPEM, in.KeyPEM)
+		}, func(ctx context.Context, sw *netgearswitch.Switch) error {
 			return sw.UploadCertificate(ctx, in.CertPEM, in.KeyPEM, in.Force)
 		})
 	})
@@ -734,7 +736,9 @@ func registerUploadCertificateSCP(s *mcp.Server, env EnvFunc) {
 			"the new one or could not be read. Pass any 'warnings' on to the user. " +
 			"Takes NO 'backend' parameter: this IS the CLI/SCP mechanism, the sibling of the web UI's upload_certificate.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in uploadCertificateSCPIn) (*mcp.CallToolResult, any, error) {
-		return runCertificateUpload(ctx, env, in.selectorFields, "upload_certificate_scp", in.CertPEM, func(ctx context.Context, sw *netgearswitch.Switch) error {
+		return runCertificateUpload(ctx, env, in.selectorFields, "upload_certificate_scp", func(sw *netgearswitch.Switch) ([]string, error) {
+			return netgearswitch.CheckCertificate(in.CertPEM, sw.Host())
+		}, func(ctx context.Context, sw *netgearswitch.Switch) error {
 			return sw.UploadCertificateSCP(ctx, netgearswitch.SCPCertificate{
 				Source: in.SCPSource, Password: in.SCPPassword, RemoteDir: in.RemoteDir, Chain: in.Chain, CertPEM: in.CertPEM,
 			}, in.Force)
