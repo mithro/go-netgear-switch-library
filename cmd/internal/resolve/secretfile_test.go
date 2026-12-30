@@ -8,6 +8,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/mithro/go-netgear-switch-library/model"
 )
@@ -134,23 +135,54 @@ func TestReadSecretFileOnStandardInput(t *testing.T) {
 	}
 }
 
-// The null device is a character device, as a terminal is, and never waits.
+// /dev/zero stands for a terminal: a character device that is not the null device.
 func TestReadSecretFileAtATerminal(t *testing.T) {
 	if runtime.GOOS == "windows" {
-		t.Skip("NUL is no character device there")
+		t.Skip("a test has no console there")
 	}
+	for device, asked := range map[string]bool{"/dev/zero": true, os.DevNull: false} {
+		f, err := os.Open(device) //nolint:gosec // one of the two
+		if err != nil {
+			t.Fatal(err)
+		}
+		var notices []string
+		files := SecretFiles{Stdin: bufio.NewReader(strings.NewReader("")), StdinFile: f, Notice: func(text string) { notices = append(notices, text) }}
+		if _, _, err := files.Read("--x-file", "-"); err == nil {
+			t.Error("nothing was typed, and there is no error")
+		}
+		_ = f.Close()
+		if !asked && len(notices) != 0 || asked && (len(notices) != 1 || !strings.Contains(notices[0], "--x-file") || !strings.Contains(notices[0], "SHOWN")) {
+			t.Errorf("%s: notices %q, want one that says what is typed is shown: %v", device, notices, asked)
+		}
+	}
+}
+
+// The null device is nothing to type into, on any system.
+func TestNullDeviceIsNoTerminal(t *testing.T) {
 	f, err := os.Open(os.DevNull)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer func() { _ = f.Close() }()
-	var notices []string
-	files := SecretFiles{Stdin: bufio.NewReader(f), StdinFile: f, Notice: func(text string) { notices = append(notices, text) }}
-	if _, _, err := files.Read("--x-file", "-"); err == nil {
-		t.Error("nothing was typed, and there is no error")
+	if isTerminal(f) {
+		t.Error("it is taken for a terminal")
 	}
-	if len(notices) != 1 || !strings.Contains(notices[0], "--x-file") || !strings.Contains(notices[0], "SHOWN") {
-		t.Errorf("notices %q, want one that says what is typed is shown", notices)
+}
+
+// readInTime is files.Read, which would wait for ever if the notice did not come.
+func readInTime(t *testing.T, files SecretFiles, flag, path string) (secret, warning string, err error) {
+	t.Helper()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		secret, warning, err = files.Read(flag, path)
+	}()
+	select {
+	case <-done:
+		return secret, warning, err
+	case <-time.After(30 * time.Second):
+		t.Fatal("it still waits, and said nothing")
+		return "", "", nil
 	}
 }
 
@@ -167,7 +199,7 @@ func TestReadSecretFileWaitsForStandardInput(t *testing.T) {
 		_, _ = w.WriteString("hunter2\n")
 		_ = w.Close()
 	}}
-	got, warning, err := files.Read("--x-file", "-")
+	got, warning, err := readInTime(t, files, "--x-file", "-")
 	if err != nil || got != "hunter2" || warning != "" || len(notices) != 1 || !strings.Contains(notices[0], "standard input, for --x-file") {
 		t.Errorf("%q, %q, %v, notices %q", got, warning, err, notices)
 	}
