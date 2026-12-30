@@ -362,6 +362,9 @@ func (t *sshTransport) Read(p []byte) (int, error) {
 	}
 	n, err := t.stdout.Read(p)
 	if errors.Is(err, io.EOF) && !t.closed.Load() {
+		if failed := t.hostKey.instead(nil); failed != nil {
+			return n, failed // remembered before x/crypto closed the connection
+		}
 		if cause := t.conn.lost(); cause != nil {
 			return n, cause
 		}

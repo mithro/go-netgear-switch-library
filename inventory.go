@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/BurntSushi/toml"
+	"github.com/mithro/go-netgear-switch-library/internal/pin"
 	"github.com/mithro/go-netgear-switch-library/model"
 )
 
@@ -207,11 +208,22 @@ func checkPinPlaces(path toml.Key, value any) error {
 				return err
 			}
 		}
+	case string:
+		// A pin can have any name, such as tls.pin, so its value counts too. The name says
+		// if it is a secret, which can be 64 hexadecimal digits as well.
+		home := len(path) == 4 && path[0] == "switches" && (path[2] == "ssh" || path[2] == "https") // checked above
+		if !home && !holdsSecret.MatchString(strings.ToLower(path[len(path)-1])) && pin.Looks(value) {
+			return pinError(path, "%s holds a fingerprint, which would be ignored, and a pin there protects nothing. A pin is ssh.%s or https.%s of a switch",
+				path, hostKeyField, certificateField)
+		}
 	}
 	return nil
 }
 
-var looksLikePin = regexp.MustCompile(`hostkey|certificate|fingerprint|sha\d`)
+var (
+	looksLikePin = regexp.MustCompile(`hostkey|certificate|fingerprint|sha256`)
+	holdsSecret  = regexp.MustCompile(`passw|secret|token|communit|psk`)
+)
 
 // checkPinPlace is checkPinPlaces for one key. The places above it were checked before.
 func checkPinPlace(path toml.Key, value any) error {
