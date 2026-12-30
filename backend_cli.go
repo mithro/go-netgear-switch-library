@@ -228,6 +228,10 @@ func (s *Switch) cliSession(kind cliTransportKind) (fastpath.Session, error) {
 // on the command that failed. So a write first checks an old session with the
 // command that ended its login, and replaces it before sending anything.
 //
+// A session that gave a wrong answer ([fastpath.ErrCliWrongAnswer]) may be one
+// answer behind, so it is closed and the next operation gets a new one. The one that
+// failed is not repeated.
+//
 // The queue outlasts Close, so an operation on the next session waits for one
 // that Close cut short. That one never gets another session: nothing could
 // close it.
@@ -261,8 +265,15 @@ func (s *Switch) runCLI(ctx context.Context, backend model.Backend, write bool, 
 		// Only a dead session matters here, and Run has dropped it.
 		_, _ = session.Run(ctx, spec.PagingOffCmd)
 	}
-	session.begin()
-	err := op()
+	run := func() error {
+		session.begin()
+		err := op()
+		if errors.Is(err, fastpath.ErrCliWrongAnswer) {
+			_ = session.Close()
+		}
+		return err
+	}
+	err := run()
 	sent, replaceable, lost := session.outcome()
 	switch {
 	case err == nil:
@@ -276,8 +287,7 @@ func (s *Switch) runCLI(ctx context.Context, backend model.Backend, write bool, 
 	case write:
 		return fmt.Errorf("the command-line session failed during this write, so the switch may have done all, part or none of it; read the setting back before trying again: %w", err)
 	case replaceable:
-		session.begin()
-		return op()
+		return run()
 	}
 	return err
 }
@@ -609,6 +619,9 @@ func (s *Switch) UploadCertificateSCP(ctx context.Context, scpSource, scpPasswor
 		// The session may be what failed, and begin lets a new one replace it.
 		// Turning HTTPS on twice does no harm.
 		if own := s.ownCLISession(kind.backend()); own != nil {
+			if errors.Is(err, fastpath.ErrCliWrongAnswer) {
+				_ = own.Close()
+			}
 			own.begin()
 		}
 		cause := fmt.Errorf("%w (the first attempt to turn HTTPS on failed: %w)", off.Cause, off.Restore)

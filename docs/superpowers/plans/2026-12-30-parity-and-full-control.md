@@ -21,13 +21,15 @@ Baseline: Go `ce90e06`, Python `8128311`.
 - [x] What Python main had gained since (`d4e885d`): VLAN create and delete on the
       GSM7252PS over HTTP (#41), matching NSDP replies to requests (#46), and
       careful reboots and console logins (#18, #38)
+- [ ] VLAN: create and delete on the GS110EMX over HTTP. Python has it (`23af0e1`,
+      #42), switched off until it has been run on a real switch. It is the one thing
+      in Python main that Go lacks
 
 ## 2. Close the gaps both libraries share
 
 Each needs a captured page, command or OID before it is written, and lands in
 both libraries. The support table is the list of what is missing.
 
-- [ ] VLAN: create and delete on GS110EMX over HTTP
 - [ ] Port: speed over SNMP, description over HTTP, event log over CLI and HTTP
 - [x] PoE, reading: configured mode, priority, limits and class (Python #39), and
       the power budget (Python #44)

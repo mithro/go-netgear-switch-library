@@ -910,8 +910,8 @@ func TestDeleteVlan_PVIDOfAProtectedPort(t *testing.T) {
 			t.Errorf("%s: %v, want %v", name, err, c.want)
 		}
 		why := map[string]string{
-			"PVIDs broken": "cannot tell whether a protected port has VLAN 20 as its PVID, so nothing was changed; pass force=true",
-			"VLANs broken": "cannot tell whether a protected port is in VLAN 20, so nothing was changed; pass force=true",
+			"PVIDs broken": "cannot tell whether a protected port has VLAN 20 as its PVID, so nothing was changed; pass force=true to delete it anyway: broken",
+			"VLANs broken": "cannot tell whether a protected port is in VLAN 20, so nothing was changed: broken",
 		}[name]
 		if err != nil && !strings.Contains(err.Error(), why) {
 			t.Errorf("%s: %v, want %q", name, err, why)

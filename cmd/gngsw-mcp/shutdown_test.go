@@ -280,15 +280,17 @@ func TestTimeLeftForAWrite(t *testing.T) {
 		signal                bool
 		hungUp, brief, finish time.Duration
 		cancelled             bool
+		gone                  time.Duration // since the client hung up
 	}{
-		{"cycle_poe", true, long, short, long, true},
-		{"clear_poe_fault", true, long, short, long, true},
-		{"upload_certificate_scp", true, long, short, long, true},
-		{"create_vlan", true, long, short, long, false},
-		{"create_vlan", true, long, 0, short, true},
-		{"cycle_poe", false, long, short, short, false},
-		{"create_vlan", false, long, short, short, false},
-		{"create_vlan", false, short, long, long, true},
+		{"cycle_poe", true, long, short, long, true, 2 * long},
+		{"clear_poe_fault", true, long, short, long, true, 0},
+		{"upload_certificate_scp", true, long, short, long, true, 0},
+		{"create_vlan", true, long, short, long, false, 2 * long},
+		{"create_vlan", true, long, 0, short, true, 0},
+		{"cycle_poe", false, long, short, short, false, 0},
+		{"create_vlan", false, long, short, short, false, 0},
+		{"create_vlan", false, short, long, long, true, 0},
+		{"create_vlan", false, long, long, long, true, 2 * long},
 	} {
 		writes := newWriteTracker()
 		writes.hungUp, writes.brief, writes.finish = c.hungUp, c.brief, c.finish
@@ -298,13 +300,12 @@ func TestTimeLeftForAWrite(t *testing.T) {
 			t.Fatal(err)
 		}
 		gone()
-		ctx, goneSince := context.Background(), time.Now()
+		ctx := context.Background()
 		if c.signal {
-			// Even if the client has been gone for long.
-			ctx, goneSince = stoppedContext(), time.Time{}
+			ctx = stoppedContext()
 		}
 		drained := make(chan error, 1)
-		go func() { drained <- writes.drain(ctx, io.Discard, goneSince) }()
+		go func() { drained <- writes.drain(ctx, io.Discard, time.Now().Add(-c.gone)) }()
 		select {
 		case <-writeCtx.Done():
 			if !c.cancelled {

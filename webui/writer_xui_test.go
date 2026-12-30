@@ -668,6 +668,26 @@ func TestFastpathSetVlanMembershipReselectsWhenAnotherVLANShown(t *testing.T) {
 	}
 }
 
+// After the select the page may hold another VLAN's port list. Without a number that
+// cannot be told, and applying it would give VLAN 1 those members.
+func TestFastpathSetVlanMembershipRefusesAPageThatNamesNoVLAN(t *testing.T) {
+	sess := newMultiVlanFastpathFakeSession(t, "/switching/dot1q/vlan_port_cfg.html", "/switching/dot1q/vlan_port_cfg_rw.html", map[int]string{
+		141: "gsm7252ps_vlanPortCfg_vlan141.html",
+	})
+	nameless := regexp.MustCompile(`(?i)\s+selected\b`).ReplaceAllString(sess.pages[141], "")
+	if page, err := webui.ParseFastpathMembership(nameless); err != nil || page.VlanID != nil {
+		t.Fatalf("the page names VLAN %v (%v), want none", page.VlanID, err)
+	}
+	sess.pages[141] = nameless
+	err := mustNewWriter(t, sess, "gsm7252ps").SetVlanMembership(context.Background(), 1, 1, model.VlanUntagged, false)
+	if !errors.Is(err, model.ErrHTTPUnexpectedPage) || !strings.Contains(err.Error(), "does not say which VLAN") {
+		t.Errorf("error = %v, want model.ErrHTTPUnexpectedPage", err)
+	}
+	if len(sess.posts) != 1 || sess.posts[0].data["submt"] != "0" {
+		t.Errorf("sent %v, want only the select", sess.posts)
+	}
+}
+
 func TestFastpathSetVlanMembershipRefusesWrongVLANAfterReselect(t *testing.T) {
 	getPath := "/switching/dot1q/vlan_port_cfg.html"
 	postPath := "/switching/dot1q/vlan_port_cfg_rw.html"

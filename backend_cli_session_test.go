@@ -641,3 +641,125 @@ func TestDeleteVlan_AnotherVLANsPageIsNotTrusted(t *testing.T) {
 		}
 	}
 }
+
+// laggingSession gives each command from the first one matching start on the answer
+// to the command before it, as a shell that is one answer behind.
+type laggingSession struct {
+	fastpath.Session
+	start   string
+	lagging bool
+	last    string
+	sent    []string
+	closed  bool
+}
+
+func (l *laggingSession) Run(ctx context.Context, command string) (string, error) {
+	l.sent = append(l.sent, command)
+	out, err := l.Session.Run(ctx, command)
+	l.lagging = l.lagging || strings.HasPrefix(command, l.start)
+	if l.lagging {
+		out, l.last = l.last, out
+	}
+	return out, err
+}
+
+func (l *laggingSession) Close() error {
+	l.closed = true
+	return nil
+}
+
+// switchWithLaggingSession returns a Switch whose first session starts to lag at start.
+func switchWithLaggingSession(t *testing.T, start string) (*Switch, *[]*laggingSession) {
+	t.Helper()
+	vsw, err := virtual.NewVirtualSwitch("gsm7252ps")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sw := newCLISwitch(t, "gsm7252ps", WithBackend(model.BackendSSH))
+	opened := &[]*laggingSession{}
+	sw.openCLISession = func(context.Context, *Switch, cliTransportKind) (fastpath.Session, error) {
+		face, err := vsw.CliSession()
+		if err != nil {
+			return nil, err
+		}
+		if len(*opened) > 0 {
+			start = "never"
+		}
+		*opened = append(*opened, &laggingSession{Session: face, start: start})
+		return (*opened)[len(*opened)-1], nil
+	}
+	return sw, opened
+}
+
+func TestLaggingCLISession_IsNotUsedAgain(t *testing.T) {
+	ctx := context.Background()
+	sw, opened := switchWithLaggingSession(t, "show vlan")
+	if _, err := sw.GetVLANs(ctx); !errors.Is(err, ErrCliWrongAnswer) {
+		t.Fatalf("GetVLANs on a lagging session = %v, want ErrCliWrongAnswer", err)
+	}
+	if len(*opened) != 1 || !(*opened)[0].closed {
+		t.Errorf("%d sessions, first closed: %v; want one, closed", len(*opened), (*opened)[0].closed)
+	}
+	if vlans, err := sw.GetVLANs(ctx); err != nil || len(vlans) == 0 {
+		t.Errorf("the next GetVLANs = %d VLANs, %v", len(vlans), err)
+	}
+	if pvids, err := sw.GetPVIDs(ctx); err != nil || len(pvids) == 0 {
+		t.Errorf("GetPVIDs = %d entries, %v", len(pvids), err)
+	}
+	if len(*opened) != 2 {
+		t.Errorf("%d sessions opened, want 2", len(*opened))
+	}
+}
+
+func TestLaggingCLISession_WriteIsNeverRepeated(t *testing.T) {
+	ctx := context.Background()
+	for name, tt := range map[string]struct {
+		start string
+		sent  int
+	}{
+		"before the write": {"show port description", 0},
+		"at the read-back": {"exit", 1}, // the lag shows no output for a while
+	} {
+		sw, opened := switchWithLaggingSession(t, tt.start)
+		err := sw.SetPortDescription(ctx, 2, "text", Write{})
+		if !errors.Is(err, ErrCliWrongAnswer) || strings.Contains(err.Error(), "was sent") != (tt.sent > 0) {
+			t.Errorf("%s: %v", name, err)
+		}
+		sent := 0
+		for _, s := range *opened {
+			for _, c := range s.sent {
+				if strings.HasPrefix(c, "description ") {
+					sent++
+				}
+			}
+		}
+		if sent != tt.sent || len(*opened) != 1 || !(*opened)[0].closed {
+			t.Errorf("%s: sent %d times over %d sessions, closed: %v; want %d over one, closed", name, sent, len(*opened), (*opened)[0].closed, tt.sent)
+		}
+		if err := sw.SetPortDescription(ctx, 2, "again", Write{}); err != nil {
+			t.Errorf("%s: the next write = %v", name, err)
+		}
+	}
+}
+
+// A session of the caller's cannot be replaced, and is not closed.
+func TestLaggingCLISession_InjectedStays(t *testing.T) {
+	vsw, err := virtual.NewVirtualSwitch("gsm7252ps")
+	if err != nil {
+		t.Fatal(err)
+	}
+	face, err := vsw.CliSession()
+	if err != nil {
+		t.Fatal(err)
+	}
+	session := &laggingSession{Session: face, start: "show"}
+	sw := newCLISwitch(t, "gsm7252ps", WithBackend(model.BackendSSH), WithCLIClient(session))
+	for range 2 {
+		if _, err := sw.GetVLANs(context.Background()); !errors.Is(err, ErrCliWrongAnswer) {
+			t.Errorf("GetVLANs = %v, want ErrCliWrongAnswer", err)
+		}
+	}
+	if session.closed {
+		t.Error("the caller's session was closed")
+	}
+}

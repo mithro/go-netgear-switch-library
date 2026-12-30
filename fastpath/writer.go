@@ -166,6 +166,23 @@ func errCliCommand(format string, a ...any) error {
 	return fmt.Errorf("%w: %s", ErrCliCommandRejected, fmt.Sprintf(format, a...))
 }
 
+// errAnswer is the error of a "show" command that was answered with text, which is
+// not what it prints: a refusal, or else [ErrCliWrongAnswer].
+func errAnswer(text, format string, a ...any) error {
+	err := ErrCliWrongAnswer
+	if rejectionRE.MatchString(text) {
+		err = ErrCliCommandRejected
+	}
+	return fmt.Errorf("%w: %s", err, fmt.Sprintf(format, a...))
+}
+
+// errNotReadBack is the error of a write that was sent, when reading the setting
+// back failed with err. Without it an [ErrCliCommandRejected] from that read would
+// look like a write that was refused.
+func errNotReadBack(what string, err error) error {
+	return fmt.Errorf("the change to %s was sent, but could not be read back: %w", what, err)
+}
+
 // guard is the single protected-port gate several write ops call: it
 // refuses port when port is protected and force is false, mirroring Python
 // CliWriter._guard (cli_write.py:235-239, dossier §6.1). It also refuses a port
@@ -224,7 +241,7 @@ func (w *Writer) guardTrunk(ctx context.Context, port int, tagged []int) error {
 	}
 	what := fmt.Sprintf("port %d is tagged in VLANs %s and may be a trunk; this library cannot tell on this model", port, formatIntList(tagged))
 	if w.spec.FilteringShowsTrunk {
-		text, err := w.reader.show(ctx, w.spec.PvidCmd, hasTable)
+		text, err := w.reader.show(ctx, w.spec.PvidCmd, isPVIDTable)
 		var filters bool
 		if err == nil {
 			filters, err = parseIngressFiltering(text, w.spec.Iface(port))
@@ -363,7 +380,7 @@ func (w *Writer) CreateVLAN(ctx context.Context, vlan int, name string) error {
 	}
 	after, err := w.vlan(ctx, vlan)
 	if err != nil {
-		return fmt.Errorf("the change to VLAN %d was sent, but could not be read back: %w", vlan, err)
+		return errNotReadBack(fmt.Sprintf("VLAN %d", vlan), err)
 	}
 	if after == nil || derefOrEmpty(after.Name) != name {
 		return &model.WriteVerificationError{
@@ -416,7 +433,7 @@ func (w *Writer) DeleteVLAN(ctx context.Context, vlan int, force bool) error {
 	}
 	after, err := w.vlan(ctx, vlan)
 	if err != nil {
-		return fmt.Errorf("the change to VLAN %d was sent, but could not be read back: %w", vlan, err)
+		return errNotReadBack(fmt.Sprintf("VLAN %d", vlan), err)
 	}
 	if after != nil {
 		return &model.WriteVerificationError{
@@ -496,7 +513,7 @@ func (w *Writer) SetVLANMembership(ctx context.Context, vlan, port int, mode mod
 	}
 	after, err := w.vlan(ctx, vlan)
 	if err != nil {
-		return fmt.Errorf("the change to VLAN %d was sent, but could not be read back: %w", vlan, err)
+		return errNotReadBack(fmt.Sprintf("VLAN %d", vlan), err)
 	}
 	if after == nil {
 		return &model.WriteVerificationError{
@@ -562,7 +579,7 @@ func (w *Writer) SetPVID(ctx context.Context, port, vlan int, force bool) error 
 	}
 	after, err := w.reader.GetPVIDs(ctx)
 	if err != nil {
-		return err
+		return errNotReadBack(fmt.Sprintf("the PVID of port %d", port), err)
 	}
 	afterVal := pvidFor(after, port)
 	if afterVal == nil || *afterVal != vlan {
@@ -638,7 +655,7 @@ func (w *Writer) SetPortDescription(ctx context.Context, port int, description s
 	}
 	after, err := w.described(ctx, port)
 	if err != nil {
-		return err
+		return errNotReadBack(fmt.Sprintf("the description of port %d", port), err)
 	}
 	var want *string
 	if description != "" {
@@ -716,7 +733,7 @@ func (w *Writer) SetPortSpeed(ctx context.Context, port int, speed model.PortSpe
 	}
 	after, err := w.speedConfig(ctx, port)
 	if err != nil {
-		return err
+		return errNotReadBack(fmt.Sprintf("the speed of port %d", port), err)
 	}
 	if after == nil || !after.Equal(speed) {
 		got := "an unreadable Physical Mode"
@@ -766,7 +783,7 @@ func (w *Writer) SetFlowControl(ctx context.Context, port int, enabled bool, for
 	}
 	after, err := w.flowControl(ctx, port)
 	if err != nil {
-		return err
+		return errNotReadBack(fmt.Sprintf("the flow control of port %d", port), err)
 	}
 	if after == nil || *after != enabled {
 		return &model.WriteVerificationError{
@@ -878,7 +895,7 @@ func (w *Writer) SetPoE(ctx context.Context, port int, on bool, force bool) erro
 	for {
 		after, err := w.poeStatus(ctx, port)
 		if err != nil {
-			return err
+			return errNotReadBack(fmt.Sprintf("PoE of port %d", port), err)
 		}
 		// A status that is not known reads as on, but does not confirm it.
 		if after != nil && after.AdminEnabled == on && after.Detect != model.PoEDetectUnknown {
@@ -931,7 +948,7 @@ func (w *Writer) poeReset(
 	for {
 		after, err := w.poeStatus(ctx, port)
 		if err != nil {
-			return err
+			return errNotReadBack(fmt.Sprintf("PoE of port %d", port), err)
 		}
 		if recovered(before, after) {
 			return nil
@@ -1013,7 +1030,7 @@ func (w *Writer) SetPortEnabled(ctx context.Context, port int, enabled bool, for
 	}
 	after, err := w.portStatus(ctx, port)
 	if err != nil {
-		return err
+		return errNotReadBack(fmt.Sprintf("the admin state of port %d", port), err)
 	}
 	if after == nil || after.AdminEnabled != enabled {
 		return &model.WriteVerificationError{
@@ -1056,7 +1073,7 @@ func (w *Writer) SetHostname(ctx context.Context, name string, _ bool) error {
 	}
 	after, err := w.reader.GetHostname(ctx)
 	if err != nil {
-		return err
+		return errNotReadBack("the host name", err)
 	}
 	if after != name {
 		return &model.WriteVerificationError{
@@ -1084,7 +1101,7 @@ func (w *Writer) SetSyslogEnabled(ctx context.Context, enabled bool, _ bool) err
 	}
 	after, err := w.reader.GetSyslog(ctx)
 	if err != nil {
-		return err
+		return errNotReadBack("the syslog settings", err)
 	}
 	if after.Enabled != enabled {
 		return &model.WriteVerificationError{
@@ -1134,7 +1151,7 @@ func (w *Writer) AddSyslogCollector(ctx context.Context, host string, port, seve
 	}
 	after, err := w.reader.GetSyslog(ctx)
 	if err != nil {
-		return err
+		return errNotReadBack("the syslog settings", err)
 	}
 	var added *model.SyslogServer
 	for i := range after.Servers {
@@ -1181,7 +1198,7 @@ func (w *Writer) RemoveSyslogCollector(ctx context.Context, host string, _ bool)
 	}
 	after, err := w.reader.GetSyslog(ctx)
 	if err != nil {
-		return err
+		return errNotReadBack("the syslog settings", err)
 	}
 	for _, s := range after.Servers {
 		if s.Host == host {
@@ -1234,7 +1251,7 @@ func (w *Writer) SetMgmtIP(ctx context.Context, address, netmask, gateway string
 	}
 	after, err := w.reader.GetMgmtIP(ctx)
 	if err != nil {
-		return err
+		return errNotReadBack("the management address", err)
 	}
 	fields := [3]struct {
 		name string
