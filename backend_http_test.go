@@ -628,6 +628,11 @@ func TestHTTPErrorsSayWhatThePageRestsOn(t *testing.T) {
 				t.Errorf("%s, %s on a gs105pe: %v", name, op, err)
 			}
 		}
+		guarded := sw("gs305ep") // it reads the VLAN before it deletes it
+		guarded.protectedPorts = []int{1}
+		if err := guarded.DeleteVlan(ctx, 5, Write{}); err == nil || strings.Contains(err.Error(), nsdp) != c.hint {
+			t.Errorf("%s, delete_vlan with a protected port: %v", name, err)
+		}
 		cancelled, cancel := context.WithCancel(ctx)
 		cancel()
 		if _, err := sw("gs305ep").GetPorts(cancelled); !errors.Is(err, context.Canceled) || strings.Contains(err.Error(), nsdp) {

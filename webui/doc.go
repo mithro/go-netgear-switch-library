@@ -53,10 +53,9 @@
 // same question in code, for writes too.
 //
 // This package was never used on a gs305ep. Its PoE and login pages are another
-// project's captures of a real GS305EP, see testdata/http/ntgrrc. The port status
-// and counter pages are those of its sister GS308EP, see
-// testdata/http/py-netgear-plus. The VLAN and PVID pages are invented, and probably
-// not what a real one sends.
+// project's captures of a real GS305EP, see testdata/http/ntgrrc. The port status,
+// counter and VLAN pages are those of its sister GS308EP, see
+// testdata/http/py-netgear-plus.
 //
 // # Why PoE on a Plus switch needs HTTP
 //
@@ -112,9 +111,9 @@
 // separate. The gs105pe logs in exactly like the gs305ep and serves different
 // pages. The parsers are named after their dialect:
 //
-//   - ParsePortStatus and the other unprefixed names: gs305ep. The gs105pe
-//     shares [ParseVLANIDs], [ParseMembership] and [ParseSelectedVlan].
-//   - ParseGS105PE: gs105pe.
+//   - ParsePortStatus and the other unprefixed names: gs305ep.
+//   - ParseGS105PE, [ParseVLANIDs], [ParseMembership] and [ParseSelectedVlan]:
+//     gs105pe.
 //   - ParseGS110EMX, [ParseInterfaceStats] and [ParseSysInfo]: gs110emx.
 //   - ParseXE: gsm7252ps, and gsm7228ps where ParseS3300 has no version of its
 //     own. [ParseXEPoE] and [ParseXELLDP] serve the M4300 as well.

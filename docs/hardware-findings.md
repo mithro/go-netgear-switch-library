@@ -393,8 +393,8 @@ page shows. No answer to a write was ever saved, except where it says so.
 | | `getPoePortStatus.cgi`, `PoEPortConfig.cgi` | PoE, read and write | ntgrrc, GS305EP | yes, see POE-1 |
 | | `dashboard.cgi` | ports | py-netgear-plus, GS308EP and GS308EPP | now; the page was invented and no real one could be read |
 | | `portStatistics.cgi` | counters | the same | the same |
-| | `8021qCf.cgi`, `8021qMembe.cgi` | VLANs, read and write | invented | no: a GS308EP has them on `vlan.cgi`, with other codes |
-| | `portPVID.cgi` | PVIDs, read and write | invented | no: a GS308EP shows them on `vlan.cgi`. py-netgear-plus writes there with other fields |
+| | `vlan.cgi` | VLANs, PVIDs | py-netgear-plus, GS308EP | now; before, on three invented pages |
+| | `8021qAdvanced.cgi`, `portPVID.cgi` | changing them | the requests that py-netgear-plus sends to all three models | no answer saved |
 | | `device_reboot.cgi`, `logout.cgi` | reboot, logout | py-netgear-plus requests both of a GS308EP | no page saved |
 | GS105PE | `status.cgi` | ports | ours, V1.6.0.4 | now; V1.6.0.17 has a column more, and every port was read as down and enabled |
 | | `portStatistics.cgi`, `switch_info.cgi` | counters, address, name | ours, V1.6.0.4 | yes, V1.6.0.17 |
@@ -423,9 +423,36 @@ assumption for all but the login and PoE.
   `portStatistics.cgi` and `vlan.cgi`, with one port disabled, one forced to
   100M, and a VLAN with tagged and untagged ports. Then open one of them without
   logging in.
-- **To settle the VLAN writes:** record what the browser sends, and what the switch
-  answers, when a VLAN is added, changed and deleted, and when a port gets a PVID
-  of a VLAN that it is in, and of one that it is not in.
+- **`vlan.cgi`:** captured only in the VLAN mode "advanced 802.1Q", without a voice
+  VLAN. In another mode the library refuses to read or change VLANs. With a voice
+  VLAN it reads them, and can set a PVID or delete a VLAN, but does not add or change
+  one: that request also says which VLAN is the voice VLAN, and a wrong value could
+  take it away.
+- **What py-netgear-plus found out about the VLAN writes** (its code and comments;
+  the switch is not named): a change that takes a port out of the VLAN of its PVID is
+  dropped, and answered like any other; so is deleting a VLAN that does not exist; a
+  PVID of a VLAN that the port is not in is answered with `@port@(vlan)` alone. The
+  library refuses the first and the last before it sends anything, and also to delete
+  the VLAN of a PVID, the voice VLAN and VLAN 1. After each change it compares every
+  VLAN and PVID, the voice VLAN and its priority, and reports a side effect as an
+  error.
+- **The page must agree with itself:** as many VLANs as `vlanNum` says, and for each
+  port the same VLANs in its own row as in those of the VLANs. It is an error
+  otherwise.
+- **A port whose PVID is a VLAN that it is not in** was never captured. NSDP can
+  probably make one. The fake's page then marks no PVID for the port, which is an
+  assumption. From such a page the library reads the VLANs, but not the PVIDs, and it
+  changes nothing.
+- **VLAN names:** whether the switch escapes `<` or `&` on the page is not known. If it
+  does not, a name with one breaks the page, and the library could not delete that VLAN.
+  So it sends only printable ASCII without `<`, `>`, `&`, quotes, backticks
+  and spaces at the ends.
+- **To settle the VLAN writes:** record what the browser sends and what the switch
+  answers when a VLAN is added, changed, made the voice VLAN and deleted, when a port
+  gets a PVID of a VLAN that it is in and of one that it is not in, and when a port is
+  taken out of the VLAN of its PVID. Save `vlan.cgi` after each, once in each other
+  VLAN mode, once with a VLAN named `a&b`, and once after NSDP gave a port a PVID of a
+  VLAN that it is not in.
 
 ## VLAN-1 (2026-12-30): creating and deleting VLANs on the GSM7252PS's web page
 

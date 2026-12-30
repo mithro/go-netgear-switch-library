@@ -6,7 +6,8 @@ Apache License 2.0, which is in `LICENSE` here. That project has no NOTICE file.
 
 Changed here, in every file but `gs308ep_unauthenticated.html`: session hashes, the
 serial number and the MAC address are zeros, the address is 192.0.2.1, and every
-port name is "a name".
+port and VLAN name but "Default" is "a name". The 24-bit numbers with the names of
+telephone makers on `gs308ep_vlan.html` are the switch's own list, not addresses.
 
 - `gs308ep_*.html`: a GS308EP with firmware V1.0.1.4. `gs308ep_unauthenticated.html`
   is what it sends when nobody is logged in; it may have been indented by hand. On the

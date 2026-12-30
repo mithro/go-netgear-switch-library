@@ -1315,7 +1315,7 @@ func (f *HTTPFace) dispatchRender(path string, form map[string]string) (page str
 		}
 	}
 	if f.spec.HTMLDialect == webui.HTMLDialectStandard {
-		return f.renderStandardPage(path, form), true
+		return f.renderStandardPage(path), true
 	}
 	return "", false
 }
@@ -1363,11 +1363,15 @@ func (f *HTTPFace) dispatchApplyAndRender(path string, form map[string]string) (
 		}
 	}
 	if f.spec.HTMLDialect == webui.HTMLDialectStandard {
-		if path == f.spec.PoEConfigPath {
+		switch path {
+		case f.spec.PoEConfigPath:
 			return applyGS305EPPoE(f.state, form), true
+		case f.spec.VlanMembershipPath:
+			return applyGS305EPVLAN(f.state, form), true
+		case f.spec.PvidPath:
+			return applyGS305EPPVID(f.state, form), true
 		}
-		f.applyStandardForm(path, form)
-		return f.renderStandardPage(path, form), true
+		return f.renderStandardPage(path), true
 	}
 	return "", false
 }
@@ -1750,7 +1754,7 @@ func hashInput() string {
 // any known-but-unhandled STANDARD path, e.g. a POE apply target that has
 // no distinct status view) -- exactly as web.py's own module docstring
 // warns.
-func (f *HTTPFace) renderStandardPage(path string, form map[string]string) string {
+func (f *HTTPFace) renderStandardPage(path string) string {
 	spec := f.spec
 	switch path {
 	case spec.DashboardPath:
@@ -1759,16 +1763,8 @@ func (f *HTTPFace) renderStandardPage(path string, form map[string]string) strin
 		return renderGS305EPStatistics(f.state)
 	case spec.PoEStatusPath:
 		return renderGS305EPPoEStatus(f.state)
-	case spec.PvidPath:
-		return f.renderPvid()
 	case spec.VlanConfigPath:
-		return f.renderVlanConfig()
-	case spec.VlanMembershipPath:
-		vid, err := strconv.Atoi(form["VLAN_ID"])
-		if err != nil || vid == 0 {
-			vid = 1
-		}
-		return f.renderMembership(vid)
+		return renderGS305EPVLANs(f.state)
 	case spec.PoEConfigPath:
 		return renderGS305EPPoEConfig(f.state)
 	default:
@@ -1776,84 +1772,27 @@ func (f *HTTPFace) renderStandardPage(path string, form map[string]string) strin
 	}
 }
 
-func (f *HTTPFace) renderPvid() string {
-	var b strings.Builder
-	b.WriteString("<html><body>")
-	b.WriteString(hashInput())
-	b.WriteString("<table>")
-	for _, p := range sortedIntKeys(f.state.Ports) {
-		pvid, ok := f.state.Pvids[p]
-		if !ok {
-			pvid = 1
-		}
-		fmt.Fprintf(&b, `<tr class="portID"><td><input type="checkbox" name="port%d"></td>`+
-			`<td sel="text">%d<input type="hidden" value="1"></td><td sel="input">%d</td></tr>`,
-			p-1, p, pvid)
-	}
-	b.WriteString("</table></body></html>")
-	return b.String()
-}
-
-func (f *HTTPFace) renderVlanConfig() string {
-	var b strings.Builder
-	b.WriteString("<html><body>")
-	b.WriteString(hashInput())
-	for i, vid := range sortedIntKeys(f.state.Vlans) {
-		fmt.Fprintf(&b, `<input type="checkbox" name="vlanck%d" value="%d">`, i, vid)
-	}
-	b.WriteString("</body></html>")
-	return b.String()
-}
-
-func (f *HTTPFace) renderMembership(vid int) string {
-	vsim := f.state.Vlans[vid]
-	portCount := f.state.mustModel().PortCount
-	chars := make([]byte, portCount)
-	for i := range portCount {
-		p := i + 1
-		switch {
-		case vsim == nil || !vsim.Member[p]:
-			chars[i] = '3'
-		case vsim.Untagged[p]:
-			chars[i] = '1'
-		default:
-			chars[i] = '2'
-		}
-	}
-	var opts strings.Builder
-	for _, v := range sortedIntKeys(f.state.Vlans) {
-		selected := ""
-		if v == vid {
-			selected = "selected "
-		}
-		fmt.Fprintf(&opts, `<option %svalue="%d">VLAN %d</option>`, selected, v, v)
-	}
-	return fmt.Sprintf(
-		`<html><body><form>%s%s<input name="hiddenMem" id="hiddenMem" value="%s" type="hidden"></form></body></html>`,
-		hashInput(), opts.String(), string(chars))
-}
-
 // standardPortFormKeyRE mirrors web.py's `re.fullmatch(r"port(\d+)", key)`
-// scan, used by resetGS305EPPoE and applyPvid.
+// scan, used by resetGS305EPPoE and applyGS105PEPvid.
 var standardPortFormKeyRE = regexp.MustCompile(`^port(\d+)$`)
 
 // standardVlanckKeyRE mirrors web.py's `re.fullmatch(r"vlanck\d+", key)`.
 var standardVlanckKeyRE = regexp.MustCompile(`^vlanck\d+$`)
 
-// applyStandardForm is the STANDARD dialect's write dispatcher, ported
-// field-for-field from Python web.py's apply_form (lines 143-153).
-func (f *HTTPFace) applyStandardForm(path string, form map[string]string) {
+// applyGS105PEForm is the gs105pe's write dispatcher, ported field-for-field from
+// Python web.py's apply_form (lines 143-153).
+func (f *HTTPFace) applyGS105PEForm(path string, form map[string]string) {
 	spec := f.spec
 	if _, hasHiddenMem := form["hiddenMem"]; path == spec.PvidPath {
-		f.applyPvid(form)
+		f.applyGS105PEPvid(form)
 	} else if path == spec.VlanMembershipPath && hasHiddenMem {
-		f.applyMembership(form)
+		f.applyGS105PEMembership(form)
 	} else if path == spec.VlanConfigPath {
-		f.applyVlanConfig(form)
+		f.applyGS105PEVlanConfig(form)
 	}
 }
 
-func (f *HTTPFace) applyPvid(form map[string]string) {
+func (f *HTTPFace) applyGS105PEPvid(form map[string]string) {
 	vlan, err := strconv.Atoi(form["pvid"])
 	if err != nil || vlan <= 0 {
 		return
@@ -1871,7 +1810,7 @@ func (f *HTTPFace) applyPvid(form map[string]string) {
 	}
 }
 
-func (f *HTTPFace) applyMembership(form map[string]string) {
+func (f *HTTPFace) applyGS105PEMembership(form map[string]string) {
 	vid, err := strconv.Atoi(form["VLAN_ID"])
 	if err != nil {
 		return
@@ -1897,7 +1836,7 @@ func (f *HTTPFace) applyMembership(form map[string]string) {
 	vsim.Untagged = untagged
 }
 
-func (f *HTTPFace) applyVlanConfig(form map[string]string) {
+func (f *HTTPFace) applyGS105PEVlanConfig(form map[string]string) {
 	switch form["ACTION"] {
 	case "Add":
 		vidStr, ok := form["ADD_VLANID"]

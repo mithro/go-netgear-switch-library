@@ -359,7 +359,7 @@ func TestEMXVlanWriteWithoutAnAnswer(t *testing.T) {
 		_, w, wire := emxVlanWriter(t)
 		wire.afterWrite = func() { wire.fail = &url.Error{Op: "Post", URL: emxVlanPath, Err: context.DeadlineExceeded} }
 		err := write(w)
-		if !errors.Is(err, model.ErrHTTP) || !strings.Contains(err.Error(), "not known whether the change was applied") || len(wire.forms) != 1 {
+		if !errors.Is(err, model.ErrHTTP) || !strings.Contains(err.Error(), "not known whether the request was applied") || len(wire.forms) != 1 {
 			t.Errorf("%s: %v after %v", op, err, wire.log)
 		}
 	}

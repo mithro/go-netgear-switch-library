@@ -28,6 +28,7 @@ func TestGS305EPPagesLookLikeTheCaptures(t *testing.T) {
 		"ntgrrc/gs305ep_getPoePortStatus.html":        renderGS305EPPoEStatus(st),
 		"ntgrrc/gs305ep_PoEPortConfig.html":           renderGS305EPPoEConfig(st),
 		"py-netgear-plus/gs308ep_dashboard.html":      renderGS305EPDashboard(st),
+		"py-netgear-plus/gs308ep_vlan.html":           renderGS305EPVLANs(st),
 		"py-netgear-plus/gs308ep_portStatistics.html": renderGS305EPStatistics(st),
 	} {
 		capture, err := os.ReadFile("../webui/testdata/http/" + file)
@@ -103,5 +104,69 @@ func TestGS305EPPortNameIsEscaped(t *testing.T) {
 	ports, err := webui.ParsePortStatus(renderGS305EPDashboard(state))
 	if err != nil || ports[0].Name == nil || *ports[0].Name != name {
 		t.Errorf("port 1 = %+v, %v, want the name %s", ports, err, name)
+	}
+}
+
+// What py-netgear-plus found of the VLAN pages, and that a request takes effect only
+// if it is complete.
+func TestGS305EPVLANRequests(t *testing.T) {
+	add := map[string]string{"ACTION": "Add", "VLAN_ID": "7", "VLAN_NAME": "seven", "hiddenMem": "12333"}
+	with := func(form map[string]string, changes ...string) map[string]string {
+		form = maps.Clone(form)
+		form["hash"] = virtualHTTPCSRFHash
+		for i := 0; i < len(changes); i += 2 {
+			form[changes[i]] = changes[i+1]
+		}
+		return form
+	}
+	apply90 := map[string]string{"ACTION": "Apply", "VLAN_ID": "90", "VLAN_NAME": "iot", "hiddenMem": "22133"}
+	pvid := map[string]string{"PORT": "1", "PVID": "1"}
+	for name, tc := range map[string]struct {
+		do      func(*State, map[string]string) string
+		form    map[string]string
+		changes bool
+		answer  string // or the page
+	}{
+		"add":                          {applyGS305EPVLAN, with(add), true, ""},
+		"add, exists":                  {applyGS305EPVLAN, with(add, "VLAN_ID", "90"), false, ""},
+		"add, no name":                 {applyGS305EPVLAN, with(add, "VLAN_NAME", ""), false, ""},
+		"add, a port too few":          {applyGS305EPVLAN, with(add, "hiddenMem", "1233"), false, ""},
+		"add, unknown code":            {applyGS305EPVLAN, with(add, "hiddenMem", "12334"), false, ""},
+		"wrong hash":                   {applyGS305EPVLAN, with(add, "hash", "0"), false, ""},
+		"change":                       {applyGS305EPVLAN, with(apply90), true, ""},
+		"change, no such VLAN":         {applyGS305EPVLAN, with(apply90, "VLAN_ID", "7"), false, ""},
+		"change, port out of its PVID": {applyGS305EPVLAN, with(apply90, "hiddenMem", "32133"), false, ""},
+		"delete a PVID's VLAN":         {applyGS305EPVLAN, with(map[string]string{"ACTION": "Delete", "VLAN_ID": "90"}), false, ""},
+		"delete, no such VLAN":         {applyGS305EPVLAN, with(map[string]string{"ACTION": "Delete", "VLAN_ID": "7"}), false, ""},
+		"PVID":                         {applyGS305EPPVID, with(pvid), true, ""},
+		"PVID, wrong hash":             {applyGS305EPPVID, with(pvid, "hash", "0"), false, ""},
+		"PVID, port not in the VLAN":   {applyGS305EPPVID, with(pvid, "PORT", "3", "PVID", "90"), false, "@3@(90)"},
+		"PVID, no such port":           {applyGS305EPPVID, with(pvid, "PORT", "9"), false, ""},
+	} {
+		st := SeedGS305EP()
+		before := renderGS305EPVLANs(st)
+		got := tc.do(st, tc.form)
+		after := renderGS305EPVLANs(st)
+		if (after != before) != tc.changes {
+			t.Errorf("%s: changed = %v", name, after != before)
+		}
+		if tc.answer == "" {
+			tc.answer = after
+		}
+		if got != tc.answer {
+			t.Errorf("%s: answer = %.80s", name, got)
+		}
+	}
+}
+
+// VLAN 1 stays even if it is no port's PVID; that is an assumption.
+func TestGS305EPKeepsVLAN1(t *testing.T) {
+	st := SeedGS305EP()
+	for port := range st.Pvids {
+		st.Pvids[port] = 90
+	}
+	applyGS305EPVLAN(st, map[string]string{"ACTION": "Delete", "VLAN_ID": "1", "hash": virtualHTTPCSRFHash})
+	if st.Vlans[1] == nil {
+		t.Error("VLAN 1 was deleted")
 	}
 }

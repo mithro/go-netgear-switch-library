@@ -68,7 +68,7 @@ func ExampleMergeHashMD5() {
 	// 4e139ff700155ff7297c623482b6564c
 }
 
-// ExampleParseMembership decodes the membership field of a gs305ep or gs105pe
+// ExampleParseMembership decodes the membership field of a gs105pe
 // VLAN page and encodes it again with one port changed.
 func ExampleParseMembership() {
 	page := `<input type="hidden" name="hiddenMem" id="hiddenMem" value="11233">`

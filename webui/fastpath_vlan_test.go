@@ -409,7 +409,7 @@ func TestXEVlanWriteThatTimesOut(t *testing.T) {
 	st, w, wire := xeVlanWriter(t)
 	wire.afterWrite = func() { wire.fail = context.DeadlineExceeded }
 	err := xeVlanWrites["create"](w)
-	if !errors.Is(err, model.ErrHTTP) || !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), "it is not known whether the change was applied") {
+	if !errors.Is(err, model.ErrHTTP) || !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), "it is not known whether the request was applied") {
 		t.Errorf("%v", err)
 	}
 	if len(wire.forms) != 1 || st.Vlans[xeNewVLAN] == nil {
