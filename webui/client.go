@@ -52,6 +52,7 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/http/cookiejar"
+	"net/netip"
 	"net/textproto"
 	"net/url"
 	"regexp"
@@ -114,6 +115,7 @@ type HTTPClient struct {
 	spec     *HTTPModelSpec
 	password string
 	baseURL  string // "<scheme>://<host>", no trailing slash
+	hostErr  error  // the host cannot be used; every call reports it
 
 	// refererHeader/originHeader are "" unless spec.NeedsReferer -- computed
 	// once at construction and sent on EVERY request (dossier §6.6): Go's
@@ -149,7 +151,8 @@ var _ Session = (*HTTPClient)(nil)
 // m4300-16x per spec.WebPort before calling this -- this constructor takes
 // host as-is, exactly like Python's constructor takes its host argument).
 // password is the plaintext switch password; spec selects the login
-// scheme/dialect/paths (see HTTPSpec).
+// scheme/dialect/paths (see HTTPSpec). A host no URL can be made from is
+// reported by Login and by every other call.
 func NewHTTPClient(host, password string, spec *HTTPModelSpec, opts ...ClientOption) *HTTPClient {
 	cfg := clientConfig{verifyTLS: false}
 	for _, opt := range opts {
@@ -186,6 +189,7 @@ func NewHTTPClient(host, password string, spec *HTTPModelSpec, opts ...ClientOpt
 		spec:          spec,
 		password:      password,
 		baseURL:       scheme + "://" + host,
+		hostErr:       checkWebHost(host),
 		refererHeader: referer,
 		originHeader:  origin,
 		loginGate:     make(chan struct{}, 1),
@@ -196,6 +200,24 @@ func NewHTTPClient(host, password string, spec *HTTPModelSpec, opts ...ClientOpt
 			Jar:       jar,
 		},
 	}
+}
+
+// checkWebHost refuses a host that is not a name or address with an optional
+// port, an IPv6 address being in brackets.
+func checkWebHost(host string) error {
+	u, err := url.Parse("http://" + host)
+	ok := err == nil && host != "" && u.Host != "" && u.User == nil &&
+		u.Path == "" && u.RawQuery == "" && u.Fragment == "" && !strings.ContainsAny(host, "?#") &&
+		u.Hostname() != "" && !strings.HasSuffix(host, ":")
+	if ok && strings.Contains(u.Hostname(), ":") {
+		_, err := netip.ParseAddr(u.Hostname())
+		ok = err == nil && strings.HasPrefix(u.Host, "[")
+	}
+	if ok {
+		return nil
+	}
+	shown := host[strings.LastIndex(host, "@")+1:] // what comes before an @ may be a password
+	return fmt.Errorf("%q is not a web-UI host: want a name or address, with :port if needed and an IPv6 address in brackets: %w", shown, model.ErrConfig)
 }
 
 // Logout ends this session on the switch, freeing the slot it holds. It does
@@ -255,7 +277,12 @@ func (c *HTTPClient) lockLogin(ctx context.Context) (release func(), err error) 
 	}
 }
 
-func (c *HTTPClient) refuseClosed() error {
+// refuseUnusable is the error of every call on a closed client, or on one whose
+// host is no good.
+func (c *HTTPClient) refuseUnusable() error {
+	if c.hostErr != nil {
+		return c.hostErr
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.closed {
@@ -338,7 +365,7 @@ func (c *HTTPClient) Login(ctx context.Context) error {
 }
 
 func (c *HTTPClient) loginLocked(ctx context.Context) error {
-	if err := c.refuseClosed(); err != nil {
+	if err := c.refuseUnusable(); err != nil {
 		return err
 	}
 	if c.spec.Scheme == LoginSchemeXMLAPI {
@@ -350,7 +377,7 @@ func (c *HTTPClient) loginLocked(ctx context.Context) error {
 // ensureLoggedIn mirrors every Session method's own "if not self._logged_in:
 // self.login()" guard (source lines 366-367 etc.).
 func (c *HTTPClient) ensureLoggedIn(ctx context.Context) error {
-	if err := c.refuseClosed(); err != nil {
+	if err := c.refuseUnusable(); err != nil {
 		return err
 	}
 	if c.isLoggedIn() {

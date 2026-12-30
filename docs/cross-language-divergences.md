@@ -266,3 +266,7 @@ Go is right and Python main (8128311) wrong in each of these.
    reply are reported for syslog removal and the GS110EMX port and name writes.
 7. **The fake GS305EP** shows PoE state 1 as Disabled and 2 as Searching
    (RFC 3621). Python's `_DETECT_TEXT` has them swapped.
+8. **A port in the switch's host** is used for the web UI (`backend_http.go`
+   httpHost), and IPv6 addresses get their brackets. Python's `_http_host` always
+   adds `:49152` on the M4300-16X, giving `host:8161:49152`, and adds no brackets.
+   A host no URL can be made from is a configuration error in Go.
