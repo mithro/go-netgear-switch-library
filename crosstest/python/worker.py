@@ -33,11 +33,12 @@ from netgear_switch.protocols.http.endpoints import http_spec  # noqa: E402
 from netgear_switch.registry import Backend, get_model  # noqa: E402
 from netgear_switch.snmp_write import PoeCycleTimeouts  # noqa: E402
 from netgear_switch.sync_api import SyncSwitch  # noqa: E402
-from netgear_switch.virtual.faces.cli import VirtualCliFace  # noqa: E402
 from netgear_switch.virtual.faces.http import VirtualHttpFace  # noqa: E402
 from netgear_switch.virtual.faces.mibview import StateMibView  # noqa: E402
 from netgear_switch.virtual.faces.nsdp import VirtualNsdpFace  # noqa: E402
 from netgear_switch.virtual.faces.snmp import VirtualSnmpFace  # noqa: E402
+from netgear_switch.virtual.faces.ssh import VirtualSshFace  # noqa: E402
+from netgear_switch.virtual.faces.telnet import VirtualTelnetFace  # noqa: E402
 from netgear_switch.virtual.server import VirtualSwitch  # noqa: E402
 from netgear_switch.virtual.state import (  # noqa: E402
     PortSim,
@@ -47,25 +48,18 @@ from netgear_switch.virtual.state import (  # noqa: E402
 )
 
 
-
 @dataclasses.dataclass
 class Fake:
-    model: Any
+    host: str
     state: Any
     face: Any
-    seed: Any = None
-    view: Any = None
-    # The CLI fake has no socket: this is the session on it, if one is open.
-    session: Any = None
-
-    def open_session(self) -> Any:
-        self.session = VirtualCliFace(self.state, cli_spec(self.model))
-        return self.session
+    seed: Any
+    view: Any
 
 
 FAKES: dict[int, Fake] = {}
-# Connections to Go's CLI fakes, by address: paramiko takes most of a second to
-# set one up, so they are kept until something fails or the fake goes.
+# Connections of Python's library to CLI fakes, by address: paramiko takes most of
+# a second to set one up, so they are kept until something fails or the fake goes.
 CONNECTIONS: dict[str, Any] = {}
 
 # Not state: the salt of the last NSDP login, and the bookkeeping of the last SET.
@@ -98,8 +92,19 @@ def plain(value: Any) -> Any:
 socketserver.BaseServer.serve_forever.__defaults__ = (0.01,)
 
 
-def furnish(state: VirtualSwitchState) -> None:
-    """Add what the Go tests' seedState() adds to Go's."""
+def furnish(state: VirtualSwitchState, backend: Backend) -> None:
+    """Add what the Go tests' seedState() adds to Go's, and put one seed right."""
+    if state.model_key == "gsm7252ps":
+        # As on the switch and on Go's fake; cc3_read_diff.py compares the seeds
+        # themselves and has the evidence (_KNOWN_LAG_MEMBER_DIVERGENCE).
+        for vlan in state.vlans.values():
+            lag_ports = vlan.member & {50, 51}
+            vlan.member -= lag_ports
+            # Python's web page makes such a port a member at any write (see
+            # configuredOnly in known.go). VLAN 1, which has them from the seed,
+            # shows that; in the other VLANs it would only hide other faults.
+            if backend is not Backend.HTTP:
+                vlan.configured_only |= lag_ports
     if not state.syslog.collectors:
         state.syslog.collectors.append(SyslogCollectorSim("192.0.2.200", 514, 6))
     if not state.ports:
@@ -119,7 +124,7 @@ def start(req: dict[str, Any]) -> dict[str, Any]:
     """
     model, backend, host = get_model(req["model"]), Backend(req["backend"]), req["host"]
     state = VirtualSwitch(req["model"]).state
-    furnish(state)
+    furnish(state, backend)
     face: Any = None
     view: Any = None
     if backend is Backend.SNMP:
@@ -133,17 +138,26 @@ def start(req: dict[str, Any]) -> dict[str, Any]:
         face = VirtualHttpFace(
             state, http_spec(model), host=host, password=req["password"], port=req["port"]
         )
-    fake = Fake(model, state, face)
-    fake.seed = copy.deepcopy(state)
-    fake.view = view
-    FAKES[req["fake"]] = fake
-    return {"port": face.start() if face else 0}
+    else:
+        listener = VirtualSshFace if backend is Backend.SSH else VirtualTelnetFace
+        face = listener(
+            state,
+            cli_spec(model),
+            username="admin",
+            password=req["password"],
+            host=host,
+            port=req["port"],
+        )
+    seed = copy.deepcopy(state)
+    port = face.start()
+    FAKES[req["fake"]] = Fake(host, state, face, seed, view)
+    return {"port": port}
 
 
 def stop(req: dict[str, Any]) -> None:
     fake = FAKES.pop(req["fake"])
-    if fake.face:
-        fake.face.stop()
+    hangup({"host": fake.host})
+    fake.face.stop()
 
 
 def reset(req: dict[str, Any]) -> None:
@@ -157,15 +171,6 @@ def reset(req: dict[str, Any]) -> None:
 def state(req: dict[str, Any]) -> Any:
     fields = plain(FAKES[req["fake"]].state)
     return {k: v for k, v in fields.items() if k not in VOLATILE_STATE}
-
-
-def session(req: dict[str, Any]) -> str:
-    """One call on a Python fake's CLI, which has no socket, for the Go library."""
-    fake = FAKES[req["fake"]]
-    if req["method"] == "open":
-        fake.open_session()
-        return ""
-    return str(getattr(fake.session, req["method"])(*req["args"], **req["kwargs"]))
 
 
 def hangup(req: dict[str, Any]) -> None:
@@ -213,10 +218,7 @@ def build_switch(req: dict[str, Any], cleanup: list[Any]) -> SyncSwitch:
         client = UdpNsdpClient(host, client_port=0)
         kwargs = {"nsdp_client": client, "nsdp_write_client": client}
     elif backend in (Backend.SSH, Backend.TELNET):
-        if req.get("fake") is not None:
-            kwargs["cli_client"] = FAKES[req["fake"]].open_session()
-        else:
-            kwargs["cli_client"] = connection(req, model)
+        kwargs["cli_client"] = connection(req, model)
     sw = SyncSwitch(
         model,
         host,
@@ -288,8 +290,6 @@ COMMANDS = {
     "stop": stop,
     "reset": reset,
     "state": state,
-    "session": session,
-    "hangup": hangup,
     "lib": lib,
     "cli": cli,
 }
