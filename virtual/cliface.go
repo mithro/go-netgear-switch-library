@@ -671,12 +671,12 @@ func (f *CliFace) configCommand(c string) (string, bool) {
 
 // --- dispatch (dossier §3.5/§3.7) ---------------------------------------
 
-// setHTTPS changes what "show ip http" reports.
+// setHTTPS changes what "show ip http" reports, also on a model whose seed has
+// no services.
 func (f *CliFace) setHTTPS(on bool) {
-	if https, ok := f.state.Services["https"]; ok {
-		https.Enabled = on
-		f.state.Services["https"] = https
-	}
+	https := f.state.Services["https"]
+	https.Enabled = on
+	f.state.Services["https"] = https
 }
 
 // run is the actual per-command dispatcher Run/RunSCPCopy/RunWriteMemory

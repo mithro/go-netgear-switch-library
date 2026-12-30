@@ -15,6 +15,7 @@ package virtual
 //     "switchport mode general" does NOT change state; WITH it, it does.
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"fmt"
@@ -1038,6 +1039,59 @@ func TestCliFaceModeStackExitEnd(t *testing.T) {
 }
 
 // --- SCP stand-in + write-memory/reload ---------------------------------
+
+// The m4300-16x and gsm7228ps seeds have no services to change.
+func TestCliFaceHTTPSCommandsWithoutSeededServices(t *testing.T) {
+	for key, seed := range map[string]func() *State{"m4300-16x": SeedM4300_16X, "gsm7228ps": SeedGSM7228PS} {
+		face, _ := newTestCliFace(t, key, seed())
+		for _, step := range [][2]string{{"ip http secure-server", "Enabled"}, {"no ip http secure-server", "Disabled"}} {
+			if _, err := face.Run(context.Background(), step[0]); err != nil {
+				t.Fatal(err)
+			}
+			shown, err := face.Run(context.Background(), "show ip http")
+			if err != nil || !strings.Contains(shown, "HTTP Mode (Secure)............................ "+step[1]) {
+				t.Errorf("%s: show ip http after %q = %q, %v; want HTTPS %s", key, step[0], shown, err, step[1])
+			}
+		}
+	}
+}
+
+// What the listeners do with the questions of a certificate copy and a save.
+func TestCliListenerLoopAsksBeforeCopyingAndSaving(t *testing.T) {
+	const copyCmd = "copy scp://user@host/x.pem nvram:sslpem-server\r"
+	for name, tt := range map[string]struct {
+		key, typed    string
+		copies        int
+		saved, reject bool
+	}{
+		"m4300":             {"m4300-16x", copyCmd + "yes\rpw\ry" + "write memory\ry", 1, true, false},
+		"gsm7252ps":         {"gsm7252ps", copyCmd + "yes\r\npw\r\ny" + "write memory\ry\r", 1, true, false},
+		"host refused":      {"m4300-16x", copyCmd + "no\r", 0, false, false},
+		"overwrite refused": {"m4300-16x", copyCmd + "yes\rpw\rn", 0, false, false},
+		"save refused":      {"m4300-16x", "write memory\rn", 0, false, false},
+		"hangs up":          {"m4300-16x", copyCmd + "yes\r", 0, false, false},
+		"bad copy":          {"m4300-16x", "copy scp://only-one\ryes\rpw\ry", 0, false, true},
+		"model without it":  {"gsm7228ps", copyCmd, 0, false, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			st := NewState(tt.key)
+			face, _ := newTestCliFace(t, tt.key, st)
+			var out strings.Builder
+			cliListenerLoop(context.Background(), &out, bufio.NewReader(strings.NewReader(tt.typed)), face, tt.key)
+			var got ScpCertDeploySim
+			if st.ScpCertDeploy != nil {
+				got = *st.ScpCertDeploy
+			}
+			if len(got.Copies) != tt.copies || got.Saved != tt.saved {
+				t.Errorf("copies = %v, saved = %v; want %d, %v", got.Copies, got.Saved, tt.copies, tt.saved)
+			}
+			rejected := strings.Contains(out.String(), "Invalid input") || strings.Contains(out.String(), "Command not found")
+			if rejected != tt.reject || strings.Contains(out.String(), "pw") {
+				t.Errorf("the switch wrote %q; want a rejection: %v, and no password", out.String(), tt.reject)
+			}
+		})
+	}
+}
 
 func TestCliFaceRunSCPCopyAndRunWriteMemory(t *testing.T) {
 	st := SeedM4300_24X()
