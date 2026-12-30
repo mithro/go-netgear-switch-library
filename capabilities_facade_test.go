@@ -30,6 +30,7 @@ var operationFacadeMethod = map[string]string{
 	"get_lldp":                "GetLLDP",
 	"get_macs":                "GetMACs",
 	"get_poe":                 "GetPoE",
+	"get_poe_budget":          "GetPoEBudget",
 	"get_sensors":             "GetSensors",
 	"get_mgmt_ip":             "GetMgmtIP",
 	"get_hostname":            "GetHostname",

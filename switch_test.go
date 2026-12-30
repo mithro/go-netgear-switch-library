@@ -1306,3 +1306,5 @@ func TestResolveOnce_NilResolverResolvesToNil(t *testing.T) {
 func (f *fakeReader) GetEventLog(context.Context) (model.EventLog, error) {
 	return model.EventLog{}, nil
 }
+
+func (*fakeReader) GetPoEBudget(context.Context) ([]model.PoEBudget, error) { return nil, nil }

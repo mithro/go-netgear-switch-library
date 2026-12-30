@@ -11,6 +11,7 @@
 //   - T: command line over telnet
 //   - a dash: that backend does not support the operation
 //   - a question mark: that backend is unverified for the operation
+//   - an asterisk: the letter before it has a [Capability].Caveat
 //
 // So -HCT means that the operation works over the web UI, SSH and telnet, but not
 // over SNMP. As SNMP is the default there, a caller has to name one of the others.
@@ -25,6 +26,7 @@
 //	get_lldp                SHCT       SHCT       SHCT       SHT
 //	get_macs                SHCT       SHCT       SHCT       SHT
 //	get_poe                 ----       SHCT       SHCT       SHT
+//	get_poe_budget          ----       S???       SHCT       SHT
 //	get_sensors             SHCT       SHCT       SHCT       S-T
 //	get_mgmt_ip             SHCT       SHCT       SHCT       SHT
 //	get_hostname            S-CT       S-CT       S-CT       S-T
@@ -63,6 +65,7 @@
 //	get_lldp                --         --         S          S          SH         --
 //	get_macs                --         --         S          S          SH         --
 //	get_poe                 --         -H         -          -          SH         --
+//	get_poe_budget          --         ??         -          -          S*?        --
 //	get_sensors             --         --         S          S          SH         --
 //	get_mgmt_ip             NH         N-         S          S          SH         NH
 //	get_hostname            NH         N-         S          S          SH         NH

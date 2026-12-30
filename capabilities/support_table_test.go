@@ -67,6 +67,7 @@ Each cell has one letter for each backend of the model, with the default first:
   - T: command line over telnet
   - a dash: that backend does not support the operation
   - a question mark: that backend is unverified for the operation
+  - an asterisk: the letter before it has a [Capability].Caveat
 
 So -HCT means that the operation works over the web UI, SSH and telnet, but not
 over SNMP. As SNMP is the default there, a caller has to name one of the others.
@@ -127,9 +128,13 @@ func cell(m *model.SwitchModel, op capabilities.Operation) string {
 		if !ok {
 			panic(fmt.Sprintf("no letter for backend %q", b))
 		}
-		switch capabilities.For(m, b, op).Support {
+		c := capabilities.For(m, b, op)
+		switch c.Support {
 		case capabilities.SupportSupported:
 			out += letter
+			if c.Caveat != "" {
+				out += "*"
+			}
 		case capabilities.SupportUnverified:
 			out += "?"
 		default:
