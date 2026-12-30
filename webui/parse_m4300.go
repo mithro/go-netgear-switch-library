@@ -187,25 +187,22 @@ func ParseM4300Stats(htmlStr string) ([]model.PortStats, error) {
 		if !ok {
 			return nil, errUnexpectedPage("portStatistics.html: row without an identifiable port")
 		}
-		var rxPkts, txPkts, rxErrs, txErrs *uint64
-		if v, ok := cheetahInt(r, "basePortStats_TotalFramesRx"); ok {
-			rxPkts = model.Ptr(uint64(v))
-		}
-		if v, ok := cheetahInt(r, "basePortStats_TotalFramesTx"); ok {
-			txPkts = model.Ptr(uint64(v))
-		}
-		if v, ok := cheetahInt(r, "basePortStats_TotalErrorFramesRx"); ok {
-			rxErrs = model.Ptr(uint64(v))
-		}
-		if v, ok := cheetahInt(r, "basePortStats_TotalErrorFramesTx"); ok {
-			txErrs = model.Ptr(uint64(v))
+		count := func(name string) *uint64 {
+			if v, ok := cheetahInt(r, name); ok {
+				return model.Ptr(uint64(v))
+			}
+			return nil
 		}
 		out = append(out, model.PortStats{
 			Port:      port,
-			RxPackets: rxPkts,
-			TxPackets: txPkts,
-			RxErrors:  rxErrs,
-			TxErrors:  txErrs,
+			RxPackets: count("basePortStats_TotalFramesRx"),
+			TxPackets: count("basePortStats_TotalFramesTx"),
+			RxErrors:  count("basePortStats_TotalErrorFramesRx"),
+			TxErrors:  count("basePortStats_TotalErrorFramesTx"),
+
+			RxBroadcast:    count("baseInterfaceInfo_ifInBroadcastPkts"),
+			Collisions:     count("basePortStats_TotalCollisionFramesTx"),
+			LinkDownEvents: count("basePortStats_portLinkDownEvent"),
 		})
 	}
 	return out, nil

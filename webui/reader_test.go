@@ -244,8 +244,8 @@ func TestGS305EPGetStats(t *testing.T) {
 		if s.TxBytes == nil || *s.TxBytes != tx {
 			t.Errorf("stats[%d].TxBytes = %v, want %d", port, s.TxBytes, tx)
 		}
-		if s.RxErrors == nil || *s.RxErrors != rxErr {
-			t.Errorf("stats[%d].RxErrors = %v, want %d", port, s.RxErrors, rxErr)
+		if s.RxFCSErrors == nil || *s.RxFCSErrors != rxErr || s.RxErrors != nil {
+			t.Errorf("stats[%d].RxFCSErrors = %v, want %d", port, s.RxFCSErrors, rxErr)
 		}
 	}
 	check(1, 125<<32|3349161166, 58<<32|35078204, 0)
@@ -432,8 +432,8 @@ func TestGS110EMXGetStatsUsesRealHardwareRowShape(t *testing.T) {
 	checkRx(9, 2963140428936)
 	checkTx(10, 3027396511187)
 	for _, s := range stats {
-		if s.RxErrors == nil || *s.RxErrors != 0 {
-			t.Errorf("stats[%d].RxErrors = %v, want 0", s.Port, s.RxErrors)
+		if s.RxFCSErrors == nil || *s.RxFCSErrors != 0 {
+			t.Errorf("stats[%d].RxFCSErrors = %v, want 0", s.Port, s.RxFCSErrors)
 		}
 		if s.RxPackets != nil || s.TxPackets != nil {
 			t.Errorf("stats[%d] packet counters = (%v,%v), want (nil,nil)", s.Port, s.RxPackets, s.TxPackets)

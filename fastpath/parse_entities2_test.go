@@ -21,6 +21,7 @@ package fastpath
 
 import (
 	"errors"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -487,13 +488,27 @@ func TestParseInterfaceCounters(t *testing.T) {
 			fixture: "gsm7252ps_show_interface_ethernet_1_0_1.txt",
 			port:    1,
 			want: model.PortStats{
-				Port:      1,
-				RxBytes:   u64(7114270),
-				TxBytes:   u64(139445046),
-				RxPackets: u64(32835),
-				TxPackets: u64(34679),
-				RxErrors:  u64(0),
-				TxErrors:  u64(0),
+				Port:              1,
+				RxBytes:           u64(7114270),
+				TxBytes:           u64(139445046),
+				RxPackets:         u64(39874),
+				TxPackets:         u64(1637331),
+				RxErrors:          u64(0),
+				TxErrors:          u64(0),
+				RxUnicast:         u64(32835),
+				RxMulticast:       u64(6464),
+				RxBroadcast:       u64(575),
+				TxUnicast:         u64(34679),
+				TxMulticast:       u64(901450),
+				TxBroadcast:       u64(701202),
+				RxDiscards:        u64(0),
+				TxDiscards:        u64(0),
+				RxFCSErrors:       u64(0),
+				RxAlignmentErrors: u64(0),
+				RxTooShort:        u64(0),
+				RxFragments:       u64(0),
+				RxJabbers:         u64(0),
+				Collisions:        u64(0),
 			},
 		},
 		{
@@ -501,13 +516,27 @@ func TestParseInterfaceCounters(t *testing.T) {
 			fixture: "m4300_24x_show_interface_ethernet_1_0_1.txt",
 			port:    1,
 			want: model.PortStats{
-				Port:      1,
-				RxBytes:   u64(15294247267585),
-				TxBytes:   u64(11908661422462),
-				RxPackets: u64(17643540356),
-				TxPackets: u64(16762689317),
-				RxErrors:  u64(6),
-				TxErrors:  u64(0),
+				Port:              1,
+				RxBytes:           u64(15294247267585),
+				TxBytes:           u64(11908661422462),
+				RxPackets:         u64(17750828413),
+				TxPackets:         u64(16911110894),
+				RxErrors:          u64(6),
+				TxErrors:          u64(0),
+				RxUnicast:         u64(17643540356),
+				RxMulticast:       u64(53895613),
+				RxBroadcast:       u64(53392444),
+				TxUnicast:         u64(16762689317),
+				TxMulticast:       u64(11119121),
+				TxBroadcast:       u64(137302456),
+				RxDiscards:        u64(0),
+				TxDiscards:        u64(0),
+				RxFCSErrors:       u64(6),
+				RxAlignmentErrors: u64(0),
+				RxTooShort:        u64(0),
+				RxFragments:       u64(0),
+				RxJabbers:         u64(0),
+				Collisions:        u64(0),
 			},
 		},
 		{
@@ -515,13 +544,27 @@ func TestParseInterfaceCounters(t *testing.T) {
 			fixture: "m4300_16x_show_interface_ethernet_1_0_1.txt",
 			port:    1,
 			want: model.PortStats{
-				Port:      1,
-				RxBytes:   u64(0),
-				TxBytes:   u64(0),
-				RxPackets: u64(0),
-				TxPackets: u64(0),
-				RxErrors:  u64(0),
-				TxErrors:  u64(0),
+				Port:              1,
+				RxBytes:           u64(0),
+				TxBytes:           u64(0),
+				RxPackets:         u64(0),
+				TxPackets:         u64(0),
+				RxErrors:          u64(0),
+				TxErrors:          u64(0),
+				RxUnicast:         u64(0),
+				RxMulticast:       u64(0),
+				RxBroadcast:       u64(0),
+				TxUnicast:         u64(0),
+				TxMulticast:       u64(0),
+				TxBroadcast:       u64(0),
+				RxDiscards:        u64(0),
+				TxDiscards:        u64(0),
+				RxFCSErrors:       u64(0),
+				RxAlignmentErrors: u64(0),
+				RxTooShort:        u64(0),
+				RxFragments:       u64(0),
+				RxJabbers:         u64(0),
+				Collisions:        u64(0),
 			},
 		},
 	}
@@ -532,5 +575,39 @@ func TestParseInterfaceCounters(t *testing.T) {
 				t.Errorf("parseInterfaceCounters(%s, %d) = %+v, want %+v", tc.fixture, tc.port, got, tc.want)
 			}
 		})
+	}
+}
+
+// On every captured port, all packets without errors are the unicast, multicast and
+// broadcast ones, in both directions, and the errors are those of the six kinds. The
+// sum over SNMP rests on that.
+func TestCapturedCountersAddUp(t *testing.T) {
+	files, err := filepath.Glob("testdata/cli/*show_interface_ethernet*")
+	if err != nil || len(files) < 3 {
+		t.Fatalf("captures: %v, %v", files, err)
+	}
+	for _, file := range files {
+		text := readCLIFixture(t, filepath.Base(file))
+		values := labelledValues(text)
+		number := func(label string) uint64 {
+			v, ok := parseUint64(values[label])
+			if !ok {
+				t.Fatalf("%s: %q is %q", file, label, values[label])
+			}
+			return v
+		}
+		for _, sum := range [][]string{
+			{counterRxPacketsLabel, counterRxUnicastLabel, counterRxMulticastLabel, counterRxBroadcastLabel},
+			{counterTxPacketsLabel, counterTxUnicastLabel, counterTxMulticastLabel, counterTxBroadcastLabel},
+			{counterRxErrorsLabel, counterJabbersLabel, counterFragmentsLabel, counterUndersizeLabel, counterAlignmentLabel, counterFCSLabel, "Overruns"},
+		} {
+			var parts uint64
+			for _, label := range sum[1:] {
+				parts += number(label)
+			}
+			if all := number(sum[0]); parts != all {
+				t.Errorf("%s: %s is %d, and its parts are %d", file, sum[0], all, parts)
+			}
+		}
 	}
 }

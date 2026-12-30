@@ -248,8 +248,8 @@ func TestReader_GetStatsMapsBytesAndCrcErrors(t *testing.T) {
 	if s1.TxBytes == nil || *s1.TxBytes != 500 {
 		t.Errorf("port 1 TxBytes = %v, want 500", s1.TxBytes)
 	}
-	if s1.RxErrors == nil || *s1.RxErrors != 2 {
-		t.Errorf("port 1 RxErrors = %v, want 2", s1.RxErrors)
+	if s1.RxFCSErrors == nil || *s1.RxFCSErrors != 2 {
+		t.Errorf("port 1 RxFCSErrors = %v, want 2", s1.RxFCSErrors)
 	}
 	if s1.RxPackets != nil {
 		t.Errorf("port 1 RxPackets = %v, want nil (NSDP does not report packet counts)", s1.RxPackets)

@@ -54,10 +54,26 @@ type PortSim struct {
 	RxUcast *uint64
 	// TxUcast is the number of unicast packets sent.
 	TxUcast *uint64
-	// RxErrors is the number of receive errors.
+	// RxErrors is the number of packets received with any error. The Plus switches do
+	// not show it.
 	RxErrors *uint64
 	// TxErrors is the number of transmit errors.
 	TxErrors *uint64
+	// RxMcast, RxBcast, TxMcast and TxBcast are the multicast and broadcast packets.
+	// With the unicast ones they make up all packets that the web page counts.
+	RxMcast, RxBcast, TxMcast, TxBcast *uint64
+	// RxDiscards and TxDiscards are the packets that the switch dropped.
+	RxDiscards, TxDiscards *uint64
+	// RxFCSErrors is the number of packets received with a wrong checksum.
+	RxFCSErrors *uint64
+	// RxAlignmentErrors, RxTooShort, RxFragments and RxJabbers are the other kinds of
+	// receive errors on the command line.
+	RxAlignmentErrors, RxTooShort, RxFragments, RxJabbers *uint64
+	// SingleCollisions and MultipleCollisions are the packets sent after one and after
+	// several collisions. The web pages show their sum, which is assumed.
+	SingleCollisions, MultipleCollisions *uint64
+	// LinkDownEvents is how often the link went down. The fake does not count.
+	LinkDownEvents *uint64
 	// Description is the port description (ifAlias). nil means the switch has
 	// no such row.
 	Description *string
@@ -809,6 +825,29 @@ func (s *State) Restore(snap *State) {
 	// mu: deliberately not assigned -- see the doc comment above.
 }
 
+// counters are all counters of sim.
+func (sim *PortSim) counters() []**uint64 {
+	return []**uint64{
+		&sim.RxOctets, &sim.TxOctets, &sim.RxUcast, &sim.TxUcast, &sim.RxErrors, &sim.TxErrors,
+		&sim.RxMcast, &sim.RxBcast, &sim.TxMcast, &sim.TxBcast, &sim.RxDiscards, &sim.TxDiscards,
+		&sim.RxFCSErrors, &sim.RxAlignmentErrors, &sim.RxTooShort, &sim.RxFragments, &sim.RxJabbers,
+		&sim.SingleCollisions, &sim.MultipleCollisions, &sim.LinkDownEvents,
+	}
+}
+
+// total is the sum of counters; one that is nil counts as 0, as the web pages and the
+// command line show it.
+func total(counters ...*uint64) uint64 {
+	var sum uint64
+	for _, c := range counters {
+		sum += u64OrZero(c)
+	}
+	return sum
+}
+
+func (sim *PortSim) rxPackets() uint64 { return total(sim.RxUcast, sim.RxMcast, sim.RxBcast) }
+func (sim *PortSim) txPackets() uint64 { return total(sim.TxUcast, sim.TxMcast, sim.TxBcast) }
+
 func clonePortsMap(in map[int]*PortSim) map[int]*PortSim {
 	if in == nil {
 		return nil
@@ -816,12 +855,9 @@ func clonePortsMap(in map[int]*PortSim) map[int]*PortSim {
 	out := make(map[int]*PortSim, len(in))
 	for k, v := range in {
 		cp := *v
-		cp.RxOctets = cloneUint64Ptr(v.RxOctets)
-		cp.TxOctets = cloneUint64Ptr(v.TxOctets)
-		cp.RxUcast = cloneUint64Ptr(v.RxUcast)
-		cp.TxUcast = cloneUint64Ptr(v.TxUcast)
-		cp.RxErrors = cloneUint64Ptr(v.RxErrors)
-		cp.TxErrors = cloneUint64Ptr(v.TxErrors)
+		for _, counter := range cp.counters() {
+			*counter = cloneUint64Ptr(*counter)
+		}
 		cp.Description = cloneStringPtr(v.Description)
 		out[k] = &cp
 	}
@@ -1905,7 +1941,7 @@ func (s *State) NsdpTlvs(tags map[nsdp.Tag]bool) []nsdp.TLVEntry {
 			value = append(value, byte(port)) //nolint:gosec // port is a 1-based port number, always well under 256
 			value = binary.BigEndian.AppendUint64(value, u64OrZero(sim.RxOctets))
 			value = binary.BigEndian.AppendUint64(value, u64OrZero(sim.TxOctets))
-			value = binary.BigEndian.AppendUint64(value, u64OrZero(sim.RxErrors))
+			value = binary.BigEndian.AppendUint64(value, u64OrZero(sim.RxFCSErrors))
 			value = append(value, make([]byte, 24)...)
 			out = append(out, nsdp.TLVEntry{Tag: nsdp.TagPortStatistics, Value: value})
 		}

@@ -86,6 +86,7 @@ func newPortsCmd(cc *cmdContext) *cobra.Command {
 func newStatsCmd(cc *cmdContext) *cobra.Command {
 	return &cobra.Command{
 		Use: "stats", Short: "show port RX/TX counters", Args: cobra.NoArgs,
+		Long: "Show the traffic and error counters of every port.\n\nRxPackets and TxPackets are all packets without errors. RxErrors are the packets received\nwith any error, and RxFCSErrors those of them with a wrong checksum (CRC). The Plus\nswitches (GS110EMX, GS105PE, GS305EP) count only RxFCSErrors, and the managed ones show it\non the command line only, so watch both columns. \"-\" means that the switch does not tell.\n\nJSON also has the unicast, multicast and broadcast packets, discards, other kinds of errors,\ncollisions and how often the link went down.",
 		RunE: func(*cobra.Command, []string) error {
 			return runRead(cc, func(ctx context.Context, sw *netgearswitch.Switch) ([]netgearswitch.PortStats, error) {
 				return sw.GetStats(ctx)

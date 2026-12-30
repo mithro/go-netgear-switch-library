@@ -65,6 +65,9 @@ func TestParseM4300StatsAreFramesNotBytes(t *testing.T) {
 	if got := byPort[1].RxPackets; got == nil || *got != 17057817472 {
 		t.Errorf("stats[1].RxPackets = %v, want 17057817472", got)
 	}
+	if s := byPort[2]; *byPort[1].RxBroadcast != 27783186 || *s.RxBroadcast != 1810482 || *s.LinkDownEvents != 88 || *s.Collisions != 0 || s.RxUnicast != nil || s.RxFCSErrors != nil {
+		t.Errorf("stats[2] = %+v, want 1810482 broadcast packets and 88 link down events", s)
+	}
 	if byPort[1].RxBytes != nil || byPort[1].TxBytes != nil {
 		t.Errorf("stats[1] bytes = (%v, %v), want (nil, nil)", byPort[1].RxBytes, byPort[1].TxBytes)
 	}

@@ -207,8 +207,12 @@ func checkGetStats(ctx context.Context, t *testing.T, sw *netgearswitch.Switch, 
 		if s.Port != pin.port {
 			continue
 		}
-		if s.RxErrors == nil || *s.RxErrors != pin.rxErr {
-			t.Errorf("GetStats() over %s port %d RxErrors = %v, want %d", backend, pin.port, s.RxErrors, pin.rxErr)
+		errs := s.RxErrors
+		if m.HasBackend(model.BackendNSDP) {
+			errs = s.RxFCSErrors
+		}
+		if errs == nil || *errs != pin.rxErr {
+			t.Errorf("GetStats() over %s port %d receive errors = %v, want %d", backend, pin.port, errs, pin.rxErr)
 		}
 		if !statsBytesUnavailableOverHTTP[m.Key] || backend != model.BackendHTTP {
 			if s.RxBytes == nil || *s.RxBytes != pin.rx {

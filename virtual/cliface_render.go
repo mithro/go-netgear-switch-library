@@ -662,47 +662,57 @@ func (f *CliFace) renderEnvironment() string {
 
 // --- show interface ethernet <iface> (cli_fastpath.py:400-418) -------------
 
-// renderInterfaceCounters mirrors Python `render_interface_counters`
-// (cli_fastpath.py:400-418) EXACTLY -- including that, unlike every other
-// renderer in this file, it does NOT honor a "missing counter -> omit the
-// line" contract: a nil PortSim counter (or an entirely absent port)
-// renders as literal "0" ("rx_octets or 0"), so all SEVEN lines (six
-// counters plus the fixed "Time Since Counters Last Cleared" line) are
-// ALWAYS present. A seed's nil counter therefore reads back over CLI as a
-// present zero, not nil -- a genuine (ported, not invented) CLI-protocol
-// behavior, different from every other backend's "never fabricate a 0"
-// convention.
-//
-// G2C-2 (docs/hardware-findings.md): this renders only 7 lines against the
-// real capture `fastpath/testdata/cli/m4300_24x_show_interface_ethernet_
-// 1_0_1.txt`'s ~80. Verified harmless and deliberate: fastpath/parse.go's
-// parseInterfaceCounters is label-keyed and reads only these same 6 counter
-// labels (model.PortStats has no fields for the rest -- octet-size
-// histograms, STP/GVRP/GMRP/EAPOL counters, per-second rates, etc.); the
-// pinned Python reference's render_interface_counters renders this
-// identical 7-line set, same labels, same order. Not a Go-behind-Python gap.
+// renderInterfaceCounters is "show interface ethernet <iface>": the lines of the
+// captures that the library reads, in their words and order. The rest is left out, such
+// as the packets by size and the spanning tree's counters. A nil counter shows as 0.
 func (f *CliFace) renderInterfaceCounters(port int) string {
 	sim := f.state.Ports[port]
-	u64 := func(p *uint64) string {
-		if sim == nil || p == nil {
-			return "0"
+	if sim == nil {
+		sim = &PortSim{}
+	}
+	var lines []string
+	for _, line := range []struct {
+		label string
+		value uint64
+	}{
+		{"Total Packets Received (Octets)", total(sim.RxOctets)},
+		{},
+		{"Total Packets Received Without Errors", sim.rxPackets()},
+		{"Unicast Packets Received", total(sim.RxUcast)},
+		{"Multicast Packets Received", total(sim.RxMcast)},
+		{"Broadcast Packets Received", total(sim.RxBcast)},
+		{},
+		{"Receive Packets Discarded", total(sim.RxDiscards)},
+		{},
+		{"Total Packets Received with MAC Errors", total(sim.RxErrors)},
+		{"Jabbers Received", total(sim.RxJabbers)},
+		{"Fragments Received", total(sim.RxFragments)},
+		{"Undersize Received", total(sim.RxTooShort)},
+		{"Alignment Errors", total(sim.RxAlignmentErrors)},
+		{"FCS Errors", total(sim.RxFCSErrors)},
+		{},
+		{"Total Packets Transmitted (Octets)", total(sim.TxOctets)},
+		{},
+		{"Total Packets Transmitted Successfully", sim.txPackets()},
+		{"Unicast Packets Transmitted", total(sim.TxUcast)},
+		{"Multicast Packets Transmitted", total(sim.TxMcast)},
+		{"Broadcast Packets Transmitted", total(sim.TxBcast)},
+		{},
+		{"Transmit Packets Discarded", total(sim.TxDiscards)},
+		{},
+		{"Total Transmit Errors", total(sim.TxErrors)},
+		{},
+		{"Single Collision Frames", total(sim.SingleCollisions)},
+		{"Multiple Collision Frames", total(sim.MultipleCollisions)},
+		{},
+	} {
+		if line.label == "" {
+			lines = append(lines, "")
+			continue
 		}
-		return strconv.FormatUint(*p, 10)
+		lines = append(lines, cliDotted(line.label, strconv.FormatUint(line.value, 10)))
 	}
-	var rxOctets, rxUcast, rxErrors, txOctets, txUcast, txErrors *uint64
-	if sim != nil {
-		rxOctets, rxUcast, rxErrors = sim.RxOctets, sim.RxUcast, sim.RxErrors
-		txOctets, txUcast, txErrors = sim.TxOctets, sim.TxUcast, sim.TxErrors
-	}
-	return strings.Join([]string{
-		cliDotted("Total Packets Received (Octets)", u64(rxOctets)),
-		cliDotted("Unicast Packets Received", u64(rxUcast)),
-		cliDotted("Total Packets Received with MAC Errors", u64(rxErrors)),
-		cliDotted("Total Packets Transmitted (Octets)", u64(txOctets)),
-		cliDotted("Unicast Packets Transmitted", u64(txUcast)),
-		cliDotted("Total Transmit Errors", u64(txErrors)),
-		cliDotted("Time Since Counters Last Cleared", "1 day 0 hr 0 min 0 sec"),
-	}, "\n")
+	return strings.Join(append(lines, cliDotted("Time Since Counters Last Cleared", "1 day 0 hr 0 min 0 sec")), "\n")
 }
 
 // renderPortDescription mirrors Python `render_port_description`

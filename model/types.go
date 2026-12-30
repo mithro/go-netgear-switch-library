@@ -300,8 +300,13 @@ type Sensor struct {
 	Unit string `json:"unit"`
 }
 
-// PortStats holds one port's counters. Nil means the backend has no such
-// counter, never zero.
+// PortStats holds one port's counters. Each field has one meaning on every backend,
+// and is nil, never zero, where the backend has no such counter.
+//
+// Each counter is read by itself while traffic goes on, so they are not all of the
+// same moment. A counter goes back to 0 when somebody clears it, when the switch
+// restarts, and when it is full: over SNMP the counters of bytes and packets have 64
+// bits, and those of errors and discards 32. One reading does not tell these apart.
 type PortStats struct {
 	// Port is the port number, from 1.
 	Port int `json:"port"`
@@ -309,18 +314,64 @@ type PortStats struct {
 	RxBytes *uint64 `json:"rx_bytes"`
 	// TxBytes counts bytes sent.
 	TxBytes *uint64 `json:"tx_bytes"`
-	// RxPackets counts packets received, but not the same ones on every backend,
-	// so compare it only with the same backend's. SNMP and the command line count
-	// unicast packets. The web pages of the managed switches count all packets
-	// without errors, broadcast and multicast included. It is nil over NSDP and
-	// on the Plus switches' web pages.
+	// RxPackets counts all packets received without errors: unicast, multicast and
+	// broadcast. Over SNMP it is the sum of the three, which are read one after the
+	// other, and nil if the switch does not have all three for the port. It is nil
+	// over NSDP and on the Plus switches' web pages.
 	RxPackets *uint64 `json:"rx_packets"`
-	// TxPackets counts packets sent, with the same differences as RxPackets.
+	// TxPackets counts all packets sent without errors, as RxPackets does those
+	// received.
 	TxPackets *uint64 `json:"tx_packets"`
-	// RxErrors counts receive errors. Over NSDP it is the CRC error count.
+	// RxErrors counts packets received with any error. The Plus switches (NSDP and
+	// their web pages) count only one kind, so it is nil there: see RxFCSErrors.
 	RxErrors *uint64 `json:"rx_errors"`
-	// TxErrors counts transmit errors. It is nil over NSDP.
+	// TxErrors counts packets that could not be sent because of errors.
 	TxErrors *uint64 `json:"tx_errors"`
+
+	// RxUnicast counts the unicast packets of RxPackets.
+	RxUnicast *uint64 `json:"rx_unicast"`
+	// RxMulticast counts the multicast packets of RxPackets.
+	RxMulticast *uint64 `json:"rx_multicast"`
+	// RxBroadcast counts the broadcast packets of RxPackets. It is the only one of the
+	// three that the web pages of the managed switches show.
+	RxBroadcast *uint64 `json:"rx_broadcast"`
+	// TxUnicast counts the unicast packets of TxPackets.
+	TxUnicast *uint64 `json:"tx_unicast"`
+	// TxMulticast counts the multicast packets of TxPackets.
+	TxMulticast *uint64 `json:"tx_multicast"`
+	// TxBroadcast counts the broadcast packets of TxPackets.
+	TxBroadcast *uint64 `json:"tx_broadcast"`
+	// RxDiscards counts packets received without errors that the switch dropped, for
+	// want of memory for example. That SNMP and the command line count the same ones
+	// is assumed: every captured number is 0.
+	RxDiscards *uint64 `json:"rx_discards"`
+	// TxDiscards counts packets that the switch dropped instead of sending them, with
+	// the same assumption.
+	TxDiscards *uint64 `json:"tx_discards"`
+	// RxFCSErrors counts packets received with a wrong checksum (FCS, or CRC). They
+	// are part of RxErrors where the switch has that. It is the only error counter of
+	// the Plus switches. It is nil over SNMP and on the web pages of the managed
+	// switches.
+	RxFCSErrors *uint64 `json:"rx_fcs_errors"`
+	// RxAlignmentErrors counts packets received with a broken last byte. This and the
+	// next three are parts of RxErrors that only the command line shows.
+	RxAlignmentErrors *uint64 `json:"rx_alignment_errors"`
+	// RxTooShort counts packets under 64 bytes with a right checksum.
+	RxTooShort *uint64 `json:"rx_too_short"`
+	// RxFragments counts packets under 64 bytes with a wrong checksum.
+	RxFragments *uint64 `json:"rx_fragments"`
+	// RxJabbers counts packets that are too long and have a wrong checksum.
+	RxJabbers *uint64 `json:"rx_jabbers"`
+	// Collisions counts packets that were sent after one or more collisions, which
+	// only a half-duplex link has. Packets given up after too many collisions
+	// ("Excessive Collision Frames") are left out, because they were not sent. On the
+	// command line it is the sum of "Single" and "Multiple Collision Frames". That the
+	// web pages of the managed switches count the same is assumed: every captured
+	// number is 0.
+	Collisions *uint64 `json:"collisions"`
+	// LinkDownEvents counts how often the link went down. Only the web pages of the
+	// S3300 and the M4300 show it.
+	LinkDownEvents *uint64 `json:"link_down_events"`
 }
 
 // MgmtIPConfig is the switch's own management address. A nil field was not
