@@ -165,3 +165,32 @@ func TestCLIWrite_ThatOnlyReadChangedNothing(t *testing.T) {
 		}
 	}
 }
+
+// A session that is one answer behind, from before, at or after the command.
+func TestSetService_OnALaggingSession(t *testing.T) {
+	const off = "no ip http server"
+	for _, tt := range []struct {
+		start   string
+		sent    int
+		nothing bool
+		says    string
+	}{
+		{"show ip http", 0, true, "the services could not be read"},
+		{off, 1, false, "NOT KNOWN"},
+	} {
+		sw, opened := switchWithLaggingSession(t, tt.start)
+		got, err := sw.SetService(context.Background(), ServiceHTTP, false, Write{})
+		if !errors.Is(err, ErrCliWrongAnswer) || errors.Is(err, fastpath.ErrNothingChanged) != tt.nothing || !strings.Contains(err.Error(), tt.says) || got.Changed {
+			t.Errorf("lag from %q: %+v, %v", tt.start, got, err)
+		}
+		sent := 0
+		for _, c := range (*opened)[0].sent {
+			if c == off {
+				sent++
+			}
+		}
+		if sent != tt.sent || len(*opened) != 1 || !(*opened)[0].closed {
+			t.Errorf("lag from %q: sent %d times over %d sessions, closed: %v", tt.start, sent, len(*opened), (*opened)[0].closed)
+		}
+	}
+}

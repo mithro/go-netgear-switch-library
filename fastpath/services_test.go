@@ -230,10 +230,12 @@ func TestSetServiceNeverReportsSuccessItDidNotRead(t *testing.T) {
 		{"refused", func(s *serviceSwitch) {
 			s.inert = true
 			s.after = func(*serviceSwitch) (string, error) { return "% Unrecognized command", nil }
-		}, "% Unrecognized command; ssh now reads as on", func(err error) bool { return errors.Is(err, ErrCliCommandRejected) }},
+		}, "% Unrecognized command; ssh now reads as on", func(err error) bool {
+			return errors.Is(err, ErrCliCommandRejected) && !errors.Is(err, ErrCliWrongAnswer)
+		}},
 		{"done, with a notice", func(s *serviceSwitch) {
 			s.after = func(*serviceSwitch) (string, error) { return "Sessions may be closed.", nil }
-		}, "Sessions may be closed.; ssh now reads as off", func(err error) bool { return errors.Is(err, ErrCliCommandRejected) }},
+		}, "Sessions may be closed.; ssh now reads as off", func(err error) bool { return errors.Is(err, ErrCliWrongAnswer) }},
 		{"session ended by the command", func(s *serviceSwitch) {
 			s.after = func(s *serviceSwitch) (string, error) { s.broken = unsent; return "", gone }
 		}, "NOT KNOWN", func(err error) bool { return errors.Is(err, ErrCliTransport) && !errors.Is(err, ErrNothingChanged) }},
@@ -351,7 +353,7 @@ type cancelSession struct {
 
 func (s cancelSession) Run(ctx context.Context, command string) (string, error) {
 	if ctx.Err() != nil {
-		return "", fmt.Errorf("%w: %w", errCancelledFirst, ctx.Err())
+		return "", ctx.Err() // as a session of the caller's may
 	}
 	if command == s.command {
 		s.cancel()

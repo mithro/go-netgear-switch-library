@@ -771,9 +771,9 @@ func checkVLANPage(text string, vlan int) error {
 }
 
 // taggedInVLAN returns whether a port is tagged on the page of "show vlan <vlan>",
-// now or as configured. The page must have passed checkVLANPage. Unlike parseVLANDetail, which skips what it does not
-// understand, it returns an error for anything but the captured format. Python has
-// no counterpart.
+// now or as configured. The page must have passed checkVLANPage. Unlike
+// parseVLANDetail, which skips what it does not understand, it returns an error for
+// anything but the captured format. Python has no counterpart.
 //
 // iface is the port's full name, because in a stack 2/0/1 is another port than
 // 1/0/1. ASSUMED: that a stack lists its ports so; none was captured.

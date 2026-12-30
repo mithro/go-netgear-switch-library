@@ -166,8 +166,8 @@ func errCliCommand(format string, a ...any) error {
 	return fmt.Errorf("%w: %s", ErrCliCommandRejected, fmt.Sprintf(format, a...))
 }
 
-// errAnswer is the error of a "show" command that was answered with text, which is
-// not what it prints: a refusal, or else [ErrCliWrongAnswer].
+// errAnswer is the error of a command that was answered with text, which is not what
+// it prints: a refusal, or else [ErrCliWrongAnswer].
 func errAnswer(text, format string, a ...any) error {
 	err := ErrCliWrongAnswer
 	if rejectionRE.MatchString(text) {
@@ -1239,10 +1239,8 @@ func (w *Writer) SetMgmtIP(ctx context.Context, address, netmask, gateway string
 	if err != nil {
 		return err
 	}
-	for _, cmd := range execCmds {
-		if err := run(ctx, w.session, cmd); err != nil {
-			return err
-		}
+	if err := runChanges(ctx, w.session, execCmds); err != nil {
+		return err
 	}
 	if len(configCmds) > 0 {
 		if err := inMode(ctx, w.session, []string{w.spec.ConfigureCmd}, configCmds, w.spec.ExitCmd); err != nil {

@@ -338,7 +338,7 @@ func (w *Writer) SetService(ctx context.Context, service model.Service, on bool,
 	}
 	is := after.of(service)
 	if said != "" {
-		return none, errCliCommand("%q: %s; %s now reads as %s", serviceCmd(service, on), said, service, onOff(is.Enabled))
+		return none, errAnswer(said, "%q: %s; %s now reads as %s", serviceCmd(service, on), said, service, onOff(is.Enabled))
 	}
 	if is.Enabled != on {
 		return none, &model.WriteVerificationError{
