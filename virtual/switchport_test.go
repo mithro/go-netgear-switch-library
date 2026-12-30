@@ -14,6 +14,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"reflect"
+	"slices"
 	"testing"
 
 	"github.com/mithro/go-netgear-switch-library/model"
@@ -306,6 +308,103 @@ func TestSwitchportEndToEndQBridgeEgressRejectedWhileAccessModePortExists(t *tes
 	}
 	if !errors.Is(err, model.ErrSNMP) {
 		t.Errorf("Set error = %v, want wrapping model.ErrSNMP", err)
+	}
+}
+
+// The M4300-16X has no physical port in access mode, so it accepts an egress
+// write, as the real one did (see rejectIfReadonlyQbridge): a trunk port joins
+// tagged and a general port untagged. The LAGs and the PVIDs stay.
+func TestSwitchportEndToEndQBridgeEgressAcceptedWithoutAccessPorts(t *testing.T) {
+	st := SeedM4300_16X()
+	addr, _, _ := startFace(t, st)
+	client := snmp.NewGoSNMPClient(addr, "public")
+	m, err := model.GetModel("m4300-16x")
+	if err != nil {
+		t.Fatal(err)
+	}
+	reader, err := snmp.NewReader(client, m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const general, trunk, vid = 1, 9, 1
+	read := func() (map[int]model.VLANInfo, []model.Pvid) {
+		t.Helper()
+		vlans, err := reader.GetVLANs(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		pvids, err := reader.GetPVIDs(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		byID := map[int]model.VLANInfo{}
+		for _, v := range vlans {
+			byID[v.VlanID] = v
+		}
+		return byID, pvids
+	}
+	set := func(vid int, ports []int) error {
+		t.Helper()
+		vb, err := snmp.NewSetVarbind(colOID(snmp.Dot1qVlanStaticEgress, vid), snmp.EncodePortBitmap(ports, 131), "x")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return client.Set(context.Background(), vb)
+	}
+
+	before, pvids := read()
+	if err := set(vid, before[vid].MemberPorts); err != nil {
+		t.Fatalf("writing back the same list: %v", err)
+	}
+	if after, _ := read(); !reflect.DeepEqual(after, before) {
+		t.Errorf("writing back the same list changed the VLANs from %v to %v", before, after)
+	}
+
+	const other = 5 // carried by the trunks and no general port
+	without := slices.DeleteFunc(slices.Clone(before[other].MemberPorts), func(p int) bool { return p == trunk })
+	if err := set(other, append([]int{general}, without...)); err != nil {
+		t.Fatal(err)
+	}
+	after, pvidsAfter := read()
+	if v := after[other]; !slices.Contains(v.UntaggedPorts, general) || slices.Contains(v.MemberPorts, trunk) {
+		t.Errorf("VLAN %d is %+v; want port %d untagged and port %d out", other, v, general, trunk)
+	}
+	if !slices.Equal(pvids, pvidsAfter) {
+		t.Errorf("the PVIDs changed from %v to %v", pvids, pvidsAfter)
+	}
+	if err := set(other, before[other].MemberPorts); err != nil {
+		t.Fatal(err)
+	}
+	if after, _ := read(); !reflect.DeepEqual(after, before) {
+		t.Errorf("undoing the write left %v, want %v", after, before)
+	}
+
+	// A port that is already a tagged member stays tagged.
+	const tagged = 2
+	st.LockState()
+	st.SwitchportGeneralTagged[tagged][other] = true
+	st.applySwitchportMembership(tagged)
+	st.UnlockState()
+	before, _ = read()
+	if v := before[other]; !slices.Contains(v.TaggedPorts, tagged) {
+		t.Fatalf("VLAN %d is %+v; want port %d tagged", other, v, tagged)
+	}
+	if err := set(other, before[other].MemberPorts); err != nil {
+		t.Fatal(err)
+	}
+	if after, _ := read(); !reflect.DeepEqual(after, before) {
+		t.Errorf("writing back a list with a tagged port left %v, want %v", after, before)
+	}
+
+	st.LockState()
+	defer st.UnlockState()
+	want := SeedM4300_16X()
+	for id, v := range want.Vlans {
+		for port := range want.Ports {
+			if port > m.PortCount && st.Vlans[id].Member[port] != v.Member[port] {
+				t.Errorf("interface %d moved in or out of VLAN %d", port, id)
+			}
+		}
 	}
 }
 

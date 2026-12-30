@@ -434,11 +434,11 @@ func ApplyXEPoEWith(state *State, form map[string]string, checkbox string, unitR
 		if admin != "Enable" && admin != "Disable" {
 			return fmt.Sprintf("Error! Failed to Set 'Admin <br/> Mode' with '%s'", admin)
 		}
-		sim.Admin = admin == "Enable"
-		if !sim.Admin {
-			sim.Detect = 1
-		} else if sim.Detect == 1 {
-			sim.Detect = 2
+		if on := admin == "Enable"; on != sim.Admin {
+			state.ApplyPoeAdmin(ports[row0], on)
+			if on {
+				sim.Detect = 2 // searching: "RESET" is what makes this fake deliver again
+			}
 		}
 	}
 	return ""

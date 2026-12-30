@@ -1,0 +1,1351 @@
+package netgearswitch_test
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"maps"
+	"net"
+	"reflect"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	netgearswitch "github.com/mithro/go-netgear-switch-library"
+	"github.com/mithro/go-netgear-switch-library/capabilities"
+	"github.com/mithro/go-netgear-switch-library/model"
+	"github.com/mithro/go-netgear-switch-library/nsdp"
+	"github.com/mithro/go-netgear-switch-library/snmp"
+	"github.com/mithro/go-netgear-switch-library/virtual"
+	"github.com/mithro/go-netgear-switch-library/webui"
+)
+
+// A switch has one state behind all its protocols. These tests change every
+// setting through every protocol that can write it, and also directly in State,
+// and read it back through every protocol that can read it. Which protocols
+// those are comes from the capability table, for every registered model. An
+// operation that is new in that table fails the test until it has an entry in
+// oneStateChanges or oneStateReadOnly.
+
+// osPort is a physical port of every seeded model, osVlan a VLAN that no seed
+// has. Port 1 is general-mode on the M4300-16X, which its web page needs.
+const (
+	osPort = 1
+	osVlan = 3777
+)
+
+// osField is one value of a setting. Its text is the same for all protocols.
+type osField struct {
+	name string
+	// state is the value in the fake itself.
+	state func(st *virtual.State) string
+	// reads holds, per read operation, how the library reads the value. nil
+	// means that the answer has no such value.
+	reads map[string]osRead
+}
+
+type osRead func(ctx context.Context, sw *netgearswitch.Switch) (*string, error)
+
+// osChange is what one write operation does.
+type osChange struct {
+	// prepare sets the values that the change needs to be visible.
+	prepare func(st *virtual.State)
+	// prepareHTTP is what the web page needs in addition.
+	prepareHTTP func(st *virtual.State)
+	// steps are the writes, and direct the same changes made in State. After
+	// each write the whole state must be as after the matching direct change,
+	// and every protocol must show the fields.
+	steps  []func(ctx context.Context, sw *netgearswitch.Switch, w netgearswitch.Write) error
+	direct []func(st *virtual.State)
+	fields []osField
+	// unreadable says why no protocol can read the result back.
+	unreadable string
+}
+
+type osWrite = func(ctx context.Context, sw *netgearswitch.Switch, w netgearswitch.Write) error
+
+func osText[T any](v *T) *string {
+	if v == nil {
+		return nil
+	}
+	return model.Ptr(fmt.Sprint(*v))
+}
+
+// osOf finds the row for which match holds, and gives its value. No such row is
+// an error: the setting's port or VLAN is always there.
+func osOf[T any](rows []T, err error, match func(T) bool, value func(T) *string) (*string, error) {
+	if err != nil {
+		return nil, err
+	}
+	for _, r := range rows {
+		if match(r) {
+			return value(r), nil
+		}
+	}
+	return nil, errors.New("the answer has no row for it")
+}
+
+func osPortField(name string, state func(*virtual.PortSim) string, value func(netgearswitch.PortStatus) *string) osField {
+	return osField{name: name,
+		state: func(st *virtual.State) string { return state(st.Ports[osPort]) },
+		reads: map[string]osRead{"get_ports": func(ctx context.Context, sw *netgearswitch.Switch) (*string, error) {
+			rows, err := sw.GetPorts(ctx)
+			return osOf(rows, err, func(p netgearswitch.PortStatus) bool { return p.Port == osPort }, value)
+		}}}
+}
+
+func osPoEField(name string, state func(*virtual.PoeSim) string, value func(netgearswitch.PoEStatus) *string) osField {
+	return osField{name: name,
+		state: func(st *virtual.State) string { return state(st.Poe[osPort]) },
+		reads: map[string]osRead{"get_poe": func(ctx context.Context, sw *netgearswitch.Switch) (*string, error) {
+			rows, err := sw.GetPoE(ctx)
+			return osOf(rows, err, func(p netgearswitch.PoEStatus) bool { return p.Port == osPort }, value)
+		}}}
+}
+
+// osNSDPDevice reads a value from the full NSDP record.
+func osNSDPDevice(value func(netgearswitch.NsdpDevice) *string) osRead {
+	return func(ctx context.Context, sw *netgearswitch.Switch) (*string, error) {
+		d, err := sw.NSDPDevice(ctx)
+		return value(d), err
+	}
+}
+
+var (
+	osAdmin = osPortField("on or off",
+		func(p *virtual.PortSim) string { return fmt.Sprint(p.Admin) },
+		func(p netgearswitch.PortStatus) *string { return osText(&p.AdminEnabled) })
+	osLink = osPortField("link",
+		func(p *virtual.PortSim) string { return fmt.Sprint(p.Link) },
+		func(p netgearswitch.PortStatus) *string { return osText(&p.LinkUp) })
+	osDescription = osPortField("description",
+		func(p *virtual.PortSim) string {
+			if p.Description == nil {
+				return ""
+			}
+			return *p.Description
+		},
+		func(p netgearswitch.PortStatus) *string { return p.Description })
+	osFlowControl = osPortField("flow control",
+		func(p *virtual.PortSim) string { return fmt.Sprint(p.FlowControl) },
+		func(p netgearswitch.PortStatus) *string { return osText(p.FlowControl) })
+	osSpeed = osPortField("speed setting",
+		func(p *virtual.PortSim) string {
+			if p.PhysicalMode == "100 Full" || p.AutonegAdmin == "2" && p.SpeedAdmin == "100" && p.DuplexAdminMode == "3" {
+				return "100M full-duplex"
+			}
+			return "auto"
+		},
+		func(p netgearswitch.PortStatus) *string { return osText(p.SpeedConfig) })
+
+	osPoE = osPoEField("PoE on or off",
+		func(p *virtual.PoeSim) string { return fmt.Sprint(p.Admin) },
+		func(p netgearswitch.PoEStatus) *string { return osText(&p.AdminEnabled) })
+	osPoEFault = osPoEField("PoE fault",
+		func(p *virtual.PoeSim) string { return fmt.Sprint(p.Detect > 3) },
+		func(p netgearswitch.PoEStatus) *string {
+			return osText(model.Ptr(p.Detect == netgearswitch.PoEDetectFault))
+		})
+
+	osPoEOtherFault = osPoEField("PoE otherFault",
+		func(p *virtual.PoeSim) string { return fmt.Sprint(p.Detect == 6) },
+		func(p netgearswitch.PoEStatus) *string {
+			return osText(model.Ptr(p.Detect == netgearswitch.PoEDetectFault))
+		})
+
+	osPVID = osField{name: "PVID",
+		state: func(st *virtual.State) string { return strconv.Itoa(st.Pvids[osPort]) },
+		reads: map[string]osRead{
+			"get_pvids": func(ctx context.Context, sw *netgearswitch.Switch) (*string, error) {
+				rows, err := sw.GetPVIDs(ctx)
+				return osOf(rows, err, func(p netgearswitch.Pvid) bool { return p.Port == osPort },
+					func(p netgearswitch.Pvid) *string { return osText(&p.Vlan) })
+			},
+			"nsdp_device": func(ctx context.Context, sw *netgearswitch.Switch) (*string, error) {
+				d, err := sw.NSDPDevice(ctx)
+				return osOf(d.PortPvids, err, func(p netgearswitch.NsdpPortPvid) bool { return p.PortID == osPort },
+					func(p netgearswitch.NsdpPortPvid) *string { return osText(&p.VlanID) })
+			},
+		}}
+
+	osMembership = osField{name: "VLAN membership",
+		state: func(st *virtual.State) string {
+			v := st.Vlans[osVlan]
+			return osMode(v.Member[osPort], v.Untagged[osPort])
+		},
+		reads: map[string]osRead{
+			"get_vlans": func(ctx context.Context, sw *netgearswitch.Switch) (*string, error) {
+				rows, err := sw.GetVLANs(ctx)
+				return osOf(rows, err, func(v netgearswitch.VLANInfo) bool { return v.VlanID == osVlan },
+					func(v netgearswitch.VLANInfo) *string {
+						return model.Ptr(osMode(slices.Contains(v.MemberPorts, osPort), slices.Contains(v.UntaggedPorts, osPort)))
+					})
+			},
+			"nsdp_device": func(ctx context.Context, sw *netgearswitch.Switch) (*string, error) {
+				d, err := sw.NSDPDevice(ctx)
+				return osOf(d.VlanMembers, err, func(v netgearswitch.NsdpVlanMembership) bool { return v.VlanID == osVlan },
+					func(v netgearswitch.NsdpVlanMembership) *string {
+						return model.Ptr(osMode(slices.Contains(v.MemberPorts, osPort), !slices.Contains(v.TaggedPorts, osPort)))
+					})
+			},
+		}}
+
+	osVlanList = osField{name: "VLAN numbers",
+		state: func(st *virtual.State) string { return fmt.Sprint(slices.Sorted(maps.Keys(st.Vlans))) },
+		reads: map[string]osRead{
+			"get_vlans": func(ctx context.Context, sw *netgearswitch.Switch) (*string, error) {
+				rows, err := sw.GetVLANs(ctx)
+				var ids []int
+				for _, v := range rows {
+					ids = append(ids, v.VlanID)
+				}
+				slices.Sort(ids)
+				return osText(&ids), err
+			},
+			"nsdp_device": func(ctx context.Context, sw *netgearswitch.Switch) (*string, error) {
+				d, err := sw.NSDPDevice(ctx)
+				var ids []int
+				for _, v := range d.VlanMembers {
+					ids = append(ids, v.VlanID)
+				}
+				slices.Sort(ids)
+				return osText(&ids), err
+			},
+		}}
+
+	osVlanName = osField{name: "VLAN name",
+		state: func(st *virtual.State) string { return st.Vlans[osVlan].Name },
+		reads: map[string]osRead{"get_vlans": func(ctx context.Context, sw *netgearswitch.Switch) (*string, error) {
+			rows, err := sw.GetVLANs(ctx)
+			return osOf(rows, err, func(v netgearswitch.VLANInfo) bool { return v.VlanID == osVlan },
+				func(v netgearswitch.VLANInfo) *string { return v.Name })
+		}}}
+
+	osHostname = osField{name: "host name",
+		state: func(st *virtual.State) string { return st.Hostname },
+		reads: map[string]osRead{
+			"get_hostname": func(ctx context.Context, sw *netgearswitch.Switch) (*string, error) {
+				name, err := sw.GetHostname(ctx)
+				return &name, err
+			},
+			"nsdp_device": osNSDPDevice(func(d netgearswitch.NsdpDevice) *string { return d.Hostname }),
+		}}
+
+	osMgmtAddress = osMgmtField("management address",
+		func(m virtual.MgmtSim) string { return m.Address },
+		func(m netgearswitch.MgmtIPConfig) *string { return m.Address },
+		func(d netgearswitch.NsdpDevice) *string { return d.IP })
+	osMgmtNetmask = osMgmtField("management netmask",
+		func(m virtual.MgmtSim) string { return m.Netmask },
+		func(m netgearswitch.MgmtIPConfig) *string { return m.Netmask },
+		func(d netgearswitch.NsdpDevice) *string { return d.Netmask })
+	osMgmtGateway = osMgmtField("management gateway",
+		func(m virtual.MgmtSim) string { return m.Gateway },
+		func(m netgearswitch.MgmtIPConfig) *string { return m.Gateway },
+		func(d netgearswitch.NsdpDevice) *string { return d.Gateway })
+	osMgmtMode = osMgmtField("static or DHCP",
+		func(m virtual.MgmtSim) string { return m.Mode },
+		func(m netgearswitch.MgmtIPConfig) *string {
+			if m.Mode == netgearswitch.IPModeUnknown {
+				return nil
+			}
+			return osText(&m.Mode)
+		},
+		func(d netgearswitch.NsdpDevice) *string {
+			if d.DhcpEnabled == nil {
+				return nil
+			}
+			if *d.DhcpEnabled {
+				return model.Ptr("dhcp")
+			}
+			return model.Ptr("static")
+		})
+
+	osSyslogOn = osSyslogField("remote logging on or off",
+		func(s virtual.SyslogSim) string { return fmt.Sprint(s.AdminMode == 1) },
+		func(s netgearswitch.SyslogConfig) *string { return osText(&s.Enabled) })
+	osSyslogServers = osSyslogField("syslog collectors",
+		func(s virtual.SyslogSim) string {
+			var out []string
+			for _, c := range s.Collectors {
+				out = append(out, fmt.Sprintf("%s:%d/%d", c.Host, c.Port, c.Severity))
+			}
+			slices.Sort(out)
+			return fmt.Sprint(out)
+		},
+		func(s netgearswitch.SyslogConfig) *string {
+			var out []string
+			for _, c := range s.Servers {
+				out = append(out, fmt.Sprintf("%s:%d/%d", c.Host, c.Port, c.Severity))
+			}
+			slices.Sort(out)
+			return osText(&out)
+		})
+)
+
+func osSyslogField(name string, state func(virtual.SyslogSim) string, value func(netgearswitch.SyslogConfig) *string) osField {
+	return osField{name: name,
+		state: func(st *virtual.State) string { return state(st.Syslog) },
+		reads: map[string]osRead{"get_syslog": func(ctx context.Context, sw *netgearswitch.Switch) (*string, error) {
+			s, err := sw.GetSyslog(ctx)
+			return value(s), err
+		}}}
+}
+
+func osMgmtField(name string, state func(virtual.MgmtSim) string, value func(netgearswitch.MgmtIPConfig) *string, nsdpValue func(netgearswitch.NsdpDevice) *string) osField {
+	return osField{name: name,
+		state: func(st *virtual.State) string { return state(st.Mgmt) },
+		reads: map[string]osRead{
+			"get_mgmt_ip": func(ctx context.Context, sw *netgearswitch.Switch) (*string, error) {
+				ip, err := sw.GetMgmtIP(ctx)
+				return value(ip), err
+			},
+			"nsdp_device": osNSDPDevice(nsdpValue),
+		}}
+}
+
+func osMode(member, untagged bool) string {
+	switch {
+	case !member:
+		return "excluded"
+	case untagged:
+		return "untagged"
+	}
+	return "tagged"
+}
+
+// osCreateVlan is what creating the VLAN does: on the M4300s, the trunks that
+// allow it join.
+func osCreateVlan(st *virtual.State, name string) {
+	v := &virtual.VlanSim{Name: name, Member: map[int]bool{}, Untagged: map[int]bool{}}
+	for port, mode := range st.SwitchportMode {
+		if mode == snmp.SwitchportModeTrunk && slices.Contains(snmp.DecodeVlanBitmap(st.SwitchportAllowedVlans[port]), osVlan) {
+			v.Member[port] = true
+		}
+	}
+	st.Vlans[osVlan] = v
+}
+
+// osAddVlan prepares the VLAN without osPort.
+func osAddVlan(st *virtual.State) {
+	osCreateVlan(st, "before")
+	if st.Vlans[osVlan].Member[osPort] {
+		delete(st.Vlans[osVlan].Member, osPort)
+		st.SwitchportAllowedVlans[osPort][(osVlan-1)/8] &^= 0x80 >> ((osVlan - 1) % 8)
+	}
+}
+
+func osFaultyPoE(st *virtual.State) {
+	*st.Poe[osPort] = virtual.PoeSim{Admin: true, Detect: 4}
+	st.Ports[osPort].Link = false // the device has no power
+}
+
+// osSetMembership is the same change that a write makes. On the M4300s it is
+// the one that the CLI and the web page make, in general mode.
+func osSetMembership(member, untagged bool) func(*virtual.State) {
+	return func(st *virtual.State) {
+		st.Vlans[osVlan].Member[osPort] = member
+		st.Vlans[osVlan].Untagged[osPort] = untagged
+		if _, ok := st.SwitchportMode[osPort]; ok {
+			st.SwitchportGeneralTagged[osPort][osVlan] = member && !untagged
+			st.SwitchportGeneralUntagged[osPort][osVlan] = untagged
+			osGeneralMode(st)
+		}
+	}
+}
+
+// osGeneralMode puts osPort of an M4300 into general mode, where its two lists
+// say which VLANs it is in.
+func osGeneralMode(st *virtual.State) {
+	st.SwitchportMode[osPort] = snmp.SwitchportModeGeneral
+	for vid, v := range st.Vlans {
+		v.Untagged[osPort] = st.SwitchportGeneralUntagged[osPort][vid]
+		v.Member[osPort] = v.Untagged[osPort] || st.SwitchportGeneralTagged[osPort][vid]
+	}
+}
+
+func osCollector(st *virtual.State) {
+	st.Syslog.Collectors = []virtual.SyslogCollectorSim{{Host: "192.0.2.7", Port: 514, Severity: 6, Status: 1, Index: 1}}
+}
+
+var osQuickCycle = netgearswitch.WithCycleTimeouts(snmp.PoeCycleTimeouts{Off: 10 * time.Second, On: 10 * time.Second, Poll: 5 * time.Millisecond})
+
+// oneStateChanges has an entry for each write operation.
+var oneStateChanges = map[string]osChange{
+	"set_port_enabled": {
+		prepare: func(st *virtual.State) {
+			p := st.Ports[osPort]
+			p.Admin, p.Link, p.Speed = true, true, 1000
+		},
+		steps: []osWrite{func(ctx context.Context, sw *netgearswitch.Switch, w netgearswitch.Write) error {
+			return sw.SetPortEnabled(ctx, osPort, false, w)
+		}},
+		direct: []func(*virtual.State){func(st *virtual.State) { st.Ports[osPort].Admin, st.Ports[osPort].Link = false, false }},
+		fields: []osField{osAdmin, osLink},
+	},
+	"set_poe": {
+		prepare: func(st *virtual.State) {
+			*st.Poe[osPort] = virtual.PoeSim{Admin: true, Detect: 3, PowerMw: 5000}
+			p := st.Ports[osPort]
+			p.Admin, p.Link, p.Speed = true, true, 1000
+		},
+		steps: []osWrite{func(ctx context.Context, sw *netgearswitch.Switch, w netgearswitch.Write) error {
+			return sw.SetPoE(ctx, osPort, false, w)
+		}},
+		// The link too: a PoE device loses its power, and with it the link.
+		direct: []func(*virtual.State){func(st *virtual.State) {
+			st.Poe[osPort].Admin, st.Poe[osPort].Detect = false, 1
+			st.Ports[osPort].Link = false
+		}},
+		fields: []osField{osPoE, osLink},
+	},
+	"cycle_poe": {
+		prepare: osFaultyPoE,
+		steps: []osWrite{func(ctx context.Context, sw *netgearswitch.Switch, w netgearswitch.Write) error {
+			return sw.CyclePoE(ctx, osPort, w, osQuickCycle)
+		}},
+		direct: []func(*virtual.State){func(st *virtual.State) { st.Poe[osPort].Detect = 2 }},
+		fields: []osField{osPoEFault},
+	},
+	"clear_poe_fault": {
+		prepare: osFaultyPoE,
+		steps: []osWrite{func(ctx context.Context, sw *netgearswitch.Switch, w netgearswitch.Write) error {
+			return sw.ClearPoEFault(ctx, osPort, w, osQuickCycle)
+		}},
+		direct: []func(*virtual.State){func(st *virtual.State) { st.Poe[osPort].Detect = 2 }},
+		fields: []osField{osPoEFault},
+	},
+	"set_port_description": {
+		prepare: func(st *virtual.State) { st.Ports[osPort].Description = model.Ptr("before") },
+		steps: []osWrite{func(ctx context.Context, sw *netgearswitch.Switch, w netgearswitch.Write) error {
+			return sw.SetPortDescription(ctx, osPort, "after", w)
+		}},
+		direct: []func(*virtual.State){func(st *virtual.State) { st.Ports[osPort].Description = model.Ptr("after") }},
+		fields: []osField{osDescription},
+	},
+	"set_port_speed": {
+		steps: []osWrite{func(ctx context.Context, sw *netgearswitch.Switch, w netgearswitch.Write) error {
+			return sw.SetPortSpeed(ctx, osPort, netgearswitch.ForcedPortSpeed(100, true), w)
+		}},
+		direct: []func(*virtual.State){func(st *virtual.State) {
+			if p := st.Ports[osPort]; st.ModelKey == "gs728tpp" {
+				p.AutonegAdmin, p.SpeedAdmin, p.DuplexAdminMode = "2", "100", "3"
+			} else {
+				p.PhysicalMode = "100 Full"
+			}
+		}},
+		fields: []osField{osSpeed},
+	},
+	"set_flow_control": {
+		prepare: func(st *virtual.State) { st.Ports[osPort].FlowControl = false },
+		steps: []osWrite{func(ctx context.Context, sw *netgearswitch.Switch, w netgearswitch.Write) error {
+			return sw.SetFlowControl(ctx, osPort, true, w)
+		}},
+		direct: []func(*virtual.State){func(st *virtual.State) { st.Ports[osPort].FlowControl = true }},
+		fields: []osField{osFlowControl},
+	},
+	"set_pvid": {
+		prepare: func(st *virtual.State) {
+			osAddVlan(st)
+			if _, ok := st.SwitchportMode[osPort]; !ok {
+				osSetMembership(true, true)(st) // the GS105PE refuses the PVID of a port that is no member
+			}
+		},
+		steps: []osWrite{func(ctx context.Context, sw *netgearswitch.Switch, w netgearswitch.Write) error {
+			return sw.SetPVID(ctx, osPort, osVlan, w)
+		}},
+		direct: []func(*virtual.State){func(st *virtual.State) { st.Pvids[osPort] = osVlan }},
+		fields: []osField{osPVID},
+	},
+	"set_vlan_membership": {
+		prepare: osAddVlan,
+		prepareHTTP: func(st *virtual.State) {
+			// The M4300's page refuses a port in access or trunk mode.
+			if _, ok := st.SwitchportMode[osPort]; ok {
+				osGeneralMode(st)
+			}
+		},
+		steps:  []osWrite{osMember(netgearswitch.VlanTagged), osMember(netgearswitch.VlanUntagged), osMember(netgearswitch.VlanExcluded)},
+		direct: []func(*virtual.State){osSetMembership(true, false), osSetMembership(true, true), osSetMembership(false, false)},
+		fields: []osField{osMembership},
+	},
+	"create_vlan": {
+		steps: []osWrite{func(ctx context.Context, sw *netgearswitch.Switch, w netgearswitch.Write) error {
+			return sw.CreateVlan(ctx, osVlan, "after", w)
+		}},
+		direct: []func(*virtual.State){func(st *virtual.State) {
+			osCreateVlan(st, "after")
+		}},
+		fields: []osField{osVlanList, osVlanName},
+	},
+	"delete_vlan": {
+		prepare: func(st *virtual.State) {
+			osAddVlan(st)
+			st.Pvids[osPort] = osVlan
+		},
+		steps: []osWrite{func(ctx context.Context, sw *netgearswitch.Switch, w netgearswitch.Write) error {
+			return sw.DeleteVlan(ctx, osVlan, w)
+		}},
+		direct: []func(*virtual.State){func(st *virtual.State) {
+			delete(st.Vlans, osVlan)
+			st.Pvids[osPort] = 1
+		}},
+		fields: []osField{osVlanList, osPVID},
+	},
+	"set_mgmt_ip": {
+		prepare: func(st *virtual.State) { st.Mgmt.Mode = "dhcp" },
+		steps: []osWrite{func(ctx context.Context, sw *netgearswitch.Switch, w netgearswitch.Write) error {
+			return sw.SetMgmtIP(ctx, "192.0.2.9", "255.255.255.128", "192.0.2.1", w)
+		}},
+		direct: []func(*virtual.State){func(st *virtual.State) {
+			st.Mgmt = virtual.MgmtSim{Address: "192.0.2.9", Netmask: "255.255.255.128", Gateway: "192.0.2.1", Mode: "static"}
+		}},
+		fields: []osField{osMgmtAddress, osMgmtNetmask, osMgmtGateway, osMgmtMode},
+	},
+	"set_hostname": {
+		prepare: func(st *virtual.State) { st.Hostname = "before" },
+		steps: []osWrite{func(ctx context.Context, sw *netgearswitch.Switch, w netgearswitch.Write) error {
+			return sw.SetHostname(ctx, "after", w)
+		}},
+		direct: []func(*virtual.State){func(st *virtual.State) { st.Hostname = "after" }},
+		fields: []osField{osHostname},
+	},
+	"set_syslog_enabled": {
+		prepare: func(st *virtual.State) { st.Syslog.AdminMode = 2 },
+		steps: []osWrite{func(ctx context.Context, sw *netgearswitch.Switch, w netgearswitch.Write) error {
+			return sw.SetSyslogEnabled(ctx, true, w)
+		}},
+		direct: []func(*virtual.State){func(st *virtual.State) { st.Syslog.AdminMode = 1 }},
+		fields: []osField{osSyslogOn},
+	},
+	"add_syslog_collector": {
+		prepare: func(st *virtual.State) { st.Syslog.Collectors = nil },
+		steps: []osWrite{func(ctx context.Context, sw *netgearswitch.Switch, w netgearswitch.Write) error {
+			return sw.AddSyslogCollector(ctx, "192.0.2.7", 514, 6, w)
+		}},
+		direct: []func(*virtual.State){osCollector},
+		fields: []osField{osSyslogServers},
+	},
+	"remove_syslog_collector": {
+		prepare: osCollector,
+		steps: []osWrite{func(ctx context.Context, sw *netgearswitch.Switch, w netgearswitch.Write) error {
+			return sw.RemoveSyslogCollector(ctx, "192.0.2.7", w)
+		}},
+		direct: []func(*virtual.State){func(st *virtual.State) { st.Syslog.Collectors = nil }},
+		fields: []osField{osSyslogServers},
+	},
+	"save_config":            {unreadable: "only SNMP can start a save and only SNMP can read its status; TestUnsavedCountsEveryProtocol in virtual checks what is saved"},
+	"upload_certificate":     {unreadable: "no operation reads the certificate back"},
+	"upload_certificate_scp": {unreadable: "no operation reads the certificate back"},
+}
+
+func osMember(mode netgearswitch.VlanMode) osWrite {
+	return func(ctx context.Context, sw *netgearswitch.Switch, w netgearswitch.Write) error {
+		return sw.SetVlanMembership(ctx, osVlan, osPort, mode, w)
+	}
+}
+
+// oneStateReadOnly has an entry for each read operation with values that no
+// write operation changes: the change is made in State only.
+var oneStateReadOnly = map[string]osChange{
+	"get_users": {
+		prepare: func(st *virtual.State) {
+			st.Users = []virtual.UserSim{{Name: "admin", HTTPAccessMode: "Super User", CLIAccessMode: "Privilege-15"}}
+		},
+		direct: []func(*virtual.State){func(st *virtual.State) {
+			st.Users = append(st.Users, virtual.UserSim{Name: "after", HTTPAccessMode: "Read Only", CLIAccessMode: "Privilege-1"})
+		}},
+		fields: []osField{{name: "user names",
+			state: func(st *virtual.State) string {
+				var names []string
+				for _, u := range st.Users {
+					names = append(names, u.Name)
+				}
+				return fmt.Sprint(names)
+			},
+			reads: map[string]osRead{"get_users": func(ctx context.Context, sw *netgearswitch.Switch) (*string, error) {
+				users, err := sw.GetUsers(ctx)
+				var names []string
+				for _, u := range users {
+					names = append(names, u.Name)
+				}
+				return osText(&names), err
+			}}}},
+	},
+	"get_services": {
+		prepare: func(st *virtual.State) {
+			for _, name := range []string{"http", "https", "ssh", "telnet"} { // no page is served unless all are there
+				st.Services[name] = virtual.ServiceSim{Enabled: true}
+			}
+		},
+		direct: []func(*virtual.State){func(st *virtual.State) { st.Services["telnet"] = virtual.ServiceSim{Enabled: false} }},
+		fields: []osField{{name: "telnet on or off",
+			state: func(st *virtual.State) string { return fmt.Sprint(st.Services["telnet"].Enabled) },
+			reads: map[string]osRead{"get_services": func(ctx context.Context, sw *netgearswitch.Switch) (*string, error) {
+				rows, err := sw.GetServices(ctx)
+				return osOf(rows, err, func(s netgearswitch.ServiceStatus) bool { return s.Name == "telnet" },
+					func(s netgearswitch.ServiceStatus) *string { return osText(&s.Enabled) })
+			}}}},
+	},
+	"get_stats": {
+		prepare: func(st *virtual.State) {
+			n := model.Ptr(uint64(1))
+			p := st.Ports[osPort]
+			p.RxOctets, p.TxOctets, p.RxUcast, p.TxUcast, p.RxErrors, p.TxErrors = n, n, n, n, n, n
+		},
+		direct: []func(*virtual.State){func(st *virtual.State) { st.Ports[osPort].RxErrors = model.Ptr(uint64(4321)) }},
+		fields: []osField{{name: "receive errors",
+			state: func(st *virtual.State) string {
+				if n := st.Ports[osPort].RxErrors; n != nil {
+					return fmt.Sprint(*n)
+				}
+				return "0"
+			},
+			reads: map[string]osRead{"get_stats": func(ctx context.Context, sw *netgearswitch.Switch) (*string, error) {
+				rows, err := sw.GetStats(ctx)
+				return osOf(rows, err, func(s netgearswitch.PortStats) bool { return s.Port == osPort },
+					func(s netgearswitch.PortStats) *string { return osText(s.RxErrors) })
+			}}}},
+	},
+	"get_lldp": {
+		direct: []func(*virtual.State){func(st *virtual.State) {
+			st.Lldp = []virtual.LldpSim{{TimeMark: 1, LocalPort: osPort, RemIdx: 1, Chassis: "\x02\x00\x00\x00\x00\x09", PortID: "9", PortDesc: "nine", SysName: "after"}}
+		}},
+		fields: []osField{{name: "LLDP neighbours",
+			state: func(st *virtual.State) string {
+				var names []string
+				for _, n := range st.Lldp {
+					names = append(names, n.SysName)
+				}
+				slices.Sort(names)
+				return fmt.Sprint(names)
+			},
+			reads: map[string]osRead{"get_lldp": func(ctx context.Context, sw *netgearswitch.Switch) (*string, error) {
+				rows, err := sw.GetLLDP(ctx)
+				var names []string
+				for _, n := range rows {
+					if n.RemoteSysName != nil {
+						names = append(names, *n.RemoteSysName)
+					} else {
+						names = append(names, "")
+					}
+				}
+				slices.Sort(names)
+				return osText(&names), err
+			}}}},
+	},
+	"get_macs": {
+		// Without the switch's own address, which the web readers leave out.
+		prepare: func(st *virtual.State) {
+			st.Macs = []virtual.MacSim{
+				{Vlan: 1, MacBytes: [6]byte{2, 0, 0, 0, 0, 7}, BridgePort: osPort},
+				{Vlan: 1, MacBytes: [6]byte{2, 0, 0, 0, 0, 8}, BridgePort: osPort},
+			}
+		},
+		direct: []func(*virtual.State){func(st *virtual.State) {
+			st.Macs = []virtual.MacSim{{Vlan: 1, MacBytes: [6]byte{2, 0, 0, 0, 0, 9}, BridgePort: osPort}}
+		}},
+		fields: []osField{{name: "number of MAC addresses",
+			state: func(st *virtual.State) string { return strconv.Itoa(len(st.Macs)) },
+			reads: map[string]osRead{"get_macs": func(ctx context.Context, sw *netgearswitch.Switch) (*string, error) {
+				rows, err := sw.GetMACs(ctx)
+				return model.Ptr(strconv.Itoa(len(rows))), err
+			}}}},
+	},
+	// The second of the two fault codes of RFC 3621, which one reader misses.
+	"get_poe": {
+		prepare: func(st *virtual.State) { *st.Poe[osPort] = virtual.PoeSim{Admin: true, Detect: 2} },
+		direct:  []func(*virtual.State){func(st *virtual.State) { st.Poe[osPort].Detect = 6 }},
+		fields:  []osField{osPoEOtherFault},
+	},
+	"get_sensors": {
+		direct: []func(*virtual.State){func(st *virtual.State) {
+			for _, sensors := range [][]virtual.SensorSim{st.Sensors, st.HTTPSensors} {
+				for i, s := range sensors {
+					if s.Kind == "temperature" || s.Kind == "fan" && osIsNumber(s.Raw) {
+						sensors[i].Raw = "77"
+					}
+				}
+			}
+			if len(st.EntityComponents) > 0 {
+				st.EntityComponents = append(st.EntityComponents, virtual.EntitySim{Index: 9999, PhysClass: 7, Name: "Fan9", Descr: "Fan"})
+			}
+		}},
+		fields: []osField{osSensor("fan speed", "fan", "RPM"), osSensor("temperature", "temperature", "C"), osFanInventory},
+	},
+	"get_event_log": {
+		direct: []func(*virtual.State){func(st *virtual.State) {
+			l := st.EventLog
+			l.Rows[l.Total%len(l.Rows)] = virtual.EventRowSim{TimeText: l.Rows[(l.Total-1)%len(l.Rows)].TimeText, Message: "after"}
+			l.Total++
+		}},
+		fields: []osField{{name: "newest event",
+			state: func(st *virtual.State) string {
+				l := st.EventLog
+				return l.Rows[(l.Total-1)%len(l.Rows)].Message
+			},
+			reads: map[string]osRead{"get_event_log": func(ctx context.Context, sw *netgearswitch.Switch) (*string, error) {
+				l, err := sw.GetEventLog(ctx)
+				if err != nil {
+					return nil, err
+				}
+				return &l.Events[0].Message, nil
+			}}}},
+	},
+}
+
+func osIsNumber(s string) bool {
+	_, err := strconv.Atoi(s)
+	return err == nil
+}
+
+// osSensor is the first sensor of a kind that has a reading. The web page of
+// the real GSM7252PS shows other sensors than its SNMP agent and its command
+// line, so no protocol there has both the fans' speed and a temperature.
+func osSensor(name, kind, unit string) osField {
+	return osField{name: name,
+		state: func(st *virtual.State) string {
+			for _, s := range slices.Concat(st.Sensors, st.HTTPSensors) {
+				if s.Kind == kind && osIsNumber(s.Raw) {
+					return s.Raw
+				}
+			}
+			return "none"
+		},
+		reads: map[string]osRead{"get_sensors": func(ctx context.Context, sw *netgearswitch.Switch) (*string, error) {
+			rows, err := sw.GetSensors(ctx)
+			for _, s := range rows {
+				if s.Kind == kind && s.Unit == unit {
+					return osText(&s.Value), err
+				}
+			}
+			return nil, err
+		}}}
+}
+
+// osFanInventory is what the GS728TPP has over SNMP in place of readings.
+var osFanInventory = osField{name: "number of fans in the inventory",
+	state: func(st *virtual.State) string {
+		n := 0
+		for _, e := range st.EntityComponents {
+			if e.PhysClass == 7 {
+				n++
+			}
+		}
+		return strconv.Itoa(n)
+	},
+	reads: map[string]osRead{"get_sensors": func(ctx context.Context, sw *netgearswitch.Switch) (*string, error) {
+		rows, err := sw.GetSensors(ctx)
+		n := 0
+		for _, s := range rows {
+			if s.Kind == "fan" && s.Unit == "inventory" {
+				n++
+			}
+		}
+		if n == 0 {
+			return nil, err
+		}
+		return osText(&n), err
+	}}}
+
+// oneStateExceptions are the answers that do not follow the state, with the
+// reason, by "backend operation/value" or "model backend operation/value". The
+// test fails for one that is not needed.
+var oneStateExceptions = map[string]string{
+	"nsdp get_ports/on or off":            "NSDP has no port on/off value, so the reader says on for every port",
+	"snmp get_poe/PoE otherFault":         "a fault in the library, as in Python: snmp.DetectMap has no 6, so SNMP says unknown where the other protocols say fault",
+	"gs110emx http get_ports/description": "a fault in the library, as in Python: this reader returns the page's Port Description column as Name",
+}
+
+// osDifference is a setting that a write leaves at another value than the
+// matching direct change does. It stands for one case per backend, operation and
+// step, and all of them must occur.
+type osDifference struct {
+	model    string // "" for all
+	backends string
+	ops      string
+	steps    string
+	path     string // as in osSettings
+	value    string
+	reason   string
+}
+
+const (
+	osNoName     = "it has no field for a VLAN name"
+	osOnlyIP     = "this write sets only the address, netmask and gateway"
+	osOffAndOn   = "there is no reset, so the library turns PoE off and on, and the fake then delivers power at once"
+	osKeptBit    = "excluding a port keeps its untagged bit, as on the real GSM7252PS; it means nothing outside the VLAN"
+	osSameMode   = "general mode is written out where it was the default"
+	osToGeneral  = "the CLI obeys `vlan pvid` in general mode only, so the library sets that, and the port leaves the VLANs it had as a trunk"
+	osNotGeneral = "the general lists are read-only over SNMP, so the library uses the mode that gives this membership: trunk with a tagged VLAN, else access"
+	osStaysTrunk = "the port was a trunk, and SNMP keeps it one with its VLANs, where the CLI and the web page need general mode"
+	osOneUntag   = "outside general mode a port has one untagged VLAN, which is also its PVID"
+)
+
+var oneStateWriteDifferences = []osDifference{
+	{"", "nsdp", "create_vlan", "1", "Vlans[3777].Name", "", osNoName},
+	{"gs105pe", "http", "create_vlan", "1", "Vlans[3777].Name", "", osNoName},
+	{"gs305ep", "http", "create_vlan", "1", "Vlans[3777].Name", "", osNoName},
+	{"", "nsdp", "set_mgmt_ip", "1", "Mgmt.Mode", "dhcp", osOnlyIP},
+	{"", "snmp", "set_mgmt_ip", "1", "Mgmt.Mode", "dhcp", osOnlyIP},
+	{"", "snmp", "cycle_poe clear_poe_fault", "1", "Poe[1].Detect", "3", osOffAndOn},
+	{"gs305ep", "http", "cycle_poe clear_poe_fault", "1", "Poe[1].Detect", "3", osOffAndOn},
+	{"gsm7252ps", "http ssh telnet", "set_vlan_membership", "3", "Vlans[3777].Untagged[1]", "true", osKeptBit},
+	{"gsm7228ps", "http telnet", "set_vlan_membership", "3", "Vlans[3777].Untagged[1]", "true", osKeptBit},
+	{"gsm7228ps", "telnet", "set_vlan_membership", "1 2 3", "SwitchportMode[1]", "3", osSameMode},
+	{"gsm7228ps", "telnet", "set_pvid", "1", "SwitchportMode[1]", "3", osSameMode},
+
+	// Port 1 of the M4300-24X is a trunk with VLANs 5, 10 and 90 tagged.
+	{"m4300-24x", "ssh telnet", "set_pvid", "1", "SwitchportMode[1]", "3", osToGeneral},
+	{"m4300-24x", "ssh telnet", "set_pvid", "1", "Vlans[5].Member[1]", "", osToGeneral},
+	{"m4300-24x", "ssh telnet", "set_pvid", "1", "Vlans[10].Member[1]", "", osToGeneral},
+	{"m4300-24x", "ssh telnet", "set_pvid", "1", "Vlans[90].Member[1]", "", osToGeneral},
+	{"m4300-24x", "snmp", "set_vlan_membership", "1 2 3", "SwitchportMode[1]", "2", osStaysTrunk},
+	{"m4300-24x", "snmp", "set_vlan_membership", "1 2 3", "Vlans[5].Member[1]", "true", osStaysTrunk},
+	{"m4300-24x", "snmp", "set_vlan_membership", "1 2 3", "Vlans[10].Member[1]", "true", osStaysTrunk},
+	{"m4300-24x", "snmp", "set_vlan_membership", "1 2 3", "Vlans[90].Member[1]", "true", osStaysTrunk},
+	{"m4300-24x", "snmp", "set_vlan_membership", "1", "SwitchportAllowedVlans[1]", "1-3989,3991-4006,4008-4093", osStaysTrunk},
+	{"m4300-24x", "snmp", "set_vlan_membership", "1", "SwitchportGeneralTagged[1][3777]", "", osNotGeneral},
+	{"m4300-24x", "snmp", "set_vlan_membership", "2", "SwitchportGeneralUntagged[1][3777]", "", osNotGeneral},
+	{"m4300-24x", "snmp", "set_vlan_membership", "2", "SwitchportAllowedVlans[1]", "2-3989,3991-4006,4008-4093", osOneUntag},
+	{"m4300-24x", "snmp", "set_vlan_membership", "2", "SwitchportNativeVlan[1]", "3777", osOneUntag},
+	{"m4300-24x", "snmp", "set_vlan_membership", "2", "Pvids[1]", "3777", osOneUntag},
+	{"m4300-24x", "snmp", "set_vlan_membership", "2", "Vlans[1].Member[1]", "", osOneUntag},
+	{"m4300-24x", "snmp", "set_vlan_membership", "2", "Vlans[1].Untagged[1]", "", osOneUntag},
+
+	// Port 1 of the M4300-16X is in general mode, untagged in VLAN 1.
+	{"m4300-16x", "snmp", "set_vlan_membership", "1", "SwitchportMode[1]", "2", osNotGeneral},
+	{"m4300-16x", "snmp", "set_vlan_membership", "2 3", "SwitchportMode[1]", "1", osNotGeneral},
+	{"m4300-16x", "snmp", "set_vlan_membership", "1 2 3", "SwitchportAllowedVlans[1]", "1,3777", osNotGeneral},
+	{"m4300-16x", "snmp", "set_vlan_membership", "1 2 3", "SwitchportNativeVlan[1]", "1", osNotGeneral},
+	{"m4300-16x", "snmp", "set_vlan_membership", "2", "SwitchportAccessVlan[1]", "3777", osNotGeneral},
+	{"m4300-16x", "snmp", "set_vlan_membership", "3", "SwitchportAccessVlan[1]", "1", osNotGeneral},
+	{"m4300-16x", "snmp", "set_vlan_membership", "1", "SwitchportGeneralTagged[1][3777]", "", osNotGeneral},
+	{"m4300-16x", "snmp", "set_vlan_membership", "2", "SwitchportGeneralUntagged[1][3777]", "", osNotGeneral},
+	{"m4300-16x", "snmp", "set_vlan_membership", "2", "Pvids[1]", "3777", osOneUntag},
+	{"m4300-16x", "snmp", "set_vlan_membership", "2", "Vlans[1].Member[1]", "", osOneUntag},
+	{"m4300-16x", "snmp", "set_vlan_membership", "2", "Vlans[1].Untagged[1]", "", osOneUntag},
+}
+
+// osDifferences has each case of oneStateWriteDifferences by "model backend
+// operation step/path", with a model of "" for all.
+var osDifferences = func() map[string]osDifference {
+	out := map[string]osDifference{}
+	for _, d := range oneStateWriteDifferences {
+		for _, b := range strings.Fields(d.backends) {
+			for _, op := range strings.Fields(d.ops) {
+				for _, step := range strings.Fields(d.steps) {
+					out[fmt.Sprintf("%s %s %s %s/%s", d.model, b, op, step, d.path)] = d
+				}
+			}
+		}
+	}
+	return out
+}()
+
+// oneStateUsed has the keys of oneStateExceptions and oneStateWriteDifferences
+// that a run needed, the latter as in osDifferences.
+var oneStateUsed sync.Map
+
+// osClients has a client for each of the model's backends.
+type osClients map[model.Backend]*netgearswitch.Switch
+
+func newOSClients(t *testing.T, vsw *virtual.VirtualSwitch, m *model.SwitchModel) osClients {
+	t.Helper()
+	out := osClients{}
+	for _, b := range capabilities.BackendsFor(m) {
+		host := vsw.Host
+		opts := []netgearswitch.SwitchOption{netgearswitch.WithBackend(b)}
+		switch b {
+		case model.BackendSNMP:
+			host = net.JoinHostPort(vsw.Host, strconv.Itoa(vsw.SnmpPort))
+			opts = append(opts, netgearswitch.WithSNMPCommunity("public"),
+				netgearswitch.WithSNMPWriteCommunityResolver(func() (*string, error) { return model.Ptr("public"), nil }))
+		case model.BackendNSDP:
+			client, err := nsdp.NewUDPClient(vsw.Host, nsdp.WithServerPort(vsw.NsdpPort), nsdp.WithClientPort(0), nsdp.WithTimeout(facadeTestTimeout))
+			if err != nil {
+				t.Fatal(err)
+			}
+			opts = append(opts, netgearswitch.WithNSDPClient(client), netgearswitch.WithNSDPPassword("password"))
+		case model.BackendHTTP:
+			host = net.JoinHostPort(vsw.Host, strconv.Itoa(vsw.HTTPPort))
+			spec, err := webui.HTTPSpec(m)
+			if err != nil {
+				t.Fatal(err)
+			}
+			plain := *spec
+			plain.Secure = false // the fake has no TLS
+			opts = append(opts, netgearswitch.WithHTTPClient(webui.NewHTTPClient(host, "password", &plain)))
+		case model.BackendSSH, model.BackendTelnet:
+			opts = append(opts, netgearswitch.WithCLIUsername("admin"), netgearswitch.WithCLIPassword("password"),
+				netgearswitch.WithSSHPort(vsw.SSHPort), netgearswitch.WithTelnetPort(vsw.TelnetPort))
+		default:
+			t.Fatalf("no client for the %s backend: add it here", b)
+		}
+		sw, err := netgearswitch.New(m, host, opts...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = sw.Close() })
+		out[b] = sw
+	}
+	return out
+}
+
+// osSkips collects what could not be checked, so that each reason is listed
+// once with the combinations it covers.
+type osSkips map[string][]string
+
+func (s osSkips) add(reason, what string) {
+	if !slices.Contains(s[reason], what) {
+		s[reason] = append(s[reason], what)
+	}
+}
+
+func (s osSkips) log(t *testing.T) {
+	t.Helper()
+	for _, reason := range slices.Sorted(maps.Keys(s)) {
+		t.Logf("not checked: %s: %s", strings.Join(slices.Sorted(slices.Values(s[reason])), ", "), reason)
+	}
+}
+
+// osRunner checks one change on one fake switch, over each protocol in turn.
+type osRunner struct {
+	m       *model.SwitchModel
+	op      string
+	vsw     *virtual.VirtualSwitch
+	clients osClients
+	// seed is the state to start each run from.
+	seed *virtual.State
+	*osFindings
+}
+
+// osFindings is what the runs on one model found. They run in parallel, so hold
+// mu to use the rest.
+type osFindings struct {
+	mu      sync.Mutex
+	skips   osSkips
+	checked map[string]bool
+}
+
+func (f *osFindings) skip(reason, what string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.skips.add(reason, what)
+}
+
+// truth is each field's value in the state, and settings all of the state. Taking
+// the lock makes SNMP look at the state again, so between a write and its reads
+// this would hide a write that SNMP does not notice.
+func (r *osRunner) truth(fields []osField) (values []string, settings map[string]string) {
+	r.vsw.State.LockState()
+	defer r.vsw.State.UnlockState()
+	for _, f := range fields {
+		values = append(values, f.state(r.vsw.State))
+	}
+	return values, osSettings(r.vsw.State)
+}
+
+// osNotSettings are the fields of the state that a write may leave different
+// from the direct change.
+var osNotSettings = map[string]string{
+	"SaveConfig":        "how the fake saves, not what",
+	"PDUEgressWrites":   "notes for one SNMP request",
+	"CliStatusLagReads": "counts down with each read over the command line",
+}
+
+// osSettings is every exported field of the state by its path, such as
+// "Ports[1].Link". Because it finds the fields itself, a new one is compared
+// too. What is false, zero or empty is left out: it is the same as missing.
+func osSettings(st *virtual.State) map[string]string {
+	out := map[string]string{}
+	var walk func(path string, v reflect.Value)
+	walk = func(path string, v reflect.Value) {
+		switch v.Kind() {
+		case reflect.Pointer:
+			if !v.IsNil() {
+				walk(path, v.Elem())
+			}
+		case reflect.Struct:
+			for i := range v.NumField() {
+				f := v.Type().Field(i)
+				if _, skip := osNotSettings[f.Name]; !skip && f.IsExported() {
+					walk(strings.TrimPrefix(path+"."+f.Name, "."), v.Field(i))
+				}
+			}
+		case reflect.Map:
+			for _, key := range v.MapKeys() {
+				entry := fmt.Sprintf("%s[%v]", path, key)
+				if v.Type().Elem().Kind() == reflect.Pointer {
+					out[entry] = "exists" // also if it is all zero, as a new VLAN is
+				}
+				walk(entry, v.MapIndex(key))
+			}
+		case reflect.Slice, reflect.Array:
+			if v.Type().Elem().Kind() == reflect.Uint8 {
+				if v.Len() == snmp.SwitchportVlanBitmapBytes {
+					out[path] = osRanges(snmp.DecodeVlanBitmap(v.Bytes()))
+				} else if v.Len() > 0 {
+					out[path] = fmt.Sprintf("%x", v)
+				}
+				return
+			}
+			for i := range v.Len() {
+				walk(fmt.Sprintf("%s[%d]", path, i), v.Index(i))
+			}
+		default:
+			if !v.IsZero() {
+				out[path] = fmt.Sprint(v)
+			}
+		}
+	}
+	walk("", reflect.ValueOf(st).Elem())
+	return out
+}
+
+// osRanges is a list of VLANs as "1-4,9".
+func osRanges(ids []int) string {
+	var out []string
+	for i := 0; i < len(ids); i++ {
+		first := i
+		for i+1 < len(ids) && ids[i+1] == ids[i]+1 {
+			i++
+		}
+		text := strconv.Itoa(ids[first])
+		if i > first {
+			text += "-" + strconv.Itoa(ids[i])
+		}
+		out = append(out, text)
+	}
+	return strings.Join(out, ",")
+}
+
+// compareState compares the state after a write with that after the matching
+// direct change, in every setting of every port and VLAN and of the switch.
+func (r *osRunner) compareState(t *testing.T, writer string, step int, got, want map[string]string) {
+	t.Helper()
+	paths := maps.Clone(got)
+	maps.Copy(paths, want)
+	for _, path := range slices.Sorted(maps.Keys(paths)) {
+		key := fmt.Sprintf(" %s %s %d/%s", writer, r.op, step, path)
+		differs, known := osDifferences[key]
+		if !known {
+			key = r.m.Key + key
+			differs, known = osDifferences[key]
+		}
+		expected := want[path]
+		if known && differs.value != expected {
+			oneStateUsed.Store(key, true)
+			expected = differs.value
+		}
+		if got[path] != expected {
+			t.Errorf("step %d over %s left %s at %q, want %q", step, writer, path, got[path], expected)
+		}
+	}
+}
+
+// osReading is one answer, to be compared with the state.
+type osReading struct {
+	field   int
+	op      string
+	backend model.Backend
+	value   *string
+}
+
+// read reads every field over every one of backends, in that order.
+func (r *osRunner) read(ctx context.Context, t *testing.T, writer, when string, fields []osField, backends []model.Backend) []osReading {
+	t.Helper()
+	var out []osReading
+	for _, b := range backends {
+		for i, f := range fields {
+			for _, opName := range slices.Sorted(maps.Keys(f.reads)) {
+				op, err := capabilities.OperationByName(opName)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if len(f.reads) > 1 && op.Backends != nil && !slices.Contains(op.Backends, b) {
+					continue // the other operation is the one for this backend
+				}
+				if c := capabilities.For(r.m, b, op); !c.Supported() {
+					r.skip(c.Reason, fmt.Sprintf("%s over %s", f.name, b))
+					continue
+				}
+				got, err := f.reads[opName](ctx, r.clients[b])
+				if err != nil {
+					t.Errorf("%s, written over %s: %s of %s over %s: %v", when, writer, opName, f.name, b, err)
+					continue
+				}
+				out = append(out, osReading{i, opName, b, got})
+			}
+		}
+	}
+	return out
+}
+
+// compare compares the readings with the state.
+func (r *osRunner) compare(t *testing.T, writer, when string, fields []osField, readings []osReading, want []string) {
+	t.Helper()
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, got := range readings {
+		name := fields[got.field].name
+		what := fmt.Sprintf("%s over %s", name, got.backend)
+		key := fmt.Sprintf("%s %s/%s", got.backend, got.op, name)
+		reason, excepted := oneStateExceptions[key]
+		if !excepted {
+			key = r.m.Key + " " + key
+			reason, excepted = oneStateExceptions[key]
+		}
+		switch {
+		case excepted:
+			r.skips.add(reason, what)
+			if got.value == nil || *got.value != want[got.field] {
+				oneStateUsed.Store(key, true)
+			}
+		case got.value == nil:
+			r.skips.add(fmt.Sprintf("the %s answer of this model does not have it", got.op), what)
+		case *got.value != want[got.field]:
+			t.Errorf("%s, written over %s: %s reads %s as %q, the switch has %q", when, writer, got.op, what, *got.value, want[got.field])
+		default:
+			r.checked[fmt.Sprintf("%s: %s -> %s", name, writer, got.backend)] = true
+		}
+	}
+}
+
+// expected is the state after each of the direct changes. A write over a
+// protocol must leave the same.
+func (r *osRunner) expected(change osChange, prepare ...func(*virtual.State)) []map[string]string {
+	r.reset(prepare...)
+	var out []map[string]string
+	for _, direct := range change.direct {
+		r.direct(direct)
+		_, settings := r.truth(nil)
+		out = append(out, settings)
+	}
+	return out
+}
+
+func (r *osRunner) direct(change func(*virtual.State)) {
+	r.vsw.State.LockState()
+	defer r.vsw.State.UnlockState()
+	change(r.vsw.State)
+}
+
+// run makes the change through apply and checks each step.
+//
+// Only SNMP is known to keep a copy of the state, and every other protocol makes
+// it look again. So it is read just before a write and first after it.
+func (r *osRunner) run(ctx context.Context, t *testing.T, writer string, change osChange, want []map[string]string, apply func(step int) error) {
+	t.Helper()
+	snmpFirst := capabilities.BackendsFor(r.m)
+	slices.SortStableFunc(snmpFirst, func(a, b model.Backend) int {
+		switch {
+		case a == b:
+			return 0
+		case a == model.BackendSNMP:
+			return -1
+		case b == model.BackendSNMP:
+			return 1
+		}
+		return 0
+	})
+	fields := change.fields
+	// Read first, so that a copy made before the change is there to go stale.
+	if slices.ContainsFunc(fields, func(f osField) bool { return f.name == osVlanName.name }) {
+		fields = fields[:1] // the VLAN does not exist yet
+	}
+	readings := r.read(ctx, t, writer, "before the change", fields, snmpFirst)
+	before, _ := r.truth(fields)
+	r.compare(t, writer, "before the change", fields, readings, before)
+	for step := range want {
+		when := fmt.Sprintf("after step %d", step+1)
+		if snmpFirst[0] == model.BackendSNMP {
+			r.read(ctx, t, writer, "before "+when, fields, snmpFirst[:1]) // truth has made the copy old
+		}
+		if err := apply(step); err != nil {
+			t.Errorf("step %d over %s: %v", step+1, writer, err)
+			return
+		}
+		readings := r.read(ctx, t, writer, when, change.fields, snmpFirst)
+		after, settings := r.truth(change.fields)
+		if slices.Equal(before, after[:len(before)]) {
+			t.Errorf("step %d over %s succeeded but left the state at %q", step+1, writer, before)
+			return
+		}
+		r.compare(t, writer, when, change.fields, readings, after)
+		r.compareState(t, writer, step+1, settings, want[step])
+		before = after
+	}
+}
+
+func newOSRunner(t *testing.T, m *model.SwitchModel, op string, found *osFindings) *osRunner {
+	t.Helper()
+	vsw, err := virtual.NewVirtualSwitch(m.Key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Reading a VLAN over HTTP is slow, and the seeds have many that no port
+	// uses as its PVID.
+	used := map[int]bool{1: true}
+	for _, vid := range vsw.State.Pvids {
+		used[vid] = true
+	}
+	maps.DeleteFunc(vsw.State.Vlans, func(vid int, _ *virtual.VlanSim) bool { return !used[vid] })
+	seed := vsw.State.Snapshot()
+	if err := vsw.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = vsw.Stop() })
+	return &osRunner{m: m, op: op, vsw: vsw, clients: newOSClients(t, vsw, m), seed: seed, osFindings: found}
+}
+
+// reset puts the switch back to its seed, so that the next run does not depend
+// on the one before, and prepares it. Starting another switch would be slower:
+// each makes an SSH host key.
+func (r *osRunner) reset(prepare ...func(*virtual.State)) {
+	st := r.vsw.State
+	st.LockState()
+	defer st.UnlockState()
+	st.Restore(r.seed)
+	r.seed = st.Snapshot() // Restore uses a snapshot up
+	for _, p := range prepare {
+		if p != nil {
+			p(st)
+		}
+	}
+}
+
+func TestOneStateBehindAllProtocols(t *testing.T) {
+	for _, op := range capabilities.WriteOperations {
+		if c, ok := oneStateChanges[op.Name]; !ok {
+			t.Errorf("write operation %s has no entry in oneStateChanges", op.Name)
+		} else if len(c.steps) != len(c.direct) {
+			t.Errorf("%s has %d writes and %d direct changes", op.Name, len(c.steps), len(c.direct))
+		}
+	}
+	covered := map[string]bool{}
+	for _, c := range oneStateChanges {
+		for _, f := range c.fields {
+			for name := range f.reads {
+				covered[name] = true
+			}
+		}
+	}
+	for _, op := range capabilities.ReadOperations {
+		if _, ok := oneStateReadOnly[op.Name]; !ok && !covered[op.Name] {
+			t.Errorf("read operation %s has no entry in oneStateReadOnly, and no write is read back through it", op.Name)
+		}
+	}
+
+	if !strings.Contains(flag.Lookup("test.run").Value.String(), "/") { // else only some of the runs are made
+		t.Cleanup(func() { // after all the parallel subtests
+			for _, key := range slices.Concat(slices.Collect(maps.Keys(oneStateExceptions)), slices.Collect(maps.Keys(osDifferences))) {
+				if _, used := oneStateUsed.Load(key); !used {
+					t.Errorf("%q is not needed: remove it from oneStateExceptions or oneStateWriteDifferences", key)
+				}
+			}
+		})
+	}
+	for _, m := range model.Models() {
+		t.Run(m.Key, func(t *testing.T) {
+			t.Parallel()
+			osTestModel(t, m)
+		})
+	}
+}
+
+func osTestModel(t *testing.T, m *model.SwitchModel) {
+	probe, err := virtual.NewVirtualSwitch(m.Key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(probe.State.Ports) == 0 {
+		t.Skipf("not checked: the fake has no ports, VLANs or other settings for this model")
+	}
+	found := &osFindings{skips: osSkips{}, checked: map[string]bool{}}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	// The parallel subtests run after this function returns, and a cleanup after
+	// they are done.
+	t.Cleanup(func() {
+		cancel()
+		if len(found.checked) == 0 {
+			t.Error("nothing was checked")
+		}
+		t.Logf("checked %d combinations: %s", len(found.checked), strings.Join(slices.Sorted(maps.Keys(found.checked)), "; "))
+		found.skips.log(t)
+	})
+
+	readable := func(fields []osField) bool {
+		return slices.ContainsFunc(fields, func(f osField) bool {
+			for name := range f.reads {
+				for _, b := range capabilities.BackendsFor(m) {
+					if op, err := capabilities.OperationByName(name); err == nil && capabilities.For(m, b, op).Supported() {
+						return true
+					}
+				}
+			}
+			return false
+		})
+	}
+	direct := func(t *testing.T, r *osRunner, change osChange) {
+		want := r.expected(change, change.prepare)
+		r.reset(change.prepare)
+		r.run(ctx, t, "State", change, want, func(step int) error {
+			r.direct(change.direct[step])
+			return nil
+		})
+	}
+
+	for _, op := range capabilities.WriteOperations {
+		change := oneStateChanges[op.Name]
+		if change.unreadable != "" {
+			found.skip(change.unreadable, op.Name)
+			continue
+		}
+		if !readable(change.fields[:1]) { // the one that the operation is about
+			found.skip("no protocol of this model reads it", op.Name)
+			continue
+		}
+		t.Run(op.Name, func(t *testing.T) {
+			t.Parallel()
+			r := newOSRunner(t, m, op.Name, found)
+			t.Run("State", func(t *testing.T) { direct(t, r, change) })
+			for _, b := range capabilities.BackendsFor(m) {
+				if c := capabilities.For(m, b, op); !c.Supported() {
+					found.skip(c.Reason, fmt.Sprintf("%s over %s", op.Name, b))
+					continue
+				}
+				t.Run(string(b), func(t *testing.T) {
+					prepare := []func(*virtual.State){change.prepare}
+					if b == model.BackendHTTP {
+						prepare = append(prepare, change.prepareHTTP)
+					}
+					want := r.expected(change, prepare...)
+					r.reset(prepare...)
+					r.run(ctx, t, string(b), change, want, func(step int) error {
+						return change.steps[step](ctx, r.clients[b], netgearswitch.Write{Force: true})
+					})
+				})
+			}
+		})
+	}
+	for _, name := range slices.Sorted(maps.Keys(oneStateReadOnly)) {
+		change := oneStateReadOnly[name]
+		switch {
+		case change.unreadable != "":
+			found.skip(change.unreadable, name)
+		case !readable(change.fields):
+			found.skip("no protocol of this model reads it", name)
+		default:
+			t.Run(name, func(t *testing.T) {
+				t.Parallel()
+				r := newOSRunner(t, m, name, found)
+				t.Run("State", func(t *testing.T) { direct(t, r, change) })
+			})
+		}
+	}
+}

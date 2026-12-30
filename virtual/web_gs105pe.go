@@ -124,15 +124,19 @@ func RenderGS105PEStatus(state *State) string {
 		if sim.Link {
 			speed = gs105peSpeedText(sim.Speed)
 		}
+		mode := "Auto"
+		if !sim.Admin {
+			mode = "Disable" // the cell that webui.ParseGS105PEPortStatus reads
+		}
 		fmt.Fprintf(&rows, "<tr class=\"portID\">\n"+
 			"<td class=\"def firstCol def_center\"><input type=\"checkbox\"></td>\n"+
 			"<td class=\"def\" sel=\"text\">%d</td>\n"+
 			"<td class=\"def\" sel=\"text\">%s</td>\n"+
-			"<td class=\"def\" sel=\"text\">Auto</td>\n"+
+			"<td class=\"def\" sel=\"text\">%s</td>\n"+
 			"<td class=\"def\" sel=\"text\">%s</td>\n"+
 			"<td class=\"def\" sel=\"text\">Disable</td>\n"+
 			"<td class=\"def\" sel=\"text\">16349</td>\n",
-			port, link, speed)
+			port, link, mode, speed)
 	}
 	return "<html><body><form method=post action=status.cgi>" +
 		"<table id=\"tbl1\">\n" + rows.String() + "</table></form></body></html>\n"

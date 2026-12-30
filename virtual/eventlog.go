@@ -58,27 +58,25 @@ func (l *EventLogSim) append(timeText, message string) {
 }
 
 // LogEvent logs one more event on the running switch, so the next SNMP request
-// sees it. It is for tests of a read that overlaps the switch's own logging. It
-// also refreshes everything else SNMP serves from State.
+// sees it. It is for tests of a read that overlaps the switch's own logging.
 //
 // The error wraps model.ErrUnsupportedCapability when the switch has not been
 // started, does not speak SNMP, or has a nil State.EventLog. It takes the State
 // lock.
 func (v *VirtualSwitch) LogEvent(timeText, message string) error {
 	v.mu.Lock()
-	view := v.snmpView
+	running := v.snmpFace != nil
 	v.mu.Unlock()
-	if view == nil {
+	if !running {
 		return fmt.Errorf("model %q serves no event log on a running SNMP face: %w",
 			v.modelInfo.Key, model.ErrUnsupportedCapability)
 	}
-	view.LockState()
-	defer view.UnlockState()
+	v.State.LockState()
+	defer v.State.UnlockState()
 	if v.State.EventLog == nil {
 		return fmt.Errorf("model %q serves no event log on a running SNMP face: %w",
 			v.modelInfo.Key, model.ErrUnsupportedCapability)
 	}
 	v.State.EventLog.append(timeText, message)
-	view.Rebuild()
 	return nil
 }
