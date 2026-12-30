@@ -45,7 +45,7 @@ Not compared:
   and the `structuredContent` that Python's SDK sends beside the text;
 - Python's asynchronous API: the tests drive the synchronous one;
 - `save_config`, until Python has it (`pendingWrites`), and the serial console,
-  which no fake serves;
+  see "Reboots and the serial console";
 - what a client does about lost packets, slow answers, cancelling and dropped
   connections, which each library's own tests cover;
 - `cycle_poe` and `clear_poe_fault` through the CLIs and MCP servers on more than
@@ -65,17 +65,46 @@ Python main (`d4e885d`) is ahead in these.
    address and port and the kind of reply, not the number, so an answer that comes
    late, or overlapping calls to one switch, can be taken for the answer to
    another request.
-2. **Rebooting over the command line** (#38): Python says `y` only to the reboot
-   questions it knows, `n` to "save changes?", and succeeds only if the switch then
-   hangs up. Go sends a `y` with the command, whatever is asked, and takes a
-   timeout or a new prompt without a known refusal for success.
-3. **Rebooting over the web page** (#18; GS305EP and GS105PE): no reply was ever
-   captured, so Python always reports that the outcome is unknown. Go reports
-   success unless the reply is the login page.
-4. **Logging in on a serial console** (#38): Python types the user name and
-   password only at `User:` and `Password:`. Go types them at once.
 
-The tests do not compare reboots or the serial console.
+## Reboots and the serial console (December 2026)
+
+Go follows Python #18 and #38 here. `TestRebootsOverTheCommandLine` and
+`TestRebootsOverTheWeb` compare what each library makes of a reboot, on every model
+that has the backend. Neither facade, CLI nor MCP server can reboot a switch, so
+they call the writers behind the facades. No reload dialogue and no reply to a web
+reboot was ever captured: one question was reported by an M4300's user, and the
+rest is assumed (`fastpath/reload.go`).
+
+1. **A session that had already ended** is an error in Go's `Writer.Reboot`, which
+   says that the switch was not rebooted. Python logs in again first
+   (`cli_write.py` reboot): its transport can, while a Go `Session` is one login.
+2. **A command that could not be written** is reported as not sent, and a
+   cancelled reboot leaves the question without an answer. Python calls the first
+   an unknown outcome and has no way to cancel.
+3. **After a failed command on a serial console** Python's transport refuses to
+   connect again while a question is open (`transport/cli/console.py`). In Go the
+   session refuses further commands, and the next `NewSerialTransport` finds the
+   question itself: it presses Enter, types nothing else and quotes it. Python does
+   the same with a new transport.
+4. **The console's line must be quiet for 0.3 s** before Go takes it for a prompt
+   (`fastpath/serial.go` serialSettle). Python waits the whole read timeout each
+   time, because pyserial's read does.
+
+5. **After the "y" to the reload question** Go never says that the switch did not
+   reboot, whatever it prints: boot text can look like a prompt, as "(Unit 1 -
+   Waiting to select management unit)>" does. Python takes a prompt or a further
+   question for "did not reboot" (`transport/cli/session.py` run_reload), which is
+   wrong if the switch is going down. `reboot_test.go` has both answers.
+6. **Lines on a console end with CR**, in Python with CR LF
+   (`transport/cli/console.py`, `session.py`). A console that takes the LF for a
+   second Enter answers `Password:` with nothing and asks for the user again;
+   Python may then type the password there, where it is shown. Later each command
+   would get two prompts, and Python would take the second for the answer to the
+   next one. Go also types nothing at "Enter new password:", which
+   Python takes for the login's password prompt.
+
+The serial console is not compared, since the two would need a fake that serves
+both on a pseudo-terminal. Each library tests its own login and reload there.
 
 ## Creating and deleting VLANs on the GSM7252PS's web page (December 2026)
 
@@ -373,7 +402,7 @@ Go is right and Python main (`d4e885d`) wrong in each of these.
    recorded what a good reply looks like, only that it was sent
    (`errSentUnverified`: the Plus models and the GS110EMX's name). Python says
    something only for VLAN membership, for creating and deleting VLANs on the
-   GSM7252PS, and when the session or the connection was lost. Refusals in the
+   GSM7252PS, for a web reboot, and when the session or the connection was lost. Refusals in the
    switch's reply are reported for syslog removal and the GS110EMX port and name writes.
 6. **The fake GS305EP** shows PoE state 1 as Disabled and 2 as Searching
    (RFC 3621). Python's `_DETECT_TEXT` has them swapped.
@@ -419,7 +448,7 @@ Known gaps, in both languages. Each needs a capture from a real switch:
 - The GS305EP's VLAN membership page (`8021qMembe.cgi`); the fixture is synthetic.
   Until it is captured, `GetVLANs` accepts a page there that names no VLAN.
 - What the GS305EP and GS105PE answer a write with. Only their login page is
-  recognised, so a PoE reset or reboot that they refuse in another way succeeds.
+  recognised, so a PoE reset that they refuse in another way succeeds.
 - The login pages of the M4300s, GS305EP and GS105PE, and what they and the other
   FASTPATH models send for a session that has expired.
 - A refusal from the GS110EMX's port and name pages, and its reply to a rename.

@@ -53,6 +53,7 @@ type countCLI struct{ *counter }
 func (c countCLI) Run(context.Context, string) (string, error)                  { return "", c.count() }
 func (c countCLI) RunSCPCopy(context.Context, string, string) (string, error)   { return "", c.count() }
 func (c countCLI) RunWriteMemory(context.Context, string, bool) (string, error) { return "", c.count() }
+func (c countCLI) RunReload(context.Context, string) error                      { return c.count() }
 func (c countCLI) Close() error                                                 { return nil }
 
 // Every operation that takes a VLAN id, on every model and backend, refuses one

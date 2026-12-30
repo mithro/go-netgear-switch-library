@@ -336,7 +336,8 @@ func (s *scriptedSession) RunSCPCopy(_ context.Context, _, _ string) (string, er
 func (s *scriptedSession) RunWriteMemory(_ context.Context, _ string, _ bool) (string, error) {
 	return "", nil
 }
-func (s *scriptedSession) Close() error { return nil }
+func (s *scriptedSession) RunReload(context.Context, string) error { return nil }
+func (s *scriptedSession) Close() error                            { return nil }
 
 func TestRunAcceptsEmptyOutput(t *testing.T) {
 	sess := &scriptedSession{runFn: func(_ context.Context, _ string) (string, error) {

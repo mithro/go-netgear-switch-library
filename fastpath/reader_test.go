@@ -67,6 +67,10 @@ func (f *fakeCliSession) RunWriteMemory(context.Context, string, bool) (string, 
 	return "", errors.New("fakeCliSession: RunWriteMemory unexpectedly called by a read op")
 }
 
+func (f *fakeCliSession) RunReload(context.Context, string) error {
+	return errors.New("fakeCliSession: RunReload unexpectedly called by a read op")
+}
+
 func (f *fakeCliSession) Close() error { return nil }
 
 func (f *fakeCliSession) commandsSnapshot() []string {

@@ -84,6 +84,10 @@ func (t transcript) RunWriteMemory(context.Context, string, bool) (string, error
 	return string(t), nil
 }
 
+func (transcript) RunReload(context.Context, string) error {
+	return fastpath.ErrCliCommandRejected
+}
+
 func (t transcript) Close() error { return nil }
 
 // Parse command output that was saved earlier, by giving the Reader a Session
