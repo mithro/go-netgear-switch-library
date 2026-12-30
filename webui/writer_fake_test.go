@@ -8,6 +8,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"net/http"
 	"strings"
 	"testing"
 
@@ -202,12 +204,13 @@ func TestRebootIsRefusedOnTheGS110EMX(t *testing.T) {
 	}
 }
 
-// failNth passes requests on, except that the nth is not sent and fails (or,
-// with garbage, is answered by a page that means nothing).
+// failNth passes requests on, except that the nth is not sent and fails or, with
+// a page, is answered by that.
 type failNth struct {
 	webui.Session
 	n, count int
-	garbage  bool
+	page     string
+	hitApply bool // the nth request was the change itself
 }
 
 var errInjected = errors.New("injected failure")
@@ -217,8 +220,8 @@ func (s *failNth) fail() (page string, hit bool, err error) {
 	if s.count != s.n {
 		return "", false, nil
 	}
-	if s.garbage {
-		return "<html></html>", true, nil
+	if s.page != "" {
+		return s.page, true, nil
 	}
 	return "", true, errInjected
 }
@@ -232,6 +235,9 @@ func (s *failNth) GetPage(ctx context.Context, path string) (string, error) {
 
 func (s *failNth) PostForm(ctx context.Context, path string, data map[string]string) (string, error) {
 	if page, hit, err := s.fail(); hit {
+		_, vlanPage := data["VLAN_ID"]
+		_, apply := data["hiddenMem"]
+		s.hitApply = !vlanPage || apply
 		return page, err
 	}
 	return s.Session.PostForm(ctx, path, data)
@@ -239,12 +245,15 @@ func (s *failNth) PostForm(ctx context.Context, path string, data map[string]str
 
 func (s *failNth) PostXML(ctx context.Context, path, body string) (string, error) {
 	if page, hit, err := s.fail(); hit {
+		s.hitApply = true
 		return page, err
 	}
 	return s.Session.PostXML(ctx, path, body)
 }
 
-// refusing answers every form with the GS110EMX's error field filled in.
+// refusing answers every form with the GS110EMX's error field filled in. That is
+// measured for the VLAN and PVID pages only. For the port and name pages it is
+// assumed: their captures have the same field, but no refusal was recorded.
 type refusing struct{ webui.Session }
 
 func (refusing) PostForm(context.Context, string, map[string]string) (string, error) {
@@ -273,7 +282,11 @@ type writeOp struct {
 // Every request of every write is made to fail in turn. The error must say the
 // change was accepted exactly when the switch has changed.
 func TestWriteErrorsSayWhetherTheSwitchChanged(t *testing.T) {
-	const unverified = "the switch accepted the change, but it could not be verified"
+	const (
+		accepted = "the switch accepted the change, but it could not be verified"
+		sent     = "the change was sent, but it is not known whether it was applied"
+		garbage  = "<html></html>"
+	)
 	poe := writeOp{"SetPoE", func(ctx context.Context, w *webui.Writer) error { return w.SetPoE(ctx, 1, false, false) }}
 	pvid := writeOp{"SetPVID", func(ctx context.Context, w *webui.Writer) error { return w.SetPVID(ctx, 4, 90, false) }}
 	create := writeOp{"CreateVlan", func(ctx context.Context, w *webui.Writer) error { return w.CreateVlan(ctx, 4001, "") }}
@@ -307,14 +320,17 @@ func TestWriteErrorsSayWhetherTheSwitchChanged(t *testing.T) {
 			}}},
 	} {
 		for _, op := range ops {
-			for _, garbage := range []bool{false, true} {
-				t.Run(fmt.Sprintf("%s/%s/garbage=%v", key, op.name, garbage), func(t *testing.T) {
-					sawAccepted := false
+			// What a good reply looks like was never captured for these, so the
+			// error must not claim that the switch accepted anything.
+			unmeasured := key == "gs305ep" || key == "gs105pe" || op.name == "SetHostname" && key == "gs110emx"
+			for how, page := range map[string]string{"error": "", "garbage": garbage, "login page": loginPage(t, key)} {
+				t.Run(fmt.Sprintf("%s/%s/%s", key, op.name, how), func(t *testing.T) {
+					sawChange, sawApply := false, false
 					for n := 1; ; n++ {
 						st := newState(t, key)
 						before := settings(t, st)
 						_, addr := startFace(t, key, st)
-						sess := &failNth{Session: webui.NewHTTPClient(addr, "password", webui.HTTPSpecs[key]), n: n, garbage: garbage}
+						sess := &failNth{Session: webui.NewHTTPClient(addr, "password", webui.HTTPSpecs[key]), n: n, page: page}
 						err := op.run(context.Background(), mustNewWriter(t, sess, key))
 						if sess.count < n {
 							if err != nil {
@@ -323,24 +339,167 @@ func TestWriteErrorsSayWhetherTheSwitchChanged(t *testing.T) {
 							break
 						}
 						changed := settings(t, st) != before
-						sawAccepted = sawAccepted || changed
-						if garbage {
-							// A page can also parse to "not what was written".
-							var mismatch *model.WriteVerificationError
-							if err == nil || changed && !errors.As(err, &mismatch) && !strings.Contains(err.Error(), unverified) {
-								t.Errorf("request %d: changed=%v but err = %v", n, changed, err)
-							}
+						sawChange, sawApply = sawChange || changed, sawApply || sess.hitApply
+						if err == nil || page == "" && !errors.Is(err, errInjected) {
+							t.Errorf("request %d: changed=%v but err = %v", n, changed, err)
 							continue
 						}
-						if !errors.Is(err, errInjected) || changed != strings.Contains(err.Error(), unverified) {
+						want := ""
+						if changed {
+							want = accepted
+							if unmeasured {
+								want = sent
+							}
+						}
+						// A page can also parse to "not what was written".
+						var mismatch *model.WriteVerificationError
+						if page != "" && errors.As(err, &mismatch) {
+							want = ""
+						}
+						if sess.hitApply && page != "" && (!unmeasured || page != garbage) {
+							want = "it is not known whether"
+							if key == "gs728tpp" && page != garbage {
+								want = "Request Is not authenticated" // the switch says so itself
+							}
+						}
+						if !strings.Contains(err.Error(), want) {
+							t.Errorf("request %d: changed=%v, want %q in err = %v", n, changed, want, err)
+						}
+						if want != accepted && strings.Contains(err.Error(), "accepted") {
 							t.Errorf("request %d: changed=%v but err = %v", n, changed, err)
 						}
+						if want == "" && strings.Contains(err.Error(), "was sent") {
+							t.Errorf("request %d: nothing was sent but err = %v", n, err)
+						}
 					}
-					if !sawAccepted {
-						t.Error("no failure was injected after the change")
+					if !sawChange || !sawApply {
+						t.Error("no failure was injected at or after the change")
 					}
 				})
 			}
+		}
+	}
+}
+
+// loginPage is what key's switch would show for a session that died. Those of the
+// M4300 and Plus models were never captured: the M4300 is given the GSM7252PS's,
+// and gs305ep_login.html is synthetic.
+func loginPage(t *testing.T, key string) string {
+	t.Helper()
+	switch key {
+	case "gs305ep", "gs105pe":
+		return readFixture(t, "gs305ep_login.html")
+	case "gs110emx":
+		return readFixture(t, "gs110emx_login.html")
+	case "gs728tpp":
+		return virtual.UnauthenticatedResponse()
+	}
+	return readFixture(t, "gsm7252ps_login.html")
+}
+
+// resets are the writes that leave nothing to read back, so the reply is all
+// there is.
+func resets(key string) []writeOp {
+	cycle := writeOp{"CyclePoE", func(ctx context.Context, w *webui.Writer) error { return w.CyclePoE(ctx, 1, false) }}
+	clearFault := writeOp{"ClearPoEFault", func(ctx context.Context, w *webui.Writer) error { return w.ClearPoEFault(ctx, 1, false) }}
+	reboot := writeOp{"Reboot", func(ctx context.Context, w *webui.Writer) error { return w.Reboot(ctx, true) }}
+	return map[string][]writeOp{
+		"gs305ep":   {cycle, clearFault, reboot},
+		"gsm7252ps": {cycle, clearFault},
+	}[key]
+}
+
+func TestAResetAnsweredByTheLoginPageIsNotASuccess(t *testing.T) {
+	for _, key := range []string{"gs305ep", "gsm7252ps"} {
+		for _, op := range resets(key) {
+			pages := []string{loginPage(t, key)}
+			if key == "gsm7252ps" {
+				pages = append(pages, "<html></html>") // its pages are known, so this is not one
+			}
+			for _, page := range pages {
+				for n := 1; ; n++ {
+					_, addr := startFace(t, key, newState(t, key))
+					sess := &failNth{Session: webui.NewHTTPClient(addr, "password", webui.HTTPSpecs[key]), n: n, page: page}
+					err := op.run(context.Background(), mustNewWriter(t, sess, key))
+					if sess.count < n {
+						if err != nil || n == 1 {
+							t.Errorf("%s %s, unbroken: err = %v after %d requests", key, op.name, err, sess.count)
+						}
+						break
+					}
+					if sess.hitApply && (err == nil || !strings.Contains(err.Error(), "it is not known whether")) {
+						t.Errorf("%s %s, reply %.40q: err = %v, want it to say that the outcome is not known", key, op.name, page, err)
+					}
+				}
+			}
+		}
+	}
+}
+
+// The same through the real client: it reports the login page, sends nothing
+// twice, and logs in again for the next call.
+func TestClientNoticesALoginPage(t *testing.T) {
+	for _, key := range []string{"gs305ep", "gs105pe", "gsm7252ps", "m4300-24x"} {
+		for _, method := range []string{http.MethodGet, http.MethodPost} {
+			spec := webui.HTTPSpecs[key]
+			_, addr := startFace(t, key, newState(t, key))
+			dead, hits, logins := false, 0, 0
+			page := loginPage(t, key)
+			c := webui.NewHTTPClient(addr, "password", spec, webui.WithTransport(roundTripFunc(func(r *http.Request) (*http.Response, error) {
+				resp, err := http.DefaultTransport.RoundTrip(r)
+				if err == nil && r.Method == http.MethodPost && (r.URL.Path == spec.LoginPath || r.URL.Path == spec.LoginPostPath) {
+					logins++
+				} else if err == nil && dead && r.Method == method {
+					hits, dead = hits+1, false
+					_ = resp.Body.Close()
+					resp.Body = io.NopCloser(strings.NewReader(page))
+					resp.ContentLength = int64(len(page))
+				}
+				return resp, err
+			})))
+			if _, err := c.GetPage(context.Background(), spec.DashboardPath); err != nil {
+				t.Fatal(err)
+			}
+			dead = true
+			var err error
+			if method == http.MethodGet {
+				_, err = c.GetPage(context.Background(), spec.DashboardPath)
+			} else {
+				_, err = c.PostForm(context.Background(), spec.DashboardPath, nil)
+			}
+			if !errors.Is(err, model.ErrHTTPAuth) || hits != 1 {
+				t.Errorf("%s %s: err = %v after %d tries, want one lost session", key, method, err, hits)
+			}
+			if method == http.MethodPost && err != nil && !strings.Contains(err.Error(), "it is not known whether the request was applied, and it was NOT re-sent") {
+				t.Errorf("%s: err = %v", key, err)
+			}
+			if _, err := c.GetPage(context.Background(), spec.DashboardPath); err != nil || logins != 2 {
+				t.Errorf("%s %s: next call: err = %v after %d logins, want a second login", key, method, err, logins)
+			}
+		}
+	}
+}
+
+// textReply answers every form with one text and changes nothing.
+type textReply struct {
+	webui.Session
+	text string
+}
+
+func (s textReply) PostForm(context.Context, string, map[string]string) (string, error) {
+	return s.text, nil
+}
+
+// The page's own script takes anything but SUCCESS for an error. No refusal was
+// ever captured, so these replies are assumed.
+func TestGS110EMXPortWriteRequiresSuccess(t *testing.T) {
+	for _, reply := range []string{"", "FAIL", "<html></html>"} {
+		_, addr := startFace(t, "gs110emx", newState(t, "gs110emx"))
+		w := mustNewWriter(t, textReply{webui.NewHTTPClient(addr, "password", webui.HTTPSpecs["gs110emx"]), reply}, "gs110emx")
+		// Port 3 is on already, so reading it back would find what was asked for.
+		err := w.SetPortEnabled(context.Background(), 3, true, false)
+		if !errors.Is(err, model.ErrHTTPUnexpectedPage) || !strings.Contains(err.Error(), "it is not known whether it was applied") {
+			t.Errorf("reply %q: err = %v, want an unrecognised reply", reply, err)
 		}
 	}
 }

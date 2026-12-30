@@ -212,11 +212,10 @@ func checkMultipartCertResponse(text string) error {
 	if strings.Contains(strings.ToLower(text), "completed successfully") {
 		return nil
 	}
-	reason := "no 'completed successfully' marker"
 	if m := multipartErrorRE.FindStringSubmatch(text); m != nil {
-		reason = strings.TrimSpace(m[1])
+		return fmt.Errorf("S3300 SSL-certificate upload was not accepted: %s: %w", strings.TrimSpace(m[1]), model.ErrHTTP)
 	}
-	return fmt.Errorf("S3300 SSL-certificate upload was not accepted: %s: %w", reason, model.ErrHTTP)
+	return fmt.Errorf("S3300 SSL-certificate upload was sent, but the reply has no 'completed successfully' marker, so it is not known whether it was applied: %w", model.ErrHTTP)
 }
 
 // checkGoAheadUploadResponse returns an error wrapping model.ErrHTTP if a
@@ -229,7 +228,7 @@ func checkMultipartCertResponse(text string) error {
 func checkGoAheadUploadResponse(text string) error {
 	match := uploadStatusRE.FindStringSubmatch(text)
 	if match == nil {
-		return fmt.Errorf("GS728TPP cert upload: response carried no <statusCode> (unexpected page -- not logged in, or wrong endpoint?): %w", model.ErrHTTP)
+		return fmt.Errorf("GS728TPP cert upload: the certificate was sent, but the switch's reply was not recognised (no <statusCode>), so it is not known whether it was applied: %w", model.ErrHTTP)
 	}
 	if match[1] != "0" {
 		reason := "unknown error"
@@ -278,6 +277,9 @@ func (w *Writer) UploadCertificate(ctx context.Context, certPEM, keyPEM string, 
 	resp, err := w.session.PostMultipart(ctx, path, fields, payload)
 	if err != nil {
 		return err
+	}
+	if isLoginPage(w.spec, resp) {
+		return errLoginReply("SSL-certificate upload")
 	}
 	return checkMultipartCertResponse(resp)
 }

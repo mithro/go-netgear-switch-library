@@ -545,3 +545,33 @@ func TestGS110EMXEmptyPVIDReplyIsAFailure(t *testing.T) {
 		t.Errorf("error = %v", err)
 	}
 }
+
+// The VLAN and PVID pages answer an apply with themselves. A page without their
+// errMsg field says nothing about the change, even if it then reads back right.
+func TestGS110EMXVlanWritesRequireThePageAsReply(t *testing.T) {
+	for name, page := range map[string]string{"login page": readFixture(t, "gs110emx_login.html"), "garbage": "<html></html>"} {
+		_, addr := startFace(t, "gs110emx", newState(t, "gs110emx"))
+		w := mustNewWriter(t, applyReply{webui.NewHTTPClient(addr, "password", webui.HTTPSpecs["gs110emx"]), page}, "gs110emx")
+		for op, err := range map[string]error{
+			"SetPVID":           w.SetPVID(context.Background(), 1, 1, false),
+			"SetVlanMembership": w.SetVlanMembership(context.Background(), 1, 1, model.VlanUntagged, false),
+		} {
+			if err == nil || !strings.Contains(err.Error(), "it is not known whether") {
+				t.Errorf("%s, %s: err = %v, want it to say that the outcome is not known", op, name, err)
+			}
+		}
+	}
+}
+
+// applyReply answers every change, but not the choice of a VLAN, with one page.
+type applyReply struct {
+	webui.Session
+	page string
+}
+
+func (s applyReply) PostForm(ctx context.Context, path string, data map[string]string) (string, error) {
+	if data["hiddenMem"] != "" || data["PORT_PVID"] != "" {
+		return s.page, nil
+	}
+	return s.Session.PostForm(ctx, path, data)
+}

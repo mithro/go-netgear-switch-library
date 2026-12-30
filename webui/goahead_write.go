@@ -387,7 +387,7 @@ func vlanMembershipBody(vlan int, portName string, mode model.VlanMode) string {
 func checkGoAheadStatus(text, what string) error {
 	match := uploadStatusRE.FindStringSubmatch(text)
 	if match == nil {
-		return fmt.Errorf("%s: response carried no <statusCode> (unexpected page -- not logged in, or wrong endpoint?): %w", what, model.ErrHTTP)
+		return fmt.Errorf("%s: the change was sent, but the switch's reply was not recognised (no <statusCode>), so it is not known whether it was applied: %w", what, model.ErrHTTP)
 	}
 	if match[1] != "0" {
 		reason := "unknown error"

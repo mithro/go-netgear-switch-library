@@ -14,6 +14,9 @@ package webui
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -57,5 +60,43 @@ func TestDefaultGoAheadSleepWaitsForDurationWhenNotCancelled(t *testing.T) {
 func TestGoaheadPoECycleCompleteNilStatus(t *testing.T) {
 	if goaheadPoECycleComplete(nil, nil) {
 		t.Error("goaheadPoECycleComplete(nil, nil) = true, want false")
+	}
+}
+
+// Of all the captures, only the login pages may be taken for one, and every
+// FASTPATH page carries the err_flag that apply requires of a reply.
+func TestIsLoginPageOnTheCaptures(t *testing.T) {
+	login := map[string]string{ // file: the model it is for
+		"gs305ep_login.html": "gs305ep", "gsm7252ps_login.html": "gsm7252ps", "gs110emx_login.html": "gs110emx",
+		"gs110emx_fw1028_login_sessions_full.html": "gs110emx",
+	}
+	files, err := filepath.Glob("testdata/http/*.html")
+	if err != nil || len(files) == 0 {
+		t.Fatalf("no captures: %v", err)
+	}
+	for _, file := range files {
+		name := filepath.Base(file)
+		page, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if key, ok := login[name]; ok {
+			delete(login, name)
+			if !isLoginPage(HTTPSpecs[key], string(page)) {
+				t.Errorf("%s is not recognised as the login page", name)
+			}
+			continue
+		}
+		for key, spec := range HTTPSpecs {
+			if isLoginPage(spec, string(page)) {
+				t.Errorf("%s: %s is taken for the login page", key, name)
+			}
+		}
+		if (strings.HasPrefix(name, "gsm") || strings.HasPrefix(name, "m4300")) && !fastpathErrFlagRE.Match(page) {
+			t.Errorf("%s has no err_flag", name)
+		}
+	}
+	for name := range login {
+		t.Errorf("%s is missing", name)
 	}
 }

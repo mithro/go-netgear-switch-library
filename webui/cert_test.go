@@ -350,3 +350,18 @@ func TestUploadCertificateGs728tppMissingStatusCodeIsSurfaced(t *testing.T) {
 		t.Fatalf("error = %v, want it to contain \"no <statusCode>\"", err)
 	}
 }
+
+// Only the marker or the switch's own error text settles an upload. The login
+// page has the word "error" in its script, which is not the switch refusing.
+func TestUploadCertificateSaysWhenTheOutcomeIsNotKnown(t *testing.T) {
+	for name, reply := range map[string]string{
+		"login page": readFixture(t, "gsm7252ps_login.html"),
+		"garbage":    "<html></html>",
+	} {
+		w := mustNewWriter(t, newCertSpySession(reply), "gsm7228ps")
+		err := w.UploadCertificate(context.Background(), certPEMFixture, keyPEMFixture, true)
+		if !errors.Is(err, model.ErrHTTP) || !strings.Contains(err.Error(), "it is not known whether") {
+			t.Errorf("%s: err = %v, want it to say that the outcome is not known", name, err)
+		}
+	}
+}

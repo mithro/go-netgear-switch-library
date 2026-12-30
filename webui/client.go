@@ -745,11 +745,15 @@ func (c *HTTPClient) getPageOnce(ctx context.Context, path string) (string, erro
 	if err != nil {
 		return "", err
 	}
-	if isGambitBounce(text) {
+	lost := isLoginPage(c.spec, text)
+	if lost || isGambitBounce(text) {
 		c.sessionLost(generation)
 	}
 	if err := validateResponse(status, text, fmt.Sprintf("GET %s", path), path); err != nil {
 		return "", err
+	}
+	if lost {
+		return "", errHTTPAuth("GET %s: the switch answered with its login page; the session is gone", path)
 	}
 	return text, nil
 }
@@ -777,6 +781,10 @@ func (c *HTTPClient) PostForm(ctx context.Context, path string, data map[string]
 		c.sessionLost(generation)
 		return "", &postBouncedError{path: path}
 	}
+	if isLoginPage(c.spec, text) {
+		c.sessionLost(generation)
+		return "", errPostLoginPage(path)
+	}
 	return text, nil
 }
 
@@ -793,6 +801,7 @@ func (c *HTTPClient) PostMultipart(ctx context.Context, path string, data map[st
 	if err := c.ensureLoggedIn(ctx); err != nil {
 		return "", err
 	}
+	generation := c.sessionGeneration()
 	body := mergeTokenField(c.spec, c.getToken(), data)
 
 	var buf bytes.Buffer
@@ -832,6 +841,10 @@ func (c *HTTPClient) PostMultipart(ctx context.Context, path string, data map[st
 	}
 	if err := validateResponse(status, text, fmt.Sprintf("POST %s", path), ""); err != nil {
 		return "", err
+	}
+	if isLoginPage(c.spec, text) {
+		c.sessionLost(generation)
+		return "", errPostLoginPage(path)
 	}
 	return text, nil
 }
@@ -1094,6 +1107,40 @@ const gambitBounceMax = 1024
 // write is reported as not applied, so it matches the body tag and the size.
 func isGambitBounce(text string) bool {
 	return len(text) <= gambitBounceMax && strings.Contains(text, `<body onLoad="RedirectToLoginPage()">`)
+}
+
+// isLoginPage reports whether text is spec's login page, which a switch may send
+// with HTTP 200 to a request whose session has died. It is told by the fields the
+// login itself needs: the password field, or the Plus login's rand. The captures
+// are gsm7252ps_login.html and gs110emx_login.html, and no other captured page
+// has either field.
+//
+// Not measured: the M4300 and Plus login pages (gs305ep_login.html is synthetic),
+// and what any switch but the GS110EMX and GS728TPP sends for a dead session.
+func isLoginPage(spec *HTTPModelSpec, text string) bool {
+	if spec.Scheme == LoginSchemeXMLAPI {
+		return false // xmlAPISessionLost
+	}
+	for _, m := range inputTagRE.FindAllString(text, -1) {
+		for _, name := range inputNameRE.FindAllStringSubmatch(m, -1) {
+			if name[1] == spec.PasswordField || spec.NeedsRand && name[1] == "rand" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+var (
+	inputTagRE  = regexp.MustCompile(`(?i)<input\b[^>]*>`)
+	inputNameRE = regexp.MustCompile(`(?i)\b(?:name|id)=["']?([\w-]+)`)
+)
+
+// errPostLoginPage is a POST answered with the login page. Unlike the GS110EMX's
+// redirect (postBouncedError), nobody has measured whether the switch acts on
+// the request first.
+func errPostLoginPage(path string) error {
+	return errHTTPAuth("POST %s: the request was sent, but the switch answered with its login page, so the session is gone; it is not known whether the request was applied, and it was NOT re-sent", path)
 }
 
 // validateResponse mirrors Python _validate_response (source lines
