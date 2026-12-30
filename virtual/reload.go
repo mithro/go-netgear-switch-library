@@ -104,6 +104,11 @@ func cliReload(ctx context.Context, write func(string) bool, in *cliInput, face 
 	if err != nil || key != "y" {
 		return false, err
 	}
+	if sim.AfterYes != ReloadPrompts { // before the notice, which ends the client's wait
+		face.state.LockState()
+		face.state.Reboots++
+		face.state.UnlockState()
+	}
 	if sim.Notice != "" {
 		if err := say(sim.Notice); err != nil {
 			return false, err
@@ -112,9 +117,6 @@ func cliReload(ctx context.Context, write func(string) bool, in *cliInput, face 
 	if sim.AfterYes == ReloadPrompts {
 		return false, nil
 	}
-	face.state.LockState()
-	face.state.Reboots++
-	face.state.UnlockState()
 	if sim.AfterYes == ReloadSilent {
 		_, _ = io.Copy(io.Discard, in.r) // until the client leaves
 	}

@@ -205,7 +205,9 @@ type ShellDriverConfig struct {
 	// EnablePassword is sent if EnableCmd prompts for a password. Empty sends
 	// an empty line; the login password is not used in its place.
 	EnablePassword string
-	// Newline ends each line sent to the switch. Empty means "\r\n".
+	// Newline ends each line sent to the switch. Empty means "\r\n", or "\r" on
+	// a transport from [NewSerialTransport], where the switch could take an LF
+	// for a second Enter.
 	Newline string
 }
 
@@ -237,6 +239,11 @@ func NewShellDriver(transport Transport, cfg ShellDriverConfig) *ShellDriver {
 	}
 	if cfg.Newline == "" {
 		cfg.Newline = "\r\n"
+		if _, ok := transport.(*serialTransport); ok {
+			// Each command would get two prompts, and the second would pass for
+			// the answer to the next one.
+			cfg.Newline = "\r"
+		}
 	}
 	return &ShellDriver{transport: transport, cfg: cfg}
 }
