@@ -46,7 +46,7 @@ func TestHostKeyCommands(t *testing.T) {
 	if code, _, errOut := run("y\n", "delete-ssh-host-key", "rsa"); code != 4 || !strings.Contains(errOut, "could lock you out") || keys() != "RSA" {
 		t.Errorf("without force: exit %d, %q", code, errOut)
 	}
-	code, out, errOut := run("", "delete-ssh-host-key", "rsa", "--yes", "--force")
+	code, out, _ := run("", "delete-ssh-host-key", "rsa", "--yes", "--force")
 	if code != 0 || !strings.HasPrefix(out, "ok: the switch now has these host keys: none\nwarning: SSH is off, so keep telnet on\n") || keys() != "None" {
 		t.Errorf("delete: exit %d, %q", code, out)
 	}
