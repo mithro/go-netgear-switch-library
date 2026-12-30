@@ -270,3 +270,7 @@ Go is right and Python main (8128311) wrong in each of these.
    httpHost), and IPv6 addresses get their brackets. Python's `_http_host` always
    adds `:49152` on the M4300-16X, giving `host:8161:49152`, and adds no brackets.
    A host no URL can be made from is a configuration error in Go.
+9. **Power cycling on the GS728TPP** (`webui/writer.go` goaheadPoERearm) puts the
+   port's PoE back as it was when a step fails or the call is cancelled, and says
+   how the port was left. Python's `_goahead_poe_rearm` can leave it off and not
+   say so.

@@ -50,6 +50,7 @@ package webui
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"regexp"
 	"sort"
@@ -715,14 +716,27 @@ func goaheadPoECycleComplete(before, now *model.PoEStatus) bool {
 // poll for the port to come back using goaheadPoECycleComplete, checked
 // BEFORE ever sleeping so an already-recovered port returns on the very
 // first check with zero sleeps.
-func (w *Writer) goaheadPoERearm(ctx context.Context, port int) error {
+//
+// Any failure after the off write is sent, a cancelled ctx included, goes
+// through restoreGoAheadPoE, so the port is not silently left without power.
+func (w *Writer) goaheadPoERearm(ctx context.Context, port int) (retErr error) {
 	before, err := w.goaheadPoEStatus(ctx, port)
 	if err != nil {
 		return err
 	}
+	if before == nil {
+		return fmt.Errorf("port %d is not one of this switch's PoE ports: %w", port, model.ErrConfig)
+	}
+	onSent := false
+	defer func() {
+		if retErr != nil {
+			retErr = w.restoreGoAheadPoE(ctx, port, before.AdminEnabled, onSent, retErr)
+		}
+	}()
 	if err := w.goaheadPoEAdmin(ctx, port, false); err != nil {
 		return err
 	}
+	onSent = true
 	if err := w.goaheadPoEAdmin(ctx, port, true); err != nil {
 		return err
 	}
@@ -746,6 +760,60 @@ func (w *Writer) goaheadPoERearm(ctx context.Context, port int) error {
 			return err
 		}
 	}
+}
+
+// goaheadPoERestoreTimeout bounds restoreGoAheadPoE, as poeRestoreTimeout does
+// in package snmp.
+const goaheadPoERestoreTimeout = 60 * time.Second
+
+// restoreGoAheadPoE runs after goaheadPoERearm failed with cause. It puts
+// port's PoE admin back to wasOn, reads the port back, and returns cause with
+// the measured outcome added. It ignores ctx's cancellation, so a cancelled
+// cycle returns only after the port has been dealt with.
+//
+// The setting is always sent again, whatever the port reads at first: a request
+// whose answer was lost may have been acted on, or may yet be.
+func (w *Writer) restoreGoAheadPoE(ctx context.Context, port int, wasOn, onSent bool, cause error) error {
+	if !wasOn && !onSent {
+		return addToError(cause, fmt.Sprintf("PoE on port %d was already off before this call and was not turned on", port))
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), goaheadPoERestoreTimeout)
+	defer cancel()
+
+	state, wrong := "on", "OFF"
+	if !wasOn {
+		state, wrong = "off", "ON"
+	}
+	// If the web session expired, a read logs in again and a write does not.
+	// Only the read after the write says how the port was left.
+	_, _ = w.goaheadPoEStatus(ctx, port)
+	writeErr := w.goaheadWrite(ctx, poeAdminBody(portInterfaceName(port), wasOn), fmt.Sprintf("turning PoE port %d back %s", port, state))
+	status, readErr := w.goaheadPoEStatus(ctx, port)
+	known := readErr == nil && status != nil
+	if known && status.AdminEnabled == wasOn {
+		return addToError(cause, fmt.Sprintf("PoE on port %d is %s, as before this call", port, state))
+	}
+	note := fmt.Sprintf("PoE ON PORT %d WAS LEFT %s", port, wrong)
+	if !known {
+		note = fmt.Sprintf("PoE ON PORT %d MAY HAVE BEEN LEFT %s", port, wrong)
+	}
+	if writeErr != nil {
+		note += fmt.Sprintf(": turning it back %s failed: %v", state, writeErr)
+	}
+	if readErr != nil {
+		note += fmt.Sprintf(": its state could not be read: %v", readErr)
+	}
+	return addToError(cause, note)
+}
+
+// addToError adds note to err's message, keeping its type and chain.
+func addToError(err error, note string) error {
+	var verr *model.WriteVerificationError
+	if errors.As(err, &verr) {
+		verr.Msg += "; " + note
+		return err
+	}
+	return fmt.Errorf("%w; %s", err, note)
 }
 
 // requireVlanExists refuses a PVID pointing at a VLAN this switch does not
