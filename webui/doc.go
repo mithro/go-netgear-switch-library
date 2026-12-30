@@ -53,7 +53,9 @@
 // same question in code, for writes too.
 //
 // The gs305ep parsers have only been tested against hand-written pages in the
-// documented shape, not against pages saved from a real switch.
+// documented shape, except those for PoE. The PoE pages are another
+// project's captures of a real GS305EP, see testdata/http/ntgrrc. This package
+// was never used on one.
 //
 // # Why PoE on a Plus switch needs HTTP
 //

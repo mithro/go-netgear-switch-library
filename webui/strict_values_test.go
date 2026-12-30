@@ -121,21 +121,6 @@ func TestPoECycleDoesNotGuessTheStateItLeft(t *testing.T) {
 	}
 }
 
-// The GS305EP shows a state text and no admin setting, so an unknown text says
-// nothing about PoE being on.
-func TestGS305EPPoEWritesNeedAKnownState(t *testing.T) {
-	for _, from := range []int{1, 2} {
-		sess := &changedPage{Session: newWriterFakeSession(true), from: from, old: "<td>Disabled</td>", new: "<td>Thinking</td>"}
-		if from == 2 { // by then it reads as on
-			sess.old = "<td>Delivering</td>"
-		}
-		err := mustNewWriter(t, sess, "gs305ep").SetPoE(context.Background(), 2, true, false)
-		if !errors.Is(err, model.ErrHTTPUnexpectedPage) || from == 1 && sess.posts != 0 {
-			t.Errorf("from read %d: err = %v after %d writes, want ErrHTTPUnexpectedPage", from, err, sess.posts)
-		}
-	}
-}
-
 // A port missing from the page read back is not "in no VLAN".
 func TestGoAheadMembershipReadBackMustListThePort(t *testing.T) {
 	st := newState(t, "gs728tpp")

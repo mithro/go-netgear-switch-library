@@ -1239,15 +1239,22 @@ func isGambitBounce(text string) bool {
 
 // isLoginPage reports whether text is spec's login page, which a switch may send
 // with HTTP 200 to a request whose session has died. It is told by the fields the
-// login itself needs: the password field, or the Plus login's rand. The captures
-// are gsm7252ps_login.html and gs110emx_login.html, and no other captured page
-// has either field.
+// login itself needs: the password field, or the Plus login's rand. No captured
+// page but the login pages has either field.
 //
-// Not measured: the M4300 and Plus login pages (gs305ep_login.html is synthetic),
-// and what any switch but the GS110EMX and GS728TPP sends for a dead session.
+// On a model that logs in at /login.cgi, a page that only sends the browser there
+// counts too. A GS308EP answers with one, so its sister gs305ep is taken to. What
+// the gs105pe sends is not known.
+//
+// Not measured: the login pages of the M4300 and Plus models
+// (gs305ep_login.html is synthetic), and what any other switch but the GS110EMX
+// and GS728TPP sends for a dead session.
 func isLoginPage(spec *HTTPModelSpec, text string) bool {
 	if spec.Scheme == LoginSchemeXMLAPI {
 		return false // xmlAPISessionLost
+	}
+	if m := redirectRE.FindStringSubmatch(text); m != nil && spec.Scheme == LoginSchemeMergeHashCGI && m[1] == spec.LoginPath {
+		return true
 	}
 	for _, m := range inputTagRE.FindAllString(text, -1) {
 		for _, name := range inputNameRE.FindAllStringSubmatch(m, -1) {
@@ -1262,6 +1269,9 @@ func isLoginPage(spec *HTTPModelSpec, text string) bool {
 var (
 	inputTagRE  = regexp.MustCompile(`(?i)<input\b[^>]*>`)
 	inputNameRE = regexp.MustCompile(`(?i)\b(?:name|id)=["']?([\w-]+)`)
+	// redirectRE matches a page that has nothing but a script that opens another
+	// page. A page with a body may well mention /login.cgi in its scripts.
+	redirectRE = regexp.MustCompile(`(?s)top\.location\.href = "([^"]*)";\s*</script>\s*</head>\s*<body>\s*</body>\s*</html>\s*$`)
 )
 
 // errPostLoginPage is a POST answered with the login page. Unlike the GS110EMX's

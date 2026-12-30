@@ -217,9 +217,6 @@ type HTTPModelSpec struct {
 	// [HTTPClient.Logout] does nothing.
 	LogoutPath string
 
-	// IsEPXPoE selects the power limit type sent with a PoE change, see
-	// [PoeApplyForm]. Only true for the gs305ep.
-	IsEPXPoE bool
 	// ReadsVerified says that this model's reads may be used. [NewReader]
 	// refuses a model where it is false. It is true for all eight models.
 	ReadsVerified bool
@@ -384,7 +381,6 @@ var gs305epSpec = HTTPModelSpec{
 	RebootPath:         "/device_reboot.cgi",
 	LogoutPath:         "/logout.cgi",
 
-	IsEPXPoE:      true,
 	ReadsVerified: true,
 	HTMLDialect:   HTMLDialectStandard,
 	Username:      "admin",
@@ -431,7 +427,6 @@ var gs110emxSpec = HTTPModelSpec{
 	RebootPath: "/iss/specific/sys_reload.html",
 	LogoutPath: "/iss/specific/logout.html",
 
-	IsEPXPoE:          false,
 	ReadsVerified:     true,
 	SessionTokenField: "Gambit",
 	HTMLDialect:       HTMLDialectGS110EMX,
@@ -479,7 +474,6 @@ var gsm7228psSpec = HTTPModelSpec{
 	// fastpathSyslog's doc comment.
 	SyslogPath: fastpathSyslog,
 
-	IsEPXPoE:      false,
 	ReadsVerified: true,
 	HTMLDialect:   HTMLDialectS3300,
 
@@ -539,7 +533,6 @@ var gs105peSpec = HTTPModelSpec{
 	RebootPath:         "/device_reboot.cgi",
 	LogoutPath:         "/logout.cgi",
 
-	IsEPXPoE:      false,
 	ReadsVerified: true,
 	HTMLDialect:   HTMLDialectGS105PE,
 	Username:      "admin",
@@ -606,7 +599,6 @@ var m430024xSpec = HTTPModelSpec{
 	// ...) never touches it.
 	SyslogPath: m4300SyslogPath,
 
-	IsEPXPoE:      false,
 	ReadsVerified: true,
 	HTMLDialect:   HTMLDialectM4300,
 }
@@ -696,7 +688,6 @@ var gsm7252psSpec = HTTPModelSpec{
 	// fastpathSyslog's doc comment.
 	SyslogPath: fastpathSyslog,
 
-	IsEPXPoE:      false,
 	ReadsVerified: true, // live HTTP<->SNMP cross-verified 2026-07-23
 	HTMLDialect:   HTMLDialectXEFastpath,
 }
@@ -743,7 +734,6 @@ var gs728tppSpec = HTTPModelSpec{
 	LLDPPath: "wcd?{file=/System/LLDP/NeighborsInformation_master.xml}{LLDPMEDNeighborList}",
 	// reboot_path / logout_path: "".
 
-	IsEPXPoE: false,
 	// A raw XML POST (SSLCryptoCertificateImportList body to the
 	// session-path-prefixed wcd endpoint), NOT the gsm7228ps multipart
 	// form -- CertUploadFileField stays "" (no multipart file part).

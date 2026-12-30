@@ -107,7 +107,9 @@ What has not:
 - The PoE configuration and power budget are read as saved pages, command output
   and SNMP walks show them. These reads have not been run on a real switch.
 - The M7300-24XF and the XS748T are registered from data sheets.
-- The simulated GS305EP uses invented data.
+- The PoE pages of the GS305EP are known only from another project's captures of a
+  real one, of unknown firmware. Nobody has used this library's PoE on a GS305EP.
+- The rest of the simulated GS305EP is invented.
 
 [docs/hardware-findings.md](docs/hardware-findings.md) has the details.
 

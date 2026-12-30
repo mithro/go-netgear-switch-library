@@ -189,10 +189,19 @@ func universalNewlines(s string) string {
 
 // --- poe: bare read, or `poe PORT ACTION` write -----------------------
 
+const (
+	poeCycleHelp = `Over a web page this does not check that the port came back, except on the
+GS728TPP. The GS305EP has only the web page. Look at the port afterwards with
+"gngsw poe".`
+	poeGS305EPHelp = `The GS305EP's PoE pages are known only from another project's captures of a real
+switch. This program has never used them on one.`
+)
+
 func newPoeCmd(cc *cmdContext) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "poe [port] [on|off|cycle|clear-fault]",
 		Short: "show PoE status, or control a port's PoE",
+		Long:  "Show the PoE status of every port, or control the PoE of one.\n\ncycle and clear-fault turn a port's power off and on. " + poeCycleHelp + "\n\n" + poeGS305EPHelp,
 		Args:  cobra.MaximumNArgs(2),
 	}
 	wf := addWriteFlags(cmd)
@@ -432,7 +441,7 @@ already reported a failure; the message says whether a save was requested.`,
 // --- cycle-poe PORT / clear-poe-fault PORT ------------------------------
 
 func newCyclePoECmd(cc *cmdContext) *cobra.Command {
-	cmd := &cobra.Command{Use: "cycle-poe PORT", Short: "power-cycle a port's PoE", Args: cobra.ExactArgs(1)}
+	cmd := &cobra.Command{Use: "cycle-poe PORT", Short: "power-cycle a port's PoE", Long: "Turn a port's PoE off and on.\n\n" + poeCycleHelp + "\n\n" + poeGS305EPHelp, Args: cobra.ExactArgs(1)}
 	wf := addWriteFlags(cmd)
 	cmd.RunE = func(_ *cobra.Command, args []string) error {
 		port, err := parseIntArg(args[0], "port")
@@ -448,7 +457,7 @@ func newCyclePoECmd(cc *cmdContext) *cobra.Command {
 }
 
 func newClearPoEFaultCmd(cc *cmdContext) *cobra.Command {
-	cmd := &cobra.Command{Use: "clear-poe-fault PORT", Short: "clear a port's PoE fault state", Args: cobra.ExactArgs(1)}
+	cmd := &cobra.Command{Use: "clear-poe-fault PORT", Short: "clear a port's PoE fault state", Long: "Clear a port's PoE fault state by turning its power off and on.\n\n" + poeCycleHelp + "\n\n" + poeGS305EPHelp, Args: cobra.ExactArgs(1)}
 	wf := addWriteFlags(cmd)
 	cmd.RunE = func(_ *cobra.Command, args []string) error {
 		port, err := parseIntArg(args[0], "port")

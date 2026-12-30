@@ -389,8 +389,7 @@ type State struct {
 	Pvids map[int]int
 	// Poe holds the PoE ports by port number. Empty on a model without PoE.
 	Poe map[int]*PoeSim
-	// PoeConfig holds how each PoE port is configured, by port number. A port
-	// without one, as on a gs305ep, reports none.
+	// PoeConfig holds how each PoE port is configured, by port number.
 	PoeConfig map[int]PoeConfigSim
 	// PoeBudget is the PoE power available and in use, or nil where no capture
 	// has it or the model has no PoE.

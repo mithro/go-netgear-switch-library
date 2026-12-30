@@ -150,10 +150,9 @@ func findXUIRow(page XuiListPage, port int, column, what string) (XuiRow, error)
 // checks. A reply without an err_flag is therefore not one of these pages.
 //
 // What a Plus switch (GS305EP, GS105PE) answers a change with was never
-// captured. Refusing what looks odd would be a guess that could fail good
-// writes, so only the login page is recognised. The callers read the change
-// back, except for a PoE reset, which leaves nothing to read: for that, nil means
-// only that the reply was not the login page. Reboot does not use apply.
+// captured, except on the PoE page, see applyGS305EPPoE. Refusing what looks odd
+// would be a guess that could fail good writes, so only the login page is
+// recognised. The callers read the change back. Reboot does not use apply.
 func (w *Writer) apply(ctx context.Context, path string, form map[string]string, what string) error {
 	reply, err := w.session.PostForm(ctx, path, form)
 	if err != nil {
@@ -427,17 +426,10 @@ func (w *Writer) guard(port int, force bool) error {
 
 // poeAdmin reads port's current PoE admin-enabled state, mirroring Python's
 // HttpWriter._poe_admin.
-//
-// The Plus status page has no admin column, so its state text stands in for one:
-// off if it says Disabled, on if it says anything else. That is no evidence for a
-// text nobody has seen, so a write refuses one.
 func (w *Writer) poeAdmin(ctx context.Context, port int) (bool, error) {
 	status, err := w.poeStatus(ctx, port)
 	if err != nil {
 		return false, err
-	}
-	if w.spec.HTMLDialect == HTMLDialectStandard && status.Detect == model.PoEDetectUnknown {
-		return false, errUnexpectedPage("PoE port %d: the page shows a state this library does not know, so it cannot tell whether PoE is on", port)
 	}
 	return status.AdminEnabled, nil
 }
@@ -476,10 +468,13 @@ func (w *Writer) poeStatus(ctx context.Context, port int) (*model.PoEStatus, err
 // SetPoE switches PoE on or off for port. Supported by gs305ep, gsm7228ps,
 // gsm7252ps, m4300-16x and gs728tpp.
 //
-// On the gs305ep the request also sets the priority, power limit and detection
-// settings of the port to fixed values, see [PoeApplyForm]. If the page shows a
-// PoE state that this package does not know, that model's port is not changed
-// and the error wraps [model.ErrHTTPUnexpectedPage].
+// On the gs305ep the request also carries the port's priority, power mode, power
+// limit and detection settings. They are read first and sent back as they are; if
+// one cannot be read, by this package or by the switch itself, nothing is sent and
+// the error wraps [model.ErrHTTPUnexpectedPage]. The request has one more field,
+// DISCONNECT_TYP, that the captured page of a GS305EP does not have. It is sent
+// empty. If the switch keeps such a setting without showing it, this might change
+// it, and the check afterwards would not see that.
 func (w *Writer) SetPoE(ctx context.Context, port int, on, force bool) error {
 	if isGoAheadDialect(w.spec) {
 		if err := w.guard(port, force); err != nil {
@@ -497,33 +492,7 @@ func (w *Writer) SetPoE(ctx context.Context, port int, on, force bool) error {
 	if isFastpathDialect(w.spec) {
 		return w.xuiPoEAdmin(ctx, path, port, on)
 	}
-	before, err := w.poeAdmin(ctx, port)
-	if err != nil {
-		return err
-	}
-	page, err := w.session.GetPage(ctx, path)
-	if err != nil {
-		return err
-	}
-	csrf, err := requireCSRF(w.spec, page)
-	if err != nil {
-		return err
-	}
-	if err := w.apply(ctx, path, PoeApplyForm(port, on, w.spec.IsEPXPoE, csrf), fmt.Sprintf("PoE port %d admin -> %v", port, on)); err != nil {
-		return err
-	}
-	after, err := w.poeAdmin(ctx, port)
-	if err != nil {
-		return errSentUnverified(fmt.Sprintf("PoE port %d", port), err)
-	}
-	if after != on {
-		return &model.WriteVerificationError{
-			Msg:    fmt.Sprintf("PoE port %d did not read back as on=%v", port, on),
-			Before: before,
-			After:  after,
-		}
-	}
-	return nil
+	return w.setGS305EPPoE(ctx, path, port, on)
 }
 
 // xuiPoEAdmin drives poeInterfaceConfiguration.html's admin-mode column,
@@ -571,8 +540,7 @@ func (w *Writer) xuiPoEAdmin(ctx context.Context, path string, port int, on bool
 //
 // On the gs305ep and the managed models it presses the reset button of the page
 // and returns when the switch has answered. It does not check that the port
-// came back. What a gs305ep answers has not been captured, so there a nil error
-// only means that the answer was not the login page.
+// came back.
 //
 // The gs728tpp has no such button, so PoE is switched off and on, and the
 // method waits up to 60 seconds for the port: until it delivers power if it did
@@ -597,18 +565,7 @@ func (w *Writer) CyclePoE(ctx context.Context, port int, force bool) error {
 	if isFastpathDialect(w.spec) {
 		return w.xuiPoEReset(ctx, path, port)
 	}
-	if _, err := w.poeStatus(ctx, port); err != nil { // only to see that the port has PoE
-		return err
-	}
-	page, err := w.session.GetPage(ctx, path)
-	if err != nil {
-		return err
-	}
-	csrf, err := requireCSRF(w.spec, page)
-	if err != nil {
-		return err
-	}
-	return w.apply(ctx, path, PoeResetForm(port, csrf), fmt.Sprintf("PoE reset of port %d", port))
+	return w.resetGS305EPPoE(ctx, path, port)
 }
 
 // ClearPoEFault makes a PoE port detect its device again, which clears a fault.
@@ -632,18 +589,7 @@ func (w *Writer) ClearPoEFault(ctx context.Context, port int, force bool) error 
 	if isFastpathDialect(w.spec) {
 		return w.xuiPoEReset(ctx, path, port)
 	}
-	if _, err := w.poeStatus(ctx, port); err != nil { // only to see that the port has PoE
-		return err
-	}
-	page, err := w.session.GetPage(ctx, path)
-	if err != nil {
-		return err
-	}
-	csrf, err := requireCSRF(w.spec, page)
-	if err != nil {
-		return err
-	}
-	return w.apply(ctx, path, PoeResetForm(port, csrf), fmt.Sprintf("PoE reset of port %d", port))
+	return w.resetGS305EPPoE(ctx, path, port)
 }
 
 // xuiPoEReset presses the FASTPATH PoE page's per-port RESET for port,

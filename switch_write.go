@@ -64,7 +64,8 @@ func cycleTimeoutsFromOptions(opts []CycleOption) snmp.PoeCycleTimeouts {
 // SetPoE turns Power over Ethernet on a port on or off. Turning it off on a
 // protected port needs Force, and over the web UI turning it on does too. It is
 // supported on models with PoE, over every backend except NSDP, which is the
-// default on the GS305EP.
+// default on the GS305EP. On that model it was never tried on a real switch, and
+// the request carries the port's other PoE settings, see [webui.Writer.SetPoE].
 func (s *Switch) SetPoE(ctx context.Context, port int, on bool, o Write) error {
 	return s.writeVia(ctx, o.Backend, func(w BackendWriter) error {
 		return w.SetPoE(ctx, port, on, o.Force)

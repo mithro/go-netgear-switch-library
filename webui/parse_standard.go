@@ -10,7 +10,7 @@ package webui
 // This file carries the shared low-level scanning helpers (source lines
 // 58-85), the two generic token scrapers (parse_login_rand/parse_csrf_hash,
 // lines 106-115) and the HTMLDialectStandard (gs305ep) dialect's own
-// dashboard.cgi/portStatistics.cgi/getPoePortStatus.cgi/portPVID.cgi/
+// dashboard.cgi/portStatistics.cgi/portPVID.cgi/
 // 8021qCf.cgi/8021qMembe.cgi parsers (lines 135-201, 1600-1698). Per the
 // source module docstring, these gs305ep parsers match only SYNTHETIC
 // fixtures headed "UNVERIFIED-pending-capture" -- their column offsets are a
@@ -71,10 +71,8 @@ var wireToMode = map[byte]model.VlanMode{
 	'3': model.VlanExcluded,
 }
 
-// detectText mirrors Python parse._DETECT_TEXT: getPoePortStatus.cgi's
-// lower-cased detect-state cell text -> model.PoEDetect. An unmatched value
-// maps to model.PoEDetectUnknown (the map's zero-value miss), not an error --
-// this cell's exact text vocabulary is not exhaustively documented.
+// detectText has the word in a PoE state, such as "Delivering Power", for each
+// model.PoEDetect. See poeDetect.
 var detectText = map[string]model.PoEDetect{
 	"delivering": model.PoEDetectDelivering,
 	"searching":  model.PoEDetectSearching,
@@ -242,39 +240,6 @@ func ParsePortStats(html string) ([]model.PortStats, error) {
 			RxBytes:  uint64CellPtr(c[1]),
 			TxBytes:  uint64CellPtr(c[2]),
 			RxErrors: uint64CellPtr(c[3]),
-		})
-	}
-	return out, nil
-}
-
-// ParsePoEStatus parses the gs305ep PoE status page (getPoePortStatus.cgi).
-// PowerMw is in milliwatts. A state text that is not known becomes
-// [model.PoEDetectUnknown]. AdminEnabled is false only when the state is
-// disabled.
-func ParsePoEStatus(html string) ([]model.PoEStatus, error) {
-	rows := rowRE.FindAllStringSubmatch(html, -1)
-	if len(rows) == 0 {
-		return nil, errUnexpectedPage(`getPoePortStatus.cgi: expected <tr class="portID"> rows, found none`)
-	}
-	out := make([]model.PoEStatus, 0, len(rows))
-	for _, m := range rows {
-		c := cells(m[1])
-		if len(c) < 3 {
-			return nil, errUnexpectedPage("getPoePortStatus.cgi: expected >=3 <td> columns per portID row, got %d", len(c))
-		}
-		port, ok := parseIntCell(c[0])
-		if !ok {
-			return nil, errUnexpectedPage("getPoePortStatus.cgi: could not parse a port number from column %q", c[0])
-		}
-		detect, known := detectText[strings.ToLower(c[1])]
-		if !known {
-			detect = model.PoEDetectUnknown
-		}
-		out = append(out, model.PoEStatus{
-			Port:         port,
-			AdminEnabled: detect != model.PoEDetectDisabled,
-			Detect:       detect,
-			PowerMw:      intCellPtr(c[2]),
 		})
 	}
 	return out, nil
