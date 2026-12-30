@@ -278,7 +278,8 @@ manufactures fields no reader consumes.
   | `show ip http` | Certificate Present | manual |
 
   The words for "no" are ASSUMED, except telnet's. A missing line counts as a way in,
-  and so does an unknown word, with a warning.
+  and so does an unknown word, with a warning. If the call itself goes over SSH, the
+  switch has a host key whatever it says, and the library only warns.
 - **Two callers at once:** the check and the command are two steps. Two that turn off
   each other's service at the same moment can close every way in without force. The
   library cannot prevent it.
