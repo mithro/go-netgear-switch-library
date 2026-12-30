@@ -1523,4 +1523,13 @@ func TestCliFaceM4300PortSettings(t *testing.T) {
 	if err := writer.SetPortSpeed(ctx, 7, model.ForcedPortSpeed(2500, true), false); err != nil || st.Ports[7].PhysicalMode != "2.5G Full" {
 		t.Errorf("the speed is %q: %v", st.Ports[7].PhysicalMode, err)
 	}
+	for _, cmd := range []string{"configure", "interface 1/0/7", "speed 2500 full-duplex"} {
+		out, err := face.Run(ctx, cmd)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if refused := out != ""; refused != strings.HasPrefix(cmd, "speed") {
+			t.Errorf("%s: %q", cmd, out)
+		}
+	}
 }

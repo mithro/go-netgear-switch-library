@@ -122,7 +122,7 @@ func TestPortUpWarnsOfSpeed(t *testing.T) {
 	}
 }
 
-// Speed and flow control interrupt the link, and the question and a dry run say so.
+// Speed and flow control interrupt the link, which is always said.
 func TestPortSettingsWarnOfTheLink(t *testing.T) {
 	m, err := netgearswitch.GetModel("gsm7252ps")
 	if err != nil {
@@ -135,15 +135,16 @@ func TestPortSettingsWarnOfTheLink(t *testing.T) {
 		{[]string{"speed", "3", "100"}, "WARNING: the link of port 3 drops, and stays down if the other end does not match. If you reach the switch through this port, you may lock yourself out."},
 		{[]string{"flow-control", "3", "on"}, "WARNING: the link of port 3 may drop for a moment."},
 	} {
-		sw, err := netgearswitch.New(m, "192.0.2.1", netgearswitch.WithBackend(netgearswitch.BackendSSH), netgearswitch.WithHTTPPassword("x"))
+		sw, err := netgearswitch.New(m, "127.0.0.1:1", netgearswitch.WithBackend(netgearswitch.BackendHTTP), netgearswitch.WithHTTPPassword("x"))
 		if err != nil {
 			t.Fatal(err)
 		}
 		_, _, asked := runCLI(tc.args, "n\n", snmpSwitchFactory(sw))
 		_, _, dry := runCLI(append(tc.args, "--dry-run"), "", snmpSwitchFactory(sw))
-		for _, stderr := range []string{asked, dry} {
-			if !strings.Contains(stderr, tc.want) {
-				t.Errorf("%v: stderr %q, want %q", tc.args, stderr, tc.want)
+		_, _, yes := runCLI(append(tc.args, "--yes"), "", snmpSwitchFactory(sw)) // nothing listens there
+		for _, stderr := range []string{asked, dry, yes} {
+			if strings.Count(stderr, tc.want) != 1 {
+				t.Errorf("%v: stderr %q, want %q once", tc.args, stderr, tc.want)
 			}
 		}
 	}
