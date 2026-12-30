@@ -968,7 +968,7 @@ func (w *Writer) SetVlanMembership(ctx context.Context, vlanID, port int, mode m
 	if isGS110EMXDialect(w.spec) {
 		return w.setGS110EMXMembership(ctx, path, vlanID, port, mode)
 	}
-	html, err := w.session.PostForm(ctx, path, map[string]string{"VLAN_ID": strconv.Itoa(vlanID)})
+	html, err := w.readPlusMembership(ctx, path, vlanID)
 	if err != nil {
 		return err
 	}
@@ -976,13 +976,9 @@ func (w *Writer) SetVlanMembership(ctx context.Context, vlanID, port int, mode m
 	if err != nil {
 		return err
 	}
+	before := states[port]
 	states[port] = mode
 	hidden := MembershipHiddenMem(states, w.model.PortCount)
-	// "before" below is states[port], which now equals mode because of the
-	// mutation two lines up -- see this file's package doc comment: Python
-	// does the identical thing, so `before` on this path is always just the
-	// target mode, never the port's true prior state. Preserved verbatim.
-	before := states[port]
 	csrf, err := requireCSRF(html)
 	if err != nil {
 		return err
@@ -990,22 +986,58 @@ func (w *Writer) SetVlanMembership(ctx context.Context, vlanID, port int, mode m
 	if _, err := w.session.PostForm(ctx, path, MembershipForm(vlanID, hidden, csrf)); err != nil {
 		return err
 	}
-	verifyHTML, err := w.session.PostForm(ctx, path, map[string]string{"VLAN_ID": strconv.Itoa(vlanID)})
+	what := fmt.Sprintf("VLAN %d port %d", vlanID, port)
+	verifyHTML, err := w.readPlusMembership(ctx, path, vlanID)
 	if err != nil {
-		return err
+		return errUnverified(what, err)
 	}
 	after, err := ParseMembership(verifyHTML, w.model.PortCount)
 	if err != nil {
-		return err
+		return errUnverified(what, err)
 	}
 	if after[port] != mode {
 		return &model.WriteVerificationError{
-			Msg:    fmt.Sprintf("VLAN %d port %d did not read back as %s", vlanID, port, mode),
+			Msg:    fmt.Sprintf("%s did not read back as %s", what, mode),
 			Before: before,
 			After:  after[port],
 		}
 	}
 	return nil
+}
+
+// readPlusMembership returns vlan's 8021qMembe.cgi page, or an error: never
+// another VLAN's. A write sends the whole port list, so starting from the wrong
+// page overwrites vlan with some other VLAN's membership. The selection is the
+// reader's (GetVLANs): the GS105PE needs the page's hash, and closes the
+// connection when asked for the VLAN it is already showing. Unlike the reader,
+// a page naming no VLAN is refused too.
+func (w *Writer) readPlusMembership(ctx context.Context, path string, vlan int) (string, error) {
+	var html, csrf string
+	shown := 0 // no VLAN
+	if isGS105PEDialect(w.spec) {
+		var err error
+		if html, err = w.session.GetPage(ctx, path); err != nil {
+			return "", err
+		}
+		if csrf, err = requireCSRFHash(html); err != nil {
+			return "", err
+		}
+		shown, _ = ParseSelectedVlan(html)
+	}
+	if shown != vlan {
+		var err error
+		if html, err = w.session.PostForm(ctx, path, membershipForm(w.spec, vlan, csrf)); err != nil {
+			return "", err
+		}
+	}
+	if err := checkMembershipIsFor(w.spec, html, vlan); err != nil {
+		return "", err
+	}
+	if _, ok := ParseSelectedVlan(html); !ok {
+		return "", errUnexpectedPage(
+			"%s: asked for VLAN %d but the page does not say which VLAN it shows -- refusing to edit its membership", membershipPageName(path), vlan)
+	}
+	return html, nil
 }
 
 // --- GoAhead XML API (GS728TPP) VLAN -- pin b26eb1f / commit f8a890f -----

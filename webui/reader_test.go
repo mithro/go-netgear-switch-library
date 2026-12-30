@@ -143,7 +143,22 @@ func gs305epPages(t *testing.T) map[string]any {
 		"/getPoePortStatus.cgi": readFixture(t, "gs305ep_poestatus.html"),
 		"/portPVID.cgi":         readFixture(t, "gs305ep_pvid.html"),
 		"/8021qCf.cgi":          readFixture(t, "gs305ep_vlancfg.html"),
-		"/8021qMembe.cgi":       readFixture(t, "gs305ep_membership.html"),
+		"/8021qMembe.cgi":       gs305epMembership(readFixture(t, "gs305ep_membership.html")),
+	}
+}
+
+// gs305epMembership answers with the page of the VLAN asked for: 90 is the
+// synthetic fixture, 1 the same page with that VLAN selected and no ports.
+func gs305epMembership(vlan90 string) func(map[string]string) string {
+	vlan1 := strings.NewReplacer(
+		`<option selected value="90">`, `<option value="90">`,
+		`<option value="1">`, `<option selected value="1">`,
+		`value="21133"`, `value="33333"`).Replace(vlan90)
+	return func(data map[string]string) string {
+		if data["VLAN_ID"] == "1" {
+			return vlan1
+		}
+		return vlan90
 	}
 }
 
@@ -237,8 +252,8 @@ func TestGS305EPGetVLANs(t *testing.T) {
 	for _, v := range vlans {
 		byID[v.VlanID] = v
 	}
-	if _, ok := byID[1]; !ok {
-		t.Error("vlans missing id 1")
+	if v1, ok := byID[1]; !ok || len(v1.MemberPorts) != 0 {
+		t.Errorf("vlan1 = %+v (present: %v), want no member ports", v1, ok)
 	}
 	v90, ok := byID[90]
 	if !ok {

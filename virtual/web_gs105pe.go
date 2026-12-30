@@ -21,7 +21,8 @@ package virtual
 //   - 8021qMembe.cgi carries a per-page CSRF hash and marks the currently
 //     selected VLAN with <option ... selected>; the reader reuses that page
 //     for the selected VLAN rather than re-POSTing it (which makes real
-//     hardware drop the connection).
+//     hardware drop the connection). gs105peMembershipReply reproduces that,
+//     and the way the switch ignores a request without the hash.
 //
 // Byte-for-byte fidelity to the capture is deliberately NOT attempted here
 // (that is what the fixture-driven parser tests in webui/parse_gs105pe_test.go
@@ -32,11 +33,8 @@ package virtual
 // fmt.Sprintf is used exactly as web.py's own (also non-fixture-based)
 // STANDARD-dialect renderer does in httpface.go's renderStandardPage.
 //
-// NO apply_* functions exist here (mirroring the Python module exactly):
-// this model's own dispatch never reaches a write path -- see
-// httpface.go's dispatchApplyAndRender doc comment for why gs105pe's known
-// paths are all intercepted by this file's read-only renderers before the
-// generic STANDARD apply/render fallback would ever run.
+// The write forms follow Python branch fix/plus-http-vlan-writes: see
+// applyGS105PEWrite and gs105peMembershipReply.
 
 import (
 	"fmt"
@@ -52,6 +50,55 @@ import (
 // §4.1's three-distinct-CSRF-literals table) -- gs105pe's 8021qCf.cgi/
 // 8021qMembe.cgi carry this one specifically.
 const gs105peVirtualCSRFHash = "18007"
+
+// gs105peHashInput is the input every captured GS105PE form page carries the
+// token in.
+const gs105peHashInput = `<input type=hidden name='hash' id='hash' value="` + gs105peVirtualCSRFHash + `">` + "\n"
+
+// gs105peNoReply stands for "the switch closed the connection without
+// answering", which is not the same as a page with an empty body.
+const gs105peNoReply = "<no reply>"
+
+// applyGS105PEWrite applies a form POSTed to 8021qCf.cgi, 8021qMembe.cgi or
+// portPVID.cgi; a form without the page's hash changes nothing. The captured
+// pages (10.1.5.30, firmware V1.6.0.4) carry the same controls as the GS305EP's
+// form handling expects, so that is shared.
+//
+// That a missing hash makes the switch ignore the request was measured for
+// selecting a VLAN on 8021qMembe.cgi (2026-07-21). It is ASSUMED for the
+// writes: no reply to one was ever captured.
+func (f *HTTPFace) applyGS105PEWrite(path string, form map[string]string) {
+	if form["hash"] == gs105peVirtualCSRFHash {
+		f.applyStandardForm(path, form)
+	}
+}
+
+// gs105peMembershipReply is the reply to a GET (empty form) or POST of
+// 8021qMembe.cgi.
+//
+//   - A GET shows the first VLAN.
+//   - A POST without the hash is ignored: the first VLAN's page comes back
+//     whatever VLAN_ID said (live, 10.1.5.30, 2026-07-21). A VLAN_ID the switch
+//     does not have gets the same page.
+//   - A POST selecting the VLAN already shown gets no reply at all: the switch
+//     closes the connection (live, 2026-07-21).
+func gs105peMembershipReply(state *State, form map[string]string) string {
+	shown := lowestVlanID(state, 1)
+	if form["hash"] != gs105peVirtualCSRFHash {
+		return RenderGS105PEVlanMembership(state, shown)
+	}
+	requested, err := strconv.Atoi(form["VLAN_ID"])
+	if err != nil {
+		requested = shown
+	}
+	if _, applying := form["hiddenMem"]; requested == shown && !applying {
+		return gs105peNoReply
+	}
+	if state.Vlans[requested] == nil {
+		requested = shown
+	}
+	return RenderGS105PEVlanMembership(state, requested)
+}
 
 // gs105peSpeedText converts state speed (Mbps) to status.cgi speed text,
 // the inverse of webui.speedTextToMbps so a state -> page -> reader round
@@ -124,33 +171,40 @@ func RenderGS105PEPortStatistics(state *State) string {
 		"<table id=\"tbl1\">\n" + rows.String() + "</table></form></body></html>\n"
 }
 
-// RenderGS105PEPvid renders GET /portPVID.cgi -- [1]=port, [2]=PVID. Mirrors
-// Python web_gs105pe.render_pvid.
+// RenderGS105PEPvid renders GET /portPVID.cgi -- [1]=port, [2]=PVID, plus the
+// portN checkboxes and the CSRF hash a write needs, as in gs105pe_pvid.html.
+// Mirrors Python web_gs105pe.render_pvid.
 func RenderGS105PEPvid(state *State) string {
 	var rows strings.Builder
 	for _, port := range sortedIntKeys(state.Pvids) {
-		pvid := state.Pvids[port]
-		fmt.Fprintf(&rows, "<tr class=\"portID\">\n"+
-			"<td class=\"def firstCol def_center\"><input type=\"checkbox\"></td>\n"+
-			"<td class=\"def\" sel=\"text\">%d</td>\n"+
-			"<td class=\"def\" sel=\"input\">%d</td>\n",
-			port, pvid)
+		fmt.Fprintf(&rows, "<tr class=\"portID\"><td class=\"def firstCol def_center\">"+
+			"<input type=\"checkbox\" class='checkbox' name=\"port%d\" rownumber=\"\" value=\"checked\" onclick=\"checkBoxOnclick();\"></td>\n"+
+			"<td class=\"def\" sel=\"text\">%d<input type=\"hidden\" value=\"%d\"></td>\n"+
+			"<td class=\"def\" sel=\"input\">%d</td>\n</tr>\n",
+			port-1, port, port, state.Pvids[port])
 	}
 	return "<html><body><form method=post action=portPVID.cgi>" +
-		"<table id=\"tbl1\">\n" + rows.String() + "</table></form></body></html>\n"
+		"<table id=\"tbl2\">\n" +
+		"<input type=\"text\" name=\"pvid\" value=\"\" maxlength=\"4\" size=\"20\" disabled>\n" +
+		rows.String() + gs105peHashInput + "</table></form></body></html>\n"
 }
 
 // RenderGS105PEVlanConfig renders GET /8021qCf.cgi -- the VLAN list as
 // vlanckN checkboxes (the shape gs305ep's webui.ParseVLANIDs reads, which
-// gs105pe shares). Mirrors Python web_gs105pe.render_vlan_config.
+// gs105pe shares), numbered from 0 as in gs105pe_vlancfg.html. Mirrors Python
+// web_gs105pe.render_vlan_config.
 func RenderGS105PEVlanConfig(state *State) string {
 	var boxes strings.Builder
 	for i, vid := range sortedIntKeys(state.Vlans) {
-		fmt.Fprintf(&boxes, "<input type=\"checkbox\" name=\"vlanck%d\" value=\"%d\">\n", i+1, vid)
+		fmt.Fprintf(&boxes, "<input type=\"checkbox\" name=\"vlanck%d\" value=\"%d\">\n", i, vid)
 	}
 	return "<html><body><form method=post action=8021qCf.cgi>" +
-		fmt.Sprintf("<input type=\"hidden\" name=\"hash\" value=\"%s\">\n", gs105peVirtualCSRFHash) +
-		boxes.String() + "</form></body></html>\n"
+		"<input class='radioStyle' type='radio' value='Disable' name='status' />\n" +
+		"<input class='radioStyle' type='radio' value='Enable' name='status' checked/>\n" +
+		"<input type=\"text\" id=\"idSetInput\" name=\"ADD_VLANID\" maxlength=\"4\" value=\"\">\n" +
+		boxes.String() + gs105peHashInput +
+		"<input name=\"ACTION\" id=\"ACTION\" value=\"\" type=\"hidden\">\n" +
+		"</form></body></html>\n"
 }
 
 // RenderGS105PEVlanMembership renders GET/POST /8021qMembe.cgi -- the
@@ -181,7 +235,7 @@ func RenderGS105PEVlanMembership(state *State, selectedVid int) string {
 		fmt.Fprintf(&opts, "<option value=\"%d\"%s>%d</option>\n", vid, selected, vid)
 	}
 	return "<html><body><form method=post action=8021qMembe.cgi>" +
-		fmt.Sprintf("<input type=\"hidden\" name=\"hash\" value=\"%s\">\n", gs105peVirtualCSRFHash) +
+		gs105peHashInput +
 		"<select name=\"VLAN_ID\" id=\"vlanIdOption\">\n" + opts.String() + "</select>\n" +
 		fmt.Sprintf("<input name=\"hiddenMem\" id=\"hiddenMem\" value=\"%s\" type=\"hidden\">\n", string(codes)) +
 		"</form></body></html>\n"

@@ -275,11 +275,11 @@ func requireCSRFHash(memberHTML string) (string, error) {
 	return csrf, nil
 }
 
-// checkMembershipIsFor mirrors Python's _check_membership_is_for: only
-// gs105pe's page ever reports a "wrong VLAN" fallback, so every other
-// dialect is a no-op.
+// checkMembershipIsFor mirrors Python's _check_membership_is_for: refuse a
+// membership page that says it shows a different VLAN. It covers both models
+// with an 8021qMembe.cgi, the GS105PE and GS305EP.
 func checkMembershipIsFor(spec *HTTPModelSpec, html string, vid int) error {
-	if !isGS105PEDialect(spec) {
+	if !DialectHasCSRFHash(spec.HTMLDialect) {
 		return nil
 	}
 	shown, ok := ParseSelectedVlan(html)

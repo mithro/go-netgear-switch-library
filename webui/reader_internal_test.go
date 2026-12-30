@@ -365,6 +365,22 @@ func TestUnsupportedOpStillUsesWriteStyleTemplate(t *testing.T) {
 	}
 }
 
+// The GS305EP is checked like the GS105PE: a page naming another VLAN is refused.
+func TestGS305EPGetVLANsRefusesWrongVLANPage(t *testing.T) {
+	m, err := model.GetModel("gs305ep")
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec := HTTPSpecs["gs305ep"]
+	r := &Reader{spec: spec, model: m, session: &internalFakeSession{pages: map[string]any{
+		spec.VlanConfigPath:     `<html><input name="vlanck0" value="1"></html>`,
+		spec.VlanMembershipPath: mustReadTestFixture(t, "gs305ep_membership.html"), // shows VLAN 90
+	}}}
+	if _, err := r.GetVLANs(context.Background()); !errors.Is(err, model.ErrHTTPUnexpectedPage) {
+		t.Fatalf("GetVLANs() error = %v, want model.ErrHTTPUnexpectedPage", err)
+	}
+}
+
 // TestGS105PEGetVLANsRefusesWrongVLANPage exercises the OTHER half of that
 // branch: a VLAN the fake session cannot show (its POST unconditionally
 // returns the same VLAN-1 capture) must be refused via

@@ -1915,50 +1915,64 @@ func TestHTTPFaceGS105PEGetMgmtIP(t *testing.T) {
 	}
 }
 
-// TestHTTPFaceGS105PEWriterSetPVIDNeverAppliesOnThisMock pins a documented,
-// preserved-from-Python behavior (not a Go-side bug): web_gs105pe.py has NO
-// apply_* functions, and Python's own do_POST elif-chain priority means a
-// POST to gs105pe's pvid_path is intercepted by _render_gs105pe_page (a
-// read-only re-render of unmutated state) BEFORE it could ever reach
-// web.py's generic apply_form fallback -- so on this mock, gs105pe HTTP
-// writes never take effect. No Python test exercises HttpWriter.set_pvid
-// against gs105pe either (dossier §8's test inventory has no such case),
-// consistent with this being a genuine, if surprising, capability gap of
-// the pinned reference rather than something this port should paper over.
-//
-// Target vlan is 41 (seeded on gs105pe, see SeedGS105PE), NOT an arbitrary
-// unused id: SetPVID now refuses up front if the target VLAN does not
-// exist (GAP-1 fix, parity with Python commit 98fb935), so this test's
-// target must be real or it would fail at that earlier precondition
-// instead of reaching the write-is-a-no-op behavior this test exists to
-// pin.
-func TestHTTPFaceGS105PEWriterSetPVIDNeverAppliesOnThisMock(t *testing.T) {
+// A GS105PE write takes effect with the page's hash and is ignored without it.
+func TestHTTPFaceGS105PEWritesNeedTheHash(t *testing.T) {
 	st := SeedGS105PE()
-	m, err := model.GetModel("gs105pe")
-	if err != nil {
-		t.Fatalf("model.GetModel: %v", err)
-	}
-	spec, err := webui.HTTPSpec(m)
-	if err != nil {
-		t.Fatalf("webui.HTTPSpec: %v", err)
-	}
-	wantUnchanged := st.Pvids[3]
-	const targetVlan = 41
+	spec := webui.HTTPSpecs["gs105pe"]
 	addr, _ := startHTTPFace(t, st, spec, "password")
 	client := webui.NewHTTPClient(addr, "password", spec)
-	writer, err := webui.NewWriter(client, m)
+	ctx := context.Background()
+	was := st.Pvids[3]
+	for _, tc := range []struct {
+		hash string
+		want int
+	}{{"", was}, {"wrong", was}, {gs105peVirtualCSRFHash, 41}} {
+		form := map[string]string{"port2": "checked", "pvid": "41", "hash": tc.hash}
+		if _, err := client.PostForm(ctx, spec.PvidPath, form); err != nil {
+			t.Fatal(err)
+		}
+		st.LockState()
+		got := st.Pvids[3]
+		st.UnlockState()
+		if got != tc.want {
+			t.Errorf("hash %q: port 3 PVID = %d, want %d", tc.hash, got, tc.want)
+		}
+	}
+}
+
+// Which VLAN 8021qMembe.cgi shows, as measured on 10.1.5.30 on 2026-07-21.
+func TestHTTPFaceGS105PEMembershipPage(t *testing.T) {
+	st := SeedGS105PE()
+	spec := webui.HTTPSpecs["gs105pe"]
+	addr, _ := startHTTPFace(t, st, spec, "password")
+	client := webui.NewHTTPClient(addr, "password", spec)
+	ctx := context.Background()
+	page, err := client.GetPage(ctx, spec.VlanMembershipPath)
 	if err != nil {
-		t.Fatalf("webui.NewWriter: %v", err)
+		t.Fatal(err)
 	}
-	err = writer.SetPVID(context.Background(), 3, targetVlan, false)
+	if shown, _ := webui.ParseSelectedVlan(page); shown != 1 {
+		t.Errorf("a GET shows VLAN %d, want 1", shown)
+	}
+	for _, tc := range []struct {
+		vlan, hash string
+		want       int
+	}{
+		{"41", "", 1},
+		{"41", gs105peVirtualCSRFHash, 41},
+		{"4001", gs105peVirtualCSRFHash, 1},
+	} {
+		page, err := client.PostForm(ctx, spec.VlanMembershipPath, map[string]string{"VLAN_ID": tc.vlan, "hash": tc.hash})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if shown, _ := webui.ParseSelectedVlan(page); shown != tc.want {
+			t.Errorf("VLAN_ID %s with hash %q shows VLAN %d, want %d", tc.vlan, tc.hash, shown, tc.want)
+		}
+	}
+	_, err = client.PostForm(ctx, spec.VlanMembershipPath, map[string]string{"VLAN_ID": "1", "hash": gs105peVirtualCSRFHash})
 	if err == nil {
-		t.Fatalf("SetPVID() against gs105pe error = nil, want a WriteVerificationError (this mock's known write-is-a-no-op gap, see doc comment)")
-	}
-	st.LockState()
-	gotPvid := st.Pvids[3]
-	st.UnlockState()
-	if gotPvid != wantUnchanged {
-		t.Errorf("state.Pvids[3] after a refused SetPVID = %d, want unchanged %d", gotPvid, wantUnchanged)
+		t.Error("selecting the VLAN already shown was answered; the switch closes the connection")
 	}
 }
 

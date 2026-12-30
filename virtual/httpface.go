@@ -456,6 +456,9 @@ func (f *HTTPFace) handlePost(w http.ResponseWriter, r *http.Request) {
 		f.send(w, notFoundBody, http.StatusNotFound, false)
 		return
 	}
+	if page == gs105peNoReply {
+		panic(http.ErrAbortHandler) // net/http then closes the connection
+	}
 	f.send(w, page, http.StatusOK, false)
 }
 
@@ -1361,16 +1364,7 @@ func (f *HTTPFace) dispatchApplyAndRender(path string, form map[string]string) (
 		return f.renderGS110EMXPage(path, form), true
 	}
 	if f.spec.HTMLDialect == webui.HTMLDialectGS105PE {
-		// web_gs105pe.py has NO apply_* functions of its own: every one of its
-		// known paths (dashboard/stats/pvid/vlan-config/sysinfo/membership) is
-		// intercepted here, read-only, exactly mirroring Python's do_POST
-		// elif-chain priority (_render_gs105pe_page runs BEFORE the generic
-		// web.apply_form fallback ever could) -- so a POST to gs105pe's
-		// pvid_path/vlan_config_path/vlan_membership_path never mutates state
-		// on this mock. This is the pinned source's own (surprising but
-		// faithfully-preserved) behavior, not a Go-side gap: no Python test
-		// exercises HttpWriter.set_pvid/set_vlan_membership against gs105pe
-		// either (dossier §8/test inventory).
+		f.applyGS105PEWrite(path, form)
 		if page, ok := f.renderGS105PEPage(path, form); ok {
 			return page, true
 		}
@@ -1704,12 +1698,11 @@ func (f *HTTPFace) renderGS110EMXPage(path string, form map[string]string) strin
 // here would silently fall through rather than panic, exactly as Python's
 // `return None` does).
 //
-// A GET (no VLAN_ID) shows the lowest VLAN, matching real firmware; a POST
-// selects the requested one. Without this dispatch, a gs105pe VirtualSwitch
-// fell through to the STANDARD renderer whose permissive catch-all returns a
-// fabricated 200 -- the mock silently reported every port DOWN while the
-// seed had ports 3 and 5 UP, exactly the "mock must never fabricate" rule
-// this face's package doc comment states.
+// Without this dispatch, a gs105pe VirtualSwitch fell through to the STANDARD
+// renderer whose permissive catch-all returns a fabricated 200 -- the mock
+// silently reported every port DOWN while the seed had ports 3 and 5 UP,
+// exactly the "mock must never fabricate" rule this face's package doc comment
+// states.
 func (f *HTTPFace) renderGS105PEPage(path string, form map[string]string) (string, bool) {
 	spec := f.spec
 	switch path {
@@ -1728,11 +1721,7 @@ func (f *HTTPFace) renderGS105PEPage(path string, form map[string]string) (strin
 	case spec.SysinfoPath:
 		return RenderGS105PESwitchInfo(f.state), true
 	case spec.VlanMembershipPath:
-		vid, err := strconv.Atoi(form["VLAN_ID"])
-		if err != nil || vid == 0 {
-			vid = lowestVlanID(f.state, 1)
-		}
-		return RenderGS105PEVlanMembership(f.state, vid), true
+		return gs105peMembershipReply(f.state, form), true
 	default:
 		return "", false
 	}

@@ -167,7 +167,7 @@ func (s *gs305epState) renderPost(path string, data map[string]string) string {
 			}
 			hidden.WriteString(modeToWire[mode])
 		}
-		return fmt.Sprintf(`<input name="hash" value="h"><input id="hiddenMem" value="%s">`, hidden.String())
+		return fmt.Sprintf(`<input name="hash" value="h"><option selected value="%d"><input id="hiddenMem" value="%s">`, vlan, hidden.String())
 	case "/8021qCf.cgi":
 		if s.honourWrites {
 			switch data["ACTION"] {
