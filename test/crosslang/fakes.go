@@ -45,7 +45,6 @@ type fake struct {
 	backend model.Backend
 	// goState is the Go fake's live state.
 	goState *virtual.State
-	view    *virtual.MibView // what the SNMP fake serves of it
 	// worker and id name the Python fake.
 	worker *worker
 	id     int
@@ -136,9 +135,6 @@ func (f *fake) reset(t *testing.T) {
 			v.Field(i).Set(fresh.Field(i))
 		}
 	}
-	if f.view != nil {
-		f.view.Rebuild()
-	}
 }
 
 // refresh makes a Go fake as good as new. An HTTP or NSDP one gets another
@@ -194,8 +190,7 @@ func startGoFake(t *testing.T, m *model.SwitchModel, backend model.Backend) *fak
 	secure := false
 	switch backend {
 	case model.BackendSNMP:
-		f.view = virtual.NewMibView(f.goState)
-		s := virtual.NewSnmpFace(f.view, fakeCommunity, host)
+		s := virtual.NewSnmpFace(virtual.NewMibView(f.goState), fakeCommunity, host)
 		s.SetPort(161)
 		srv = s
 	case model.BackendNSDP:
