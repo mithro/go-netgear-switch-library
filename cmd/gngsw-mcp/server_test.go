@@ -17,11 +17,11 @@ var readToolNames = []string{
 	"get_services", "get_syslog", "snapshot", "get_event_log", "get_device",
 }
 
-// The 19 write tool names, in server.py's own registration order.
+// The 20 write tool names, in server.py's own registration order.
 var writeToolNames = []string{
 	"set_pvid", "set_port_description", "set_port_speed", "add_syslog_collector",
 	"remove_syslog_collector", "set_flow_control", "set_hostname", "set_syslog_enabled",
-	"set_port_enabled", "set_poe", "set_vlan_membership", "create_vlan", "delete_vlan",
+	"set_port_enabled", "set_poe", "set_poe_config", "set_vlan_membership", "create_vlan", "delete_vlan",
 	"cycle_poe", "clear_poe_fault", "save_config", "set_mgmt_ip", "upload_certificate", "upload_certificate_scp",
 }
 
@@ -56,8 +56,8 @@ func TestBuildServer_WritesEnabled_Registers38Tools(t *testing.T) {
 			got := sortedCopy(toolNames(t, srv))
 
 			want := sortedCopy(append(append([]string{"list_switches", "identify"}, readToolNames...), writeToolNames...))
-			if len(got) != 38 {
-				t.Fatalf("len(tools) = %d, want 38: %v", len(got), got)
+			if len(got) != 39 {
+				t.Fatalf("len(tools) = %d, want 39: %v", len(got), got)
 			}
 			if !slices.Equal(got, want) {
 				t.Fatalf("tool names = %v, want %v", got, want)

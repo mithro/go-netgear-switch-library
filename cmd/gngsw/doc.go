@@ -65,6 +65,9 @@
 //	pvid PORT VLAN                        set a port's default VLAN
 //	save-config                           save the running configuration over
 //	                                      SNMP; GSM7252PS and S3300 only
+//	set-poe-config PORT                   change a port's PoE settings;
+//	                                      --priority, --power-mode, --limit-type,
+//	                                      --limit-mw, --detection
 //	speed PORT RATE                       fix the speed in Mbit/s, or auto;
 //	                                      --duplex (default full)
 //	syslog add ADDRESS                    add a collector; --port (default 514),

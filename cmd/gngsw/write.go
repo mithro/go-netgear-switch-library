@@ -244,6 +244,71 @@ func newPoeCmd(cc *cmdContext) *cobra.Command {
 	return cmd
 }
 
+// --- set-poe-config PORT ------------------------------------------------
+
+func newSetPoEConfigCmd(cc *cmdContext) *cobra.Command {
+	cmd := &cobra.Command{
+		Use:   "set-poe-config PORT",
+		Short: "change a port's PoE priority, power mode, limit or detection type",
+		Long: `Change the PoE configuration of a port. Only the settings that are named
+change. The words are those that "gngsw poe" shows; which of them a switch takes
+depends on the model, and an error lists them.
+
+Over SNMP, the default backend of the managed models, only the priority can be
+changed, and not on the GS728TPP. Add --backend http for the others, and for the
+GS728TPP and GS305EP. On the GS728TPP only the priority can be changed.
+
+--limit-mw needs the limit type user, which the port must have or be given.
+
+None of this was ever tried on a real switch. A device on the port can lose its
+power, for example if the limit is too low. Whether a switch interrupts the power
+for a moment to apply a change is not known. Look at the port afterwards with
+"gngsw poe". A port that gets a higher priority keeps its power longer than the
+others, protected ones too. A protected port needs --force for every change.`,
+		Args: cobra.ExactArgs(1),
+	}
+	var priority, mode, limitType, detection string
+	var limit int
+	f := cmd.Flags()
+	f.StringVar(&priority, "priority", "", "low, medium, high or critical")
+	f.StringVar(&mode, "power-mode", "", "such as 802.3af, legacy, pre-802.3at or 802.3at")
+	f.StringVar(&limitType, "limit-type", "", "none, class or user")
+	f.IntVar(&limit, "limit-mw", 0, "power limit in milliwatts, with the limit type user")
+	f.StringVar(&detection, "detection", "", `such as "802.3af 4point only"`)
+	wf := addWriteFlags(cmd)
+	cmd.RunE = func(_ *cobra.Command, args []string) error {
+		port, err := parseIntArg(args[0], "port")
+		if err != nil {
+			return cc.usageError("%s", err)
+		}
+		var c netgearswitch.PoEConfig
+		var changes []string
+		for _, setting := range []struct {
+			flag string
+			put  func()
+		}{
+			{"priority", func() { c.Priority = (*netgearswitch.PoEPriority)(&priority) }},
+			{"power-mode", func() { c.PowerMode = (*netgearswitch.PoEPowerMode)(&mode) }},
+			{"limit-type", func() { c.LimitType = (*netgearswitch.PoELimitType)(&limitType) }},
+			{"limit-mw", func() { c.PowerLimitMw = &limit }},
+			{"detection", func() { c.DetectionType = (*netgearswitch.PoEDetectionType)(&detection) }},
+		} {
+			if flag := f.Lookup(setting.flag); flag.Changed {
+				setting.put()
+				changes = append(changes, setting.flag+" "+flag.Value.String())
+			}
+		}
+		if len(changes) == 0 {
+			return cc.usageError("name at least one setting: --priority, --power-mode, --limit-type, --limit-mw or --detection")
+		}
+		description := fmt.Sprintf("set PoE of port %d: %s", port, strings.Join(changes, ", "))
+		return cc.runWrite(wf, description, "", func(ctx context.Context, sw *netgearswitch.Switch) error {
+			return sw.SetPoEConfig(ctx, port, c, netgearswitch.Write{Force: wf.force})
+		})
+	}
+	return cmd
+}
+
 // --- port PORT up|down --------------------------------------------------
 
 func newPortCmd(cc *cmdContext) *cobra.Command {
