@@ -556,15 +556,25 @@ var oneStateChanges = map[string]osChange{
 		direct: []func(*virtual.State){func(st *virtual.State) { st.Ports[osPort].Description = model.Ptr("after") }},
 		fields: []osField{osDescription},
 	},
+	// Auto, since not every web UI can set a fixed speed.
 	"set_port_speed": {
-		steps: []osWrite{func(ctx context.Context, sw *netgearswitch.Switch, w netgearswitch.Write) error {
-			return sw.SetPortSpeed(ctx, osPort, netgearswitch.ForcedPortSpeed(100, true), w)
-		}},
-		direct: []func(*virtual.State){func(st *virtual.State) {
-			if p := st.Ports[osPort]; st.ModelKey == "gs728tpp" {
+		prepare: func(st *virtual.State) {
+			p := st.Ports[osPort]
+			p.Admin = true // some web UIs have no speed for a port that is off
+			if st.ModelKey == "gs728tpp" {
 				p.AutonegAdmin, p.SpeedAdmin, p.DuplexAdminMode = "2", "100", "3"
 			} else {
 				p.PhysicalMode = "100 Full"
+			}
+		},
+		steps: []osWrite{func(ctx context.Context, sw *netgearswitch.Switch, w netgearswitch.Write) error {
+			return sw.SetPortSpeed(ctx, osPort, netgearswitch.AutoPortSpeed(), w)
+		}},
+		direct: []func(*virtual.State){func(st *virtual.State) {
+			if p := st.Ports[osPort]; st.ModelKey == "gs728tpp" {
+				p.AutonegAdmin = "1"
+			} else {
+				p.PhysicalMode = "Auto"
 			}
 		}},
 		fields: []osField{osSpeed},

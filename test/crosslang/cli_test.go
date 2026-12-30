@@ -308,7 +308,7 @@ func TestCLI(t *testing.T) {
 		compare("show", true, nil, "show")
 		compare("show --json", true, nil, "show", "--json")
 		for _, op := range sharedWrites() {
-			if noBackendArgument[op.Name] && pythonDialsSSH(m, b) {
+			if noBackendArgument[op.Name] && pythonDialsSSH(m, b) || onlyGoWrites(m, b, op.Name) {
 				continue
 			}
 			usual := writeOps[op.Name].usual(factsFor(m)).name
@@ -339,7 +339,8 @@ func TestWithoutGoWarning(t *testing.T) {
 		general + general:          general,
 		"error: no\n" + general:    "error: no\n" + general,
 		"WARNING: something new\n": "WARNING: something new\n",
-		"WARNING: the link of port 2 may drop for a moment.\nerror: no\n": "error: no\n",
+		"WARNING: the link of port 2 may drop for a moment.\nerror: no\n":                                        "error: no\n",
+		"WARNING: the link of port 2 may drop for a moment. The request also sends the priority 0.\nerror: no\n": "error: no\n",
 	} {
 		if got := withoutGoWarning(in); got != want {
 			t.Errorf("%q becomes %q, want %q", in, got, want)

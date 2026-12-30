@@ -192,11 +192,11 @@ func pythonDialsSSH(m *model.SwitchModel, b model.Backend) bool {
 	return b == model.BackendTelnet && m.HasBackend(model.BackendSSH)
 }
 
-// firstWith reports whether m is the first model that supports op over b, and,
+// firstWith reports whether m is the first model on which both support op over b, and,
 // for an operation that acts on PoE, has a port that powers something.
 func firstWith(m *model.SwitchModel, b model.Backend, op string) bool {
 	for _, first := range model.Models() {
-		if first.HasBackend(b) && supports(first, b, op) && (!waitTools[op] || factsFor(first).powers) {
+		if first.HasBackend(b) && supports(first, b, op) && !onlyGoWrites(first, b, op) && (!waitTools[op] || factsFor(first).powers) {
 			return first.Key == m.Key
 		}
 	}

@@ -106,3 +106,26 @@ func TestUntriedModelsAndSaveHaveACaveat(t *testing.T) {
 		}
 	}
 }
+
+// No change of a port's speed or flow control over the web was tried on a real switch.
+func TestPortSettingsOverTheWebAreUntried(t *testing.T) {
+	seen := 0
+	for _, m := range model.Models() {
+		for _, name := range []string{"set_port_speed", "set_flow_control"} {
+			c := For(m, model.BackendHTTP, byName[name])
+			if !c.Supported() {
+				continue
+			}
+			seen++
+			if !strings.Contains(c.Caveat, "never tried on a real switch") {
+				t.Errorf("%s/%s: %q", m.Key, name, c.Caveat)
+			}
+			if says := strings.Contains(c.Caveat, "a port whose PoE priority is not low is refused"); says != (m.Key == "gs305ep") {
+				t.Errorf("%s/%s says of the priority: %v", m.Key, name, says)
+			}
+		}
+	}
+	if seen < 12 {
+		t.Errorf("only %d found", seen)
+	}
+}

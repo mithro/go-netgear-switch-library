@@ -1,7 +1,9 @@
 package main
 
 import (
+	"context"
 	"fmt"
+	"strings"
 	"testing"
 
 	netgearswitch "github.com/mithro/go-netgear-switch-library"
@@ -175,5 +177,29 @@ func TestSetPortSpeed2500(t *testing.T) {
 	res := callTool(t, session, "set_port_speed", map[string]any{"host": vsw.Host, "model": "m4300-16x", "port": 3, "rate": "2.5G"})
 	if got := vsw.State.Ports[3].PhysicalMode; res.IsError || got != "2.5G Full" {
 		t.Errorf("the switch has %q: %s", got, textOf(t, res))
+	}
+}
+
+// The descriptions of the tools say what the request does besides.
+func TestPortSettingToolsSayWhatElseTheyDo(t *testing.T) {
+	session := newTestSession(t, BuildServer(writeEnabledEnv(nil)))
+	tools, err := session.ListTools(context.Background(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := 0
+	for _, tool := range tools.Tools {
+		if tool.Name != "set_port_speed" && tool.Name != "set_flow_control" {
+			continue
+		}
+		seen++
+		for _, want := range []string{"a port with another PoE priority is refused", "A member of a LAG is refused without force"} {
+			if !strings.Contains(tool.Description, want) {
+				t.Errorf("%s does not say %q: %s", tool.Name, want, tool.Description)
+			}
+		}
+	}
+	if seen != 2 {
+		t.Errorf("%d tools found, want 2", seen)
 	}
 }

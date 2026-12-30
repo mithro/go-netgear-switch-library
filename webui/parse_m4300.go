@@ -151,7 +151,7 @@ func ParseM4300PortStatus(htmlStr string) ([]model.PortStatus, error) {
 			Name:        name,
 			LinkUp:      linkUp,
 			FlowControl: textFlowControl(r["baseport_FlowControlMode"]),
-			SpeedConfig: columnsSpeedSetting(r["baseport_PortSpeed"], r["baseport_PortDuplex"]),
+			SpeedConfig: columnsSpeedSetting(r["baseport_AutoNegotiation"], r["baseport_PortSpeed"], r["baseport_PortDuplex"]),
 		}
 		if linkUp {
 			if v, ok := speedTextToMbps(r["baseport_PhysicalStatus"]); ok {
