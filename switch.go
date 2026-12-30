@@ -196,6 +196,8 @@ type Switch struct {
 	// cross-language suite.
 	sshPort    *int
 	telnetPort *int
+	// httpsPort is where GetHTTPSCertificate connects; nil means the model's own.
+	httpsPort *int
 
 	// cliSessionMu guards cliSessionCache below.
 	cliSessionMu sync.Mutex
@@ -351,6 +353,13 @@ func WithSSHPassword(s string) SwitchOption { return WithCLIPassword(s) }
 // WithSSHPort sets the TCP port for SSH. The default is 22.
 func WithSSHPort(port int) SwitchOption {
 	return func(sw *Switch) { p := port; sw.sshPort = &p }
+}
+
+// WithHTTPSPort sets the TCP port on which [Switch.GetHTTPSCertificate] looks for
+// the switch's HTTPS server. The default is 443, and on the M4300-16X the port of
+// its web UI. It does not change where the web UI backend connects.
+func WithHTTPSPort(port int) SwitchOption {
+	return func(sw *Switch) { p := port; sw.httpsPort = &p }
 }
 
 // WithTelnetPort sets the TCP port for telnet. The default depends on the
