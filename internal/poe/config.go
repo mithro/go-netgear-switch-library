@@ -45,17 +45,30 @@ func Code[K cmp.Ordered, T ~string](setting string, want T, codes map[K]T) (K, e
 		setting, want, strings.Join(offered, ", "), model.ErrUnsupportedCapability)
 }
 
-// CheckLimit returns an error unless the limit in c can take effect on a port
-// that is now as in before. stepMw is the smallest step the switch stores.
+// CheckLimit returns an error unless the limit that c gives to a port, which is now
+// as in before, can take effect. stepMw is the smallest step the switch stores.
 func CheckLimit(c model.PoEConfig, before model.PoEStatus, stepMw int) error {
-	if c.PowerLimitMw == nil {
-		return nil
-	}
-	limit, limitType := *c.PowerLimitMw, wantedLimitType(c, before)
+	limitType := wantedLimitType(c, before)
 	switch {
-	case !isUser(limitType):
+	case c.PowerLimitMw != nil && !isUser(limitType):
 		return fmt.Errorf("PoE port %d: a power limit counts only with the limit type %q, and this port would have %s: %w",
 			before.Port, model.PoELimitTypeUser, text(limitType), model.ErrConfig)
+	case c.PowerLimitMw != nil:
+		return checkLimit(*c.PowerLimitMw, before, stepMw)
+	case !isUser(limitType) || isUser(before.LimitType):
+		return nil
+	case before.PowerLimitMw == nil:
+		return fmt.Errorf("PoE port %d: the switch shows no power limit, so name a limit too: %w", before.Port, model.ErrConfig)
+	}
+	// The limit that the switch has stored did not count until now. It may be 0.
+	if err := checkLimit(*before.PowerLimitMw, before, stepMw); err != nil {
+		return fmt.Errorf("the limit that the switch has stored would now count, so name a limit too: %w", err)
+	}
+	return nil
+}
+
+func checkLimit(limit int, before model.PoEStatus, stepMw int) error {
+	switch {
 	case before.MaxPowerMw == nil:
 		return fmt.Errorf("PoE port %d: the switch does not say how much power the port can deliver, so the limit cannot be checked: %w",
 			before.Port, model.ErrConfig)

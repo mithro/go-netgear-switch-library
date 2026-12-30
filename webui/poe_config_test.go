@@ -260,6 +260,29 @@ func TestSetPoEConfigRefusesBeforeItSends(t *testing.T) {
 	if err := mustNewWriter(t, unreadable, "gsm7228ps").SetPoEConfig(context.Background(), 1, poeConfigOf("high", "", "", 0, ""), false); err == nil || !strings.Contains(err.Error(), "lots") || len(unreadable.forms) != 0 {
 		t.Errorf("an unreadable limit: %v after %d requests", err, len(unreadable.forms))
 	}
+	// The stored limit would count from now on, and it is no limit to have.
+	for key, replace := range map[string][]string{
+		"gsm7252ps": {`NAME=1.0.48.v_1_2_7 VALUE="User"`, `NAME=1.0.48.v_1_2_7 VALUE="Dot3AF"`, `NAME=1.0.48.v_1_2_8 VALUE="15400"`, `NAME=1.0.48.v_1_2_8 VALUE="0"`},
+		"gsm7228ps": {`NAME=1.0.48.v_1_2_7 VALUE="User"`, `NAME=1.0.48.v_1_2_7 VALUE="Dot3AF"`, `NAME=1.0.48.v_1_2_8 VALUE="30000"`, `NAME=1.0.48.v_1_2_8 VALUE="0"`},
+		"gs305ep":   {">User<", ">Class<", `id="hidLimitType" value="2"`, `id="hidLimitType" value="1"`, ">30.0<", ">0.0<", `class="pwrLimit" value="30.0"`, `class="pwrLimit" value="0.0"`},
+	} {
+		page := readFixture(t, pages[key])
+		for i := 0; i < len(replace); i += 2 {
+			if !strings.Contains(page, replace[i]) {
+				t.Fatalf("%s: the capture has no %q", key, replace[i])
+			}
+			page = strings.Replace(page, replace[i], replace[i+1], 1)
+		}
+		sess := &changeSession{page: page}
+		err := mustNewWriter(t, sess, key).SetPoEConfig(context.Background(), 1, poeConfigOf("", "", "user", 0, ""), false)
+		if !errors.Is(err, model.ErrConfig) || !strings.Contains(err.Error(), "name a limit too") || len(sess.forms) != 0 {
+			t.Errorf("%s, stored limit 0: %v after %d requests", key, err, len(sess.forms))
+		}
+		_ = mustNewWriter(t, sess, key).SetPoEConfig(context.Background(), 1, poeConfigOf("", "", "user", 7000, ""), false)
+		if len(sess.forms) != 1 {
+			t.Errorf("%s, with a limit: %d requests, want 1", key, len(sess.forms))
+		}
+	}
 	for key, page := range pages {
 		sess := &changeSession{page: readFixture(t, page)}
 		w := mustNewWriter(t, sess, key, webui.WithProtectedPorts(1))

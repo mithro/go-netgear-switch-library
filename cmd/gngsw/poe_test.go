@@ -79,4 +79,9 @@ func TestSetPoEConfigCommand(t *testing.T) {
 	if code != 0 || config(3) != want {
 		t.Errorf("over HTTP: exit %d, %q, %+v, want %+v", code, errOut, config(3), want)
 	}
+	code, _, errOut = runCLI([]string{"set-poe-config", "3", "-y", "--priority", "critical", "--detection", "802.3af 4point only"}, "", snmpSwitchFactory(web))
+	want.Priority, want.DetectionType = "Critical", "802.3af 4point Only"
+	if code != 0 || config(3) != want {
+		t.Errorf("two over HTTP: exit %d, %q, %+v, want %+v", code, errOut, config(3), want)
+	}
 }
