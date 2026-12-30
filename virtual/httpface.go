@@ -1338,6 +1338,9 @@ func (f *HTTPFace) dispatchApplyAndRender(path string, form map[string]string) (
 	if f.spec.SessionTokenField != "" {
 		return f.renderGS110EMXPage(path, form), true
 	}
+	if path == f.spec.RebootPath {
+		return f.plusReboot(form), true
+	}
 	if f.spec.HTMLDialect == webui.HTMLDialectGS105PE {
 		f.applyGS105PEWrite(path, form)
 		if page, ok := f.renderGS105PEPage(path, form); ok {
@@ -1364,6 +1367,20 @@ func (f *HTTPFace) dispatchApplyAndRender(path string, form map[string]string) (
 		return f.renderStandardPage(path, form), true
 	}
 	return "", false
+}
+
+// plusReboot answers a reboot request of the GS305EP and GS105PE. ASSUMED
+// throughout: no request to that page and no reply were ever captured, so the
+// reply says so instead of looking like a switch's.
+func (f *HTTPFace) plusReboot(form map[string]string) string {
+	hash := virtualHTTPCSRFHash
+	if f.spec.HTMLDialect == webui.HTMLDialectGS105PE {
+		hash = gs105peVirtualCSRFHash
+	}
+	if form["hash"] == hash {
+		f.state.Reboots++
+	}
+	return "<html><body>made up: no switch's reply to a reboot was captured</body></html>"
 }
 
 // renderFastpathVlanPage serves the managed FASTPATH VLAN Membership page
