@@ -464,7 +464,7 @@ func TestWriteVia_UnregisteredBackendTreatedAsUnsupported(t *testing.T) {
 	if !strings.Contains(err.Error(), "the default backend nsdp cannot serve") {
 		t.Fatalf("writeVia() error = %q, want it to name nsdp as the (only) chosen backend", err.Error())
 	}
-	if !strings.Contains(err.Error(), "backend=Backend.<http>") {
+	if !strings.Contains(err.Error(), "request another backend (http)") {
 		t.Fatalf("writeVia() error = %q, want the hint to suggest http as an alternate", err.Error())
 	}
 }
@@ -864,7 +864,7 @@ func TestDeleteVlan_ProtectedMemberBlocksWithoutForce(t *testing.T) {
 	if !errors.Is(err, model.ErrProtectedPort) {
 		t.Fatalf("DeleteVlan() error = %v, want wrapping ErrProtectedPort", err)
 	}
-	wantSubstr := "VLAN 20 includes protected port(s) [5]; pass force=True to delete it anyway"
+	wantSubstr := "VLAN 20 includes protected port(s) [5]; pass force=true to delete it anyway"
 	if !strings.Contains(err.Error(), wantSubstr) {
 		t.Fatalf("DeleteVlan() error = %q, want it to contain %q", err.Error(), wantSubstr)
 	}

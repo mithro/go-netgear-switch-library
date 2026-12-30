@@ -9,14 +9,20 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io"
 	"os"
+	"os/signal"
 	"strconv"
 	"strings"
+	"syscall"
 
 	netgearswitch "github.com/mithro/go-netgear-switch-library"
 	"github.com/mithro/go-netgear-switch-library/cmd/internal/fmtx"
 	"github.com/mithro/go-netgear-switch-library/cmd/internal/safety"
+	"github.com/mithro/go-netgear-switch-library/fastpath"
+	"github.com/mithro/go-netgear-switch-library/model"
 	"github.com/spf13/cobra"
 )
 
@@ -78,7 +84,16 @@ func (cc *cmdContext) runWriteWithSwitch(sw *netgearswitch.Switch, wf *writeFlag
 		Host:        sw.Host(),
 		Description: description,
 		Warning:     warning,
-		Action:      func() error { return action(context.Background(), sw) },
+		Action: func() error {
+			interrupted, err := interruptible(cc.app.Stderr, func(ctx context.Context) error { return action(ctx, sw) })
+			switch {
+			case !interrupted:
+				return err
+			case err != nil:
+				return safety.CancelledWrite(err)
+			}
+			return errors.New("interrupted, but the change had already been made")
+		},
 	})
 	cc.code = code
 	if err != nil {
@@ -88,6 +103,32 @@ func (cc *cmdContext) runWriteWithSwitch(sw *netgearswitch.Switch, wf *writeFlag
 		_, _ = fmt.Fprintf(cc.app.Stderr, "error: %s\n", err) // see cmdContext.fail's own doc comment on discarding this write's error.
 	}
 	return nil
+}
+
+// interruptible runs write with a context that the first Ctrl-C or SIGTERM
+// cancels, so that the library can clean up where it knows how to: over SNMP it
+// turns a port's PoE back on. The second signal kills the process, as it would
+// without this. The error is write's own.
+func interruptible(stderr io.Writer, write func(context.Context) error) (interrupted bool, err error) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	signals := make(chan os.Signal, 1)
+	signal.Notify(signals, os.Interrupt, syscall.SIGTERM)
+	defer signal.Stop(signals)
+	go func() {
+		select {
+		case <-signals:
+			signal.Stop(signals)
+			// In "gngsw ... 2>&1 | tee log", Ctrl-C ends tee as well. The
+			// message below must not then kill this process.
+			signal.Ignore(syscall.SIGPIPE)
+			_, _ = fmt.Fprintln(stderr, "interrupted: finishing safely, which may take a minute; interrupt again to stop at once")
+			cancel()
+		case <-ctx.Done():
+		}
+	}()
+	err = write(ctx)
+	return ctx.Err() != nil, err
 }
 
 // parseIntArg parses a positional argument as a decimal integer, mirroring
@@ -335,7 +376,8 @@ Exit codes:
 
 After exit code 3, or an error once the request was sent, the configuration may
 or may not have been saved. The command does not start a save while one is
-running.`,
+running. An interrupted save (Ctrl-C) exits with 1, or with 3 if the switch had
+already reported a failure; the message says whether a save was requested.`,
 		Args: cobra.NoArgs,
 	}
 	wf := addWriteFlags(cmd)
@@ -358,8 +400,12 @@ running.`,
 			cc.code = code
 			return nil
 		}
-		result, err := sw.SaveConfig(context.Background(), netgearswitch.Write{Force: wf.force})
-		if err != nil {
+		var result model.SaveConfigResult
+		interrupted, err := interruptible(cc.app.Stderr, func(ctx context.Context) (err error) {
+			result, err = sw.SaveConfig(ctx, netgearswitch.Write{Force: wf.force})
+			return err
+		})
+		if err != nil { // it says whether a save was requested
 			return cc.libraryError(err)
 		}
 		report := fmtx.NewSaveConfigReport(result)
@@ -369,6 +415,9 @@ running.`,
 		cc.code = safety.ExitOK
 		if !result.Confirmed {
 			cc.code = safety.ExitVerify
+		}
+		if interrupted { // the report above is the outcome
+			return cc.libraryError(errors.New("interrupted once the save had ended"))
 		}
 		return nil
 	}
@@ -458,7 +507,12 @@ func newUploadCertificateSCPCmd(cc *cmdContext) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "upload-certificate-scp",
 		Short: "deploy an HTTPS SSL certificate over SCP (FASTPATH M4300/GSM7252PS)",
-		Args:  cobra.NoArgs,
+		Long: `Deploy an HTTPS SSL certificate over SCP (FASTPATH M4300/GSM7252PS).
+
+HTTPS is turned off for the copy. Once the certificate is copied, HTTPS is on and
+the configuration is saved, even if HTTPS was off before. If the copy fails,
+HTTPS is left as it was, or the error says that it is off or not known.`,
+		Args: cobra.NoArgs,
 	}
 	var scpSource, scpPasswordFile, remoteDir string
 	var chain bool
@@ -487,7 +541,8 @@ func newUploadCertificateSCPCmd(cc *cmdContext) *cobra.Command {
 		if scpPassword == "" {
 			return cc.fail(safety.ExitError, "--scp-password-file is empty")
 		}
-		description := fmt.Sprintf("deploy SSL certificate over SCP from %s%s", scpSource, remoteDir)
+		from := strings.TrimPrefix(fastpath.HideSCPPassword("scp://"+scpSource), "scp://") + remoteDir
+		description := "deploy SSL certificate over SCP from " + from
 		warning := "WARNING: this replaces the switch's running HTTPS certificate (disables + re-enables the secure web server); stage the PEM on the SCP source first."
 		return cc.runWriteWithSwitch(sw, wf, description, warning, func(ctx context.Context, sw *netgearswitch.Switch) error {
 			return sw.UploadCertificateSCP(ctx, scpSource, scpPassword, remoteDir, chain)

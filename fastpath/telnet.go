@@ -382,6 +382,9 @@ func telnetLogin(t *telnetTransport, username, password string) error {
 // telnet.py:68-70's single `except Exception as exc: self.close(); raise
 // CliTransportError(f"telnet connect/login failed: {exc}")`.
 func NewTelnetTransport(cfg TelnetConfig) (Transport, error) {
+	if err := errors.Join(checkLogin("user name", cfg.Username), checkLogin("password", cfg.Password)); err != nil {
+		return nil, err
+	}
 	port := cfg.Port
 	if port == 0 {
 		port = defaultTelnetPort

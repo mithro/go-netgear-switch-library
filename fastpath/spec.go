@@ -445,10 +445,11 @@ func (s *CliModelSpec) LoggingHostAdd(address string, port, severity int) (strin
 	if err != nil {
 		return "", err
 	}
-	out := formatOne(s.LoggingHostAddCmd, "address", address)
-	out = formatOne(out, "kind", addressKind(address))
+	out := formatOne(s.LoggingHostAddCmd, "kind", addressKind(address))
 	out = formatOne(out, "port", strconv.Itoa(port))
-	return formatOne(out, "severity", word), nil
+	out = formatOne(out, "severity", word)
+	// Last, so that nothing in the address is taken for a placeholder.
+	return formatOne(out, "address", address), nil
 }
 
 // LoggingHostRemove returns LoggingHostRemoveCmd with {index} filled in,

@@ -193,7 +193,7 @@ func (s *Switch) writeVia(ctx context.Context, requested *model.Backend, fn func
 		return err
 	}
 
-	if err := fn(writer); err != nil {
+	if err := s.runCLI(ctx, chosen, true, func() error { return fn(writer) }); err != nil {
 		if errors.Is(err, model.ErrUnsupportedCapability) {
 			return s.cannotServe(chosen, effective, err)
 		}

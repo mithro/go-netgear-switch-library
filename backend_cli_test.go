@@ -545,7 +545,7 @@ func TestUploadCertificateSCP_Success(t *testing.T) {
 	// through to fastpath.DeployCertificateSCP correctly end-to-end,
 	// including the dot-to-dash host sanitization Python's
 	// `base = self.host.replace(".", "-")` performs.
-	fake := &recordingCLISession{}
+	fake := &recordingCLISession{output: "HTTP Mode (Secure)............................. Enabled"}
 	m, err := model.GetModel("m4300-24x")
 	if err != nil {
 		t.Fatalf("GetModel: %v", err)
@@ -558,10 +558,12 @@ func TestUploadCertificateSCP_Success(t *testing.T) {
 		t.Fatalf("UploadCertificateSCP() error = %v, want nil", err)
 	}
 	wantCalls := []string{
+		"show ip http",
 		"no ip http secure-server",
 		"copy scp://user@host/staging/10-1-5-13-server.pem nvram:sslpem-server",
 		"copy scp://user@host/staging/10-1-5-13-root.pem nvram:sslpem-root",
 		"ip http secure-server",
+		"show ip http",
 		"write memory",
 	}
 	if !reflect.DeepEqual(fake.calls, wantCalls) {

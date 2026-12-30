@@ -646,6 +646,32 @@ func TestShellDriverRunSCPCopyIncompleteNoSuccessNoPromptErrors(t *testing.T) {
 	}
 }
 
+// TestShellDriverRunSCPCopyNotConfirmedIsAnError: a prompt alone does not mean
+// that a file was copied.
+func TestShellDriverRunSCPCopyNotConfirmedIsAnError(t *testing.T) {
+	for name, answer := range map[string]string{
+		"rejected command": "              ^\r\n% Invalid input detected at '^' marker.\r\n",
+		"failed transfer":  "Transfer failed for scppass\r\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			transport := &fakeTransport{pending: []byte("copy scp://x y\r\n" + answer + "\r\n(SW) #")}
+			d := NewShellDriver(transport, ShellDriverConfig{})
+			_, err := d.RunSCPCopy(context.Background(), "copy scp://x y", "scppass")
+			if !errors.Is(err, ErrCliCommandRejected) {
+				t.Fatalf("RunSCPCopy() = %v, want ErrCliCommandRejected", err)
+			}
+			if strings.Contains(err.Error(), "scppass") {
+				t.Errorf("RunSCPCopy() error shows the password: %v", err)
+			}
+			// The session is still in step, so HTTPS can be turned back on.
+			transport.pending = []byte("ip http secure-server\r\n(SW) #")
+			if out, err := d.Run(context.Background(), "ip http secure-server"); err != nil || out != "" {
+				t.Errorf("Run() after it = %q, %v", out, err)
+			}
+		})
+	}
+}
+
 // --- RunWriteMemory tests ----------------------------------------------------
 
 func TestShellDriverRunWriteMemoryPrestuffSingleWrite(t *testing.T) {
@@ -736,3 +762,65 @@ func TestShellDriverRunFailsFastOnCanceledContext(t *testing.T) {
 
 // interfaceCompileChecks statically asserts *ShellDriver satisfies Session.
 var _ Session = (*ShellDriver)(nil)
+
+// TestInModeUnwindsAfterTheContextEnds: a caller that gives up during a write
+// must not leave the shared shell in configuration mode.
+func TestInModeUnwindsAfterTheContextEnds(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	exits := 0
+	sess := &scriptedSession{runFn: func(runCtx context.Context, command string) (string, error) {
+		if command == "exit" && runCtx.Err() == nil {
+			exits++
+		}
+		if command == "vlan pvid 5" {
+			cancel()
+		}
+		return "", runCtx.Err()
+	}}
+	if err := inMode(ctx, sess, []string{"configure", "interface 1/0/1"}, []string{"vlan pvid 5"}, "exit"); err == nil {
+		t.Error("inMode with a cancelled context = nil, want an error")
+	}
+	if exits != 2 {
+		t.Errorf("%d exits were sent, want 2", exits)
+	}
+}
+
+// TestShellDriverRefusesCommandsAfterAnUnfinishedOne: the late answer to the
+// first command must not be taken for the answer to the second.
+func TestShellDriverRefusesCommandsAfterAnUnfinishedOne(t *testing.T) {
+	transport := &fakeTransport{}
+	d := NewShellDriver(transport, ShellDriverConfig{})
+	if _, err := d.Run(context.Background(), "show version"); !errors.Is(err, ErrCliTransport) {
+		t.Fatalf("Run with no answer = %v, want ErrCliTransport", err)
+	}
+	transport.pending = []byte("show version\r\nlate answer\r\n(SW) #")
+	out, err := d.Run(context.Background(), "show port all")
+	if !errors.Is(err, ErrCliTransport) || out != "" {
+		t.Errorf("Run after that = %q, %v; want ErrCliTransport", out, err)
+	}
+	if n := transport.writeCount(); n != 1 {
+		t.Errorf("%d commands were sent, want only the first", n)
+	}
+}
+
+func TestShellDriverWriteFailureIsATransportError(t *testing.T) {
+	d := NewShellDriver(brokenTransport{}, ShellDriverConfig{})
+	if _, err := d.Run(context.Background(), "show version"); !errors.Is(err, ErrCliTransport) {
+		t.Errorf("Run = %v, want ErrCliTransport", err)
+	}
+}
+
+type brokenTransport struct{}
+
+func (brokenTransport) Write([]byte) (int, error) { return 0, errors.New("broken pipe") }
+func (brokenTransport) Read([]byte) (int, error)  { return 0, io.EOF }
+func (brokenTransport) Close() error              { return nil }
+
+func TestShellDriverRunWriteMemoryRejectedIsAnError(t *testing.T) {
+	transport := &fakeTransport{pending: []byte("write memory\r\n% Unrecognized command\r\n(SW) #")}
+	d := NewShellDriver(transport, ShellDriverConfig{})
+	_, err := d.RunWriteMemory(context.Background(), "write memory", false)
+	if !errors.Is(err, ErrCliCommandRejected) || !strings.Contains(err.Error(), "Unrecognized command") {
+		t.Errorf("RunWriteMemory() = %v, want ErrCliCommandRejected with the switch's words", err)
+	}
+}

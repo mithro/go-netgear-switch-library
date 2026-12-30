@@ -3,11 +3,13 @@ package safety
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"strings"
 	"testing"
 
+	"github.com/mithro/go-netgear-switch-library/fastpath"
 	"github.com/mithro/go-netgear-switch-library/model"
 )
 
@@ -428,5 +430,19 @@ func TestDoWriteAbortMessageWriteErrorPropagates(t *testing.T) {
 	}
 	if code != ExitError {
 		t.Errorf("DoWrite() code = %d, want %d", code, ExitError)
+	}
+}
+
+func TestCancelledWrite(t *testing.T) {
+	err := CancelledWrite(context.Canceled)
+	if !errors.Is(err, context.Canceled) || !strings.Contains(err.Error(), "may have been made") {
+		t.Errorf("CancelledWrite = %v", err)
+	}
+	if again := CancelledWrite(err); again.Error() != err.Error() {
+		t.Errorf("the advice is given twice: %v", again)
+	}
+	unchanged := fmt.Errorf("%w: %w", fastpath.ErrNothingChanged, context.Canceled)
+	if got := CancelledWrite(unchanged); got.Error() != unchanged.Error() {
+		t.Errorf("CancelledWrite of a write that changed nothing = %v", got)
 	}
 }

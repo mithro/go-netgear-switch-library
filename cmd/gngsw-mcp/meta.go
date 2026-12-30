@@ -50,7 +50,7 @@ func registerMetaTools(s *mcp.Server, env EnvFunc) {
 
 	mcp.AddTool(s, &mcp.Tool{
 		Name:        "identify",
-		Description: "Detect a switch's model over SNMP (sysDescr matching).",
+		Description: "Detect a switch's actual model over SNMP, from its sysDescr and sysObjectID, whatever model was given.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in identifyIn) (*mcp.CallToolResult, any, error) {
 		sel := selectorFields{Switch: in.Switch, Host: in.Host, Model: in.Model, Config: in.Config, Community: in.Community}
 		sw, err := resolveSwitch(env, sel)

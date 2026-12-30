@@ -2,6 +2,7 @@ package resolve
 
 import (
 	"bufio"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -10,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/mithro/go-netgear-switch-library/fastpath"
 	"github.com/mithro/go-netgear-switch-library/model"
 )
 
@@ -821,4 +823,82 @@ func TestResolveHostModelHTTPPasswordFlag(t *testing.T) {
 		t.Fatalf("Resolve() error = %v, want nil", err)
 	}
 	defer func() { _ = sw.Close() }()
+}
+
+// TestResolveCLILoginUsesHTTPPassword: --http-password and the inventory's
+// http.password are also the SSH and telnet login. The host cannot be dialled,
+// so getting as far as the connection proves a password was found, and no
+// network is touched.
+func TestResolveCLILoginUsesHTTPPassword(t *testing.T) {
+	const undialable = "un]dialable"
+	path := writeInventory(t, `
+[switches.sw1]
+model = "gsm7252ps"
+host = "`+undialable+`"
+
+[switches.sw1.http]
+password = "${CLI_TEST_PASSWORD}"
+`)
+	env := WithEnv(mapEnv(map[string]string{"CLI_TEST_PASSWORD": "web-secret"}))
+	for _, backend := range []string{"ssh", "telnet"} {
+		for name, p := range map[string]Params{
+			"host and model": {Host: undialable, Model: "gsm7252ps", HTTPPassword: "web-secret"},
+			"inventory":      {Switch: "sw1", Config: path},
+		} {
+			p.Backend = backend
+			sw, err := Resolve(p, env)
+			if err != nil {
+				t.Fatalf("%s: Resolve() error = %v", name, err)
+			}
+			_, err = sw.GetPorts(context.Background())
+			if !errors.Is(err, fastpath.ErrCliTransport) || errors.Is(err, model.ErrCredential) {
+				t.Errorf("%s over %s: %v, want a connection error, not a missing credential", name, backend, err)
+			}
+			if err != nil && strings.Contains(err.Error(), "web-secret") {
+				t.Errorf("%s over %s: the error shows the password", name, backend)
+			}
+		}
+	}
+}
+
+// TestResolvePromptsForACommunityOnlyWhenSNMPIsUsed: --backend decides, not
+// only whether the model has SNMP.
+func TestResolvePromptsForACommunityOnlyWhenSNMPIsUsed(t *testing.T) {
+	path := writeInventory(t, `
+[switches.sw1]
+model = "gsm7252ps"
+host = "10.0.0.5"
+`)
+	for backend, want := range map[string]bool{"": true, "snmp": true, "http": false, "ssh": false, "telnet": false} {
+		for name, p := range map[string]Params{
+			"host and model": {Host: "10.0.0.5", Model: "gsm7252ps"},
+			"inventory":      {Switch: "sw1", Config: path},
+		} {
+			p.Backend = backend
+			prompted := false
+			sw, err := Resolve(p, WithEnv(mapEnv(nil)), WithPrompt(func(string) (string, error) {
+				prompted = true
+				return "typed", nil
+			}))
+			if err != nil {
+				t.Fatalf("%s, backend %q: %v", name, backend, err)
+			}
+			_ = sw.Close()
+			if prompted != want {
+				t.Errorf("%s, backend %q: prompted = %v, want %v", name, backend, prompted, want)
+			}
+			p.NeedsSNMP = true
+			prompted = false
+			if sw, err = Resolve(p, WithEnv(mapEnv(nil)), WithPrompt(func(string) (string, error) {
+				prompted = true
+				return "typed", nil
+			})); err != nil {
+				t.Fatal(err)
+			}
+			_ = sw.Close()
+			if !prompted {
+				t.Errorf("%s, backend %q: no prompt for a command that needs SNMP", name, backend)
+			}
+		}
+	}
 }

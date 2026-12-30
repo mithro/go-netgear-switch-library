@@ -22,6 +22,7 @@
 package fastpath
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -194,13 +195,10 @@ func errCliCommand(format string, a ...any) error {
 
 // guard is the single protected-port gate several write ops call: it
 // refuses port when port is protected and force is false, mirroring Python
-// CliWriter._guard (cli_write.py:235-239, dossier §6.1) verbatim, including
-// the message text ("force=True" preserved even though Go's parameter is a
-// plain bool, not a keyword argument -- matches snmp.Writer.guard's own
-// preserved wording).
+// CliWriter._guard (cli_write.py:235-239, dossier §6.1).
 func (w *Writer) guard(port int, force bool) error {
 	if w.protectedPorts[port] && !force {
-		return fmt.Errorf("port %d is protected; pass force=True to override: %w", port, model.ErrProtectedPort)
+		return fmt.Errorf("port %d is protected; pass force=true to override: %w", port, model.ErrProtectedPort)
 	}
 	return nil
 }
@@ -311,7 +309,13 @@ func formatIntList(ports []int) string {
 // doesn't match (comparing `after.Name` via derefOrEmpty against name, so a
 // nil Name reads as empty string for comparison purposes, exactly mirroring
 // Python's `after.name or ""`).
+//
+// name goes out as a bare word (`vlan name` takes no spaces), so checkWord
+// decides what it may contain.
 func (w *Writer) CreateVLAN(ctx context.Context, vlan int, name string) error {
+	if err := checkWord("VLAN name", name); err != nil {
+		return err
+	}
 	before, err := w.vlan(ctx, vlan)
 	if err != nil {
 		return err
@@ -367,7 +371,7 @@ func (w *Writer) DeleteVLAN(ctx context.Context, vlan int, force bool) error {
 		if len(clash) > 0 {
 			sort.Ints(clash)
 			return fmt.Errorf(
-				"VLAN %d includes protected port(s) %s; pass force=True to delete it anyway: %w",
+				"VLAN %d includes protected port(s) %s; pass force=true to delete it anyway: %w",
 				vlan, formatIntList(clash), model.ErrProtectedPort,
 			)
 		}
@@ -568,8 +572,17 @@ func strPtrEqual(a, b *string) bool {
 // Cosmetic, so no `switchport mode general` preamble is needed (unlike the
 // VLAN commands, whose effect depends on the port's mode) and it is not
 // force-gated beyond the protected-port guard.
+//
+// The text goes inside single quotes, and no way to escape one has been
+// measured, so a description with one is refused.
 func (w *Writer) SetPortDescription(ctx context.Context, port int, description string, force bool) error {
 	if err := w.guard(port, force); err != nil {
+		return err
+	}
+	if strings.Contains(description, "'") {
+		return errCliCommand("description %q contains a single quote, which would end the text early; nothing was sent", description)
+	}
+	if err := checkText("description", description); err != nil {
 		return err
 	}
 	before, err := w.described(ctx, port)
@@ -635,11 +648,7 @@ func (w *Writer) speedConfig(ctx context.Context, port int) (*model.PortSpeed, e
 // detected at '^' marker." and left Physical Mode untouched. This refusal
 // wraps ErrCliCommandRejected (mirroring Python's CliCommandError), NOT
 // model.ErrUnsupportedCapability -- the OP is supported, this one rate
-// simply is not. The message text, including "Use PortSpeed.auto()
-// instead", is preserved verbatim from the Python source even though this
-// package's equivalent constructor is model.AutoPortSpeed() -- see
-// guard's own doc comment for the same verbatim-preservation convention
-// this codebase already uses for "force=True".
+// simply is not.
 //
 // Every OTHER rate is sent unchecked, deliberately: the forced rates a port
 // offers follow its PHY rather than the firmware, so the switch is the only
@@ -649,11 +658,14 @@ func (w *Writer) SetPortSpeed(ctx context.Context, port int, speed model.PortSpe
 	if err := w.guard(port, force); err != nil {
 		return err
 	}
-	if !speed.Autonegotiate && speed.SpeedMbps != nil && *speed.SpeedMbps == 1000 {
+	if !speed.Autonegotiate && (speed.SpeedMbps == nil || speed.FullDuplex == nil) {
+		return errCliCommand("a forced speed needs both a rate and a duplex; use model.ForcedPortSpeed or model.AutoPortSpeed")
+	}
+	if !speed.Autonegotiate && *speed.SpeedMbps == 1000 {
 		return errCliCommand(
 			"1000 Mbit/s cannot be FORCED on this firmware -- 1000BASE-T " +
 				"requires auto-negotiation, so the CLI offers 1000 only as an " +
-				"advertised rate. Use PortSpeed.auto() instead.",
+				"advertised rate. Use model.AutoPortSpeed() instead.",
 		)
 	}
 	before, err := w.speedConfig(ctx, port)
@@ -877,7 +889,7 @@ func (w *Writer) SetPoE(ctx context.Context, port int, on bool, force bool) erro
 // "same PoE-recovery-polling helper").
 func (w *Writer) poeReset(
 	ctx context.Context, port int, timeouts PoeCycleTimeouts,
-	recovered func(*model.PoEStatus) bool, timeoutMessage func(time.Duration) string,
+	recovered func(before, now *model.PoEStatus) bool, timeoutMessage func(time.Duration) string,
 ) error {
 	if err := w.requirePoE(); err != nil {
 		return err
@@ -900,7 +912,7 @@ func (w *Writer) poeReset(
 		if err != nil {
 			return err
 		}
-		if recovered(after) {
+		if recovered(before, after) {
 			return nil
 		}
 		if !w.clock().Before(deadline) {
@@ -917,26 +929,24 @@ func (w *Writer) poeReset(
 }
 
 // CyclePoE power-cycles port's PoE via the device's own `poe reset`
-// command, polling until it returns to DELIVERING. Ported from Python
-// CliWriter.cycle_poe (cli_write.py:524-544, dossier §4.6).
+// command, polling until model.PoeCycleComplete says it has come back. Ported
+// from Python CliWriter.cycle_poe (cli_write.py:524-544, dossier §4.6).
 //
 // guard(port, force) fires UNCONDITIONALLY and FIRST -- before requirePoE
 // (poeReset checks that second) -- exactly mirroring the pin's call order:
 // on m4300-24x, cycling a PROTECTED port without force returns
 // ErrProtectedPort, not ErrUnsupportedCapability, because guard never gets
-// a chance to pass through to the device-limit check. Recovery predicate:
-// status present AND status.Delivering(). If no powered device is
-// attached, this legitimately TIMES OUT and raises
-// *model.WriteVerificationError -- "honestly failing" is the documented
-// expected behavior in that case.
+// a chance to pass through to the device-limit check. Unlike Python, a port
+// that was not delivering before need not deliver after: with nothing attached
+// it never can, so the cycle would always time out.
 func (w *Writer) CyclePoE(ctx context.Context, port int, timeouts PoeCycleTimeouts, force bool) error {
 	if err := w.guard(port, force); err != nil {
 		return err
 	}
 	return w.poeReset(ctx, port, timeouts,
-		func(status *model.PoEStatus) bool { return status != nil && status.Delivering() },
+		model.PoeCycleComplete,
 		func(timeout time.Duration) string {
-			return fmt.Sprintf("PoE port %d did not return to delivering within %s", port, timeout)
+			return fmt.Sprintf("PoE port %d did not come back after the power cycle within %s", port, timeout)
 		},
 	)
 }
@@ -956,7 +966,7 @@ func (w *Writer) ClearPoEFault(ctx context.Context, port int, timeouts PoeCycleT
 		return err
 	}
 	return w.poeReset(ctx, port, timeouts,
-		func(status *model.PoEStatus) bool {
+		func(_, status *model.PoEStatus) bool {
 			return status != nil && (status.Detect == model.PoEDetectDelivering || status.Detect == model.PoEDetectSearching)
 		},
 		func(timeout time.Duration) string {
@@ -1041,6 +1051,9 @@ func (w *Writer) SetHostname(ctx context.Context, name string, _ bool) error {
 		// hardware here, so it is not offered rather than guessed at.
 		return errors.New("hostname must not be empty; clearing a switch's host name is `no hostname` on FASTPATH, which this library does not implement because it has not been verified on a device")
 	}
+	if err := checkWord("hostname", name); err != nil {
+		return err
+	}
 	before, err := w.reader.GetHostname(ctx)
 	if err != nil {
 		return err
@@ -1123,6 +1136,9 @@ func (w *Writer) SetSyslogEnabled(ctx context.Context, enabled bool, _ bool) err
 // accepted-but-unused, purely so this method's signature matches every
 // other writer.
 func (w *Writer) AddSyslogCollector(ctx context.Context, host string, port, severity int, _ bool) error {
+	if err := checkWord("syslog collector", host); err != nil {
+		return err
+	}
 	before, err := w.reader.GetSyslog(ctx)
 	if err != nil {
 		return err
@@ -1226,7 +1242,7 @@ func (w *Writer) RemoveSyslogCollector(ctx context.Context, host string, _ bool)
 // force=true IS UNCONDITIONALLY REQUIRED -- refused REGARDLESS of
 // protectedPorts membership (this op ignores protectedPorts entirely and
 // always demands force): "set_mgmt_ip can strand the switch (and drops the
-// CLI session it is issued over); pass force=True to proceed" -- unlike the
+// CLI session it is issued over); pass force=true to proceed" -- unlike the
 // SNMP path's placeholder OIDs, these commands are the switch's real
 // documented ones, but the op can still strand the switch issuing it, and
 // is deliberately NOT live-tested for that reason.
@@ -1240,7 +1256,10 @@ func (w *Writer) RemoveSyslogCollector(ctx context.Context, host string, _ bool)
 // multi-field report.
 func (w *Writer) SetMgmtIP(ctx context.Context, address, netmask, gateway string, force bool) error {
 	if !force {
-		return fmt.Errorf("set_mgmt_ip can strand the switch (and drops the CLI session it is issued over); pass force=True to proceed: %w", model.ErrProtectedPort)
+		return fmt.Errorf("set_mgmt_ip can strand the switch (and drops the CLI session it is issued over); pass force=true to proceed: %w", model.ErrProtectedPort)
+	}
+	if err := cmp.Or(checkIPv4("address", address), checkIPv4("netmask", netmask), checkIPv4("gateway", gateway)); err != nil {
+		return err
 	}
 	execCmds, configCmds := w.spec.MgmtIP(address, netmask, gateway)
 	before, err := w.reader.GetMgmtIP(ctx)
@@ -1300,7 +1319,7 @@ func formatStrPtr(p *string) string {
 // (cli_write.py:646-666, dossier §4.9).
 //
 // force=true IS UNCONDITIONALLY REQUIRED (same pattern as SetMgmtIP):
-// "reboot is disruptive; pass force=True". Command: ReloadCmd ("reload",
+// "reboot is disruptive; pass force=true". Command: ReloadCmd ("reload",
 // privileged EXEC), issued via session.RunWriteMemory (reused because
 // `reload` ALSO prompts a (y/n) confirm, the same interactive shape as
 // `write memory`) with prestuff ALWAYS true, regardless of this model's own
@@ -1313,12 +1332,19 @@ func formatStrPtr(p *string) string {
 // tore the session down while rebooting). No read-back verification is
 // attempted at all -- impossible by definition, "the switch stops
 // answering". Any OTHER error is propagated unchanged.
+//
+// That holds only once the command has gone out, so the session is tried with
+// a read first. Unlike Python, a switch that cannot be reached, or refuses the
+// login, is then an error and not a reboot.
 func (w *Writer) Reboot(ctx context.Context, force bool) error {
 	if !force {
-		return fmt.Errorf("reboot is disruptive; pass force=True: %w", model.ErrProtectedPort)
+		return fmt.Errorf("reboot is disruptive; pass force=true: %w", model.ErrProtectedPort)
+	}
+	if _, err := w.session.Run(ctx, w.spec.VersionCmd); err != nil {
+		return fmt.Errorf("the switch was not rebooted: %w", err)
 	}
 	_, err := w.session.RunWriteMemory(ctx, w.spec.ReloadCmd, true)
-	if err != nil && errors.Is(err, ErrCliTransport) {
+	if errors.Is(err, ErrCliTransport) && !errors.Is(err, ErrNotSent) {
 		return nil
 	}
 	return err

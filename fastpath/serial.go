@@ -59,6 +59,7 @@
 package fastpath
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"sync/atomic"
@@ -214,6 +215,9 @@ func (t *serialTransport) Close() error {
 // sequence, and the post-Close io.EOF translation) against fakes. See the
 // file-level doc comment's "documented gap" note.
 func NewSerialTransport(cfg SerialConfig) (Transport, error) {
+	if err := errors.Join(checkLogin("user name", cfg.Username), checkLogin("password", cfg.Password)); err != nil {
+		return nil, err
+	}
 	mode := serialMode(cfg)
 	timeout := serialTimeout(cfg)
 

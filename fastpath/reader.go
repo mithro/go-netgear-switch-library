@@ -31,6 +31,8 @@ package fastpath
 import (
 	"context"
 	"fmt"
+	"slices"
+	"strings"
 
 	"github.com/mithro/go-netgear-switch-library/model"
 )
@@ -67,11 +69,50 @@ func NewReader(session Session, m *model.SwitchModel) (*Reader, error) {
 	return &Reader{session: session, spec: spec, model: m}, nil
 }
 
+// notRefused is what show expects of a table that may have no rows. No capture
+// shows what a switch then prints, so a missing table is not taken as a refusal.
+func notRefused(text string) bool { return !rejectionRE.MatchString(text) }
+
+// show runs a read command and returns its output, which must have the shape
+// this package parses. What does not is most likely a refusal such as "% Invalid
+// input", and must not be read as a switch that has nothing to report. The
+// error quotes the switch.
+func (r *Reader) show(ctx context.Context, command string, expected func(text string) bool) (string, error) {
+	text, err := r.session.Run(ctx, command)
+	if err != nil {
+		return "", err
+	}
+	if !expected(text) {
+		return "", errCliCommand("%q did not return the expected output; the switch said: %q", command, truncateWords(text, 200))
+	}
+	return text, nil
+}
+
+// hasTable reports whether text has a table, with or without rows: every
+// captured one has a "-----" line under its header.
+func hasTable(text string) bool {
+	_, ok := findAfterAndRuler(splitLines(text), "")
+	return ok
+}
+
+// hasLabel returns a check for a "Label..... value" line with one of labels. A
+// colon after the label is ignored, as in parseServices.
+func hasLabel(labels ...string) func(text string) bool {
+	return func(text string) bool {
+		for label := range labelledValues(text) {
+			if slices.Contains(labels, strings.TrimRight(label, ": ")) {
+				return true
+			}
+		}
+		return false
+	}
+}
+
 // GetPorts reads per-port link/admin/speed status, mirroring Python
 // `CliReader.get_ports` (dossier §3.1, cli_read.py:57-58). One command:
 // PortStatusCmd ("show port all", or a model override).
 func (r *Reader) GetPorts(ctx context.Context) ([]model.PortStatus, error) {
-	text, err := r.session.Run(ctx, r.spec.PortStatusCmd)
+	text, err := r.show(ctx, r.spec.PortStatusCmd, hasTable)
 	if err != nil {
 		return nil, err
 	}
@@ -95,7 +136,9 @@ func (r *Reader) GetStats(ctx context.Context) ([]model.PortStats, error) {
 	}
 	out := make([]model.PortStats, 0, len(ports))
 	for _, port := range ports {
-		text, err := r.session.Run(ctx, r.spec.InterfaceStats(port.Port))
+		text, err := r.show(ctx, r.spec.InterfaceStats(port.Port), hasLabel(
+			counterRxBytesLabel, counterTxBytesLabel, counterRxPacketsLabel,
+			counterTxPacketsLabel, counterRxErrorsLabel, counterTxErrorsLabel))
 		if err != nil {
 			return nil, err
 		}
@@ -113,14 +156,16 @@ func (r *Reader) GetStats(ctx context.Context) ([]model.PortStats, error) {
 // from the brief pass, never from the per-VLAN detail page, even though
 // both carry one.
 func (r *Reader) GetVLANs(ctx context.Context) ([]model.VLANInfo, error) {
-	briefText, err := r.session.Run(ctx, r.spec.VlanBriefCmd)
+	briefText, err := r.show(ctx, r.spec.VlanBriefCmd, hasTable)
 	if err != nil {
 		return nil, err
 	}
 	brief := parseVLANBrief(briefText)
 	out := make([]model.VLANInfo, 0, len(brief))
 	for _, row := range brief {
-		detailText, err := r.session.Run(ctx, r.spec.VlanDetail(row.vlan))
+		detailText, err := r.show(ctx, r.spec.VlanDetail(row.vlan), func(text string) bool {
+			return vlanHeaderRE.MatchString(text) && hasTable(text)
+		})
 		if err != nil {
 			return nil, err
 		}
@@ -134,7 +179,7 @@ func (r *Reader) GetVLANs(ctx context.Context) ([]model.VLANInfo, error) {
 // Python `CliReader.get_pvids` (dossier §3.4, cli_read.py:84-85). One
 // command: PvidCmd ("show vlan port all").
 func (r *Reader) GetPVIDs(ctx context.Context) ([]model.Pvid, error) {
-	text, err := r.session.Run(ctx, r.spec.PvidCmd)
+	text, err := r.show(ctx, r.spec.PvidCmd, hasTable)
 	if err != nil {
 		return nil, err
 	}
@@ -152,7 +197,7 @@ func (r *Reader) GetMACs(ctx context.Context) ([]model.MacEntry, error) {
 	if !r.model.HasMACTable() {
 		return nil, unsupportedReadOp(r.model.Key, "a MAC/FDB table")
 	}
-	text, err := r.session.Run(ctx, r.spec.MacTableCmd)
+	text, err := r.show(ctx, r.spec.MacTableCmd, notRefused)
 	if err != nil {
 		return nil, err
 	}
@@ -163,7 +208,7 @@ func (r *Reader) GetMACs(ctx context.Context) ([]model.MacEntry, error) {
 // `CliReader.get_lldp` (dossier §3.6, cli_read.py:92-93). One command:
 // LldpCmd ("show lldp remote-device all").
 func (r *Reader) GetLLDP(ctx context.Context) ([]model.LLDPNeighbor, error) {
-	text, err := r.session.Run(ctx, r.spec.LldpCmd)
+	text, err := r.show(ctx, r.spec.LldpCmd, notRefused)
 	if err != nil {
 		return nil, err
 	}
@@ -180,7 +225,7 @@ func (r *Reader) GetPoE(ctx context.Context) ([]model.PoEStatus, error) {
 	if r.model.PoEPortCount == 0 {
 		return nil, unsupportedReadOp(r.model.Key, "PoE (model has no PSE ports)")
 	}
-	text, err := r.session.Run(ctx, r.spec.PoeCmd)
+	text, err := r.show(ctx, r.spec.PoeCmd, hasPoETable)
 	if err != nil {
 		return nil, err
 	}
@@ -192,7 +237,7 @@ func (r *Reader) GetPoE(ctx context.Context) ([]model.PoEStatus, error) {
 // 100-101). One command: EnvironmentCmd ("show environment"). No model
 // gating.
 func (r *Reader) GetSensors(ctx context.Context) ([]model.Sensor, error) {
-	text, err := r.session.Run(ctx, r.spec.EnvironmentCmd)
+	text, err := r.show(ctx, r.spec.EnvironmentCmd, hasTable)
 	if err != nil {
 		return nil, err
 	}
@@ -204,7 +249,7 @@ func (r *Reader) GetSensors(ctx context.Context) ([]model.Sensor, error) {
 // command: NetworkCmd ("show network", or "show ip management" on M4300).
 // No model gating.
 func (r *Reader) GetMgmtIP(ctx context.Context) (model.MgmtIPConfig, error) {
-	text, err := r.session.Run(ctx, r.spec.NetworkCmd)
+	text, err := r.show(ctx, r.spec.NetworkCmd, hasLabel("IP Address"))
 	if err != nil {
 		return model.MgmtIPConfig{}, err
 	}
@@ -217,7 +262,7 @@ func (r *Reader) GetMgmtIP(ctx context.Context) (model.MgmtIPConfig, error) {
 // model.SwitchUser.AccessMode keeps the raw text and Privileged carries the
 // normalised reading -- see parseUsers.
 func (r *Reader) GetUsers(ctx context.Context) ([]model.SwitchUser, error) {
-	text, err := r.session.Run(ctx, r.spec.UsersCmd)
+	text, err := r.show(ctx, r.spec.UsersCmd, hasTable)
 	if err != nil {
 		return nil, err
 	}
@@ -229,19 +274,19 @@ func (r *Reader) GetUsers(ctx context.Context) ([]model.SwitchUser, error) {
 // Three commands, because the switch splits it that way -- and the telnet
 // one is TelnetServiceCmd ("show telnetcon"), NOT "show telnet".
 func (r *Reader) GetServices(ctx context.Context) ([]model.ServiceStatus, error) {
-	httpText, err := r.session.Run(ctx, r.spec.HTTPServiceCmd)
+	httpText, err := r.show(ctx, r.spec.HTTPServiceCmd, hasLabel("HTTP Mode (Unsecure)"))
 	if err != nil {
 		return nil, err
 	}
-	telnetText, err := r.session.Run(ctx, r.spec.TelnetServiceCmd)
+	telnetText, err := r.show(ctx, r.spec.TelnetServiceCmd, hasLabel("Telnet Server Admin Mode"))
 	if err != nil {
 		return nil, err
 	}
-	sshText, err := r.session.Run(ctx, r.spec.SSHServiceCmd)
+	sshText, err := r.show(ctx, r.spec.SSHServiceCmd, hasLabel("Administrative Mode"))
 	if err != nil {
 		return nil, err
 	}
-	return parseServices(httpText, telnetText, sshText), nil
+	return parseServices(httpText, telnetText, sshText)
 }
 
 // GetHostname reads the switch's host name from "show hosts", mirroring
@@ -272,7 +317,7 @@ func (r *Reader) GetSyslog(ctx context.Context) (model.SyslogConfig, error) {
 	if err != nil {
 		return model.SyslogConfig{}, err
 	}
-	hostsText, err := r.session.Run(ctx, r.spec.LoggingHostsCmd)
+	hostsText, err := r.show(ctx, r.spec.LoggingHostsCmd, notRefused)
 	if err != nil {
 		return model.SyslogConfig{}, err
 	}
@@ -286,7 +331,7 @@ func (r *Reader) GetSyslog(ctx context.Context) (model.SyslogConfig, error) {
 // registry rather than assuming r.model is already correct. One command:
 // VersionCmd ("show version").
 func (r *Reader) Identify(ctx context.Context) (model.DetectedModel, error) {
-	text, err := r.session.Run(ctx, r.spec.VersionCmd)
+	text, err := r.show(ctx, r.spec.VersionCmd, hasLabel("System Description", "Machine Model"))
 	if err != nil {
 		return model.DetectedModel{}, err
 	}

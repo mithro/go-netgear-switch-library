@@ -96,11 +96,22 @@ var (
 	scpFailureRE  = regexp.MustCompile(`(?i)transfer failed|failed!|%\s*error|error during`)
 )
 
+// rejectionRE matches a line with which a switch refused a command. Measured:
+// "% Invalid input detected at '^' marker.", "% Unrecognized command",
+// "Command not found / Incomplete command. ..." and the S3300's "Invalid input.
+// Please specify an integer ..." (testdata/cli/gsm7228ps_vlan_brief.txt).
+var rejectionRE = regexp.MustCompile(`(?im)^\s*(?:%|command not found|invalid input|error:).*`)
+
 // ErrCliTransport mirrors Python `CliTransportError` (session.py:75-76):
 // "A CLI transport failed to connect, authenticate, or read a prompt." --
 // the one error every transport/ShellDriver failure wraps, matchable with
 // errors.Is.
 var ErrCliTransport = errors.New("fastpath: cli transport error")
+
+// ErrNotSent is the ErrCliTransport of a command that did not go out in full. A
+// Session that refuses a command must return it, or Writer.Reboot takes the
+// refusal for a reboot.
+var ErrNotSent = fmt.Errorf("%w: command not sent", ErrCliTransport)
 
 // ErrCliCommandRejected mirrors the CliWriter._run "any non-empty output =
 // reject" convention (protocol dossier §4.1): FASTPATH answers an accepted
@@ -120,6 +131,10 @@ var ErrCliCommandRejected = errors.New("fastpath: cli command rejected")
 // telnet.go/serial.go, Tasks 6-7) -- by the time a Session is handed to a
 // caller, ShellDriver.Setup has already run once; nothing in this
 // interface's contract requires calling it again.
+//
+// A Session is one shell, so it is not safe for concurrent use: the caller must
+// finish one operation, not only one command, before starting the next. The
+// root package's Switch does.
 type Session interface {
 	// Run issues one command and returns its output text with the echoed
 	// command line and the trailing prompt removed.
@@ -127,8 +142,10 @@ type Session interface {
 
 	// RunSCPCopy issues an interactive `copy scp://...` and drives its
 	// mid-command prompts (host-key TOFU, remote password, (y/n) overwrite
-	// confirm), returning the transcript on success and an error wrapping
-	// ErrCliTransport on failure. Only the FASTPATH cert-deploy write path
+	// confirm), returning the transcript on success. The error wraps
+	// ErrCliCommandRejected when the switch reported a failure, or did not
+	// report success, and is ready for the next command; it wraps
+	// ErrCliTransport when the session itself failed. Only the FASTPATH cert-deploy write path
 	// (a later task) uses this; a session used purely for reads never
 	// calls it.
 	RunSCPCopy(ctx context.Context, command, scpPassword string) (string, error)
@@ -188,6 +205,9 @@ type ShellDriverConfig struct {
 type ShellDriver struct {
 	transport Transport
 	cfg       ShellDriverConfig
+	// waiting is true from sending a command until its prompt is seen. If
+	// that never happens, later output could belong to the old command.
+	waiting bool
 }
 
 // NewShellDriver constructs a ShellDriver over transport, applying
@@ -213,8 +233,32 @@ func NewShellDriver(transport Transport, cfg ShellDriverConfig) *ShellDriver {
 // writeLine mirrors Python `_write_line` (session.py:120-122): writes
 // text+Newline as raw bytes.
 func (d *ShellDriver) writeLine(text string) error {
-	_, err := d.transport.Write([]byte(text + d.cfg.Newline))
-	return err
+	return d.write(text + d.cfg.Newline)
+}
+
+// write sends text as it is.
+func (d *ShellDriver) write(text string) error {
+	if _, err := d.transport.Write([]byte(text)); err != nil {
+		return fmt.Errorf("%w: %w", ErrNotSent, err)
+	}
+	return nil
+}
+
+// begin is called before each command. It refuses one that is not a single
+// line of plain text (see input.go), and any command on a session whose
+// previous command never finished.
+func (d *ShellDriver) begin(ctx context.Context, command string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if err := checkText("command", command); err != nil {
+		return err
+	}
+	if d.waiting {
+		return fmt.Errorf("%w: an earlier command on this session never finished; open a new session", ErrNotSent)
+	}
+	d.waiting = true
+	return nil
 }
 
 // readUntil mirrors Python `_read_until` (session.py:106-119): accumulates
@@ -273,6 +317,9 @@ func (d *ShellDriver) Setup(ctx context.Context) error {
 	}
 	if passwordRE.MatchString(out) {
 		// enable asked for a password; reuse the login password by default.
+		if err := checkLogin("enable password", d.cfg.EnablePassword); err != nil {
+			return err
+		}
 		if err := d.writeLine(d.cfg.EnablePassword); err != nil {
 			return err
 		}
@@ -290,7 +337,7 @@ func (d *ShellDriver) Setup(ctx context.Context) error {
 // Run implements Session, mirroring Python `ShellDriver.run`
 // (session.py:136-139).
 func (d *ShellDriver) Run(ctx context.Context, command string) (string, error) {
-	if err := ctx.Err(); err != nil {
+	if err := d.begin(ctx, command); err != nil {
 		return "", err
 	}
 	if err := d.writeLine(command); err != nil {
@@ -300,6 +347,7 @@ func (d *ShellDriver) Run(ctx context.Context, command string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	d.waiting = false
 	return cleanOutput(raw, command), nil
 }
 
@@ -309,8 +357,19 @@ func (d *ShellDriver) Run(ctx context.Context, command string) (string, error) {
 // password, then the (y/n) confirm, then the success marker, then the
 // prompt, then end-of-stream) and its per-answered-prompt buffer reset
 // (buf, not transcript, is cleared after each answered mid-flight prompt).
+// Unlike Python, a prompt with no success marker before it is a failure: the
+// switch answers a command it rejects with just an error and the prompt.
 func (d *ShellDriver) RunSCPCopy(ctx context.Context, command, scpPassword string) (string, error) {
-	if err := ctx.Err(); err != nil {
+	if err := checkLogin("SCP password", scpPassword); err != nil {
+		return "", err
+	}
+	// The echo of the command is searched for prompts too.
+	for _, prompt := range []*regexp.Regexp{scpTOFURE, scpPasswordRE, scpConfirmRE, scpSuccessRE, scpFailureRE} {
+		if prompt.MatchString(command) {
+			return "", errCliCommand("%q contains text that would be taken for the switch's own words; nothing was sent", HideSCPPassword(command))
+		}
+	}
+	if err := d.begin(ctx, command); err != nil {
 		return "", err
 	}
 	if err := d.writeLine(command); err != nil {
@@ -318,7 +377,7 @@ func (d *ShellDriver) RunSCPCopy(ctx context.Context, command, scpPassword strin
 	}
 	var transcript strings.Builder
 	var buf strings.Builder
-	succeeded := false
+	succeeded, failed := false, false
 	chunk := make([]byte, recvChunkSize)
 	for i := 0; i < maxReads; i++ {
 		n, err := d.transport.Read(chunk)
@@ -327,26 +386,26 @@ func (d *ShellDriver) RunSCPCopy(ctx context.Context, command, scpPassword strin
 			buf.Write(chunk[:n])
 		}
 		text := buf.String()
-		if scpFailureRE.MatchString(text) {
-			return "", fmt.Errorf("%w: SCP copy reported a failed transfer: %q", ErrCliTransport, command)
-		}
-		if scpTOFURE.MatchString(text) {
+		// After a failure keep reading, so that the prompt which follows is
+		// not left for the next command.
+		failed = failed || scpFailureRE.MatchString(text)
+		if !failed && scpTOFURE.MatchString(text) {
 			if err := d.writeLine("yes"); err != nil {
 				return "", err
 			}
 			buf.Reset()
 			continue
 		}
-		if scpPasswordRE.MatchString(text) {
+		if !failed && scpPasswordRE.MatchString(text) {
 			if err := d.writeLine(scpPassword); err != nil {
 				return "", err
 			}
 			buf.Reset()
 			continue
 		}
-		if scpConfirmRE.MatchString(text) {
+		if !failed && scpConfirmRE.MatchString(text) {
 			// FASTPATH's (y/n) overwrite confirm takes a single keystroke.
-			if _, err := d.transport.Write([]byte("y")); err != nil {
+			if err := d.write("y"); err != nil {
 				return "", err
 			}
 			buf.Reset()
@@ -356,6 +415,14 @@ func (d *ShellDriver) RunSCPCopy(ctx context.Context, command, scpPassword strin
 			succeeded = true
 		}
 		if promptRE.MatchString(text) {
+			d.waiting = false
+			if failed || !succeeded {
+				said := HideSCPPassword(cleanOutput(text, command))
+				if scpPassword != "" {
+					said = strings.ReplaceAll(said, scpPassword, "***")
+				}
+				return "", fmt.Errorf("%w: %q: the switch did not report a completed copy; it said %q", ErrCliCommandRejected, HideSCPPassword(command), said)
+			}
 			return transcript.String(), nil
 		}
 		if n == 0 {
@@ -365,10 +432,10 @@ func (d *ShellDriver) RunSCPCopy(ctx context.Context, command, scpPassword strin
 			break
 		}
 	}
-	if succeeded {
+	if succeeded && !failed {
 		return transcript.String(), nil
 	}
-	return "", fmt.Errorf("%w: SCP copy did not complete: %q", ErrCliTransport, command)
+	return "", fmt.Errorf("%w: SCP copy did not complete: %q", ErrCliTransport, HideSCPPassword(command))
 }
 
 // RunWriteMemory implements Session, mirroring Python
@@ -377,14 +444,14 @@ func (d *ShellDriver) RunSCPCopy(ctx context.Context, command, scpPassword strin
 // never treats a mid-transcript success phrase as itself sufficient;
 // running out of stream without a prompt is always an error.
 func (d *ShellDriver) RunWriteMemory(ctx context.Context, command string, prestuff bool) (string, error) {
-	if err := ctx.Err(); err != nil {
+	if err := d.begin(ctx, command); err != nil {
 		return "", err
 	}
 	if prestuff {
 		// GSM7252PS pre-stuffs the "y" answer in the SAME write as the
 		// command, because that image's confirm has a tiny timeout that a
 		// read-then-answer round trip races.
-		if _, err := d.transport.Write([]byte(command + "\ry\r")); err != nil {
+		if err := d.write(command + "\ry\r"); err != nil {
 			return "", err
 		}
 	} else {
@@ -403,13 +470,17 @@ func (d *ShellDriver) RunWriteMemory(ctx context.Context, command string, prestu
 		}
 		text := buf.String()
 		if !prestuff && scpConfirmRE.MatchString(text) {
-			if _, err := d.transport.Write([]byte("y")); err != nil {
+			if err := d.write("y"); err != nil {
 				return "", err
 			}
 			buf.Reset()
 			continue
 		}
 		if promptRE.MatchString(text) {
+			d.waiting = false
+			if said := rejectionRE.FindString(text); said != "" {
+				return "", fmt.Errorf("%w: %q: %s", ErrCliCommandRejected, command, strings.TrimSpace(said))
+			}
 			return transcript.String(), nil
 		}
 		if n == 0 {
@@ -495,7 +566,9 @@ func inMode(ctx context.Context, sess Session, enter, body []string, exitCmd str
 	entered := 0
 	defer func() {
 		for i := 0; i < entered; i++ {
-			_, _ = sess.Run(ctx, exitCmd) // errors intentionally discarded
+			// Leave the mode even if ctx has ended, or the next command
+			// would run in it.
+			_, _ = sess.Run(context.WithoutCancel(ctx), exitCmd) // errors intentionally discarded
 		}
 	}()
 	for _, cmd := range enter {
