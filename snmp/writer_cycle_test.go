@@ -578,36 +578,45 @@ func TestCyclePoESleepCtxCancellationAbortsPoll(t *testing.T) {
 
 // --- a failed cycle must not silently leave PoE off ---------------------------
 
-// flakyPoeClient applies admin SETs to the tables, but the link stays up, so
-// the off phase never completes. It refuses a cancelled ctx as GoSNMPClient
-// does.
+// flakyPoeClient applies admin SETs to the tables, but by default the link
+// stays up, so the off phase never completes. It refuses a cancelled ctx as
+// GoSNMPClient does.
 type flakyPoeClient struct {
 	*coherentPoeClient
-	setErr  func(value int) error // fails a SET, which is then not applied
-	loseOff bool                  // applies the off SET but loses its answer
-	afterOn error                 // fails every read after an on SET
-	readErr error
+	sent       []int                   // every value sent, applied or not
+	refuse     func(n, value int) bool // refuses the nth SET, which is then not applied
+	loseAnswer func(n, value int) bool // applies the nth SET but loses its answer
+	linkDrops  bool                    // the link follows PoE, so the off phase completes
+	onFaults   bool                    // PoE comes on in FAULT, so the on phase never completes
+	afterOn    error                   // fails every read after an on SET
+	readErr    error
 }
 
 func (c *flakyPoeClient) Set(ctx context.Context, vb SetVarbind) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	on := toIntValue(vb.Value) == 1
-	if c.setErr != nil {
-		if err := c.setErr(toIntValue(vb.Value)); err != nil {
-			return err
-		}
+	value := toIntValue(vb.Value)
+	c.sent = append(c.sent, value)
+	n := len(c.sent)
+	if c.refuse != nil && c.refuse(n, value) {
+		return errors.New("refused")
 	}
 	if err := c.coherentPoeClient.Set(ctx, vb); err != nil {
 		return err
 	}
-	if on {
+	if value == 1 {
 		c.readErr = c.afterOn
-	} else if c.loseOff {
+		if c.onFaults {
+			c.tables[PethPsePortTable][1] = NewIntRow(PethPsePortTable+".6.1.5", 4)
+		}
+	}
+	if !c.linkDrops {
+		c.tables[IfOperStatus] = []Row{NewIntRow(IfOperStatus+".5", 1)}
+	}
+	if c.loseAnswer != nil && c.loseAnswer(n, value) {
 		return errors.New("lost answer")
 	}
-	c.tables[IfOperStatus] = []Row{NewIntRow(IfOperStatus+".5", 1)}
 	return nil
 }
 
@@ -622,26 +631,33 @@ func (c *flakyPoeClient) Walk(ctx context.Context, base string) ([]Row, error) {
 }
 
 func TestPoERearmFailureRestoresPowerOrSaysItIsOff(t *testing.T) {
-	refuseOn := func(value int) error {
-		if value == 1 {
-			return errors.New("on refused")
-		}
-		return nil
+	const on, off = 1, 2
+	is := func(want int) func(n, value int) bool {
+		return func(_, value int) bool { return value == want }
+	}
+	nth := func(want int) func(n, value int) bool {
+		return func(n, _ int) bool { return n == want }
 	}
 	for _, tt := range []struct {
 		name     string
 		client   flakyPoeClient
 		adminOff bool // PoE is off before the cycle
 		cancel   bool // cancel ctx during the off phase
+		sent     []int
 		wantOn   bool
 		want     string
 	}{
-		{name: "off phase times out", wantOn: true, want: "PoE on port 5 is enabled"},
-		{name: "cancelled in the off phase", cancel: true, wantOn: true, want: "PoE on port 5 is enabled"},
-		{name: "answer to the off SET lost", client: flakyPoeClient{loseOff: true}, wantOn: true, want: "PoE on port 5 is enabled"},
-		{name: "on refused", client: flakyPoeClient{setErr: refuseOn}, want: "PoE ON PORT 5 WAS LEFT OFF: turning it back on failed"},
-		{name: "state unreadable", client: flakyPoeClient{afterOn: errors.New("no answer")}, wantOn: true, want: "PoE ON PORT 5 MAY HAVE BEEN LEFT OFF"},
-		{name: "already off before", adminOff: true, want: "was already off before this call"},
+		{name: "off phase times out", sent: []int{off, on}, wantOn: true, want: "PoE on port 5 is on, as before"},
+		{name: "cancelled in the off phase", cancel: true, sent: []int{off, on}, wantOn: true, want: "PoE on port 5 is on, as before"},
+		{name: "answer to the off SET lost", client: flakyPoeClient{loseAnswer: is(off)}, sent: []int{off, on}, wantOn: true, want: "PoE on port 5 is on, as before"},
+		{name: "on refused", client: flakyPoeClient{refuse: is(on)}, sent: []int{off, on}, want: "PoE ON PORT 5 WAS LEFT OFF: turning it back on failed"},
+		{name: "state unreadable", client: flakyPoeClient{afterOn: errors.New("no answer")}, sent: []int{off, on}, wantOn: true, want: "PoE ON PORT 5 MAY HAVE BEEN LEFT OFF"},
+		{name: "answer to the on SET lost", client: flakyPoeClient{linkDrops: true, loseAnswer: nth(2)}, sent: []int{off, on, on}, wantOn: true, want: "PoE on port 5 is on, as before"},
+		{name: "on phase times out", client: flakyPoeClient{linkDrops: true, onFaults: true}, sent: []int{off, on}, wantOn: true, want: "PoE on port 5 is on, as before"},
+		{name: "off before, off phase times out", adminOff: true, sent: []int{off}, want: "was already off before this call"},
+		{name: "off before, answer to the on SET lost", client: flakyPoeClient{linkDrops: true, loseAnswer: is(on)}, adminOff: true, sent: []int{off, on, off}, want: "PoE on port 5 is off, as before"},
+		{name: "off before, on phase times out", client: flakyPoeClient{linkDrops: true, onFaults: true}, adminOff: true, sent: []int{off, on, off}, want: "PoE on port 5 is off, as before"},
+		{name: "off before, turning it back off refused", client: flakyPoeClient{linkDrops: true, loseAnswer: is(on), refuse: nth(3)}, adminOff: true, sent: []int{off, on, off}, wantOn: true, want: "PoE ON PORT 5 WAS LEFT ON: turning it back off failed"},
 	} {
 		for op, run := range map[string]func(*Writer, context.Context, int, PoeCycleTimeouts, bool) error{
 			"CyclePoE": (*Writer).CyclePoE, "ClearPoEFault": (*Writer).ClearPoEFault,
@@ -672,6 +688,9 @@ func TestPoERearmFailureRestoresPowerOrSaysItIsOff(t *testing.T) {
 				}
 				if tt.cancel && !errors.Is(err, context.Canceled) {
 					t.Errorf("error = %v, want context.Canceled", err)
+				}
+				if !intSliceEqual(client.sent, tt.sent) {
+					t.Errorf("admin SETs = %v, want %v", client.sent, tt.sent)
 				}
 				admin := client.tables[PethPsePortTable][0].Value.(int64)
 				if gotOn := admin == 1; gotOn != tt.wantOn {

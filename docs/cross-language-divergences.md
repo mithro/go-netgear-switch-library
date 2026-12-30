@@ -221,9 +221,9 @@ Python main (`2b56b7d`) still behaves the other way in each of these.
    4095. NSDP port 0 is worse: `ports_to_bitmap`
    (`protocols/nsdp/parsers.py:108`) then sets the bitmap's last bit, a port
    nobody asked for.
-2. **A PoE cycle that fails turns the port back on** (`snmp/writer_cycle.go`
-   restorePoE), also after a cancelled context, and the error says whether the
-   port has power. Python leaves the port off without saying so
+2. **A PoE cycle that fails puts the port back as it was**
+   (`snmp/writer_cycle.go` restorePoE), also after a cancelled context, and the
+   error says whether PoE is on. Python leaves the port off without saying so
    (`snmp_write.py:446` and `:1082`). Go also refuses to cycle a port that has
    no PoE status.
 3. **`SetMgmtIP` over SNMP is refused when it could not be verified**

@@ -113,10 +113,10 @@ func (w *Writer) poeRearm(
 	if err != nil {
 		return err
 	}
-	onSent := false
+	onSet := onNotSent
 	defer func() {
 		if retErr != nil {
-			retErr = w.restorePoE(ctx, port, before, onSent, retErr)
+			retErr = w.restorePoE(ctx, port, before, onSet, retErr)
 		}
 	}()
 	// A failed SET is restored too: the switch may have acted on it and only
@@ -155,10 +155,11 @@ func (w *Writer) poeRearm(
 	if err != nil {
 		return err
 	}
+	onSet = onUnanswered
 	if err := w.client.Set(ctx, onVb); err != nil {
 		return err
 	}
-	onSent = true
+	onSet = onAccepted
 	deadline = w.clock().Add(timeouts.On)
 	for {
 		status, err := w.poeStatus(ctx, port)
@@ -185,22 +186,33 @@ func (w *Writer) poeRearm(
 // (see PethPsePortAdmin), so it has to be well above that.
 const poeRestoreTimeout = 60 * time.Second
 
-// restorePoE runs after poeRearm failed with cause. It turns port's PoE admin
-// back on unless the on SET already succeeded, reads the port back, and
-// returns cause with the outcome added. It ignores ctx's cancellation, so a
-// cancelled cycle returns only after the port has been dealt with.
-//
-// A port whose PoE was off before the cycle is not turned on.
-func (w *Writer) restorePoE(ctx context.Context, port int, before *model.PoEStatus, onSent bool, cause error) error {
-	if !onSent && !before.AdminEnabled {
+// onSetState is how far poeRearm's on SET got.
+type onSetState int
+
+const (
+	onNotSent    onSetState = iota
+	onUnanswered            // sent, but it failed: the switch may still have acted on it
+	onAccepted
+)
+
+// restorePoE runs after poeRearm failed with cause. It puts port's PoE admin
+// back to what it was before the cycle, reads the port back, and returns cause
+// with the outcome added. It ignores ctx's cancellation, so a cancelled cycle
+// returns only after the port has been dealt with.
+func (w *Writer) restorePoE(ctx context.Context, port int, before *model.PoEStatus, onSet onSetState, cause error) error {
+	if !before.AdminEnabled && onSet == onNotSent {
 		return addToError(cause, fmt.Sprintf("PoE on port %d was already off before this call and was not turned on", port))
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), poeRestoreTimeout)
 	defer cancel()
 
+	admin, state, wrong := 1, "on", "OFF"
+	if !before.AdminEnabled {
+		admin, state, wrong = 2, "off", "ON"
+	}
 	var setErr error
-	if !onSent {
-		vb, err := NewSetVarbind(poeAdminOID(port), 1, "i")
+	if !before.AdminEnabled || onSet != onAccepted {
+		vb, err := NewSetVarbind(poeAdminOID(port), admin, "i")
 		if err != nil {
 			return err
 		}
@@ -208,25 +220,21 @@ func (w *Writer) restorePoE(ctx context.Context, port int, before *model.PoEStat
 	}
 	// The read decides, not setErr: a refused off SET leaves the port on.
 	status, readErr := w.poeStatus(ctx, port)
-	switch {
-	case readErr == nil && status != nil && status.AdminEnabled:
-		return addToError(cause, fmt.Sprintf("PoE on port %d is enabled", port))
-	case readErr == nil && status != nil:
-		note := fmt.Sprintf("PoE ON PORT %d WAS LEFT OFF", port)
-		if setErr != nil {
-			note += fmt.Sprintf(": turning it back on failed: %v", setErr)
-		}
-		return addToError(cause, note)
-	default:
-		note := fmt.Sprintf("PoE ON PORT %d MAY HAVE BEEN LEFT OFF", port)
-		if setErr != nil {
-			note += fmt.Sprintf(": turning it back on failed: %v", setErr)
-		}
-		if readErr != nil {
-			note += fmt.Sprintf(": its state could not be read: %v", readErr)
-		}
-		return addToError(cause, note)
+	known := readErr == nil && status != nil
+	if known && status.AdminEnabled == before.AdminEnabled {
+		return addToError(cause, fmt.Sprintf("PoE on port %d is %s, as before this call", port, state))
 	}
+	note := fmt.Sprintf("PoE ON PORT %d WAS LEFT %s", port, wrong)
+	if !known {
+		note = fmt.Sprintf("PoE ON PORT %d MAY HAVE BEEN LEFT %s", port, wrong)
+	}
+	if setErr != nil {
+		note += fmt.Sprintf(": turning it back %s failed: %v", state, setErr)
+	}
+	if readErr != nil {
+		note += fmt.Sprintf(": its state could not be read: %v", readErr)
+	}
+	return addToError(cause, note)
 }
 
 // addToError adds note to err's message, keeping its type and chain.
