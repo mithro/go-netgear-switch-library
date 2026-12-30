@@ -118,6 +118,10 @@ func serialTimeout(cfg SerialConfig) time.Duration {
 // telnet; that the console asks the same is ASSUMED.
 var consoleUserRE = regexp.MustCompile(`(?i)^(?:user(?:\s*name)?|login)\s*:$`)
 
+// consolePasswordRE matches a line that asks for the password to log in with, and
+// no other one: "Enter new password:" wants something else typed.
+var consolePasswordRE = regexp.MustCompile(`(?i)^(?:enter )?password\s*:$`)
+
 const (
 	// serialSettle is how long the console must be quiet before the line it shows
 	// is taken for a prompt: a read may return half of a longer line.
@@ -134,6 +138,10 @@ const (
 // where it is, and a silent line shows nothing without it. So that one Enter
 // cannot be avoided: it runs a command somebody left half typed, and accepts the
 // default of a question that has one.
+//
+// Each line ends with a CR alone. A console that took the LF of a CR LF for a
+// second Enter would answer "Password:" with nothing and ask for the user again,
+// perhaps just as the password is typed.
 func serialLogin(port serialPort, username, password string, timeout time.Duration) error {
 	deadline := time.Now().Add(serialLoginTimeouts * timeout)
 	send := func(text string) error { _, err := port.Write([]byte(text)); return err }
@@ -148,13 +156,13 @@ func serialLogin(port serialPort, username, password string, timeout time.Durati
 	if found == promptRE {
 		return send("\r") // logged in already: a prompt for Setup to read
 	}
-	if err := send(username + "\r\n"); err != nil {
+	if err := send(username + "\r"); err != nil {
 		return err
 	}
-	if _, err := serialWaitFor(port, password, timeout, deadline, passwordRE); err != nil {
+	if _, err := serialWaitFor(port, password, timeout, deadline, consolePasswordRE); err != nil {
 		return err
 	}
-	return send(password + "\r\n")
+	return send(password + "\r")
 }
 
 // serialWaitFor reads until the console waits on a line that one of wanted
@@ -262,7 +270,8 @@ func (t *serialTransport) Close() error {
 // mode, it types neither. At anything else, a (y/n) question for instance, it
 // types nothing and returns an error that quotes the screen. That Enter cannot be
 // avoided: it runs a command that somebody left half typed, and accepts the
-// default answer of a question that has one. So leave a console at an EXEC prompt
+// default answer of a question that has one. While the switch boots it can stop
+// the automatic boot or choose from a boot menu, so do not call this then. Leave a console at an EXEC prompt
 // or logged out: in a configuration mode the switch refuses some commands.
 //
 // The call cannot tell whether the password was right; if not, [ShellDriver.Setup]

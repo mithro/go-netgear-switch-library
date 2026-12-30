@@ -7,10 +7,14 @@ import (
 	"io"
 	"net"
 	"os"
+	"strconv"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
+
+	gliderssh "github.com/gliderlabs/ssh"
 )
 
 // scriptedReads is a Transport whose reads are given: a string, or an error.
@@ -110,8 +114,45 @@ func TestOnlyAHangUpAfterTheQuestionIsAReboot(t *testing.T) {
 func TestAPromptIsNotAReboot(t *testing.T) {
 	_, err := reload("reload\r\n% Invalid input\r\n\r\n(SW) #")
 	wantNotRebooted(t, err, `with "% Invalid input" and a new prompt`)
-	_, err = reload(stackQuestion, "y\r\nNot now.\r\n\r\n(SW) #")
+	_, err = reload(saveQuestion, "n\r\nNot now.\r\n\r\n(SW) #")
 	wantNotRebooted(t, err, "Not now.")
+}
+
+// Once "y" was sent, what the switch prints proves nothing.
+func TestAfterTheYesNothingSaysThatItDidNotReboot(t *testing.T) {
+	for name, tt := range map[string]struct{ said, quoted string }{
+		"a prompt":               {"y\r\nReloading all switches.\r\n\r\n(SW) #", "Reloading all switches."},
+		"boot text":              {"y\r\n(Unit 1 - Waiting to select management unit)>", "Waiting to select management unit"},
+		"another question":       {"y\r\nErase the logs? (y/n) ", "Erase the logs? (y/n)"},
+		"redrawn before the y":   {"\r" + stackQuestion, "reload the stack"},
+		"an unfinished question": {"y\r\nStart from the backup image?", "backup image"},
+	} {
+		s := &scriptedReads{reads: []any{stackQuestion, tt.said, errTimedOut}}
+		d := NewShellDriver(s, ShellDriverConfig{})
+		err := d.RunReload(context.Background(), "reload")
+		wantUnknown(t, err, tt.quoted)
+		if strings.Contains(err.Error(), "not rebooted") || len(s.sent) != 2 {
+			t.Errorf("%s: err = %v, sent %q", name, err, s.sent)
+		}
+		if _, err := d.Run(context.Background(), "show version"); !errors.Is(err, ErrNotSent) {
+			t.Errorf("%s: the next command = %v, want ErrNotSent", name, err)
+		}
+	}
+	sent, err := reload(stackQuestion, "y\r\n"+saveQuestion, "n\r\n", io.EOF)
+	if err != nil || sent != "reload\r|y|n" {
+		t.Errorf("save question after the yes: sent %q, err = %v", sent, err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	s := &scriptedReads{reads: []any{stackQuestion, saveQuestion}, onRead: func(left int) {
+		if left == 1 {
+			cancel()
+		}
+	}}
+	err = NewShellDriver(s, ShellDriverConfig{}).RunReload(ctx, "reload")
+	wantUnknown(t, err, "save them now")
+	if !errors.Is(err, context.Canceled) || len(s.sent) != 2 {
+		t.Errorf("cancelled after the yes: err = %v, sent %q", err, s.sent)
+	}
 }
 
 func TestAnUnknownQuestionIsQuotedAndNotAnswered(t *testing.T) {
@@ -174,12 +215,15 @@ func TestAnOfferToSaveIsDeclined(t *testing.T) {
 }
 
 func TestAQuestionAskedAgainIsNotAnsweredAgain(t *testing.T) {
-	for question, key := range map[string]string{saveQuestion: "n", stackQuestion: "y"} {
-		sent, err := reload(question, question, question)
-		wantNotRebooted(t, err, "asked again")
-		if sent != "reload\r|"+key {
-			t.Errorf("sent %q, want one %q", sent, key)
-		}
+	sent, err := reload(saveQuestion, saveQuestion, saveQuestion)
+	wantNotRebooted(t, err, "already answered once")
+	if sent != "reload\r|n" {
+		t.Errorf("sent %q, want one n", sent)
+	}
+	sent, err = reload(stackQuestion, stackQuestion, stackQuestion)
+	wantUnknown(t, err, "left without an answer")
+	if sent != "reload\r|y" {
+		t.Errorf("sent %q, want one y", sent)
 	}
 }
 
@@ -241,6 +285,79 @@ func TestAReloadEndsTheSession(t *testing.T) {
 		if _, err := d.Run(context.Background(), "show version"); !errors.Is(err, ErrNotSent) {
 			t.Errorf("after %v: Run = %v, want ErrNotSent", end, err)
 		}
+	}
+}
+
+// flippedConn damages the last byte of what the server sends, once told to.
+type flippedConn struct {
+	net.Conn
+	flip *atomic.Bool
+}
+
+func (c flippedConn) Read(p []byte) (int, error) {
+	n, err := c.Conn.Read(p)
+	if n > 0 && c.flip.Load() {
+		p[n-1] ^= 1
+	}
+	return n, err
+}
+
+// Nor must a connection that this side gives up. The switch is still there.
+func TestSSHProtocolErrorIsNotAHangUp(t *testing.T) {
+	for _, damaged := range []bool{true, false} {
+		leave := make(chan struct{})
+		host, port := newLegacySSHTestServerWithHandler(t, "admin", "s3cret", func(s gliderssh.Session) {
+			<-leave
+			_, _ = io.WriteString(s, "Reloading all switches.\r\n")
+		})
+		var flip atomic.Bool
+		listener, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		go func() {
+			client, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			server, err := net.Dial("tcp", net.JoinHostPort(host, strconv.Itoa(port)))
+			if err != nil {
+				return
+			}
+			go func() { _, _ = io.Copy(server, client); _ = server.Close() }()
+			_, _ = io.Copy(client, flippedConn{server, &flip})
+			_ = client.Close()
+		}()
+		transport, err := NewSSHTransport(SSHConfig{
+			Host: "127.0.0.1", Port: listener.Addr().(*net.TCPAddr).Port, Username: "admin", Password: "s3cret", Timeout: 5 * time.Second,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		flip.Store(damaged)
+		close(leave)
+		buf := make([]byte, 64)
+		for err == nil {
+			_, err = transport.Read(buf)
+		}
+		if isHangUp(err) == damaged || errors.Is(err, os.ErrDeadlineExceeded) {
+			t.Errorf("damaged %v: Read = %v", damaged, err)
+		}
+		_ = transport.Close()
+		_ = listener.Close()
+	}
+}
+
+func TestClosedByPeer(t *testing.T) {
+	for text, want := range map[string]bool{
+		"ssh: disconnect, reason 11: going down": true, "ssh: MAC failure": false, "ssh: overflow reading version string": false,
+	} {
+		if got := closedByPeer(errors.New(text)); got != want {
+			t.Errorf("closedByPeer(%q) = %v", text, got)
+		}
+	}
+	if !closedByPeer(io.EOF) || !closedByPeer(io.ErrUnexpectedEOF) {
+		t.Error("the end of the stream is not taken for the switch closing it")
 	}
 }
 

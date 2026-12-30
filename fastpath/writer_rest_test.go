@@ -1277,8 +1277,8 @@ func TestWriterRebootOnADeadSessionSendsNoReload(t *testing.T) {
 		return "", fmt.Errorf("%w: connection refused", ErrCliTransport)
 	}}
 	err := mustNewWriter(t, sess, mustGetModel(t, "gsm7252ps")).Reboot(context.Background(), true)
-	if !errors.Is(err, ErrCliTransport) || !strings.Contains(err.Error(), "the switch was not rebooted") {
-		t.Errorf("Reboot = %v, want ErrCliTransport and that the switch was not rebooted", err)
+	if !errors.Is(err, ErrNotSent) || !strings.Contains(err.Error(), "the switch was not rebooted") {
+		t.Errorf("Reboot = %v, want ErrNotSent and that the switch was not rebooted", err)
 	}
 	if len(sess.calls) != 1 {
 		t.Errorf("calls = %v, want only the version command", sess.calls)

@@ -167,11 +167,11 @@ type Session interface {
 	// RunReload sends command, normally "reload", once, to reboot the switch
 	// without saving its configuration. It answers "y" to the questions known to
 	// ask for the reboot, "n" to an offer to save, and nothing to any other. It
-	// returns nil only if the switch was told yes and then closed the
+	// returns nil only if that "y" was sent and the switch closed the
 	// connection.
 	//
-	// If the switch gave a new prompt instead, or asked something else, it has
-	// not rebooted and the error wraps [ErrCliCommandRejected]. If the outcome is
+	// If the switch gave a new prompt or asked something else before the "y", it
+	// has not rebooted and the error wraps [ErrCliCommandRejected]. If the outcome is
 	// not known, the error wraps [ErrCliTransport] but not [ErrNotSent]. Close
 	// the session afterwards in every case.
 	RunReload(ctx context.Context, command string) error
@@ -372,7 +372,8 @@ func (d *ShellDriver) Run(ctx context.Context, command string) (string, error) {
 
 // RunSCPCopy implements [Session]. The host key of the SCP server is always
 // accepted. Each read is bounded by the transport's timeout, so a transfer that
-// prints nothing for longer than that fails.
+// prints nothing for longer than that fails. So does one that reports success
+// and then gives no prompt in that time.
 //
 // If the prompt returns without a success message, the error wraps
 // [ErrCliCommandRejected] and quotes the switch. If the session ends first, it

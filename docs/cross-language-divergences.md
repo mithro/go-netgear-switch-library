@@ -95,6 +95,17 @@ rest is assumed (`fastpath/reload.go`).
    (`fastpath/serial.go` serialSettle). Python waits the whole read timeout each
    time, because pyserial's read does.
 
+5. **After the "y" to the reload question** Go never says that the switch did not
+   reboot, whatever it prints: boot text can look like a prompt, as "(Unit 1 -
+   Waiting to select management unit)>" does. Python takes a prompt or a further
+   question for "did not reboot" (`transport/cli/session.py` run_reload), which is
+   wrong if the switch is going down. `reboot_test.go` has both answers.
+6. **The console login ends each line with CR**, in Python with CR LF
+   (`transport/cli/console.py`). A console that takes the LF for a second Enter
+   answers `Password:` with nothing and asks for the user again; Python may then
+   type the password there, where it is shown. Go also types nothing at "Enter new
+   password:", which Python takes for the login's password prompt.
+
 The serial console is not compared, since the two would need a fake that serves
 both on a pseudo-terminal. Each library tests its own login and reload there.
 

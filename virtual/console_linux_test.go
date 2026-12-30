@@ -100,12 +100,13 @@ func TestConsoleLogin(t *testing.T) {
 		keys     string // what is typed first, or all of it if the login fails
 		says     string
 	}{
-		"nobody logged in":   {func(*ConsoleFace) {}, "s3cret", "\radmin\r\ns3cret\r\nenable\r\n", ""},
+		"nobody logged in":   {func(*ConsoleFace) {}, "s3cret", "\radmin\rs3cret\renable\r\n", ""},
+		"LF is Enter too":    {func(f *ConsoleFace) { f.LFIsEnter = true }, "s3cret", "\radmin\rs3cret\renable\r\n", ""},
 		"already logged in":  {func(f *ConsoleFace) { f.LoggedIn = true }, "s3cret", "\r\renable\r\n", ""},
 		"configuration mode": {func(f *ConsoleFace) { f.LoggedIn, f.Before = true, []string{"configure terminal"} }, "s3cret", "\r\renable\r\n", ""},
 		"a question":         {func(f *ConsoleFace) { f.Screen = "\r\nErase everything? (y/n) " }, "s3cret", "\r", "Erase everything? (y/n)"},
 		"booting":            {func(f *ConsoleFace) { f.Screen = "\r\nLoading" }, "s3cret", "\r", "Loading"},
-		"wrong password":     {func(*ConsoleFace) {}, wrong, "\radmin\r\n" + wrong + "\r\n", "nothing received"},
+		"wrong password":     {func(*ConsoleFace) {}, wrong, "\radmin\r" + wrong + "\r", "nothing received"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

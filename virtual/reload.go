@@ -45,6 +45,8 @@ type ReloadSim struct {
 	Question string
 	// AfterYes is what follows that "y".
 	AfterYes ReloadEnd
+	// Notice is printed after that "y", before AfterYes.
+	Notice string
 	// Pause is the time before each character of the dialogue.
 	Pause time.Duration
 }
@@ -99,8 +101,16 @@ func cliReload(ctx context.Context, write func(string) bool, in *cliInput, face 
 		question = sim.Question
 	}
 	key, err := ask(question)
-	if err != nil || key != "y" || sim.AfterYes == ReloadPrompts {
+	if err != nil || key != "y" {
 		return false, err
+	}
+	if sim.Notice != "" {
+		if err := say(sim.Notice); err != nil {
+			return false, err
+		}
+	}
+	if sim.AfterYes == ReloadPrompts {
+		return false, nil
 	}
 	face.state.LockState()
 	face.state.Reboots++
@@ -131,6 +141,8 @@ type ConsoleFace struct {
 	LoggedIn bool
 	// Before are commands that were run before that, such as "configure terminal".
 	Before []string
+	// LFIsEnter makes an LF after a CR a second Enter.
+	LFIsEnter bool
 }
 
 // NewConsoleFace returns a console with nobody logged in.
@@ -141,7 +153,7 @@ func NewConsoleFace(state *State, spec *fastpath.CliModelSpec, username, passwor
 // Serve answers what comes over line until reading or writing it fails, or the
 // switch has been rebooted. Its error is that of the first login or of Before.
 func (f *ConsoleFace) Serve(ctx context.Context, line io.ReadWriter) error {
-	in := &cliInput{r: bufio.NewReader(line)}
+	in := &cliInput{r: bufio.NewReader(line), lfIsEnter: f.LFIsEnter}
 	write := func(text string) bool {
 		_, err := io.WriteString(line, text)
 		return err == nil

@@ -149,6 +149,8 @@ func cliServe(ctx context.Context, w io.Writer, in *cliInput, face *CliFace, mod
 type cliInput struct {
 	r      *bufio.Reader
 	skipLF bool // the last line ended with CR, so an LF now belongs to it
+
+	lfIsEnter bool // it never does
 }
 
 func (in *cliInput) key() (byte, error) {
@@ -168,7 +170,7 @@ func (in *cliInput) line() (string, error) {
 			return string(line), err
 		}
 		if b == '\r' || b == '\n' {
-			in.skipLF = b == '\r'
+			in.skipLF = b == '\r' && !in.lfIsEnter
 			return string(line), nil
 		}
 		line = append(line, b)

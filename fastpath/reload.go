@@ -85,9 +85,16 @@ func quoteEnd(text string) string {
 // [NewSerialTransport] there is none, and what a switch prints there when it
 // reboots was never captured, so there the outcome is always unknown at best.
 //
+// Once "y" was sent, nothing the switch prints shows that it did not reboot: boot
+// text can look like a prompt. A hang-up counts as a reboot if "y" was sent before
+// it was noticed, so a connection lost at that very moment does too.
+//
 // ctx is checked before the command and before each answer. A question that is
 // left without an answer is still open at the switch until the session closes; on
-// a serial console, until somebody answers it there.
+// a serial console, until somebody answers it there. The gsm7252ps soon gives up
+// waiting for the answer to "write memory". If it does so here as well, which
+// nobody has tried, it prompts again before the answer, or takes the answer for a
+// command. Neither reboots it.
 func (d *ShellDriver) RunReload(ctx context.Context, command string) error {
 	const notRebooted = "the switch was not rebooted"
 	if err := d.begin(ctx, command); err != nil {
@@ -103,10 +110,20 @@ func (d *ShellDriver) RunReload(ctx context.Context, command string) error {
 		return fmt.Errorf("%w: %q was sent, outcome unknown, so the switch may be rebooting: %w; it said %s", ErrCliTransport, command, why, quoteEnd(transcript))
 	}
 	unanswered := func(question string) error {
-		return errCliCommand("%s: %q was stopped, because the switch asked %q, which this library does not know, or was asked again, and did not answer", notRebooted, command, question)
+		if confirmed {
+			return unknown(fmt.Errorf("after the reboot was confirmed the switch asked %q, which was left without an answer", question))
+		}
+		why := "which this library does not know"
+		if declined && saveQuestionRE.MatchString(question) {
+			why = "which was already answered once"
+		}
+		return errCliCommand("%s: %q was stopped at the question %q, %s; it was left without an answer", notRebooted, command, question, why)
 	}
 	answer := func(question, key string) error {
 		if err := ctx.Err(); err != nil {
+			if confirmed {
+				return unknown(fmt.Errorf("cancelled before %q was answered: %w", question, err))
+			}
 			return fmt.Errorf("%s: %q was cancelled before %q was answered: %w", notRebooted, command, question, err)
 		}
 		if _, err := d.transport.Write([]byte(key)); err != nil {
@@ -138,6 +155,9 @@ func (d *ShellDriver) RunReload(ctx context.Context, command string) error {
 		transcript += received
 		text += received
 		if promptRE.MatchString(text) {
+			if confirmed {
+				return unknown(errors.New("a prompt, or text like one, came after the reboot was confirmed"))
+			}
 			d.waiting = false
 			return errCliCommand("%s: it answered %q with %s and a new prompt", notRebooted, command, quoteEnd(strings.TrimSpace(cleanOutput(transcript, command))))
 		}

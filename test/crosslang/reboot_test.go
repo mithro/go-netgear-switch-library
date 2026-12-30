@@ -30,20 +30,22 @@ type rebootCase struct {
 	sim     virtual.ReloadSim // Python's fake has only the zero one
 	unsaved bool
 	want    string
+	python  string // what Python's library says, where it differs
 	reboots int
 	timeout time.Duration
 }
 
 var rebootCases = []rebootCase{
-	{"saved", virtual.ReloadSim{}, false, rebooted, 1, 20 * time.Second},
-	{"unsaved", virtual.ReloadSim{}, true, rebooted, 1, 20 * time.Second},
-	{"slow", virtual.ReloadSim{Pause: time.Millisecond}, true, rebooted, 1, 20 * time.Second},
-	{"other known question", virtual.ReloadSim{Question: "Are you sure you would like to reset the system? (y/n) "}, false, rebooted, 1, 20 * time.Second},
-	{"refused", virtual.ReloadSim{Refusal: "% Invalid input"}, false, notRebooted, 0, 20 * time.Second},
-	{"unknown question", virtual.ReloadSim{Question: "Reset to factory settings? (y/n) "}, true, notRebooted, 0, 20 * time.Second},
-	{"open question", virtual.ReloadSim{Question: "Reset to factory settings?"}, false, notRebooted, 0, 3 * time.Second},
-	{"stays up", virtual.ReloadSim{AfterYes: virtual.ReloadPrompts}, false, notRebooted, 0, 20 * time.Second},
-	{"no hang-up", virtual.ReloadSim{AfterYes: virtual.ReloadSilent}, false, unknown, 1, 3 * time.Second},
+	{"saved", virtual.ReloadSim{}, false, rebooted, "", 1, 20 * time.Second},
+	{"unsaved", virtual.ReloadSim{}, true, rebooted, "", 1, 20 * time.Second},
+	{"slow", virtual.ReloadSim{Pause: time.Millisecond}, true, rebooted, "", 1, 20 * time.Second},
+	{"other known question", virtual.ReloadSim{Question: "Are you sure you would like to reset the system? (y/n) "}, false, rebooted, "", 1, 20 * time.Second},
+	{"refused", virtual.ReloadSim{Refusal: "% Invalid input"}, false, notRebooted, "", 0, 20 * time.Second},
+	{"unknown question", virtual.ReloadSim{Question: "Reset to factory settings? (y/n) "}, true, notRebooted, "", 0, 20 * time.Second},
+	{"open question", virtual.ReloadSim{Question: "Reset to factory settings?"}, false, notRebooted, "", 0, 3 * time.Second},
+	{"stays up", virtual.ReloadSim{AfterYes: virtual.ReloadPrompts}, false, unknown, notRebooted, 0, 20 * time.Second},
+	{"boot text like a prompt", virtual.ReloadSim{Notice: "(Unit 1 - Waiting to select management unit)>"}, false, unknown, notRebooted, 1, 20 * time.Second},
+	{"no hang-up", virtual.ReloadSim{AfterYes: virtual.ReloadSilent}, false, unknown, "", 1, 3 * time.Second},
 }
 
 func TestRebootsOverTheCommandLine(t *testing.T) {
@@ -73,9 +75,13 @@ func TestRebootsOverTheCommandLine(t *testing.T) {
 					got, text := reboot(t, w, f, lib, c.timeout)
 					f.goState.LockState()
 					defer f.goState.UnlockState()
-					if got != c.want || f.goState.Reboots != c.reboots || f.goState.ScpCertDeploy != nil || f.goState.Unsaved() != c.unsaved {
+					want := c.want
+					if lib == "Python" && c.python != "" {
+						want = c.python
+					}
+					if got != want || f.goState.Reboots != c.reboots || f.goState.ScpCertDeploy != nil || f.goState.Unsaved() != c.unsaved {
 						t.Errorf("%s (%s) with %d reboots, unsaved %v; want %s with %d, unsaved %v",
-							got, text, f.goState.Reboots, f.goState.Unsaved(), c.want, c.reboots, c.unsaved)
+							got, text, f.goState.Reboots, f.goState.Unsaved(), want, c.reboots, c.unsaved)
 					}
 				})
 				if c.sim != (virtual.ReloadSim{}) {
@@ -139,7 +145,6 @@ func rebootWithPython(t *testing.T, w *worker, f *fake, timeout time.Duration) o
 		"model": f.model.Key, "host": f.host, "backend": f.backend, "community": fakeCommunity,
 		"password": fakePassword, "op": "reboot", "cli_timeout": timeout.Seconds(),
 	}, &reply)
-	w.must(t, "hangup", map[string]any{"host": f.host}, nil)
 	return outcome{class: reply.Class, text: reply.Text}
 }
 
@@ -169,9 +174,9 @@ func rebootWithGo(t *testing.T, f *fake, timeout time.Duration) (result, text st
 	switch err := writer.Reboot(context.Background(), true); {
 	case err == nil:
 		return rebooted, ""
-	case errors.Is(err, fastpath.ErrCliCommandRejected):
+	case errors.Is(err, fastpath.ErrCliCommandRejected), errors.Is(err, fastpath.ErrNotSent):
 		return notRebooted, err.Error()
-	case errors.Is(err, fastpath.ErrCliTransport) && !errors.Is(err, fastpath.ErrNotSent):
+	case errors.Is(err, fastpath.ErrCliTransport):
 		return unknown, err.Error()
 	default:
 		return "neither", err.Error()

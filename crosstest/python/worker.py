@@ -244,7 +244,10 @@ def build_switch(req: dict[str, Any], cleanup: list[Any]) -> SyncSwitch:
 
 def run_op(sw: SyncSwitch, req: dict[str, Any], op: str, args: dict[str, Any]) -> Any:
     if op == "reboot":  # the facade has none, only its writers do
-        return sw._writer_for(Backend(req["backend"])).reboot(force=True)
+        try:
+            return sw._writer_for(Backend(req["backend"])).reboot(force=True)
+        finally:
+            hangup(req)
     return getattr(sw, op)(**args)
 
 

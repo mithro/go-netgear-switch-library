@@ -1284,15 +1284,17 @@ func formatStrPtr(p *string) string {
 //
 // It first runs a harmless "show" command, so that a session that had already
 // ended is not taken for a reboot, and then sends the reload command once. It
-// returns nil only if the switch asked whether to reboot, was told yes, and then
-// closed the connection. That shows that the switch went down, not that it came
-// back, and Reboot does not wait for it.
+// returns nil only if the switch asked whether to reboot, yes was sent, and the
+// connection then turned out to be closed by the switch. That suggests that the
+// switch went down, not that it came back, and Reboot does not wait for it. A
+// connection that the switch closed just before the yes looks the same.
 //
 // If the error wraps [ErrCliCommandRejected], the switch has not rebooted: it
 // refused, or asked a question that this package does not know, which is left
-// without an answer. If the error wraps [ErrCliTransport] and not [ErrNotSent],
-// and does not say that the switch was not rebooted, the outcome is not known and
-// the switch may be rebooting. Over a serial console that is the best there is,
+// without an answer. Nor has it if the error wraps [ErrNotSent], or only the
+// error of ctx. If the error wraps [ErrCliTransport] and not [ErrNotSent], the
+// outcome is not known and the switch may be rebooting. After the yes that is
+// always so, whatever the switch prints. Over a serial console that is the best there is,
 // see [NewSerialTransport]. Close the session afterwards.
 //
 // The question of an M4300 was reported by one of its users, and the others are
@@ -1302,6 +1304,9 @@ func (w *Writer) Reboot(ctx context.Context, force bool) error {
 		return fmt.Errorf("reboot is disruptive; pass force=true: %w", model.ErrProtectedPort)
 	}
 	if _, err := w.session.Run(ctx, w.spec.VersionCmd); err != nil {
+		if errors.Is(err, ErrCliTransport) && !errors.Is(err, ErrNotSent) {
+			err = fmt.Errorf("%w: %w", ErrNotSent, err) // reload was not
+		}
 		return fmt.Errorf("the switch was not rebooted: %w", err)
 	}
 	return w.session.RunReload(ctx, w.spec.ReloadCmd)

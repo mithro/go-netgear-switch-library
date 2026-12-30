@@ -65,6 +65,7 @@ import (
 	"io"
 	"net"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -118,6 +119,8 @@ type sshTransport struct {
 	stdout      io.Reader
 	readTimeout time.Duration
 	closed      atomic.Bool
+	ended       chan struct{} // closed once the connection has ended
+	endErr      error         // why; read it after ended
 }
 
 // NewSSHTransport connects to a switch over SSH, logs in with a password and
@@ -248,14 +251,20 @@ func newSSHShellTransport(client *ssh.Client, conn *watchedConn, readTimeout tim
 		_ = session.Close()
 		return nil, err
 	}
-	return &sshTransport{
+	t := &sshTransport{
 		conn:        conn,
 		client:      client,
 		session:     session,
 		stdin:       stdin,
 		stdout:      stdout,
 		readTimeout: readTimeout,
-	}, nil
+		ended:       make(chan struct{}),
+	}
+	go func() {
+		t.endErr = client.Wait()
+		close(t.ended)
+	}()
+	return t, nil
 }
 
 // Read implements Transport by reading from the shell channel's stdout, first
@@ -275,10 +284,11 @@ func newSSHShellTransport(client *ssh.Client, conn *watchedConn, readTimeout tim
 //
 // A Read that completes before the deadline returns normally, and
 // SetReadDeadline is re-armed fresh (relative to "now") at the start of every
-// call, so steady traffic never trips it. The deadline is not cleared when Read
-// returns, however: if no further Read follows within readTimeout, it fires in
-// the idle dispatch loop and the connection is lost. io.EOF is returned only if
-// the switch closed the shell or the connection, or after Close.
+// call, so steady traffic never trips it. It is cleared when Read returns, so an
+// idle session is not lost. io.EOF is returned only if the switch closed the shell
+// or the connection, or after Close. A connection that this side gave up because
+// of a protocol error, such as a bad MAC, ends the channel in the same way, so
+// Read asks the connection why it ended.
 func (t *sshTransport) Read(p []byte) (int, error) {
 	if t.readTimeout > 0 {
 		_ = t.conn.SetReadDeadline(time.Now().Add(t.readTimeout))
@@ -289,8 +299,27 @@ func (t *sshTransport) Read(p []byte) (int, error) {
 		if cause := t.conn.lost(); cause != nil {
 			return n, cause
 		}
+		select {
+		case <-t.ended:
+			if !closedByPeer(t.endErr) {
+				return n, fmt.Errorf("the SSH connection failed: %w", t.endErr)
+			}
+		case <-time.After(sshEndWait): // only the shell was closed
+		}
 	}
 	return n, err
+}
+
+// sshEndWait is how long Read waits for the reason after the shell has ended. A
+// failed connection gives it at once; if only the shell closed, there is none.
+const sshEndWait = 500 * time.Millisecond
+
+// closedByPeer reports whether err, from ssh.Client.Wait, means that the switch
+// ended the connection. x/crypto/ssh does not export its type for a disconnect
+// message, so that one is known by its text.
+func closedByPeer(err error) bool {
+	return err == nil || errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) ||
+		strings.HasPrefix(err.Error(), "ssh: disconnect, reason")
 }
 
 // watchedConn keeps the error that ended reading from a connection, unless it

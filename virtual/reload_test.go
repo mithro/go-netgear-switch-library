@@ -77,7 +77,14 @@ var reloadCases = map[string]reloadCase{
 	"unknown question": {
 		sim: ReloadSim{Question: "Reset to factory settings? (y/n) "}, kind: fastpath.ErrCliCommandRejected, says: "Reset to factory settings? (y/n)",
 	},
-	"stays up": {sim: ReloadSim{AfterYes: ReloadPrompts}, kind: fastpath.ErrCliCommandRejected, says: "a new prompt"},
+	// Boot text may look like a prompt, so after the "y" a prompt proves nothing.
+	"stays up": {sim: ReloadSim{AfterYes: ReloadPrompts}, kind: fastpath.ErrCliTransport, says: "outcome unknown, so the switch may be rebooting"},
+	"boot text like a prompt": {
+		sim: ReloadSim{Notice: "(Unit 1 - Waiting to select management unit)>", AfterYes: ReloadSilent}, kind: fastpath.ErrCliTransport, says: "Waiting to select", reboots: 1,
+	},
+	"another question after it": {
+		sim: ReloadSim{Notice: "Erase the logs? (y/n) ", AfterYes: ReloadSilent}, kind: fastpath.ErrCliTransport, says: "Erase the logs? (y/n)", reboots: 1,
+	},
 	"no hang-up": {
 		sim: ReloadSim{AfterYes: ReloadSilent}, kind: fastpath.ErrCliTransport, says: "outcome unknown, so the switch may be rebooting", reboots: 1, silent: true,
 	},

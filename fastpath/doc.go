@@ -173,11 +173,12 @@
 //
 // # Rebooting
 //
-// [Writer.Reboot] succeeds only if the switch asked whether to reboot, was told
-// yes and then closed the connection. It answers no if the switch offers to save
+// [Writer.Reboot] succeeds only if the switch asked whether to reboot, yes was
+// sent and the switch closed the connection. It answers no if the switch offers to save
 // unsaved changes, and nothing to a question it does not know. An error wrapping
 // [ErrCliCommandRejected] means that the switch did not reboot; one wrapping
-// [ErrCliTransport] but not [ErrNotSent], that it may be rebooting. Over a serial
+// [ErrCliTransport] but not [ErrNotSent], that it may be rebooting. Once yes was
+// sent, that is so whatever the switch says next. Over a serial
 // console no connection closes, so there a reboot always ends in such an error.
 //
 // None of this was run on a real switch. The question of the M4300s, "Are you sure

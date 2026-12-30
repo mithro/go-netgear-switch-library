@@ -120,8 +120,8 @@ func TestSerialLoginTypesOnlyWhatIsAskedFor(t *testing.T) {
 		typed    string
 		says     string // in the error, or "" for none
 	}{
-		"login":                {"\r\n\r\nUser:", "admin\r\nPassword:", "\radmin\r\ns3cret\r\n", ""},
-		"another wording":      {"\r\nUser Name : ", "admin\r\npassword: ", "\radmin\r\ns3cret\r\n", ""},
+		"login":                {"\r\n\r\nUser:", "admin\r\nPassword:", "\radmin\rs3cret\r", ""},
+		"another wording":      {"\r\nUser Name : ", "admin\r\npassword: ", "\radmin\rs3cret\r", ""},
 		"logged in":            {"\r\n(SW) #", "", "\r\r", ""},
 		"logged in, no enable": {"\r\n(SW) >", "", "\r\r", ""},
 		"configuration mode":   {"\r\n(SW) (Config)#", "", "\r\r", ""},
@@ -131,7 +131,8 @@ func TestSerialLoginTypesOnlyWhatIsAskedFor(t *testing.T) {
 		"boot":                 {"\r\nPress a key to stop the boot", "", "\r", "Press a key"},
 		"silence":              {"", "", "\r", `shows ""`},
 		"mail":                 {"\r\nUser: root logged in", "", "\r", "root logged in"},
-		"no password asked":    {"\r\nUser:", "admin\r\n(SW) >", "\radmin\r\n", "no login or command prompt"},
+		"no password asked":    {"\r\nUser:", "admin\r\n(SW) >", "\radmin\r", "no login or command prompt"},
+		"new password":         {"\r\nUser:", "admin\r\nEnter new password:", "\radmin\r", "Enter new password:"},
 		"password prompt":      {"\r\nPassword:", "", "\r", "Password:"},
 		"password on screen":   {"\r\ns3cret\r\nlogin failed", "", "\r", "***"},
 	} {
