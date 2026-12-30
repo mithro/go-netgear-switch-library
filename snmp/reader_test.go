@@ -97,6 +97,12 @@ func fullReaderTables(t *testing.T) map[string][]Row {
 		IfHCOutUcast:            intRows(IfHCOutUcast, map[int]int64{1: 20}),
 		IfInErrors:              intRows(IfInErrors, map[int]int64{1: 0}),
 		IfOutErrors:             intRows(IfOutErrors, map[int]int64{1: 0}),
+		IfHCInMulticast:         intRows(IfHCInMulticast, map[int]int64{1: 3}),
+		IfHCInBroadcast:         intRows(IfHCInBroadcast, map[int]int64{1: 4}),
+		IfHCOutMulticast:        intRows(IfHCOutMulticast, map[int]int64{1: 5}),
+		IfHCOutBroadcast:        intRows(IfHCOutBroadcast, map[int]int64{1: 6}),
+		IfInDiscards:            intRows(IfInDiscards, map[int]int64{1: 7}),
+		IfOutDiscards:           intRows(IfOutDiscards, map[int]int64{1: 8}),
 		Dot1qVlanStaticName:     {NewStrRow(Dot1qVlanStaticName+".5", "net")},
 		Dot1qVlanStaticEgress:   {NewBytesRow(Dot1qVlanStaticEgress+".5", []byte{0b11000000})},
 		Dot1qVlanStaticUntagged: {NewBytesRow(Dot1qVlanStaticUntagged+".5", []byte{0b01000000})},
@@ -225,7 +231,7 @@ func TestGetPortsPopulatesFullDuplexAndFlowControlWhenEtherLikeServed(t *testing
 
 // --- GetStats --------------------------------------------------------------
 
-func TestGetStatsWalksSevenOIDsInOrderAndJoinsFields(t *testing.T) {
+func TestGetStatsWalksThirteenOIDsInOrderAndJoinsFields(t *testing.T) {
 	fc := newFakeReaderClient(fullReaderTables(t))
 	r, err := NewReader(fc, mustModel(t, "gsm7252ps"))
 	if err != nil {
@@ -235,7 +241,8 @@ func TestGetStatsWalksSevenOIDsInOrderAndJoinsFields(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetStats: %v", err)
 	}
-	want := []string{IfHCInOctets, IfHCOutOctets, IfHCInUcast, IfHCOutUcast, IfInErrors, IfOutErrors, IfType}
+	want := []string{IfHCInOctets, IfHCOutOctets, IfHCInUcast, IfHCOutUcast, IfInErrors, IfOutErrors, IfType,
+		IfHCInMulticast, IfHCInBroadcast, IfHCOutMulticast, IfHCOutBroadcast, IfInDiscards, IfOutDiscards}
 	if diff := cmp.Diff(want, fc.walked); diff != "" {
 		t.Errorf("walked OIDs mismatch (-want +got):\n%s", diff)
 	}
@@ -244,7 +251,9 @@ func TestGetStatsWalksSevenOIDsInOrderAndJoinsFields(t *testing.T) {
 	}
 	s := stats[0]
 	if s.Port != 1 || s.RxBytes == nil || *s.RxBytes != 100 || s.TxBytes == nil || *s.TxBytes != 200 ||
-		s.RxPackets == nil || *s.RxPackets != 10 || s.TxPackets == nil || *s.TxPackets != 20 ||
+		s.RxPackets == nil || *s.RxPackets != 17 || s.TxPackets == nil || *s.TxPackets != 31 ||
+		*s.RxUnicast != 10 || *s.RxMulticast != 3 || *s.RxBroadcast != 4 || *s.TxUnicast != 20 || *s.TxMulticast != 5 || *s.TxBroadcast != 6 ||
+		*s.RxDiscards != 7 || *s.TxDiscards != 8 ||
 		s.RxErrors == nil || *s.RxErrors != 0 || s.TxErrors == nil || *s.TxErrors != 0 {
 		t.Errorf("stats[0] = %+v, mismatched expected counters", s)
 	}

@@ -21,8 +21,8 @@ const poeMaxRepetitions = 10
 // code was seen on each family (2026-12-30), and the web page of the same switch
 // calls it Low. The other FASTPATH codes are from the PoE MIB in Netgear's archive
 // for the M4300, which has four levels where RFC 3621 and Netgear's older copies have
-// three; see POE-2 in docs/hardware-findings.md. Which list the gs728tpp follows is not known, so its other codes stay
-// numbers.
+// three; see POE-2 in docs/hardware-findings.md. Which list the gs728tpp follows is
+// not known, so its other codes stay numbers.
 var (
 	fastpathPoEPriority = map[int64]model.PoEPriority{
 		1: model.PoEPriorityCritical, 2: model.PoEPriorityHigh, 3: model.PoEPriorityMedium, 4: model.PoEPriorityLow,
@@ -219,8 +219,8 @@ func poePriorityCodes(m *model.SwitchModel) map[int64]model.PoEPriority {
 //
 // This was never tried on a real switch. The codes are from Netgear's MIB for the
 // M4300, and only the one for low has been seen on a switch. If the switch does not
-// answer, the client sends the request once more, and the error says that it is not
-// known whether the priority was changed. That the change does not interrupt
+// answer, the client may send the request again, see [GoSNMPClient.SetMany], and the
+// error says that it is not known whether the priority was changed. That the change does not interrupt
 // the power of the port is not known either.
 func (w *Writer) SetPoEConfig(ctx context.Context, port int, c model.PoEConfig, force bool) error {
 	if reason := PoEConfigRefusal(w.model); reason != "" {

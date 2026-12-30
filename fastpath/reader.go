@@ -182,8 +182,8 @@ func (r *Reader) portRows(ctx context.Context) ([]model.PortStatus, map[int]erro
 // on a large switch; prefer SNMP where available. The ports are those the
 // switch reports, not the model's nominal count.
 //
-// RxPackets and TxPackets count unicast packets only. A counter the switch does
-// not show is nil. If a command fails, the counters already read are discarded.
+// A counter the switch does not show is nil. That the S3300 shows the same ones as the
+// GSM7252PS and the M4300 is assumed. If a command fails, the counters already read are discarded.
 // The switch does not say which port its counters belong to, so an answer that
 // belongs to another port cannot be noticed.
 func (r *Reader) GetStats(ctx context.Context) ([]model.PortStats, error) {

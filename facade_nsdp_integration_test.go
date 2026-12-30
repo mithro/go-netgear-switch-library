@@ -120,7 +120,7 @@ func TestFacadeNSDPIntegration_GS110EMXEveryReadNonVacuousVsSeed(t *testing.T) {
 		}
 	}
 
-	// --- GetStats: byte counters + CRC-as-RxErrors, no packet counters ---
+	// --- GetStats: byte counters + CRC errors, no packet counters ---
 	stats, err := sw.GetStats(ctx)
 	if err != nil {
 		t.Fatalf("GetStats() error = %v", err)
@@ -132,6 +132,9 @@ func TestFacadeNSDPIntegration_GS110EMXEveryReadNonVacuousVsSeed(t *testing.T) {
 	for i := range stats {
 		if stats[i].RxPackets != nil || stats[i].TxPackets != nil {
 			t.Errorf("port %d has non-nil packet counters, want nil (NSDP has no packet counters)", stats[i].Port)
+		}
+		if stats[i].RxErrors != nil || stats[i].RxFCSErrors == nil {
+			t.Errorf("port %d RxErrors = %v, RxFCSErrors = %v, want only the second", stats[i].Port, stats[i].RxErrors, stats[i].RxFCSErrors)
 		}
 		if stats[i].TxErrors != nil {
 			t.Errorf("port %d TxErrors = %v, want nil (NSDP has no TX error counter)", stats[i].Port, *stats[i].TxErrors)

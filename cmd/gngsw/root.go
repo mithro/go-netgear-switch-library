@@ -107,6 +107,7 @@ func newRootCmd(cc *cmdContext) *cobra.Command {
 	pf.BoolVarP(&cc.flags.verbose, "verbose", "v", false, "print diagnostics on error")
 
 	root.AddCommand(newModelsCmd(cc))
+	root.AddCommand(newSupportCmd(cc))
 	for _, newCmd := range readCommands {
 		root.AddCommand(newCmd(cc))
 	}

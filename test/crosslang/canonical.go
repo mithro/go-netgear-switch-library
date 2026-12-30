@@ -83,6 +83,9 @@ func (f *fake) readOnlyByGo() []string { return readOnlyByGo[f.model.Key+"/"+str
 // fields. They go before the rows are sorted by their text. From Python's answer only
 // a null is taken, so a difference shows up once Python reads the field too.
 func (f *fake) canonicalWithoutOnlyGo(plain any, python bool) string {
+	if !python {
+		f.countAsPython(plain)
+	}
 	dropOnlyInGo(plain)
 	if rows, ok := plain.([]any); ok {
 		for _, row := range rows {
@@ -102,6 +105,9 @@ func (f *fake) canonicalWithoutOnlyGo(plain any, python bool) string {
 
 // withoutOnlyGo does the same with the JSON that a program printed.
 func (f *fake) withoutOnlyGo(text string, python bool) string {
+	if !python {
+		text = f.printCountersAsPython(text)
+	}
 	fields := f.readOnlyByGo()
 	if len(fields) == 0 || !strings.Contains(text, "link_up") {
 		return text

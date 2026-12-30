@@ -166,8 +166,8 @@ func TestParseInterfaceStatsGS110EMX(t *testing.T) {
 		}
 	}
 	for port, s := range by {
-		if s.RxErrors == nil || *s.RxErrors != 0 {
-			t.Errorf("port %d RxErrors = %v, want 0", port, s.RxErrors)
+		if s.RxFCSErrors == nil || *s.RxFCSErrors != 0 {
+			t.Errorf("port %d RxFCSErrors = %v, want 0", port, s.RxFCSErrors)
 		}
 		if s.TxErrors != nil {
 			t.Errorf("port %d TxErrors = %v, want nil", port, s.TxErrors)
