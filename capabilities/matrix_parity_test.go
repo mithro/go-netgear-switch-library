@@ -60,15 +60,23 @@ func loadPythonMatrixFixture(t *testing.T) []pythonMatrixRow {
 type matrixKey struct{ modelKey, backend, operation string }
 
 // deliberateDifferences are the verdicts where Go differs from Python on
-// purpose, with Go's value. Python says "supported" for each, but its write
-// cannot be verified; see "SNMP and NSDP writes" in
-// docs/cross-language-divergences.md.
+// purpose, with Go's value. Python says "supported" for each; the evidence that
+// it is wrong is with each group, and in docs/cross-language-divergences.md.
 var deliberateDifferences = map[matrixKey]Support{
+	// Python's write cannot be verified: "SNMP and NSDP writes" there.
 	{"m4300-16x", "snmp", "set_mgmt_ip"}: SupportUnsupported,
 	{"gsm7252ps", "snmp", "set_mgmt_ip"}: SupportUnsupported,
 	{"gsm7228ps", "snmp", "set_mgmt_ip"}: SupportUnsupported,
 	{"m7300", "snmp", "set_mgmt_ip"}:     SupportUnverified,
 	{"xs748t", "snmp", "set_mgmt_ip"}:    SupportUnverified,
+
+	// Python's writer (http_write.py:972) scrapes a CSRF hash that
+	// *_portPvidConfiguration.html in webui/testdata/http does not carry, so it
+	// always fails: "HTTP writes" there, and webui.PVIDWriteRefusal.
+	{"gsm7228ps", "http", "set_pvid"}: SupportUnsupported,
+	{"gsm7252ps", "http", "set_pvid"}: SupportUnsupported,
+	{"m4300-16x", "http", "set_pvid"}: SupportUnsupported,
+	{"m4300-24x", "http", "set_pvid"}: SupportUnsupported,
 }
 
 func TestGoMatrixMatchesPinnedPythonMatrix(t *testing.T) {

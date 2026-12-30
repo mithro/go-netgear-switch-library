@@ -1695,48 +1695,6 @@ func TestHTTPFaceGS728TPPWriterSetPVIDRoundTrips(t *testing.T) {
 	}
 }
 
-// TestHTTPFaceGSM7252PSWriterSetPVIDRefusesNonexistentVlan exercises
-// webui.Writer.requireVlanExists' isFastpathDialect branch (writer.go)
-// end-to-end -- GAP-1 fix parity with Python commit 98fb935 -- which no
-// other test drove: SetPVID against a managed FASTPATH model must refuse a
-// PVID pointing at a VLAN the switch does not have, before any write.
-func TestHTTPFaceGSM7252PSWriterSetPVIDRefusesNonexistentVlan(t *testing.T) {
-	st := SeedGSM7252PS()
-	m, err := model.GetModel("gsm7252ps")
-	if err != nil {
-		t.Fatalf("model.GetModel: %v", err)
-	}
-	spec, err := webui.HTTPSpec(m)
-	if err != nil {
-		t.Fatalf("webui.HTTPSpec: %v", err)
-	}
-	wantUnchanged := st.Pvids[1]
-	const nonexistentVlan = 4007 // not among gsm7252ps's seeded VLANs
-	addr, _ := startHTTPFace(t, st, spec, "password")
-	client := webui.NewHTTPClient(addr, "password", spec)
-	writer, err := webui.NewWriter(client, m)
-	if err != nil {
-		t.Fatalf("webui.NewWriter: %v", err)
-	}
-
-	err = writer.SetPVID(context.Background(), 1, nonexistentVlan, false)
-	if err == nil {
-		t.Fatal("SetPVID() against gsm7252ps with a nonexistent VLAN error = nil, want a refusal")
-	}
-	if !errors.Is(err, model.ErrHTTPUnexpectedPage) {
-		t.Errorf("SetPVID() error = %v, want errors.Is(..., model.ErrHTTPUnexpectedPage)", err)
-	}
-	if !strings.Contains(err.Error(), "4007") {
-		t.Errorf("SetPVID() error = %q, want it to mention the nonexistent VLAN 4007", err.Error())
-	}
-	st.LockState()
-	gotPvid := st.Pvids[1]
-	st.UnlockState()
-	if gotPvid != wantUnchanged {
-		t.Errorf("state.Pvids[1] after a refused SetPVID = %d, want unchanged %d", gotPvid, wantUnchanged)
-	}
-}
-
 // -- Wired dialect (GS105PE) end-to-end (Task 9) --------------------------
 //
 // Mirrors the Python pinned reference's test_http_and_nsdp_reads_agree

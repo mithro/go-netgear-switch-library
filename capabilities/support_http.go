@@ -104,6 +104,11 @@ func httpSupport(m *model.SwitchModel, spec *webui.HTTPModelSpec, op Operation) 
 			"model %q web UI carries no CSRF 'hash' token, which the HTTP %s writer requires",
 			m.Key, op.Name)
 	}
+	if op.Name == "set_pvid" {
+		if reason := webui.PVIDWriteRefusal(spec); reason != "" {
+			return SupportUnsupported, reason
+		}
+	}
 	path := httpPathFor(spec, op)
 	if path == "" {
 		return SupportUnsupported, fmt.Sprintf("model %q web UI has no page for %s (%s)", m.Key, op.Name, op.Summary)

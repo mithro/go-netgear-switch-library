@@ -44,25 +44,9 @@ package webui
 // CyclePoE/ClearPoEFault signature has no timeouts parameter (the design
 // decision above), so there is nowhere for a caller to thread one through.
 //
-// NOTE on set_pvid/create_vlan/delete_vlan verify parsers (source fidelity,
-// not a Go-side simplification): Python's set_pvid/create_vlan/delete_vlan
-// verify against parse.parse_pvids/parse.parse_vlan_ids -- the PLAIN
-// STANDARD-dialect parsers -- even when called against a FASTPATH/GS110EMX
-// model, NOT the dialect-aware _parse_pvids/_parse_vlan_ids dispatcher
-// http_read.py itself uses for reads. This Go port mirrors that exactly
-// (ParsePVIDs/ParseVLANIDs below, not the parsePVIDs/parseVlanIDs
-// dispatchers in reader.go) even though it means these three write ops are
-// only reliable on the models whose pvid_path/vlan_config_path already
-// render the STANDARD shape -- porting the Python behaviour honestly,
-// per this task's fidelity requirement, rather than silently "fixing" it.
-//
-// NOTE on set_vlan_membership's Plus-CGI "before" value (source fidelity):
-// Python's set_vlan_membership mutates `states[port] = mode` BEFORE using
-// `states.get(port)` as the WriteVerificationError's `before=` value, so
-// `before` is always literally `mode` itself on that path -- not the port's
-// prior membership. That looks like a bug, but it is what the pinned source
-// does, so this port preserves it verbatim (see the comment at the call
-// site below) rather than silently "fixing" it into a more useful value.
+// SetPVID/CreateVlan/DeleteVlan verify with ParsePVIDs/ParseVLANIDs, the
+// parsers of the Plus pages: only the Plus models reach those paths. The
+// GS110EMX and GS728TPP have their own, and the FASTPATH models are refused.
 
 import (
 	"context"
@@ -778,21 +762,8 @@ func (w *Writer) goaheadPoERearm(ctx context.Context, port int) error {
 // ""): refusing against a list this backend cannot read would be worse
 // than the risk it prevents.
 //
-// Deliberately reads the SAME single VlanConfigPath page Python's
-// _require_vlan_exists reads (one GET, none of GetVLANs' extra per-VLAN
-// membership fetches on FASTPATH/GS105PE), but dispatches it with the SAME
-// per-dialect parsers GetVLANs itself uses (isGoAheadDialect/
-// isFastpathDialect/parseVlanIDs) rather than Python's plain two-way branch
-// (XML-API vs. parse_vlan_ids for everything else). Python's version
-// hands a FASTPATH model's vlanStatus.html, or GS110EMX's Cf8021q.html, to
-// parse_vlan_ids -- which expects 8021qCf.cgi's "vlanckN" checkboxes and
-// finds none there, so EVERY set_pvid call on those dialects would fail
-// with a confusing page-format error instead of the intended "VLAN does
-// not exist" refusal (or the intended success). That is a latent bug in
-// the pinned Python this port should not reproduce: the dispatch below
-// reads each dialect's page with the SAME parser GetVLANs already uses for
-// it, so a real target VLAN is still recognised as existing everywhere
-// GetVLANs itself can see it.
+// The page is read with the same per-dialect parser GetVLANs uses. The FASTPATH
+// models have no case here: they never reach it (see PVIDWriteRefusal).
 func (w *Writer) requireVlanExists(ctx context.Context, vlan int) error {
 	if w.spec.VlanConfigPath == "" {
 		return nil
@@ -811,14 +782,6 @@ func (w *Writer) requireVlanExists(ctx context.Context, vlan int) error {
 		for id := range names {
 			known = append(known, id)
 		}
-	case isFastpathDialect(w.spec):
-		vlans, err := parseVlans(w.spec, page)
-		if err != nil {
-			return err
-		}
-		for _, v := range vlans {
-			known = append(known, v.VlanID)
-		}
 	default:
 		known, err = parseVlanIDs(w.spec, page)
 		if err != nil {
@@ -834,18 +797,43 @@ func (w *Writer) requireVlanExists(ctx context.Context, vlan int) error {
 	return errUnexpectedPage("VLAN %d does not exist (known: %v)", vlan, known)
 }
 
-// SetPVID sets port's PVID, mirroring Python HttpWriter.set_pvid
-// (http_write.py:651-664, updated by commit 98fb935, plus the GoAhead
-// branch added by pin b26eb1f / commit f8a890f). See this file's package
-// doc comment for why the non-GoAhead path always uses the STANDARD-dialect
-// ParsePVIDs verify, even on a FASTPATH/GS110EMX model -- a faithful port
-// of a Python source quirk, not a Go-side choice. requireVlanExists above
-// is NOT that quirk: it is the new GAP-1 precondition, dispatched
-// correctly for every dialect (see its own doc comment for why it differs
-// from Python's literal two-way branch), and runs BEFORE the GoAhead branch
-// too -- Python calls _require_vlan_exists unconditionally, ahead of its
-// own _is_xml_api_dialect check.
+// pvidWriteMissing is what is still needed before SetPVID can be written for
+// each FASTPATH model. The port PVID page has an Apply button, so this is a
+// missing implementation, not a limit of the switch. The page is the XUI grid
+// SetPortEnabled drives, but the captures do not settle what Apply sends:
+//
+//   - The gsm7252ps and gsm7228ps keep the page's metadata, including which
+//     cells Apply leaves out, in a script nobody has captured. A cell that
+//     should have been left out made the gsm7252ps refuse PoE writes.
+//   - The gsm7228ps and M4300 rows also carry VLAN Member, VLAN Tag and a hidden
+//     write-only VlanMemberTag. The M4300 page hands the first two to a script
+//     function, disableFieldDependingOnContent, that is not captured. Sending
+//     them back wrongly could change the port's VLANs, which reading the PVID
+//     back would not show.
+var pvidWriteMissing = map[string]string{
+	"gsm7252ps": "/scripts/_xe_portPvidConfiguration.js",
+	"gsm7228ps": "/scripts/_xe_portPvidConfiguration.js and /scripts/NetGearGlobalJS.js",
+	"m4300-24x": "/scripts/NetGearGlobalJS.js",
+	"m4300-16x": "its own /v1/portPvidConfiguration.html and /scripts/NetGearGlobalJS.js",
+}
+
+// PVIDWriteRefusal says why SetPVID is refused for spec's model, or "" if it is
+// not. The capability table reports the same text.
+func PVIDWriteRefusal(spec *HTTPModelSpec) string {
+	missing, ok := pvidWriteMissing[spec.ModelKey]
+	if !ok {
+		return ""
+	}
+	return fmt.Sprintf("model %q: HTTP set_pvid is not implemented. The switch's web UI offers it, but no capture establishes the request it sends; still needed: %s. Use SNMP or the CLI",
+		spec.ModelKey, missing)
+}
+
+// SetPVID sets port's PVID, mirroring Python HttpWriter.set_pvid, except that
+// the FASTPATH models are refused before anything is sent (PVIDWriteRefusal).
 func (w *Writer) SetPVID(ctx context.Context, port, vlan int, force bool) error {
+	if reason := PVIDWriteRefusal(w.spec); reason != "" {
+		return fmt.Errorf("%s: %w", reason, model.ErrUnsupportedCapability)
+	}
 	if err := w.guard(port, force); err != nil {
 		return err
 	}

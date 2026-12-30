@@ -371,26 +371,6 @@ func TestSetPVIDRefusesNonexistentVlanOnGoAheadDialect(t *testing.T) {
 	}
 }
 
-// TestSetPVIDRefusesNonexistentVlanOnFastpathDialect exercises
-// requireVlanExists' isFastpathDialect branch (writer.go) directly against
-// REAL captured gsm7252ps fixture data (webui/testdata/http/
-// gsm7252ps_vlanStatus.html) -- GAP-1 fix parity with Python commit
-// 98fb935. No other webui-package test drove this branch.
-func TestSetPVIDRefusesNonexistentVlanOnFastpathDialect(t *testing.T) {
-	w := mustNewWriter(t, newFakeSession(gsm7252psPages(t)), "gsm7252ps")
-	const nonexistentVlan = 999999
-	err := w.SetPVID(context.Background(), 1, nonexistentVlan, false)
-	if err == nil {
-		t.Fatal("SetPVID() with a nonexistent VLAN error = nil, want a refusal")
-	}
-	if !errors.Is(err, model.ErrHTTPUnexpectedPage) {
-		t.Errorf("SetPVID() error = %v, want errors.Is(..., model.ErrHTTPUnexpectedPage)", err)
-	}
-	if !strings.Contains(err.Error(), strconv.Itoa(nonexistentVlan)) {
-		t.Errorf("SetPVID() error = %q, want it to mention the nonexistent VLAN %d", err.Error(), nonexistentVlan)
-	}
-}
-
 // erroringVlanConfigSession wraps writerFakeSession to fail GetPage for one
 // specific path (the target's VlanConfigPath), for
 // TestSetPVIDPropagatesVlanConfigPageTransportError below: requireVlanExists'

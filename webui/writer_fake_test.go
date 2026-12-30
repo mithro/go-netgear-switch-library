@@ -176,3 +176,20 @@ func TestSetPoERefusesAPortWithoutPoE(t *testing.T) {
 		}
 	}
 }
+
+func TestSetPVIDIsRefusedOnTheFastpathModels(t *testing.T) {
+	for _, key := range []string{"m4300-24x", "m4300-16x", "gsm7252ps", "gsm7228ps"} {
+		sess := newXUIFakeSession(nil) // any request is an error
+		w := mustNewWriter(t, sess, key, webui.WithProtectedPorts(1))
+		err := w.SetPVID(context.Background(), 1, 1, false)
+		wantUnsupported(t, err, key)
+		if !strings.Contains(err.Error(), "still needed: ") {
+			t.Errorf("%s: %q does not say what is missing", key, err)
+		}
+	}
+	for _, key := range []string{"gs105pe", "gs110emx", "gs305ep", "gs728tpp"} {
+		if reason := webui.PVIDWriteRefusal(webui.HTTPSpecs[key]); reason != "" {
+			t.Errorf("%s: refused: %s", key, reason)
+		}
+	}
+}
