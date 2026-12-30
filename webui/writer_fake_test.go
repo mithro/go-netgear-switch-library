@@ -467,16 +467,15 @@ func TestWriteErrorsSayWhetherTheSwitchChanged(t *testing.T) {
 }
 
 // loginPage is what key's switch would show for a session that died. The gs305ep
-// is given the redirect of its sister GS308EP. What the gs105pe and the M4300 send
-// was never captured: the gs105pe is given a synthetic login page, and the M4300
-// the GSM7252PS's.
+// is given the redirect of its sister GS308EP. The gs105pe and the M4300 were never
+// captured, and are given the login pages of the GS305EP and the GSM7252PS.
 func loginPage(t *testing.T, key string) string {
 	t.Helper()
 	switch key {
 	case "gs305ep":
 		return readFixture(t, "py-netgear-plus/gs308ep_unauthenticated.html")
 	case "gs105pe":
-		return readFixture(t, "gs305ep_login.html")
+		return readFixture(t, "ntgrrc/gs305ep_login.html")
 	case "gs110emx":
 		return readFixture(t, "gs110emx_login.html")
 	case "gs728tpp":

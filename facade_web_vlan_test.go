@@ -229,3 +229,34 @@ func TestDeleteVlanReadsLittleOverTheWeb(t *testing.T) {
 func httpHostOf(vsw *virtual.VirtualSwitch) string {
 	return vsw.Host + ":" + strconv.Itoa(vsw.HTTPPort)
 }
+
+// That the switch lacks the VLAN says nothing against the page, so the error does not
+// say that the gs305ep's page is assumed.
+func TestMissingVLANIsNoHintAboutThePage(t *testing.T) {
+	ctx := context.Background()
+	m, err := model.GetModel("gs305ep")
+	if err != nil {
+		t.Fatal(err)
+	}
+	vsw, err := virtual.NewVirtualSwitch(m.Key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := vsw.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = vsw.Stop() })
+	sw, err := netgearswitch.New(m, httpHostOf(vsw), netgearswitch.WithHTTPPassword("password"), netgearswitch.WithBackend(model.BackendHTTP))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = sw.Close() })
+	for name, err := range map[string]error{
+		"set_pvid":    sw.SetPVID(ctx, 1, 99, netgearswitch.Write{}),
+		"delete_vlan": sw.DeleteVlan(ctx, 99, netgearswitch.Write{}),
+	} {
+		if !errors.Is(err, model.ErrHTTPUnexpectedPage) || !strings.Contains(err.Error(), "VLAN 99") || strings.Contains(err.Error(), "nsdp") {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}

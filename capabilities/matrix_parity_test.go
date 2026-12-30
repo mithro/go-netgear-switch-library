@@ -65,10 +65,18 @@ var deliberateDifferences = map[matrixKey]Support{
 // caveatsOnlyInGo are where Go says more of what an answer rests on. Python has
 // no caveat for them: "HTTP writes" there.
 var caveatsOnlyInGo = map[matrixKey]bool{
-	{"gs305ep", "http", "get_poe"}:         true,
-	{"gs305ep", "http", "set_poe"}:         true,
-	{"gs305ep", "http", "cycle_poe"}:       true,
-	{"gs305ep", "http", "clear_poe_fault"}: true,
+	{"gs305ep", "http", "get_ports"}:           true,
+	{"gs305ep", "http", "get_stats"}:           true,
+	{"gs305ep", "http", "get_pvids"}:           true,
+	{"gs305ep", "http", "get_vlans"}:           true,
+	{"gs305ep", "http", "get_poe"}:             true,
+	{"gs305ep", "http", "set_poe"}:             true,
+	{"gs305ep", "http", "cycle_poe"}:           true,
+	{"gs305ep", "http", "clear_poe_fault"}:     true,
+	{"gs305ep", "http", "set_pvid"}:            true,
+	{"gs305ep", "http", "set_vlan_membership"}: true,
+	{"gs305ep", "http", "create_vlan"}:         true,
+	{"gs305ep", "http", "delete_vlan"}:         true,
 }
 
 func TestGoMatrixMatchesPinnedPythonMatrix(t *testing.T) {

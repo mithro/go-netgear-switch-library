@@ -225,16 +225,16 @@ var writeDifferences = known(
 
 	// Each library knows only its own fake's PoE pages of the GS305EP, except that
 	// Python presses the reset button without reading one.
-	difference{"gs305ep/http/set_poe/o*", outcomes(ok, unexpected, unexpected, ok).with("get_poe", "abbc"), inventedPoEPage},
-	difference{"gs305ep/http/set_poe/off", parts{goFake: "Go", pythonFake: "Python"}, inventedPoEPage},
-	difference{"gs305ep/http/set_poe/protected-forced", outcomes(ok, unexpected, unexpected, ok).with("get_poe", "abbc").with(goFake, "Go").with(pythonFake, "Python"), inventedPoEPage},
-	difference{"gs305ep/http/set_poe/*port*", outcomes(config, unexpected, unexpected, ok).with("get_poe", "ab"), inventedPoEPage},
-	difference{"gs305ep/http/cycle_poe/cycle", outcomes(ok, ok, unexpected, ok).with("get_poe", "ababbc"), inventedPoEPage},
-	difference{"gs305ep/http/cycle_poe/protected-forced", outcomes(ok, ok, unexpected, ok).with("get_poe", "ababbc"), inventedPoEPage},
-	difference{"gs305ep/http/cycle_poe/*port*", outcomes(config, ok, unexpected, ok).with("get_poe", "abbc"), inventedPoEPage},
-	difference{"gs305ep/http/clear_poe_fault/clear", outcomes(ok, ok, unexpected, ok).with("get_poe", "ababbc"), inventedPoEPage},
-	difference{"gs305ep/http/clear_poe_fault/protected-forced", outcomes(ok, ok, unexpected, ok).with("get_poe", "ababbc"), inventedPoEPage},
-	difference{"gs305ep/http/clear_poe_fault/*port*", outcomes(config, ok, unexpected, ok).with("get_poe", "abbc"), inventedPoEPage},
+	difference{"gs305ep/http/set_poe/o*", outcomes(ok, unexpected, unexpected, ok).with("get_poe", "abbc"), inventedPage},
+	difference{"gs305ep/http/set_poe/off", parts{goFake: "Go", pythonFake: "Python"}, inventedPage},
+	difference{"gs305ep/http/set_poe/protected-forced", outcomes(ok, unexpected, unexpected, ok).with("get_poe", "abbc").with(goFake, "Go").with(pythonFake, "Python"), inventedPage},
+	difference{"gs305ep/http/set_poe/*port*", outcomes(config, unexpected, unexpected, ok).with("get_poe", "ab"), inventedPage},
+	difference{"gs305ep/http/cycle_poe/cycle", outcomes(ok, ok, unexpected, ok).with("get_poe", "ababbc"), inventedPage},
+	difference{"gs305ep/http/cycle_poe/protected-forced", outcomes(ok, ok, unexpected, ok).with("get_poe", "ababbc"), inventedPage},
+	difference{"gs305ep/http/cycle_poe/*port*", outcomes(config, ok, unexpected, ok).with("get_poe", "abbc"), inventedPage},
+	difference{"gs305ep/http/clear_poe_fault/clear", outcomes(ok, ok, unexpected, ok).with("get_poe", "ababbc"), inventedPage},
+	difference{"gs305ep/http/clear_poe_fault/protected-forced", outcomes(ok, ok, unexpected, ok).with("get_poe", "ababbc"), inventedPage},
+	difference{"gs305ep/http/clear_poe_fault/*port*", outcomes(config, ok, unexpected, ok).with("get_poe", "abbc"), inventedPage},
 
 	// Go refuses a web write to a port that the switch does not have. Python
 	// sends it, or fails on a page which does not list the port, and on the
@@ -288,7 +288,7 @@ const (
 	connectError     = "both fail to connect; Python has a kind of CliTransportError for that"
 	noHostnameWrite  = "Python's fake ignores a new name, which the switches take (see TagHostname in virtual/state.go)"
 	notALibraryError = "Python lets a plain OSError, ValueError or UnicodeEncodeError out where Go returns an NSDP error"
-	inventedPoEPage  = "Go and its fake follow captures of a real GS305EP, and Python and its fake an invented page"
+	inventedPage     = "Go and its fake follow captures of a real GS305EP or GS308EP, and Python and its fake an invented page"
 	noWebPort        = "Go refuses the port before it sends the write"
 	bothRefuse       = "both refuse the port, and Python with a plain ValueError"
 	bothRefuseVLAN   = "both refuse what the page does not take, and Python with a plain ValueError"
@@ -316,8 +316,10 @@ var mcpDifferences = known(
 	difference{"m4300-24x/http/set_vlan_membership/tagged", parts{success: "switch refused VLAN 4 port 7"}, accessRefusedOnWeb},
 	difference{"m4300-16x/http/get_users", parts{success: "no user rows on page"}, noWebUsers},
 	difference{"m4300-16x/http/get_services", parts{success: "returned HTTP 404"}, noWebServices},
-	difference{"gs305ep/http/get_poe", parts{"result": "value | error"}, inventedPoEPage},
-	difference{"gs305ep/http/snapshot", parts{"result": "value | error"}, inventedPoEPage},
+	difference{"gs305ep/http/get_ports", parts{"result": "value | error"}, inventedPage},
+	difference{"gs305ep/http/get_poe", parts{"result": "value | error"}, inventedPage},
+	difference{"gs305ep/http/get_stats", parts{"result": "value | error"}, inventedPage},
+	difference{"gs305ep/http/snapshot", parts{"result": "value | error"}, inventedPage},
 )
 
 // mcpToolDifferences are how the tools themselves differ. A description is
@@ -367,9 +369,11 @@ var cliDifferences = known(
 	difference{"m4300-24x/http/set_vlan_membership/tagged", parts{success: "switch refused VLAN 4 port 7"}, accessRefusedOnWeb},
 	difference{"m4300-16x/http/users*", parts{success: "no user rows on page"}, noWebUsers},
 	difference{"m4300-16x/http/services*", parts{success: "returned HTTP 404"}, noWebServices},
-	difference{"gs305ep/http/poe", parts{"stderr": "nothing | text", "exit": "0 | 1", "stdout": "text | nothing"}, inventedPoEPage},
-	difference{"gs305ep/http/poe --json", parts{"stderr": "nothing | text", "exit": "0 | 1", "stdout": "text | nothing"}, inventedPoEPage},
-	difference{"gs305ep/http/show*", parts{"stderr": "nothing | text", "exit": "0 | 1", "stdout": "text | nothing"}, inventedPoEPage},
+	difference{"gs305ep/http/ports*", parts{"stderr": "nothing | text", "exit": "0 | 1", "stdout": "text | nothing"}, inventedPage},
+	difference{"gs305ep/http/stats*", parts{"stderr": "nothing | text", "exit": "0 | 1", "stdout": "text | nothing"}, inventedPage},
+	difference{"gs305ep/http/poe", parts{"stderr": "nothing | text", "exit": "0 | 1", "stdout": "text | nothing"}, inventedPage},
+	difference{"gs305ep/http/poe --json", parts{"stderr": "nothing | text", "exit": "0 | 1", "stdout": "text | nothing"}, inventedPage},
+	difference{"gs305ep/http/show*", parts{"stderr": "nothing | text", "exit": "0 | 1", "stdout": "text | nothing"}, inventedPage},
 )
 
 // cliArgumentDifferences are the command lines the CLIs take differently.

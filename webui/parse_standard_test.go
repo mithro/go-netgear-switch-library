@@ -3,6 +3,7 @@ package webui_test
 import (
 	"errors"
 	"os"
+	"strings"
 	"testing"
 
 	"github.com/mithro/go-netgear-switch-library/model"
@@ -21,75 +22,15 @@ func readFixture(t *testing.T, name string) string {
 	return string(data)
 }
 
-// TestParseLoginRandAndHash pins webui.ParseLoginRand/ParseCSRFHash against
-// the synthetic gs305ep login page (test_parse.py::
-// test_parse_login_rand_and_hash).
 func TestParseLoginRandAndHash(t *testing.T) {
-	html := readFixture(t, "gs305ep_login.html")
-	if got, ok := webui.ParseLoginRand(html); !ok || got != "9917" {
-		t.Errorf("ParseLoginRand() = (%q, %v), want (\"9917\", true)", got, ok)
+	if got, ok := webui.ParseLoginRand(readFixture(t, "ntgrrc/gs305ep_login.html")); !ok || got != "1761741982" {
+		t.Errorf("ParseLoginRand() = (%q, %v), want (\"1761741982\", true)", got, ok)
 	}
-	if got, ok := webui.ParseCSRFHash(html); !ok || got != "abc123def" {
-		t.Errorf("ParseCSRFHash() = (%q, %v), want (\"abc123def\", true)", got, ok)
+	if got, ok := webui.ParseCSRFHash(readFixture(t, "py-netgear-plus/gs308ep_dashboard.html")); !ok || got != strings.Repeat("0", 32) {
+		t.Errorf("ParseCSRFHash() = (%q, %v), want 32 zeros", got, ok)
 	}
 	if _, ok := webui.ParseLoginRand("<html>no rand here</html>"); ok {
 		t.Errorf("ParseLoginRand(no rand) ok = true, want false")
-	}
-}
-
-// TestParsePortStatus pins webui.ParsePortStatus against the synthetic
-// gs305ep_dashboard.html fixture (test_parse.py::test_parse_port_status).
-func TestParsePortStatus(t *testing.T) {
-	html := readFixture(t, "gs305ep_dashboard.html")
-	ports, err := webui.ParsePortStatus(html)
-	if err != nil {
-		t.Fatalf("ParsePortStatus() error = %v", err)
-	}
-	by := map[int]model.PortStatus{}
-	for _, p := range ports {
-		by[p.Port] = p
-	}
-	if len(by) != 3 {
-		t.Fatalf("got %d ports, want 3", len(by))
-	}
-	p1 := by[1]
-	if !p1.LinkUp || !p1.AdminEnabled || p1.SpeedMbps == nil || *p1.SpeedMbps != 1000 {
-		t.Errorf("port 1 = %+v, want link_up admin_enabled speed=1000", p1)
-	}
-	if p1.Name == nil || *p1.Name != "Port 1" {
-		t.Errorf("port 1 name = %v, want \"Port 1\"", p1.Name)
-	}
-	if by[2].LinkUp {
-		t.Errorf("port 2 link_up = true, want false")
-	}
-	if by[3].AdminEnabled {
-		t.Errorf("port 3 admin_enabled = true, want false")
-	}
-}
-
-// TestParsePortStats pins webui.ParsePortStats against gs305ep_portstats.html
-// (test_parse.py::test_parse_port_stats).
-func TestParsePortStats(t *testing.T) {
-	html := readFixture(t, "gs305ep_portstats.html")
-	stats, err := webui.ParsePortStats(html)
-	if err != nil {
-		t.Fatalf("ParsePortStats() error = %v", err)
-	}
-	by := map[int]model.PortStats{}
-	for _, s := range stats {
-		by[s.Port] = s
-	}
-	if got := *by[1].RxBytes; got != 1_000_000 {
-		t.Errorf("port 1 RxBytes = %d, want 1000000", got)
-	}
-	if got := *by[1].TxBytes; got != 2_000_000 {
-		t.Errorf("port 1 TxBytes = %d, want 2000000", got)
-	}
-	if got := *by[2].RxErrors; got != 3 {
-		t.Errorf("port 2 RxErrors = %d, want 3", got)
-	}
-	if by[1].RxPackets != nil || by[1].TxPackets != nil || by[1].TxErrors != nil {
-		t.Errorf("port 1 packet/tx-error fields should be nil, got %+v", by[1])
 	}
 }
 
@@ -162,59 +103,6 @@ func wantErrUnexpectedPage(t *testing.T, err error) {
 	}
 	if !errors.Is(err, model.ErrHTTP) {
 		t.Errorf("error = %v, want also wrapping model.ErrHTTP (specializes it)", err)
-	}
-}
-
-func TestParsePortStatusRejectsMalformedPage(t *testing.T) {
-	_, err := webui.ParsePortStatus(malformedPage)
-	wantErrUnexpectedPage(t, err)
-}
-
-func TestParsePortStatusRejectsShortRow(t *testing.T) {
-	shortRow := `<html><table><tr class="portID"><td>1</td></tr></table></html>`
-	_, err := webui.ParsePortStatus(shortRow)
-	wantErrUnexpectedPage(t, err)
-}
-
-func TestParsePortStatusRejectsUnparseablePortNumber(t *testing.T) {
-	html := `<html><table><tr class="portID"><td></td><td>NaN</td><td>Up</td><td>Enable</td><td>x</td></tr></table></html>`
-	_, err := webui.ParsePortStatus(html)
-	wantErrUnexpectedPage(t, err)
-}
-
-func TestParsePortStatsRejectsMalformedPage(t *testing.T) {
-	_, err := webui.ParsePortStats(malformedPage)
-	wantErrUnexpectedPage(t, err)
-}
-
-func TestParsePortStatsRejectsShortRow(t *testing.T) {
-	html := `<html><table><tr class="portID"><td>1</td></tr></table></html>`
-	_, err := webui.ParsePortStats(html)
-	wantErrUnexpectedPage(t, err)
-}
-
-func TestParsePortStatsRejectsUnparseablePortNumber(t *testing.T) {
-	html := `<html><table><tr class="portID"><td>NaN</td><td>1</td><td>2</td><td>3</td></tr></table></html>`
-	_, err := webui.ParsePortStats(html)
-	wantErrUnexpectedPage(t, err)
-}
-
-// TestParsePortStatsIgnoresNegativeCounter confirms a counter cell that
-// (implausibly) carries a leading "-" -- the same `-?\d+` regex Python's
-// _int matches -- is treated as absent (nil) rather than wrapped into an
-// unsigned model.PortStats field, since Go's model has no signed-counter
-// representation to put it in.
-func TestParsePortStatsIgnoresNegativeCounter(t *testing.T) {
-	html := `<html><table><tr class="portID"><td>1</td><td>-5</td><td>10</td><td>0</td></tr></table></html>`
-	stats, err := webui.ParsePortStats(html)
-	if err != nil {
-		t.Fatalf("ParsePortStats() error = %v", err)
-	}
-	if stats[0].RxBytes != nil {
-		t.Errorf("RxBytes = %v, want nil for a negative counter cell", stats[0].RxBytes)
-	}
-	if stats[0].TxBytes == nil || *stats[0].TxBytes != 10 {
-		t.Errorf("TxBytes = %v, want 10", stats[0].TxBytes)
 	}
 }
 
