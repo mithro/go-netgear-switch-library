@@ -29,6 +29,7 @@ package crosslang
 import (
 	"context"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -192,10 +193,10 @@ func runReadSuite(t *testing.T, provider Provider, modelKey string) {
 			sw := buildSwitch(t, ep, m, tr.Backend)
 			t.Cleanup(func() { _ = sw.Close() })
 			key := modelKey + "/" + string(tr.Backend) + "/" + tr.Op.Name
-			if pr, pending := pendingInPython[key]; pending {
+			if want, pending := pendingInPython[key]; pending {
 				if _, isPython := provider.(*PythonFakeProvider); isPython {
-					if _, err := sw.GetVLANs(ctx); err == nil {
-						t.Errorf("%s now agrees: Python %s is in; remove it from pendingInPython", key, pr)
+					if _, err := sw.GetVLANs(ctx); err == nil || !strings.Contains(err.Error(), want.goError) {
+						t.Errorf("%s: error = %v, want one containing %q; if Python %s is in, remove it from pendingInPython", key, err, want.goError, want.pr)
 					}
 					return
 				}

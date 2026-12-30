@@ -1,10 +1,13 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"fmt"
 	"io"
 	"net"
+	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -89,5 +92,85 @@ func TestGetEventLogTool(t *testing.T) {
 	}
 	if got := jsonObjectOf(t, callTool(t, session, "get_event_log", args(map[string]any{"backend": "http"}))); got["unsupported"] != true {
 		t.Errorf("backend http = %v, want unsupported", got)
+	}
+}
+
+func TestServeHTTPRefusesForeignOrigin(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- serveHTTP(ctx, BuildServer(mapEnv(nil)), ln) }()
+	t.Cleanup(func() { cancel(); <-done })
+
+	const initialize = `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"0"}}}`
+	for _, tt := range []struct {
+		header, value string
+		want          int
+	}{
+		{"", "", http.StatusOK},
+		{"Origin", "http://" + ln.Addr().String(), http.StatusOK},
+		{"Origin", "http://evil.example", http.StatusForbidden},
+		{"Sec-Fetch-Site", "cross-site", http.StatusForbidden},
+		{"Host", "evil.example", http.StatusForbidden},
+	} {
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://"+ln.Addr().String()+httpPath, strings.NewReader(initialize))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Accept", "application/json, text/event-stream")
+		if tt.header == "Host" {
+			req.Host = tt.value
+		} else if tt.header != "" {
+			req.Header.Set(tt.header, tt.value)
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = resp.Body.Close()
+		if resp.StatusCode != tt.want {
+			t.Errorf("%s: %s gave %d, want %d", tt.header, tt.value, resp.StatusCode, tt.want)
+		}
+	}
+}
+
+func TestExposure(t *testing.T) {
+	if _, err := parseOptions([]string{"--transport", "streamable-http"}, mapEnv(map[string]string{hostEnvVar: ""}), io.Discard); err == nil {
+		t.Error("an empty bind address was accepted")
+	}
+	for ip, exposed := range map[string]bool{"127.0.0.1": false, "::1": false, "0.0.0.0": true, "::": true, "192.0.2.1": true} {
+		addr := &net.TCPAddr{IP: net.ParseIP(ip), Port: 8000}
+		if got := exposureWarning(addr, false); (got != "") != exposed || strings.Contains(got, "CHANGE") {
+			t.Errorf("%s: warning %q", ip, got)
+		}
+		if got := exposureWarning(addr, true); strings.Contains(got, "AND CHANGE") != exposed {
+			t.Errorf("%s with writes: warning %q", ip, got)
+		}
+	}
+}
+
+// TestRun starts the server as main does, on a free port, and stops it.
+func TestRun(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	stderr, w := io.Pipe()
+	done := make(chan error, 1)
+	go func() {
+		done <- run(ctx, options{transport: transportHTTP, host: "127.0.0.1"}, mapEnv(nil), w)
+		_ = w.Close()
+	}()
+	line, err := bufio.NewReader(stderr).ReadString('\n')
+	if err != nil || !strings.Contains(line, "serving on http://127.0.0.1:") {
+		t.Errorf("startup line %q, %v", line, err)
+	}
+	cancel()
+	if err := <-done; err != nil {
+		t.Errorf("run = %v", err)
+	}
+	if err := run(context.Background(), options{transport: transportHTTP, host: "not an address"}, mapEnv(nil), io.Discard); err == nil {
+		t.Error("a bad bind address was accepted")
 	}
 }

@@ -497,7 +497,8 @@ func FromConfig(cfg SwitchConfig, opts ...SwitchOption) (*Switch, error) {
 // Close logs out of the switch's web UI and closes the CLI shells this Switch
 // opened. It never touches a client that was injected, and SNMP and NSDP need no
 // teardown. It is safe to call at any time, including on a Switch that was
-// never used.
+// never used. Models with no known logout page (the GS728TPP and the managed
+// models) keep the web session until they drop it themselves.
 //
 // An error means a web session may still be open on the switch, holding one of
 // its few slots until it idles out.

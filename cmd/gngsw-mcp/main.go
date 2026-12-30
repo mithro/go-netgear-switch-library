@@ -28,6 +28,8 @@ const (
 	transportHTTP  = "streamable-http"
 	// httpPath is where the Python SDK serves streamable HTTP too.
 	httpPath = "/mcp"
+	// sessionIdle ends the session of a client that went away without closing it.
+	sessionIdle = time.Hour
 )
 
 type options struct {
@@ -67,13 +69,21 @@ func parseOptions(args []string, env EnvFunc, stderr io.Writer) (options, error)
 	if err != nil {
 		return options{}, fmt.Errorf("invalid port %q", *port)
 	}
+	if *transport == transportHTTP && *host == "" {
+		// An empty address would mean every interface.
+		return options{}, errors.New("the bind address is empty; name one, such as 127.0.0.1")
+	}
 	return options{transport: *transport, host: *host, port: int(n)}, nil
 }
 
 // serveHTTP serves server over streamable HTTP on ln until ctx is done.
 func serveHTTP(ctx context.Context, server *mcp.Server, ln net.Listener) error {
 	mux := http.NewServeMux()
-	mux.Handle(httpPath, mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server }, nil))
+	handler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server },
+		&mcp.StreamableHTTPOptions{SessionTimeout: sessionIdle})
+	// The SDK refuses a foreign Host on loopback; this refuses a foreign Origin,
+	// so that no web page can drive the server through a local browser.
+	mux.Handle(httpPath, http.NewCrossOriginProtection().Handler(handler))
 	srv := &http.Server{Handler: mux, ReadHeaderTimeout: 10 * time.Second}
 	done := make(chan error, 1)
 	go func() { done <- srv.Serve(ln) }()
@@ -92,6 +102,19 @@ func serveHTTP(ctx context.Context, server *mcp.Server, ln net.Listener) error {
 	return nil
 }
 
+// exposureWarning says what anyone who can reach addr can do, or "" if only
+// this machine can. The server has no authentication.
+func exposureWarning(addr net.Addr, writes bool) string {
+	if tcp, ok := addr.(*net.TCPAddr); ok && tcp.IP.IsLoopback() {
+		return ""
+	}
+	can := "read your switches, and have the server's own credentials sent to any address they name"
+	if writes {
+		can = "read AND CHANGE your switches, and have the server's own credentials sent to any address they name"
+	}
+	return fmt.Sprintf("WARNING: %s is not a loopback address and there is no authentication; anyone who can reach it can %s", addr, can)
+}
+
 func run(ctx context.Context, opts options, env EnvFunc, stderr io.Writer) error {
 	server := BuildServer(env)
 	if opts.transport == transportStdio {
@@ -103,6 +126,9 @@ func run(ctx context.Context, opts options, env EnvFunc, stderr io.Writer) error
 		return err
 	}
 	_, _ = fmt.Fprintf(stderr, "gngsw-mcp: serving on http://%s%s\n", ln.Addr(), httpPath)
+	if warning := exposureWarning(ln.Addr(), writesEnabled(env)); warning != "" {
+		_, _ = fmt.Fprintf(stderr, "gngsw-mcp: %s\n", warning)
+	}
 	return serveHTTP(ctx, server, ln)
 }
 

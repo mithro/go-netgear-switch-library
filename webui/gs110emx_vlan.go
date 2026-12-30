@@ -7,6 +7,7 @@ package webui
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"html"
 	"regexp"
@@ -122,6 +123,11 @@ func readGS110EMXMembership(ctx context.Context, session Session, path, first st
 		return "", err
 	}
 	page, err := session.PostForm(ctx, path, form)
+	var bounced *postBouncedError
+	if errors.As(err, &bounced) {
+		// This POST only selects a page, so "not applied" would mislead.
+		return "", errHTTPAuth("%s: the session was lost while reading VLAN %d", membershipPageName(path), vlan)
+	}
 	if err != nil {
 		return "", err
 	}
@@ -178,6 +184,11 @@ func (w *Writer) gs110emxMembership(ctx context.Context, path string, vlan int) 
 	return readGS110EMXMembership(ctx, w.session, path, first, shown, vlan)
 }
 
+// errUnverified is a failure to read back a change the switch accepted.
+func errUnverified(page string, err error) error {
+	return fmt.Errorf("%s: the switch accepted the change, but it could not be verified: %w", page, err)
+}
+
 // setGS110EMXMembership sets one port's participation in vlan. It posts the
 // device's own hiddenMem with only this port's code changed, reports a refusal
 // in the switch's words, then reads the VLAN back.
@@ -217,11 +228,11 @@ func (w *Writer) setGS110EMXMembership(ctx context.Context, path string, vlan, p
 	}
 	page, err = w.gs110emxMembership(ctx, path, vlan)
 	if err != nil {
-		return err
+		return errUnverified(name, err)
 	}
 	after, err := parseMembership(page, w.model.PortCount, name)
 	if err != nil {
-		return err
+		return errUnverified(name, err)
 	}
 	if after[port] != mode {
 		return &model.WriteVerificationError{
@@ -271,7 +282,7 @@ func (w *Writer) setGS110EMXPVID(ctx context.Context, path string, port, vlan in
 	}
 	after, err := w.gs110emxPVIDs(ctx, path)
 	if err != nil {
-		return err
+		return errUnverified(name, err)
 	}
 	if got, ok := after[port]; !ok || got != vlan {
 		var gotAny any

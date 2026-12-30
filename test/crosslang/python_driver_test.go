@@ -52,6 +52,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os/exec"
+	"strings"
 	"testing"
 	"time"
 
@@ -453,9 +454,9 @@ func TestPythonLibVsGoFake_AllBackends(t *testing.T) {
 					t.Errorf("%s: driver returned no result for this triple", tr)
 					continue
 				}
-				if pr, pending := pendingInPython[modelKey+"/"+key]; pending {
-					if r.Equal {
-						t.Errorf("%s now agrees: Python %s is in; remove it from pendingInPython", tr, pr)
+				if want, pending := pendingInPython[modelKey+"/"+key]; pending {
+					if r.Equal || r.Error == nil || !strings.Contains(*r.Error, want.pythonError) {
+						t.Errorf("%s: %+v, want an error containing %q; if Python %s is in, remove it from pendingInPython", tr, r, want.pythonError, want.pr)
 					}
 					continue
 				}

@@ -5,11 +5,10 @@ package virtual
 // pages are compared with the captures byte for byte.
 
 import (
-	"context"
-	"errors"
 	"fmt"
 	"os"
 	"reflect"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -115,138 +114,70 @@ func TestGS110EMXMembershipRequestRule(t *testing.T) {
 	}
 }
 
-func emxClients(t *testing.T, st *State) (*webui.Reader, *webui.Writer) {
-	t.Helper()
-	m, err := model.GetModel("gs110emx")
-	if err != nil {
-		t.Fatal(err)
+func TestGS110EMXSessionPagesMatchCaptures(t *testing.T) {
+	if got := RenderGS110EMXSessionLost(); got != emxCapture(t, "session_lost") {
+		t.Error("session-lost page differs from the capture")
 	}
-	spec, err := webui.HTTPSpec(m)
-	if err != nil {
-		t.Fatal(err)
+	want := emxCapture(t, "login_sessions_full")
+	rand := regexp.MustCompile(`id='rand' value="(\d+)"`).FindStringSubmatch(want)
+	if rand == nil {
+		t.Fatal("the capture has no rand")
 	}
-	addr, _ := startHTTPFace(t, st, spec, "password")
-	client := webui.NewHTTPClient(addr, "password", spec)
-	r, err := webui.NewReader(client, m)
-	if err != nil {
-		t.Fatal(err)
-	}
-	w, err := webui.NewWriter(client, m)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return r, w
-}
-
-func TestGS110EMXReadsEveryVLAN(t *testing.T) {
-	st := emxState(t)
-	r, _ := emxClients(t, st)
-	vlans, err := r.GetVLANs(context.Background())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(vlans) != len(emxVIDs) {
-		t.Fatalf("got %d VLANs, want %d", len(vlans), len(emxVIDs))
-	}
-	for _, v := range vlans {
-		sim := st.Vlans[v.VlanID]
-		if !reflect.DeepEqual(portSetFromSlice(v.MemberPorts), sim.Member) || !reflect.DeepEqual(portSetFromSlice(v.UntaggedPorts), sim.Untagged) {
-			t.Errorf("VLAN %d = %+v, want members %v, untagged %v", v.VlanID, v, sim.Member, sim.Untagged)
-		}
+	if got := RenderGS110EMXLogin(rand[1], GS110EMXSessionsFull); got != want {
+		t.Error("sessions-full page differs from the capture")
 	}
 }
 
-func TestGS110EMXWritesMembership(t *testing.T) {
+func TestGS110EMXMembershipApply(t *testing.T) {
 	st := emxState(t)
+	apply := func(vid, hidden string) string {
+		return HandleGS110EMXVlanMembership(st, "", map[string]string{"VLAN_ID": vid, "vlanIdSel": vid, "hiddenMem": hidden})
+	}
+	if got := emxCodes(t, apply("90", "2312222222")); got != "2312222222" {
+		t.Errorf("codes = %s after an apply", got)
+	}
+	if v := st.Vlans[90]; v.Member[2] || !v.Member[3] || !v.Untagged[3] || v.Untagged[1] {
+		t.Errorf("VLAN 90 = %+v", v)
+	}
 	before := st.Snapshot()
-	_, w := emxClients(t, st)
-	ctx := context.Background()
-	for _, mode := range []model.VlanMode{model.VlanExcluded, model.VlanTagged, model.VlanUntagged} {
-		// VLAN 1 is the page a GET shows; VLAN 90 has to be selected.
-		for vid, port := range map[int]int{1: 6, 90: 2} {
-			if err := w.SetVlanMembership(ctx, vid, port, mode, false); err != nil {
-				t.Fatalf("VLAN %d port %d -> %s: %v", vid, port, mode, err)
-			}
-			if st.Vlans[vid].Member[port] != (mode != model.VlanExcluded) || st.Vlans[vid].Untagged[port] != (mode == model.VlanUntagged) {
-				t.Errorf("VLAN %d port %d is not %s on the switch", vid, port, mode)
-			}
+	page := apply("4", "2222232222") // port 6's PVID is 4
+	if !strings.Contains(page, "You can not remove port 6 from this VLAN. Change its PVID first!") || emxCodes(t, page) != "2222212222" {
+		t.Error("excluding a port from its PVID's VLAN was not refused")
+	}
+	for _, bad := range [][2]string{{"4000", "3333333333"}, {"90", "222"}, {"90", "222222222x"}} {
+		if got := apply(bad[0], bad[1]); got != "" {
+			t.Errorf("apply %v answered %d bytes, want none", bad, len(got))
 		}
 	}
-	for _, vid := range emxVIDs {
-		if vid != 1 && vid != 90 && !reflect.DeepEqual(st.Vlans[vid], before.Vlans[vid]) {
-			t.Errorf("VLAN %d changed too", vid)
+	if !reflect.DeepEqual(st.Vlans, before.Vlans) {
+		t.Error("a refused apply changed a VLAN")
+	}
+}
+
+func TestGS110EMXPvidApply(t *testing.T) {
+	st := emxState(t)
+	delete(st.Vlans[90].Member, 3)
+	apply := func(port, vid string) string {
+		return ApplyGS110EMXPvid(st, "", map[string]string{"PORT_NO": port, "PORT_PVID": vid})
+	}
+	// The page takes the port list with or without its trailing semicolon.
+	for port, no := range map[int]string{2: "2;", 4: "4"} {
+		if got := webui.ParseGS110EMXErrMsg(apply(no, "90")); got != "" || st.Pvids[port] != 90 {
+			t.Errorf("PORT_NO=%s: PVID %d, message %q", no, st.Pvids[port], got)
+		}
+	}
+	before := st.Snapshot()
+	for _, tt := range [][3]string{
+		{"3;", "90", "Port 3 is not a member of VLAN 90!"},
+		{"2;", "4094", "VLAN 4094 does not exist."},
+		{"", "90", ""},
+		{"2;", "", ""},
+	} {
+		if got := webui.ParseGS110EMXErrMsg(apply(tt[0], tt[1])); got != tt[2] {
+			t.Errorf("PORT_NO=%s PORT_PVID=%s: message %q, want %q", tt[0], tt[1], got, tt[2])
 		}
 	}
 	if !reflect.DeepEqual(st.Pvids, before.Pvids) {
-		t.Error("a PVID changed")
-	}
-}
-
-func TestGS110EMXWritesPVID(t *testing.T) {
-	st := emxState(t)
-	_, w := emxClients(t, st)
-	if err := w.SetPVID(context.Background(), 2, 90, false); err != nil {
-		t.Fatal(err)
-	}
-	if st.Pvids[2] != 90 {
-		t.Errorf("port 2 PVID = %d, want 90", st.Pvids[2])
-	}
-}
-
-func TestGS110EMXWriteRefusals(t *testing.T) {
-	st := emxState(t)
-	delete(st.Vlans[90].Member, 3)
-	before := st.Snapshot()
-	_, w := emxClients(t, st)
-	ctx := context.Background()
-	pvidVLAN := st.Pvids[6]
-	for _, tt := range []struct {
-		name string
-		do   func() error
-		want string
-		is   error
-	}{
-		{"exclude from its PVID's VLAN", func() error { return w.SetVlanMembership(ctx, pvidVLAN, 6, model.VlanExcluded, false) },
-			"Change its PVID first!", model.ErrHTTP},
-		{"membership in no such VLAN", func() error { return w.SetVlanMembership(ctx, 4000, 2, model.VlanTagged, false) },
-			"VLAN 4000 does not exist", model.ErrHTTPUnexpectedPage},
-		{"membership of no such port", func() error { return w.SetVlanMembership(ctx, 90, 11, model.VlanTagged, false) },
-			"not one of this switch's 10 ports", model.ErrConfig},
-		{"PVID the port is not in", func() error { return w.SetPVID(ctx, 3, 90, false) },
-			"Port 3 is not a member of VLAN 90!", model.ErrHTTP},
-		{"PVID of no such VLAN", func() error { return w.SetPVID(ctx, 3, 4000, false) },
-			"VLAN 4000 does not exist", model.ErrHTTPUnexpectedPage},
-		{"PVID of no such port", func() error { return w.SetPVID(ctx, 11, 1, false) },
-			"not one of this switch's ports", model.ErrConfig},
-	} {
-		t.Run(tt.name, func(t *testing.T) {
-			if err := tt.do(); !errors.Is(err, tt.is) || !strings.Contains(err.Error(), tt.want) {
-				t.Errorf("error = %v, want %v containing %q", err, tt.is, tt.want)
-			}
-		})
-	}
-	if !reflect.DeepEqual(st.Vlans, before.Vlans) || !reflect.DeepEqual(st.Pvids, before.Pvids) {
-		t.Error("a refused write changed the switch")
-	}
-}
-
-// The switch encodes names in its pages: this one was read as
-// "Nicole&#39;s Room" on 14 October 2026.
-func TestGS110EMXNamesAreDecoded(t *testing.T) {
-	const name = `Nicole's "A&B" <Room> &lt;`
-	st := emxState(t)
-	st.Ports[6].Name = name
-	st.Hostname = name
-	r, _ := emxClients(t, st)
-	ports, err := r.GetPorts(context.Background())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := ports[5].Name; got == nil || *got != name {
-		t.Errorf("port 6 name = %v, want %q", got, name)
-	}
-	host, err := r.GetHostname(context.Background())
-	if err != nil || host != name {
-		t.Errorf("hostname = %q, %v, want %q", host, err, name)
+		t.Error("a refused apply changed a PVID")
 	}
 }

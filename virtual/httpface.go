@@ -558,6 +558,21 @@ func (f *HTTPFace) tokenLive(token string) bool {
 	return true
 }
 
+// SimulateSessionExpiry drops every token session (GS110EMX), as the switch
+// does to one left idle.
+func (f *HTTPFace) SimulateSessionExpiry() {
+	f.state.LockState()
+	defer f.state.UnlockState()
+	f.sessions = nil
+}
+
+// HeldSessions is how many token sessions (GS110EMX) are open.
+func (f *HTTPFace) HeldSessions() int {
+	f.state.LockState()
+	defer f.state.UnlockState()
+	return len(f.sessions)
+}
+
 // loginResponse validates one login POST's credential against f.password,
 // mirroring Python VirtualHttpFace._login_response (faces/http.py:675-691)
 // EXACTLY, including which two schemes compare plaintext vs which three
@@ -1698,6 +1713,10 @@ func (f *HTTPFace) renderGS110EMXPage(path string, form map[string]string) strin
 func (f *HTTPFace) renderGS105PEPage(path string, form map[string]string) (string, bool) {
 	spec := f.spec
 	switch path {
+	case spec.LogoutPath:
+		// Not measured: neither this model's logout page nor the GS305EP's has
+		// been captured, only the GS110EMX's.
+		return "<html><body>OK</body></html>", true
 	case spec.DashboardPath:
 		return RenderGS105PEStatus(f.state), true
 	case spec.StatsPath:

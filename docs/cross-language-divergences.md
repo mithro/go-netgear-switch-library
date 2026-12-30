@@ -194,3 +194,16 @@ compare.
    never anywhere near the 10s ctx deadline. This is the settled precedent
    slice 06's HTTP client is expected to inherit for its own per-request
    deadline handling.
+
+## GS110EMX web session and names (December 2026)
+
+Both are better than Python main, not gaps to close here.
+
+1. **A lost web session is replaced** (`webui/client.go` sessionLost): the call
+   that finds the session gone fails, and the next one logs in. Python PR #18
+   reports the loss too but keeps using the dead session.
+2. **Names are decoded** (`webui/parse_standard.go` cells): Go decodes HTML
+   entities in table cells and input values. Python main returns them encoded
+   (its issue #23).
+3. **The MCP server checks Origin itself and ends idle HTTP sessions after an
+   hour** (`cmd/gngsw-mcp/main.go`). Python relies on its SDK's checks.
