@@ -209,6 +209,9 @@ type Switch struct {
 	// Python's SyncSwitch._built_cli_client. Closed by Close().
 	cliSessionCache map[cliTransportKind]*lazyCLISession
 
+	// readCertificate is nil, except in tests that must not connect anywhere.
+	readCertificate func(context.Context) (model.PresentedCertificate, error)
+
 	// openCLISession is buildDefaultCLISession, except in tests.
 	openCLISession func(context.Context, *Switch, cliTransportKind) (fastpath.Session, error)
 

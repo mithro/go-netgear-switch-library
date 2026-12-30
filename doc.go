@@ -116,9 +116,10 @@
 //	err := sw.SetPVID(ctx, 12, 90, netgearswitch.Write{})
 //
 // Most writes read the setting back and return a [WriteVerificationError] if it
-// is not what was asked for. The certificate uploads do not check the
-// certificate, and PoE cycling is not checked over the web UI of models other
-// than the GS728TPP.
+// is not what was asked for. The certificate uploads compare the certificate that the
+// switch presents, and return an error wrapping [ErrCertificateNotInUse] if it is not
+// the new one. PoE cycling is not checked over the web UI of models other than the
+// GS728TPP.
 //
 // Any other error after a write was sent, such as a lost connection or a
 // cancelled context, can mean that the change was made all the same. Read the
@@ -139,8 +140,9 @@
 // exception: over SSH and telnet on the M4300s and S3300, changing the PVID or
 // VLAN membership of a trunk port is refused, since it takes the port out of trunk
 // mode and can take it out of its other VLANs. [Switch.SetVlanMembership] says
-// which trunks are recognised. These always need it: [Switch.SetMgmtIP], [Switch.UploadCertificate], and
-// [Switch.DeleteVlan] over NSDP. The remaining writes never do.
+// which trunks are recognised. These always need it: [Switch.SetMgmtIP],
+// [Switch.UploadCertificate], [Switch.UploadCertificateSCP], and [Switch.DeleteVlan]
+// over NSDP. The remaining writes never do.
 //
 // [Switch.SetService] needs Force to turn off the service it uses itself, or the
 // last one that lets anybody in, as far as the switch says. The error wraps

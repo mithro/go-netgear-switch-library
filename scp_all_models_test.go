@@ -38,7 +38,7 @@ func TestCertificateCopyOnEveryModel(t *testing.T) {
 						t.Fatal(err)
 					}
 					t.Cleanup(func() { _ = vsw.Stop() })
-					sw, err := New(m, "127.0.0.1", WithSSHPort(vsw.SSHPort), WithTelnetPort(vsw.TelnetPort),
+					sw, err := New(m, "127.0.0.1", WithSSHPort(vsw.SSHPort), WithTelnetPort(vsw.TelnetPort), WithHTTPSPort(vsw.HTTPSPort),
 						WithCLIPassword("password"), WithBackend(kind.backend()))
 					if err != nil {
 						t.Fatal(err)
@@ -65,7 +65,13 @@ func TestCertificateCopyOnEveryModel(t *testing.T) {
 						}
 					}
 					if kind == defaultCLITransportKind(m) {
-						err = sw.UploadCertificateSCP(ctx, "user@host", "pw", "/staging", true)
+						certPEM, keyPEM := uploadPair(t)
+						vsw.State.LockState()
+						vsw.State.ScpFiles = map[string]string{"scp://user@host/staging/127-0-0-1-server.pem": certPEM + keyPEM}
+						vsw.State.UnlockState()
+						from := stagedCertificate(true)
+						from.CertPEM = certPEM
+						err = sw.UploadCertificateSCP(ctx, from, true)
 					} else { // the Switch always uses SSH where there is one
 						err = fastpath.DeployCertificateSCP(ctx, session, m, "user@host", "pw", "/staging", "cert", true)
 					}

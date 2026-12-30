@@ -738,6 +738,9 @@ Python main (`8128311`) does not have this.
      M4300 does with it on a trunk is unknown. SNMP on the S3300 and the web pages
      write one VLAN's members and send no mode. NSDP models have no such modes, and
      the GSM7252PS has none either.
+   - `gngsw` warns of general mode on stderr before such a write, also with `--yes` and in
+     a dry run. So it does before turning on a GS110EMX port over the web, which can set
+     its speed to auto. Python's CLI has neither warning.
 2. **The fake's `show vlan port all` has ingress filtering on for access and trunk
    ports**, as captured. Python's prints Disable for every port, so on its
    fake M4300s Go sees no trunk and does not refuse the write. Go's `show vlan`
@@ -809,6 +812,30 @@ connections by default. To have the same, Python would need:
 That the GSM7252PS speaks TLS 1.0 at most, and the M4300-24X only 1.2, is from their web
 pages; for the S3300, M4300-16X and GS728TPP the versions are assumed. Neither new
 function was run against a switch.
+
+## Checking uploaded certificates (December 2026)
+
+Python uploads whatever it is given and takes the switch's word for the result. Go:
+
+- checks the files first: that they can be read, belong together, are valid now by the
+  computer's clock and have an RSA key of at least 2048 bits, and on the GS728TPP that
+  the key is RSA at all. The 2048 bits are Go's rule, not a known limit of the switches.
+  Nothing overrides these checks, force neither. It warns if the certificate does not
+  name the switch;
+- sends the certificate and the key once each if a file holds both, where Python sends
+  the files as they are. So certificates that are only in the key's file are not sent;
+  Go warns about them. If a damaged private key is left in the certificate's file, Go
+  refuses, where Python sends it as part of the certificate;
+- looks at what the switch presents also if the reply to the upload was lost or not
+  recognised, and adds that to the error;
+- needs force for `upload_certificate_scp` too, which Python does not;
+- compares what the HTTPS server then presents with the new certificate, for up to
+  15 s, a time that is assumed. If it is another one, or could not be read, the upload
+  is an error. For SCP it can compare only if it is given a copy of the certificate
+  (`cert_pem`, `--cert`); without one it checks that the certificate changed.
+
+Python's fake has no HTTPS server, so an upload over the web UI of it ends in Go as
+"could not be read".
 
 ## PoE configuration and power budget (December 2026)
 
