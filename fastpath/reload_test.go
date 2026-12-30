@@ -2,6 +2,7 @@ package fastpath
 
 import (
 	"context"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
@@ -15,6 +16,7 @@ import (
 	"time"
 
 	gliderssh "github.com/gliderlabs/ssh"
+	gossh "golang.org/x/crypto/ssh"
 )
 
 // scriptedReads is a Transport whose reads are given: a string, or an error.
@@ -302,15 +304,18 @@ func (c flippedConn) Read(p []byte) (int, error) {
 	return n, err
 }
 
-// Nor must a connection that this side gives up. The switch is still there.
+// Nor must a connection that this side gives up: the switch is still there. If
+// the shell or the whole connection closes, that is a hang-up.
 func TestSSHProtocolErrorIsNotAHangUp(t *testing.T) {
-	for _, damaged := range []bool{true, false} {
+	for _, end := range []string{"damaged", "shell closed", "connection closed"} {
+		damaged := end == "damaged"
 		leave := make(chan struct{})
 		host, port := newLegacySSHTestServerWithHandler(t, "admin", "s3cret", func(s gliderssh.Session) {
 			<-leave
 			_, _ = io.WriteString(s, "Reloading all switches.\r\n")
 		})
 		var flip atomic.Bool
+		cut := make(chan struct{})
 		listener, err := net.Listen("tcp", "127.0.0.1:0")
 		if err != nil {
 			t.Fatal(err)
@@ -325,6 +330,7 @@ func TestSSHProtocolErrorIsNotAHangUp(t *testing.T) {
 				return
 			}
 			go func() { _, _ = io.Copy(server, client); _ = server.Close() }()
+			go func() { <-cut; _ = client.Close() }()
 			_, _ = io.Copy(client, flippedConn{server, &flip})
 			_ = client.Close()
 		}()
@@ -335,30 +341,83 @@ func TestSSHProtocolErrorIsNotAHangUp(t *testing.T) {
 			t.Fatal(err)
 		}
 		flip.Store(damaged)
-		close(leave)
+		if end == "connection closed" {
+			close(cut)
+		} else {
+			close(leave)
+		}
 		buf := make([]byte, 64)
 		for err == nil {
 			_, err = transport.Read(buf)
 		}
 		if isHangUp(err) == damaged || errors.Is(err, os.ErrDeadlineExceeded) {
-			t.Errorf("damaged %v: Read = %v", damaged, err)
+			t.Errorf("%s: Read = %v", end, err)
+		}
+		if end == "connection closed" {
+			st := transport.(*sshTransport)
+			<-st.ended
+			if why := st.endErr; !errors.Is(why, io.EOF) {
+				t.Errorf("the connection ended with %v, want io.EOF", why)
+			}
+			close(leave)
+		} else {
+			close(cut)
 		}
 		_ = transport.Close()
 		_ = listener.Close()
 	}
 }
 
+// closedByPeer knows a disconnect message only by its text, so the text here comes
+// from x/crypto/ssh itself.
 func TestClosedByPeer(t *testing.T) {
-	for text, want := range map[string]bool{
-		"ssh: disconnect, reason 11: going down": true, "ssh: MAC failure": false, "ssh: overflow reading version string": false,
+	disconnect := errors.Unwrap(sshErrorAfter(t, func(conn net.Conn) {
+		payload := gossh.Marshal(struct {
+			Reason            uint32 `sshtype:"1"`
+			Message, Language string
+		}{11, "going down", ""})
+		padding := 8 - (5+len(payload))%8 + 8 // at least 4, and whole blocks of 8
+		packet := binary.BigEndian.AppendUint32(nil, uint32(1+len(payload)+padding))
+		packet = append(append(packet, byte(padding)), payload...)
+		_, _ = conn.Write(append(packet, make([]byte, padding)...))
+	}))
+	if disconnect == nil || !strings.Contains(disconnect.Error(), "going down") {
+		t.Fatalf("err = %v, want the switch's disconnect message", disconnect)
+	}
+	for _, tt := range []struct {
+		err  error
+		want bool
+	}{
+		{disconnect, true},
+		{io.EOF, true},
+		{io.ErrUnexpectedEOF, true}, // in the middle of a packet
+		{nil, true},
+		{errors.New("ssh: MAC failure"), false},
+		{errTimedOut, false},
 	} {
-		if got := closedByPeer(errors.New(text)); got != want {
-			t.Errorf("closedByPeer(%q) = %v", text, got)
+		if got := closedByPeer(tt.err); got != tt.want {
+			t.Errorf("closedByPeer(%v) = %v, want %v", tt.err, got, tt.want)
 		}
 	}
-	if !closedByPeer(io.EOF) || !closedByPeer(io.ErrUnexpectedEOF) {
-		t.Error("the end of the stream is not taken for the switch closing it")
+}
+
+// sshErrorAfter returns the error of an SSH handshake with a server that gives its
+// version, does what send does, and closes the connection.
+func sshErrorAfter(t *testing.T, send func(net.Conn)) error {
+	t.Helper()
+	client, server := net.Pipe()
+	defer func() { _ = client.Close() }()
+	go func() {
+		go func() { _, _ = io.Copy(io.Discard, server) }()
+		_, _ = io.WriteString(server, "SSH-2.0-fake\r\n")
+		send(server)
+		_ = server.Close()
+	}()
+	_, _, _, err := gossh.NewClientConn(client, "fake", &gossh.ClientConfig{HostKeyCallback: gossh.InsecureIgnoreHostKey()}) //nolint:gosec // a fake server
+	if err == nil {
+		t.Fatal("the handshake succeeded")
 	}
+	return err
 }
 
 // Over SSH, a timeout must not look like the switch hanging up.

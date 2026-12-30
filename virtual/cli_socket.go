@@ -145,12 +145,14 @@ func cliServe(ctx context.Context, w io.Writer, in *cliInput, face *CliFace, mod
 	}
 }
 
-// cliInput reads what a client types. A line ends with CR, LF or both.
+// cliInput reads what a client types. A line ends with CR, LF or CR LF.
 type cliInput struct {
 	r      *bufio.Reader
 	skipLF bool // the last line ended with CR, so an LF now belongs to it
 
-	lfIsEnter bool // it never does
+	// lfIsEnter makes the LF of a CR LF end another, empty line, as on a console
+	// that takes both keys for Enter (see ConsoleFace.LFIsEnter).
+	lfIsEnter bool
 }
 
 func (in *cliInput) key() (byte, error) {
