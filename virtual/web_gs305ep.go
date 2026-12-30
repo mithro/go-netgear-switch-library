@@ -355,7 +355,7 @@ func applyGS305EPVLAN(state *State, form map[string]string) string {
 				setGS305EPVLAN(state, id, form)
 			}
 		case "Delete":
-			if !gs305epIsPVID(state, id) {
+			if id != 1 && !gs305epIsPVID(state, id) {
 				state.deleteVlan(id)
 			}
 		}
@@ -365,7 +365,7 @@ func applyGS305EPVLAN(state *State, form map[string]string) string {
 
 // setGS305EPVLAN takes all of the request: the name and every port. A change that
 // takes a port out of its PVID's VLAN is dropped, as py-netgear-plus found. So are
-// deleting such a VLAN, and a change without a name; that is an assumption.
+// deleting such a VLAN or VLAN 1, and a change without a name; that is an assumption.
 func setGS305EPVLAN(state *State, id int, form map[string]string) {
 	member, untagged := map[int]bool{}, map[int]bool{}
 	codes := form["hiddenMem"]

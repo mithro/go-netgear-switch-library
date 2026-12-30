@@ -158,3 +158,15 @@ func TestGS305EPVLANRequests(t *testing.T) {
 		}
 	}
 }
+
+// VLAN 1 stays even if it is no port's PVID; that is an assumption.
+func TestGS305EPKeepsVLAN1(t *testing.T) {
+	st := SeedGS305EP()
+	for port := range st.Pvids {
+		st.Pvids[port] = 90
+	}
+	applyGS305EPVLAN(st, map[string]string{"ACTION": "Delete", "VLAN_ID": "1", "hash": virtualHTTPCSRFHash})
+	if st.Vlans[1] == nil {
+		t.Error("VLAN 1 was deleted")
+	}
+}

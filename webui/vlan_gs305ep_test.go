@@ -67,6 +67,7 @@ func changedVLANPage(t *testing.T, changes ...change) string {
 }
 
 var (
+	vlanNum2   = `id='vlanNum' value='2'`
 	mode4      = `id='vlanMod' value="4"`
 	port1Out   = change{`value='31222222'`, `value='21222222'`}
 	port1List  = change{`<span>2 3 4 5 6 7 8 <i`, `<span>1 2 3 4 5 6 7 8 <i`}
@@ -75,7 +76,8 @@ var (
 )
 
 func TestParseVLANsTagsAndNames(t *testing.T) {
-	page := changedVLANPage(t, port1Tag, port1List, change{">a name<", ">a &lt;b&gt; &amp; c<"}, change{`>1*, 100, <`, `>1, 100*, <`})
+	// The first "1*, 100, " is that of port 2.
+	page := changedVLANPage(t, port1Tag, port1List, change{">a name<", ">a &lt;b&gt; &amp; c<"}, change{`>1*, 100, <`, `>1, 100*, <`}, port1PVIDs)
 	for name, page := range map[string]string{
 		"as captured":  page,
 		"other quotes": strings.NewReplacer(`"`, `'`, `'`, `"`).Replace(page),
@@ -118,6 +120,12 @@ func TestParseVLANsRefusesOtherPages(t *testing.T) {
 		"a port once more":     {change{`<span class="pot-num">2<`, `<span class="pot-num">1</span><span pvid-str>1*</span><span class="pot-num">2<`}, model.ErrHTTPUnexpectedPage},
 		"two PVIDs of a port":  {change{`>1*, 100, <`, `>1*, 100*, <`}, model.ErrHTTPUnexpectedPage},
 		"a PVID of no number":  {change{`>1*, 100, <`, `>1*, x, <`}, model.ErrHTTPUnexpectedPage},
+		"no PVID marked":       {change{`>1*, 100, <`, `>1, 100, <`}, model.ErrHTTPUnexpectedPage},
+		"PVID of no VLAN":      {change{`>1*, 100, <`, `>1, 100, 5*, <`}, model.ErrHTTPUnexpectedPage},
+		"a VLAN not in a port": {change{`>1*, 100, <`, `>1*, <`}, model.ErrHTTPUnexpectedPage},
+		"a VLAN only in one":   {change{`>1*, <`, `>1*, 100, <`}, model.ErrHTTPUnexpectedPage},
+		"a VLAN more":          {change{vlanNum2, `id='vlanNum' value='3'`}, model.ErrHTTPUnexpectedPage},
+		"no number of VLANs":   {change{vlanNum2, ``}, model.ErrHTTPUnexpectedPage},
 	} {
 		page := changedVLANPage(t, tc.change)
 		if _, err := webui.ParseVLANs(page); !errors.Is(err, tc.want) {
@@ -135,14 +143,6 @@ func TestParseVLANsRefusesOtherPages(t *testing.T) {
 		if _, err := webui.ParseVLANs(page); !errors.Is(err, model.ErrHTTPUnexpectedPage) {
 			t.Errorf("%s: %v", name, err)
 		}
-	}
-	// The VLANs are still known when a port has no PVID.
-	page := changedVLANPage(t, change{`>1*, 100, <`, `>1, 100, <`})
-	if _, err := webui.ParsePVIDs(page); !errors.Is(err, model.ErrHTTPUnexpectedPage) {
-		t.Errorf("no PVID marked: %v", err)
-	}
-	if _, err := webui.ParseVLANs(page); err != nil {
-		t.Errorf("no PVID marked: ParseVLANs: %v", err)
 	}
 }
 
@@ -170,7 +170,7 @@ var (
 	hash0 = strings.Repeat("0", 32)
 	// VLAN 100 as it is, and VLAN 200, which is new.
 	row100  = regexp.MustCompile(`(?s)<li class="tab-pad">\s*<div li-header class="li-header cols-3 child-v-top">\s*<span vid-4><i class="phone-wrap"></i>100<.*?</li>`)
-	gone100 = strings.NewReplacer("1*, 100, ", "1*, ")
+	gone100 = strings.NewReplacer("1*, 100, ", "1*, ", vlanNum2, `id='vlanNum' value='1'`)
 )
 
 // Each change sends the one request that py-netgear-plus sends, with everything
@@ -178,6 +178,10 @@ var (
 func TestGS305EPVLANWrites(t *testing.T) {
 	before := changedVLANPage(t)
 	row := row100.FindString(before)
+	excluded8 := changedVLANPage(t, change{`'31222222'`, `'31222223'`}, change{`<span>2 3 4 5 6 7 8 <i`, `<span>2 3 4 5 6 7 <i`})
+	if last := strings.LastIndex(excluded8, "1*, 100, "); last >= 0 { // that of port 8
+		excluded8 = excluded8[:last] + strings.Replace(excluded8[last:], "1*, 100, ", "1*, ", 1)
+	}
 	row200 := strings.NewReplacer("</i>100<", "</i>200<", "a name", "new", "31222222", "33333333", "2 3 4 5 6 7 8 ", "").Replace(row)
 	for name, tc := range map[string]struct {
 		write vlanWrite
@@ -186,10 +190,9 @@ func TestGS305EPVLANWrites(t *testing.T) {
 	}{
 		"add a tagged port": {setMode(100, 1, model.VlanTagged), changedVLANPage(t, port1Tag, port1List, port1PVIDs), map[string]string{
 			"ACTION": "Apply", "VLAN_ID": "100", "VLAN_NAME": "a name", "hiddenMem": "11222222"}},
-		"exclude a port": {setMode(100, 8, model.VlanExcluded),
-			changedVLANPage(t, change{`'31222222'`, `'31222223'`}, change{`<span>2 3 4 5 6 7 8 <i`, `<span>2 3 4 5 6 7 <i`}), map[string]string{
-				"ACTION": "Apply", "VLAN_ID": "100", "VLAN_NAME": "a name", "hiddenMem": "31222223"}},
-		"create": {createVLAN(200, "new"), strings.Replace(before, row, row+row200, 1), map[string]string{
+		"exclude a port": {setMode(100, 8, model.VlanExcluded), excluded8, map[string]string{
+			"ACTION": "Apply", "VLAN_ID": "100", "VLAN_NAME": "a name", "hiddenMem": "31222223"}},
+		"create": {createVLAN(200, "new"), strings.NewReplacer(row, row+row200, vlanNum2, `id='vlanNum' value='3'`).Replace(before), map[string]string{
 			"ACTION": "Add", "VLAN_ID": "200", "VLAN_NAME": "new", "hiddenMem": "33333333"}},
 		"delete": {deleteVLAN(100), gone100.Replace(strings.Replace(before, row, "", 1)), map[string]string{
 			"ACTION": "Delete", "VLAN_ID": "100"}},
@@ -214,6 +217,8 @@ func TestGS305EPVLANWrites(t *testing.T) {
 			"dropped":      before,
 			"another VLAN": strings.Replace(tc.after, ">Default<", ">default<", 1),
 			"another port": strings.NewReplacer("22222222", "22222221").Replace(tc.after),
+			"voice VLAN":   strings.Replace(tc.after, `id='voVid' type='hidden' value='0'`, `id='voVid' type='hidden' value='1'`, 1),
+			"priority":     strings.Replace(tc.after, `<span id='cos' class="selectItem">6<`, `<span id='cos' class="selectItem">5<`, 1),
 			"another PVID": strings.Replace(tc.after, `<span class="pot-num">1<`, `<span class="pot-num">9<`, 1),
 		} {
 			sess := &gs305epPoESession{pages: []string{before, after}, reply: before}
@@ -226,10 +231,47 @@ func TestGS305EPVLANWrites(t *testing.T) {
 			} else if !errors.As(err, &failed) {
 				t.Errorf("%s, %s: err = %v, want a WriteVerificationError", name, how, err)
 			}
+			if how == "dropped" && failed != nil && failed.Before != failed.After {
+				t.Errorf("%s, %s: before %v, after %v, though nothing changed", name, how, failed.Before, failed.After)
+			}
 			if len(sess.posts) != 1 {
 				t.Errorf("%s, %s: %d requests", name, how, len(sess.posts))
 			}
 		}
+	}
+}
+
+// The priority of the voice VLAN is sent back as the page has it.
+func TestGS305EPVLANWriteKeepsThePriority(t *testing.T) {
+	cos5 := change{`<span id='cos' class="selectItem">6<`, `<span id='cos' class="selectItem">5<`}
+	sess := &gs305epPoESession{pages: []string{changedVLANPage(t, cos5), changedVLANPage(t, cos5, port1Tag, port1List, port1PVIDs)}}
+	if err := setMode(100, 1, model.VlanTagged)(mustNewWriter(t, sess, "gs305ep")); err != nil || sess.posts[0]["voiceVlanCos"] != "5" {
+		t.Errorf("err = %v, sent %v", err, sess.posts)
+	}
+}
+
+// A name that could make the page unreadable is not sent, whether it is new or the
+// switch has it already.
+func TestGS305EPVLANNames(t *testing.T) {
+	before := changedVLANPage(t)
+	for name, ok := range map[string]bool{
+		"a": true, "Guests #2": true, "fourteen chars": true, "~!@$%^*()=;,?|": true,
+		"a<b": false, "a>b": false, "a&b": false, `a"b`: false, "a'b": false, "a`b": false, "a\tb": false, "a\x7fb": false, "a\x00": false,
+		" a": false, "a ": false, " ": false, "Büro": false, "\xff": false, "fifteen letters": false,
+	} {
+		sess := &gs305epPoESession{pages: []string{before}}
+		err := createVLAN(200, name)(mustNewWriter(t, sess, "gs305ep"))
+		if sent := len(sess.posts) == 1; sent != ok || !ok && !errors.Is(err, model.ErrConfig) {
+			t.Errorf("create %q: sent = %t, %v", name, sent, err)
+		}
+	}
+	err := createVLAN(200, "Büro")(mustNewWriter(t, &gs305epPoESession{pages: []string{before}}, "gs305ep"))
+	if err == nil || !strings.Contains(err.Error(), "ASCII") {
+		t.Errorf("a name that is not ASCII: %v", err)
+	}
+	sess := &gs305epPoESession{pages: []string{changedVLANPage(t, change{">a name<", ">a &amp; b<"})}}
+	if err := setMode(100, 1, model.VlanTagged)(mustNewWriter(t, sess, "gs305ep")); !errors.Is(err, model.ErrConfig) || len(sess.posts) != 0 {
+		t.Errorf("changing the VLAN \"a & b\": %v", err)
 	}
 }
 
@@ -245,6 +287,8 @@ func TestGS305EPVLANWriteReportsAMovedPVID(t *testing.T) {
 }
 
 func TestGS305EPVLANWritesThatAreRefused(t *testing.T) {
+	noNumber := change{`id='voVid' type='hidden' value='0'`, `id='voVid' type='hidden' value='none'`}
+	pvid100 := change{`>1*, 100, <`, `>1, 100*, <`}
 	voice := change{`id='voVid' type='hidden' value='0'`, `id='voVid' type='hidden' value='100'`}
 	for name, tc := range map[string]struct {
 		change change
@@ -257,13 +301,16 @@ func TestGS305EPVLANWritesThatAreRefused(t *testing.T) {
 		"no such VLAN":                {change{}, setMode(5, 1, model.VlanTagged), model.ErrHTTPUnexpectedPage},
 		"voice VLAN":                  {voice, setMode(100, 1, model.VlanTagged), model.ErrUnsupportedCapability},
 		"voice VLAN, create":          {voice, createVLAN(200, "new"), model.ErrUnsupportedCapability},
-		"no voice VLAN field":         {change{`id='voVid'`, `id='x'`}, createVLAN(200, "new"), model.ErrUnsupportedCapability},
+		"no voice VLAN field":         {change{`id='voVid'`, `id='x'`}, createVLAN(200, "new"), model.ErrHTTPUnexpectedPage},
+		"voice VLAN of no number":     {noNumber, deleteVLAN(100), model.ErrHTTPUnexpectedPage},
+		"no priority":                 {change{`id='cos'`, `id='x'`}, setMode(100, 1, model.VlanTagged), model.ErrHTTPUnexpectedPage},
+		"delete the voice VLAN":       {voice, deleteVLAN(100), model.ErrConfig},
 		"no name in the page":         {change{">a name<", "><"}, setMode(100, 1, model.VlanTagged), model.ErrConfig},
 		"create, exists":              {change{}, createVLAN(100, "new"), model.ErrConfig},
 		"create, no name":             {change{}, createVLAN(200, ""), model.ErrConfig},
 		"create, long name":           {change{}, createVLAN(200, "fifteen letters"), model.ErrConfig},
 		"delete, no such VLAN":        {change{}, deleteVLAN(5), model.ErrHTTPUnexpectedPage},
-		"delete a PVID's VLAN":        {change{}, deleteVLAN(1), model.ErrConfig},
+		"delete a PVID's VLAN":        {pvid100, deleteVLAN(100), model.ErrConfig},
 		"PVID, port is not in it":     {change{}, setPVID(1, 100), model.ErrConfig},
 		"PVID, no such VLAN":          {change{}, setPVID(1, 5), model.ErrHTTPUnexpectedPage},
 		"PVID, no such port":          {change{}, setPVID(9, 100), model.ErrConfig},
@@ -275,6 +322,16 @@ func TestGS305EPVLANWritesThatAreRefused(t *testing.T) {
 		if err := tc.write(mustNewWriter(t, sess, "gs305ep")); !errors.Is(err, tc.want) || len(sess.posts) != 0 {
 			t.Errorf("%s: err = %v after %d requests, want %v and none", name, err, len(sess.posts), tc.want)
 		}
+	}
+}
+
+// VLAN 1 stays even if it is no port's PVID.
+func TestGS305EPDeleteVLAN1(t *testing.T) {
+	page := changedVLANPage(t, port1Out, port1List, change{`>1*, <`, `>1*, 100, <`})
+	page = strings.ReplaceAll(page, ">1*, 100, <", ">1, 100*, <")
+	sess := &gs305epPoESession{pages: []string{page}}
+	if err := deleteVLAN(1)(mustNewWriter(t, sess, "gs305ep")); !errors.Is(err, model.ErrConfig) || !strings.Contains(err.Error(), "default VLAN") || len(sess.posts) != 0 {
+		t.Errorf("err = %v after %d requests", err, len(sess.posts))
 	}
 }
 

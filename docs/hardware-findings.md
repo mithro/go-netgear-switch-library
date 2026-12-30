@@ -350,13 +350,20 @@ assumption for all but the login and PoE.
   dropped, and answered like any other; so is deleting a VLAN that does not exist; a
   PVID of a VLAN that the port is not in is answered with `@port@(vlan)` alone. The
   library refuses the first and the last before it sends anything, and also to delete
-  the VLAN of a PVID. After each change it compares every VLAN and PVID, and reports a
-  side effect as an error.
+  the VLAN of a PVID, the voice VLAN and VLAN 1. After each change it compares every
+  VLAN and PVID, the voice VLAN and its priority, and reports a side effect as an
+  error.
+- **The page must agree with itself:** as many VLANs as `vlanNum` says, and for each
+  port the same VLANs in its own row as in those of the VLANs. It is an error
+  otherwise. How a port outside the VLAN of its PVID looks was never captured.
+- **VLAN names:** whether the switch escapes `<` or `&` on the page is not known. If it
+  does not, a name with one breaks the page, and the library could not delete that VLAN.
+  So it sends only printable ASCII without `<`, `>`, `&`, quotes and spaces at the ends.
 - **To settle the VLAN writes:** record what the browser sends and what the switch
   answers when a VLAN is added, changed, made the voice VLAN and deleted, when a port
   gets a PVID of a VLAN that it is in and of one that it is not in, and when a port is
-  taken out of the VLAN of its PVID. Save `vlan.cgi` after each, and once in each
-  other VLAN mode.
+  taken out of the VLAN of its PVID. Save `vlan.cgi` after each, once in each other
+  VLAN mode, and once with a VLAN named `a&b`.
 
 ## VLAN-1 (2026-12-30): creating and deleting VLANs on the GSM7252PS's web page
 

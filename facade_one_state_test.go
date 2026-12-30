@@ -591,6 +591,9 @@ var oneStateChanges = map[string]osChange{
 		prepare: func(st *virtual.State) {
 			osAddVlan(st)
 			st.Pvids[osPort] = osVlan
+			if st.ModelKey == "gs305ep" { // whose page has a port in the VLAN of its PVID
+				st.Vlans[osVlan].Member[osPort] = true
+			}
 		},
 		prepareHTTP: func(st *virtual.State) {
 			if st.ModelKey == "gs305ep" { // where the VLAN of a PVID stays

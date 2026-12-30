@@ -254,7 +254,7 @@ var writeDifferences = known(
 	difference{"gs305ep/http/delete_vlan/existing*", gs305epVLANs(config, ok).with("get_vlans", "ab").with(pythonFake, "Python").with("get_pvids", "ab"), inventedPage},
 	difference{"gs305ep/http/create_vlan/new", gs305epVLANs(ok, ok).with(goFake, "Go").with(pythonFake, "Python").with("get_vlans", "abbc"), inventedPage},
 	difference{"gs305ep/http/create_vlan/name-with-space", gs305epVLANs(ok, ok).with(goFake, "Go").with(pythonFake, "Python").with("get_vlans", "abbc"), inventedPage},
-	difference{"gs305ep/http/create_vlan/name-not-ascii", gs305epVLANs(ok, ok).with(goFake, "Go").with(pythonFake, "Python").with("get_vlans", "abbc"), inventedPage},
+	difference{"gs305ep/http/create_vlan/name-not-ascii", gs305epVLANs(config, ok).with("get_vlans", "ab").with(pythonFake, "Python"), inventedPage},
 	difference{"gs305ep/http/create_vlan/no-name", gs305epVLANs(config, ok).with("get_vlans", "ab").with(pythonFake, "Python"), inventedPage},
 	difference{"gs305ep/http/create_vlan/name-too-long", gs305epVLANs(config, ok).with("get_vlans", "ab").with(pythonFake, "Python"), inventedPage},
 	difference{"gs305ep/http/create_vlan/existing", gs305epVLANs(config, ok).with("get_vlans", "ab"), inventedPage},

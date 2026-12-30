@@ -425,8 +425,9 @@ Go is right and Python main (`d4e885d`) wrong in each of these.
    WEB-1 in [hardware-findings.md](hardware-findings.md)). Python has invented tables,
    and three invented pages for the VLANs and PVIDs. So Go reports the names of the
    VLANs and gives a new one its name, which Python does not. Go refuses to take a
-   port out of the VLAN of its PVID, to delete that VLAN, to set the PVID of a VLAN
-   that the port is not in, and to create a VLAN that exists or without a name.
+   port out of the VLAN of its PVID, to delete that VLAN, the voice VLAN or VLAN 1, to
+   set the PVID of a VLAN that the port is not in, and to create a VLAN that exists,
+   without a name, or with one that is not plain ASCII or could break the page.
 7. **A port in the switch's host** is used for the web UI (`backend_http.go`
    httpHost), and IPv6 addresses get their brackets. Python's `_http_host` always
    adds `:49152` on the M4300-16X, giving `host:8161:49152`, and adds no brackets.

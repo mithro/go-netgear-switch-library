@@ -49,15 +49,16 @@ type gs305epVLAN struct {
 
 type gs305epVLANPage struct {
 	vlans map[int]gs305epVLAN
-	pvids map[int]int // 0 if the page marks none
-	voice string      // the voice VLAN, or "0"
-	cos   string      // the priority of the voice VLAN
+	pvids map[int]int
+	voice string // the voice VLAN, or "0"
+	cos   string // the priority of the voice VLAN
 	hash  string
 }
 
 func parseGS305EPVLANPage(html string) (gs305epVLANPage, error) {
 	page := gs305epVLANPage{vlans: map[int]gs305epVLAN{}, pvids: map[int]int{}}
-	byID := map[string]string{"vlanMod": "", "voVid": "", "cos": "", "hash": ""}
+	byID := map[string]string{"vlanMod": "", "vlanNum": "", "voVid": "", "cos": "", "hash": ""}
+	lists := map[int][]int{} // the VLANs of each port, as its own row has them
 	port := 0
 	for _, tag := range htmlTags(html) {
 		id := tag.attrs["id"]
@@ -78,11 +79,11 @@ func parseGS305EPVLANPage(html string) (gs305epVLANPage, error) {
 			if _, again := page.pvids[port]; again || port < 1 {
 				return page, errUnexpectedPage("vlan.cgi: a PVID without a port of its own")
 			}
-			pvid, err := gs305epPVID(port, tag.text)
+			vlans, pvid, err := gs305epPortVLANs(port, tag.text)
 			if err != nil {
 				return page, err
 			}
-			page.pvids[port] = pvid
+			lists[port], page.pvids[port] = vlans, pvid
 		}
 	}
 	mode, err := strconv.Atoi(byID["vlanMod"])
@@ -109,6 +110,23 @@ func parseGS305EPVLANPage(html string) (gs305epVLANPage, error) {
 		}
 		if err := page.addVLAN(html[start[0]:end]); err != nil {
 			return page, err
+		}
+	}
+	// A page that has lost a VLAN would let a create add one that exists.
+	if n, err := strconv.Atoi(byID["vlanNum"]); err != nil || n != len(page.vlans) {
+		return page, errUnexpectedPage("vlan.cgi: %d VLANs, but vlanNum is %q", len(page.vlans), byID["vlanNum"])
+	}
+	for _, port := range slices.Sorted(maps.Keys(lists)) {
+		var memberships []int
+		for id, v := range page.vlans {
+			if v.modes[port] != model.VlanExcluded {
+				memberships = append(memberships, id)
+			}
+		}
+		slices.Sort(memberships)
+		slices.Sort(lists[port])
+		if !slices.Equal(lists[port], memberships) {
+			return page, errUnexpectedPage("vlan.cgi: port %d lists the VLANs %v, but is in %v", port, lists[port], memberships)
 		}
 	}
 	return page, nil
@@ -144,27 +162,30 @@ func (p gs305epVLANPage) addVLAN(row string) error {
 	return nil
 }
 
-// gs305epPVID reads the VLANs of a port, such as "1, 100*,". The star is at the
-// PVID. The result is 0 if there is none.
-func gs305epPVID(port int, vlans string) (int, error) {
-	pvid := 0
-	for _, vlan := range strings.Split(vlans, ",") {
+// gs305epPortVLANs reads the VLANs of a port, such as "1, 100*,". The star is at the
+// PVID.
+func gs305epPortVLANs(port int, text string) (vlans []int, pvid int, err error) {
+	for _, vlan := range strings.Split(text, ",") {
 		number, starred := strings.CutSuffix(strings.TrimSpace(vlan), "*")
 		if number == "" && !starred {
 			continue
 		}
 		id, err := strconv.Atoi(number)
 		if err != nil || starred && pvid != 0 {
-			return 0, errUnexpectedPage("vlan.cgi: the VLANs %q of port %d were not understood", vlans, port)
+			return nil, 0, errUnexpectedPage("vlan.cgi: the VLANs %q of port %d were not understood", text, port)
 		}
 		if starred {
 			pvid = id
 		}
+		vlans = append(vlans, id)
 	}
-	return pvid, nil
+	if pvid == 0 {
+		return nil, 0, errUnexpectedPage("vlan.cgi: no PVID is marked for port %d", port)
+	}
+	return vlans, pvid, nil
 }
 
-// String shows the VLANs and PVIDs in an error: a letter for each port.
+// String shows the page in an error, with a letter for each port of a VLAN.
 func (p gs305epVLANPage) String() string {
 	var b strings.Builder
 	for _, id := range slices.Sorted(maps.Keys(p.vlans)) {
@@ -178,6 +199,7 @@ func (p gs305epVLANPage) String() string {
 	for _, port := range slices.Sorted(maps.Keys(p.pvids)) {
 		fmt.Fprintf(&b, " %d", p.pvids[port])
 	}
+	fmt.Fprintf(&b, ", voice VLAN %s with priority %s", p.voice, p.cos)
 	return b.String()
 }
 
@@ -206,14 +228,12 @@ func ParsePVIDs(html string) ([]model.Pvid, error) {
 	}
 	out := make([]model.Pvid, 0, len(page.pvids))
 	for _, port := range slices.Sorted(maps.Keys(page.pvids)) {
-		if page.pvids[port] == 0 {
-			return nil, errUnexpectedPage("vlan.cgi: no PVID is marked for port %d", port)
-		}
 		out = append(out, model.Pvid{Port: port, Vlan: page.pvids[port]})
 	}
 	return out, nil
 }
 
+// gs305epVLANPage reads the page for a write, which needs to know the voice VLAN.
 func (w *Writer) gs305epVLANPage(ctx context.Context) (gs305epVLANPage, error) {
 	path, err := requirePath(w.model.Key, w.spec.VlanConfigPath, "VLAN configuration")
 	if err != nil {
@@ -223,14 +243,21 @@ func (w *Writer) gs305epVLANPage(ctx context.Context) (gs305epVLANPage, error) {
 	if err != nil {
 		return gs305epVLANPage{}, err
 	}
-	return parseGS305EPVLANPage(html)
+	page, err := parseGS305EPVLANPage(html)
+	if err != nil {
+		return page, err
+	}
+	if _, err := strconv.Atoi(page.voice); err != nil || page.cos == "" {
+		return page, errUnexpectedPage("vlan.cgi: the voice VLAN %q or its priority %q was not understood, and a change could lose it", page.voice, page.cos)
+	}
+	return page, nil
 }
 
 // vlan returns a VLAN to change, with modes that are safe to edit.
 func (p gs305epVLANPage) vlan(id int) (gs305epVLAN, error) {
 	v, ok := p.vlans[id]
 	if !ok {
-		return v, errUnexpectedPage("VLAN %d does not exist (known: %v)", id, slices.Sorted(maps.Keys(p.vlans)))
+		return v, &vlanError{errUnexpectedPage("VLAN %d does not exist (known: %v)", id, slices.Sorted(maps.Keys(p.vlans)))}
 	}
 	v.modes = maps.Clone(v.modes)
 	return v, nil
@@ -243,8 +270,8 @@ func (p gs305epVLANPage) with(id int, v gs305epVLAN) gs305epVLANPage {
 	return p
 }
 
-// sendGS305EPVLANs sends one change, then reads the page back. All VLANs and PVIDs
-// must then be as in want, so a side effect is an error too.
+// sendGS305EPVLANs sends one change, then reads the page back. All VLANs, the PVIDs
+// and the voice VLAN must then be as in want, so a side effect is an error too.
 func (w *Writer) sendGS305EPVLANs(ctx context.Context, path string, form map[string]string, before, want gs305epVLANPage, what string) error {
 	path, err := requirePath(w.model.Key, path, "VLAN changes")
 	if err != nil {
@@ -269,9 +296,10 @@ func (w *Writer) sendGS305EPVLANs(ctx context.Context, path string, form map[str
 		return errSentUnverified(what, err)
 	}
 	same := func(a, b gs305epVLAN) bool { return a.name == b.name && maps.Equal(a.modes, b.modes) }
-	if !maps.EqualFunc(after.vlans, want.vlans, same) || !maps.Equal(after.pvids, want.pvids) {
+	if !maps.EqualFunc(after.vlans, want.vlans, same) || !maps.Equal(after.pvids, want.pvids) ||
+		after.voice != want.voice || after.cos != want.cos {
 		return &model.WriteVerificationError{
-			Msg:    fmt.Sprintf("%s: the VLANs and PVIDs did not read back as wanted (%s)", what, want),
+			Msg:    fmt.Sprintf("%s: the page did not read back as wanted (%s)", what, want),
 			Before: before.String(),
 			After:  after.String(),
 		}
@@ -287,12 +315,12 @@ func (w *Writer) sendGS305EPVLANs(ctx context.Context, path string, form map[str
 // than perhaps losing it. The page has the number of VLANs in vlanNum, but
 // py-netgear-plus found that 99 does.
 func (p gs305epVLANPage) form(action string, id int, v gs305epVLAN) (map[string]string, error) {
-	if p.voice != "0" || p.cos == "" {
-		return nil, fmt.Errorf("vlan.cgi: the switch has a voice VLAN (%q, priority %q), and how to change a VLAN and keep that is not known: %w",
-			p.voice, p.cos, model.ErrUnsupportedCapability)
+	if p.voice != "0" {
+		return nil, fmt.Errorf("vlan.cgi: VLAN %s is the voice VLAN, and how to change a VLAN and keep that is not known: %w",
+			p.voice, model.ErrUnsupportedCapability)
 	}
-	if v.name == "" {
-		return nil, fmt.Errorf("VLAN %d has no name, and on this web page a new or changed VLAN needs one: %w", id, model.ErrConfig)
+	if err := checkGS305EPVLANName(id, v.name); err != nil {
+		return nil, err
 	}
 	var members []byte
 	for _, port := range slices.Sorted(maps.Keys(v.modes)) {
@@ -306,6 +334,22 @@ func (p gs305epVLANPage) form(action string, id int, v gs305epVLAN) (map[string]
 		"ACTION": action, "VLAN_ID": strconv.Itoa(id), "vlanNum": "99", "VLAN_NAME": v.name,
 		"hiddenMem": string(members), "voiceVLANID": "0", "voiceVlanCos": p.cos,
 	}, nil
+}
+
+// checkGS305EPVLANName refuses a name that this library may not be able to send back
+// or read. Whether the switch escapes a name on its page is not known. If it does not,
+// one with a "<" makes the page unreadable, and then the VLAN cannot be deleted here.
+func checkGS305EPVLANName(id int, name string) error {
+	switch odd := strings.IndexFunc(name, func(r rune) bool { return r < ' ' || r > '~' || strings.ContainsRune("<>&\"'`", r) }); {
+	case name == "":
+		return fmt.Errorf("VLAN %d has no name, and on this web page a new or changed VLAN needs one: %w", id, model.ErrConfig)
+	case odd >= 0 || strings.TrimSpace(name) != name:
+		return fmt.Errorf("VLAN %d: the name %q may break the switch's web page; it takes ASCII letters, digits, signs other than < > & and quotes, "+
+			"and spaces between them: %w", id, name, model.ErrConfig)
+	case len(name) > gs305epMaxVLANName:
+		return fmt.Errorf("VLAN %d: the name %q is longer than the %d characters that the web page takes: %w", id, name, gs305epMaxVLANName, model.ErrConfig)
+	}
+	return nil
 }
 
 func (w *Writer) setGS305EPMembership(ctx context.Context, id, port int, mode model.VlanMode) error {
@@ -338,10 +382,7 @@ func (w *Writer) createGS305EPVLAN(ctx context.Context, id int, name string) err
 		return err
 	}
 	if _, ok := page.vlans[id]; ok {
-		return fmt.Errorf("VLAN %d exists already, and adding it again could take its ports away: %w", id, model.ErrConfig)
-	}
-	if len(name) > gs305epMaxVLANName {
-		return fmt.Errorf("VLAN name %q is longer than the %d characters that the web page takes: %w", name, gs305epMaxVLANName, model.ErrConfig)
+		return &vlanError{fmt.Errorf("VLAN %d exists already, and adding it again could take its ports away: %w", id, model.ErrConfig)}
 	}
 	v := gs305epVLAN{name: name, modes: map[int]model.VlanMode{}}
 	for port := range page.pvids {
@@ -361,6 +402,12 @@ func (w *Writer) deleteGS305EPVLAN(ctx context.Context, id int) error {
 	}
 	if _, err := page.vlan(id); err != nil {
 		return err
+	}
+	switch strconv.Itoa(id) {
+	case "1":
+		return fmt.Errorf("VLAN 1 is the switch's default VLAN, which is not deleted: %w", model.ErrConfig)
+	case page.voice:
+		return fmt.Errorf("VLAN %d is the voice VLAN, which is not deleted: %w", id, model.ErrConfig)
 	}
 	for _, port := range slices.Sorted(maps.Keys(page.pvids)) {
 		if page.pvids[port] == id {

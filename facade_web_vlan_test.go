@@ -101,8 +101,8 @@ func TestDeleteVlanThatIsAProtectedPortsPVID(t *testing.T) {
 		}
 		t.Cleanup(func() { _ = vsw.Stop() })
 		for b, sw := range newOSClients(t, vsw, m, netgearswitch.WithProtectedPorts(protected)) {
-			if !capabilities.For(m, b, deleteVlan).Supported() {
-				continue
+			if !capabilities.For(m, b, deleteVlan).Supported() || m.Key == "gs305ep" && b == model.BackendHTTP {
+				continue // a gs305ep's page with a port outside the VLAN of its PVID is refused
 			}
 			vsw.State.LockState()
 			vsw.State.Vlans[vlan] = &virtual.VlanSim{Name: "x", Member: map[int]bool{}, Untagged: map[int]bool{}}
@@ -115,7 +115,7 @@ func TestDeleteVlanThatIsAProtectedPortsPVID(t *testing.T) {
 			tested++
 		}
 	}
-	if tested < 19 {
+	if tested < 18 {
 		t.Errorf("only %d combinations of model and backend were tested", tested)
 	}
 }
@@ -252,11 +252,15 @@ func TestMissingVLANIsNoHintAboutThePage(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = sw.Close() })
 	for name, err := range map[string]error{
-		"set_pvid":    sw.SetPVID(ctx, 1, 99, netgearswitch.Write{}),
-		"delete_vlan": sw.DeleteVlan(ctx, 99, netgearswitch.Write{}),
+		"set_pvid":            sw.SetPVID(ctx, 1, 99, netgearswitch.Write{}),
+		"set_vlan_membership": sw.SetVlanMembership(ctx, 99, 1, model.VlanTagged, netgearswitch.Write{}),
+		"delete_vlan":         sw.DeleteVlan(ctx, 99, netgearswitch.Write{}),
 	} {
 		if !errors.Is(err, model.ErrHTTPUnexpectedPage) || !strings.Contains(err.Error(), "VLAN 99") || strings.Contains(err.Error(), "nsdp") {
 			t.Errorf("%s: %v", name, err)
 		}
+	}
+	if err := sw.CreateVlan(ctx, 1, "again", netgearswitch.Write{}); !errors.Is(err, model.ErrConfig) || strings.Contains(err.Error(), "nsdp") {
+		t.Errorf("create_vlan of one that exists: %v", err)
 	}
 }

@@ -1308,8 +1308,8 @@ func (w *Writer) readFastpathMembership(ctx context.Context, vlan int, getPath, 
 // and gsm7252ps; for the others [VLANWriteRefusal] gives the reason. The gs105pe has
 // no field for name and ignores it.
 //
-// On the gs305ep the name must have 1 to 14 characters, and a VLAN that exists is
-// refused, both with an error wrapping [model.ErrConfig]. While that switch has a
+// On the gs305ep the name must have 1 to 14 printable ASCII characters, without
+// < > & quotes and spaces at the ends, and a VLAN that exists is refused, both with an error wrapping [model.ErrConfig]. While that switch has a
 // voice VLAN, or is not in the VLAN mode "advanced 802.1Q", it is refused with one
 // wrapping [model.ErrUnsupportedCapability].
 //
@@ -1372,7 +1372,7 @@ func (w *Writer) CreateVlan(ctx context.Context, vlanID int, name string) error 
 // DeleteVlan deletes a VLAN, on the models of [Writer.CreateVlan]. force has no
 // effect, and protected ports in the VLAN are not checked. What becomes of ports
 // that have the VLAN as their PVID is not known: no capture shows it. The gs305ep
-// refuses that with an error wrapping [model.ErrConfig]. On the
+// refuses that, VLAN 1 and the voice VLAN with an error wrapping [model.ErrConfig]. On the
 // gs305ep, gs105pe and gsm7252ps, deleting a VLAN that does not exist returns an
 // error wrapping [model.ErrHTTPUnexpectedPage].
 //
