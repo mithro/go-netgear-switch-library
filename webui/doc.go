@@ -135,8 +135,9 @@
 //
 // The certificate of the switch is not checked by default, because these
 // switches ship with self-signed ones. An HTTPS connection is then encrypted
-// but the client cannot tell the switch from an impostor. Use [WithVerifyTLS]
-// once the switch has a certificate that the system trusts. The root package's
+// but the client cannot tell the switch from an impostor. Use
+// [WithCertificateSHA256] to name the certificate to expect, or [WithVerifyTLS] once the
+// switch has one that the system trusts. The root package's
 // Switch.GetHTTPSCertificate shows the certificate without logging in. Proxy
 // environment variables are ignored.
 //

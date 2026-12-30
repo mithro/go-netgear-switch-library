@@ -73,6 +73,7 @@ import (
 	"golang.org/x/crypto/ssh"
 
 	"github.com/mithro/go-netgear-switch-library/internal/hidden"
+	"github.com/mithro/go-netgear-switch-library/internal/pin"
 	"github.com/mithro/go-netgear-switch-library/model"
 )
 
@@ -102,6 +103,9 @@ type SSHConfig struct {
 	Username string
 	// Password is the login password.
 	Password string
+	// HostKeySHA256 are the fingerprints of the host keys to accept, such as
+	// "SHA256:" and 43 characters. Nil accepts any key. An empty list is an error.
+	HostKeySHA256 []string
 	// Timeout limits connecting and logging in together, and then each read.
 	// Zero or negative means 20 seconds.
 	Timeout time.Duration
@@ -119,6 +123,7 @@ type sshTransport struct {
 	stdin       io.WriteCloser
 	stdout      io.Reader
 	readTimeout time.Duration
+	hostKey     *hostKeyCheck // nil if any key is accepted
 	closed      atomic.Bool
 	ended       chan struct{} // closed once the connection has ended
 	endErr      error         // why; read it after ended
@@ -127,13 +132,14 @@ type sshTransport struct {
 // NewSSHTransport connects to a switch over SSH, logs in with a password and
 // opens an interactive shell. Pass the result to [NewShellDriver].
 //
-// The server's host key is not verified. The key exchange
-// diffie-hellman-group14-sha1 and the host key algorithm ssh-rsa are offered
-// first, for old firmware, ahead of the current algorithms.
+// The server's host key is checked only if cfg.HostKeySHA256 is set. Another key then
+// gives an error wrapping [model.ErrIdentityMismatch], before the user name is sent.
+// The key exchange diffie-hellman-group14-sha1 and the host key algorithm ssh-rsa are
+// offered first, for old firmware, ahead of the current algorithms.
 //
-// A host containing "@" gives an error wrapping [model.ErrConfig]. Every other
-// error wraps [ErrCliTransport], a wrong password included. There is no context
-// parameter; cfg.Timeout bounds the call.
+// A host containing "@" and a fingerprint that is none give an error wrapping
+// [model.ErrConfig]. Every other error wraps [ErrCliTransport], a wrong password
+// included. There is no context parameter; cfg.Timeout bounds the call.
 func NewSSHTransport(cfg SSHConfig) (Transport, error) {
 	if err := model.CheckHost(cfg.Host); err != nil {
 		return nil, err
@@ -147,13 +153,25 @@ func NewSSHTransport(cfg SSHConfig) (Transport, error) {
 		timeout = defaultSSHTimeout
 	}
 
+	addr := net.JoinHostPort(cfg.Host, strconv.Itoa(port))
+	checkHostKey := ssh.InsecureIgnoreHostKey()
+	var pinned *hostKeyCheck
+	if cfg.HostKeySHA256 != nil {
+		want, err := pin.HostKeys(cfg.HostKeySHA256)
+		if err != nil {
+			return nil, err
+		}
+		pinned = &hostKeyCheck{addr: addr, want: want}
+		checkHostKey = pinned.check
+	}
+
 	clientCfg := &ssh.ClientConfig{
 		User: cfg.Username,
 		Auth: []ssh.AuthMethod{ssh.Password(cfg.Password)},
 		// paramiko.Transport (ssh.py:98) does no host-key check at all
 		// (never paramiko.SSHClient) -- match that exactly, not a TOFU
-		// or known_hosts check.
-		HostKeyCallback: ssh.InsecureIgnoreHostKey(),
+		// or known_hosts check, unless the caller pinned a key.
+		HostKeyCallback: checkHostKey,
 		// Belt-and-suspenders legacy host-key algorithm, moved to the
 		// front (ssh.py:70-88's _prefer_legacy_algorithms).
 		HostKeyAlgorithms: preferAlgorithm(legacySSHHostKeyAlgo, ssh.SupportedAlgorithms().HostKeys),
@@ -169,7 +187,6 @@ func NewSSHTransport(cfg SSHConfig) (Transport, error) {
 	// sshTransport -- Read needs it to arm a per-call deadline (see
 	// sshTransport.Read's doc comment); ssh.Client/ssh.Session never
 	// expose the conn themselves.
-	addr := net.JoinHostPort(cfg.Host, strconv.Itoa(port))
 	dialled, err := net.DialTimeout("tcp", addr, timeout)
 	if err != nil {
 		return nil, fmt.Errorf("%w: SSH connect/auth failed: %w", ErrCliTransport, err)
@@ -181,6 +198,10 @@ func NewSSHTransport(cfg SSHConfig) (Transport, error) {
 	sconn, chans, reqs, err := ssh.NewClientConn(conn, addr, clientCfg)
 	if err != nil {
 		_ = conn.Close()
+		var other *pin.MismatchError
+		if errors.As(err, &other) {
+			return nil, other
+		}
 		return nil, fmt.Errorf("%w: SSH connect/auth failed: %w", ErrCliTransport, err)
 	}
 	client := ssh.NewClient(sconn, chans, reqs)
@@ -191,7 +212,51 @@ func NewSSHTransport(cfg SSHConfig) (Transport, error) {
 		return nil, fmt.Errorf("%w: SSH connect/auth failed: %w", ErrCliTransport, err)
 	}
 	_ = conn.SetDeadline(time.Time{})
+	t.hostKey = pinned
 	return t, nil
+}
+
+// hostKeyCheck accepts only the host keys in want.
+type hostKeyCheck struct {
+	addr string
+	want *pin.List
+
+	mu       sync.Mutex
+	accepted bool
+	failed   error
+}
+
+// check is an ssh.HostKeyCallback. x/crypto/ssh calls it once the server has proved that
+// it has the key, before the user name is sent, and again each time the connection changes
+// its encryption keys.
+func (c *hostKeyCheck) check(_ string, _ net.Addr, key ssh.PublicKey) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.want.Fits(key.Marshal()) {
+		c.accepted = true
+		return nil
+	}
+	kept := "no user name or password was sent. A switch can have a key of each type, and the pin must be of the one shown here"
+	if c.accepted {
+		kept = "it had the pinned one when this connection began, and the login was to that one"
+	}
+	c.failed = c.want.Mismatch("the SSH server at "+c.addr, "host key ("+key.Type()+")", key.Marshal(), kept)
+	return c.failed
+}
+
+// instead returns why the check failed, or err if it did not. If the key changes later,
+// x/crypto/ssh closes the connection, and a write sees only that. A read learns why from
+// ssh.Client.Wait.
+func (c *hostKeyCheck) instead(err error) error {
+	if c == nil {
+		return err
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.failed != nil {
+		return c.failed
+	}
+	return err
 }
 
 // preferAlgorithm returns algos with prefer moved to the front, removing
@@ -297,6 +362,9 @@ func (t *sshTransport) Read(p []byte) (int, error) {
 	}
 	n, err := t.stdout.Read(p)
 	if errors.Is(err, io.EOF) && !t.closed.Load() {
+		if failed := t.hostKey.instead(nil); failed != nil {
+			return n, failed // remembered before x/crypto closed the connection
+		}
 		if cause := t.conn.lost(); cause != nil {
 			return n, cause
 		}
@@ -352,7 +420,11 @@ func (c *watchedConn) lost() error {
 // Write implements Transport by writing to the shell channel's stdin --
 // ssh.py's `channel.sendall`.
 func (t *sshTransport) Write(p []byte) (int, error) {
-	return t.stdin.Write(p)
+	n, err := t.stdin.Write(p)
+	if err != nil {
+		err = t.hostKey.instead(err)
+	}
+	return n, err
 }
 
 // Close implements Transport, mirroring ssh.py:138-147's close() ORDER

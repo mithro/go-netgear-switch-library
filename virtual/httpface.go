@@ -305,6 +305,7 @@ func knownHTTPPaths(spec *webui.HTTPModelSpec) map[string]bool {
 // No handler this dispatches into may EVER call LockState/UnlockState again
 // (this mutex is not reentrant) -- serveHTTP is their one and only caller.
 func (f *HTTPFace) serveHTTP(w http.ResponseWriter, r *http.Request) {
+	f.state.received.webRequests.Add(1)
 	f.state.LockState()
 	defer f.state.UnlockState()
 

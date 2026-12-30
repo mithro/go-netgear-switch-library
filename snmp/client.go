@@ -2,6 +2,7 @@ package snmp
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -130,3 +131,12 @@ func errOID(oid string, format string, a ...any) error {
 	msg := fmt.Sprintf(format, a...)
 	return fmt.Errorf("%s at %s: %w", msg, oid, model.ErrSNMP)
 }
+
+// errRefused is in the error of a walk that the agent answered with "no such name",
+// "no access" or "authorization error".
+var errRefused = errors.New("refused by the agent")
+
+// refusedError adds errRefused to an error and leaves its text alone.
+type refusedError struct{ error }
+
+func (e refusedError) Unwrap() []error { return []error{e.error, errRefused} }

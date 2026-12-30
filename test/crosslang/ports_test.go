@@ -18,25 +18,33 @@ func TestFieldsOnlyInGo(t *testing.T) {
 	}
 	f := startGoFake(t, m, model.BackendSNMP)
 	defer f.close()
-	var python []map[string]any
-	reply := askPython(t, workers.borrow(t), f, "get_ports", nil, nil)
-	if err := json.Unmarshal(reply.Value, &python); err != nil || len(python) == 0 {
-		t.Fatalf("Python read %d ports, %v (%s)", len(python), err, reply.Text)
-	}
-	text, err := json.Marshal(model.PortStatus{AdminText: "NA"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	var row map[string]any
-	if err := json.Unmarshal(text, &row); err != nil {
-		t.Fatal(err)
-	}
-	for _, field := range onlyInGo["link_up"] {
-		if _, ok := row[field]; !ok {
-			t.Errorf("Go's PortStatus has no %s; remove it from onlyInGo", field)
+	for _, c := range []struct {
+		read, known string
+		row         any
+	}{
+		{"get_ports", "link_up", model.PortStatus{AdminText: "NA"}},
+		{"get_lldp", "remote_chassis_id", model.LLDPNeighbor{}},
+	} {
+		var python []map[string]any
+		reply := askPython(t, workers.borrow(t), f, c.read, nil, nil)
+		if err := json.Unmarshal(reply.Value, &python); err != nil || len(python) == 0 {
+			t.Fatalf("Python's %s has %d rows, %v (%s)", c.read, len(python), err, reply.Text)
 		}
-		if _, ok := python[0][field]; ok {
-			t.Errorf("Python has %s now; remove it from onlyInGo", field)
+		text, err := json.Marshal(c.row)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var row map[string]any
+		if err := json.Unmarshal(text, &row); err != nil {
+			t.Fatal(err)
+		}
+		for _, field := range onlyInGo[c.known] {
+			if _, ok := row[field]; !ok {
+				t.Errorf("Go's %s has no %s; remove it from onlyInGo", c.read, field)
+			}
+			if _, ok := python[0][field]; ok {
+				t.Errorf("Python's %s has %s now; remove it from onlyInGo", c.read, field)
+			}
 		}
 	}
 }

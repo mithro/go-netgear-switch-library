@@ -554,8 +554,8 @@ func SeedGSM7228PS() *State {
 	}
 
 	lldp := []LldpSim{
-		{TimeMark: 1, LocalPort: 49, RemIdx: 1, Chassis: string([]byte{0xe0, 0x91, 0xf5, 0x0c, 0xd6, 0xdb}), PortID: "1/0/48", PortDesc: "spare.ex-cisco", SysName: "sw-netgear-gsm7252ps-s1.welland.mithis.com"},
-		{TimeMark: 2, LocalPort: 51, RemIdx: 2, Chassis: string([]byte{0xe0, 0x91, 0xf5, 0x0c, 0xd5, 0xc7}), PortID: "1/0/50", PortDesc: "1/0/50", SysName: "sw-netgear-gsm7252ps-s2.welland.mithis.com"},
+		{TimeMark: 1, LocalPort: 49, RemIdx: 1, Chassis: string([]byte{0xe0, 0x91, 0xf5, 0x0c, 0xd6, 0xdb}), PortID: "1/0/48", PortDesc: "spare.ex-cisco", SysName: "sw-netgear-gsm7252ps-s1.welland.mithis.com", MgmtAddress: "10.1.5.22"},
+		{TimeMark: 2, LocalPort: 51, RemIdx: 2, Chassis: string([]byte{0xe0, 0x91, 0xf5, 0x0c, 0xd5, 0xc7}), PortID: "1/0/50", PortDesc: "1/0/50", SysName: "sw-netgear-gsm7252ps-s2.welland.mithis.com", MgmtAddress: "10.1.5.23"},
 	}
 
 	mgmt := MgmtSim{Address: "10.1.5.11", Netmask: "255.255.255.0", Gateway: "10.1.5.1", Mode: "static"}
@@ -836,8 +836,8 @@ func SeedM4300_24X() *State {
 
 	lldp := []LldpSim{
 		{TimeMark: 1, LocalPort: 1, RemIdx: 1, Chassis: string([]byte{0x88, 0xa2, 0x9e, 0x80, 0x87, 0x01}), PortID: string([]byte{0x88, 0xa2, 0x9e, 0x80, 0x87, 0x01}), PortDesc: "eth0", SysName: "rpi-sdr-kraken"},
-		{TimeMark: 1, LocalPort: 2, RemIdx: 1, Chassis: string([]byte{0xe0, 0x91, 0xf5, 0x0c, 0xd6, 0xdb}), PortID: "1/0/49", PortDesc: "1/0/2.sw-netgear-m4300-24x", SysName: "sw-netgear-gsm7252ps-s1.welland.mithis.com"},
-		{TimeMark: 1, LocalPort: 6, RemIdx: 1, Chassis: string([]byte{0xe4, 0x5f, 0x01, 0x8d, 0xf4, 0xfd}), PortID: string([]byte{0xe4, 0x5f, 0x01, 0x8d, 0xf4, 0xfd}), PortDesc: "eth0", SysName: "rpi4-ups"},
+		{TimeMark: 1, LocalPort: 2, RemIdx: 1, Chassis: string([]byte{0xe0, 0x91, 0xf5, 0x0c, 0xd6, 0xdb}), PortID: "1/0/49", PortDesc: "1/0/2.sw-netgear-m4300-24x", SysName: "sw-netgear-gsm7252ps-s1.welland.mithis.com", MgmtAddress: "10.1.5.22"},
+		{TimeMark: 1, LocalPort: 6, RemIdx: 1, Chassis: string([]byte{0xe4, 0x5f, 0x01, 0x8d, 0xf4, 0xfd}), PortID: string([]byte{0xe4, 0x5f, 0x01, 0x8d, 0xf4, 0xfd}), PortDesc: "eth0", SysName: "rpi4-ups", MgmtAddress: "10.1.90.248"},
 	}
 
 	mgmt := MgmtSim{Address: "10.1.5.13", Netmask: "255.255.255.0", Gateway: "10.1.5.1", Mode: "static"}
@@ -1056,7 +1056,7 @@ func SeedM4300_16X() *State {
 
 	lldp := []LldpSim{
 		{TimeMark: 1, LocalPort: 12, RemIdx: 1, Chassis: string([]byte{0x80, 0xcc, 0x9c, 0x91, 0x4f, 0x8c}), PortID: "5", PortDesc: "Device Port 5", SysName: "sw-poe-micro2"},
-		{TimeMark: 1, LocalPort: 16, RemIdx: 1, Chassis: string([]byte{0x00, 0x0a, 0xfa, 0x24, 0x28, 0x25}), PortID: string([]byte{0x00, 0x0a, 0xfa, 0x24, 0x28, 0x1f}), PortDesc: "eth8", SysName: "ten64.welland.mithis.com"},
+		{TimeMark: 1, LocalPort: 16, RemIdx: 1, Chassis: string([]byte{0x00, 0x0a, 0xfa, 0x24, 0x28, 0x25}), PortID: string([]byte{0x00, 0x0a, 0xfa, 0x24, 0x28, 0x1f}), PortDesc: "eth8", SysName: "ten64.welland.mithis.com", MgmtAddress: "10.1.5.1", OUIs: [][2]int{{0x00120f, 3}, {0x00120f, 1}}},
 	}
 
 	mgmt := MgmtSim{Address: "0.0.0.0", Netmask: "0.0.0.0", Gateway: "0.0.0.0", Mode: "dhcp"}
@@ -1287,11 +1287,17 @@ func SeedGS728TPP() *State {
 		{Vlan: 5, MacBytes: [6]byte{0xac, 0x86, 0x74, 0x07, 0x95, 0x8f}, BridgePort: 5},
 	}
 
+	const ten64 = "Debian GNU/Linux forky/sid Linux 6.18.5+deb14-arm64 #1 SMP PREEMPT Debian 6.18.5-1 (2026-01-16) aarch64"
 	lldp := []LldpSim{
-		{TimeMark: 0, LocalPort: 2, RemIdx: 1, Chassis: string([]byte{0x2c, 0xcf, 0x67, 0xbb, 0x49, 0xa1}), PortID: string([]byte{0x2c, 0xcf, 0x67, 0xbb, 0x49, 0xa1}), PortDesc: "eth0", SysName: "reterm1"},
-		{TimeMark: 0, LocalPort: 24, RemIdx: 2, Chassis: string([]byte{0x00, 0x0a, 0xfa, 0x24, 0x28, 0xd1}), PortID: string([]byte{0x00, 0x0a, 0xfa, 0x24, 0x28, 0xd8}), PortDesc: "eth7", SysName: "ten64.monarto.mithis.com"},
-		{TimeMark: 0, LocalPort: 26, RemIdx: 3, Chassis: string([]byte{0x00, 0x0a, 0xfa, 0x24, 0x28, 0xd1}), PortID: string([]byte{0x00, 0x0a, 0xfa, 0x24, 0x28, 0xd9}), PortDesc: "eth8", SysName: "ten64.monarto.mithis.com"},
-		{TimeMark: 0, LocalPort: 28, RemIdx: 4, Chassis: string([]byte{0x00, 0x0a, 0xfa, 0x24, 0x28, 0xd1}), PortID: string([]byte{0x00, 0x0a, 0xfa, 0x24, 0x28, 0xda}), PortDesc: "eth9", SysName: "ten64.monarto.mithis.com"},
+		{TimeMark: 0, LocalPort: 2, RemIdx: 1, Chassis: string([]byte{0x2c, 0xcf, 0x67, 0xbb, 0x49, 0xa1}), PortID: string([]byte{0x2c, 0xcf, 0x67, 0xbb, 0x49, 0xa1}), PortDesc: "eth0", SysName: "reterm1",
+			SysDesc:      "Debian GNU/Linux 13 (trixie) Linux 6.12.62+rpt-rpi-v8 #1 SMP PREEMPT Debian 1:6.12.62-1+rpt1 (2025-12-18) aarch64",
+			Capabilities: "0011100100000000", CapabilitiesEnabled: "0001000000000000"},
+		{TimeMark: 0, LocalPort: 24, RemIdx: 2, Chassis: string([]byte{0x00, 0x0a, 0xfa, 0x24, 0x28, 0xd1}), PortID: string([]byte{0x00, 0x0a, 0xfa, 0x24, 0x28, 0xd8}), PortDesc: "eth7", SysName: "ten64.monarto.mithis.com",
+			SysDesc: ten64, Capabilities: "0011100100000000", CapabilitiesEnabled: "0011100000000000"},
+		{TimeMark: 0, LocalPort: 26, RemIdx: 3, Chassis: string([]byte{0x00, 0x0a, 0xfa, 0x24, 0x28, 0xd1}), PortID: string([]byte{0x00, 0x0a, 0xfa, 0x24, 0x28, 0xd9}), PortDesc: "eth8", SysName: "ten64.monarto.mithis.com",
+			SysDesc: ten64, Capabilities: "0011100100000000", CapabilitiesEnabled: "0011100000000000"},
+		{TimeMark: 0, LocalPort: 28, RemIdx: 4, Chassis: string([]byte{0x00, 0x0a, 0xfa, 0x24, 0x28, 0xd1}), PortID: string([]byte{0x00, 0x0a, 0xfa, 0x24, 0x28, 0xda}), PortDesc: "eth9", SysName: "ten64.monarto.mithis.com",
+			SysDesc: ten64, Capabilities: "0011100100000000", CapabilitiesEnabled: "0011100000000000"},
 	}
 
 	mgmt := MgmtSim{Address: "10.2.5.10", Netmask: "255.255.255.0", Gateway: "10.2.5.1", Mode: "static"}

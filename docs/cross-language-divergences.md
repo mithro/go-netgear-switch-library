@@ -234,6 +234,35 @@ backend, and is null where the switch does not tell.
   not over SNMP for the new meaning of `rx_packets` alone, since Python's fake has no
   multicast and broadcast columns there.
 
+## LLDP neighbours (December 2026)
+
+Python main (`23af0e1`) still behaves the other way in each of these.
+
+1. **The kind of an ID decides how it is read over SNMP** (`lldpRemChassisIdSubtype`,
+   `lldpRemPortIdSubtype`). Python takes 6 bytes for a MAC address, unless a port ID is
+   printable. So it shows a MAC address made of printable bytes as text, and a chassis ID
+   that is a name of 6 letters as a MAC address. Go gives an ID whose kind is missing or
+   not known as its octets, `XX:XX:XX`, and also one that is not text.
+2. **Only a MAC address is written in upper case** as a chassis ID. Python does that with
+   any, also with a name.
+3. **New fields:** `remote_chassis_id_kind`, `remote_port_id_kind`, `remote_sys_desc`,
+   `remote_capabilities`, `remote_capabilities_enabled`, `remote_mgmt_addresses`, and
+   `remote_sys_name_cut`, `remote_chassis_id_cut` and `remote_port_id_cut`, which are true
+   if the command line cut the text. Go walks a second table over SNMP for the addresses.
+4. **A blank line or one of dashes does not end the table** on the command line, since a
+   neighbour can put one in its name. Python leaves out the neighbours after it. A line
+   that looks like the prompt, as from a neighbour called `x) #`, still ends the output in
+   both libraries.
+5. **`error:` and `--verbose` lines of `gngsw`** have a `?` for each control or invisible
+   character, spaces for a tab, and their further lines are indented. JSON has such
+   characters as `\uXXXX`.
+6. **Go's fake** cuts long names on the command line as the captures show, and has the
+   web page's hidden columns. Python's shows the whole name.
+7. **A web page of a managed switch with a cell twice, or with other rows than its cells
+   announce, is an error** (LLDP, ports, VLANs, users and syslog, except the M4300's own
+   format of ports and VLANs). Python takes the last of two cells, so that a quote in a
+   name on the GSM7252PS can hide, rename or invent neighbours.
+
 ## Slice 02 (SNMP read core + virtual substrate)
 
 1. **Truncated-multibyte UTF-8 replacement** (`snmp/parse.go` decodeUTF8Replace):
@@ -832,7 +861,7 @@ library has run the commands on one, see SERVICES-1 in
 Go has `get_https_certificate` and `get_ssh_host_key` (`Switch.GetHTTPSCertificate`,
 `Switch.GetSSHHostKey`, `gngsw https-certificate` and `gngsw ssh-host-key`). Python has
 neither. Both libraries accept any certificate and any host key on their other
-connections by default. To have the same, Python would need:
+connections by default; see the next section. To have the same, Python would need:
 
 - to connect without a login, and to accept old TLS versions for this one connection
   only, not for its web client;
@@ -844,6 +873,27 @@ connections by default. To have the same, Python would need:
 That the GSM7252PS speaks TLS 1.0 at most, and the M4300-24X only 1.2, is from their web
 pages; for the S3300, M4300-16X and GS728TPP the versions are assumed. Neither new
 function was run against a switch.
+
+## Pinning the SSH host key and the HTTPS certificate (December 2026)
+
+In Go the inventory can say what to expect, as `ssh.host_key_sha256` and
+`https.certificate_sha256`, one SHA-256 fingerprint or a list, and so can the options
+`WithSSHHostKey` and `WithHTTPSCertificate`. Any other key or certificate is then an
+error of its own kind, before a user name or password is sent.
+
+Python has neither. It IGNORES the two tables, as it does every unknown key: with the same
+inventory it connects to whatever answers and sends the password, and says nothing. It
+also accepts what Go refuses when it loads the file: a pin for a model where it could
+never be checked, an empty list, an MD5 fingerprint, an unknown key in the tables
+`ssh` and `https`, and what looks like a pin elsewhere in the file by its
+name or value, such as `https.certificate_sha256` below the header
+`[switches.NAME.http]`, or a fingerprint called `tls.pin`.
+
+To have the same, Python would need to compare the key between `start_client` and
+`auth_password` of its paramiko transport, and the certificate in the TLS handshake, not
+in a connection of its own beforehand, since the next one could reach something else.
+
+No pin was ever checked against a real switch.
 
 ## Passwords on the command line (December 2026)
 
@@ -884,6 +934,7 @@ Python uploads whatever it is given and takes the switch's word for the result. 
   the files as they are. So certificates that are only in the key's file are not sent;
   Go warns about them. If a damaged private key is left in the certificate's file, Go
   refuses, where Python sends it as part of the certificate;
+- refuses to install a certificate by SCP that is not a pinned one, where one is pinned;
 - looks at what the switch presents also if the reply to the upload was lost or not
   recognised, and adds that to the error;
 - needs force for `upload_certificate_scp` too, which Python does not;

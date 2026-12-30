@@ -79,6 +79,10 @@
 // recognised. The server does not ask for confirmation. That
 // is up to the client.
 //
+// An SSH host key or HTTPS certificate that the inventory pins is checked before the
+// password is sent. No argument sets or skips that. A client that gives host, model and
+// a password itself does not use the inventory, nor its pins.
+//
 // get_https_certificate and get_ssh_host_key show what a switch presents to whoever
 // connects. They log in nowhere and check nothing. They take only switch, a name
 // from the inventory in NGSW_INVENTORY, so that a client cannot use them to scan

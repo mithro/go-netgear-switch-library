@@ -423,6 +423,8 @@ var mcpToolDifferences = known(
 	difference{"create_vlan", parts{"description": "8e20e229"}, forceWhen},
 	difference{"cycle_poe", parts{"description": "81791295"}, forceWhen},
 	difference{"get_ports", parts{"description": "93b2ab93"}, onUnknown},
+	difference{"get_lldp", parts{"description": "3be3c39c"},
+		"Go says what each backend tells of a neighbour, and that the neighbour chooses it"},
 	difference{"get_stats", parts{"description": "f50d1ec9"},
 		"Go says which counter to watch on which model; see the counters in docs/cross-language-divergences.md"},
 	difference{"delete_vlan", parts{"description": "2d1294be"}, forceWhen},
@@ -486,7 +488,7 @@ var cliDifferences = known(
 	difference{"gs728tpp/http/upload_certificate/forced", parts{"stderr": "text | nothing"}, warnsOfName},
 )
 
-// refusesDryRun is when Go refuses what Python only says it would do.
+// refusesDryRun is when Go refuses what Python does, or only says it would do.
 var refusesDryRun = parts{"stderr": "text | nothing", "stdout": "nothing | text", "exit": "1 | 0"}
 
 // cliArgumentDifferences are the command lines the CLIs take differently.
@@ -497,6 +499,8 @@ var cliArgumentDifferences = known(
 	difference{"dry-run/upload_certificate/not-forced", parts{"stderr": "text | nothing"}, warnsOfName},
 	difference{"dry-run/upload_certificate/bad-key", refusesDryRun, checksFiles},
 	difference{"dry-run/upload_certificate/bad-cert", refusesDryRun, checksFiles},
+	difference{"inventory-with-a-useless-pin", refusesDryRun,
+		"deliberate, see docs/cross-language-divergences.md: Python ignores the pinned key or certificate; Go refuses one that could never be checked"},
 	difference{"backend-upper-case", parts{"stderr": "nothing | text", "exit": "0 | 2", "stdout": "text | nothing"},
 		"deliberate, see backendFlag in cmd/gngsw/root.go: Go takes a backend's name in any case, argparse only in lower case"},
 	difference{"port-999", parts{"exit": "1 | 3"}, checkedFirst},
