@@ -50,8 +50,8 @@ type Params struct {
 	// NSDPInterface names the network interface for NSDP. It wins over the
 	// inventory's nsdp.interface.
 	NSDPInterface string
-	// HTTPPassword is the web UI password, also used for NSDP writes. It wins
-	// over the inventory's http.password. It is not used for SSH or telnet.
+	// HTTPPassword is the admin password for the web UI, SSH, telnet and NSDP
+	// writes. It wins over the inventory's http.password.
 	HTTPPassword string
 	// SSHHostKeySHA256 and HTTPSCertificateSHA256 are the fingerprints to expect of a
 	// switch given with Host, nil if there are none. For one from the inventory they
