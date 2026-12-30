@@ -347,6 +347,7 @@ const (
 	valueErrorEscapes = "both libraries raise a plain argument error, which only Python's server passes on as a failed call"
 	onUnknown         = "Go says that NSDP does not tell whether a port is on; Python says that it is on"
 	notItsName        = "Go reports the text that an operator gave a port as its description, as over NSDP; Python, from this page, as its name"
+	moreOnPage        = "Go reads the port descriptions from this page; Python leaves them out"
 	otherFault        = "port 6 has the detection status otherFault, which Go reports as a fault and Python over SNMP as unknown"
 	noSensors         = "nobody has captured this model's sensors, so its fake has none"
 	noWebServices     = "nobody has captured this model's page, so its fake answers 404"
@@ -437,6 +438,8 @@ var cliDifferences = known(
 	difference{"gs*/nsdp/show", parts{"stdout": "text | text"}, onUnknown},
 	difference{"gs110emx/http/ports*", parts{"stdout": "text | text"}, notItsName},
 	difference{"gs110emx/http/show*", parts{"stdout": "text | text"}, notItsName},
+	difference{"gsm7228ps/http/ports", parts{"stdout": "text | text"}, moreOnPage},
+	difference{"gsm7228ps/http/show", parts{"stdout": "text | text"}, moreOnPage},
 	difference{"gsm7252ps/snmp/poe", parts{"stdout": "text | text"}, otherFault},
 	difference{"gsm7252ps/snmp/poe --json", parts{"stdout": "text | text"}, otherFault},
 	difference{"gsm7252ps/snmp/show*", parts{"stdout": "text | text"}, otherFault},

@@ -77,7 +77,8 @@ func (s *Switch) SetPoE(ctx context.Context, port int, on bool, o Write) error {
 
 // SetPortEnabled turns a port on or off. Turning a protected port off needs
 // Force, and over the web UI turning it on does too. The managed models support
-// it over every backend they have, and the GS110EMX over the web UI.
+// it over every backend they have, and the GS110EMX over the web UI, where turning a
+// port on also sets its speed to auto.
 //
 // The change is confirmed only if the switch then says plainly that the port is on or
 // off. For a port that it turned off itself ([PortStatus].AdminText "D-Disable") or one

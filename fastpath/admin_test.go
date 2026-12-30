@@ -70,6 +70,13 @@ func TestPortsOnOrOff(t *testing.T) {
 	if stats, err := r.GetStats(context.Background()); err != nil || len(stats) != 2 {
 		t.Errorf("GetStats with an odd link: %v, %v", stats, err)
 	}
+	// The two words that the M4300's web page has for flow control being on.
+	for _, word := range []string{"Symmetric ", "Asymmetric"} {
+		ports, err := parsePortStatus(with(strings.Replace(row, "Enable Disable", "Enable "+word, 1)))
+		if err != nil || ports[1].FlowControl == nil || !*ports[1].FlowControl {
+			t.Errorf("flow mode %s: %v, %v, want on", word, ports[1].FlowControl, err)
+		}
+	}
 	// A word for flow control that no capture has says nothing.
 	ports, err := parsePortStatus(with(strings.Replace(row, "Enable Disable", "Enable Symm   ", 1)))
 	if err != nil || ports[1].FlowControl != nil {

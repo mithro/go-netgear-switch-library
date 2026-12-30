@@ -262,13 +262,13 @@ func TestCLI(t *testing.T) {
 				gngsw := func(name string, f *fake) contender[cliResult] {
 					return contender[cliResult]{name, f, func() cliResult {
 						res := runProgram(t, goProgram("gngsw"), "", append(argv[:len(argv):len(argv)], cliSelectorFor(t, f, protected)...))
-						res.Stdout = f.anonymous(res.Stdout)
+						res.Stdout = f.withoutOnlyGo(f.anonymous(res.Stdout), false)
 						return res
 					}}
 				}
 				second := contender[cliResult]{"Python", f, func() cliResult {
 					res := runPythonCLI(t, w, "", append(argv[:len(argv):len(argv)], cliSelectorFor(t, f, protected)...))
-					res.Stdout = f.anonymous(res.Stdout)
+					res.Stdout = f.withoutOnlyGo(f.anonymous(res.Stdout), true)
 					return res
 				}}
 				if other != f {

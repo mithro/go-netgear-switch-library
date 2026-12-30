@@ -592,7 +592,7 @@ func TestSeedGSM7252PSEmitsNonemptyPortsPvidsPoeSensors(t *testing.T) {
 		rowsFor(m, snmp.IfAlias),
 		nil,
 		rowsFor(m, snmp.Dot3StatsDuplexStatus),
-		rowsFor(m, snmp.Dot3PauseOperMode),
+		append(rowsFor(m, snmp.Dot3PauseAdminMode), rowsFor(m, snmp.Dot3PauseOperMode)...),
 	)
 	if err != nil {
 		t.Fatalf("ParsePortStatus: %v", err)
@@ -1008,7 +1008,7 @@ func TestSeedGS728TPPServesEtherlikeOverSNMP(t *testing.T) {
 		rowsFor(m, snmp.IfAlias),
 		nil,
 		rowsFor(m, snmp.Dot3StatsDuplexStatus),
-		rowsFor(m, snmp.Dot3PauseOperMode),
+		append(rowsFor(m, snmp.Dot3PauseAdminMode), rowsFor(m, snmp.Dot3PauseOperMode)...),
 	)
 	if err != nil {
 		t.Fatalf("ParsePortStatus: %v", err)

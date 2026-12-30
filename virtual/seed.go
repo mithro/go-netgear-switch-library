@@ -1479,9 +1479,7 @@ func SeedGS305EP() *State {
 
 // SeedGS105PE returns a GS105PE with 5 ports, with values read from 10.1.5.30
 // on 2026-07-21. Port 3 is up at 100 Mbps and port 5 at 1 Gbps. It has VLANs 1,
-// 41 and 90, and its address came from DHCP. Port mirroring is off.
-//
-// Not measured: FlowControl.
+// 41 and 90, and its address came from DHCP. Port mirroring and flow control are off.
 func SeedGS105PE() *State {
 	realSpeed := map[int]int{3: 100, 5: 1000}
 	ports := map[int]*PortSim{}
@@ -1491,12 +1489,6 @@ func SeedGS105PE() *State {
 			Admin: true,
 			Link:  port == 3 || port == 5,
 			Speed: realSpeed[port],
-			// Pin's seed_gs105pe (seed.py:2075-2127) never overrides
-			// flow_control either, so this unit's captured PORT_STATUS
-			// PROJECTION is the same True dataclass default (state.py:170)
-			// as gs110emx/gs305ep -- not itself a per-unit measurement for
-			// THIS switch, but the value the pin's fake actually emits.
-			FlowControl: true,
 		}
 	}
 	ports[3].TxOctets = model.Ptr(uint64(10_246_512))

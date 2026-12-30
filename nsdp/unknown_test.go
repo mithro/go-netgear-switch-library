@@ -25,3 +25,17 @@ func TestPortsWithUnknownSpeed(t *testing.T) {
 		}
 	}
 }
+
+// Only the codes for 10 and 100 Mbit/s tell half from full duplex.
+func TestPortDuplex(t *testing.T) {
+	for code, want := range []*bool{nil, model.Ptr(false), model.Ptr(true), model.Ptr(false), model.Ptr(true), nil, nil} {
+		status, err := ParsePortStatus([]byte{1, byte(code), 1})
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := mapPorts(model.NsdpDevice{PortStatus: []model.NsdpPortStatus{status}})[0].FullDuplex
+		if (got == nil) != (want == nil) || got != nil && *got != *want {
+			t.Errorf("speed code %d: full duplex %v, want %v", code, got, want)
+		}
+	}
+}

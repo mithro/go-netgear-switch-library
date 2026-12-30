@@ -81,12 +81,12 @@ func walkAll(ctx context.Context, c Client, oids ...string) ([][]Row, error) {
 func (r *Reader) GetPorts(ctx context.Context) ([]model.PortStatus, error) {
 	cols, err := walkAll(ctx, r.client,
 		IfAdminStatus, IfOperStatus, IfHighSpeed, IfName, IfAlias, IfType,
-		Dot3StatsDuplexStatus, Dot3PauseOperMode,
+		Dot3StatsDuplexStatus, Dot3PauseAdminMode, Dot3PauseOperMode,
 	)
 	if err != nil {
 		return nil, err
 	}
-	return ParsePortStatus(cols[0], cols[1], cols[2], cols[3], cols[4], cols[5], cols[6], cols[7])
+	return ParsePortStatus(cols[0], cols[1], cols[2], cols[3], cols[4], cols[5], cols[6], append(cols[7], cols[8]...))
 }
 
 // GetStats reads the traffic counters of the physical ports. Packet counts are

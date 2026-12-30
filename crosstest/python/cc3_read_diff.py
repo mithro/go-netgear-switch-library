@@ -212,6 +212,11 @@ _LAG_VLANS = [4, 5, 6, 10, 20, 41, 90, 99, 121, 141]
 # shows the port's own name there if it has no description. Go's fake shows nothing.
 _KNOWN_PORT_NAME_DIVERGENCE = frozenset({("gs110emx", "http")})
 
+# Models whose ports have flow control off in Go's fake, as the captured page
+# gs105pe_status.html shows, and on in Python's. get_ports over NSDP does not differ,
+# because Python's library does not pass the byte on there.
+_KNOWN_FLOW_CONTROL_DIVERGENCE = frozenset({"gs105pe"})
+
 
 def _drop_lag_members(vlans: list[dict[str, Any]]) -> list[int]:
     """Take ports 50 and 51 out of every VLAN, and return those that had both."""
@@ -519,7 +524,8 @@ def process_triple(go_sw: Any, ref_sw: Any, backend_str: str, op_name: str, mode
     _KNOWN_STATS_PACKETS_DIVERGENCE. get_mgmt_ip over SNMP strips the fields in
     _KNOWN_MGMT_IP_DIVERGENCE, and get_poe_budget strips consumed_mw for the pairs
     in _KNOWN_POE_CONSUMED_DIVERGENCE. get_vlans drops two ports from Python's rows
-    for the pairs in _KNOWN_LAG_MEMBER_DIVERGENCE.
+    for the pairs in _KNOWN_LAG_MEMBER_DIVERGENCE. nsdp_device strips flow_control for
+    the models in _KNOWN_FLOW_CONTROL_DIVERGENCE.
     """
     from netgear_switch.registry import Backend
 
@@ -614,6 +620,16 @@ def process_triple(go_sw: Any, ref_sw: Any, backend_str: str, op_name: str, mode
                 "the difference in _KNOWN_PORT_NAME_DIVERGENCE -- change or remove the entry"
             )
 
+    flow_errors: list[str] = []
+    if op_name == "nsdp_device" and model_key in _KNOWN_FLOW_CONTROL_DIVERGENCE:
+        for side, norm, want in (("Go", go_norm, False), ("Python", py_norm, True)):
+            got = {row.pop("flow_control") for row in norm["port_status"]}
+            if got != {want}:
+                flow_errors.append(
+                    f"flow control on {side}'s fake is {sorted(got)}, not {want} on every port as in "
+                    "_KNOWN_FLOW_CONTROL_DIVERGENCE -- change or remove the entry"
+                )
+
     mgmt_stale_errors: list[str] = []
     if op_name == "get_mgmt_ip":
         for field in sorted(_KNOWN_MGMT_IP_DIVERGENCE.get((model_key, backend_str), ())):
@@ -661,6 +677,9 @@ def process_triple(go_sw: Any, ref_sw: Any, backend_str: str, op_name: str, mode
     elif budget_errors:
         equal = False
         error = "; ".join(budget_errors)
+    elif flow_errors:
+        equal = False
+        error = "; ".join(flow_errors)
     elif mgmt_stale_errors:
         equal = False
         error = "; ".join(mgmt_stale_errors)
