@@ -128,12 +128,12 @@
 //
 // # Concurrency and closing
 //
-// [UDPClient] opens a socket for each request and closes it afterwards, so
-// there is nothing to close. Several goroutines may read at once, through one
-// client or several, also from different switches. Requests from the same local
-// port take turns, so this is safe but not faster, and a switch that does not
-// answer holds the others up for its timeout: ten silent switches hold up a
-// request behind them for 20 s. Allow for that in the context's deadline. Cancelling the context ends a
+// [UDPClient] opens a socket for each request and closes it afterwards, so there is
+// nothing to close. Several goroutines may read at once, through one client or
+// several, also from different switches. Requests from the same local port take
+// turns, so this is safe but not faster, and a switch that does not answer holds
+// the others up for its timeout: ten silent switches hold up a request behind them
+// for 20 s. Allow for that in the context's deadline. Cancelling the context ends a
 // request at once, also one that waits for its turn.
 //
 // A write by a [Writer] is several requests, with others possible in between. Make
@@ -147,10 +147,11 @@
 // taken for the answer to a later request.
 //
 // Two programs cannot have the port at once. The second waits up to 10 s for it,
-// then fails without having sent anything; its other requests in line fail with it.
-// A program with many requests lets the port go for a moment every half second, or
-// after the request that is under way then, so that others get in. Two programs writing to the same switch
-// with v2 can still spoil each other's salt; one of the writes is then refused.
-// A GS110EMX was also seen to lock out requests when read concurrently, which
-// clients with [WithClientPort](0) do not prevent.
+// not counting its own requests, then fails without having sent anything; its other
+// requests in line fail with it. A program with many requests lets the port go for
+// a moment every half second, or after the request that is under way then, so that
+// others get in. Two programs writing to the same switch with v2 can still spoil
+// each other's salt; one of the writes is then refused. A GS110EMX was also seen to
+// lock out requests when read concurrently, which clients with [WithClientPort](0)
+// do not prevent.
 package nsdp

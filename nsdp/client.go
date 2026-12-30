@@ -181,8 +181,9 @@ type WriteClient interface {
 // Several goroutines may use one client, or several. All requests of the program
 // from the same ClientPort take turns, also those to different switches, so a
 // switch that does not answer holds the others up for its Timeout. These times add
-// up: ten silent switches hold up a request behind them in line for 20 s. A context that starts when the request joins the line has to allow
-// for that, or give up on it before it was sent; the error then says so.
+// up: ten silent switches hold up a request behind them in line for 20 s. A context
+// that starts when the request joins the line has to allow for that, or give up on
+// it before it was sent; the error then says so.
 //
 // If another program has the port, a request waits up to 10 s for it and then
 // fails without having been sent. Requests in line wait these 10 s together, not

@@ -136,6 +136,9 @@ func TestPauseForOtherPrograms(t *testing.T) {
 	if _, _, err := take(context.Background()); err != nil || time.Since(closed) < portGap {
 		t.Errorf("no pause of %v (error %v) after %v of requests", portGap, err, portStretch)
 	}
+	if !p.busy.After(closed) {
+		t.Error("the pause did not start a new stretch, so the next request would pause again")
+	}
 
 	p.busy, p.closed = long, time.Now().Add(-portGap)
 	if _, waited, err := take(context.Background()); err != nil || waited >= portGap {
