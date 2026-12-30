@@ -69,6 +69,10 @@ func NewReader(session Session, m *model.SwitchModel) (*Reader, error) {
 	return &Reader{session: session, spec: spec, model: m}, nil
 }
 
+// notRefused is what show expects of a table that may have no rows. No capture
+// shows what a switch then prints, so a missing table is not taken as a refusal.
+func notRefused(text string) bool { return !rejectionRE.MatchString(text) }
+
 // show runs a read command and returns its output, which must have the shape
 // this package parses. What does not is most likely a refusal such as "% Invalid
 // input", and must not be read as a switch that has nothing to report. The
@@ -193,7 +197,7 @@ func (r *Reader) GetMACs(ctx context.Context) ([]model.MacEntry, error) {
 	if !r.model.HasMACTable() {
 		return nil, unsupportedReadOp(r.model.Key, "a MAC/FDB table")
 	}
-	text, err := r.show(ctx, r.spec.MacTableCmd, hasTable)
+	text, err := r.show(ctx, r.spec.MacTableCmd, notRefused)
 	if err != nil {
 		return nil, err
 	}
@@ -204,7 +208,7 @@ func (r *Reader) GetMACs(ctx context.Context) ([]model.MacEntry, error) {
 // `CliReader.get_lldp` (dossier §3.6, cli_read.py:92-93). One command:
 // LldpCmd ("show lldp remote-device all").
 func (r *Reader) GetLLDP(ctx context.Context) ([]model.LLDPNeighbor, error) {
-	text, err := r.show(ctx, r.spec.LldpCmd, hasTable)
+	text, err := r.show(ctx, r.spec.LldpCmd, notRefused)
 	if err != nil {
 		return nil, err
 	}
@@ -233,7 +237,7 @@ func (r *Reader) GetPoE(ctx context.Context) ([]model.PoEStatus, error) {
 // 100-101). One command: EnvironmentCmd ("show environment"). No model
 // gating.
 func (r *Reader) GetSensors(ctx context.Context) ([]model.Sensor, error) {
-	text, err := r.show(ctx, r.spec.EnvironmentCmd, hasTable)
+	text, err := r.show(ctx, r.spec.EnvironmentCmd, notRefused)
 	if err != nil {
 		return nil, err
 	}
@@ -258,7 +262,7 @@ func (r *Reader) GetMgmtIP(ctx context.Context) (model.MgmtIPConfig, error) {
 // model.SwitchUser.AccessMode keeps the raw text and Privileged carries the
 // normalised reading -- see parseUsers.
 func (r *Reader) GetUsers(ctx context.Context) ([]model.SwitchUser, error) {
-	text, err := r.show(ctx, r.spec.UsersCmd, hasTable)
+	text, err := r.show(ctx, r.spec.UsersCmd, notRefused)
 	if err != nil {
 		return nil, err
 	}
@@ -313,9 +317,7 @@ func (r *Reader) GetSyslog(ctx context.Context) (model.SyslogConfig, error) {
 	if err != nil {
 		return model.SyslogConfig{}, err
 	}
-	// What this prints with no collector configured has not been captured, so
-	// only a refusal is an error here, not a missing table.
-	hostsText, err := r.show(ctx, r.spec.LoggingHostsCmd, func(text string) bool { return !rejectionRE.MatchString(text) })
+	hostsText, err := r.show(ctx, r.spec.LoggingHostsCmd, notRefused)
 	if err != nil {
 		return model.SyslogConfig{}, err
 	}

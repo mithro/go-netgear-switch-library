@@ -840,3 +840,20 @@ func TestReadsReportARefusedCommand(t *testing.T) {
 		}
 	}
 }
+
+// No capture shows what these commands print when there is nothing to list, so
+// output without a table is an empty answer, not a refusal.
+func TestReadsAcceptAMissingTableThatMayBeEmpty(t *testing.T) {
+	ctx := context.Background()
+	r := mustNewReader(t, &fakeCliSession{respond: func(string) (string, error) { return "", nil }}, mustGetModel(t, "gsm7252ps"))
+	for name, read := range map[string]func() (int, error){
+		"MACs":    func() (int, error) { v, err := r.GetMACs(ctx); return len(v), err },
+		"LLDP":    func() (int, error) { v, err := r.GetLLDP(ctx); return len(v), err },
+		"sensors": func() (int, error) { v, err := r.GetSensors(ctx); return len(v), err },
+		"users":   func() (int, error) { v, err := r.GetUsers(ctx); return len(v), err },
+	} {
+		if n, err := read(); n != 0 || err != nil {
+			t.Errorf("%s = %d rows, %v; want none and no error", name, n, err)
+		}
+	}
+}
