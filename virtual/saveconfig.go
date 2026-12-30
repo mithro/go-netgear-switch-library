@@ -77,8 +77,9 @@ func (c *SaveConfigSim) now() time.Time {
 }
 
 // start handles an accepted enable(1) that is to save running. If a save is
-// still in flight it starts over, so the status reads its old value again for InProcessDelay. That is an
-// assumption: nobody has sent a real switch a second request during a save.
+// still in flight it starts over, so the status reads its old value again for
+// InProcessDelay. That is an assumption: nobody has sent a real switch a second
+// request during a save.
 func (c *SaveConfigSim) start(running string) {
 	c.Requests++
 	c.pending = running
