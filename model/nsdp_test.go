@@ -289,7 +289,7 @@ func TestNsdpDeviceMarshalJSONMinimal(t *testing.T) {
 }
 
 // TestNsdpDeviceCanonicalEmptyArrays verifies that a minimal NsdpDevice
-// (only Model/Mac set, the four collection fields left nil) marshals its
+// (only Model/Mac set, the five collection fields left nil) marshals its
 // Canonical() copy with empty JSON arrays ("[]"), never JSON null, matching
 // Python's jsonify (which always renders these default-()/frozenset fields
 // as empty lists).
@@ -306,7 +306,7 @@ func TestNsdpDeviceCanonicalEmptyArrays(t *testing.T) {
 		t.Fatalf("Unmarshal into map: %v", err)
 	}
 
-	for _, key := range []string{"port_status", "port_statistics", "vlan_members", "port_pvids"} {
+	for _, key := range []string{"port_status", "port_names", "port_statistics", "vlan_members", "port_pvids"} {
 		if string(got[key]) != "[]" {
 			t.Errorf("%s: got %s, want []", key, got[key])
 		}

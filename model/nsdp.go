@@ -249,7 +249,7 @@ type NsdpDevice struct {
 }
 
 // Canonical returns a copy of d with every nil slice field (PortStatus,
-// PortStatistics, VlanMembers, PortPvids — and, recursively, each
+// PortNames, PortStatistics, VlanMembers, PortPvids — and, recursively, each
 // VlanMembers entry's MemberPorts/TaggedPorts and a non-nil PortMirroring's
 // SourcePorts) replaced by a non-nil empty slice, so that json.Marshal
 // emits "[]" rather than "null" for absent collections — matching Python's
@@ -261,6 +261,9 @@ func (d NsdpDevice) Canonical() NsdpDevice {
 
 	if out.PortStatus == nil {
 		out.PortStatus = []NsdpPortStatus{}
+	}
+	if out.PortNames == nil {
+		out.PortNames = []NsdpPortName{}
 	}
 	if out.PortStatistics == nil {
 		out.PortStatistics = []NsdpPortStatistics{}
