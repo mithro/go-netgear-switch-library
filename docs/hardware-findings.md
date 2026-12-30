@@ -634,3 +634,47 @@ speed. Every one but NSDP says whether a port is on. What a page does not say is
    or one that the switch shut. No capture of a managed model has flow control on.
    For a port that shows `D-Disable`, also its `ifAdminStatus`: 1 or 2?
 6. GS728TPP: the LLDP page with a real neighbour.
+
+## PORT-2 (open): setting speed, duplex and flow control
+
+| Model and backend | Speed and duplex | Flow control |
+|---|---|---|
+| GSM7252PS: command line | `speed auto`, `speed 100 full-duplex`: run on a real one by the Python project (port 1/0/8, 2026-08-03) | `flowcontrol`, `no flowcontrol`: the same |
+| M4300: command line | the same commands, in its manual but not tried | `flowcontrol symmetric`, from the manual, not tried |
+| S3300: command line | the same commands, not tried; no manual was found | `flowcontrol`, not tried |
+| GS728TPP: web | from the page's own script, not tried by this library | refused |
+| everything else | refused | refused |
+
+- **`flowcontrol symmetric`:** the manual of the M4300 (202-11997-09) has
+  `flowcontrol {symmetric | asymmetric}`. This library sent the bare word, which may
+  never have worked there. Neither form was recorded. The manual of an older line
+  (M5300, version 10) demands the word too, and yet the GSM7252PS took the bare one, so
+  that may have worked as well. If the switch refuses, the error has its words.
+- **Symmetric** means that the port sends pause frames and obeys them. An asymmetric
+  one only obeys them. The library reads both as on, and leaves an asymmetric port
+  alone when asked to turn flow control on.
+- **2500 Mbit/s** is `2.5G` in the manual of the M4300. This library sent `2500`.
+- **1000 Mbit/s** cannot be forced over the command line: a GSM7252PS refused it
+  (2026-08-03). The manual of the M4300 lists it, but nobody has tried it there.
+- **A limited list** (`speed auto 100` in the manual) cannot be set, and whether a port
+  that has one shows more than `Auto` is not known. Nothing is sent to a port that shows
+  the wanted setting already, so `auto` leaves such a list alone.
+- **After the change** the setting is read back, never sent again. If the link that
+  drops is the one to the switch, that takes time. Over the command line the session
+  stays open, and each read waits up to 20 s for an answer; there is no new login, and
+  after that the error says to read the setting back. On the GS728TPP's web page, reads
+  that get no connection are tried again for 40 s. How long a link really takes was not
+  measured.
+
+**To record,** all of it by reading only:
+
+1. Command line of an M4300 and an S3300: `speed ?` and `flowcontrol ?` in the
+   configuration mode of a port, which change nothing.
+2. GS110EMX: `/function.js`, the function `sendPortStatusForm()`. It turns the choices
+   of the port page into the request. The codes for Auto and Disable were taken from it
+   on 2026-07-31, but not those for the fixed speeds, and the file was not kept; of a
+   later fetch there is only the checksum.
+3. SNMP walks for the set speed and flow control: `1.3.6.1.4.1.4526.10.1.2.13` on the
+   GSM7252PS and an M4300, `1.3.6.1.4.1.4526.11.1.2.13` on the S3300 (the number is
+   assumed), and `1.3.6.1.2.1.26` (MAU) on every model. Netgear's MIB has columns there
+   that can be written. Until then SNMP refuses both.

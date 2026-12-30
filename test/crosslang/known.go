@@ -131,6 +131,9 @@ var writeDifferences = known(
 	difference{"gsm7252ps/snmp/upload_certificate_scp/server", byLibrary("CliTransportError", "CliConnectError"), connectError},
 	difference{"gsm7252ps/http/upload_certificate_scp/server", byLibrary("CliTransportError", "CliConnectError"), connectError},
 
+	difference{"m4300*/*[ht]/set_flow_control/on", outcomes(ok, ok, cliRejected, ok).with(pythonFake, "Python"), symmetric},
+	difference{"m4300*/*[ht]/set_flow_control/protected-forced", outcomes(ok, ok, cliRejected, ok).with(pythonFake, "Python"), symmetric},
+
 	// Go's fake has one state behind every protocol; Python's does not. The
 	// libraries agree with each other on each fake. See "One state behind every
 	// protocol of the fake" in docs/cross-language-divergences.md. *[ht] is ssh
@@ -321,6 +324,7 @@ var writeDifferences = known(
 )
 
 const (
+	symmetric          = "Go sends the flowcontrol symmetric of the M4300's manual, which Python's fake does not know"
 	offHasNoLink       = "a port that is off has no link; Python's fake drops it over SNMP and the command line, but not on this web page"
 	deletedPVID        = "on Go's fake the ports whose PVID was the VLAN return to VLAN 1, which Python's does only over NSDP and the command line; what a switch does is not known"
 	configuredOnly     = "ports 50 and 51 are in a LAG, so they are configured but take no part; Python's web page makes them members whenever any port is written. Go is probably right, but that is inferred: nobody has captured an apply on this page"

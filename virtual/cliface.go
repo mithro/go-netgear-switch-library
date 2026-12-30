@@ -93,14 +93,16 @@ var (
 	// commands -- TWO grammars meaning opposite things, both executed on
 	// the real gsm7252ps (10.1.5.22 port 1/0/8, 2026-08-03): "speed 100
 	// full-duplex" moved Physical Mode to "100 Full", "speed auto" moved
-	// it back.
+	// it back. No manual has a rate like 2500; it is 2.5G.
 	cliSpeedAutoRE   = regexp.MustCompile(`^speed auto$`)
-	cliSpeedForcedRE = regexp.MustCompile(`^speed (\d+G?) (full|half)-duplex$`)
+	cliSpeedForcedRE = regexp.MustCompile(`^speed (\d+(?:\.\d)?G|\d{1,3}|1000) (full|half)-duplex$`)
 	// cliFlowControlRE mirrors the bare IEEE 802.3x flow-control toggle,
 	// round-tripped live on gsm7252ps 10.1.5.22 port 1/0/8 (2026-08-03):
 	// `flowcontrol` moved Flow Mode from Disable to Enable and added a
-	// running-config line, `no flowcontrol` undid both.
-	cliFlowControlRE  = regexp.MustCompile(`^(no )?flowcontrol$`)
+	// running-config line, `no flowcontrol` undid both. The manual of the M4300
+	// has a word that is not optional; which forms one takes was not recorded, so
+	// both are taken here, on every model.
+	cliFlowControlRE  = regexp.MustCompile(`^(?:(no )?flowcontrol|flowcontrol symmetric)$`)
 	cliPoeRE          = regexp.MustCompile(`^(no )?poe$`)
 	cliPoeResetRE     = regexp.MustCompile(`^poe reset$`)
 	cliShutdownRE     = regexp.MustCompile(`^(no )?shutdown$`)

@@ -1505,3 +1505,22 @@ func TestCliFaceVLANListStartsLikeTheCaptures(t *testing.T) {
 		}
 	}
 }
+
+// The commands for flow control and 2.5G work on the fake of an M4300 too.
+func TestCliFaceM4300PortSettings(t *testing.T) {
+	st := SeedM4300_16X()
+	face, m := newTestCliFace(t, "m4300-16x", st)
+	writer, err := fastpath.NewWriter(face, m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	for _, on := range []bool{true, false} {
+		if err := writer.SetFlowControl(ctx, 7, on, false); err != nil || st.Ports[7].FlowControl != on {
+			t.Errorf("flow control is %v, want %v: %v", st.Ports[7].FlowControl, on, err)
+		}
+	}
+	if err := writer.SetPortSpeed(ctx, 7, model.ForcedPortSpeed(2500, true), false); err != nil || st.Ports[7].PhysicalMode != "2.5G Full" {
+		t.Errorf("the speed is %q: %v", st.Ports[7].PhysicalMode, err)
+	}
+}

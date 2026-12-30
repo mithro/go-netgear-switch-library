@@ -18,6 +18,7 @@ import (
 	"encoding/xml"
 	"errors"
 	"fmt"
+	"net"
 	"strconv"
 	"strings"
 	"testing"
@@ -135,9 +136,9 @@ func (s *goAheadPortSession) PostXML(_ context.Context, _ string, body string) (
 
 var _ webui.Session = (*goAheadPortSession)(nil)
 
-func newGoAheadWriter(t *testing.T, sess webui.Session) *webui.Writer {
+func newGoAheadWriter(t *testing.T, sess webui.Session, opts ...webui.WriterOption) *webui.Writer {
 	t.Helper()
-	w, err := webui.NewWriter(sess, mustGetModel(t, "gs728tpp"))
+	w, err := webui.NewWriter(sess, mustGetModel(t, "gs728tpp"), opts...)
 	if err != nil {
 		t.Fatalf("webui.NewWriter(gs728tpp): %v", err)
 	}
@@ -764,5 +765,73 @@ func TestCyclePoEGoAheadPropagatesReadErrorOnBeforeSnapshot(t *testing.T) {
 	}
 	if len(state.posts) != 0 {
 		t.Errorf("posts = %d, want 0 -- the before-snapshot read fails before any write", len(state.posts))
+	}
+}
+
+func TestSetPortSpeedGoAheadAlreadyRightSendsNothing(t *testing.T) {
+	for _, speed := range []model.PortSpeed{model.AutoPortSpeed(), model.ForcedPortSpeed(1000, true)} {
+		state := newGoAheadPortState(5, true)
+		state.speed = speed
+		w := newGoAheadWriter(t, &goAheadPortSession{state})
+		if err := w.SetPortSpeed(context.Background(), 5, speed, false); err != nil || len(state.posts) != 0 {
+			t.Errorf("%v: %d posts, %v", speed, len(state.posts), err)
+		}
+	}
+}
+
+// droppedLinkSession gives no answer to the first drops reads after a change.
+type droppedLinkSession struct {
+	*goAheadPortSession
+	drops, reads int
+	err          error
+}
+
+func (s *droppedLinkSession) GetPage(ctx context.Context, path string) (string, error) {
+	if len(s.posts) > 0 {
+		s.reads++
+		if s.reads <= s.drops {
+			return "", s.err
+		}
+	}
+	return s.goAheadPortSession.GetPage(ctx, path)
+}
+
+// The link may be the one to the switch, so the check waits for it to come back.
+func TestSetPortSpeedWaitsForTheLink(t *testing.T) {
+	gone := fmt.Errorf("GET: %w: %w", model.ErrHTTP, &net.OpError{Op: "dial", Err: errors.New("no route to host")})
+	for _, tt := range []struct {
+		name         string
+		drops, reads int
+		err          error
+		works        bool
+	}{
+		{"comes back", 5, 6, gone, true},
+		{"stays down", 1000, 21, gone, false}, // for 40 s, every 2 s
+		{"another error", 1, 1, model.ErrHTTP, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			state := newGoAheadPortState(5, true)
+			session := &droppedLinkSession{&goAheadPortSession{state}, tt.drops, 0, tt.err}
+			now := time.Unix(0, 0)
+			w := newGoAheadWriter(t, session, webui.WithClock(func() time.Time { return now },
+				func(_ context.Context, d time.Duration) error { now = now.Add(d); return nil }))
+			err := w.SetPortSpeed(context.Background(), 5, model.ForcedPortSpeed(100, true), false)
+			if (err == nil) != tt.works || !tt.works && !errors.Is(err, tt.err) {
+				t.Errorf("got %v", err)
+			}
+			if session.reads != tt.reads || len(state.posts) != 1 {
+				t.Errorf("%d reads and %d posts, want %d and 1", session.reads, len(state.posts), tt.reads)
+			}
+		})
+	}
+}
+
+func TestSetPortSpeedStopsWaitingWithTheContext(t *testing.T) {
+	gone := &net.OpError{Op: "dial", Err: errors.New("no route to host")}
+	session := &droppedLinkSession{&goAheadPortSession{newGoAheadPortState(5, true)}, 1000, 0, gone}
+	ctx, cancel := context.WithCancel(context.Background())
+	w := newGoAheadWriter(t, session, webui.WithClock(time.Now, func(ctx context.Context, _ time.Duration) error { cancel(); return ctx.Err() }))
+	if err := w.SetPortSpeed(ctx, 5, model.ForcedPortSpeed(100, true), false); !errors.Is(err, gone) || session.reads != 1 {
+		t.Errorf("%d reads, %v", session.reads, err)
 	}
 }
