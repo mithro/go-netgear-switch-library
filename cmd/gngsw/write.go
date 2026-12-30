@@ -385,13 +385,19 @@ func newSpeedCmd(cc *cmdContext) *cobra.Command {
 		Long: `Force a port's speed and duplex, or restore auto-negotiation. RATE is auto, or a rate
 such as 100, 2.5G or 10G. Which ones a port takes depends on the port. The command line
 of the managed switches does not force 1000: gigabit over copper is always negotiated.
+The web UIs know fewer speeds, and that of the GS110EMX only "auto"; the error lists
+what a model has.
 
 The link of the port drops, and stays down if the other end does not match. If you reach
 the switch through this port, you may lock yourself out. --force is only for protected
 ports; it does not make a bad speed work.
 
 If the port has this setting already, nothing is sent. So "auto" leaves a port alone that
-negotiates from a limited list of speeds.`,
+negotiates from a limited list of speeds, except over the web UI of an M4300, whose page
+shows the list: there it is replaced by all speeds.
+
+On a GS305EP the request also sets the port's priority to 0, since no known page shows
+what it was.`,
 		Args: cobra.ExactArgs(2),
 	}
 	var duplex string
@@ -440,7 +446,11 @@ func newFlowControlCmd(cc *cmdContext) *cobra.Command {
 		Long: `Turn IEEE 802.3x flow control on or off for a port. If it is so already, nothing is sent.
 
 An M4300 has two kinds. "on" sets symmetric, where the port sends and obeys pause frames.
-A port that is set to asymmetric, where it only obeys them, counts as on and is left alone.`,
+A port that is set to asymmetric, where it only obeys them, counts as on and is left alone.
+
+The web UIs of the GSM7252PS and GS728TPP cannot change it, and that of the GS110EMX not
+on a port with a fixed speed. On a GS305EP the request also sets the port's priority to 0,
+since no known page shows what it was.`,
 		Args: cobra.ExactArgs(2),
 	}
 	wf := addWriteFlags(cmd)
