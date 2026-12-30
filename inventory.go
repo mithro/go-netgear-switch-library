@@ -209,10 +209,14 @@ func checkPinPlaces(path toml.Key, value any) error {
 			}
 		}
 	case string:
-		// A pin can have any name, such as tls.pin, so its value counts too. The name says
+		// A pin can have any name, such as tls.pin, so its value counts too. The names say
 		// if it is a secret, which can be 64 hexadecimal digits as well.
+		names := path
+		if path[0] == "switches" {
+			names = path[min(2, len(path)):] // not that of the switch
+		}
 		home := len(path) == 4 && path[0] == "switches" && (path[2] == "ssh" || path[2] == "https") // checked above
-		if !home && !holdsSecret.MatchString(strings.ToLower(path[len(path)-1])) && pin.Looks(value) {
+		if !home && !holdsSecret.MatchString(strings.ToLower(strings.Join(names, " "))) && pin.Looks(value) {
 			return pinError(path, "%s holds a fingerprint, which would be ignored, and a pin there protects nothing. A pin is ssh.%s or https.%s of a switch",
 				path, hostKeyField, certificateField)
 		}
@@ -221,8 +225,8 @@ func checkPinPlaces(path toml.Key, value any) error {
 }
 
 var (
-	looksLikePin = regexp.MustCompile(`hostkey|certificate|fingerprint|sha256`)
-	holdsSecret  = regexp.MustCompile(`passw|secret|token|community|communities|psk`)
+	looksLikePin = regexp.MustCompile(`hostkey|certificate|fingerprint|sha256|(cert|ssl|tls|key)(sha1|md5)`)
+	holdsSecret  = regexp.MustCompile(`pass|pwd|secret|token|community|communities|credential|psk|(api|auth).?key`)
 )
 
 // checkPinPlace is checkPinPlaces for one key. The places above it were checked before.
@@ -269,7 +273,7 @@ func checkPinPlace(path toml.Key, value any) error {
 
 func pinError(path toml.Key, format string, args ...any) error {
 	err := fmt.Errorf("%w: %w", fmt.Errorf(format, args...), model.ErrConfig)
-	if path[0] == "switches" {
+	if path[0] == "switches" && len(path) > 1 {
 		return fmt.Errorf("switch %q: %w", path[1], err)
 	}
 	return err

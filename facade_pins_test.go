@@ -503,6 +503,7 @@ func TestInventoryPins(t *testing.T) {
 		"[[switches.x.ssh]]\nhost_key_sha256 = " + key:                                       "must be tables",
 		"sshd.host_key_sha265 = " + key:                                                      "switches.x.sshd.host_key_sha265 would be ignored",
 		"sshd.key_sha265 = " + key:                                                           "switches.x.sshd.key_sha265 holds a fingerprint, which would be ignored",
+		"cert_sha1 = \"" + strings.Repeat("a", 40) + "\"":                                    "switches.x.cert_sha1 would be ignored",
 		"tls = [{ certificate = " + certificate + " }]":                                      "switches.x.tls.certificate would be ignored",
 		"[switches.x.ssh]":                                                                   "the table ssh is empty",
 		"https = {}":                                                                         "the table https is empty",
@@ -516,6 +517,7 @@ func TestInventoryPins(t *testing.T) {
 		otherKey, otherKey + "=", " " + otherKey + " ", otherCertificate, strings.Repeat("ab", 32), "SHA256:" + otherCertificate,
 		strings.TrimSuffix(strings.Repeat("Ab:", 32), ":"), strings.TrimSuffix(strings.Repeat("00:", 16), ":"),
 		"MD5:" + strings.TrimSuffix(strings.Repeat("00:", 16), ":"), strings.TrimSuffix(strings.Repeat("00:", 20), ":"),
+		"sha256//" + strings.TrimPrefix(otherKey, "SHA256:") + "=", strings.TrimSuffix(strings.Repeat("ab ", 32), " "), strings.TrimSuffix(strings.Repeat("AB-", 32), "-"),
 		"256 " + otherKey + " root@switch (ED25519)", "sha256 Fingerprint=" + strings.TrimSuffix(strings.Repeat("00:", 32), ":"),
 	} {
 		for _, key := range []string{"cert", "tls.pin", "ssh_key", "known_hosts", "http.cert", "htps.certifcate"} {
@@ -530,12 +532,20 @@ func TestInventoryPins(t *testing.T) {
 	for _, line := range []string{
 		"http.password = \"" + otherCertificate + "\"", "snmp.community = \"" + otherCertificate + "\"",
 		"snmp.write_community = \"" + otherCertificate + "\"", "api_token = \"" + otherCertificate + "\"",
+		"psk = \"" + otherCertificate + "\"", "passphrase = \"" + otherCertificate + "\"", "http.pwd = \"" + otherCertificate + "\"",
+		"api_key = \"" + otherCertificate + "\"", "secrets.web = \"" + otherCertificate + "\"",
 		"mac = \"00:11:22:33:44:55\"", "commit = \"" + strings.Repeat("a", 40) + "\"", "id = \"" + strings.Repeat("0", 32) + "\"",
 		"note = \"the old key was " + otherKey + "\"", "address = \"2001:0db8:0000:0000:0000:0000:0000:0001\"",
 		"[racks.access_ha1]\nshelf = 7", "[groups]\naccess_ha1 = [\"x\"]",
 	} {
 		if _, err := load(line); err != nil {
 			t.Errorf("%s: %v", line, err)
+		}
+	}
+	// Not a table at all: an error and no panic.
+	for _, whole := range []string{"switches = " + certificate, "switches = [" + certificate + "]", "switches = [[" + key + "]]"} {
+		if _, err := netgearswitch.LoadInventory(writeInventory(t, whole+"\n", 0o600)); !errors.Is(err, netgearswitch.ErrConfig) {
+			t.Errorf("%s: %v", whole, err)
 		}
 	}
 	// The name of a switch can be anything, and so can what is no pin.
