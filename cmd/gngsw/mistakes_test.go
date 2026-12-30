@@ -36,6 +36,8 @@ func TestMistakesDoNotShowSecrets(t *testing.T) {
 		"- --jsn --http-password hunter2":                                     `unknown command "-" for "gngsw"`,
 		"--http-password-file x --verbose prts":                               `unknown command "prts" for "gngsw"`,
 		"--http-password:hunter2 ports":                                       "unknown flag: --http-password with more text",
+		"--community-filehunter2 ports":                                       "unknown flag: --community with more text",
+		"--http-password-hunter2 ports":                                       "unknown flag: --http-password with more text",
 		"--http-passwordhunter2 ports":                                        "unknown flag: --http-password with more text",
 		"ports --write-community:hunter2":                                     "unknown flag: --write-community with more text",
 		"upload-certificate-scp --scp-sourceuser:hunter2@host":                "unknown flag: --scp-source with more text",
@@ -89,8 +91,10 @@ func TestTheRestOfASecretIsNotShown(t *testing.T) {
 	}
 	// What became of the switch must not be lost with the word.
 	cc := &cmdContext{afterSecrets: []afterSecret{{flag: "--http-password", word: "hunter2"}}}
-	for _, text := range []string{"`hunter2`", "'hunter2'", "hunter2: unknown", "hunter22, hunter2"} {
-		if got := cc.errorText(text); strings.Contains(strings.ReplaceAll(got, "hunter22", ""), "hunter2") {
+	for text, want := range map[string]string{
+		"`hunter2`": "X", "'hunter2'": "X", "hunter2: unknown": "X: unknown", "hunter22, hunter2": "hunter22, X", "ahunter2 hunter2hunter2 hunter2": "ahunter2 hunter2hunter2 X",
+	} {
+		if got := cc.errorText(text); got != strings.ReplaceAll(want, "X", "(the word after the value of --http-password)") {
 			t.Errorf("%s became %s", text, got)
 		}
 	}
@@ -103,20 +107,26 @@ func TestTheRestOfASecretIsNotShown(t *testing.T) {
 func TestMistakesAreNamed(t *testing.T) {
 	const notValid = "the word after the value of --http-password is not valid there"
 	for line, want := range map[string][]string{
-		"--http-password":                            {"flag needs an argument: --http-password"},
-		"--community":                                {"flag needs an argument: --community"},
-		"ports --http-password-file":                 {"flag needs an argument: --http-password-file"},
-		"--http-password x prts":                     {notValid, "Did you mean this?", "ports"},
-		"--http-password x --bogus ports":            {notValid},
-		"--http-password x --host h --hostt y ports": {"unknown flag: --hostt"},
-		"--http-password x -v ports -q":              {`unknown shorthand flag: "q"`},
-		"--cert x uplod-certificate-scp":             {`unknown command "uplod-certificate-scp"`, "upload-certificate-scp"},
-		"--port 5 evnts":                             {`unknown command "evnts"`, "events"},
-		"--dry-run prts 5":                           {`unknown command "prts"`, "ports"},
-		"--scp-source a@b uplod-certificate-scp":     {"the word after the value of --scp-source is not valid there", "upload-certificate-scp"},
-		"--community-files x ports":                  {"unknown flag: --community-files"},
-		"--http-password-fil x ports":                {"unknown flag: --http-password-fil"},
-		"--dry-run --cert x upload-certificate-scp":  {"--dry-run must come after its command"},
+		"--http-password":                                 {"flag needs an argument: --http-password"},
+		"--community":                                     {"flag needs an argument: --community"},
+		"ports --http-password-file":                      {"flag needs an argument: --http-password-file"},
+		"--http-password x prts":                          {notValid, "Did you mean this?", "ports"},
+		"--http-password x --bogus ports":                 {notValid},
+		"--http-password x --host h --hostt y ports":      {"unknown flag: --hostt"},
+		"--http-password x -v ports -q":                   {`unknown shorthand flag: "q"`},
+		"--cert x uplod-certificate-scp":                  {`unknown command "uplod-certificate-scp"`, "upload-certificate-scp"},
+		"--port 5 evnts":                                  {`unknown command "evnts"`, "events"},
+		"--dry-run prts 5":                                {`unknown command "prts"`, "ports"},
+		"--scp-source a@b uplod-certificate-scp":          {"the word after the value of --scp-source is not valid there", "upload-certificate-scp"},
+		"--community-files x ports":                       {"unknown flag: --community-files"},
+		"--http-password-fil x ports":                     {"unknown flag: --http-password-fil"},
+		"-y port 2 up":                                    {"-y must come after its command"},
+		"--yes port 2 up":                                 {"--yes must come after its command"},
+		"--dry-run prts --http-password x":                {"--dry-run must come after its command"},
+		"--config x --yes ports":                          {"--yes must come after its command"},
+		"--scp-source u:p@h --jsn upload-certificate-scp": {"--scp-source must come after its command"},
+		"ports --dry-run":                                 {"unknown flag: --dry-run"},
+		"--dry-run --cert x upload-certificate-scp":       {"--dry-run must come after its command"},
 	} {
 		code, stdout, stderr := runCLI(strings.Fields(line), "", dummySwitchFactory(t, "gsm7252ps"))
 		if code != safety.ExitUsage || stdout != "" || strings.Contains(stderr, "more text") {
@@ -168,6 +178,17 @@ func TestLibraryErrorsDoNotShowSecrets(t *testing.T) {
 	}
 	if _, _, stderr := runCLI(strings.Fields("support --http-password my zebra"), "", nil); strings.Contains(stderr, "zebra") {
 		t.Errorf("support: %s", stderr)
+	}
+	root := newRootCmd(&cmdContext{app: &App{}, flags: &globalFlags{}})
+	for word, want := range map[string]bool{"5000": true, "192.0.2.1": true, "fe80::1": true, "up": true, "ports": true, "--json": true, "hunter2": false, "--hunter2": false, "PORT": false} {
+		if got := ordinary(root, word); got != want {
+			t.Errorf("ordinary(%q) = %v", word, got)
+		}
+	}
+	for line, want := range map[string]int{"--community public out.json": 0, "--community=public out.json": 0, "--community secret out.json": 1, "--community public": 0, "--community": 0} {
+		if got := wordsAfterSecrets(root, strings.Fields(line)); len(got) != want {
+			t.Errorf("%s: %v", line, got)
+		}
 	}
 	// The action of a write reports its errors elsewhere.
 	var errOut strings.Builder

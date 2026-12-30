@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"net/netip"
 	"slices"
 	"strconv"
 	"strings"
@@ -19,6 +20,15 @@ func flagError(cmd *cobra.Command, err error) error {
 	var unknown *pflag.NotExistError
 	if errors.As(err, &unknown) {
 		name := unknown.GetSpecifiedName()
+		if cmd == cmd.Root() { // it may be right, but in the wrong place
+			all := allFlags(cmd)
+			if unknown.GetSpecifiedShortnames() != "" && all.ShorthandLookup(name[:1]) != nil {
+				return fmt.Errorf("-%s must come after its command", name[:1])
+			}
+			if unknown.GetSpecifiedShortnames() == "" && all.Lookup(name) != nil {
+				return fmt.Errorf("--%s must come after its command", name)
+			}
+		}
 		if unknown.GetSpecifiedShortnames() != "" {
 			return fmt.Errorf("unknown shorthand flag: %q; the long flags start with two dashes", name[:1])
 		}
@@ -115,6 +125,9 @@ func wordsAfterSecrets(root *cobra.Command, argv []string) []afterSecret {
 			} else if arg != "--"+name {
 				continue
 			}
+			if name == "community" && next <= len(argv) && strings.TrimPrefix(argv[next-1], "--community=") == "public" {
+				continue // everybody knows it, so nothing after it is a secret
+			}
 			if next < len(argv) && argv[next] == "--" {
 				next++
 			}
@@ -207,11 +220,14 @@ func replaceWord(text, word, instead string) string {
 	}
 }
 
-// ordinary reports whether word is a number, or a word of the program's own language: a
+// ordinary reports whether word is a number or an address, or a word of the program's own language: a
 // flag, a command, or what a command takes, as in "port PORT up|down".
 func ordinary(root *cobra.Command, word string) bool {
 	if _, err := strconv.Atoi(word); err == nil {
 		return true
+	}
+	if _, err := netip.ParseAddr(word); err == nil {
+		return true // an error can say where the switch may be now
 	}
 	if flag, ok := strings.CutPrefix(word, "--"); ok {
 		name, _, _ := strings.Cut(flag, "=")
@@ -250,8 +266,8 @@ func unknownCommand(root *cobra.Command, argv []string, err error) error {
 	args := all.Args() // those before the unknown flag, if there is one
 	if len(args) > 0 {
 		var early *pflag.NotExistError
-		if cmd, _, err := root.Find(args[:1]); err == nil && cmd != root && errors.As(rootErr, &early) && early.GetSpecifiedShortnames() == "" {
-			return fmt.Errorf("--%s must come after its command", early.GetSpecifiedName())
+		if cmd, _, err := root.Find(args[:1]); err == nil && cmd != root && errors.As(rootErr, &early) {
+			return flagError(root, rootErr)
 		}
 	}
 	switch {
