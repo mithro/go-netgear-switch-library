@@ -165,3 +165,40 @@ func TestSetPortEnabledNeedsAnAnswer(t *testing.T) {
 		}
 	}
 }
+
+// Only a port that is plainly on is left alone: the request would undo a fixed speed.
+func TestGS110EMXPortUpSendsUnlessPlainlyOn(t *testing.T) {
+	word := regexp.MustCompile(`(id="an" sel="select">)\w+`)
+	for says, want := range map[string]int{"Auto": 0, "Disable": 1, "": 1, "Weird": 1} {
+		st := virtual.SeedGS110EMX()
+		st.Ports[1].Link, st.Ports[1].Speed = true, 1000 // link is no sign of the setting
+		_, addr := startFace(t, "gs110emx", st)
+		forms := 0
+		m, err := model.GetModel("gs110emx")
+		if err != nil {
+			t.Fatal(err)
+		}
+		w, err := webui.NewWriter(webui.NewHTTPClient(addr, "password", webui.HTTPSpecs["gs110emx"], webui.WithTransport(roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			if r.Method == http.MethodPost && !strings.Contains(r.URL.Path, "redirect") {
+				forms++
+			}
+			resp, err := http.DefaultTransport.RoundTrip(r)
+			if err != nil || r.Method == http.MethodPost {
+				return resp, err
+			}
+			page, err := io.ReadAll(resp.Body)
+			_ = resp.Body.Close()
+			if at := word.FindSubmatchIndex(page); at != nil && forms == 0 {
+				page = append(append(page[:at[3]:at[3]], says...), page[at[1]:]...)
+			}
+			resp.Body, resp.ContentLength = io.NopCloser(bytes.NewReader(page)), int64(len(page))
+			return resp, err
+		}))), m)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := w.SetPortEnabled(t.Context(), 1, true, false); err != nil || forms != want {
+			t.Errorf("the port says %q: %v, %d forms sent, want %d", says, err, forms, want)
+		}
+	}
+}

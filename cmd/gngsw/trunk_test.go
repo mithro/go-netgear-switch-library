@@ -26,13 +26,13 @@ func TestWriteOnATrunkPort(t *testing.T) {
 				t.Errorf("--dry-run = %d, stdout %q, stderr %q", code, out, stderr)
 			}
 			code, out, stderr = run("--yes")
-			if code != safety.ExitProtected || out != "" || !strings.HasPrefix(stderr, "error: port 1 looks like a trunk (tagged in VLANs [") {
+			if code != safety.ExitProtected || out != "" || !strings.HasPrefix(stderr, warning) || !strings.Contains(stderr, "\nerror: port 1 looks like a trunk (tagged in VLANs [") {
 				t.Errorf("without --force = %d, stdout %q, stderr %q", code, out, stderr)
 			}
 			if mode := vsw.State.SwitchportMode[1]; mode != 2 {
 				t.Errorf("the refused write left the port in mode %d, want 2, trunk", mode)
 			}
-			if code, out, stderr = run("--yes", "--force"); code != safety.ExitOK || !strings.HasPrefix(out, "ok: ") {
+			if code, out, stderr = run("--yes", "--force"); code != safety.ExitOK || !strings.HasPrefix(out, "ok: ") || !strings.HasPrefix(stderr, warning) {
 				t.Errorf("with --force = %d, stdout %q, stderr %q", code, out, stderr)
 			}
 		})
@@ -93,24 +93,29 @@ func TestConfirmationPromptWarnsOfGeneralMode(t *testing.T) {
 func TestPortUpWarnsOfSpeed(t *testing.T) {
 	for _, tc := range []struct {
 		model, state string
+		backend      netgearswitch.Backend
 		want         bool
 	}{
-		{"gs110emx", "up", true},
-		{"gs110emx", "down", false},
-		{"gsm7252ps", "up", false},
+		{"gs110emx", "up", netgearswitch.BackendHTTP, true},
+		{"gs110emx", "up", netgearswitch.BackendNSDP, false}, // which cannot do it
+		{"gs110emx", "down", netgearswitch.BackendHTTP, false},
+		{"gsm7252ps", "up", netgearswitch.BackendHTTP, false},
 	} {
 		m, err := netgearswitch.GetModel(tc.model)
 		if err != nil {
 			t.Fatal(err)
 		}
-		sw, err := netgearswitch.New(m, "192.0.2.1", netgearswitch.WithBackend(netgearswitch.BackendHTTP), netgearswitch.WithHTTPPassword("x"))
+		sw, err := netgearswitch.New(m, "127.0.0.1:1", netgearswitch.WithBackend(tc.backend), netgearswitch.WithHTTPPassword("x"))
 		if err != nil {
 			t.Fatal(err)
 		}
 		_, _, asked := runCLI([]string{"port", "3", tc.state}, "n\n", snmpSwitchFactory(sw))
 		_, _, dry := runCLI([]string{"port", "3", tc.state, "--dry-run"}, "", snmpSwitchFactory(sw))
-		for _, stderr := range []string{asked, dry} {
-			if got := strings.Contains(stderr, "WARNING: if the port is off, this also sets its speed to auto."); got != tc.want {
+		_, _, yes := runCLI([]string{"port", "3", tc.state, "--yes"}, "", snmpSwitchFactory(sw)) // nothing listens there
+		_, _, both := runCLI([]string{"port", "3", tc.state, "--yes", "--dry-run"}, "", snmpSwitchFactory(sw))
+		for _, stderr := range []string{asked, dry, yes, both} {
+			got := strings.Count(stderr, "WARNING: unless the port is on already, this also sets its speed to auto.")
+			if want := map[bool]int{true: 1}[tc.want]; got != want {
 				t.Errorf("%s, port %s: stderr %q, want the warning: %v", tc.model, tc.state, stderr, tc.want)
 			}
 		}
