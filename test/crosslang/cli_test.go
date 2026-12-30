@@ -71,6 +71,8 @@ func cliDescribes(goOutcome, pyOutcome string) parts {
 			return 0
 		case unverified:
 			return 3
+		case protected:
+			return 4
 		}
 		return 1
 	}

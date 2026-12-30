@@ -133,8 +133,11 @@
 //     control, or cycling its PoE, is refused.
 //   - Deleting a VLAN is refused if one of its members is protected.
 //
-// Without protected ports, those writes go ahead without Force. These always
-// need it: [Switch.SetMgmtIP], [Switch.UploadCertificate], and
+// Without protected ports, those writes go ahead without Force, with one
+// exception: over SSH and telnet on the M4300s and S3300, changing the PVID or
+// VLAN membership of a trunk port is refused, since it takes the port out of trunk
+// mode and can take it out of its other VLANs. [Switch.SetVlanMembership] says
+// which trunks are recognised. These always need it: [Switch.SetMgmtIP], [Switch.UploadCertificate], and
 // [Switch.DeleteVlan] over NSDP. The remaining writes never do.
 //
 // Writes change the running configuration. On a FASTPATH switch an unsaved change
