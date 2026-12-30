@@ -170,8 +170,9 @@ const answerTime = 500 * time.Millisecond
 
 // drain refuses new writes and waits for the running ones to end, cancelling them
 // when their time is up. It returns at once if there are none. Unless ctx is done,
-// the server is only stopping because its client is gone.
-func (w *writeTracker) drain(ctx context.Context, stderr io.Writer) error {
+// the server is only stopping because its client is gone, since when gone says; the
+// writes then have w.hungUp from that time, and are all cancelled after it.
+func (w *writeTracker) drain(ctx context.Context, stderr io.Writer, gone time.Time) error {
 	w.mu.Lock()
 	w.stopping = true
 	running := w.running
@@ -186,17 +187,21 @@ func (w *writeTracker) drain(ctx context.Context, stderr io.Writer) error {
 		time.Sleep(answerTime)
 		close(ended)
 	}()
+	brief, finish := w.brief, w.finish
 	select {
 	case <-ended:
 		return nil
 	case <-ctx.Done():
-	case <-time.After(w.hungUp):
+	case <-time.After(w.hungUp - time.Since(gone)):
+		if ctx.Err() == nil {
+			brief, finish = 0, 0
+		}
 	}
 	start := time.Now()
 	for _, step := range []struct {
 		after  time.Duration
 		cancel chan struct{}
-	}{{w.brief, w.cancel}, {w.finish, w.cancelIt}, {max(w.brief+w.restore, w.finish), nil}} {
+	}{{brief, w.cancel}, {finish, w.cancelIt}, {max(brief+w.restore, finish), nil}} {
 		select {
 		case <-ended:
 			return nil
@@ -216,21 +221,23 @@ func (w *writeTracker) serve(ctx context.Context, stderr io.Writer, hungUp <-cha
 	defer stop()
 	done := make(chan error, 1)
 	go func() { done <- serve(serveCtx) }()
+	var gone time.Time
 	select {
 	case err := <-done:
-		return errors.Join(err, w.drain(ctx, stderr))
+		return errors.Join(err, w.drain(ctx, stderr, time.Now()))
 	case <-ctx.Done():
 	case <-hungUp:
+		gone = time.Now()
 		// serve ends by itself once every call has been answered. That can take
 		// long for a read, and nobody wants its answer.
 		select {
 		case err := <-done:
-			return errors.Join(err, w.drain(ctx, stderr))
+			return errors.Join(err, w.drain(ctx, stderr, gone))
 		case <-ctx.Done():
 		case <-time.After(w.reads):
 		}
 	}
-	if err := w.drain(ctx, stderr); err != nil {
+	if err := w.drain(ctx, stderr, gone); err != nil {
 		return err
 	}
 	stop()

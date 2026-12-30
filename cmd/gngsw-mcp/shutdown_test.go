@@ -298,12 +298,13 @@ func TestTimeLeftForAWrite(t *testing.T) {
 			t.Fatal(err)
 		}
 		gone()
-		ctx := context.Background()
+		ctx, goneSince := context.Background(), time.Now()
 		if c.signal {
-			ctx = stoppedContext()
+			// Even if the client has been gone for long.
+			ctx, goneSince = stoppedContext(), time.Time{}
 		}
 		drained := make(chan error, 1)
-		go func() { drained <- writes.drain(ctx, io.Discard) }()
+		go func() { drained <- writes.drain(ctx, io.Discard, goneSince) }()
 		select {
 		case <-writeCtx.Done():
 			if !c.cancelled {
@@ -321,31 +322,80 @@ func TestTimeLeftForAWrite(t *testing.T) {
 	}
 }
 
-// A client on stdio hangs up while its write is still running and a signal
-// follows: the time for the signal counts from then on.
-func TestSignalAfterAHangUp(t *testing.T) {
+// A client on stdio closes its end while a write is running. The write goes on. It
+// is cancelled once the time for that has passed, whatever else would be left to a
+// server that got a signal, or soon after a signal.
+func TestWriteAfterAHangUpOnStdio(t *testing.T) {
+	for _, signalled := range []bool{true, false} {
+		writes := newWriteTracker()
+		writes.reads = 0
+		if signalled {
+			writes.brief, writes.finish = 0, 0
+		} else {
+			writes.hungUp = 500 * time.Millisecond
+		}
+		host, seen := silentWebSwitch(t)
+		in, client := io.Pipe()
+		out, answers := io.Pipe()
+		go func() { _, _ = io.Copy(io.Discard, out) }()
+		var stderr syncBuffer
+		ctx, signal := context.WithCancel(context.Background())
+		defer signal()
+		done := make(chan error, 1)
+		go func() {
+			done <- serveStdio(ctx, &mcp.IOTransport{Reader: in, Writer: answers}, writes, writeEnabledEnv(nil), &stderr)
+		}()
+		if _, err := fmt.Fprintf(client, `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"0"}}}
+{"jsonrpc":"2.0","method":"notifications/initialized"}
+{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"set_pvid","arguments":{"host":%q,"model":"gs110emx","http_password":"x","backend":"http","port":1,"vlan":1}}}
+`, host); err != nil {
+			t.Fatal(err)
+		}
+		waitFor(t, "the write to start", seen)
+		_ = client.Close()
+		time.Sleep(200 * time.Millisecond)
+		if writes.runningNow() != 1 {
+			t.Error("the write ended when the client hung up")
+		}
+		if !strings.Contains(stderr.String(), "finishing 1 write") {
+			t.Errorf("the server did not notice the hang-up: stderr %q", stderr.String())
+		}
+		if signalled {
+			signal()
+		}
+		waitForNoWrite(t, writes)
+		_ = waitFor(t, "the server", done)
+	}
+}
+
+// A signal also counts while the server waits for reads after a hang-up. Here serve
+// goes on, as it does for a call that does not end.
+func TestSignalWhileWaitingForReads(t *testing.T) {
 	writes := newWriteTracker()
-	writes.reads, writes.brief, writes.finish = 0, 0, 0
-	host, seen := silentWebSwitch(t)
-	serverEnd, clientEnd := mcp.NewInMemoryTransports()
+	writes.reads, writes.hungUp, writes.brief, writes.finish = time.Hour, time.Hour, 0, 0
 	ctx, signal := context.WithCancel(context.Background())
-	defer signal()
-	done := make(chan error, 1)
-	go func() { done <- serveStdio(ctx, serverEnd, writes, writeEnabledEnv(nil), io.Discard) }()
-	session, err := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "0"}, nil).Connect(context.Background(), clientEnd, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	go func() { _, _ = session.CallTool(context.Background(), silentWrite(host)) }()
-	waitFor(t, "the write to start", seen)
-	go func() { _ = session.Close() }()
-	time.Sleep(200 * time.Millisecond)
-	if writes.runningNow() != 1 {
-		t.Error("the write ended when the client hung up")
-	}
+	hungUp := make(chan struct{})
+	close(hungUp)
+	started, done := make(chan struct{}), make(chan error, 1)
+	go func() {
+		done <- writes.serve(ctx, io.Discard, hungUp, func(ctx context.Context) error {
+			writeCtx, end, err := beginWrite(context.WithValue(ctx, trackerKey{}, trackedCall{writes: writes}), "set_pvid")
+			if err != nil {
+				return err
+			}
+			close(started)
+			<-writeCtx.Done()
+			end()
+			<-ctx.Done()
+			return nil
+		})
+	}()
+	waitFor(t, "the write to start", started)
+	time.Sleep(50 * time.Millisecond) // for serve to wait for reads
 	signal()
-	waitForNoWrite(t, writes)
-	_ = waitFor(t, "the server", done)
+	if err := waitFor(t, "the server", done); err != nil {
+		t.Error(err)
+	}
 }
 
 func TestShutdownGivesUpOnAStuckWrite(t *testing.T) {
@@ -357,7 +407,7 @@ func TestShutdownGivesUpOnAStuckWrite(t *testing.T) {
 	}
 	defer end()
 	var stderr strings.Builder
-	if err := writes.drain(stoppedContext(), &stderr); err == nil || !strings.Contains(err.Error(), "check the switch") {
+	if err := writes.drain(stoppedContext(), &stderr, time.Now()); err == nil || !strings.Contains(err.Error(), "check the switch") {
 		t.Errorf("drain = %v, want an error", err)
 	}
 	if ctx.Err() == nil || !strings.Contains(stderr.String(), "finishing 1 write") {
@@ -582,7 +632,7 @@ func TestDrainLeavesTimeForTheAnswer(t *testing.T) {
 	}
 	var ended time.Time
 	time.AfterFunc(20*time.Millisecond, func() { ended = time.Now(); end() })
-	if err := writes.drain(stoppedContext(), io.Discard); err != nil {
+	if err := writes.drain(stoppedContext(), io.Discard, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	if took := time.Since(ended); took < answerTime {

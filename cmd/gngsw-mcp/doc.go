@@ -97,6 +97,7 @@
 // the 90 seconds that systemd waits by default. New writes are refused meanwhile. A
 // second signal stops the server at once.
 //
-// When the client hangs up, a write may go on for up to 3 minutes. If the client
+// When the client hangs up, a write may go on for up to 3 minutes. It is then
+// cancelled, and gets the 75 seconds if it has something to put back. If the client
 // cancels a request, its write is cancelled at once, and also gets time to clean up.
 package main
