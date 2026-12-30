@@ -17,13 +17,10 @@ import (
 // may run before it is killed, mirroring Python's _SECRET_COMMAND_TIMEOUT.
 const secretCommandTimeout = 10 * time.Second
 
-// SecretRunner runs an external command with the given name and arguments
-// (as produced by shlex-splitting a `!command args...` secret spec) and
-// returns its captured, untrimmed stdout. A non-nil exitErr means the
-// command could not be started/completed or exited non-zero; its message is
-// folded into the model.ErrCredential-wrapped error ResolveSecret returns.
-// Passing a nil SecretRunner to ResolveSecret selects the default
-// os/exec-based runner (10s timeout, stdout/stderr captured separately).
+// SecretRunner runs the command of a "!command" secret and returns its standard
+// output. A non-nil error means the command could not be run, timed out or
+// failed. A nil SecretRunner stands for the default one, which runs the program
+// directly, without a shell, and stops it after 10 s.
 type SecretRunner func(name string, args []string) (stdout string, exitErr error)
 
 // defaultRunner is the default SecretRunner: it runs name/args via os/exec
@@ -54,23 +51,17 @@ func defaultRunner(name string, args []string) (string, error) {
 	return stdout.String(), nil
 }
 
-// ResolveSecret resolves one secret spec to its value:
+// ResolveSecret returns the value a secret specification stands for:
 //
-//   - spec == nil: returns (nil, nil) -- no secret configured.
-//   - "${NAME}": looked up via env; if env reports the name unset, returns
-//     an error wrapping model.ErrCredential that names NAME.
-//   - "!cmd args...": shlex-split and run via runner (the default
-//     os/exec-based runner if runner is nil); an empty command after
-//     splitting, or a runner failure (non-zero exit, could-not-run, or
-//     timeout), returns an error wrapping model.ErrCredential that
-//     includes the command and the runner's failure detail (exit code +
-//     stderr, for the default runner). On success the command's stdout is
-//     returned with leading/trailing whitespace trimmed.
-//   - anything else: returned as-is, a literal secret value.
+//   - "${NAME}" is the environment variable NAME, looked up with env
+//   - "!command args" is the standard output of a command, without surrounding
+//     white space. The text is split into words like a shell would, but no
+//     shell runs it.
+//   - anything else is the secret itself
 //
-// env mirrors a map[string]string lookup (name -> (value, present)) so
-// callers can inject a fake environment in tests without mutating the
-// process's real one.
+// A nil spec returns nil: no secret is configured. An unset variable or a
+// failing command returns an error wrapping [ErrCredential]. Pass os.LookupEnv
+// as env and nil as runner for normal use.
 func ResolveSecret(spec *string, env func(string) (string, bool), runner SecretRunner) (*string, error) {
 	if spec == nil {
 		return nil, nil
@@ -109,11 +100,9 @@ func ResolveSecret(spec *string, env func(string) (string, bool), runner SecretR
 	}
 }
 
-// EnsureSecureFile returns an error wrapping model.ErrConfig if path is
-// readable or writable by its group or by other (mode&0o077 != 0),
-// instructing the caller to chmod 600 it. It is meant to be called on a
-// config file once it is known to contain a literal (non-env, non-command)
-// secret spec, mirroring Python's ensure_secure_file.
+// EnsureSecureFile returns an error wrapping [ErrConfig] if anyone but the
+// owner has any permission on the file. [LoadInventory] applies it to a file
+// that contains a literal secret; the fix is chmod 600.
 func EnsureSecureFile(path string) error {
 	info, err := os.Stat(path)
 	if err != nil {

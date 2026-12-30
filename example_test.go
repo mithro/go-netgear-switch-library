@@ -1,5 +1,5 @@
 // example_test.go holds this module's runnable godoc examples for the root
-// netgearswitch facade. Every example below talks to an in-process
+// netgearswitch package. Every example below talks to an in-process
 // virtual.VirtualSwitch (package virtual) rather than real hardware, so
 // each one compiles, runs and is verified by `go test` with no switch to
 // plug in -- against a real device the only difference is the host/
@@ -48,7 +48,10 @@ func startGSM7252PS() (*netgearswitch.Switch, func()) {
 	if err != nil {
 		panic(err)
 	}
-	return sw, func() { _ = vsw.Stop() }
+	return sw, func() {
+		_ = sw.Close()
+		_ = vsw.Stop()
+	}
 }
 
 // Example connects to a switch and reads its per-port status -- the
@@ -146,6 +149,7 @@ func ExampleSwitch_Identify() {
 	if err != nil {
 		panic(err)
 	}
+	defer func() { _ = sw.Close() }()
 
 	ctx, cancel := context.WithTimeout(context.Background(), exampleTimeout)
 	defer cancel()
@@ -190,6 +194,7 @@ func ExampleSwitch_DeleteVlan() {
 	if err != nil {
 		panic(err)
 	}
+	defer func() { _ = sw.Close() }()
 
 	ctx, cancel := context.WithTimeout(context.Background(), exampleTimeout)
 	defer cancel()

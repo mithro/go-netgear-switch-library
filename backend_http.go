@@ -317,25 +317,18 @@ func (l *lazyHTTPSession) PostXML(ctx context.Context, path, body string) (strin
 	return s.PostXML(ctx, path, body)
 }
 
-// UploadCertificate uploads an HTTPS SSL server certificate + private key
-// (combined PEM) to this switch, mirroring Python's
-// SyncSwitch.upload_certificate/_cert_writer exactly: a GROUNDED web-UI
-// write flow that is DELIBERATELY INDEPENDENT of the httpReadsSupported
-// gate (webui.NewWriter itself never checks ReadsVerified either -- see
-// webui/writer.go's own doc comment) and BYPASSES the SNMP-first single-
-// backend dispatch entirely (writeVia/resolveBackend are never consulted)
-// -- HTTP is the ONLY backend that can ever serve this op, the same
-// dispatch-bypass shape Identify/NSDPDevice use for SNMP/NSDP (switch.go).
+// UploadCertificate installs an HTTPS certificate and private key, both in PEM
+// form, through the web UI. It works on the S3300 (gsm7228ps) and the GS728TPP;
+// the latter accepts RSA keys only. The M4300s and the GSM7252PS return an
+// error wrapping [ErrKnownUnimplemented]; use [Switch.UploadCertificateSCP]
+// there. Other models return one wrapping [ErrUnsupportedCapability].
 //
-// require_http_backend is checked BEFORE building any session -- a model
-// with no HTTP backend at all raises naming it, never a password/session
-// error. Building the session itself is still lazy (sw.httpSession):
-// webui.Writer.UploadCertificate checks the known-unimplemented-mechanism
-// case (a model whose real cert-upload is SCP, not HTTP) and the
-// no-known-mechanism case BEFORE ever touching the session -- so a caller
-// with no HTTP password configured still gets the honest
-// ErrKnownUnimplemented/ErrUnsupportedCapability for those models, never a
-// CredentialError from resolving a password this op was never going to use.
+// Without force it always refuses, with an error wrapping [ErrProtectedPort],
+// since a bad certificate can lock everyone out of the web UI. Success means
+// that the switch accepted the upload; the certificate is not read back.
+//
+// Both models serve their web UI over plain HTTP, so the private key crosses the
+// network unencrypted.
 func (s *Switch) UploadCertificate(ctx context.Context, certPEM, keyPEM string, force bool) error {
 	if err := ctx.Err(); err != nil {
 		return err

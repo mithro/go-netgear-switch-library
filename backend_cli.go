@@ -547,53 +547,29 @@ func defaultCLITransportKind(m *model.SwitchModel) cliTransportKind {
 	return cliTransportSSH
 }
 
-// UploadCertificateSCP deploys an HTTPS SSL server certificate (and,
-// optionally, its CA root chain) to this switch over an interactive `copy
-// scp://...` FASTPATH-CLI session, mirroring Python's
-// SyncSwitch.upload_certificate_scp (sync_api.py:828-885) for its parameters
-// and routing to the same mechanism fastpath.DeployCertificateSCP
-// (cert_scp.go) already implements -- the Go port of that same Python file's
-// module-level deploy_certificate_scp.
+// UploadCertificateSCP makes the switch fetch its HTTPS certificate from an SCP
+// server, over the FASTPATH command line. It works on the M4300-24X, M4300-16X
+// and GSM7252PS. Other models return an error wrapping
+// [ErrUnsupportedCapability]; for the S3300 and GS728TPP see
+// [Switch.UploadCertificate].
 //
-// The CALLER must have already staged the PEM(s) on scpSource (a
-// "user@host[:port]" string) under remoteDir (an ABSOLUTE path) -- this
-// method only SENDS the copy commands, it never runs the staging SCP server
-// itself. The filename prefix the switch pulls (<base>-server.pem, and when
-// chain is true, <base>-root.pem) is derived from s.Host() with every "."
-// replaced by "-", exactly mirroring Python's
-// `base = self.host.replace(".", "-")` (FASTPATH's copy-scp caps the remote
-// path length and rejects dots in filenames, per the certbot-hook
-// FastpathScpUpdater this mirrors).
+// The files must already be on the server, in the absolute directory remoteDir:
+// BASE-server.pem, and BASE-root.pem as well if chain is true. BASE is the host
+// this Switch was created with, with every "." replaced by "-". scpSource names
+// the server as "user@host[:port]", as seen from the switch, and scpPassword is
+// its password.
 //
-// Like UploadCertificate (backend_http.go) and Identify/NSDPDevice
-// (switch.go), this deliberately BYPASSES the SNMP-first writeVia dispatch
-// entirely -- CLI/SCP is the ONLY mechanism that can ever serve it, so it
-// takes plain parameters rather than a Write{} options struct and accepts NO
-// per-call backend override (mirroring the MCP tool doc for this op: "Takes
-// NO 'backend' parameter: this IS the CLI/SCP mechanism"); the transport is
-// instead chosen internally via defaultCLITransportKind, above.
+// It turns the switch's HTTPS service off, copies the files, turns HTTPS on
+// again and saves the running configuration, including any other unsaved
+// change. HTTPS is then on, and saved as on, even if it was off before.
 //
-// Gated FIRST, before any session I/O, by fastpath.ScpProfile (called inside
-// DeployCertificateSCP): a model with no CLI backend at all, or a CLI model
-// with no known copy-scp SSL-certificate deploy profile (today, ONLY
-// gsm7228ps -- its cert upload is the separate HTTP-multipart mechanism,
-// UploadCertificate), returns an error wrapping model.ErrUnsupportedCapability
-// naming the reason -- never a CredentialError from resolving a CLI password
-// this op was never going to use. The CLI session itself stays lazy
-// (s.cliSession): built, and its password resolved, only on the FIRST actual
-// Run/RunSCPCopy call DeployCertificateSCP makes.
+// If a copy fails, HTTPS is put back as it was. If that fails too, the error is
+// a [*fastpath.HTTPSOffError], and someone may have to run "ip http
+// secure-server" on the switch.
 //
-// Afterwards HTTPS is on, even if it was off before. After a failed copy it is as
-// it was. See fastpath.DeployCertificateSCP.
-//
-// NOT gated by force at all, mirroring Python/DeployCertificateSCP exactly
-// (no ProtectedPortError path for this op -- see cert_scp.go's own doc
-// comment). Reuses THIS Switch's shared, cached CLI session (s.cliSession)
-// rather than the fresh build-then-close session Python's own _cli_session()
-// opens per call -- deliberate, matching how UploadCertificate reuses
-// s.httpSession instead of a fresh HTTP connection: a Switch that already
-// dialled a CLI session for a read or write keeps using that SAME shell, and
-// Switch.Close releases it.
+// It needs no force. It checks that HTTPS is on, but does not read the new
+// certificate back. It was tested against recorded output and the simulated
+// switch, not against a real one.
 func (s *Switch) UploadCertificateSCP(ctx context.Context, scpSource, scpPassword, remoteDir string, chain bool) error {
 	if err := ctx.Err(); err != nil {
 		return err

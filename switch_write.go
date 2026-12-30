@@ -25,44 +25,25 @@ import (
 	"github.com/mithro/go-netgear-switch-library/snmp"
 )
 
-// Write carries the per-call options every disruptive write method takes,
-// mirroring Python's `force: bool = False` keyword-only parameter (spec
-// §5's options struct). Force overrides the protected-port guard(s) each
-// BackendWriter method applies internally (see snmp.Writer's per-method
-// docs, D-WR §2.4-§2.13) -- the facade itself forwards Force through
-// unchanged; it does NOT re-implement any per-op guard (those live in the
-// writer, per Task 5's brief correction), with the SOLE exception of
-// DeleteVlan's facade-level member-guard below (D-WR §3.3), which is
-// deliberately duplicated at this layer so every backend gets the same
-// safety rail regardless of which one ends up serving the delete.
+// Write holds the options of one write. The zero value respects protected ports
+// and uses the default backend.
 type Write struct {
+	// Force allows a write that would otherwise be refused with
+	// [ErrProtectedPort]: one that disturbs a protected port, or one of the few
+	// that always need it, [Switch.SetMgmtIP] and, over NSDP,
+	// [Switch.DeleteVlan].
 	Force bool
-	// Backend, if set, runs THIS write call over exactly that backend,
-	// overriding both this Switch's pinned default (WithBackend) and the
-	// model's own highest-preference backend -- the write-side twin of
-	// ReadOption/WithReadBackend (D-REC A.10.3). Writes reuse this ALREADY-
-	// mandatory options struct rather than a second, parallel functional-
-	// option mechanism: every write call site already passes a Write{}
-	// value at minimum, so extending it costs nothing at existing call
-	// sites (nil is already what every caller not touching this field
-	// gets). The named backend must be one the model declares or the call
-	// raises naming it (resolveBackend's "no such backend" shape,
-	// dispatch.go); it need not be one that can actually serve the
-	// operation -- an op it cannot serve still raises, never silently
-	// falling back to a different backend.
+	// Backend names the backend for this write; nil means the default. If it
+	// cannot serve the write, the error wraps [ErrUnsupportedCapability]; no
+	// other backend is tried.
 	Backend *model.Backend
 }
 
-// CycleOption configures a PoE cycle/clear-fault call's poll timeouts,
-// mirroring Python's cycle_poe/clear_poe_fault accepting a `timeouts`
-// keyword argument (defaulting to snmp.DefaultPoeCycleTimeouts()) -- a
-// functional option here since Go has no keyword arguments. See
-// WithCycleTimeouts.
+// CycleOption configures one [Switch.CyclePoE] or [Switch.ClearPoEFault] call.
 type CycleOption func(*snmp.PoeCycleTimeouts)
 
-// WithCycleTimeouts overrides the default PoE cycle timeouts
-// (30s/60s/2s -- snmp.DefaultPoeCycleTimeouts) for one CyclePoE/
-// ClearPoEFault call.
+// WithCycleTimeouts sets how long to wait for the port. The default is
+// [DefaultPoeCycleTimeouts]. The web UI backend ignores it.
 func WithCycleTimeouts(t snmp.PoeCycleTimeouts) CycleOption {
 	return func(pt *snmp.PoeCycleTimeouts) { *pt = t }
 }
@@ -78,115 +59,99 @@ func cycleTimeoutsFromOptions(opts []CycleOption) snmp.PoeCycleTimeouts {
 	return timeouts
 }
 
-// SetPoE sets port's PoE admin state to on, dispatched through the resolved
-// backend (o.Backend, or this Switch's default). The disruptive-direction
-// protected-port guard (fires only when turning PoE off) lives entirely in
-// the BackendWriter (snmp.Writer.SetPoE, D-WR §2.5); o.Force is forwarded
-// unchanged.
+// SetPoE turns Power over Ethernet on a port on or off. Turning it off on a
+// protected port needs Force, and over the web UI turning it on does too. It is
+// supported on models with PoE, over every backend except NSDP, which is the
+// default on the GS305EP.
 func (s *Switch) SetPoE(ctx context.Context, port int, on bool, o Write) error {
 	return s.writeVia(ctx, o.Backend, func(w BackendWriter) error {
 		return w.SetPoE(ctx, port, on, o.Force)
 	})
 }
 
-// SetPortEnabled sets port's ifAdminStatus, dispatched through the resolved
-// backend (o.Backend, or this Switch's default). The disruptive-direction
-// protected-port guard (fires only when disabling) lives entirely in the
-// BackendWriter (snmp.Writer.SetPortEnabled, D-WR §2.8); o.Force is
-// forwarded unchanged.
+// SetPortEnabled turns a port on or off. Turning a protected port off needs
+// Force, and over the web UI turning it on does too. The managed models support
+// it over every backend they have, and the GS110EMX over the web UI.
 func (s *Switch) SetPortEnabled(ctx context.Context, port int, enabled bool, o Write) error {
 	return s.writeVia(ctx, o.Backend, func(w BackendWriter) error {
 		return w.SetPortEnabled(ctx, port, enabled, o.Force)
 	})
 }
 
-// SetPortDescription labels port (ifAlias), dispatched through the resolved
-// backend (o.Backend, or this Switch's default). Pass "" to clear the label.
-// Cosmetic -- it moves no traffic and cannot strand a switch, so it is NOT
-// force-gated beyond the ordinary protected-port guard every BackendWriter
-// method applies internally (snmp.Writer.SetPortDescription, nsdp.Writer.
-// SetPortDescription, fastpath.Writer.SetPortDescription, webui.Writer.
-// SetPortDescription); o.Force is forwarded unchanged.
+// SetPortDescription sets the text label of a port; "" clears it. A protected
+// port needs Force. SNMP, NSDP and the command line serve it, and so does the
+// web UI of the GS728TPP.
 func (s *Switch) SetPortDescription(ctx context.Context, port int, description string, o Write) error {
 	return s.writeVia(ctx, o.Backend, func(w BackendWriter) error {
 		return w.SetPortDescription(ctx, port, description, o.Force)
 	})
 }
 
-// SetPortSpeed forces port's speed/duplex, or returns it to auto-negotiation
-// (model.AutoPortSpeed()), dispatched through the resolved backend
-// (o.Backend, or this Switch's default). DISRUPTIVE -- applying either
-// bounces the link -- so the protected-port guard every BackendWriter method
-// applies internally (snmp.Writer.SetPortSpeed, fastpath.Writer.
-// SetPortSpeed, webui.Writer.SetPortSpeed; nsdp.Writer.SetPortSpeed always
-// refuses) fires unless o.Force overrides it. SNMP and NSDP refuse this op
-// by name (wrapping model.ErrUnsupportedCapability): neither backend
-// exposes a genuine CONFIGURED-speed column, only the negotiated rate.
+// SetPortSpeed fixes the speed and duplex of a port with [ForcedPortSpeed], or
+// lets it negotiate with [AutoPortSpeed]. Other values of speed are not valid.
+// The link drops for a moment. A protected port needs Force. Only the command
+// line serves it, and the web UI of the GS728TPP; name the backend, since SNMP
+// is the default on those models. The command line refuses to fix 1000 Mbit/s,
+// which needs negotiation.
 func (s *Switch) SetPortSpeed(ctx context.Context, port int, speed PortSpeed, o Write) error {
 	return s.writeVia(ctx, o.Backend, func(w BackendWriter) error {
 		return w.SetPortSpeed(ctx, port, speed, o.Force)
 	})
 }
 
-// SetFlowControl turns IEEE 802.3x flow control on or off for port,
-// dispatched through the resolved backend (o.Backend, or this Switch's
-// default). Served only over the FASTPATH CLI (fastpath.Writer.
-// SetFlowControl); SNMP, NSDP and HTTP all refuse this op by name (wrapping
-// model.ErrUnsupportedCapability) -- SNMP has never issued a SET against
-// dot3PauseAdminMode, NSDP has no write tag for it, and the HTTP web UIs
-// measured here carry no control for it at all. o.Force is forwarded
-// unchanged to the CLI backend's protected-port guard.
+// SetFlowControl turns IEEE 802.3x flow control on a port on or off. A
+// protected port needs Force. Only the command line serves it, so name
+// [BackendSSH] or [BackendTelnet].
 func (s *Switch) SetFlowControl(ctx context.Context, port int, enabled bool, o Write) error {
 	return s.writeVia(ctx, o.Backend, func(w BackendWriter) error {
 		return w.SetFlowControl(ctx, port, enabled, o.Force)
 	})
 }
 
-// SetPVID sets port's default/untagged VLAN, dispatched through the
-// resolved backend (o.Backend, or this Switch's default). The unconditional
-// protected-port guard lives entirely in the BackendWriter (snmp.Writer.
-// SetPVID, D-WR §2.9); o.Force is forwarded unchanged.
+// SetPVID sets the default VLAN of a port. A protected port needs Force. Every
+// backend serves it, except the web UI of the M4300s, GSM7252PS and S3300. Over
+// SSH and telnet on the M4300s and S3300 it also changes the port's switchport
+// mode; see [Switch.SetVlanMembership].
 func (s *Switch) SetPVID(ctx context.Context, port, vlan int, o Write) error {
 	return s.writeVia(ctx, o.Backend, func(w BackendWriter) error {
 		return w.SetPVID(ctx, port, vlan, o.Force)
 	})
 }
 
-// SetVlanMembership sets port's membership mode within vlanID, dispatched
-// through the resolved backend (o.Backend, or this Switch's default). The
-// unconditional protected-port guard lives entirely in the BackendWriter
-// (snmp.Writer.SetVlanMembership, D-WR §2.10); o.Force is forwarded
-// unchanged.
+// SetVlanMembership makes a port a tagged or untagged member of a VLAN, or
+// removes it with [VlanExcluded]. A protected port needs Force. Every backend
+// serves it.
+//
+// The port stays in its other VLANs, so to move a port, also remove it from the
+// old one. The M4300s over SNMP are the exception: there a port has one untagged
+// VLAN, and making it untagged in another replaces it; see
+// [snmp.PlanSwitchportMembership].
+//
+// Over SSH and telnet on the M4300s and S3300, the port is put into switchport
+// mode general and left in it, which can also change its other VLANs. Over NSDP,
+// a VLAN that does not exist is created.
 func (s *Switch) SetVlanMembership(ctx context.Context, vlanID, port int, mode VlanMode, o Write) error {
 	return s.writeVia(ctx, o.Backend, func(w BackendWriter) error {
 		return w.SetVlanMembership(ctx, vlanID, port, mode, o.Force)
 	})
 }
 
-// CreateVlan creates vlanID with the given name, dispatched through the
-// resolved backend (o.Backend, or this Switch's default). CreateVlan never
-// guards on protected ports (an empty VLAN has no member ports by
-// construction, D-WR §2.11); the underlying BackendWriter.CreateVlan takes
-// no force parameter at all, so o.Force is not forwarded -- only o.Backend
-// is consulted.
+// CreateVlan creates a VLAN without ports. It never needs Force. NSDP and the
+// Plus models' web UI have no VLAN names and ignore name.
+//
+// SNMP, NSDP and the command line serve it, and so does the web UI of the
+// GS728TPP, GS305EP and GS105PE. On the GS728TPP the default backend, SNMP,
+// cannot create a VLAN; use [BackendHTTP].
 func (s *Switch) CreateVlan(ctx context.Context, vlanID int, name string, o Write) error {
 	return s.writeVia(ctx, o.Backend, func(w BackendWriter) error {
 		return w.CreateVlan(ctx, vlanID, name)
 	})
 }
 
-// DeleteVlan destroys vlanID, dispatched through the resolved backend
-// (o.Backend, or this Switch's default). Unlike every other write method,
-// this ALSO runs a facade-level guard (guardVLANDeleteMembers, D-WR §3.3)
-// BEFORE dispatch: a GetVLANs read over the SAME backend the delete itself
-// will use (D-REC A.7/A.10.7 -- new plumbing versus the pre-reconciliation
-// Go source, which always read over the facade default regardless of
-// o.Backend) checks the target VLAN's member ports against s.protectedPorts,
-// refusing with the SAME message text snmp.Writer.DeleteVlan's own internal
-// guard uses -- so every backend gets the same safety rail even though only
-// the SNMP writer enforces it natively today. The guard degrades SILENTLY
-// (no error) if that backend can't even read VLANs, and is skipped entirely
-// when o.Force is true.
+// DeleteVlan deletes a VLAN. It first reads the VLAN's members over the same
+// backend, and needs Force if one of them is protected. Over NSDP it always
+// needs Force. The backends are those of [Switch.CreateVlan], and on the
+// GS728TPP both SNMP and the web UI.
 func (s *Switch) DeleteVlan(ctx context.Context, vlanID int, o Write) error {
 	if err := s.guardVLANDeleteMembers(ctx, vlanID, o.Force, o.Backend); err != nil {
 		return err
@@ -279,46 +244,42 @@ func formatIntList(ports []int) string {
 	return "[" + strings.Join(parts, ", ") + "]"
 }
 
-// SetHostname sets the switch's host name, dispatched through the resolved
-// backend (o.Backend, or this Switch's default).
-//
-// Written over SNMP (sysName), NSDP (the HOSTNAME tag), the FASTPATH CLI
-// (hostname), or the web UI (GS110EMX's read-modify-write sysInfo form, or
-// the GS728TPP's GoAhead DeviceBasicInfo/deviceName), whichever backend
-// resolves. NOT force-gated: renaming cannot strand a switch and is
-// reversible by writing the old name back, unlike SetMgmtIP, which drops
-// the session that issues it. o.Force is forwarded unchanged, but every
-// backend ignores it -- accepted only so the signature matches every other
-// writer.
+// SetHostname sets the switch's host name. It never needs Force. SNMP, NSDP and
+// the command line serve it, and so does the web UI of the GS110EMX and
+// GS728TPP.
 func (s *Switch) SetHostname(ctx context.Context, name string, o Write) error {
 	return s.writeVia(ctx, o.Backend, func(w BackendWriter) error {
 		return w.SetHostname(ctx, name, o.Force)
 	})
 }
 
-// SaveConfigOption configures one SaveConfig call. See WithSaveConfigTimeouts.
+// SaveConfigOption configures one [Switch.SaveConfig] call.
 type SaveConfigOption func(*snmp.SaveConfigTimeouts)
 
-// WithSaveConfigTimeouts overrides DefaultSaveConfigTimeouts for one SaveConfig
-// call.
+// WithSaveConfigTimeouts sets how long to wait for the save. The default is
+// [DefaultSaveConfigTimeouts].
 func WithSaveConfigTimeouts(t SaveConfigTimeouts) SaveConfigOption {
 	return func(st *snmp.SaveConfigTimeouts) { *st = t }
 }
 
 // SaveConfig saves the running configuration to the switch's non-volatile
 // memory, so that it survives a restart. It saves all of it, including changes
-// made by others, so call it once your own changes have read back clean.
+// made by others, so call it once your own changes have read back as you want
+// them. It never needs Force.
 //
-// It is served over SNMP on the GSM7252PS and S3300 only; every other model and
-// backend returns an error wrapping ErrUnsupportedCapability. It is not verified
-// on hardware: both switches accepted the same request from another program and
-// their status went 3, 2, 3, but this method has not been run on a real switch
-// and nobody has restarted one to check the result.
+// Only SNMP serves it, and only on the GSM7252PS and S3300. Everything else
+// returns an error wrapping [ErrUnsupportedCapability]. That is as far as this
+// library goes, not a limit of the switches.
 //
-// The status reads complete on an idle switch, so check result.Confirmed: if it
-// is false, the save may have run but nothing observed shows it. A refused
-// request, a failed save and a timeout are errors; see snmp.Writer.SaveConfig.
-// o.Force has no effect.
+// Check Confirmed in the result. An idle switch also reports that saving is
+// complete, so if Confirmed is false the save may have run, but nothing showed
+// it. A refused request, a failed save and a timeout are errors; see
+// [snmp.Writer.SaveConfig].
+//
+// This method has not been run on a real switch. Both models accepted the same
+// request from another program on 12 December 2026 and reported a save starting
+// and completing. Nobody has restarted a switch to see whether the
+// configuration was kept.
 func (s *Switch) SaveConfig(ctx context.Context, o Write, opts ...SaveConfigOption) (SaveConfigResult, error) {
 	timeouts := snmp.DefaultSaveConfigTimeouts()
 	for _, opt := range opts {
@@ -333,87 +294,73 @@ func (s *Switch) SaveConfig(ctx context.Context, o Write, opts ...SaveConfigOpti
 	return result, err
 }
 
-// SetSyslogEnabled turns remote syslog on or off, dispatched through the
-// resolved backend (o.Backend, or this Switch's default).
-//
-// Served over SNMP (the vendor admin-mode column) and the FASTPATH CLI
-// (`logging syslog`/`no logging syslog`); the HTTP and NSDP backends refuse
-// by name. Adding or removing a COLLECTOR is a separate, unbuilt operation
-// -- it needs a row-status write that has not been driven against hardware.
-// NOT force-gated by any backend: toggling log delivery cannot strand a
-// switch and is reversible by writing the old value back. o.Force is
-// forwarded unchanged, but every backend ignores it -- accepted only so the
-// signature matches every other writer.
+// SetSyslogEnabled turns sending the log to remote collectors on or off. It
+// never needs Force. SNMP and the command line serve it; the GS728TPP and the
+// Plus models do not support it.
 func (s *Switch) SetSyslogEnabled(ctx context.Context, enabled bool, o Write) error {
 	return s.writeVia(ctx, o.Backend, func(w BackendWriter) error {
 		return w.SetSyslogEnabled(ctx, enabled, o.Force)
 	})
 }
 
-// AddSyslogCollector adds a remote syslog collector for host, dispatched
-// through the resolved backend (o.Backend, or this Switch's default), and
-// reads it back to confirm.
+// AddSyslogCollector adds a remote log collector. port is its UDP port,
+// normally [model.DefaultSyslogPort], and severity the least important level to
+// send, from 0 (emergency) to 7 (debug), normally
+// [model.DefaultSyslogSeverity]. It never needs Force.
 //
-// Served ONLY over the FASTPATH CLI (`logging host "<addr>" <kind> <port>
-// <severity>`); severity is the standard syslog number (0 emergency .. 7
-// debug; model.DefaultSyslogSeverity is the usual 6/info, model.
-// DefaultSyslogPort the usual 514) and the switch forwards messages at or
-// above it. Refuses if a collector for host already exists, because the
-// firmware would otherwise add a SECOND row for the same address and
-// silently duplicate delivery -- a precondition failure, so no command is
-// sent. SNMP, the HTTP web UI and NSDP all refuse this op by name (wrapping
-// model.ErrUnsupportedCapability): every refusal is a MEASURED hardware
-// finding (see BackendWriter's doc comment), not an assumption. Not
-// force-gated: o.Force is forwarded unchanged, but no backend consults it.
+// It refuses, without changing anything, if host is already configured, since
+// the switch would then send every message twice. Only the command line serves
+// it, so name [BackendSSH] or [BackendTelnet].
 func (s *Switch) AddSyslogCollector(ctx context.Context, host string, port, severity int, o Write) error {
 	return s.writeVia(ctx, o.Backend, func(w BackendWriter) error {
 		return w.AddSyslogCollector(ctx, host, port, severity, o.Force)
 	})
 }
 
-// RemoveSyslogCollector removes the remote syslog collector for host,
-// dispatched through the resolved backend (o.Backend, or this Switch's
-// default), and reads back to confirm it is gone.
-//
-// Served over the FASTPATH CLI (`logging host remove <index>`, a
-// SUBCOMMAND, never a negation), SNMP (RowStatus destroy(6) written to the
-// collector's OWN sparse table index -- re-read fresh from GetSyslog
-// immediately before the write and NEVER derived from a row's position) and
-// the HTTP web UI (M4300 dialect only: the syslog page's row-status cell
-// set to "Delete"); NSDP refuses by name (no logging surface). Refuses if
-// no collector for host is configured, rather than removing a row that is
-// not there. Not force-gated: o.Force is forwarded unchanged, but no
-// backend consults it -- redirecting logs cannot strand a switch.
+// RemoveSyslogCollector removes the collector for host, and returns an error if
+// there is none. It never needs Force. SNMP and the command line serve it, and
+// so does the web UI of the M4300s.
 func (s *Switch) RemoveSyslogCollector(ctx context.Context, host string, o Write) error {
 	return s.writeVia(ctx, o.Backend, func(w BackendWriter) error {
 		return w.RemoveSyslogCollector(ctx, host, o.Force)
 	})
 }
 
-// SetMgmtIP sets the switch's own management IP (address/netmask/gateway),
-// dispatched through the resolved backend (o.Backend, or this Switch's
-// default). The unconditional force-gate (force=false ALWAYS refuses,
-// independent of protected_ports -- a bad mgmt-IP write can strand the
-// entire switch) lives entirely in the BackendWriter (snmp.Writer.
-// SetMgmtIP, D-WR §2.13); o.Force is forwarded unchanged -- the facade adds
-// no separate check of its own.
+// SetMgmtIP sets the switch's own address, netmask and gateway, each in dotted
+// form. It always needs Force, since a mistake can put the switch out of reach.
+// It then reads the address back over the same connection, so a successful move
+// to another address can also end in an error.
+//
+// NSDP and the command line serve it, and so does the web UI of the M4300s,
+// GSM7252PS and S3300. SNMP serves it only on the M4300-24X; the other models
+// do not report all three values over SNMP, or are not known to, so it could
+// not be checked. The GS728TPP does not support it at all.
+//
+// Over SNMP the objects it writes have not been verified on a switch.
 func (s *Switch) SetMgmtIP(ctx context.Context, address, netmask, gateway string, o Write) error {
 	return s.writeVia(ctx, o.Backend, func(w BackendWriter) error {
 		return w.SetMgmtIP(ctx, address, netmask, gateway, o.Force)
 	})
 }
 
-// CyclePoE power-cycles port's PoE (off, poll until off, on, poll until
-// delivering), dispatched through the resolved backend (o.Backend, or this
-// Switch's default). The unconditional protected-port guard lives entirely
-// in the BackendWriter (snmp.Writer.CyclePoE, D-WR §2.7); o.Force is
-// forwarded unchanged. opts override the default PoE cycle timeouts
-// (snmp.DefaultPoeCycleTimeouts).
+// CyclePoE turns a port's power off and on again, to restart the attached
+// device, and waits for the port to come back. This can take over a minute, so
+// give ctx at least two. A protected port needs Force. The backends are those
+// of [Switch.SetPoE].
 //
-// A cycle ends with PoE on, so a successful one turns on a port whose PoE was
-// off. That holds over SNMP, over the CLI and on the GS728TPP's web UI, which
-// wait for the port to come back. The other web UIs only press the switch's own
-// reset button; what that does to a port whose PoE is off was not measured.
+// A port that was supplying power must supply it again, and any other port only
+// has to be searching for a device. If that does not happen in time it returns
+// a [WriteVerificationError]. The web UIs other than the GS728TPP's are not
+// checked afterwards.
+//
+// Over SNMP, the command line and the web UI of the GS728TPP, a port whose PoE
+// was off has it on afterwards.
+//
+// Over SNMP, and the web UI of the GS728TPP, PoE is turned off and on in
+// separate requests. If the call fails or ctx ends in between, it puts PoE back
+// as it was before returning, which can take up to another minute. The error
+// says how PoE was left. If it says that PoE was or may have been left off,
+// turn it on with [Switch.SetPoE].
 func (s *Switch) CyclePoE(ctx context.Context, port int, o Write, opts ...CycleOption) error {
 	timeouts := cycleTimeoutsFromOptions(opts)
 	return s.writeVia(ctx, o.Backend, func(w BackendWriter) error {
@@ -421,14 +368,11 @@ func (s *Switch) CyclePoE(ctx context.Context, port int, o Write, opts ...CycleO
 	})
 }
 
-// ClearPoEFault re-arms port's PoE the same way CyclePoE does, but with a
-// looser recovery predicate (leaving FAULT is enough; delivering is not
-// required), dispatched through the resolved backend (o.Backend, or this
-// Switch's default). The unconditional protected-port guard lives entirely
-// in the BackendWriter (snmp.Writer.ClearPoEFault, D-WR §2.7); o.Force is
-// forwarded unchanged. opts override the default PoE cycle timeouts.
-//
-// As with CyclePoE, a port whose PoE was off is on after a successful call.
+// ClearPoEFault restarts PoE on a port in the fault state, and waits for it to
+// leave that state, whether or not it then supplies power. A protected port
+// needs Force. The backends are those of [Switch.SetPoE]. What is said at
+// [Switch.CyclePoE] about the web UI, about ctx, and about PoE after a failure
+// applies here too.
 func (s *Switch) ClearPoEFault(ctx context.Context, port int, o Write, opts ...CycleOption) error {
 	timeouts := cycleTimeoutsFromOptions(opts)
 	return s.writeVia(ctx, o.Backend, func(w BackendWriter) error {

@@ -10,33 +10,41 @@ import (
 	"github.com/mithro/go-netgear-switch-library/model"
 )
 
-// SwitchConfig is one [switches.NAME] entry from an inventory TOML file,
-// mirroring Python config.SwitchConfig. Credential fields hold the raw spec
-// string (env-var reference, `!command`, or literal) rather than a resolved
-// value -- call SNMPWriteCommunity/HTTPPassword to resolve. ProtectedPorts
-// is stored sorted ascending with duplicates removed (Go's canonical form
-// for Python's frozenset[int]).
+// SwitchConfig is one switch from an inventory file. Pass it to [FromConfig] to
+// get a [Switch]. Secrets are kept as they were written, for example
+// "${SWITCH_PASSWORD}", until they are needed.
 type SwitchConfig struct {
-	Name                   string
-	Model                  *model.SwitchModel
-	Host                   string
-	SNMPCommunity          *string
+	// Name is the switch's name in the inventory: the NAME of [switches.NAME].
+	Name string
+	// Model is the registry entry for the model key.
+	Model *model.SwitchModel
+	// Host is the address or host name.
+	Host string
+	// SNMPCommunity is the read community from snmp.community, used as written,
+	// or nil when not set.
+	SNMPCommunity *string
+	// SNMPWriteCommunitySpec is the unresolved snmp.write_community, or nil
+	// when not set. Use [SwitchConfig.SNMPWriteCommunity] for the value.
 	SNMPWriteCommunitySpec *string
-	HTTPPasswordSpec       *string
-	NSDPInterface          *string
-	ProtectedPorts         []int
+	// HTTPPasswordSpec is the unresolved http.password, or nil when not set.
+	// Use [SwitchConfig.HTTPPassword] for the value.
+	HTTPPasswordSpec *string
+	// NSDPInterface is the network interface from nsdp.interface, or nil when
+	// not set.
+	NSDPInterface *string
+	// ProtectedPorts lists the ports from protected_ports, sorted and without
+	// duplicates.
+	ProtectedPorts []int
 }
 
-// SNMPWriteCommunity resolves this switch's snmp.write_community spec (nil
-// if the inventory entry didn't set one); see ResolveSecret for the env/
-// runner contract (a nil runner selects the default os/exec-based one).
+// SNMPWriteCommunity resolves the write community, or returns nil when none is
+// configured. The arguments and errors are those of [ResolveSecret].
 func (c SwitchConfig) SNMPWriteCommunity(env func(string) (string, bool), runner SecretRunner) (*string, error) {
 	return ResolveSecret(c.SNMPWriteCommunitySpec, env, runner)
 }
 
-// HTTPPassword resolves this switch's http.password spec (nil if the
-// inventory entry didn't set one); see ResolveSecret for the env/runner
-// contract (a nil runner selects the default os/exec-based one).
+// HTTPPassword resolves the web UI password, or returns nil when none is
+// configured. The arguments and errors are those of [ResolveSecret].
 func (c SwitchConfig) HTTPPassword(env func(string) (string, bool), runner SecretRunner) (*string, error) {
 	return ResolveSecret(c.HTTPPasswordSpec, env, runner)
 }
@@ -187,28 +195,20 @@ func protectedPorts(table map[string]any) ([]int, error) {
 	return ports, nil
 }
 
-// LoadInventory loads a TOML inventory file into a {name: SwitchConfig}
-// map using the process's real environment (os.LookupEnv); see
-// LoadInventoryEnv to inject a fake environment (e.g. in tests).
+// LoadInventory reads a TOML inventory file and returns its switches by name.
+// See the package documentation for the format. It resolves no secrets.
+//
+// A missing or mistyped field, or a file that holds a literal secret and is
+// readable by others, returns an error wrapping [ErrConfig]. An unknown model
+// returns one wrapping [ErrUnknownModel]. Unknown keys are ignored. An error
+// opening or parsing the file is returned as it is.
 func LoadInventory(path string) (map[string]SwitchConfig, error) {
 	return LoadInventoryEnv(path, os.LookupEnv)
 }
 
-// LoadInventoryEnv loads a TOML inventory file into a {name: SwitchConfig}
-// map, porting Python config.load_inventory's validation exactly: required
-// model/host strings, snmp/http/nsdp tables, a protected_ports list of
-// ints, the four optional string-typed credential/interface fields
-// type-checked, and unknown extra keys silently ignored (mirroring
-// Python's Mapping.get-based field access, which never errors on an unread
-// key). If any switch carries a literal (non-"${...}", non-"!command")
-// secret, EnsureSecureFile is run on path itself before returning.
-//
-// env is accepted for signature parity with Python's load_inventory(path,
-// *, env=None) parameter -- which itself is assigned a default but never
-// read again in the function body -- and is likewise unused here; loading
-// never resolves secrets (SwitchConfig.SNMPWriteCommunity/HTTPPassword do
-// that later, given their own env argument). It exists so callers have an
-// explicit "inject an environment" entry point if that ever changes.
+// LoadInventoryEnv is [LoadInventory]; env is not used, because loading
+// resolves no secrets. Pass an environment to [SwitchConfig.HTTPPassword] and
+// [SwitchConfig.SNMPWriteCommunity] instead.
 func LoadInventoryEnv(path string, env func(string) (string, bool)) (map[string]SwitchConfig, error) {
 	_ = env
 
