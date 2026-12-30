@@ -24,14 +24,16 @@ type writeTracker struct {
 	running  int
 	wg       sync.WaitGroup
 	cancel   chan struct{} // closed to cancel the running writes
-	// told holds, for each running write, its session and the channel that is
-	// closed when the client of that session cancels a request.
+	// told holds, for each running write, its session and a channel that gets a
+	// value when the client of that session cancels a request.
 	told map[*toldCancel]struct{}
+	// match is how far apart that and the end of the write's own context may be
+	// for the one to be the reason for the other.
+	match time.Duration
 }
 
 type toldCancel struct {
 	session mcp.Session
-	once    sync.Once
 	c       chan struct{}
 }
 
@@ -39,7 +41,7 @@ type toldCancel struct {
 // Turning a port's PoE back on over SNMP is the longest repair, at up to 60 s.
 func newWriteTracker() *writeTracker {
 	return &writeTracker{finish: 5 * time.Second, restore: 75 * time.Second, calls: 3 * time.Second,
-		cancel: make(chan struct{}), told: map[*toldCancel]struct{}{}}
+		cancel: make(chan struct{}), told: map[*toldCancel]struct{}{}, match: time.Second}
 }
 
 type trackerKey struct{}
@@ -65,13 +67,17 @@ func (w *writeTracker) trackedServer(env EnvFunc) *mcp.Server {
 }
 
 // clientCancelled notes that the client of session cancelled one of its
-// requests. The SDK does not say which; it cancels that request's context.
+// requests. The SDK does not say which; it cancels that request's context at
+// about the same time, which is how beginWrite tells.
 func (w *writeTracker) clientCancelled(session mcp.Session) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	for t := range w.told {
 		if t.session == session {
-			t.once.Do(func() { close(t.c) })
+			select {
+			case t.c <- struct{}{}:
+			default:
+			}
 		}
 	}
 }
@@ -98,17 +104,25 @@ func beginWrite(ctx context.Context) (writeCtx context.Context, end func(), err 
 	}
 	w.running++
 	w.wg.Add(1)
-	told := &toldCancel{session: call.session, c: make(chan struct{})}
+	told := &toldCancel{session: call.session, c: make(chan struct{}, 1)}
 	w.told[told] = struct{}{}
 	writeCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	go func() {
 		defer cancel()
-		select {
-		case <-writeCtx.Done():
+		var last time.Time // when the client last cancelled something
+		for ctx.Err() == nil {
+			select {
+			case <-writeCtx.Done():
+				return
+			case <-w.cancel:
+				return
+			case <-told.c:
+				last = time.Now()
+			case <-ctx.Done():
+			}
+		}
+		if time.Since(last) < w.match {
 			return
-		case <-w.cancel:
-			return
-		case <-ctx.Done():
 		}
 		select {
 		case <-writeCtx.Done():
@@ -200,8 +214,12 @@ func (w *writeTracker) serve(ctx context.Context, stderr io.Writer, hungUp <-cha
 // input only when every call read from it has been answered, or ctx is done. A
 // client on stdio closes the server's stdin first and then reads what is left,
 // but the SDK drops all calls and their results as soon as its input ends.
+//
+// The SDK refuses JSON-RPC batches from protocol version 2025-06-18 on, but only
+// on a connection of its own type. Behind this one it accepts and answers them.
 type patientTransport struct {
 	mcp.Transport
+	stderr io.Writer
 	ctx    context.Context
 	hungUp chan struct{} // closed when the input has ended
 }
@@ -221,10 +239,11 @@ type patientConn struct {
 	closeOnce sync.Once
 	closed    chan struct{}
 
-	mu    sync.Mutex
-	ended bool
-	calls map[jsonrpc.ID]struct{} // read and not yet answered
-	idle  chan struct{}           // closed once ended and no calls are left
+	mu     sync.Mutex
+	ended  bool
+	calls  map[jsonrpc.ID]struct{} // read and not yet answered
+	unsent int                     // answers that could not be written
+	idle   chan struct{}           // closed once ended and no calls are left
 }
 
 func (c *patientConn) Read(ctx context.Context) (jsonrpc.Message, error) {
@@ -239,12 +258,18 @@ func (c *patientConn) Read(ctx context.Context) (jsonrpc.Message, error) {
 		c.closeIfIdle()
 	}
 	c.mu.Unlock()
-	if err != nil {
-		select {
-		case <-c.idle:
-		case <-c.closed:
-		case <-c.t.ctx.Done():
-		}
+	if err == nil || c.t.ctx.Err() != nil { // or the server itself is stopping
+		return msg, err
+	}
+	select {
+	case <-c.idle:
+	case <-c.closed:
+	case <-c.t.ctx.Done():
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if n := len(c.calls) + c.unsent; n > 0 {
+		_, _ = fmt.Fprintf(c.t.stderr, "gngsw-mcp: the client hung up; %d call(s) went unanswered\n", n)
 	}
 	return msg, err
 }
@@ -256,6 +281,9 @@ func (c *patientConn) Write(ctx context.Context, msg jsonrpc.Message) error {
 		defer c.mu.Unlock()
 		if _, ok := c.calls[resp.ID]; ok {
 			delete(c.calls, resp.ID)
+			if err != nil {
+				c.unsent++
+			}
 			c.closeIfIdle()
 		}
 	}

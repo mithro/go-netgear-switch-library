@@ -5,10 +5,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -534,5 +536,113 @@ func TestEveryWriteToolIsTracked(t *testing.T) {
 		if !strings.Contains(string(answer), "shutting down") {
 			t.Errorf("%s ran during a shutdown: %s", name, answer)
 		}
+	}
+}
+
+// syncBuffer is a log that is written and read at the same time.
+type syncBuffer struct {
+	mu sync.Mutex
+	b  strings.Builder
+}
+
+func (s *syncBuffer) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.Write(p)
+}
+
+func (s *syncBuffer) String() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.String()
+}
+
+// The switch never answers a read, and the client has hung up. The server must
+// not wait for the read's own time limit.
+func TestServerEndsWhenACallIsStuckAfterAHangUp(t *testing.T) {
+	host, seen := silentWebSwitch(t)
+	writes := newWriteTracker()
+	writes.finish = 10 * time.Millisecond
+	in, client := io.Pipe()
+	out, answers := io.Pipe()
+	go func() { _, _ = io.Copy(io.Discard, out) }()
+	var stderr syncBuffer
+	done := make(chan error, 1)
+	go func() {
+		done <- serveStdio(context.Background(), &mcp.IOTransport{Reader: in, Writer: answers}, writes, writeEnabledEnv(nil), &stderr)
+	}()
+	if _, err := fmt.Fprintf(client, `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"0"}}}
+{"jsonrpc":"2.0","method":"notifications/initialized"}
+{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"get_pvids","arguments":{"host":%q,"model":"gs110emx","http_password":"x","backend":"http"}}}
+`, host); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the read to start", seen)
+	start := time.Now()
+	_ = client.Close()
+	_ = waitFor(t, "the server", done)
+	if took := time.Since(start); took > 4*time.Second {
+		t.Errorf("the server took %s to end", took)
+	}
+	if !strings.Contains(stderr.String(), "1 call(s) went unanswered") {
+		t.Errorf("stderr = %q, want the number of dropped calls", stderr.String())
+	}
+}
+
+func TestInterruptedSaveConfigSaysItWasRequested(t *testing.T) {
+	vsw := startVirtualSwitch(t, "gsm7228ps")
+	host, requested, open := gatedSwitch(t, net.JoinHostPort(vsw.Host, strconv.Itoa(vsw.SnmpPort)), true)
+	writes := newWriteTracker()
+	writes.finish = 10 * time.Millisecond
+	session, stop, done := startServer(t, transportStdio, writes)
+	result := make(chan string, 1)
+	go func() {
+		res, err := session.CallTool(context.Background(), &mcp.CallToolParams{Name: "save_config",
+			Arguments: map[string]any{"host": host, "model": "gsm7228ps", "community": "public"}})
+		if err != nil {
+			result <- err.Error()
+			return
+		}
+		result <- textOf(t, res)
+	}()
+	waitFor(t, "the save to be requested", requested)
+	stop()
+	waitFor(t, "the write to be cancelled", writes.cancel)
+	close(open)
+	got := waitFor(t, "the result", result)
+	if !strings.Contains(got, "the save request WAS sent") || strings.Contains(got, "setting back") {
+		t.Errorf("result = %q, want SaveConfig's own words", got)
+	}
+	_ = waitFor(t, "the server", done)
+}
+
+// A cancellation of some other request long before the connection ends is not a
+// reason to cancel the write at once.
+func TestOldCancellationDoesNotShortenAWrite(t *testing.T) {
+	for _, old := range []bool{true, false} {
+		writes := newWriteTracker()
+		writes.finish = time.Hour
+		if old {
+			writes.match = time.Millisecond
+		}
+		ctx, hangUp := context.WithCancel(context.WithValue(context.Background(), trackerKey{}, trackedCall{writes: writes}))
+		writeCtx, end, err := beginWrite(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		writes.clientCancelled(nil)
+		time.Sleep(50 * time.Millisecond)
+		hangUp()
+		select {
+		case <-writeCtx.Done():
+			if old {
+				t.Error("an old cancellation cancelled the write")
+			}
+		case <-time.After(200 * time.Millisecond):
+			if !old {
+				t.Error("a new cancellation did not cancel the write")
+			}
+		}
+		end()
 	}
 }

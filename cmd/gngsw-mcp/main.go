@@ -135,7 +135,7 @@ func serveStdio(ctx context.Context, transport mcp.Transport, writes *writeTrack
 	server := writes.trackedServer(env)
 	hungUp := make(chan struct{})
 	return writes.serve(ctx, stderr, hungUp, func(ctx context.Context) error {
-		return server.Run(ctx, &patientTransport{Transport: transport, ctx: ctx, hungUp: hungUp})
+		return server.Run(ctx, &patientTransport{Transport: transport, stderr: stderr, ctx: ctx, hungUp: hungUp})
 	})
 }
 
