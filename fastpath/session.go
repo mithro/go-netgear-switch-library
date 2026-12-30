@@ -108,6 +108,9 @@ var rejectionRE = regexp.MustCompile(`(?im)^\s*(?:%|command not found|invalid in
 // errors.Is.
 var ErrCliTransport = errors.New("fastpath: cli transport error")
 
+// errNotSent is the ErrCliTransport of a command that did not go out in full.
+var errNotSent = fmt.Errorf("%w: command not sent", ErrCliTransport)
+
 // ErrCliCommandRejected mirrors the CliWriter._run "any non-empty output =
 // reject" convention (protocol dossier §4.1): FASTPATH answers an accepted
 // configuration command with EMPTY output, so any text back ("% Invalid
@@ -234,7 +237,7 @@ func (d *ShellDriver) writeLine(text string) error {
 // write sends text as it is.
 func (d *ShellDriver) write(text string) error {
 	if _, err := d.transport.Write([]byte(text)); err != nil {
-		return fmt.Errorf("%w: write failed: %w", ErrCliTransport, err)
+		return fmt.Errorf("%w: %w", errNotSent, err)
 	}
 	return nil
 }
@@ -250,7 +253,7 @@ func (d *ShellDriver) begin(ctx context.Context, command string) error {
 		return err
 	}
 	if d.waiting {
-		return fmt.Errorf("%w: an earlier command on this session never finished; open a new session", ErrCliTransport)
+		return fmt.Errorf("%w: an earlier command on this session never finished; open a new session", errNotSent)
 	}
 	d.waiting = true
 	return nil

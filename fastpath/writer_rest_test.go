@@ -351,11 +351,9 @@ func TestWriterCyclePoEFullSequence(t *testing.T) {
 }
 
 func TestWriterCyclePoETimeoutHonestlyFails(t *testing.T) {
-	// dossier §4.6: "if no powered device is attached, this will
-	// legitimately TIME OUT... honestly failing is the documented expected
-	// behavior."
+	// A port that powered a device before must power it again.
 	m := mustGetModel(t, "gsm7252ps")
-	before := poeStatusFixture(5, "Searching")
+	before := poeStatusFixture(5, "Delivering Power")
 	stillSearching := poeStatusFixture(5, "Searching") // never reaches Delivering
 
 	sess := newQueuedSession(
@@ -370,6 +368,25 @@ func TestWriterCyclePoETimeoutHonestlyFails(t *testing.T) {
 	var verr *model.WriteVerificationError
 	if !errors.As(err, &verr) {
 		t.Fatalf("CyclePoE error = %v, want *model.WriteVerificationError", err)
+	}
+}
+
+func TestWriterCyclePoEOfAnEmptyPortSucceeds(t *testing.T) {
+	searching := poeStatusFixture(5, "Searching")
+	sess := newQueuedSession(ok(searching), ok(""), ok(""), ok(""), ok(""), ok(""), ok(searching))
+	w := mustNewWriter(t, sess, mustGetModel(t, "gsm7252ps"), WithClock(incrementingClock(100*time.Second), noSleep))
+	if err := w.CyclePoE(context.Background(), 5, PoeCycleTimeouts{Off: time.Second, On: time.Second}, true); err != nil {
+		t.Errorf("CyclePoE = %v, want nil: nothing is attached, so the port can only go back to searching", err)
+	}
+}
+
+func TestWriterSetPortSpeedRefusesAnIncompleteSpeed(t *testing.T) {
+	for _, speed := range []model.PortSpeed{{}, {SpeedMbps: model.Ptr(100)}, {FullDuplex: model.Ptr(true)}} {
+		sess := &restSession{}
+		w := mustNewWriter(t, sess, mustGetModel(t, "gsm7252ps"))
+		if err := w.SetPortSpeed(context.Background(), 5, speed, true); err == nil || len(sess.calls) != 0 {
+			t.Errorf("SetPortSpeed(%+v) = %v after %v, want an error and nothing sent", speed, err, sess.calls)
+		}
 	}
 }
 
@@ -1225,6 +1242,7 @@ func TestWriterRebootSuccess(t *testing.T) {
 		t.Fatalf("Reboot: %v", err)
 	}
 	assertRestCalls(t, sess.calls, []restCall{
+		{method: "Run", command: spec.VersionCmd},
 		{method: "RunWriteMemory", command: spec.ReloadCmd, extra: "prestuff=true"},
 	})
 }
@@ -1240,6 +1258,20 @@ func TestWriterRebootSwallowsCliTransportError(t *testing.T) {
 
 	if err := w.Reboot(context.Background(), true); err != nil {
 		t.Fatalf("Reboot: %v, want nil (a dropped session IS the success signal)", err)
+	}
+}
+
+func TestWriterRebootIsNotReportedWhenReloadWasNotSent(t *testing.T) {
+	unreachable := &restSession{runFn: func(string) (string, error) {
+		return "", fmt.Errorf("%w: connection refused", ErrCliTransport)
+	}}
+	unreachable.runWriteMemFn = func(string, bool) (string, error) { return unreachable.runFn("") }
+	unsent := &restSession{runWriteMemFn: func(string, bool) (string, error) { return "", errNotSent }}
+	for name, sess := range map[string]*restSession{"unreachable": unreachable, "write failed": unsent} {
+		w := mustNewWriter(t, sess, mustGetModel(t, "gsm7252ps"))
+		if err := w.Reboot(context.Background(), true); !errors.Is(err, ErrCliTransport) {
+			t.Errorf("%s: Reboot = %v, want ErrCliTransport", name, err)
+		}
 	}
 }
 

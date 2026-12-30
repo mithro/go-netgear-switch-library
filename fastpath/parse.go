@@ -33,6 +33,7 @@ package fastpath
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -893,6 +894,13 @@ func indexOf(names []string, target string) (int, bool) {
 		}
 	}
 	return 0, false
+}
+
+// hasPoETable reports whether text has the table parsePoE reads, with the
+// three columns it needs.
+func hasPoETable(text string) bool {
+	names := headerColumns(text, "")
+	return slices.Contains(names, poeIntfHdr) && slices.Contains(names, poeOutputMwHdr) && slices.Contains(names, poeStatusHdr)
 }
 
 // parsePoE parses "show poe port info all" into one model.PoEStatus per

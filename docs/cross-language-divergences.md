@@ -272,3 +272,13 @@ Each is a bug Python main still has; the file and line are at `2b56b7d`.
    not contain a control character. Python formats the text straight into the
    command (`cli_write.py:294`, `:389`, `:751`, `:797`, `:894`, `:107`), so a
    line break in a VLAN name runs whatever follows it.
+6. **A refused read is an error** (`fastpath/reader.go` show): Python parses
+   the refusal as an empty table, or as all-unknown values (`cli_read.py:62` to
+   `:130`, `:165`).
+7. **Power-cycling PoE on an empty port succeeds** (`fastpath/writer.go`
+   CyclePoE): Go uses the rule the SNMP and HTTP backends already use in both
+   libraries. Python's command-line backend waits for power that cannot come and
+   fails (`cli_write.py:672`).
+8. **`Reboot` fails when the switch was not reached** (`fastpath/writer.go`):
+   Python takes every transport error, a failed login included, for a reboot
+   (`cli_write.py:842`).

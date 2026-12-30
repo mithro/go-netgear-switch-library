@@ -665,7 +665,10 @@ func (w *Writer) SetPortSpeed(ctx context.Context, port int, speed model.PortSpe
 	if err := w.guard(port, force); err != nil {
 		return err
 	}
-	if !speed.Autonegotiate && speed.SpeedMbps != nil && *speed.SpeedMbps == 1000 {
+	if !speed.Autonegotiate && (speed.SpeedMbps == nil || speed.FullDuplex == nil) {
+		return errCliCommand("a forced speed needs both a rate and a duplex; use model.ForcedPortSpeed or model.AutoPortSpeed")
+	}
+	if !speed.Autonegotiate && *speed.SpeedMbps == 1000 {
 		return errCliCommand(
 			"1000 Mbit/s cannot be FORCED on this firmware -- 1000BASE-T " +
 				"requires auto-negotiation, so the CLI offers 1000 only as an " +
@@ -893,7 +896,7 @@ func (w *Writer) SetPoE(ctx context.Context, port int, on bool, force bool) erro
 // "same PoE-recovery-polling helper").
 func (w *Writer) poeReset(
 	ctx context.Context, port int, timeouts PoeCycleTimeouts,
-	recovered func(*model.PoEStatus) bool, timeoutMessage func(time.Duration) string,
+	recovered func(before, now *model.PoEStatus) bool, timeoutMessage func(time.Duration) string,
 ) error {
 	if err := w.requirePoE(); err != nil {
 		return err
@@ -916,7 +919,7 @@ func (w *Writer) poeReset(
 		if err != nil {
 			return err
 		}
-		if recovered(after) {
+		if recovered(before, after) {
 			return nil
 		}
 		if !w.clock().Before(deadline) {
@@ -933,26 +936,24 @@ func (w *Writer) poeReset(
 }
 
 // CyclePoE power-cycles port's PoE via the device's own `poe reset`
-// command, polling until it returns to DELIVERING. Ported from Python
-// CliWriter.cycle_poe (cli_write.py:524-544, dossier §4.6).
+// command, polling until model.PoeCycleComplete says it has come back. Ported
+// from Python CliWriter.cycle_poe (cli_write.py:524-544, dossier §4.6).
 //
 // guard(port, force) fires UNCONDITIONALLY and FIRST -- before requirePoE
 // (poeReset checks that second) -- exactly mirroring the pin's call order:
 // on m4300-24x, cycling a PROTECTED port without force returns
 // ErrProtectedPort, not ErrUnsupportedCapability, because guard never gets
-// a chance to pass through to the device-limit check. Recovery predicate:
-// status present AND status.Delivering(). If no powered device is
-// attached, this legitimately TIMES OUT and raises
-// *model.WriteVerificationError -- "honestly failing" is the documented
-// expected behavior in that case.
+// a chance to pass through to the device-limit check. Unlike Python, a port
+// that was not delivering before need not deliver after: with nothing attached
+// it never can, so the cycle would always time out.
 func (w *Writer) CyclePoE(ctx context.Context, port int, timeouts PoeCycleTimeouts, force bool) error {
 	if err := w.guard(port, force); err != nil {
 		return err
 	}
 	return w.poeReset(ctx, port, timeouts,
-		func(status *model.PoEStatus) bool { return status != nil && status.Delivering() },
+		model.PoeCycleComplete,
 		func(timeout time.Duration) string {
-			return fmt.Sprintf("PoE port %d did not return to delivering within %s", port, timeout)
+			return fmt.Sprintf("PoE port %d did not come back after the power cycle within %s", port, timeout)
 		},
 	)
 }
@@ -972,7 +973,7 @@ func (w *Writer) ClearPoEFault(ctx context.Context, port int, timeouts PoeCycleT
 		return err
 	}
 	return w.poeReset(ctx, port, timeouts,
-		func(status *model.PoEStatus) bool {
+		func(_, status *model.PoEStatus) bool {
 			return status != nil && (status.Detect == model.PoEDetectDelivering || status.Detect == model.PoEDetectSearching)
 		},
 		func(timeout time.Duration) string {
@@ -1338,12 +1339,19 @@ func formatStrPtr(p *string) string {
 // tore the session down while rebooting). No read-back verification is
 // attempted at all -- impossible by definition, "the switch stops
 // answering". Any OTHER error is propagated unchanged.
+//
+// That holds only once the command has gone out, so the session is tried with
+// a read first. Unlike Python, a switch that cannot be reached, or refuses the
+// login, is then an error and not a reboot.
 func (w *Writer) Reboot(ctx context.Context, force bool) error {
 	if !force {
 		return fmt.Errorf("reboot is disruptive; pass force=True: %w", model.ErrProtectedPort)
 	}
+	if _, err := w.session.Run(ctx, w.spec.VersionCmd); err != nil {
+		return fmt.Errorf("the switch was not rebooted: %w", err)
+	}
 	_, err := w.session.RunWriteMemory(ctx, w.spec.ReloadCmd, true)
-	if err != nil && errors.Is(err, ErrCliTransport) {
+	if errors.Is(err, ErrCliTransport) && !errors.Is(err, errNotSent) {
 		return nil
 	}
 	return err
