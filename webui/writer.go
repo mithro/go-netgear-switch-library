@@ -450,8 +450,9 @@ func (w *Writer) poeAdmin(ctx context.Context, port int) (bool, error) {
 	return status.AdminEnabled, nil
 }
 
-// poeStatus returns the state of port from the PoE status page, without its
-// configuration, and without reading the values of other ports. A port the page does not list is an error: reported as "off", it made
+// poeStatus returns the state of port from the PoE status page. It does not read
+// the configuration, nor the values of other ports, and a power it cannot read
+// is no error. A port the page does not list is one: reported as "off", it made
 // SetPoE(off) succeed on no port at all.
 func (w *Writer) poeStatus(ctx context.Context, port int) (*model.PoEStatus, error) {
 	path, err := requirePath(w.model.Key, w.spec.PoEStatusPath, "PoE status")

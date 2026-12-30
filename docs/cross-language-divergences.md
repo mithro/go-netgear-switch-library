@@ -432,11 +432,11 @@ open).
    such a cell in the command-line port table and in the GS728TPP's page.
    On a port with PoE off, Go gives nil as well: no capture shows what a switch
    prints there.
-2. **A PoE write reads only the state of its own port** over the web UI and the
-   command line. Python reads and checks the whole table, so a value it does not
-   understand, or a port the switch leaves out, fails the write or its
-   verification. Over SNMP neither reads the configuration for a write, but
-   Python fails if the answer lacks any PoE port and Go does not.
+2. **A PoE write reads only the state of its own port**: whether PoE is on, and
+   what the port is doing. Python reads and checks the whole table, with the
+   power, so a value it does not understand, or a port the switch leaves out,
+   fails the write or its verification. Over SNMP neither reads the
+   configuration for a write, but Python reads the power of every port.
 3. **The fake has one budget** (`virtual.State.PoeBudget`), shown over every
    protocol. Python's keeps one for SNMP and one for the web UI and command line,
    each with the numbers of its own capture, so three consumed powers differ:

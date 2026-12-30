@@ -54,7 +54,21 @@ func (r *Reader) GetPoE(ctx context.Context) ([]model.PoEStatus, error) {
 }
 
 func (r *Reader) poeWithConfig(ctx context.Context) ([]model.PoEStatus, error) {
-	statuses, err := r.poeState(ctx)
+	state, err := r.poeStateRows(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var power []Row
+	if HasVendorOids(r.model) {
+		vendor, err := GetVendorOids(r.model)
+		if err != nil {
+			return nil, err
+		}
+		if power, err = walkBulk(ctx, r.client, vendor.PoEPowerMw, poeMaxRepetitions); err != nil {
+			return nil, err
+		}
+	}
+	statuses, err := ParsePoe(state, power)
 	if err != nil {
 		return nil, err
 	}
@@ -84,10 +98,10 @@ func (r *Reader) poeWithConfig(ctx context.Context) ([]model.PoEStatus, error) {
 	return statuses, nil
 }
 
-// poeState reads whether PoE is on, what each port is doing, and the power where
-// the model has a column for it. It is what a write needs to check itself, and on
-// a GS728TPP takes half as long as GetPoE.
-func (r *Reader) poeState(ctx context.Context) ([]model.PoEStatus, error) {
+// poeStateRows walks the two columns that a write needs to check itself: whether
+// PoE is on, and what each port is doing. On a GS728TPP this takes half as long
+// as GetPoE.
+func (r *Reader) poeStateRows(ctx context.Context) ([]Row, error) {
 	if r.model.PoEPortCount == 0 {
 		return nil, fmt.Errorf("%s: %w", poe.NoPoE(r.model), model.ErrUnsupportedCapability)
 	}
@@ -99,18 +113,7 @@ func (r *Reader) poeState(ctx context.Context) ([]model.PoEStatus, error) {
 	if err != nil {
 		return nil, err
 	}
-	var power []Row
-	if HasVendorOids(r.model) {
-		vendor, verr := GetVendorOids(r.model)
-		if verr != nil {
-			return nil, verr
-		}
-		power, err = walkBulk(ctx, r.client, vendor.PoEPowerMw, poeMaxRepetitions)
-		if err != nil {
-			return nil, err
-		}
-	}
-	return ParsePoe(slices.Concat(admin, detect), power)
+	return slices.Concat(admin, detect), nil
 }
 
 // addPoEConfig sets the priority and class of each port.

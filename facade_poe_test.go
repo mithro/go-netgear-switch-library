@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -11,7 +12,9 @@ import (
 
 	netgearswitch "github.com/mithro/go-netgear-switch-library"
 	"github.com/mithro/go-netgear-switch-library/capabilities"
+	"github.com/mithro/go-netgear-switch-library/fastpath"
 	"github.com/mithro/go-netgear-switch-library/model"
+	"github.com/mithro/go-netgear-switch-library/snmp"
 	"github.com/mithro/go-netgear-switch-library/virtual"
 	"github.com/mithro/go-netgear-switch-library/webui"
 )
@@ -243,6 +246,170 @@ func TestPoEWebWritesDoNotNeedTheConfiguration(t *testing.T) {
 			}
 			if _, err := r.GetPoE(ctx); pages.reads >= from && !errors.Is(err, netgearswitch.ErrHTTPUnexpectedPage) {
 				t.Errorf("%s: GetPoE: %v, want ErrHTTPUnexpectedPage", key, err)
+			}
+		}
+	}
+}
+
+// unreadablePower makes every power N/A in what a switch answers, from the given
+// answer on. On the GSM7252PS it also corrects the misspelt heading of that
+// column.
+type unreadablePower struct{ from, answers int }
+
+var (
+	webPowerRE   = regexp.MustCompile(`(v_1_2_15 VALUE=")[^"]*"`)
+	plusPowerRE  = regexp.MustCompile(`(<tr class="portID"><td>\d+</td><td>[^<]*</td><td>)\d+`)
+	xmlPowerRE   = regexp.MustCompile(`(<outputPower>)[^<]*`)
+	tablePowerRE = regexp.MustCompile(`(?m)^(1/\S+ +\S+ +\d+ +\S+ +)(\d+ +)`)
+)
+
+func (u *unreadablePower) now() bool {
+	u.answers++
+	return u.answers >= u.from
+}
+
+type unreadablePages struct {
+	webui.Session
+	*unreadablePower
+}
+
+func (s unreadablePages) GetPage(ctx context.Context, path string) (string, error) {
+	page, err := s.Session.GetPage(ctx, path)
+	if s.now() {
+		page = strings.Replace(page, "Ouput Power", "Output Power", 1) //nolint:misspell // the page spells it so
+		page = webPowerRE.ReplaceAllString(page, `${1}N/A"`)
+		page = plusPowerRE.ReplaceAllString(page, `${1}N/A`)
+		page = xmlPowerRE.ReplaceAllString(page, `${1}N/A`)
+	}
+	return page, err
+}
+
+type unreadableCommands struct {
+	fastpath.Session
+	*unreadablePower
+}
+
+func (s unreadableCommands) Run(ctx context.Context, command string) (string, error) {
+	text, err := s.Session.Run(ctx, command)
+	if s.now() {
+		text = tablePowerRE.ReplaceAllStringFunc(text, func(row string) string {
+			cells := tablePowerRE.FindStringSubmatch(row)
+			return cells[1] + fmt.Sprintf("%-*s", len(cells[2]), "N/A") // in the same columns
+		})
+	}
+	return text, err
+}
+
+type unreadableRows struct {
+	snmp.WriteClient
+	*unreadablePower
+	column string
+}
+
+func (c unreadableRows) Walk(ctx context.Context, base string) ([]snmp.Row, error) {
+	rows, err := c.WriteClient.Walk(ctx, base)
+	if c.now() && base == c.column {
+		for i := range rows {
+			rows[i].Value = "N/A"
+		}
+	}
+	return rows, err
+}
+
+// unreadableOver returns a Switch over b whose answers carry no readable power.
+func unreadableOver(t *testing.T, vsw *virtual.VirtualSwitch, m *netgearswitch.SwitchModel, b netgearswitch.Backend, u *unreadablePower) *netgearswitch.Switch {
+	t.Helper()
+	var client netgearswitch.SwitchOption
+	switch b {
+	case netgearswitch.BackendSNMP:
+		c := unreadableRows{WriteClient: snmp.NewGoSNMPClient(fmt.Sprintf("%s:%d", vsw.Host, vsw.SnmpPort), "public"), unreadablePower: u}
+		if snmp.HasVendorOids(m) {
+			vendor, err := snmp.GetVendorOids(m)
+			if err != nil {
+				t.Fatal(err)
+			}
+			c.column = vendor.PoEPowerMw
+		}
+		sw, err := netgearswitch.New(m, vsw.Host, netgearswitch.WithSNMPClient(c), netgearswitch.WithSNMPWriteClient(c))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return sw
+	case netgearswitch.BackendHTTP:
+		spec, err := webui.HTTPSpec(m)
+		if err != nil {
+			t.Fatal(err)
+		}
+		plain := *spec
+		plain.Secure = false
+		pages := webui.NewHTTPClient(fmt.Sprintf("%s:%d", vsw.Host, vsw.HTTPPort), "password", &plain)
+		client = netgearswitch.WithHTTPClient(unreadablePages{pages, u})
+	default:
+		session, err := vsw.CliSession()
+		if err != nil {
+			t.Fatal(err)
+		}
+		client = netgearswitch.WithCLIClient(unreadableCommands{session, u})
+	}
+	sw, err := netgearswitch.New(m, vsw.Host, netgearswitch.WithBackend(b), client)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return sw
+}
+
+// A write needs only whether PoE is on and what the port is doing. A power that
+// GetPoE refuses, from before the write or from any answer during it, must not
+// stop the write, nor make its result look unverified.
+func TestPoEWritesDoNotNeedThePower(t *testing.T) {
+	const port = 1
+	for _, m := range netgearswitch.Models() {
+		if m.PoEPortCount == 0 {
+			continue
+		}
+		for _, b := range capabilities.BackendsFor(m) {
+			write := netgearswitch.Write{Backend: &b, Force: true}
+			for op, run := range map[string]func(context.Context, *netgearswitch.Switch) error{
+				"set_poe": func(ctx context.Context, sw *netgearswitch.Switch) error {
+					return errors.Join(sw.SetPoE(ctx, port, false, write), sw.SetPoE(ctx, port, true, write))
+				},
+				"cycle_poe": func(ctx context.Context, sw *netgearswitch.Switch) error {
+					return sw.CyclePoE(ctx, port, write, osQuickCycle)
+				},
+				"clear_poe_fault": func(ctx context.Context, sw *netgearswitch.Switch) error {
+					return sw.ClearPoEFault(ctx, port, write, osQuickCycle)
+				},
+			} {
+				if c, err := capabilities.ForKey(m.Key, b, op); err != nil || !c.Supported() {
+					continue
+				}
+				t.Run(fmt.Sprintf("%s/%s/%s", m.Key, b, op), func(t *testing.T) {
+					t.Parallel()
+					for from := 1; from <= 6; from++ {
+						vsw := startVirtualSwitch(t, m.Key)
+						u := &unreadablePower{from: from}
+						if err := run(context.Background(), unreadableOver(t, vsw, m, b, u)); err != nil {
+							t.Errorf("unreadable from answer %d: %v", from, err)
+						}
+						vsw.State.LockState()
+						on := vsw.State.Poe[port].Admin
+						vsw.State.UnlockState()
+						if !on {
+							t.Errorf("unreadable from answer %d: PoE is off", from)
+						}
+						u.from = 0
+						poe, err := unreadableOver(t, vsw, m, b, u).GetPoE(context.Background(), netgearswitch.WithReadBackend(b))
+						switch {
+						case m.Key == "gs305ep" || m.Key == "gs728tpp" && b == netgearswitch.BackendSNMP:
+							// The first says nil, and the second reports no power.
+							if err != nil || poe[port-1].PowerMw != nil {
+								t.Errorf("GetPoE: %v", err)
+							}
+						case err == nil || !strings.Contains(err.Error(), "ower"):
+							t.Errorf("GetPoE: %v, want an error about the power", err)
+						}
+					}
+				})
 			}
 		}
 	}

@@ -96,18 +96,18 @@ func PortPower(on bool, number, unit string) (*int, error) {
 }
 
 // Row is one port of a PoE table. It is read in two steps, because a write needs
-// only the state of its own port: a setting that is not understood must not stop
-// it, nor make its result look unverified.
+// only the state of its own port: a power or setting that is not understood must
+// not stop it, nor make its result look unverified.
 type Row struct {
 	// Port is the port number.
 	Port int
-	// State reads whether PoE is on, what the port is doing, and its power.
+	// State reads whether PoE is on and what the port is doing.
 	State func() (model.PoEStatus, error)
-	// Config adds the configuration. It is nil for a table that has none.
-	Config func(*model.PoEStatus) error
+	// Others adds the power and the configuration.
+	Others func(*model.PoEStatus) error
 }
 
-// Statuses reads the state and configuration of every row.
+// Statuses reads all of every row.
 func Statuses(rows []Row) ([]model.PoEStatus, error) {
 	out := make([]model.PoEStatus, 0, len(rows))
 	for _, row := range rows {
@@ -115,10 +115,8 @@ func Statuses(rows []Row) ([]model.PoEStatus, error) {
 		if err != nil {
 			return nil, err
 		}
-		if row.Config != nil {
-			if err := row.Config(&s); err != nil {
-				return nil, err
-			}
+		if err := row.Others(&s); err != nil {
+			return nil, err
 		}
 		out = append(out, s)
 	}

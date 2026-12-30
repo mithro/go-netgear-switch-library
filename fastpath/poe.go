@@ -24,7 +24,11 @@ const (
 	poeClassHdr  = "Class"
 )
 
-var poeColumns = []string{poeIntfHdr, poePowerHdr, poeStatusHdr, poeMaxHdr, poeClassHdr}
+// The columns that a write needs, and those that only GetPoE reads.
+var (
+	poeStateColumns = []string{poeIntfHdr, poeStatusHdr}
+	poeOtherColumns = []string{poePowerHdr, poeMaxHdr, poeClassHdr}
+)
 
 // poeDetectText maps a part of the Status text to a state, tried in this order.
 var poeDetectText = []struct {
@@ -39,44 +43,53 @@ var poeDetectText = []struct {
 
 // hasPoETable reports whether text has the table poeRows reads.
 func hasPoETable(text string) bool {
-	names := headerColumns(text, "")
-	for _, name := range poeColumns {
-		if !slices.Contains(names, name) {
-			return false
-		}
-	}
-	return true
+	_, err := poeColumns(headerColumns(text, ""), poeStateColumns)
+	return err == nil
 }
 
-// poeRows finds the ports in "show poe port info all".
-func poeRows(text string) ([]poe.Row, error) {
+// poeColumns finds the wanted columns by name.
+func poeColumns(names, wanted []string) (map[string]int, error) {
 	column := map[string]int{}
-	last := 0
-	names := headerColumns(text, "")
-	for _, name := range poeColumns {
+	for _, name := range wanted {
 		i := slices.Index(names, name)
 		if i < 0 {
 			return nil, errCliCommand("the PoE table has no column %q; it has %q", name, names)
 		}
 		column[name] = i
-		last = max(last, i)
 	}
+	return column, nil
+}
+
+// poeRows finds the ports in "show poe port info all".
+func poeRows(text string) ([]poe.Row, error) {
+	names := headerColumns(text, "")
+	state, err := poeColumns(names, poeStateColumns)
+	if err != nil {
+		return nil, err
+	}
+	other, otherErr := poeColumns(names, poeOtherColumns)
 	var out []poe.Row
 	for _, cells := range iterTableRows(text, "") {
-		if len(cells) <= last {
+		if len(cells) < len(names) {
 			continue
 		}
-		cell := func(name string) string { return strings.TrimSpace(cells[column[name]]) }
-		port, ok := physPort(cell(poeIntfHdr))
+		port, ok := physPort(strings.TrimSpace(cells[state[poeIntfHdr]]))
 		if !ok {
 			continue
 		}
 		out = append(out, poe.Row{
 			Port:  port,
-			State: func() (model.PoEStatus, error) { return poeRowState(port, cell(poeStatusHdr), cell(poePowerHdr)) },
-			Config: func(s *model.PoEStatus) error {
+			State: func() (model.PoEStatus, error) { return poeRowState(port, cells[state[poeStatusHdr]]), nil },
+			Others: func(s *model.PoEStatus) error {
+				if otherErr != nil {
+					return otherErr
+				}
+				cell := func(name string) string { return strings.TrimSpace(cells[other[name]]) }
 				s.PdClass = poe.Class(cell(poeClassHdr))
 				var err error
+				if s.PowerMw, err = poe.PortPower(s.AdminEnabled, cell(poePowerHdr), "mW"); err != nil {
+					return errCliCommand("PoE port %d: %v", port, err)
+				}
 				if s.MaxPowerMw, err = poe.PortPower(s.AdminEnabled, cell(poeMaxHdr), "mW"); err != nil {
 					return errCliCommand("PoE port %d: %v", port, err)
 				}
@@ -92,7 +105,7 @@ func poeRows(text string) ([]poe.Row, error) {
 
 // poeRowState reads the state of a port. The switch prints no admin column, so
 // AdminEnabled is inferred: a port that is searching or delivering is on.
-func poeRowState(port int, status, power string) (model.PoEStatus, error) {
+func poeRowState(port int, status string) model.PoEStatus {
 	s := model.PoEStatus{Port: port, Detect: model.PoEDetectUnknown}
 	for _, d := range poeDetectText {
 		if strings.Contains(strings.ToLower(status), d.substr) {
@@ -101,11 +114,7 @@ func poeRowState(port int, status, power string) (model.PoEStatus, error) {
 		}
 	}
 	s.AdminEnabled = s.Detect != model.PoEDetectDisabled
-	var err error
-	if s.PowerMw, err = poe.PortPower(s.AdminEnabled, power, "mW"); err != nil {
-		return s, errCliCommand("PoE port %d: %v", port, err)
-	}
-	return s, nil
+	return s
 }
 
 // GetPoE returns the state of each PoE port, with the most it can deliver and the

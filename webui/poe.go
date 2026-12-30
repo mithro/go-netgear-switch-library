@@ -66,10 +66,10 @@ var xePoEPages = map[string]*xePoEPage{
 	"gsm7252ps": gsm7252psPoEPage, "gsm7228ps": gsm7228psPoEPage, "m4300-16x": m430016xPoEPage,
 }
 
-// The columns of the state of a port, and those of its configuration.
+// The columns that a write needs, and those that only GetPoE reads.
 var (
-	xePoEStateColumns  = []string{xePoePort, xePoeAdmin, xePoeOutput, xePoeStatus}
-	xePoEConfigColumns = []string{xePoeMax, xePoePriority, xePoeMode, xePoeLimitType, xePoeLimit, xePoeDetection, xePoeClass}
+	xePoEStateColumns = []string{xePoePort, xePoeAdmin, xePoeStatus}
+	xePoEOtherColumns = []string{xePoeOutput, xePoeMax, xePoePriority, xePoeMode, xePoeLimitType, xePoeLimit, xePoeDetection, xePoeClass}
 )
 
 var (
@@ -122,11 +122,11 @@ func xePoERows(spec *HTTPModelSpec, html string) ([]poe.Row, error) {
 	for _, cells := range ParseXERows(html) {
 		if port, ok := xePortFromIface(cells[xePoePort]); ok {
 			r := xePoERow{port: port, cells: cells, headings: headings, labels: labels}
-			out = append(out, poe.Row{Port: port, State: r.state, Config: func(s *model.PoEStatus) error {
-				if err := page.checkHeadings(headings, xePoEConfigColumns); err != nil {
+			out = append(out, poe.Row{Port: port, State: r.state, Others: func(s *model.PoEStatus) error {
+				if err := page.checkHeadings(headings, xePoEOtherColumns); err != nil {
 					return err
 				}
-				return r.addConfig(s)
+				return r.addOthers(s)
 			}})
 		}
 	}
@@ -163,14 +163,11 @@ func (r *xePoERow) state() (model.PoEStatus, error) {
 	if admin != "enable" && admin != "disable" {
 		return model.PoEStatus{}, errUnexpectedPage("poeInterfaceConfiguration.html: PoE port %d admin mode is %q, want Enable or Disable", r.port, r.cells[xePoeAdmin])
 	}
-	s := model.PoEStatus{Port: r.port, AdminEnabled: admin == "enable", Detect: poeDetect(r.cells[xePoeStatus])}
-	var err error
-	s.PowerMw, err = r.power(xePoeOutput, s.AdminEnabled)
-	return s, err
+	return model.PoEStatus{Port: r.port, AdminEnabled: admin == "enable", Detect: poeDetect(r.cells[xePoeStatus])}, nil
 }
 
-func (r *xePoERow) addConfig(s *model.PoEStatus) error {
-	if err := r.needs(xePoEConfigColumns); err != nil {
+func (r *xePoERow) addOthers(s *model.PoEStatus) error {
+	if err := r.needs(xePoEOtherColumns); err != nil {
 		return err
 	}
 	s.PowerMode = poe.PowerMode(r.shown(xePoeMode))
@@ -179,6 +176,9 @@ func (r *xePoERow) addConfig(s *model.PoEStatus) error {
 	s.DetectionType = poe.DetectionType(r.cells[xePoeDetection])
 	s.PdClass = poe.Class(r.cells[xePoeClass])
 	var err error
+	if s.PowerMw, err = r.power(xePoeOutput, s.AdminEnabled); err != nil {
+		return err
+	}
 	if s.PowerLimitMw, err = r.power(xePoeLimit, s.AdminEnabled); err != nil {
 		return err
 	}
@@ -268,7 +268,7 @@ func goaheadPoERows(body string) ([]poe.Row, error) {
 			out = append(out, poe.Row{
 				Port:   port,
 				State:  func() (model.PoEStatus, error) { return goaheadPoEState(iface, port) },
-				Config: func(s *model.PoEStatus) error { return addGoaheadPoEConfig(iface, s) },
+				Others: func(s *model.PoEStatus) error { return addGoaheadPoEOthers(iface, s) },
 			})
 		}
 	}
@@ -288,19 +288,19 @@ func goaheadPoEState(iface *xmlNode, port int) (model.PoEStatus, error) {
 		s.Detect = detect
 	}
 	var err error
-	if s.AdminEnabled, err = goaheadOnOff(iface, "adminEnable", where); err != nil {
-		return s, err
-	}
-	s.PowerMw, err = goaheadPower(iface, "outputPower", where, s.AdminEnabled)
+	s.AdminEnabled, err = goaheadOnOff(iface, "adminEnable", where)
 	return s, err
 }
 
-func addGoaheadPoEConfig(iface *xmlNode, s *model.PoEStatus) error {
+func addGoaheadPoEOthers(iface *xmlNode, s *model.PoEStatus) error {
 	where := fmt.Sprintf("PoE port %d", s.Port)
 	if err := goaheadNeeds(iface, where, "powerPriority", "powerClassification"); err != nil {
 		return err
 	}
 	var err error
+	if s.PowerMw, err = goaheadPower(iface, "outputPower", where, s.AdminEnabled); err != nil {
+		return err
+	}
 	if s.PowerLimitMw, err = goaheadPower(iface, "powerLimit", where, s.AdminEnabled); err != nil {
 		return err
 	}
@@ -358,7 +358,11 @@ func poeRows(spec *HTTPModelSpec, html string) ([]poe.Row, error) {
 	}
 	out := make([]poe.Row, 0, len(statuses))
 	for _, s := range statuses {
-		out = append(out, poe.Row{Port: s.Port, State: func() (model.PoEStatus, error) { return s, nil }})
+		out = append(out, poe.Row{
+			Port:   s.Port,
+			State:  func() (model.PoEStatus, error) { return s, nil },
+			Others: func(*model.PoEStatus) error { return nil }, // the page has only the power, and s has it
+		})
 	}
 	return out, nil
 }

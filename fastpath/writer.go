@@ -700,8 +700,9 @@ func (w *Writer) requirePoE() error {
 	return nil
 }
 
-// poeStatus returns the state of port without its configuration, or nil if the
-// port is absent from the table. The values of other ports are not read.
+// poeStatus returns the state of port without its power and configuration, or
+// nil if the port is absent from the table. The values of other ports are not
+// read.
 func (w *Writer) poeStatus(ctx context.Context, port int) (*model.PoEStatus, error) {
 	rows, err := w.reader.poeRows(ctx)
 	if err != nil {

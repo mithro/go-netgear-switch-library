@@ -228,7 +228,9 @@ func TestAPoEWriteIgnoresWhatItDoesNotNeed(t *testing.T) {
 	on := readCLIFixture(t, "gsm7228ps_poe.txt")
 	before, line, _ := strings.Cut(on, "1/g44 ")
 	on = before + "1/g44 " + strings.Replace(line, "30000", "lots ", 1)
+	on = strings.Replace(on, " 400 ", " N/A ", 1)
 	on = strings.Replace(on, " 700 ", " ??? ", 1) // port 48
+	on = strings.Replace(on, "Class", "Klass", 1)
 	w := mustNewWriter(t, newQueuedSession(ok(on), ok(""), ok(""), ok(""), ok(""), ok(""), ok(offPort(t))), m,
 		WithClock(time.Now, noSleep))
 	if err := w.SetPoE(context.Background(), 44, false, false); err != nil {

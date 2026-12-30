@@ -346,15 +346,41 @@ func TestGetPoEReadsAgainWhenADeliveringPortHasNoClass(t *testing.T) {
 	}
 }
 
-// A write checks itself without the two columns it does not change. On a
-// GS728TPP they take as long as the ones it needs.
-func TestAWriteDoesNotReadPriorityOrClass(t *testing.T) {
-	r, c := poeReader(t, "gs728tpp", captureTables(t, mustModel(t, "gs728tpp"), "gs728tpp_poe.txt"))
-	if _, err := r.poeState(context.Background()); err != nil {
+type walkRecorder struct {
+	*fakeWriteClient
+	walked []string
+}
+
+func (c *walkRecorder) Walk(ctx context.Context, base string) ([]Row, error) {
+	c.walked = append(c.walked, base)
+	return c.fakeWriteClient.Walk(ctx, base)
+}
+
+// A write reads two columns, and in them only its own port. On a GS728TPP the
+// priority and class take as long again.
+func TestAWriteReadsOnlyTheStateOfItsPort(t *testing.T) {
+	m := mustModel(t, "gsm7252ps")
+	tables := captureTables(t, m, "gsm7252ps_poe.txt")
+	bad := tables[PethPsePortDetect][1]
+	bad.Value = "N/A"
+	tables[PethPsePortDetect][1] = bad // port 2
+	c := &walkRecorder{fakeWriteClient: newFakeWriteClient(tables, false)}
+	w, err := NewWriter(c, m)
+	if err != nil {
 		t.Fatal(err)
+	}
+	status, err := w.poeStatus(context.Background(), 1)
+	if err != nil || status == nil || status.Port != 1 || !status.Delivering() {
+		t.Errorf("port 1 = %+v, %v", status, err)
 	}
 	if diff := cmp.Diff([]string{PethPsePortAdmin, PethPsePortDetect}, c.walked); diff != "" {
 		t.Errorf("walks (-want +got):\n%s", diff)
+	}
+	if status, err := w.poeStatus(context.Background(), 2); err == nil {
+		t.Errorf("port 2 = %+v, want an error", status)
+	}
+	if status, err := w.poeStatus(context.Background(), 99); status != nil || err != nil {
+		t.Errorf("a port that is not there = %+v, %v", status, err)
 	}
 }
 

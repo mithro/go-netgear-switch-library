@@ -252,18 +252,12 @@ func TestClearPoEFaultRecoversDetect(t *testing.T) {
 	if err := w.ClearPoEFault(context.Background(), 5, timeouts, true); err != nil {
 		t.Fatalf("ClearPoEFault: %v", err)
 	}
-	statuses, err := w.reader.poeState(context.Background())
-	if err != nil {
-		t.Fatalf("poeState: %v", err)
+	status, err := w.poeStatus(context.Background(), 5)
+	if err != nil || status == nil {
+		t.Fatalf("poeStatus: %v, %v", status, err)
 	}
-	var detect model.PoEDetect
-	for _, s := range statuses {
-		if s.Port == 5 {
-			detect = s.Detect
-		}
-	}
-	if detect == model.PoEDetectFault {
-		t.Errorf("detect = %v, want it to have left FAULT", detect)
+	if status.Detect == model.PoEDetectFault {
+		t.Errorf("detect = %v, want it to have left FAULT", status.Detect)
 	}
 	prefix := PethPsePortTable + ".3.1."
 	var adminSets []int
