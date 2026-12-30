@@ -364,7 +364,7 @@ func protectedPorts(table map[string]any) ([]int, error) {
 // See the package documentation for the format. It resolves no secrets.
 //
 // A missing or mistyped field, or a file that holds a literal secret and is
-// readable by others, returns an error wrapping [ErrConfig]. An unknown model
+// readable by others (not checked on Windows), returns an error wrapping [ErrConfig]. An unknown model
 // returns one wrapping [ErrUnknownModel]. Unknown keys are ignored, except in the
 // tables ssh and https and where one looks like a pinned key or certificate in the wrong
 // place. An error opening or parsing the file is returned as it is.

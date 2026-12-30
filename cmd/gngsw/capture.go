@@ -130,7 +130,7 @@ func runCapture(ctx context.Context, sw *netgearswitch.Switch, outPath string, s
 	if err != nil {
 		return nil, err
 	}
-	if err := os.WriteFile(outPath, []byte(jsonText), 0o644); err != nil { //nolint:gosec // capture output is a local dev artifact, not a secret.
+	if err := os.WriteFile(outPath, []byte(jsonText), 0o600); err != nil { // the walk can hold communities
 		return nil, fmt.Errorf("cannot write capture output to %s: %w: %w", outPath, err, netgearswitch.ErrConfig)
 	}
 	return record, nil
@@ -191,7 +191,11 @@ func newCaptureCmd(cc *cmdContext) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "capture OUTPUT",
 		Short: "record a real switch's state + protocol exchanges (opt-in, live)",
-		Args:  cobra.ExactArgs(1),
+		Long: "Write a snapshot of the switch and an SNMP walk of its vendor data to a new file, as JSON.\n\n" +
+			"The vendor data of some models has a table with the SNMP communities, also those that may\n" +
+			"write. So a new file is readable by you alone (not on Windows, where that is not done);\n" +
+			"one that is there already keeps its permissions. Look through it before you give it to others.",
+		Args: cobra.ExactArgs(1),
 	}
 	var snapshotOnly bool
 	cmd.Flags().BoolVar(&snapshotOnly, "snapshot-only", false, "record only the state snapshot (skip the live raw protocol walk)")

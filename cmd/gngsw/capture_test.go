@@ -81,6 +81,9 @@ func TestRunCapture_SnapshotOnly(t *testing.T) {
 	if strings.HasSuffix(string(raw), "\n") {
 		t.Error("capture output file ends with a trailing newline, want none (matches Python's write_text with no appended newline)")
 	}
+	if info, err := os.Stat(outPath); err != nil || runtime.GOOS != "windows" && info.Mode().Perm() != 0o600 {
+		t.Errorf("mode %v, %v, want 0600", info.Mode(), err)
+	}
 	var decoded map[string]any
 	if err := json.Unmarshal(raw, &decoded); err != nil {
 		t.Fatalf("capture output is not valid JSON: %v\n%s", err, raw)

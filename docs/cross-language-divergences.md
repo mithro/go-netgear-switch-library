@@ -915,6 +915,15 @@ warns when the secret itself is given, or is in `--scp-source`. The read communi
   second;
 - errors that do not repeat the file name, which can be the password itself by mistake.
 
+A file that holds a secret may be used by its owner alone, or it is refused
+(`EnsureSecureFile`). On Windows every mode looks open to others, so Python refuses every
+inventory there with a password or write community written out; Go does not check there.
+To have the same, Python would need to leave out the check if `os.name` is "nt".
+
+`gngsw capture` makes its file readable by its owner alone, since a walk of the vendor data
+can hold the SNMP communities; `ngsw capture` does not. NETGEAR's MIB has that table
+(`agentSnmpCommunityConfigTable`); whether a switch answers it was not looked at.
+
 Go shows what is typed when it asks for the read community; Python does not.
 
 In both MCP servers tools take `community`, `http_password`, `scp_password` and `key_pem`
