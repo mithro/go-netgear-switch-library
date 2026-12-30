@@ -117,8 +117,8 @@ func buildDefaultHTTPSession(sw *Switch, spec *webui.HTTPModelSpec) (webui.Sessi
 		return nil, err
 	}
 	var opts []webui.ClientOption
-	if sw.httpsCertificates != nil {
-		opts = append(opts, webui.WithCertificateSHA256(*sw.httpsCertificates...))
+	if sw.httpsCertificateList != nil {
+		opts = append(opts, webui.WithCertificateSHA256(sw.httpsCertificateList.Fingerprints()...))
 	}
 	return webui.NewHTTPClient(httpHost(sw.host, spec), required, spec, opts...), nil
 }

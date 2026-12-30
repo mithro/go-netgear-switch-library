@@ -3,7 +3,10 @@ package netgearswitch
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"os"
+	"regexp"
+	"slices"
 	"sort"
 	"strings"
 
@@ -177,32 +180,92 @@ const (
 	certificateField = "certificate_sha256"
 )
 
-// readPins reads the fingerprints of ssh.host_key_sha256 and https.certificate_sha256.
-// Unlike elsewhere, an unknown key in these tables is an error, and so are these two
-// anywhere else: a pin with a typing error in its name would protect nothing.
-func (c *SwitchConfig) readPins(table map[string]any) error {
-	for place, value := range table {
-		sub, _ := value.(map[string]any)
-		for key := range sub {
-			if place == "ssh" && key != hostKeyField || place == "https" && key != certificateField {
-				return fmt.Errorf("unknown key %q in the table %s", key, place)
+// checkPinPlaces refuses everything in an inventory that looks like a pin but would not be
+// read. Elsewhere unknown keys are ignored, but a pin that is ignored protects nothing, and
+// nobody would notice.
+func checkPinPlaces(path toml.Key, value any) error {
+	switch value := value.(type) {
+	case map[string]any:
+		for _, key := range slices.Sorted(maps.Keys(value)) {
+			at := append(slices.Clone(path), key)
+			if err := checkPinPlace(at, value[key]); err != nil {
+				return err
+			}
+			if err := checkPinPlaces(at, value[key]); err != nil {
+				return err
+			}
+		}
+	case []map[string]any:
+		for _, item := range value {
+			if err := checkPinPlaces(path, item); err != nil {
+				return err
+			}
+		}
+	case []any:
+		for _, item := range value {
+			if err := checkPinPlaces(path, item); err != nil {
+				return err
 			}
 		}
 	}
-	for field, home := range map[string]string{hostKeyField: "ssh", certificateField: "https"} {
-		wrong := []any{table}
-		for place, value := range table {
-			if place != home {
-				wrong = append(wrong, value)
-			}
-		}
-		for _, place := range wrong {
-			if sub, ok := place.(map[string]any); ok && sub[field] != nil {
-				return fmt.Errorf("%s belongs in the table %s", field, home)
-			}
-		}
-	}
+	return nil
+}
 
+var looksLikePin = regexp.MustCompile(`hostkey|certificate|fingerprint|sha\d`)
+
+// checkPinPlace is checkPinPlaces for one key. The places above it were checked before.
+func checkPinPlace(path toml.Key, value any) error {
+	inSwitch := len(path) > 2 && path[0] == "switches"
+	if path[0] == "switches" && !inSwitch {
+		return nil // the name of a switch can be anything
+	}
+	last := path[len(path)-1]
+	home := strings.ToLower(strings.TrimSpace(last))
+	isHome := home == "ssh" || home == "https"
+	field := map[string]string{"ssh": hostKeyField, "https": certificateField}
+	if inSwitch && len(path) == 3 && isHome && home == last {
+		table, ok := value.(map[string]any)
+		if !ok {
+			return pinError(path, "ssh and https must be tables")
+		}
+		if len(table) == 0 {
+			return pinError(path, "the table %s is empty; its only key is %s", last, field[last])
+		}
+		return nil
+	}
+	if inSwitch && len(path) == 4 && field[path[2]] != "" {
+		if last == field[path[2]] {
+			return nil
+		}
+		return pinError(path, "unknown key %q in the table %s; its only key is %s", last, path[2], field[path[2]])
+	}
+	switch value.(type) {
+	case map[string]any, []map[string]any:
+	default:
+		isHome = false
+	}
+	if !isHome && !looksLikePin.MatchString(strings.NewReplacer("-", "", "_", "", ".", "", " ", "").Replace(strings.ToLower(last))) {
+		return nil
+	}
+	hint := ""
+	if isHome && inSwitch && len(path) > 3 {
+		hint = fmt.Sprintf(". A dotted key belongs to the table above it: put the line directly under [%s], above [%s]", path[:2], path[:3])
+	}
+	return pinError(path, "%s would be ignored, and a pin there protects nothing. A pin is ssh.%s or https.%s of a switch, spelled like that%s",
+		path, hostKeyField, certificateField, hint)
+}
+
+func pinError(path toml.Key, format string, args ...any) error {
+	err := fmt.Errorf("%w: %w", fmt.Errorf(format, args...), model.ErrConfig)
+	if path[0] == "switches" {
+		return fmt.Errorf("switch %q: %w", path[1], err)
+	}
+	return err
+}
+
+// readPins reads the fingerprints of ssh.host_key_sha256 and https.certificate_sha256.
+// checkPinPlaces has looked at the rest of the two tables.
+func (c *SwitchConfig) readPins(table map[string]any) error {
 	ssh, sshOK := subtable(table, "ssh")
 	https, httpsOK := subtable(table, "https")
 	if !sshOK || !httpsOK {
@@ -287,7 +350,8 @@ func protectedPorts(table map[string]any) ([]int, error) {
 // A missing or mistyped field, or a file that holds a literal secret and is
 // readable by others, returns an error wrapping [ErrConfig]. An unknown model
 // returns one wrapping [ErrUnknownModel]. Unknown keys are ignored, except in the
-// tables ssh and https. An error opening or parsing the file is returned as it is.
+// tables ssh and https and where one looks like a pinned key or certificate in the wrong
+// place. An error opening or parsing the file is returned as it is.
 func LoadInventory(path string) (map[string]SwitchConfig, error) {
 	return LoadInventoryEnv(path, os.LookupEnv)
 }
@@ -300,6 +364,9 @@ func LoadInventoryEnv(path string, env func(string) (string, bool)) (map[string]
 
 	var data map[string]any
 	if _, err := toml.DecodeFile(path, &data); err != nil {
+		return nil, err
+	}
+	if err := checkPinPlaces(nil, data); err != nil {
 		return nil, err
 	}
 

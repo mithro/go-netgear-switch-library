@@ -225,7 +225,7 @@ func (s *Switch) cliSession(kind cliTransportKind) (fastpath.Session, error) {
 // must not overlap. On another backend op just runs. Waiting ends with ctx.
 //
 // A session this Switch opened may have died since it was last used. A read is
-// then done once more on a new one. A write is not: the switch may have acted
+// then done once more on a new one, unless its host key changed. A write is not: the switch may have acted
 // on the command that failed. So a write first checks an old session with the
 // command that ended its login, and replaces it before sending anything.
 //
@@ -263,8 +263,11 @@ func (s *Switch) runCLI(ctx context.Context, backend model.Backend, write bool, 
 		if err != nil {
 			return err
 		}
-		// Only a dead session matters here, and Run has dropped it.
-		_, _ = session.Run(ctx, spec.PagingOffCmd)
+		// Only a dead session matters here, and Run has dropped it. But if its host key
+		// changed, a new session would hide that.
+		if _, err := session.Run(ctx, spec.PagingOffCmd); errors.Is(err, model.ErrIdentityMismatch) {
+			return fmt.Errorf("%w: %w", fastpath.ErrNothingChanged, err)
+		}
 	}
 	run := func() error {
 		session.begin()
@@ -289,7 +292,7 @@ func (s *Switch) runCLI(ctx context.Context, backend model.Backend, write bool, 
 		return err
 	case write:
 		return fmt.Errorf("the command-line session failed during this write, so the switch may have done all, part or none of it; read the setting back before trying again: %w", err)
-	case replaceable:
+	case replaceable && !errors.Is(err, model.ErrIdentityMismatch):
 		return run()
 	}
 	return err
@@ -339,8 +342,8 @@ func buildDefaultCLISession(ctx context.Context, sw *Switch, kind cliTransportKi
 	switch kind {
 	case cliTransportSSH:
 		var hostKeys []string
-		if sw.sshHostKeys != nil {
-			hostKeys = *sw.sshHostKeys
+		if sw.sshHostKeyList != nil {
+			hostKeys = sw.sshHostKeyList.Fingerprints()
 		}
 		port := 22
 		if sw.sshPort != nil {

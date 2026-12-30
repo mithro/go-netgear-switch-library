@@ -34,7 +34,14 @@ func TestForms(t *testing.T) {
 		{"SHA256:" + b64 + "==", form, form},
 		{"SHA256:" + unusedBits, form, form},
 		{"SHA256:" + b64[:20] + "\n" + b64[20:], form, form},
-		{" " + b64, form, form},
+		{" SHA256:" + b64 + "\n", "", notCert},
+		{"\t" + colons + " ", notKey, ""},
+		{"sha256 Fingerprint=" + colons, "whole line from openssl", "whole line from openssl"},
+		{"SHA256:" + plain, "before hexadecimal digits", "before hexadecimal digits"},
+		{"sha256:" + colons, "before hexadecimal digits", "before hexadecimal digits"},
+		{"-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n", "whole PEM file", "whole PEM file"},
+		{"3072 SHA256:" + b64 + " me@host (RSA)", "whole line from ssh-keygen", "whole line from ssh-keygen"},
+		{"ssh-rsa AAAAB3NzaC1yc2E= me@host", "the public key itself", "the public key itself"},
 		{plain[:62], form, form},
 		{plain + "00", form, form},
 		{colons[:2] + colons[3:], form, form},
@@ -56,6 +63,21 @@ func TestForms(t *testing.T) {
 				t.Errorf("%s %q: %v, want %q", kind, tt.text, err, side.says)
 			}
 		}
+	}
+
+	// One bit more or less is another fingerprint, wherever it is.
+	for i := range sum {
+		near := sum
+		near[i] ^= 1
+		keys, err1 := HostKeys([]string{showHostKey(near)})
+		certificates, err2 := Certificates([]string{ShowCertificate(near)})
+		if err1 != nil || err2 != nil || keys.Fits([]byte("raw")) || certificates.Fits([]byte("raw")) {
+			t.Errorf("byte %d changed: accepted, or %v, %v", i, err1, err2)
+		}
+	}
+	const secret = "-----BEGIN PRIVATE KEY-----\ndo-not-show\n-----END PRIVATE KEY-----\n" //nolint:gosec // none
+	if _, err := HostKeys([]string{secret}); err == nil || strings.Contains(err.Error(), "do-not-show") {
+		t.Errorf("a private key: %v", err)
 	}
 
 	for _, none := range [][]string{nil, {}} {
