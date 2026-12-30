@@ -9,7 +9,7 @@ import (
 	"github.com/mithro/go-netgear-switch-library/model"
 )
 
-// PortsTable renders per-port status, mirroring format.py's ports_table.
+// PortsTable returns the port states as a table.
 func PortsTable(ports []model.PortStatus) string {
 	rows := make([][]string, len(ports))
 	for i, p := range ports {
@@ -25,7 +25,7 @@ func PortsTable(ports []model.PortStatus) string {
 	return table([]string{"Port", "Name", "Link", "Admin", "Speed", "Description"}, rows)
 }
 
-// PoeTable renders per-port PoE status, mirroring format.py's poe_table.
+// PoeTable returns the PoE states as a table.
 func PoeTable(entries []model.PoEStatus) string {
 	rows := make([][]string, len(entries))
 	for i, e := range entries {
@@ -39,8 +39,7 @@ func PoeTable(entries []model.PoEStatus) string {
 	return table([]string{"Port", "Admin", "Detect", "Power(mW)"}, rows)
 }
 
-// VlansTable renders the static VLAN table, mirroring format.py's
-// vlans_table.
+// VlansTable returns the VLANs as a table.
 func VlansTable(vlans []model.VLANInfo) string {
 	rows := make([][]string, len(vlans))
 	for i, v := range vlans {
@@ -54,8 +53,7 @@ func VlansTable(vlans []model.VLANInfo) string {
 	return table([]string{"VLAN", "Name", "Untagged", "Tagged"}, rows)
 }
 
-// PvidsTable renders each port's default/untagged VLAN, mirroring
-// format.py's pvids_table.
+// PvidsTable returns the default VLAN of each port as a table.
 func PvidsTable(pvids []model.Pvid) string {
 	rows := make([][]string, len(pvids))
 	for i, p := range pvids {
@@ -64,9 +62,7 @@ func PvidsTable(pvids []model.Pvid) string {
 	return table([]string{"Port", "PVID"}, rows)
 }
 
-// LldpTable renders the LLDP remote-neighbor table, mirroring format.py's
-// lldp_table. Header spelling ("RemotePortId", lowercase d; "ChassisID",
-// uppercase ID) is copied VERBATIM from the Python source.
+// LldpTable returns the LLDP neighbours as a table.
 func LldpTable(neighbors []model.LLDPNeighbor) string {
 	rows := make([][]string, len(neighbors))
 	for i, n := range neighbors {
@@ -81,8 +77,7 @@ func LldpTable(neighbors []model.LLDPNeighbor) string {
 	return table([]string{"Port", "Neighbor", "RemotePortId", "RemotePortDesc", "ChassisID"}, rows)
 }
 
-// MacsTable renders the MAC address / forwarding table, mirroring
-// format.py's macs_table.
+// MacsTable returns the MAC address table as text.
 func MacsTable(entries []model.MacEntry) string {
 	rows := make([][]string, len(entries))
 	for i, e := range entries {
@@ -91,8 +86,7 @@ func MacsTable(entries []model.MacEntry) string {
 	return table([]string{"MAC", "Port", "VLAN"}, rows)
 }
 
-// StatsTable renders the per-port traffic-counter snapshot, mirroring
-// format.py's stats_table.
+// StatsTable returns the port counters as a table.
 func StatsTable(stats []model.PortStats) string {
 	rows := make([][]string, len(stats))
 	for i, s := range stats {
@@ -109,10 +103,8 @@ func StatsTable(stats []model.PortStats) string {
 	return table([]string{"Port", "RxBytes", "TxBytes", "RxPackets", "TxPackets", "RxErrors", "TxErrors"}, rows)
 }
 
-// SensorsTable renders environmental sensor readings, mirroring format.py's
-// sensors_table. Value uses pyG (Python's f"{v:g}"), NOT Go's default
-// FormatFloat('g',-1,...) -- see pyg.go's doc comment for why they
-// diverge.
+// SensorsTable returns the sensor readings as a table, with values rounded to
+// six significant digits.
 func SensorsTable(sensors []model.Sensor) string {
 	rows := make([][]string, len(sensors))
 	for i, s := range sensors {
@@ -121,10 +113,7 @@ func SensorsTable(sensors []model.Sensor) string {
 	return table([]string{"Sensor", "Kind", "Value", "Unit"}, rows)
 }
 
-// UsersTable renders local login accounts, mirroring format.py's
-// users_table. Headers are deliberately lowercase ("user", "access mode",
-// "privileged"), copied VERBATIM from the Python source -- unlike every
-// other table's Title-Case headers.
+// UsersTable returns the login accounts as a table.
 func UsersTable(users []model.SwitchUser) string {
 	rows := make([][]string, len(users))
 	for i, u := range users {
@@ -133,8 +122,7 @@ func UsersTable(users []model.SwitchUser) string {
 	return table([]string{"user", "access mode", "privileged"}, rows)
 }
 
-// ServicesTable renders which management services are enabled, mirroring
-// format.py's services_table. Headers are lowercase, copied VERBATIM.
+// ServicesTable returns the management services as a table.
 func ServicesTable(services []model.ServiceStatus) string {
 	rows := make([][]string, len(services))
 	for i, s := range services {
@@ -143,10 +131,8 @@ func ServicesTable(services []model.ServiceStatus) string {
 	return table([]string{"service", "enabled", "port"}, rows)
 }
 
-// SyslogText renders remote-logging configuration, mirroring format.py's
-// syslog_text: a two-line head (enabled/local port), then either
-// "collectors: none" or a "collectors:" line followed by the servers
-// table -- copied VERBATIM including its lowercase table headers.
+// SyslogText returns the remote logging settings, followed by a table of
+// collectors or "collectors: none".
 func SyslogText(cfg model.SyslogConfig) string {
 	head := []string{
 		fmt.Sprintf("enabled:    %s", pyBool(cfg.Enabled)),
@@ -163,9 +149,8 @@ func SyslogText(cfg model.SyslogConfig) string {
 	return strings.Join(append(head, "collectors:", rendered), "\n")
 }
 
-// EventLogText renders the event log, newest first, mirroring format.py's
-// event_log_text. The age is "-" where the switch's own time text cannot be
-// turned into one; the text is shown as it stands.
+// EventLogText returns the event log, newest first. The age is "-" where it
+// could not be computed from the switch's clock.
 func EventLogText(log model.EventLog) string {
 	head := fmt.Sprintf("events logged since the switch started: %d", log.Total)
 	if len(log.Events) == 0 {
@@ -182,10 +167,8 @@ func EventLogText(log model.EventLog) string {
 	return head + "\n" + table([]string{"age (s)", "time (as the switch states it)", "event"}, rows)
 }
 
-// DetectedModelText renders an SNMP model-detection result, mirroring
-// format.py's detected_model_text. key is "(unmatched)" -- NOT "-" --
-// when detection matched no registered model (never a fabricated guess;
-// see model.DetectedModel's doc comment).
+// DetectedModelText returns the result of identifying a switch. The key is
+// "(unmatched)" when the switch is not a registered model.
 func DetectedModelText(d model.DetectedModel) string {
 	key := "(unmatched)"
 	if d.Key != nil && *d.Key != "" {
@@ -198,11 +181,8 @@ func DetectedModelText(d model.DetectedModel) string {
 	}, "\n")
 }
 
-// NsdpDeviceText renders the headline fields of a raw NSDP device record,
-// mirroring format.py's nsdp_device_text. The full record (per-port
-// status/statistics, VLANs, QoS, etc.) is available via JSON (Emit's
-// asJSON path) only -- this text form deliberately covers just the
-// summary fields the Python source does.
+// NsdpDeviceText returns the main fields of an NSDP device record. The JSON
+// output has the rest: ports, VLANs, QoS and mirroring.
 func NsdpDeviceText(d model.NsdpDevice) string {
 	return strings.Join([]string{
 		fmt.Sprintf("model:    %s", d.Model),
@@ -217,8 +197,7 @@ func NsdpDeviceText(d model.NsdpDevice) string {
 	}, "\n")
 }
 
-// MgmtIPText renders the switch's own management IP configuration,
-// mirroring format.py's mgmt_ip_text.
+// MgmtIPText returns the management address settings.
 func MgmtIPText(cfg model.MgmtIPConfig) string {
 	return strings.Join([]string{
 		fmt.Sprintf("mode:    %s", string(cfg.Mode)),
@@ -229,17 +208,11 @@ func MgmtIPText(cfg model.MgmtIPConfig) string {
 	}, "\n")
 }
 
-// HostnameText renders the switch's host name, mirroring format.py's
-// hostname_text: a pure passthrough (kept as a named function, not
-// inlined at call sites, so every ngsw text renderer has a
-// same-shaped entry point for Emit's tableFn parameter).
+// HostnameText returns name unchanged. It exists to be passed to [Emit].
 func HostnameText(name string) string { return name }
 
-// SnapshotText renders a complete switch snapshot as sectioned text,
-// mirroring format.py's snapshot_text exactly: a header line, then one
-// "## Section" + table per collection, with an optional "## Mgmt IP"
-// section appended ONLY when data.MgmtIP is non-nil (mirrors Python's
-// `if data.mgmt_ip is not None`).
+// SnapshotText returns a snapshot with one section for each kind of data. The
+// management address section is left out when the backend could not read it.
 func SnapshotText(data model.SwitchData) string {
 	sections := []string{
 		fmt.Sprintf("# %s @ %s", data.Model, data.Host),

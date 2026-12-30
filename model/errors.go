@@ -5,38 +5,63 @@ import (
 	"fmt"
 )
 
-// Sentinel errors mirroring the Python exception hierarchy; wrap with
-// fmt.Errorf("...: %w", Err...) and match with errors.Is.
+// Sentinel errors. Every failure this library classifies wraps one of these, so
+// test with errors.Is. The wrapping message carries the detail.
 var (
+	// ErrUnsupportedCapability means the model, or the backend that was asked,
+	// cannot do the operation. Nothing was changed on the switch. Another
+	// backend may still support it.
 	ErrUnsupportedCapability = errors.New("unsupported capability")
-	ErrProtectedPort         = errors.New("protected port")
-	// ErrKnownUnimplemented mirrors Python NotImplementedError uses:
-	// a capability the device has but this library knowingly does not
-	// implement (e.g. HTTP cert upload on m4300 → use SCP).
+	// ErrProtectedPort means a write was refused because it affects a port
+	// configured as protected, or because it is one of the operations that
+	// always needs force. Nothing was written.
+	ErrProtectedPort = errors.New("protected port")
+	// ErrKnownUnimplemented means the switch has the feature but this library
+	// does not implement it over the backend that was asked. An example is
+	// certificate upload over the web UI of an M4300, where the SCP upload is
+	// the way to do it.
 	ErrKnownUnimplemented = errors.New("known unimplemented")
-	ErrCredential         = errors.New("credential error")
-	ErrConfig             = errors.New("config error")
-	ErrUnknownModel       = errors.New("unknown switch model")
-	ErrSNMP               = errors.New("snmp error")
-	ErrNSDP               = errors.New("nsdp error")
-	ErrHTTP               = errors.New("http error")
+	// ErrCredential means a community or password is missing, or could not be
+	// resolved from its environment variable or command.
+	ErrCredential = errors.New("credential error")
+	// ErrConfig means an invalid argument or an invalid inventory file.
+	ErrConfig = errors.New("config error")
+	// ErrUnknownModel means a model key that is not in the registry.
+	ErrUnknownModel = errors.New("unknown switch model")
+	// ErrSNMP means an SNMP request failed or its reply could not be decoded.
+	ErrSNMP = errors.New("snmp error")
+	// ErrNSDP means an NSDP request failed or its reply could not be decoded.
+	ErrNSDP = errors.New("nsdp error")
+	// ErrHTTP means a web UI request failed. [ErrHTTPAuth] and
+	// [ErrHTTPUnexpectedPage] are the two specific cases.
+	ErrHTTP = errors.New("http error")
 )
 
-// ErrHTTPAuth / ErrHTTPUnexpectedPage specialise ErrHTTP (errors.Is matches
-// both the specific and general sentinel).
+// Specific web UI failures. Both also match [ErrHTTP].
 var (
-	ErrHTTPAuth           = fmt.Errorf("%w: auth", ErrHTTP)
+	// ErrHTTPAuth means the web UI login was refused or the session was not
+	// accepted.
+	ErrHTTPAuth = fmt.Errorf("%w: auth", ErrHTTP)
+	// ErrHTTPUnexpectedPage means the web UI answered with a page this library
+	// cannot interpret.
 	ErrHTTPUnexpectedPage = fmt.Errorf("%w: unexpected page", ErrHTTP)
 )
 
-// WriteVerificationError reports a verify-after-write mismatch with the
-// observed before/after state (Python WriteVerificationError).
+// WriteVerificationError reports that a write was sent, but reading the setting
+// back did not show the requested value. The switch may have changed. Retrieve
+// it with errors.As.
 type WriteVerificationError struct {
-	Msg    string
+	// Msg says which setting did not read back.
+	Msg string
+	// Before is the state read before the write, or nil if it was not recorded.
+	// Its type depends on the operation, so treat it as text for a person.
 	Before any
-	After  any
+	// After is the state read back after the write. Its type depends on the
+	// operation.
+	After any
 }
 
+// Error returns the message with the before and after states.
 func (e *WriteVerificationError) Error() string {
 	return fmt.Sprintf("%s (before=%v after=%v)", e.Msg, e.Before, e.After)
 }

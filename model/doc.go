@@ -1,44 +1,59 @@
-// Package model holds the shared device-data types, typed errors and the
-// switch-model registry used throughout this library. It is the leaf
-// package every protocol package (snmp, nsdp, webui, fastpath,
-// capabilities, virtual) and the root netgearswitch facade import; it
-// imports nothing internal, so it can never participate in an import
-// cycle.
+// Package model holds the data types, errors and switch registry shared by
+// every other package of this library.
+//
+// Most callers do not import it. The root package, netgearswitch, re-exports
+// the types, enums and errors a caller of a Switch needs, so
+// netgearswitch.PortStatus and model.PortStatus are the same type. Import model
+// directly when working with one protocol package (snmp, nsdp, webui, fastpath)
+// on its own.
 //
 // # Data types
 //
-// types.go and nsdp.go define the device-data shapes every backend reads
-// and writes into: PortStatus, PortStats, VLANInfo, Pvid, LLDPNeighbor,
-// MacEntry, PoEStatus, Sensor, MgmtIPConfig, ServiceStatus, SwitchUser,
-// SyslogConfig and the NSDP-native Nsdp* types (NsdpPortStatus,
-// NsdpVlanMembership, NsdpDevice, ...), plus the small enums that appear
-// across several of them (PoEDetect, VlanMode, IPMode, LinkSpeed,
-// VLANEngine). Every optional field that a backend may honestly not be
-// able to report is a pointer (nil means "unknown/not reported here", not
-// a fabricated zero value) -- see PortStatus.Description or
-// MgmtIPConfig.Address for examples. SwitchData bundles one of everything
-// into a single snapshot value, mirroring what Switch.Snapshot returns.
+// A read returns one of these:
+//
+//   - [PortStatus]: admin state, link, speed, duplex, flow control, name,
+//     description
+//   - [PortStats]: traffic and error counters
+//   - [VLANInfo] and [Pvid]: VLAN membership and default VLANs
+//   - [LLDPNeighbor] and [MacEntry]: what is attached to each port
+//   - [PoEStatus]: Power over Ethernet state and power drawn
+//   - [Sensor]: temperature, fan and power-supply readings
+//   - [MgmtIPConfig]: the switch's own address
+//   - [SwitchUser], [ServiceStatus], [SyslogConfig], [EventLog]: accounts,
+//     management services, remote logging, and the switch's own log
+//   - [NsdpDevice]: everything a Plus-class switch reports over NSDP
+//   - [SwitchData]: one of each common read, as returned by Switch.Snapshot
+//
+// Switch.SaveConfig returns a [SaveConfigResult].
+//
+// # Nil means unknown
+//
+// A field that some backend cannot report is a pointer. Nil means "this backend
+// did not report it", never zero, off or empty. For example, PortStats.TxErrors
+// is nil over NSDP because the protocol has no such counter. Use [Ptr] to build
+// a pointer to a literal.
+//
+// # JSON
+//
+// Every type has snake_case JSON tags, which are the output format of the gngsw
+// and gngsw-mcp commands. A [Pvid] encodes as a two-element array [port, vlan].
+// Call Canonical on a [SwitchData] or [NsdpDevice] before encoding it to get []
+// in place of null for collections.
 //
 // # Registry
 //
-// registry.go declares the fixed set of NETGEAR switch models this library
-// knows about (Models, GetModel) as SwitchModel values: each names the
-// model's product line (SwitchClass), port/PoE-port counts, which
-// Backend(s) it speaks, and (SNMPVendorBase/SNMPCanCreateVLAN and others) some
-// SNMP-specific capability flags the capabilities package's oracle reads
-// directly. Backend is the shared enum naming a wire protocol (BackendSNMP,
-// BackendNSDP, BackendHTTP, BackendSSH, BackendTelnet, BackendConsole);
-// SwitchModel.HasBackend/HasMACTable are the two derived queries built on
-// top of it. Every SwitchModel entry in the registry carries the
-// provenance of its own fields (Verified, and per-field comments) rather
-// than presenting spec-sheet guesses as measured fact.
+// [Models] lists the switch models this library knows. [GetModel] looks one up
+// by key, such as "gsm7252ps". A [SwitchModel] names the backends the model
+// speaks and its port counts. SwitchModel.Verified is false for the two models
+// that were registered from a data sheet without access to a switch.
+//
+// What each model supports over each backend, operation by operation, is
+// answered by package capabilities.
 //
 // # Errors
 //
-// errors.go defines the sentinel errors this library's failures wrap
-// (ErrUnsupportedCapability, ErrProtectedPort, ErrKnownUnimplemented,
-// ErrCredential, ErrConfig, ErrUnknownModel, ErrSNMP, ErrNSDP, ErrHTTP and
-// its ErrHTTPAuth/ErrHTTPUnexpectedPage specializations) -- match them with
-// errors.Is -- plus WriteVerificationError, the structured before/after
-// mismatch a write's own verify-after-write check returns.
+// Failures wrap one of the sentinel errors declared here, such as
+// [ErrUnsupportedCapability] or [ErrCredential]; test for them with errors.Is.
+// A write that was sent but did not read back as requested returns a
+// [WriteVerificationError]; get at it with errors.As.
 package model

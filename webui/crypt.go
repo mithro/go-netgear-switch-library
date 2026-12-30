@@ -16,12 +16,10 @@ import (
 	"encoding/hex"
 )
 
-// Merge interleaves two strings character by character (Unicode code
-// point, not byte), mirroring Python protocols.http.crypt.merge exactly:
-// once the shorter string is exhausted, the remaining characters of the
-// longer one are appended in order. This is the Netgear Plus-family login
-// obfuscation scheme (GROUNDED against rcfiles/bin/netgear-smp-vlan and
-// py_netgear_plus/netgear_crypt.py) -- not a security primitive.
+// Merge interleaves two strings character by character, starting with str1, and
+// appends what is left of the longer one: Merge("abc", "12") is "a1b2c". Plus
+// switches expect a password mixed this way before hashing. It gives no
+// protection of its own.
 func Merge(str1, str2 string) string {
 	r1 := []rune(str1)
 	r2 := []rune(str2)
@@ -40,9 +38,9 @@ func Merge(str1, str2 string) string {
 	return string(out)
 }
 
-// MergeHashMD5 returns md5(Merge(password, rand)) as lowercase hex, mirroring
-// Python protocols.http.crypt.merge_hash_md5 (the Plus/GS110EMX login hash:
-// see LoginSchemeMergeHashCGI / LoginSchemeGambit).
+// MergeHashMD5 returns the MD5 of Merge(password, rand) in lower-case hex. This
+// is the password field that [LoginSchemeMergeHashCGI] and [LoginSchemeGambit]
+// switches expect; rand is the value from the login page, see [ParseLoginRand].
 func MergeHashMD5(password, rand string) string {
 	sum := md5.Sum([]byte(Merge(password, rand))) //nolint:gosec // see import comment above.
 	return hex.EncodeToString(sum[:])

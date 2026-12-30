@@ -5,6 +5,7 @@
 // it, shape the outcome via readResult. get_device is special-cased (see
 // its own doc comment below) because its facade method, unlike every other
 // read op, takes no backend override at all.
+
 package main
 
 import (

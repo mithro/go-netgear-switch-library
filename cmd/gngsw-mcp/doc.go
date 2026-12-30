@@ -1,0 +1,90 @@
+// Command gngsw-mcp is a Model Context Protocol server that lets an AI
+// assistant read NETGEAR switches and, if allowed, configure them.
+//
+// Usage:
+//
+//	gngsw-mcp [flags]
+//
+// # Flags
+//
+//	-transport NAME   stdio or streamable-http (default stdio)
+//	-host ADDRESS     address to listen on for streamable-http (default 127.0.0.1)
+//	-port PORT        TCP port for streamable-http (default 8000)
+//
+// The environment variables NGSW_MCP_TRANSPORT, NGSW_MCP_HOST and NGSW_MCP_PORT
+// set the same things; a flag wins.
+//
+// With stdio the client starts the server itself. A typical client
+// configuration is:
+//
+//	{
+//	  "mcpServers": {
+//	    "netgear-switch": {
+//	      "command": "gngsw-mcp",
+//	      "env": {"NGSW_INVENTORY": "/etc/switches.toml"}
+//	    }
+//	  }
+//	}
+//
+// With streamable-http the endpoint is http://HOST:PORT/mcp. It has no
+// authentication: anyone who can reach the port can use every tool, and can have
+// the server's credentials sent to an address of their choice. Keep it on the
+// loopback address, or behind something that checks who is calling. On any other
+// address the server prints a warning when it starts, and an empty -host is
+// refused.
+//
+// Requests that a browser sends for a page of another site are refused. On a
+// loopback address that keeps web pages out. On any other address it does not
+// stop DNS rebinding, by which a web page can still reach the server through a
+// browser that can.
+//
+// A session whose client sends nothing for an hour is ended, even if the client
+// is still connected. The client must then start a new one.
+//
+// # Choosing a switch
+//
+// Tools take either switch, a name from the inventory file, or host and model.
+// The inventory is the file in NGSW_INVENTORY, or the tool's config argument;
+// its format is described in the documentation of the netgearswitch package.
+// The SNMP communities can also come from NGSW_COMMUNITY and
+// NGSW_WRITE_COMMUNITY. The admin password is the tool's http_password argument or
+// http.password in the inventory. It serves the web UI, SSH, telnet and NSDP
+// writes.
+//
+// # Tools
+//
+// Always available:
+//
+//	list_switches, identify, snapshot, get_device, get_event_log, get_hostname,
+//	get_lldp, get_macs, get_mgmt_ip, get_poe, get_ports, get_pvids, get_sensors,
+//	get_services, get_stats, get_syslog, get_users, get_vlans
+//
+// Available only if NGSW_MCP_ALLOW_WRITES is 1, true, yes or on:
+//
+//	add_syslog_collector, clear_poe_fault, create_vlan, cycle_poe, delete_vlan,
+//	remove_syslog_collector, save_config, set_flow_control, set_hostname,
+//	set_mgmt_ip, set_poe, set_port_description, set_port_enabled, set_port_speed,
+//	set_pvid, set_syslog_enabled, set_vlan_membership, upload_certificate,
+//	upload_certificate_scp
+//
+// Writes follow the protected-port rules of the netgearswitch package; the
+// force argument overrides them. The server does not ask for confirmation. That
+// is up to the client.
+//
+// A tool returns the same JSON as "gngsw --json". An operation the switch or
+// backend does not support returns an object with "unsupported", "op" and
+// "detail" in place of the data; one this library does not implement has
+// "not_implemented", and any other failure "error".
+//
+// save_config works on the GSM7252PS and S3300 only. Its "ok" is true only if the
+// switch was seen to save. Nobody has yet restarted a switch to check the saved
+// configuration.
+//
+// # Stopping
+//
+// On SIGINT or SIGTERM, or when the client hangs up, a write that is running gets
+// 5 seconds to finish. It is then cancelled, and gets up to 75 seconds more to put
+// PoE or HTTPS back on. New writes are refused meanwhile. A second signal stops the
+// server at once. If the client cancels a request, its write is cancelled at once,
+// and also gets time to clean up.
+package main

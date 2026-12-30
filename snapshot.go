@@ -34,40 +34,15 @@ func snapshotDegrade[T any](fn func() (T, error)) (T, error) {
 	return v, nil
 }
 
-// Snapshot reads every capability this switch's registered backend can serve
-// into one SwitchData, degrading a per-field capability gap
-// (model.ErrUnsupportedCapability) to that field's empty/zero value instead
-// of failing the whole snapshot -- mirroring Python's SyncSwitch.snapshot
-// exactly (D-REC A.9):
+// Snapshot reads ports, counters, VLANs, PVIDs, LLDP neighbours, MAC addresses,
+// PoE, sensors and the management address, all over one backend. It does not
+// read the host name, users, services, syslog configuration or event log.
 //
-//   - opts (a trailing ...ReadOption, e.g. WithReadBackend) is forwarded
-//     UNCHANGED to every single field's read call below. Since
-//     resolveBackend (dispatch.go) is a pure function of (model, requested,
-//     preference) with no memory of prior calls, and every field here
-//     passes the SAME opts, EVERY field within one Snapshot call resolves
-//     to the IDENTICAL chosen backend -- no extra plumbing needed beyond
-//     "pass opts through everywhere". A field that backend cannot serve
-//     degrades to empty/zero; it is NEVER filled in from a second, different
-//     backend the way the pre-1841111/pre-reconciliation loop used to (the
-//     concrete regression this dossier documents: a gs305ep snapshot's PoE
-//     field degrades to empty even when an HTTP fake injected alongside the
-//     NSDP one would have answered it -- get_poe(backend=Backend.HTTP) must
-//     be called explicitly for that).
-//   - Every tuple-shaped field (ports, stats, vlans, pvids, lldp, poe,
-//     sensors) goes through snapshotDegrade.
-//   - mgmt_ip is the one field that is NOT tuple-shaped (a single
-//     model.MgmtIPConfig, not a slice): it degrades to a nil pointer instead
-//     of an empty slice, via the same snapshotDegrade helper.
-//   - macs deliberately calls getMACsNoGate, NOT the public GetMACs: it does
-//     NOT apply GetMACs's require_mac_table guard first, instead letting
-//     dispatch exhaust naturally to the same model.ErrUnsupportedCapability
-//     outcome for a MAC-table-less model (do not "fix" this to call the
-//     guard too; it would diverge from the reference's actual code path
-//     even though it changes nothing observable for any real backend).
-//   - A non-UnsupportedCapability error from ANY field (e.g. a misconfigured
-//     SNMP read community surfacing as model.ErrCredential) aborts Snapshot
-//     immediately, propagating that error to the caller -- Snapshot never
-//     swallows a credential or transport failure.
+// What the backend cannot read is left empty, or nil for MgmtIP; it is not
+// fetched over another backend. For example, a GS305EP is read over NSDP by
+// default, which has no PoE, so ask for [BackendHTTP] to get it. Any other
+// error, such as a missing credential or a timeout, ends the snapshot and is
+// returned.
 func (s *Switch) Snapshot(ctx context.Context, opts ...ReadOption) (model.SwitchData, error) {
 	if err := ctx.Err(); err != nil {
 		return model.SwitchData{}, err

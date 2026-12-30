@@ -96,10 +96,13 @@ const (
 	notFoundBody = "<html><body>Not Found</body></html>"
 )
 
-// HTTPFace is a net/http.Server web-UI face serving a *State, mirroring
-// Python VirtualHttpFace. Construct with NewHTTPFace; call Start to bind and
-// begin serving, Stop to tear down (idempotent; safe to call before Start or
-// more than once).
+// HTTPFace is the web UI of one switch, served over plain HTTP. VirtualSwitch
+// starts one for each model with a web UI; construct one with NewHTTPFace to
+// test against a State alone, or to use SimulateGoAheadSessionExpiry.
+//
+// Paths the model's spec does not name answer 404. Models whose spec sets
+// NeedsReferer answer 403 to a request without a matching Referer header. Only
+// gs110emx and gs728tpp require a login before serving pages.
 type HTTPFace struct {
 	state    *State
 	spec     *webui.HTTPModelSpec
@@ -138,9 +141,9 @@ type HTTPFace struct {
 	expireGoAheadSessionRemaining int
 }
 
-// NewHTTPFace builds an HTTPFace serving state per spec, accepting only a
-// login whose credential matches password, bound to host (typically
-// "127.0.0.1") once Start is called.
+// NewHTTPFace returns an HTTPFace serving state with the pages of spec, which
+// comes from webui.HTTPSpec. password is the one login accepts and host the
+// address to listen on, normally "127.0.0.1". Nothing listens until Start.
 func NewHTTPFace(state *State, spec *webui.HTTPModelSpec, password, host string) *HTTPFace {
 	return &HTTPFace{
 		state:       state,
@@ -154,20 +157,16 @@ func NewHTTPFace(state *State, spec *webui.HTTPModelSpec, password, host string)
 	}
 }
 
-// SetPort pins the TCP port Start binds to, mirroring the Python
-// reference's VirtualSwitch(http_port=...) constructor argument (server.py's
-// own "self.http_port"). The default, 0, asks the OS for an ephemeral port,
-// same as before this method existed. Call before Start; a call after Start
-// has no effect until the next Start following a Stop.
+// SetPort sets the TCP port the next Start listens on. The default, 0, lets the
+// operating system choose.
 func (f *HTTPFace) SetPort(port int) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.port = port
 }
 
-// Start binds f.host:f.port (an ephemeral port when f.port is 0, the
-// default) and begins serving on a background goroutine, returning the
-// bound port. Calling Start twice without an intervening Stop is an error.
+// Start begins listening and returns the port. Calling it again without a Stop
+// is an error.
 func (f *HTTPFace) Start() (port int, err error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -198,10 +197,8 @@ func (f *HTTPFace) Start() (port int, err error) {
 	return tcpAddr.Port, nil
 }
 
-// Stop shuts the server down (waiting for in-flight handlers, per Go's
-// stronger http.Server.Shutdown contract -- see the package doc comment
-// above) and waits for the serve goroutine to exit. Idempotent: a Stop
-// before Start, or a second Stop, is a no-op.
+// Stop closes the listener and waits up to 5 seconds for requests in progress.
+// It does nothing if the face is not running.
 func (f *HTTPFace) Stop() error {
 	f.mu.Lock()
 	srv := f.srv
@@ -561,15 +558,18 @@ func (f *HTTPFace) tokenLive(token string) bool {
 	return true
 }
 
-// SimulateSessionExpiry drops every token session (GS110EMX), as the switch
-// does to one left idle.
+// SimulateSessionExpiry ends every web session of a gs110emx, as the switch does
+// to one left idle. A client then has to log in again. It has no effect on other
+// models; for the gs728tpp see [HTTPFace.SimulateGoAheadSessionExpiry]. It takes
+// the State lock.
 func (f *HTTPFace) SimulateSessionExpiry() {
 	f.state.LockState()
 	defer f.state.UnlockState()
 	f.sessions = nil
 }
 
-// HeldSessions is how many token sessions (GS110EMX) are open.
+// HeldSessions returns how many web sessions of a gs110emx are open. It is 0 for
+// other models. It takes the State lock.
 func (f *HTTPFace) HeldSessions() int {
 	f.state.LockState()
 	defer f.state.UnlockState()
@@ -716,22 +716,11 @@ func (f *HTTPFace) redirectToSession(w http.ResponseWriter) {
 	w.WriteHeader(http.StatusFound)
 }
 
-// SimulateGoAheadSessionExpiry arms this face to answer the next `times`
-// authenticated GoAhead wcd requests (read or write) with
-// UnauthenticatedResponse -- HTTP 200 + statusCode 4 -- exactly as if the
-// switch's own session had died server-side mid-run, then resumes normal
-// service once the count is exhausted. times=1 models a session that comes
-// back the moment the caller re-authenticates; times=2 models one that
-// still refuses the caller even after re-authenticating (covering
-// webui.HTTPClient.GetPage's one retry attempt, which makes exactly two wcd
-// requests when the first is expired).
-//
-// Test-only: real hardware's session dies on its own; a same-process
-// net/http test has no equivalent of Python's test reaching into the
-// client's private cookie jar (`client._client.cookies.set("sessionID",
-// "stale")`, tests/virtual/test_virtual_http_face.py's
-// test_expired_session_recovers_on_a_read_but_never_resends_a_write), so
-// this simulates the same OBSERVABLE effect from the server side instead.
+// SimulateGoAheadSessionExpiry makes the next times logged-in requests of a
+// gs728tpp web UI fail as if the session had died, answering
+// UnauthenticatedResponse, and then resumes normal service. Use 1 for a session
+// that works again after a new login. Use 2 to make the retry fail as well:
+// webui.HTTPClient logs in again and retries a read once.
 func (f *HTTPFace) SimulateGoAheadSessionExpiry(times int) {
 	f.renderMu.Lock()
 	f.expireGoAheadSessionRemaining = times

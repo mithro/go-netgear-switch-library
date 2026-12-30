@@ -42,13 +42,10 @@ import (
 	"github.com/mithro/go-netgear-switch-library/model"
 )
 
-// CertUploadKnownUnimplemented maps a registry model key -> a human name for
-// its known-but-not-HTTP SSL-certificate upload mechanism, mirroring
-// Python's CERT_UPLOAD_KNOWN_UNIMPLEMENTED (http_write.py:84-99). These
-// three keys are exactly the FASTPATH members of registry.SCP_CERT_PROFILES
-// (slice-07 territory) -- gs728tpp deliberately does NOT appear here: its
-// GoAhead XML-API upload is implemented (certUploadXML below), unlike at an
-// earlier pin.
+// CertUploadKnownUnimplemented maps a model key to a description of how that
+// model takes a certificate, for the models that take one by SCP and not over
+// the web interface: m4300-24x, m4300-16x and gsm7252ps. Package fastpath does
+// the SCP upload. Treat the map as read-only.
 var CertUploadKnownUnimplemented = map[string]string{
 	// The M4300 FASTPATH image takes the cert over SCP ("copy scp://.../
 	// cert ..."), not an HTTP form -- a different transport entirely.
@@ -240,15 +237,22 @@ func checkGoAheadUploadResponse(text string) error {
 	return nil
 }
 
-// UploadCertificate uploads an HTTPS SSL server certificate (combined
-// cert+key PEM), mirroring Python HttpWriter.upload_certificate
-// (http_write.py:942-974). GROUNDED for gsm7228ps/S3300 (multipart form)
-// and gs728tpp (GoAhead XML-API). A model whose real mechanism is a
-// non-HTTP SCP copy raises an error wrapping model.ErrKnownUnimplemented
-// pointing at the SCP path; a model with no known mechanism raises one
-// wrapping model.ErrUnsupportedCapability. Disruptive (replaces the running
-// certificate), so force=true is required -- capability is resolved BEFORE
-// the force gate, mirroring Reboot.
+// UploadCertificate replaces the HTTPS server certificate of the switch.
+// certPEM and keyPEM are PEM text, and the key must not be encrypted. It works
+// on gsm7228ps and gs728tpp; the gs728tpp accepts only an RSA key, in PKCS#1 or
+// PKCS#8 form.
+//
+// Without force it returns an error wrapping [model.ErrProtectedPort]. On
+// m4300-24x, m4300-16x and gsm7252ps the error wraps
+// [model.ErrKnownUnimplemented], because those take a certificate by SCP, and
+// on every other model [model.ErrUnsupportedCapability].
+//
+// Success is what the switch reports in its answer; the certificate is not
+// fetched back. A refusal wraps [model.ErrHTTP]. A key that cannot be parsed is
+// reported by a plain error with no sentinel.
+//
+// Both models serve their web interface over plain HTTP, so the private key
+// crosses the network unencrypted.
 func (w *Writer) UploadCertificate(ctx context.Context, certPEM, keyPEM string, force bool) error {
 	if err := rejectKnownUnimplementedCertUpload(w.model.Key); err != nil {
 		return err

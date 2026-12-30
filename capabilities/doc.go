@@ -1,41 +1,40 @@
-// Package capabilities answers one question -- can model M do operation O
-// over backend B, and why not? -- without touching a switch. It is a pure,
-// stateless oracle: every verdict is derived from the SAME registry/spec
-// objects the real dispatch path (the root package's dispatch.go,
-// write_dispatch.go) reads -- model.SwitchModel fields,
-// webui.HTTPModelSpec endpoint paths, fastpath.CliModelSpec verification
-// flags, fastpath.ScpProfile -- never a parallel hand-written table, so
-// this package can never quietly disagree with what dispatch actually
-// does.
+// Package capabilities answers whether a switch model supports an operation
+// over a backend, and if not, why. It never contacts a switch.
 //
-// # Operations and verdicts
+// [For] answers for one combination and [Matrix] for many. [ForKey] takes names
+// in place of values:
 //
-// Operation is one facade operation (types.go's ReadOperations/
-// WriteOperations, concatenated as Operations, 34 entries total); look one
-// up by its Python-derived snake_case name (e.g. "get_ports") with
-// OperationByName. For(m, backend, op) is the verdict for one (model,
-// backend, operation) triple: a Capability carrying a Support value
-// (SupportSupported, SupportNoBackend, SupportUnsupported or
-// SupportUnverified) and, for anything other than SupportSupported, a
-// human-readable Reason. ForKey is For's string-keyed convenience entry
-// point (model key + operation name, for a caller that has not already
-// resolved a *model.SwitchModel/Operation); BackendsFor lists a model's
-// backends in the facade's own default-preference order; Matrix expands
-// modelKeys x their backends x operations into every Capability at once,
-// e.g. for a support-matrix report.
+//	c, err := capabilities.ForKey("gs110emx", model.BackendSNMP, "get_ports")
+//	if err != nil {
+//		return err
+//	}
+//	fmt.Println(c.Support, c.Reason)
 //
-// # Per-backend derivation
+// The answers are worked out from the same model, page and command tables that
+// the backends use. A test compares every verdict with the Python library's at a
+// fixed commit. They differ on purpose in nine: "set_pvid" over the web UI of the
+// M4300s, GSM7252PS and S3300, and "set_mgmt_ip" over SNMP on every model that
+// has a vendor MIB except the M4300-24X. Python calls these supported, but the
+// write cannot work, or cannot be checked. "save_config" is not in that Python
+// version.
 //
-// support.go's For dispatches to one of four per-backend derivations, one
-// file each: support_snmp.go, support_nsdp.go, support_http.go and
-// support_cli.go (SSH/Telnet/console share one CLI derivation). Each reads
-// the SAME per-model spec data its real backend package (snmp, nsdp,
-// webui, fastpath) already uses to decide whether it can serve an
-// operation, so a change to what a backend can actually do can never drift
-// silently out of sync with what this oracle reports.
+// # Operations
 //
-// Ported field-for-field from src/netgear_switch/capabilities.py (pinned
-// worktree go-port-pin-b26eb1f). Any discrepancy between this package and
-// that pin is a bug in this package, not a deliberate deviation, unless
-// called out in a comment.
+// An [Operation] is named in snake case. The name is that of the Switch method
+// in the root package: "get_vlans" is Switch.GetVLANs and "set_poe" is
+// Switch.SetPoE. [Operations] lists them all, [ReadOperations] and
+// [WriteOperations] list each kind, and [OperationByName] finds one. Identify,
+// Snapshot, ResolveBackend and EventLogPortName are not in the table.
+//
+// # Verdicts
+//
+// [SupportSupported] means that the library implements the operation for that
+// model and backend. It does not mean that it has been run on a real switch.
+// The other verdicts come with a reason. They say what this library does, and
+// not always what the switch could do: "save_config", for example, is implemented
+// only over SNMP on two models.
+//
+// The tables at the end of this documentation show every verdict.
 package capabilities
+
+//go:generate go test -run ^TestSupportTablesAreCurrent$ -update .

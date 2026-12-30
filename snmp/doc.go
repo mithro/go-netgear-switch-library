@@ -1,50 +1,128 @@
-// Package snmp implements the SNMP backend (model.BackendSNMP) for the root
-// netgearswitch facade: reading and writing a NETGEAR switch's standard
-// MIB-II tables and its per-product-family NETGEAR vendor OID subtree.
-// It is the richest and generally fastest backend on the fully-managed and
-// Smart Managed Pro product lines that speak it.
+// Package snmp reads and configures NETGEAR switches over SNMP v2c.
 //
-// # Client and transport
+// Most programs should use the root package,
+// github.com/mithro/go-netgear-switch-library, which picks a backend per model.
+// Use this package directly to talk SNMP to a switch without the root
+// package, to supply your own transport, or to reuse the OIDs and parsers.
 //
-// Client and WriteClient are the minimal Get/Walk and Set method sets this
-// package's Reader/Writer need; GoSNMPClient (NewGoSNMPClient) is the
-// production implementation, built on github.com/gosnmp/gosnmp. Row is the
-// (OID, value) pair every Get/Walk call returns; NewIntRow/NewStrRow/
-// NewBytesRow construct one directly, primarily for tests and for the
-// virtual package's fake SNMP face. Both interfaces are satisfied by any
-// client a caller wants to inject (see the root package's WithSNMPClient/
-// WithSNMPWriteClient), including a fake one in tests.
+// # Getting started
 //
-// # Reading and writing
+// A [Reader] needs a [Client] and a [model.SwitchModel]:
 //
-// Reader (NewReader) and Writer (NewWriter), each bound to a Client/
-// WriteClient and a *model.SwitchModel, are this backend's
-// netgearswitch.BackendReader/BackendWriter implementations: one method per
-// facade operation (GetPorts, GetVLANs, SetPVID, CreateVlan, ...). Every
-// write verifies its own effect by reading the changed state back
-// immediately afterward; WriterOption (WithProtectedPorts, WithClock) tunes
-// the protected-port guard and, for CyclePoE/ClearPoEFault's poll loop, the
-// clock/sleep functions a test can fake to avoid real wall-clock delays.
-// ReadSystemInfo is the one exception to the model-bound Reader shape: a
-// free function taking a bare Client, used for model DISCOVERY (see the
-// root package's DetectModel/Switch.Identify) before any *model.SwitchModel
-// is known or trusted.
+//	m, err := model.GetModel("gsm7252ps")
+//	if err != nil {
+//		return err
+//	}
+//	client := snmp.NewGoSNMPClient("192.0.2.10", "public")
+//	reader, err := snmp.NewReader(client, m)
+//	if err != nil {
+//		return err
+//	}
+//	ports, err := reader.GetPorts(ctx)
 //
-// # OID tables and encoding
+// A [Writer] is made the same way with [NewWriter], from a client whose
+// community has write access. If the model is not known, [ReadSystemInfo] asks
+// the switch.
 //
-// oids.go holds the standard-MIB and NETGEAR vendor OID constants
-// (SysDescr, SysObjectID, ...) and their vendor-subtree derivation
-// (GetVendorOids, HasVendorOids); parse.go holds the Parse* functions that
-// turn a walked column's raw Rows into model types (ParsePortStatus,
-// ParseVlans, ParsePoe, ...) plus the VLAN egress/untagged bitmap codec
-// (EncodePortBitmap/DecodePortBitmap/SetPortBit/MembershipBitmaps) SNMP's
-// Q-BRIDGE MIB VLAN writes and reads share. DetectModelFromSysObjectID and
-// DetectModelFromSysDescr are the two model-identification heuristics
-// ReadSystemInfo tries in order (the OID map first, since it is
-// unambiguous; the sysDescr text match only as a fallback).
+// [GoSNMPClient] is the transport supplied here. Anything with the methods of
+// [Client] or [WriteClient] can replace it. The virtual package serves
+// simulated switches on a loopback port, for trying this out without hardware.
 //
-// Ported field-for-field from src/netgear_switch/protocols/snmp/ (the
-// normative source; that repo is read-only from here). Any discrepancy
-// between this package and the pinned Python source is a bug in this
-// package, not a deliberate deviation, unless called out in a comment.
+// # Which switches
+//
+// The Fully Managed and Smart Managed Pro models have an SNMP agent: m4300-24x,
+// m4300-16x, gsm7252ps, gsm7228ps (also found as "s3300"), gs728tpp, m7300 and
+// xs748t. The last two are registered from specifications, with no capture of a
+// real switch behind them (see [model.SwitchModel] field Verified). The Plus
+// models gs110emx, gs305ep and gs105pe have none, and [NewReader] and
+// [NewWriter] refuse them.
+//
+// # What is read from where
+//
+// Most reads use standard MIBs, so they work on every model:
+//
+//   - ports and counters: IF-MIB, with duplex and flow control from
+//     EtherLike-MIB where the agent has those columns
+//   - VLANs and PVIDs: Q-BRIDGE-MIB
+//   - MAC table: Q-BRIDGE-MIB, mapped to interfaces through BRIDGE-MIB
+//   - LLDP neighbours: LLDP-MIB
+//   - PoE: POWER-ETHERNET-MIB (RFC 3621); the delivered power is a vendor
+//     column
+//   - management address: the RFC 1213 address and route tables, with the RFC
+//     4293 address table as a fallback for the M4300-16X
+//   - host name: sysName
+//
+// Sensors, remote logging, the event log and the delivered PoE power come from
+// the NETGEAR vendor subtree. Its root is 1.3.6.1.4.1.4526.10 on Fully Managed
+// models and 1.3.6.1.4.1.4526.11 on Smart Managed Pro ones; see
+// [GetVendorOids]. The gs728tpp has no vendor subtree. There GetSensors lists
+// the fans and power supplies from ENTITY-MIB without values, the delivered PoE
+// power is nil, and GetSyslog, GetEventLog, SetSyslogEnabled,
+// RemoveSyslogCollector, SetMgmtIP and SaveConfig are refused.
+//
+// A model's sysObjectID is a product identifier, not the root of its vendor
+// data. The S3300 reports 4526.100.10.19 while its data is under 4526.11.
+//
+// # What is not available
+//
+// These return an error wrapping [model.ErrUnsupportedCapability], never an
+// empty result:
+//
+//   - every model: GetUsers, GetServices, SetPortSpeed, SetFlowControl,
+//     AddSyslogCollector
+//   - models without PoE ports: GetPoE and the PoE writes
+//   - gs728tpp: the vendor operations listed above, and CreateVlan, because its
+//     agent refuses to create a VLAN row
+//   - every model except gsm7252ps and gsm7228ps: GetEventLog, SaveConfig
+//   - every model except m4300-24x: SetMgmtIP
+//
+// # Writes
+//
+// Every write reads the switch back afterwards. If the new state is not there,
+// it returns a [*model.WriteVerificationError] holding the state before and
+// after. A write that disrupts a port listed in [WithProtectedPorts] is refused
+// with [model.ErrProtectedPort] unless force is true. [Writer.SetMgmtIP] always
+// needs force, and uses OIDs that have not been confirmed on a real switch.
+//
+// A VLAN ID outside 1 to 4094, or a port outside 1 to the model's PortCount, gives
+// an error wrapping [model.ErrSNMP], and nothing is sent. PortCount can be higher
+// than the number of ports: it is 28 on the 24-port M4300-24X.
+//
+// [Writer.CyclePoE] and [Writer.ClearPoEFault] turn PoE off and on in separate
+// requests. If they fail or are cancelled in between, they put PoE back as it was
+// and say in the error how it was left.
+//
+// Writes change the running configuration only. [Writer.SaveConfig] saves it on
+// gsm7252ps and gsm7228ps. It has not been run on a real switch.
+//
+// VLAN membership is written in one of two ways, chosen by the SnmpVlanWrite
+// field of [model.SwitchModel]:
+//
+//   - [model.SNMPVlanWriteQBridge]: the standard Q-BRIDGE port bitmaps are
+//     read, one port is changed, and they are written back. Used by every model
+//     except the two M4300s.
+//   - [model.SNMPVlanWriteFastpathSwitchport]: the port's switchport mode and
+//     VLANs are written in a vendor table. Used by m4300-24x and m4300-16x,
+//     where the standard bitmaps cannot be used for this. Such a port holds one
+//     untagged VLAN; see [PlanSwitchportMembership].
+//
+// On the gsm7228ps the two Q-BRIDGE bitmaps go in separate requests, egress
+// first, because its firmware makes a port untagged when its egress bit is set.
+//
+// # Errors
+//
+// Transport failures, error statuses from the agent and malformed replies wrap
+// [model.ErrSNMP]. Use [errors.Is] with the model.Err values and [errors.As]
+// for [*model.WriteVerificationError].
+//
+// An agent normally does not answer a request whose community it does not
+// accept, so a wrong community looks the same as an unreachable switch: a
+// timeout. If only writes time out, check the write community.
+//
+// # Concurrency and closing
+//
+// [GoSNMPClient] opens a socket for each call and closes it before returning,
+// so there is nothing to close. It and [Reader] keep no state between calls and
+// may be used from several goroutines. A [Writer] does not lock the switch: two
+// membership changes to one VLAN at the same time can undo each other.
 package snmp

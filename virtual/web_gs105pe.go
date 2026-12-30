@@ -111,9 +111,7 @@ func gs105peSpeedText(mbps int) string {
 	return strconv.Itoa(mbps) + "M"
 }
 
-// RenderGS105PEStatus renders GET /status.cgi -- per-port link + speed, the
-// columns webui.ParseGS105PEPortStatus reads ([1]=port, [2]=link,
-// [4]=speed). Mirrors Python web_gs105pe.render_status.
+// RenderGS105PEStatus returns the status.cgi page: link and speed of each port.
 func RenderGS105PEStatus(state *State) string {
 	var rows strings.Builder
 	for _, port := range sortedIntKeys(state.Ports) {
@@ -153,10 +151,9 @@ func gs105peHalves(value uint64) string {
 		value>>32, value&0xFFFFFFFF)
 }
 
-// RenderGS105PEPortStatistics renders GET /portStatistics.cgi -- reproduces
-// the real page's quirks: rows are <tr class="portID" name="portID">, the
-// Bytes-Received cell is rendered EMPTY, and each counter is a hidden
-// (hi, lo) 32-bit pair. Mirrors Python web_gs105pe.render_port_statistics.
+// RenderGS105PEPortStatistics returns the portStatistics.cgi page. As on the
+// switch, the first counter cell is empty and each count is in a hidden pair of
+// 32-bit halves.
 func RenderGS105PEPortStatistics(state *State) string {
 	var rows strings.Builder
 	for _, port := range sortedIntKeys(state.Ports) {
@@ -175,9 +172,7 @@ func RenderGS105PEPortStatistics(state *State) string {
 		"<table id=\"tbl1\">\n" + rows.String() + "</table></form></body></html>\n"
 }
 
-// RenderGS105PEPvid renders GET /portPVID.cgi -- [1]=port, [2]=PVID, plus the
-// portN checkboxes and the CSRF hash a write needs, as in gs105pe_pvid.html.
-// Mirrors Python web_gs105pe.render_pvid.
+// RenderGS105PEPvid returns the portPVID.cgi page: the PVID of each port.
 func RenderGS105PEPvid(state *State) string {
 	var rows strings.Builder
 	for _, port := range sortedIntKeys(state.Pvids) {
@@ -193,10 +188,7 @@ func RenderGS105PEPvid(state *State) string {
 		rows.String() + gs105peHashInput + "</table></form></body></html>\n"
 }
 
-// RenderGS105PEVlanConfig renders GET /8021qCf.cgi -- the VLAN list as
-// vlanckN checkboxes (the shape gs305ep's webui.ParseVLANIDs reads, which
-// gs105pe shares), numbered from 0 as in gs105pe_vlancfg.html. Mirrors Python
-// web_gs105pe.render_vlan_config.
+// RenderGS105PEVlanConfig returns the 8021qCf.cgi page: the list of VLANs.
 func RenderGS105PEVlanConfig(state *State) string {
 	var boxes strings.Builder
 	for i, vid := range sortedIntKeys(state.Vlans) {
@@ -211,10 +203,9 @@ func RenderGS105PEVlanConfig(state *State) string {
 		"</form></body></html>\n"
 }
 
-// RenderGS105PEVlanMembership renders GET/POST /8021qMembe.cgi -- the
-// per-port hiddenMem wire codes (1=untagged, 2=tagged, 3=excluded) for
-// selectedVid, plus the CSRF hash and a <option ... selected> marking which
-// VLAN is shown. Mirrors Python web_gs105pe.render_vlan_membership.
+// RenderGS105PEVlanMembership returns the 8021qMembe.cgi page for the VLAN
+// selectedVid. The hidden port list has 1 for untagged, 2 for tagged and 3 for
+// excluded.
 func RenderGS105PEVlanMembership(state *State, selectedVid int) string {
 	portCount := state.mustModel().PortCount
 	vsim := state.Vlans[selectedVid]
@@ -245,9 +236,8 @@ func RenderGS105PEVlanMembership(state *State, selectedVid int) string {
 		"</form></body></html>\n"
 }
 
-// RenderGS105PESwitchInfo renders GET /switch_info.cgi -- device identity +
-// mgmt-IP, in the labelled-cell and lowercase-input shape
-// webui.ParseGS105PESysInfo reads. Mirrors Python web_gs105pe.render_switch_info.
+// RenderGS105PESwitchInfo returns the switch_info.cgi page: identity and
+// management address.
 func RenderGS105PESwitchInfo(state *State) string {
 	mac := formatGS105PEMac(state.NsdpMac)
 	dhcpSelected := state.Mgmt.Mode == "dhcp"

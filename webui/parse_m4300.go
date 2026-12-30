@@ -65,13 +65,9 @@ func sortedPortSet(ports map[int]bool) []int {
 // cheetahCellRE mirrors Python parse._CHEETAH_CELL_RE.
 var cheetahCellRE = regexp.MustCompile(`(?i)NAME=([0-9.]+)\.v_[0-9_]+ VALUE="([^"]*)"[^<]*(?:</TD>)?<!-- (\w+) -->`)
 
-// ParseCheetahRows groups an M4300 Cheetah page's cells into one map per row
-// instance, in first-seen order, keyed by the trailing comment's field name.
-// Mirrors Python parse.parse_cheetah_rows (source lines 546-557). Cheetah
-// HTML-escapes cell values (interface names arrive as "1&#x2F;0&#x2F;1"),
-// so every value is unescaped and trimmed before being stored. Returns an
-// empty slice (never an error) for a page with no such cells -- the caller
-// decides whether that is fatal.
+// ParseCheetahRows returns the table rows of an M4300 page in page order. Each
+// row maps the field name in the page's comments, such as "baseport_AdminMode",
+// to its text. A page without such cells gives an empty slice.
 func ParseCheetahRows(htmlStr string) []map[string]string {
 	order := make([]string, 0)
 	rows := make(map[string]map[string]string)
@@ -121,13 +117,9 @@ func m4300PortFromRow(r map[string]string) (int, bool) {
 	return parseIntCell(seg)
 }
 
-// ParseM4300PortStatus parses M4300 portsConfiguration.html -> per-port
-// status. baseport_ifIndex is the port number (matching the SNMP backend's
-// ifIndex keying), baseinterfaceListing_Interfaces the name ("1/0/1"),
-// baseport_AdminMode the admin state, baseport_LinkStatus2 the link
-// ("Link Up"/"Link Down") and baseport_PhysicalStatus the speed text.
-// Mirrors Python parse.parse_m4300_port_status (source lines 564-598).
-// GROUNDED in m4300_ports.html.
+// ParseM4300PortStatus parses the M4300 port page (portsConfiguration.html).
+// Port is the interface index, as over SNMP, and Name is the interface name,
+// such as "1/0/1". SpeedMbps is nil on a port that is down.
 func ParseM4300PortStatus(htmlStr string) ([]model.PortStatus, error) {
 	var rows []map[string]string
 	for _, r := range ParseCheetahRows(htmlStr) {
@@ -166,13 +158,9 @@ func ParseM4300PortStatus(htmlStr string) ([]model.PortStatus, error) {
 	return out, nil
 }
 
-// ParseM4300Stats parses M4300 portStatistics.html -> per-port FRAME
-// counters. This page reports FRAMES, not octets
-// (basePortStats_TotalFramesRx/Tx), so RxBytes/TxBytes are honestly nil and
-// the counts land in RxPackets/TxPackets -- a byte-level comparison against
-// SNMP is impossible for this model, but a packet-level one is not. Mirrors
-// Python parse.parse_m4300_stats (source lines 601-638). GROUNDED in
-// m4300_portstats.html.
+// ParseM4300Stats parses the M4300 counter page (portStatistics.html). The page
+// counts frames, so it fills the packet and error counters and leaves RxBytes
+// and TxBytes nil.
 func ParseM4300Stats(htmlStr string) ([]model.PortStats, error) {
 	var rows []map[string]string
 	for _, r := range ParseCheetahRows(htmlStr) {
@@ -213,10 +201,8 @@ func ParseM4300Stats(htmlStr string) ([]model.PortStats, error) {
 	return out, nil
 }
 
-// ParseM4300PVIDs parses M4300 portPvidConfiguration.html -> (port, pvid)
-// pairs. Mirrors Python parse.parse_m4300_pvids (source lines 641-662). A
-// row without a parseable pair is silently skipped (not a per-row error);
-// an empty final result IS an error. GROUNDED in m4300_pvid.html.
+// ParseM4300PVIDs parses the M4300 PVID page (portPvidConfiguration.html). Rows
+// without a port and a PVID are skipped.
 func ParseM4300PVIDs(htmlStr string) ([]model.Pvid, error) {
 	var rows []map[string]string
 	for _, r := range ParseCheetahRows(htmlStr) {
@@ -301,12 +287,10 @@ func expandPortList(raw string) []int {
 	return sortedPortSet(ports)
 }
 
-// ParseM4300Vlans parses M4300 vlanStatus.html -> VLANs with their egress
-// member ports. This page does NOT distinguish tagged from untagged, so
-// both TaggedPorts and UntaggedPorts are left EMPTY -- only MemberPorts is
-// populated (see the reader's docs, Task 6). Mirrors Python
-// parse.parse_m4300_vlans (source lines 702-737). GROUNDED in
-// m4300_vlanstatus.html.
+// ParseM4300Vlans parses the M4300 VLAN page (vlanStatus.html). It fills
+// MemberPorts with physical ports only. The page does not say which are tagged,
+// so TaggedPorts and UntaggedPorts are empty; [ParseFastpathMembership] has
+// them.
 func ParseM4300Vlans(htmlStr string) ([]model.VLANInfo, error) {
 	var rows []map[string]string
 	for _, r := range ParseCheetahRows(htmlStr) {
@@ -346,17 +330,13 @@ func ParseM4300Vlans(htmlStr string) ([]model.VLANInfo, error) {
 // row-instance cells parse_cheetah_rows groups.
 var m4300MacTotalRE = regexp.MustCompile(`NAME=v_1_1_1 VALUE="(\d+)"`)
 
-// ParseM4300Macs parses M4300 basicAddressTable.html -> the MAC/FDB table
-// (one page). Mirrors Python parse.parse_m4300_macs (source lines 740-789).
-// GROUNDED in m4300_addresstable.html. Two real-hardware traps avoided:
+// ParseM4300Macs parses the M4300 MAC address table (basicAddressTable.html).
+// Only entries learned on a physical port are returned: those on a lag or vlan
+// interface and on the service port, "0/15/1", are left out.
 //
-//  1. The Intf cell is not always physical -- "lag 1"/"vlan 1"/the "0/15/1"
-//     service port all appear and are SKIPPED (only unit/0/port yields a
-//     port; the service port is slot 15).
-//  2. This page is PAGINATED: the true FDB size lives in a page-level
-//     scalar (NAME=v_1_1_1), separate from the rendered rows. If it exceeds
-//     the rendered row count, this returns an error naming SNMP as the
-//     complete source rather than a silently truncated FDB.
+// The switch shows a long table in pages. If it reports more entries than this
+// page holds, the result is an error wrapping [model.ErrHTTPUnexpectedPage] and
+// not a partial table; use SNMP to read it all.
 func ParseM4300Macs(htmlStr string) ([]model.MacEntry, error) {
 	var rows []map[string]string
 	for _, r := range ParseCheetahRows(htmlStr) {
@@ -404,13 +384,10 @@ var (
 	m4300MgmtMacRE  = regexp.MustCompile(`System MAC Address</td>\s*<td[^>]*>\s*([0-9A-Fa-f:]{17})`)
 )
 
-// ParseM4300Sysinfo parses M4300 sysInfo.html -> management IP + base MAC.
-// "IPv4 Management Address" renders as addr/netmask inside a link; "System
-// MAC Address" is a plain labelled cell. The page reports no DHCP/static
-// indicator, so Mode is honestly model.IPModeUnknown rather than guessed --
-// matching what the SNMP backend reports for this model. Mirrors Python
-// parse.parse_m4300_sysinfo (source lines 792-816). GROUNDED in
-// m4300_sysinfo.html.
+// ParseM4300Sysinfo parses the M4300 system page (sysInfo.html) for the base
+// MAC address, the management address and the netmask. Mode is
+// [model.IPModeUnknown] and Gateway nil, because the page has neither.
+// [ParseXUIMgmtIP] reads the page that does.
 func ParseM4300Sysinfo(htmlStr string) (model.MgmtIPConfig, error) {
 	var addr, netmask *string
 	if m := m4300MgmtAddrRE.FindStringSubmatch(htmlStr); m != nil {
@@ -436,14 +413,10 @@ func ParseM4300Sysinfo(htmlStr string) (model.MgmtIPConfig, error) {
 
 var m4300SensorRE = regexp.MustCompile(`<td[^>]*>([A-Za-z ]{2,28})</td>\s*<td[^>]*>\s*(\d+)\s*&#8451;`)
 
-// ParseM4300Sensors parses M4300 sysInfo.html -> TEMPERATURE sensors only.
-// Threshold rows in the same block ("Max Operating Temperature 81") are a
-// static datasheet LIMIT, not a reading, and are excluded (isTempLimitRE).
-// The FAN block is deliberately NOT returned: it reports a non-numeric
-// state ("Fan-1 OK") and model.Sensor.Value is a required float -- SNMP is
-// the honest source for fan RPM on this model. Mirrors Python
-// parse.parse_m4300_sensors (source lines 819-838). GROUNDED in
-// m4300_sysinfo.html.
+// ParseM4300Sensors returns the temperatures on the M4300 system page
+// (sysInfo.html), in degrees Celsius. Limits listed among them are left out.
+// Fans are left out too, since the page gives only "OK" for them; their speed
+// is available over SNMP. A page without temperatures gives an empty slice.
 func ParseM4300Sensors(htmlStr string) []model.Sensor {
 	out := make([]model.Sensor, 0)
 	for _, m := range m4300SensorRE.FindAllStringSubmatch(htmlStr, -1) {

@@ -24,41 +24,28 @@ type detectConfig struct {
 	client    snmp.Client
 }
 
-// DetectOption configures DetectModel at call time (functional-options
-// pattern), mirroring Python's detect_model(host, *, community=None,
-// client=None) keyword-only parameters.
+// DetectOption configures one [DetectModel] call.
 type DetectOption func(*detectConfig)
 
-// WithDetectCommunity sets the SNMP read community DetectModel's default
-// client build uses. Ignored entirely if WithDetectClient also injects a
-// client -- an injected client bypasses the community gate altogether,
-// exactly like Identify/buildSNMPClient (D-FAC §2.11).
+// WithDetectCommunity sets the SNMP read community. It has no effect together
+// with [WithDetectClient].
 func WithDetectCommunity(s string) DetectOption {
 	return func(c *detectConfig) { c.community = &s }
 }
 
-// WithDetectClient injects an already-built snmp.Client, used as-is instead
-// of DetectModel building a default one from host/community. Primarily for
-// tests (a fake/virtual client) or a caller reusing an already-open
-// connection.
+// WithDetectClient makes DetectModel use c instead of opening its own SNMP
+// client. The caller keeps ownership of c.
 func WithDetectClient(c snmp.Client) DetectOption {
 	return func(cfg *detectConfig) { cfg.client = c }
 }
 
-// DetectModel identifies a switch's model over SNMP, WITHOUT already
-// knowing/hardcoding it -- the discovery entry point a caller uses BEFORE it
-// can construct a Switch at all: call this first, then GetModel(detected.Key)
-// + New(...) once detected.Key is non-nil. See model.DetectedModel /
-// snmp.DetectModelFromSysDescr (via snmp.ReadSystemInfo) for exactly how (and
-// why) an unmatched sysDescr honestly yields Key == nil rather than a guess.
+// DetectModel asks a switch over SNMP what it is, for a caller that does not
+// know the model yet. host may carry a port, as "192.0.2.10:161".
 //
-// Builds the default GoSNMP client from host/community unless client is
-// injected via WithDetectClient (tests, or an already-open connection) --
-// mirroring Python's detect_model exactly, including its "community left
-// unset raises CredentialError" default: DetectModel has no implicit
-// fallback community value of its own (D-FAC §2.11/backend_snmp.go's
-// requireSNMPCommunity is the single source of truth for that gate; this
-// function reuses it verbatim via buildDetectClient below).
+// If Key is set in the result, pass it to [GetModel]. It is nil when the switch
+// answered but is not a registered model. Without a community or a client the
+// call returns an error wrapping [ErrCredential]. Plus switches have no SNMP
+// and do not answer.
 func DetectModel(ctx context.Context, host string, opts ...DetectOption) (model.DetectedModel, error) {
 	if err := ctx.Err(); err != nil {
 		return model.DetectedModel{}, err

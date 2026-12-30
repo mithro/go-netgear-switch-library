@@ -228,9 +228,8 @@ func stripVPrefix(s string) string {
 	return strings.TrimPrefix(s, "v_")
 }
 
-// RenderFastpathMgmtIP renders the model's management-IP page from
-// state.Mgmt, mirroring Python web_fastpath_xui.render_mgmt_ip. Caller must
-// have already checked spec.MgmtIPFields != nil and spec.MgmtIPPath != "".
+// RenderFastpathMgmtIP returns the management address page. spec must have
+// MgmtIPFields and MgmtIPPath set. errMsg is a refusal to show, or "".
 func RenderFastpathMgmtIP(state *State, spec *webui.HTTPModelSpec, errMsg string) string {
 	fields := spec.MgmtIPFields
 	path := spec.MgmtIPPath
@@ -272,11 +271,9 @@ func isASCIIDigitsFastpath(s string) bool {
 	return true
 }
 
-// ApplyFastpathMgmtIP applies a management-IP form, returning the firmware's
-// err_msg ("" = ok), mirroring Python web_fastpath_xui.apply_mgmt_ip.
-// Reproduces the real page's validator rather than accepting anything: the
-// firmware answers a malformed address with HTTP 200 + err_flag=1 + a human
-// "IP address should be in x.x.x.x form" message.
+// ApplyFastpathMgmtIP applies a management address form to state.Mgmt and
+// returns the refusal message, or "" if it was applied. A malformed address is
+// refused, as the firmware does.
 func ApplyFastpathMgmtIP(state *State, spec *webui.HTTPModelSpec, form map[string]string) string {
 	fields := spec.MgmtIPFields
 	if !fastpathIsApply(form) {
@@ -314,9 +311,10 @@ func ApplyFastpathMgmtIP(state *State, spec *webui.HTTPModelSpec, form map[strin
 	return ""
 }
 
-// ApplyFastpathPortAdmin applies portsConfiguration.html's Admin Mode
-// column, honouring the per-row checkboxes. Returns the firmware err_msg
-// ("" = accepted). Mirrors Python web_fastpath_xui.apply_port_admin.
+// ApplyFastpathPortAdmin enables or disables the ports whose row is checked in
+// form, and returns the refusal message, or "" if it was applied. checkbox is
+// the name prefix of the row checkboxes and ports the port of each row. A port
+// that is disabled loses its link.
 func ApplyFastpathPortAdmin(state *State, form map[string]string, checkbox string, ports []int) string {
 	if !fastpathIsApply(form) {
 		return ""
@@ -367,16 +365,8 @@ var xuiUserHeaders = []xeHeaderCol{
 	{"1_1_7", "Password   Expiration   Date"},
 }
 
-// RenderXUIUsers renders userManagement.html from state.Users, mirroring
-// Python web_fastpath_xui.render_users. Shared by both managed dialects
-// (gsm7252ps and the M4300s): userManagement.html's row-grid coordinates
-// are identical on both live-captured pages (webui.ParseXUIUsers's
-// xuiUserNameCoord/xuiUserAccessModeCoord), so one renderer serves both,
-// exactly as one parser reads both. A model whose State.Users is empty
-// (m4300-16x/gsm7228ps -- unmeasured, see SeedM4300_16X/SeedGSM7228PS)
-// renders a header-only page with zero data rows, which webui.ParseXUIUsers
-// then honestly refuses ("no user rows on page") rather than this mock
-// fabricating accounts it was never seeded with.
+// RenderXUIUsers returns the user management page. With no State.Users it has
+// no rows, which webui.ParseXUIUsers reports as an error.
 func RenderXUIUsers(state *State, path string) string {
 	var body strings.Builder
 	body.WriteString("<TR>\n")
@@ -455,10 +445,9 @@ var xeServiceFormFields = map[string]xeServiceFormField{
 	"https": {Radio: "sslAdmin", PortName: "httpsPort"},
 }
 
-// RenderXUIServicePage renders one service's config page in the XUI
-// labelled-scalar shape, mirroring Python render_service_xui. sim.CLIPort
-// is deliberately never consulted here: it is CLI-only state, extending
-// beyond Python's own ServiceSim -- see ServiceSim's doc comment.
+// RenderXUIServicePage returns the settings page of a service ("http", "https",
+// "ssh" or "telnet") in the form the GSM7252PS uses for all four and the M4300s
+// for ssh and telnet (measured 2026-08-03). ServiceSim.CLIPort is not shown.
 func RenderXUIServicePage(state *State, path, service string) string {
 	sim := state.Services[service]
 	coord := xeServiceXUICoords[service]
@@ -471,16 +460,9 @@ func RenderXUIServicePage(state *State, path, service string) string {
 		"", "NetGear - "+strings.ToUpper(service)+" Configuration")
 }
 
-// RenderFormServicePage renders one service's config page in the PLAIN
-// NAMED FORM shape (the M4300's http/https pages), mirroring Python
-// render_service_form.
-//
-// Reproduces the firmware's double-checked radio group verbatim: BOTH
-// radios carry a checked attribute, spelled `checked="checked"` on the
-// first and a bare uppercase `CHECKED` on the second, and a browser takes
-// the LAST. A mock that marked only the true one would let a first-match
-// parser pass here and then misreport every real switch -- see
-// webui.checkedRadio's doc comment for the same trap on the reader side.
+// RenderFormServicePage returns the settings page of a service in the form the
+// M4300s use for http and https. Like the firmware, it marks both radio buttons
+// as checked, and the last one is the true setting.
 func RenderFormServicePage(state *State, path, service string) string {
 	sim := state.Services[service]
 	fields := xeServiceFormFields[service]
@@ -569,13 +551,9 @@ func fastpathXUICell(inst, xid, value string, text bool) string {
 		xid, xid, inst, xid, value, shown)
 }
 
-// RenderXUISyslog renders syslogConfiguration.html from state.Syslog,
-// mirroring Python web_fastpath_xui.render_syslog. Counters (Messages
-// Received/Relayed/Ignored) are rendered as the live pages do but are NOT
-// part of model.SyslogConfig; they exist so the page the mock serves has
-// the same field set as the real one. errMsg ("" = ok) renders the write
-// refusal the way the firmware does -- HTTP 200 with err_flag=1 -- exactly
-// like every other fastpathPage caller; see ApplyXUISyslogRows.
+// RenderXUISyslog returns the syslog page. It starts with the blank row the
+// firmware uses for adding a collector, which a parser must skip. errMsg is a
+// refusal to show, or "".
 func RenderXUISyslog(state *State, path, errMsg string) string {
 	sim := state.Syslog
 	adminWord := "Disable"
@@ -639,26 +617,11 @@ func RenderXUISyslog(state *State, path, errMsg string) string {
 		errMsg, "NetGear - Syslog Configuration")
 }
 
-// ApplyXUISyslogRows applies a syslog-page row ADD or DELETE, returning
-// errMsg ("" = ok), mirroring Python web_fastpath_xui.apply_syslog_rows.
-//
-// Reproduces what the live M4300 page does, both halves:
-//
-//   - ADD -- the v_g_2_1_* template row with its write-only row-status
-//     (v_g_2_1_5) set to "Active". THE ADD IS REFUSED, and the fake must
-//     refuse it too: driven live against m4300-24x 10.1.5.13 on 2026-08-05,
-//     the firmware answers a filled template row with HTTP 200 and
-//     "Error! Failed to Set 'Host Address' with '<addr>'", leaving the
-//     table unchanged (verified through the switch's own CLI). A fake that
-//     accepted the add would make webui.Writer's refusal look like a
-//     library limitation rather than the device's answer.
-//   - DELETE -- a data row whose own v_2_1_5 is set to "Delete". Addressed
-//     by the row's OWN v_2_1_1 (Host Address) field, not its index -- no
-//     index arithmetic is involved on this path, unlike the CLI/SNMP
-//     routes.
-//
-// A template row submitted WITHOUT the row-status is ignored, exactly as
-// the firmware ignores a blank global row that was never activated.
+// ApplyXUISyslogRows applies a syslog form and returns the refusal message, or
+// "" if it was applied. It deletes a collector by its host address. It always
+// refuses to add one, because an M4300-24X (10.1.5.13, 2026-08-05) answered an
+// add with "Error! Failed to Set 'Host Address' with '<addr>'" and left the
+// table unchanged. An add row that is not marked active is ignored.
 func ApplyXUISyslogRows(state *State, form map[string]string) string {
 	address := strings.TrimSpace(form["v_g_2_1_1"])
 	if address != "" {

@@ -25,20 +25,20 @@ import (
 	"github.com/mithro/go-netgear-switch-library/model"
 )
 
-// PoeCycleTimeouts are the injectable PoE-cycle deadlines. Defaults match
-// design spec §6 (DefaultPoeCycleTimeouts); tests pass tiny values (or
-// zero for Poll) so cycles run fast against a fake/coherent client, driven
-// by a WithClock-injected fake clock instead of any real wall-clock delay.
-// Mirrors Python's PoeCycleTimeouts dataclass (off_timeout/on_timeout/
-// poll_interval, seconds as float) using time.Duration per Go idiom.
+// PoeCycleTimeouts sets how long [Writer.CyclePoE] and [Writer.ClearPoEFault]
+// wait. A zero Off or On allows a single check, which usually fails on a real
+// switch, so start from [DefaultPoeCycleTimeouts].
 type PoeCycleTimeouts struct {
-	Off  time.Duration
-	On   time.Duration
+	// Off is how long to wait for the power and the link to go down.
+	Off time.Duration
+	// On is how long to wait for the port to come back.
+	On time.Duration
+	// Poll is the pause between two checks. The time a check itself takes comes
+	// on top.
 	Poll time.Duration
 }
 
-// DefaultPoeCycleTimeouts returns the production PoE-cycle deadlines
-// (30s/60s/2s), mirroring Python's _DEFAULT_POE_TIMEOUTS = PoeCycleTimeouts().
+// DefaultPoeCycleTimeouts returns 30 s for Off, 60 s for On and 2 s for Poll.
 func DefaultPoeCycleTimeouts() PoeCycleTimeouts {
 	return PoeCycleTimeouts{Off: 30 * time.Second, On: 60 * time.Second, Poll: 2 * time.Second}
 }
@@ -247,18 +247,25 @@ func addToError(err error, note string) error {
 	return fmt.Errorf("%w; %s", err, note)
 }
 
-// CyclePoE power-cycles port's PoE: off, poll until it actually turns off,
-// on, poll until model.PoeCycleComplete says it has come back. Ported from
-// Python's SnmpWriter.cycle_poe -- see D-WR §2.7.
+// CyclePoE turns PoE on a port off, waits until it is off, turns it on, and
+// waits until it is back. It blocks for up to timeouts.Off plus timeouts.On,
+// plus the time the reads take. A protected port always needs force. A model
+// without PoE ports gives an error wrapping [model.ErrUnsupportedCapability],
+// and a port without a PoE status one wrapping [model.ErrSNMP]; neither is
+// changed.
 //
-// The guard fires UNCONDITIONALLY (unlike SetPoE's direction-gated guard):
-// cycling a protected port always needs force=true. The recovery predicate
-// used to be unconditionally "status present AND strictly Delivering()",
-// which reported a successful cycle of a port with NOTHING attached as a
-// WriteVerificationError (a port with no powered device can never reach
-// DELIVERING) -- fixed by python-netgear-switch-library commit f8a890f to
-// judge recovery relative to the port's PRIOR state; see
-// model.PoeCycleComplete's doc comment for the measurement that isolated it.
+// The port counts as off when its detection state is disabled or searching and
+// its link is down. It counts as back when it delivers power again, or, if it
+// delivered none before, when it is searching for a device; see
+// [model.PoeCycleComplete]. Afterwards PoE is on, even if it was off before.
+//
+// A wait that runs out gives a [*model.WriteVerificationError]. A device with
+// its own power supply can keep the link up and cause this.
+//
+// If anything fails once PoE has been turned off, or ctx ends, the method puts
+// PoE back as it was before it returns. This goes on after ctx has ended, for
+// up to 60 seconds. The error then says how PoE was left. If it says that PoE
+// was or may have been left off, call [Writer.SetPoE].
 func (w *Writer) CyclePoE(ctx context.Context, port int, timeouts PoeCycleTimeouts, force bool) error {
 	if err := w.checkPort(port); err != nil {
 		return err
@@ -274,13 +281,11 @@ func (w *Writer) CyclePoE(ctx context.Context, port int, timeouts PoeCycleTimeou
 	)
 }
 
-// ClearPoEFault re-arms port's PoE the same way CyclePoE does, but with a
-// looser recovery predicate: detect merely needs to have LEFT fault
-// (delivering OR searching is fine -- a non-PoE-negotiating device that's
-// simply "searching" again is no longer faulted). Ported from Python's
-// SnmpWriter.clear_poe_fault -- see D-WR §2.7.
-//
-// The guard fires UNCONDITIONALLY, exactly like CyclePoE's.
+// ClearPoEFault clears a PoE fault by turning the port off and on, as
+// [Writer.CyclePoE] does, with the same waits, errors, restoring of PoE and
+// need for force on a protected port. It succeeds once the port is delivering
+// power or searching for a device. It does not check first that there is a
+// fault.
 func (w *Writer) ClearPoEFault(ctx context.Context, port int, timeouts PoeCycleTimeouts, force bool) error {
 	if err := w.checkPort(port); err != nil {
 		return err
@@ -331,15 +336,9 @@ func defaultSleep(ctx context.Context, d time.Duration) error {
 	}
 }
 
-// WithClock overrides the Writer's time source and poll-sleep function --
-// the injectable clock/sleep seam CyclePoE/ClearPoEFault's poll loops use,
-// mirroring Python's cycle_poe/clear_poe_fault accepting clock=time.monotonic/
-// sleep=time.sleep as per-call keyword arguments, but as a Writer-level
-// (constructor-time) option instead: tests inject a fake now/sleep pair
-// exactly like Python's fake clock/no-op sleep to drive the whole state
-// machine deterministically with zero real wall-clock delay. Either
-// argument may be nil to leave that seam at its default (time.Now /
-// defaultSleep).
+// WithClock replaces the clock and the pause used by [Writer.CyclePoE],
+// [Writer.ClearPoEFault] and [Writer.SaveConfig], so that a test need not wait.
+// sleep should return ctx.Err() if ctx ends. A nil argument keeps the default.
 func WithClock(now func() time.Time, sleep func(ctx context.Context, d time.Duration) error) WriterOption {
 	return func(w *Writer) {
 		if now != nil {

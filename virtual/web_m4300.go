@@ -77,8 +77,8 @@ const (
 	m4300PoECheckbox   = "gecb_1_2"
 )
 
-// RenderM4300Ports renders /v1/portsConfiguration.html -- per-port
-// admin/link/speed. Mirrors Python web_m4300.render_ports.
+// RenderM4300Ports returns the port page of an M4300. errMsg is a refusal to
+// show, or "".
 func RenderM4300Ports(state *State, errMsg string) string {
 	body := ""
 	ports := m4300PhysicalPorts(state)
@@ -101,50 +101,28 @@ func RenderM4300Ports(state *State, errMsg string) string {
 		errMsg, "NETGEAR -  Port Configuration")
 }
 
-// ApplyM4300Ports applies a /v1/portsConfiguration.html POST; returns the
-// firmware err_msg. Mirrors Python web_m4300.apply_ports.
+// ApplyM4300Ports applies a form of the port page and returns the refusal
+// message, or "" if it was applied.
 func ApplyM4300Ports(state *State, form map[string]string) string {
 	return ApplyFastpathPortAdmin(state, form, m4300PortsCheckbox, m4300PhysicalPorts(state))
 }
 
-// RenderM4300PoE renders /v1/poeInterfaceConfiguration.html (M4300-16X
-// only; the 24X has no PoE and its spec leaves the path unset). The cell
-// grid is byte-identical to the gsm7252ps XE page, so that renderer is
-// reused -- but with THREE M4300-specific differences, each live-measured:
-// the power column is decimal watts, the row checkbox is gecb_1_2, and the
-// reset button reads "Power Cycle Port(s)" rather than "RESET". Mirrors
-// Python web_m4300.render_poe.
+// RenderM4300PoE returns the PoE page of an M4300-16X, with power in watts. The
+// M4300-24X has no such page. errMsg is a refusal to show, or "".
 func RenderM4300PoE(state *State, errMsg string) string {
 	return RenderXEPoEWith(state, true, errMsg, m4300Iface, m4300PoECheckbox,
 		"Power Cycle Port(s)", "/v1/poeInterfaceConfiguration.html")
 }
 
-// ApplyM4300PoE mirrors Python web_m4300.apply_poe: unit_required=false --
-// like the gsm7228ps and unlike the gsm7252ps, this firmware's PoE rows
-// carry their own hidden v_1_2_21 "Unit" key, so the apply lands with no
-// page-level unit field.
+// ApplyM4300PoE applies a form of the PoE page and returns the refusal message,
+// or "" if it was applied. The form needs no unit field.
 func ApplyM4300PoE(state *State, form map[string]string) string {
 	return ApplyXEPoEWith(state, form, m4300PoECheckbox, false)
 }
 
-// RenderM4300PortStatistics renders /v1/portStatistics.html -- FRAME
-// counters (this UI has no octets). The virtual state stores octet
-// counters, so the frame columns are seeded from the packet counters when
-// present and 0 otherwise. Mirrors Python web_m4300.render_port_statistics.
-//
-// The row instance is the LITERAL "1.<port>.24" (not a row-index/count
-// pair) -- reproduced exactly as the real capture shows, even though "24"
-// does not track the actual rendered row count; this page is read-only, so
-// no writer depends on that number being accurate.
-//
-// G2C-1 (docs/hardware-findings.md): this renders only 6 of the ~16 fields
-// the real capture `webui/testdata/http/m4300_portstats.html` carries, under
-// a different xid scheme than that capture's own `1_1_*` columns. Verified
-// harmless and deliberate: webui/parse_m4300.go's ParseM4300Stats keys
-// cells by field-name comment, never by xid, and consumes only these same 6
-// fields (model.PortStats has no columns for the rest); the pinned Python
-// reference's render_port_statistics renders this identical reduced set
-// under this identical xid scheme. Not a Go-behind-Python gap.
+// RenderM4300PortStatistics returns the port statistics page. It counts
+// packets, not bytes, and a nil counter shows as 0. It has 6 of the roughly 16
+// columns of the real page, which are all that webui.ParseM4300Stats reads.
 func RenderM4300PortStatistics(state *State) string {
 	body := ""
 	for _, port := range m4300PhysicalPorts(state) {
@@ -160,8 +138,7 @@ func RenderM4300PortStatistics(state *State) string {
 	return m4300Page(body)
 }
 
-// RenderM4300Pvids renders /v1/portPvidConfiguration.html -- per-port PVID.
-// Mirrors Python web_m4300.render_pvids.
+// RenderM4300Pvids returns the PVID page.
 func RenderM4300Pvids(state *State) string {
 	body := ""
 	physical := map[int]bool{}
@@ -180,10 +157,8 @@ func RenderM4300Pvids(state *State) string {
 	return m4300Page(body)
 }
 
-// RenderM4300Vlans renders /v1/vlanStatus.html -- VLANs with their egress
-// port list. The egress list is rendered in the real firmware's format,
-// including the "lag N" entries that must NOT be expanded into physical
-// ports. Mirrors Python web_m4300.render_vlans.
+// RenderM4300Vlans returns the VLAN status page. Link aggregation groups appear
+// as "lag N".
 func RenderM4300Vlans(state *State) string {
 	portCount := state.mustModel().PortCount
 	body := ""
@@ -198,8 +173,7 @@ func RenderM4300Vlans(state *State) string {
 	return m4300Page(body)
 }
 
-// RenderM4300MacTable renders /v1/basicAddressTable.html -- the learned
-// MAC/FDB table. Mirrors Python web_m4300.render_mac_table.
+// RenderM4300MacTable returns the MAC table page.
 func RenderM4300MacTable(state *State) string {
 	body := ""
 	for i, entry := range state.Macs {
@@ -212,9 +186,8 @@ func RenderM4300MacTable(state *State) string {
 	return m4300Page(body)
 }
 
-// RenderM4300Sysinfo renders /v1/base/system/management/sysInfo.html --
-// mgmt IP, base MAC and the temperature block. Plain labelled cells (this
-// page has no xid cells). Mirrors Python web_m4300.render_sysinfo.
+// RenderM4300Sysinfo returns the system information page: management address,
+// base MAC and temperatures. The temperatures are from State.Sensors.
 func RenderM4300Sysinfo(state *State) string {
 	mac := formatMacUpper(state.NsdpMac)
 	var temps string

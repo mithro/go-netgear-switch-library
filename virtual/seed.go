@@ -68,31 +68,19 @@ func withDefaultIfType(ports map[int]*PortSim) map[int]*PortSim {
 	return ports
 }
 
-// SeedGSM7252PS builds a GSM7252PS (52-port, 48-PoE) State transcribed field-for-field
-// from the real hardware capture testdata/captures/gsm7252ps.json (SNMP,
-// host 10.1.5.22) via the pinned Python seed_gsm7252ps: every port's
-// admin/link/speed/ifAlias and counters, every PVID, all 14 VLANs' exact
-// member/untagged ifIndex sets (including the per-VLAN lag 1..lag 64
-// aggregation ifIndexes and the genuine hardware quirk that Untagged is
-// NOT a subset of Member for several VLANs, e.g. VLAN 6), all 48 PoE
-// ports, the SNMP-face box sensors (fan RPM + PSU watts, no temperature)
-// and a separate HTTPSensors set the web sysInfo page reports instead
-// (temperatures + fan/PSU health text), the management IP/base MAC,
-// serial and firmware. Two of the capture's 65 non-physical ifIndexes
-// (417 "CPU Interface", 418 "lag 1") are carried too so a renderer that
-// forgets the web UI lists only physical ports is caught -- see
-// assertSeedMatchesCapture in seed_test.go for the strict parity check
-// this holds to (ports/PVIDs/VLANs/PoE/sensors/mgmt-IP).
+// SeedGSM7252PS returns a GSM7252PS with 52 ports, 48 of them PoE, from an SNMP
+// capture of 10.1.5.22 (testdata/captures/gsm7252ps.json). Ports, counters,
+// PVIDs, all 14 VLANs, PoE and base MAC are the captured values. In some VLANs
+// a port is untagged without being a member; the switch reports it so.
 //
-// Genuinely ILLUSTRATIVE (regression traps the capture cannot express):
-// the MAC/FDB entries and their non-identity bridge-port -> ifIndex join
-// (BridgePorts[10]=110, deliberately not 10, proving get_macs must use
-// the join and never the bare bridge-port number), the single LLDP
-// neighbour, and Mgmt.Mode/Gateway (the real capture reports mode
-// "unknown" and no gateway route; this mock needs a definite writable
-// DHCP-mode OID to serve, so "static" + the subnet's router are
-// structural stand-ins, never a claim about the real device). OIDMap does
-// not serve the gateway over SNMP.
+// SNMP and the web UI report different sensors: fans and power over SNMP, and
+// temperatures with fan and supply health on the web page, held in HTTPSensors.
+// Two non-physical interfaces, 417 and 418, are included so that a reader must
+// filter them out.
+//
+// Not measured: the MAC table and the BridgePorts map, the LLDP neighbour,
+// Mgmt.Mode and Mgmt.Gateway, and the sysDescr text, whose firmware version
+// differs from Firmware.
 func SeedGSM7252PS() *State {
 	ports := map[int]*PortSim{
 		1:   {Name: "1/0/1", Admin: true, Link: true, Speed: 1000, RxOctets: model.Ptr(uint64(45747246)), TxOctets: model.Ptr(uint64(912689098)), RxUcast: model.Ptr(uint64(217358)), TxUcast: model.Ptr(uint64(235430)), RxErrors: model.Ptr(uint64(0)), TxErrors: model.Ptr(uint64(0)), Description: model.Ptr("eth0.rpi5-pmod")},
@@ -376,30 +364,13 @@ func SeedGSM7252PS() *State {
 	return s
 }
 
-// SeedGSM7228PS builds a GSM7228PS / S3300-52X-PoE+ (52-port, 48-PoE Smart Managed
-// Pro) State transcribed field-for-field from this model's OWN real
-// hardware capture testdata/captures/gsm7228ps.json (SNMP host 10.1.5.11
-// = sw-netgear-s3300-1, sysObjectID 1.3.6.1.4.1.4526.100.10.19, captured
-// 2026-07-30) via the pinned Python seed_gsm7228ps: every physical
-// port's name/admin/link/speed and counters, every PVID, all 5 VLANs
-// with their exact member/untagged ifIndex sets (including the lag
-// 1..lag 26 ifIndexes 314-339 VLAN 1 carries), all 48 PoE ports (2
-// delivering, 1 fault, the rest searching), the box sensors (3 fan RPM +
-// PSU watts + temperature), the management IP (10.1.5.11) and base MAC.
+// SeedGSM7228PS returns a GSM7228PS, sold as the S3300-52X-PoE+, with 52 ports,
+// 48 of them PoE, from an SNMP capture of 10.1.5.11 taken 2026-07-30
+// (testdata/captures/gsm7228ps.json). Ports, counters, PVIDs, all 5 VLANs, PoE,
+// sensors, address, base MAC, and the MAC and LLDP rows are the captured
+// values. Two PoE ports deliver power and one reports a fault.
 //
-// IMPORTANT: this is the CURRENT, real-capture-based seed -- D-VIRT
-// §4.2's text describes an OLDER, hand-invented illustrative seed that
-// was superseded on the pinned Python branch; that dossier section is
-// documented there as stale and does not apply here. This function
-// transcribes seed.py as it exists on the pin, not the dossier.
-//
-// Genuinely ILLUSTRATIVE (regression traps the capture cannot express):
-// Mgmt.Mode/Gateway (same static-DHCP-mode-OID reasoning as
-// SeedGSM7252PS -- the real capture reports mode "unknown" and no
-// gateway route, so OIDMap serves none). MAC/FDB and LLDP rows ARE transcribed from the
-// capture but are inherently volatile point-in-time facts, so
-// assertSeedMatchesCapture deliberately does not pin them (see its own
-// doc comment).
+// Not measured: Mgmt.Mode and Mgmt.Gateway. Users and Services are empty.
 func SeedGSM7228PS() *State {
 	ports := map[int]*PortSim{
 		1:  {Name: "1/g1", Admin: true, Link: false, Speed: 0, RxOctets: model.Ptr(uint64(0)), TxOctets: model.Ptr(uint64(0)), RxUcast: model.Ptr(uint64(0)), TxUcast: model.Ptr(uint64(0)), RxErrors: model.Ptr(uint64(0)), TxErrors: model.Ptr(uint64(0))},
@@ -737,45 +708,17 @@ func applySwitchportSeed(s *State, table map[int]switchportSeedRow) {
 	}
 }
 
-// SeedM4300_24X builds a realistic M4300-24X (24-port, non-PoE Fully Managed) State
-// transcribed field-for-field from testdata/captures/m4300-24x.json
-// (SNMP host 10.1.5.13) via the pinned Python seed_m4300_24x: port
-// name/admin/link/speed/description/counters, all 14 real VLANs with
-// their full real member/untagged ifIndex sets (including the 128-wide
-// LAG range 770-897 every VLAN's trunk carries), every PVID, the box
-// sensors, and the base MAC. The real switch exposes 155 ifIndexes (24
-// physical + a CPU interface + 128 LAG placeholders + 2 VLAN
-// interfaces); only a representative slice of the non-physical ones is
-// seeded (the one real in-use LAG plus one unused placeholder, the CPU
-// interface, and both VLAN interfaces) rather than all 128
-// mostly-identical unused LAGs -- the model's CAPABILITIES (port
-// count/names/speeds, VLANs, PVIDs, sensors, mgmt-IP, and CRUCIALLY the
-// absence of PoE, Poe stays the zero map) match the capture exactly.
+// SeedM4300_24X returns an M4300-24X with 24 ports and no PoE, from an SNMP
+// capture of 10.1.5.13 (testdata/captures/m4300-24x.json). Ports, counters,
+// PVIDs, all 14 VLANs, sensors and base MAC are the captured values.
+// SysObjectID was read 2026-08-20 on firmware 12.0.13.8.
 //
-// dot1dBaseBridgeAddress is VERIFIED to come back as ASCII colon-hex
-// text on this exact model (see snmp.ParseBaseMac's macFromASCIIText),
-// so Dot1dBaseMacASCII is true here specifically -- NOT on
-// SeedM4300_16X, where no such quirk has been captured. MAC/FDB rows are
-// a representative slice of the real (30-capped) captured table,
-// identity-mapped bridge-port -> ifIndex (see SeedGSM7252PS for the
-// non-identity-mapping case). LLDP neighbours mix MAC-shaped
-// (raw-bytes) and plain-text port-id subtypes on purpose.
+// The switch has 155 interfaces. Only some of the non-physical ones are here:
+// two link aggregation groups, the CPU interface and both VLAN interfaces. The
+// MAC table is a part of the captured one. This model returns its base MAC as
+// text, so Dot1dBaseMacASCII is set. Every port is in access or trunk mode.
 //
-// RxUcast/TxUcast (gate-2 hardware-fidelity fix, 2026-08-20): every
-// physical port's unicast packet counters, transcribed from the SAME
-// already-committed testdata/captures/m4300-24x.json "stats" section this
-// function's RxOctets/TxOctets/RxErrors/TxErrors already came from --
-// simply never wired up here before. Real hardware always answers
-// RxPackets/TxPackets (live-verified: port 1 read live off 10.1.5.13
-// during gate-2 read RxPackets~=20455434750/TxPackets~=18675057818, a
-// larger-but-consistent count than this older capture's snapshot, exactly
-// what a live incrementing counter looks like weeks later), so a fake
-// that leaves them nil was diverging from every real switch's own
-// behaviour -- see docs/hardware-findings.md. Using this capture's own
-// packet counts (rather than the fresher live-session numbers, which
-// exist only for port 1) keeps every port's RxOctets/TxOctets/RxUcast/
-// TxUcast internally consistent as one real snapshot moment, matching
-// SeedGSM7252PS's own shape.
+// Not measured: SysDescr.
 func SeedM4300_24X() *State {
 	ports := map[int]*PortSim{
 		1:   {Name: "1/0/1", Admin: true, Link: true, Speed: 10000, RxOctets: model.Ptr(uint64(14778916968081)), TxOctets: model.Ptr(uint64(11768639639224)), RxUcast: model.Ptr(uint64(16955746954)), TxUcast: model.Ptr(uint64(16303505628)), RxErrors: model.Ptr(uint64(5)), TxErrors: model.Ptr(uint64(0)), Description: model.Ptr("trunk.sw-cisco-shed")},
@@ -978,22 +921,13 @@ func SeedM4300_24X() *State {
 	return s
 }
 
-// SeedM4300_16X builds a realistic M4300-16X (16-port, all-16 PoE Fully Managed)
-// State transcribed field-for-field from testdata/captures/m4300-16x.
-// json via the pinned Python seed_m4300_16x: port name/admin/link/speed
-// and counters, the same 14 VLANs as the 24X, every PVID, all 16 PoE
-// ports (2 verified-live delivering: 11 at 5000mW, 12 at 2100mW), the
-// box sensors, and the real base MAC.
+// SeedM4300_16X returns an M4300-16X with 16 PoE ports, from an SNMP capture of
+// 10.1.5.20 (testdata/captures/m4300-16x.json). Ports, counters, PVIDs, all 14
+// VLANs, PoE, sensors and base MAC are the captured values. Ports 11 and 12
+// deliver 5000 mW and 2100 mW.
 //
-// The real capture's mgmt_ip.address is None (no static IP was ever
-// discovered over this OID chain on that device) -- honestly left
-// unseeded (NewState's default blank 0.0.0.0/dhcp Mgmt) rather than
-// inventing one; assertSeedMatchesCapture's mgmt check skips the
-// address/netmask/gateway comparison in exactly this case (see its own
-// doc comment), so get_mgmt_ip().BaseMac is still checked and still
-// real. Dot1dBaseMacASCII is NOT set here: only the M4300-24X's
-// ASCII-text quirk has been captured/verified -- this model uses the
-// standard raw-6-bytes encoding.
+// The capture held no management address, so Mgmt is left at 0.0.0.0 with DHCP.
+// Users and Services are empty. SysDescr and SysObjectID are placeholders.
 func SeedM4300_16X() *State {
 	ports := map[int]*PortSim{
 		1:   {Name: "1/0/1", Admin: true, Link: false, Speed: 0, RxOctets: model.Ptr(uint64(0)), TxOctets: model.Ptr(uint64(0)), RxErrors: model.Ptr(uint64(0)), TxErrors: model.Ptr(uint64(0))},
@@ -1138,32 +1072,15 @@ func SeedM4300_16X() *State {
 	return s
 }
 
-// SeedGS728TPP builds a GS728TPP (28-port Smart Managed Pro, SNMP+HTTP) State
-// transcribed field-for-field from the pinned Python seed_gs728tpp,
-// whose own docstring cites REAL captures of the live switch 10.2.5.10
-// (2026-07-29 SNMP walk, 2026-07-29 HTTP capture) -- but see this
-// file's package doc comment: unlike the other four seeds, no
-// testdata/captures/gs728tpp.json was ever committed to the Python
-// repo at this pin, so this seed is grounded ONLY via the values
-// already transcribed into seed.py itself (which this function copies
-// verbatim) and via direct structural pins in seed_test.go
-// (TestSeedGS728TPP*), not the assertSeedMatchesCapture harness.
+// SeedGS728TPP returns a GS728TPP with 28 ports, 24 of them PoE, with values
+// read from 10.2.5.10 on firmware 6.0.1.30, mostly on 2026-07-29. The capture
+// is not in the repository. It has 7 ports up, 24 idle PoE ports, a part of the
+// MAC table and 4 LLDP neighbours.
 //
-// This model's SNMP agent implements ZERO Netgear vendor OIDs
-// (model.SwitchModel.SNMPVendorBase == ""): Sensors stays empty (the
-// SNMP face has no vendor box-sensor column to report), and the fan/PSU
-// INVENTORY is instead exposed via the standard ENTITY-MIB
-// EntityComponents (two PSUs, two fans -- entPhysicalIndex/Class/Name/
-// Descr rows from the capture, inventory only, no live value). The HTTP
-// sysInfo sensors (with live health status) live in HTTPSensors
-// instead. Ports g1-g28 (7 up), the real 12 VLANs, real PVIDs, 24 PoE+
-// ports (all Searching/0mW on this idle unit -- PowerMw stays nil over
-// SNMP since this model has no vendor mW column either), a subset of
-// the real dynamic FDB, 4 LLDP neighbours, and the static mgmt-IP.
-// SysObjectID ("1.3.6.1.4.1.4526.100.4.27") is the REAL captured value:
-// a bare identifier under 4526.100, NOT a vendor OID subtree this agent
-// serves -- a walk of 1.3.6.1.4.1.4526 answers noSuchObject on this
-// switch.
+// This model's agent has no vendor OIDs, so Sensors is empty and PoE power is
+// not available over SNMP. Its fans and power supplies appear as an inventory
+// in EntityComponents, and their health on the web page in HTTPSensors.
+// SysObjectID is the value the switch returns, not a subtree it serves.
 func SeedGS728TPP() *State {
 	// ServesEtherlike: true on every physical port below -- this agent DOES
 	// serve the EtherLike duplex/pause columns (unlike the GSM7252PS), and
@@ -1367,25 +1284,14 @@ func SeedGS728TPP() *State {
 	return s
 }
 
-// SeedGS110EMX builds a GS110EMX (10-port Plus, NSDP+HTTP) State
-// transcribed field-for-field from the pinned Python seed_gs110emx (D-NSDP
-// §7.3), whose own docstring cites REAL captures of this exact model's own
-// web UI (host 10.1.5.25: tests/fixtures/http/gs110emx_{sysinfo,
-// port_settings,interface_stats,vlanmembership,pvid}.html at the Python
-// pin): ports 6/8/9/10 up at 100M/1G/10G/10G with port 8 described
-// "rumpus", the rest down; static 10.1.5.25/24 via 10.1.5.1; MAC
-// bc:a5:11:b8:ec:f1. VLAN 1's membership (ports 1-8 untagged, 9-10 tagged)
-// and every port's PVID (all 1) are likewise transcribed from that capture.
+// SeedGS110EMX returns a GS110EMX with 10 ports, from saved web pages of
+// 10.1.5.25. Ports 6, 8, 9 and 10 are up at 100 Mbps, 1 Gbps, 10 Gbps and 10
+// Gbps. The address, MAC, VLAN 1 and the PVIDs are from the same pages.
+// NsdpAuthV2 is set, as measured on firmware 1.0.2.8. The port descriptions on
+// the switch have changed since.
 //
-// STILL ILLUSTRATIVE (no capture exists, and this doc comment says so
-// rather than implying otherwise): VLAN 90's member/untagged sets -- only
-// VLAN 1's membership page was ever captured, and VLAN 90 is merely one of
-// the 12 VLAN IDs the real Cf8021q capture lists -- and the
-// QoS/mirroring/IGMP/broadcast/loop-detection tag values below, which are
-// test fixtures chosen so a caller decoding this seed's NSDP tags has
-// something non-vacuous on every one of them, NOT observed hardware
-// values. No PoE (registry: PoEPortCount 0), no box sensors/MAC-FDB/LLDP
-// (the Plus family exposes none of these over any face).
+// Invented: the members of VLAN 90, and the QoS, mirroring, IGMP snooping,
+// broadcast filtering and loop detection values.
 func SeedGS110EMX() *State {
 	realSpeed := map[int]int{6: 100, 8: 1000, 9: 10000, 10: 10000}
 	realOctets := map[int][2]uint64{
@@ -1472,27 +1378,11 @@ func SeedGS110EMX() *State {
 	return s
 }
 
-// SeedGS305EP builds an ILLUSTRATIVE GS305EP (5-port, PoE ports 1-4) State,
-// transcribed field-for-field from the pinned Python seed_gs305ep (D-NSDP
-// §7.3). HAND-INVENTED: no capture of any kind exists for gs305ep -- the
-// port speeds, the 12800 mW PoE reading, VLAN 90 and the PVIDs are all
-// structural test data, NOT observed values (same convention as
-// SeedGSM7228PS, which says so explicitly). Only the shape is grounded:
-// the Plus family genuinely has no MAC/FDB, no box sensors and no LLDP
-// over its web UI.
-//
-// GENUINE GAP, ported deliberately, not filled in: the pinned Python
-// constructor call passes no model_name/serial/firmware/hostname/nsdp_mac/
-// nsdp_password/QoS/mirroring/IGMP/broadcast/loop-detection kwargs at all,
-// so every one of those -- and Mgmt -- falls through to the
-// VirtualSwitchState dataclass default (empty identity strings, the
-// default NsdpMac/NsdpPassword, every NSDP-extra field nil/unseeded, Mgmt
-// "0.0.0.0"/dhcp). This function therefore leaves every one of those
-// fields at NewState's own matching defaults rather than inventing
-// plausible-looking values gs305ep never actually had in the pinned
-// reference -- doing so would silently diverge from a future Go<->Python
-// cross-fake-equivalence test (roadmap slice 10). See D-NSDP
-// §7.3/§10.6#7.
+// SeedGS305EP returns an invented GS305EP with 5 ports, PoE on ports 1 to 4. No
+// capture of this model exists: the speeds, power reading, VLANs and PVIDs are
+// test data and say nothing about real hardware. The identity strings are
+// empty, Mgmt is 0.0.0.0 with DHCP, and the NSDP QoS, mirroring, IGMP,
+// broadcast and loop fields are nil.
 func SeedGS305EP() *State {
 	ports := map[int]*PortSim{}
 	for port := 1; port <= 5; port++ {
@@ -1541,21 +1431,11 @@ func SeedGS305EP() *State {
 	return s
 }
 
-// SeedGS105PE builds a GS105PE (5-port Plus, NSDP+HTTP) State transcribed
-// field-for-field from the pinned Python seed_gs105pe (D-NSDP §7.3), whose
-// own docstring cites a REAL live capture (host 10.1.5.30 / poe-micro3,
-// 2026-07-21): ports 3 (100M) and 5 (1G) up, the rest down; VLANs 1/41/90
-// with their real member/untagged sets; real PVIDs; DHCP mgmt-IP (address
-// still the captured 10.1.5.30); and the QoS/mirroring/IGMP engine tags.
+// SeedGS105PE returns a GS105PE with 5 ports, with values read from 10.1.5.30
+// on 2026-07-21. Port 3 is up at 100 Mbps and port 5 at 1 Gbps. It has VLANs 1,
+// 41 and 90, and its address came from DHCP. Port mirroring is off.
 //
-// Port mirroring is OFF on this unit (dest 0, no sources) -- the exact
-// 3-byte PORT_MIRRORING TLV shape (dest byte + a narrow, model-sized source
-// bitmap) that historically exposed a fixed-width parser bug in the pinned
-// Python reference (see nsdp.ParsePortMirroring's own doc comment); kept
-// here as a regression fixture for that same class of bug. No PoE
-// (registry: PoEPortCount 0 -- "PoE pass-through" only, not PSE), no box
-// sensors, no MAC/FDB over ANY interface (a confirmed firmware limitation),
-// no LLDP.
+// Not measured: FlowControl.
 func SeedGS105PE() *State {
 	realSpeed := map[int]int{3: 100, 5: 1000}
 	ports := map[int]*PortSim{}
@@ -1623,16 +1503,9 @@ func SeedGS105PE() *State {
 	return s
 }
 
-// BuildState returns a seeded State for modelKey when this slice has a
-// hand-authored seed for it (the five SNMP-capable models: gsm7252ps,
-// gsm7228ps, m4300-24x, m4300-16x, gs728tpp; plus, as of slice 05, the three
-// NSDP/HTTP-only Plus models: gs110emx, gs305ep, gs105pe), or a
-// blank-but-valid State (NewState's defaults) for every other registered
-// model key.
-//
-// An unrecognized modelKey also gets a blank state: model-key validation is
-// the caller's job (model.GetModel), mirroring the Python reference's
-// _build_state, which likewise never validates the key itself.
+// BuildState returns the seed for modelKey, or NewState(modelKey) when there is
+// none, as for m7300 and xs748t. It does not check that the key is registered;
+// NewVirtualSwitch does. Every call returns a new State.
 func BuildState(modelKey string) *State {
 	switch modelKey {
 	case "gsm7252ps":

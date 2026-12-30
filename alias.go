@@ -7,115 +7,145 @@ import (
 	"github.com/mithro/go-netgear-switch-library/snmp"
 )
 
-// Device-data and enum types below are aliased from model so callers need
-// only import this top-level package. See model/types.go and
-// model/registry.go for field-by-field documentation.
+// The data types, re-exported so that most callers need only this package. Each
+// links to its full documentation.
 type (
-	// PoEDetect is aliased from model.PoEDetect.
+	// PoEDetect is the state of PoE detection on a port. See [model.PoEDetect].
 	PoEDetect = model.PoEDetect
-	// VlanMode is aliased from model.VlanMode.
+	// VlanMode is how a port takes part in one VLAN. See [model.VlanMode].
 	VlanMode = model.VlanMode
-	// IPMode is aliased from model.IPMode.
+	// IPMode is how the switch gets its management address. See [model.IPMode].
 	IPMode = model.IPMode
-	// PortSpeed is aliased from model.PortSpeed.
+	// PortSpeed is the speed and duplex a port is configured to use. Build one
+	// with [AutoPortSpeed] or [ForcedPortSpeed]. See [model.PortSpeed].
 	PortSpeed = model.PortSpeed
-	// PortStatus is aliased from model.PortStatus.
+	// PortStatus is the state of one port, from [Switch.GetPorts]. See
+	// [model.PortStatus].
 	PortStatus = model.PortStatus
-	// PoEStatus is aliased from model.PoEStatus.
+	// PoEStatus is the PoE state of one port, from [Switch.GetPoE]. See
+	// [model.PoEStatus].
 	PoEStatus = model.PoEStatus
-	// VLANInfo is aliased from model.VLANInfo.
+	// VLANInfo is one VLAN and its member ports, from [Switch.GetVLANs]. See
+	// [model.VLANInfo].
 	VLANInfo = model.VLANInfo
-	// LLDPNeighbor is aliased from model.LLDPNeighbor.
+	// LLDPNeighbor is a neighbour seen on one port, from [Switch.GetLLDP]. See
+	// [model.LLDPNeighbor].
 	LLDPNeighbor = model.LLDPNeighbor
-	// MacEntry is aliased from model.MacEntry.
+	// MacEntry is one learned MAC address, from [Switch.GetMACs]. See
+	// [model.MacEntry].
 	MacEntry = model.MacEntry
-	// Sensor is aliased from model.Sensor.
+	// Sensor is one environmental reading, from [Switch.GetSensors]. See
+	// [model.Sensor].
 	Sensor = model.Sensor
-	// PortStats is aliased from model.PortStats.
+	// PortStats holds the counters of one port, from [Switch.GetStats]. See
+	// [model.PortStats].
 	PortStats = model.PortStats
-	// MgmtIPConfig is aliased from model.MgmtIPConfig.
+	// MgmtIPConfig is the switch's own address, from [Switch.GetMgmtIP]. See
+	// [model.MgmtIPConfig].
 	MgmtIPConfig = model.MgmtIPConfig
-	// ServiceStatus is aliased from model.ServiceStatus.
+	// ServiceStatus is one management service, from [Switch.GetServices]. See
+	// [model.ServiceStatus].
 	ServiceStatus = model.ServiceStatus
-	// SwitchUser is aliased from model.SwitchUser.
+	// SwitchUser is one login account, from [Switch.GetUsers]. See
+	// [model.SwitchUser].
 	SwitchUser = model.SwitchUser
-	// SyslogServer is aliased from model.SyslogServer.
+	// SyslogServer is one remote log collector. See [model.SyslogServer].
 	SyslogServer = model.SyslogServer
-	// SyslogConfig is aliased from model.SyslogConfig.
+	// SyslogConfig is the remote logging configuration, from
+	// [Switch.GetSyslog]. See [model.SyslogConfig].
 	SyslogConfig = model.SyslogConfig
-	// Event is aliased from model.Event.
+	// Event is one entry of the switch's own log. See [model.Event].
 	Event = model.Event
-	// EventLog is aliased from model.EventLog.
+	// EventLog is the switch's own log, from [Switch.GetEventLog]. See
+	// [model.EventLog].
 	EventLog = model.EventLog
-	// SaveConfigStatus is aliased from model.SaveConfigStatus.
+	// SaveConfigStatus is what the switch says about saving its configuration.
+	// See [model.SaveConfigStatus].
 	SaveConfigStatus = model.SaveConfigStatus
-	// SaveConfigResult is aliased from model.SaveConfigResult.
+	// SaveConfigResult is what [Switch.SaveConfig] observed. See
+	// [model.SaveConfigResult].
 	SaveConfigResult = model.SaveConfigResult
-	// DetectedModel is aliased from model.DetectedModel.
+	// DetectedModel is the result of [DetectModel] and [Switch.Identify]. See
+	// [model.DetectedModel].
 	DetectedModel = model.DetectedModel
-	// Pvid is aliased from model.Pvid.
+	// Pvid is one port's default VLAN, from [Switch.GetPVIDs]. See
+	// [model.Pvid].
 	Pvid = model.Pvid
-	// SwitchData is aliased from model.SwitchData.
+	// SwitchData is a snapshot of a switch, from [Switch.Snapshot]. See
+	// [model.SwitchData].
 	SwitchData = model.SwitchData
-	// Backend is aliased from model.Backend.
+	// Backend names a protocol for talking to a switch. See [model.Backend].
 	Backend = model.Backend
-	// SwitchClass is aliased from model.SwitchClass.
+	// SwitchClass is a NETGEAR product line. See [model.SwitchClass].
 	SwitchClass = model.SwitchClass
-	// SwitchModel is aliased from model.SwitchModel.
+	// SwitchModel describes one switch model, from [GetModel]. See
+	// [model.SwitchModel].
 	SwitchModel = model.SwitchModel
-	// LinkSpeed is aliased from model.LinkSpeed.
+	// LinkSpeed is an NSDP link speed code. See [model.LinkSpeed].
 	LinkSpeed = model.LinkSpeed
-	// VLANEngine is aliased from model.VLANEngine.
+	// VLANEngine is the VLAN mode of a Plus switch. See [model.VLANEngine].
 	VLANEngine = model.VLANEngine
-	// NsdpPortStatus is aliased from model.NsdpPortStatus.
+	// NsdpPortStatus is one port's link state in an [NsdpDevice]. See
+	// [model.NsdpPortStatus].
 	NsdpPortStatus = model.NsdpPortStatus
-	// NsdpPortStatistics is aliased from model.NsdpPortStatistics.
+	// NsdpPortStatistics holds one port's counters in an [NsdpDevice]. See
+	// [model.NsdpPortStatistics].
 	NsdpPortStatistics = model.NsdpPortStatistics
-	// NsdpVlanMembership is aliased from model.NsdpVlanMembership.
+	// NsdpVlanMembership is one VLAN's ports in an [NsdpDevice]. See
+	// [model.NsdpVlanMembership].
 	NsdpVlanMembership = model.NsdpVlanMembership
-	// NsdpPortPvid is aliased from model.NsdpPortPvid.
+	// NsdpPortPvid is one port's default VLAN in an [NsdpDevice]. See
+	// [model.NsdpPortPvid].
 	NsdpPortPvid = model.NsdpPortPvid
-	// NsdpPortMirroring is aliased from model.NsdpPortMirroring.
+	// NsdpPortMirroring is the port mirroring configuration in an [NsdpDevice].
+	// See [model.NsdpPortMirroring].
 	NsdpPortMirroring = model.NsdpPortMirroring
-	// NsdpIgmpSnooping is aliased from model.NsdpIgmpSnooping.
+	// NsdpIgmpSnooping is the IGMP snooping configuration in an [NsdpDevice].
+	// See [model.NsdpIgmpSnooping].
 	NsdpIgmpSnooping = model.NsdpIgmpSnooping
-	// NsdpDevice is aliased from model.NsdpDevice.
+	// NsdpDevice is everything a Plus switch reports over NSDP, from
+	// [Switch.NSDPDevice]. See [model.NsdpDevice].
 	NsdpDevice = model.NsdpDevice
-	// Capability is aliased from capabilities.Capability.
+	// Capability is the answer to whether one model supports one operation over
+	// one backend. See [capabilities.Capability].
 	Capability = capabilities.Capability
-	// Operation is aliased from capabilities.Operation.
+	// Operation is one read or write operation in the capability table. See
+	// [capabilities.Operation].
 	Operation = capabilities.Operation
-	// OperationKind is aliased from capabilities.OperationKind.
+	// OperationKind says whether an [Operation] reads or writes. See
+	// [capabilities.OperationKind].
 	OperationKind = capabilities.OperationKind
-	// Support is aliased from capabilities.Support.
+	// Support is the verdict in a [Capability]. See [capabilities.Support].
 	Support = capabilities.Support
 )
 
-// WriteVerificationError is aliased from model; see model.WriteVerificationError.
+// WriteVerificationError means a write was sent but did not read back as
+// requested. Retrieve it with errors.As. See [model.WriteVerificationError].
 type WriteVerificationError = model.WriteVerificationError
 
-// PoeCycleTimeouts is aliased from snmp.PoeCycleTimeouts, so callers
-// configuring a CyclePoE/ClearPoEFault call (via WithCycleTimeouts) need not
-// import the snmp package directly. See snmp/writer_cycle.go.
+// PoeCycleTimeouts sets how long [Switch.CyclePoE] and [Switch.ClearPoEFault]
+// wait; pass it with [WithCycleTimeouts]. See [snmp.PoeCycleTimeouts].
 type PoeCycleTimeouts = snmp.PoeCycleTimeouts
 
-// DefaultPoeCycleTimeouts returns the production PoE-cycle deadlines
-// (30s/60s/2s); see snmp.DefaultPoeCycleTimeouts.
+// DefaultPoeCycleTimeouts returns the default waits: 30 s for the power to go
+// off, 60 s for the port to come back, and 2 s between checks.
 func DefaultPoeCycleTimeouts() PoeCycleTimeouts {
 	return snmp.DefaultPoeCycleTimeouts()
 }
 
-// SaveConfigTimeouts is aliased from snmp.SaveConfigTimeouts, for
-// WithSaveConfigTimeouts.
+// SaveConfigTimeouts sets how long [Switch.SaveConfig] waits; pass it with
+// [WithSaveConfigTimeouts]. See [snmp.SaveConfigTimeouts].
 type SaveConfigTimeouts = snmp.SaveConfigTimeouts
 
-// DefaultSaveConfigTimeouts returns the default SaveConfig deadlines; see
-// snmp.DefaultSaveConfigTimeouts.
+// DefaultSaveConfigTimeouts returns the default waits: up to 60 s for the save
+// to complete, and at most four status reads a second. See
+// [snmp.DefaultSaveConfigTimeouts].
 func DefaultSaveConfigTimeouts() SaveConfigTimeouts {
 	return snmp.DefaultSaveConfigTimeouts()
 }
 
-// SaveConfigStatus values, re-exported from model.
+// What a switch says about a save; see [model.SaveNotInitiated] and the
+// constants beside it.
 const (
 	SaveNotInitiated = model.SaveNotInitiated
 	SaveInProcess    = model.SaveInProcess
@@ -123,7 +153,8 @@ const (
 	SaveFailed       = model.SaveFailed
 )
 
-// PoEDetect values, re-exported from model.
+// States of a [PoEStatus]; see [model.PoEDetectDisabled] and the constants
+// beside it.
 const (
 	PoEDetectDisabled   = model.PoEDetectDisabled
 	PoEDetectSearching  = model.PoEDetectSearching
@@ -132,21 +163,24 @@ const (
 	PoEDetectUnknown    = model.PoEDetectUnknown
 )
 
-// VlanMode values, re-exported from model.
+// Membership modes for [Switch.SetVlanMembership]; see [model.VlanUntagged] and
+// the constants beside it.
 const (
 	VlanUntagged = model.VlanUntagged
 	VlanTagged   = model.VlanTagged
 	VlanExcluded = model.VlanExcluded
 )
 
-// IPMode values, re-exported from model.
+// How a management address was obtained; see [model.IPModeDHCP] and the
+// constants beside it.
 const (
 	IPModeDHCP    = model.IPModeDHCP
 	IPModeStatic  = model.IPModeStatic
 	IPModeUnknown = model.IPModeUnknown
 )
 
-// Backend values, re-exported from model.
+// The backends, for [WithBackend], [WithReadBackend] and [Write]; see
+// [model.BackendSNMP] and the constants beside it.
 const (
 	BackendSNMP    = model.BackendSNMP
 	BackendNSDP    = model.BackendNSDP
@@ -156,14 +190,15 @@ const (
 	BackendConsole = model.BackendConsole
 )
 
-// SwitchClass values, re-exported from model.
+// The product lines; see [model.ClassFullyManaged] and the constants beside it.
 const (
 	ClassFullyManaged    = model.ClassFullyManaged
 	ClassSmartManagedPro = model.ClassSmartManagedPro
 	ClassPlus            = model.ClassPlus
 )
 
-// Support values, re-exported from capabilities.
+// The verdicts in a [Capability]; see [capabilities.SupportSupported] and the
+// constants beside it.
 const (
 	SupportSupported   = capabilities.SupportSupported
 	SupportNoBackend   = capabilities.SupportNoBackend
@@ -171,13 +206,14 @@ const (
 	SupportUnverified  = capabilities.SupportUnverified
 )
 
-// OperationKind values, re-exported from capabilities.
+// The kinds of [Operation].
 const (
 	OperationKindRead  = capabilities.OperationKindRead
 	OperationKindWrite = capabilities.OperationKindWrite
 )
 
-// LinkSpeed values, re-exported from model.
+// The NSDP link speed codes; see [model.LinkSpeedDown] and the constants beside
+// it.
 const (
 	LinkSpeedDown               = model.LinkSpeedDown
 	LinkSpeedHalf10M            = model.LinkSpeedHalf10M
@@ -189,49 +225,50 @@ const (
 	LinkSpeedTenGigabitPriorArt = model.LinkSpeedTenGigabitPriorArt
 )
 
-// LinkSpeedFromByte decodes a raw NSDP wire byte into a LinkSpeed; see
-// model.LinkSpeedFromByte.
+// LinkSpeedFromByte converts the speed byte a switch sent over NSDP. An unknown
+// byte gives [LinkSpeedDown].
 func LinkSpeedFromByte(b byte) LinkSpeed {
 	return model.LinkSpeedFromByte(b)
 }
 
-// AutoPortSpeed returns the auto-negotiate PortSpeed configuration; see
-// model.AutoPortSpeed.
+// AutoPortSpeed returns the setting that negotiates speed and duplex, for
+// [Switch.SetPortSpeed].
 func AutoPortSpeed() PortSpeed {
 	return model.AutoPortSpeed()
 }
 
-// ForcedPortSpeed returns a forced fixed-rate/duplex PortSpeed
-// configuration; see model.ForcedPortSpeed.
+// ForcedPortSpeed returns the setting that fixes the rate, in Mbit/s, and the
+// duplex, for [Switch.SetPortSpeed].
 func ForcedPortSpeed(speedMbps int, fullDuplex bool) PortSpeed {
 	return model.ForcedPortSpeed(speedMbps, fullDuplex)
 }
 
-// PrivilegedAccess reports whether accessMode is a full-privilege access
-// level; see model.PrivilegedAccess.
+// PrivilegedAccess reports whether accessMode, as printed by a switch, means
+// full privilege. It returns nil for a word this library does not know.
 func PrivilegedAccess(accessMode string) *bool {
 	return model.PrivilegedAccess(accessMode)
 }
 
-// SyslogSeverity maps a switch's severity WORD to its standard number; see
-// model.SyslogSeverity.
+// SyslogSeverity returns the standard number, 0 to 7, for a severity name such
+// as "info", ignoring case. An unknown name is an error.
 func SyslogSeverity(name string) (int, error) {
 	return model.SyslogSeverity(name)
 }
 
-// SyslogSeverityWord maps a severity NUMBER to the CLI's word for it; see
-// model.SyslogSeverityWord.
+// SyslogSeverityWord returns the word a switch command uses for a severity
+// number, such as "info" for 6. A number outside 0 to 7 is an error.
 func SyslogSeverityWord(level int) (string, error) {
 	return model.SyslogSeverityWord(level)
 }
 
-// SyslogSeverityLabel maps a severity NUMBER to the web UI's word for it;
-// see model.SyslogSeverityLabel.
+// SyslogSeverityLabel returns the web UI's word for a severity number, such as
+// "Info" for 6. A number outside 0 to 7 is an error.
 func SyslogSeverityLabel(level int) (string, error) {
 	return model.SyslogSeverityLabel(level)
 }
 
-// VLANEngine values, re-exported from model.
+// The VLAN modes of a Plus switch; see [model.VLANEngineDisabled] and the
+// constants beside it.
 const (
 	VLANEngineDisabled      = model.VLANEngineDisabled
 	VLANEngineBasicPort     = model.VLANEngineBasicPort
@@ -240,8 +277,9 @@ const (
 	VLANEngineAdvanced8021Q = model.VLANEngineAdvanced8021Q
 )
 
-// Error sentinels, re-exported from model. Match with errors.Is (and
-// errors.As for WriteVerificationError); see model/errors.go.
+// The errors that failures wrap. Test for them with errors.Is. See
+// [model.ErrUnsupportedCapability] and the variables beside it for what each
+// one means.
 var (
 	ErrUnsupportedCapability = model.ErrUnsupportedCapability
 	ErrProtectedPort         = model.ErrProtectedPort
@@ -254,54 +292,53 @@ var (
 	ErrHTTP                  = model.ErrHTTP
 	ErrHTTPAuth              = model.ErrHTTPAuth
 	ErrHTTPUnexpectedPage    = model.ErrHTTPUnexpectedPage
-	// ErrCliCommandRejected is re-exported from fastpath (not model, like
-	// the sentinels above): the CLI backend's own "any non-empty output ==
-	// rejected" sentinel (fastpath/session.go), matching Python's
-	// CliCommandError. A caller matching a CLI write's error with
-	// errors.Is shouldn't need to import fastpath just for this one
-	// sentinel when every SNMP/NSDP/HTTP equivalent is already here.
+	// ErrCliCommandRejected means the switch's command line answered a
+	// configuration command with an error message. See
+	// [fastpath.ErrCliCommandRejected].
 	ErrCliCommandRejected = fastpath.ErrCliCommandRejected
 )
 
-// GetModel looks up a switch model by its canonical registry key or a known
-// alias; see model.GetModel.
+// GetModel returns the model with the given registry key, such as "gsm7252ps",
+// or the alias "s3300". The match is exact, including case. An unknown key
+// returns an error wrapping [ErrUnknownModel]. The result is shared: do not
+// modify it.
 func GetModel(key string) (*SwitchModel, error) {
 	return model.GetModel(key)
 }
 
-// Models returns the full switch-model registry in canonical order; see
-// model.Models.
+// Models returns a copy of every registered model, always in the same order.
 func Models() []*SwitchModel {
 	return model.Models()
 }
 
-// Operations is the full 34-entry read+write operation table (15 read + 19
-// write), re-exported from capabilities.Operations. ReadOperations/
-// WriteOperations/OperationByName are DELIBERATELY not re-exported here --
-// reach them via the capabilities package directly, mirroring Python's
-// netgear_switch top-level package re-exporting only a subset of
-// netgear_switch.capabilities (dossier §2).
+// Operations is the table of every operation the capability table covers: the
+// reads, then the writes. Package capabilities also has the two halves
+// separately and a lookup by name.
 var Operations = capabilities.Operations
 
-// For is the capability oracle's top-level verdict function; see
-// capabilities.For.
+// For reports whether a model supports an operation over a backend, and if not,
+// why. It does no I/O. See [capabilities.For].
 func For(m *model.SwitchModel, backend model.Backend, op capabilities.Operation) capabilities.Capability {
 	return capabilities.For(m, backend, op)
 }
 
-// ForKey is For's string-keyed convenience entry point; see capabilities.ForKey.
+// ForKey is [For] with the model and the operation given by name, such as
+// "gsm7252ps" and "get_ports". An unknown model returns an error wrapping
+// [ErrUnknownModel]; an unknown operation returns one wrapping
+// [capabilities.ErrUnknownOperation].
 func ForKey(modelKey string, backend model.Backend, opName string) (capabilities.Capability, error) {
 	return capabilities.ForKey(modelKey, backend, opName)
 }
 
-// BackendsFor returns a model's backends in the facade's default-preference
-// order; see capabilities.BackendsFor.
+// BackendsFor returns the backends a model speaks, in the order a [Switch]
+// prefers them. The first is the default.
 func BackendsFor(m *model.SwitchModel) []model.Backend {
 	return capabilities.BackendsFor(m)
 }
 
-// Matrix returns every capability verdict for modelKeys x their backends x
-// operations; see capabilities.Matrix.
+// Matrix returns the verdict for each combination of the given models, their
+// backends and the given operations. Nil means all models or all operations.
+// See [capabilities.Matrix].
 func Matrix(modelKeys []string, operations []capabilities.Operation) ([]capabilities.Capability, error) {
 	return capabilities.Matrix(modelKeys, operations)
 }

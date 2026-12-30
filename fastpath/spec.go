@@ -60,163 +60,173 @@ func hasCLIBackend(m *model.SwitchModel) bool {
 	return false
 }
 
-// CliModelSpec is the per-model FASTPATH CLI command spec: which command
-// string each read op issues, the config-mode command sequence each write
-// op issues, session-setup commands, and the per-model physical-interface
-// naming template every per-port command is addressed through. Mirrors
-// Python protocols.cli.commands.CliModelSpec (all fields, commands.py:63-
-// 173) field-for-field. Every CliModelSpec value in this package is
-// populated once at init and never mutated afterward -- treat it as
-// read-only.
+// CliModelSpec holds the commands one model's FASTPATH firmware understands.
+// Get it from [CLISpec]. The *Cmd fields are templates with placeholders such
+// as {vlan}; the methods fill them in. The values returned by this package are
+// shared, so treat them as read-only.
 type CliModelSpec struct {
-	ModelKey       string
-	Captured       bool
-	ReadsVerified  bool
+	// ModelKey is the canonical registry key, such as "gsm7252ps".
+	ModelKey string
+	// Captured reports whether the output formats come from a transcript of a
+	// real switch.
+	Captured bool
+	// ReadsVerified reports whether the Python project checked the read commands
+	// against hardware. The root package does not use the CLI of a model where
+	// it is false.
+	ReadsVerified bool
+	// WritesVerified is the same for writes. The root package requires
+	// ReadsVerified as well, because writes are confirmed by reading back.
 	WritesVerified bool
 
-	// TelnetPort is the TCP port the TELNET transport dials for this model.
-	// Standard telnet is 23; only gsm7228ps overrides it (60000).
+	// TelnetPort is the TCP port of the telnet server: 60000 on gsm7228ps, 23
+	// on the others.
 	TelnetPort int
 
-	// Session setup, run once after the shell opens.
-	EnableCmd    string
+	// EnableCmd enters privileged mode; pass it in [ShellDriverConfig].
+	EnableCmd string
+	// PagingOffCmd turns off output paging; pass it in [ShellDriverConfig].
 	PagingOffCmd string
 
-	// Read-op commands. The two templated ones (VlanDetailCmd,
-	// InterfaceStatsCmd) are formatted via VlanDetail/InterfaceStats below.
-	VersionCmd        string
-	PortStatusCmd     string
-	VlanBriefCmd      string
-	VlanDetailCmd     string
-	PvidCmd           string
-	MacTableCmd       string
-	LldpCmd           string
-	PoeCmd            string
-	EnvironmentCmd    string
-	NetworkCmd        string
+	// VersionCmd shows model and firmware; used by [Reader.Identify].
+	VersionCmd string
+	// PortStatusCmd shows the state and settings of all ports.
+	PortStatusCmd string
+	// VlanBriefCmd lists VLAN IDs and names: "show vlan brief" on gsm7252ps,
+	// "show vlan" on the others.
+	VlanBriefCmd string
+	// VlanDetailCmd shows the member ports of one {vlan}; see
+	// [CliModelSpec.VlanDetail].
+	VlanDetailCmd string
+	// PvidCmd shows the PVID of all ports.
+	PvidCmd string
+	// MacTableCmd shows the MAC address table.
+	MacTableCmd string
+	// LldpCmd shows the LLDP neighbours of all ports.
+	LldpCmd string
+	// PoeCmd shows the PoE state of all ports. It is set even on m4300-24x,
+	// which has no PoE.
+	PoeCmd string
+	// EnvironmentCmd shows temperatures, fans and power supplies.
+	EnvironmentCmd string
+	// NetworkCmd shows the management address: "show ip management" on the
+	// M4300s, "show network" on the others.
+	NetworkCmd string
+	// InterfaceStatsCmd shows the counters of one {iface}; see
+	// [CliModelSpec.InterfaceStats].
 	InterfaceStatsCmd string
-	// UsersCmd/HTTPServiceCmd/TelnetServiceCmd/SSHServiceCmd: local login
-	// accounts and management-service state. Constant across every FASTPATH
-	// model (no per-model override exists in commands.py:139-147) --
-	// HTTPServiceCmd deliberately covers BOTH the plain and secure web
-	// servers in one command, and TelnetServiceCmd is "show telnetcon", NOT
-	// "show telnet" (which reports the switch as an outbound telnet CLIENT,
-	// not the inbound server this library's TELNET backend connects to).
-	UsersCmd         string
-	HTTPServiceCmd   string
+	// UsersCmd shows the local login accounts.
+	UsersCmd string
+	// HTTPServiceCmd shows the state of both the HTTP and the HTTPS server.
+	HTTPServiceCmd string
+	// TelnetServiceCmd shows the state of the telnet server. It is "show
+	// telnetcon"; "show telnet" describes the switch's outgoing telnet client.
 	TelnetServiceCmd string
-	SSHServiceCmd    string
-	// HostsCmd is "show hosts" (get_hostname): deliberately NOT "show
-	// running-config | include hostname" -- the two report different values
-	// on real hardware, and only this one agrees with SNMP's sysName. See
-	// snmp.SysName's own doc comment for the measured m4300-16x example.
-	// Constant across every FASTPATH model (no per-model override exists in
-	// commands.py).
+	// SSHServiceCmd shows the state of the SSH server.
+	SSHServiceCmd string
+	// HostsCmd shows the host name. It is "show hosts" because that agrees with
+	// the SNMP sysName; the name in "show running-config" can differ on real
+	// switches.
 	HostsCmd string
-	// LoggingCmd/LoggingHostsCmd are "show logging" / "show logging hosts"
-	// (get_syslog): two commands because the switch splits it that way --
-	// the globals (admin mode, local port) live in the first, the
-	// collectors in the second. Constant across every FASTPATH model (no
-	// per-model override exists in commands.py).
-	LoggingCmd      string
+	// LoggingCmd shows whether remote logging is on, and its local port.
+	LoggingCmd string
+	// LoggingHostsCmd shows the table of syslog collectors.
 	LoggingHostsCmd string
 
-	// --- physical-interface naming -----------------------------------
-	// IfaceTemplate is how this model's firmware ADDRESSES one physical
-	// port in a command. UplinkIfaceTemplate/FirstUplinkPort are set
-	// TOGETHER only on a model whose uplink ports carry a different prefix
-	// than its access ports (gsm7228ps); "" / nil means "one template for
-	// all ports" -- true of every Fully Managed model. See Iface below for
-	// the exact branch condition (the hazard the brief calls out).
-	IfaceTemplate       string
+	// IfaceTemplate is the interface name of a {port}: "1/0/{port}", or
+	// "1/g{port}" on gsm7228ps. Use [CliModelSpec.Iface] to format one.
+	IfaceTemplate string
+	// UplinkIfaceTemplate is the interface name for ports from FirstUplinkPort
+	// up: "1/xg{port}" on gsm7228ps. Empty means that IfaceTemplate covers all
+	// ports.
 	UplinkIfaceTemplate string
-	FirstUplinkPort     *int
+	// FirstUplinkPort is the lowest port that uses UplinkIfaceTemplate: 49 on
+	// gsm7228ps, nil on the others.
+	FirstUplinkPort *int
 
-	// --- write (config-mode) commands ---------------------------------
+	// VlanDatabaseCmd enters the mode in which VLANs are created and deleted.
 	VlanDatabaseCmd string
-	VlanCreateCmd   string
-	VlanNameCmd     string
-	VlanDeleteCmd   string
-	ConfigureCmd    string
-	InterfaceCmd    string
-	// SwitchportGeneralCmd is "" when this firmware image has NO
-	// switchport-mode concept at all (gsm7252ps) -- the write path must not
-	// send it in that case.
+	// VlanCreateCmd creates {vlan}.
+	VlanCreateCmd string
+	// VlanNameCmd names {vlan} as {name}.
+	VlanNameCmd string
+	// VlanDeleteCmd deletes {vlan}.
+	VlanDeleteCmd string
+	// ConfigureCmd enters global configuration mode.
+	ConfigureCmd string
+	// InterfaceCmd enters the configuration mode of one {iface}.
+	InterfaceCmd string
+	// SwitchportGeneralCmd puts a port in general mode, which VLAN membership
+	// and PVID commands need to take effect. It is empty on gsm7252ps, whose
+	// firmware has no switchport modes and rejects the command.
 	SwitchportGeneralCmd string
+	// VlanParticipationCmd adds a port to {vlan} or removes it, with {action}
+	// "include" or "exclude".
 	VlanParticipationCmd string
-	VlanTaggingCmd       string
-	VlanNoTaggingCmd     string
-	VlanPvidCmd          string
-	// PortDescriptionCmd/PortNoDescriptionCmd are the interface-config-mode
-	// per-port label commands (set_port_description). The single quotes in
-	// PortDescriptionCmd's default are the firmware's OWN form: READ OFF a
-	// live GSM7252PS (10.1.5.22, 2026-08-03) whose `show running-config`
-	// renders its labelled ports as `description 'eth0.rpi5-pmod'`.
-	PortDescriptionCmd   string
+	// VlanTaggingCmd makes a port send {vlan} tagged.
+	VlanTaggingCmd string
+	// VlanNoTaggingCmd makes a port send {vlan} untagged.
+	VlanNoTaggingCmd string
+	// VlanPvidCmd sets a port's PVID to {vlan}.
+	VlanPvidCmd string
+	// PortDescriptionCmd labels a port with {text}, in single quotes as the
+	// firmware itself writes it (read from "show running-config" on a
+	// GSM7252PS, 10.1.5.22, 2026-08-03).
+	PortDescriptionCmd string
+	// PortNoDescriptionCmd removes a port's label.
 	PortNoDescriptionCmd string
-	// PortDescriptionShowCmd is the per-port command that reports a
-	// description BACK -- `show port all` carries no description column, so
-	// SetPortDescription's verify-after-write goes through this instead.
+	// PortDescriptionShowCmd shows the label of one {iface}. "show port all"
+	// has no description column.
 	PortDescriptionShowCmd string
-	// PortSpeedAutoCmd/PortSpeedForcedCmd are the interface-config-mode
-	// per-port speed/duplex commands (set_port_speed). Both grammars were
-	// PROVEN BY EXECUTION on gsm7252ps 10.1.5.22 port 1/0/8 (2026-08-03,
-	// link-down, undescribed, restored afterward): "speed 100 full-duplex"
-	// moved Physical Mode to "100 Full", "speed auto" moved it back. No
-	// per-model rate table is kept -- the forced rates a port offers follow
-	// its PHY, not the firmware, so an unsupported rate is sent unchecked
-	// and the device's own "% Invalid input" surfaces through the writer's
-	// treat-any-output-as-failure rule.
-	PortSpeedAutoCmd   string
+	// PortSpeedAutoCmd turns auto-negotiation on. The Python project ran it on a
+	// GSM7252PS (10.1.5.22 port 1/0/8, 2026-08-03).
+	PortSpeedAutoCmd string
+	// PortSpeedForcedCmd forces {rate} and {duplex}. The Python project ran
+	// "speed 100 full-duplex" on the same port and date as PortSpeedAutoCmd.
+	// Which rates a port accepts depends on its hardware.
 	PortSpeedForcedCmd string
-	// PortFlowControlCmd/PortNoFlowControlCmd are the interface-config-mode
-	// IEEE 802.3x flow-control bare toggles (set_flow_control) -- PROVEN as
-	// a full round trip on gsm7252ps 10.1.5.22 port 1/0/8, 2026-08-03.
-	PortFlowControlCmd   string
+	// PortFlowControlCmd turns on IEEE 802.3x flow control. The Python project
+	// ran it and PortNoFlowControlCmd on a GSM7252PS (10.1.5.22 port 1/0/8,
+	// 2026-08-03).
+	PortFlowControlCmd string
+	// PortNoFlowControlCmd turns flow control off.
 	PortNoFlowControlCmd string
-	ExitCmd              string
-	PoeEnableCmd         string
-	PoeDisableCmd        string
-	PoeResetCmd          string
-	PortEnableCmd        string
-	PortDisableCmd       string
-	// HostnameConfigCmd is "hostname {name}" (set_hostname), a global-config
-	// command -- NOT interface-scoped. Constant across every FASTPATH model
-	// (no per-model override exists in commands.py).
+	// ExitCmd leaves one level of configuration mode.
+	ExitCmd string
+	// PoeEnableCmd turns PoE on for a port.
+	PoeEnableCmd string
+	// PoeDisableCmd turns PoE off for a port.
+	PoeDisableCmd string
+	// PoeResetCmd power-cycles a port's PoE.
+	PoeResetCmd string
+	// PortEnableCmd brings a port up administratively.
+	PortEnableCmd string
+	// PortDisableCmd takes a port down administratively.
+	PortDisableCmd string
+	// HostnameConfigCmd sets the host name to {name}, in global configuration
+	// mode.
 	HostnameConfigCmd string
-	// LoggingSyslogCmd/LoggingNoSyslogCmd are the global-config remote-
-	// logging enable/disable (set_syslog_enabled). LoggingSyslogCmd is
-	// VERBATIM from every switch's own `show running-config` (all four
-	// FASTPATH models print the bare line "logging syslog", read
-	// 2026-08-05); the negation is the standard FASTPATH "no" and is
-	// inferred -- a wrong form is rejected by the device and raised, never
-	// swallowed. Constant across every FASTPATH model (no per-model
-	// override exists in commands.py).
-	LoggingSyslogCmd   string
+	// LoggingSyslogCmd turns remote logging on. All four models print this line
+	// in "show running-config" (read 2026-08-05).
+	LoggingSyslogCmd string
+	// LoggingNoSyslogCmd turns remote logging off. It is inferred from the
+	// usual "no" form rather than read from a switch.
 	LoggingNoSyslogCmd string
-	// LoggingHostAddCmd/LoggingHostRemoveCmd are the global-config remote-
-	// logging collector add/remove commands (add_syslog_collector/
-	// remove_syslog_collector). LoggingHostAddCmd is VERBATIM from every
-	// switch's own `show running-config` (all four FASTPATH models print
-	// `logging host "10.1.5.1" ipv4 514 info`, read 2026-08-05): the address
-	// is QUOTED, the address-kind token (ipv4/ipv6/dns, see addressKind) is
-	// explicit, and the severity travels as a WORD
-	// (model.SyslogSeverityWord). LoggingHostRemoveCmd is a SUBCOMMAND, NOT
-	// a negation -- `no logging host <index>` is REJECTED by the device
-	// ("% Invalid input detected at '^' marker.", measured on a live
-	// gsm7252ps, 2026-08-05); the device's own `logging host ?` lists
-	// `remove`/`reconfigure` as subcommands, taking the 1-based Index from
-	// `show logging hosts`. Constant across every FASTPATH model (no
-	// per-model override exists in commands.py).
-	LoggingHostAddCmd    string
+	// LoggingHostAddCmd adds a syslog collector. {kind} is ipv4, ipv6 or dns,
+	// and {severity} is a word such as "info". The form matches "show
+	// running-config" on all four models (read 2026-08-05).
+	LoggingHostAddCmd string
+	// LoggingHostRemoveCmd removes the collector with table index {index}. The
+	// "no logging host" form is rejected (measured on a GSM7252PS, 2026-08-05).
 	LoggingHostRemoveCmd string
-	// MgmtIPExecCmds / MgmtIPConfigCmds: exactly one is non-empty per model
-	// (commands.py:167) -- the two management-IP write dialects (privileged
-	// EXEC "network parms ..." vs global-config "ip management address ..."
-	// + "ip default-gateway ...").
-	MgmtIPExecCmds   []string
+	// MgmtIPExecCmds sets the management address from privileged mode. It is
+	// nil on the M4300s, which use MgmtIPConfigCmds; every model has exactly
+	// one of the two.
+	MgmtIPExecCmds []string
+	// MgmtIPConfigCmds sets the management address from global configuration
+	// mode. It is nil on gsm7252ps and gsm7228ps.
 	MgmtIPConfigCmds []string
-	ReloadCmd        string
+	// ReloadCmd reboots the switch, after a (y/n) confirmation.
+	ReloadCmd string
 }
 
 // formatOne replaces the single placeholder "{name}" in tmpl with value.
@@ -227,18 +237,14 @@ func formatOne(tmpl, name, value string) string {
 	return strings.Replace(tmpl, "{"+name+"}", value, 1)
 }
 
-// VlanDetail returns VlanDetailCmd with {vlan} filled in, mirroring Python
-// CliModelSpec.vlan_detail (commands.py:175-176).
+// VlanDetail returns the command that shows the member ports of vlan.
 func (s *CliModelSpec) VlanDetail(vlan int) string {
 	return formatOne(s.VlanDetailCmd, "vlan", strconv.Itoa(vlan))
 }
 
-// Iface returns the interface NAME this firmware addresses physical port
-// by, mirroring Python CliModelSpec.iface (commands.py:178-186) EXACTLY:
-// the uplink template applies only when BOTH UplinkIfaceTemplate is set AND
-// FirstUplinkPort is set AND port >= *FirstUplinkPort ("at and after", not
-// "strictly after") -- getting this branch wrong silently addresses the
-// wrong physical interface (the hazard called out by the task brief).
+// Iface returns the interface name of a physical port, counted from 1: "1/0/7"
+// on most models; "1/g7" or, from port 49, "1/xg49" on gsm7228ps. The port
+// number is not range-checked.
 func (s *CliModelSpec) Iface(port int) string {
 	if s.UplinkIfaceTemplate != "" && s.FirstUplinkPort != nil && port >= *s.FirstUplinkPort {
 		return formatOne(s.UplinkIfaceTemplate, "port", strconv.Itoa(port))
@@ -246,40 +252,35 @@ func (s *CliModelSpec) Iface(port int) string {
 	return formatOne(s.IfaceTemplate, "port", strconv.Itoa(port))
 }
 
-// InterfaceStats returns InterfaceStatsCmd templated with Iface(port),
-// mirroring Python CliModelSpec.interface_stats (commands.py:188-189).
+// InterfaceStats returns the command that shows the counters of port.
 func (s *CliModelSpec) InterfaceStats(port int) string {
 	return formatOne(s.InterfaceStatsCmd, "iface", s.Iface(port))
 }
 
-// VlanCreate returns VlanCreateCmd with {vlan} filled in, mirroring Python
-// CliModelSpec.vlan_create (commands.py:191-192).
+// VlanCreate returns the command that creates vlan, for VLAN database mode.
 func (s *CliModelSpec) VlanCreate(vlan int) string {
 	return formatOne(s.VlanCreateCmd, "vlan", strconv.Itoa(vlan))
 }
 
-// VlanName returns VlanNameCmd with {vlan} and {name} filled in, mirroring
-// Python CliModelSpec.vlan_name (commands.py:194-195).
+// VlanName returns the command that names vlan, for VLAN database mode. name is
+// inserted without quoting.
 func (s *CliModelSpec) VlanName(vlan int, name string) string {
 	out := formatOne(s.VlanNameCmd, "vlan", strconv.Itoa(vlan))
 	return formatOne(out, "name", name)
 }
 
-// VlanDelete returns VlanDeleteCmd with {vlan} filled in, mirroring Python
-// CliModelSpec.vlan_delete (commands.py:197-198).
+// VlanDelete returns the command that deletes vlan, for VLAN database mode.
 func (s *CliModelSpec) VlanDelete(vlan int) string {
 	return formatOne(s.VlanDeleteCmd, "vlan", strconv.Itoa(vlan))
 }
 
-// Interface returns InterfaceCmd templated with Iface(port), mirroring
-// Python CliModelSpec.interface (commands.py:200-201).
+// Interface returns the command that enters the configuration mode of port.
 func (s *CliModelSpec) Interface(port int) string {
 	return formatOne(s.InterfaceCmd, "iface", s.Iface(port))
 }
 
-// VlanParticipation returns VlanParticipationCmd with {action} ("include"
-// or "exclude") and {vlan} filled in, mirroring Python
-// CliModelSpec.vlan_participation (commands.py:203-206).
+// VlanParticipation returns the interface command that adds the port to vlan,
+// or removes it if include is false.
 func (s *CliModelSpec) VlanParticipation(vlan int, include bool) string {
 	action := "exclude"
 	if include {
@@ -289,9 +290,8 @@ func (s *CliModelSpec) VlanParticipation(vlan int, include bool) string {
 	return formatOne(out, "vlan", strconv.Itoa(vlan))
 }
 
-// VlanTagging returns VlanTaggingCmd or VlanNoTaggingCmd (selected by
-// tagged) with {vlan} filled in, mirroring Python
-// CliModelSpec.vlan_tagging (commands.py:208-210).
+// VlanTagging returns the interface command that makes the port send vlan
+// tagged or untagged.
 func (s *CliModelSpec) VlanTagging(vlan int, tagged bool) string {
 	cmd := s.VlanNoTaggingCmd
 	if tagged {
@@ -300,15 +300,14 @@ func (s *CliModelSpec) VlanTagging(vlan int, tagged bool) string {
 	return formatOne(cmd, "vlan", strconv.Itoa(vlan))
 }
 
-// VlanPvid returns VlanPvidCmd with {vlan} filled in, mirroring Python
-// CliModelSpec.vlan_pvid (commands.py:212-213).
+// VlanPvid returns the interface command that sets the port's PVID to vlan.
 func (s *CliModelSpec) VlanPvid(vlan int) string {
 	return formatOne(s.VlanPvidCmd, "vlan", strconv.Itoa(vlan))
 }
 
-// PortDescription returns PortNoDescriptionCmd for an empty text (clearing
-// the label), or PortDescriptionCmd with {text} filled in otherwise,
-// mirroring Python CliModelSpec.port_description.
+// PortDescription returns the interface command that labels a port with text,
+// or removes the label if text is empty. text is placed between single quotes
+// without escaping.
 func (s *CliModelSpec) PortDescription(text string) string {
 	if text == "" {
 		return s.PortNoDescriptionCmd
@@ -316,8 +315,7 @@ func (s *CliModelSpec) PortDescription(text string) string {
 	return formatOne(s.PortDescriptionCmd, "text", text)
 }
 
-// PortDescriptionShow returns PortDescriptionShowCmd templated with
-// Iface(port), mirroring Python CliModelSpec.port_description_show.
+// PortDescriptionShow returns the command that shows the label of port.
 func (s *CliModelSpec) PortDescriptionShow(port int) string {
 	return formatOne(s.PortDescriptionShowCmd, "iface", s.Iface(port))
 }
@@ -337,13 +335,13 @@ func fastpathRate(mbps int) string {
 	return strconv.Itoa(mbps)
 }
 
-// PortSpeed returns the interface-config command that applies speed,
-// mirroring Python CliModelSpec.port_speed: PortSpeedAutoCmd for an
-// auto-negotiating configuration, or PortSpeedForcedCmd with {rate}/{duplex}
-// filled in for a forced one. Callers must not pass a forced PortSpeed with
-// a nil SpeedMbps/FullDuplex (model.ForcedPortSpeed's own invariant, mirrors
-// Python's `assert speed.speed_mbps is not None`); this method trusts that
-// invariant rather than re-checking it.
+// PortSpeed returns the interface command that applies speed. Rates are written
+// as FASTPATH expects them: "100" for 100 Mbit/s, "10G" for 10000. The rate is
+// not checked against what the port supports.
+//
+// Build speed with [model.AutoPortSpeed] or [model.ForcedPortSpeed]. A
+// PortSpeed without auto-negotiation and with a nil SpeedMbps, which includes
+// the zero value, panics.
 func (s *CliModelSpec) PortSpeed(speed model.PortSpeed) string {
 	if speed.Autonegotiate {
 		return s.PortSpeedAutoCmd
@@ -357,8 +355,8 @@ func (s *CliModelSpec) PortSpeed(speed model.PortSpeed) string {
 	return formatOne(out, "duplex", duplex)
 }
 
-// PortFlowControl returns PortFlowControlCmd or PortNoFlowControlCmd,
-// mirroring Python CliModelSpec.port_flow_control.
+// PortFlowControl returns the interface command that turns flow control on or
+// off.
 func (s *CliModelSpec) PortFlowControl(enabled bool) string {
 	if enabled {
 		return s.PortFlowControlCmd
@@ -366,8 +364,7 @@ func (s *CliModelSpec) PortFlowControl(enabled bool) string {
 	return s.PortNoFlowControlCmd
 }
 
-// PoeAdmin returns PoeEnableCmd or PoeDisableCmd, mirroring Python
-// CliModelSpec.poe_admin (commands.py:215-216).
+// PoeAdmin returns the interface command that turns PoE on or off.
 func (s *CliModelSpec) PoeAdmin(on bool) string {
 	if on {
 		return s.PoeEnableCmd
@@ -375,8 +372,7 @@ func (s *CliModelSpec) PoeAdmin(on bool) string {
 	return s.PoeDisableCmd
 }
 
-// PortAdmin returns PortEnableCmd or PortDisableCmd, mirroring Python
-// CliModelSpec.port_admin (commands.py:218-219).
+// PortAdmin returns the interface command that enables or disables the port.
 func (s *CliModelSpec) PortAdmin(enabled bool) string {
 	if enabled {
 		return s.PortEnableCmd
@@ -384,16 +380,14 @@ func (s *CliModelSpec) PortAdmin(enabled bool) string {
 	return s.PortDisableCmd
 }
 
-// HostnameConfig returns HostnameConfigCmd with {name} filled in, mirroring
-// Python CliModelSpec's `hostname_config_cmd.format(name=name)` use in
-// CliWriter.set_hostname.
+// HostnameConfig returns the global configuration command that sets the host
+// name. name is inserted without quoting.
 func (s *CliModelSpec) HostnameConfig(name string) string {
 	return formatOne(s.HostnameConfigCmd, "name", name)
 }
 
-// LoggingSyslog returns LoggingSyslogCmd when enabled, else
-// LoggingNoSyslogCmd, mirroring Python CliModelSpec.logging_syslog
-// (commands.py:389-390).
+// LoggingSyslog returns the global configuration command that turns remote
+// logging on or off.
 func (s *CliModelSpec) LoggingSyslog(enabled bool) string {
 	if enabled {
 		return s.LoggingSyslogCmd
@@ -435,11 +429,10 @@ func addressKind(address string) string {
 	return "dns"
 }
 
-// LoggingHostAdd returns LoggingHostAddCmd with {address}/{kind}/{port}/
-// {severity} filled in, mirroring Python CliModelSpec.logging_host_add
-// (commands.py:376-384). severity must be 0-7; anything else returns the
-// same error model.SyslogSeverityWord raises, naming the value rather than
-// sending a command built from an out-of-range integer.
+// LoggingHostAdd returns the global configuration command that adds a syslog
+// collector. address may be an IPv4 or IPv6 address or a host name; the kind is
+// worked out from it. severity is the syslog number, 0 (emergency) to 7
+// (debug), and anything else is an error.
 func (s *CliModelSpec) LoggingHostAdd(address string, port, severity int) (string, error) {
 	word, err := model.SyslogSeverityWord(severity)
 	if err != nil {
@@ -452,16 +445,17 @@ func (s *CliModelSpec) LoggingHostAdd(address string, port, severity int) (strin
 	return formatOne(out, "address", address), nil
 }
 
-// LoggingHostRemove returns LoggingHostRemoveCmd with {index} filled in,
-// mirroring Python CliModelSpec.logging_host_remove (commands.py:385-387).
+// LoggingHostRemove returns the global configuration command that removes a
+// syslog collector. index is the switch's own table index
+// ([model.SyslogServer].Index), which has gaps after removals and is not the
+// position in a slice.
 func (s *CliModelSpec) LoggingHostRemove(index int) string {
 	return formatOne(s.LoggingHostRemoveCmd, "index", strconv.Itoa(index))
 }
 
-// MgmtIP returns (execCmds, configCmds) with {address}/{netmask}/{gateway}
-// filled in on every entry of MgmtIPExecCmds/MgmtIPConfigCmds, mirroring
-// Python CliModelSpec.mgmt_ip (commands.py:221-233). Exactly one of the two
-// returned slices is non-empty, per this model's dialect.
+// MgmtIP returns the commands that set the management address. Exactly one
+// result is non-empty: execCmds is for privileged mode, configCmds for global
+// configuration mode.
 func (s *CliModelSpec) MgmtIP(address, netmask, gateway string) (execCmds, configCmds []string) {
 	fill := func(tmpl string) string {
 		out := formatOne(tmpl, "address", address)
@@ -477,24 +471,25 @@ func (s *CliModelSpec) MgmtIP(address, netmask, gateway string) (execCmds, confi
 	return execCmds, configCmds
 }
 
-// M4300Overrides is the subset of CliModelSpec command fields a model may
-// override via applyM4300Overrides, mirroring Python's _CliCmdOverrides
-// TypedDict (commands.py:236-244) -- explicitly typed to exactly these 4
-// fields so it cannot touch TelnetPort or any other field, the same
-// compile-time guarantee the Python TypedDict's docstring calls for.
+// M4300Overrides lists the [CliModelSpec] fields in which the M4300 switches
+// differ from the default FASTPATH commands.
 type M4300Overrides struct {
-	VlanBriefCmd     string
-	NetworkCmd       string
-	MgmtIPExecCmds   []string
+	// VlanBriefCmd replaces [CliModelSpec].VlanBriefCmd.
+	VlanBriefCmd string
+	// NetworkCmd replaces [CliModelSpec].NetworkCmd.
+	NetworkCmd string
+	// MgmtIPExecCmds replaces [CliModelSpec].MgmtIPExecCmds.
+	MgmtIPExecCmds []string
+	// MgmtIPConfigCmds replaces [CliModelSpec].MgmtIPConfigCmds.
 	MgmtIPConfigCmds []string
 }
 
-// M4300OverridesValue is the exact _M4300_OVERRIDES dict (commands.py:259-
-// 267): M4300 FASTPATH 12.0.13.8 renamed "show vlan brief" -> "show vlan"
-// and "show network" -> "show ip management", and replaced the
-// privileged-EXEC "network parms ..." management-IP write with the
-// global-config pair "ip management address ..." + "ip default-gateway
-// ...".
+// M4300OverridesValue holds the commands used for m4300-24x and m4300-16x.
+// FASTPATH 12.0.13.8 on the M4300 renamed "show vlan brief" to "show vlan" and
+// "show network" to "show ip management", and sets the management address with
+// "ip management address" and "ip default-gateway" instead of "network parms".
+// It is applied when the package is initialised, so changing it later has no
+// effect.
 var M4300OverridesValue = M4300Overrides{
 	VlanBriefCmd:   "show vlan",
 	NetworkCmd:     "show ip management",
@@ -658,19 +653,15 @@ var cliSpecs = map[string]*CliModelSpec{
 	gsm7228psSpec.ModelKey: &gsm7228psSpec,
 }
 
-// CLISpecs is the FASTPATH CLI spec registry, mirroring Python's
-// module-level CLI_SPECS mapping: model_key -> the model's CliModelSpec,
-// for every one of the 4 models with a fastpath.CliModelSpec ("s3300", the
-// gsm7228ps alias, deliberately does NOT appear as its own key here --
-// resolve it via model.GetModel first, exactly as Python's get_model()
-// does). Every entry is a pointer into this package's own frozen data;
-// treat it as read-only.
+// CLISpecs maps canonical model keys to their command specs, one entry for each
+// of the four models with a command line. Aliases such as "s3300" are not keys;
+// resolve them with [model.GetModel] and use [CLISpec]. Treat the map and its
+// values as read-only.
 var CLISpecs = cliSpecs
 
-// CLISpec returns the FASTPATH CLI command spec for m, mirroring Python
-// protocols.cli.commands.cli_spec (commands.py:431-440): a TWO-STAGE guard,
-// wrapping model.ErrUnsupportedCapability with a distinct message for "no
-// CLI backend at all" vs "has a CLI backend but no registered spec".
+// CLISpec returns the FASTPATH commands of m. A model without a command line
+// gives an error wrapping [model.ErrUnsupportedCapability]. The result is
+// shared; do not modify it.
 func CLISpec(m *model.SwitchModel) (*CliModelSpec, error) {
 	if !hasCLIBackend(m) {
 		return nil, fmt.Errorf("model %q has no CLI backend: %w", m.Key, model.ErrUnsupportedCapability)
@@ -682,20 +673,21 @@ func CLISpec(m *model.SwitchModel) (*CliModelSpec, error) {
 	return spec, nil
 }
 
-// ScpCertProfile is a model's FASTPATH SSL-certificate-over-SCP deploy
-// profile, mirroring Python protocols.cli.commands.ScpCertProfile
-// (commands.py:360-387).
+// ScpCertProfile describes how a model takes an HTTPS certificate over SCP. Get
+// it from [ScpProfile].
 type ScpCertProfile struct {
+	// ModelKey is the canonical registry key.
 	ModelKey string
-	// Crypto is "modern" or "legacy": which SSH key-exchange/host-key
-	// algorithm set the switch's sshd needs.
+	// Crypto is "modern" (M4300) or "legacy" (gsm7252ps): the kind of SSH
+	// algorithms the switch's own SSH server needs. It is information for the
+	// caller; [NewSSHTransport] does not use it.
 	Crypto string
-	// WritememStuff is true when "write memory"'s confirm has a tiny
-	// timeout, so the "y" must be pre-stuffed in one write (gsm7252ps);
-	// false for the M4300s, which take a normal read-then-answer confirm.
+	// WritememStuff is the prestuff argument for RunWriteMemory: true on
+	// gsm7252ps, whose "write memory" confirmation times out quickly, false on
+	// the M4300s.
 	WritememStuff bool
-	// VerifyPort is the HTTPS port a post-deploy fingerprint check connects
-	// to (the caller's job, not this library's).
+	// VerifyPort is the HTTPS port on which to check the new certificate: 49152
+	// on m4300-16x, 443 on the others. This package does not make that check.
 	VerifyPort int
 }
 
@@ -711,17 +703,14 @@ var scpCertProfiles = map[string]*ScpCertProfile{
 	"gsm7252ps": {ModelKey: "gsm7252ps", Crypto: "legacy", WritememStuff: true, VerifyPort: 443},
 }
 
-// ScpCertProfiles is the SCP cert-deploy profile registry, mirroring
-// Python's module-level SCP_CERT_PROFILES mapping. Every entry is a pointer
-// into this package's own frozen data; treat it as read-only.
+// ScpCertProfiles maps canonical model keys to their certificate profiles:
+// m4300-24x, m4300-16x and gsm7252ps. Treat the map and its values as
+// read-only.
 var ScpCertProfiles = scpCertProfiles
 
-// ScpProfile returns the FASTPATH SCP cert-deploy profile for m, mirroring
-// Python protocols.cli.commands.scp_cert_profile (commands.py:411-428): the
-// same TWO-STAGE guard as CLISpec -- "no CLI backend for an SCP cert
-// deploy" (any non-CLI model) vs "no known copy-scp SSL-certificate deploy
-// profile" (a CLI model with a different cert-deploy mechanism, i.e.
-// gsm7228ps).
+// ScpProfile returns the SCP certificate profile of m. The error wraps
+// [model.ErrUnsupportedCapability] for a model without a command line, and for
+// gsm7228ps, which takes certificates through its web interface.
 func ScpProfile(m *model.SwitchModel) (*ScpCertProfile, error) {
 	if !hasCLIBackend(m) {
 		return nil, fmt.Errorf("model %q has no CLI backend for an SCP cert deploy: %w", m.Key, model.ErrUnsupportedCapability)

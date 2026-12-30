@@ -27,88 +27,64 @@ import (
 	"github.com/mithro/go-netgear-switch-library/snmp"
 )
 
-// PortSim is one switch port's link/admin/speed/name plus optional HC
-// counters. Counters are *uint64: nil means "this port does not expose this
-// counter" and must round-trip to an absent row in OIDMap (never a
-// fabricated zero).
+// PortSim is one interface: a port, or a non-physical one such as a link
+// aggregation group. A nil counter is one the switch does not report: the row
+// is absent over SNMP, and the count is 0 over NSDP and on web pages.
 type PortSim struct {
-	Name  string
+	// Name is the interface name (ifName).
+	Name string
+	// Admin reports whether the port is enabled.
 	Admin bool
-	Link  bool
+	// Link reports whether the port has link.
+	Link bool
+	// Speed is the port speed in Mbps. Changing Link does not change it, and a
+	// port without link can have one, as the unused ports of the gs728tpp seed
+	// do.
 	Speed int
-	// IfType (IF-MIB): 6=ethernetCsmacd (a physical port -- the default via
-	// NewPortSim). Real hardware also exposes non-physical rows in the same
-	// ifTable -- LAGs (161=ieee8023adLag), the CPU interface (1=other),
-	// VLAN routing interfaces (135=l2vlan) -- which the read path filters
-	// OUT. A seed that adds those interfaces sets IfType directly so the
-	// mock's SNMP reads drop them exactly as real hardware does.
-	IfType   int
+	// IfType is the IF-MIB interface type: 6 for a physical port, 161 for a
+	// link aggregation group, 1 for the CPU interface, 135 for a VLAN
+	// interface. Library reads over SNMP skip every type but 6.
+	IfType int
+	// RxOctets is the number of bytes received.
 	RxOctets *uint64
+	// TxOctets is the number of bytes sent.
 	TxOctets *uint64
-	RxUcast  *uint64
-	TxUcast  *uint64
+	// RxUcast is the number of unicast packets received.
+	RxUcast *uint64
+	// TxUcast is the number of unicast packets sent.
+	TxUcast *uint64
+	// RxErrors is the number of receive errors.
 	RxErrors *uint64
+	// TxErrors is the number of transmit errors.
 	TxErrors *uint64
-	// Description is ifAlias. nil means this port's ifAlias column instance
-	// is entirely absent (never configured) -- never a fabricated "".
+	// Description is the port description (ifAlias). nil means the switch has
+	// no such row.
 	Description *string
-	// FlowControl is IEEE 802.3x flow control, as reported in the FASTPATH
-	// CLI's "Flow Mode" column, the GoAhead web UI's flowControlOperType/
-	// flowControlAdminType, AND (as of the NSDP flow-control slice) NSDP
-	// PORT_STATUS byte 2 -- the SAME field Python's PortSim.flow_control
-	// drives for all three (pin virtual/state.py:164-170: "IEEE 802.3x flow
-	// control, as reported in NSDP PORT_STATUS byte 2 and in the Plus web
-	// UI's 'Flow Control' column").
-	//
-	// Zero value (false) matches every FASTPATH/GoAhead model this field
-	// drove before that slice: MEASURED False on all 28 GS728TPP ports
-	// (2026-08-03, both the SNMP dot3PauseOperMode walk and the GoAhead wcd
-	// page agreed) and False in every captured `show port all` Flow Mode
-	// column (gsm7252ps/gsm7228ps/m4300-16x/m4300-24x).
-	//
-	// UNLIKE those models, Python's dataclass default for this field is
-	// `True` (pin state.py:170), not False -- the factory default the two
-	// GS110EMX units 10.1.5.25/.26 are still on. Go has no per-field
-	// struct-literal default, so any Plus-family (NSDP) seed that wants that
-	// same True default must set FlowControl: true explicitly per port
-	// (e.g. SeedGS110EMX) rather than relying on the Go zero value, which
-	// would silently disagree with the pin's implicit default for that
-	// family. FASTPATH/GoAhead-only seeds are unaffected: their measured
-	// value already IS false, so leaving this field unset still agrees with
-	// the pin there.
+	// FlowControl reports whether 802.3x flow control is on, as shown by the
+	// command line, the GoAhead web UI and NSDP. It was off on all 28 ports of
+	// a GS728TPP (2026-08-03) and in the captured `show port all` output of the
+	// managed models, and is on by default on the GS110EMX (10.1.5.25 and
+	// 10.1.5.26).
 	FlowControl bool
-	// ServesEtherlike reports whether this model's SNMP agent publishes the
-	// EtherLike-MIB dot3StatsDuplexStatus/dot3Pause{Admin,Oper}Mode columns
-	// for this interface. Per-model, MEASURED 2026-08-03: the GS728TPP
-	// serves them for all 28 physical ports; the GSM7252PS's dot3StatsTable
-	// stops at column 16 (no 19) and its dot3PauseTable serves only the
-	// counters, not AdminMode/OperMode. Default false so no model's mock
-	// gains an OID its hardware was never observed to answer -- a seed
-	// opts in. Where false, SNMP GetPorts reports FullDuplex/FlowControl as
-	// nil, the honest reading of an absent column.
+	// ServesEtherlike reports whether the agent has the EtherLike-MIB duplex
+	// and pause columns for this port. When false, a read over SNMP returns nil
+	// for duplex and flow control. Measured 2026-08-03: a GS728TPP has them for
+	// all 28 ports and a GSM7252PS does not.
 	ServesEtherlike bool
-	// PhysicalMode is the FASTPATH CLI's "Physical Mode" column raw text --
-	// the port's CONFIGURED speed/duplex, as opposed to Speed/Link above
-	// (the NEGOTIATED rate the "Physical Status" column reports). Kept as
-	// raw device text so the mock does not re-derive the cell with the same
-	// helper the parser uses. Empty string (the Go zero value) is treated as
-	// "Auto" by the CLI renderer -- "Auto" is what every real port on every
-	// switch captured here reports, so no seed needs to set this explicitly
-	// today.
+	// PhysicalMode is the configured speed and duplex, in the words of the
+	// command line's "Physical Mode" column. "" shows as "Auto". Speed is the
+	// negotiated speed.
 	PhysicalMode string
-	// AutonegAdmin/SpeedAdmin/DuplexAdminMode are the GoAhead web UI's own
-	// three-field encoding of the SAME configured speed/duplex PhysicalMode
-	// carries for the CLI -- kept as separate raw fields, for the same
-	// "don't re-derive what the parser decodes" reason. Wire codes: 1 =
-	// negotiating, 2 = forced (autoneg); 2 = half, 3 = full (duplex). Empty
-	// string defaults to "1"/"1000"/"3" respectively -- what the live
-	// GS728TPP (10.2.5.10, firmware 6.0.1.30) returned for EVERY port
-	// (2026-08-03): autoneg 1 with speedAdmin 1000 sitting beside it
-	// (meaningful only while autoneg is 2). No FASTPATH model serves these
-	// fields and no GoAhead model serves PhysicalMode, so the two never
-	// disagree on one device.
-	AutonegAdmin    string
-	SpeedAdmin      string
+	// AutonegAdmin is the configured autonegotiation in the GoAhead web UI: "1"
+	// for negotiating, "2" for forced. "" shows as "1", which is what a
+	// GS728TPP (10.2.5.10, firmware 6.0.1.30) returned for every port on
+	// 2026-08-03.
+	AutonegAdmin string
+	// SpeedAdmin is the configured speed in Mbps in the GoAhead web UI. It
+	// matters only when AutonegAdmin is "2". "" shows as "1000".
+	SpeedAdmin string
+	// DuplexAdminMode is the configured duplex in the GoAhead web UI: "2" for
+	// half, "3" for full. "" shows as "3".
 	DuplexAdminMode string
 }
 
@@ -156,59 +132,38 @@ func (sim *PortSim) setAdmin(on bool) {
 	}
 }
 
-// NewPortSim builds a PortSim with the physical-port default IfType (6 =
-// ethernetCsmacd). Non-physical rows (LAGs, CPU, VLAN interfaces) must set
-// IfType explicitly after construction.
+// NewPortSim returns a physical port, with IfType 6 and no counters. speed is
+// in Mbps. For any other kind of interface set IfType afterwards.
 func NewPortSim(name string, admin, link bool, speed int) *PortSim {
 	return &PortSim{Name: name, Admin: admin, Link: link, Speed: speed, IfType: 6}
 }
 
-// VlanSim is one dot1q VLAN: display name plus egress-member and untagged
-// port sets. Member/Untagged represent sets: a port is a member iff its map
-// value is true (see sliceFromPortSet, snmp.EncodePortBitmap).
+// VlanSim is one VLAN. The port sets map a port number to true; a missing or
+// false entry means the port is not in the set. Member and Untagged must not be
+// nil in a State that will be written to, because a write to a nil map panics.
 type VlanSim struct {
-	Name     string
-	Member   map[int]bool
+	// Name is the VLAN name.
+	Name string
+	// Member is the set of ports that carry the VLAN, tagged or not.
+	Member map[int]bool
+	// Untagged is the set of ports that send the VLAN untagged.
 	Untagged map[int]bool
-	// ConfiguredOnly is the set of ports CONFIGURED into this VLAN but NOT
-	// currently participating -- ``show vlan`` prints them as "Current:
-	// Exclude / Configured: Include". A REAL, MEASURED divergence, not a
-	// theoretical one: on GSM7252PS @10.1.5.22, VLAN 1 lists ports 1/0/50
-	// and 1/0/51 exactly that way, so the switch reports them in
-	// dot1qVlanStaticEgressPorts (the STATIC/configured table) and in the
-	// web UI's hiddenMem grid, while omitting them from the CLI's current
-	// list, from vlanStatus.html and from hiddenTagged/hiddenUnTagged.
-	// Keeping the two views separate is what lets the mock reproduce that
-	// split -- collapsing them would make the mock's SNMP and HTTP faces
-	// agree with each other while both disagree with hardware. Empty (the
-	// default) = configured and current coincide, the normal case. Mirrors
-	// Python VlanSim.configured_only.
+	// ConfiguredOnly is the set of ports configured into the VLAN but not
+	// carrying it now, which `show vlan` prints as "Current: Exclude /
+	// Configured: Include". Normally empty. A GSM7252PS (10.1.5.22) has ports
+	// 1/0/50 and 1/0/51 like this in VLAN 1. SNMP's static table and the web
+	// page's configured grid include them; the command line's current list and
+	// the VLAN status page do not.
 	ConfiguredOnly map[int]bool
-	// NoStaticRow is true when this VLAN has NO dot1qVlanStaticTable row at
-	// all -- present only in dot1qVlanCurrentTable. Mirrors Python
-	// VlanSim.static_row, INVERTED (Python defaults True; Go's bool zero
-	// value is false) so the Go zero value is the normal case and every
-	// existing seed is unaffected without touching it.
-	//
-	// MEASURED on the GS728TPP (sw-netgear-gs728tpp.monarto.mithis.com /
-	// 10.2.5.10, firmware 6.0.1.30, 2026-08-02): its default VLAN 1 does
-	// NOT have one. A walk of dot1qVlanStaticName/Egress/Untagged/
-	// RowStatus returns exactly 12 rows -- ids 2,3,4,5,6,7,10,20,31,41,90,99
-	// -- while dot1qVlanCurrentTable returns 13, the extra one being VLAN 1
-	// with dot1qVlanStatus = 1 (other) where every other VLAN reads 2
-	// (permanent). The web UI lists VLAN 1, so a reader that consults only
-	// the static table loses it; see snmp.ParseVlans, which reads both
-	// tables because of this.
-	//
-	// False (the default) is itself measured as the normal case: the
-	// GSM7252PS, both M4300s and the S3300-52X all publish a static VLAN 1
-	// row.
+	// NoStaticRow reports that the VLAN is missing from SNMP's static VLAN
+	// table and appears only in the current one. Measured for VLAN 1 of a
+	// GS728TPP (10.2.5.10, firmware 6.0.1.30, 2026-08-02). The GSM7252PS, both
+	// M4300s and the S3300-52X have a static row for VLAN 1.
 	NoStaticRow bool
 }
 
-// Configured returns the CONFIGURED egress set: current members plus
-// ConfiguredOnly, mirroring Python VlanSim.configured (a computed
-// property there; a method here since Go has no property syntax).
+// Configured returns a new set of every port configured into the VLAN: Member
+// plus ConfiguredOnly.
 func (v *VlanSim) Configured() map[int]bool {
 	out := make(map[int]bool, len(v.Member)+len(v.ConfiguredOnly))
 	for _, set := range []map[int]bool{v.Member, v.ConfiguredOnly} {
@@ -221,414 +176,364 @@ func (v *VlanSim) Configured() map[int]bool {
 	return out
 }
 
-// PoeSim is one PoE port: RFC 3621 admin/detect state plus vendor delivered
-// power. Detect is the raw RFC3621 pethPsePortDetectionStatus wire int
-// (1=disabled/unused, 2=searching, 3=deliveringPower, ...), not the
-// higher-level model.PoEDetect enum.
+// PoeSim is the PoE state of one port.
 type PoeSim struct {
-	Admin   bool
-	Detect  int
+	// Admin reports whether PoE is enabled on the port.
+	Admin bool
+	// Detect is the RFC 3621 detection status: 1 disabled, 2 searching, 3
+	// delivering power, 4 fault, 6 other fault.
+	Detect int
+	// PowerMw is the power delivered, in milliwatts.
 	PowerMw int
-	// CliStatusLagReads is how many more CLI `show poe port info all` reads
-	// still report the pre-enable "Disabled" status after PoE was
-	// administratively re-enabled, ported from Python PoeSim's
-	// cli_status_lag_reads: int = 0 (state.py:253).
+	// CliStatusLagReads is how many more times `show poe port info all` will
+	// report the port as "Disabled" after PoE was turned on. ApplyPoeAdmin sets
+	// it to 1 when it turns PoE on, and each such command takes one off. SNMP
+	// and the web UI ignore it.
 	//
-	// MEASURED ON HARDWARE (M4300-16X, 10.1.5.20, FASTPATH 12.0.19.15,
-	// 2026-07-30): right after `poe` re-enabled port 1/0/1 the table still
-	// said "Disabled"; the same port read "Searching" moments later. That
-	// column is a DETECTION state, and it lags the admin write -- which
-	// made a single immediate read-back report a perfectly good SetPoE as
-	// a verification failure. The mock reproduces the lag (one stale read)
-	// so fastpath.Writer.SetPoE's polling is actually exercised instead of
-	// passing by accident.
-	//
-	// Set by State.ApplyPoeAdmin on an off->on transition REGARDLESS of
-	// which backend drove the write -- the SNMP SET path (ApplyWrite's
-	// pethPsePortAdminEnable branch) and the CLI `poe` command both funnel
-	// through that one shared method (mirroring pin state.py's own
-	// apply_poe_admin, state.py:1135-1157), so a port re-enabled over SNMP
-	// shows the SAME CLI status lag on the next CLI read as one re-enabled
-	// over the CLI directly. Only CONSUMED (decremented) by cliPoeStatusText
-	// in cliface_render.go, since the lag is specifically a `show poe port
-	// info all` rendering artifact -- SNMP reads of PETH-PSE-MIB
-	// (pethPsePortDetectionStatus) are NOT gated by this counter and see
-	// Detect's new value immediately, matching the pin (which has no
-	// SNMP-side equivalent of cli_status_lag_reads consumption either).
+	// It copies an M4300-16X (10.1.5.20, firmware 12.0.19.15, 2026-07-30),
+	// where the table still said "Disabled" just after PoE was enabled and
+	// "Searching" moments later.
 	CliStatusLagReads int
 }
 
-// SensorSim is one box sensor reading (fan RPM / PSU watts / temperature).
-// Raw is the literal wire text: either a decimal integer string or
-// Netgear's "Not Supported" placeholder for an unpopulated slot.
+// SensorSim is one sensor reading.
 type SensorSim struct {
-	Kind     string // "fan" | "power" | "temperature"
+	// Kind is "fan", "power" or "temperature". Any other value panics when the
+	// State is served over SNMP by a model with vendor OIDs.
+	Kind string
+	// Instance is the OID suffix of the row over SNMP, or the sensor's name on
+	// the web page.
 	Instance string
-	Raw      string
+	// Raw is the text of the value: a decimal number, "Not Supported" for an
+	// empty slot, or in State.HTTPSensors what the web page shows.
+	Raw string
 }
 
-// EntitySim is one ENTITY-MIB entPhysicalTable component (index plus
-// class/name/descr). Used only by models whose SNMP agent exposes fan/PSU
-// inventory via the standard ENTITY-MIB instead of a Netgear vendor column
-// (verified: GS728TPP). PhysClass is the entPhysicalClass int enum
-// (6=powerSupply, 7=fan). No live value/status on the wire -- inventory
-// only.
+// EntitySim is one row of the ENTITY-MIB physical table. It is an inventory
+// entry with no reading. Among the seeds only gs728tpp has them, for its fans
+// and power supplies.
 type EntitySim struct {
-	Index     int
+	// Index is entPhysicalIndex.
+	Index int
+	// PhysClass is entPhysicalClass: 6 for a power supply, 7 for a fan.
 	PhysClass int
-	Name      string
-	Descr     string
+	// Name is entPhysicalName.
+	Name string
+	// Descr is entPhysicalDescr.
+	Descr string
 }
 
-// MacSim is one learned MAC/FDB entry.
+// MacSim is one learned address in the MAC table.
 type MacSim struct {
-	Vlan       int
-	MacBytes   [6]byte
+	// Vlan is the VLAN the address was learned in.
+	Vlan int
+	// MacBytes is the address.
+	MacBytes [6]byte
+	// BridgePort is the bridge port number the address was learned on.
+	// State.BridgePorts maps it to an interface.
 	BridgePort int
 }
 
-// LldpSim is one lldpRemTable neighbour row group.
+// LldpSim is one LLDP neighbour.
 type LldpSim struct {
-	TimeMark  int
+	// TimeMark is lldpRemTimeMark, the first part of the SNMP row index.
+	TimeMark int
+	// LocalPort is the port the neighbour is on.
 	LocalPort int
-	RemIdx    int
-	Chassis   string
-	PortID    string
-	PortDesc  string
-	SysName   string
+	// RemIdx is lldpRemIndex, the last part of the SNMP row index.
+	RemIdx int
+	// Chassis is the neighbour's chassis ID. It may hold raw bytes.
+	Chassis string
+	// PortID is the neighbour's port ID. It may hold raw bytes.
+	PortID string
+	// PortDesc is the neighbour's port description. The FASTPATH web UI does
+	// not show it.
+	PortDesc string
+	// SysName is the neighbour's system name.
+	SysName string
 }
 
-// MgmtSim is the switch's own management-IP configuration. Mode is
-// "static" | "dhcp".
+// MgmtSim is the switch's management address. The base MAC is State.NsdpMac.
 type MgmtSim struct {
+	// Address is the IPv4 address in dotted form.
 	Address string
+	// Netmask is the netmask in dotted form.
 	Netmask string
+	// Gateway is the default gateway in dotted form.
 	Gateway string
-	Mode    string
+	// Mode is "static" or "dhcp".
+	Mode string
 }
 
-// UserSim is one local login account, as the switch's own pages/CLI word
-// it, mirroring Python's UserSim dataclass (state.py:212-230) plus one
-// field Python's fake does not yet have.
+// UserSim is one login account. It is shown by the user pages and by `show
+// users`; it does not decide who may log in to the fake.
 //
-// HTTPAccessMode is stored VERBATIM rather than derived from a privilege
-// flag, because the same account is worded DIFFERENTLY depending on which
-// face is asked -- measured on 10.1.5.22 and 10.1.5.13, where admin reads
-// "Super User" on userManagement.html but "Read/Write" and "Privilege-15"
-// respectively through each switch's own `show users`. A mock that stored
-// one level and rendered it per face would be inventing the wording;
-// storing what each page really emits means the reader's own word-to-
-// privilege mapping is what gets exercised.
-//
-// CLIAccessMode extends beyond the pinned Python source (pin b26eb1f):
-// Python's own state.py docstring for this type says "The CLI face has no
-// `show users` yet. When it gains one it needs its own field here, NOT this
-// one: the two faces genuinely disagree" -- i.e. Python has never built the
-// CLI `show users` virtual-fake renderer this slice's task explicitly
-// requires, so there is no existing Go-side Python field to port for it.
-// The VALUES below are still measured, not invented: Python commit 4619e3c
-// ("feat(cli): read the switch's local user accounts") records the
-// live-verified table this field's seed values are transcribed from --
-//
-//	m4300-24x  admin=Privilege-15  guest=Privilege-1
-//	gsm7252ps  admin=Read/Write    guest=Read Only
-//
-// -- but that commit message is prose, not a checked-in fixture file or a
-// Python fake seed, so per this project's principle 5 this is flagged
-// explicitly here rather than silently claimed as "ported from Python's
-// fake" the way HTTPAccessMode is.
+// The two access modes are separate because the switches word the same account
+// differently: admin is "Super User" on the web page, and "Read/Write"
+// (10.1.5.22) or "Privilege-15" (10.1.5.13) on the command line.
 type UserSim struct {
-	Name           string
+	// Name is the login name.
+	Name string
+	// HTTPAccessMode is the access level in the words of the web page.
 	HTTPAccessMode string
-	CLIAccessMode  string
-	// SNMPv3Access/SNMPv3Auth/SNMPv3Encryption are the three SNMPv3 columns
-	// `show users` also carries. "" (the default, for every row but one --
-	// see SeedM4300_24X) means unmeasured, rendered as a blank cell rather
-	// than a guess: only ONE row anywhere in the pinned Python source has a
-	// measured value here (parse_users' own docstring transcript, which is
-	// m4300-24x's admin row).
-	SNMPv3Access     string
-	SNMPv3Auth       string
+	// CLIAccessMode is the access level in the words of `show users`.
+	CLIAccessMode string
+	// SNMPv3Access is the SNMPv3 access column of `show users`. "" shows as a
+	// blank cell and means it was not measured.
+	SNMPv3Access string
+	// SNMPv3Auth is the SNMPv3 authentication column; "" as for SNMPv3Access.
+	SNMPv3Auth string
+	// SNMPv3Encryption is the SNMPv3 encryption column; "" as for SNMPv3Access.
 	SNMPv3Encryption string
 }
 
-// SyslogCollectorSim is one remote syslog collector row, as the vendor host
-// table reports it, mirroring Python's SyslogCollectorSim dataclass
-// (state.py:248-267).
-//
-// Field values are SEEDED from a live switch, never computed: Severity is
-// the standard syslog number the device actually returns (6 for "info" on
-// m4300-24x, cross-checked against its own `show logging hosts`), and
-// Status 1 is what that command prints as "Active".
+// SyslogCollectorSim is one remote syslog collector.
 type SyslogCollectorSim struct {
-	Host     string
-	Port     int
+	// Host is the collector's address.
+	Host string
+	// Port is the collector's port.
+	Port int
+	// Severity is the lowest severity sent, as a syslog number; 6 is "info".
 	Severity int
-	Status   int
-	// Index is the row's index in the switch's own host table. SPARSE on
-	// real hardware -- m4300-24x 10.1.5.13 held Index 1 and Index 3 with
-	// nothing at 2 (2026-08-05) -- so this is stored rather than derived
-	// from a row's position. A fake that renumbered densely could never
-	// catch a position-for-index bug, which is exactly the bug that got
-	// shipped.
+	// Status is the row status; 1 is active.
+	Status int
+	// Index is the row's index in the switch's table. Indexes can have gaps: an
+	// M4300-24X (10.1.5.13) held 1 and 3 with nothing at 2 on 2026-08-05.
 	Index int
 }
 
-// SyslogSim is the switch's remote-logging state, as the vendor ".14"
-// subtree reports it, mirroring Python's SyslogSim dataclass (state.py:
-// 270-282). AdminMode is the device's own enum (1=enabled, 2=disabled),
-// kept as the raw integer rather than a bool so the mock emits exactly what
-// a real agent emits and the reader's own decoding is what gets exercised.
-// NewState's zero value is AdminMode 2 / LocalPort 514 / no collectors --
-// the Python dataclass default -- not the Go struct zero value; see
-// NewState.
+// SyslogSim is the remote logging state.
 type SyslogSim struct {
-	AdminMode  int
-	LocalPort  int
+	// AdminMode is 1 when remote logging is enabled and 2 when it is disabled.
+	AdminMode int
+	// LocalPort is the port the switch sends from.
+	LocalPort int
+	// Collectors is the list of collectors.
 	Collectors []SyslogCollectorSim
 }
 
-// ServiceSim is one management service's admin state, as its own config
-// page / CLI show command reports it, mirroring Python's ServiceSim
-// dataclass (state.py:233-245) plus one field Python's fake does not yet
-// have.
-//
-// Port is nil where the HTTP config page carries NO port field -- which is
-// a real per-page difference, not a gap in the mock: the m4300 SSH page
-// publishes v_1_10_1="22" while the gsm7252ps SSH page has no such
-// coordinate at all (measured 2026-08-03). Seeding 22 there would make the
-// fake claim a field the device does not print.
-//
-// CLIPort extends beyond the pinned Python source, for the same reason
-// UserSim.CLIAccessMode does: Python's virtual CLI face has no `show ip
-// http`/`show telnetcon`/`show ip ssh` renderer at this pin, only
-// HTTP-page ServiceSim values. The port VALUES here are still measured,
-// via Python commit 2c7ddff ("feat(cli): read which management services
-// are enabled")'s live-verified table --
-//
-//	m4300-24x  http=on:80    https=on:443  telnet=on:23   ssh=on:22
-//	gsm7252ps  http=on:None  https=on:443  telnet=off     ssh=on:None
-//
-// -- prose in a commit message, not a fixture file; flagged per principle 5
-// the same way CLIAccessMode is. Enabled state is NOT duplicated per face:
-// every measured case has the CLI and HTTP page agreeing on admin state
-// ("HTTP<->CLI agree exactly" / "agreeing on every state"), so ServiceSim
-// carries one Enabled field for both.
+// ServiceSim is one management service, such as the web UI or Telnet, as the
+// switch reports it. It does not open or close the fake's own sockets.
 type ServiceSim struct {
+	// Enabled reports whether the service is on.
 	Enabled bool
-	Port    *int
+	// Port is the port shown on the web page, or nil when the page shows none.
+	// The M4300 SSH page shows it and the GSM7252PS SSH page does not (measured
+	// 2026-08-03).
+	Port *int
+	// CLIPort is the port shown on the command line, or nil when it shows none.
 	CLIPort *int
 }
 
-// ScpCopy is one (source_url, dest) pair of an SCP cert-deploy copy
-// command, part of ScpCertDeploySim.
+// ScpCopy is one SCP copy command.
 type ScpCopy struct {
+	// Source is the scp:// URL.
 	Source string
-	Dest   string
+	// Dest is the destination named in the command.
+	Dest string
 }
 
-// ScpCertDeploySim records a FASTPATH "copy scp://" SSL-cert deploy the mock
-// CLI face received. Purely a record of the EXEC sequence the library
-// issued -- not part of any SNMP/NSDP/HTTP projection; CLI/HTTP-face
-// concern only, carried on State for completeness (see State.ScpCertDeploy).
+// ScpCertDeploySim records the commands of a certificate upload over SCP, for a
+// test to check.
 type ScpCertDeploySim struct {
-	Commands      []string
-	Copies        []ScpCopy
+	// Commands is the commands received, in order.
+	Commands []string
+	// Copies is the copy commands received, in order.
+	Copies []ScpCopy
+	// HTTPSDisabled reports that HTTPS was turned off.
 	HTTPSDisabled bool
-	HTTPSEnabled  bool
-	Saved         bool
+	// HTTPSEnabled reports that HTTPS was turned on.
+	HTTPSEnabled bool
+	// Saved reports that a `write memory` was received. State.Unsaved says
+	// whether something has changed since.
+	Saved bool
 }
 
-// VlanMembershipPageSim records the MEASURED byte-shape of one managed
-// FASTPATH model's "VLAN Membership" page (dossier D-HTTP-F §5.2), mirroring
-// Python's VlanMembershipPageSim dataclass. Populated only by the four
-// managed models' Seed*() functions (gsm7252ps, gsm7228ps, m4300-24x,
-// m4300-16x) -- State.VlanMembershipPage stays nil for every other model
-// (every Plus-class/GoAhead model has no such page at all). Consumed by the
-// (slice-06 Task 9/10) FASTPATH VLAN-membership renderer, not by anything in
-// this slice's Task 8 HTTP-face skeleton.
+// VlanMembershipPageSim is the layout of a managed model's VLAN membership
+// page, which differs between firmware generations. The values in the seeds are
+// measured.
 type VlanMembershipPageSim struct {
-	// Slots is the page's hiddenMem/hiddenTagged/hiddenUnTagged grid width in
-	// slots (physical ports plus trailing LAG pseudo-interfaces) -- a
-	// hardware-fixed constant PER MODEL, wider than the port count.
+	// Slots is the number of entries in the page's port lists: the physical
+	// ports and then the link aggregation groups.
 	Slots int
-	// LagSlot is the 1-based slot number the first LAG pseudo-interface
-	// occupies (LAG slots run from here through Slots).
+	// LagSlot is the 1-based entry of the first link aggregation group.
 	LagSlot int
-	// Grid is which firmware-generation rendering variant this model's page
-	// uses: "gif" (older XE, gsm7252ps -- toggleImageFirst()/grey_[btu].gif,
-	// 0-based hiddenMem index) or "png" (newer jQuery, gsm7228ps/both
-	// M4300s -- togImg()/switch_*.png, 1-based index).
+	// Grid is how the page draws its port grid: "gif" with 0-based entries
+	// (gsm7252ps), or "png" with 1-based entries (gsm7228ps and the M4300s).
 	Grid string
-	// TrailingComma is whether this model's hiddenMem/hiddenTagged/
-	// hiddenUnTagged strings carry a trailing comma.
+	// TrailingComma reports whether the port lists end with a comma.
 	TrailingComma bool
-	// CSRF is whether this model's page requires its own per-page CSRF token
-	// (the "virtualcsrf" literal, D-HTTP-F §4.1 -- a THIRD distinct CSRF-shaped
-	// constant from web.py's "virtualhash" and gs105pe's "18007") riding
-	// along on every apply.
+	// CSRF reports whether the page carries a token that a form must send back.
 	CSRF bool
-	// Escape is whether this model's page HTML-escapes ifNames in the
-	// rendered grid (e.g. "1/0/1" -> "1&#x2F;0&#x2F;1").
+	// Escape reports whether the page HTML-escapes the slashes in port names.
 	Escape bool
 }
 
-// State is the one authoritative in-memory virtual-switch device state. A
-// mutable holder (ApplyWrite mutates it to simulate an SNMP SET); pure data
-// plus the OIDMap SNMP projection, no network here.
+// State is everything one fake switch knows about itself. Every face reads and
+// writes it. Get one from BuildState or NewState, not from a literal: a State
+// without its lock panics when served.
+//
+// The methods, LockState apart, take no lock. While a switch is running, hold
+// LockState around any use of the fields or the other methods.
 type State struct {
-	ModelKey         string
-	Ports            map[int]*PortSim
-	Vlans            map[int]*VlanSim
-	Pvids            map[int]int
-	Poe              map[int]*PoeSim
-	Sensors          []SensorSim
-	HTTPSensors      []SensorSim
+	// ModelKey is the registered model key. SNMP serving panics if it is
+	// unknown.
+	ModelKey string
+	// Ports holds the interfaces by number (ifIndex), physical ports from 1.
+	Ports map[int]*PortSim
+	// Vlans holds the VLANs by ID.
+	Vlans map[int]*VlanSim
+	// Pvids maps a port to its PVID.
+	Pvids map[int]int
+	// Poe holds the PoE ports by port number. Empty on a model without PoE.
+	Poe map[int]*PoeSim
+	// Sensors is the sensors reported over SNMP.
+	Sensors []SensorSim
+	// HTTPSensors is the sensors on the web page, for a model where they differ
+	// from Sensors. nil means they are the same.
+	HTTPSensors []SensorSim
+	// EntityComponents is the ENTITY-MIB inventory.
 	EntityComponents []EntitySim
-	Macs             []MacSim
-	BridgePorts      map[int]int
-	Lldp             []LldpSim
-	Mgmt             MgmtSim
+	// Macs is the MAC table.
+	Macs []MacSim
+	// BridgePorts maps a bridge port number to an interface number over SNMP. A
+	// number not in the map stands for itself.
+	BridgePorts map[int]int
+	// Lldp is the LLDP neighbours.
+	Lldp []LldpSim
+	// Mgmt is the management address.
+	Mgmt MgmtSim
 
-	// Users/Services back GetUsers/GetServices, mirroring Python's
-	// VirtualSwitchState.users: list[UserSim] = field(default_factory=list)
-	// / .services: dict[str, ServiceSim] = field(default_factory=dict)
-	// (state.py:525/529). Populated only by SeedGSM7252PS/SeedM4300_24X --
-	// see those functions' own doc comments for exactly why not the other
-	// managed-model seeds. Services is keyed "http"/"https"/"ssh"/"telnet".
-	Users    []UserSim
+	// Users is the login accounts. Only the gsm7252ps and m4300-24x seeds have
+	// any.
+	Users []UserSim
+	// Services holds the management services under the keys "http", "https",
+	// "ssh" and "telnet". Only the gsm7252ps and m4300-24x seeds have any; the
+	// web page of a service that is not here answers 404.
 	Services map[string]ServiceSim
 
-	// Syslog is remote-logging state, projected under <vendor base>.14 only
-	// for a model with a vendor OID subtree (see OIDMap) -- which is what
-	// makes gs728tpp (no vendor OIDs) correctly unable to answer GetSyslog.
-	// Mirrors Python's VirtualSwitchState.syslog: SyslogSim =
-	// field(default_factory=SyslogSim) (state.py:521); NewState sets it to
-	// that dataclass's own default (AdminMode 2, LocalPort 514, no
-	// collectors), not Go's struct zero value.
+	// Syslog is the remote logging state. It is served over SNMP only by models
+	// with vendor OIDs, which leaves out gs728tpp.
 	Syslog SyslogSim
 
-	// EventLog is the switch's own event log plus the sysUpTime it is read
-	// against. nil for a model with no capture of the table: it then serves
-	// neither, so the fake claims no more than the captures prove.
+	// EventLog is the switch's event log and uptime. nil means neither is
+	// served over SNMP. Only the gsm7252ps and gsm7228ps seeds have one.
 	EventLog *EventLogSim
-	// SaveConfig is the configuration-save state, projected only for the models
-	// whose agent was read answering the save objects.
+	// SaveConfig is what the switch does when asked over SNMP to save its
+	// configuration. See also Unsaved. Only gsm7252ps and gsm7228ps use it.
 	SaveConfig SaveConfigSim
 
-	ModelName    string
-	Serial       string
-	Firmware     string
-	Hostname     string
+	// ModelName is the model name reported over NSDP. "" reports the model's
+	// display name.
+	ModelName string
+	// Serial is the serial number.
+	Serial string
+	// Firmware is the firmware version.
+	Firmware string
+	// Hostname is the switch's name.
+	Hostname string
+	// NsdpPassword is the password NSDP writes need. The default is "password".
 	NsdpPassword string
-	NsdpMac      [6]byte
-	// NsdpAuthV2, when true, makes a fake serving this state require NSDP v2
-	// salted write auth (AUTH_V2_ENCPASS reads 0x10; AUTH_V2_SALT is a rotating
-	// readable challenge; AUTH_V2_PASSWORD is a write-only token) instead of v1
-	// XOR -- LIVE-MEASURED on a GS110EMX (fw 1.0.2.8). The rotating salt itself
-	// is transient per-connection challenge state, so it lives on NsdpFace, not
-	// here (Snapshot copies logical switch state, not a serving session).
+	// NsdpMac is the switch's MAC address, on every protocol and not only NSDP.
+	NsdpMac [6]byte
+	// NsdpAuthV2 selects the salted password scheme for NSDP writes, as
+	// measured on a GS110EMX with firmware 1.0.2.8. When false, writes use the
+	// older XOR scheme. See NsdpFace for what repeated failures do.
 	NsdpAuthV2 bool
 
 	// HTTPMaxSessions is how many web sessions a GS110EMX holds before it
-	// refuses a login. One client was seen to log in five times and be refused
-	// the sixth (14 Oct 2026, firmware 1.0.2.8). Other clients share the table
-	// and could not be ruled out, so five is the most ever seen held, not a
-	// proven ceiling.
+	// refuses a login. The default is 5, and 0 refuses every login. Only a
+	// logout frees a session.
+	//
+	// One client was seen to log in five times and be refused the sixth (14 Oct
+	// 2026, firmware 1.0.2.8). Other clients share the table and could not be
+	// ruled out, so five is the most ever seen held, not a proven ceiling.
 	HTTPMaxSessions int
 
-	SysDescr          string
-	SysObjectID       string
+	// SysDescr is sysDescr. "" serves "Netgear " and the model's display name.
+	SysDescr string
+	// SysObjectID is sysObjectID. "" serves a value made from the model's
+	// vendor OID base.
+	SysObjectID string
+	// Dot1dBaseMacASCII makes SNMP return the base MAC as text with colons in
+	// place of six bytes, as an M4300-24X does.
 	Dot1dBaseMacASCII bool
 
-	// VLANPortListWidth is the model's REAL, live-measured wire byte-width
-	// of dot1qVlanStaticEgressPorts/UntaggedPorts (D-REC Topic B), nil when
-	// unmeasured. A Netgear switch's Q-BRIDGE PortList covers LAG and CPU
-	// pseudo-ports too, so its width is a hardware-fixed constant wider
-	// than max(8, ceil(port_count/8)) -- e.g. GSM7252PS = 79 bytes,
-	// GSM7228PS = 45, both M4300s = 131 (see the four managed seeds).
-	// OIDMap prefers this field over snmp.VlanBitmapWidth(port_count) so
-	// the mock is an INDEPENDENT source of truth for the wire width, not a
-	// re-derivation of the writer's own formula -- the whole point being
-	// that a mock sharing the writer's formula can never catch the writer
-	// re-encoding a bitmap at the wrong width (the historical bug this
-	// field exists to trap). nil (Plus-class models, gs728tpp) falls back
-	// to the formula. Ported from Python's State.vlan_portlist_width.
+	// VLANPortListWidth is the length in bytes of the VLAN port lists over
+	// SNMP, or nil to work it out from the number of ports. Real switches use a
+	// fixed width that also covers non-physical interfaces: 79 on a GSM7252PS,
+	// 45 on a GSM7228PS, 131 on the M4300s and 126 on a GS728TPP.
 	VLANPortListWidth *int
 
-	// NSDP-extra fields (D-VIRT §1.3), nil-able/unseeded semantics
-	// mirroring the Python dataclass exactly. Projected READ-ONLY: NsdpTlvs
-	// (below) emits QOS_ENGINE/PORT_MIRRORING/IGMP_SNOOPING/
-	// BROADCAST_FILTERING/LOOP_DETECTION TLVs from these fields when a
-	// caller's tag set asks for them and the field is non-nil, but
-	// ApplyNsdpWrite never mutates any of the seven -- faithful to the
-	// pinned Python reference, whose own to_tlvs (state.py:1552-1598)
-	// projects the same five tags and whose apply_nsdp_write likewise never
-	// writes them.
-	NsdpQosEngine            *int
-	NsdpPortMirroringDest    *int
+	// NsdpQosEngine is the QoS mode value reported over NSDP. In this field and
+	// the other Nsdp settings below, nil means the switch does not answer that
+	// tag, and an NSDP write does not change it.
+	NsdpQosEngine *int
+	// NsdpPortMirroringDest is the port mirrored traffic is sent to, 0 when
+	// mirroring is off.
+	NsdpPortMirroringDest *int
+	// NsdpPortMirroringSources is the set of mirrored ports.
 	NsdpPortMirroringSources map[int]bool
-	NsdpIgmpSnoopingEnabled  *bool
-	NsdpIgmpSnoopingVlan     *int
-	NsdpBroadcastFiltering   *bool
-	NsdpLoopDetection        *bool
+	// NsdpIgmpSnoopingEnabled reports whether IGMP snooping is on.
+	NsdpIgmpSnoopingEnabled *bool
+	// NsdpIgmpSnoopingVlan is the VLAN IGMP snooping works in.
+	NsdpIgmpSnoopingVlan *int
+	// NsdpBroadcastFiltering reports whether broadcast filtering is on.
+	NsdpBroadcastFiltering *bool
+	// NsdpLoopDetection reports whether loop detection is on.
+	NsdpLoopDetection *bool
 
-	// HTTP/CLI-only fields -- not part of any SNMP/NSDP projection, carried
-	// here for completeness only (see ScpCertDeploySim doc comment above).
-	UploadedCert  *string
+	// UploadedCert is the certificate last uploaded through the web UI, or nil.
+	// On gsm7228ps it is the whole uploaded file and on gs728tpp the
+	// certificate without its key.
+	UploadedCert *string
+	// ScpCertDeploy records a certificate upload over SCP, or is nil when no
+	// such command has been received.
 	ScpCertDeploy *ScpCertDeploySim
 
-	// VlanMembershipPage is the shape of the FASTPATH "VLAN Membership" page
-	// (D-HTTP-F §5.2) -- see VlanMembershipPageSim's doc comment.
+	// VlanMembershipPage is the layout of the FASTPATH VLAN membership page.
+	// nil on a model without that page.
 	VlanMembershipPage *VlanMembershipPageSim
 
-	// FASTPATH vendor switchport state, for a model whose registry entry
-	// says SnmpVlanWrite == model.SNMPVlanWriteFastpathSwitchport (the
-	// M4300s), mirroring Python VirtualSwitchState's switchport_mode/
-	// switchport_access_vlan/switchport_native_vlan/switchport_allowed_vlans/
-	// switchport_general_untagged/switchport_general_tagged fields
-	// (state.py:624-643, pin b26eb1f). Per-port mode
-	// (access=1/trunk=2/general=3), access VLAN, native (trunk untagged)
-	// VLAN, and the writable allowed-VLAN bitmap. Empty maps mean
-	// "unseeded": switchportDefaults fills a port in on first use so the
-	// mock answers these columns for every port, exactly like the real
-	// agent (which has a row per interface). Defaults are the LIVE-measured
-	// factory shape of an untouched M4300 port: access VLAN 1, native
-	// VLAN 1, all 4093 VLANs allowed.
+	// SwitchportMode maps a port to its switchport mode: 1 access, 2 trunk, 3
+	// general. SNMP reports it. In the other modes than general, the command
+	// line accepts `vlan participation`, `vlan tagging` and `vlan pvid` but
+	// ignores them, as seen in access mode on an M4300-24X, and the M4300's VLAN
+	// membership page refuses to change the port, as measured 2026-07-30 on
+	// 10.1.5.13. The mode takes effect on VlanSim when a protocol writes it, not
+	// when a test sets it here.
 	//
-	// SwitchportMode is the only record of a port's mode, on every model whose
-	// CLI can set one: read it through switchportMode. SNMP reports it, the CLI
-	// ignores VLAN commands because of it, and the M4300 VLAN Membership page
-	// refuses an apply because of it.
-	SwitchportMode         map[int]int
-	SwitchportAccessVlan   map[int]int
-	SwitchportNativeVlan   map[int]int
+	// The other Switchport fields are used only by the M4300s. On them a
+	// port missing from one of the maps gets the default of an unconfigured
+	// port, which is filled in when the State is first served: VLAN 1 for
+	// access and native, all VLANs allowed, and access mode. On other models a
+	// missing port is in general mode.
+	SwitchportMode map[int]int
+	// SwitchportAccessVlan maps a port to its VLAN in access mode.
+	SwitchportAccessVlan map[int]int
+	// SwitchportNativeVlan maps a port to its untagged VLAN in trunk mode.
+	SwitchportNativeVlan map[int]int
+	// SwitchportAllowedVlans maps a port to the bitmap of VLANs it carries in
+	// trunk mode.
 	SwitchportAllowedVlans map[int][]byte
-	// SwitchportGeneralUntagged/SwitchportGeneralTagged are the GENERAL-mode
-	// per-VLAN participation lists (columns 7 and 8). These are INDEPENDENT
-	// stored config, NOT a mirror of effective membership: measured live on
-	// m4300-24x port 1/0/15, which is access-mode on VLAN 10 (so really
-	// untagged in 10) while column 7 still read VLAN 1 -- the general-mode
-	// config it would fall back to. They are only in force while
-	// mode == general(3), and a SET of either answers notWritable on real
-	// hardware.
+	// SwitchportGeneralUntagged maps a port to the set of VLANs it sends
+	// untagged in general mode. It is stored configuration and applies only in
+	// that mode: port 1/0/15 of an M4300-24X was in access mode on VLAN 10
+	// while this list still said VLAN 1. SNMP writes to it are refused as
+	// notWritable.
 	SwitchportGeneralUntagged map[int]map[int]bool
-	SwitchportGeneralTagged   map[int]map[int]bool
-	// PDUEgressWrites is TRANSIENT (per-SET-PDU, not device state): VLAN ids
-	// whose egress PortList was written by the PDU currently being applied.
-	// Only used by a model with SnmpVlanSplitMembershipWrites, to reproduce
-	// the S3300's ordering quirk: its egress write auto-untags the port, and
-	// that side effect beats an untagged varbind carried in the SAME PDU.
-	// Reset by Snapshot, which SnmpFace calls exactly once per PDU. Mirrors
-	// Python's pdu_egress_writes: set[int] (state.py:644-650).
+	// SwitchportGeneralTagged maps a port to the set of VLANs it sends tagged
+	// in general mode. SNMP writes to it are refused, as for
+	// SwitchportGeneralUntagged.
+	SwitchportGeneralTagged map[int]map[int]bool
+	// PDUEgressWrites is working data for one SNMP SET and not device state:
+	// the VLANs whose egress list that SET has written. It reproduces the
+	// S3300, where an egress write also makes the port untagged and overrides
+	// an untagged list in the same SET. Snapshot clears it. Tests have no need
+	// to set it.
 	PDUEgressWrites map[int]bool
 
-	// Reboots is the number of reboots requested through a protocol face
-	// (slice-07: the FASTPATH CLI's "reload", virtual/cliface.go's
-	// RunWriteMemory), ported from Python's VirtualSwitchState.reboots: int
-	// = 0 (state.py:448). A reload cannot actually restart this mock, so
-	// this counter is the only observable record that the request was
-	// issued -- not part of any SNMP/NSDP/HTTP projection.
+	// Reboots counts the `reload` commands received. The fake does not restart.
 	Reboots int
 
 	// mu has no Python equivalent: the pin's VirtualSwitchState is only ever
@@ -671,10 +576,10 @@ type State struct {
 	generation uint64
 }
 
-// NewState builds a blank-but-valid State for modelKey, with the same
-// defaults as the Python dataclass: NsdpPassword "password", NsdpMac
-// 28:c6:8e:00:00:01, and Mgmt 0.0.0.0/dhcp (an unconfigured static-IP-less
-// device). Every map/slice field starts non-nil and empty.
+// NewState returns a blank State for modelKey: no ports, all maps ready for
+// use, NSDP password "password", MAC 28:c6:8e:00:00:01, address 0.0.0.0 with
+// DHCP, remote logging disabled with local port 514, and HTTPMaxSessions 5. It
+// does not check that the key is registered.
 func NewState(modelKey string) *State {
 	return &State{
 		ModelKey:         modelKey,
@@ -712,21 +617,12 @@ func NewState(modelKey string) *State {
 	}
 }
 
-// LockState acquires this State's mutex -- see mu's own doc comment for the
-// full contract (Go-only; no Python equivalent). A face's write path holds
-// this across a whole atomic operation, not just the individual field
-// assignments inside it (see SnmpFace.handleSet). Code reading State fields
-// directly from outside a face's own single-threaded request handling --
-// e.g. a test inspecting SwitchportMode right after a synchronous SNMP
-// write completes -- must hold it too, for exactly the same reason: without
-// it, the read and the face's write are unsynchronized concurrent accesses
-// to the same map, even though the protocol round trip enforces real
-// ordering in practice.
+// LockState locks the State. Every face holds this lock while it answers a
+// request, so hold it around any direct access while a switch is running,
+// including a read after a client call has returned.
 //
-// Named LockState/UnlockState, not Lock/Unlock: naming them Lock/Unlock
-// would make *State satisfy sync.Locker while State (the value type) does
-// not -- exactly the shape go vet's copylocks check flags on any value
-// copy of State, e.g. a State{...} struct literal (Snapshot builds one).
+// It is not reentrant. Do not call a client of the same switch, or a CliFace,
+// while holding it.
 func (s *State) LockState() {
 	s.mu.Lock()
 	s.generation++
@@ -736,13 +632,11 @@ func (s *State) LockState() {
 // shows, so the view need not be rebuilt.
 func (s *State) lockForSNMPRead() { s.mu.Lock() }
 
-// UnlockState releases the lock acquired by LockState or lockForSNMPRead.
+// UnlockState releases the lock taken by LockState.
 func (s *State) UnlockState() { s.mu.Unlock() }
 
-// SysinfoSensors returns the sensor set the HTTP sysInfo page renders:
-// HTTPSensors when a model's web UI exposes a different sensor set than
-// SNMP (e.g. gsm7252ps), else Sensors, so a model whose two faces agree
-// (M4300) is unchanged. Mirrors the Python sysinfo_sensors property.
+// SysinfoSensors returns the sensors for the web page: HTTPSensors, or Sensors
+// when that is nil. The slice is not a copy.
 func (s *State) SysinfoSensors() []SensorSim {
 	if s.HTTPSensors == nil {
 		return s.Sensors
@@ -750,23 +644,9 @@ func (s *State) SysinfoSensors() []SensorSim {
 	return s.HTTPSensors
 }
 
-// Snapshot deep-copies this state, for atomic multi-varbind SET rollback.
-//
-// A single SNMP SET PDU can carry several varbinds (e.g. a VLAN-membership
-// write touching both the egress AND untagged bitmaps in one call) and a
-// real agent guarantees they apply all-or-nothing: the (later-slice) face
-// snapshots the state before applying a PDU's varbinds and calls Restore on
-// this snapshot if any of them fails, so a partial mutation is never
-// observable. Every map/slice/pointer field is deep-copied by hand here (no
-// gob/reflection) -- see Restore.
-//
-// Also marks a PDU boundary: s.PDUEgressWrites (which tracks same-PDU
-// egress writes for the S3300's auto-untag ordering quirk) is cleared here
-// -- on s itself, BEFORE the deep copy below, so the returned snapshot
-// starts with an empty set too -- mirroring Python
-// VirtualSwitchState.snapshot() (state.py:1106-1122: `self.pdu_egress_writes
-// = set()` then `return copy.deepcopy(self)`), since SnmpFace snapshots
-// exactly once per PDU.
+// Snapshot returns a deep copy to give to Restore. It shares the lock of s, so
+// use it for undoing changes and not as a second switch. It also clears
+// PDUEgressWrites in s.
 func (s *State) Snapshot() *State {
 	s.PDUEgressWrites = map[int]bool{}
 	cp := &State{
@@ -822,34 +702,9 @@ func (s *State) Snapshot() *State {
 	return cp
 }
 
-// Restore restores this state in place from a prior Snapshot result.
-//
-// This copies every OTHER field from snap onto *s field-by-field (never a
-// whole-struct `*s = *snap`) rather than replacing s itself, so existing
-// holders of this exact *State pointer keep seeing the restored data -- the
-// critical porting detail from the Python reference's restore(), which sets
-// attributes on self rather than reassigning the variable holding it. Safe
-// because Snapshot deep-copied every map/slice/pointer field: after this
-// assignment s's fields alias snap's already-independent data, never
-// anything still shared with whatever was mutated between Snapshot and
-// Restore.
-//
-// mu is the one field deliberately NEVER assigned here -- not even to
-// snap.mu, which (see Snapshot) is bit-identical to s.mu already. A single
-// `*s = *snap` was tried first and is WRONG, proven by -race: that
-// statement writes to EVERY field's memory, mu included, even when the
-// value being written back is identical, and Restore always runs from
-// inside a face's own LockState/UnlockState critical section (e.g.
-// SnmpFace.handleSet's rollback path) while a DIFFERENT goroutine can be
-// concurrently calling LockState for the first time on this same *State
-// (e.g. CliFace.InterfaceName from a live SSH/Telnet session) -- which
-// READS s.mu to find the mutex to lock. A concurrent unsynchronized
-// write-that-happens-not-to-change-the-value is still a write; the race
-// detector (correctly) does not know or care that the bytes matched.
-// Skipping mu here entirely, rather than writing-then-fixing-up
-// afterward, is what actually closes that gap: fixing it up after a bulk
-// `*s = *snap` would still execute the racy write as part of that bulk
-// copy first.
+// Restore puts s back as it was when snap was taken. Pointers to s stay valid,
+// but those to things inside it, such as a PortSim, do not. s takes over the
+// maps in snap, so restore from each snapshot only once.
 func (s *State) Restore(snap *State) {
 	s.generation++
 	s.ModelKey = snap.ModelKey
@@ -1311,27 +1166,9 @@ func sliceFromPortSet(ports map[int]bool) []int {
 	return out
 }
 
-// ApplyPoeAdmin switches a PSE port's admin state, with the coherence a
-// real PoE switch shows: admin off -> detect=1 (unused) and the data link
-// drops; admin on -> detect=3 (delivering). ONE rule shared by EVERY
-// protocol face -- the SNMP SET path (ApplyWrite's pethPsePortAdminEnable
-// branch below), the CLI `poe`/`no poe` commands (CliFace.applyPoeAdmin,
-// cliface.go) and the web pages all come through here, so the mock cannot
-// behave differently
-// depending on which backend a test drove (which would make cross-backend
-// write parity meaningless) -- mirroring Python State.apply_poe_admin
-// verbatim (pin state.py:1135-1157), including its own docstring's framing:
-// "ONE rule shared by every protocol face -- the SNMP SET path (apply_write)
-// and the CLI poe/no poe commands both come through here."
-//
-// On an off->on transition, PoeSim.CliStatusLagReads is set to 1
-// REGARDLESS of which backend drove the write -- Python does not
-// special-case this per protocol either: it is one dataclass field mutated
-// by one shared method (state.py:1152-1155). MEASURED ON HARDWARE
-// (M4300-16X, 10.1.5.20, FASTPATH 12.0.19.15, 2026-07-30) that a re-enabled
-// port's `show poe port info all` Status column still reads "Disabled" for
-// one more read before catching up -- see PoeSim.CliStatusLagReads's own
-// doc comment. Unknown port: deliberate no-op.
+// ApplyPoeAdmin turns PoE on a port on or off, as a write over any protocol
+// does. Off sets Detect to 1 and drops the port's link. On sets Detect to 3 and,
+// if PoE was off, CliStatusLagReads to 1. A port without PoE is ignored.
 func (s *State) ApplyPoeAdmin(port int, on bool) {
 	psim, exists := s.Poe[port]
 	if !exists {
@@ -1354,12 +1191,11 @@ func (s *State) ApplyPoeAdmin(port int, on bool) {
 	}
 }
 
-// ApplyWrite mutates this state from one SNMP SET varbind, with device
-// coherence. Applies the same coherence a real PoE switch shows so a
-// cycle_poe operation (later slice) terminates against the mock: admin off
-// -> detect=1 (unused) + data-port link down; admin on -> detect=3
-// (delivering). See the section doc comment above for the full dispatch
-// contract.
+// ApplyWrite applies one SNMP SET variable, with the side effects the switch
+// shows, such as those of ApplyPoeAdmin. A write to an OID it does not know
+// does nothing, so check IsWritableOID first. It panics when the switch would
+// refuse the write or value has the wrong type; SnmpFace turns those panics
+// into SNMP errors.
 func (s *State) ApplyWrite(oid string, value any) {
 	s.generation++ // for a caller with a State of its own, which takes no lock
 	v := resolveVendorOids(s.mustModel())
@@ -1718,10 +1554,7 @@ var (
 // finding this mirrors (Python's InconsistentValueError).
 var errSyslogRowCreateRefused = fmt.Errorf("virtual: syslog host row does not exist; this mock refuses to create one (measured inconsistentValue): %w", errInconsistentValue)
 
-// IsWritableOID reports whether oid is one this mock recognizes as
-// SNMP-writable. See the section doc comment above for why this is a
-// separate, stricter gate than ApplyWrite's own always-succeeding
-// dispatch.
+// IsWritableOID reports whether the fake takes writes to oid.
 func (s *State) IsWritableOID(oid string) bool {
 	v := resolveVendorOids(s.mustModel())
 
@@ -1928,21 +1761,9 @@ func appendIPv4TLV(out []nsdp.TLVEntry, tag nsdp.Tag, dotted string) []nsdp.TLVE
 	return append(out, tlv)
 }
 
-// NsdpTlvs projects this State onto NSDP READ_RESPONSE TLVs for exactly the
-// requested tags, mirroring Python's nsdp_tlvs (D-NSDP §7.1).
-//
-// STRICT (the load-bearing behavior D-NSDP §7.1/§10.6#6 calls out): answers
-// with ONLY the tags actually present in tags -- real Plus hardware does
-// exactly this (a read omitting MODEL gets a MODEL-less response). This
-// deliberately does NOT special-case MODEL/MAC/PORT_COUNT as "always
-// included" despite the pinned Python source's own docstring first line
-// claiming that: the pinned CODE gates all three on `if Tag.X in tags`
-// exactly like every other tag (confirmed by an inline "STRICT" comment in
-// that source and pinned by its own
-// test_nsdp_tlvs_projects_ports_and_identity, which requires a
-// PORT_STATUS-only request to NOT also return MODEL) -- the docstring's
-// first line is stale prose, not the contract. Port the code, not that one
-// sentence.
+// NsdpTlvs returns the NSDP values for the tags that are true in tags. A tag
+// that was not asked for is never included, and one the switch does not have is
+// left out.
 func (s *State) NsdpTlvs(tags map[nsdp.Tag]bool) []nsdp.TLVEntry {
 	sm := s.mustModel()
 	width := (sm.PortCount + 7) / 8
@@ -2102,44 +1923,11 @@ func (s *State) NsdpTlvs(tags map[nsdp.Tag]bool) []nsdp.TLVEntry {
 	return out
 }
 
-// ApplyNsdpWrite mutates this State from one authenticated NSDP WRITE_REQUEST
-// TLV (a subsequent read, i.e. verify-after-write, observes the mutation),
-// mirroring Python's apply_nsdp_write (D-NSDP §7.1). Unknown, read-only
-// (REBOOT/FACTORY_RESET), and unrecognized tags are a deliberate no-op.
-//
-// Deliberate Go-safety divergence from the pinned Python reference: a
-// malformed VALUE for a known tag (too short to hold its fixed fields) is
-// ALSO treated as a no-op here, guarded by an explicit length check before
-// any indexing/parsing. Python's equivalent branches have no such guard and
-// are themselves inconsistent about what happens: PORT_PVID's `value[0]`/
-// `struct.unpack_from` raises IndexError/struct.error, and IP_ADDRESS/
-// NETMASK/GATEWAY's `socket.inet_ntoa` raises OSError on a wrong-length
-// value -- none of those three are a ValueError, so faces/nsdp.py's
-// `_serve` (which only catches ValueError around `_handle`) does NOT catch
-// them, silently killing that one Python mock's serve thread permanently.
-// VLAN_MEMBERS is the one exception that's already safe in Python:
-// parse_vlan_members explicitly raises a plain ValueError for a too-short
-// buffer, which `_serve` DOES catch (response silently dropped, thread
-// survives). A Go panic from an unrecovered out-of-range access in this
-// package's background serve goroutine would be strictly worse than even
-// the thread-killing cases above: it crashes the entire process, not just
-// one mock's request loop. Go therefore guards every branch uniformly
-// rather than mirroring Python's per-tag mix.
-//
-// DHCP_MODE is a related but distinct case: neither language ever panics on
-// an empty value here (indexing `value[:1]`/`value[0]==0x01` guarded by
-// `len(value) > 0` doesn't raise/index-fault on empty in either language).
-// But Python's `value[:1] == b"\x01"` is simply False for an empty value,
-// so Python's else branch sets Mode="static" -- a spurious mutation of a
-// known tag from a too-short (here, zero-length) value, violating the same
-// "too-short value = no-op" contract this comment documents for the other
-// tags above. Go deliberately does NOT mirror that inconsistency: an empty
-// DHCP_MODE value is guarded to a no-op up front, same as every other known
-// tag's too-short value.
-//
-// See docs/cross-language-divergences.md, "Slice 05", entry 4, for the full
-// call-out; nothing here changes the wire encoding of any well-formed
-// write, only how a malformed one degrades.
+// ApplyNsdpWrite applies one NSDP write; the password has been checked before
+// this. It handles the PVID, VLAN members, VLAN deletion, address, netmask,
+// gateway, DHCP mode, host name and port name. Deleting a VLAN puts ports with
+// that PVID back to VLAN 1. Any other tag, reboot and factory reset included,
+// does nothing, and so does a value too short for its tag.
 func (s *State) ApplyNsdpWrite(tag nsdp.Tag, value []byte) {
 	switch tag {
 	case nsdp.TagPortPVID:

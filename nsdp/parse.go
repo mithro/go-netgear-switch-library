@@ -19,10 +19,9 @@ import (
 	"github.com/mithro/go-netgear-switch-library/model"
 )
 
-// ParseIPv4 decodes a 4-byte IPv4 TLV value (e.g. IP_ADDRESS/NETMASK/GATEWAY)
-// into dotted-quad form, mirroring Python parsers.parse_ipv4 (which delegates
-// to socket.inet_ntoa). Returns an error wrapping model.ErrNSDP if data is
-// not exactly 4 bytes.
+// ParseIPv4 decodes a 4-byte address, the value of [TagIPAddress], [TagNetmask]
+// and [TagGateway], into dotted form. Any other length gives an error wrapping
+// [model.ErrNSDP].
 func ParseIPv4(data []byte) (string, error) {
 	if len(data) != 4 {
 		return "", errNSDP("IPv4 TLV must be 4 bytes, got %d", len(data))
@@ -30,9 +29,8 @@ func ParseIPv4(data []byte) (string, error) {
 	return fmt.Sprintf("%d.%d.%d.%d", data[0], data[1], data[2], data[3]), nil
 }
 
-// ParseMAC decodes a 6-byte MAC TLV value into lowercase colon-hex form
-// ("aa:bb:cc:dd:ee:ff"), mirroring Python parsers.parse_mac. Returns an
-// error wrapping model.ErrNSDP if data is not exactly 6 bytes.
+// ParseMAC decodes a 6-byte MAC address into lower-case "aa:bb:cc:dd:ee:ff".
+// Any other length gives an error wrapping [model.ErrNSDP].
 func ParseMAC(data []byte) (string, error) {
 	if len(data) != 6 {
 		return "", errNSDP("MAC TLV must be 6 bytes, got %d", len(data))
@@ -41,17 +39,10 @@ func ParseMAC(data []byte) (string, error) {
 		data[0], data[1], data[2], data[3], data[4], data[5]), nil
 }
 
-// ParsePortStatus decodes a 3-byte PORT_STATUS TLV value (tag 0x0C00),
-// mirroring Python parsers.parse_port_status (pin protocols/nsdp/
-// parsers.py:47-56): byte 0 is the port ID, byte 1 is the raw LinkSpeed wire
-// byte (decoded via model.LinkSpeedFromByte, which never errors on an
-// unrecognized value), and byte 2 is flow control -- `bool(data[2])`,
-// MEASURED against three real GS110EMX units (see
-// model.NsdpPortStatus.FlowControl's own doc comment) -- not unused/ignored.
-// Returns an error wrapping model.ErrNSDP if data is not exactly 3 bytes,
-// mirroring the pin's own `len(data) != 3` guard; since the only caller
-// (below) never invokes this with a shorter slice, FlowControl is always
-// non-nil on a successful parse today.
+// ParsePortStatus decodes a [TagPortStatus] value: the port, its link speed and
+// whether flow control is on. An unknown speed code decodes as
+// [model.LinkSpeedDown]. FlowControl is never nil here. A value that is not 3
+// bytes gives an error wrapping [model.ErrNSDP].
 func ParsePortStatus(data []byte) (model.NsdpPortStatus, error) {
 	if len(data) != 3 {
 		return model.NsdpPortStatus{}, errNSDP("PORT_STATUS TLV must be 3 bytes, got %d", len(data))
@@ -64,12 +55,9 @@ func ParsePortStatus(data []byte) (model.NsdpPortStatus, error) {
 	}, nil
 }
 
-// ParsePortStatistics decodes a 49-byte PORT_STATISTICS TLV value (tag
-// 0x1000), mirroring Python parsers.parse_port_statistics: byte 0 is the
-// port ID, then three big-endian uint64 counters (rx bytes, tx bytes, CRC
-// errors) at offset 1 -- 1+24 = 25 of the 49 bytes consumed; the trailing 24
-// bytes are unused padding/other counters, not modeled. Returns an error
-// wrapping model.ErrNSDP if data is not exactly 49 bytes.
+// ParsePortStatistics decodes a [TagPortStatistics] value: the port, bytes
+// received, bytes sent and CRC errors. The last 24 bytes are not decoded. A
+// value that is not 49 bytes gives an error wrapping [model.ErrNSDP].
 func ParsePortStatistics(data []byte) (model.NsdpPortStatistics, error) {
 	if len(data) != 49 {
 		return model.NsdpPortStatistics{}, errNSDP("PORT_STATISTICS TLV must be 49 bytes, got %d", len(data))
@@ -82,10 +70,8 @@ func ParsePortStatistics(data []byte) (model.NsdpPortStatistics, error) {
 	}, nil
 }
 
-// ParsePortPvid decodes a 3-byte PORT_PVID TLV value (tag 0x3000), mirroring
-// Python parsers.parse_port_pvid: byte 0 is the port ID, bytes 1-2 are the
-// big-endian VLAN ID. Returns an error wrapping model.ErrNSDP if data is not
-// exactly 3 bytes.
+// ParsePortPvid decodes a [TagPortPVID] value: the port and its VLAN ID. A
+// value that is not 3 bytes gives an error wrapping [model.ErrNSDP].
 func ParsePortPvid(data []byte) (model.NsdpPortPvid, error) {
 	if len(data) != 3 {
 		return model.NsdpPortPvid{}, errNSDP("PORT_PVID TLV must be 3 bytes, got %d", len(data))
@@ -96,18 +82,9 @@ func ParsePortPvid(data []byte) (model.NsdpPortPvid, error) {
 	}, nil
 }
 
-// ParsePortName decodes a PORT_NAME TLV value (tag 0xB000): a 1-based port
-// byte followed by the operator description as UTF-8. Mirrors Python
-// protocols.nsdp.parsers.parse_port_name. A bare 1-byte TLV (the port byte
-// with no text) is how a real GS110EMX reports a port with NO description, so
-// it maps to a nil Name -- deliberately distinct from an empty-string
-// description a caller could not tell apart. Trailing NUL padding is stripped.
-// An empty value (0 bytes) is an error: the port byte is mandatory.
-//
-// The description bytes are taken as Go's native string (valid UTF-8 decodes
-// exactly as Python's utf-8 decode does; malformed UTF-8 follows Go's string
-// semantics rather than Python's per-byte errors="replace", the same already-
-// documented cross-language divergence as every other decoded text field).
+// ParsePortName decodes a [TagPortName] value: the port and the description an
+// operator gave it. Name is nil if there is none. An empty value gives an error
+// wrapping [model.ErrNSDP].
 func ParsePortName(data []byte) (model.NsdpPortName, error) {
 	if len(data) == 0 {
 		return model.NsdpPortName{}, errNSDP("PORT_NAME TLV must be at least 1 byte, got 0")
@@ -120,12 +97,10 @@ func ParsePortName(data []byte) (model.NsdpPortName, error) {
 	return model.NsdpPortName{PortID: int(data[0]), Name: name}, nil
 }
 
-// ParseSerial decodes a SERIAL_NUMBER TLV value (tag 0x7800), mirroring
-// Python parsers.parse_serial: the first byte must be the fixed prefix 0x01,
-// and the remaining bytes are ASCII-decoded (non-ASCII bytes replaced with
-// U+FFFD, matching Python's errors="replace") with trailing NUL bytes
-// stripped. Returns an error wrapping model.ErrNSDP if data is empty or its
-// first byte is not 0x01.
+// ParseSerial decodes a [TagSerialNumber] value: a byte 0x01 followed by the
+// serial number. Bytes that are not ASCII become U+FFFD, and trailing NUL bytes
+// are removed. Another first byte, or no bytes, gives an error wrapping
+// [model.ErrNSDP].
 func ParseSerial(data []byte) (string, error) {
 	if len(data) == 0 || data[0] != 0x01 {
 		prefix := data
@@ -198,11 +173,10 @@ func portsToBitmap(ports []int, widthBytes int) []byte {
 	return data
 }
 
-// ParseVlanMembers decodes a VLAN_MEMBERS TLV value (tag 0x2800), mirroring
-// Python parsers.parse_vlan_members: a big-endian VLAN ID (2 bytes) followed
-// by two port bitmaps (member, then tagged), each ceil(portCount/8) bytes
-// wide. Returns an error wrapping model.ErrNSDP if data is shorter than
-// 2+2*bitmapBytes.
+// ParseVlanMembers decodes a [TagVLANMembers] value: a VLAN ID, its member
+// ports and those of them that are tagged. portCount is the number of ports of
+// the switch, which sets the length of the two bitmaps. A value too short for
+// it gives an error wrapping [model.ErrNSDP].
 func ParseVlanMembers(data []byte, portCount int) (model.NsdpVlanMembership, error) {
 	bitmapBytes := (portCount + 7) / 8
 	expected := 2 + bitmapBytes*2
@@ -219,17 +193,10 @@ func ParseVlanMembers(data []byte, portCount int) (model.NsdpVlanMembership, err
 	}, nil
 }
 
-// ParsePortMirroring decodes a PORT_MIRRORING TLV value (tag 0x5C00),
-// mirroring Python parsers.parse_port_mirroring: byte 0 is the destination
-// port, and every remaining byte (whatever the outer TLV length leaves) is
-// fed to bitmapToPorts as the source-port bitmap.
-//
-// The source bitmap width is deliberately NOT fixed here: real hardware
-// varies it by port count (a 5-port GS105PE returns a 2-byte bitmap/3-byte
-// TLV; a 10-port GS110EMX a 3-byte bitmap/4-byte TLV, both confirmed live
-// 2026-07-21). Hardcoding a fixed width would reintroduce the exact bug the
-// Python history documents fixing. Only a fully empty TLV (0 bytes, no
-// destination-port byte at all) is rejected.
+// ParsePortMirroring decodes a [TagPortMirroring] value: the destination port
+// and the source ports. The length differs between switches; a GS105PE sends 3
+// bytes and a GS110EMX 4. An empty value gives an error wrapping
+// [model.ErrNSDP].
 func ParsePortMirroring(data []byte) (model.NsdpPortMirroring, error) {
 	if len(data) == 0 {
 		return model.NsdpPortMirroring{}, errNSDP("PORT_MIRRORING TLV must be at least 1 byte, got 0")
@@ -240,11 +207,9 @@ func ParsePortMirroring(data []byte) (model.NsdpPortMirroring, error) {
 	}, nil
 }
 
-// ParseIgmpSnooping decodes an IGMP_SNOOPING TLV value (tag 0x6800),
-// mirroring Python parsers.parse_igmp_snooping: byte 1 is the enabled flag
-// (byte 0 is unused); if at least 4 bytes are present, byte 3 is the VLAN ID
-// (0 meaning "no VLAN association", reported as a nil pointer). Returns an
-// error wrapping model.ErrNSDP if data is shorter than 2 bytes.
+// ParseIgmpSnooping decodes a [TagIGMPSnooping] value: whether snooping is on,
+// and its VLAN, which is nil if there is none. A value shorter than 2 bytes
+// gives an error wrapping [model.ErrNSDP].
 func ParseIgmpSnooping(data []byte) (model.NsdpIgmpSnooping, error) {
 	if len(data) < 2 {
 		return model.NsdpIgmpSnooping{}, errNSDP("IGMP_SNOOPING TLV must be >= 2 bytes, got %d", len(data))
@@ -256,29 +221,14 @@ func ParseIgmpSnooping(data []byte) (model.NsdpIgmpSnooping, error) {
 	return out, nil
 }
 
-// ParseDevice aggregates a READ_RESPONSE packet's TLVs into an NsdpDevice,
-// mirroring Python parsers.parse_device.
+// ParseDevice collects the entries of a reply into one [model.NsdpDevice].
+// Fields and lists whose tag is not in the reply are nil. Unknown tags are
+// ignored.
 //
-// Two-pass dispatch: pass 1 scans only for PORT_COUNT (defaulting to 8 if
-// absent, matching Python), because VLAN_MEMBERS's bitmap width is
-// model-dependent and a VLAN_MEMBERS TLV can appear in the packet BEFORE the
-// PORT_COUNT TLV -- a single forward pass risks misparsing an early
-// VLAN_MEMBERS TLV with the wrong (default) width. Pass 2 does the real
-// per-tag dispatch, using the now-known port count.
-//
-// Returns an error wrapping model.ErrNSDP if no MODEL tag is present in the
-// packet (a required field), or if any individual TLV fails to parse. A
-// missing MAC tag is not an error: it falls back to parsing packet.ServerMAC
-// (the packet header field).
-//
-// VLAN_ENGINE's byte is validated against VLANEngine's 0-4 range and errors
-// on anything else -- mirroring Python's VLANEngine(tlv.value[0]), an
-// IntEnum constructor that raises ValueError for an out-of-range value,
-// propagating out of parse_device exactly like any other malformed-TLV
-// error. This is deliberately unlike PORT_STATUS's speed byte
-// (model.LinkSpeedFromByte), which never errors -- Python's LinkSpeed.from_byte
-// explicitly catches its own ValueError and returns DOWN instead, while
-// VLANEngine has no such catch.
+// The reply must contain [TagModel], so include it in the read. Without it, or
+// if a value is malformed, the error wraps [model.ErrNSDP]. Mac falls back to
+// the switch address in the packet header. To decode [TagVLANMembers] correctly
+// the reply should also contain [TagPortCount]; 8 ports are assumed otherwise.
 func ParseDevice(packet Packet) (model.NsdpDevice, error) {
 	portCount := 8
 	for _, tlv := range packet.TLVs {

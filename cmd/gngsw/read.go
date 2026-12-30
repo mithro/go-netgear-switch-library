@@ -4,6 +4,7 @@
 // handlers share (fmt.emit(ctx, get_switch().get_X(), fmt.x_table)): build
 // the switch, call exactly one facade method, hand the result to
 // fmtx.Emit alongside the matching table/JSON renderer.
+
 package main
 
 import (

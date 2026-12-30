@@ -47,16 +47,9 @@ const (
 	scpHTTPSOnCmd     = "ip http secure-server"
 )
 
-// ScpSourceURL builds the scp:// source URL deploy_certificate_scp's copy
-// commands address, mirroring Python scp_source_url (cli_write.py:127-128)
-// EXACTLY -- including its central hazard: there is NO separating slash
-// between scpSource and remoteDir (remoteDir is expected to already start
-// with "/", an "ABSOLUTE staging path" per the pin's own docstring); only
-// ONE slash is inserted, between remoteDir and filename. Reproducing this
-// exact concatenation -- not "fixing" it with an extra slash -- is
-// load-bearing: a Go port that added one would double a leading slash
-// whenever a caller's remoteDir already starts with "/", diverging from
-// the pin.
+// ScpSourceURL returns "scp://" + scpSource + remoteDir + "/" + filename.
+// scpSource is "user@host", and remoteDir must be an absolute path starting
+// with "/": no slash is inserted before it.
 func ScpSourceURL(scpSource, remoteDir, filename string) string {
 	return fmt.Sprintf("scp://%s%s/%s", scpSource, remoteDir, filename)
 }
@@ -67,46 +60,43 @@ func scpCopyCmd(scpSource, remoteDir, filename, dest string) string {
 	return fmt.Sprintf("copy %s %s", ScpSourceURL(scpSource, remoteDir, filename), dest)
 }
 
-// DeployCertificateSCP deploys an SSL server certificate (and optionally
-// its CA chain) to m over an interactive `copy scp://...`, mirroring Python
-// deploy_certificate_scp (cli_write.py:133-141, dossier §4.10) EXACTLY for
-// the command sequence and session-method routing:
+// DeployCertificateSCP installs an HTTPS server certificate on m by having the
+// switch copy it from an SCP server. It works for gsm7252ps, m4300-24x and
+// m4300-16x; other models give an error wrapping
+// [model.ErrUnsupportedCapability] before anything is sent.
 //
-//  1. `no ip http secure-server` via session.Run. What a switch prints for
-//     this command and step 4 has not been captured, so the output is not
-//     taken as a rejection; "show ip http" is read instead.
-//  2. `copy scp://<scpSource><remoteDir>/<base>-server.pem
-//     nvram:sslpem-server` via session.RunSCPCopy(cmd, scpPassword) --
-//     interactive (TOFU/password/overwrite-confirm), success/failure
-//     detected by ShellDriver's own SCP sentinels (session.go).
-//  3. IF chain: the same for `<base>-root.pem` -> `nvram:sslpem-root`.
-//  4. `ip http secure-server` (re-enable; loads the new cert, no reboot),
-//     then "show ip http" must report HTTPS on.
-//  5. `write memory` via session.RunWriteMemory, with prestuff resolved
-//     from m's ScpCertProfile.WritememStuff (spec.go) -- see the file doc
-//     comment above for why this Go port resolves that itself.
+// Put the PEM files on the SCP server first. The switch fetches
+// <remoteDir>/<base>-server.pem and, if chain is true,
+// <remoteDir>/<base>-root.pem. scpSource is "user@host", scpPassword is that
+// user's password, and remoteDir is an absolute path. None of them, nor base,
+// may contain spaces, quotes or "?". The switch must be able to reach the
+// server, whose host key is accepted unseen.
 //
-// Gated FIRST, before any session I/O, by ScpProfile(m): a model with no
-// CLI backend, OR a CLI model with no known copy-scp SSL-certificate
-// deploy profile (today, ONLY gsm7228ps) returns an error wrapping
-// model.ErrUnsupportedCapability, quoting the mechanism-difference
-// justification (spec.go's ScpProfile).
+// The steps are:
 //
-// Once the certificate is copied, HTTPS is on and saved as on, even if it was off
-// before: step 4 is what loads the certificate, and Python does the same. If the
-// copy fails, HTTPS is left as it was: a service that was off stays off, and one
-// that was on is turned back on, which Python does not do. If turning it on
-// fails, or cannot be confirmed, the error is an *HTTPSOffError.
+//   - "show ip http" shows whether HTTPS is on.
+//   - "no ip http secure-server" turns it off, as the switch takes no
+//     certificate while it is on.
+//   - "copy scp://..." fetches the server certificate, then the chain.
+//   - "ip http secure-server" turns HTTPS on, and "show ip http" checks it.
+//   - "write memory" saves the whole running configuration, including unrelated
+//     unsaved changes.
 //
-// "show ip http" has been captured on the GSM7252PS and M4300-24X only. If
-// another model answers it differently, the first read fails and nothing is
-// changed.
+// The switch is not rebooted. After success HTTPS is on, and saved as on, even
+// if it was off before.
 //
-// NOT gated by force at all (mirrors the pin: "no ProtectedPortError path
-// in this function"). NOT independently verified after write -- the pin's
-// own module docstring calls this "MOCK-TESTED end-to-end, but NOT
-// live-verified"; whether the copy worked is entirely RunSCPCopy's own
-// job (dossier §6 point 7).
+// If the first step fails, the error wraps [ErrNothingChanged]. If a later one
+// fails or ctx ends, HTTPS is put back as it was, nothing is saved, and the
+// error says which files were copied. Copied files are stored at once, so the
+// switch may use them all the same. If HTTPS could not be confirmed to be on
+// again, the error is a [*HTTPSOffError]; call [EnableHTTPS] on a new session.
+//
+// There is no force parameter and no check that the certificate is in use.
+// Connect to the HTTPS port ([ScpCertProfile].VerifyPort) afterwards and
+// compare certificates.
+//
+// This sequence has not been run against a real switch. What "show ip http"
+// prints was captured on the GSM7252PS and M4300-24X only.
 func DeployCertificateSCP(
 	ctx context.Context, session Session, m *model.SwitchModel,
 	scpSource, scpPassword, remoteDir, base string, chain bool,
@@ -154,8 +144,8 @@ func DeployCertificateSCP(
 	return fmt.Errorf("HTTPS is on; %s; whether the running configuration was saved is NOT KNOWN: %w", copiedFiles(copied), err)
 }
 
-// ErrNothingChanged is in the error of a write that stopped before it sent the
-// switch anything that changes it.
+// ErrNothingChanged is wrapped by the error of [DeployCertificateSCP] if it
+// stopped before it sent the switch anything that changes it.
 var ErrNothingChanged = errors.New("nothing was copied or changed")
 
 // notSaved says what a deployment that stopped before "write memory" leaves on
@@ -189,13 +179,19 @@ func checkSCPDirectory(dir string) error {
 	return checkWord("SCP directory", dir)
 }
 
-// HTTPSOffError reports that a certificate deployment left, or may have left,
-// the switch's HTTPS service switched off.
+// HTTPSOffError is returned by [DeployCertificateSCP] when it could not confirm
+// that the switch's HTTPS service is on again. The service may be off, and the
+// error text says whether that is known. [EnableHTTPS] turns it on.
 type HTTPSOffError struct {
-	Cause   error // how far the deployment got
-	Restore error // why HTTPS is not known to be on
+	// Cause is why the deployment stopped, or, if only turning HTTPS on failed,
+	// how far it had got.
+	Cause error
+	// Restore is why HTTPS is not known to be on. It is a
+	// [*model.WriteVerificationError] if the switch said that it is off.
+	Restore error
 }
 
+// Error says how far the deployment got and whether HTTPS is off or unknown.
 func (e *HTTPSOffError) Error() string {
 	// Only a read that says so shows that it is off.
 	var readOff *model.WriteVerificationError
@@ -207,14 +203,18 @@ func (e *HTTPSOffError) Error() string {
 		e.Cause, scpHTTPSOnCmd, e.Restore)
 }
 
+// Unwrap returns Cause and Restore, so that errors.Is and errors.As look at
+// both.
 func (e *HTTPSOffError) Unwrap() []error { return []error{e.Cause, e.Restore} }
 
 // enableHTTPSTimeout limits EnableHTTPS. It is checked between commands, so a
 // command that the switch does not answer can take it past the limit.
 const enableHTTPSTimeout = 30 * time.Second
 
-// EnableHTTPS turns m's HTTPS service on and checks that it is. It is what
-// repairs an interrupted deployment, so it goes ahead even if ctx is cancelled.
+// EnableHTTPS turns the HTTPS service of m on and checks that it is. Use it
+// after a [*HTTPSOffError]. It goes ahead even if ctx has been cancelled, for
+// up to 30 seconds and the command in progress. If HTTPS does not read back as
+// on, the error is a [*model.WriteVerificationError].
 func EnableHTTPS(ctx context.Context, session Session, m *model.SwitchModel) error {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), enableHTTPSTimeout)
 	defer cancel()

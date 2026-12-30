@@ -184,8 +184,18 @@ func cliNoSuchVlan(vlan int) string {
 	return fmt.Sprintf("ERROR: VLAN %d does not exist", vlan)
 }
 
-// CliFace is an in-process fastpath.Session serving a *State, mirroring
-// Python VirtualCliFace. Construct with NewCliFace.
+// CliFace is a FASTPATH command line working directly on a State, with no
+// socket. It implements fastpath.Session. Construct it with NewCliFace, or get
+// one from VirtualSwitch.CliSession.
+//
+// A configuration command that is accepted returns empty output and one that is
+// refused returns text. The rule was measured on an M4300-24X; the wording of
+// the refusals is not a transcript. `vlan participation`, `vlan tagging` and
+// `vlan pvid` are accepted and ignored unless the port is in general mode. On
+// the hardware this was seen in access mode; for trunk mode it is assumed.
+//
+// A CliFace keeps the command mode of one session, so do not share one between
+// goroutines. Several may work on the same State.
 type CliFace struct {
 	state *State
 	spec  *fastpath.CliModelSpec
@@ -200,9 +210,8 @@ type CliFace struct {
 	ifacePort *int
 }
 
-// NewCliFace constructs an in-process CLI session over state, dispatching
-// show commands through spec's per-model command strings, mirroring
-// Python VirtualCliFace.__init__.
+// NewCliFace returns a session in EXEC mode over state. spec gives the model's
+// show commands; see fastpath.CLISpec.
 func NewCliFace(state *State, spec *fastpath.CliModelSpec) *CliFace {
 	return &CliFace{state: state, spec: spec}
 }
@@ -748,18 +757,11 @@ func (f *CliFace) run(command string) string {
 
 // --- fastpath.Session --------------------------------------------------
 
-// Run implements fastpath.Session.
+// Run executes one command and returns its output. A command the switch would
+// reject returns text and a nil error. The error is non-nil only when ctx is
+// already done; ctx is not consulted after the command starts.
 //
-// Holds State's lock for the whole call (Go-only; see State.mu's own doc
-// comment): a *CliFace is constructed fresh per SSH/Telnet session
-// (SSHFace.handleSession/TelnetFace.serveConn), but every session over the
-// same VirtualSwitch -- CLI or otherwise -- shares the SAME *State, mutated
-// concurrently from each session's own goroutine. f.run and everything it
-// calls (configCommand, interfaceCommand, vlanDBCommand, the render*
-// helpers, applyPoeAdmin/applyPoeReset) must NEVER lock again (this mutex
-// is not reentrant); Run/RunSCPCopy/RunWriteMemory are their only callers
-// (fastpath.Session's three write/command entry points), each locking
-// independently since none of the three ever calls another.
+// Run holds the State lock while it works, so the caller must not hold it.
 func (f *CliFace) Run(ctx context.Context, command string) (string, error) {
 	if err := ctx.Err(); err != nil {
 		return "", err
@@ -769,15 +771,11 @@ func (f *CliFace) Run(ctx context.Context, command string) (string, error) {
 	return f.run(command), nil
 }
 
-// RunSCPCopy implements fastpath.Session as an in-process stand-in for the
-// interactive `copy scp://...` step (dossier §3.9): it directly parses
-// `copy <src> <dest>`, records into ScpCertDeploySim, and always reports
-// success -- there is no byte stream here to drive the real TOFU/
-// password/(y/n) handshake fastpath.ShellDriver.RunSCPCopy drives.
-//
-// Holds State's lock for the whole call -- see Run's own doc comment for
-// why (same reasoning, independent lock: RunSCPCopy never calls Run or vice
-// versa).
+// RunSCPCopy records a `copy <source> <dest>` command in State.ScpCertDeploy
+// and reports success. Nothing is transferred and the password is ignored.
+// While the switch's HTTPS service is on, or if the command is malformed, it
+// returns an error wrapping [fastpath.ErrCliCommandRejected]. It takes the
+// State lock.
 func (f *CliFace) RunSCPCopy(ctx context.Context, command, _ string) (string, error) {
 	if err := ctx.Err(); err != nil {
 		return "", err
@@ -799,19 +797,11 @@ func (f *CliFace) RunSCPCopy(ctx context.Context, command, _ string) (string, er
 	return fmt.Sprintf("Data transfer complete. bytes transferred to %s", dest), nil
 }
 
-// RunWriteMemory implements fastpath.Session as an in-process stand-in for
-// a command with a `(y/n)` confirm (dossier §3.9/§3.10 area, mirrors
-// Python run_write_memory). "reload" and "write memory" are NOT
-// interchangeable: a reload must never look like a config save. A real
-// reload also tears the session down; this mock cannot restart itself, so
-// it records the request (State.Reboots) and returns, which is what lets
-// a test prove the right command was issued. prestuff is accepted for
-// Session-interface parity but has no observable effect here -- there is
-// no byte stream to pre-stuff a "y" answer into.
-//
-// Holds State's lock for the whole call -- see Run's own doc comment for
-// why (same reasoning, independent lock: RunWriteMemory never calls Run or
-// vice versa).
+// RunWriteMemory executes a command that asks for confirmation. "write memory"
+// saves the configuration at once, see State.Unsaved, and sets Saved in
+// State.ScpCertDeploy; "reload" adds one to State.Reboots, and
+// the session and the switch carry on. The last argument, which says how the
+// confirmation is sent, has no effect. It takes the State lock.
 func (f *CliFace) RunWriteMemory(ctx context.Context, command string, _ bool) (string, error) {
 	if err := ctx.Err(); err != nil {
 		return "", err
@@ -830,9 +820,7 @@ func (f *CliFace) RunWriteMemory(ctx context.Context, command string, _ bool) (s
 	return "", nil
 }
 
-// Close implements fastpath.Session. A no-op, mirroring Python
-// VirtualCliFace.close (dossier §3.10, "def close(self) -> None: pass"):
-// there is no socket, no host key, nothing to drain or leak-check here.
+// Close does nothing and returns nil.
 func (f *CliFace) Close() error {
 	return nil
 }
@@ -848,27 +836,15 @@ func (f *CliFace) Close() error {
 // face what mode it ended up in. No behavior lives here beyond exposing the
 // existing modes/ifacePort fields.
 
-// Mode returns the current command-mode label: "exec" (the zero/top-level
-// mode) or one of cliModeVlanDB/cliModeConfig/cliModeInterface.
+// Mode returns the current command mode: "exec", "vlan-db", "config" or
+// "interface".
 func (f *CliFace) Mode() string {
 	return f.mode()
 }
 
-// InterfaceName returns the device interface name (e.g. "1/0/7") of the
-// port currently selected via `interface <iface>`, and true -- only while
-// Mode() == cliModeInterface; ("", false) otherwise, including the
-// (unreachable in practice) case of a selected port no longer present in
-// state.Ports.
-//
-// Holds State's lock for the whole call (Go-only; see State.mu's own doc
-// comment): unlike Mode() (f.modes is session-local, never touched by
-// another goroutine), this reads f.state.Ports -- the SAME shared *State
-// every other face's goroutine can mutate. Called from cli_socket.go's
-// cliPrompt on the SSH/Telnet per-connection goroutine, AFTER CliFace.Run's
-// own critical section has already ended (cliListenerLoop calls cliPrompt
-// only once face.Run has fully returned) -- so this is never nested inside
-// another State.mu acquisition; it is its own, independent, outermost
-// critical section, safe to lock directly.
+// InterfaceName returns the name, such as "1/0/7", of the port selected with
+// `interface`. It returns "" and false outside interface mode. It takes the
+// State lock.
 func (f *CliFace) InterfaceName() (string, bool) {
 	if f.ifacePort == nil {
 		return "", false

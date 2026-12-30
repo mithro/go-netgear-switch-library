@@ -17,17 +17,16 @@ var observedSaveTime = map[string]time.Duration{
 	"gsm7228ps": 440 * time.Millisecond,
 }
 
-// SaveConfigSim is the switch's configuration-save state, mirroring Python's
-// SaveConfigSim. Only the models snmp.GetSaveConfigOids lists answer for it.
+// SaveConfigSim is how the fake saves its configuration when asked over SNMP.
+// Only gsm7252ps and gsm7228ps answer for it.
 //
-// By default a SET of enable(1) reproduces what both real switches did: the
-// status reads 3 until InProcessDelay has passed, then 2 for InProcess, then 3.
-// Only then does the running configuration count as saved. What a real switch
-// does with the configuration was not observed; "saved" is this fake's model.
+// By default a save goes as it did on both real switches: the status reads 3
+// (complete) until InProcessDelay has passed, then 2 (in process) for
+// InProcess, then 3 again. Only then does the running configuration count as
+// saved. What a real switch does with its configuration was not observed.
 //
-// What was saved is kept as the text State.runningConfig gave at the time, so
-// that State.Unsaved holds for a change made over any protocol. Python counts
-// SNMP writes instead, and misses the others.
+// Whether anything is unsaved is a question for State.Unsaved, which counts
+// changes over every protocol.
 type SaveConfigSim struct {
 	// SaveValue is what agentSaveConfig reads: 2 (disable) on both switches.
 	// That a SET does not change it is an assumption.
@@ -48,15 +47,15 @@ type SaveConfigSim struct {
 	// Clock replaces time.Now if it is not nil.
 	Clock func() time.Time
 
-	// saved is the configuration that was last saved.
+	// saved is the configuration that was last saved, as runningConfig gave it.
 	saved string
 	// Requests counts the accepted enable(1) requests.
 	Requests int
 
-	// RequestedAt is when the save in flight was requested, or zero, and
-	// pending is what it will save.
+	// RequestedAt is when the save in flight was requested, or the zero time.
 	RequestedAt time.Time
-	pending     string
+	// pending is what the save in flight will store.
+	pending string
 }
 
 func newSaveConfigSim(modelKey string) SaveConfigSim {
@@ -93,7 +92,8 @@ func (c *SaveConfigSim) start(running string) {
 	}
 }
 
-// StatusNow is the status a read sees now. It finishes a save whose time is up.
+// StatusNow returns the status a read sees now. It finishes a save whose time
+// is up, so hold the State lock.
 func (c *SaveConfigSim) StatusNow() model.SaveConfigStatus {
 	if c.RequestedAt.IsZero() {
 		return c.Status
@@ -145,8 +145,10 @@ func (s *State) runningConfig() string {
 	return string(text)
 }
 
-// Unsaved reports whether the configuration differs from what was last saved. A
-// switch from NewVirtualSwitch starts with its configuration saved.
+// Unsaved reports whether the configuration differs from what was last saved,
+// whichever protocol changed or saved it. A switch from NewVirtualSwitch starts
+// with its configuration saved; a State made in another way does not. Hold
+// LockState while a switch is running.
 func (s *State) Unsaved() bool {
 	s.SaveConfig.StatusNow()
 	return s.runningConfig() != s.SaveConfig.saved

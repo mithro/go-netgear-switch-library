@@ -1,55 +1,163 @@
-// Package virtual implements an in-process, real-listener fake NETGEAR
-// switch: seeded, deterministic in-memory device state plus real SNMP,
-// NSDP, HTTP and SSH/Telnet listeners bound to loopback sockets, so a
-// *netgearswitch.Switch (or any other client of packages snmp/nsdp/webui/
-// fastpath) can talk to it exactly as it would to real hardware, with no
-// hardware required. Every runnable Example function in this module's root
-// package and in package capabilities is built on it, and it backs this
-// module's own integration tests and its gngsw-virtual command.
+// Package virtual is a fake NETGEAR switch for tests. It holds the state of one
+// switch in memory and serves it over real sockets on the loopback address,
+// speaking the same SNMP, NSDP, HTTP, SSH and Telnet as the hardware does, so
+// the clients in this module can be tested without a switch.
 //
-// # Starting a fake switch
+// # Starting and stopping
 //
-// NewVirtualSwitch(modelKey, ...Option) builds a VirtualSwitch for one
-// registered model.SwitchModel, seeded via BuildState (which dispatches to
-// that model's own SeedXxx function, e.g. SeedGSM7252PS, when one exists,
-// or an empty-but-valid NewState otherwise). Start binds a real loopback
-// listener for every protocol face the model's Backends declare --
-// SnmpFace/NsdpFace/HTTPFace/SSHFace/TelnetFace, each backed by the SAME
-// State -- and records the bound port on the VirtualSwitch's SnmpPort/
-// NsdpPort/HTTPPort/SSHPort/TelnetPort fields (0 for any face the model
-// does not have, or before Start). Stop tears every bound face down
-// (idempotent; safe before Start or more than once). CliSession returns an
-// in-process fastpath.Session talking to this switch's CLI face directly,
-// with no socket at all -- useful where a real SSH/Telnet round trip is
-// unnecessary. Option (WithCommunity, WithHost, WithHTTPPassword,
-// WithCLIUsername, WithCLIPassword, WithPort, WithHTTPPort) overrides a
-// VirtualSwitch's defaults at construction.
+// NewVirtualSwitch takes a model key and builds a switch filled with that
+// model's seed data. Start opens the sockets and Stop closes them:
 //
-// EndpointProvider and GoFakeProvider are the conformance-harness seam:
-// StartModel starts (or reuses) a VirtualSwitch for a model key and
-// returns its Endpoints, for a test harness that wants "give me a live
-// switch for this model" without caring about VirtualSwitch's own API.
+//	vsw, err := virtual.NewVirtualSwitch("gsm7252ps")
+//	if err != nil {
+//		t.Fatal(err)
+//	}
+//	if err := vsw.Start(); err != nil {
+//		t.Fatal(err)
+//	}
+//	t.Cleanup(func() { _ = vsw.Stop() })
 //
-// # Device state and protocol faces
+//	client := snmp.NewGoSNMPClient(fmt.Sprintf("%s:%d", vsw.Host, vsw.SnmpPort), "public")
 //
-// State (NewState/BuildState) holds everything a simulated switch "knows"
-// about itself -- port link/admin/speed, counters, VLANs, PVIDs, PoE,
-// sensors, the MAC/FDB table, LLDP neighbours, users/services, syslog and
-// management IP -- as small mutable *Sim structs (PortSim, VlanSim,
-// PoeSim, ...). It is shared, live, mutable state: a write accepted by one
-// face is immediately visible to a read from any other face against the
-// same VirtualSwitch, exactly as a real switch's own state is protocol-
-// agnostic.
+// Nothing listens until Start. Stop waits for the serving goroutines to finish
+// and may be called more than once. After Stop, Start works again with the
+// State as it was left, on new ports unless they were pinned. Start refuses a
+// switch that is already running.
 //
-// MibView/NewMibView and OIDMap project State onto the flat numeric
-// OID -> (type, value) view SnmpFace serves and writes into; the Render*
-// functions (RenderXUI*, RenderGoAhead*, ...) render State back out as the
-// HTML/XML pages HTTPFace serves, mirroring each of package webui's
-// dialects; CliFace/NewCliFace implements the FASTPATH `show`/configure
-// command surface NewSSHFace/NewTelnetFace's socket-level faces wrap.
+// # Sockets and ports
 //
-// Ported field-for-field from src/netgear_switch/virtual/ (the normative
-// source; that repo is read-only from here). Any discrepancy between this
-// package and the pinned Python source is a bug in this package, not a
-// deliberate deviation, unless called out in a comment.
+// Each protocol the model speaks gets its own socket, on a free port chosen by
+// the operating system. The port numbers are in fields of VirtualSwitch once
+// Start has returned, and are 0 for a protocol the model does not have:
+//
+//   - m4300-24x, m4300-16x, gsm7252ps: SnmpPort, HTTPPort, SSHPort, TelnetPort
+//   - gsm7228ps: SnmpPort, HTTPPort, TelnetPort
+//   - gs728tpp: SnmpPort, HTTPPort
+//   - gs110emx, gs305ep, gs105pe: NsdpPort, HTTPPort
+//   - m7300, xs748t: SnmpPort
+//
+// SnmpPort and NsdpPort are UDP and the others are TCP. WithPort pins the UDP
+// port and WithHTTPPort the HTTP port. The SSH and Telnet ports cannot be
+// pinned.
+//
+// [VirtualSwitch.CliSession] returns a command-line session on the same State
+// with no socket and no Start.
+//
+// # Connecting a client
+//
+// The host given to the root package's New may carry a port, which serves for
+// one of SNMP or HTTP. To use several protocols of one fake, build the clients
+// and pass them in, for example with WithSNMPClient, WithSNMPWriteClient and
+// WithNSDPClient, or set the port with WithSSHPort or WithTelnetPort. An NSDP
+// client needs both ports set: nsdp.WithServerPort(vsw.NsdpPort) and
+// nsdp.WithClientPort(0).
+//
+// The HTTP face serves plain HTTP only. The real m4300-16x uses HTTPS on port
+// 49152 and the library follows that, so New cannot reach this model's fake web
+// UI by address. Copy the model's webui.HTTPModelSpec, set Secure to false, and
+// pass a webui.NewHTTPClient built from the copy to WithHTTPClient.
+//
+// # Credentials
+//
+//   - SNMP: v2c with community "public" for reads and writes; WithCommunity
+//     changes it. Any other community or SNMP version gets no answer, so the
+//     client times out.
+//   - HTTP: password "password"; WithHTTPPassword changes it.
+//   - SSH and Telnet: user "admin", password "password"; WithCLIUsername and
+//     WithCLIPassword change them.
+//   - NSDP writes: State.NsdpPassword, which is "password" in every seed. It is
+//     read at each write, so it can be changed while running. NSDP reads need
+//     no password.
+//
+// Only gs110emx and gs728tpp check on later requests that the client has logged
+// in. The other models check the password at login but serve pages, and accept
+// forms, without one. The fake is not a security boundary; keep it on the
+// loopback address.
+//
+// # Reading and changing state
+//
+// [VirtualSwitch.State] is the whole device: ports, VLANs, PoE, sensors,
+// addresses and identity. Edit it to set up a test, and read it to see what a
+// write did. Before Start this needs no lock. While the switch is running, hold
+// the lock around every direct access:
+//
+//	vsw.State.LockState()
+//	vsw.State.Ports[3].Link = false
+//	vsw.State.UnlockState()
+//
+// The lock is not reentrant. A client call to the same switch made while
+// holding it waits for a reply that cannot be sent.
+//
+// There is one State behind every protocol, as in a real switch. A change made
+// over one protocol, or directly while holding the lock, is in the next answer
+// over all the others. An edit made without the lock while the switch is running
+// is a data race, and SNMP may not show it.
+//
+// [State.Unsaved] says whether the configuration has changed, over any
+// protocol, since it was last saved.
+//
+// # Provoking refusals and failures
+//
+// There is no general way to inject an error, a delay or a lost packet. These
+// things make a request fail:
+//
+//   - A wrong community, password or user name.
+//   - An NSDP write with a wrong password. Models with the older scheme answer
+//     with a bad-password result each time. With NsdpAuthV2 (gs110emx) three
+//     failures answer error 13, three more answer error 14, and after that all
+//     writes go unanswered, correct ones too, until the switch is stopped and
+//     started.
+//   - State.HTTPMaxSessions set to 0 on gs110emx, which refuses every login as
+//     a switch with no free session does.
+//   - An M4300 port in access or trunk mode, whose membership the VLAN
+//     membership page refuses to change. See State.SwitchportMode.
+//   - An SNMP SET the real model refuses, such as creating a VLAN on gs728tpp,
+//     writing an M4300 egress port list while a port is in access mode, or
+//     adding a syslog collector.
+//   - State.SaveConfig.Refuse, which makes the switch refuse to save its
+//     configuration, and State.SaveConfig.StatusOnSave, which can make the save
+//     fail or never finish.
+//   - [HTTPFace.SimulateSessionExpiry] and
+//     [HTTPFace.SimulateGoAheadSessionExpiry], for a gs110emx or gs728tpp web
+//     session that ends between requests. They need an HTTPFace the test built
+//     itself with NewHTTPFace.
+//   - Stop, after which nothing answers.
+//
+// A VLAN command for a port in access mode is accepted and ignored by the
+// command line, as on the hardware. See State.SwitchportMode.
+//
+// # Where the seed data comes from
+//
+//   - gsm7252ps, gsm7228ps, m4300-24x, m4300-16x: SNMP captures of real
+//     switches, in testdata/captures. A few values are filled in where the
+//     capture had none.
+//   - gs728tpp: values read from a real switch; the capture itself is not in
+//     the repository.
+//   - gs105pe: values read from a real switch; no capture file.
+//   - gs110emx: values from saved pages of a real switch. VLAN 90's members and
+//     the QoS, mirroring, IGMP, broadcast and loop values are invented.
+//   - gs305ep: invented throughout. Its readings say nothing about a real
+//     gs305ep.
+//   - m7300, xs748t: no seed. The switch starts blank, with no ports.
+//
+// Each Seed function's comment says which of its values were not measured.
+// Seeds are snapshots: the switches they came from have changed since.
+//
+// # Limits
+//
+// The fake is the management interface only. It forwards no traffic, learns no
+// addresses, and its counters stand still. It serves the pages, commands and
+// OIDs this library uses; other paths answer 404 and other commands are
+// rejected. Writing "reload" on the command line only adds to State.Reboots. An
+// SCP copy command is refused while HTTPS is on; otherwise it is recorded in
+// State.ScpCertDeploy and nothing is fetched. A configuration save over SNMP
+// takes about as long as on the real switch. It matters only to State.Unsaved:
+// nothing brings the saved configuration back. The idle timeout of web sessions
+// is not modelled.
+//
+// # Concurrency
+//
+// Each face runs on its own goroutines and holds the State lock for a whole
+// request or command, so several clients may use one switch at once. Separate
+// VirtualSwitch values share nothing and suit parallel tests.
 package virtual

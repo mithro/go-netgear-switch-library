@@ -48,12 +48,11 @@ import (
 // restricts itself to exactly this value rather than a modern default set.
 const sshLegacyKeyExchange = "diffie-hellman-group14-sha1"
 
-// SSHFace is a real loopback SSH server serving the FASTPATH shell over a
-// *State, mirroring HTTPFace's shape (bind-on-Start/deterministic-
-// idempotent-Stop) but with gliderlabs/ssh's *Server standing in for
-// net/http.Server. Construct with NewSSHFace; call Start to bind and begin
-// serving, Stop to tear down (idempotent; safe to call before Start or more
-// than once).
+// SSHFace is an SSH server giving a FASTPATH command line on a State. Each
+// session has its own CliFace, so its own command mode, over the shared State.
+//
+// It offers only the old diffie-hellman-group14-sha1 key exchange, so a client
+// must allow that.
 type SSHFace struct {
 	state    *State
 	spec     *fastpath.CliModelSpec
@@ -80,25 +79,15 @@ type SSHFace struct {
 	wg sync.WaitGroup
 }
 
-// NewSSHFace builds an SSHFace serving state per spec (the model's FASTPATH
-// CLI command spec, fastpath.CLISpec), accepting only a login whose
-// username/password match username/password, bound to host (typically
-// "127.0.0.1") once Start is called. Each accepted connection dispatches
-// through its OWN fresh *CliFace (independent mode stack) over the SAME
-// state (task brief: "each connection gets its own session/mode-stack but
-// shares the ONE VirtualSwitchState") -- mirroring
-// VirtualSwitch.CliSession's own in-process equivalent exactly.
+// NewSSHFace returns an SSHFace serving state on host, normally "127.0.0.1", to
+// a client that logs in with username and password. spec comes from
+// fastpath.CLISpec. Nothing listens until Start.
 func NewSSHFace(state *State, spec *fastpath.CliModelSpec, username, password, host string) *SSHFace {
 	return &SSHFace{state: state, spec: spec, username: username, password: password, host: host}
 }
 
-// Start binds an ephemeral TCP port on f.host and begins serving on a
-// background goroutine, returning the bound port. Calling Start twice
-// without an intervening Stop is an error. Generates a fresh, ephemeral RSA
-// host key on every Start call (dossier §7.7: "ephemeral host key generation
-// per fake instance ... any key satisfies parity" since the real Python
-// client, mirroring paramiko.Transport directly, never validates the host
-// key at all).
+// Start begins listening on a free port and returns it. Each call makes a new
+// RSA host key. Calling it again without a Stop is an error.
 func (f *SSHFace) Start() (port int, err error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -156,47 +145,9 @@ func (f *SSHFace) Start() (port int, err error) {
 	return tcpAddr.Port, nil
 }
 
-// Stop tears the server down deterministically (transport dossier §5's
-// leak-free contract): srv.Close() force-closes every SSH connection
-// gliderlabs itself has FINISHED handshaking (unlike srv.Shutdown, which
-// only waits for existing connections to disconnect on their own -- an
-// indefinite hang if a caller forgot to close its client first). That alone
-// is NOT sufficient for a bounded Stop, though -- two gaps, both closed
-// below:
-//
-//  1. srv.Close()'s own force-close only reaches listeners gliderlabs has
-//     itself registered via its internal trackListener, which Start's
-//     background `go srv.Serve(ln)` goroutine calls asynchronously, with NO
-//     happens-before relationship to Stop. If Stop (and its srv.Close())
-//     runs before that goroutine reaches trackListener, srv.Close() closes
-//     ZERO listeners -- a silent no-op -- and the Serve goroutine's own
-//     l.Accept() call, whenever it does start, blocks forever (nothing will
-//     ever close ln again), hanging f.wg.Wait() below on the Serve
-//     goroutine's own f.wg.Done() that never comes. Fix: close the SAME
-//     *net.Listener object (ln, captured directly by Start, independent of
-//     gliderlabs' own bookkeeping) ourselves too -- this unblocks
-//     l.Accept() unconditionally, whether or not trackListener ever ran.
-//  2. Symmetrically, gliderlabs' own srv.conns (what srv.Close() force-
-//     closes) is only populated AFTER a connection's SSH handshake
-//     completes (server.go's HandleConn calls srv.trackConn only once
-//     gossh.NewServerConn returns) -- a connection accepted moments before
-//     Stop runs, still mid-handshake when srv.Close() takes its one-time
-//     pass over srv.conns, is invisible to it and never force-closed. If
-//     that connection's handshake later succeeds, its handleSession
-//     invocation (tracked on f.wg, see that method's own doc comment) can
-//     block forever reading a command nobody will ever send, hanging
-//     f.wg.Wait() the same way. Fix: trackConn (ConnCallback, wired in
-//     Start) records every accepted raw connection in f.conns the moment
-//     gliderlabs hands it to us -- BEFORE any handshake is attempted -- so
-//     Stop can force-close it directly too, independent of whether
-//     gliderlabs' own handshake-gated bookkeeping ever caught up.
-//
-// f.wg.Wait() then blocks until the Serve goroutine AND every handleSession
-// invocation have actually returned, not merely been asked to -- now
-// unconditionally bounded by the two direct closes above, not merely by
-// however much of gliderlabs' own internal state happened to be populated
-// when srv.Close() ran. Idempotent: a Stop before Start, or a second Stop,
-// is a no-op.
+// Stop closes the listener and every open connection and waits for the sessions
+// to end. Clients need not be closed first. It does nothing if the face is not
+// running.
 func (f *SSHFace) Stop() error {
 	f.mu.Lock()
 	srv := f.srv

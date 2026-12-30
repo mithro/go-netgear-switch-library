@@ -19,77 +19,51 @@ import (
 	"github.com/mithro/go-netgear-switch-library/snmp"
 )
 
-// BackendWriter is the write-op surface dispatch calls, mirroring the union
-// Python's writer-side _write spans (SnmpWriter | NsdpWriter | HttpWriter):
-// every registered backend's writer must implement all twelve methods, and an
-// op it cannot serve returns an error wrapping model.ErrUnsupportedCapability
-// rather than a panic or a silent no-op. snmp.Writer (see snmp/writer.go,
-// snmp/writer_vlan.go, snmp/writer_cycle.go) already satisfies this
-// interface verbatim -- no adapter shim is needed for the SNMP backend,
-// exactly like BackendReader/snmp.Reader.
-//
-// Every method's signature is copied verbatim from the corresponding
-// snmp.Writer method: CreateVlan deliberately has no force parameter (an
-// empty VLAN is never disruptive, so nothing to refuse); CyclePoE/
-// ClearPoEFault take a snmp.PoeCycleTimeouts (re-exported from this package
-// as PoeCycleTimeouts, see alias.go) since the poll deadlines are a per-call,
-// not per-Switch, concern.
-//
-// SetHostname is NOT force-gated by any backend (force is accepted so every
-// writer's signature stays uniform, but never checked): renaming a switch
-// cannot strand it the way a mgmt-IP write can, and it is trivially
-// reversible by writing the old name back, mirroring Python's
-// SnmpWriter/NsdpWriter/CliWriter/HttpWriter.set_hostname exactly.
-//
-// SetSyslogEnabled is served over SNMP (the vendor admin-mode scalar) and
-// the FASTPATH CLI (`logging syslog`/`no logging syslog`); the HTTP and NSDP
-// backends refuse by name -- mirroring Python's
-// SnmpWriter/CliWriter.set_syslog_enabled (served) and
-// HttpWriter/NsdpWriter.set_syslog_enabled (refused) exactly. Not
-// force-gated by any backend: toggling log delivery cannot strand a switch
-// and is reversible by writing the old value back.
-//
-// AddSyslogCollector is served ONLY over the FASTPATH CLI
-// (`logging host "<addr>" <ipv4|ipv6|dns> <port> <severity-word>`), mirroring
-// Python CliWriter.add_syslog_collector. Every other backend refuses by
-// name, wrapping model.ErrUnsupportedCapability, and every refusal is a
-// MEASURED hardware finding, not an assumption: SNMP's agent answers
-// inconsistentValue/commitFailed to every row-creation mechanism tried
-// (SnmpWriter.add_syslog_collector); the HTTP web UI answers HTTP 200 with
-// "Failed to Set 'Host Address'" and leaves the table unchanged
-// (HttpWriter.add_syslog_collector); NSDP has no logging surface at all
-// (NsdpWriter.add_syslog_collector). Not force-gated: refuses a duplicate
-// host up front as a precondition failure rather than sending a command
-// that would silently add a second row for the same address.
-//
-// RemoveSyslogCollector is served over the FASTPATH CLI (`logging host
-// remove <index>`, a SUBCOMMAND, never a negation), SNMP (RowStatus
-// destroy(6) written to the collector's OWN sparse table index -- NEVER a
-// row position, re-read fresh from GetSyslog immediately before the write)
-// and the HTTP web UI (M4300 dialect only: the syslog page's row-status
-// cell set to "Delete"); NSDP refuses by name (no logging surface). Not
-// force-gated by any backend: redirecting logs cannot strand a switch. Every
-// backend refuses up front, as a precondition failure, if no collector for
-// the requested host is configured, rather than sending a removal for a row
-// that is not there.
+// BackendWriter is what a backend implements to serve the write methods of a
+// [Switch]. A method the backend cannot serve returns an error wrapping
+// [ErrUnsupportedCapability]. Each method applies the protected-port rule
+// itself, given force. Only code that adds a backend with
+// [RegisterWriteBackend] needs it.
 type BackendWriter interface {
+	// SetPoE serves [Switch.SetPoE].
 	SetPoE(ctx context.Context, port int, on bool, force bool) error
+	// SetPortEnabled serves [Switch.SetPortEnabled].
 	SetPortEnabled(ctx context.Context, port int, enabled bool, force bool) error
+	// SetPortDescription serves [Switch.SetPortDescription].
 	SetPortDescription(ctx context.Context, port int, description string, force bool) error
+	// SetPortSpeed serves [Switch.SetPortSpeed].
 	SetPortSpeed(ctx context.Context, port int, speed model.PortSpeed, force bool) error
+	// SetFlowControl serves [Switch.SetFlowControl].
 	SetFlowControl(ctx context.Context, port int, enabled bool, force bool) error
+	// SetPVID serves [Switch.SetPVID].
 	SetPVID(ctx context.Context, port, vlan int, force bool) error
+	// SetVlanMembership serves [Switch.SetVlanMembership].
 	SetVlanMembership(ctx context.Context, vlanID, port int, mode model.VlanMode, force bool) error
+	// CreateVlan serves [Switch.CreateVlan]. It has no force argument, since a
+	// new VLAN has no ports to disturb.
 	CreateVlan(ctx context.Context, vlanID int, name string) error
+	// DeleteVlan serves [Switch.DeleteVlan].
 	DeleteVlan(ctx context.Context, vlanID int, force bool) error
+	// SetMgmtIP serves [Switch.SetMgmtIP]. It must refuse without force.
 	SetMgmtIP(ctx context.Context, address, netmask, gateway string, force bool) error
+	// CyclePoE serves [Switch.CyclePoE].
 	CyclePoE(ctx context.Context, port int, timeouts snmp.PoeCycleTimeouts, force bool) error
+	// ClearPoEFault serves [Switch.ClearPoEFault].
 	ClearPoEFault(ctx context.Context, port int, timeouts snmp.PoeCycleTimeouts, force bool) error
+	// SetHostname serves [Switch.SetHostname]. The built-in backends ignore
+	// force.
 	SetHostname(ctx context.Context, name string, force bool) error
+	// SetSyslogEnabled serves [Switch.SetSyslogEnabled]. The built-in backends
+	// ignore force.
 	SetSyslogEnabled(ctx context.Context, enabled bool, force bool) error
+	// AddSyslogCollector serves [Switch.AddSyslogCollector]. The built-in
+	// backends ignore force.
 	AddSyslogCollector(ctx context.Context, host string, port, severity int, force bool) error
+	// RemoveSyslogCollector serves [Switch.RemoveSyslogCollector]. The built-in
+	// backends ignore force.
 	RemoveSyslogCollector(ctx context.Context, host string, force bool) error
-	// SaveConfig is served over SNMP on two models; see snmp.Writer.SaveConfig.
+	// SaveConfig serves [Switch.SaveConfig]. The built-in backends ignore
+	// force.
 	SaveConfig(ctx context.Context, timeouts snmp.SaveConfigTimeouts, force bool) (model.SaveConfigResult, error)
 }
 
@@ -104,10 +78,8 @@ func (n noSaveConfig) SaveConfig(context.Context, snmp.SaveConfigTimeouts, bool)
 		n.modelKey, model.ErrUnsupportedCapability)
 }
 
-// WriteBackendBuilder constructs the BackendWriter for one backend, given
-// the Switch requesting it -- the write-side twin of BackendBuilder. Same
-// no-blocking-I/O contract applies (see BackendBuilder's doc comment in
-// dispatch.go): writerFor calls this while holding s.mu.
+// WriteBackendBuilder makes the [BackendWriter] of one backend for sw. The
+// rules of [BackendBuilder] apply.
 type WriteBackendBuilder func(sw *Switch) (BackendWriter, error)
 
 // writerRegistryMu guards writerRegistry, mirroring backendRegistryMu.
@@ -116,11 +88,8 @@ var (
 	writerRegistry   = map[model.Backend]WriteBackendBuilder{}
 )
 
-// RegisterWriteBackend installs build as the writer constructor for backend
-// b, overwriting any builder previously registered for the same backend --
-// the write-side twin of RegisterBackend. See backend_snmp.go for the
-// registration pattern (a root-package shim file per backend, whose init()
-// calls this).
+// RegisterWriteBackend installs build as the writer for backend b, in place of
+// the one registered before. See [RegisterBackend].
 func RegisterWriteBackend(b model.Backend, build WriteBackendBuilder) {
 	writerRegistryMu.Lock()
 	defer writerRegistryMu.Unlock()

@@ -8,47 +8,51 @@ import (
 	"github.com/mithro/go-netgear-switch-library/model"
 )
 
-// Row represents one SNMP varbind: full numeric OID, normalized value, type token.
+// Row is one value read from a switch.
 //
-// The value is exactly one of int64, string, or []byte, normalized so that
-// different SNMP transports (e.g., gosnmp, net-snmp CLI) yield identical
-// values for the same wire data. Clients MUST NOT construct Rows directly;
-// use NewIntRow, NewStrRow, or NewBytesRow instead.
+// Value holds an int64, a string or a []byte and nothing else. Integers,
+// counters, gauges and time ticks are int64. An octet string is a string if
+// every byte is printable ASCII and a []byte otherwise. IP addresses and OIDs
+// are strings in dotted form. The parsers in this package depend on this, so a
+// custom [Client] should build rows with [NewIntRow], [NewStrRow] and
+// [NewBytesRow].
 type Row struct {
-	OID      string
-	Value    any
+	// OID is the full numeric OID including the instance, without a leading
+	// dot.
+	OID string
+	// Value is an int64, a string or a []byte.
+	Value any
+	// SnmpType names the SNMP type, such as "INTEGER" or "Hex-STRING". It is
+	// empty in rows made by the New functions. The parsers do not use it.
 	SnmpType string
 }
 
-// NewIntRow creates a Row with an integer value.
+// NewIntRow returns a Row holding an integer. SnmpType is left empty.
 func NewIntRow(oid string, v int64) Row {
 	return Row{OID: oid, Value: v, SnmpType: ""}
 }
 
-// NewStrRow creates a Row with a string value.
+// NewStrRow returns a Row holding text. SnmpType is left empty.
 func NewStrRow(oid, v string) Row {
 	return Row{OID: oid, Value: v, SnmpType: ""}
 }
 
-// NewBytesRow creates a Row with a []byte value.
+// NewBytesRow returns a Row holding raw bytes, which are not copied. SnmpType
+// is left empty.
 func NewBytesRow(oid string, v []byte) Row {
 	return Row{OID: oid, Value: v, SnmpType: ""}
 }
 
-// AbsentTypes maps SNMP type tokens that represent "no value present".
-// These appear in SNMP responses to indicate the OID exists but has no value,
-// or the entire subtree is absent on the agent.
+// AbsentTypes is the set of SnmpType names meaning that the agent has no value
+// at an OID. Treat it as read-only.
 var AbsentTypes = map[string]bool{
 	"NOSUCHOBJECT":   true,
 	"NOSUCHINSTANCE": true,
 	"ENDOFMIBVIEW":   true,
 }
 
-// FullOID joins an optional instance index onto a base OID as a full numeric OID.
-//
-// A transport may hand back the whole numeric OID in oid with an empty index,
-// or split the instance into index. Joining both and stripping any leading
-// dot is correct either way.
+// FullOID joins an OID and an optional instance index into one numeric OID with
+// no leading dot. An empty index leaves oid as it is.
 func FullOID(oid, index string) string {
 	oid = strings.TrimLeft(oid, ".")
 	if index != "" {
@@ -57,16 +61,22 @@ func FullOID(oid, index string) string {
 	return oid
 }
 
-// Client is the SNMP v2c read-only client interface for a single switch.
+// Client reads from one switch. [GoSNMPClient] implements it.
 type Client interface {
+	// Get fetches the given instance OIDs in one request and returns one Row
+	// for each. It is an error if the agent has no value for any of them.
 	Get(ctx context.Context, oids []string) ([]Row, error)
+	// Walk returns every row below baseOID, in OID order. A subtree the agent
+	// does not have gives no rows and no error.
 	Walk(ctx context.Context, baseOID string) ([]Row, error)
 }
 
-// BulkWalker is an optional extension of Client for a transport that lets the
-// caller choose the GETBULK max-repetitions of a walk. The event-log read uses
-// it when the client has it, and Client.Walk otherwise.
+// BulkWalker is an optional extension of [Client] for a transport that lets the
+// caller choose how many rows the agent returns per request.
+// [Reader.GetEventLog] uses it when the client has it, and Client.Walk
+// otherwise.
 type BulkWalker interface {
+	// WalkBulk is Client.Walk with a chosen GETBULK max-repetitions.
 	WalkBulk(ctx context.Context, baseOID string, maxRepetitions uint32) ([]Row, error)
 }
 
@@ -77,22 +87,23 @@ func walkBulk(ctx context.Context, c Client, baseOID string, maxRepetitions uint
 	return c.Walk(ctx, baseOID)
 }
 
-// SetVarbind represents one SNMP SET varbind: full numeric OID, value,
-// and net-snmp type letter (i/u/s/x/a).
-//
-// Construct via NewSetVarbind, which validates the type letter.
+// SetVarbind is one value to write. Make it with [NewSetVarbind], which checks
+// the type letter.
 type SetVarbind struct {
-	OID        string
-	Value      any
+	// OID is the full numeric OID including the instance.
+	OID string
+	// Value is any Go integer for the letters "i" and "u", a dotted address
+	// string for "a", and a string or []byte for "s" and "x".
+	Value any
+	// TypeLetter is the SNMP type: "i" INTEGER, "u" Gauge32, "s" or "x" OCTET
+	// STRING, "a" IpAddress.
 	TypeLetter string
 }
 
-// NewSetVarbind creates a SetVarbind with validation of the type letter.
-//
-// The type letter must be one of: i (INTEGER), u (Gauge32/unsigned),
-// s (string), x (hex/octet string), a (IP address). Returns a plain
-// (non-ErrSNMP-wrapped) error if the type letter is invalid, mirroring
-// Python's ValueError.
+// NewSetVarbind returns a SetVarbind for the type letters i (INTEGER), u
+// (Gauge32), s and x (OCTET STRING) and a (IpAddress). Any other letter is an
+// error, which wraps none of the model.Err values. Whether value suits the
+// letter is checked only when it is sent.
 func NewSetVarbind(oid string, value any, typeLetter string) (SetVarbind, error) {
 	validLetters := map[string]bool{"i": true, "u": true, "s": true, "x": true, "a": true}
 	if !validLetters[typeLetter] {
@@ -101,14 +112,15 @@ func NewSetVarbind(oid string, value any, typeLetter string) (SetVarbind, error)
 	return SetVarbind{OID: oid, Value: value, TypeLetter: typeLetter}, nil
 }
 
-// WriteClient is the SNMP v2c read+write client interface for a single switch.
-//
-// It extends Client with SET operations. SetMany is one PDU (atomic).
-// A write RW community can also read, so a single write client verifies
-// its own writes via the inherited Get/Walk methods.
+// WriteClient reads from and writes to one switch. A [Writer] uses the same
+// client to write and to check the result, so its community needs both kinds of
+// access.
 type WriteClient interface {
 	Client
+	// Set writes one value.
 	Set(ctx context.Context, vb SetVarbind) error
+	// SetMany writes all the values in one request, which the agent applies
+	// completely or not at all.
 	SetMany(ctx context.Context, vbs []SetVarbind) error
 }
 

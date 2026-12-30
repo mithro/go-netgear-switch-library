@@ -1,16 +1,8 @@
-// Package resolve builds a *netgearswitch.Switch from CLI-flag-shaped or
-// MCP-tool-param-shaped input, ported from
-// src/netgear_switch/cli/resolve.py (the normative source; that repo is
-// read-only from here). Any discrepancy between this file and the pinned
-// Python source is a bug in this file.
+// Package resolve turns command-line flags or MCP tool arguments into a Switch.
 //
-// Credential precedence (mirroring resolve.py's module doc comment, design
-// spec Sec5.1): CLI flag -> environment variable -> inventory config value
-// -> interactive prompt. The whole package is a pure "Params -> (*Switch,
-// error)" function plus a handful of pure precedence helpers, so it is
-// unit-testable without a real switch, a real TTY, or the process's real
-// environment: env and the interactive prompt are both injectable via
-// Option (WithEnv/WithPrompt).
+// A credential is taken from the first of these that has it: the flag, the
+// environment variable, the inventory file, and, for the SNMP read community
+// only, a prompt.
 package resolve
 
 import (
@@ -22,28 +14,18 @@ import (
 	"github.com/mithro/go-netgear-switch-library/model"
 )
 
-// Params is the resolution-agnostic set of inputs Resolve consumes,
-// mirroring the argparse.Namespace fields resolve.py's resolve_switch
-// reads. Both the CLI (a struct populated by a flag parser) and the MCP
-// server (a struct populated from per-tool JSON params) build one of
-// these and hand it to Resolve; neither needs to know how the other
-// gathers its fields. The zero value of every string field ("") means
-// "not given" -- there is no separate "was this flag present" bit,
-// matching argparse's own None-vs-falsy-default handling for these
-// specific fields (an empty string is never a meaningful flag value here).
+// Params holds what the caller gave. An empty string means "not given".
 type Params struct {
-	// Switch names an inventory entry ([switches.NAME] in Config's TOML
-	// file). When set, it wins over Host/Model entirely (mirrors
-	// resolve.py's `if args.switch:` check) -- Config must also be set.
+	// Switch names an entry of the inventory file Config. When set, Host and
+	// Model are ignored.
 	Switch string
 	// Config is the path to an inventory TOML file (--config). Required
 	// when Switch is set; unused on the Host/Model path.
 	Config string
 
-	// Host and Model build a Switch directly, with no inventory -- used
-	// only when Switch is empty. Model is looked up via
-	// netgearswitch.GetModel (canonical key or alias).
-	Host  string
+	// Host is the switch's address, used with Model when Switch is empty.
+	Host string
+	// Model is the registry key or alias of the model at Host.
 	Model string
 
 	// Community is the SNMP read community (--community). Wins over the
@@ -54,36 +36,23 @@ type Params struct {
 	// Wins over the NGSW_WRITE_COMMUNITY env var and the inventory's
 	// snmp.write_community secret spec.
 	WriteCommunity string
-	// Backend pins every op of the built Switch to one protocol
-	// (--backend), one of "snmp", "nsdp", "http", "ssh", "telnet",
-	// "console" (case-sensitive, lowercase only -- matching the wire
-	// values model.Backend uses). Empty leaves the model's own
-	// highest-preference backend in force.
+	// Backend is the default backend of the Switch: "snmp", "nsdp", "http",
+	// "ssh", "telnet" or "console", in lower case. Empty means the model's own
+	// default.
 	Backend string
 	// NeedsSNMP says that the command uses SNMP whatever Backend says, as
 	// identify does, so an unknown read community is asked for.
 	NeedsSNMP bool
-	// NSDPInterface names the network interface a default-built NSDP
-	// client should bind to (--nsdp-interface). Wins over the inventory's
-	// nsdp.interface.
+	// NSDPInterface names the network interface for NSDP. It wins over the
+	// inventory's nsdp.interface.
 	NSDPInterface string
-	// HTTPPassword is the web-admin password (--http-password). Wins over
-	// the inventory's http.password secret spec, and -- mirroring
-	// resolve.py's shared-secret comment -- feeds BOTH the HTTP and NSDP
-	// v1 write-auth password cells: Plus-class models share one
-	// web-admin secret across both protocols. It is also the SSH and
-	// telnet login and enable password (netgearswitch.New's default).
+	// HTTPPassword is the web UI password, also used for NSDP writes. It wins
+	// over the inventory's http.password. It is not used for SSH or telnet.
 	HTTPPassword string
 }
 
-// PromptFunc requests one line of interactive input, given the label to
-// show the user (e.g. "SNMP read community: "). A nil PromptFunc (the
-// Resolve default) disables interactive prompting entirely: SNMP-community
-// resolution simply stops at the config tier and leaves the community
-// unresolved rather than blocking on stdin -- the right default for a
-// non-interactive caller (the MCP server, a piped CLI invocation, or any
-// test). See NewStdinPrompt for a real-TTY implementation the CLI can
-// inject.
+// PromptFunc shows label and returns one line of input. Without one nothing is
+// asked, which suits a caller that is not interactive.
 type PromptFunc func(label string) (string, error)
 
 // options holds Resolve's injectable dependencies (env lookup + the
@@ -94,27 +63,17 @@ type options struct {
 	prompt PromptFunc
 }
 
-// Option configures Resolve's injectable dependencies; see WithEnv and
-// WithPrompt.
+// Option configures one [Resolve] call.
 type Option func(*options)
 
-// WithEnv overrides the environment lookup Resolve uses for NGSW_COMMUNITY/
-// NGSW_WRITE_COMMUNITY and (on the inventory path) the env passed to the
-// inventory's own secret-spec resolvers (snmp.write_community,
-// http.password). Absent this option, Resolve uses os.LookupEnv (the
-// process's real environment) -- mirroring resolve.py's `env =
-// os.environ if env is None else env`. Primarily for tests, which can
-// inject a fake map-backed lookup instead of mutating the real process
-// environment.
+// WithEnv sets the function that looks up environment variables. The default is
+// os.LookupEnv.
 func WithEnv(env func(string) (string, bool)) Option {
 	return func(o *options) { o.env = env }
 }
 
-// WithPrompt supplies the interactive prompt Resolve falls back to for an
-// unresolved SNMP read community, ONLY on a model that actually has an
-// SNMP backend (see readCommunity). Absent this option, Resolve never
-// prompts -- matching resolve.py's `prompt: Callable[[str], str] | None =
-// None` default.
+// WithPrompt lets [Resolve] ask for an SNMP read community that was not given.
+// It asks only for models that have SNMP.
 func WithPrompt(p PromptFunc) Option {
 	return func(o *options) { o.prompt = p }
 }
@@ -129,21 +88,9 @@ func resolveOptions(opts []Option) options {
 	return o
 }
 
-// Resolve builds a *netgearswitch.Switch from p, mirroring resolve.py's
-// resolve_switch: an inventory lookup (p.Switch, requires p.Config) wins
-// when given; otherwise p.Host/p.Model build a switch directly (no
-// inventory, no protected-ports config, no --nsdp-interface/
-// --http-password fallback value). Neither path performs I/O beyond a
-// (possible) inventory-file read and a (possible) interactive prompt: no
-// secret is resolved and no network connection is made here -- every
-// resolver Resolve wires up is invoked lazily, at most once, by the
-// *netgearswitch.Switch itself on first actual use (see switch.go's
-// resolveOnce).
-//
-// The caller owns the returned Switch and MUST call its Close method when
-// done (mirroring Python's context-manager SyncSwitch.close(), exposed
-// here as an explicit method since Go has no `with` statement) --
-// typically via `defer sw.Close()` immediately after a successful Resolve.
+// Resolve returns the Switch that p describes. It may read the inventory file
+// and may prompt, but does not contact the switch and does not look up any
+// other secret; that happens on first use. The caller must close the result.
 func Resolve(p Params, opts ...Option) (*netgearswitch.Switch, error) {
 	o := resolveOptions(opts)
 

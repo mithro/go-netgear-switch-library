@@ -210,14 +210,10 @@ func (t *telnetServerConn) Write(p []byte) (int, error) {
 // reason: a shutdown race too narrow to hit by timing alone.
 var telnetAcceptTrackHook func()
 
-// TelnetFace is a real loopback Telnet server serving the FASTPATH shell
-// over a *State, mirroring SSHFace's shape (bind-on-Start/deterministic-
-// idempotent-Stop) with a hand-rolled accept loop standing in for
-// gliderlabs/ssh's *Server (there is no telnet-server framework dependency
-// in this repo, matching fastpath/telnet.go's own hand-rolled client
-// choice). Construct with NewTelnetFace; call Start to bind and begin
-// serving, Stop to tear down (idempotent; safe to call before Start or more
-// than once).
+// TelnetFace is a Telnet server giving a FASTPATH command line on a State. Each
+// connection has its own CliFace, so its own command mode, over the shared
+// State. It prompts with "User:" and "Password:", and a failed login closes the
+// connection.
 type TelnetFace struct {
 	state    *State
 	spec     *fastpath.CliModelSpec
@@ -231,19 +227,15 @@ type TelnetFace struct {
 	wg       sync.WaitGroup
 }
 
-// NewTelnetFace builds a TelnetFace serving state per spec, accepting only a
-// login whose username/password match username/password, bound to host
-// (typically "127.0.0.1") once Start is called. Each accepted connection
-// dispatches through its OWN fresh *CliFace (independent mode stack) over
-// the SAME state -- see SSHFace's matching doc comment; the two listeners
-// share this exact per-connection-isolation/shared-state contract.
+// NewTelnetFace returns a TelnetFace serving state on host, normally
+// "127.0.0.1", to a client that logs in with username and password. spec comes
+// from fastpath.CLISpec. Nothing listens until Start.
 func NewTelnetFace(state *State, spec *fastpath.CliModelSpec, username, password, host string) *TelnetFace {
 	return &TelnetFace{state: state, spec: spec, username: username, password: password, host: host}
 }
 
-// Start binds an ephemeral TCP port on f.host and begins accepting on a
-// background goroutine, returning the bound port. Calling Start twice
-// without an intervening Stop is an error.
+// Start begins listening on a free port and returns it. Calling it again
+// without a Stop is an error.
 func (f *TelnetFace) Start() (port int, err error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -399,13 +391,8 @@ func trimCRLF(s string) string {
 	return s
 }
 
-// Stop tears the server down deterministically (transport dossier §5's
-// leak-free contract): closes the listener (unblocking acceptLoop's Accept)
-// and force-closes every currently-tracked connection (unblocking any
-// in-flight per-connection Read in serveConn/cliListenerLoop) BEFORE
-// waiting, then f.wg.Wait() blocks until acceptLoop and every serveConn
-// goroutine have actually returned. Idempotent: a Stop before Start, or a
-// second Stop, is a no-op.
+// Stop closes the listener and every open connection and waits for them to end.
+// Clients need not be closed first. It does nothing if the face is not running.
 func (f *TelnetFace) Stop() error {
 	f.mu.Lock()
 	ln := f.listener

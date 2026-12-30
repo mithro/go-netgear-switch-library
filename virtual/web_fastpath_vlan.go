@@ -290,12 +290,10 @@ func fastpathVlanShownVlan(state *State, form map[string]string) int {
 	return ids[0]
 }
 
-// FastpathVlanRefusal is the err_msg this apply would be refused with, or
-// "" if allowed. Reproduces the M4300 firmware's precondition: a port whose
-// switchport mode is access or trunk cannot be given explicit VLAN
-// membership, and the web UI reports that as err_flag=1 + err_msg on an
-// otherwise-200 page rather than an HTTP error. Mirrors Python
-// web_fastpath_vlan.refusal.
+// FastpathVlanRefusal returns the message with which the switch would refuse
+// form, or "" if it would accept it. It refuses a form that changes the
+// membership of an M4300 port that is not in general mode; see
+// State.SwitchportMode. The firmware reports this on a page with status 200.
 func FastpathVlanRefusal(state *State, form map[string]string) string {
 	if form["submt"] != fastpathVlanApplyFlag || state.VlanMembershipPage == nil || !isSwitchportModel(state.mustModel()) {
 		return ""
@@ -334,8 +332,9 @@ func fastpathVlanFormCodes(form map[string]string) []string {
 	return out
 }
 
-// RenderFastpathVlanMembership renders the VLAN Membership page for the
-// VLAN form selected. Mirrors Python web_fastpath_vlan.render_membership.
+// RenderFastpathVlanMembership returns the VLAN membership page for the VLAN
+// chosen in form, or for the lowest VLAN if that one does not exist. errMsg is
+// a refusal to show, or "". state.VlanMembershipPage gives the layout.
 func RenderFastpathVlanMembership(state *State, spec *webui.HTTPModelSpec, form map[string]string, errMsg string) string {
 	page := state.VlanMembershipPage
 	vid := fastpathVlanShownVlan(state, form)
@@ -410,12 +409,12 @@ func RenderFastpathVlanMembership(state *State, spec *webui.HTTPModelSpec, form 
 		csrf + "</FORM></body></HTML>\n"
 }
 
-// ApplyFastpathVlanMembership applies a membership POST -- but ONLY when
-// submt is the apply flag. submt=0 is the VLAN <select>'s own re-render
-// POST and must not mutate anything. A port set Excluded loses its CURRENT
-// membership too; a port set tagged/untagged becomes a current member.
-// The browser posts every port, so a port with the code that the page showed is
-// one the caller left alone: it keeps its ConfiguredOnly, as over SNMP.
+// ApplyFastpathVlanMembership applies a VLAN membership form to state. It
+// changes nothing if FastpathVlanRefusal refuses the form, or if the form only
+// chooses another VLAN, which is any submt other than 16. The form names every
+// port. A port it gives another membership than the page showed is removed from
+// ConfiguredOnly, because its configured and current membership are then the
+// same; the other ports are left alone.
 func ApplyFastpathVlanMembership(state *State, form map[string]string) {
 	if form["submt"] != fastpathVlanApplyFlag || FastpathVlanRefusal(state, form) != "" {
 		return

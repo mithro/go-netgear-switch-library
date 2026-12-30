@@ -84,21 +84,20 @@ const (
 	defaultTelnetTimeout = 20 * time.Second
 )
 
-// TelnetConfig configures NewTelnetTransport, mirroring
-// TelnetCliTransport.__init__'s connection parameters (telnet.py, module
-// docstring + constructor): host/port/username/password for a FASTPATH
-// switch's telnet CLI.
+// TelnetConfig holds the parameters of [NewTelnetTransport]. Telnet sends
+// everything, the password included, in clear text.
 type TelnetConfig struct {
+	// Host is the switch's host name or IP address, without a port.
 	Host string
-	// Port defaults to 23 (telnet.py:38) when zero. Some models (gsm7228ps,
-	// dossier §2.2) listen on a non-standard port (60000) -- callers pass
-	// that explicitly, this file has no per-model knowledge.
-	Port     int
+	// Port is the TCP port. Zero means 23. Use [CliModelSpec.TelnetPort]:
+	// gsm7228ps listens on 60000.
+	Port int
+	// Username is the login name. There is no default.
 	Username string
+	// Password is the login password.
 	Password string
-	// Timeout bounds the TCP dial, the User:/Password: login reads, and
-	// every subsequent Transport.Read call, defaulting to 20s
-	// (telnet.py:25) when zero or negative.
+	// Timeout limits the TCP connection attempt, each read during login and
+	// each later read. Zero or negative means 20 seconds.
 	Timeout time.Duration
 }
 
@@ -376,13 +375,15 @@ func telnetLogin(t *telnetTransport, username, password string) error {
 	return nil
 }
 
-// NewTelnetTransport dials cfg.Host:cfg.Port and drives the User:/Password:
-// login handshake -- the Go equivalent of TelnetCliTransport.connect()
-// (telnet.py:57-79) up to (but not including) ShellDriver construction/
-// Setup, which is the caller's job (see the file-level doc comment). Any
-// failure at any step is wrapped in ErrCliTransport, mirroring
-// telnet.py:68-70's single `except Exception as exc: self.close(); raise
-// CliTransportError(f"telnet connect/login failed: {exc}")`.
+// NewTelnetTransport connects to a switch over telnet, waits for its "User:"
+// and "Password:" prompts and answers them. Pass the result to
+// [NewShellDriver]. All telnet options the switch proposes are refused.
+//
+// A host containing "@" gives an error wrapping [model.ErrConfig], and a user
+// name or password containing a control character one wrapping
+// [model.ErrCredential]. Other errors wrap [ErrCliTransport]. The call returns
+// once the password is sent, without waiting for the switch to accept it, so a
+// wrong password shows up as an error from [ShellDriver.Setup].
 func NewTelnetTransport(cfg TelnetConfig) (Transport, error) {
 	if err := model.CheckHost(cfg.Host); err != nil {
 		return nil, err

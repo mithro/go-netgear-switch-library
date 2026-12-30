@@ -109,34 +109,22 @@ func (w *Writer) physical(ctx context.Context) (map[int]bool, error) {
 	return physicalPorts(ifTypes)
 }
 
-// SetVlanMembership sets port's membership mode (untagged/tagged/excluded)
-// within vlanID and verifies BOTH written columns (egress member_ports AND
-// untagged_ports) read back correctly. Ported from Python's
-// SnmpWriter.set_vlan_membership -- see D-WR §2.10, the richest write op.
+// SetVlanMembership makes a port an untagged or tagged member of a VLAN, or
+// removes it. A protected port always needs force. If the VLAN does not exist
+// it returns an error wrapping [model.ErrSNMP] and writes nothing. The port's
+// PVID is not written; see [Writer.SetPVID].
 //
-// The guard fires UNCONDITIONALLY (any membership change is disruptive),
-// BEFORE the VLAN-existence check. A missing VLAN is a PRECONDITION
-// failure -- an error wrapping model.ErrSNMP, NOT a
-// *model.WriteVerificationError -- and issues ZERO SETs (D-WR §2.10 step
-// 2). The read-modify-write feeds MembershipBitmaps the device's OWN RAW
-// egress/untagged octets (a fresh rawBitmap walk of each column, NOT a
-// re-encode of the already-decoded `before` snapshot) so it preserves
-// their exact wire width -- that is what rawBitmap is for (D-REC Topic B,
-// reconciliation issue #3: a prior version of this method re-encoded
-// `before`'s decoded port lists at vlanEncodeWidth/VlanBitmapWidth,
-// silently narrowing the SET below the device's real fixed PortList width,
-// e.g. 79 bytes on a GSM7252PS -- a stricter Q-BRIDGE agent rejects that
-// outright). VlanBitmapWidth(w.model.PortCount) is still passed through as
-// a floor, mirroring Python's width_bytes=vlan_bitmap_width(self.model):
-// it only ever WIDENS, never narrows, so it can't undo the raw bitmap's
-// width. Falls back to re-encoding `before`'s decoded port list at
-// vlanEncodeWidth only if a column's raw walk reported no octets at all.
-// ONE SetMany call, two "x" (hex/octet-string) varbinds for the same vlan
-// (egress then untagged) -- the atomic-multi-varbind-SET case. Verification
-// checks, in order: (1) after == nil (VLAN vanished) is its own branch; (2)
-// egress (MemberPorts) matches the exact bitmap just written (re-decoded,
-// not re-derived from mode); (3) untagged_ports likewise -- catching a
-// device that silently drops just one of the two SETs.
+// On m4300-24x and m4300-16x the port's switchport mode and VLANs are written
+// instead of the VLAN's port lists. This can also change the port's untagged
+// VLAN, and some changes are refused with [model.ErrUnsupportedCapability]; see
+// [PlanSwitchportMembership]. The check afterwards covers every VLAN of the
+// port. These are up to three requests, so a failure can leave the change half
+// made.
+//
+// On other models the VLAN's two port bitmaps are read, changed for this port
+// only, and written back at the length the switch reported. The check
+// afterwards covers every physical port of that VLAN. On gsm7228ps the bitmaps
+// go in two requests; elsewhere one request sets both or neither.
 func (w *Writer) SetVlanMembership(ctx context.Context, vlanID, port int, mode model.VlanMode, force bool) error {
 	if err := checkVLANID(vlanID); err != nil {
 		return err
@@ -265,12 +253,8 @@ func (w *Writer) SetVlanMembership(ctx context.Context, vlanID, port int, mode m
 	return nil
 }
 
-// NoVLANCreateMsg is why an SNMP VLAN create is refused on a model whose
-// agent cannot do it, mirroring Python snmp_write._NO_VLAN_CREATE
-// (pin b26eb1f / commit f8a890f). Exported so
-// capabilities/support_snmp.go can reuse the SAME text this writer's own
-// refusal raises -- one definition, not a parallel guess (mirroring
-// Python's `from .snmp_write import _NO_VLAN_CREATE`).
+// NoVLANCreateMsg is the reason [Writer.CreateVlan] gives for refusing on a
+// model whose agent cannot create a VLAN.
 const NoVLANCreateMsg = "this model's SNMP agent cannot create a VLAN: every RowStatus mechanism " +
 	"(createAndGo, createAndGo+name in one PDU, createAndWait->name->active, the name column alone, " +
 	"and createAndGo carrying an egress PortList) is answered inconsistentValue -- measured on the " +
@@ -290,24 +274,13 @@ func requireSNMPVLANCreation(m *model.SwitchModel) error {
 	return nil
 }
 
-// CreateVlan creates vlanID with the given name and verifies it exists with
-// that name afterward. Ported from Python's SnmpWriter.create_vlan -- see
-// D-WR §2.11.
+// CreateVlan creates a VLAN with a name and no ports. There is no force
+// argument, because this disrupts nothing. The check afterwards covers the name
+// as well.
 //
-// requireSNMPVLANCreation is checked FIRST (pin b26eb1f / commit f8a890f):
-// a model whose agent cannot create a VLAN row at all (model.SwitchModel.
-// SNMPCanCreateVLAN == false, e.g. gs728tpp) is refused honestly before any
-// SET is attempted, rather than sending a createAndGo the device will
-// answer inconsistentValue to.
-//
-// CreateVlan NEVER guards on protected ports: creating an EMPTY VLAN adds
-// no port membership, so it is non-disruptive by construction -- there is
-// no `force` parameter (unlike DeleteVlan) since nothing here is ever
-// refused (other than the capability gate above). One SetMany PDU, two
-// varbinds: RowStatus createAndGo (int 4, type "i") + Name (type "s", plain
-// string -- NOT "x" like the VLAN membership bitmaps). Verify: VLAN exists
-// AND its name equals the requested name exactly, treating a nil Name the
-// same as empty string (mirrors Python's `after.name or ""`).
+// On gs728tpp it returns an error wrapping [model.ErrUnsupportedCapability] and
+// writes nothing; create the VLAN over HTTP there. It does not check whether
+// the VLAN already exists: the create request is sent anyway.
 func (w *Writer) CreateVlan(ctx context.Context, vlanID int, name string) error {
 	if err := requireSNMPVLANCreation(w.model); err != nil {
 		return err
@@ -344,21 +317,9 @@ func (w *Writer) CreateVlan(ctx context.Context, vlanID int, name string) error 
 	return nil
 }
 
-// DeleteVlan destroys vlanID and verifies it is gone afterward. Ported from
-// Python's SnmpWriter.delete_vlan -- see D-WR §2.12.
-//
-// Existence precondition mirrors SetVlanMembership's: `before == nil` is a
-// PRECONDITION failure (model.ErrSNMP-wrapped, NOT
-// *model.WriteVerificationError) with ZERO SETs issued. This is the ONLY
-// writer method whose protected-port guard is a SET-INTERSECTION check
-// (before.MemberPorts ∩ w.protectedPorts), not a single-port w.guard call --
-// destroying a VLAN strips membership from EVERY member port at once, so
-// ALL of them must be checked against the protected set, not just one. The
-// refusal message's sorted-clash-set wording is BYTE-IDENTICAL to the
-// facade-level duplicate of this same guard (D-WR §3.3) -- both copies
-// must stay in sync. Single-varbind SET: RowStatus destroy (int 6, type
-// "i"). Verify: after MUST be nil (VLAN gone); if it still exists, raises
-// *model.WriteVerificationError.
+// DeleteVlan deletes a VLAN and so removes every port from it. It needs force
+// if any member is a protected port. If the VLAN does not exist it returns an
+// error wrapping [model.ErrSNMP] and writes nothing.
 func (w *Writer) DeleteVlan(ctx context.Context, vlanID int, force bool) error {
 	if err := checkVLANID(vlanID); err != nil {
 		return err
@@ -406,9 +367,10 @@ func (w *Writer) DeleteVlan(ctx context.Context, vlanID int, force bool) error {
 	return nil
 }
 
-// MgmtIPWriteRefusal says why SetMgmtIP cannot work on m, or "" if it can.
-// unverified marks a model that merely lacks a capture. The capability table
-// and the writer share it so that they cannot drift apart.
+// MgmtIPWriteRefusal says why [Writer.SetMgmtIP] is not possible on m, or
+// returns "" if it is, which is so only for the M4300-24X. unverified is true
+// if the reason is only that no capture of the model shows what its agent
+// reports. Package capabilities reports the same text.
 func MgmtIPWriteRefusal(m *model.SwitchModel) (reason string, unverified bool) {
 	switch {
 	case !HasVendorOids(m):
@@ -426,26 +388,19 @@ func MgmtIPWriteRefusal(m *model.SwitchModel) (reason string, unverified bool) {
 	}
 }
 
-// SetMgmtIP sets the switch's own management IP (address/netmask/gateway)
-// and verifies all three fields read back correctly, naming whichever
-// diverged. Ported from Python's SnmpWriter.set_mgmt_ip -- see D-WR §2.13,
-// the highest strand-risk op in the whole write surface.
+// SetMgmtIP sets the switch's own address, netmask and gateway. It cannot turn
+// DHCP on or off. It works only on the M4300-24X. Other models do not report
+// all three values over SNMP, or are not known to, so the write could not be
+// checked.
 //
-// force-gated UNCONDITIONALLY, independent of w.protectedPorts: force=false
-// ALWAYS refuses (reusing model.ErrProtectedPort even though no specific
-// port is involved -- a deliberate, if slightly odd, type choice preserved
-// from the Python source), since a bad mgmt-IP write can strand the ENTIRE
-// switch, not just one port. This check runs BEFORE resolving vendor OIDs,
-// so a no-vendor-subtree model (e.g. gs728tpp) with force=false still gets
-// the force-gate message, not ErrUnsupportedCapability.
-// One SetMany, three "a" (IpAddress) varbinds against the UNVERIFIED vendor
-// mgmt-write OIDs. DHCP-mode switching is intentionally NOT offered here
-// (even its read OID is unverified). Verifies address, netmask, then
-// gateway independently, in that order, raising on the first field that
-// diverges.
+// The OIDs it writes are placeholders that have not been confirmed on a real
+// switch, and a wrong address can put the switch out of reach. Without force it
+// always returns an error wrapping [model.ErrProtectedPort]. With force, a
+// model that is not supported gives one wrapping
+// [model.ErrUnsupportedCapability], and nothing is sent.
 //
-// A model that cannot verify the write is refused before any I/O; see
-// MgmtIPWriteRefusal.
+// The check afterwards uses the same client. If the switch answers only on its
+// new address, that read fails although the write worked.
 func (w *Writer) SetMgmtIP(ctx context.Context, address, netmask, gateway string, force bool) error {
 	if !force {
 		return fmt.Errorf(

@@ -52,11 +52,9 @@ func RenderGS110EMXLogin(rand, errMsg string) string {
 // or never issued. It answers a logout with it too.
 func RenderGS110EMXSessionLost() string { return gs110emxSessionLost }
 
-// RenderGS110EMXRedirect renders the POST /redirect.html login response,
-// byte-identical to gs110emx_redirect.html but for the Gambit token.
-// token=="" (a rejected login) renders a Gambit field with an empty value,
-// which webui.ParseGambitToken reads back as falsy. Mirrors Python
-// web_gs110emx.render_redirect.
+// RenderGS110EMXRedirect returns the answer to a login, which carries the
+// session token in its Gambit field. An empty token means the login was
+// refused. It is byte-identical to a saved page but for the token.
 func RenderGS110EMXRedirect(token string) string {
 	return strings.ReplaceAll(gs110emxRedirect, "__GAMBIT__", token)
 }
@@ -71,12 +69,9 @@ func formatGS110EMXMac(raw [6]byte) string {
 	return strings.Join(parts, ":")
 }
 
-// RenderGS110EMXSysinfo renders GET /iss/specific/sysInfo.html?Gambit=<token>,
-// byte-identical to gs110emx_sysinfo.html but for the state-driven device
-// identity/mgmt-IP fields. dhcpSelect mirrors the captured page's
-// data-select-value attribute (0=static/Disable, 1=DHCP/Enable) -- see
-// webui.ParseSysInfo's read-side grounding of this convention. Mirrors
-// Python web_gs110emx.render_sysinfo.
+// RenderGS110EMXSysinfo returns the sysInfo.html page, byte-identical to a
+// saved page but for the identity and address. Its DHCP field is 0 for a static
+// address and 1 for DHCP.
 func RenderGS110EMXSysinfo(state *State, token string) string {
 	dhcpSelect := "0"
 	if state.Mgmt.Mode == "dhcp" {
@@ -101,24 +96,10 @@ func RenderGS110EMXSysinfo(state *State, token string) string {
 	return replacer.Replace(gs110emxSysinfo)
 }
 
-// ApplyGS110EMXSysinfo applies a sysInfo.html POST (GS110EMXSwitchInfoForm's
-// shape -- switch_name/dhcp_mode/IP_ADDRESS/SUBNET_MASK/GATEWAY_ADDRESS/
-// ACTION) and returns the freshly re-rendered page. Unlike
-// ApplyGS110EMXPortSettings' bare "SUCCESS" (that page's own JS is an AJAX
-// apply), this page's submitSwitchInfoForm() does a plain `form1.submit()`
-// -- an ordinary whole-form POST-back -- so re-rendering the page here is
-// the more faithful response shape for that mechanism, even though (like
-// ApplyGS110EMXPortSettings) no direct capture of THIS specific response
-// exists; both are consistent with this model's OWN two established
-// firmware conventions for its two apply forms.
-//
-// Applying EVERY field this form carries (not just switch_name) is
-// deliberate and load-bearing: webui.Writer.SetHostname's GS110EMX path
-// (the DANGEROUS read-modify-write) re-POSTs the CURRENT dhcp_mode/
-// IP_ADDRESS/SUBNET_MASK/GATEWAY_ADDRESS alongside the new name specifically
-// so this fake's own round trip can prove those fields survive unchanged --
-// a fake that silently ignored them would never catch a caller (or a future
-// regression in that writer) that stopped echoing them.
+// ApplyGS110EMXSysinfo applies a sysInfo.html form to state and returns the
+// page again. It applies every field in the form, so an address sent empty or
+// wrong replaces the old one. A field left out is unchanged. What the switch
+// answers to this form has not been captured.
 func ApplyGS110EMXSysinfo(state *State, token string, form map[string]string) string {
 	if name := form["switch_name"]; name != "" {
 		state.Hostname = name
@@ -162,10 +143,8 @@ func speedMbpsToGS110EMXText(mbps int) string {
 	return strconv.Itoa(mbps) + "M Full"
 }
 
-// RenderGS110EMXPortSettings renders GET port_settings.html -- port
-// link/speed/description from state, so the HTTP port-status read matches
-// the NSDP PORT_STATUS read on this switch. Mirrors Python
-// web_gs110emx.render_port_settings.
+// RenderGS110EMXPortSettings returns the port_settings.html page: link, speed
+// and description of each port.
 func RenderGS110EMXPortSettings(state *State, token string) string {
 	var rows strings.Builder
 	for _, port := range sortedIntKeys(state.Ports) {
@@ -211,14 +190,10 @@ func RenderGS110EMXPortSettings(state *State, token string) string {
 // "Disable" -> 3).
 const gs110emxCtrlModeDisable = "3"
 
-// ApplyGS110EMXPortSettings applies a port_settings.html POST; returns the
-// page's reply BODY. Mirrors Python web_gs110emx.apply_port_settings: the
-// real page answers an AJAX apply with a bare "SUCCESS" (its own JS checks
-// resText != "SUCCESS"), not a re-rendered page. PORT_NO is the
-// SEMICOLON-TERMINATED selected-port list its saveSelectedPorts() builds
-// ("3;"), and a body that sends a bare number selects nothing and applies
-// nothing -- reproduced here, because that is exactly the mistake that a
-// lenient mock would have hidden (it was caught on real hardware instead).
+// ApplyGS110EMXPortSettings applies a port_settings.html form and returns the
+// body "SUCCESS" in place of a page. PORT_NO is a list with a semicolon after
+// every port, such as "3;". A bare number selects no port and changes nothing,
+// as on the switch.
 func ApplyGS110EMXPortSettings(state *State, form map[string]string) string {
 	if form["ACTION"] != "apply" {
 		return "SUCCESS"
@@ -295,10 +270,8 @@ func ApplyGS110EMXPvid(state *State, token string, form map[string]string) strin
 	return RenderGS110EMXPvid(state, token, "")
 }
 
-// RenderGS110EMXCf8021q renders GET Cf8021q.html -- the VLAN list (with
-// member ports) from state. The reader only scrapes the VID column
-// (webui.ParseGS110EMXVlanIDs); the member list is rendered for fidelity.
-// Mirrors Python web_gs110emx.render_cf8021q.
+// RenderGS110EMXCf8021q returns the Cf8021q.html page: the VLANs and their
+// member ports.
 func RenderGS110EMXCf8021q(state *State, token string) string {
 	var rows strings.Builder
 	for _, vid := range sortedIntKeys(state.Vlans) {
@@ -424,16 +397,9 @@ func HandleGS110EMXVlanMembership(state *State, token string, form map[string]st
 	return RenderGS110EMXVlanMembership(state, token, vid, "")
 }
 
-// RenderGS110EMXInterfaceStats renders GET
-// /iss/specific/interface_stats.html?Gambit=<token> -- byte-identical to
-// gs110emx_interface_stats.html but for the per-port counters. The real
-// device NEVER closes a <tr class="portID"> with </tr> (rows run on until
-// the next <tr> or the table close); this reproduces that exact
-// malformed-but-real shape row-for-row, which is why
-// webui.ParseInterfaceStats (not gs305ep's ParsePortStats) is needed to read
-// it back. Missing counters (nil) render as 0, matching the real device's
-// own zeroed idle-port rows. Mirrors Python
-// web_gs110emx.render_interface_stats.
+// RenderGS110EMXInterfaceStats returns the interface_stats.html page. A nil
+// counter shows as 0. Like the switch, it never closes the port rows, so
+// webui.ParseInterfaceStats is needed to read it.
 func RenderGS110EMXInterfaceStats(state *State, token string) string {
 	var rows strings.Builder
 	for _, port := range sortedIntKeys(state.Ports) {

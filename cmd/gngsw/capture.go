@@ -7,6 +7,7 @@
 // (the production wiring below only supplies one when --snapshot-only is
 // NOT given -- see defaultRawWalk's own doc comment for why that path
 // itself stays untested here).
+
 package main
 
 import (
