@@ -2078,7 +2078,7 @@ func (w *Writer) AddSyslogCollector(_ context.Context, _ string, _, _ int, _ boo
 	case w.model.Key == "m4300-24x":
 		reason = `this web UI refuses to add a syslog collector (measured: HTTP 200 and "Failed to Set 'Host Address'"); its page can remove one, and the command line can add one`
 	case isM4300Dialect(w.spec):
-		reason = "the web UI of an M4300-24X refused to add a syslog collector, and nobody has tried it on this model; the command line can add one"
+		reason = "the web UI of an M4300-24X refused to add a syslog collector, and we know of nobody who tried it on this model; the command line can add one"
 	default:
 		reason = "this library knows no web page that adds a syslog collector"
 	}
