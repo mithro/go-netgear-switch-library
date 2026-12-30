@@ -120,23 +120,30 @@ func exposureWarning(addr net.Addr, writes bool) string {
 
 func run(ctx context.Context, opts options, env EnvFunc, stderr io.Writer) error {
 	if opts.transport == transportStdio {
-		return BuildServer(env).Run(ctx, &mcp.StdioTransport{})
+		return serveStdio(ctx, &mcp.StdioTransport{}, newWriteTracker(), env, stderr)
 	}
 	var lc net.ListenConfig
 	ln, err := lc.Listen(ctx, "tcp", net.JoinHostPort(opts.host, strconv.Itoa(opts.port)))
 	if err != nil {
 		return err
 	}
-	return serveOn(ctx, ln, env, stderr)
+	return serveOn(ctx, ln, newWriteTracker(), env, stderr)
+}
+
+// serveStdio serves the one client of transport.
+func serveStdio(ctx context.Context, transport mcp.Transport, writes *writeTracker, env EnvFunc, stderr io.Writer) error {
+	server := writes.trackedServer(env)
+	return writes.serve(ctx, stderr, func(ctx context.Context) error { return server.Run(ctx, transport) })
 }
 
 // serveOn announces ln, warns if other machines can reach it, and serves.
-func serveOn(ctx context.Context, ln net.Listener, env EnvFunc, stderr io.Writer) error {
+func serveOn(ctx context.Context, ln net.Listener, writes *writeTracker, env EnvFunc, stderr io.Writer) error {
 	_, _ = fmt.Fprintf(stderr, "gngsw-mcp: serving on http://%s%s\n", ln.Addr(), httpPath)
 	if warning := exposureWarning(ln.Addr(), writesEnabled(env)); warning != "" {
 		_, _ = fmt.Fprintf(stderr, "gngsw-mcp: %s\n", warning)
 	}
-	return serveHTTP(ctx, BuildServer(env), ln, sessionIdle)
+	server := writes.trackedServer(env)
+	return writes.serve(ctx, stderr, func(ctx context.Context) error { return serveHTTP(ctx, server, ln, sessionIdle) })
 }
 
 // main runs the server over stdio by default, or over streamable HTTP for a
@@ -151,6 +158,7 @@ func main() {
 		os.Exit(2)
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	context.AfterFunc(ctx, stop) // a second signal kills at once
 	err = run(ctx, opts, os.LookupEnv, os.Stderr)
 	stop()
 	if err != nil && !errors.Is(err, context.Canceled) {

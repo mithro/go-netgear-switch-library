@@ -260,6 +260,7 @@ Each is a bug Python main still has; the file and line are at `2b56b7d`.
    read is repeated once on a new session. A write is never repeated; its error
    says the outcome is unknown. Python keeps the dead session for good
    (`sync_api.py:111` _LazyCliSession), and its close() leaves it open.
+   A call that Close cuts short fails and opens no other session.
 4. **A failed certificate copy does not leave HTTPS off**
    (`fastpath/cert_scp.go`): Go turns it back on, reads `show ip http` to check,
    and otherwise returns an `HTTPSOffError`. Python stops with HTTPS off
@@ -287,3 +288,9 @@ Each is a bug Python main still has; the file and line are at `2b56b7d`.
    picks a backend per field and that `remove_syslog_collector` is command-line
    only (`mcp/server.py:471`, `:343`, `:599`). None of that is what either
    library does.
+10. **An interrupted write is cleaned up** (`cmd/gngsw/write.go` interruptible,
+    `cmd/gngsw-mcp/shutdown.go`): the first Ctrl-C or SIGTERM cancels the write
+    and lets the library put things back, and the second kills. The MCP server
+    lets a write finish for 5 s, then cancels it and waits up to 75 s. Python
+    installs no handler for either command (`cli/main.py:1112`,
+    `mcp/server.py:1022`), so a signal can leave a PoE port off.

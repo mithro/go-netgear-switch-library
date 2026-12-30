@@ -9,10 +9,14 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io"
 	"os"
+	"os/signal"
 	"strconv"
 	"strings"
+	"syscall"
 
 	netgearswitch "github.com/mithro/go-netgear-switch-library"
 	"github.com/mithro/go-netgear-switch-library/cmd/internal/fmtx"
@@ -78,7 +82,9 @@ func (cc *cmdContext) runWriteWithSwitch(sw *netgearswitch.Switch, wf *writeFlag
 		Host:        sw.Host(),
 		Description: description,
 		Warning:     warning,
-		Action:      func() error { return action(context.Background(), sw) },
+		Action: func() error {
+			return interruptible(cc.app.Stderr, func(ctx context.Context) error { return action(ctx, sw) })
+		},
 	})
 	cc.code = code
 	if err != nil {
@@ -88,6 +94,30 @@ func (cc *cmdContext) runWriteWithSwitch(sw *netgearswitch.Switch, wf *writeFlag
 		_, _ = fmt.Fprintf(cc.app.Stderr, "error: %s\n", err) // see cmdContext.fail's own doc comment on discarding this write's error.
 	}
 	return nil
+}
+
+// interruptible runs write with a context that the first Ctrl-C or SIGTERM
+// cancels, so that the library can clean up, for instance turn a port's PoE
+// back on. The second signal kills the process, as it would without this.
+func interruptible(stderr io.Writer, write func(context.Context) error) error {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	signals := make(chan os.Signal, 1)
+	signal.Notify(signals, os.Interrupt, syscall.SIGTERM)
+	defer signal.Stop(signals)
+	go func() {
+		select {
+		case <-signals:
+			signal.Stop(signals)
+			_, _ = fmt.Fprintln(stderr, "interrupted: finishing safely, which may take a minute; interrupt again to stop at once")
+			cancel()
+		case <-ctx.Done():
+		}
+	}()
+	if err := write(ctx); err != nil || ctx.Err() == nil {
+		return err
+	}
+	return errors.New("interrupted, but the change had already been made")
 }
 
 // parseIntArg parses a positional argument as a decimal integer, mirroring

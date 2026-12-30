@@ -29,6 +29,11 @@ import (
 // server.py's `sw = resolver(...); chosen = _as_backend(backend); return
 // _write(name, lambda: sw.method(..., backend=chosen))` shape exactly.
 func runWrite(ctx context.Context, env EnvFunc, sel selectorFields, backendStr, opName string, action func(ctx context.Context, sw *netgearswitch.Switch, backend *model.Backend) error) (*mcp.CallToolResult, any, error) {
+	ctx, end, err := beginWrite(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer end()
 	sw, err := resolveSwitch(env, sel)
 	if err != nil {
 		return nil, nil, err
@@ -46,6 +51,11 @@ func runWrite(ctx context.Context, env EnvFunc, sel selectorFields, backendStr, 
 // runWriteNoBackend is runWrite's twin for upload_certificate/
 // upload_certificate_scp, which never parse or forward a backend at all.
 func runWriteNoBackend(ctx context.Context, env EnvFunc, sel selectorFields, opName string, action func(ctx context.Context, sw *netgearswitch.Switch) error) (*mcp.CallToolResult, any, error) {
+	ctx, end, err := beginWrite(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer end()
 	sw, err := resolveSwitch(env, sel)
 	if err != nil {
 		return nil, nil, err
