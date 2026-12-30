@@ -1559,6 +1559,7 @@ func TestDeployCertificateSCPSaysWhetherItWasSaved(t *testing.T) {
 	}{
 		{ErrCliCommandRejected, not, unknown},
 		{ErrNotSent, not, unknown},
+		{fmt.Errorf("%w: %w", errCancelledFirst, context.Canceled), not, unknown},
 		{ErrCliTransport, unknown, not},
 		{context.DeadlineExceeded, unknown, not},
 	} {

@@ -369,12 +369,14 @@ func (r *Reader) services(ctx context.Context) (serviceStates, error) {
 	if err != nil {
 		return serviceStates{}, err
 	}
-	return serviceStates{list, map[model.Service][]entry{
+	states := serviceStates{list, map[model.Service][]entry{
 		model.ServiceHTTP:   readEntries(model.ServiceHTTP, httpText),
 		model.ServiceHTTPS:  readEntries(model.ServiceHTTPS, httpText),
 		model.ServiceTelnet: readEntries(model.ServiceTelnet, telnetText),
 		model.ServiceSSH:    readEntries(model.ServiceSSH, sshText),
-	}}, nil
+	}}
+	states.letIn(model.Service(CarriedBy(r.session)))
+	return states, nil
 }
 
 // GetHostname returns the switch's host name from "show hosts", which agrees

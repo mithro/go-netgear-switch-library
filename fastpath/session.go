@@ -179,7 +179,8 @@ func notSent(err error) bool {
 type Session interface {
 	// Run sends one command and returns its output without the echoed command
 	// line and the trailing prompt. A command the switch rejects is not an
-	// error here: the message is returned as output.
+	// error here: the message is returned as output. An error can quote the end of
+	// what the switch sent, so a secret in command or in the answer may be in it.
 	Run(ctx context.Context, command string) (string, error)
 
 	// RunSCPCopy sends a "copy scp://..." command and answers the prompts that
