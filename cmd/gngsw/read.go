@@ -107,7 +107,7 @@ func newSupportCmd(cc *cmdContext) *cobra.Command {
 // isTerminal reports whether w is a character device, as a terminal is, and not a
 // file or a pipe.
 func isTerminal(w io.Writer) bool {
-	f, ok := w.(*os.File)
+	f, ok := w.(interface{ Stat() (os.FileInfo, error) }) // an *os.File
 	if !ok {
 		return false
 	}

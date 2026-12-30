@@ -76,8 +76,8 @@ that is how many a read returns.
 
 `gngsw support MODEL` shows what this library does with a model over each backend, and
 why not where it refuses. A "yes" does not mean that it was tried on a real switch, and
-no write is known to have been: see [Status](#status). `go doc ./capabilities` has a
-table of all models.
+no write is known to have been by this library: see [Status](#status).
+`go doc ./capabilities` has a table of all models.
 
 ## Status
 

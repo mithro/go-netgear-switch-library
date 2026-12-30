@@ -27,6 +27,32 @@ func TestIsTerminal(t *testing.T) {
 	}
 }
 
+// terminal is a writer that looks like a terminal and keeps what it gets.
+type terminal struct{ strings.Builder }
+
+func (*terminal) Stat() (os.FileInfo, error) { return os.Stat(os.DevNull) }
+
+// The notes are wrapped on a terminal, and one line each in a pipe.
+func TestSupportWrapsOnATerminal(t *testing.T) {
+	longest := func(out string) int {
+		most := 0
+		for line := range strings.Lines(out) {
+			if strings.HasPrefix(line, "[") || strings.HasPrefix(line, " ") {
+				most = max(most, len(strings.TrimRight(line, "\n")))
+			}
+		}
+		return most
+	}
+	var term terminal
+	code := Run([]string{"support", "gs305ep"}, &App{Stdout: &term, Stderr: &term})
+	if n := longest(term.String()); code != 0 || n == 0 || n > 80 {
+		t.Errorf("on a terminal: exit %d, longest line of the notes %d", code, n)
+	}
+	if _, out, _ := runCLI([]string{"support", "gs305ep"}, "", nil); longest(out) <= 80 {
+		t.Errorf("in a pipe the longest line of the notes is %d", longest(out))
+	}
+}
+
 func TestSupportCommand(t *testing.T) {
 	code, out, errOut := runCLI([]string{"support", "gs305ep"}, "", nil)
 	if code != 0 || !strings.HasPrefix(out, "operation  ") || !strings.Contains(out, "use the HTTP backend for PoE") {

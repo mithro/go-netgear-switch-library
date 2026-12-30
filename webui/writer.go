@@ -1999,9 +1999,16 @@ func (w *Writer) syslogPage(ctx context.Context) (XuiListPage, error) {
 // form for it, but an m4300-24x (10.1.5.13, 2026-08-05) refused the request
 // with "Failed to Set 'Host Address'" and added nothing.
 func (w *Writer) AddSyslogCollector(_ context.Context, _ string, _, _ int, _ bool) error {
-	return fmt.Errorf(
-		"model %q: this web UI refuses a collector add (measured: HTTP 200 + \"Failed to Set 'Host Address'\"); the page's delete works, and the CLI backend adds: %w",
-		w.model.Key, model.ErrUnsupportedCapability)
+	var reason string
+	switch {
+	case w.model.Key == "m4300-24x":
+		reason = `this web UI refuses to add a syslog collector (measured: HTTP 200 and "Failed to Set 'Host Address'"); its page can remove one, and the command line can add one`
+	case isM4300Dialect(w.spec):
+		reason = "the web UI of an M4300-24X refused to add a syslog collector, and nobody has tried it on this model; the command line can add one"
+	default:
+		reason = "this library knows no web page that adds a syslog collector"
+	}
+	return fmt.Errorf("model %q: %s: %w", w.model.Key, reason, model.ErrUnsupportedCapability)
 }
 
 // RemoveSyslogCollector removes the remote logging collector whose address is
