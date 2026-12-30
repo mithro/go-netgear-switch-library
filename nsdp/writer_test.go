@@ -322,6 +322,9 @@ func TestWriter_ProtectedPortBlocksPvidWithoutForce(t *testing.T) {
 	if !errors.Is(err, model.ErrProtectedPort) {
 		t.Fatalf("SetPVID error = %v, want to wrap model.ErrProtectedPort", err)
 	}
+	if !strings.Contains(err.Error(), "force=true") {
+		t.Errorf("SetPVID error = %v, want it to name force=true", err)
+	}
 	if len(client.writes) != 0 {
 		t.Errorf("writes = %v, want none sent", client.writes)
 	}

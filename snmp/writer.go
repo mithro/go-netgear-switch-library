@@ -92,12 +92,12 @@ func NewWriter(c WriteClient, m *model.SwitchModel, opts ...WriterOption) (*Writ
 
 // guard is the single protected-port gate every disruptive op calls: it
 // refuses port when port is protected and force is false, mirroring
-// Python's SnmpWriter._guard. The message text ("force=True") is preserved
+// Python's SnmpWriter._guard. The message text ("force=true") is worded
 // verbatim from the Python source even though Go's parameter is a plain
 // bool, not a keyword argument -- see D-WR §2.4's pinned exact strings.
 func (w *Writer) guard(port int, force bool) error {
 	if w.protectedPorts[port] && !force {
-		return fmt.Errorf("port %d is protected; pass force=True to override: %w", port, model.ErrProtectedPort)
+		return fmt.Errorf("port %d is protected; pass force=true to override: %w", port, model.ErrProtectedPort)
 	}
 	return nil
 }

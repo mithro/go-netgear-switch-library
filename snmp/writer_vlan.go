@@ -380,7 +380,7 @@ func (w *Writer) DeleteVlan(ctx context.Context, vlanID int, force bool) error {
 		if len(clash) > 0 {
 			sort.Ints(clash)
 			return fmt.Errorf(
-				"VLAN %d includes protected port(s) %s; pass force=True to delete it anyway: %w",
+				"VLAN %d includes protected port(s) %s; pass force=true to delete it anyway: %w",
 				vlanID, formatIntList(clash), model.ErrProtectedPort,
 			)
 		}
@@ -449,7 +449,7 @@ func MgmtIPWriteRefusal(m *model.SwitchModel) (reason string, unverified bool) {
 func (w *Writer) SetMgmtIP(ctx context.Context, address, netmask, gateway string, force bool) error {
 	if !force {
 		return fmt.Errorf(
-			"set_mgmt_ip can strand the switch and uses UNVERIFIED OIDs; pass force=True to proceed: %w",
+			"set_mgmt_ip can strand the switch and uses UNVERIFIED OIDs; pass force=true to proceed: %w",
 			model.ErrProtectedPort,
 		)
 	}
