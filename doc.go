@@ -84,10 +84,13 @@
 //   - SSH and telnet: the web UI password, to read as well, or [WithCLIPassword]
 //     if theirs is different. [WithCLIUsername] if the login is not "admin".
 //
-// Neither web UI certificates nor SSH host keys are checked. To compare them with
-// what you expect, read them with [Switch.GetHTTPSCertificate] and
+// Web UI certificates and SSH host keys are not checked unless you say which ones to
+// expect, with [WithHTTPSCertificate], for the M4300-16X, and [WithSSHHostKey]. Any
+// other then gives an error wrapping [ErrIdentityMismatch] before a user name or
+// password is sent. Read the present ones with [Switch.GetHTTPSCertificate] and
 // [Switch.GetSSHHostKey]; neither logs in. SNMPv2c, NSDP, HTTP and telnet are not
-// encrypted. Use this library on a management network you trust.
+// encrypted, and nothing can be pinned there. Use this library on a management network
+// you trust.
 //
 // For a serial console, open a session with package fastpath, pass it to
 // [WithCLIClient], and name [BackendSSH], or [BackendTelnet] on the S3300.
@@ -181,6 +184,7 @@
 //	snmp.community = "public"
 //	snmp.write_community = "${SWITCH_WRITE_COMMUNITY}"
 //	http.password = "!pass show switches/rack1"
+//	ssh.host_key_sha256 = "SHA256:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU"
 //
 //	[switches.desk]
 //	model = "gs110emx"
@@ -193,6 +197,15 @@
 // [ResolveSecret] has the rules. They are looked up on first use. A file with
 // either written out literally must be readable by its owner only.
 // snmp.community is always taken as written.
+//
+// ssh.host_key_sha256 is the host key to expect, see [WithSSHHostKey], and
+// https.certificate_sha256 the certificate, see [WithHTTPSCertificate]. Each is one
+// fingerprint or a list. One that can never be checked, such as a certificate for a
+// model whose web UI is not used over HTTPS, is an error when the file is loaded, and so
+// is any other key in the tables ssh and https, and anything elsewhere in the file that
+// looks like a pin by its name or value, or is a table called ssh or https. Write the
+// two lines as above, before any header such as [switches.rack1.http]: a dotted key
+// after that would belong to the http table.
 //
 // The web UI password is also used for NSDP writes, SSH and telnet. If SSH and
 // telnet have their own, pass [WithCLIPassword] to [FromConfig].
@@ -210,6 +223,8 @@
 //		// refused; set Write.Force to do it anyway
 //	case errors.Is(err, netgearswitch.ErrCredential):
 //		// a community or password is missing
+//	case errors.Is(err, netgearswitch.ErrIdentityMismatch):
+//		// not the pinned host key or certificate; do not just try again
 //	case errors.As(err, &mismatch):
 //		// sent, but reads back differently
 //	}

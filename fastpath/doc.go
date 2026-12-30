@@ -72,10 +72,11 @@
 //
 // # SSH algorithms and host keys
 //
-// Host keys are not checked. [NewSSHTransport] accepts whatever key the server
-// presents, with no known_hosts lookup, no trust on first use and no way to
-// supply a callback. It then sends the password, so a machine in the middle can
-// capture it. Telnet sends the password in clear text. Use either only on a
+// Unless [SSHConfig].HostKeySHA256 names the host keys to expect, [NewSSHTransport]
+// accepts whatever key the server presents, and then sends the password, so a machine in
+// the middle can capture it. With it, another key gives an error wrapping
+// [model.ErrIdentityMismatch] before the login. There is no known_hosts lookup and no
+// trust on first use. Telnet sends the password in clear text. Use either only on a
 // management network you trust. The root package's Switch.GetSSHHostKey shows the
 // key without logging in.
 //

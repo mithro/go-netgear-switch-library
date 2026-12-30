@@ -25,11 +25,13 @@ package virtual
 
 import (
 	"context"
+	"crypto"
 	"crypto/tls"
 	"errors"
 	"fmt"
 	"net"
 	"sync"
+	"sync/atomic"
 
 	"github.com/mithro/go-netgear-switch-library/fastpath"
 	"github.com/mithro/go-netgear-switch-library/model"
@@ -88,6 +90,7 @@ type VirtualSwitch struct { //nolint:revive // name is mandated by D-VIRT §5/Ta
 	requestedHTTPPort int
 	httpsVersions     *tlsRange // from WithTLSVersions
 	httpsCertificate  *tls.Certificate
+	sshHostKey        crypto.Signer
 
 	mu         sync.Mutex
 	snmpFace   *SnmpFace
@@ -155,6 +158,33 @@ func WithTLSVersions(oldest, newest uint16) Option {
 func WithHTTPSCertificate(certificate tls.Certificate) Option {
 	return func(v *VirtualSwitch) { v.httpsCertificate = &certificate }
 }
+
+// WithSSHHostKey sets the host key of the SSH server. Without it, each Start makes a
+// new RSA key with 2048 bits.
+func WithSSHHostKey(key crypto.Signer) Option {
+	return func(v *VirtualSwitch) { v.sshHostKey = key }
+}
+
+// Received counts what clients have sent to the SSH, telnet and web servers of a
+// VirtualSwitch, right or wrong. A test can show with it that a client which does not
+// trust the switch sends it nothing.
+type Received struct {
+	// UserNames counts user names over SSH and telnet. SSH sends it with every attempt.
+	UserNames int
+	// Passwords counts passwords over SSH and telnet.
+	Passwords int
+	// WebRequests counts requests to the web UI, over HTTP or HTTPS.
+	WebRequests int
+}
+
+// Received returns the counts since NewVirtualSwitch.
+func (v *VirtualSwitch) Received() Received {
+	r := &v.State.received
+	return Received{int(r.userNames.Load()), int(r.passwords.Load()), int(r.webRequests.Load())}
+}
+
+// received is Received while it is being counted.
+type received struct{ userNames, passwords, webRequests atomic.Int64 }
 
 // NewVirtualSwitch returns a switch of the given model with its seed data from
 // BuildState. It opens no sockets; call Start for that. The error wraps
@@ -276,6 +306,7 @@ func (v *VirtualSwitch) Start() error {
 			return fail(err)
 		}
 		face := NewSSHFace(v.State, spec, v.cliUsername, v.cliPassword, v.Host)
+		face.hostKey = v.sshHostKey
 		port, err := face.Start()
 		if err != nil {
 			return fail(err)
