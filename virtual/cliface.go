@@ -763,16 +763,31 @@ func (f *CliFace) run(command string) string {
 
 // Run executes one command and returns its output. A command the switch would
 // reject returns text and a nil error. The error is non-nil only when ctx is
-// already done; ctx is not consulted after the command starts.
+// already done; ctx is not consulted after the command starts. As with a real
+// session, a byte that is not ASCII is read as Latin-1.
 //
 // Run holds the State lock while it works, so the caller must not hold it.
 func (f *CliFace) Run(ctx context.Context, command string) (string, error) {
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
+	return latin1(f.answer(command)), nil
+}
+
+// answer is what the switch sends, byte by byte.
+func (f *CliFace) answer(command string) string {
 	f.state.LockState()
 	defer f.state.UnlockState()
-	return f.run(command), nil
+	return f.run(command)
+}
+
+// latin1 reads bytes as the library's client does (fastpath.ShellDriver).
+func latin1(bytes string) string {
+	out := make([]rune, len(bytes))
+	for i := range len(bytes) {
+		out[i] = rune(bytes[i])
+	}
+	return string(out)
 }
 
 // RunSCPCopy records a `copy <source> <dest>` command in State.ScpCertDeploy

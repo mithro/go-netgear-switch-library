@@ -825,3 +825,33 @@ func TestShellDriverRunWriteMemoryRejectedIsAnError(t *testing.T) {
 		t.Errorf("RunWriteMemory() = %v, want ErrCliCommandRejected with the switch's words", err)
 	}
 }
+
+// A switch may echo the password it was sent, and it must not reach the error,
+// however the echo reads.
+func TestSCPErrorHidesAPasswordThatIsNotASCII(t *testing.T) {
+	const password = "gehé1m"
+	s := &scriptedReads{reads: []any{"Remote Password:", password + "\r\nno such host\r\n(SW) #"}}
+	_, err := NewShellDriver(s, ShellDriverConfig{}).RunSCPCopy(context.Background(), "copy scp://u@h/f nvram:x", password)
+	if !errors.Is(err, ErrCliCommandRejected) || !strings.Contains(err.Error(), `"***\nno such host`) {
+		t.Errorf("err = %v, want the password hidden", err)
+	}
+}
+
+func TestAnswersAreReadAsLatin1(t *testing.T) {
+	ctx := context.Background()
+	const raw, want = "save? (y/n)\r\nB\xfcro \xc3\xbc\r\n", "Büro Ã¼"
+	for name, call := range map[string]func(*ShellDriver) (string, error){
+		"Run":            func(d *ShellDriver) (string, error) { return d.Run(ctx, "show x") },
+		"RunWriteMemory": func(d *ShellDriver) (string, error) { return d.RunWriteMemory(ctx, "write memory", true) },
+		"RunSCPCopy":     func(d *ShellDriver) (string, error) { return d.RunSCPCopy(ctx, "copy scp://u@h/f nvram:x", "pw") },
+	} {
+		reads := []any{raw + "12 bytes transferred\r\n(SW) #"}
+		if name == "RunSCPCopy" { // the question is answered, then forgotten
+			reads = []any{"(y/n)", strings.TrimPrefix(raw, "save? (y/n)") + "12 bytes transferred\r\n(SW) #"}
+		}
+		got, err := call(NewShellDriver(&scriptedReads{reads: reads}, ShellDriverConfig{}))
+		if err != nil || !strings.Contains(got, want) {
+			t.Errorf("%s = %q, %v, want %q in it", name, got, err, want)
+		}
+	}
+}

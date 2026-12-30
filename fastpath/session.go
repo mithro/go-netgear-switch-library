@@ -211,7 +211,8 @@ type ShellDriverConfig struct {
 
 // ShellDriver turns the byte stream of a [Transport] into a [Session]: it sends
 // a command, reads until the FASTPATH prompt returns, and strips the echo and
-// the prompt. Create it with [NewShellDriver] and call [ShellDriver.Setup] once
+// the prompt. It reads what the switch sends as Latin-1, so its text is always
+// valid UTF-8. Create it with [NewShellDriver] and call [ShellDriver.Setup] once
 // before anything else. It has no locking; use it from one goroutine at a time.
 type ShellDriver struct {
 	transport Transport
@@ -272,6 +273,19 @@ func (d *ShellDriver) begin(ctx context.Context, command string) error {
 	return nil
 }
 
+// decodeLatin1 makes one character of each byte, as Python does. No capture shows
+// a switch sending anything but ASCII, so the encoding is ASSUMED. Bytes that are
+// also valid UTF-8 are no exception: guessing would give two names that differ on
+// the switch the same text, and would move the columns of a table, which the
+// switch lines up by bytes. So "ü" that somebody stored as UTF-8 reads as "Ã¼".
+func decodeLatin1(data []byte) string {
+	out := make([]rune, len(data))
+	for i, b := range data {
+		out[i] = rune(b)
+	}
+	return string(out)
+}
+
 // readUntil mirrors Python `_read_until` (session.py:106-119): accumulates
 // Read chunks (up to recvChunkSize bytes at a time, up to maxReads
 // iterations) until promptRE matches the whole buffer, or -- if
@@ -284,7 +298,7 @@ func (d *ShellDriver) readUntil(allowPassword bool) (string, error) {
 	for i := 0; i < maxReads; i++ {
 		n, err := d.transport.Read(chunk)
 		if n > 0 {
-			buf.Write(chunk[:n])
+			buf.WriteString(decodeLatin1(chunk[:n]))
 		}
 		text := buf.String()
 		if promptRE.MatchString(text) {
@@ -401,8 +415,9 @@ func (d *ShellDriver) RunSCPCopy(ctx context.Context, command, scpPassword strin
 	for i := 0; i < maxReads; i++ {
 		n, err := d.transport.Read(chunk)
 		if n > 0 {
-			transcript.Write(chunk[:n])
-			buf.Write(chunk[:n])
+			received := decodeLatin1(chunk[:n])
+			transcript.WriteString(received)
+			buf.WriteString(received)
 		}
 		text := buf.String()
 		// After a failure keep reading, so that the prompt which follows is
@@ -438,7 +453,7 @@ func (d *ShellDriver) RunSCPCopy(ctx context.Context, command, scpPassword strin
 			if failed || !succeeded {
 				said := HideSCPPassword(cleanOutput(text, command))
 				if scpPassword != "" {
-					said = strings.ReplaceAll(said, scpPassword, "***")
+					said = strings.ReplaceAll(said, decodeLatin1([]byte(scpPassword)), "***") // as an echo reads
 				}
 				return "", fmt.Errorf("%w: %q: the switch did not report a completed copy; it said %q", ErrCliCommandRejected, HideSCPPassword(command), said)
 			}
@@ -482,8 +497,9 @@ func (d *ShellDriver) RunWriteMemory(ctx context.Context, command string, prestu
 	for i := 0; i < maxReads; i++ {
 		n, err := d.transport.Read(chunk)
 		if n > 0 {
-			transcript.Write(chunk[:n])
-			buf.Write(chunk[:n])
+			received := decodeLatin1(chunk[:n])
+			transcript.WriteString(received)
+			buf.WriteString(received)
 		}
 		text := buf.String()
 		if !prestuff && scpConfirmRE.MatchString(text) {

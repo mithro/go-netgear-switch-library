@@ -127,8 +127,8 @@ type rulerSpan struct {
 // after a column's own dashes belongs to the cell on the left. Using each
 // dash-run's own end as the boundary instead (the naive reading) would
 // corrupt any cell whose header text overhangs past its own ruler's dashes.
-// The last column's end is -1 (runs to end-of-line). Byte-indexed: FASTPATH
-// output is ASCII, so byte slicing matches Python's character slicing here.
+// The last column's end is -1 (runs to end-of-line). The ruler is ASCII, so its
+// byte offsets are also the character offsets that sliceCell needs.
 func rulerSpans(ruler string) []rulerSpan {
 	var starts []int
 	n := len(ruler)
@@ -165,8 +165,12 @@ func rulerSpans(ruler string) []rulerSpan {
 // only happen when the row is shorter than span.start) is handled by
 // returning "" instead of slicing -- reproducing Python's exact behavior,
 // never a panic.
+//
+// The offsets count characters, not bytes: the session makes one character of
+// each byte the switch sent, and one that is not ASCII is two bytes in Go.
 func sliceCell(row string, span rulerSpan) string {
-	n := len(row)
+	chars := []rune(row)
+	n := len(chars)
 	start := span.start
 	if start > n {
 		start = n
@@ -178,7 +182,7 @@ func sliceCell(row string, span rulerSpan) string {
 	if start > end {
 		return ""
 	}
-	return strings.TrimSpace(row[start:end])
+	return strings.TrimSpace(string(chars[start:end]))
 }
 
 // sliceRow slices row by spans (ruler columns), mirroring Python

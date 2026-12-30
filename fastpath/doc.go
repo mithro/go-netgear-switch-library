@@ -130,6 +130,11 @@
 // switch. The MAC address, LLDP and syslog collector tables may be missing when
 // they are empty, so there only a known error message is an error.
 //
+// Each byte that a switch sends is read as one Latin-1 character, so every name is
+// valid text. No capture shows a byte that is not ASCII, so the encoding is
+// assumed. A name that somebody stored as UTF-8 reads wrong: "ü" becomes "Ã¼".
+// Writes refuse such names, see below.
+//
 // # Writing
 //
 // An accepted configuration command prints nothing, so any output is treated as

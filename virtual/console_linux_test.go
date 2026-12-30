@@ -140,3 +140,12 @@ func TestConsoleLogin(t *testing.T) {
 		})
 	}
 }
+
+func TestNamesThatAreNotASCIIOverAConsole(t *testing.T) {
+	checkTextThatIsNotASCII(t, "m4300-24x", func(t *testing.T, st *State, m *model.SwitchModel) fastpath.Session {
+		t.Helper()
+		path, _ := startConsole(t, NewConsoleFace(st, fastpath.CLISpecs[m.Key], "admin", "s3cret"))
+		tr, err := fastpath.NewSerialTransport(fastpath.SerialConfig{Device: path, Username: "admin", Password: "s3cret", Timeout: 20 * time.Second})
+		return shellOver(t, tr, err)
+	})
+}

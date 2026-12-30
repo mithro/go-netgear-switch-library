@@ -117,7 +117,7 @@ func cliServe(ctx context.Context, w io.Writer, in *cliInput, face *CliFace, mod
 			}
 			continue
 		}
-		run := face.Run
+		run := func(_ context.Context, command string) (string, error) { return face.answer(command), nil }
 		if cliDialogue(face, command) {
 			run = func(ctx context.Context, command string) (string, error) {
 				return cliConverse(ctx, write, in, face, command)
