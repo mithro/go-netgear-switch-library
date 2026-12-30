@@ -22,6 +22,7 @@
 package fastpath
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -311,7 +312,13 @@ func formatIntList(ports []int) string {
 // doesn't match (comparing `after.Name` via derefOrEmpty against name, so a
 // nil Name reads as empty string for comparison purposes, exactly mirroring
 // Python's `after.name or ""`).
+//
+// name goes out as a bare word (`vlan name` takes no spaces), so checkWord
+// decides what it may contain.
 func (w *Writer) CreateVLAN(ctx context.Context, vlan int, name string) error {
+	if err := checkWord("VLAN name", name); err != nil {
+		return err
+	}
 	before, err := w.vlan(ctx, vlan)
 	if err != nil {
 		return err
@@ -568,8 +575,17 @@ func strPtrEqual(a, b *string) bool {
 // Cosmetic, so no `switchport mode general` preamble is needed (unlike the
 // VLAN commands, whose effect depends on the port's mode) and it is not
 // force-gated beyond the protected-port guard.
+//
+// The text goes inside single quotes, and no way to escape one has been
+// measured, so a description with one is refused.
 func (w *Writer) SetPortDescription(ctx context.Context, port int, description string, force bool) error {
 	if err := w.guard(port, force); err != nil {
+		return err
+	}
+	if strings.Contains(description, "'") {
+		return errCliCommand("description %q contains a single quote, which would end the text early; nothing was sent", description)
+	}
+	if err := checkText("description", description); err != nil {
 		return err
 	}
 	before, err := w.described(ctx, port)
@@ -1041,6 +1057,9 @@ func (w *Writer) SetHostname(ctx context.Context, name string, _ bool) error {
 		// hardware here, so it is not offered rather than guessed at.
 		return errors.New("hostname must not be empty; clearing a switch's host name is `no hostname` on FASTPATH, which this library does not implement because it has not been verified on a device")
 	}
+	if err := checkWord("hostname", name); err != nil {
+		return err
+	}
 	before, err := w.reader.GetHostname(ctx)
 	if err != nil {
 		return err
@@ -1123,6 +1142,9 @@ func (w *Writer) SetSyslogEnabled(ctx context.Context, enabled bool, _ bool) err
 // accepted-but-unused, purely so this method's signature matches every
 // other writer.
 func (w *Writer) AddSyslogCollector(ctx context.Context, host string, port, severity int, _ bool) error {
+	if err := checkWord("syslog collector", host); err != nil {
+		return err
+	}
 	before, err := w.reader.GetSyslog(ctx)
 	if err != nil {
 		return err
@@ -1241,6 +1263,9 @@ func (w *Writer) RemoveSyslogCollector(ctx context.Context, host string, _ bool)
 func (w *Writer) SetMgmtIP(ctx context.Context, address, netmask, gateway string, force bool) error {
 	if !force {
 		return fmt.Errorf("set_mgmt_ip can strand the switch (and drops the CLI session it is issued over); pass force=True to proceed: %w", model.ErrProtectedPort)
+	}
+	if err := cmp.Or(checkIPv4("address", address), checkIPv4("netmask", netmask), checkIPv4("gateway", gateway)); err != nil {
+		return err
 	}
 	execCmds, configCmds := w.spec.MgmtIP(address, netmask, gateway)
 	before, err := w.reader.GetMgmtIP(ctx)

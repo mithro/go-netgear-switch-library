@@ -239,10 +239,14 @@ func (d *ShellDriver) write(text string) error {
 	return nil
 }
 
-// begin is called before each command. It refuses to send one on a session
-// whose previous command never finished.
-func (d *ShellDriver) begin(ctx context.Context) error {
+// begin is called before each command. It refuses one that is not a single
+// line of plain text (see input.go), and any command on a session whose
+// previous command never finished.
+func (d *ShellDriver) begin(ctx context.Context, command string) error {
 	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if err := checkText("command", command); err != nil {
 		return err
 	}
 	if d.waiting {
@@ -308,6 +312,9 @@ func (d *ShellDriver) Setup(ctx context.Context) error {
 	}
 	if passwordRE.MatchString(out) {
 		// enable asked for a password; reuse the login password by default.
+		if err := checkLogin("enable password", d.cfg.EnablePassword); err != nil {
+			return err
+		}
 		if err := d.writeLine(d.cfg.EnablePassword); err != nil {
 			return err
 		}
@@ -325,7 +332,7 @@ func (d *ShellDriver) Setup(ctx context.Context) error {
 // Run implements Session, mirroring Python `ShellDriver.run`
 // (session.py:136-139).
 func (d *ShellDriver) Run(ctx context.Context, command string) (string, error) {
-	if err := d.begin(ctx); err != nil {
+	if err := d.begin(ctx, command); err != nil {
 		return "", err
 	}
 	if err := d.writeLine(command); err != nil {
@@ -348,7 +355,16 @@ func (d *ShellDriver) Run(ctx context.Context, command string) (string, error) {
 // Unlike Python, a prompt with no success marker before it is a failure: the
 // switch answers a command it rejects with just an error and the prompt.
 func (d *ShellDriver) RunSCPCopy(ctx context.Context, command, scpPassword string) (string, error) {
-	if err := d.begin(ctx); err != nil {
+	if err := checkLogin("SCP password", scpPassword); err != nil {
+		return "", err
+	}
+	// The echo of the command is searched for prompts too.
+	for _, prompt := range []*regexp.Regexp{scpTOFURE, scpPasswordRE, scpConfirmRE, scpSuccessRE, scpFailureRE} {
+		if found := prompt.FindString(command); found != "" {
+			return "", errCliCommand("%q contains %q, which would be taken for the switch's own words; nothing was sent", command, found)
+		}
+	}
+	if err := d.begin(ctx, command); err != nil {
 		return "", err
 	}
 	if err := d.writeLine(command); err != nil {
@@ -423,7 +439,7 @@ func (d *ShellDriver) RunSCPCopy(ctx context.Context, command, scpPassword strin
 // never treats a mid-transcript success phrase as itself sufficient;
 // running out of stream without a prompt is always an error.
 func (d *ShellDriver) RunWriteMemory(ctx context.Context, command string, prestuff bool) (string, error) {
-	if err := d.begin(ctx); err != nil {
+	if err := d.begin(ctx, command); err != nil {
 		return "", err
 	}
 	if prestuff {

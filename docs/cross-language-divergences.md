@@ -266,3 +266,9 @@ Each is a bug Python main still has; the file and line are at `2b56b7d`.
    (`cli_write.py:131`). A copy also needs the switch's success message, and a
    rejected `write memory` is an error; Python accepts a bare prompt for both
    (`transport/cli/session.py:192`, `:200`).
+5. **Text that could carry a second command is refused** (`fastpath/input.go`):
+   control characters, `?`, anything outside printable ASCII, text that looks
+   like a prompt, quotes, and spaces where one word is expected. Passwords may
+   not contain a control character. Python formats the text straight into the
+   command (`cli_write.py:294`, `:389`, `:751`, `:797`, `:894`, `:107`), so a
+   line break in a VLAN name runs whatever follows it.

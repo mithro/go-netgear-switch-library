@@ -25,6 +25,7 @@
 package fastpath
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -103,6 +104,13 @@ func DeployCertificateSCP(
 ) error {
 	profile, err := ScpProfile(m)
 	if err != nil {
+		return err
+	}
+	// All of these end up in one word of the copy command.
+	if err := cmp.Or(checkWord("SCP source", scpSource), checkWord("SCP directory", remoteDir), checkWord("file name", base)); err != nil {
+		return err
+	}
+	if err := checkLogin("SCP password", scpPassword); err != nil {
 		return err
 	}
 	wasOn, _, err := httpsEnabled(ctx, session, m)
