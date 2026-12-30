@@ -59,7 +59,8 @@ type Params struct {
 	SSHHostKeySHA256, HTTPSCertificateSHA256 []string
 }
 
-// String hides the communities and the password from fmt.
+// String hides the communities and the password from fmt, which does not call it for a value in an
+// unexported field of another struct.
 func (p Params) String() string { return fmt.Sprintf("%+v", p.shown()) }
 
 // GoString hides the communities and the password from fmt.

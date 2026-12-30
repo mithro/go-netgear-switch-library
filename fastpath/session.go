@@ -707,7 +707,8 @@ func inMode(ctx context.Context, sess Session, enter, body []string, exitCmd str
 	return runChanges(ctx, sess, body)
 }
 
-// String hides the password from fmt.
+// String hides the password from fmt, which does not call it for a value in an
+// unexported field of another struct.
 func (c ShellDriverConfig) String() string { return fmt.Sprintf("%+v", c.shown()) }
 
 // GoString hides the password from fmt.

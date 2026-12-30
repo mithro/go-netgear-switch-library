@@ -394,3 +394,16 @@ func TestHTTPClientHidesThePassword(t *testing.T) {
 		}
 	}
 }
+
+// A damaged key beside the certificate cannot be taken out, so nothing is sent.
+func TestUploadCertificateWithADamagedKeyBesideIt(t *testing.T) {
+	key := rsaKeyPEM(t)
+	damaged := certPEMFixture + "\n" + strings.Replace(key, "-----BEGIN", "-----BEGN", 1)
+	form, xml := newCertSpySession(s3300UploadSuccess), newXMLCertSpySession(goAheadUploadOK)
+	for modelKey, sess := range map[string]webui.Session{"gsm7228ps": form, "gs728tpp": xml} {
+		err := mustNewWriter(t, sess, modelKey).UploadCertificate(context.Background(), damaged, key, true)
+		if !errors.Is(err, model.ErrConfig) || len(form.calls)+len(xml.calls) != 0 {
+			t.Errorf("%s: %v, want ErrConfig and nothing sent", modelKey, err)
+		}
+	}
+}

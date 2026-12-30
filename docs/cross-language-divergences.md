@@ -797,7 +797,9 @@ Python uploads whatever it is given and takes the switch's word for the result. 
   Nothing overrides these checks, force neither. It warns if the certificate does not
   name the switch;
 - sends the certificate and the key once each if a file holds both, where Python sends
-  the files as they are;
+  the files as they are. So certificates that are only in the key's file are not sent;
+  Go warns about them. If a damaged private key is left in the certificate's file, Go
+  refuses, where Python sends it as part of the certificate;
 - refuses to install a certificate by SCP that is not a pinned one, where one is pinned;
 - looks at what the switch presents also if the reply to the upload was lost or not
   recognised, and adds that to the error;
