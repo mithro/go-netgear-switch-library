@@ -163,6 +163,13 @@ func TestParseM4300MacsSkipsNonPhysicalInterfaces(t *testing.T) {
 	if len(nonPhysical) == 0 {
 		t.Fatal("fixture should contain lag/vlan/service entries")
 	}
+	servicePort := false
+	for _, r := range rows {
+		servicePort = servicePort || strings.TrimSpace(r["SwitchingmacAddrGroup_Intf"]) == "0/15/1"
+	}
+	if !servicePort {
+		t.Fatal("fixture should contain the 0/15/1 service port")
+	}
 	macs, err := webui.ParseM4300Macs(trimmed)
 	if err != nil {
 		t.Fatalf("ParseM4300Macs() error = %v", err)
@@ -176,7 +183,7 @@ func TestParseM4300MacsSkipsNonPhysicalInterfaces(t *testing.T) {
 
 func isPhysicalUnitSlotPort(intf string) bool {
 	parts := strings.Split(strings.TrimSpace(intf), "/")
-	if len(parts) != 3 {
+	if len(parts) != 3 || parts[1] != "0" { // slot 15 is the service port
 		return false
 	}
 	for _, p := range parts {

@@ -420,10 +420,14 @@ func sortedUniquePorts(ports []int) []int {
 // NO I/O and resolves NO secret -- an injected client is stashed as-is, and
 // a write-community/HTTP-password resolver option only stores the closure;
 // it is invoked (at most once) on first actual use, never here. m must be
-// non-nil; every other field is optional and defaults to "not configured".
+// non-nil, and host must not contain an "@" (see model.CheckHost); every other
+// field is optional and defaults to "not configured".
 func New(m *model.SwitchModel, host string, opts ...SwitchOption) (*Switch, error) {
 	if m == nil {
 		return nil, fmt.Errorf("netgearswitch.New: model must not be nil: %w", model.ErrConfig)
+	}
+	if err := model.CheckHost(host); err != nil {
+		return nil, err
 	}
 
 	sw := &Switch{
@@ -628,7 +632,8 @@ func resolveReadOptions(opts []ReadOption) readOptions {
 }
 
 // GetPorts reads per-port administrative/operational status, speed, name and
-// description via the resolved backend (see readOptions above).
+// description via the resolved backend (see readOptions above). A stack of
+// M4300s is not supported: port numbers repeat, see model.PortStatus.
 func (s *Switch) GetPorts(ctx context.Context, opts ...ReadOption) ([]model.PortStatus, error) {
 	o := resolveReadOptions(opts)
 	var out []model.PortStatus

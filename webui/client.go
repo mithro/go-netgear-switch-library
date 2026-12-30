@@ -52,6 +52,7 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/http/cookiejar"
+	"net/netip"
 	"net/textproto"
 	"net/url"
 	"regexp"
@@ -85,6 +86,7 @@ type ClientOption func(*clientConfig)
 type clientConfig struct {
 	verifyTLS bool
 	transport http.RoundTripper
+	now       func() time.Time
 }
 
 // WithVerifyTLS enables TLS certificate verification (default off, matching
@@ -105,6 +107,30 @@ func WithTransport(rt http.RoundTripper) ClientOption {
 	return func(c *clientConfig) { c.transport = rt }
 }
 
+// WithLoginClock replaces the clock that times loginPause, for tests.
+func WithLoginClock(now func() time.Time) ClientOption {
+	return func(c *clientConfig) { c.now = now }
+}
+
+// maxUselessLogins is how many logins in a row may fail to give a working
+// session before the client stops logging in for loginPause. It is below the
+// about five sessions that fill a GS110EMX. Requests made with withoutLoginLimit
+// are counted, but never stopped.
+const maxUselessLogins = 3
+
+type noLoginLimitKey struct{}
+
+// withoutLoginLimit exempts the requests made with the returned context from
+// maxUselessLogins. It is for restoreGoAheadPoE: a port left without power is
+// worse than a few more sessions, and the restore has bounds of its own.
+func withoutLoginLimit(ctx context.Context) context.Context {
+	return context.WithValue(ctx, noLoginLimitKey{}, true)
+}
+
+// loginPause is how long a client that has stopped logging in waits before it
+// tries one more login. It is a choice, not a measured session lifetime.
+const loginPause = time.Minute
+
 // HTTPClient is the net/http-backed Session (types.go) for one switch's web
 // UI, mirroring Python HttpClient/AsyncHttpClient (dossier §6). One
 // instance owns one login session (one cookie jar, one Gambit token slot,
@@ -114,6 +140,7 @@ type HTTPClient struct {
 	spec     *HTTPModelSpec
 	password string
 	baseURL  string // "<scheme>://<host>", no trailing slash
+	hostErr  error  // the host cannot be used; every call reports it
 
 	// refererHeader/originHeader are "" unless spec.NeedsReferer -- computed
 	// once at construction and sent on EVERY request (dossier §6.6): Go's
@@ -132,10 +159,14 @@ type HTTPClient struct {
 	loginGate chan struct{}
 	// closeTimeout bounds Close, waiting included.
 	closeTimeout time.Duration
+	now          func() time.Time
 
 	mu          sync.Mutex
-	generation  int // counts logins; see sessionLost
+	generation  int // counts logins; see requestDone
 	loggedIn    bool
+	fresh       bool      // logged in for a request that has not been answered yet
+	useless     int       // logins in a row that did not help; see requestDone
+	pausedAt    time.Time // when useless last grew
 	closed      bool
 	token       string // Gambit session token (LoginSchemeGambit only)
 	sessionPath string // GoAhead per-session URL path (LoginSchemeXMLAPI only)
@@ -149,9 +180,10 @@ var _ Session = (*HTTPClient)(nil)
 // m4300-16x per spec.WebPort before calling this -- this constructor takes
 // host as-is, exactly like Python's constructor takes its host argument).
 // password is the plaintext switch password; spec selects the login
-// scheme/dialect/paths (see HTTPSpec).
+// scheme/dialect/paths (see HTTPSpec). A host no URL can be made from is
+// reported by Login and by every other call.
 func NewHTTPClient(host, password string, spec *HTTPModelSpec, opts ...ClientOption) *HTTPClient {
-	cfg := clientConfig{verifyTLS: false}
+	cfg := clientConfig{verifyTLS: false, now: time.Now}
 	for _, opt := range opts {
 		opt(&cfg)
 	}
@@ -186,16 +218,38 @@ func NewHTTPClient(host, password string, spec *HTTPModelSpec, opts ...ClientOpt
 		spec:          spec,
 		password:      password,
 		baseURL:       scheme + "://" + host,
+		hostErr:       checkWebHost(host),
 		refererHeader: referer,
 		originHeader:  origin,
 		loginGate:     make(chan struct{}, 1),
 		closeTimeout:  httpClientTimeout,
+		now:           cfg.now,
 		client: &http.Client{
 			Timeout:   httpClientTimeout,
 			Transport: transport,
 			Jar:       jar,
 		},
 	}
+}
+
+// checkWebHost refuses a host that is not a name or address with an optional
+// port, an IPv6 address being in brackets.
+func checkWebHost(host string) error {
+	if err := model.CheckHost(host); err != nil {
+		return err
+	}
+	u, err := url.Parse("http://" + host)
+	ok := err == nil && host != "" && u.Host != "" &&
+		u.Path == "" && u.RawQuery == "" && u.Fragment == "" && !strings.ContainsAny(host, "?#") &&
+		u.Hostname() != "" && !strings.HasSuffix(host, ":")
+	if ok && strings.Contains(u.Hostname(), ":") {
+		_, err := netip.ParseAddr(u.Hostname())
+		ok = err == nil && strings.HasPrefix(u.Host, "[")
+	}
+	if ok {
+		return nil
+	}
+	return fmt.Errorf("%q is not a web-UI host: want a name or address, with :port if needed and an IPv6 address in brackets: %w", host, model.ErrConfig)
 }
 
 // Logout ends this session on the switch, freeing the slot it holds. It does
@@ -255,7 +309,12 @@ func (c *HTTPClient) lockLogin(ctx context.Context) (release func(), err error) 
 	}
 }
 
-func (c *HTTPClient) refuseClosed() error {
+// refuseUnusable is the error of every call on a closed client, or on one whose
+// host is no good.
+func (c *HTTPClient) refuseUnusable() error {
+	if c.hostErr != nil {
+		return c.hostErr
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.closed {
@@ -278,6 +337,7 @@ func (c *HTTPClient) setLoggedIn(token, sessionPath string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.loggedIn = true
+	c.fresh = false
 	c.generation++
 	c.token = token
 	c.sessionPath = sessionPath
@@ -295,15 +355,76 @@ func (c *HTTPClient) sessionGeneration() int {
 	return c.generation
 }
 
-// sessionLost records that the switch no longer holds the session numbered
-// generation, so that the next call logs in again. A late reply about an old
+// requestEnd is what the end of a request says about its session.
+type requestEnd int
+
+const (
+	sessionUnknown requestEnd = iota // no reply, or one that does not tell
+	sessionWorks
+	sessionLost
+)
+
+func endOf(lost bool, status int) requestEnd {
+	switch {
+	case lost:
+		return sessionLost
+	case status == http.StatusOK:
+		return sessionWorks
+	}
+	return sessionUnknown
+}
+
+// requestDone records how a request in the session numbered generation ended.
+// After sessionLost the next call logs in again. A late reply about an old
 // session does not discard a newer one. (Python keeps using the dead session.)
-func (c *HTTPClient) sessionLost(generation int) {
+//
+// If the session was opened just for this request, that login was useless. Most
+// models have no known logout, so each one may leave another session on the
+// switch. After maxUselessLogins in a row the client stops logging in for
+// loginPause, and the error returned says so. It then tries one login per
+// loginPause. A request that works, or a call of Login, ends this.
+func (c *HTTPClient) requestDone(ctx context.Context, generation int, end requestEnd) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.generation == generation {
-		c.loggedIn = false
+	if c.generation != generation {
+		return nil
 	}
+	fresh := c.fresh
+	c.fresh = false
+	switch end {
+	case sessionWorks:
+		c.useless = 0
+		return nil
+	case sessionUnknown:
+		return nil
+	}
+	c.loggedIn = false
+	if !fresh {
+		return nil
+	}
+	c.useless++
+	c.pausedAt = c.now()
+	return c.uselessLoginLocked(ctx)
+}
+
+// uselessLoginLocked is the error of a client that has stopped logging in. It is
+// nil for a ctx from withoutLoginLimit.
+func (c *HTTPClient) uselessLoginLocked(ctx context.Context) error {
+	if ctx.Value(noLoginLimitKey{}) != nil {
+		return nil
+	}
+	left := loginPause - c.now().Sub(c.pausedAt)
+	if c.useless < maxUselessLogins || left <= 0 {
+		return nil
+	}
+	return errHTTPAuth("%s: the switch accepted the last %d logins, but answered the first request after each as if nobody had logged in; so as not to use up the switch's sessions, this client has stopped logging in for another %s (wait that long and try again; a new Switch would try at once)",
+		c.spec.ModelKey, c.useless, max(left.Round(time.Second), time.Second))
+}
+
+func (c *HTTPClient) uselessLogin(ctx context.Context) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.uselessLoginLocked(ctx)
 }
 
 func (c *HTTPClient) getToken() string {
@@ -334,11 +455,14 @@ func (c *HTTPClient) Login(ctx context.Context) error {
 	if err := c.logoutLocked(ctx); err != nil {
 		return err
 	}
+	c.mu.Lock()
+	c.useless = 0
+	c.mu.Unlock()
 	return c.loginLocked(ctx)
 }
 
 func (c *HTTPClient) loginLocked(ctx context.Context) error {
-	if err := c.refuseClosed(); err != nil {
+	if err := c.refuseUnusable(); err != nil {
 		return err
 	}
 	if c.spec.Scheme == LoginSchemeXMLAPI {
@@ -350,7 +474,7 @@ func (c *HTTPClient) loginLocked(ctx context.Context) error {
 // ensureLoggedIn mirrors every Session method's own "if not self._logged_in:
 // self.login()" guard (source lines 366-367 etc.).
 func (c *HTTPClient) ensureLoggedIn(ctx context.Context) error {
-	if err := c.refuseClosed(); err != nil {
+	if err := c.refuseUnusable(); err != nil {
 		return err
 	}
 	if c.isLoggedIn() {
@@ -364,7 +488,16 @@ func (c *HTTPClient) ensureLoggedIn(ctx context.Context) error {
 	if c.isLoggedIn() { // another goroutine got there first
 		return nil
 	}
-	return c.loginLocked(ctx)
+	if err := c.uselessLogin(ctx); err != nil {
+		return err
+	}
+	if err := c.loginLocked(ctx); err != nil {
+		return err
+	}
+	c.mu.Lock()
+	c.fresh = true
+	c.mu.Unlock()
+	return nil
 }
 
 // loginStandard is the shared MERGE_HASH_CGI/GAMBIT/CHEETAH_FORM/CHEETAH_V1
@@ -687,7 +820,6 @@ func (c *HTTPClient) GetPage(ctx context.Context, path string) (string, error) {
 	if err := c.ensureLoggedIn(ctx); err != nil {
 		return "", err
 	}
-	generation := c.sessionGeneration()
 	text, err := c.getPageOnce(ctx, path)
 	if err != nil {
 		return "", err
@@ -695,7 +827,6 @@ func (c *HTTPClient) GetPage(ctx context.Context, path string) (string, error) {
 	if !xmlAPISessionLost(c.spec, text) {
 		return text, nil
 	}
-	c.sessionLost(generation)
 	if err := c.ensureLoggedIn(ctx); err != nil {
 		return "", err
 	}
@@ -717,13 +848,18 @@ func (c *HTTPClient) getPageOnce(ctx context.Context, path string) (string, erro
 	generation := c.sessionGeneration()
 	status, text, err := c.getWithRetry(ctx, c.sessionURL(path), path)
 	if err != nil {
+		_ = c.requestDone(ctx, generation, sessionUnknown)
 		return "", err
 	}
-	if isGambitBounce(text) {
-		c.sessionLost(generation)
+	lost := isLoginPage(c.spec, text)
+	if err := c.requestDone(ctx, generation, endOf(lost || isGambitBounce(text) || xmlAPISessionLost(c.spec, text), status)); err != nil {
+		return "", fmt.Errorf("GET %s: %w", path, err)
 	}
 	if err := validateResponse(status, text, fmt.Sprintf("GET %s", path), path); err != nil {
 		return "", err
+	}
+	if lost {
+		return "", errHTTPAuth("GET %s: the switch answered with its login page; the session is gone", path)
 	}
 	return text, nil
 }
@@ -740,16 +876,21 @@ func (c *HTTPClient) PostForm(ctx context.Context, path string, data map[string]
 	body := mergeTokenField(c.spec, c.getToken(), data)
 	status, text, err := c.postOnce(ctx, path, strings.NewReader(encodeForm(body)), "application/x-www-form-urlencoded")
 	if err != nil {
+		_ = c.requestDone(ctx, generation, sessionUnknown)
 		return "", err
 	}
+	bounced, login := isGambitBounce(text), isLoginPage(c.spec, text)
+	stopped := c.requestDone(ctx, generation, endOf(bounced || login, status))
 	if err := validateResponse(status, text, fmt.Sprintf("POST %s", path), ""); err != nil {
 		return "", err
 	}
-	if isGambitBounce(text) {
+	if bounced {
 		// The switch does not act for a session it does not hold. Report it and
 		// do not send it again: the caller decides whether to repeat a write.
-		c.sessionLost(generation)
-		return "", &postBouncedError{path: path}
+		return "", &postBouncedError{path: path, stopped: stopped}
+	}
+	if login {
+		return "", errPostLoginPage(path, stopped)
 	}
 	return text, nil
 }
@@ -767,6 +908,7 @@ func (c *HTTPClient) PostMultipart(ctx context.Context, path string, data map[st
 	if err := c.ensureLoggedIn(ctx); err != nil {
 		return "", err
 	}
+	generation := c.sessionGeneration()
 	body := mergeTokenField(c.spec, c.getToken(), data)
 
 	var buf bytes.Buffer
@@ -802,10 +944,16 @@ func (c *HTTPClient) PostMultipart(ctx context.Context, path string, data map[st
 
 	status, text, err := c.postOnce(ctx, path, &buf, mw.FormDataContentType())
 	if err != nil {
+		_ = c.requestDone(ctx, generation, sessionUnknown)
 		return "", err
 	}
+	login := isLoginPage(c.spec, text)
+	stopped := c.requestDone(ctx, generation, endOf(login, status))
 	if err := validateResponse(status, text, fmt.Sprintf("POST %s", path), ""); err != nil {
 		return "", err
+	}
+	if login {
+		return "", errPostLoginPage(path, stopped)
 	}
 	return text, nil
 }
@@ -825,8 +973,14 @@ func (c *HTTPClient) PostXML(ctx context.Context, path string, body string) (str
 	if err := c.ensureLoggedIn(ctx); err != nil {
 		return "", err
 	}
+	generation := c.sessionGeneration()
 	reqPath := c.readURL(path)
 	status, text, err := c.postOnce(ctx, reqPath, strings.NewReader(body), "application/xml; charset=utf-8")
+	end := sessionUnknown // a lost session is left for the next read to find
+	if err == nil && !xmlAPISessionLost(c.spec, text) {
+		end = endOf(false, status)
+	}
+	_ = c.requestDone(ctx, generation, end)
 	if err != nil {
 		return "", err
 	}
@@ -1070,6 +1224,44 @@ func isGambitBounce(text string) bool {
 	return len(text) <= gambitBounceMax && strings.Contains(text, `<body onLoad="RedirectToLoginPage()">`)
 }
 
+// isLoginPage reports whether text is spec's login page, which a switch may send
+// with HTTP 200 to a request whose session has died. It is told by the fields the
+// login itself needs: the password field, or the Plus login's rand. The captures
+// are gsm7252ps_login.html and gs110emx_login.html, and no other captured page
+// has either field.
+//
+// Not measured: the M4300 and Plus login pages (gs305ep_login.html is synthetic),
+// and what any switch but the GS110EMX and GS728TPP sends for a dead session.
+func isLoginPage(spec *HTTPModelSpec, text string) bool {
+	if spec.Scheme == LoginSchemeXMLAPI {
+		return false // xmlAPISessionLost
+	}
+	for _, m := range inputTagRE.FindAllString(text, -1) {
+		for _, name := range inputNameRE.FindAllStringSubmatch(m, -1) {
+			if name[1] == spec.PasswordField || spec.NeedsRand && name[1] == "rand" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+var (
+	inputTagRE  = regexp.MustCompile(`(?i)<input\b[^>]*>`)
+	inputNameRE = regexp.MustCompile(`(?i)\b(?:name|id)=["']?([\w-]+)`)
+)
+
+// errPostLoginPage is a POST answered with the login page. Unlike the GS110EMX's
+// redirect (postBouncedError), nobody has measured whether the switch acts on
+// the request first.
+func errPostLoginPage(path string, stopped error) error {
+	err := errHTTPAuth("POST %s: the request was sent, but the switch answered with its login page, so the session is gone; it is not known whether the request was applied, and it was NOT re-sent", path)
+	if stopped != nil {
+		return fmt.Errorf("%w; %w", err, stopped)
+	}
+	return err
+}
+
 // validateResponse mirrors Python _validate_response (source lines
 // 268-283): status>=400 is always an error wrapping model.ErrHTTP; a
 // non-empty path ALSO checks bodyText for a case-insensitive "redirect to
@@ -1153,10 +1345,17 @@ func (c *HTTPClient) deleteCookie(name string) {
 
 // postBouncedError is a POST that was answered with the login redirect: the
 // session is gone and the switch did not act on the request.
-type postBouncedError struct{ path string }
+type postBouncedError struct {
+	path    string
+	stopped error // set if the client has stopped logging in
+}
 
 func (e *postBouncedError) Error() string {
-	return fmt.Sprintf("POST %s: the switch answered with its login redirect; the session is gone, and this request was NOT applied and NOT re-sent: %s", e.path, model.ErrHTTPAuth)
+	msg := fmt.Sprintf("POST %s: the switch answered with its login redirect; the session is gone, and this request was NOT applied and NOT re-sent: %s", e.path, model.ErrHTTPAuth)
+	if e.stopped != nil {
+		msg += "; " + e.stopped.Error()
+	}
+	return msg
 }
 
 func (e *postBouncedError) Unwrap() error { return model.ErrHTTPAuth }

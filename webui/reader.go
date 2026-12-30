@@ -275,14 +275,22 @@ func requireCSRFHash(memberHTML string) (string, error) {
 	return csrf, nil
 }
 
-// checkMembershipIsFor mirrors Python's _check_membership_is_for: only
-// gs105pe's page ever reports a "wrong VLAN" fallback, so every other
-// dialect is a no-op.
+// checkMembershipIsFor mirrors Python's _check_membership_is_for: refuse a
+// membership page that says it shows a different VLAN. It covers both models
+// with an 8021qMembe.cgi, the GS105PE and GS305EP.
+//
+// A GS105PE page that names no VLAN is refused too: every capture of it marks
+// one as selected. The GS305EP's page was never captured, so whether it does is
+// not known, and there a page naming no VLAN is still read as the one asked for.
+// Writes do not take that risk (see readPlusMembership).
 func checkMembershipIsFor(spec *HTTPModelSpec, html string, vid int) error {
-	if !isGS105PEDialect(spec) {
+	if !DialectHasCSRFHash(spec.HTMLDialect) {
 		return nil
 	}
 	shown, ok := ParseSelectedVlan(html)
+	if !ok && isGS105PEDialect(spec) {
+		return errUnexpectedPage("8021qMembe.cgi: asked for VLAN %d but the page does not say which VLAN it shows", vid)
+	}
 	if ok && shown != vid {
 		return errUnexpectedPage(
 			"8021qMembe.cgi: asked for VLAN %d but the page shows VLAN %d -- refusing to report the wrong VLAN's membership", vid, shown)

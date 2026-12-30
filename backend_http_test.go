@@ -11,7 +11,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/mithro/go-netgear-switch-library/model"
@@ -127,6 +130,51 @@ func TestHTTPHost_WebPortAppended(t *testing.T) {
 	}
 	if got, want := httpHost("10.0.0.1", spec), "10.0.0.1:49152"; got != want {
 		t.Errorf("httpHost() = %q, want %q (m4300-16x has WebPort 49152)", got, want)
+	}
+}
+
+func TestHTTPHost_PortsAndIPv6(t *testing.T) {
+	for _, tc := range []struct{ host, plain, m430016x string }{
+		{"127.0.0.1:8161", "127.0.0.1:8161", "127.0.0.1:8161"},
+		{"switch.example", "switch.example", "switch.example:49152"},
+		{"switch.example:8161", "switch.example:8161", "switch.example:8161"},
+		{"::1", "[::1]", "[::1]:49152"},
+		{"[::1]", "[::1]", "[::1]:49152"},
+		{"[::1]:8161", "[::1]:8161", "[::1]:8161"},
+		{"fe80::1%eth0", "[fe80::1%25eth0]", "[fe80::1%25eth0]:49152"},
+		{"127.0.0.1:1:2", "127.0.0.1:1:2", "127.0.0.1:1:2"}, // the client refuses it
+	} {
+		if got := httpHost(tc.host, webui.HTTPSpecs["gs305ep"]); got != tc.plain {
+			t.Errorf("gs305ep: httpHost(%q) = %q, want %q", tc.host, got, tc.plain)
+		}
+		if got := httpHost(tc.host, webui.HTTPSpecs["m4300-16x"]); got != tc.m430016x {
+			t.Errorf("m4300-16x: httpHost(%q) = %q, want %q", tc.host, got, tc.m430016x)
+		}
+	}
+}
+
+// The M4300-16X is reached on the port in the host, not on that port with
+// 49152 after it, which used to panic.
+func TestHTTPHost_M430016XUsesTheGivenPort(t *testing.T) {
+	var hits atomic.Int32
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		hits.Add(1)
+		http.Error(w, "no", http.StatusNotFound)
+	}))
+	defer server.Close()
+	m, err := model.GetModel("m4300-16x")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sw, err := New(m, server.Listener.Addr().String(), WithHTTPPassword("password"), WithBackend(model.BackendHTTP))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := sw.GetPorts(context.Background()); !errors.Is(err, model.ErrHTTP) {
+		t.Errorf("GetPorts() error = %v, want ErrHTTP from the 404", err)
+	}
+	if hits.Load() == 0 {
+		t.Error("the given port was not contacted")
 	}
 }
 

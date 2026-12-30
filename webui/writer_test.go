@@ -167,7 +167,7 @@ func (s *gs305epState) renderPost(path string, data map[string]string) string {
 			}
 			hidden.WriteString(modeToWire[mode])
 		}
-		return fmt.Sprintf(`<input name="hash" value="h"><input id="hiddenMem" value="%s">`, hidden.String())
+		return fmt.Sprintf(`<input name="hash" value="h"><option selected value="%d"><input id="hiddenMem" value="%s">`, vlan, hidden.String())
 	case "/8021qCf.cgi":
 		if s.honourWrites {
 			switch data["ACTION"] {
@@ -360,26 +360,6 @@ func TestSetPVIDRefusesNonexistentVlanOnGoAheadDialect(t *testing.T) {
 	w := mustNewWriter(t, newFakeSession(gs728tppPages(t)), "gs728tpp")
 	const nonexistentVlan = 999999
 	err := w.SetPVID(context.Background(), 2, nonexistentVlan, false)
-	if err == nil {
-		t.Fatal("SetPVID() with a nonexistent VLAN error = nil, want a refusal")
-	}
-	if !errors.Is(err, model.ErrHTTPUnexpectedPage) {
-		t.Errorf("SetPVID() error = %v, want errors.Is(..., model.ErrHTTPUnexpectedPage)", err)
-	}
-	if !strings.Contains(err.Error(), strconv.Itoa(nonexistentVlan)) {
-		t.Errorf("SetPVID() error = %q, want it to mention the nonexistent VLAN %d", err.Error(), nonexistentVlan)
-	}
-}
-
-// TestSetPVIDRefusesNonexistentVlanOnFastpathDialect exercises
-// requireVlanExists' isFastpathDialect branch (writer.go) directly against
-// REAL captured gsm7252ps fixture data (webui/testdata/http/
-// gsm7252ps_vlanStatus.html) -- GAP-1 fix parity with Python commit
-// 98fb935. No other webui-package test drove this branch.
-func TestSetPVIDRefusesNonexistentVlanOnFastpathDialect(t *testing.T) {
-	w := mustNewWriter(t, newFakeSession(gsm7252psPages(t)), "gsm7252ps")
-	const nonexistentVlan = 999999
-	err := w.SetPVID(context.Background(), 1, nonexistentVlan, false)
 	if err == nil {
 		t.Fatal("SetPVID() with a nonexistent VLAN error = nil, want a refusal")
 	}

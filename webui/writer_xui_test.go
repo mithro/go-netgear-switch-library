@@ -202,9 +202,8 @@ func TestFastpathSetPortEnabledRejectsAPortThePageDoesNotRender(t *testing.T) {
 	})
 	w := mustNewWriter(t, sess, "gsm7252ps")
 	err := w.SetPortEnabled(context.Background(), 99, false, false)
-	wantUnsupported(t, err, "SetPortEnabled(99)")
-	if !strings.Contains(err.Error(), "not on this page") {
-		t.Errorf("error = %q, want it to contain \"not on this page\"", err.Error())
+	if !errors.Is(err, model.ErrConfig) || !strings.Contains(err.Error(), "not on this page") {
+		t.Errorf("SetPortEnabled(99): error = %v, want ErrConfig mentioning \"not on this page\"", err)
 	}
 }
 
@@ -867,20 +866,17 @@ func TestRemoveSyslogCollectorVerificationFailureRaises(t *testing.T) {
 	wantVerificationError(t, err, "RemoveSyslogCollector not reflected")
 }
 
-// TestRemoveSyslogCollectorSwitchRefusalStillSurfacesAsVerificationError
-// proves that -- unlike SetPortEnabled/SetPoE -- RemoveSyslogCollector does
-// NOT inspect the page's own err_flag/err_msg fields at all, mirroring
-// Python HttpWriter.remove_syslog_collector exactly: a refusal (err_flag=1,
-// row left in place) is caught ONLY by the generic verify-after-write
-// re-read, surfacing as *model.WriteVerificationError rather than a
-// distinguished "switch refused" model.ErrHTTP.
-func TestRemoveSyslogCollectorSwitchRefusalStillSurfacesAsVerificationError(t *testing.T) {
+// A refusal in the reply is reported as one, in the switch's own words, as for
+// every other XUI write.
+func TestRemoveSyslogCollectorReportsTheSwitchsRefusal(t *testing.T) {
 	sess := newSyslogFakeSession(t)
 	sess.honourWrites = false
 	sess.errFlag = true
 	w := mustNewWriter(t, sess, "m4300-24x")
 	err := w.RemoveSyslogCollector(context.Background(), "10.1.5.1", false)
-	wantVerificationError(t, err, "RemoveSyslogCollector switch refusal")
+	if !errors.Is(err, model.ErrHTTP) || !strings.Contains(err.Error(), "switch refused the write") {
+		t.Errorf("err = %v, want the switch's refusal", err)
+	}
 }
 
 // --- GS110EMX: a genuinely different port-admin mechanism -------------------
@@ -1035,9 +1031,8 @@ func TestGS110EMXPortNoMustBeSemicolonTerminatedAtTheWriterLevel(t *testing.T) {
 func TestGS110EMXRejectsAPortItDoesNotRender(t *testing.T) {
 	w := mustNewWriter(t, newGS110EMXFakeSession(), "gs110emx")
 	err := w.SetPortEnabled(context.Background(), 99, false, false)
-	wantUnsupported(t, err, "SetPortEnabled(99) on gs110emx")
-	if !strings.Contains(err.Error(), "not on this page") {
-		t.Errorf("error = %q, want it to contain \"not on this page\"", err.Error())
+	if !errors.Is(err, model.ErrConfig) || !strings.Contains(err.Error(), "not on this page") {
+		t.Errorf("SetPortEnabled(99) on gs110emx: error = %v, want ErrConfig mentioning \"not on this page\"", err)
 	}
 }
 

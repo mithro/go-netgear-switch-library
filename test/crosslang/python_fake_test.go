@@ -59,7 +59,7 @@ var pythonBoundBackends = []model.Backend{model.BackendSNMP, model.BackendNSDP, 
 // Deliberately INDEPENDENT of provider.go's servedBackends m4300-16x/HTTP
 // exclusion: that exclusion is about the Go FACADE being unable to dial
 // this fake's ephemeral plain-HTTP port for that one model (its
-// webui.HTTPModelSpec forces a fixed WebPort/HTTPS scheme -- see
+// webui.HTTPModelSpec forces the HTTPS scheme -- see
 // servedBackends' own doc comment), not about whether Python's fake itself
 // bound the face -- it does (VirtualSwitch.start() binds HTTP for any model
 // with Backend.HTTP in its registry entry, m4300-16x included), so this

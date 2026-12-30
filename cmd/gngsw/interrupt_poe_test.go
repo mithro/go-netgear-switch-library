@@ -5,7 +5,7 @@ package main
 import (
 	"bufio"
 	"bytes"
-	"context"
+	"io"
 	"net"
 	"os"
 	"os/exec"
@@ -23,6 +23,9 @@ import (
 const (
 	cycleHostEnv    = "NGSW_TEST_CYCLE_HOST"
 	cycleCommandEnv = "NGSW_TEST_CYCLE_COMMAND"
+
+	cycleSNMP = "--model gsm7228ps --community public --write-community public --backend snmp "
+	cycleHTTP = "--model gs728tpp --http-password password --backend http "
 )
 
 // TestInterruptedCycleProcess is the gngsw process that TestInterruptedPoECycle
@@ -32,8 +35,7 @@ func TestInterruptedCycleProcess(t *testing.T) {
 	if host == "" {
 		t.Skip("run by TestInterruptedPoECycle")
 	}
-	os.Exit(Run(append([]string{"--host", host, "--model", "gsm7228ps", "--community", "public", "--write-community", "public",
-		"--backend", "snmp"}, strings.Fields(os.Getenv(cycleCommandEnv))...), &App{Stdout: os.Stdout, Stderr: os.Stderr, Stdin: os.Stdin}))
+	os.Exit(Run(append([]string{"--host", host}, strings.Fields(os.Getenv(cycleCommandEnv))...), &App{Stdout: os.Stdout, Stderr: os.Stderr, Stdin: os.Stdin}))
 }
 
 // holdAfterSet relays SNMP to a virtual switch. Once it has relayed the first
@@ -85,30 +87,87 @@ func holdAfterSet(t *testing.T, target string) (addr string, set <-chan struct{}
 	return front.LocalAddr().String(), done, open
 }
 
-// A real PoE cycle over SNMP is interrupted while the port is off. "gone" also
+// holdAfterPost is holdAfterSet for a web UI: it holds what follows the first
+// POST, which on a GS728TPP is the first write.
+func holdAfterPost(t *testing.T, target string) (addr string, posted <-chan struct{}, open chan struct{}) {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	stopped := make(chan struct{})
+	t.Cleanup(func() { close(stopped); _ = ln.Close() })
+	done := make(chan struct{})
+	open = make(chan struct{})
+	go func() {
+		// The client sends one request per connection, one after the other.
+		for held, told := false, false; ; {
+			client, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			if held && !told {
+				told = true
+				close(done)
+			}
+			buf := make([]byte, 65536)
+			n, _ := client.Read(buf)
+			wait := held
+			held = held || bytes.HasPrefix(buf[:n], []byte("POST "))
+			go func() {
+				defer func() { _ = client.Close() }()
+				if wait {
+					select {
+					case <-open:
+					case <-stopped:
+						return
+					}
+				}
+				back, err := net.Dial("tcp", target)
+				if err != nil {
+					return
+				}
+				defer func() { _ = back.Close() }()
+				go func() {
+					_, _ = back.Write(buf[:n])
+					_, _ = io.Copy(back, client)
+					_ = back.Close() // the client has gone, and the switch must not wait for it
+				}()
+				_, _ = io.Copy(client, back)
+			}()
+		}
+	}()
+	return ln.Addr().String(), done, open
+}
+
+// A real PoE cycle is interrupted while the port is off. "gone" also
 // closes the reading end of gngsw's output first, as Ctrl-C does in
 // "gngsw ... 2>&1 | tee log".
 func TestInterruptedPoECycle(t *testing.T) {
-	for _, gone := range []bool{false, true} {
-		vsw := startVirtualSwitch(t, "gsm7228ps")
-		direct := snmpSwitch(t, vsw, "gsm7228ps")
-		isOn := func() bool {
-			t.Helper()
-			ports, err := direct.GetPoE(context.Background())
-			if err != nil {
-				t.Fatal(err)
-			}
-			for _, p := range ports {
-				if p.Port == 1 {
-					return p.AdminEnabled
-				}
-			}
-			t.Fatal("no PoE port 1")
-			return false
+	for _, tt := range []struct {
+		web, gone bool
+	}{{false, false}, {false, true}, {true, false}, {true, true}} {
+		gone := tt.gone
+		model, flags := "gsm7228ps", cycleSNMP
+		if tt.web {
+			model, flags = "gs728tpp", cycleHTTP
 		}
-		host, off, open := holdAfterSet(t, net.JoinHostPort(vsw.Host, strconv.Itoa(vsw.SnmpPort)))
+		vsw := startVirtualSwitch(t, model)
+		isOn := func() bool {
+			vsw.State.LockState()
+			defer vsw.State.UnlockState()
+			return vsw.State.Poe[1].Admin
+		}
+		hold, port := holdAfterSet, vsw.SnmpPort
+		if tt.web {
+			hold, port = holdAfterPost, vsw.HTTPPort
+		}
+		if !isOn() {
+			t.Fatal("PoE is off before the cycle")
+		}
+		host, off, open := hold(t, net.JoinHostPort(vsw.Host, strconv.Itoa(port)))
 		cmd := exec.Command(os.Args[0], "-test.run=^TestInterruptedCycleProcess$")
-		cmd.Env = append(os.Environ(), cycleHostEnv+"="+host, cycleCommandEnv+"=cycle-poe 1 --yes")
+		cmd.Env = append(os.Environ(), cycleHostEnv+"="+host, cycleCommandEnv+"="+flags+"cycle-poe 1 --yes")
 		stderr, err := cmd.StderrPipe()
 		if err != nil {
 			t.Fatal(err)
@@ -143,10 +202,10 @@ func TestInterruptedPoECycle(t *testing.T) {
 		}
 		_ = cmd.Wait()
 		if !isOn() {
-			t.Errorf("gone %v: the port was left without power (%v)", gone, cmd.ProcessState)
+			t.Errorf("%+v: the port was left without power (%v)", tt, cmd.ProcessState)
 		}
 		if cmd.ProcessState.ExitCode() != safety.ExitError {
-			t.Errorf("gone %v: %v, want exit 1", gone, cmd.ProcessState)
+			t.Errorf("%+v: %v, want exit 1", tt, cmd.ProcessState)
 		}
 		for _, want := range []string{"PoE on port 1 is on, as before this call", "read the setting back"} {
 			if !gone && !strings.Contains(said.String(), want) {
@@ -176,7 +235,7 @@ func TestInterruptedSaveConfig(t *testing.T) {
 		vsw.State.UnlockState()
 		host, requested, open := holdAfterSet(t, net.JoinHostPort(vsw.Host, strconv.Itoa(vsw.SnmpPort)))
 		cmd := exec.Command(os.Args[0], "-test.run=^TestInterruptedCycleProcess$")
-		cmd.Env = append(os.Environ(), cycleHostEnv+"="+host, cycleCommandEnv+"=save-config --yes")
+		cmd.Env = append(os.Environ(), cycleHostEnv+"="+host, cycleCommandEnv+"="+cycleSNMP+"save-config --yes")
 		var stdout bytes.Buffer
 		cmd.Stdout = &stdout
 		stderr, err := cmd.StderrPipe()

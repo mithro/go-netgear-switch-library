@@ -38,7 +38,8 @@ type toldCancel struct {
 }
 
 // newWriteTracker uses limits that add up to less than the 90 s systemd waits.
-// Turning a port's PoE back on over SNMP is the longest repair, at up to 60 s.
+// Putting a port's PoE back, over SNMP or a GS728TPP's web UI, is the longest
+// repair, at up to 60 s.
 func newWriteTracker() *writeTracker {
 	return &writeTracker{finish: 5 * time.Second, restore: 75 * time.Second, calls: 3 * time.Second,
 		cancel: make(chan struct{}), told: map[*toldCancel]struct{}{}, match: time.Second}

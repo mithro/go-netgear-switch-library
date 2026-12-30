@@ -98,8 +98,7 @@ func goaheadEntry(fields []keyValue) string { return goaheadWrapped("Entry", fie
 // goaheadAdminCode is the GoAhead wire code shared by PoEPSEInterfaceList's
 // adminEnable and Standard802_3List's adminState: 1 = enabled/up, 2 =
 // disabled/down -- the same codes the READ side already decodes (see
-// webui/parse_goahead.go's `gtext(e, "adminState") == "1"` /
-// `gtext(iface, "adminEnable") == "1"`). Mirrors Python's inline
+// webui/parse_goahead.go's goaheadOnOff). Mirrors Python's inline
 // `"1" if x else "2"` at each of poe_admin_body/port_config_body's call
 // sites, extracted here since both need the identical mapping.
 func goaheadAdminCode(enabled bool) string {
@@ -247,8 +246,7 @@ func portSpeedBody(portName string, portID int, speed model.PortSpeed) string {
 // poeAdminBody builds the PoEPSEInterfaceList body that sets a port's PoE
 // admin state, mirroring Python goahead.poe_admin_body EXACTLY: adminEnable
 // 1 = enabled, 2 = disabled -- the same codes the READ side already decodes
-// from this object (webui/parse_goahead.go's `gtext(iface, "adminEnable")
-// == "1"`).
+// from this object (webui/parse_goahead.go's goaheadOnOff).
 //
 // Note what is NOT here: this UI has no PoE reset/power-cycle control at
 // all -- Behaviour/UnitsPoe.js has no reset/cycle/reboot action and the
@@ -387,7 +385,7 @@ func vlanMembershipBody(vlan int, portName string, mode model.VlanMode) string {
 func checkGoAheadStatus(text, what string) error {
 	match := uploadStatusRE.FindStringSubmatch(text)
 	if match == nil {
-		return fmt.Errorf("%s: response carried no <statusCode> (unexpected page -- not logged in, or wrong endpoint?): %w", what, model.ErrHTTP)
+		return fmt.Errorf("%s: the change was sent, but the switch's reply was not recognised (no <statusCode>), so it is not known whether it was applied: %w", what, model.ErrHTTP)
 	}
 	if match[1] != "0" {
 		reason := "unknown error"

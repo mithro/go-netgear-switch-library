@@ -481,7 +481,7 @@ type goAheadPoEState struct {
 	posts        []string
 	// getPageErr/postXMLErr, when non-nil, make every GetPage/PostXML call
 	// fail instead of serving state -- proving the GoAhead read/write
-	// primitives (goaheadPoEStatus, poeAdmin, goaheadWrite) propagate a
+	// primitives (poeStatus, poeAdmin, goaheadWrite) propagate a
 	// transport error honestly rather than swallowing it.
 	getPageErr error
 	postXMLErr error
@@ -698,11 +698,9 @@ func TestCyclePoEGoAheadProtectedPortBlocksWithoutForce(t *testing.T) {
 	}
 }
 
-// TestClearPoEFaultGoAheadSharesCyclePoEMechanism proves ClearPoEFault
-// drives the IDENTICAL goaheadPoERearm mechanism CyclePoE does (Python's
-// _goahead_poe_rearm is literally the same function for both callers) --
-// a port that was FAULTED (not delivering) merely has to resume detecting
-// (SEARCHING is enough), the loose half of goaheadPoECycleComplete.
+// TestClearPoEFaultGoAheadSharesCyclePoEMechanism proves ClearPoEFault turns
+// PoE off and on as CyclePoE does. A port that was faulted only has to resume
+// detecting (goaheadPoEFaultCleared).
 func TestClearPoEFaultGoAheadSharesCyclePoEMechanism(t *testing.T) {
 	state := newGoAheadPoEState(17, true, "4", true) // faulted before
 	state.afterDetect = "2"                          // re-detecting after -- recovers
@@ -730,7 +728,7 @@ func TestClearPoEFaultGoAheadProtectedPortBlocksWithoutForce(t *testing.T) {
 
 // --- GoAhead PoE transport-error propagation ------------------------------
 //
-// goaheadPoEAdmin/goaheadPoEStatus/goaheadPoERearm must surface a session
+// goaheadPoEAdmin/poeStatus/goaheadPoERearm must surface a session
 // error honestly (never swallow it as "verification failed" or silently
 // succeed) -- proven directly since neither the real virtual fake nor any
 // happy-path test above ever makes GetPage/PostXML fail.

@@ -184,9 +184,23 @@ func (w *Writer) gs110emxMembership(ctx context.Context, path string, vlan int) 
 	return readGS110EMXMembership(ctx, w.session, path, first, shown, vlan)
 }
 
-// errUnverified is a failure to read back a change the switch accepted.
-func errUnverified(page string, err error) error {
-	return fmt.Errorf("%s: the switch accepted the change, but it could not be verified: %w", page, err)
+// errUnverified is a failure to read back a change the switch accepted. what
+// names the page or the setting.
+func errUnverified(what string, err error) error {
+	return fmt.Errorf("%s: the switch accepted the change, but it could not be verified: %w", what, err)
+}
+
+// checkGS110EMXPageReply returns an error unless reply is a page that could say
+// it refused what. Measured 14 October 2026: the VLAN and PVID pages answer an
+// apply with themselves, and every capture of them has the errMsg input.
+func checkGS110EMXPageReply(spec *HTTPModelSpec, reply, what string) error {
+	if isLoginPage(spec, reply) {
+		return errLoginReply(what)
+	}
+	if !errMsgRE.MatchString(reply) {
+		return errUnknownReply(what)
+	}
+	return nil
 }
 
 // setGS110EMXMembership sets one port's participation in vlan. It posts the
@@ -222,6 +236,9 @@ func (w *Writer) setGS110EMXMembership(ctx context.Context, path string, vlan, p
 	}
 	if strings.TrimSpace(reply) == "" {
 		return errHTTP("%s: the switch answered the VLAN %d port %d -> %s apply with an empty body; it applied nothing", name, vlan, port, mode)
+	}
+	if err := checkGS110EMXPageReply(w.spec, reply, fmt.Sprintf("VLAN %d port %d -> %s", vlan, port, mode)); err != nil {
+		return err
 	}
 	if msg := ParseGS110EMXErrMsg(reply); msg != "" {
 		return errHTTP("%s: switch refused VLAN %d port %d -> %s; it said: %q", name, vlan, port, mode, msg)
@@ -279,6 +296,9 @@ func (w *Writer) setGS110EMXPVID(ctx context.Context, path string, port, vlan in
 	}
 	if strings.TrimSpace(reply) == "" {
 		return errHTTP("%s: the switch answered the port %d PVID %d apply with an empty body; it is not known whether the change was made", name, port, vlan)
+	}
+	if err := checkGS110EMXPageReply(w.spec, reply, fmt.Sprintf("PVID for port %d -> %d", port, vlan)); err != nil {
+		return err
 	}
 	if msg := ParseGS110EMXErrMsg(reply); msg != "" {
 		return errHTTP("%s: switch refused PVID for port %d -> %d; it said: %q", name, port, vlan, msg)

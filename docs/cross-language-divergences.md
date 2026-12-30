@@ -244,6 +244,79 @@ Python main (`2b56b7d`) still behaves the other way in each of these.
    realTransceive). Python's async client does this through asyncio; its sync
    client has nothing to cancel with.
 
+## HTTP writes (December 2026)
+
+Go is right and Python main (`5f0a227`) wrong in each of these.
+
+1. **PVID writes on the M4300s, GSM7252PS and GSM7228PS** are refused as
+   unsupported (`webui/writer.go` PVIDWriteRefusal). Python calls them supported,
+   but its writer needs a `hash` their page does not have, so it always fails.
+   The four rows are in `deliberateDifferences` in
+   `capabilities/matrix_parity_test.go`.
+2. **The M4300 service port `0/15/1`** is left out of the MAC table. Python
+   reports it as port 1 (`parse_m4300_macs`).
+3. **Reboot on the GS110EMX** is refused as unsupported: the form of its restart
+   page was never captured. Python fails looking for a hash.
+4. **A port the switch does not have** is refused by every write with a config
+   error, before anything is sent. Python sends the write, and passes when it asks
+   for what a missing port reads as: PoE off (`_poe_admin`), an empty description
+   or no VLAN membership (GS728TPP), or any power cycle on a GS305EP. Where Python
+   does refuse, it says unsupported or unexpected page instead.
+5. **Errors after a write** say what is known of it: that the switch accepted the
+   change but it could not be verified (`errUnverified`), or, where nobody has
+   recorded what a good reply looks like, only that it was sent
+   (`errSentUnverified`: the Plus models and the GS110EMX's name). Python says
+   something only for VLAN membership on the Plus models. Refusals in the switch's
+   reply are reported for syslog removal and the GS110EMX port and name writes.
+6. **The fake GS305EP** shows PoE state 1 as Disabled and 2 as Searching
+   (RFC 3621). Python's `_DETECT_TEXT` has them swapped.
+7. **A port in the switch's host** is used for the web UI (`backend_http.go`
+   httpHost), and IPv6 addresses get their brackets. Python's `_http_host` always
+   adds `:49152` on the M4300-16X, giving `host:8161:49152`, and adds no brackets.
+   A host no URL can be made from is a configuration error in Go.
+8. **Power cycling on the GS728TPP** (`webui/writer.go` goaheadPoERearm) puts the
+   port's PoE back as it was when a step fails or the call is cancelled, and says
+   how the port was left, as over SNMP. One step differs from SNMP: there Go waits
+   until the port is seen to be off (detection and link) before turning it on
+   again, while here it only reads the off setting back. Python's `_goahead_poe_rearm` can leave it
+   off and not say so. `ClearPoEFault` is done once the port is out of FAULT, as
+   over SNMP; Python's waits for a port that delivered power to deliver again.
+9. **An on/off value nobody has seen is an unexpected page**, not "off" or "on":
+   `adminEnable`, `adminState` and `taggingMode` on the GS728TPP, the FASTPATH PoE
+   admin mode, and Physical Mode and DHCP mode on the GS110EMX. PoE writes also
+   refuse an unknown state text on the GS305EP. Python takes them for the default
+   (`parse.py:321`, `:1347`, `:2784`, `:2957`, `:3026` and `:3088` in `35afa4a`),
+   so a write can look verified, and renaming a GS110EMX could turn its DHCP off.
+10. **A write answered by the login page fails** (`Writer.apply`, `isLoginPage`),
+    as does one answered by something that is not a FASTPATH page, or by anything
+    but SUCCESS for a GS110EMX port. The error says that it is not known whether
+    the change was made, and the next call logs in again. Python passes over such a
+    reply, so `cycle_poe`, `clear_poe_fault` and `reboot` succeed; its
+    `_check_gs110emx_apply` (`http_write.py:557`) is never called.
+11. **A GS105PE membership page that names no VLAN** is refused by `GetVLANs`.
+    Python takes it for the VLAN it asked for (`_check_membership_is_for`,
+    `http_read.py:354`).
+12. **A host with an `@` in it is refused** (`model.CheckHost`), because what
+    precedes it may be a password. Python looks the whole string up and prints it.
+    The MCP server's `list_switches` still lists such a switch, without that part,
+    and does not print a host that is not a string; Python's prints both.
+13. **Logins that do not hold are limited** (`webui/client.go` requestDone): after
+    three in a row whose first request got the login page, the client stops logging
+    in for a minute, and then tries one login a minute until a request works.
+    A GS728TPP write that is refused is not counted. Putting a port's PoE back
+    after a failed power cycle is not limited. Python never logs in again after the
+    first time, except for a read on the GS728TPP.
+
+Known gaps, in both languages. Each needs a capture from a real switch:
+
+- The GS305EP's VLAN membership page (`8021qMembe.cgi`); the fixture is synthetic.
+  Until it is captured, `GetVLANs` accepts a page there that names no VLAN.
+- What the GS305EP and GS105PE answer a write with. Only their login page is
+  recognised, so a PoE reset or reboot that they refuse in another way succeeds.
+- The login pages of the M4300s, GS305EP and GS105PE, and what they and the other
+  FASTPATH models send for a session that has expired.
+- A refusal from the GS110EMX's port and name pages, and its reply to a rename.
+
 ## Command-line backend and gngsw (December 2026)
 
 Each is a bug Python main still has; the file and line are at `2b56b7d`.
@@ -301,8 +374,8 @@ Each is a bug Python main still has; the file and line are at `2b56b7d`.
 10. **An interrupted write is cleaned up** (`cmd/gngsw/write.go` interruptible,
     `cmd/gngsw-mcp/shutdown.go`): the first Ctrl-C or SIGTERM cancels the write
     and lets the library clean up, and the second kills. What is put back is up
-    to the operation: a PoE cycle over SNMP turns the port back on, and a
-    certificate copy turns HTTPS back on. After a signal, or when its client
+    to the operation: a PoE cycle over SNMP, or over HTTP on the GS728TPP, puts
+    the port back as it was, and a certificate copy turns HTTPS back on. After a signal, or when its client
     hangs up, the MCP server lets a write finish for 5 s, then cancels it and
     waits up to 75 s. Python
     installs no handler for either command (`cli/main.py:1112`,

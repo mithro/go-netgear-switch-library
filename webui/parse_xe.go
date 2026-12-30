@@ -582,9 +582,15 @@ func ParseXEPoE(htmlStr string) ([]model.PoEStatus, error) {
 		if v, ok := poePowerToMw(r[xePoeOutput]); ok {
 			power = model.Ptr(v)
 		}
+		// The page's two values. Another one read as off made turning PoE off
+		// look verified.
+		admin := strings.ToLower(r[xePoeAdmin])
+		if admin != "enable" && admin != "disable" {
+			return nil, errUnexpectedPage("poeInterfaceConfiguration.html: PoE port %d admin mode is %q, want Enable or Disable", port, r[xePoeAdmin])
+		}
 		out = append(out, model.PoEStatus{
 			Port:         port,
-			AdminEnabled: strings.ToLower(r[xePoeAdmin]) == "enable",
+			AdminEnabled: admin == "enable",
 			Detect:       detect,
 			PowerMw:      power,
 		})
@@ -1278,8 +1284,7 @@ func FastpathHiddenMemWith(page FastpathMembership, port int, mode model.VlanMod
 			ports = append(ports, p)
 		}
 		sort.Ints(ports)
-		return "", errUnexpectedPage(
-			"vlan_port_cfg.html: port %d is not on this switch's membership grid (it renders ports %v)", port, ports)
+		return "", errNoPort("vlan_port_cfg.html", port, ports)
 	}
 	codes := strings.Split(page.HiddenMem, ",")
 	codes[slot] = modeToFastpathMem[mode]

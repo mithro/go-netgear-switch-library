@@ -74,6 +74,59 @@ func gatedSwitch(t *testing.T, target string, afterSet bool) (addr string, seen 
 	return front.LocalAddr().String(), first, open
 }
 
+// gatedWebSwitch is gatedSwitch with afterSet for a web UI: it holds what follows
+// the first POST, which on a GS728TPP is the first write.
+func gatedWebSwitch(t *testing.T, target string) (addr string, posted <-chan struct{}, open chan struct{}) {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	stopped := make(chan struct{})
+	t.Cleanup(func() { close(stopped); _ = ln.Close() })
+	done := make(chan struct{}, 1)
+	open = make(chan struct{})
+	go func() {
+		// The client sends one request per connection, one after the other.
+		for held, told := false, false; ; {
+			client, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			if held && !told {
+				told = true
+				done <- struct{}{}
+			}
+			buf := make([]byte, 65536)
+			n, _ := client.Read(buf)
+			wait := held
+			held = held || bytes.HasPrefix(buf[:n], []byte("POST "))
+			go func() {
+				defer func() { _ = client.Close() }()
+				if wait {
+					select {
+					case <-open:
+					case <-stopped:
+						return
+					}
+				}
+				back, err := net.Dial("tcp", target)
+				if err != nil {
+					return
+				}
+				defer func() { _ = back.Close() }()
+				go func() {
+					_, _ = back.Write(buf[:n])
+					_, _ = io.Copy(back, client)
+					_ = back.Close() // the client has gone, and the switch must not wait for it
+				}()
+				_, _ = io.Copy(client, back)
+			}()
+		}
+	}()
+	return ln.Addr().String(), done, open
+}
+
 // silentWebSwitch accepts a connection and never answers.
 func silentWebSwitch(t *testing.T) (addr string, seen <-chan struct{}) {
 	t.Helper()
@@ -242,16 +295,33 @@ func waitForNoWrite(t *testing.T, writes *writeTracker) {
 // A PoE cycle is cut short while the port is off: the port must get its power
 // back, and the client the answer that says so.
 func TestShutdownRestoresAnInterruptedPoECycle(t *testing.T) {
-	for _, transport := range []string{transportStdio, transportHTTP} {
-		vsw := startVirtualSwitch(t, "gsm7228ps")
-		host, off, open := gatedSwitch(t, net.JoinHostPort(vsw.Host, strconv.Itoa(vsw.SnmpPort)), true)
+	for _, tt := range []struct {
+		transport string
+		web       bool
+	}{{transportStdio, false}, {transportHTTP, false}, {transportStdio, true}, {transportHTTP, true}} {
+		transport := fmt.Sprintf("%s, web UI %v", tt.transport, tt.web)
+		var vsw *virtual.VirtualSwitch
+		var off <-chan struct{}
+		var open chan struct{}
+		args := map[string]any{"port": 1}
+		if tt.web {
+			vsw = startVirtualSwitch(t, "gs728tpp")
+			args["model"], args["http_password"], args["backend"] = "gs728tpp", "password", "http"
+			args["host"], off, open = gatedWebSwitch(t, net.JoinHostPort(vsw.Host, strconv.Itoa(vsw.HTTPPort)))
+		} else {
+			vsw = startVirtualSwitch(t, "gsm7228ps")
+			args["model"], args["community"] = "gsm7228ps", "public"
+			args["host"], off, open = gatedSwitch(t, net.JoinHostPort(vsw.Host, strconv.Itoa(vsw.SnmpPort)), true)
+		}
+		if !poeIsOn(t, vsw) {
+			t.Fatal("PoE is off before the cycle")
+		}
 		writes := newWriteTracker()
 		writes.finish = 10 * time.Millisecond
-		session, stop, done := startServer(t, transport, writes)
+		session, stop, done := startServer(t, tt.transport, writes)
 		result := make(chan string, 1)
 		go func() {
-			res, err := session.CallTool(context.Background(), &mcp.CallToolParams{Name: "cycle_poe",
-				Arguments: map[string]any{"host": host, "model": "gsm7228ps", "community": "public", "port": 1}})
+			res, err := session.CallTool(context.Background(), &mcp.CallToolParams{Name: "cycle_poe", Arguments: args})
 			if err != nil {
 				result <- err.Error()
 				return
@@ -294,19 +364,9 @@ func directSwitch(t *testing.T, vsw *virtual.VirtualSwitch) *netgearswitch.Switc
 
 func poeIsOn(t *testing.T, vsw *virtual.VirtualSwitch) bool {
 	t.Helper()
-	sw := directSwitch(t, vsw)
-	defer closeSwitch(sw)
-	ports, err := sw.GetPoE(context.Background())
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, p := range ports {
-		if p.Port == 1 {
-			return p.AdminEnabled
-		}
-	}
-	t.Fatal("no PoE port 1")
-	return false
+	vsw.State.LockState()
+	defer vsw.State.UnlockState()
+	return vsw.State.Poe[1].Admin
 }
 
 func TestClientCancellationReachesAWriteAtOnce(t *testing.T) {

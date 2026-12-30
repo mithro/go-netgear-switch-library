@@ -46,6 +46,11 @@ var plusVlanWireCode = map[model.VlanMode]string{
 // mirroring Python forms.poe_apply_form (source lines 24-36). portID/port{n}
 // fields are 0-based (port-1). isEPX must be HTTPModelSpec.IsEPXPoE for the
 // model (only true for gs305ep) -- it selects the POW_LIMT_TYP code.
+//
+// The priority, power mode, limit type, detection and disconnect values are
+// fixed, so SetPoE overwrites whatever the port had. Sending the port's own
+// values needs a capture of PoEPortConfig.cgi, showing where it renders them,
+// from a port with a non-default priority and limit; nobody has one.
 func PoeApplyForm(port int, on, isEPX bool, csrfHash string) map[string]string {
 	admin := "0"
 	if on {

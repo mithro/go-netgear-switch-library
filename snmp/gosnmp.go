@@ -56,6 +56,7 @@ const (
 // GoSNMPClient is a WriteClient for one switch, speaking SNMP v2c via
 // gosnmp. Construct with NewGoSNMPClient.
 type GoSNMPClient struct {
+	hostErr   error // the host cannot be used; every call reports it
 	host      string
 	port      uint16
 	community string
@@ -83,6 +84,7 @@ func WithRetries(n int) ClientOption {
 func NewGoSNMPClient(host, community string, opts ...ClientOption) *GoSNMPClient {
 	h, port := splitHostPort(host)
 	c := &GoSNMPClient{
+		hostErr:   model.CheckHost(host),
 		host:      h,
 		port:      port,
 		community: community,
@@ -141,6 +143,9 @@ func (c *GoSNMPClient) Get(ctx context.Context, oids []string) ([]Row, error) {
 		return nil, nil
 	}
 
+	if c.hostErr != nil {
+		return nil, c.hostErr
+	}
 	g := c.session(ctx)
 	if err := g.Connect(); err != nil {
 		return nil, fmt.Errorf("connect to %s for GET %v: %w: %w", c.target(), oids, err, model.ErrSNMP)
@@ -211,6 +216,9 @@ func (c *GoSNMPClient) Walk(ctx context.Context, baseOID string) ([]Row, error) 
 // larger value is faster but some agents answer it with truncated rows and no
 // error, so use it only where the result can be checked for completeness.
 func (c *GoSNMPClient) WalkBulk(ctx context.Context, baseOID string, maxRepetitions uint32) ([]Row, error) {
+	if c.hostErr != nil {
+		return nil, c.hostErr
+	}
 	g := c.session(ctx)
 	if err := g.Connect(); err != nil {
 		return nil, fmt.Errorf("connect to %s for WALK %s: %w: %w", c.target(), baseOID, err, model.ErrSNMP)
@@ -324,6 +332,9 @@ func (c *GoSNMPClient) SetMany(ctx context.Context, vbs []SetVarbind) error {
 		pdus[i] = pdu
 	}
 
+	if c.hostErr != nil {
+		return c.hostErr
+	}
 	g := c.session(ctx)
 	if err := g.Connect(); err != nil {
 		return fmt.Errorf("connect to %s for SET %v: %w: %w", c.target(), oidsOf(vbs), err, model.ErrSNMP)

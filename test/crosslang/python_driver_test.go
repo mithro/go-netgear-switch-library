@@ -136,7 +136,7 @@ type cc3Result struct {
 // the m4300-16x/HTTP exclusion provider.go's servedBackends already encodes
 // is kept as-is (same harness-reachability reasoning: this driver's HTTP
 // client is built with an explicit host:port + secure=False exactly like
-// provider.go's own excluded case would need to sidestep the fixed-WebPort/
+// provider.go's own excluded case would need to sidestep the
 // HTTPS requirement, but that combination is untested territory this slice
 // deliberately does not take on -- see the CC3 report's own scope note).
 func cc3ServedBackends(modelKey string, ep virtual.Endpoints) map[model.Backend]int {

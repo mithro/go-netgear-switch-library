@@ -30,6 +30,10 @@ package netgearswitch
 import (
 	"context"
 	"fmt"
+	"net"
+	"net/netip"
+	"strconv"
+	"strings"
 	"sync"
 
 	"github.com/mithro/go-netgear-switch-library/model"
@@ -56,14 +60,30 @@ func requireHTTPPassword(host string, password *string) (string, error) {
 	return *password, nil
 }
 
-// httpHost mirrors Python's _http_host: the bare switch host for a
-// standard-port model, or "host:web_port" for one on a non-standard web-UI
-// port (m4300-16x's :49152).
+// httpHost is the host[:port] of spec's web UI. A port in host is used as
+// given; without one, a model on a non-standard port (m4300-16x's :49152) gets
+// that. An IPv6 address may be written with or without brackets. Anything else
+// is returned unchanged for webui.NewHTTPClient to judge.
 func httpHost(host string, spec *webui.HTTPModelSpec) string {
-	if spec.WebPort != nil {
-		return fmt.Sprintf("%s:%d", host, *spec.WebPort)
+	name, port, err := net.SplitHostPort(host)
+	if err != nil {
+		name, port = host, ""
+		if strings.HasPrefix(host, "[") && strings.HasSuffix(host, "]") {
+			name = host[1 : len(host)-1]
+		}
 	}
-	return host
+	if addr, err := netip.ParseAddr(name); err == nil && addr.Is6() {
+		name = "[" + strings.ReplaceAll(name, "%", "%25") + "]" // a zone's % is escaped in a URL
+	} else if strings.ContainsAny(name, ":[]") {
+		return host
+	}
+	if port == "" && spec.WebPort != nil {
+		port = strconv.Itoa(*spec.WebPort)
+	}
+	if port == "" {
+		return name
+	}
+	return name + ":" + port
 }
 
 // httpReadsSupported mirrors Python's http_reads_supported(model): false if

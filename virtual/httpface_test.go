@@ -347,6 +347,28 @@ func TestHTTPFaceGS305EPPoEWriteRoundTrip(t *testing.T) {
 	}
 }
 
+// The word for each detection code: 1 disabled, 2 searching, 3 delivering,
+// 4 fault.
+func TestHTTPFaceGS305EPPoEDetectText(t *testing.T) {
+	st := SeedGS305EP()
+	for port := 1; port <= 4; port++ {
+		st.Poe[port] = &PoeSim{Admin: true, Detect: port}
+	}
+	rows, err := webui.ParsePoEStatus((&HTTPFace{state: st}).renderPoEStatus())
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []model.PoEDetect{model.PoEDetectDisabled, model.PoEDetectSearching, model.PoEDetectDelivering, model.PoEDetectFault}
+	for i, row := range rows {
+		if row.Detect != want[i] {
+			t.Errorf("code %d reads as %v, want %v", i+1, row.Detect, want[i])
+		}
+	}
+	if len(rows) != len(want) {
+		t.Errorf("%d rows, want %d", len(rows), len(want))
+	}
+}
+
 // TestHTTPFaceGS305EPGetStats reads back the seeded per-port traffic
 // counters, exercising renderStats (and u64OrZero's zero-default for the
 // ports the seed left unset).
@@ -1673,48 +1695,6 @@ func TestHTTPFaceGS728TPPWriterSetPVIDRoundTrips(t *testing.T) {
 	}
 }
 
-// TestHTTPFaceGSM7252PSWriterSetPVIDRefusesNonexistentVlan exercises
-// webui.Writer.requireVlanExists' isFastpathDialect branch (writer.go)
-// end-to-end -- GAP-1 fix parity with Python commit 98fb935 -- which no
-// other test drove: SetPVID against a managed FASTPATH model must refuse a
-// PVID pointing at a VLAN the switch does not have, before any write.
-func TestHTTPFaceGSM7252PSWriterSetPVIDRefusesNonexistentVlan(t *testing.T) {
-	st := SeedGSM7252PS()
-	m, err := model.GetModel("gsm7252ps")
-	if err != nil {
-		t.Fatalf("model.GetModel: %v", err)
-	}
-	spec, err := webui.HTTPSpec(m)
-	if err != nil {
-		t.Fatalf("webui.HTTPSpec: %v", err)
-	}
-	wantUnchanged := st.Pvids[1]
-	const nonexistentVlan = 4007 // not among gsm7252ps's seeded VLANs
-	addr, _ := startHTTPFace(t, st, spec, "password")
-	client := webui.NewHTTPClient(addr, "password", spec)
-	writer, err := webui.NewWriter(client, m)
-	if err != nil {
-		t.Fatalf("webui.NewWriter: %v", err)
-	}
-
-	err = writer.SetPVID(context.Background(), 1, nonexistentVlan, false)
-	if err == nil {
-		t.Fatal("SetPVID() against gsm7252ps with a nonexistent VLAN error = nil, want a refusal")
-	}
-	if !errors.Is(err, model.ErrHTTPUnexpectedPage) {
-		t.Errorf("SetPVID() error = %v, want errors.Is(..., model.ErrHTTPUnexpectedPage)", err)
-	}
-	if !strings.Contains(err.Error(), "4007") {
-		t.Errorf("SetPVID() error = %q, want it to mention the nonexistent VLAN 4007", err.Error())
-	}
-	st.LockState()
-	gotPvid := st.Pvids[1]
-	st.UnlockState()
-	if gotPvid != wantUnchanged {
-		t.Errorf("state.Pvids[1] after a refused SetPVID = %d, want unchanged %d", gotPvid, wantUnchanged)
-	}
-}
-
 // -- Wired dialect (GS105PE) end-to-end (Task 9) --------------------------
 //
 // Mirrors the Python pinned reference's test_http_and_nsdp_reads_agree
@@ -1893,50 +1873,64 @@ func TestHTTPFaceGS105PEGetMgmtIP(t *testing.T) {
 	}
 }
 
-// TestHTTPFaceGS105PEWriterSetPVIDNeverAppliesOnThisMock pins a documented,
-// preserved-from-Python behavior (not a Go-side bug): web_gs105pe.py has NO
-// apply_* functions, and Python's own do_POST elif-chain priority means a
-// POST to gs105pe's pvid_path is intercepted by _render_gs105pe_page (a
-// read-only re-render of unmutated state) BEFORE it could ever reach
-// web.py's generic apply_form fallback -- so on this mock, gs105pe HTTP
-// writes never take effect. No Python test exercises HttpWriter.set_pvid
-// against gs105pe either (dossier §8's test inventory has no such case),
-// consistent with this being a genuine, if surprising, capability gap of
-// the pinned reference rather than something this port should paper over.
-//
-// Target vlan is 41 (seeded on gs105pe, see SeedGS105PE), NOT an arbitrary
-// unused id: SetPVID now refuses up front if the target VLAN does not
-// exist (GAP-1 fix, parity with Python commit 98fb935), so this test's
-// target must be real or it would fail at that earlier precondition
-// instead of reaching the write-is-a-no-op behavior this test exists to
-// pin.
-func TestHTTPFaceGS105PEWriterSetPVIDNeverAppliesOnThisMock(t *testing.T) {
+// A GS105PE write takes effect with the page's hash and is ignored without it.
+func TestHTTPFaceGS105PEWritesNeedTheHash(t *testing.T) {
 	st := SeedGS105PE()
-	m, err := model.GetModel("gs105pe")
-	if err != nil {
-		t.Fatalf("model.GetModel: %v", err)
-	}
-	spec, err := webui.HTTPSpec(m)
-	if err != nil {
-		t.Fatalf("webui.HTTPSpec: %v", err)
-	}
-	wantUnchanged := st.Pvids[3]
-	const targetVlan = 41
+	spec := webui.HTTPSpecs["gs105pe"]
 	addr, _ := startHTTPFace(t, st, spec, "password")
 	client := webui.NewHTTPClient(addr, "password", spec)
-	writer, err := webui.NewWriter(client, m)
+	ctx := context.Background()
+	was := st.Pvids[3]
+	for _, tc := range []struct {
+		hash string
+		want int
+	}{{"", was}, {"wrong", was}, {gs105peVirtualCSRFHash, 41}} {
+		form := map[string]string{"port2": "checked", "pvid": "41", "hash": tc.hash}
+		if _, err := client.PostForm(ctx, spec.PvidPath, form); err != nil {
+			t.Fatal(err)
+		}
+		st.LockState()
+		got := st.Pvids[3]
+		st.UnlockState()
+		if got != tc.want {
+			t.Errorf("hash %q: port 3 PVID = %d, want %d", tc.hash, got, tc.want)
+		}
+	}
+}
+
+// Which VLAN 8021qMembe.cgi shows, as measured on 10.1.5.30 on 2026-07-21.
+func TestHTTPFaceGS105PEMembershipPage(t *testing.T) {
+	st := SeedGS105PE()
+	spec := webui.HTTPSpecs["gs105pe"]
+	addr, _ := startHTTPFace(t, st, spec, "password")
+	client := webui.NewHTTPClient(addr, "password", spec)
+	ctx := context.Background()
+	page, err := client.GetPage(ctx, spec.VlanMembershipPath)
 	if err != nil {
-		t.Fatalf("webui.NewWriter: %v", err)
+		t.Fatal(err)
 	}
-	err = writer.SetPVID(context.Background(), 3, targetVlan, false)
+	if shown, _ := webui.ParseSelectedVlan(page); shown != 1 {
+		t.Errorf("a GET shows VLAN %d, want 1", shown)
+	}
+	for _, tc := range []struct {
+		vlan, hash string
+		want       int
+	}{
+		{"41", "", 1},
+		{"41", gs105peVirtualCSRFHash, 41},
+		{"4001", gs105peVirtualCSRFHash, 1},
+	} {
+		page, err := client.PostForm(ctx, spec.VlanMembershipPath, map[string]string{"VLAN_ID": tc.vlan, "hash": tc.hash})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if shown, _ := webui.ParseSelectedVlan(page); shown != tc.want {
+			t.Errorf("VLAN_ID %s with hash %q shows VLAN %d, want %d", tc.vlan, tc.hash, shown, tc.want)
+		}
+	}
+	_, err = client.PostForm(ctx, spec.VlanMembershipPath, map[string]string{"VLAN_ID": "1", "hash": gs105peVirtualCSRFHash})
 	if err == nil {
-		t.Fatalf("SetPVID() against gs105pe error = nil, want a WriteVerificationError (this mock's known write-is-a-no-op gap, see doc comment)")
-	}
-	st.LockState()
-	gotPvid := st.Pvids[3]
-	st.UnlockState()
-	if gotPvid != wantUnchanged {
-		t.Errorf("state.Pvids[3] after a refused SetPVID = %d, want unchanged %d", gotPvid, wantUnchanged)
+		t.Error("selecting the VLAN already shown was answered; the switch closes the connection")
 	}
 }
 

@@ -14,7 +14,7 @@ package webui
 // re-GETs and re-parses to confirm the change actually took, returning
 // *model.WriteVerificationError on divergence -- NEVER silently succeeding.
 // FASTPATH applies additionally check the page's own err_flag/err_msg
-// (raiseOnFastpathErrFlag): these pages answer HTTP 200 even when they
+// (Writer.apply): these pages answer HTTP 200 even when they
 // refuse a write.
 //
 // Unlike snmp.Writer's CyclePoE/ClearPoEFault (which poll with injectable
@@ -44,32 +44,18 @@ package webui
 // CyclePoE/ClearPoEFault signature has no timeouts parameter (the design
 // decision above), so there is nowhere for a caller to thread one through.
 //
-// NOTE on set_pvid/create_vlan/delete_vlan verify parsers (source fidelity,
-// not a Go-side simplification): Python's set_pvid/create_vlan/delete_vlan
-// verify against parse.parse_pvids/parse.parse_vlan_ids -- the PLAIN
-// STANDARD-dialect parsers -- even when called against a FASTPATH/GS110EMX
-// model, NOT the dialect-aware _parse_pvids/_parse_vlan_ids dispatcher
-// http_read.py itself uses for reads. This Go port mirrors that exactly
-// (ParsePVIDs/ParseVLANIDs below, not the parsePVIDs/parseVlanIDs
-// dispatchers in reader.go) even though it means these three write ops are
-// only reliable on the models whose pvid_path/vlan_config_path already
-// render the STANDARD shape -- porting the Python behaviour honestly,
-// per this task's fidelity requirement, rather than silently "fixing" it.
-//
-// NOTE on set_vlan_membership's Plus-CGI "before" value (source fidelity):
-// Python's set_vlan_membership mutates `states[port] = mode` BEFORE using
-// `states.get(port)` as the WriteVerificationError's `before=` value, so
-// `before` is always literally `mode` itself on that path -- not the port's
-// prior membership. That looks like a bug, but it is what the pinned source
-// does, so this port preserves it verbatim (see the comment at the call
-// site below) rather than silently "fixing" it into a more useful value.
+// SetPVID/CreateVlan/DeleteVlan verify with ParsePVIDs/ParseVLANIDs, the
+// parsers of the Plus pages: only the Plus models reach those paths. The
+// GS110EMX and GS728TPP have their own, and the FASTPATH models are refused.
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"regexp"
 	"sort"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/mithro/go-netgear-switch-library/model"
@@ -130,9 +116,17 @@ func fastpathIfnames(port int) []string {
 	}
 }
 
+// errNoPort refuses a write to a port the switch does not list on the page the
+// write needs. ports is what the page does list. A writer must check this before
+// it sends anything: a missing port has no description, is in no VLAN and gives
+// no PoE, so writing exactly that to it would pass verification.
+func errNoPort(what string, port int, ports any) error {
+	return fmt.Errorf("%s: port %d is not on this page (it renders %v): %w", what, port, ports, model.ErrConfig)
+}
+
 // findXUIRow returns the row of page whose column names physical port, or
-// an error wrapping model.ErrUnsupportedCapability naming what was
-// rendered, mirroring Python's _find_xui_row.
+// errNoPort naming what was rendered, mirroring Python's _find_xui_row (which
+// raises UnsupportedCapabilityError).
 func findXUIRow(page XuiListPage, port int, column, what string) (XuiRow, error) {
 	for _, ifname := range fastpathIfnames(port) {
 		if row, ok := page.RowFor(column, ifname); ok {
@@ -145,18 +139,55 @@ func findXUIRow(page XuiListPage, port int, column, what string) (XuiRow, error)
 		rendered = append(rendered, v)
 	}
 	sort.Strings(rendered)
-	return XuiRow{}, fmt.Errorf("%s: port %d is not on this page (it renders %v): %w", what, port, rendered, model.ErrUnsupportedCapability)
+	return XuiRow{}, errNoPort(what, port, rendered)
 }
 
-// raiseOnFastpathErrFlag surfaces the switch's own rejection of a FASTPATH
-// apply, mirroring Python's _raise_on_fastpath_err_flag: these pages answer
-// HTTP 200 even when they refuse a write, reporting it via hidden
-// err_flag/err_msg fields.
-func raiseOnFastpathErrFlag(html, what string) error {
-	if msg, ok := ParseFastpathErr(html); ok {
+// apply submits a change and judges the reply. It returns nil only if nothing
+// in the reply says that the change was not made; what names the change.
+//
+// The FASTPATH pages answer HTTP 200 even when they refuse, and say so in their
+// hidden err_flag and err_msg, which every captured page has and its own script
+// checks. A reply without an err_flag is therefore not one of these pages.
+//
+// What a Plus switch (GS305EP, GS105PE) answers a change with was never
+// captured. Refusing what looks odd would be a guess that could fail good
+// writes, so only the login page is recognised. The callers read the change
+// back, except for a PoE reset and a reboot, which leave nothing to read: for
+// those, nil means only that the reply was not the login page.
+func (w *Writer) apply(ctx context.Context, path string, form map[string]string, what string) error {
+	reply, err := w.session.PostForm(ctx, path, form)
+	if err != nil {
+		return err
+	}
+	if isLoginPage(w.spec, reply) {
+		return errLoginReply(what)
+	}
+	if !isFastpathDialect(w.spec) {
+		return nil
+	}
+	if !fastpathErrFlagRE.MatchString(reply) {
+		return errUnknownReply(what)
+	}
+	if msg, refused := ParseFastpathErr(reply); refused {
 		return fmt.Errorf("switch refused %s: %s: %w", what, msg, model.ErrHTTP)
 	}
 	return nil
+}
+
+// errUnknownReply is a change answered by a page that is not a reply to it.
+func errUnknownReply(what string) error {
+	return errUnexpectedPage("%s: the change was sent, but the switch's reply was not recognised, so it is not known whether it was applied", what)
+}
+
+// errLoginReply is a change answered by the login page.
+func errLoginReply(what string) error {
+	return errHTTPAuth("%s: the change was sent, but the switch answered with its login page, so the session is gone and it is not known whether the change was applied", what)
+}
+
+// errSentUnverified is errUnverified for a change whose reply does not show that
+// the switch accepted it.
+func errSentUnverified(what string, err error) error {
+	return fmt.Errorf("%s: the change was sent, but it is not known whether it was applied, because it could not be read back: %w", what, err)
 }
 
 // requireFastpathMembershipFor mirrors Python's
@@ -238,7 +269,12 @@ func mgmtIPChanges(fields *XuiMgmtIPFields, address, netmask, gateway string) ma
 
 // requireCSRF returns html's CSRF hash or raises honestly, mirroring
 // Python's _csrf.
-func requireCSRF(html string) (string, error) {
+//
+// The Plus login page has a hash too, but it is no use for a write.
+func requireCSRF(spec *HTTPModelSpec, html string) (string, error) {
+	if isLoginPage(spec, html) {
+		return "", errHTTPAuth("the switch answered with its login page; nothing was changed")
+	}
 	token, ok := ParseCSRFHash(html)
 	if !ok {
 		return "", errUnexpectedPage("no CSRF 'hash' token on page before write")
@@ -396,29 +432,47 @@ func (w *Writer) guard(port int, force bool) error {
 	return nil
 }
 
-// poeAdmin reads port's current PoE admin-enabled state via the dialect-
-// aware reader dispatcher (parsePoE, reader.go), mirroring Python's
-// HttpWriter._poe_admin: dialect-aware on purpose, since the FASTPATH PoE
-// page is an XE grid, not a Plus portID-row CGI.
+// poeAdmin reads port's current PoE admin-enabled state, mirroring Python's
+// HttpWriter._poe_admin.
+//
+// The Plus status page has no admin column, so its state text stands in for one:
+// off if it says Disabled, on if it says anything else. That is no evidence for a
+// text nobody has seen, so a write refuses one.
 func (w *Writer) poeAdmin(ctx context.Context, port int) (bool, error) {
-	path, err := requirePath(w.model.Key, w.spec.PoEStatusPath, "PoE status")
+	status, err := w.poeStatus(ctx, port)
 	if err != nil {
 		return false, err
+	}
+	if w.spec.HTMLDialect == HTMLDialectStandard && status.Detect == model.PoEDetectUnknown {
+		return false, errUnexpectedPage("PoE port %d: the page shows a state this library does not know, so it cannot tell whether PoE is on", port)
+	}
+	return status.AdminEnabled, nil
+}
+
+// poeStatus returns port's row of the PoE status page, read with this dialect's
+// parser. A port the page does not list is an error: reported as "off", it made
+// SetPoE(off) succeed on no port at all.
+func (w *Writer) poeStatus(ctx context.Context, port int) (*model.PoEStatus, error) {
+	path, err := requirePath(w.model.Key, w.spec.PoEStatusPath, "PoE status")
+	if err != nil {
+		return nil, err
 	}
 	html, err := w.session.GetPage(ctx, path)
 	if err != nil {
-		return false, err
+		return nil, err
 	}
 	rows, err := parsePoE(w.spec, html)
 	if err != nil {
-		return false, err
+		return nil, err
 	}
-	for _, r := range rows {
-		if r.Port == port {
-			return r.AdminEnabled, nil
+	ports := make([]int, 0, len(rows))
+	for i := range rows {
+		if rows[i].Port == port {
+			return &rows[i], nil
 		}
+		ports = append(ports, rows[i].Port)
 	}
-	return false, nil
+	return nil, errNoPort("PoE", port, ports)
 }
 
 // SetPoE sets port's PoE admin state, mirroring Python HttpWriter.set_poe
@@ -454,16 +508,16 @@ func (w *Writer) SetPoE(ctx context.Context, port int, on, force bool) error {
 	if err != nil {
 		return err
 	}
-	csrf, err := requireCSRF(page)
+	csrf, err := requireCSRF(w.spec, page)
 	if err != nil {
 		return err
 	}
-	if _, err := w.session.PostForm(ctx, path, PoeApplyForm(port, on, w.spec.IsEPXPoE, csrf)); err != nil {
+	if err := w.apply(ctx, path, PoeApplyForm(port, on, w.spec.IsEPXPoE, csrf), fmt.Sprintf("PoE port %d admin -> %v", port, on)); err != nil {
 		return err
 	}
 	after, err := w.poeAdmin(ctx, port)
 	if err != nil {
-		return err
+		return errSentUnverified(fmt.Sprintf("PoE port %d", port), err)
 	}
 	if after != on {
 		return &model.WriteVerificationError{
@@ -498,16 +552,12 @@ func (w *Writer) xuiPoEAdmin(ctx context.Context, path string, port int, on bool
 	if err != nil {
 		return err
 	}
-	applied, err := w.session.PostForm(ctx, page.Action, body)
-	if err != nil {
-		return err
-	}
-	if err := raiseOnFastpathErrFlag(applied, fmt.Sprintf("PoE port %d admin -> %v", port, on)); err != nil {
+	if err := w.apply(ctx, page.Action, body, fmt.Sprintf("PoE port %d admin -> %v", port, on)); err != nil {
 		return err
 	}
 	after, err := w.poeAdmin(ctx, port)
 	if err != nil {
-		return err
+		return errUnverified(fmt.Sprintf("PoE port %d", port), err)
 	}
 	if after != on {
 		return &model.WriteVerificationError{
@@ -528,7 +578,7 @@ func (w *Writer) CyclePoE(ctx context.Context, port int, force bool) error {
 		if err := w.guard(port, force); err != nil {
 			return err
 		}
-		return w.goaheadPoERearm(ctx, port)
+		return w.goaheadPoERearm(ctx, port, goaheadPoECycleComplete, "did not come back after the power cycle")
 	}
 	path, err := requirePath(w.model.Key, w.spec.PoEConfigPath, "web PoE config")
 	if err != nil {
@@ -540,16 +590,18 @@ func (w *Writer) CyclePoE(ctx context.Context, port int, force bool) error {
 	if isFastpathDialect(w.spec) {
 		return w.xuiPoEReset(ctx, path, port)
 	}
+	if _, err := w.poeStatus(ctx, port); err != nil { // only to see that the port has PoE
+		return err
+	}
 	page, err := w.session.GetPage(ctx, path)
 	if err != nil {
 		return err
 	}
-	csrf, err := requireCSRF(page)
+	csrf, err := requireCSRF(w.spec, page)
 	if err != nil {
 		return err
 	}
-	_, err = w.session.PostForm(ctx, path, PoeResetForm(port, csrf))
-	return err
+	return w.apply(ctx, path, PoeResetForm(port, csrf), fmt.Sprintf("PoE reset of port %d", port))
 }
 
 // ClearPoEFault clears a PoE fault on port by re-running the port's PoE
@@ -561,8 +613,7 @@ func (w *Writer) CyclePoE(ctx context.Context, port int, force bool) error {
 //
 // GoAhead branch added by pin b26eb1f / commit f8a890f: this UI has no
 // separate clear-fault action either, so it drives the SAME off/on re-arm
-// CyclePoE does (goaheadPoERearm) -- Python's _goahead_poe_rearm is
-// literally shared by both callers, not just conceptually similar.
+// CyclePoE does (goaheadPoERearm), but only until the port is out of FAULT.
 //
 // No timeouts parameter -- see this file's package doc comment.
 func (w *Writer) ClearPoEFault(ctx context.Context, port int, force bool) error {
@@ -570,7 +621,7 @@ func (w *Writer) ClearPoEFault(ctx context.Context, port int, force bool) error 
 		if err := w.guard(port, force); err != nil {
 			return err
 		}
-		return w.goaheadPoERearm(ctx, port)
+		return w.goaheadPoERearm(ctx, port, goaheadPoEFaultCleared, "still in FAULT after clear")
 	}
 	path, err := requirePath(w.model.Key, w.spec.PoEConfigPath, "web PoE config")
 	if err != nil {
@@ -582,16 +633,18 @@ func (w *Writer) ClearPoEFault(ctx context.Context, port int, force bool) error 
 	if isFastpathDialect(w.spec) {
 		return w.xuiPoEReset(ctx, path, port)
 	}
+	if _, err := w.poeStatus(ctx, port); err != nil { // only to see that the port has PoE
+		return err
+	}
 	page, err := w.session.GetPage(ctx, path)
 	if err != nil {
 		return err
 	}
-	csrf, err := requireCSRF(page)
+	csrf, err := requireCSRF(w.spec, page)
 	if err != nil {
 		return err
 	}
-	_, err = w.session.PostForm(ctx, path, PoeResetForm(port, csrf))
-	return err
+	return w.apply(ctx, path, PoeResetForm(port, csrf), fmt.Sprintf("PoE reset of port %d", port))
 }
 
 // xuiPoEReset presses the FASTPATH PoE page's per-port RESET for port,
@@ -620,11 +673,7 @@ func (w *Writer) xuiPoEReset(ctx context.Context, path string, port int) error {
 	if err != nil {
 		return err
 	}
-	applied, err := w.session.PostForm(ctx, page.Action, body)
-	if err != nil {
-		return err
-	}
-	return raiseOnFastpathErrFlag(applied, fmt.Sprintf("PoE reset of port %d", port))
+	return w.apply(ctx, page.Action, body, fmt.Sprintf("PoE reset of port %d", port))
 }
 
 // --- GoAhead XML API (GS728TPP) PoE -- pin b26eb1f / commit f8a890f ------
@@ -653,13 +702,19 @@ func (w *Writer) goaheadPoEAdmin(ctx context.Context, port int, on bool) error {
 	if err != nil {
 		return err
 	}
+	return w.goaheadPoEWrite(ctx, port, before, on)
+}
+
+// goaheadPoEWrite is goaheadPoEAdmin for a caller that already knows the state
+// before.
+func (w *Writer) goaheadPoEWrite(ctx context.Context, port int, before, on bool) error {
 	body := poeAdminBody(portInterfaceName(port), on)
 	if err := w.goaheadWrite(ctx, body, fmt.Sprintf("PoE port %d admin -> %v", port, on)); err != nil {
 		return err
 	}
 	after, err := w.poeAdmin(ctx, port)
 	if err != nil {
-		return err
+		return errUnverified(fmt.Sprintf("PoE port %d", port), err)
 	}
 	if after != on {
 		return &model.WriteVerificationError{
@@ -671,30 +726,6 @@ func (w *Writer) goaheadPoEAdmin(ctx context.Context, port int, on bool) error {
 	return nil
 }
 
-// goaheadPoEStatus returns port's current model.PoEStatus off the GoAhead
-// PoE page, or nil if that port is absent from the parsed rows, mirroring
-// Python HttpWriter._poe_status.
-func (w *Writer) goaheadPoEStatus(ctx context.Context, port int) (*model.PoEStatus, error) {
-	path, err := requirePath(w.model.Key, w.spec.PoEStatusPath, "PoE status")
-	if err != nil {
-		return nil, err
-	}
-	html, err := w.session.GetPage(ctx, path)
-	if err != nil {
-		return nil, err
-	}
-	rows, err := parsePoE(w.spec, html)
-	if err != nil {
-		return nil, err
-	}
-	for i := range rows {
-		if rows[i].Port == port {
-			return &rows[i], nil
-		}
-	}
-	return nil, nil
-}
-
 // goaheadPoECycleComplete reports whether a power-cycled port has finished
 // coming back. A thin wrapper around model.PoeCycleComplete -- the SAME
 // predicate snmp.Writer's CyclePoE now uses (python-netgear-switch-library
@@ -704,13 +735,16 @@ func (w *Writer) goaheadPoEStatus(ctx context.Context, port int) (*model.PoEStat
 // model.PoeCycleComplete directly at goaheadPoERearm's one call site) purely
 // so this package's own white-box test (writer_internal_test.go) has a
 // package-local symbol to exercise without reaching into package model.
-// Shared by CyclePoE and ClearPoEFault via goaheadPoERearm below (Python's
-// _goahead_poe_rearm is the SAME function for both, unlike SnmpWriter,
-// which keeps two distinct recovery predicates -- see snmp/writer_cycle.go's
-// poeRecovered doc comment for that asymmetry, which this dialect does not
-// share).
+// ClearPoEFault has its own, goaheadPoEFaultCleared. (Python's
+// _goahead_poe_rearm uses this one for both.)
 func goaheadPoECycleComplete(before, now *model.PoEStatus) bool {
 	return model.PoeCycleComplete(before, now)
+}
+
+// goaheadPoEFaultCleared reports whether a port is out of FAULT and detecting
+// again, whatever it did before: poeRecovered in package snmp.
+func goaheadPoEFaultCleared(_, now *model.PoEStatus) bool {
+	return now.Detect == model.PoEDetectDelivering || now.Detect == model.PoEDetectSearching
 }
 
 // goaheadPoERearm power-cycles port's PD by driving its admin state off
@@ -724,33 +758,47 @@ func goaheadPoECycleComplete(before, now *model.PoEStatus) bool {
 // already uses on agents with no reset column (see snmp/writer_cycle.go's
 // poeRearm).
 //
-// Two SEPARATE writes (each already verified by goaheadPoEAdmin), then a
+// Two SEPARATE writes (each verified by goaheadPoEWrite), then a
 // poll for the port to come back using goaheadPoECycleComplete, checked
 // BEFORE ever sleeping so an already-recovered port returns on the very
 // first check with zero sleeps.
-func (w *Writer) goaheadPoERearm(ctx context.Context, port int) error {
-	before, err := w.goaheadPoEStatus(ctx, port)
+//
+// Any failure after the off write is sent, a cancelled ctx included, goes
+// through restoreGoAheadPoE, so the port is not silently left without power.
+//
+// recovered says when the port is back, and timedOut what to say if that takes
+// longer than goaheadPoEOnTimeout.
+func (w *Writer) goaheadPoERearm(ctx context.Context, port int, recovered func(before, now *model.PoEStatus) bool, timedOut string) (retErr error) {
+	before, err := w.poeStatus(ctx, port)
 	if err != nil {
 		return err
 	}
-	if err := w.goaheadPoEAdmin(ctx, port, false); err != nil {
+	onWrite := onNotSent
+	defer func() {
+		if retErr != nil {
+			retErr = w.restoreGoAheadPoE(ctx, port, before.AdminEnabled, onWrite, retErr)
+		}
+	}()
+	if err := w.goaheadPoEWrite(ctx, port, before.AdminEnabled, false); err != nil {
 		return err
 	}
-	if err := w.goaheadPoEAdmin(ctx, port, true); err != nil {
+	onWrite = onUnconfirmed
+	if err := w.goaheadPoEWrite(ctx, port, false, true); err != nil {
 		return err
 	}
+	onWrite = onConfirmed
 	deadline := w.clock().Add(goaheadPoEOnTimeout)
 	for {
-		status, err := w.goaheadPoEStatus(ctx, port)
+		status, err := w.poeStatus(ctx, port)
 		if err != nil {
-			return err
+			return err // PoE itself did read back as on
 		}
-		if goaheadPoECycleComplete(before, status) {
+		if recovered(before, status) {
 			return nil
 		}
 		if !w.clock().Before(deadline) {
 			return &model.WriteVerificationError{
-				Msg:    fmt.Sprintf("PoE port %d did not come back after the power cycle within %gs", port, goaheadPoEOnTimeout.Seconds()),
+				Msg:    fmt.Sprintf("PoE port %d %s within %gs", port, timedOut, goaheadPoEOnTimeout.Seconds()),
 				Before: before,
 				After:  status,
 			}
@@ -759,6 +807,82 @@ func (w *Writer) goaheadPoERearm(ctx context.Context, port int) error {
 			return err
 		}
 	}
+}
+
+// goaheadPoERestoreTimeout bounds restoreGoAheadPoE, as poeRestoreTimeout does
+// in package snmp.
+const goaheadPoERestoreTimeout = 60 * time.Second
+
+// onWriteState is how far goaheadPoERearm's on write got.
+type onWriteState int
+
+const (
+	onNotSent     onWriteState = iota
+	onUnconfirmed              // sent, but not read back as on: the switch may still act on it
+	onConfirmed
+)
+
+// restoreGoAheadPoE runs after goaheadPoERearm failed with cause. It puts
+// port's PoE admin back to wasOn, reads the port back, and returns cause with
+// the measured outcome added. It ignores ctx's cancellation, so a cancelled
+// cycle returns only after the port has been dealt with. The outcomes and their
+// wording are those of restorePoE in package snmp.
+//
+// Unless the port was on and read back as on, the setting is sent again
+// whatever the port reads now: a request whose answer was lost may yet be acted
+// on. If the port then still reads as the wrong state, or cannot be read, it is
+// sent and read once more. All of this has goaheadPoERestoreTimeout to finish,
+// and the web client's limit on useless logins does not apply to it.
+func (w *Writer) restoreGoAheadPoE(ctx context.Context, port int, wasOn bool, onWrite onWriteState, cause error) error {
+	if !wasOn && onWrite == onNotSent {
+		return addToError(cause, fmt.Sprintf("PoE on port %d was already off before this call and was not turned on", port))
+	}
+	ctx, cancel := context.WithTimeout(withoutLoginLimit(context.WithoutCancel(ctx)), goaheadPoERestoreTimeout)
+	defer cancel()
+
+	state, wrong := "on", "OFF"
+	if !wasOn {
+		state, wrong = "off", "ON"
+	}
+	send := !wasOn || onWrite != onConfirmed
+	if send {
+		// If the web session expired, a read logs in again and a write does not.
+		// Only the read after the write says how the port was left.
+		_, _ = w.poeStatus(ctx, port)
+	}
+	var writeErr, readErr error
+	for range 2 {
+		if send {
+			writeErr = w.goaheadWrite(ctx, poeAdminBody(portInterfaceName(port), wasOn), fmt.Sprintf("turning PoE port %d back %s", port, state))
+		}
+		var status *model.PoEStatus
+		status, readErr = w.poeStatus(ctx, port)
+		if readErr == nil && status.AdminEnabled == wasOn {
+			return addToError(cause, fmt.Sprintf("PoE on port %d is %s, as before this call", port, state))
+		}
+		send = true
+	}
+	note := fmt.Sprintf("PoE ON PORT %d WAS LEFT %s", port, wrong)
+	if readErr != nil {
+		note = fmt.Sprintf("PoE ON PORT %d MAY HAVE BEEN LEFT %s", port, wrong)
+	}
+	if writeErr != nil {
+		note += fmt.Sprintf(": turning it back %s failed: %v", state, writeErr)
+	}
+	if readErr != nil {
+		note += fmt.Sprintf(": its state could not be read: %v", readErr)
+	}
+	return addToError(cause, note)
+}
+
+// addToError adds note to err's message, keeping its type and chain.
+func addToError(err error, note string) error {
+	var verr *model.WriteVerificationError
+	if errors.As(err, &verr) {
+		verr.Msg += "; " + note
+		return err
+	}
+	return fmt.Errorf("%w; %s", err, note)
 }
 
 // requireVlanExists refuses a PVID pointing at a VLAN this switch does not
@@ -775,21 +899,8 @@ func (w *Writer) goaheadPoERearm(ctx context.Context, port int) error {
 // ""): refusing against a list this backend cannot read would be worse
 // than the risk it prevents.
 //
-// Deliberately reads the SAME single VlanConfigPath page Python's
-// _require_vlan_exists reads (one GET, none of GetVLANs' extra per-VLAN
-// membership fetches on FASTPATH/GS105PE), but dispatches it with the SAME
-// per-dialect parsers GetVLANs itself uses (isGoAheadDialect/
-// isFastpathDialect/parseVlanIDs) rather than Python's plain two-way branch
-// (XML-API vs. parse_vlan_ids for everything else). Python's version
-// hands a FASTPATH model's vlanStatus.html, or GS110EMX's Cf8021q.html, to
-// parse_vlan_ids -- which expects 8021qCf.cgi's "vlanckN" checkboxes and
-// finds none there, so EVERY set_pvid call on those dialects would fail
-// with a confusing page-format error instead of the intended "VLAN does
-// not exist" refusal (or the intended success). That is a latent bug in
-// the pinned Python this port should not reproduce: the dispatch below
-// reads each dialect's page with the SAME parser GetVLANs already uses for
-// it, so a real target VLAN is still recognised as existing everywhere
-// GetVLANs itself can see it.
+// The page is read with the same per-dialect parser GetVLANs uses. The FASTPATH
+// models have no case here: they never reach it (see PVIDWriteRefusal).
 func (w *Writer) requireVlanExists(ctx context.Context, vlan int) error {
 	if w.spec.VlanConfigPath == "" {
 		return nil
@@ -808,14 +919,6 @@ func (w *Writer) requireVlanExists(ctx context.Context, vlan int) error {
 		for id := range names {
 			known = append(known, id)
 		}
-	case isFastpathDialect(w.spec):
-		vlans, err := parseVlans(w.spec, page)
-		if err != nil {
-			return err
-		}
-		for _, v := range vlans {
-			known = append(known, v.VlanID)
-		}
 	default:
 		known, err = parseVlanIDs(w.spec, page)
 		if err != nil {
@@ -831,18 +934,43 @@ func (w *Writer) requireVlanExists(ctx context.Context, vlan int) error {
 	return errUnexpectedPage("VLAN %d does not exist (known: %v)", vlan, known)
 }
 
-// SetPVID sets port's PVID, mirroring Python HttpWriter.set_pvid
-// (http_write.py:651-664, updated by commit 98fb935, plus the GoAhead
-// branch added by pin b26eb1f / commit f8a890f). See this file's package
-// doc comment for why the non-GoAhead path always uses the STANDARD-dialect
-// ParsePVIDs verify, even on a FASTPATH/GS110EMX model -- a faithful port
-// of a Python source quirk, not a Go-side choice. requireVlanExists above
-// is NOT that quirk: it is the new GAP-1 precondition, dispatched
-// correctly for every dialect (see its own doc comment for why it differs
-// from Python's literal two-way branch), and runs BEFORE the GoAhead branch
-// too -- Python calls _require_vlan_exists unconditionally, ahead of its
-// own _is_xml_api_dialect check.
+// pvidWriteMissing is what is still needed before SetPVID can be written for
+// each FASTPATH model. The port PVID page has an Apply button, so this is a
+// missing implementation, not a limit of the switch. The page is the XUI grid
+// SetPortEnabled drives, but the captures do not settle what Apply sends:
+//
+//   - The gsm7252ps and gsm7228ps keep the page's metadata, including which
+//     cells Apply leaves out, in a script nobody has captured. A cell that
+//     should have been left out made the gsm7252ps refuse PoE writes.
+//   - The gsm7228ps and M4300 rows also carry VLAN Member, VLAN Tag and a hidden
+//     write-only VlanMemberTag. The M4300 page hands the first two to a script
+//     function, disableFieldDependingOnContent, that is not captured. Sending
+//     them back wrongly could change the port's VLANs, which reading the PVID
+//     back would not show.
+var pvidWriteMissing = map[string]string{
+	"gsm7252ps": "/scripts/_xe_portPvidConfiguration.js",
+	"gsm7228ps": "/scripts/_xe_portPvidConfiguration.js and /scripts/NetGearGlobalJS.js",
+	"m4300-24x": "/scripts/NetGearGlobalJS.js",
+	"m4300-16x": "its own /v1/portPvidConfiguration.html and /scripts/NetGearGlobalJS.js",
+}
+
+// PVIDWriteRefusal says why SetPVID is refused for spec's model, or "" if it is
+// not. The capability table reports the same text.
+func PVIDWriteRefusal(spec *HTTPModelSpec) string {
+	missing, ok := pvidWriteMissing[spec.ModelKey]
+	if !ok {
+		return ""
+	}
+	return fmt.Sprintf("model %q: HTTP set_pvid is not implemented. The switch's web UI offers it, but no capture establishes the request it sends; still needed: %s. Use SNMP or the CLI",
+		spec.ModelKey, missing)
+}
+
+// SetPVID sets port's PVID, mirroring Python HttpWriter.set_pvid, except that
+// the FASTPATH models are refused before anything is sent (PVIDWriteRefusal).
 func (w *Writer) SetPVID(ctx context.Context, port, vlan int, force bool) error {
+	if reason := PVIDWriteRefusal(w.spec); reason != "" {
+		return fmt.Errorf("%s: %w", reason, model.ErrUnsupportedCapability)
+	}
 	if err := w.guard(port, force); err != nil {
 		return err
 	}
@@ -863,20 +991,28 @@ func (w *Writer) SetPVID(ctx context.Context, port, vlan int, force bool) error 
 	if err != nil {
 		return err
 	}
-	csrf, err := requireCSRF(page)
+	beforePairs, err := ParsePVIDs(page)
 	if err != nil {
 		return err
 	}
-	if _, err := w.session.PostForm(ctx, path, PvidForm(port, vlan, csrf)); err != nil {
+	before, err := pvidOf(beforePairs, port)
+	if err != nil {
+		return err
+	}
+	csrf, err := requireCSRF(w.spec, page)
+	if err != nil {
+		return err
+	}
+	if err := w.apply(ctx, path, PvidForm(port, vlan, csrf), fmt.Sprintf("PVID for port %d -> %d", port, vlan)); err != nil {
 		return err
 	}
 	afterHTML, err := w.session.GetPage(ctx, path)
 	if err != nil {
-		return err
+		return errSentUnverified(fmt.Sprintf("PVID for port %d", port), err)
 	}
 	afterPairs, err := ParsePVIDs(afterHTML)
 	if err != nil {
-		return err
+		return errSentUnverified(fmt.Sprintf("PVID for port %d", port), err)
 	}
 	after := pvidLookupMap(afterPairs)
 	if got, ok := after[port]; !ok || got != vlan {
@@ -886,11 +1022,23 @@ func (w *Writer) SetPVID(ctx context.Context, port, vlan int, force bool) error 
 		}
 		return &model.WriteVerificationError{
 			Msg:    fmt.Sprintf("PVID for port %d did not read back as %d", port, vlan),
-			Before: nil,
+			Before: before,
 			After:  gotAny,
 		}
 	}
 	return nil
+}
+
+// pvidOf is port's PVID, or errNoPort.
+func pvidOf(pairs []model.Pvid, port int) (int, error) {
+	ports := make([]int, 0, len(pairs))
+	for _, p := range pairs {
+		if p.Port == port {
+			return p.Vlan, nil
+		}
+		ports = append(ports, p.Port)
+	}
+	return 0, errNoPort("port PVIDs", port, ports)
 }
 
 // goaheadPVIDs fetches path and parses it as GoAhead (port, pvid) pairs,
@@ -916,28 +1064,28 @@ func (w *Writer) setGoAheadPVID(ctx context.Context, path string, port, vlan int
 	if err != nil {
 		return err
 	}
-	before := pvidLookupMap(beforePairs)
+	before, err := pvidOf(beforePairs, port)
+	if err != nil {
+		return err
+	}
 	body := pvidBody(portInterfaceName(port), vlan)
 	if err := w.goaheadWrite(ctx, body, fmt.Sprintf("PVID for port %d -> %d", port, vlan)); err != nil {
 		return err
 	}
 	afterPairs, err := w.goaheadPVIDs(ctx, path)
 	if err != nil {
-		return err
+		return errUnverified(fmt.Sprintf("PVID for port %d", port), err)
 	}
 	after := pvidLookupMap(afterPairs)
 	got, ok := after[port]
 	if !ok || got != vlan {
-		var gotAny, beforeAny any
+		var gotAny any
 		if ok {
 			gotAny = got
 		}
-		if v, ok2 := before[port]; ok2 {
-			beforeAny = v
-		}
 		return &model.WriteVerificationError{
 			Msg:    fmt.Sprintf("PVID for port %d did not read back as %d", port, vlan),
-			Before: beforeAny,
+			Before: before,
 			After:  gotAny,
 		}
 	}
@@ -968,7 +1116,7 @@ func (w *Writer) SetVlanMembership(ctx context.Context, vlanID, port int, mode m
 	if isGS110EMXDialect(w.spec) {
 		return w.setGS110EMXMembership(ctx, path, vlanID, port, mode)
 	}
-	html, err := w.session.PostForm(ctx, path, map[string]string{"VLAN_ID": strconv.Itoa(vlanID)})
+	html, err := w.readPlusMembership(ctx, path, vlanID)
 	if err != nil {
 		return err
 	}
@@ -976,36 +1124,71 @@ func (w *Writer) SetVlanMembership(ctx context.Context, vlanID, port int, mode m
 	if err != nil {
 		return err
 	}
+	before, ok := states[port]
+	if !ok {
+		return errNoPort(membershipPageName(path), port, fmt.Sprintf("1-%d", w.model.PortCount))
+	}
 	states[port] = mode
 	hidden := MembershipHiddenMem(states, w.model.PortCount)
-	// "before" below is states[port], which now equals mode because of the
-	// mutation two lines up -- see this file's package doc comment: Python
-	// does the identical thing, so `before` on this path is always just the
-	// target mode, never the port's true prior state. Preserved verbatim.
-	before := states[port]
-	csrf, err := requireCSRF(html)
+	csrf, err := requireCSRF(w.spec, html)
 	if err != nil {
 		return err
 	}
-	if _, err := w.session.PostForm(ctx, path, MembershipForm(vlanID, hidden, csrf)); err != nil {
+	if err := w.apply(ctx, path, MembershipForm(vlanID, hidden, csrf), fmt.Sprintf("VLAN %d port %d -> %s", vlanID, port, mode)); err != nil {
 		return err
 	}
-	verifyHTML, err := w.session.PostForm(ctx, path, map[string]string{"VLAN_ID": strconv.Itoa(vlanID)})
+	what := fmt.Sprintf("VLAN %d port %d", vlanID, port)
+	verifyHTML, err := w.readPlusMembership(ctx, path, vlanID)
 	if err != nil {
-		return err
+		return errSentUnverified(what, err)
 	}
 	after, err := ParseMembership(verifyHTML, w.model.PortCount)
 	if err != nil {
-		return err
+		return errSentUnverified(what, err)
 	}
 	if after[port] != mode {
 		return &model.WriteVerificationError{
-			Msg:    fmt.Sprintf("VLAN %d port %d did not read back as %s", vlanID, port, mode),
+			Msg:    fmt.Sprintf("%s did not read back as %s", what, mode),
 			Before: before,
 			After:  after[port],
 		}
 	}
 	return nil
+}
+
+// readPlusMembership returns vlan's 8021qMembe.cgi page, or an error: never
+// another VLAN's. A write sends the whole port list, so starting from the wrong
+// page overwrites vlan with some other VLAN's membership. The selection is the
+// reader's (GetVLANs): the GS105PE needs the page's hash, and closes the
+// connection when asked for the VLAN it is already showing. Unlike the reader,
+// a page naming no VLAN is refused on the GS305EP too.
+func (w *Writer) readPlusMembership(ctx context.Context, path string, vlan int) (string, error) {
+	var html, csrf string
+	shown := 0 // no VLAN
+	if isGS105PEDialect(w.spec) {
+		var err error
+		if html, err = w.session.GetPage(ctx, path); err != nil {
+			return "", err
+		}
+		if csrf, err = requireCSRFHash(html); err != nil {
+			return "", err
+		}
+		shown, _ = ParseSelectedVlan(html)
+	}
+	if shown != vlan {
+		var err error
+		if html, err = w.session.PostForm(ctx, path, membershipForm(w.spec, vlan, csrf)); err != nil {
+			return "", err
+		}
+	}
+	if err := checkMembershipIsFor(w.spec, html, vlan); err != nil {
+		return "", err
+	}
+	if _, ok := ParseSelectedVlan(html); !ok {
+		return "", errUnexpectedPage(
+			"%s: asked for VLAN %d but the page does not say which VLAN it shows -- refusing to edit its membership", membershipPageName(path), vlan)
+	}
+	return html, nil
 }
 
 // --- GoAhead XML API (GS728TPP) VLAN -- pin b26eb1f / commit f8a890f -----
@@ -1016,9 +1199,18 @@ func (w *Writer) SetVlanMembership(ctx context.Context, vlanID, port int, mode m
 // it into {vlan: tagged/untagged port sets}, mirroring Python
 // HttpWriter._goahead_membership: verification cannot pass against a
 // different projection than the one callers see.
-func (w *Writer) goaheadMembership(ctx context.Context, path string) (map[int]GoAheadMembership, error) {
+//
+// A page without port is an error: its absence would read as "in no VLAN".
+func (w *Writer) goaheadMembership(ctx context.Context, path string, port int) (map[int]GoAheadMembership, error) {
 	html, err := w.session.GetPage(ctx, path)
 	if err != nil {
+		return nil, err
+	}
+	pvids, err := ParseGoAheadPVIDs(html) // the same page, one row per port
+	if err != nil {
+		return nil, err
+	}
+	if _, err := pvidOf(pvids, port); err != nil {
 		return nil, err
 	}
 	return ParseGoAheadPortVlanMembership(html)
@@ -1045,7 +1237,7 @@ func (w *Writer) setGoAheadMembership(ctx context.Context, vlan, port int, mode 
 	if err != nil {
 		return err
 	}
-	before, err := w.goaheadMembership(ctx, path)
+	before, err := w.goaheadMembership(ctx, path, port)
 	if err != nil {
 		return err
 	}
@@ -1054,9 +1246,9 @@ func (w *Writer) setGoAheadMembership(ctx context.Context, vlan, port int, mode 
 	if err := w.goaheadWrite(ctx, body, fmt.Sprintf("VLAN %d membership for port %d -> %s", vlan, port, mode)); err != nil {
 		return err
 	}
-	after, err := w.goaheadMembership(ctx, path)
+	after, err := w.goaheadMembership(ctx, path, port)
 	if err != nil {
-		return err
+		return errUnverified(fmt.Sprintf("VLAN %d port %d", vlan, port), err)
 	}
 	afterMode := goaheadModeOf(after, vlan, port)
 	if afterMode != mode {
@@ -1089,16 +1281,12 @@ func (w *Writer) setFastpathMembership(ctx context.Context, vlan, port int, mode
 	if err != nil {
 		return err
 	}
-	applied, err := w.session.PostForm(ctx, postPath, FastpathMembershipForm(before, vlan, &hidden, true))
-	if err != nil {
-		return err
-	}
-	if err := raiseOnFastpathErrFlag(applied, fmt.Sprintf("VLAN %d port %d -> %s", vlan, port, mode)); err != nil {
+	if err := w.apply(ctx, postPath, FastpathMembershipForm(before, vlan, &hidden, true), fmt.Sprintf("VLAN %d port %d -> %s", vlan, port, mode)); err != nil {
 		return err
 	}
 	after, err := w.readFastpathMembership(ctx, vlan, getPath, postPath)
 	if err != nil {
-		return err
+		return errUnverified(fmt.Sprintf("VLAN %d port %d", vlan, port), err)
 	}
 	if got, ok := after.Configured[port]; !ok || got != mode {
 		var gotAny, beforeAny any
@@ -1176,20 +1364,20 @@ func (w *Writer) CreateVlan(ctx context.Context, vlanID int, name string) error 
 	if err != nil {
 		return err
 	}
-	csrf, err := requireCSRF(page)
+	csrf, err := requireCSRF(w.spec, page)
 	if err != nil {
 		return err
 	}
-	if _, err := w.session.PostForm(ctx, path, VlanAddForm(vlanID, csrf)); err != nil {
+	if err := w.apply(ctx, path, VlanAddForm(vlanID, csrf), fmt.Sprintf("create VLAN %d", vlanID)); err != nil {
 		return err
 	}
 	afterHTML, err := w.session.GetPage(ctx, path)
 	if err != nil {
-		return err
+		return errSentUnverified(fmt.Sprintf("VLAN %d", vlanID), err)
 	}
 	after, err := ParseVLANIDs(afterHTML)
 	if err != nil {
-		return err
+		return errSentUnverified(fmt.Sprintf("VLAN %d", vlanID), err)
 	}
 	if !intSliceContains(after, vlanID) {
 		return &model.WriteVerificationError{
@@ -1227,20 +1415,20 @@ func (w *Writer) DeleteVlan(ctx context.Context, vlanID int, force bool) error {
 	if !ok {
 		return errUnexpectedPage("VLAN %d not present to delete", vlanID)
 	}
-	csrf, err := requireCSRF(page)
+	csrf, err := requireCSRF(w.spec, page)
 	if err != nil {
 		return err
 	}
-	if _, err := w.session.PostForm(ctx, path, VlanDeleteForm(vlanID, idx, csrf)); err != nil {
+	if err := w.apply(ctx, path, VlanDeleteForm(vlanID, idx, csrf), fmt.Sprintf("delete VLAN %d", vlanID)); err != nil {
 		return err
 	}
 	afterHTML, err := w.session.GetPage(ctx, path)
 	if err != nil {
-		return err
+		return errSentUnverified(fmt.Sprintf("VLAN %d", vlanID), err)
 	}
 	after, err := ParseVLANIDs(afterHTML)
 	if err != nil {
-		return err
+		return errSentUnverified(fmt.Sprintf("VLAN %d", vlanID), err)
 	}
 	if intSliceContains(after, vlanID) {
 		return &model.WriteVerificationError{
@@ -1292,7 +1480,7 @@ func (w *Writer) goaheadCreateVlan(ctx context.Context, vlan int, name string) e
 	}
 	after, err := w.goaheadVlanIDs(ctx)
 	if err != nil {
-		return err
+		return errUnverified(fmt.Sprintf("VLAN %d", vlan), err)
 	}
 	if !intSliceContains(after, vlan) {
 		return &model.WriteVerificationError{
@@ -1316,7 +1504,7 @@ func (w *Writer) goaheadDeleteVlan(ctx context.Context, vlan int) error {
 	}
 	after, err := w.goaheadVlanIDs(ctx)
 	if err != nil {
-		return err
+		return errUnverified(fmt.Sprintf("VLAN %d", vlan), err)
 	}
 	if intSliceContains(after, vlan) {
 		return &model.WriteVerificationError{
@@ -1344,9 +1532,16 @@ func intSliceContains(xs []int, v int) bool {
 // the root package's BackendWriter interface (which has no Reboot op yet);
 // exported here for source-fidelity completeness and for a future facade
 // task to wire up.
+//
+// Refused on the GS110EMX: its Device Restart page, sys_reload.html, is known
+// to exist, but what it submits was never captured, and the form here needs a
+// hash that switch's pages do not have.
 func (w *Writer) Reboot(ctx context.Context, force bool) error {
 	rebootPath, err := requirePath(w.model.Key, w.spec.RebootPath, "web reboot")
 	if err != nil {
+		return err
+	}
+	if err := requireCSRFDialect(w.spec, w.model.Key, "reboot"); err != nil {
 		return err
 	}
 	if !force {
@@ -1364,12 +1559,11 @@ func (w *Writer) Reboot(ctx context.Context, force bool) error {
 	if err != nil {
 		return err
 	}
-	csrf, err := requireCSRF(page)
+	csrf, err := requireCSRF(w.spec, page)
 	if err != nil {
 		return err
 	}
-	_, err = w.session.PostForm(ctx, rebootPath, RebootForm(csrf))
-	return err
+	return w.apply(ctx, rebootPath, RebootForm(csrf), "reboot")
 }
 
 // SetPortEnabled sets port's admin mode, mirroring Python
@@ -1419,24 +1613,20 @@ func (w *Writer) SetPortEnabled(ctx context.Context, port int, enabled, force bo
 	if err != nil {
 		return err
 	}
-	applied, err := w.session.PostForm(ctx, page.Action, body)
-	if err != nil {
-		return err
-	}
-	if err := raiseOnFastpathErrFlag(applied, fmt.Sprintf("port %d admin mode -> %v", port, enabled)); err != nil {
+	if err := w.apply(ctx, page.Action, body, fmt.Sprintf("port %d admin mode -> %v", port, enabled)); err != nil {
 		return err
 	}
 	afterHTML, err := w.session.GetPage(ctx, path)
 	if err != nil {
-		return err
+		return errUnverified(fmt.Sprintf("port %d admin mode", port), err)
 	}
 	afterPage, err := ParseXUIListPage(afterHTML, path)
 	if err != nil {
-		return err
+		return errUnverified(fmt.Sprintf("port %d admin mode", port), err)
 	}
 	afterRow, err := findXUIRow(afterPage, port, xuiPortIfname, fmt.Sprintf("%q port configuration", w.model.Key))
 	if err != nil {
-		return err
+		return errUnverified(fmt.Sprintf("port %d admin mode", port), err)
 	}
 	after, _ := afterRow.Field(xuiPortAdmin)
 	if after != xuiEnabled(enabled) {
@@ -1461,29 +1651,19 @@ func (w *Writer) setGoAheadPortEnabled(ctx context.Context, path string, port in
 	if err != nil {
 		return err
 	}
-	var before any
-	if beforeRow != nil {
-		before = beforeRow.AdminEnabled
-	}
 	body := portConfigBody(portInterfaceName(port), port, &enabled, nil)
 	if err := w.goaheadWrite(ctx, body, fmt.Sprintf("port %d admin -> %v", port, enabled)); err != nil {
 		return err
 	}
 	afterRow, err := w.goaheadPortRow(ctx, path, port)
 	if err != nil {
-		return err
+		return errUnverified(fmt.Sprintf("port %d admin mode", port), err)
 	}
-	var after any
-	got := false
-	if afterRow != nil {
-		after = afterRow.AdminEnabled
-		got = afterRow.AdminEnabled
-	}
-	if afterRow == nil || got != enabled {
+	if afterRow.AdminEnabled != enabled {
 		return &model.WriteVerificationError{
 			Msg:    fmt.Sprintf("port %d did not read back as enabled=%v", port, enabled),
-			Before: before,
-			After:  after,
+			Before: beforeRow.AdminEnabled,
+			After:  afterRow.AdminEnabled,
 		}
 	}
 	return nil
@@ -1507,8 +1687,7 @@ func (w *Writer) setGS110EMXPortEnabled(ctx context.Context, path string, port i
 	}
 	fields, ok := rows[port]
 	if !ok {
-		return fmt.Errorf("%q port configuration: port %d is not on this page (it renders %v): %w",
-			w.model.Key, port, sortedRowPorts(rows), model.ErrUnsupportedCapability)
+		return errNoPort(fmt.Sprintf("%q port configuration", w.model.Key), port, sortedRowPorts(rows))
 	}
 	beforeStatus, err := ParseGS110EMXPortStatus(html)
 	if err != nil {
@@ -1519,16 +1698,31 @@ func (w *Writer) setGS110EMXPortEnabled(ctx context.Context, path string, port i
 	if flow == "" {
 		flow = "0"
 	}
-	if _, err := w.session.PostForm(ctx, path, GS110EMXPortAdminForm(port, enabled, flow)); err != nil {
+	reply, err := w.session.PostForm(ctx, path, GS110EMXPortAdminForm(port, enabled, flow))
+	if err != nil {
 		return err
+	}
+	what := fmt.Sprintf("port %d admin mode -> %v", port, enabled)
+	if isLoginPage(w.spec, reply) {
+		return errLoginReply(what)
+	}
+	if msg := ParseGS110EMXErrMsg(reply); msg != "" {
+		return errHTTP("switch refused %s; it said: %q", what, msg)
+	}
+	// The page's script shows an error unless the whole reply is SUCCESS, which
+	// is also what the switch answered when this was measured (10.1.5.25,
+	// 2026-07-30). SUCCESS does not mean that a port was changed: see
+	// GS110EMXPortAdminForm. What a refusal looks like was never captured.
+	if strings.TrimSpace(reply) != "SUCCESS" {
+		return errUnknownReply(what)
 	}
 	afterHTML, err := w.session.GetPage(ctx, path)
 	if err != nil {
-		return err
+		return errUnverified(fmt.Sprintf("port %d admin mode", port), err)
 	}
 	afterStatus, err := ParseGS110EMXPortStatus(afterHTML)
 	if err != nil {
-		return err
+		return errUnverified(fmt.Sprintf("port %d admin mode", port), err)
 	}
 	got := adminEnabledFor(afterStatus, port)
 	if got == nil || *got != enabled {
@@ -1597,7 +1791,7 @@ func (w *Writer) goaheadWrite(ctx context.Context, body, what string) error {
 }
 
 // goaheadPortRow returns port's current model.PortStatus off the GoAhead
-// ports page at path, or nil if that port is absent from the parsed rows.
+// ports page at path, or errNoPort.
 func (w *Writer) goaheadPortRow(ctx context.Context, path string, port int) (*model.PortStatus, error) {
 	html, err := w.session.GetPage(ctx, path)
 	if err != nil {
@@ -1607,12 +1801,14 @@ func (w *Writer) goaheadPortRow(ctx context.Context, path string, port int) (*mo
 	if err != nil {
 		return nil, err
 	}
+	ports := make([]int, 0, len(rows))
 	for i := range rows {
 		if rows[i].Port == port {
 			return &rows[i], nil
 		}
+		ports = append(ports, rows[i].Port)
 	}
-	return nil, nil
+	return nil, errNoPort("the ports page", port, ports)
 }
 
 // SetPortDescription labels port through the GS728TPP ports page's
@@ -1637,31 +1833,23 @@ func (w *Writer) SetPortDescription(ctx context.Context, port int, description s
 	if err != nil {
 		return err
 	}
-	var before *string
-	if beforeRow != nil {
-		before = beforeRow.Description
-	}
 	body := portConfigBody(portInterfaceName(port), port, nil, &description)
 	if err := w.goaheadWrite(ctx, body, fmt.Sprintf("port %d description", port)); err != nil {
 		return err
 	}
 	afterRow, err := w.goaheadPortRow(ctx, path, port)
 	if err != nil {
-		return err
-	}
-	var after *string
-	if afterRow != nil {
-		after = afterRow.Description
+		return errUnverified(fmt.Sprintf("port %d description", port), err)
 	}
 	var want *string
 	if description != "" {
 		want = &description
 	}
-	if !strPtrEqual(after, want) {
+	if !strPtrEqual(afterRow.Description, want) {
 		return &model.WriteVerificationError{
 			Msg:    fmt.Sprintf("description for port %d did not read back as %s", port, quoteOrNone(want)),
-			Before: before,
-			After:  after,
+			Before: beforeRow.Description,
+			After:  afterRow.Description,
 		}
 	}
 	return nil
@@ -1710,26 +1898,19 @@ func (w *Writer) SetPortSpeed(ctx context.Context, port int, speed model.PortSpe
 	if err != nil {
 		return err
 	}
-	var before *model.PortSpeed
-	if beforeRow != nil {
-		before = beforeRow.SpeedConfig
-	}
 	body := portSpeedBody(portInterfaceName(port), port, speed)
 	if err := w.goaheadWrite(ctx, body, fmt.Sprintf("port %d speed -> %s", port, speed)); err != nil {
 		return err
 	}
 	afterRow, err := w.goaheadPortRow(ctx, path, port)
 	if err != nil {
-		return err
+		return errUnverified(fmt.Sprintf("port %d speed", port), err)
 	}
-	var after *model.PortSpeed
-	if afterRow != nil {
-		after = afterRow.SpeedConfig
-	}
+	after := afterRow.SpeedConfig
 	if after == nil || !after.Equal(speed) {
 		return &model.WriteVerificationError{
 			Msg:    fmt.Sprintf("speed for port %d did not read back as %s", port, speed),
-			Before: before,
+			Before: beforeRow.SpeedConfig,
 			After:  after,
 		}
 	}
@@ -1875,16 +2056,16 @@ func (w *Writer) RemoveSyslogCollector(ctx context.Context, host string, _ bool)
 	if err != nil {
 		return err
 	}
-	if _, err := w.session.PostForm(ctx, page.Action, body); err != nil {
+	if err := w.apply(ctx, page.Action, body, fmt.Sprintf("deleting syslog collector %q", host)); err != nil {
 		return err
 	}
 	afterHTML, err := w.session.GetPage(ctx, path)
 	if err != nil {
-		return err
+		return errUnverified(fmt.Sprintf("syslog collector %q", host), err)
 	}
 	after, err := ParseXUISyslog(afterHTML)
 	if err != nil {
-		return err
+		return errUnverified(fmt.Sprintf("syslog collector %q", host), err)
 	}
 	for _, s := range after.Servers {
 		if s.Host == host {
@@ -1973,11 +2154,11 @@ func (w *Writer) SetHostname(ctx context.Context, name string, _ bool) error {
 	}
 	afterHTML, err := w.session.GetPage(ctx, path)
 	if err != nil {
-		return err
+		return errUnverified("hostname", err)
 	}
 	after, err := ParseGoAheadHostname(afterHTML)
 	if err != nil {
-		return err
+		return errUnverified("hostname", err)
 	}
 	if after != name {
 		return &model.WriteVerificationError{
@@ -2035,16 +2216,27 @@ func (w *Writer) setGS110EMXHostname(ctx context.Context, name string) error {
 	if before.IPMode == model.IPModeDHCP {
 		dhcpMode = emxDHCPOn
 	}
-	if _, err := w.session.PostForm(ctx, path, GS110EMXSwitchInfoForm(name, dhcpMode, before.IPAddress, before.SubnetMask, before.GatewayAddress)); err != nil {
+	// What the switch answers an accepted rename with was not recorded, so only a
+	// login page or a filled-in errMsg is a failure here; the page read below
+	// decides the rest.
+	what := fmt.Sprintf("hostname -> %q", name)
+	reply, err := w.session.PostForm(ctx, path, GS110EMXSwitchInfoForm(name, dhcpMode, before.IPAddress, before.SubnetMask, before.GatewayAddress))
+	if err != nil {
 		return err
+	}
+	if isLoginPage(w.spec, reply) {
+		return errLoginReply(what)
+	}
+	if msg := ParseGS110EMXErrMsg(reply); msg != "" {
+		return errHTTP("switch refused %s; it said: %q", what, msg)
 	}
 	afterHTML, err := w.session.GetPage(ctx, path)
 	if err != nil {
-		return err
+		return errSentUnverified("hostname", err)
 	}
 	after, err := ParseSysInfo(afterHTML)
 	if err != nil {
-		return err
+		return errSentUnverified("hostname", err)
 	}
 	// The addressing check comes FIRST and is the one that matters: a
 	// rename that moved the management address is a far worse outcome than
@@ -2099,20 +2291,16 @@ func (w *Writer) SetMgmtIP(ctx context.Context, address, netmask, gateway string
 	if err != nil {
 		return err
 	}
-	applied, err := w.session.PostForm(ctx, page.Action, body)
-	if err != nil {
-		return err
-	}
-	if err := raiseOnFastpathErrFlag(applied, fmt.Sprintf("management IP -> %s/%s", address, netmask)); err != nil {
+	if err := w.apply(ctx, page.Action, body, fmt.Sprintf("management IP -> %s/%s", address, netmask)); err != nil {
 		return err
 	}
 	afterHTML, err := w.session.GetPage(ctx, path)
 	if err != nil {
-		return err
+		return errUnverified("management IP", err)
 	}
 	afterPage, err := ParseXUIFormPage(afterHTML, path)
 	if err != nil {
-		return err
+		return errUnverified("management IP", err)
 	}
 	gotAddr, gotMask, gotGw := afterPage.Fields[fields.Address], afterPage.Fields[fields.Netmask], afterPage.Fields[fields.Gateway]
 	if gotAddr != address || gotMask != netmask || gotGw != gateway {
