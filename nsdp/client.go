@@ -506,7 +506,7 @@ var (
 // exchange's doc comment).
 //
 // Socket options (dossier §5.3/§5.4) are applied via the platform-specific
-// controlFunc: SO_REUSEADDR unconditionally, and -- on linux only, via a
+// controlFunc: SO_REUSEADDR except on Windows, and -- on linux only, via a
 // build-tagged file -- best-effort SO_BINDTODEVICE to iface, suppressing
 // any error (needs CAP_NET_RAW/root; an unprivileged caller must still
 // attempt the query rather than crash).
