@@ -283,11 +283,13 @@ func (l *lazyHTTPSession) Login(ctx context.Context) error {
 
 // HideSecrets hides the secrets of the session, if there is one, in what a switch
 // answered. See [webui.HTTPClient.HideSecrets].
-func (l *lazyHTTPSession) HideSecrets(text string) string {
+func (l *lazyHTTPSession) HideSecrets(text string, more ...string) string {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if s, ok := l.session.(interface{ HideSecrets(string) string }); ok {
-		return s.HideSecrets(text)
+	if s, ok := l.session.(interface {
+		HideSecrets(string, ...string) string
+	}); ok {
+		return s.HideSecrets(text, more...)
 	}
 	return text
 }
