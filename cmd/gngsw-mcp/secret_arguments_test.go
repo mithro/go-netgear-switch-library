@@ -13,7 +13,7 @@ func TestSecretArgumentsAreNotRepeated(t *testing.T) {
 	session := newTestSession(t, BuildServer(writeEnabledEnv(nil)))
 	const secret = "do-not-show-this"
 	for _, name := range secretArguments {
-		tool := map[string]string{"community": "get_ports", "http_password": "get_ports", "key_pem": "upload_certificate", "scp_password": "upload_certificate_scp"}[name]
+		tool := map[string]string{"community": "get_ports", "http_password": "get_ports", "key_pem": "upload_certificate", "cert_pem": "upload_certificate", "scp_source": "upload_certificate_scp", "scp_password": "upload_certificate_scp"}[name]
 		for _, value := range []string{`{"pem": "` + secret + `"}`, `["` + secret + `"]`, `12345678`, `true`} {
 			res := callTool(t, session, tool, map[string]any{"host": vsw.Host, "model": "gsm7228ps", name: json.RawMessage(value)})
 			if text := textOf(t, res); !res.IsError || strings.Contains(text, secret) || strings.Contains(text, "12345678") || !strings.Contains(text, name) {
@@ -40,7 +40,7 @@ func TestSecretArgumentsAreNotRepeated(t *testing.T) {
 
 // Every argument whose name looks like that of a secret is on the list.
 func TestSecretArgumentsAreAllListed(t *testing.T) {
-	listed := map[string]bool{"cert_pem": true, "write_community": true} // the first is public, the second does not exist
+	listed := map[string]bool{"write_community": true} // which does not exist
 	for _, name := range secretArguments {
 		listed[name] = true
 	}
@@ -54,7 +54,7 @@ func TestSecretArgumentsAreAllListed(t *testing.T) {
 			t.Fatal(err)
 		}
 		for name := range parsed.Properties {
-			if !listed[name] && (strings.Contains(name, "password") || strings.Contains(name, "community") || strings.Contains(name, "pem") || strings.Contains(name, "secret")) {
+			if !listed[name] && (strings.Contains(name, "password") || strings.Contains(name, "community") || strings.Contains(name, "pem") || strings.Contains(name, "secret") || strings.Contains(name, "source")) {
 				t.Errorf("%s: %q is not in secretArguments", tool, name)
 			}
 		}

@@ -1643,6 +1643,11 @@ type notSentError struct {
 
 func (e *notSentError) Unwrap() error { return e.error }
 
+// NotSent marks err, from a [Session], as the reason why a request was not sent at all.
+// A [Writer] otherwise has to say that the change may have been made. The errors of
+// [HTTPClient] are marked already.
+func NotSent(err error) error { return &notSentError{error: err} }
+
 // errSelect is the error for a POST that failed with err and that only selects the VLAN
 // that a page shows. What err says of the request would sound like a change otherwise.
 func errSelect(vlan int, err error) error {

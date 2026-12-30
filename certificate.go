@@ -14,6 +14,7 @@ import (
 
 	"github.com/mithro/go-netgear-switch-library/fastpath"
 	"github.com/mithro/go-netgear-switch-library/internal/hidden"
+	"github.com/mithro/go-netgear-switch-library/internal/pempart"
 	"github.com/mithro/go-netgear-switch-library/internal/presented"
 	"github.com/mithro/go-netgear-switch-library/model"
 	"github.com/mithro/go-netgear-switch-library/webui"
@@ -42,13 +43,18 @@ func CheckCertificate(certPEM, host string) (warnings []string, err error) {
 // CheckCertificateAndKey makes the checks that [Switch.UploadCertificate] makes before it
 // sends anything: those of [CheckCertificate], that keyPEM has the private key of the
 // certificate, not encrypted, and on the GS728TPP that it is an RSA key. It contacts no
-// switch. The warnings are those of CheckCertificate for the host of this Switch.
+// switch. The warnings are those of CheckCertificate for the host of this Switch, and one
+// for certificates that are only in keyPEM, as they are not sent.
 func (s *Switch) CheckCertificateAndKey(certPEM, keyPEM string) (warnings []string, err error) {
 	cert, err := s.checkPair(certPEM, keyPEM, time.Now())
 	if err != nil {
 		return nil, err
 	}
-	return warnAboutName(cert, s.host), nil
+	warnings = warnAboutName(cert, s.host)
+	if n := pempart.MissingCertificates(certPEM, keyPEM); n > 0 {
+		warnings = append(warnings, fmt.Sprintf("the key's file has %d certificate(s) that are not in the certificate's file, and they are not sent; if they are its chain, put them into the certificate's file, after the certificate itself", n))
+	}
+	return warnings, nil
 }
 
 func warnAboutName(cert *x509.Certificate, host string) (warnings []string) {
@@ -63,6 +69,9 @@ func (s *Switch) checkPair(certPEM, keyPEM string, now time.Time) (*x509.Certifi
 	cert, err := checkCertificate(certPEM, now)
 	if err != nil {
 		return nil, err
+	}
+	if _, err := pempart.WithoutKey(certPEM); err != nil {
+		return nil, badCertificate("%w", err)
 	}
 	if strings.TrimSpace(keyPEM) == "" {
 		return nil, badCertificate("the private key is empty; if it is in the same file as the certificate, give that file as the key too")
@@ -185,7 +194,7 @@ func (s *Switch) lookAfterUnknown(ctx context.Context, err error, want *x509.Cer
 	}
 	looked := s.confirmCertificate(ctx, "its HTTPS server was asked for the certificate", want, nil)
 	if looked == nil {
-		return fmt.Errorf("%w. But the switch does present the new certificate, so it IS IN USE", err)
+		return fmt.Errorf("%w. But the switch does present the new certificate, so it IS IN USE; if it was already before, that does not show that this upload worked", err)
 	}
 	if errors.Is(looked, model.ErrCertificateNotInUse) {
 		return fmt.Errorf("%w. The new certificate is not in use: %s", err, looked.Error())
@@ -233,7 +242,8 @@ func (c SCPCertificate) check() (*x509.Certificate, error) {
 	return checkCertificate(c.CertPEM, time.Now())
 }
 
-// String hides the password from fmt.
+// String hides the password from fmt, which does not call it for a value in an
+// unexported field of another struct.
 func (c SCPCertificate) String() string { return fmt.Sprintf("%+v", c.shown()) }
 
 // GoString hides the password from fmt.

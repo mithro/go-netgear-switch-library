@@ -645,7 +645,9 @@ func newUploadCertificateCmd(cc *cmdContext) *cobra.Command {
 		Long: `Upload an HTTPS SSL certificate + private key over the web UI (S3300, GS728TPP).
 
 The files are checked before anything is sent. If one file holds both the
-certificate and the key, give it as --cert and as --key.
+certificate and the key, give it as --cert and as --key. Chain certificates must be
+in the file given as --cert, after the switch's own: any that are only in the file
+given as --key are not sent, with a warning.
 
 NETGEAR's manuals say that these switches take a certificate only while HTTPS is
 off; this command does not look whether it is. Afterwards it compares the

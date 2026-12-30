@@ -40,6 +40,7 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/mithro/go-netgear-switch-library/internal/pempart"
 	"github.com/mithro/go-netgear-switch-library/model"
 )
 
@@ -84,40 +85,20 @@ func rejectKnownUnimplementedCertUpload(modelKey string) error {
 // newline(s) off cert so exactly one separates the two blocks.
 //
 // Either file may hold both, as many programs write them. Each part is sent once.
-func combineCertKeyPEM(certPEM, keyPEM string) string {
-	certPEM = withoutPrivateKey(certPEM)
-	keyPEM = onlyPEM(keyPEM, func(kind string) bool { return kind != "CERTIFICATE" })
-	return strings.TrimRight(certPEM, "\n") + "\n" + keyPEM
-}
-
-// onlyPEM returns the PEM blocks of text whose type keep accepts, or text as it is if
-// that is all of them.
-func onlyPEM(text string, keep func(kind string) bool) string {
-	var kept strings.Builder
-	all := true
-	for rest := []byte(text); ; {
-		var block *pem.Block
-		if block, rest = pem.Decode(rest); block == nil {
-			break
-		}
-		if keep(block.Type) {
-			kept.Write(pem.EncodeToMemory(block))
-		} else {
-			all = false
-		}
+func combineCertKeyPEM(certPEM, keyPEM string) (string, error) {
+	certPEM, err := certificateOnly(certPEM)
+	if err != nil {
+		return "", err
 	}
-	if all {
-		return text
+	return strings.TrimRight(certPEM, "\n") + "\n" + pempart.WithoutCertificates(keyPEM), nil
+}
+
+func certificateOnly(certPEM string) (string, error) {
+	text, err := pempart.WithoutKey(certPEM)
+	if err != nil {
+		return "", fmt.Errorf("the certificate was not sent, because %w: %w", err, model.ErrConfig)
 	}
-	return kept.String()
-}
-
-func withoutPrivateKey(certPEM string) string {
-	return onlyPEM(certPEM, func(kind string) bool { return !isPrivateKey(kind) })
-}
-
-func isPrivateKey(kind string) bool {
-	return kind == "PRIVATE KEY" || strings.HasSuffix(kind, " PRIVATE KEY")
+	return text, nil
 }
 
 // certUploadMultipart returns the (path, form fields, file part) for spec's
@@ -128,10 +109,14 @@ func certUploadMultipart(spec *HTTPModelSpec, certPEM, keyPEM string) (string, m
 	if spec.CertUploadPath == "" || spec.CertUploadFileField == "" {
 		return "", nil, MultipartFile{}, fmt.Errorf("model %q has no known SSL-certificate upload mechanism: %w", spec.ModelKey, model.ErrUnsupportedCapability)
 	}
+	content, err := combineCertKeyPEM(certPEM, keyPEM)
+	if err != nil {
+		return "", nil, MultipartFile{}, err
+	}
 	payload := MultipartFile{
 		Field:       spec.CertUploadFileField,
 		Filename:    certFilename,
-		Content:     []byte(combineCertKeyPEM(certPEM, keyPEM)),
+		Content:     []byte(content),
 		ContentType: "application/octet-stream",
 	}
 	fields := make(map[string]string, len(spec.CertUploadFormFields))
@@ -159,7 +144,7 @@ func certUploadMultipart(spec *HTTPModelSpec, certPEM, keyPEM string) (string, m
 // password=None-implies-unencrypted rejection produces.
 func rsaPKCS1Pair(keyPEM string) (privatePKCS1, publicPKCS1 string, err error) {
 	var block *pem.Block
-	for rest := []byte(keyPEM); block == nil || !isPrivateKey(block.Type); {
+	for rest := []byte(keyPEM); block == nil || !pempart.IsPrivateKey(block.Type); {
 		if block, rest = pem.Decode(rest); block == nil {
 			return "", "", fmt.Errorf("could not parse the private key as an unencrypted PEM: there is no private key in it: %w", model.ErrConfig)
 		}
@@ -224,11 +209,15 @@ func certUploadXML(spec *HTTPModelSpec, certPEM, keyPEM string) (string, string,
 	if spec.CertUploadPath == "" {
 		return "", "", fmt.Errorf("model %q has no known SSL-certificate upload mechanism: %w", spec.ModelKey, model.ErrUnsupportedCapability)
 	}
+	certPEM, err := certificateOnly(certPEM)
+	if err != nil {
+		return "", "", err
+	}
 	privatePKCS1, publicPKCS1, err := rsaPKCS1Pair(keyPEM)
 	if err != nil {
 		return "", "", err
 	}
-	return spec.CertUploadPath, buildGS728TPPCertXML(strings.TrimSpace(withoutPrivateKey(certPEM)), publicPKCS1, privatePKCS1), nil
+	return spec.CertUploadPath, buildGS728TPPCertXML(strings.TrimSpace(certPEM), publicPKCS1, privatePKCS1), nil
 }
 
 var (
@@ -301,7 +290,8 @@ func uploadFailed(err error) error {
 // Success is what the switch reports in its answer. Neither the files nor what the
 // switch presents afterwards are checked, as the root package does. A refusal wraps
 // [model.ErrHTTP], and a lost or unknown answer [ErrUploadNotKnown]. A key that cannot
-// be used by the gs728tpp wraps [model.ErrConfig].
+// be used by the gs728tpp wraps [model.ErrConfig], and so does a damaged private key in
+// certPEM. Certificates that are only in keyPEM are not sent.
 //
 // Both models serve their web interface over plain HTTP, so the private key
 // crosses the network unencrypted.

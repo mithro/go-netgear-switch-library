@@ -415,7 +415,8 @@ func NewTelnetTransport(cfg TelnetConfig) (Transport, error) {
 	return t, nil
 }
 
-// String hides the password from fmt.
+// String hides the password from fmt, which does not call it for a value in an
+// unexported field of another struct.
 func (c TelnetConfig) String() string { return fmt.Sprintf("%+v", c.shown()) }
 
 // GoString hides the password from fmt.

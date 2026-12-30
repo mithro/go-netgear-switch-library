@@ -77,6 +77,8 @@ func TestCheckCertificate(t *testing.T) {
 		{"an empty key", cert, "", "switch.example", "the private key is empty", ""},
 		{"a blank key", cert, " \n", "switch.example", "give that file as the key too", ""},
 		{"an empty key beside a file with both", cert + key, "", "switch.example", "the private key is empty", ""},
+		{"a chain only in the key's file", cert, key + old, "switch.example", "", "1 certificate(s) that are not in the certificate's file"},
+		{"a chain in both", cert + old, key + old, "switch.example", "", ""},
 		{"another name", cert, key, "192.0.2.1", "", `does not name "192.0.2.1"`},
 		{"another key", cert, otherKey, "switch.example", "private key cannot be used", ""},
 		{"no key in the file", cert, "nothing", "switch.example", "private key cannot be used", ""},
@@ -170,6 +172,28 @@ func TestUploadCertificateSendsNoBadFiles(t *testing.T) {
 			t.Errorf("%s: check of an EC key: %v", key, err)
 		}
 
+		// Of a damaged key beside the certificate nothing is sent. It cannot be found, so
+		// it would go into the field of the certificate.
+		body := strings.SplitAfter(keyPEM, "\n")
+		for name, damaged := range map[string]string{
+			"cut off":        strings.Join(body[:len(body)-3], ""),
+			"indented":       "  " + strings.Join(body[:len(body)-1], "  "),
+			"typing error":   strings.Replace(keyPEM, "-----BEGIN", "-----BEGN", 1),
+			"no first line":  strings.Join(body[1:], ""),
+			"four dashes":    strings.Replace(keyPEM, "-----BEGIN", "----BEGIN", 1),
+			"windows breaks": strings.ReplaceAll(strings.Join(body[:3], ""), "\n", "\r\n"),
+		} {
+			for _, cert := range []string{certPEM + damaged, damaged + certPEM} {
+				err := sw.UploadCertificate(t.Context(), cert, keyPEM, true)
+				if !errors.Is(err, ErrConfig) || !strings.Contains(err.Error(), "PRIVATE KEY") || uploaded() != "" {
+					t.Errorf("%s, key %s: %v, sent %q", key, name, err, uploaded())
+				}
+				if _, checked := sw.CheckCertificateAndKey(cert, keyPEM); checked == nil {
+					t.Errorf("%s, key %s: the check says nothing", key, name)
+				}
+			}
+		}
+
 		// One file with both, in either order, is taken apart.
 		for _, both := range []string{certPEM + keyPEM, keyPEM + certPEM} {
 			if err := sw.UploadCertificate(t.Context(), both, both, true); err != nil {
@@ -259,6 +283,54 @@ func TestUploadCertificateOutcomeNotKnown(t *testing.T) {
 	}
 }
 
+// Without a session nothing is sent, so the outcome is known and nobody looks.
+func TestUploadCertificateWithoutASession(t *testing.T) {
+	broken := errors.New("the password program failed")
+	certPEM, keyPEM := uploadPair(t)
+	for _, key := range []string{"gsm7228ps", "gs728tpp"} {
+		for name, tt := range map[string]struct {
+			opts  []SwitchOption
+			close bool
+			want  error
+		}{
+			"no password":    {nil, false, ErrCredential},
+			"resolver fails": {[]SwitchOption{WithHTTPPasswordResolver(func() (*string, error) { return nil, broken })}, false, broken},
+			"already closed": {[]SwitchOption{WithHTTPPassword("password")}, true, errRetiredSession},
+		} {
+			sw, err := New(modelOf(t, key), "192.0.2.1", tt.opts...)
+			if err != nil {
+				t.Fatal(err)
+			}
+			sw.readCertificate = func(context.Context) (model.PresentedCertificate, error) {
+				t.Errorf("%s, %s: looked", key, name)
+				return model.PresentedCertificate{}, model.ErrCouldNotRead
+			}
+			if tt.close {
+				// As Close does to a call that it overlaps.
+				sw.httpSession(webui.HTTPSpecs[key]).(*lazyHTTPSession).retire()
+			}
+			err = sw.UploadCertificate(t.Context(), certPEM, keyPEM, true)
+			if !errors.Is(err, tt.want) || errors.Is(err, webui.ErrUploadNotKnown) || strings.Contains(err.Error(), "may or may not") {
+				t.Errorf("%s, %s: %v, want %v", key, name, err, tt.want)
+			}
+		}
+	}
+}
+
+// Every request that changes something says that it was not sent.
+func TestLazyHTTPSessionMarksWhatWasNotSent(t *testing.T) {
+	broken := errors.New("no password")
+	l := newLazyHTTPSession(func() (webui.Session, error) { return nil, broken })
+	_, form := l.PostForm(t.Context(), "/x", nil)
+	_, multipart := l.PostMultipart(t.Context(), "/x", nil, webui.MultipartFile{})
+	_, xml := l.PostXML(t.Context(), "/x", "")
+	for name, err := range map[string]error{"form": form, "multipart": multipart, "XML": xml} {
+		if !errors.Is(err, broken) || fmt.Sprintf("%T", err) != fmt.Sprintf("%T", webui.NotSent(broken)) {
+			t.Errorf("%s: %T %v", name, err, err)
+		}
+	}
+}
+
 // brokenSave is a session that breaks off once the configuration was saved.
 type brokenSave struct{ fastpath.Session }
 
@@ -280,7 +352,7 @@ func TestUploadCertificateSCPLooksWhenTheConnectionBreaks(t *testing.T) {
 	}
 	from := stagedCertificate(false)
 	from.CertPEM = certPEM
-	if err := sw.UploadCertificateSCP(t.Context(), from, true); !errors.Is(err, fastpath.ErrCliTransport) || !strings.Contains(err.Error(), "it IS IN USE") {
+	if err := sw.UploadCertificateSCP(t.Context(), from, true); !errors.Is(err, fastpath.ErrCliTransport) || !strings.Contains(err.Error(), "it IS IN USE; if it was already before") {
 		t.Errorf("%v, want what the switch presents in it", err)
 	}
 

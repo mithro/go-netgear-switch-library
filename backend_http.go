@@ -401,7 +401,7 @@ func (l *lazyHTTPSession) GetPage(ctx context.Context, path string) (string, err
 func (l *lazyHTTPSession) PostForm(ctx context.Context, path string, data map[string]string) (string, error) {
 	s, err := l.resolve()
 	if err != nil {
-		return "", err
+		return "", webui.NotSent(err)
 	}
 	return s.PostForm(ctx, path, data)
 }
@@ -410,7 +410,7 @@ func (l *lazyHTTPSession) PostForm(ctx context.Context, path string, data map[st
 func (l *lazyHTTPSession) PostMultipart(ctx context.Context, path string, data map[string]string, file webui.MultipartFile) (string, error) {
 	s, err := l.resolve()
 	if err != nil {
-		return "", err
+		return "", webui.NotSent(err)
 	}
 	return s.PostMultipart(ctx, path, data, file)
 }
@@ -419,7 +419,7 @@ func (l *lazyHTTPSession) PostMultipart(ctx context.Context, path string, data m
 func (l *lazyHTTPSession) PostXML(ctx context.Context, path, body string) (string, error) {
 	s, err := l.resolve()
 	if err != nil {
-		return "", err
+		return "", webui.NotSent(err)
 	}
 	return s.PostXML(ctx, path, body)
 }
@@ -432,7 +432,8 @@ func (l *lazyHTTPSession) PostXML(ctx context.Context, path, body string) (strin
 //
 // The files are checked first, see [Switch.CheckCertificateAndKey]; the error wraps
 // [ErrConfig]. If either file holds both the certificate and the key, only what belongs
-// in it is sent.
+// in it is sent. Chain certificates must be in certPEM: those that are only in keyPEM are
+// not sent.
 // Without force it then always refuses, with an error wrapping [ErrProtectedPort]:
 // a bad certificate can lock everyone out of the web UI, and both models serve it
 // over plain HTTP, so the private key crosses the network unencrypted.
