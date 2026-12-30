@@ -105,7 +105,8 @@
 // [Switch.GetPoE] returns the state, power and configuration of each PoE port,
 // and [Switch.GetPoEBudget] the power that the whole switch can supply and is
 // supplying. How much of the configuration is reported depends on the model and
-// the backend: see [PoEStatus]. The library cannot change it.
+// the backend: see [PoEStatus]. [Switch.SetPoEConfig]
+// changes it, mostly over the web UI.
 //
 // # Writing
 //
@@ -129,8 +130,8 @@
 //
 //   - Turning a port or its PoE off is refused. Turning it on is refused only
 //     over the web UI.
-//   - Changing a port's PVID, VLAN membership, description, speed or flow
-//     control, or cycling its PoE, is refused.
+//   - Changing a port's PVID, VLAN membership, description, speed, flow control
+//     or PoE configuration, or cycling its PoE, is refused.
 //   - Deleting a VLAN is refused if one of its members is protected.
 //
 // Without protected ports, those writes go ahead without Force, with one
@@ -235,8 +236,8 @@
 // is tested against the Python library's at commit
 // 23af0e1119b277defd88f52578aaeba4429299f1. It differs in nine verdicts, where
 // this library refuses a write that cannot work or cannot be checked. This library
-// has one more operation, save_config. In CI each library also runs against the
-// other's simulated switches. The known differences are listed in
+// has two more operations, save_config and set_poe_config. In CI each library also
+// runs against the other's simulated switches. The known differences are listed in
 // docs/cross-language-divergences.md and in the tests.
 //
 // On real switches, this library's reads were run on 20 August 2026 over SNMP
