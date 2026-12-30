@@ -336,10 +336,10 @@ func TestTheServiceInUseIsAWayIn(t *testing.T) {
 	}{
 		{"ssh", model.BackendSSH, ssh, "Keys Present: ..... None", false},
 		{"ssh", model.BackendSSH, ssh, "Keys Present: ..... Perhaps", false},
-		{"ssh", model.BackendSSH, ssh, "Max SSH Sessions Allowed: ..... 0", false},
+		{"ssh", model.BackendSSH, ssh, "Max SSH Sessions Allowed: ..... 0", true},
 		{"ssh", model.BackendTelnet, ssh, "Keys Present: ..... None", true},
 		{"ssh", "", ssh, "Keys Present: ..... None", true},
-		{"telnet", model.BackendTelnet, telnet, "Maximum Number of Remote Connection Sessions..... 0", false},
+		{"telnet", model.BackendTelnet, telnet, "Maximum Number of Remote Connection Sessions..... 0", true},
 		{"telnet", model.BackendTelnet, telnet, "Allow New Telnet Sessions..... No", true},
 		{"https", model.BackendSSH, http, "Certificate Present..... False", true},
 	} {
@@ -352,7 +352,8 @@ func TestTheServiceInUseIsAWayIn(t *testing.T) {
 		if errors.Is(err, model.ErrLockOut) != tc.refused || !tc.refused && err != nil {
 			t.Errorf("%s over %q: %v, want refused %v", tc.line, tc.carrier, err, tc.refused)
 		}
-		if text := strings.Join(got.Warnings, "\n"); strings.Contains(text, "lets nobody in") || strings.Contains(text, "not known:") {
+		if text := strings.Join(got.Warnings, "\n"); strings.Contains(text, "lets nobody in") || strings.Contains(text, "not known:") ||
+			!tc.refused && !strings.Contains(text, "although this session goes over ssh; a new login may fail") {
 			t.Errorf("%s over %q: warnings:\n%s", tc.line, tc.carrier, text)
 		}
 	}
