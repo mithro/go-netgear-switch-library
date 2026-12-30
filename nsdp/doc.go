@@ -121,17 +121,37 @@
 //
 // # Errors
 //
-// Error results, malformed packets and timeouts wrap [model.ErrNSDP]. Other
-// socket errors, such as a refused connection or a port already in use, are
-// returned as they are. An error result names the tag the switch blamed; see
-// [CheckResult].
+// Error results, timeouts and a local port that another program keeps wrap
+// [model.ErrNSDP]. Other socket errors are returned as they are. An error result
+// names the tag the switch blamed; see [CheckResult]. A timeout says what arrived
+// that did not answer the request.
 //
 // # Concurrency and closing
 //
-// [UDPClient] opens a socket for each request and closes it afterwards, so
-// there is nothing to close. Make one request at a time to a switch. The client
-// does not match replies to requests, and overlapping requests share the local
-// port. A GS110EMX was also seen to lock out requests when read concurrently.
-// On Windows a second request from the same local port fails while the first is
-// waiting. Cancelling the context ends a request at once.
+// [UDPClient] opens a socket for each request and closes it afterwards, so there is
+// nothing to close. Several goroutines may read at once, through one client or
+// several, also from different switches. Requests from the same local port take
+// turns, so this is safe but not faster, and a switch that does not answer holds
+// the others up for its timeout: ten silent switches hold up a request behind them
+// for 20 s. Allow for that in the context's deadline. Cancelling the context ends a
+// request at once, also one that waits for its turn.
+//
+// A write by a [Writer] is several requests, with others possible in between. Make
+// one at a time to a switch: [Writer.SetVlanMembership] sends back all the members
+// that it read, and would undo another change to the same VLAN.
+//
+// A reply is accepted only if it comes from the switch's IP address, carries the
+// request's sequence number and answers that operation. That a switch echoes the
+// number was measured on three GS110EMX, for reads. For writes, and for the GS105PE
+// and GS305EP, it is assumed. A reply that comes too late is ignored and never
+// taken for the answer to a later request.
+//
+// Two programs cannot have the port at once. The second waits up to 10 s for it,
+// not counting its own requests, then fails without having sent anything; its other
+// requests in line fail with it. A program with many requests lets the port go for
+// a moment every half second, or after the request that is under way then, so that
+// others get in. Two programs writing to the same switch with v2 can still spoil
+// each other's salt; one of the writes is then refused. A GS110EMX was also seen to
+// lock out requests when read concurrently, which clients with [WithClientPort](0)
+// do not prevent.
 package nsdp

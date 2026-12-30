@@ -209,6 +209,11 @@
 // waits 10 s and is retried once, an NSDP request waits 2 s, a web UI request
 // 15 s and a command 20 s. One read can take many requests.
 //
+// NSDP requests of one program wait for each other, also those to different
+// switches, so silent switches add up: ten of them hold up a request
+// behind them for 20 s. A deadline that is right for one switch can then be too
+// short when many are read in parallel. See package nsdp.
+//
 // Two operations go on for a while after their context has ended, so as not to
 // leave the switch in between: PoE cycling, to put PoE back, and
 // [Switch.UploadCertificateSCP], to turn HTTPS back on.
