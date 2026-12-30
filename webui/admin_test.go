@@ -52,17 +52,23 @@ func TestPortsOnOrOff(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: %v", tt.name, err)
 		}
-		for word, want := range map[string]struct{ on, unknown bool }{tt.on: {true, false}, tt.off: {false, false}, "": {true, true}} {
+		for word, want := range map[string]struct {
+			on, unknown bool
+			text        string
+		}{tt.on: {true, false, ""}, tt.off: {false, false, ""}, "": {true, true, ""}, "NA": {true, true, "NA"}} {
+			if word == "D-Disable" {
+				want.text = word
+			}
 			ports, err := tt.parse(write(page, tt.cell, tt.on, word, 1))
 			if err != nil || len(ports) != len(all) {
 				t.Errorf("%s with %q: %d ports, %v", tt.name, word, len(ports), err)
 				continue
 			}
-			if p := ports[0]; p.AdminEnabled != want.on || p.AdminUnknown != want.unknown || ports[1].AdminUnknown {
+			if p := ports[0]; p.AdminEnabled != want.on || p.AdminUnknown != want.unknown || p.AdminText != want.text || ports[1].AdminUnknown {
 				t.Errorf("%s with %q: port 1 = %+v", tt.name, word, p)
 			}
 		}
-		bad := map[string]string{"an unknown word": write(page, tt.cell, tt.on, "9", 1)}
+		bad := map[string]string{}
 		none := write(page, tt.cell, tt.on, "", -1)
 		if strings.Contains(tt.cell, "_1_2_6") {
 			none = regexp.MustCompile(`(v_1_2_6 VALUE=)"Enable"`).ReplaceAllString(page, `$1""`)
@@ -82,22 +88,40 @@ func TestPortsOnOrOff(t *testing.T) {
 	}
 }
 
-// A port that says nothing after the write has not been seen to be on.
+// Only the plain word confirms the write, and an odd link of another port does not
+// matter.
 func TestSetPortEnabledNeedsAnAnswer(t *testing.T) {
+	emx, tpp := regexp.MustCompile(`(id="an" sel="select">)\w+`), regexp.MustCompile(`(<adminState>)\d`)
+	m4300 := regexp.MustCompile(`(v_1_2_6 VALUE=")\w+`)
 	for _, c := range []struct {
-		key  string
-		st   *virtual.State
+		key string
+		// cell is where the page says it, and word what the switch answers after the
+		// write for the nth such cell.
 		cell *regexp.Regexp
+		nth  int
+		word string
+		on   bool
+		// after is what the error reports, and "ok" is no error.
+		after any
 	}{
-		{"gs110emx", emxState(t), regexp.MustCompile(`(id="an" sel="select">)\w+`)},
-		{"gs728tpp", virtual.SeedGS728TPP(), regexp.MustCompile(`(<adminState>)\d`)},
+		{"gs110emx", emx, 0, "", true, nil},
+		{"gs110emx", emx, 0, "NA", true, "NA"},
+		{"gs110emx", emx, 0, "Disable", true, false},
+		{"gs110emx", regexp.MustCompile(`(sel="text">)(?:Up|Down)`), 1, "Odd", true, "ok"},
+		{"gs110emx", regexp.MustCompile(`(sel="text">)(?:Up|Down)`), 0, "Odd", true, "unread"},
+		{"gs728tpp", tpp, 0, "", true, nil},
+		{"gs728tpp", tpp, 0, "7", false, "7"},
+		{"gs728tpp", regexp.MustCompile(`(<linkState>)\d`), 1, "9", true, "ok"},
+		{"gs728tpp", regexp.MustCompile(`(<linkState>)\d`), 0, "9", true, "unread"},
+		{"m4300-24x", m4300, 0, "D-Disable", false, "D-Disable"},
+		{"m4300-24x", m4300, 1, "NA", false, "ok"},
 	} {
-		c.st.LockState()
-		c.st.Ports[1].Admin = false
-		c.st.UnlockState()
-		_, addr := startFace(t, c.key, c.st)
+		st := map[string]func() *virtual.State{
+			"gs110emx": virtual.SeedGS110EMX, "gs728tpp": virtual.SeedGS728TPP, "m4300-24x": virtual.SeedM4300_24X,
+		}[c.key]()
+		_, addr := startFace(t, c.key, st)
 		written := false
-		silent := webui.WithTransport(roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		answer := webui.WithTransport(roundTripFunc(func(r *http.Request) (*http.Response, error) {
 			resp, err := http.DefaultTransport.RoundTrip(r)
 			if err != nil || r.Method == http.MethodPost {
 				written = written || r.Method == http.MethodPost && !strings.Contains(r.URL.Path, "redirect")
@@ -105,8 +129,8 @@ func TestSetPortEnabledNeedsAnAnswer(t *testing.T) {
 			}
 			page, err := io.ReadAll(resp.Body)
 			_ = resp.Body.Close()
-			if at := c.cell.FindSubmatchIndex(page); written && at != nil { // of port 1
-				page = append(page[:at[3]:at[3]], page[at[1]:]...)
+			if at := c.cell.FindAllSubmatchIndex(page, -1); written && len(at) > c.nth {
+				page = append(append(page[:at[c.nth][3]:at[c.nth][3]], c.word...), page[at[c.nth][1]:]...)
 			}
 			resp.Body, resp.ContentLength = io.NopCloser(bytes.NewReader(page)), int64(len(page))
 			return resp, err
@@ -115,12 +139,20 @@ func TestSetPortEnabledNeedsAnAnswer(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		w, err := webui.NewWriter(webui.NewHTTPClient(addr, "password", webui.HTTPSpecs[c.key], silent), m)
+		w, err := webui.NewWriter(webui.NewHTTPClient(addr, "password", webui.HTTPSpecs[c.key], answer), m)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := w.SetPortEnabled(context.Background(), 1, true, false); !notVerified(err) {
-			t.Errorf("%s: err = %v, want a WriteVerificationError", c.key, err)
+		err = w.SetPortEnabled(context.Background(), 1, c.on, true)
+		var mismatch *model.WriteVerificationError
+		what := any("ok")
+		if errors.As(err, &mismatch) {
+			what = mismatch.After
+		} else if err != nil {
+			what = "unread"
+		}
+		if what != c.after {
+			t.Errorf("%s says %q for port %d after port 1 was turned on = %v: %v, want %v", c.key, c.word, c.nth+1, c.on, err, c.after)
 		}
 	}
 }

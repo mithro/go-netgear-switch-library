@@ -144,8 +144,12 @@ type PortStatus struct {
 	// AdminUnknown is whether the switch did not say if the port is turned on.
 	// That is so for every port over NSDP, which does not tell a disabled port
 	// from one without link. Another backend sets it only for a port whose value
-	// is missing.
+	// is missing or not known.
 	AdminUnknown bool `json:"admin_unknown"`
+	// AdminText is the switch's own word, if it says more than AdminEnabled: a word
+	// or number that is not known, such as "NA", or "D-Disable" for a port that the
+	// switch turned off itself, or "testing" for ifAdminStatus 3. Otherwise it is "".
+	AdminText string `json:"admin_text,omitempty"`
 	// LinkUp is whether the port has link.
 	LinkUp bool `json:"link_up"`
 	// SpeedMbps is the rate the link is running at, in Mbit/s. The configured

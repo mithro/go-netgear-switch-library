@@ -1,42 +1,65 @@
 package adminmode
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/mithro/go-netgear-switch-library/model"
 )
 
-func TestWord(t *testing.T) {
-	for text, want := range map[string]*bool{
-		"": nil, " ": nil, "Enable": model.Ptr(true), " enable ": model.Ptr(true), "Disable": model.Ptr(false), "D-Disable": model.Ptr(false),
+func TestModes(t *testing.T) {
+	for _, tt := range []struct {
+		mode        Mode
+		on, unknown bool
+		text        string
+		seen        any
+	}{
+		{Word(" Enable "), true, false, "", true},
+		{Word("Disable"), false, false, "", false},
+		{Word("D-Disable"), false, false, "D-Disable", "D-Disable"},
+		{Word("NA"), true, true, "NA", "NA"},
+		{Word(" "), true, true, "", nil},
+		{Number(1), true, false, "", true},
+		{Number(2), false, false, "", false},
+		{Number(3), false, false, "testing", "testing"},
+		{Number(0), true, true, "0", "0"},
 	} {
-		got, err := Word(text)
-		if err != nil || (got == nil) != (want == nil) || (got != nil && *got != *want) {
-			t.Errorf("Word(%q) = %v, %v", text, got, err)
+		var p model.PortStatus
+		Set(&p, tt.mode)
+		if p.AdminEnabled != tt.on || p.AdminUnknown != tt.unknown || p.AdminText != tt.text || Seen(&p) != tt.seen {
+			t.Errorf("%+v gives %+v and %v, want %+v", tt.mode, p, Seen(&p), tt)
+		}
+		// Only the plain words confirm a write.
+		for _, on := range []bool{true, false} {
+			if got, want := Confirms(&p, on), tt.seen == on; got != want {
+				t.Errorf("%+v confirms %v: %v, want %v", p, on, got, want)
+			}
+		}
+		if said := Said(&p); (said == "") != (tt.text == "") || !strings.Contains(said, tt.text) {
+			t.Errorf("%+v is said as %q", p, said)
 		}
 	}
-	for _, text := range []string{"Enabled?", "N/A", "Testing"} {
-		if got, err := Word(text); err == nil {
-			t.Errorf("Word(%q) = %v, want an error", text, got)
-		}
+	if Confirms(nil, false) || Seen(nil) != nil || Said(nil) != "" {
+		t.Error("no port confirms or shows something")
 	}
 }
 
-func TestSetAndCheck(t *testing.T) {
-	ports := make([]model.PortStatus, 2)
-	if Check(nil) != nil {
-		t.Error("Check of no port fails")
+func TestCheck(t *testing.T) {
+	ports := make([]model.PortStatus, 3)
+	for i := range ports {
+		ports[i].Port = i + 1
 	}
-	Set(&ports[0], nil)
-	Set(&ports[1], nil)
-	if !ports[0].AdminEnabled || !ports[0].AdminUnknown {
-		t.Errorf("a port without a value is %+v", ports[0])
+	Set(&ports[0], Mode{})
+	Set(&ports[1], Word("NA"))
+	Set(&ports[2], Word("Maybe"))
+	if err := Check(ports); err == nil || !strings.Contains(err.Error(), `port 2 has "NA"`) {
+		t.Errorf("Check without a known word = %v, want the first odd one", err)
 	}
-	if Check(ports) == nil {
-		t.Error("Check passes though no port has a value")
+	Set(&ports[2], Word("D-Disable"))
+	if err := Check(ports); err != nil {
+		t.Errorf("Check with a known word: %v", err)
 	}
-	Set(&ports[1], model.Ptr(false))
-	if ports[1].AdminEnabled || ports[1].AdminUnknown || Check(ports) != nil {
-		t.Errorf("a port that is off is %+v, Check = %v", ports[1], Check(ports))
+	if err := Check(nil); err != nil {
+		t.Errorf("Check of no port: %v", err)
 	}
 }

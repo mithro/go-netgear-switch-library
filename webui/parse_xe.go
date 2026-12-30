@@ -143,10 +143,6 @@ func ParseXEPortStatus(htmlStr string) ([]model.PortStatus, error) {
 		if err != nil {
 			return nil, err
 		}
-		on, err := adminmode.Word(r[xePortAdmin])
-		if err != nil {
-			return nil, errUnexpectedPage("portsConfiguration.html: port %d: %v", port, err)
-		}
 		var namePtr *string
 		if name != "" {
 			namePtr = model.Ptr(name)
@@ -163,7 +159,7 @@ func ParseXEPortStatus(htmlStr string) ([]model.PortStatus, error) {
 			LinkUp:    linkUp,
 			SpeedMbps: speed,
 		}
-		adminmode.Set(&status, on)
+		adminmode.Set(&status, adminmode.Word(r[xePortAdmin]))
 		out = append(out, status)
 	}
 	if err := adminmode.Check(out); err != nil {

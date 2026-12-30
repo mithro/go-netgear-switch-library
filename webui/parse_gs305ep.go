@@ -47,13 +47,9 @@ func ParsePortStatus(html string) ([]model.PortStatus, error) {
 			return nil, err
 		}
 		v := item.values
-		on, err := plusPortOn(v[gs305epSpeedLabel])
-		if err != nil {
-			return nil, errUnexpectedPage("dashboard.cgi: port %d: %v", item.port, err)
-		}
 		// The page calls it a name, but an operator types it in.
 		s := model.PortStatus{Port: item.port, Description: plusDescription(htmlpkg.UnescapeString(v["portName"]))}
-		adminmode.Set(&s, on)
+		adminmode.Set(&s, plusMode(v[gs305epSpeedLabel]))
 		speed := gs305epLinkSpeedRE.FindStringSubmatch(v["LinkedSpeed"])
 		switch {
 		case v["header"] == "UP" && speed != nil:

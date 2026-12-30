@@ -39,7 +39,6 @@ package webui
 // trailing attribute on the open tag.
 
 import (
-	"fmt"
 	"maps"
 	"regexp"
 	"slices"
@@ -129,19 +128,23 @@ func speedTextToMbps(text string) (int, bool) {
 // page has a description but no name, so Name is nil. Unlike NSDP, this page shows whether
 // a port is administratively disabled.
 func ParseGS110EMXPortStatus(html string) ([]model.PortStatus, error) {
+	return allLinksKnown(parseGS110EMXPorts(html))
+}
+
+func parseGS110EMXPorts(html string) (portRows, error) {
 	rows := splitOpenRows(html, gs110emxRowStartRE)
 	if len(rows) == 0 {
-		return nil, errUnexpectedPage(`port_settings.html: expected <tr class="portID"> rows, found none`)
+		return portRows{}, errUnexpectedPage(`port_settings.html: expected <tr class="portID"> rows, found none`)
 	}
-	out := make([]model.PortStatus, 0, len(rows))
+	var out portRows
 	for _, row := range rows {
 		c := cells(row)
 		if len(c) < 6 {
-			return nil, errUnexpectedPage("port_settings.html: expected >=6 <td> columns per portID row, got %d", len(c))
+			return portRows{}, errUnexpectedPage("port_settings.html: expected >=6 <td> columns per portID row, got %d", len(c))
 		}
 		port, ok := parseIntCell(c[1])
 		if !ok {
-			return nil, errUnexpectedPage("port_settings.html: could not parse a port number from column %q", c[1])
+			return portRows{}, errUnexpectedPage("port_settings.html: could not parse a port number from column %q", c[1])
 		}
 		link := strings.ToLower(strings.TrimSpace(c[3]))
 		linkUp := link == "up"
@@ -151,35 +154,69 @@ func ParseGS110EMXPortStatus(html string) ([]model.PortStatus, error) {
 				speed = model.Ptr(v)
 			}
 		}
-		on, err := plusPortOn(c[4])
-		if err != nil {
-			return nil, errUnexpectedPage("port_settings.html: port %d: %v", port, err)
-		}
+		mode := plusMode(c[4])
 		// No capture has a disabled port, so its status word is not known.
-		if !linkUp && link != "down" && (on == nil || *on) {
-			return nil, errUnexpectedPage("port_settings.html: port %d has the status %q, want Up or Down", port, c[3])
+		if !linkUp && link != "down" && (mode.On == nil || *mode.On) {
+			out.oddLink(port, errUnexpectedPage("port_settings.html: port %d has the status %q, want Up or Down", port, c[3]))
 		}
 		status := model.PortStatus{Port: port, Description: plusDescription(c[2]), LinkUp: linkUp, SpeedMbps: speed}
-		adminmode.Set(&status, on)
-		out = append(out, status)
+		adminmode.Set(&status, mode)
+		out.ports = append(out.ports, status)
 	}
-	if err := adminmode.Check(out); err != nil {
-		return nil, errUnexpectedPage("port_settings.html: %v", err)
+	if err := adminmode.Check(out.ports); err != nil {
+		return portRows{}, errUnexpectedPage("port_settings.html: %v", err)
 	}
 	return out, nil
 }
 
-// plusPortOn reads from a port's speed setting whether the port is on: Disable is
-// one of the choices. It is nil for an empty text.
-func plusPortOn(setting string) (*bool, error) {
-	mode := strings.ToLower(strings.TrimSpace(setting))
-	if mode == "" {
-		return nil, nil
+// plusMode reads from a port's speed setting whether the port is on: Disable is one of
+// the choices.
+func plusMode(setting string) adminmode.Mode {
+	setting = strings.TrimSpace(setting)
+	word := strings.ToLower(setting)
+	if !plusSpeedSettings[word] {
+		return adminmode.Mode{Text: setting}
 	}
-	if !plusSpeedSettings[mode] {
-		return nil, fmt.Errorf("the speed setting %q is not one that the page offers", setting)
+	return adminmode.Mode{On: model.Ptr(word != "disable")}
+}
+
+// portRows is a port page, of which a writer needs one port only.
+type portRows struct {
+	ports []model.PortStatus
+	// odd has an error for each port whose link status is not known. Its LinkUp
+	// means nothing.
+	odd map[int]error
+}
+
+func (r *portRows) oddLink(port int, err error) {
+	if r.odd == nil {
+		r.odd = map[int]error{}
 	}
-	return model.Ptr(mode != "disable"), nil
+	r.odd[port] = err
+}
+
+// allLinksKnown returns the ports, or the error of the first with an odd link status.
+func allLinksKnown(r portRows, err error) ([]model.PortStatus, error) {
+	if err != nil {
+		return nil, err
+	}
+	for _, p := range r.ports {
+		if err := r.odd[p.Port]; err != nil {
+			return nil, err
+		}
+	}
+	return r.ports, nil
+}
+
+// port returns one port, or nil if the page does not have it. What is odd about
+// another port does not matter.
+func (r portRows) port(port int) (*model.PortStatus, error) {
+	for i := range r.ports {
+		if r.ports[i].Port == port {
+			return &r.ports[i], r.odd[port]
+		}
+	}
+	return nil, nil
 }
 
 // plusDescription is the text an operator gave a port, or nil for none, which can

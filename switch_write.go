@@ -78,6 +78,11 @@ func (s *Switch) SetPoE(ctx context.Context, port int, on bool, o Write) error {
 // SetPortEnabled turns a port on or off. Turning a protected port off needs
 // Force, and over the web UI turning it on does too. The managed models support
 // it over every backend they have, and the GS110EMX over the web UI.
+//
+// The change is confirmed only if the switch then says plainly that the port is on or
+// off. For a port that it turned off itself ([PortStatus].AdminText "D-Disable") or one
+// with a word that is not known, the error is a [WriteVerificationError] with that word,
+// although the switch may have stored the setting.
 func (s *Switch) SetPortEnabled(ctx context.Context, port int, enabled bool, o Write) error {
 	return s.writeVia(ctx, o.Backend, func(w BackendWriter) error {
 		return w.SetPortEnabled(ctx, port, enabled, o.Force)

@@ -85,12 +85,9 @@ func ParseGS105PEPortStatus(html string) ([]model.PortStatus, error) {
 			return nil, errUnexpectedPage("status.cgi: port %d occurs more than once", port)
 		}
 		seen[port] = true
-		on, err := plusPortOn(c[3])
-		if err != nil {
-			return nil, errUnexpectedPage("status.cgi: port %d: %v", port, err)
-		}
+		mode := plusMode(c[3])
 		link := strings.ToLower(c[2])
-		if link != "up" && link != "down" && (on == nil || *on || c[4] != "No Speed") {
+		if link != "up" && link != "down" && (mode.On == nil || *mode.On || c[4] != "No Speed") {
 			return nil, errUnexpectedPage("status.cgi: port %d has the status %q, want Up or Down", port, c[2])
 		}
 		var speed *int
@@ -102,7 +99,7 @@ func ParseGS105PEPortStatus(html string) ([]model.PortStatus, error) {
 			speed = &v
 		}
 		status := model.PortStatus{Port: port, Description: description, LinkUp: link == "up", SpeedMbps: speed}
-		adminmode.Set(&status, on)
+		adminmode.Set(&status, mode)
 		out = append(out, status)
 	}
 	if err := adminmode.Check(out); err != nil {

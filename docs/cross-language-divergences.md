@@ -163,11 +163,14 @@ has what it rests on.
 
 1. **A port that does not say whether it is on** has `admin_unknown`, a field that
    Python does not have, and `gngsw ports` prints "unknown". That is every port over
-   NSDP, which Python reports as on. The crosslang tests leave the field out
-   (`onlyInGo`).
-2. **A word or number that is not known** for on or off, or for the link, is an error,
-   and so is a page or walk where no port has one. Python takes anything but the word
-   for on as off, or on the Plus switches' pages anything but Disable as on.
+   NSDP, which Python reports as on, and one whose word or number is not known, such as
+   `NA`. Python takes anything but the word for on as off, or on the Plus switches'
+   pages anything but Disable as on. If no port has a known word, Go's read fails.
+   The switch's own word is in `admin_text`, for `D-Disable` too. The crosslang tests
+   leave both fields out (`onlyInGo`).
+2. **An unknown word or number for the link** is an error, except when a write or the
+   counters need only another port. Python takes it for no link. A write that turns a
+   port on or off is confirmed by the plain word only, not by `D-Disable`.
 3. **An unknown NSDP speed code** is a link of unknown speed. Python reports no link.
 4. **The text that an operator gave a port** is its `description` on the web pages of
    the GS110EMX, GS105PE and GS305EP too, and `name` is null. Python gives it as the

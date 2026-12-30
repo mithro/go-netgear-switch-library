@@ -141,10 +141,6 @@ func ParseM4300PortStatus(htmlStr string) ([]model.PortStatus, error) {
 		if err != nil {
 			return nil, err
 		}
-		on, err := adminmode.Word(r["baseport_AdminMode"])
-		if err != nil {
-			return nil, errUnexpectedPage("portsConfiguration.html: port %d: %v", port, err)
-		}
 		var name *string
 		if v := r["baseinterfaceListing_Interfaces"]; v != "" {
 			name = model.Ptr(v)
@@ -161,7 +157,7 @@ func ParseM4300PortStatus(htmlStr string) ([]model.PortStatus, error) {
 			LinkUp:    linkUp,
 			SpeedMbps: speed,
 		}
-		adminmode.Set(&status, on)
+		adminmode.Set(&status, adminmode.Word(r["baseport_AdminMode"]))
 		out = append(out, status)
 	}
 	if err := adminmode.Check(out); err != nil {

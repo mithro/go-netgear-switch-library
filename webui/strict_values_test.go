@@ -1,7 +1,8 @@
 package webui_test
 
 // A setting's value that is neither "on" nor "off" must not be taken for one of
-// them: a write would then look verified, and a port look safely restored.
+// them: a write would then look verified, and a port look safely restored. For whether
+// a port is on, see TestPortsOnOrOff.
 
 import (
 	"context"
@@ -23,18 +24,12 @@ func TestParsersRefuseAnUnknownSetting(t *testing.T) {
 		{"GS728TPP PoE", "gs728tpp_poe.xml", "<adminEnable>1</adminEnable>",
 			[]string{"<adminEnable></adminEnable>", "<adminEnable>3</adminEnable>", ""},
 			func(s string) error { return discard(webui.ParseGoAheadPoE(s)) }},
-		{"GS728TPP ports", "gs728tpp_ports.xml", "<adminState>1</adminState>",
-			[]string{"<adminState>3</adminState>"},
-			func(s string) error { return discard(webui.ParseGoAheadPorts(s)) }},
 		{"GS728TPP membership", "gs728tpp_pvids_membership.xml", "<taggingMode>1</taggingMode>",
 			[]string{"<taggingMode></taggingMode>", "<taggingMode>3</taggingMode>", ""},
 			func(s string) error { return discard(webui.ParseGoAheadPortVlanMembership(s)) }},
 		{"FASTPATH PoE", "gsm7252ps_poeInterfaceConfiguration.html", `NAME=1.0.48.v_1_2_2 VALUE="Enable"`,
 			[]string{`NAME=1.0.48.v_1_2_2 VALUE=""`, `NAME=1.0.48.v_1_2_2 VALUE="Auto"`},
 			func(s string) error { return discard(webui.ParseXEPoE(mustSpec(t, "gsm7252ps"), s)) }},
-		{"GS110EMX ports", "gs110emx_port_settings.html", `sel="select">Auto`,
-			[]string{`sel="select">Suspended`},
-			func(s string) error { return discard(webui.ParseGS110EMXPortStatus(s)) }},
 		{"GS110EMX DHCP", "gs110emx_sysinfo.html", `<tr data-select-value="0">`,
 			[]string{`<tr data-select-value="3">`},
 			func(s string) error { return discard(webui.ParseSysInfo(s)) }},

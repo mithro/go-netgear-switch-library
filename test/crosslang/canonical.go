@@ -44,7 +44,7 @@ func canonicalText(raw json.RawMessage, anyOrder bool) (string, error) {
 // field that both have and only such rows have. They are left out of every
 // comparison. TestFieldsOnlyInGo fails when Python has one.
 var onlyInGo = map[string][]string{
-	"link_up": {"admin_unknown"},
+	"link_up": {"admin_unknown", "admin_text"},
 }
 
 // jsonLineOnlyInGo is a line of a program's JSON with such a field.

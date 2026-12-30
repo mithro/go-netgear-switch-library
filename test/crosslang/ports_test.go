@@ -22,7 +22,7 @@ func TestFieldsOnlyInGo(t *testing.T) {
 	if err := json.Unmarshal(reply.Value, &python); err != nil || len(python) == 0 {
 		t.Fatalf("Python read %d ports, %v (%s)", len(python), err, reply.Text)
 	}
-	text, err := json.Marshal(model.PortStatus{})
+	text, err := json.Marshal(model.PortStatus{AdminText: "NA"})
 	if err != nil {
 		t.Fatal(err)
 	}

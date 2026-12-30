@@ -14,16 +14,19 @@ func TestPortsOnOrOff(t *testing.T) {
 	parse := func(admin map[int]int64) ([]model.PortStatus, error) {
 		return ParsePortStatus(intRows(IfAdminStatus, admin), oper, nil, nil, nil, nil, nil, nil)
 	}
-	ports, err := parse(map[int]int64{1: 1, 2: 2, 3: 3})
+	ports, err := parse(map[int]int64{1: 1, 2: 2, 3: 3, 5: 9})
 	if err != nil {
 		t.Fatal(err)
 	}
-	for i, want := range []struct{ on, unknown bool }{{true, false}, {false, false}, {false, false}, {true, true}} {
-		if p := ports[i]; p.AdminEnabled != want.on || p.AdminUnknown != want.unknown {
-			t.Errorf("port %d: on %v, unknown %v, want %v", p.Port, p.AdminEnabled, p.AdminUnknown, want)
+	for i, want := range []struct {
+		on, unknown bool
+		text        string
+	}{{true, false, ""}, {false, false, ""}, {false, false, "testing"}, {true, true, ""}, {true, true, "9"}} {
+		if p := ports[i]; p.AdminEnabled != want.on || p.AdminUnknown != want.unknown || p.AdminText != want.text {
+			t.Errorf("port %d: on %v, unknown %v, text %q, want %v", p.Port, p.AdminEnabled, p.AdminUnknown, p.AdminText, want)
 		}
 	}
-	for name, admin := range map[string]map[int]int64{"no port has it": {}, "0": {1: 0, 2: 1}, "4": {1: 4, 2: 1}} {
+	for name, admin := range map[string]map[int]int64{"no port has it": {}, "no port has a known one": {1: 0, 2: 4}} {
 		if _, err := parse(admin); !errors.Is(err, model.ErrSNMP) {
 			t.Errorf("%s: err = %v, want ErrSNMP", name, err)
 		}

@@ -49,7 +49,7 @@ func registerRead[T any](s *mcp.Server, env EnvFunc, name, description string, c
 // registerReadTools registers all 17 read tools, in server.py's own
 // registration order.
 func registerReadTools(s *mcp.Server, env EnvFunc) {
-	registerRead(s, env, "get_ports", "Per-port link status and speed. If admin_unknown is true, as it always is over NSDP, the switch did not say whether the port is turned on, and admin_enabled means nothing.",
+	registerRead(s, env, "get_ports", "Per-port link status and speed. If admin_unknown is true, as it always is over NSDP, the switch did not say whether the port is turned on, and admin_enabled means nothing. admin_text is the switch's own word if it says more, such as D-Disable for a port that the switch turned off itself.",
 		func(ctx context.Context, sw *netgearswitch.Switch, opts ...netgearswitch.ReadOption) ([]netgearswitch.PortStatus, error) {
 			return sw.GetPorts(ctx, opts...)
 		})

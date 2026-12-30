@@ -154,7 +154,6 @@ func TestParseGS105PEPortStatusWithDescriptions(t *testing.T) {
 	for name, changed := range map[string]string{
 		"unknown status":             strings.Replace(page, ">Up\n", ">Maybe\n", 1),
 		"unknown status, no speed":   strings.Replace(page, ">Down\n", ">Maybe\n", 1),
-		"unknown setting":            strings.Replace(page, ">Auto\n", ">Sometimes\n", 1),
 		"no heading":                 strings.Replace(page, "Port Description", "Port Colour", 1),
 		"unknown link":               strings.Replace(page, ">1000M\n", ">Fast\n", 1),
 		"disabled, but with a speed": strings.Replace(strings.Replace(page, ">Up\n", ">Maybe\n", 1), ">Auto\n", ">Disable\n", 1),

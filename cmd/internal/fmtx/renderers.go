@@ -25,13 +25,17 @@ func PortsTable(ports []model.PortStatus) string {
 	return table([]string{"Port", "Name", "Link", "Admin", "Speed", "Description"}, rows)
 }
 
-// adminWord says whether a port is turned on, or "unknown" where the switch did
-// not say.
+// adminWord says whether a port is turned on, or "unknown" where that is not known,
+// with the switch's own word if it says more, as in "unknown (NA)".
 func adminWord(p model.PortStatus) string {
+	word := enabledWord(p.AdminEnabled)
 	if p.AdminUnknown {
-		return "unknown"
+		word = "unknown"
 	}
-	return enabledWord(p.AdminEnabled)
+	if p.AdminText != "" {
+		word += " (" + p.AdminText + ")"
+	}
+	return word
 }
 
 // VlansTable returns the VLANs as a table.
