@@ -19,6 +19,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"reflect"
 	"sort"
 	"strings"
 	"testing"
@@ -1432,4 +1434,38 @@ func subtract(a, b map[int]bool) []int {
 		}
 	}
 	return out
+}
+
+// The ingress filtering columns are how a writer tells a trunk from a general port.
+func TestCliFaceIngressFilteringMatchesTheCaptures(t *testing.T) {
+	for key, file := range map[string]string{
+		"m4300-24x": "m4300_24x_show_vlan_port_all.txt",
+		"m4300-16x": "m4300_16x_show_vlan_port_all.txt",
+		"gsm7228ps": "gsm7228ps_vlan_port_all.txt",
+		"gsm7252ps": "gsm7252ps_show_vlan_port_all.txt",
+	} {
+		// Fields: port, two PVIDs, "Admit All", two filtering columns, the rest.
+		filtering := func(text string) map[string][]string {
+			got := map[string][]string{}
+			for _, line := range strings.Split(text, "\n") {
+				if fields := strings.Fields(line); len(fields) == 9 && strings.HasPrefix(fields[0], "1/") {
+					got[fields[0]] = fields[5:7]
+				}
+			}
+			return got
+		}
+		capture, err := os.ReadFile("../fastpath/testdata/cli/" + file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		face, _ := newTestCliFace(t, key, seedByKey(t, key))
+		text, err := face.Run(context.Background(), "show vlan port all")
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, want := filtering(text), filtering(string(capture))
+		if len(want) == 0 || !reflect.DeepEqual(got, want) {
+			t.Errorf("%s:\n got %v\nwant %v", key, got, want)
+		}
+	}
 }

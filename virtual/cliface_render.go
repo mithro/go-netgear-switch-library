@@ -438,8 +438,12 @@ func (f *CliFace) renderVlanDetail(vid int) string {
 // renderPvids mirrors Python `render_pvids` (cli_fastpath.py:206-233):
 // EIGHT columns, of which only Interface + the first "Port" (VLAN ID
 // Configured) column are consulted by the parser -- the rest (Acceptable
-// Frame Types, both Ingress Filtering columns, GVRP, Default Priority)
-// are FIXED constants, never derived from State.
+// Frame Types, GVRP, Default Priority) are FIXED constants, never derived
+// from State.
+//
+// Unlike Python's, both Ingress Filtering columns follow the switchport mode, as
+// in the M4300 captures: Enable for access and trunk ports, Disable for general
+// ones. ASSUMED: also on the S3300, whose capture has no Enable.
 func (f *CliFace) renderPvids() string {
 	headers := []string{"Interface", "Port", "Port", "Acceptable", "Ingress", "Ingress", "GVRP", "Default"}
 	widths := []int{9, 10, 8, 11, 10, 9, 7, 8}
@@ -450,7 +454,11 @@ func (f *CliFace) renderPvids() string {
 			pvid = v
 		}
 		pvidStr := strconv.Itoa(pvid)
-		rows = append(rows, []string{f.iface(p), pvidStr, pvidStr, "Admit All", "Disable", "Disable", "Enable", "0"})
+		filter := "Enable"
+		if !f.hasSwitchportModes() || f.general(p) {
+			filter = "Disable"
+		}
+		rows = append(rows, []string{f.iface(p), pvidStr, pvidStr, "Admit All", filter, filter, "Enable", "0"})
 	}
 	return cliTable(headers, widths, rows)
 }
