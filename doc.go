@@ -111,6 +111,10 @@
 // (carrying the before/after values) if the device did not end up in the
 // expected state.
 //
+// Writes change the running configuration, which a restart discards.
+// Switch.SaveConfig saves it, on the models that support that. Its result says
+// whether the save was confirmed.
+//
 // # Detection and identification
 //
 // DetectModel identifies a switch's actual model over SNMP before a Switch

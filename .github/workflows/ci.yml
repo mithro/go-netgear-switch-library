@@ -18,6 +18,9 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y snmp
       - run: make fmt-check
       - run: go vet ./...
+      # Nothing is run on these systems; this only keeps the code and tests compiling.
+      - run: GOOS=windows go vet ./...
+      - run: GOOS=darwin go vet ./...
       # JAIL= disables the local resource-jail wrapper: CI runners are
       # already isolated and lack systemd user scopes.
       - run: make lint JAIL=

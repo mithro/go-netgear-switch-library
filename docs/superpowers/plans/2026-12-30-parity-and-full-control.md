@@ -15,7 +15,8 @@ Baseline: Go `ce90e06`, Python `8128311`.
 - [x] Cross-language suites runnable from a clean checkout, and a CI job
 - [x] GS110EMX over HTTP: VLAN read and write (Python #17), PVID (Python #19)
 - [x] HTTP logout on close (Python #18)
-- [ ] `save_config` (Python #35), once it lands there
+- [x] `save_config` (Python #35, still open there: `capabilities/pending_test.go`
+      lists it until the pinned Python has it)
 - [x] HTML entities in GS110EMX port names (Python #23)
 
 ## 2. Close the gaps both libraries share

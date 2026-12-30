@@ -11,7 +11,7 @@
 // # Operations and verdicts
 //
 // Operation is one facade operation (types.go's ReadOperations/
-// WriteOperations, concatenated as Operations, 32 entries total); look one
+// WriteOperations, concatenated as Operations, 34 entries total); look one
 // up by its Python-derived snake_case name (e.g. "get_ports") with
 // OperationByName. For(m, backend, op) is the verdict for one (model,
 // backend, operation) triple: a Capability carrying a Support value

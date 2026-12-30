@@ -188,7 +188,7 @@ func buildHTTPWriter(sw *Switch) (BackendWriter, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &httpWriterAdapter{Writer: writer}, nil
+	return &httpWriterAdapter{Writer: writer, noSaveConfig: noSaveConfig{sw.model.Key}}, nil
 }
 
 // httpWriterAdapter wraps *webui.Writer to satisfy the full 9-method
@@ -203,6 +203,7 @@ func buildHTTPWriter(sw *Switch) (BackendWriter, error) {
 // adapter forwards rather than refuses.
 type httpWriterAdapter struct {
 	*webui.Writer
+	noSaveConfig
 }
 
 // CyclePoE power-cycles port's PD over HTTP, dropping the timeouts argument
