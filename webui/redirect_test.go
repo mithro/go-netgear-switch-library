@@ -241,6 +241,7 @@ func TestReadIsRedirectedOnTheSwitchOnly(t *testing.T) {
 			case r.Method == http.MethodPost:
 				body = `<input type="hidden" name="Gambit" value="` + token + `">`
 			case r.URL.Path == "/x.html", r.URL.Path == "/loop":
+				body = "" // or it would pass for the login page
 				resp.StatusCode = http.StatusFound
 				resp.Header.Set("Location", c.to)
 			}
@@ -255,6 +256,11 @@ func TestReadIsRedirectedOnTheSwitchOnly(t *testing.T) {
 			return resp, nil
 		})))
 		_, err := client.GetPage(context.Background(), "/x.html")
+		if strings.Contains(c.to, "invalid/next") && !c.ok || strings.Contains(c.to, ":81") {
+			if err == nil || !strings.Contains(err.Error(), fmt.Sprintf("a redirect to %q", c.to)) {
+				t.Errorf("to %q: %v does not name the address", c.to, err)
+			}
+		}
 		if (err == nil) != c.ok || c.ok != (len(after) == 1) || err != nil && (!errors.Is(err, model.ErrHTTP) || strings.Contains(err.Error(), token)) {
 			t.Errorf("to %q: %v, then asked %v", c.to, err, after)
 		}
@@ -278,5 +284,67 @@ func TestPostRedirectedToAnUnreadableAddress(t *testing.T) {
 	_, err := c.PostForm(context.Background(), "/x.html", nil)
 	if !errors.Is(err, model.ErrHTTP) || posts != 1 || strings.Contains(err.Error(), "SECRET") || !strings.Contains(err.Error(), "it is not known whether the request was applied") {
 		t.Errorf("%v after %d posts", err, posts)
+	}
+}
+
+// A switch reached by another name or a forwarded port may redirect a read to the login
+// page under its own address. That is not followed, but the session is gone.
+func TestReadRedirectedToTheLoginPageElsewhere(t *testing.T) {
+	ctx := context.Background()
+	for _, key := range []string{"gsm7252ps", "m4300-24x", "m4300-16x"} {
+		spec := *webui.HTTPSpecs[key]
+		logins, expired := 0, false
+		c := webui.NewHTTPClient("switch.invalid", "password", &spec, webui.WithTransport(roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			resp := &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: http.NoBody, Request: r}
+			switch {
+			case r.URL.Hostname() != "switch.invalid":
+				t.Errorf("%s: asked %s", key, r.URL)
+			case r.Method == http.MethodPost:
+				logins++
+				expired = false
+				resp.Header.Set("Set-Cookie", spec.CookieName+"=abc; Path=/")
+			case r.URL.Path == "/x.html" && expired:
+				resp.StatusCode = http.StatusFound
+				resp.Header.Set("Location", "http://192.0.2.7"+spec.LoginPath+"?t=SECRET")
+			}
+			return resp, nil
+		})))
+		if _, err := c.GetPage(ctx, "/x.html"); err != nil {
+			t.Fatal(err)
+		}
+		expired = true
+		_, err := c.GetPage(ctx, "/x.html")
+		if !errors.Is(err, model.ErrHTTPAuth) || !strings.Contains(err.Error(), "192.0.2.7") || strings.Contains(err.Error(), "SECRET") {
+			t.Errorf("%s: %v", key, err)
+		}
+		if _, err := c.GetPage(ctx, "/x.html"); err != nil || logins != 2 {
+			t.Errorf("%s: then %v after %d logins, want a second login", key, err, logins)
+		}
+	}
+}
+
+// The M4300s refuse a request without their own Referer, so a redirected read keeps it.
+func TestRedirectedReadKeepsTheModelsReferer(t *testing.T) {
+	spec := webui.HTTPSpecs["m4300-24x"]
+	if !spec.NeedsReferer {
+		t.Fatal("the m4300-24x needs no Referer")
+	}
+	var direct, redirected string
+	c := webui.NewHTTPClient("switch.invalid", "password", spec, webui.WithTransport(roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		resp := &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: http.NoBody, Request: r}
+		switch {
+		case r.Method == http.MethodPost:
+			resp.Header.Set("Set-Cookie", spec.CookieName+"=abc; Path=/")
+		case r.URL.Path == "/x.html":
+			direct = r.Header.Get("Referer")
+			resp.StatusCode = http.StatusFound
+			resp.Header.Set("Location", "/next")
+		case r.URL.Path == "/next":
+			redirected = r.Header.Get("Referer")
+		}
+		return resp, nil
+	})))
+	if _, err := c.GetPage(context.Background(), "/x.html"); err != nil || direct == "" || redirected != direct {
+		t.Errorf("%v: Referer %q, then %q", err, direct, redirected)
 	}
 }

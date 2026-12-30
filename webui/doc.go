@@ -180,7 +180,8 @@
 // does not follow a redirect: it is an error that says so, and wraps
 // [model.ErrHTTPAuth] if the redirect leads to the login page. Only the login follows
 // a 301, 302 or 303, with a GET and on the same host. The password is sent once. A
-// read follows a redirect on the same host only.
+// read follows a redirect on the same host only. If one leads to the login page
+// elsewhere, the session is gone, and the next call logs in again.
 //
 // # Writes
 //

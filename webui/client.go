@@ -874,6 +874,14 @@ func (c *HTTPClient) GetPage(ctx context.Context, path string) (string, error) {
 func (c *HTTPClient) getPageOnce(ctx context.Context, path string) (string, error) {
 	generation := c.sessionGeneration()
 	status, text, err := c.getWithRetry(ctx, c.sessionURL(path), path)
+	var elsewhere *elsewhereError
+	if errors.As(err, &elsewhere) && elsewhere.login {
+		// M4300 switches redirect reads to their login page once the session is gone.
+		if stopped := c.requestDone(ctx, generation, sessionLost); stopped != nil {
+			return "", fmt.Errorf("GET %s: %w", path, stopped)
+		}
+		return "", errHTTPAuth("GET %s: %v; the session is gone", path, elsewhere)
+	}
 	if err != nil {
 		_ = c.requestDone(ctx, generation, sessionUnknown)
 		return "", err
@@ -1100,7 +1108,7 @@ func (c *HTTPClient) doRequest(ctx context.Context, method, path string, body io
 		case method == http.MethodPost:
 			return http.ErrUseLastResponse
 		case !sameSwitch(via[len(via)-1].URL, next.URL):
-			return errors.New("the switch answered with a redirect to another address, which is not followed")
+			return &elsewhereError{to: withoutQuery(next.URL), login: leadsToLogin(c.spec, next.URL)}
 		case len(via) >= 10: // as net/http does by itself
 			return errors.New("stopped after 10 redirects")
 		}
@@ -1161,7 +1169,28 @@ func loginRedirectTarget(resp *http.Response) string {
 	if err != nil {
 		return ""
 	}
-	return to.Scheme + "://" + to.Host + to.Path
+	return withoutQuery(to)
+}
+
+// withoutQuery is u without what can hold a secret: a user, a password or a query.
+func withoutQuery(u *url.URL) string {
+	return u.Scheme + "://" + u.Host + u.Path
+}
+
+// leadsToLogin reports whether u is the login page, on whichever host.
+func leadsToLogin(spec *HTTPModelSpec, u *url.URL) bool {
+	return u.Path == spec.LoginPath || strings.Contains(strings.ToLower(u.Path), "login")
+}
+
+// elsewhereError is a GET answered with a redirect to another host, scheme or port,
+// which was not followed.
+type elsewhereError struct {
+	to    string // without the query
+	login bool   // to is the login page
+}
+
+func (e *elsewhereError) Error() string {
+	return fmt.Sprintf("the switch answered with a redirect to %q, another address, which is not followed", e.to)
 }
 
 // doRequestNoRedirect sends a GET that does NOT follow redirects, for the
@@ -1328,7 +1357,7 @@ func redirected(spec *HTTPModelSpec, path string, resp *http.Response) *redirect
 	e := &redirectedError{path: path, status: resp.StatusCode}
 	if to, err := resp.Location(); err == nil {
 		e.to = to.Path
-		e.login = to.Path == spec.LoginPath || strings.Contains(strings.ToLower(to.Path), "login")
+		e.login = leadsToLogin(spec, to)
 	}
 	return e
 }
