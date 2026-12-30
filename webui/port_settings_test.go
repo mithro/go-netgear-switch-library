@@ -358,6 +358,18 @@ func TestPortSettingsNoticeOtherChanges(t *testing.T) {
 	}
 }
 
+// A port that was off, and of which it is then not known, has no speed before or after.
+func TestPortSettingsCompareTheAdminMode(t *testing.T) {
+	page := readFixture(t, "gs105pe_status.html")
+	port1 := func(speed, flow string) string {
+		return strings.Replace(strings.Replace(page, `sel="select">Disable`, `sel="select">`+flow, 1), `sel="select">Auto`, `sel="select">`+speed, 1)
+	}
+	s := &changeSession{page: port1("Disable", "Disable"), after: port1("Maybe", "Enable"), reply: "SUCCESS"}
+	if err := setPort(portSettingsWriter(t, "gs105pe", s), 1, "flow on"); err == nil || !strings.Contains(err.Error(), "admin mode changed too") {
+		t.Errorf("got %v", err)
+	}
+}
+
 // An M4300 with a limited list, or with flow control one way.
 func TestM4300PortSettingsThatAreNotWhole(t *testing.T) {
 	page := readFixture(t, "m4300_ports.html")
