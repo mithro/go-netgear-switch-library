@@ -410,6 +410,11 @@ func (s *Switch) SetMgmtIP(ctx context.Context, address, netmask, gateway string
 // in the BackendWriter (snmp.Writer.CyclePoE, D-WR §2.7); o.Force is
 // forwarded unchanged. opts override the default PoE cycle timeouts
 // (snmp.DefaultPoeCycleTimeouts).
+//
+// A cycle ends with PoE on, so a successful one turns on a port whose PoE was
+// off. That holds over SNMP, over the CLI and on the GS728TPP's web UI, which
+// wait for the port to come back. The other web UIs only press the switch's own
+// reset button; what that does to a port whose PoE is off was not measured.
 func (s *Switch) CyclePoE(ctx context.Context, port int, o Write, opts ...CycleOption) error {
 	timeouts := cycleTimeoutsFromOptions(opts)
 	return s.writeVia(ctx, o.Backend, func(w BackendWriter) error {
@@ -423,6 +428,8 @@ func (s *Switch) CyclePoE(ctx context.Context, port int, o Write, opts ...CycleO
 // Switch's default). The unconditional protected-port guard lives entirely
 // in the BackendWriter (snmp.Writer.ClearPoEFault, D-WR §2.7); o.Force is
 // forwarded unchanged. opts override the default PoE cycle timeouts.
+//
+// As with CyclePoE, a port whose PoE was off is on after a successful call.
 func (s *Switch) ClearPoEFault(ctx context.Context, port int, o Write, opts ...CycleOption) error {
 	timeouts := cycleTimeoutsFromOptions(opts)
 	return s.writeVia(ctx, o.Backend, func(w BackendWriter) error {

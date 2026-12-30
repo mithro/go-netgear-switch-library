@@ -262,10 +262,12 @@ Go is right and Python main (`5f0a227`) wrong in each of these.
    for what a missing port reads as: PoE off (`_poe_admin`), an empty description
    or no VLAN membership (GS728TPP), or any power cycle on a GS305EP. Where Python
    does refuse, it says unsupported or unexpected page instead.
-5. **Errors after an accepted write** say the change was accepted but not verified
-   (`errUnverified`). Python does this only for VLAN membership on the Plus models. Refusals in the
-   switch's reply are reported for syslog removal and the GS110EMX port and name
-   writes.
+5. **Errors after a write** say what is known of it: that the switch accepted the
+   change but it could not be verified (`errUnverified`), or, where nobody has
+   recorded what a good reply looks like, only that it was sent
+   (`errSentUnverified`: the Plus models and the GS110EMX's name). Python says
+   something only for VLAN membership on the Plus models. Refusals in the switch's
+   reply are reported for syslog removal and the GS110EMX port and name writes.
 6. **The fake GS305EP** shows PoE state 1 as Disabled and 2 as Searching
    (RFC 3621). Python's `_DETECT_TEXT` has them swapped.
 7. **A port in the switch's host** is used for the web UI (`backend_http.go`
@@ -275,7 +277,36 @@ Go is right and Python main (`5f0a227`) wrong in each of these.
 8. **Power cycling on the GS728TPP** (`webui/writer.go` goaheadPoERearm) puts the
    port's PoE back as it was when a step fails or the call is cancelled, and says
    how the port was left, as over SNMP. Python's `_goahead_poe_rearm` can leave it
-   off and not say so.
+   off and not say so. `ClearPoEFault` is done once the port is out of FAULT, as
+   over SNMP; Python's waits for a port that delivered power to deliver again.
+9. **An on/off value nobody has seen is an unexpected page**, not "off" or "on":
+   `adminEnable`, `adminState` and `taggingMode` on the GS728TPP, the FASTPATH PoE
+   admin mode, and Physical Mode and DHCP mode on the GS110EMX. PoE writes also
+   refuse an unknown state text on the GS305EP. Python takes them for the default
+   (`parse.py:321`, `:1347`, `:2784`, `:2957`, `:3026` and `:3088` in `35afa4a`),
+   so a write can look verified, and renaming a GS110EMX could turn its DHCP off.
+10. **A write answered by the login page fails** (`Writer.apply`, `isLoginPage`),
+    as does one answered by something that is not a FASTPATH page, or by anything
+    but SUCCESS for a GS110EMX port. The error says that it is not known whether
+    the change was made, and the next call logs in again. Python passes over such a
+    reply, so `cycle_poe`, `clear_poe_fault` and `reboot` succeed; its
+    `_check_gs110emx_apply` (`http_write.py:557`) is never called.
+11. **A GS105PE membership page that names no VLAN** is refused by `GetVLANs`.
+    Python takes it for the VLAN it asked for (`_check_membership_is_for`,
+    `http_read.py:354`).
+12. **Missing-credential errors leave out what precedes an `@` in the host**, which
+    may be a password. Python prints the host (`_dispatch.py:94`, `:117`, `:255`
+    and `:270`).
+
+Known gaps, in both languages. Each needs a capture from a real switch:
+
+- The GS305EP's VLAN membership page (`8021qMembe.cgi`); the fixture is synthetic.
+  Until it is captured, `GetVLANs` accepts a page there that names no VLAN.
+- What the GS305EP and GS105PE answer a write with. Only their login page is
+  recognised, so a PoE reset or reboot that they refuse in another way succeeds.
+- The login pages of the M4300s, GS305EP and GS105PE, and what they and the other
+  FASTPATH models send for a session that has expired.
+- A refusal from the GS110EMX's port and name pages, and its reply to a rename.
 
 ## Saving the configuration (December 2026)
 
