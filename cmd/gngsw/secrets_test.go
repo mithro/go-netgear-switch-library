@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -53,7 +54,7 @@ func TestSecretsAmongTheArgumentsGiveAWarning(t *testing.T) {
 		"--community": "--community-file", "--write-community": "--write-community-file", "--http-password": "--http-password-file",
 	} {
 		_, asked, _, stderr := given(t, "", "ports", flag, "hunter2")
-		if want := "can see what is given with " + flag + " in the list of processes; use " + instead + " FILE\n"; !asked || strings.Count(stderr, want) != 1 ||
+		if want := "may be able to see what is given with " + flag + ", in the list of processes; use " + instead + " FILE\n"; !asked || strings.Count(stderr, want) != 1 ||
 			strings.Count(stderr, "warning") != 1 {
 			t.Errorf("%s: %s", flag, stderr)
 		}
@@ -73,6 +74,74 @@ func TestSecretsAmongTheArgumentsGiveAWarning(t *testing.T) {
 		if code != safety.ExitOK || strings.Contains(stderr, "given with --scp-source") != warned || strings.Contains(stdout+stderr, "hunter2") {
 			t.Errorf("%s: exit %d, %s%s", strings.Replace(source, "hunter2", "***", 1), code, stdout, stderr)
 		}
+	}
+}
+
+// Others could see it, whatever becomes of the command. Only for a command that does not
+// exist there is no warning, since cobra then parses no flags.
+func TestSecretsWarnWhereNothingIsDone(t *testing.T) {
+	for name, argv := range map[string][]string{
+		"no switch":      {"models", "--http-password", "hunter2"},
+		"wrong argument": {"--http-password", "hunter2", "ports", "extra"},
+		"given twice":    {"ports", "--http-password", "hunter1", "--http-password", "hunter2"},
+		"both forms":     {"ports", "--http-password", "hunter2", "--http-password-file", "x"},
+		"SCP source":     {"upload-certificate-scp", "--scp-source", "user:hunter2@host"},
+	} {
+		if _, _, _, stderr := given(t, "", argv...); strings.Count(stderr, "warning: other users") != 1 {
+			t.Errorf("%s: %s, want one warning", name, stderr)
+		}
+	}
+}
+
+// The program reads a secret, the answer to a question for a community and the one
+// before a write from standard input, so all must use one buffer.
+func TestAppReadsStandardInputThroughOneBuffer(t *testing.T) {
+	path := secretFile(t, "hunter2\ncommunity\ny\n")
+	stdin, err := os.Open(path) //nolint:gosec // made by the test
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = stdin.Close() }()
+	var stdout, stderr strings.Builder
+	app := newApp(stdin, &stdout, &stderr)
+	cc := &cmdContext{app: app, flags: &globalFlags{}}
+	if got, err := cc.readSecret("--http-password-file", "-"); got != "hunter2" || err != nil {
+		t.Errorf("the secret: %q, %v", got, err)
+	}
+	if got, err := app.Prompt("community: "); got != "community" || err != nil {
+		t.Errorf("the community: %q, %v", got, err)
+	}
+	if got, err := cc.streams().In.ReadString('\n'); got != "y\n" || err != nil {
+		t.Errorf("the answer: %q, %v", got, err)
+	}
+	if app.StdinFile != stdin || stdout.String() != "" || stderr.String() != "community: " {
+		t.Errorf("%q, %q", stdout.String(), stderr.String())
+	}
+	if app := defaultApp(); app.StdinFile != os.Stdin || app.Stdout != os.Stdout || app.Stderr != os.Stderr {
+		t.Error("the program does not use the standard streams")
+	}
+}
+
+// "<pw.txt" is a file with permissions too.
+func TestStandardInputFromAFileOthersCanRead(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Go does not show permissions there")
+	}
+	path := secretFile(t, "hunter2\n")
+	if err := os.Chmod(path, 0o644); err != nil { //nolint:gosec // that is what is tested
+		t.Fatal(err)
+	}
+	stdin, err := os.Open(path) //nolint:gosec // made by the test
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = stdin.Close() }()
+	var stdout, stderr strings.Builder
+	app := newApp(stdin, &stdout, &stderr)
+	app.SwitchFactory = func(resolve.Params) (*netgearswitch.Switch, error) { return nil, errors.New("no switch") }
+	Run([]string{"ports", "--http-password-file", "-"}, app)
+	if !strings.Contains(stderr.String(), "warning: other users") || strings.Contains(stdout.String()+stderr.String(), "hunter") {
+		t.Errorf("%s%s", stdout.String(), stderr.String())
 	}
 }
 

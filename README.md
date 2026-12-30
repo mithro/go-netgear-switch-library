@@ -38,7 +38,7 @@ switch. In a checkout, read it with `go doc .`.
     gngsw --host 192.0.2.10 --model gsm7252ps --community public ports
 
 Give a password as a file, `--http-password-file FILE`, or in the inventory: other
-users of the computer can see the arguments of a running program.
+users of the computer may be able to see the arguments of a running program.
 
 | Command | Purpose | Documentation |
 |---|---|---|

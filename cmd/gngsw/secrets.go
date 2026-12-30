@@ -25,8 +25,42 @@ func (f fileFlag) Set(v string) error {
 	return nil
 }
 
-// readSecrets warns about secrets among the arguments, and reads the files of the
-// flags for the others, unless the command needs none.
+// secretFlag is the value of a flag that takes a secret, or can hold one. It warns while
+// the arguments are parsed, since others could see them whatever the command does next.
+type secretFlag struct {
+	dest   *string
+	secret func(value string) bool
+	warn   func() // called once
+}
+
+func (f *secretFlag) String() string { return *f.dest }
+func (f *secretFlag) Type() string   { return "string" }
+func (f *secretFlag) Set(v string) error {
+	if *f.dest = v; f.warn != nil && f.secret(v) {
+		f.warn()
+		f.warn = nil
+	}
+	return nil
+}
+
+func (cc *cmdContext) secretFlag(dest *string, flag, instead string, secret func(string) bool) *secretFlag {
+	return &secretFlag{dest, secret, func() {
+		_, _ = fmt.Fprintf(cc.app.Stderr, "warning: other users of this computer may be able to see what is given with %s, in the list of processes; use %s\n", flag, instead)
+	}}
+}
+
+func notEmpty(value string) bool { return value != "" }
+
+// notPublic leaves out the read community "public", which everybody knows.
+func notPublic(value string) bool { return value != "" && value != "public" }
+
+// hasPassword finds "user:password@host".
+func hasPassword(source string) bool {
+	url := "scp://" + source
+	return fastpath.HideSCPPassword(url) != url
+}
+
+// readSecrets reads the files that the flags name, unless the command needs none.
 func (cc *cmdContext) readSecrets() error {
 	f := cc.flags
 	for _, s := range []struct {
@@ -34,28 +68,20 @@ func (cc *cmdContext) readSecrets() error {
 		value *string
 		file  string
 	}{
-		{"--community", &f.community, f.communityFile},
-		{"--write-community", &f.writeCommunity, f.writeCommunityFile},
-		{"--http-password", &f.httpPassword, f.httpPasswordFile},
+		{"--community-file", &f.community, f.communityFile},
+		{"--write-community-file", &f.writeCommunity, f.writeCommunityFile},
+		{"--http-password-file", &f.httpPassword, f.httpPasswordFile},
 	} {
-		// Everybody knows the read community "public".
-		if *s.value != "" && (s.flag != "--community" || *s.value != "public") {
-			cc.warnAboutArgument(s.flag, s.flag+"-file FILE")
-		}
 		if s.file == "" || f.noCredentials {
 			continue
 		}
-		secret, err := cc.readSecret(s.flag+"-file", s.file)
+		secret, err := cc.readSecret(s.flag, s.file)
 		if err != nil {
 			return err
 		}
 		*s.value = secret
 	}
 	return nil
-}
-
-func (cc *cmdContext) warnAboutArgument(flag, instead string) {
-	_, _ = fmt.Fprintf(cc.app.Stderr, "warning: other users of this computer can see what is given with %s in the list of processes; use %s\n", flag, instead)
 }
 
 // readSecret reads the file, or a line of standard input, that flag names.
@@ -66,7 +92,10 @@ func (cc *cmdContext) readSecret(flag, path string) (string, error) {
 		}
 		cc.stdinFlag = flag
 	}
-	secret, warning, err := resolve.ReadSecretFile(flag, path, cc.input())
+	files := resolve.SecretFiles{Stdin: cc.input(), StdinFile: cc.app.StdinFile, Notice: func(text string) {
+		_, _ = fmt.Fprintln(cc.app.Stderr, text)
+	}}
+	secret, warning, err := files.Read(flag, path)
 	if warning != "" {
 		_, _ = fmt.Fprintln(cc.app.Stderr, "warning: "+warning)
 	}
@@ -80,11 +109,4 @@ func (cc *cmdContext) input() *bufio.Reader {
 		cc.stdin = bufio.NewReader(cc.app.Stdin)
 	}
 	return cc.stdin
-}
-
-// warnAboutSCPSource warns about "user:password@host".
-func (cc *cmdContext) warnAboutSCPSource(source string) {
-	if url := "scp://" + source; fastpath.HideSCPPassword(url) != url {
-		cc.warnAboutArgument("--scp-source", "USER@HOST and --scp-password-file FILE")
-	}
 }

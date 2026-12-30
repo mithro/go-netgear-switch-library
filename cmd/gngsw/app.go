@@ -34,6 +34,8 @@ type App struct {
 	Stderr io.Writer
 	// Stdin supplies answers to prompts.
 	Stdin io.Reader
+	// StdinFile is the file under Stdin, to tell a terminal; nil if there is none.
+	StdinFile *os.File
 
 	// Env looks up environment variables; nil means os.LookupEnv.
 	Env func(string) (string, bool)
@@ -53,13 +55,16 @@ type App struct {
 // Go has no direct getpass.getpass() equivalent in the standard library;
 // resolve.NewStdinPrompt (echoing the typed community to stderr) is the
 // closest -- an intentional, documented deviation, not an oversight.
-func defaultApp() *App {
-	in := bufio.NewReader(os.Stdin) // one for all, or lines get lost between them
+func defaultApp() *App { return newApp(os.Stdin, os.Stdout, os.Stderr) }
+
+func newApp(stdin *os.File, stdout, stderr io.Writer) *App {
+	in := bufio.NewReader(stdin) // one for all, or lines get lost between them
 	return &App{
-		Stdout: os.Stdout,
-		Stderr: os.Stderr,
-		Stdin:  in,
-		Prompt: resolve.NewStdinPrompt(os.Stderr, in),
+		Stdout:    stdout,
+		Stderr:    stderr,
+		Stdin:     in,
+		StdinFile: stdin,
+		Prompt:    resolve.NewStdinPrompt(stderr, in),
 	}
 }
 

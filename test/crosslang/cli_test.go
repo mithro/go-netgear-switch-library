@@ -57,7 +57,7 @@ func runProgram(t *testing.T, program, stdin string, argv []string) cliResult {
 
 // argumentWarning is what gngsw says about a secret among its arguments, as every
 // case here has. Python says nothing; the case "secret-in-file" has none.
-var argumentWarning = regexp.MustCompile(`(?m)^warning: other users of this computer can see what is given with .*\n`)
+var argumentWarning = regexp.MustCompile(`(?m)^warning: other users of this computer may be able to see what is given with .*\n`)
 
 // runPythonCLI calls ngsw's main() in the worker, which saves starting Python
 // each time; TestCLIPrograms runs the installed program.

@@ -766,7 +766,7 @@ function was run against a switch.
 
 ## Passwords on the command line (December 2026)
 
-Other users of a computer can see the arguments of a running program. For each of
+Other users of a computer may be able to see the arguments of a running program. For each of
 `--community`, `--write-community` and `--http-password`, `gngsw` has a form that takes
 a file (`--community-file`, `--write-community-file`, `--http-password-file`), and it
 warns when the secret itself is given, or is in `--scp-source`. The read community
@@ -776,9 +776,13 @@ warns when the secret itself is given, or is in `--scp-source`. The read communi
   of standard input, for `--scp-password-file` too. Only one flag can have "-";
 - one rule for these files: one line, without its line break. Python removes all white
   space around the SCP password, so one that starts or ends with a space is changed
-  without a word. Go keeps the space and warns. Go refuses a second line, a byte order
+  without a word. Go keeps the space and warns. Go sends bytes that are not UTF-8 as they
+  are. Go refuses a second line, a byte order
   mark and more than 4096 bytes;
-- a warning if other users have access to the file (Go does not check on Windows);
+- a warning if the permissions let other users use the file, also one on standard input
+  (Go does not check on Windows);
+- a notice at a terminal of what to type, and one if a file or pipe takes longer than a
+  second;
 - errors that do not repeat the file name, which can be the password itself by mistake.
 
 Go shows what is typed when it asks for the read community; Python does not.

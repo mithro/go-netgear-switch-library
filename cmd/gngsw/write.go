@@ -694,7 +694,7 @@ HTTPS is left as it was, or the error says that it is off or not known.`,
 	}
 	var scpSource, scpPasswordFile, remoteDir string
 	var chain bool
-	cmd.Flags().StringVar(&scpSource, "scp-source", "", "SCP source the switch pulls the staged PEM from")
+	cmd.Flags().Var(cc.secretFlag(&scpSource, "--scp-source", "USER@HOST and --scp-password-file FILE", hasPassword), "scp-source", "SCP source the switch pulls the staged PEM from")
 	cmd.Flags().StringVar(&scpPasswordFile, "scp-password-file", "", "file holding the SCP source password; - is a line of standard input")
 	cmd.Flags().StringVar(&remoteDir, "remote-dir", "/var/lib/switchcert/staging", "directory on the SCP source holding the staged PEM(s)")
 	cmd.Flags().BoolVar(&chain, "chain", false, "also copy the CA-chain PEM to nvram:sslpem-root")
@@ -711,7 +711,6 @@ HTTPS is left as it was, or the error says that it is off or not known.`,
 		}
 		defer cc.closeSwitch(sw)
 
-		cc.warnAboutSCPSource(scpSource)
 		scpPassword, err := cc.readSecret("--scp-password-file", scpPasswordFile)
 		if err != nil {
 			return cc.libraryError(err)

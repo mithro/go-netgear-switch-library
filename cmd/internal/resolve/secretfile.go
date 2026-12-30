@@ -9,6 +9,7 @@ import (
 	"os"
 	"runtime"
 	"strings"
+	"time"
 
 	"github.com/mithro/go-netgear-switch-library/model"
 )
@@ -17,31 +18,58 @@ import (
 // such as a device that never ends, from being read whole.
 const maxSecret = 4096
 
-// ReadSecretFile returns the password or community in the file that flag names:
-// its only line, without the line break. Spaces are part of it. The path "-" stands
-// for the next line of stdin, and leaves the lines after it there.
+// SecretFiles reads passwords and communities from files and standard input.
+type SecretFiles struct {
+	// Stdin is what the path "-" stands for.
+	Stdin *bufio.Reader
+	// StdinFile is the file under Stdin, or nil if there is none.
+	StdinFile *os.File
+	// Notice is told what is being waited for.
+	Notice func(text string)
+}
+
+// quietWait is how long a read may take before Notice is told.
+const quietWait = time.Second
+
+// Read returns the password or community in the file that flag names: its only line,
+// without the line break. Spaces are part of it. The path "-" stands for the next line
+// of standard input, and leaves the lines after it there.
 //
-// The warning, if there is one, is for a person: that other users have access to
-// the file, or that the secret starts or ends with a space. An error wraps
-// [model.ErrConfig]. Neither contains the secret, nor the path, since people type
-// the secret itself there by mistake.
-func ReadSecretFile(flag, path string, stdin *bufio.Reader) (secret, warning string, err error) {
+// The warning, if there is one, is for a person: that other users may have access to
+// the file, or that the secret starts or ends with white space. An error wraps
+// [model.ErrConfig]. None of these, nor what Notice gets, contains the secret, nor the
+// path, since people type the secret itself there by mistake.
+func (s SecretFiles) Read(flag, path string) (secret, warning string, err error) {
 	refuse := func(format string, args ...any) (string, string, error) {
 		return "", "", fmt.Errorf("%s %w: %w", flag, fmt.Errorf(format, args...), model.ErrConfig)
 	}
-	var text string
+	var text, from string
+	var open bool
 	if path == "-" {
-		if text, err = readLine(stdin); err != nil {
+		from = "the file that standard input comes from"
+		notice, wait := "waiting for a line of standard input, for "+flag, quietWait
+		if s.StdinFile != nil {
+			if info, err := s.StdinFile.Stat(); err == nil {
+				open = othersMayUse(info)
+				if info.Mode()&fs.ModeCharDevice != 0 { // a terminal
+					notice, wait = "type the line for "+flag+" and press Enter; it is SHOWN as you type", 0
+				}
+			}
+		}
+		s.noticeAfter(wait, notice, func() { text, err = readLine(s.Stdin) })
+		if err != nil {
 			return refuse("names standard input, which cannot be read: %w", err)
 		}
 	} else {
-		var open bool
-		if text, open, err = readSmallFile(path); err != nil {
+		from = "the file given with " + flag
+		// Opening a named pipe waits until another program writes to it.
+		s.noticeAfter(quietWait, "waiting for "+from, func() { text, open, err = readSmallFile(path) })
+		if err != nil {
 			return refuse("names a file that cannot be read: %w", withoutPath(err))
 		}
-		if open {
-			warning = "other users of this computer have access to the file given with " + flag + "; chmod 600 it"
-		}
+	}
+	if open {
+		warning = "other users of this computer may be able to read or change " + from + "; make it readable by you alone"
 	}
 	text = strings.TrimRight(text, "\r\n")
 	switch {
@@ -58,9 +86,29 @@ func ReadSecretFile(flag, path string, stdin *bufio.Reader) (secret, warning str
 		if warning != "" {
 			warning += ". Also, "
 		}
-		warning += "what " + flag + " gives starts or ends with a space, which is taken as part of it"
+		warning += "what " + flag + " gives starts or ends with white space, such as a space or a tab, which is taken as part of it"
 	}
 	return text, warning, nil
+}
+
+// noticeAfter runs read, and tells s.Notice if it takes longer than wait.
+func (s SecretFiles) noticeAfter(wait time.Duration, text string, read func()) {
+	done := make(chan struct{})
+	if wait == 0 {
+		s.Notice(text)
+	}
+	go func() {
+		defer close(done)
+		read()
+	}()
+	if wait > 0 {
+		select {
+		case <-done:
+		case <-time.After(wait):
+			s.Notice(text)
+		}
+	}
+	<-done
 }
 
 // readLine reads one line, or what there is before the end.
@@ -81,9 +129,13 @@ func readLine(in *bufio.Reader) (string, error) {
 	return string(line), nil
 }
 
-// readSmallFile returns the start of a file, and whether other users can read or
-// change it. That is not looked at on Windows, whose permissions Go does not show,
-// nor for a pipe.
+// othersMayUse reports whether the permissions let other users read or change a file.
+// That is not looked at on Windows, whose permissions Go does not show, nor for a pipe.
+func othersMayUse(info fs.FileInfo) bool {
+	return runtime.GOOS != "windows" && info.Mode().IsRegular() && info.Mode().Perm()&0o066 != 0
+}
+
+// readSmallFile returns the start of a file, and whether other users may use it.
 func readSmallFile(path string) (text string, open bool, err error) {
 	f, err := os.Open(path) //nolint:gosec // the user names the file
 	if err != nil {
@@ -95,7 +147,7 @@ func readSmallFile(path string) (text string, open bool, err error) {
 		return "", false, err
 	}
 	raw, err := io.ReadAll(io.LimitReader(f, maxSecret+3))
-	return string(raw), runtime.GOOS != "windows" && info.Mode().IsRegular() && info.Mode().Perm()&0o066 != 0, err
+	return string(raw), othersMayUse(info), err
 }
 
 func withoutPath(err error) error {
