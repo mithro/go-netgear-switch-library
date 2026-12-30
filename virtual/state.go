@@ -496,11 +496,12 @@ type State struct {
 	VlanMembershipPage *VlanMembershipPageSim
 
 	// SwitchportMode maps a port to its switchport mode: 1 access, 2 trunk, 3
-	// general. SNMP reports it. In the other modes than general, the command
-	// line accepts `vlan participation`, `vlan tagging` and `vlan pvid` but
-	// ignores them, as seen in access mode on an M4300-24X, and the M4300's VLAN
-	// membership page refuses to change the port, as measured 2026-07-30 on
-	// 10.1.5.13. The mode takes effect on VlanSim when a protocol writes it, not
+	// general. SNMP reports it. In access mode the command line accepts `vlan
+	// participation`, `vlan tagging` and `vlan pvid` but ignores them, and the
+	// M4300's VLAN membership page refuses to change the port. Both were
+	// measured in access mode on an M4300-24X (10.1.5.13, 2026-07-30) and are
+	// assumed for trunk mode. On gsm7228ps, access and trunk mode are assumed
+	// to change nothing but those commands. The mode takes effect on VlanSim when a protocol writes it, not
 	// when a test sets it here.
 	//
 	// The other Switchport fields are used only by the M4300s. On them a
@@ -619,7 +620,9 @@ func NewState(modelKey string) *State {
 
 // LockState locks the State. Every face holds this lock while it answers a
 // request, so hold it around any direct access while a switch is running,
-// including a read after a client call has returned.
+// including a read after a client call has returned. What is changed under it is
+// in the next answer over every protocol. A MibView of your own shows it from
+// the next LockState.
 //
 // It is not reentrant. Do not call a client of the same switch, or a CliFace,
 // while holding it.
@@ -1367,7 +1370,7 @@ func (s *State) ApplyWrite(oid string, value any) {
 		}
 		if port, ok := columnTail(snmp.FastpathSwitchportAllowedVlans, oid); ok {
 			s.SwitchportAllowedVlans[port] = asBytes(oid, value)
-			s.applySwitchport(port)
+			s.applySwitchportMembership(port)
 			return
 		}
 		// The per-port tagged/untagged VLAN bitmaps are the READ-ONLY

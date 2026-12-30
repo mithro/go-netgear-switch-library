@@ -437,19 +437,24 @@ what it cannot check.
 2. **A port has one switchport mode** (`State.switchportMode`). Python has one
    for the CLI, one for SNMP and a list of ports that the web page refuses. So
    the Go fake's M4300-16X web page refuses ports 9 to 16, which are trunks, and
-   Python's accepts them.
-   The CLI's `vlan participation` and `vlan pvid` do nothing on a trunk port
-   here, which is an assumption; in Python they take effect.
+   Python's accepts them. The CLI's `vlan participation`, `vlan tagging` and
+   `vlan pvid` do nothing on a trunk port here; in Python they take effect. Both
+   are assumptions: the refusal and the ignored commands were measured in access
+   mode only. It is also assumed that `switchport mode access` or `trunk` over
+   the CLI of the S3300 changes no membership, and that its web page still
+   accepts such a port.
 3. **A membership change on an M4300 reaches the general-mode lists** also from
    the CLI and the web page. In Python the next SNMP write to the port undoes it.
 4. **A port that is configured in a VLAN but not taking part** (`ConfiguredOnly`)
-   can be removed over SNMP and the CLI too, and a web page apply leaves it alone
-   unless its own cell changed.
+   can be removed over SNMP and the CLI too. A web page apply leaves it alone
+   unless its own cell changed, which is an assumption.
 5. **Deleting a VLAN returns the ports that used it to VLAN 1** over every
-   protocol. That a real switch does so is an assumption.
+   protocol. That a real switch does so is an assumption. The PVIDs of all other
+   ports stay, also where SNMP set one that is not the access or native VLAN;
+   what a real M4300 does with such a PVID is unknown.
 6. **Any difference from the saved configuration is unsaved**
-   (`State.Unsaved`), and the CLI's `write memory` saves. Python counts SNMP
-   writes.
+   (`State.Unsaved`), and the CLI's `write memory` saves. A change that is
+   undone is not unsaved. Python counts SNMP writes.
 
 Some protocols of a real switch do disagree, and the fake keeps that: the
 configured and current members of VLAN 1 on the GSM7252PS, the sensors of its

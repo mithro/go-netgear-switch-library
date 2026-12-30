@@ -28,9 +28,14 @@ type ViewEntry struct {
 	Value string
 }
 
-// MibView is what a State serves over SNMP, sorted by OID. It follows the State:
-// a change made under State.LockState, over any protocol, is in the next Get or
-// GetNext. Construct it with NewMibView.
+// MibView is what a State serves over SNMP, sorted by OID. Construct it with
+// NewMibView.
+//
+// It takes the State's rows again at the first Get or GetNext after each
+// LockState, ApplyWrite or Restore. So a change made under the lock, over any
+// protocol, shows once the lock is taken again. If one holder of the lock reads,
+// changes a field of the State directly and reads again, the second read is
+// still the old one: call LockState anew before it.
 //
 // A MibView takes no lock itself. When other goroutines use the State, hold
 // LockState around each call.

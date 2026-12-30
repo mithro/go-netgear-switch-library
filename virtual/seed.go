@@ -894,9 +894,9 @@ func SeedM4300_24X() *State {
 	// LIVE-PROVEN 2026-07-30 on 10.1.5.13: EVERY port on this switch is
 	// "switchport mode access" or "trunk" (per its own show running-config),
 	// and the M4300 image only accepts an explicit VLAN-membership apply on
-	// a port in "general" mode. Applying anyway returns HTTP 200 with
-	// err_flag=1 and err_msg="Unable to set VLAN membership for VLAN
-	// ( 4004 )". The sibling M4300-16X (10.1.5.20) leaves ports 1-8 with no
+	// a port in "general" mode. Applying to a port in access mode returned
+	// HTTP 200 with err_flag=1 and err_msg="Unable to set VLAN membership for
+	// VLAN ( 4004 )"; that a trunk port is refused too is assumed. The sibling M4300-16X (10.1.5.20) leaves ports 1-8 with no
 	// switchport-mode line at all and the SAME apply succeeds there -- so
 	// this is per-port configuration, not a per-model capability. The modes are
 	// in switchportSeedM4300_24X.

@@ -2,6 +2,7 @@ package virtual
 
 import (
 	"context"
+	"maps"
 	"slices"
 	"testing"
 
@@ -97,6 +98,56 @@ func TestDeleteVlanLeavesNothingPointingAtIt(t *testing.T) {
 	}
 }
 
+// Creating and deleting a VLAN leaves everything else as it was: also a PVID
+// that is not the port's access or native VLAN, and the ports that are no
+// physical ports.
+func TestCreateAndDeleteVlanLeavesTheRestAlone(t *testing.T) {
+	for _, key := range []string{"m4300-16x", "m4300-24x"} {
+		st := savedState(key)
+		st.ApplyWrite(snmp.Dot1qPvid+".16", 7)
+		st.saveNow()
+		pvids := maps.Clone(st.Pvids)
+		st.ApplyWrite(snmp.Dot1qVlanStaticRowStatus+".3777", snmp.RowStatusCreateAndGo)
+		if !st.Unsaved() {
+			t.Errorf("%s: the new VLAN left nothing unsaved", key)
+		}
+		st.ApplyWrite(snmp.Dot1qVlanStaticRowStatus+".3777", snmp.RowStatusDestroy)
+		if !maps.Equal(st.Pvids, pvids) {
+			t.Errorf("%s: PVIDs changed from %v to %v", key, pvids, st.Pvids)
+		}
+		if st.Unsaved() {
+			t.Errorf("%s: something is unsaved with the VLAN gone again", key)
+		}
+	}
+}
+
+// A membership write leaves a PVID alone that was set by itself.
+func TestMembershipWriteKeepsThePVID(t *testing.T) {
+	st := SeedM4300_24X()
+	const port = 1 // a trunk with native VLAN 1
+	st.ApplyWrite(snmp.Dot1qPvid+".1", 7)
+	st.ApplyWrite(snmp.FastpathSwitchportAllowedVlans+".1", vlanBitmapBytes(map[int]bool{5: true}))
+	if st.Pvids[port] != 7 || !st.Vlans[5].Member[port] || st.Vlans[6].Member[port] {
+		t.Errorf("PVID %d, in VLAN 5 %v, in VLAN 6 %v; want 7, true, false", st.Pvids[port], st.Vlans[5].Member[port], st.Vlans[6].Member[port])
+	}
+}
+
+// Assumed, not measured: only access mode was tried on a real switch.
+func TestCLIIgnoresVlanCommandsOnATrunkPort(t *testing.T) {
+	st := savedState("m4300-24x")
+	face, _ := newTestCliFace(t, "m4300-24x", st)
+	const port = 5 // a trunk that carries VLAN 5 untagged and not VLAN 4
+	if st.switchportMode(port) != snmp.SwitchportModeTrunk || st.Vlans[4].Member[port] {
+		t.Fatal("port 5 is no longer such a trunk")
+	}
+	for _, c := range []string{"vlan participation include 4", "vlan participation exclude 5", "vlan tagging 5", "vlan pvid 4"} {
+		cliRun(t, face, "configure", "interface 1/0/5", c, "end")
+		if st.Unsaved() {
+			t.Fatalf("%q changed a trunk port", c)
+		}
+	}
+}
+
 func pvidValues(st *State) []int {
 	var out []int
 	for _, v := range st.Pvids {
@@ -112,6 +163,9 @@ func TestSwitchportSeedsAreSettled(t *testing.T) {
 		st, want := seed(), seed()
 		for port := range st.SwitchportMode {
 			st.setSwitchportMode(port, st.switchportMode(port))
+		}
+		if !maps.Equal(st.Pvids, want.Pvids) {
+			t.Errorf("%s: PVIDs changed from %v to %v", key, want.Pvids, st.Pvids)
 		}
 		for vid, v := range want.Vlans {
 			for port := range want.Ports {

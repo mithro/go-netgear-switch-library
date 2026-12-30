@@ -111,6 +111,10 @@ func (s *State) switchportMode(port int) int {
 // setSwitchportMode changes port's mode, with what follows from it on a model
 // whose membership the mode owns: measured over SNMP (see applySwitchport), and
 // assumed to be the same when the CLI changes the mode.
+//
+// On the S3300 the CLI has the command too, but what it does to the membership
+// was not observed. Assumed: nothing, and the web page still changes the VLANs
+// of such a port, while the CLI ignores its VLAN commands as on the M4300s.
 func (s *State) setSwitchportMode(port, mode int) {
 	s.SwitchportMode[port] = mode
 	if isSwitchportModel(s.mustModel()) {
@@ -134,7 +138,7 @@ func (s *State) setPortVlan(vid, port int, mode model.VlanMode) {
 		case model.VlanTagged:
 			s.SwitchportGeneralTagged[port][vid] = true
 		}
-		s.applySwitchport(port)
+		s.applySwitchportMembership(port)
 		return
 	}
 	vsim := s.Vlans[vid]
@@ -155,7 +159,8 @@ func (s *State) setPortVlan(vid, port int, mode model.VlanMode) {
 
 // deleteVlan removes a VLAN and every setting that names it, whichever protocol
 // asked. Ports that used it fall back to VLAN 1. That is an assumption: no
-// capture shows a switch deleting a VLAN that is still some port's PVID.
+// capture shows a switch deleting a VLAN that is still some port's PVID. All
+// other ports stay as they are.
 func (s *State) deleteVlan(vid int) {
 	if _, exists := s.Vlans[vid]; !exists {
 		return
@@ -167,16 +172,16 @@ func (s *State) deleteVlan(vid int) {
 		}
 	}
 	for port := range s.SwitchportMode {
-		if s.SwitchportAccessVlan[port] == vid {
-			s.SwitchportAccessVlan[port] = 1
-		}
-		if s.SwitchportNativeVlan[port] == vid {
-			s.SwitchportNativeVlan[port] = 1
-		}
 		delete(s.SwitchportGeneralUntagged[port], vid)
 		delete(s.SwitchportGeneralTagged[port], vid)
-		if isSwitchportModel(s.mustModel()) {
-			s.applySwitchport(port)
+		used := false
+		for _, vlans := range []map[int]int{s.SwitchportAccessVlan, s.SwitchportNativeVlan} {
+			if vlans[port] == vid {
+				vlans[port], used = 1, true
+			}
+		}
+		if used && isSwitchportModel(s.mustModel()) {
+			s.applySwitchportMembership(port)
 		}
 	}
 }
@@ -247,7 +252,25 @@ func (s *State) rejectIfReadonlyQbridge(column string, vid int) {
 //   - general(3) -> membership is the col7/col8 participation lists, which
 //     answer notWritable; the PVID is configured independently (live: a
 //     general-mode port read access VLAN 10 while its PVID was 1).
+//
+// It is for a write of the mode, the access VLAN or the native VLAN, the three
+// that decide the PVID. dot1qPvid is a separate record in Pvids, because what a
+// real M4300 does with a SET of it for an access or trunk port is unknown: it
+// may refuse, or change the access or native VLAN too. Here it changes only
+// Pvids, until one of those three is written.
 func (s *State) applySwitchport(port int) {
+	s.applySwitchportMembership(port)
+	switch s.SwitchportMode[port] {
+	case snmp.SwitchportModeAccess:
+		s.Pvids[port] = s.SwitchportAccessVlan[port]
+	case snmp.SwitchportModeTrunk:
+		s.Pvids[port] = s.SwitchportNativeVlan[port]
+	}
+}
+
+// applySwitchportMembership is the part of applySwitchport that does not touch
+// the PVID.
+func (s *State) applySwitchportMembership(port int) {
 	s.switchportDefaults(port)
 	mode := s.SwitchportMode[port]
 	var untagged, tagged map[int]bool
@@ -255,7 +278,6 @@ func (s *State) applySwitchport(port int) {
 	case snmp.SwitchportModeAccess:
 		untagged = map[int]bool{s.SwitchportAccessVlan[port]: true}
 		tagged = map[int]bool{}
-		s.Pvids[port] = s.SwitchportAccessVlan[port]
 	case snmp.SwitchportModeTrunk:
 		native := s.SwitchportNativeVlan[port]
 		untagged = map[int]bool{native: true}
@@ -269,7 +291,6 @@ func (s *State) applySwitchport(port int) {
 				tagged[vid] = true
 			}
 		}
-		s.Pvids[port] = native
 	default: // snmp.SwitchportModeGeneral
 		untagged = map[int]bool{}
 		for v, present := range s.SwitchportGeneralUntagged[port] {
@@ -283,7 +304,6 @@ func (s *State) applySwitchport(port int) {
 				tagged[v] = true
 			}
 		}
-		// PVID is NOT derived in general mode -- see the doc comment above.
 	}
 	for vid, vsim := range s.Vlans {
 		switch {
@@ -335,7 +355,7 @@ func (s *State) reconcileQbridgeMembership(vid int, incoming map[int]bool) {
 				delete(s.SwitchportGeneralTagged[port], vid)
 			}
 		}
-		s.applySwitchport(port)
+		s.applySwitchportMembership(port)
 	}
 }
 

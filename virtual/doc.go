@@ -110,7 +110,8 @@
 //   - State.HTTPMaxSessions set to 0 on gs110emx, which refuses every login as
 //     a switch with no free session does.
 //   - An M4300 port in access or trunk mode, whose membership the VLAN
-//     membership page refuses to change. See State.SwitchportMode.
+//     membership page refuses to change. See State.SwitchportMode, also for
+//     what is assumed about trunk mode.
 //   - An SNMP SET the real model refuses, such as creating a VLAN on gs728tpp,
 //     writing an M4300 egress port list while a port is in access mode, or
 //     adding a syslog collector.

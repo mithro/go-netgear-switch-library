@@ -293,7 +293,8 @@ func fastpathVlanShownVlan(state *State, form map[string]string) int {
 // FastpathVlanRefusal returns the message with which the switch would refuse
 // form, or "" if it would accept it. It refuses a form that changes the
 // membership of an M4300 port that is not in general mode; see
-// State.SwitchportMode. The firmware reports this on a page with status 200.
+// State.SwitchportMode. The firmware reports this on a page with status 200. The
+// refusal was measured for a port in access mode; for trunk mode it is assumed.
 func FastpathVlanRefusal(state *State, form map[string]string) string {
 	if form["submt"] != fastpathVlanApplyFlag || state.VlanMembershipPage == nil || !isSwitchportModel(state.mustModel()) {
 		return ""
@@ -414,7 +415,8 @@ func RenderFastpathVlanMembership(state *State, spec *webui.HTTPModelSpec, form 
 // chooses another VLAN, which is any submt other than 16. The form names every
 // port. A port it gives another membership than the page showed is removed from
 // ConfiguredOnly, because its configured and current membership are then the
-// same; the other ports are left alone.
+// same; the other ports are left alone. That an apply leaves the ConfiguredOnly
+// ports alone whose own cell did not change is an assumption.
 func ApplyFastpathVlanMembership(state *State, form map[string]string) {
 	if form["submt"] != fastpathVlanApplyFlag || FastpathVlanRefusal(state, form) != "" {
 		return

@@ -1390,7 +1390,7 @@ func (f *HTTPFace) renderFastpathVlanPage(path string, form map[string]string) (
 	}
 	// Resolve the refusal BEFORE applying: a refused apply must change
 	// nothing and come back as err_flag=1 + err_msg on a 200 page, exactly
-	// as the M4300 firmware answers a port that is not in general mode.
+	// as the M4300 firmware answered a port in access mode.
 	errMsg := FastpathVlanRefusal(f.state, form)
 	ApplyFastpathVlanMembership(f.state, form)
 	return RenderFastpathVlanMembership(f.state, f.spec, form, errMsg), true
