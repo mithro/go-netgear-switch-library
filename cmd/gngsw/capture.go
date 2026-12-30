@@ -111,10 +111,10 @@ func runCapture(ctx context.Context, sw *netgearswitch.Switch, outPath string, s
 			base = "1.3.6.1.2.1"
 		}
 		request := "walk " + base
-		dropped := 0
+		var leftOut []string
 		lines, walkErr := rawWalk(ctx, sw.Host(), base)
 		if walkErr == nil {
-			lines, dropped, walkErr = withoutSecrets(lines, sw.Model().SNMPVendorBase)
+			lines, leftOut, walkErr = withoutSecrets(lines, sw.Model().SNMPVendorBase)
 		}
 		if walkErr != nil {
 			errText := fmt.Sprintf("%T: %v", walkErr, walkErr)
@@ -126,10 +126,7 @@ func runCapture(ctx context.Context, sw *netgearswitch.Switch, outPath string, s
 			record.RawExchanges = append(record.RawExchanges, map[string]any{
 				"protocol": "snmp", "request": request, "response": lines,
 			})
-			if dropped > 0 {
-				record.Notes = append(record.Notes, fmt.Sprintf(
-					"values left out of the walk because they can hold communities, passwords or keys: %d", dropped))
-			}
+			record.Notes = append(record.Notes, leftOut...)
 		}
 	}
 
@@ -148,58 +145,80 @@ func runCapture(ctx context.Context, sw *netgearswitch.Switch, outPath string, s
 }
 
 // vendorGroups are the groups below the vendor's base that are kept: switching, logging,
-// PoE and box services. The library reads values of all four, and no secrets are known in
-// the last three. Others, such as RADIUS and TACACS, may hold keys.
+// PoE and box services. The library reads values of all four. Others are not known here,
+// and those of RADIUS (.8) and TACACS (.18) hold keys.
 var vendorGroups = []string{".1.", ".14.", ".15.", ".43."}
 
-// secretOIDs are parts of these groups that hold secrets, by NETGEAR's published MIBs,
-// below the vendor's base.
+// secretOIDs are parts of these groups that hold secrets, by published copies of
+// NETGEAR's MIBs, below the vendor's base.
 var secretOIDs = []string{
-	".1.2.1.7.", // IAS users, with their passwords
-	".1.2.6.",   // SNMP: communities and trap receivers
-	".1.2.9.1.", // uploads, with user and password
-	".1.2.9.2.", // downloads, the same
-	".1.2.28.",  // RADIUS dynamic authorization, with its keys
+	".1.2.1.7.",  // IAS users, with their passwords
+	".1.2.6.",    // SNMP: communities and trap receivers
+	".1.2.9.1.",  // uploads, with user and password
+	".1.2.9.2.",  // downloads, the same
+	".14.1.6.9.", // mail servers, with user and password
+	".1.2.28.",   // RADIUS dynamic authorization, with its keys
 }
 
-// rmonEventCommunity is a trap community in the standard RMON MIB (RFC 2819).
-const rmonEventCommunity = "1.3.6.1.2.1.16.9.1.1.4."
+// rmonCommunities are trap communities in the standard RMON MIBs (RFC 2819, RFC 4502).
+var rmonCommunities = []string{"1.3.6.1.2.1.16.9.1.1.4.", "1.3.6.1.2.1.16.19.13.1.2."}
 
 // startsValue matches the first line of a value in a walk. A long value can go on in
 // further lines.
 var startsValue = regexp.MustCompile(`^\.(1(?:\.\d+)+) = `)
 
-// withoutSecrets returns the lines of a walk without the values that hold secrets or may
-// do so, and how many it left out. If a walk has no numeric OIDs, that cannot be told, and
-// it is an error.
-func withoutSecrets(lines []string, vendorBase string) (kept []string, dropped int, err error) {
+// withoutSecrets returns the lines of a walk without the values that hold secrets, and
+// without the vendor's groups that are not known here. The notes say what it left out. If a
+// walk has no numeric OIDs, that cannot be told, and it is an error.
+func withoutSecrets(lines []string, vendorBase string) (kept, notes []string, err error) {
 	kept = []string{}
-	secret := false
+	leaveOut, secrets := false, 0
+	var unknown []string
 	for i, line := range lines {
 		if m := startsValue.FindStringSubmatch(line); m != nil {
-			if secret = maySecret(m[1]+".", vendorBase); secret {
-				dropped++
+			group := unknownGroup(m[1]+".", vendorBase)
+			secret := isSecret(m[1]+".", vendorBase)
+			switch {
+			case group != "" && !slices.Contains(unknown, group):
+				unknown = append(unknown, group)
+			case secret:
+				secrets++
 			}
+			leaveOut = secret || group != ""
 		} else if i == 0 {
-			return nil, 0, errors.New("the walk does not start with a numeric OID, so its secrets cannot be left out")
+			return nil, nil, errors.New("the walk does not start with a numeric OID, so its secrets cannot be left out")
 		}
-		if !secret {
+		if !leaveOut {
 			kept = append(kept, line)
 		}
 	}
-	return kept, dropped, nil
+	if secrets > 0 {
+		notes = append(notes, fmt.Sprintf("values left out of the walk because they can be communities, passwords or keys: %d", secrets))
+	}
+	if len(unknown) > 0 {
+		notes = append(notes, fmt.Sprintf("groups below %s left out of the walk because gngsw does not know them, and some hold keys: %s", vendorBase, strings.Join(unknown, ", ")))
+	}
+	return kept, notes, nil
 }
 
-func maySecret(oid, vendorBase string) bool {
-	if strings.HasPrefix(oid, rmonEventCommunity) {
-		return true
-	}
-	below, ok := strings.CutPrefix(oid, vendorBase)
+// unknownGroup returns the group of oid, which ends with a dot, below the vendor's base, if
+// it is not one of vendorGroups.
+func unknownGroup(oid, vendorBase string) string {
+	below, ok := strings.CutPrefix(oid, vendorBase+".")
 	if vendorBase == "" || !ok {
-		return false
+		return ""
 	}
-	in := func(prefix string) bool { return strings.HasPrefix(below, prefix) }
-	return !slices.ContainsFunc(vendorGroups, in) || slices.ContainsFunc(secretOIDs, in)
+	group, _, _ := strings.Cut(below, ".")
+	if slices.Contains(vendorGroups, "."+group+".") {
+		return ""
+	}
+	return group
+}
+
+func isSecret(oid, vendorBase string) bool {
+	has := func(prefix string) bool { return strings.HasPrefix(oid, prefix) }
+	return slices.ContainsFunc(rmonCommunities, has) || vendorBase != "" &&
+		slices.ContainsFunc(secretOIDs, func(below string) bool { return has(vendorBase + below) })
 }
 
 // writePrivately writes text to a file that its owner alone may read, also if the file

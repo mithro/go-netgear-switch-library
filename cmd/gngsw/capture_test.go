@@ -281,15 +281,19 @@ func TestCaptureLeavesOutSecrets(t *testing.T) {
 		"lines\"",
 	}
 	want := []string{lines[0], lines[5], lines[6]}
-	kept, dropped, err := withoutSecrets(lines, base)
-	if !slices.Equal(kept, want) || dropped != 2 || err != nil {
-		t.Errorf("kept %q and dropped %d, %v, want %q and 2", kept, dropped, err, want)
+	kept, notes, err := withoutSecrets(lines, base)
+	if !slices.Equal(kept, want) || len(notes) != 1 || !strings.HasSuffix(notes[0], "keys: 2") || err != nil {
+		t.Errorf("kept %q, notes %q, %v, want %q and 2 left out", kept, notes, err, want)
+	}
+	_, notes, err = withoutSecrets([]string{"." + base + ".8.1.0 = 1", "." + base + ".8.2.0 = 1", "." + base + ".18.1.0 = 1", "." + base + ".1.1.0 = 1"}, base)
+	if len(notes) != 1 || !strings.HasSuffix(notes[0], "hold keys: 8, 18") || err != nil {
+		t.Errorf("notes %q, %v, want the groups 8 and 18", notes, err)
 	}
 	for oid, leftOut := range map[string]bool{
 		base + ".1.2.9.1.12.0": true, base + ".1.2.9.2.12.0": true, base + ".1.2.9.3.1.0": false,
 		base + ".1.2.1.7.2.1.3.1": true, base + ".1.2.1.3.2.1.2.1": false, base + ".1.2.28.8.1.2.1": true,
-		base + ".8.1.0": true, base + ".14.1.4.1.0": false, base + ".15.1.1.1.2.1.1": false, base + ".43.1.8.1.5.0": false,
-		"1.3.6.1.2.1.16.9.1.1.4.1": true, "1.3.6.1.2.1.16.9.1.1.2.1": false,
+		base + ".8.1.0": true, base + ".14.1.4.1.0": false, base + ".14.1.6.9.1.6.1.4.10.0.0.1": true, base + ".14.1.6.2.0": false, base + "0.8.1.0": false, base + ".15.1.1.1.2.1.1": false, base + ".43.1.8.1.5.0": false,
+		"1.3.6.1.2.1.16.9.1.1.4.1": true, "1.3.6.1.2.1.16.19.13.1.2.1": true, "1.3.6.1.2.1.16.9.1.1.2.1": false,
 	} {
 		for _, vendorBase := range []string{base, ""} {
 			want := leftOut && (vendorBase != "" || strings.HasPrefix(oid, "1.3.6.1.2.1."))

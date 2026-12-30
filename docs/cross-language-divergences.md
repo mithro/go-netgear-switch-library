@@ -927,15 +927,17 @@ inventory there with a password or write community written out; Go does not chec
 To have the same, Python would need to leave out the check if `os.name` is "nt".
 
 `gngsw capture` leaves values that can hold secrets out of its walk and notes how many
-that were. By NETGEAR's published MIBs these are, below the vendor's base, `.1.2.6` (SNMP
-communities and trap receivers), `.1.2.9.1` and `.1.2.9.2` (file transfers), `.1.2.1.7`
-(IAS users) and `.1.2.28` (RADIUS dynamic authorization), and in the standard MIBs the
-community of RMON events. Below the vendor's base only the groups 1, 14, 15 and 43 are
-kept, since the MIBs of others, such as RADIUS and TACACS, were not read. Its file is
-readable by its owner alone, also one that was there before, and it warns that there may
-be other secrets in it. `ngsw capture` does none of this. Go also runs `snmpbulkwalk` with
-`-On`, so its OIDs are always numbers; a walk without numbers counts as failed. The JSON
-has the same shape. Whether a switch answers for the values left out was not looked at.
+that were. By published copies of NETGEAR's MIBs these are, below the vendor's base,
+`.1.2.6` (SNMP communities and trap receivers), `.1.2.9.1` and `.1.2.9.2` (file
+transfers), `.1.2.1.7` (IAS users), `.1.2.28` (RADIUS dynamic authorization) and
+`.14.1.6.9` (mail servers), and in the standard MIBs the trap communities of RMON. Below
+the vendor's base only the groups 1, 14, 15 and 43 are kept, and the others are named in a
+note: those of RADIUS (8) and TACACS (18) hold keys, and not all of them were read. Its
+file is readable by its owner alone, also one that was there before, and it warns that
+there may be other secrets in it. `ngsw capture` does none of this. Go also runs
+`snmpbulkwalk` with `-On`, so its OIDs are always numbers; a walk without numbers counts
+as failed. The JSON has the same shape. Whether a switch answers for the values left out
+was not looked at.
 
 Go shows what is typed when it asks for the read community; Python does not.
 

@@ -369,7 +369,8 @@ func protectedPorts(table map[string]any) ([]int, error) {
 // readable by others (not checked on Windows), returns an error wrapping
 // [ErrConfig]. An unknown model returns one wrapping [ErrUnknownModel]. Unknown keys
 // are ignored, except in the tables ssh and https and where one looks like a pinned
-// key or certificate in the wrong place. An error opening or parsing the file is returned as it is.
+// key or certificate in the wrong place. An error opening or parsing the file is
+// returned as it is.
 func LoadInventory(path string) (map[string]SwitchConfig, error) {
 	return LoadInventoryEnv(path, os.LookupEnv)
 }
