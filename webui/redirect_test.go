@@ -417,7 +417,7 @@ func TestLogoutRedirectedToTheLoginPageElsewhere(t *testing.T) {
 // A write whose connection breaks may have been made. One that never had a connection
 // was not. Each is said once, whichever write it is.
 func TestWriteWhoseConnectionFails(t *testing.T) {
-	const unknown, unsent = "it is not known whether", "nothing was sent"
+	const unknown, unsent = "it is not known whether", "this request was not sent"
 	page := readFixture(t, "py-netgear-plus/gs308ep_vlan.html")
 	for _, tc := range []struct {
 		op, want, not string

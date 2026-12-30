@@ -641,13 +641,13 @@ func TestPoERearmFailureRestoresPowerOrSaysItIsOff(t *testing.T) {
 		wantOn   bool
 		want     string
 	}{
-		{name: "off phase times out", sent: []int{off, on}, wantOn: true, want: "PoE on port 5 is on, as before"},
-		{name: "cancelled in the off phase", cancel: true, sent: []int{off, on}, wantOn: true, want: "PoE on port 5 is on, as before"},
-		{name: "answer to the off SET lost", client: flakyPoeClient{loseAnswer: is(off)}, sent: []int{off, on}, wantOn: true, want: "PoE on port 5 is on, as before"},
+		{name: "off phase times out", sent: []int{off, on}, wantOn: true, want: "PoE on port 5 is on, as before this call, but it may have been off in between"},
+		{name: "cancelled in the off phase", cancel: true, sent: []int{off, on}, wantOn: true, want: "PoE on port 5 is on, as before this call, but it may have been off in between"},
+		{name: "answer to the off SET lost", client: flakyPoeClient{loseAnswer: is(off)}, sent: []int{off, on}, wantOn: true, want: "PoE on port 5 is on, as before this call, but it may have been off in between"},
 		{name: "on refused", client: flakyPoeClient{refuse: is(on)}, sent: []int{off, on}, want: "PoE ON PORT 5 WAS LEFT OFF: turning it back on failed"},
 		{name: "state unreadable", client: flakyPoeClient{afterOn: errors.New("no answer")}, sent: []int{off, on}, wantOn: true, want: "PoE ON PORT 5 MAY HAVE BEEN LEFT OFF"},
-		{name: "answer to the on SET lost", client: flakyPoeClient{linkDrops: true, loseAnswer: nth(2)}, sent: []int{off, on, on}, wantOn: true, want: "PoE on port 5 is on, as before"},
-		{name: "on phase times out", client: flakyPoeClient{linkDrops: true, onFaults: true}, sent: []int{off, on}, wantOn: true, want: "PoE on port 5 is on, as before"},
+		{name: "answer to the on SET lost", client: flakyPoeClient{linkDrops: true, loseAnswer: nth(2)}, sent: []int{off, on, on}, wantOn: true, want: "PoE on port 5 is on, as before this call, but it was off in between"},
+		{name: "on phase times out", client: flakyPoeClient{linkDrops: true, onFaults: true}, sent: []int{off, on}, wantOn: true, want: "PoE on port 5 is on, as before this call, but it was off in between"},
 		{name: "off before, off phase times out", adminOff: true, sent: []int{off}, want: "was already off before this call"},
 		{name: "off before, answer to the on SET lost", client: flakyPoeClient{linkDrops: true, loseAnswer: is(on)}, adminOff: true, sent: []int{off, on, off}, want: "PoE on port 5 is off, as before"},
 		{name: "off before, on phase times out", client: flakyPoeClient{linkDrops: true, onFaults: true}, adminOff: true, sent: []int{off, on, off}, want: "PoE on port 5 is off, as before"},
@@ -679,6 +679,9 @@ func TestPoERearmFailureRestoresPowerOrSaysItIsOff(t *testing.T) {
 				err = run(w, ctx, 5, PoeCycleTimeouts{Off: 3 * time.Second, On: 3 * time.Second}, true)
 				if err == nil || !strings.Contains(err.Error(), tt.want) {
 					t.Errorf("error = %v, want it to contain %q", err, tt.want)
+				}
+				if tt.adminOff && strings.Contains(err.Error(), "in between") {
+					t.Errorf("error = %v, but PoE was off before", err)
 				}
 				if tt.cancel && !errors.Is(err, context.Canceled) {
 					t.Errorf("error = %v, want context.Canceled", err)

@@ -813,7 +813,17 @@ func (w *Writer) restoreGoAheadPoE(ctx context.Context, port int, wasOn bool, on
 		var status *model.PoEStatus
 		status, readErr = w.poeStatus(ctx, port)
 		if readErr == nil && status.AdminEnabled == wasOn {
-			return addToError(cause, fmt.Sprintf("PoE on port %d is %s, as before this call", port, state))
+			note := fmt.Sprintf("PoE on port %d is %s, as before this call", port, state)
+			var notSent *notSentError
+			var bounced *postBouncedError
+			switch {
+			case !wasOn:
+			case onWrite != onNotSent: // the off write was read back
+				note += ", but it was off in between"
+			case !errors.As(cause, &notSent) && !errors.As(cause, &bounced):
+				note += ", but it may have been off in between"
+			}
+			return addToError(cause, note)
 		}
 		send = true
 	}
