@@ -45,9 +45,10 @@ import (
 // none, and a refusal is an SNMP error status. An answer shows every change
 // made before the request, over any protocol.
 type SnmpFace struct {
-	view *MibView
-	host string
-	port int // 0 (the default) asks the OS for an ephemeral port; see SetPort.
+	view      *MibView
+	community string // for a State without a list of communities
+	host      string
+	port      int // 0 (the default) asks the OS for an ephemeral port; see SetPort.
 
 	mu   sync.Mutex
 	conn *net.UDPConn
@@ -58,12 +59,20 @@ type SnmpFace struct {
 // If the State has no list of communities (nil), it gets community, for reads and
 // writes. Nothing listens until Start.
 func NewSnmpFace(view *MibView, community, host string) *SnmpFace {
+	f := &SnmpFace{view: view, community: community, host: host}
 	view.LockState()
 	defer view.UnlockState()
-	if view.state.SNMPCommunities == nil {
-		view.state.SNMPCommunities = openCommunity(community)
+	f.ensureCommunities()
+	return f
+}
+
+// ensureCommunities gives a State without a list of communities the one of the face. A
+// test can put such a State in place while the switch runs. Hold the lock.
+func (f *SnmpFace) ensureCommunities() {
+	if st := f.view.state; st.SNMPCommunities == nil {
+		st.SNMPCommunities = openCommunity(f.community)
+		st.generation++
 	}
-	return &SnmpFace{view: view, host: host}
 }
 
 // SetPort sets the UDP port the next Start listens on. The default, 0, lets the
@@ -186,6 +195,7 @@ func (f *SnmpFace) handle(req *gosnmp.SnmpPacket, from netip.Addr) *gosnmp.SnmpP
 	}
 	defer f.view.UnlockState()
 
+	f.ensureCommunities()
 	read, write := f.view.state.communityAllows(req.Community, from)
 	if !read {
 		return nil

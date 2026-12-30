@@ -473,3 +473,19 @@ func TestSnmpFaceObeysItsCommunities(t *testing.T) {
 	}
 	namesHidden(t, "the fake's own text", f.list())
 }
+
+// A test can put a seed without communities in place of the State while a switch runs.
+func TestSnmpFaceAnswersAfterASeedWithoutCommunities(t *testing.T) {
+	f := newAccessFake(t, "gsm7252ps")
+	f.State.LockState()
+	f.State.Restore(BuildState("gsm7252ps"))
+	f.State.UnlockState()
+	reader, err := snmp.NewReader(f.dial("test-rw"), f.modelInfo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := reader.GetSNMPAccess(context.Background())
+	if err != nil || len(got.Communities) != 1 || got.Communities[0].Name.Reveal() != "test-rw" {
+		t.Errorf("%v, %v, want the community of the switch", got, err)
+	}
+}
