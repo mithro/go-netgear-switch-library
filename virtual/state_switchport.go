@@ -156,6 +156,25 @@ func (s *State) setPortVlan(vid, port int, mode model.VlanMode) {
 	}
 }
 
+// createVlan adds a VLAN, whichever protocol asked. Its port sets are not nil,
+// because writes add to them.
+//
+// On the M4300s a trunk port carries every VLAN that it allows and that exists.
+// That was measured with VLANs that were there already; that a new one joins at
+// the moment it is created is an assumption.
+func (s *State) createVlan(vid int, name string) *VlanSim {
+	vlan := &VlanSim{Name: name, Member: map[int]bool{}, Untagged: map[int]bool{}}
+	s.Vlans[vid] = vlan
+	if isSwitchportModel(s.mustModel()) {
+		for _, port := range xePhysicalPorts(s) {
+			if s.switchportMode(port) == snmp.SwitchportModeTrunk {
+				s.applySwitchportMembership(port)
+			}
+		}
+	}
+	return vlan
+}
+
 // deleteVlan removes a VLAN and every setting that names it, whichever protocol
 // asked. Ports that used it fall back to VLAN 1. That is an assumption: no
 // capture shows a switch deleting a VLAN that is still some port's PVID. All

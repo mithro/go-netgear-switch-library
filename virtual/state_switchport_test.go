@@ -2,6 +2,7 @@ package virtual
 
 import (
 	"context"
+	"fmt"
 	"maps"
 	"slices"
 	"testing"
@@ -117,6 +118,32 @@ func TestCreateAndDeleteVlanLeavesTheRestAlone(t *testing.T) {
 		}
 		if st.Unsaved() {
 			t.Errorf("%s: something is unsaved with the VLAN gone again", key)
+		}
+	}
+}
+
+// Every protocol that creates a VLAN on an M4300 puts the trunks that allow it
+// in, and no other port.
+func TestNewVlanHasTheTrunksThatAllowIt(t *testing.T) {
+	for name, create := range map[string]func(t *testing.T, st *State, vid int){
+		"snmp row": func(_ *testing.T, st *State, vid int) {
+			st.ApplyWrite(colOID(snmp.Dot1qVlanStaticRowStatus, vid), snmp.RowStatusCreateAndGo)
+		},
+		"snmp name": func(_ *testing.T, st *State, vid int) {
+			st.ApplyWrite(colOID(snmp.Dot1qVlanStaticName, vid), "new")
+		},
+		"cli": func(t *testing.T, st *State, vid int) {
+			face, _ := newTestCliFace(t, "m4300-24x", st)
+			cliRun(t, face, "vlan database", fmt.Sprintf("vlan %d", vid), "exit")
+		},
+	} {
+		st := SeedM4300_24X()
+		create(t, st, 3777)
+		create(t, st, 3990) // ports 1 and 2 do not allow it
+		for vid, want := range map[int][]int{3777: {1, 2}, 3990: {}} {
+			if v := st.Vlans[vid]; !slices.Equal(sliceFromPortSet(v.Member), want) || len(sliceFromPortSet(v.Untagged)) != 0 {
+				t.Errorf("%s: VLAN %d has members %v, untagged %v; want %v, all tagged", name, vid, v.Member, v.Untagged, want)
+			}
 		}
 	}
 }

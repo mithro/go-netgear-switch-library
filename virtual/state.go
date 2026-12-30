@@ -501,8 +501,8 @@ type State struct {
 	// M4300's VLAN membership page refuses to change the port. Both were
 	// measured in access mode on an M4300-24X (10.1.5.13, 2026-07-30) and are
 	// assumed for trunk mode. On gsm7228ps, access and trunk mode are assumed
-	// to change nothing but those commands. The mode takes effect on VlanSim when a protocol writes it, not
-	// when a test sets it here.
+	// to change nothing but those commands. The mode takes effect on VlanSim
+	// when a protocol writes it, not when a test sets it here.
 	//
 	// The other Switchport fields are used only by the M4300s. On them a
 	// port missing from one of the maps gets the default of an unconfigured
@@ -1405,19 +1405,7 @@ func (s *State) ApplyWrite(oid string, value any) {
 			// attempt on this table.
 			s.refuseVlanCreationIfUnsupported(oid)
 			if iv == snmp.RowStatusCreateAndGo {
-				// Member/Untagged MUST start as non-nil (empty) maps, not
-				// Go's map zero value (nil): applySwitchport
-				// (state_switchport.go) mutates a VLAN's Member/Untagged
-				// incrementally (`vsim.Member[port] = true`), which panics
-				// on a nil map -- unlike the Q-BRIDGE egress/untagged SET
-				// branches above, which always REPLACE the whole map via
-				// portSetFromSlice (never nil). A freshly SNMP-created VLAN
-				// with no switchport-driven port added to it yet is exactly
-				// the case that used to construct a nil map here. Mirrors
-				// Python's VlanSim dataclass, whose member/untagged fields
-				// default via `field(default_factory=set)` -- always a real
-				// (empty) set, never Python's None.
-				s.Vlans[vid] = &VlanSim{Name: "", Member: map[int]bool{}, Untagged: map[int]bool{}}
+				s.createVlan(vid, "")
 			}
 		}
 		return
@@ -1433,9 +1421,7 @@ func (s *State) ApplyWrite(oid string, value any) {
 			// Setting the name of a row that does not exist IS a creation
 			// attempt -- one of the five the GS728TPP refuses.
 			s.refuseVlanCreationIfUnsupported(oid)
-			// Member/Untagged non-nil -- see the RowStatus branch's own
-			// comment above for why.
-			s.Vlans[vid] = &VlanSim{Name: name, Member: map[int]bool{}, Untagged: map[int]bool{}}
+			s.createVlan(vid, name)
 		}
 		return
 	}
@@ -1944,20 +1930,18 @@ func (s *State) ApplyNsdpWrite(tag nsdp.Tag, value []byte) {
 		if err != nil {
 			return
 		}
-		name := ""
-		if existing, ok := s.Vlans[m.VlanID]; ok {
-			name = existing.Name
+		vlan, exists := s.Vlans[m.VlanID]
+		if !exists {
+			vlan = s.createVlan(m.VlanID, "")
 		}
 		// Untagged is the COMPUTED `member - tagged` set (m.UntaggedPorts()),
 		// NOT the wire's raw second bitmap (m.TaggedPorts) -- mirroring
 		// Python's `untagged=set(m.untagged_ports)` exactly; using
 		// TaggedPorts here directly would invert every subsequent read of
 		// this VLAN's tagged/untagged split.
-		s.Vlans[m.VlanID] = &VlanSim{
-			Name:     name,
-			Member:   portSetFromSlice(m.MemberPorts),
-			Untagged: portSetFromSlice(m.UntaggedPorts()),
-		}
+		vlan.Member = portSetFromSlice(m.MemberPorts)
+		vlan.Untagged = portSetFromSlice(m.UntaggedPorts())
+		vlan.ConfiguredOnly = nil // the message lists every member
 	case nsdp.TagIPAddress:
 		if addr, err := nsdp.ParseIPv4(value); err == nil {
 			s.Mgmt.Address = addr

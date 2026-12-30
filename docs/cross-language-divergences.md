@@ -452,10 +452,14 @@ what it cannot check.
    protocol. That a real switch does so is an assumption. The PVIDs of all other
    ports stay, also where SNMP set one that is not the access or native VLAN;
    what a real M4300 does with such a PVID is unknown.
-6. **The M4300-16X accepts writes of the Q-BRIDGE egress list**, as the real one
+6. **A new VLAN on an M4300 has the trunk ports that allow it** at once
+   (`State.createVlan`). In Python each joins at the next write to that port. The
+   measured rule is that a trunk carries the allowed VLANs that exist; that it
+   joins at the moment of creation is an assumption.
+7. **The M4300-16X accepts writes of the Q-BRIDGE egress list**, as the real one
    did with no port in access mode. Python's refuses them all, because it counts
    the CPU, LAG and VLAN interfaces as access ports.
-7. **Any difference from the saved configuration is unsaved**
+8. **Any difference from the saved configuration is unsaved**
    (`State.Unsaved`), and the CLI's `write memory` saves. A change that is
    undone is not unsaved. Python counts SNMP writes.
 
