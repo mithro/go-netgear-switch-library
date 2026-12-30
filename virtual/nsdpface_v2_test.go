@@ -104,13 +104,13 @@ func TestNsdpFaceV2PasswordReadIsWriteOnly(t *testing.T) {
 // test_face_v2_repeated_failures_escalate_then_lock: consecutive wrong v2
 // tokens come back "bad password" (error 13), then escalate to "locked out"
 // (error 14), then the switch goes SILENT (no reply -> the client's write-
-// response read times out). A short client timeout keeps the silent phase fast.
+// response read times out).
 func TestNsdpFaceV2LockoutEscalatesThenSilences(t *testing.T) {
 	port, _ := startNsdpFace(t, SeedGS110EMX())
 	client, err := nsdp.NewUDPClient("127.0.0.1",
 		nsdp.WithServerPort(port), nsdp.WithClientPort(0),
 		nsdp.WithClientMAC([]byte{0, 0, 0, 0, 0, 1}),
-		nsdp.WithTimeout(400*time.Millisecond))
+		nsdp.WithTimeout(2*time.Second)) // a slower reply would count as silence
 	if err != nil {
 		t.Fatal(err)
 	}
