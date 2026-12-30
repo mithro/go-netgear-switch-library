@@ -12,8 +12,8 @@ compare.
 find, case by case: what each side does, and why. A test fails when one of them
 goes away or becomes another. Those that no other section describes:
 
-1. **Telnet becomes SSH** (`_dispatch.py:237` `build_sync_cli_client`): asked for telnet,
-   Python's CLI and MCP server use SSH on every model that has it. They cannot be
+1. **Telnet becomes SSH** (`_dispatch.py:237` `build_sync_cli_client`): asked
+   for telnet, Python's CLI and MCP server use SSH on every model that has it. They cannot be
    compared with Go's over telnet there, so the tests compare Go over telnet with
    Go over SSH, and `TestPythonTakesTelnetForSSH` fails once Python is fixed.
 2. **Text that is not ASCII**, on a command line: Python sends Latin-1 and Go
@@ -22,13 +22,10 @@ goes away or becomes another. Those that no other section describes:
 3. **Quotes and newlines in SNMP text**: Python reads `snmpwalk`'s output, takes
    only the first line of a value and keeps the backslash before a quote. So it
    reports a port description with either as failed, though it was written.
-4. **GS110EMX web VLANs and PVIDs**: Python cannot read the pages that the switch
-   serves, so its `vlans`, `show`, `set_pvid` and `set_vlan_membership` fail.
-   Python pull request #17 has the fix.
-5. **Arguments**: Python's MCP server drops an argument that a tool does not have
+4. **Arguments**: Python's MCP server drops an argument that a tool does not have
    and turns `"2"` into 2; Go's refuses both. Go's CLI takes `--backend` in any
    case but no shortened option names, and no spaces around a port number.
-6. **MCP text blocks**: the Python SDK sends a list as one text block for each
+5. **MCP text blocks**: the Python SDK sends a list as one text block for each
    item (a PVID as two, the port and the VLAN) and a string as it is. Go sends
    every result as one block of JSON. `TestMCPTextBlocks` pins it.
 

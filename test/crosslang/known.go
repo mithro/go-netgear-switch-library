@@ -199,34 +199,13 @@ var writeDifferences = known(
 	difference{"gs105pe/http/set_pvid/no-such-port", byLibrary(config, ok).onlyPython(), noWebPort},
 	difference{"gs[13]05*/http/set_pvid/port-zero", byLibrary(config, unverified), noWebPort},
 
+	difference{"gs110emx/http/set_pvid/*port*", byLibrary(config, "ValueError"), bothRefuse},
+	difference{"gs110emx/http/set_vlan_membership/*port*", byLibrary(config, "ValueError"), bothRefuse},
+
 	// Go refuses every web PVID on these four before it asks for a page.
 	difference{"gsm72*/http/set_pvid/existing-vlan", byLibrary(unsupported, unexpected), noWebPVID},
 	difference{"m4300*/http/set_pvid/existing-vlan", byLibrary(unsupported, unexpected), noWebPVID},
-
-	// GS110EMX, web. Python cannot read the page that these start from, and its
-	// fake serves pages as it expects them.
-	difference{"gs110emx/http/delete_vlan/existing", outcomes(unsupported, unexpected, unexpected, unsupported), emxPages},
-	difference{"gs110emx/http/set_pvid/existing-vlan", emxWrite(unverified).with(goFake, "Go"), emxPages},
-	difference{"gs110emx/http/set_pvid/protected-forced", emxWrite(unverified).with(goFake, "Go"), emxPages},
-	difference{"gs110emx/http/set_pvid/vlan-1", emxWrite(ok).with("get_vlans", "abba"), emxPages},
-	difference{"gs110emx/http/set_vlan_membership/tagged", emxWrite(unexpected).with(goFake, "Go"), emxPages},
-	difference{"gs110emx/http/set_vlan_membership/member-to-tagged", emxWrite(unexpected).with(goFake, "Go"), emxPages},
-	difference{"gs110emx/http/set_vlan_membership/*untagged", emxWrite(unexpected), emxPages}, // as it was
-	difference{"gs110emx/http/set_vlan_membership/excluded", emxWrite(unexpected).with(goFake, "Go"), emxPages},
-	difference{"gs110emx/http/set_vlan_membership/member-to-excluded", emxWrite(unexpected).with(goFake, "Go"), emxPages},
-	difference{"gs110emx/http/set_vlan_membership/protected-forced", emxWrite(unexpected).with(goFake, "Go"), emxPages},
-	difference{"gs110emx/http/set_vlan_membership/excluded-from-vlan-1", outcomes("HttpError", unexpected, unverified, unexpected), emxPages},
-	// Go refuses the port before it reads any page.
-	difference{"gs110emx/http/set_pvid/no-such-port", byLibrary(config, unexpected), emxPages},
-	difference{"gs110emx/http/set_pvid/port-zero", byLibrary(config, unexpected), emxPages},
-	difference{"gs110emx/http/set_vlan_membership/no-such-port", byLibrary(config, unexpected), emxPages},
-	difference{"gs110emx/http/set_vlan_membership/port-zero", byLibrary(config, unexpected), emxPages},
 )
-
-// emxWrite is a write that Go can do to its own fake only.
-func emxWrite(goOnPython string) parts {
-	return outcomes(ok, unexpected, goOnPython, unexpected).with("get_vlans", "ab")
-}
 
 const (
 	checkedFirst       = "Go refuses the number before it sends anything"
@@ -237,8 +216,8 @@ const (
 	noHostnameWrite  = "Python's fake ignores a new name, which the switches take (see TagHostname in virtual/state.go)"
 	notALibraryError = "Python lets a plain OSError, ValueError or UnicodeEncodeError out where Go returns an NSDP error"
 	noWebPort        = "Go refuses the port before it sends the write"
+	bothRefuse       = "both refuse the port, and Python with a plain ValueError"
 	noWebPVID        = "Go says that the web page is not understood (PVIDWriteRefusal in webui/writer.go); Python fails for want of a hidden field"
-	emxPages         = "Python pull request #17, see pendingInPython"
 
 	sdkWrites    = "it is what the SDK writes by itself"
 	forceWhen    = "Python says that force is always needed, which it is not in either library"
@@ -257,10 +236,6 @@ var mcpDifferences = known(
 	difference{"xs748t/snmp/set_mgmt_ip", parts{"result": "unsupported | ok", "state": "Python"}, mgmtIPUnverifiable},
 	difference{"gsm72*/http/set_pvid", parts{"result": "unsupported | error"}, noWebPVID},
 	difference{"m4300*/http/set_pvid", parts{"result": "unsupported | error"}, noWebPVID},
-	difference{"gs110emx/http/get_vlans", parts{"result": "value | error"}, emxPages},
-	difference{"gs110emx/http/snapshot", parts{"result": "value | error"}, emxPages},
-	difference{"gs110emx/http/set_pvid", parts{"result": "ok | error", "state": "Go"}, emxPages},
-	difference{"gs110emx/http/set_vlan_membership", parts{"result": "ok | error", "state": "Go"}, emxPages},
 
 	difference{"m7300/snmp/get_sensors", parts{success: noVendorWalk}, noSensors},
 	difference{"xs748t/snmp/get_sensors", parts{success: noVendorWalk}, noSensors},
@@ -313,10 +288,6 @@ var cliDifferences = known(
 	difference{"m4300-16x/snmp/set_mgmt_ip", parts{"exit": "1 | 3", "state": "Python"}, mgmtIPUnverifiable},
 	difference{"m7300/snmp/set_mgmt_ip", parts{"exit": "1 | 0", "stdout": "nothing | text", "state": "Python"}, mgmtIPUnverifiable},
 	difference{"xs748t/snmp/set_mgmt_ip", parts{"exit": "1 | 0", "stdout": "nothing | text", "state": "Python"}, mgmtIPUnverifiable},
-	difference{"gs110emx/http/vlans*", parts{"exit": "0 | 1", "stdout": "text | nothing"}, emxPages},
-	difference{"gs110emx/http/show*", parts{"exit": "0 | 1", "stdout": "text | nothing"}, emxPages},
-	difference{"gs110emx/http/set_pvid", parts{"exit": "0 | 1", "stdout": "text | nothing", "state": "Go"}, emxPages},
-	difference{"gs110emx/http/set_vlan_membership", parts{"exit": "0 | 1", "stdout": "text | nothing", "state": "Go"}, emxPages},
 
 	difference{"m7300/snmp/sensors*", parts{success: noVendorWalk}, noSensors},
 	difference{"xs748t/snmp/sensors*", parts{success: noVendorWalk}, noSensors},
