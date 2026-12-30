@@ -442,6 +442,43 @@ func TestUDPClient_ExchangeUsesMinOfClientTimeoutAndCtxDeadline(t *testing.T) {
 	<-drained
 }
 
+// TestUDPClient_CancelInterruptsPendingRequest: cancelling ctx ends a request
+// the switch has not answered, instead of leaving it to run out its Timeout.
+func TestUDPClient_CancelInterruptsPendingRequest(t *testing.T) {
+	serverConn, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.ParseIP("127.0.0.1"), Port: 0})
+	if err != nil {
+		t.Fatalf("ListenUDP: %v", err)
+	}
+	defer func() { _ = serverConn.Close() }()
+
+	client, err := NewUDPClient("127.0.0.1",
+		WithClientPort(0),
+		WithServerPort(serverConn.LocalAddr().(*net.UDPAddr).Port),
+		WithClientMAC(clientTestMAC),
+		WithTimeout(10*time.Second),
+	)
+	if err != nil {
+		t.Fatalf("NewUDPClient: %v", err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() {
+		// Cancel once the request has arrived, so the client is waiting.
+		_, _, _ = serverConn.ReadFromUDP(make([]byte, recvBufferSize))
+		cancel()
+	}()
+
+	start := time.Now()
+	_, err = client.Read(ctx, []Tag{TagModel})
+	if elapsed := time.Since(start); elapsed > 5*time.Second {
+		t.Errorf("Read returned after %v, want it to stop when ctx was cancelled", elapsed)
+	}
+	if !errors.Is(err, context.Canceled) || !errors.Is(err, model.ErrNSDP) {
+		t.Errorf("Read error = %v, want context.Canceled and model.ErrNSDP", err)
+	}
+	wantSubstr(t, err, "cancelled")
+}
+
 // wantSubstr fails t if err is nil or its message doesn't contain substr.
 func wantSubstr(t *testing.T, err error, substr string) {
 	t.Helper()
