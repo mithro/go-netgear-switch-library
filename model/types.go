@@ -171,7 +171,7 @@ type PortStatus struct {
 	OperStatus *int `json:"oper_status"`
 }
 
-// PoEStatus is the Power over Ethernet state of one port.
+// PoEStatus is the Power over Ethernet state and configuration of one port.
 type PoEStatus struct {
 	// Port is the port number, from 1.
 	Port int `json:"port"`
@@ -182,6 +182,26 @@ type PoEStatus struct {
 	// PowerMw is the power being drawn, in milliwatts. It is nil when the
 	// backend does not report power, as over SNMP on the GS728TPP.
 	PowerMw *int `json:"power_mw"`
+
+	// The fields below are the configuration, and nil where the backend does not
+	// carry them. A word that is not one of the constants is the switch's own.
+
+	// PowerMode is the configured power-up mode.
+	PowerMode *PoEPowerMode `json:"power_mode"`
+	// Priority says how long the port keeps its power in a shortage.
+	Priority *PoEPriority `json:"priority"`
+	// LimitType says where the port's power limit comes from.
+	LimitType *PoELimitType `json:"limit_type"`
+	// PowerLimitMw is the configured limit, in milliwatts.
+	PowerLimitMw *int `json:"power_limit_mw"`
+	// MaxPowerMw is the most the port can deliver, in milliwatts.
+	MaxPowerMw *int `json:"max_power_mw"`
+	// DetectionType is how the port looks for a powered device.
+	DetectionType *PoEDetectionType `json:"detection_type"`
+	// PdClass is the class of the attached device. Read it only while the port
+	// is delivering: an idle port of a GS728TPP reports class 0, where the other
+	// models report unknown.
+	PdClass *PoEClass `json:"pd_class"`
 }
 
 // Delivering reports whether the port is supplying power.

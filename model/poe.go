@@ -1,0 +1,134 @@
+package model
+
+// PoEPowerMode is the configured power-up mode of a PoE port.
+//
+// The constants are the list on the web page of an M4300-16X (firmware
+// 12.0.19.15). A word outside it is kept as the switch spelled it: the GSM7252PS
+// says "Disable", and no capture shows what that means there.
+type PoEPowerMode string
+
+// The power-up modes.
+const (
+	// PoEPowerModeDot3AF is IEEE 802.3af, up to 15.4 W. The M4300-16X and S3300
+	// pages carry the word "Disable" for it, but show "802.3af".
+	PoEPowerModeDot3AF PoEPowerMode = "802.3af"
+	// PoEPowerModeLegacy is the mode the switch calls Legacy.
+	PoEPowerModeLegacy PoEPowerMode = "legacy"
+	// PoEPowerModePreDot3AT is the mode the switch calls Pre-802.3at.
+	PoEPowerModePreDot3AT PoEPowerMode = "pre-802.3at"
+	// PoEPowerModeDot3AT is IEEE 802.3at, up to 30 W.
+	PoEPowerModeDot3AT PoEPowerMode = "802.3at"
+	// PoEPowerModeUPoE is the mode the switch calls UPOE.
+	PoEPowerModeUPoE PoEPowerMode = "upoe"
+)
+
+// PoEPriority says which ports keep their power when the switch runs short of
+// it.
+//
+// Over SNMP a priority is a number, and switches number them differently. One
+// that no capture ties to a name is kept as its digits, such as "2".
+type PoEPriority string
+
+// The PoE priorities, lowest first.
+const (
+	// PoEPriorityLow loses its power first. It is the only one that has been
+	// seen on a real switch.
+	PoEPriorityLow PoEPriority = "low"
+	// PoEPriorityMedium comes after low. The GS728TPP has it, but no critical.
+	PoEPriorityMedium PoEPriority = "medium"
+	// PoEPriorityHigh comes after medium.
+	PoEPriorityHigh PoEPriority = "high"
+	// PoEPriorityCritical loses its power last.
+	PoEPriorityCritical PoEPriority = "critical"
+)
+
+// PoELimitType says where the power limit of a PoE port comes from.
+type PoELimitType string
+
+// The kinds of power limit.
+const (
+	// PoELimitTypeNone means there is no limit.
+	PoELimitTypeNone PoELimitType = "none"
+	// PoELimitTypeClass means the class of the powered device sets it. The web
+	// pages carry the word "Dot3AF" for it, but show "Class".
+	PoELimitTypeClass PoELimitType = "class"
+	// PoELimitTypeUser means PowerLimitMw of [PoEStatus] is the limit.
+	PoELimitTypeUser PoELimitType = "user"
+)
+
+// PoEDetectionType is how a PoE port looks for a powered device. The words are
+// those the web pages carry; what they show is shorter and differs by model.
+type PoEDetectionType string
+
+// The ways to look for a powered device.
+const (
+	// PoEDetectionTypeNone means the port does not look for one.
+	PoEDetectionTypeNone PoEDetectionType = "none"
+	// PoEDetectionTypeLegacyOnly means devices older than the standard only.
+	PoEDetectionTypeLegacyOnly PoEDetectionType = "legacy only"
+	// PoEDetectionTypeDot3AF4Point means standard 4-point detection.
+	PoEDetectionTypeDot3AF4Point PoEDetectionType = "802.3af 4point only"
+	// PoEDetectionTypeDot3AF4PointLegacy means 4-point detection, then legacy.
+	PoEDetectionTypeDot3AF4PointLegacy PoEDetectionType = "802.3af 4point and legacy"
+	// PoEDetectionTypeDot3AF2Point means standard 2-point detection.
+	PoEDetectionTypeDot3AF2Point PoEDetectionType = "802.3af 2point only"
+	// PoEDetectionTypeDot3AF2PointLegacy means 2-point detection, then legacy.
+	PoEDetectionTypeDot3AF2PointLegacy PoEDetectionType = "802.3af 2point and legacy"
+)
+
+// PoEClass is the IEEE 802.3 class of a powered device.
+type PoEClass string
+
+// The classes.
+const (
+	// PoEClass0 is class 0. The GS728TPP also reports it for an idle port.
+	PoEClass0 PoEClass = "0"
+	// PoEClass1 is class 1.
+	PoEClass1 PoEClass = "1"
+	// PoEClass2 is class 2.
+	PoEClass2 PoEClass = "2"
+	// PoEClass3 is class 3.
+	PoEClass3 PoEClass = "3"
+	// PoEClass4 is class 4.
+	PoEClass4 PoEClass = "4"
+	// PoEClassUnknown is a port with no classified device. It is what the switch
+	// says, unlike a nil PdClass, which means the backend has no class.
+	PoEClassUnknown PoEClass = "unknown"
+)
+
+// PoESupplyStatus is the state of a PoE power supply, as RFC 3621 names it.
+type PoESupplyStatus string
+
+// The states of a PoE power supply. Only on has been seen on a real switch.
+const (
+	// PoESupplyOn means the supply is on.
+	PoESupplyOn PoESupplyStatus = "on"
+	// PoESupplyOff means the supply is off.
+	PoESupplyOff PoESupplyStatus = "off"
+	// PoESupplyFaulty means the supply is faulty.
+	PoESupplyFaulty PoESupplyStatus = "faulty"
+)
+
+// PoEBudget is how much PoE power one PSE group can supply, and how much it is
+// supplying. A PSE group is one power source with its ports; every switch
+// measured has one.
+type PoEBudget struct {
+	// Group is the number of the group, or of the unit in a stack.
+	Group int `json:"group"`
+	// NominalMw is the most the group can supply, in milliwatts. It is nil when
+	// the switch does not say, as the S3300 over SNMP.
+	NominalMw *int `json:"nominal_mw"`
+	// ConsumedMw is what the switch says it is supplying now, in milliwatts. The
+	// M4300-16X and GS728TPP count it in whole watts, the others in steps of
+	// 100 mW.
+	ConsumedMw *int `json:"consumed_mw"`
+	// OperStatus is the state of the power supply.
+	OperStatus *PoESupplyStatus `json:"oper_status"`
+	// ThresholdPercent is the share of the budget, 1 to 99, above which the
+	// switch raises an alarm.
+	ThresholdPercent *int `json:"threshold_percent"`
+	// PowerUnitConfirmed is false when the switch gives bare numbers and their
+	// unit is inferred, not measured, so that both powers could be wrong by a
+	// factor. It is false only for the GS728TPP.
+	PowerUnitConfirmed bool `json:"power_unit_confirmed"`
+}

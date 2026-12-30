@@ -16,7 +16,8 @@
 //   - [PortStats]: traffic and error counters
 //   - [VLANInfo] and [Pvid]: VLAN membership and default VLANs
 //   - [LLDPNeighbor] and [MacEntry]: what is attached to each port
-//   - [PoEStatus]: Power over Ethernet state and power drawn
+//   - [PoEStatus]: Power over Ethernet state, power drawn and configuration
+//   - [PoEBudget]: Power over Ethernet power available and in use
 //   - [Sensor]: temperature, fan and power-supply readings
 //   - [MgmtIPConfig]: the switch's own address
 //   - [SwitchUser], [ServiceStatus], [SyslogConfig], [EventLog]: accounts,
