@@ -487,8 +487,9 @@ Python main (`8128311`) does not have this.
      Python's fake does not print it.
    - ASSUMED: that a stack names its ports `1/0/1`, `2/0/1` and so on in these
      tables. The guard looks only at the row with the full name of the port that is
-     written, which is always one of unit 1. No stack was captured. Other reads, and the check after a
-     write, still take `1/0/1` and `2/0/1` for the same port, as in Python.
+     written, which is always one of unit 1. No stack was captured. Other reads,
+     and the check after a write, still take `1/0/1` and `2/0/1` for the same
+     port, as in Python.
    - ASSUMED: that the S3300 lists every port on each `show vlan <id>` page, as the
      M4300s and the GSM7252PS do. No such page of an S3300 was saved. If it leaves
      ports out, writes to those ports need force.

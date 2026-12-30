@@ -738,13 +738,18 @@ func checkVLANCount(brief string) error {
 func taggedInVLAN(text string, vlan int, iface string) (bool, error) {
 	lines := splitLines(text)
 	var ids []string
+	names := 0
 	for _, line := range lines {
-		// A name can hold "VLAN ID: 7" itself.
-		if m := vlanHeaderRE.FindStringSubmatch(line); m != nil && !strings.HasPrefix(line, "VLAN Name:") {
+		// A name can hold "VLAN ID: 7" itself, so its line is only counted.
+		if strings.HasPrefix(line, "VLAN Name:") {
+			names++
+			continue
+		}
+		for _, m := range vlanHeaderRE.FindAllStringSubmatch(line, -1) {
 			ids = append(ids, m[1])
 		}
 	}
-	if len(ids) != 1 || ids[0] != strconv.Itoa(vlan) {
+	if names != 1 || len(ids) != 1 || ids[0] != strconv.Itoa(vlan) {
 		return false, errCliCommand("the answer for VLAN %d is not the page of that VLAN", vlan)
 	}
 	// All lines count: iterTableRows would stop at a blank one.

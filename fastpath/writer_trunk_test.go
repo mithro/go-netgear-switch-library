@@ -122,6 +122,9 @@ func portRow(spec *CliModelSpec, port int, current, configured, tagging string) 
 	return fmt.Sprintf("%-12s%-10s%-13s%s\n", spec.Iface(port), current, configured, tagging)
 }
 
+// cutAfter returns text up to and including the first end.
+func cutAfter(text, end string) string { return text[:strings.Index(text, end)+len(end)] }
+
 // Port 1 is a trunk, tagged in VLAN 90 only. Output that hides this must not let a
 // write to VLAN 5 pass.
 func TestDamagedVLANOutputIsNotTrusted(t *testing.T) {
@@ -165,6 +168,8 @@ func TestDamagedVLANOutputIsNotTrusted(t *testing.T) {
 			{"page of another VLAN", list, page5, "the answer for VLAN 90 is not the page of that VLAN"},
 			{"two pages", list, page(90, excluded, other) + page(90, trunk, other), "the answer for VLAN 90 is not the page of that VLAN"},
 			{"second page glued to a line", list, strings.TrimSuffix(page(90, other), "\n") + strings.TrimPrefix(page5, "\n"), "the answer for VLAN 90 is not the page of that VLAN"},
+			{"second page glued to the ID", list, cutAfter(page(90, trunk), "VLAN ID: 90") + strings.TrimPrefix(page5, "\n"), "the answer for VLAN 90 is not the page of that VLAN"},
+			{"second page glued to the name", list, cutAfter(page(90, trunk), "VLAN Name: ") + strings.TrimPrefix(page5, "\n"), "the answer for VLAN 90 is not the page of that VLAN"},
 			{"VLAN not in the list", strings.Replace(list, "90 ", "xx ", 1), page(90, trunk, other), "the VLAN list has 1 VLANs, but its in-use line says \"2\""},
 			{"VLAN twice in the list", strings.Replace(list, "90 ", "5  ", 1), page(90, trunk, other), "the VLAN list has 1 VLANs, but its in-use line says \"2\""},
 			{"blank line in the list", strings.Replace(list, "90 ", "\n90 ", 1), page(90, trunk, other), "the VLAN list has 1 VLANs, but its in-use line says \"2\""},
