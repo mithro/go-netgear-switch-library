@@ -229,3 +229,84 @@ func TestDeleteVlanReadsLittleOverTheWeb(t *testing.T) {
 func httpHostOf(vsw *virtual.VirtualSwitch) string {
 	return vsw.Host + ":" + strconv.Itoa(vsw.HTTPPort)
 }
+
+// On the GS110EMX the web write was never tried on a real switch, so it is refused
+// before any request. Once that is done, VlanRowsVerified is all that it needs.
+func TestWebVLANOnGS110EMX(t *testing.T) {
+	ctx := context.Background()
+	m, err := model.GetModel("gs110emx")
+	if err != nil {
+		t.Fatal(err)
+	}
+	vsw, err := virtual.NewVirtualSwitch(m.Key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := vsw.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = vsw.Stop() })
+	session := &countedSession{Session: webui.NewHTTPClient(httpHostOf(vsw), "password", webui.HTTPSpecs[m.Key])}
+	sw, err := netgearswitch.New(m, vsw.Host, netgearswitch.WithHTTPClient(session), netgearswitch.WithProtectedPorts(10))
+	if err != nil {
+		t.Fatal(err)
+	}
+	http := model.Ptr(model.BackendHTTP)
+	for _, force := range []bool{false, true} {
+		o := netgearswitch.Write{Backend: http, Force: force}
+		for op, err := range map[string]error{"create_vlan": sw.CreateVlan(ctx, 4007, "", o), "delete_vlan": sw.DeleteVlan(ctx, 121, o)} {
+			if !errors.Is(err, model.ErrUnsupportedCapability) || !strings.Contains(err.Error(), op+" was never run on a real switch") {
+				t.Errorf("%s: %v", op, err)
+			}
+		}
+	}
+	if session.requests != 0 {
+		t.Errorf("%d requests were sent", session.requests)
+	}
+
+	spec := webui.HTTPSpecs[m.Key]
+	spec.VlanRowsVerified = true
+	t.Cleanup(func() { spec.VlanRowsVerified = false })
+	o := netgearswitch.Write{Backend: http}
+	if err := sw.CreateVlan(ctx, 4007, "", o); err != nil || vsw.State.Vlans[4007] == nil {
+		t.Errorf("create: %v", err)
+	}
+	if err := sw.DeleteVlan(ctx, 4007, o); err != nil || vsw.State.Vlans[4007] != nil {
+		t.Errorf("delete: %v", err)
+	}
+	vsw.State.Vlans[4008] = &virtual.VlanSim{Member: map[int]bool{10: true}, Untagged: map[int]bool{}}
+	if err := sw.DeleteVlan(ctx, 4008, o); !errors.Is(err, model.ErrProtectedPort) || vsw.State.Vlans[4008] == nil {
+		t.Errorf("deleting a VLAN with a protected port: %v", err)
+	}
+}
+
+// That the switch lacks the VLAN says nothing against the page, so the error does not
+// say that the gs305ep's page is assumed.
+func TestMissingVLANIsNoHintAboutThePage(t *testing.T) {
+	ctx := context.Background()
+	m, err := model.GetModel("gs305ep")
+	if err != nil {
+		t.Fatal(err)
+	}
+	vsw, err := virtual.NewVirtualSwitch(m.Key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := vsw.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = vsw.Stop() })
+	sw, err := netgearswitch.New(m, httpHostOf(vsw), netgearswitch.WithHTTPPassword("password"), netgearswitch.WithBackend(model.BackendHTTP))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = sw.Close() })
+	for name, err := range map[string]error{
+		"set_pvid":    sw.SetPVID(ctx, 1, 99, netgearswitch.Write{}),
+		"delete_vlan": sw.DeleteVlan(ctx, 99, netgearswitch.Write{}),
+	} {
+		if !errors.Is(err, model.ErrHTTPUnexpectedPage) || !strings.Contains(err.Error(), "VLAN 99") || strings.Contains(err.Error(), "nsdp") {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}

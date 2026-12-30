@@ -7,6 +7,7 @@ import (
 	"crypto/x509"
 	"encoding/pem"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/mithro/go-netgear-switch-library/internal/presented"
@@ -103,7 +104,9 @@ func (s *Switch) confirmCertificate(ctx context.Context, done string, want *x509
 		case want == nil && got.SHA256 == before.SHA256:
 			wrong = notInUse(done, "it still presents the one it had before, with SHA-256 "+got.SHA256+"; that is as it should be only if the same one was sent again")
 		case !got.KeyProven:
-			wrong = notInUse(done, "it presents it without proving that it has the private key")
+			// The first warning says why; the connection may just have broken off.
+			wrong = fmt.Errorf("%s and the switch presents it, but whether HTTPS works with it is NOT KNOWN: %s: %w",
+				done, strings.Join(got.Warnings[:min(1, len(got.Warnings))], ""), model.ErrCouldNotRead)
 		default:
 			return nil
 		}

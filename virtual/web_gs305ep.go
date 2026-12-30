@@ -2,14 +2,83 @@ package virtual
 
 import (
 	"fmt"
+	"html"
 	"strconv"
 	"strings"
 
 	"github.com/mithro/go-netgear-switch-library/internal/poe"
 )
 
-// The two PoE pages of the GS305EP, as in the captures of a real one that the
-// ntgrrc project has (webui/testdata/http/ntgrrc). Tests compare them.
+// The pages of the GS305EP. The two PoE pages are as in the captures of a real one
+// that the ntgrrc project has (webui/testdata/http/ntgrrc). The port status and
+// counter pages are as in the py-netgear-plus project's captures of a GS308EP, a
+// sister model (webui/testdata/http/py-netgear-plus). Tests compare them.
+
+// renderGS305EPDashboard is the list of ports on dashboard.cgi, and the hash. The
+// page has much more, which nothing reads. No capture has a disabled port or flow
+// control turned on: their words are from the page's list and its LED setting, the
+// numbers from the GS105PE's status.cgi.
+func renderGS305EPDashboard(state *State) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "<html><body>\n    <input type=hidden name='hash' id='hash' value=\"%s\">\n<ul class=\"list_css\">\n", virtualHTTPCSRFHash)
+	for _, port := range sortedIntKeys(state.Ports) {
+		sim := state.Ports[port]
+		link, speed := "<span>AVAILABLE</span>", "No Speed"
+		if sim.Link {
+			// The State has no duplex.
+			link, speed = `<span class="text-success-1">UP</span>`, fmt.Sprintf("%dM full", sim.Speed)
+		}
+		setting, code := "Auto", "1"
+		if !sim.Admin {
+			setting, code = "Disable", "2"
+		}
+		flow, flowCode := "OFF", "2"
+		if sim.FlowControl {
+			flow, flowCode = "ON", "1"
+		}
+		name := html.EscapeString(sim.Name)
+		fmt.Fprintf(&b, `<li class="list_item index_li">
+<div name='isShowPot%d' class="li_header_content">
+<i class="mid_title_icon icon_color_gray icon_sm accordion_icon accordion_plus pull-right">
+<span class="icon-expand"></span>
+</i><span class=" padding_r_18 pull-right">
+%s</span>
+<span class="index_li_title">
+<input type="hidden" class="port" value="%d">
+<span>%d - %s </span></span></div>
+<input type="hidden" class="portName" value="%s">
+<div class="port_info">
+`, port, link, port, port, name, name)
+		for _, cell := range []struct{ label, shown, input, value string }{
+			{"ml510", setting, `type="hidden" class="Speed"`, code},
+			{"ml382", speed, `type="hidden" class="LinkedSpeed"`, speed},
+			{"ml126", "No Limit", `type="hidden"  class="ingressRate"`, "1"},
+			{"ml086", "No Limit", `type="hidden" class="egressRate"`, "1"},
+			{"ml322", flow, `type="hidden" readOnly="readOnly" class="flowCtr"`, flowCode},
+		} {
+			b.WriteString(gs305epCell(cell.label, fmt.Sprintf("<span>%s</span>\n<input %s value=\"%s\">", cell.shown, cell.input, cell.value)))
+		}
+		b.WriteString("</div>\n</li>\n")
+	}
+	b.WriteString("</ul>\n</body>\n </html>\n")
+	return b.String()
+}
+
+// renderGS305EPStatistics is portStatistics.cgi. A script fills in the empty
+// cells from the hidden halves, which are like the GS105PE's.
+func renderGS305EPStatistics(state *State) string {
+	var b strings.Builder
+	b.WriteString("<ul class='statistic-ul'>\n    <li><span>ml578</span><span>ml711</span><span>ml466</span><span>ml563</span></li>\n")
+	for _, port := range sortedIntKeys(state.Ports) {
+		sim := state.Ports[port]
+		fmt.Fprintf(&b, "<li><span>%d</span><span></span><span></span><span></span></li>\n", port)
+		for _, counter := range []*uint64{sim.RxOctets, sim.TxOctets, sim.RxErrors} {
+			b.WriteString(gs105peHalves(u64OrZero(counter)))
+		}
+	}
+	fmt.Fprintf(&b, "  </ul>\n<input type=hidden name='hash' id='hash' value=\"%s\">\n", virtualHTTPCSRFHash)
+	return b.String()
+}
 
 // gs305epPoECodes are the numbers that stand for a word of PoeConfigSim on the
 // PoE page. The capture has one of each setting. The others are from ntgrrc, but

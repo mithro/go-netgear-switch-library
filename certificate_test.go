@@ -263,9 +263,9 @@ func TestConfirmCertificateWaits(t *testing.T) {
 
 	shortWait(t)
 	sw.readCertificate = func(context.Context) (model.PresentedCertificate, error) {
-		return model.PresentedCertificate{SHA256: presented.Fingerprint(want.Raw)}, nil
+		return model.PresentedCertificate{SHA256: presented.Fingerprint(want.Raw), Warnings: []string{"the connection ended", "old"}}, nil
 	}
-	if err := sw.confirmCertificate(t.Context(), "sent", want, nil); !errors.Is(err, ErrCertificateNotInUse) || !strings.Contains(err.Error(), "without proving") {
+	if err := sw.confirmCertificate(t.Context(), "sent", want, nil); !errors.Is(err, ErrCouldNotRead) || errors.Is(err, ErrCertificateNotInUse) || !strings.Contains(err.Error(), "NOT KNOWN: the connection ended:") {
 		t.Errorf("key not proven: %v", err)
 	}
 }

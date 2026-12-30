@@ -90,7 +90,7 @@ func TestIsLoginPageOnARedirect(t *testing.T) {
 // FASTPATH page carries the err_flag that apply requires of a reply.
 func TestIsLoginPageOnTheCaptures(t *testing.T) {
 	login := map[string]string{ // file: the model it is for
-		"gs305ep_login.html": "gs305ep", "py-netgear-plus/gs308ep_unauthenticated.html": "gs305ep", "gsm7252ps_login.html": "gsm7252ps", "gs110emx_login.html": "gs110emx",
+		"ntgrrc/gs305ep_login.html": "gs305ep", "py-netgear-plus/gs308ep_unauthenticated.html": "gs305ep", "gsm7252ps_login.html": "gsm7252ps", "gs110emx_login.html": "gs110emx",
 		"gs110emx_fw1028_login_sessions_full.html": "gs110emx",
 	}
 	var files []string

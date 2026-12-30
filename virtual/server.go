@@ -141,9 +141,9 @@ func WithHTTPPort(port int) Option {
 }
 
 // WithTLSVersions sets the oldest and newest version of TLS that the HTTPS server
-// speaks, such as tls.VersionTLS12. Without it they are those of the model as far as
-// known: TLS 1.0 only on gsm7252ps and gsm7228ps, and 1.0 to 1.2 on the others,
-// which is assumed for m4300-16x and gs728tpp.
+// speaks, such as tls.VersionTLS12. Without it they are TLS 1.0 only on gsm7252ps and
+// 1.2 only on m4300-24x, from their web pages. The others are assumed: 1.0 only on
+// gsm7228ps, 1.2 only on m4300-16x, and 1.0 to 1.2 on gs728tpp.
 func WithTLSVersions(oldest, newest uint16) Option {
 	return func(v *VirtualSwitch) { v.httpsVersions = &tlsRange{oldest, newest} }
 }

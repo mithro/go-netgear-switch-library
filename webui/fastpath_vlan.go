@@ -75,6 +75,17 @@ var vlanWriteMissing = map[string]string{
 	"m4300-16x": "the served HTML of its VLAN Configuration page, and its NetGearAppJS.js and NetGearGlobalJS.js",
 }
 
+// VLANWriteUnverified says why op, "create_vlan" or "delete_vlan", is held back for
+// the model of spec although [Writer] has it, or returns "" if it is not: nobody has
+// run it on a real switch. The root package then refuses it.
+func VLANWriteUnverified(spec *HTTPModelSpec, op string) string {
+	if spec.VlanRowsPath == "" || spec.VlanRowsVerified {
+		return ""
+	}
+	return fmt.Sprintf("model %q: HTTP %s was never run on a real switch, and the web page it uses can also erase every VLAN. Use NSDP",
+		spec.ModelKey, op)
+}
+
 // VLANWriteRefusal says why op, "create_vlan" or "delete_vlan", is not possible
 // for the model of spec, or returns "" if it is. Package capabilities reports the
 // same text.
@@ -96,14 +107,14 @@ func requireVLANWrite(spec *HTTPModelSpec, op string) error {
 	return nil
 }
 
-// xuiVlanState is everything a write to the page could change, as text: the name
-// and type of each VLAN, and the page's settings.
-type xuiVlanState map[string]string
+// vlanTable is everything that a write to a VLAN Configuration page could change,
+// as text: here the name and type of each VLAN, and the page's settings.
+type vlanTable map[string]string
 
-func xuiVlanKey(vlan int) string { return fmt.Sprintf("VLAN %d", vlan) }
+func vlanKey(vlan int) string { return fmt.Sprintf("VLAN %d", vlan) }
 
-func readXUIVlanState(page XuiListPage) (xuiVlanState, error) {
-	out := xuiVlanState{}
+func readXUIVlanState(page XuiListPage) (vlanTable, error) {
+	out := vlanTable{}
 	for _, row := range page.Rows {
 		id, ok := row.Field(xuiVlanID)
 		key := "VLAN " + id
@@ -216,7 +227,7 @@ func xuiVlanDeleteForm(page XuiListPage, row XuiRow) (map[string]string, error) 
 
 // xuiVlanPage reads the page, for a write or to check one, and refuses it if any
 // part is missing.
-func (w *Writer) xuiVlanPage(ctx context.Context) (XuiListPage, xuiVlanState, error) {
+func (w *Writer) xuiVlanPage(ctx context.Context) (XuiListPage, vlanTable, error) {
 	html, err := w.session.GetPage(ctx, w.spec.VlanRowsPath)
 	if err != nil {
 		return XuiListPage{}, nil, err
@@ -245,15 +256,15 @@ func (w *Writer) xuiCreateVlan(ctx context.Context, vlan int, name string) error
 	if err != nil {
 		return err
 	}
-	if _, exists := before[xuiVlanKey(vlan)]; exists {
-		return errUnexpectedPage("VLAN %d already exists", vlan)
+	if _, exists := before[vlanKey(vlan)]; exists {
+		return &vlanError{errUnexpectedPage("VLAN %d already exists", vlan)}
 	}
 	form, err := xuiVlanAddForm(page, vlan, name)
 	if err != nil {
 		return err
 	}
 	want := maps.Clone(before)
-	want[xuiVlanKey(vlan)] = xuiVlanValue(name, "Static")
+	want[vlanKey(vlan)] = xuiVlanValue(name, "Static")
 	return w.applyXUIVlan(ctx, page.Action, form, fmt.Sprintf("create VLAN %d", vlan), vlan, before, want)
 }
 
@@ -271,7 +282,7 @@ func (w *Writer) xuiDeleteVlan(ctx context.Context, vlan int) error {
 	}
 	row, ok := page.RowFor(xuiVlanID, strconv.Itoa(vlan))
 	if !ok {
-		return errUnexpectedPage("VLAN %d not present to delete", vlan)
+		return &vlanError{errUnexpectedPage("VLAN %d not present to delete", vlan)}
 	}
 	if kind, _ := row.Field(xuiVlanType); kind != "Static" {
 		return fmt.Errorf("VLAN %d has type %q; only the request that deletes a \"Static\" VLAN is established for this web UI: %w", vlan, kind, model.ErrUnsupportedCapability)
@@ -281,7 +292,7 @@ func (w *Writer) xuiDeleteVlan(ctx context.Context, vlan int) error {
 		return err
 	}
 	want := maps.Clone(before)
-	delete(want, xuiVlanKey(vlan))
+	delete(want, vlanKey(vlan))
 	return w.applyXUIVlan(ctx, page.Action, form, fmt.Sprintf("delete VLAN %d", vlan), vlan, before, want)
 }
 
@@ -294,10 +305,10 @@ func (w *Writer) xuiDeleteVlan(ctx context.Context, vlan int) error {
 // Unlike apply, it also reads back after a reply without an err_flag. The switch
 // gave such a reply, "/index.html ", to a form that it ignored, and the table
 // tells more than the reply.
-func (w *Writer) applyXUIVlan(ctx context.Context, action string, form map[string]string, what string, vlan int, before, want xuiVlanState) error {
+func (w *Writer) applyXUIVlan(ctx context.Context, action string, form map[string]string, what string, vlan int, before, want vlanTable) error {
 	reply, err := w.session.PostForm(ctx, action, form)
 	if err != nil {
-		return fmt.Errorf("%s: the request failed, and it is not known whether the change was applied: %w", what, err)
+		return errWrite(what, err)
 	}
 	if isLoginPage(w.spec, reply) {
 		return errLoginReply(what)
@@ -316,9 +327,15 @@ func (w *Writer) applyXUIVlan(ctx context.Context, action string, form map[strin
 	if maps.Equal(after, want) {
 		return nil
 	}
+	return vlanTableError(what, vlan, odd, before, after, want)
+}
+
+// vlanTableError is the error for a write to a VLAN Configuration page after which
+// the table is not as in want. note, if any, says what the switch answered.
+func vlanTableError(what string, vlan int, note string, before, after, want vlanTable) error {
 	// Name only what differs: the table can hold hundreds of VLANs.
 	var wrong []string
-	shownBefore, shownAfter := xuiVlanState{}, xuiVlanState{}
+	shownBefore, shownAfter := vlanTable{}, vlanTable{}
 	all := maps.Clone(want)
 	maps.Copy(all, after)
 	for _, key := range slices.Sorted(maps.Keys(all)) {
@@ -335,11 +352,11 @@ func (w *Writer) applyXUIVlan(ctx context.Context, action string, form map[strin
 		}
 	}
 	applied := ""
-	if !slices.Contains(wrong, xuiVlanKey(vlan)) {
+	if !slices.Contains(wrong, vlanKey(vlan)) {
 		applied = "this was applied, but something else changed too, and "
 	}
 	return &model.WriteVerificationError{
-		Msg:    fmt.Sprintf("%s: %sthe VLAN table did not read back as expected: %s%s", what, applied, strings.Join(wrong, ", "), odd),
+		Msg:    fmt.Sprintf("%s: %sthe VLAN table did not read back as expected: %s%s", what, applied, strings.Join(wrong, ", "), note),
 		Before: shownBefore,
 		After:  shownAfter,
 	}

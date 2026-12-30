@@ -310,9 +310,10 @@ Both only connect and hang up. To record from each model: the output of both, th
 result of `https-certificate` with HTTPS off, and whether a GSM7252PS or S3300 can
 speak TLS 1.0 or only SSL 3, which this library does not have. Known so far:
 
-- The web pages of the GSM7252PS and S3300 offer SSL 3 and TLS 1; that of the
-  M4300-24X offers TLS 1.0 to 1.2. For the M4300-16X and GS728TPP it is assumed that
-  they speak 1.0 to 1.2.
+- The web page of the GSM7252PS offers SSL 3 and TLS 1; that of the M4300-24X shows a
+  fixed "TLS Version 1.2". No such page of the others was captured. ASSUMED: the S3300
+  is like the GSM7252PS, the M4300-16X like the M4300-24X, and the GS728TPP speaks 1.0
+  to 1.2.
 - HTTPS is on port 443 of the GSM7252PS and M4300-24X, measured, and on that of the
   S3300 and GS728TPP according to their manuals. The M4300-16X has it on 49152.
 - That a switch makes a certificate with 1024 bits for itself is from the manuals.
@@ -373,6 +374,7 @@ watts too.
   field empty, and so does this library. If the switch has the setting and does not
   show it, that might change it, and reading the page back would not tell.
   py-netgear-plus sends 2 (Disable), and leaves out the power limit.
+  If a page shows the setting without a value to send back, `SetPoE` refuses.
 - **Settings that the switch could not read:** port 7 of the GS308EP has the
   number 0 for each choice, no word for the detection type, and "Get Value Fault"
   for longer detection. 0 also stands for 802.3af and for the limit type None, which
@@ -386,6 +388,54 @@ watts too.
   whether the switch has a longer detection setting, in the page or in a saved
   configuration, and whether the empty `DISCONNECT_TYP` changes it. With the limit
   type Class, see whether the limit shown changes with the device.
+
+## WEB-1 (2026-12-30): what the Plus switches' web pages rest on
+
+"Ours" is a page that we saved from a real switch. ntgrrc and py-netgear-plus are
+other projects; what we use of theirs is in `webui/testdata/http/`, and the rest
+was only compared. "Reads them" says whether our parser gives the values that the
+page shows. No answer to a write was ever saved, except where it says so.
+
+| Model | Page | Used for | Rests on | Public pages: reads them? |
+|---|---|---|---|---|
+| GS305EP | `login.cgi` | login | ntgrrc, GS305EP | yes |
+| | a redirect to `/login.cgi` | a session that ended | py-netgear-plus, GS308EP | yes; before, every call after it failed too, and a reboot was reported as done |
+| | `getPoePortStatus.cgi`, `PoEPortConfig.cgi` | PoE, read and write | ntgrrc, GS305EP | yes, see POE-1 |
+| | `dashboard.cgi` | ports | py-netgear-plus, GS308EP and GS308EPP | now; the page was invented and no real one could be read |
+| | `portStatistics.cgi` | counters | the same | the same |
+| | `8021qCf.cgi`, `8021qMembe.cgi` | VLANs, read and write | invented | no: a GS308EP has them on `vlan.cgi`, with other codes |
+| | `portPVID.cgi` | PVIDs, read and write | invented | no: a GS308EP shows them on `vlan.cgi`. py-netgear-plus writes there with other fields |
+| | `device_reboot.cgi`, `logout.cgi` | reboot, logout | py-netgear-plus requests both of a GS308EP | no page saved |
+| GS105PE | `status.cgi` | ports | ours, V1.6.0.4 | now; V1.6.0.17 has a column more, and every port was read as down and enabled |
+| | `portStatistics.cgi`, `switch_info.cgi` | counters, address, name | ours, V1.6.0.4 | yes, V1.6.0.17 |
+| | `portPVID.cgi`, `8021qCf.cgi`, `8021qMembe.cgi` | VLANs, read and write | ours, V1.6.0.4; the requests are what their forms have | yes, of a GS308E |
+| | `login.cgi` | login | py-netgear-plus, V1.6.0.17 | yes |
+| | `device_reboot.cgi` | reboot | not saved | a GS105Ev2's is known, only after a reboot |
+| GS110EMX | all that are read | ports, counters, PVIDs, VLANs, address, name, login, a session that ended | ours | yes: ports, counters, address and login of V1.0.2.8 |
+| | the address with DHCP on | address | assumed | none has it |
+
+The GS308EP and GS308EPP are sisters of the GS305EP, and both other projects read
+all three with the same code. That a GS305EP sends the same pages is still an
+assumption for all but the login and PoE.
+
+- **Not seen on any `dashboard.cgi`:** a disabled port, a forced speed, flow
+  control turned on. A state that is not known is an error.
+- **The GS105PE's `status.cgi` of V1.6.0.17:** py-netgear-plus saved it twice from one
+  switch, whose `switch_info.cgi`, saved with it, says GS105PE and V1.6.0.17. A
+  GS105Ev2 (V1.6.0.15) and a GS305E have the same columns. The heading "Port
+  Description" tells the two forms apart, and a page with other columns is refused.
+- **A disabled port on the GS105PE's `status.cgi`** was not seen either. Its status
+  word is not known, so any is accepted if the setting is Disable and the linked speed
+  "No Speed", as on the GS305EP.
+- **Not known of the GS105PE:** what it sends when a session has ended, and which
+  firmware first had the descriptions.
+- **To settle on a GS305EP:** note the firmware, and save `dashboard.cgi`,
+  `portStatistics.cgi` and `vlan.cgi`, with one port disabled, one forced to
+  100M, and a VLAN with tagged and untagged ports. Then open one of them without
+  logging in.
+- **To settle the VLAN writes:** record what the browser sends, and what the switch
+  answers, when a VLAN is added, changed and deleted, and when a port gets a PVID
+  of a VLAN that it is in, and of one that it is not in.
 
 ## VLAN-1 (2026-12-30): creating and deleting VLANs on the GSM7252PS's web page
 
@@ -406,3 +456,29 @@ has not sent them to a real switch.
 - **Other models.** The gsm7228ps and both M4300s have such a page too, but it was
   never saved, so the library refuses. It would take the HTML of the page while
   logged in, and from the M4300-16X two scripts.
+
+## VLAN-2 (open): creating and deleting VLANs on the GS110EMX's web page
+
+**Nothing here was sent to a real switch**, by this library or by Python (#42). The
+root package refuses it; NSDP, the default, does the same job.
+
+- **Known, from captures:** the page (`webui/testdata/http/gs110emx_cf8021q.html`), and
+  the forms that it sends when its buttons are pressed in a browser with the scripts
+  of 10.1.5.25, .26 and .27 (`gs110emx_vlan_submitted_forms.json`). The three switches
+  serve the same scripts (`gs110emx_vlan_scripts.json`).
+- **The danger:** the page also turns 802.1Q VLANs on and off, and warns that a change
+  either way "will erase all current VLAN settings". Every form carries that setting.
+  The writer sends it only as it is, and only if VLANs are on.
+- **Assumed:** every reply to such a form. That a refusal is the page with a message in
+  `errMsg` and that a form it cannot use gets an empty reply were measured on this
+  model's other pages. Also assumed: that a new VLAN has no ports, that a VLAN which
+  is a PVID cannot be deleted, how the page looks with VLANs off, and what is left
+  after an erase.
+- **Another program does much the same:** minkebox/minkenet, open source, sends the
+  same fields for Add (`device/switch/netgear/gs110emx/write/vlan.js`, commit
+  `12330d3`). For Delete it sends `selectedVLANs` without the `;` at the end that the
+  page's own script puts there. Whether either was tried on a switch is not known.
+- **To close it:** save the VLANs and PVIDs of a spare switch, create and delete a
+  VLAN that nothing uses, compare everything over NSDP, and try the refusals. Python's
+  `docs/superpowers/specs/2026-12-30-gs110emx-http-vlan-rows.md` has the steps, with
+  the recovery. Then set `VlanRowsVerified` in `webui/endpoints.go`, in both libraries.

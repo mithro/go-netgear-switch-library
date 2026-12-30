@@ -39,8 +39,9 @@ package webui
 // trailing attribute on the open tag.
 
 import (
+	"maps"
 	"regexp"
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -152,7 +153,7 @@ func ParseGS110EMXPortStatus(html string) ([]model.PortStatus, error) {
 			name = model.Ptr(c[2])
 		}
 		mode := strings.ToLower(strings.TrimSpace(c[4]))
-		if !gs110emxPhysicalModes[mode] {
+		if !plusSpeedSettings[mode] {
 			return nil, errUnexpectedPage("port_settings.html: port %d has Physical Mode %q, which the page does not offer", port, c[4])
 		}
 		out = append(out, model.PortStatus{
@@ -166,55 +167,50 @@ func ParseGS110EMXPortStatus(html string) ([]model.PortStatus, error) {
 	return out, nil
 }
 
-// gs110emxPhysicalModes is what the Physical Mode select offers in
-// gs110emx_port_settings.html, in lower case.
-var gs110emxPhysicalModes = map[string]bool{
+// plusSpeedSettings is what the port pages of the gs110emx, gs105pe and gs305ep
+// all offer as a port's speed, in lower case.
+var plusSpeedSettings = map[string]bool{
 	"auto": true, "disable": true, "10m half": true, "10m full": true, "100m half": true, "100m full": true,
 }
 
-// ParseGS110EMXPVIDs parses the gs110emx PVID page (vlan_pvidsetting.html).
+// ParseGS110EMXPVIDs parses the gs110emx PVID page (vlan_pvidsetting.html). A port
+// shown twice, or a label that is not a plain number, is an error. No capture shows a
+// row for a link aggregation group, and reading "LAG6" as port 6 would hide that
+// port's own PVID.
 func ParseGS110EMXPVIDs(html string) ([]model.Pvid, error) {
-	rows := splitOpenRows(html, gs110emxRowStartRE)
-	if len(rows) == 0 {
-		return nil, errUnexpectedPage(`vlan_pvidsetting.html: expected <tr class="portID"> rows, found none`)
+	rows, err := emxTableRows(html, "vlan_pvidsetting.html", []string{"<tr>", `<tr id="g_1_1" exclusive="">`}, `<tr class="portID">`, "portID")
+	if err != nil {
+		return nil, err
 	}
+	seen := map[int]bool{}
 	out := make([]model.Pvid, 0, len(rows))
-	for _, row := range rows {
-		c := cells(row)
-		if len(c) < 3 {
-			return nil, errUnexpectedPage("vlan_pvidsetting.html: expected >=3 <td> columns per portID row, got %d", len(c))
+	for _, c := range rows {
+		port, pvid := 0, 0
+		if len(c) == 3 && isASCIIDigits(c[1]) && isASCIIDigits(c[2]) {
+			port, _ = strconv.Atoi(c[1])
+			pvid, _ = strconv.Atoi(c[2])
 		}
-		port, portOK := parseIntCell(c[1])
-		pvid, pvidOK := parseIntCell(c[2])
-		if !portOK || !pvidOK {
-			return nil, errUnexpectedPage("vlan_pvidsetting.html: could not parse port/PVID from row %v", c)
+		if port == 0 || pvid == 0 {
+			return nil, errUnexpectedPage("vlan_pvidsetting.html: could not parse port/PVID from row %q", c)
 		}
+		if seen[port] {
+			return nil, errUnexpectedPage("vlan_pvidsetting.html: port %d is shown twice", port)
+		}
+		seen[port] = true
 		out = append(out, model.Pvid{Port: port, Vlan: pvid})
 	}
 	return out, nil
 }
 
-var gs110emxVlanIDRowRE = regexp.MustCompile(`(?s)<tr class="vlanID tableTr">.*?<td class="def">\s*(\d+)\s*</td>`)
-
 // ParseGS110EMXVlanIDs returns the VLAN IDs on the gs110emx VLAN page
-// (Cf8021q.html), in ascending order.
+// (Cf8021q.html), in ascending order. A row that cannot be read is an error, since
+// a VLAN left out would look like one that the switch does not have.
 func ParseGS110EMXVlanIDs(html string) ([]int, error) {
-	matches := gs110emxVlanIDRowRE.FindAllStringSubmatch(html, -1)
-	if len(matches) == 0 {
-		return nil, errUnexpectedPage(`Cf8021q.html: expected <tr class="vlanID tableTr"> rows with a VID cell, found none`)
+	vlans, err := parseEMXVlanRows(html)
+	if err != nil {
+		return nil, err
 	}
-	seen := make(map[int]bool, len(matches))
-	for _, m := range matches {
-		if v, err := strconv.Atoi(m[1]); err == nil {
-			seen[v] = true
-		}
-	}
-	out := make([]int, 0, len(seen))
-	for v := range seen {
-		out = append(out, v)
-	}
-	sort.Ints(out)
-	return out, nil
+	return slices.Sorted(maps.Keys(vlans)), nil
 }
 
 // ParseInterfaceStats parses the gs110emx counter page (interface_stats.html).

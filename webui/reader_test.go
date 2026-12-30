@@ -138,8 +138,8 @@ func wantUnsupported(t *testing.T, err error, what string) {
 func gs305epPages(t *testing.T) map[string]any {
 	t.Helper()
 	return map[string]any{
-		"/dashboard.cgi":        readFixture(t, "gs305ep_dashboard.html"),
-		"/portStatistics.cgi":   readFixture(t, "gs305ep_portstats.html"),
+		"/dashboard.cgi":        readFixture(t, "py-netgear-plus/gs308ep_dashboard.html"),
+		"/portStatistics.cgi":   readFixture(t, "py-netgear-plus/gs308ep_portStatistics.html"),
 		"/getPoePortStatus.cgi": readFixture(t, "ntgrrc/gs305ep_getPoePortStatus.html"),
 		"/PoEPortConfig.cgi":    readFixture(t, "ntgrrc/gs305ep_PoEPortConfig.html"),
 		"/portPVID.cgi":         readFixture(t, "gs305ep_pvid.html"),
@@ -215,6 +215,52 @@ func TestGS305EPGetPVIDs(t *testing.T) {
 	}
 }
 
+// A page that ends between two ports looks whole, but is not.
+func TestGetPortsRefusesACutPage(t *testing.T) {
+	for key, tc := range map[string]struct {
+		path, file, start string
+		keep              int
+	}{
+		"gs305ep":   {"/dashboard.cgi", "py-netgear-plus/gs308ep_dashboard.html", `<li class="list_item`, 4},
+		"gs105pe":   {"/status.cgi", "gs105pe_status.html", `<tr class="portID">`, 4},
+		"m4300-24x": {"/v1/portsConfiguration.html", "m4300_ports.html", `<TR p="1.23.240"`, 0},
+		"gs728tpp":  {"wcd?{file=/Switching/Ports/portConfiguration_master_jq.htm}{Standard802_3List}", "gs728tpp_ports.xml", `</Entry>`, 9},
+	} {
+		page := readFixture(t, tc.file)
+		parts := strings.SplitAfterN(page, tc.start, tc.keep+2)
+		if len(parts) != tc.keep+2 {
+			t.Fatalf("%s: the page has no %s", key, tc.start)
+		}
+		cut := strings.TrimSuffix(strings.Join(parts[:tc.keep+1], ""), tc.start)
+		pages := map[string]bool{page: true, cut: false}
+		if tc.keep == 4 { // a Plus model, which has 5 ports
+			pages[cut+"</html>"] = false
+		}
+		for page, whole := range pages {
+			_, err := mustNewReader(t, newFakeSession(map[string]any{tc.path: page}), key).GetPorts(context.Background())
+			if whole && err != nil || !whole && !errors.Is(err, model.ErrHTTPUnexpectedPage) {
+				t.Errorf("%s, whole = %v: err = %v", key, whole, err)
+			}
+		}
+	}
+}
+
+// The key gsm7228ps also stands for smaller S3300s, so fewer ports on a whole page
+// are what that switch has.
+func TestGetPortsOfASmallerS3300(t *testing.T) {
+	page := readFixture(t, "gsm7228ps_portsConfiguration.html")
+	from, to := strings.Index(page, `<TR p="1.28.520"`), strings.Index(page, `<TR p="1.51.520"`)
+	if from < 0 || to < 0 {
+		t.Fatal("the page has no such rows")
+	}
+	end := to + strings.Index(page[to:], "</TR>") + len("</TR>")
+	smaller := page[:from] + page[end:]
+	ports, err := mustNewReader(t, newFakeSession(map[string]any{"/portsConfiguration.html": smaller}), "gsm7228ps").GetPorts(context.Background())
+	if err != nil || len(ports) != 28 {
+		t.Errorf("%d ports, %v, want 28", len(ports), err)
+	}
+}
+
 // TestGS305EPGetStats mirrors test_http_read.py::test_get_stats.
 func TestGS305EPGetStats(t *testing.T) {
 	r := mustNewReader(t, newFakeSession(gs305epPages(t)), "gs305ep")
@@ -238,8 +284,8 @@ func TestGS305EPGetStats(t *testing.T) {
 			t.Errorf("stats[%d].RxErrors = %v, want %d", port, s.RxErrors, rxErr)
 		}
 	}
-	check(1, 1000000, 2000000, 0)
-	check(2, 500, 750, 3)
+	check(1, 125<<32|3349161166, 58<<32|35078204, 0)
+	check(8, 147<<32|2274983312, 81<<32|3658408547, 0)
 }
 
 // TestGS305EPGetVLANs mirrors test_http_read.py::test_get_vlans.

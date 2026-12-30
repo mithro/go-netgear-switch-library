@@ -26,14 +26,14 @@ type tlsRange struct{ oldest, newest uint16 }
 
 // tlsVersions are the versions by model.
 //
-//   - gsm7252ps, gsm7228ps: their web pages offer SSL 3 and TLS 1. Go has no SSL 3.
-//   - m4300-24x: its web page offers TLS 1.0 to 1.2.
-//   - m4300-16x, gs728tpp: assumed.
+//   - gsm7252ps: its web page offers SSL 3 and TLS 1. Go has no SSL 3.
+//   - m4300-24x: its web page shows a fixed "TLS Version 1.2".
+//   - gsm7228ps, m4300-16x, gs728tpp: ASSUMED, the first two to be like those above.
 var tlsVersions = map[string]tlsRange{
 	"gsm7252ps": {tls.VersionTLS10, tls.VersionTLS10},
 	"gsm7228ps": {tls.VersionTLS10, tls.VersionTLS10},
-	"m4300-24x": {tls.VersionTLS10, tls.VersionTLS12},
-	"m4300-16x": {tls.VersionTLS10, tls.VersionTLS12},
+	"m4300-24x": {tls.VersionTLS12, tls.VersionTLS12},
+	"m4300-16x": {tls.VersionTLS12, tls.VersionTLS12},
 	"gs728tpp":  {tls.VersionTLS10, tls.VersionTLS12},
 }
 

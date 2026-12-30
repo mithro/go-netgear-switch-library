@@ -173,7 +173,16 @@ func httpFacadeAt(t *testing.T, m *netgearswitch.SwitchModel, vsw *virtual.Virtu
 
 // Weak TLS and SSH settings are allowed in one package, and in the fakes.
 func TestWeakSettingsAreInOnePlace(t *testing.T) {
-	weak := regexp.MustCompile(`VersionTLS1[01]\b|VersionSSL30|InsecureCipherSuites\(|InsecureAlgorithms\(|InsecureSkipVerify: *true`)
+	weak := regexp.MustCompile(`VersionTLS1[01]\b|VersionSSL30|InsecureAlgorithms\(|Insecure(KeyExchange|Cipher|HMAC|KeyAlgo)|` +
+		`InsecureSkipVerify\s*[:=]+\s*true|M(in|ax)Version\s*[:=]+\s*[0-9]`)
+	for _, line := range []string{
+		"tls.VersionTLS10", "tls.InsecureCipherSuites()", "ssh.InsecureAlgorithms()", "ssh.InsecureKeyExchangeDH1SHA1", "ssh.InsecureCipherRC4",
+		"ssh.InsecureHMACSHA196", "ssh.InsecureKeyAlgoDSA", "InsecureSkipVerify: true", "c.InsecureSkipVerify = true", "MinVersion: 0x0301", "c.MinVersion = 769",
+	} {
+		if !weak.MatchString(line) {
+			t.Errorf("the scan misses %q", line)
+		}
+	}
 	found := false
 	err := filepath.WalkDir(".", func(path string, d fs.DirEntry, err error) error {
 		switch {

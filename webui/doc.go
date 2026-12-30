@@ -52,10 +52,11 @@
 // No model serves the switch's event log here. Package capabilities answers the
 // same question in code, for writes too.
 //
-// The gs305ep parsers have only been tested against hand-written pages in the
-// documented shape, except those for PoE. The PoE pages are another
-// project's captures of a real GS305EP, see testdata/http/ntgrrc. This package
-// was never used on one.
+// This package was never used on a gs305ep. Its PoE and login pages are another
+// project's captures of a real GS305EP, see testdata/http/ntgrrc. The port status
+// and counter pages are those of its sister GS308EP, see
+// testdata/http/py-netgear-plus. The VLAN and PVID pages are invented, and probably
+// not what a real one sends.
 //
 // # Why PoE on a Plus switch needs HTTP
 //
@@ -159,7 +160,8 @@
 //
 // What a switch answers to a request whose session has ended was measured only on
 // the gs110emx and gs728tpp. On the others the client looks for the fields of the
-// login page.
+// login page, and on the gs305ep and gs105pe also for a page that only opens
+// /login.cgi, which a GS308EP was seen to send.
 //
 // # Useless logins
 //
@@ -173,10 +175,16 @@
 //
 // # Limits and retries
 //
-// Each request has a limit of 15 seconds, and one to the page that creates and
-// deletes the VLANs of a gsm7252ps 60 seconds. A GET whose connection is dropped is
+// Each request has a limit of 15 seconds. It is 60 seconds for one to the page that
+// creates and deletes the VLANs of a gsm7252ps, and for the write to that page of a
+// gs110emx. A GET whose connection is dropped is
 // tried up to three times in all. A POST is never repeated, because a dropped
-// connection does not show whether the switch applied it.
+// connection does not show whether the switch applied it. For the same reason a POST
+// does not follow a redirect: it is an error that says so, and wraps
+// [model.ErrHTTPAuth] if the redirect leads to the login page. Only the login follows
+// a 301, 302 or 303, with a GET and on the same host. The password is sent once. A
+// read follows a redirect on the same host only. If one leads to the login page
+// elsewhere, the session is gone, and the next call logs in again.
 //
 // # Writes
 //
@@ -201,7 +209,8 @@
 // [Writer.SetPVID] is not supported on the four managed models, because the
 // request their pages send has not been captured. For the same reason
 // [Writer.CreateVlan] and [Writer.DeleteVlan] are supported on only one of the
-// four, the gsm7252ps.
+// four, the gsm7252ps. On the gs110emx they were never run on a real switch, and
+// this package does not hold them back; see [VLANWriteUnverified].
 //
 // # Errors
 //
