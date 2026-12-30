@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/mithro/go-netgear-switch-library/model"
 )
@@ -84,5 +86,51 @@ func TestSetPoEConfigOverSNMPRefuses(t *testing.T) {
 	var failed *model.WriteVerificationError
 	if err := w.SetPoEConfig(context.Background(), 2, high, true); !errors.As(err, &failed) || len(client.sets) != 1 {
 		t.Errorf("not applied: %v after %d requests", err, len(client.sets))
+	}
+}
+
+// The client sends a request without an answer once more. What the switch did is then
+// not known.
+func TestSetPoEConfigWithoutAnAnswer(t *testing.T) {
+	client := &unansweredSet{fakeWriteClient: newFakeWriteClient(priorityTables(4, 4), true)}
+	client.silent, client.requests = silentAgent(t)
+	w, err := NewWriter(client, mustModel(t, "gsm7252ps"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = w.SetPoEConfig(context.Background(), 1, model.PoEConfig{Priority: model.Ptr(model.PoEPriorityHigh)}, false)
+	if !errors.Is(err, model.ErrSNMP) || !strings.Contains(err.Error(), "port 1") || !strings.Contains(err.Error(), "it is not known whether the switch applied it") {
+		t.Errorf("err = %v", err)
+	}
+	if n := client.requests(); n != 2 {
+		t.Errorf("the switch got %d requests, want 2", n)
+	}
+}
+
+// unansweredSet reads from tables and writes to an agent that does not answer.
+type unansweredSet struct {
+	*fakeWriteClient
+	silent   *GoSNMPClient
+	requests func() int
+}
+
+func (c *unansweredSet) Set(ctx context.Context, vb SetVarbind) error { return c.silent.Set(ctx, vb) }
+
+func silentAgent(t *testing.T) (*GoSNMPClient, func() int) {
+	t.Helper()
+	conn, err := net.ListenPacket("udp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = conn.Close() })
+	return NewGoSNMPClient(conn.LocalAddr().String(), "public", WithTimeout(50*time.Millisecond)), func() int {
+		n, buf := 0, make([]byte, 1500)
+		for {
+			_ = conn.SetReadDeadline(time.Now().Add(100 * time.Millisecond))
+			if _, _, err := conn.ReadFrom(buf); err != nil {
+				return n
+			}
+			n++
+		}
 	}
 }

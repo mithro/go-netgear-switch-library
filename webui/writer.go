@@ -156,7 +156,7 @@ func findXUIRow(page XuiListPage, port int, column, what string) (XuiRow, error)
 func (w *Writer) apply(ctx context.Context, path string, form map[string]string, what string) error {
 	reply, err := w.session.PostForm(ctx, path, form)
 	if err != nil {
-		return err
+		return errWrite(what, err)
 	}
 	if isLoginPage(w.spec, reply) {
 		return errLoginReply(what)
@@ -1827,7 +1827,7 @@ func (w *Writer) goaheadWrite(ctx context.Context, body, what string) error {
 	}
 	resp, err := w.session.PostXML(ctx, path, body)
 	if err != nil {
-		return err
+		return errWrite(what, err)
 	}
 	return checkGoAheadStatus(resp, what)
 }
