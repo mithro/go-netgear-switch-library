@@ -265,7 +265,10 @@ Each is a bug Python main still has; the file and line are at `2b56b7d`.
    cancelled once under way says that the change may have been made.
 4. **A failed certificate copy does not leave HTTPS off**
    (`fastpath/cert_scp.go`): Go turns it back on, reads `show ip http` to check,
-   and otherwise returns an `HTTPSOffError`. The error names the files that were
+   and otherwise returns an `HTTPSOffError`, which says OFF only if the switch
+   does and otherwise UNKNOWN. Nothing is changed if the first read of that page
+   fails. HTTPS that was off stays off after a failed copy, but is on after a
+   successful one, as in Python. The error names the files that were
    copied, and hides a password in the SCP source. Python stops with HTTPS off
    (`cli_write.py:131`). A copy also needs the switch's success message, and a
    rejected `write memory` is an error; Python accepts a bare prompt for both

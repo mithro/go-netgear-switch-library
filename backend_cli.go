@@ -581,6 +581,9 @@ func defaultCLITransportKind(m *model.SwitchModel) cliTransportKind {
 // (s.cliSession): built, and its password resolved, only on the FIRST actual
 // Run/RunSCPCopy call DeployCertificateSCP makes.
 //
+// Afterwards HTTPS is on, even if it was off before. After a failed copy it is as
+// it was. See fastpath.DeployCertificateSCP.
+//
 // NOT gated by force at all, mirroring Python/DeployCertificateSCP exactly
 // (no ProtectedPortError path for this op -- see cert_scp.go's own doc
 // comment). Reuses THIS Switch's shared, cached CLI session (s.cliSession)
@@ -610,9 +613,10 @@ func (s *Switch) UploadCertificateSCP(ctx context.Context, scpSource, scpPasswor
 		if own := s.ownCLISession(kind.backend()); own != nil {
 			own.begin()
 		}
-		if fastpath.EnableHTTPS(ctx, session, s.model) != nil {
-			return err
+		cause := fmt.Errorf("%w (the first attempt to turn HTTPS on failed: %w)", off.Cause, off.Restore)
+		if err := fastpath.EnableHTTPS(ctx, session, s.model); err != nil {
+			return &fastpath.HTTPSOffError{Cause: cause, Restore: err}
 		}
-		return fmt.Errorf("%w; HTTPS was turned back on at the second attempt (the first failed: %w)", off.Cause, off.Restore)
+		return fmt.Errorf("%w; HTTPS was turned on at the second attempt", cause)
 	})
 }

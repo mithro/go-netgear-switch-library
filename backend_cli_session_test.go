@@ -326,7 +326,7 @@ func TestUploadCertificateSCP_TurnsHTTPSBackOnInANewSession(t *testing.T) {
 		return s, err
 	}
 	err := sw.UploadCertificateSCP(context.Background(), "user@host", "pw", "/staging", false)
-	if !errors.Is(err, fastpath.ErrCliTransport) || !strings.Contains(err.Error(), "turned back on") {
+	if !errors.Is(err, fastpath.ErrCliTransport) || !strings.Contains(err.Error(), "turned on at the second attempt") {
 		t.Errorf("UploadCertificateSCP = %v, want the lost session and that HTTPS is back on", err)
 	}
 	services, err := sw.GetServices(context.Background())
@@ -363,7 +363,7 @@ func TestUploadCertificateSCP_CancelledAndSessionLost(t *testing.T) {
 		return open(ctx, sw, kind)
 	}
 	err := sw.UploadCertificateSCP(ctx, "user@host", "pw", "/staging", false)
-	if err == nil || !strings.Contains(err.Error(), "turned back on at the second attempt") || !strings.Contains(err.Error(), "no certificate file was reported copied") {
+	if err == nil || !strings.Contains(err.Error(), "turned on at the second attempt") || !strings.Contains(err.Error(), "no certificate file was reported copied") {
 		t.Errorf("UploadCertificateSCP = %v, want that HTTPS is back on and nothing was copied", err)
 	}
 	services, err := sw.GetServices(context.Background())
@@ -450,5 +450,35 @@ func TestRebootOverlappingCloseIsNotReported(t *testing.T) {
 	}
 	if strings.Contains(strings.Join(s.sent, ","), "reload") {
 		t.Errorf("sent %q", s.sent)
+	}
+}
+
+// deafSession takes "ip http secure-server" without doing it.
+type deafSession struct{ fastpath.Session }
+
+func (s deafSession) Run(ctx context.Context, command string) (string, error) {
+	if command == "ip http secure-server" {
+		return "", nil
+	}
+	return s.Session.Run(ctx, command)
+}
+
+// The first attempt to turn HTTPS on ends with the session, so its result is
+// unknown. The second reads that HTTPS is off, and that is what must be reported.
+func TestUploadCertificateSCP_ReportsWhatTheSecondAttemptFound(t *testing.T) {
+	sw, opened := switchWithMortalSessions(t)
+	open := sw.openCLISession
+	sw.openCLISession = func(ctx context.Context, sw *Switch, kind cliTransportKind) (fastpath.Session, error) {
+		s, err := open(ctx, sw, kind)
+		if len(*opened) == 1 {
+			(*opened)[0].dieOnCopy = true
+			return s, err
+		}
+		return deafSession{s}, err
+	}
+	err := sw.UploadCertificateSCP(context.Background(), "user@host", "pw", "/staging", false)
+	var off *fastpath.HTTPSOffError
+	if !errors.As(err, &off) || !errors.Is(err, fastpath.ErrCliTransport) || !strings.Contains(err.Error(), "left OFF") {
+		t.Errorf("UploadCertificateSCP = %v, want the lost session and that HTTPS is off", err)
 	}
 }

@@ -1397,21 +1397,37 @@ func TestDeployCertificateSCPServerCopyFailurePropagatesAndSkipsRest(t *testing.
 // turning HTTPS back on, by an error or by reading back as still off.
 func TestDeployCertificateSCPSaysWhenHTTPSIsLeftOff(t *testing.T) {
 	copyFailed := errors.New("copy failed")
-	for name, turnOn := range map[string]error{"the command fails": errors.New("on failed"), "it stays off": nil} {
+	for name, tt := range map[string]struct {
+		turnOn    error
+		shown     string // instead of what "show ip http" really says afterwards
+		want, not string
+	}{
+		"it stays off":         {nil, "", "left OFF", "UNKNOWN"},
+		"the command fails":    {errors.New("on failed"), "", "is UNKNOWN", "left OFF"},
+		"the check is refused": {nil, "% Invalid input detected at '^' marker.", "is UNKNOWN", "left OFF"},
+		"no such line":         {nil, "HTTP Mode (Unsecure)........ Enabled", "is UNKNOWN", "left OFF"},
+		"an unknown word":      {nil, "HTTP Mode (Secure)........ Starting", "is UNKNOWN", "left OFF"},
+	} {
 		t.Run(name, func(t *testing.T) {
 			sess := newHTTPSSession()
 			answer := sess.runFn
+			tried := false
 			sess.runFn = func(command string) (string, error) {
 				if command == "ip http secure-server" {
-					return "", turnOn
+					tried = true
+					return "", tt.turnOn
+				}
+				if tried && tt.shown != "" {
+					return tt.shown, nil
 				}
 				return answer(command)
 			}
 			sess.runSCPCopyFn = func(string, string) (string, error) { return "", copyFailed }
 			err := DeployCertificateSCP(context.Background(), sess, mustGetModel(t, "m4300-16x"), "user@host", "pw", "/staging", "cert", false)
 			var off *HTTPSOffError
-			if !errors.As(err, &off) || !errors.Is(err, copyFailed) || !strings.Contains(err.Error(), "left OFF") {
-				t.Errorf("DeployCertificateSCP = %v, want an HTTPSOffError that also has the copy's error", err)
+			if !errors.As(err, &off) || !errors.Is(err, copyFailed) ||
+				!strings.Contains(err.Error(), tt.want) || strings.Contains(err.Error(), tt.not) {
+				t.Errorf("DeployCertificateSCP = %v, want an HTTPSOffError with the copy's error and %q", err, tt.want)
 			}
 		})
 	}
@@ -1522,5 +1538,18 @@ func TestDeployCertificateSCPAllowsAnEmptyDirectory(t *testing.T) {
 	}
 	if got, want := sess.calls[2].command, "copy scp://user@host/cert-server.pem nvram:sslpem-server"; got != want {
 		t.Errorf("sent %q, want %q", got, want)
+	}
+}
+
+// Without knowing whether HTTPS is on, nothing may be changed.
+func TestDeployCertificateSCPNeedsToReadHTTPSFirst(t *testing.T) {
+	for _, shown := range []string{"% Invalid input detected at '^' marker.", "", "HTTP Mode (Secure)........ Starting"} {
+		sess := &restSession{runFn: func(string) (string, error) { return shown, nil }}
+		err := DeployCertificateSCP(context.Background(), sess, mustGetModel(t, "m4300-16x"), "user@host", "pw", "/staging", "cert", false)
+		var off *HTTPSOffError
+		if err == nil || errors.As(err, &off) || !strings.Contains(err.Error(), "nothing was copied or changed") {
+			t.Errorf("%q: DeployCertificateSCP = %v, want that nothing was changed", shown, err)
+		}
+		assertRestCalls(t, sess.calls, []restCall{{method: "Run", command: "show ip http"}})
 	}
 }

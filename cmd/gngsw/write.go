@@ -507,7 +507,12 @@ func newUploadCertificateSCPCmd(cc *cmdContext) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "upload-certificate-scp",
 		Short: "deploy an HTTPS SSL certificate over SCP (FASTPATH M4300/GSM7252PS)",
-		Args:  cobra.NoArgs,
+		Long: `Deploy an HTTPS SSL certificate over SCP (FASTPATH M4300/GSM7252PS).
+
+HTTPS is turned off for the copy. Once the certificate is copied, HTTPS is on and
+the configuration is saved, even if HTTPS was off before. If the copy fails,
+HTTPS is left as it was, or the error says that it is off or not known.`,
+		Args: cobra.NoArgs,
 	}
 	var scpSource, scpPasswordFile, remoteDir string
 	var chain bool

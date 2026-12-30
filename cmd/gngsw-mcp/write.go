@@ -623,8 +623,8 @@ func registerUploadCertificateSCP(s *mcp.Server, env EnvFunc) {
 		Description: "Deploy an HTTPS SSL certificate over SCP to a FASTPATH switch (M4300/GSM7252PS): the switch " +
 			"pulls the PEM the CALLER has already staged on scp_source (user@host[:port]) under remote_dir. Only " +
 			"these FASTPATH models; every other model reports unsupported. HIGHLY disruptive -- replaces the " +
-			"running certificate (toggles the secure web server). Takes NO 'backend' parameter: this IS the " +
-			"CLI/SCP mechanism, the sibling of the web UI's upload_certificate.",
+			"running certificate (toggles the secure web server, which is on afterwards even if it was off). " +
+			"Takes NO 'backend' parameter: this IS the CLI/SCP mechanism, the sibling of the web UI's upload_certificate.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in uploadCertificateSCPIn) (*mcp.CallToolResult, any, error) {
 		return runWriteNoBackend(ctx, env, in.selectorFields, "upload_certificate_scp", func(ctx context.Context, sw *netgearswitch.Switch) error {
 			return sw.UploadCertificateSCP(ctx, in.SCPSource, in.SCPPassword, in.RemoteDir, in.Chain)

@@ -92,8 +92,15 @@ func scpCopyCmd(scpSource, remoteDir, filename, dest string) string {
 // model.ErrUnsupportedCapability, quoting the mechanism-difference
 // justification (spec.go's ScpProfile).
 //
-// Unlike Python, a failure between steps 1 and 4 turns HTTPS back on if it was
-// on before. If that fails too, the error is an *HTTPSOffError.
+// Once the certificate is copied, HTTPS is on and saved as on, even if it was off
+// before: step 4 is what loads the certificate, and Python does the same. If the
+// copy fails, HTTPS is left as it was: a service that was off stays off, and one
+// that was on is turned back on, which Python does not do. If turning it on
+// fails, or cannot be confirmed, the error is an *HTTPSOffError.
+//
+// "show ip http" has been captured on the GSM7252PS and M4300-24X only. If
+// another model answers it differently, the first read fails and nothing is
+// changed.
 //
 // NOT gated by force at all (mirrors the pin: "no ProtectedPortError path
 // in this function"). NOT independently verified after write -- the pin's
@@ -117,7 +124,7 @@ func DeployCertificateSCP(
 	}
 	wasOn, _, err := httpsEnabled(ctx, session, m)
 	if err != nil {
-		return err
+		return fmt.Errorf("nothing was copied or changed, because whether HTTPS is on could not be read: %w", err)
 	}
 	copied, copyErr := copyCertificates(ctx, session, scpSource, scpPassword, remoteDir, base, chain)
 	if copyErr != nil && !wasOn {
@@ -170,11 +177,17 @@ func checkSCPDirectory(dir string) error {
 // the switch's HTTPS service switched off.
 type HTTPSOffError struct {
 	Cause   error // how far the deployment got
-	Restore error // why HTTPS could not be turned back on
+	Restore error // why HTTPS is not known to be on
 }
 
 func (e *HTTPSOffError) Error() string {
-	return fmt.Sprintf("%v; the switch's HTTPS service was left OFF: turning it back on with %q failed: %v",
+	// Only a read that says so shows that it is off.
+	var readOff *model.WriteVerificationError
+	if errors.As(e.Restore, &readOff) {
+		return fmt.Sprintf("%v; the switch's HTTPS service was left OFF: turning it on with %q failed: %v",
+			e.Cause, scpHTTPSOnCmd, e.Restore)
+	}
+	return fmt.Sprintf("%v; whether the switch's HTTPS service is on is UNKNOWN: it has to be off for the copy, and turning it on with %q could not be confirmed: %v",
 		e.Cause, scpHTTPSOnCmd, e.Restore)
 }
 
@@ -216,8 +229,9 @@ func httpsEnabled(ctx context.Context, session Session, m *model.SwitchModel) (o
 	if err != nil {
 		return false, "", err
 	}
-	shown, ok := labelledValues(text)["HTTP Mode (Secure)"]
-	if !ok {
+	// An unknown word must not be taken for "off", as enabledText does.
+	shown = labelledValues(text)["HTTP Mode (Secure)"]
+	if !enabledText(shown) && !strings.EqualFold(shown, "Disabled") && !strings.EqualFold(shown, "Disable") {
 		return false, "", errCliCommand("%q does not say whether HTTPS is on: %s", spec.HTTPServiceCmd, truncateWords(text, 200))
 	}
 	return enabledText(shown), shown, nil
