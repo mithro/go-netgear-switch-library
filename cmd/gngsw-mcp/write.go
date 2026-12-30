@@ -32,7 +32,7 @@ import (
 // `backend`, run action, shape the outcome via writeResult -- mirroring
 // server.py's `sw = resolver(...); chosen = _as_backend(backend); return
 // _write(name, lambda: sw.method(..., backend=chosen))` shape exactly.
-func runWrite(ctx context.Context, env EnvFunc, sel selectorFields, backendStr, opName string, action func(ctx context.Context, sw *netgearswitch.Switch, backend *model.Backend) error) (*mcp.CallToolResult, any, error) {
+func runWrite(ctx context.Context, env EnvFunc, sel selectorFields, backendName *string, opName string, action func(ctx context.Context, sw *netgearswitch.Switch, backend *model.Backend) error) (*mcp.CallToolResult, any, error) {
 	ctx, end, err := beginWrite(ctx)
 	if err != nil {
 		return nil, nil, err
@@ -44,7 +44,7 @@ func runWrite(ctx context.Context, env EnvFunc, sel selectorFields, backendStr, 
 	}
 	defer closeSwitch(sw)
 
-	backend, err := parseBackendName(backendStr)
+	backend, err := parseBackendName(backendName)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -127,7 +127,7 @@ type setPVIDIn struct {
 }
 
 func registerSetPVID(s *mcp.Server, env EnvFunc) {
-	mcp.AddTool(s, &mcp.Tool{
+	addTool(s, &mcp.Tool{
 		Name:        "set_pvid",
 		Description: "Set a port's PVID (native VLAN). Disruptive." + trunkDoc,
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in setPVIDIn) (*mcp.CallToolResult, any, error) {
@@ -148,7 +148,7 @@ type setPortDescriptionIn struct {
 }
 
 func registerSetPortDescription(s *mcp.Server, env EnvFunc) {
-	mcp.AddTool(s, &mcp.Tool{
+	addTool(s, &mcp.Tool{
 		Name:        "set_port_description",
 		Description: "Set a port's description. Pass an empty string to clear it.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in setPortDescriptionIn) (*mcp.CallToolResult, any, error) {
@@ -163,7 +163,7 @@ func registerSetPortDescription(s *mcp.Server, env EnvFunc) {
 type setPortSpeedIn struct {
 	Port   int    `json:"port" jsonschema:"port number"`
 	Rate   string `json:"rate" jsonschema:"'auto', or a forced rate spelled as the switch spells it ('100', '10G')"`
-	Duplex string `json:"duplex,omitempty" jsonschema:"'full' (default) or 'half'; ignored for rate 'auto'"`
+	Duplex string `json:"duplex,omitempty" default:"\"full\"" jsonschema:"'full' (default) or 'half'; ignored for rate 'auto'"`
 	Force  bool   `json:"force,omitempty" jsonschema:"override protected-port and other force-gates"`
 	selectorFields
 	backendField
@@ -191,7 +191,7 @@ func parsePortRate(rate string) (mbps int, ok bool) {
 }
 
 func registerSetPortSpeed(s *mcp.Server, env EnvFunc) {
-	mcp.AddTool(s, &mcp.Tool{
+	addTool(s, &mcp.Tool{
 		Name: "set_port_speed",
 		Description: "Force a port's speed/duplex, or restore auto-negotiation. rate is \"auto\", or a forced rate " +
 			"spelled as the switch spells it (\"100\", \"10G\"). 1000 cannot be FORCED -- 1000BASE-T requires " +
@@ -241,8 +241,8 @@ type addSyslogCollectorIn struct {
 	// and explicitly 0) onto the same Go zero value, silently over-riding a
 	// caller's explicit `"port": 0` to 514 -- exactly the bug this pointer
 	// avoids.
-	Port     *int `json:"port,omitempty" jsonschema:"collector UDP port (default: 514)"`
-	Severity *int `json:"severity,omitempty" jsonschema:"forward messages at or above this severity (0 emergency .. 7 debug; default: 6 info)"`
+	Port     *int `json:"port,omitempty" default:"514" jsonschema:"collector UDP port (default: 514)"`
+	Severity *int `json:"severity,omitempty" default:"6" jsonschema:"forward messages at or above this severity (0 emergency .. 7 debug; default: 6 info)"`
 	Force    bool `json:"force,omitempty" jsonschema:"override protected-port and other force-gates"`
 	selectorFields
 	backendField
@@ -263,7 +263,7 @@ func addSyslogCollectorPort(port *int) int {
 }
 
 func registerAddSyslogCollector(s *mcp.Server, env EnvFunc) {
-	mcp.AddTool(s, &mcp.Tool{
+	addTool(s, &mcp.Tool{
 		Name: "add_syslog_collector",
 		Description: "Add a remote syslog collector (FASTPATH CLI only). host_address is where logs are SENT; host " +
 			"stays the switch selector. severity is the standard syslog number, 0 emergency to 7 debug, and the " +
@@ -288,7 +288,7 @@ type removeSyslogCollectorIn struct {
 }
 
 func registerRemoveSyslogCollector(s *mcp.Server, env EnvFunc) {
-	mcp.AddTool(s, &mcp.Tool{
+	addTool(s, &mcp.Tool{
 		Name:        "remove_syslog_collector",
 		Description: "Remove a remote syslog collector. Served over the FASTPATH CLI, SNMP, and HTTP on the M4300 only.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in removeSyslogCollectorIn) (*mcp.CallToolResult, any, error) {
@@ -309,7 +309,7 @@ type setFlowControlIn struct {
 }
 
 func registerSetFlowControl(s *mcp.Server, env EnvFunc) {
-	mcp.AddTool(s, &mcp.Tool{
+	addTool(s, &mcp.Tool{
 		Name: "set_flow_control",
 		Description: "Turn IEEE 802.3x flow control on or off for a port. Served over the FASTPATH CLI only. " +
 			"Disruptive: pause frames change how the link behaves under congestion.",
@@ -330,7 +330,7 @@ type setHostnameIn struct {
 }
 
 func registerSetHostname(s *mcp.Server, env EnvFunc) {
-	mcp.AddTool(s, &mcp.Tool{
+	addTool(s, &mcp.Tool{
 		Name:        "set_hostname",
 		Description: "Set the switch's host name. Reversible by writing the old name back.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in setHostnameIn) (*mcp.CallToolResult, any, error) {
@@ -350,7 +350,7 @@ type setSyslogEnabledIn struct {
 }
 
 func registerSetSyslogEnabled(s *mcp.Server, env EnvFunc) {
-	mcp.AddTool(s, &mcp.Tool{
+	addTool(s, &mcp.Tool{
 		Name:        "set_syslog_enabled",
 		Description: "Turn remote logging on or off. Does not change the collector list.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in setSyslogEnabledIn) (*mcp.CallToolResult, any, error) {
@@ -371,7 +371,7 @@ type setPortEnabledIn struct {
 }
 
 func registerSetPortEnabled(s *mcp.Server, env EnvFunc) {
-	mcp.AddTool(s, &mcp.Tool{
+	addTool(s, &mcp.Tool{
 		Name:        "set_port_enabled",
 		Description: "Administratively enable/disable a port. Disabling is disruptive." + protectedOffDoc,
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in setPortEnabledIn) (*mcp.CallToolResult, any, error) {
@@ -392,7 +392,7 @@ type setPoEIn struct {
 }
 
 func registerSetPoE(s *mcp.Server, env EnvFunc) {
-	mcp.AddTool(s, &mcp.Tool{
+	addTool(s, &mcp.Tool{
 		Name:        "set_poe",
 		Description: "Turn a port's PoE on/off. Turning it off is disruptive." + protectedOffDoc,
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in setPoEIn) (*mcp.CallToolResult, any, error) {
@@ -422,7 +422,7 @@ type setVlanMembershipIn struct {
 }
 
 func registerSetVlanMembership(s *mcp.Server, env EnvFunc) {
-	mcp.AddTool(s, &mcp.Tool{
+	addTool(s, &mcp.Tool{
 		Name: "set_vlan_membership",
 		Description: "Set a port's membership in a VLAN (mode: tagged|untagged|excluded). " +
 			"Disruptive." + trunkDoc,
@@ -454,7 +454,7 @@ type createVlanIn struct {
 }
 
 func registerCreateVlan(s *mcp.Server, env EnvFunc) {
-	mcp.AddTool(s, &mcp.Tool{
+	addTool(s, &mcp.Tool{
 		Name:        "create_vlan",
 		Description: "Create a VLAN with no member ports. Never needs force.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in createVlanIn) (*mcp.CallToolResult, any, error) {
@@ -472,7 +472,7 @@ type deleteVlanIn struct {
 }
 
 func registerDeleteVlan(s *mcp.Server, env EnvFunc) {
-	mcp.AddTool(s, &mcp.Tool{
+	addTool(s, &mcp.Tool{
 		Name:        "delete_vlan",
 		Description: "Delete a VLAN. Disruptive. Needs force=true if a protected port is a member, and always over NSDP.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in deleteVlanIn) (*mcp.CallToolResult, any, error) {
@@ -492,7 +492,7 @@ type cyclePoEIn struct {
 }
 
 func registerCyclePoE(s *mcp.Server, env EnvFunc) {
-	mcp.AddTool(s, &mcp.Tool{
+	addTool(s, &mcp.Tool{
 		Name: "cycle_poe",
 		Description: "Power-cycle a port's PoE (off, wait, on) -- reboots the attached powered device. " +
 			"Disruptive." + protectedDoc,
@@ -511,7 +511,7 @@ type clearPoEFaultIn struct {
 }
 
 func registerClearPoEFault(s *mcp.Server, env EnvFunc) {
-	mcp.AddTool(s, &mcp.Tool{
+	addTool(s, &mcp.Tool{
 		Name:        "clear_poe_fault",
 		Description: "Clear a port's latched PoE fault by cycling its power. Disruptive." + protectedDoc,
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in clearPoEFaultIn) (*mcp.CallToolResult, any, error) {
@@ -539,7 +539,7 @@ type saveConfigOutcome struct {
 
 func registerSaveConfig(s *mcp.Server, env EnvFunc) {
 	const name = "save_config"
-	mcp.AddTool(s, &mcp.Tool{
+	addTool(s, &mcp.Tool{
 		Name: name,
 		Description: "Save the running configuration to non-volatile memory. SNMP only, on the GSM7252PS and S3300 " +
 			"only; the SET was accepted on both on 2026-12-12 (status 3, 2, 3) but no one restarted a switch to see " +
@@ -584,7 +584,7 @@ type setMgmtIPIn struct {
 }
 
 func registerSetMgmtIP(s *mcp.Server, env EnvFunc) {
-	mcp.AddTool(s, &mcp.Tool{
+	addTool(s, &mcp.Tool{
 		Name: "set_mgmt_ip",
 		Description: "Set the switch's static management IP, netmask and gateway. HIGHLY disruptive -- changing " +
 			"this can make the switch unreachable at its current address. Needs force=true.",
@@ -605,7 +605,7 @@ type uploadCertificateIn struct {
 }
 
 func registerUploadCertificate(s *mcp.Server, env EnvFunc) {
-	mcp.AddTool(s, &mcp.Tool{
+	addTool(s, &mcp.Tool{
 		Name: "upload_certificate",
 		Description: "Upload an HTTPS SSL server certificate + private key (both PEM text) to the switch. " +
 			"Implemented for gsm7228ps/S3300; a model whose mechanism is known but not yet implemented reports " +
@@ -628,7 +628,7 @@ type uploadCertificateSCPIn struct {
 }
 
 func registerUploadCertificateSCP(s *mcp.Server, env EnvFunc) {
-	mcp.AddTool(s, &mcp.Tool{
+	addTool(s, &mcp.Tool{
 		Name: "upload_certificate_scp",
 		Description: "Deploy an HTTPS SSL certificate over SCP to a FASTPATH switch (M4300/GSM7252PS): the switch " +
 			"pulls the PEM the CALLER has already staged on scp_source (user@host[:port]) under remote_dir. Only " +

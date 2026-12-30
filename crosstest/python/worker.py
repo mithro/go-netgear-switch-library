@@ -1,0 +1,314 @@
+"""Long-lived Python half of the write, read, CLI and MCP comparisons.
+
+test/crosslang/worker.go starts a few of these with the reference library's own
+interpreter and keeps them for the whole run, so the cost of starting Python is
+paid once. Each line on stdin is a JSON request ``{"cmd": ..., ...}`` and each
+line on stdout is its JSON reply, ``{"ok": ...}`` or ``{"crash": traceback}``.
+
+The worker holds no expectations: it runs the library, the fakes and the CLI and
+reports what they did. All comparing is done in Go.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import copy
+import dataclasses
+import enum
+import io
+import json
+import logging
+import socketserver
+import sys
+import traceback
+import warnings
+from typing import Any
+
+warnings.filterwarnings("ignore")  # paramiko on a newer cryptography
+
+from netgear_switch.cli.main import main as cli_main  # noqa: E402
+from netgear_switch.models import PortSpeed, VlanMode  # noqa: E402
+from netgear_switch.protocols.cli.commands import cli_spec  # noqa: E402
+from netgear_switch.protocols.http.endpoints import http_spec  # noqa: E402
+from netgear_switch.registry import Backend, get_model  # noqa: E402
+from netgear_switch.snmp_write import PoeCycleTimeouts  # noqa: E402
+from netgear_switch.sync_api import SyncSwitch  # noqa: E402
+from netgear_switch.virtual.faces.cli import VirtualCliFace  # noqa: E402
+from netgear_switch.virtual.faces.http import VirtualHttpFace  # noqa: E402
+from netgear_switch.virtual.faces.mibview import StateMibView  # noqa: E402
+from netgear_switch.virtual.faces.nsdp import VirtualNsdpFace  # noqa: E402
+from netgear_switch.virtual.faces.snmp import VirtualSnmpFace  # noqa: E402
+from netgear_switch.virtual.server import VirtualSwitch  # noqa: E402
+from netgear_switch.virtual.state import (  # noqa: E402
+    PortSim,
+    SyslogCollectorSim,
+    VirtualSwitchState,
+    VlanSim,
+)
+from own_port_socket import OwnPortSocket  # noqa: E402
+
+
+
+@dataclasses.dataclass
+class Fake:
+    model: Any
+    state: Any
+    face: Any
+    seed: Any = None
+    view: Any = None
+    # The CLI fake has no socket: this is the session on it, if one is open.
+    session: Any = None
+
+    def open_session(self) -> Any:
+        self.session = VirtualCliFace(self.state, cli_spec(self.model))
+        return self.session
+
+
+FAKES: dict[int, Fake] = {}
+# Connections to Go's CLI fakes, by address: paramiko takes most of a second to
+# set one up, so they are kept until something fails or the fake goes.
+CONNECTIONS: dict[str, Any] = {}
+
+# Not state: the salt of the last NSDP login, and the bookkeeping of the last SET.
+VOLATILE_STATE = {"nsdp_last_salt", "pdu_egress_writes"}
+
+
+def plain(value: Any) -> Any:
+    """``value`` as JSON types, keeping every field of every dataclass."""
+    if dataclasses.is_dataclass(value) and not isinstance(value, type):
+        return {f.name: plain(getattr(value, f.name)) for f in dataclasses.fields(value)}
+    if isinstance(value, enum.Enum):
+        return value.value
+    if isinstance(value, dict):
+        return {str(k): plain(v) for k, v in value.items()}
+    if isinstance(value, (set, frozenset)):
+        return sorted((plain(v) for v in value), key=repr)
+    if isinstance(value, (list, tuple)):
+        return [plain(v) for v in value]
+    if isinstance(value, bytes):
+        return value.hex()
+    if isinstance(value, float) and value != value:
+        return "nan"
+    if value is None or isinstance(value, (bool, int, float, str)):
+        return value
+    return repr(value)
+
+
+# shutdown() waits for serve_forever() to look up, every half second by default:
+# most of the time that a case over HTTP would take.
+socketserver.BaseServer.serve_forever.__defaults__ = (0.01,)
+
+
+def furnish(state: VirtualSwitchState) -> None:
+    """Add what the Go tests' seedState() adds to Go's."""
+    if not state.syslog.collectors:
+        state.syslog.collectors.append(SyslogCollectorSim("192.0.2.200", 514, 6))
+    if not state.ports:
+        for port in range(1, 5):
+            state.ports[port] = PortSim(f"0/{port}", True, True, 1000)
+            state.pvids[port] = 1
+        everyone = {1, 2, 3, 4}
+        state.vlans[1] = VlanSim("default", everyone, set(everyone))
+        state.vlans[2] = VlanSim("two", {3})
+
+
+def start(req: dict[str, Any]) -> dict[str, Any]:
+    """Serve one backend of a freshly seeded model, and no other.
+
+    ``VirtualSwitch`` would serve them all, and then nobody would notice a
+    library that dialled another one than it was asked for.
+    """
+    model, backend, host = get_model(req["model"]), Backend(req["backend"]), req["host"]
+    state = VirtualSwitch(req["model"]).state
+    furnish(state)
+    face: Any = None
+    view: Any = None
+    if backend is Backend.SNMP:
+        view = StateMibView(state)
+        face = VirtualSnmpFace(
+            view, community=req["community"], host=host, port=req["port"]
+        )
+    elif backend is Backend.NSDP:
+        face = VirtualNsdpFace(state, host=host, port=req["port"])
+    elif backend is Backend.HTTP:
+        face = VirtualHttpFace(
+            state, http_spec(model), host=host, password=req["password"], port=req["port"]
+        )
+    fake = Fake(model, state, face)
+    fake.seed = copy.deepcopy(state)
+    fake.view = view
+    FAKES[req["fake"]] = fake
+    return {"port": face.start() if face else 0}
+
+
+def stop(req: dict[str, Any]) -> None:
+    fake = FAKES.pop(req["fake"])
+    if fake.face:
+        fake.face.stop()
+
+
+def reset(req: dict[str, Any]) -> None:
+    """Seed a fake again while it runs."""
+    fake = FAKES[req["fake"]]
+    fake.state.restore(copy.deepcopy(fake.seed))
+    if fake.view:
+        fake.view.rebuild()
+
+
+def state(req: dict[str, Any]) -> Any:
+    fields = plain(FAKES[req["fake"]].state)
+    return {k: v for k, v in fields.items() if k not in VOLATILE_STATE}
+
+
+def session(req: dict[str, Any]) -> str:
+    """One call on a Python fake's CLI, which has no socket, for the Go library."""
+    fake = FAKES[req["fake"]]
+    if req["method"] == "open":
+        fake.open_session()
+        return ""
+    return str(getattr(fake.session, req["method"])(*req["args"], **req["kwargs"]))
+
+
+def hangup(req: dict[str, Any]) -> None:
+    conn = CONNECTIONS.pop(req["host"], None)
+    if conn:
+        conn.close()
+
+
+class Kept:
+    """A connection whose close() leaves it open for the next operation."""
+
+    def __init__(self, transport: Any) -> None:
+        self._transport = transport
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._transport, name)
+
+    def close(self) -> None:
+        pass
+
+
+def connection(req: dict[str, Any], model: Any) -> Any:
+    """Built here because the facade picks SSH whichever of the two is asked for."""
+    from netgear_switch.transport.cli.ssh import SshCliTransport
+    from netgear_switch.transport.cli.telnet import TelnetCliTransport
+
+    host, spec = req["host"], cli_spec(model)
+    if host not in CONNECTIONS:
+        CONNECTIONS[host] = (
+            SshCliTransport(host, "admin", req["password"], spec)
+            if req["backend"] == "ssh"
+            else TelnetCliTransport(host, "admin", req["password"], spec, port=spec.telnet_port)
+        )
+    return Kept(CONNECTIONS[host])
+
+
+def build_switch(req: dict[str, Any], cleanup: list[Any]) -> SyncSwitch:
+    model = get_model(req["model"])
+    host, backend = req["host"], Backend(req["backend"])
+    kwargs: dict[str, Any] = {}
+    if backend is Backend.NSDP:
+        # Port 0: the default client port can serve only one switch at a time.
+        from netgear_switch.transport.sync.nsdp_udp import UdpNsdpClient
+
+        client = UdpNsdpClient(host, client_port=0, sock_factory=OwnPortSocket)
+        kwargs = {"nsdp_client": client, "nsdp_write_client": client}
+    elif backend in (Backend.SSH, Backend.TELNET):
+        if req.get("fake") is not None:
+            kwargs["cli_client"] = FAKES[req["fake"]].open_session()
+        else:
+            kwargs["cli_client"] = connection(req, model)
+    sw = SyncSwitch(
+        model,
+        host,
+        snmp_community=req["community"],
+        snmp_write_community=req["community"],
+        nsdp_password=req["password"],
+        http_password=req["password"],
+        protected_ports=frozenset(req.get("protected") or ()),
+        backend=backend,
+        **kwargs,
+    )
+    cleanup.append(sw.close)
+    return sw
+
+
+def lib(req: dict[str, Any]) -> dict[str, Any]:
+    """Run one facade operation and report its value or the class it raised."""
+    op, args = req["op"], dict(req.get("args") or {})
+    if "mode" in args:
+        args["mode"] = VlanMode(args["mode"])
+    if op == "set_port_speed":
+        mbps, full = args.pop("mbps"), args.pop("full_duplex")
+        args["speed"] = PortSpeed.forced(mbps, full_duplex=full) if mbps else PortSpeed.auto()
+    if op in ("cycle_poe", "clear_poe_fault"):
+        args["timeouts"] = PoeCycleTimeouts(**req["timeouts"])
+    cleanup: list[Any] = []
+    try:
+        value = getattr(build_switch(req, cleanup), op)(**args)
+    except Exception as exc:  # noqa: BLE001 -- the error is the result
+        hangup(req)
+        return {"class": type(exc).__name__, "text": str(exc)}
+    finally:
+        for fn in reversed(cleanup):
+            with contextlib.suppress(Exception):
+                fn()
+    if op == "get_pvids":  # pairs here, a struct in Go
+        value = [{"Port": port, "Vlan": vlan} for port, vlan in value]
+    return {"class": "", "value": plain(value)}
+
+
+def cli(req: dict[str, Any]) -> dict[str, Any]:
+    out, err = io.StringIO(), io.StringIO()
+    stdin = io.StringIO(req.get("stdin") or "")
+
+    def prompt(label: str) -> str:
+        """getpass where there is no terminal. The real one would read the
+        requests meant for this worker."""
+        err.write(label)
+        line = stdin.readline()
+        if not line:
+            raise EOFError
+        return line.rstrip("\n")
+
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        try:
+            code = cli_main(
+                req["argv"], stdin=stdin, env=req["env"], prompt=prompt
+            )
+        except SystemExit as exc:  # argparse
+            code = exc.code if isinstance(exc.code, int) else int(exc.code is not None)
+        except Exception:  # noqa: BLE001 -- what the interpreter would do with it
+            traceback.print_exc()
+            code = 1
+    return {"exit": code, "stdout": out.getvalue(), "stderr": err.getvalue()}
+
+
+COMMANDS = {
+    "start": start,
+    "stop": stop,
+    "reset": reset,
+    "state": state,
+    "session": session,
+    "hangup": hangup,
+    "lib": lib,
+    "cli": cli,
+}
+
+
+def main() -> None:
+    logging.disable(logging.CRITICAL)
+    replies = sys.stdout
+    sys.stdout = sys.stderr
+    for line in sys.stdin:
+        req = json.loads(line)
+        try:
+            reply = {"ok": COMMANDS[req["cmd"]](req)}
+        except Exception:  # noqa: BLE001 -- reported to the test, which fails
+            reply = {"crash": traceback.format_exc()}
+        replies.write(json.dumps(reply) + "\n")
+        replies.flush()
+
+
+if __name__ == "__main__":
+    main()

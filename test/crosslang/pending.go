@@ -13,12 +13,4 @@ type pendingRead struct {
 
 // pendingInPython is keyed "model/backend/operation". Once the fix is in
 // PYTHON_COMMIT the suites fail until the entry is removed.
-var pendingInPython = map[string]pendingRead{
-	// Python main selects a VLAN in a way the switch answers with nothing, and
-	// its fake accepts that and always claims to show VLAN 1.
-	"gs110emx/http/get_vlans": {
-		pr:          "#17",
-		goError:     "asked for VLAN 90 but the page shows VLAN 1",
-		pythonError: "expected a hiddenMem input with the per-port wire codes, found none",
-	},
-}
+var pendingInPython = map[string]pendingRead{}
