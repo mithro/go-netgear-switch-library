@@ -484,7 +484,7 @@ func TestWriteErrorsSayWhetherTheSwitchChanged(t *testing.T) {
 				return w.SetPortDescription(ctx, 3, "renamed", false)
 			}},
 			{"SetPortSpeed", func(ctx context.Context, w *webui.Writer) error {
-				return w.SetPortSpeed(ctx, 3, model.AutoPortSpeed(), false)
+				return w.SetPortSpeed(ctx, 3, model.ForcedPortSpeed(100, true), false)
 			}}},
 	} {
 		for _, op := range ops {

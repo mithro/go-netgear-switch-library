@@ -21,6 +21,8 @@ func TestNumbersOutOfRangeAreRefused(t *testing.T) {
 		{[]string{"pvid", "--yes", "53", "1"}, "port 53 is outside 1-52"},
 		{[]string{"speed", "--yes", "1", "2305843009213693962G"}, "not a port rate"}, // 10000 if it wrapped round
 		{[]string{"speed", "--yes", "--", "1", "-1G"}, "not a port rate"},
+		{[]string{"speed", "--dry-run", "1", "0"}, "not a port rate"},
+		{[]string{"speed", "--dry-run", "--", "1", "-100"}, "not a port rate"},
 	} {
 		code, out, errOut := runCLI(append(append([]string{}, target...), tt.args...), "", nil)
 		if code == 0 || !strings.Contains(errOut, tt.want) {

@@ -52,6 +52,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"regexp"
 	"sort"
 	"strconv"
@@ -1891,7 +1892,38 @@ func (w *Writer) SetPortDescription(ctx context.Context, port int, description s
 	return nil
 }
 
-// SetPortSpeed sets the speed and duplex of port, which interrupts its link.
+// linkWait is how long a read is tried again after a change that drops the link,
+// which may be the one to the switch, and linkPoll how often. The last read may
+// start just before the end, so all of it can take about 50 s. How long a link takes
+// to come back was not measured. A few seconds are usual, and 30 are what the old
+// spanning tree protocol waits.
+const (
+	linkWait = 40 * time.Second
+	linkPoll = 2 * time.Second
+)
+
+// readAfterLinkDrop calls read until the switch answers, well or badly, or linkWait
+// is over. It never sends the change again.
+func (w *Writer) readAfterLinkDrop(ctx context.Context, read func() error) error {
+	deadline := w.clock().Add(linkWait)
+	for {
+		err := read()
+		var noAnswer net.Error
+		again := errors.As(err, &noAnswer) || isDroppedConnection(err)
+		if !again || !w.clock().Before(deadline) {
+			return err
+		}
+		if w.sleep(ctx, linkPoll) != nil { // ctx has ended
+			return err
+		}
+	}
+}
+
+// SetPortSpeed sets the speed and duplex of port, which interrupts its link, for
+// good if the other end does not match. A forced speed that the port plainly has
+// already is not sent again. Auto-negotiation is always sent, since a port limited to
+// some speeds may look the same: the page has codes for the speeds that a port offers,
+// but what they mean is not known, and the request does not have them.
 // Supported by the gs728tpp only, for auto-negotiation, 10 and 100 Mbps half or
 // full duplex, and 1000 Mbps full duplex. Any other speed returns an error
 // wrapping [model.ErrUnsupportedCapability].
@@ -1920,11 +1952,18 @@ func (w *Writer) SetPortSpeed(ctx context.Context, port int, speed model.PortSpe
 	if err != nil {
 		return err
 	}
+	if before := beforeRow.SpeedConfig; !speed.Autonegotiate && before != nil && before.Equal(speed) {
+		return nil
+	}
 	body := portSpeedBody(portInterfaceName(port), port, speed)
 	if err := w.goaheadWrite(ctx, body, fmt.Sprintf("port %d speed -> %s", port, speed)); err != nil {
 		return err
 	}
-	afterRow, err := w.goaheadPortRow(ctx, path, port)
+	var afterRow *model.PortStatus
+	err = w.readAfterLinkDrop(ctx, func() (err error) {
+		afterRow, err = w.goaheadPortRow(ctx, path, port)
+		return err
+	})
 	if err != nil {
 		return errUnverified(fmt.Sprintf("port %d speed", port), err)
 	}

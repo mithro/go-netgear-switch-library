@@ -392,3 +392,61 @@ func TestWriterSetFlowControlGuardBlocksWithoutForce(t *testing.T) {
 		t.Fatalf("commands = %v, want none (blocked before any I/O)", sess.calls)
 	}
 }
+
+// Nothing is sent for a port that plainly has the setting already. "Auto" does not say
+// that: a port with a limited list of speeds shows it too.
+func TestPortSettingsAlreadyRightSendNothing(t *testing.T) {
+	speed := func(s model.PortSpeed) func(*Writer) error {
+		return func(w *Writer) error { return w.SetPortSpeed(context.Background(), 5, s, false) }
+	}
+	flow := func(on bool) func(*Writer) error {
+		return func(w *Writer) error { return w.SetFlowControl(context.Background(), 5, on, false) }
+	}
+	for _, tt := range []struct {
+		name, mode, flow, modeAfter, flowAfter string
+		write                                  func(*Writer) error
+		sent                                   bool
+	}{
+		{"auto", "Auto", "Disable", "Auto", "Disable", speed(model.AutoPortSpeed()), true},
+		{"100 full", "100 Full", "Disable", "", "", speed(model.ForcedPortSpeed(100, true)), false},
+		{"10G full", "10G Full", "Disable", "", "", speed(model.ForcedPortSpeed(10000, true)), false},
+		{"another duplex", "100 Half", "Disable", "100 Full", "Disable", speed(model.ForcedPortSpeed(100, true)), true},
+		{"unknown speed", "Automatic", "Disable", "Auto", "Disable", speed(model.AutoPortSpeed()), true},
+		{"flow on", "Auto", "Enable", "", "", flow(true), false},
+		{"flow off", "Auto", "Disable", "", "", flow(false), false},
+		{"asymmetric is on", "Auto", "Asymmetric", "", "", flow(true), false},
+		{"unknown flow", "Auto", "Unknown", "Auto", "Disable", flow(false), true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			steps := []queuedStep{ok(portConfigFixture(5, tt.mode, tt.flow))}
+			if tt.sent {
+				steps = append(steps, ok(""), ok(""), ok(""), ok(""), ok(""), ok(portConfigFixture(5, tt.modeAfter, tt.flowAfter)))
+			}
+			sess := newQueuedSession(steps...)
+			if err := tt.write(mustNewWriter(t, sess, mustGetModel(t, "gsm7252ps"))); err != nil {
+				t.Fatal(err)
+			}
+			if len(sess.calls) != len(steps) {
+				t.Errorf("commands = %v, want %d", sess.calls, len(steps))
+			}
+		})
+	}
+}
+
+// Only the manual of the M4300 has a word after flowcontrol, and 2.5G as a rate.
+func TestPortCommandsOfTheManuals(t *testing.T) {
+	for key, want := range map[string]string{
+		"m4300-24x": "flowcontrol symmetric", "m4300-16x": "flowcontrol symmetric", "gsm7252ps": "flowcontrol", "gsm7228ps": "flowcontrol",
+	} {
+		spec := mustCLISpec(t, mustGetModel(t, key))
+		if got := spec.PortFlowControl(true); got != want {
+			t.Errorf("%s: %q, want %q", key, got, want)
+		}
+		if got := spec.PortFlowControl(false); got != "no flowcontrol" {
+			t.Errorf("%s: %q turns it off", key, got)
+		}
+		if got := spec.PortSpeed(model.ForcedPortSpeed(2500, true)); got != "speed 2.5G full-duplex" {
+			t.Errorf("%s: %q", key, got)
+		}
+	}
+}
