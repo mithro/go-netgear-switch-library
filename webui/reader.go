@@ -53,6 +53,7 @@ package webui
 import (
 	"context"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 
@@ -105,6 +106,7 @@ func requireVerifiedReads(spec *HTTPModelSpec) error {
 
 func isGS110EMXDialect(spec *HTTPModelSpec) bool { return spec.HTMLDialect == HTMLDialectGS110EMX }
 func isGS105PEDialect(spec *HTTPModelSpec) bool  { return spec.HTMLDialect == HTMLDialectGS105PE }
+func isStandardDialect(spec *HTTPModelSpec) bool { return spec.HTMLDialect == HTMLDialectStandard }
 func isM4300Dialect(spec *HTTPModelSpec) bool    { return spec.HTMLDialect == HTMLDialectM4300 }
 func isXEFastpathDialect(spec *HTTPModelSpec) bool {
 	return spec.HTMLDialect == HTMLDialectXEFastpath
@@ -229,9 +231,7 @@ func parseVlans(spec *HTTPModelSpec, html string) ([]model.VLANInfo, error) {
 	return ParseM4300Vlans(html)
 }
 
-// parseVlanIDs dispatches the Plus-class VLAN-list page -- only reached
-// from the non-goahead/non-fastpath branch of GetVLANs (STANDARD/
-// GS110EMX/GS105PE).
+// parseVlanIDs dispatches the VLAN-list page of the gs110emx and gs105pe.
 func parseVlanIDs(spec *HTTPModelSpec, html string) ([]int, error) {
 	if isGS110EMXDialect(spec) {
 		return ParseGS110EMXVlanIDs(html)
@@ -239,17 +239,12 @@ func parseVlanIDs(spec *HTTPModelSpec, html string) ([]int, error) {
 	return ParseVLANIDs(html)
 }
 
-// --- Plus-class (STANDARD/GS105PE/GS110EMX) per-VLAN membership loop, mirroring http_read.py lines 249-300 ---
+// --- Plus-class (GS105PE/GS110EMX) per-VLAN membership loop, mirroring http_read.py lines 249-300 ---
 
 // membershipForm builds the POST body that selects VLAN vid's membership
-// page on the gs305ep and gs105pe. The GS110EMX needs more; see
-// gs110emxSelectForm.
-func membershipForm(spec *HTTPModelSpec, vid int, csrfHash string) map[string]string {
-	data := map[string]string{"VLAN_ID": itoa(vid)}
-	if isGS105PEDialect(spec) && csrfHash != "" {
-		data["hash"] = csrfHash
-	}
-	return data
+// page on the gs105pe. The GS110EMX needs more; see gs110emxSelectForm.
+func membershipForm(vid int, csrfHash string) map[string]string {
+	return map[string]string{"VLAN_ID": itoa(vid), "hash": csrfHash}
 }
 
 // requireCSRFHash mirrors Python's _require_csrf_hash, raising honestly
@@ -264,22 +259,14 @@ func requireCSRFHash(memberHTML string) (string, error) {
 }
 
 // checkMembershipIsFor mirrors Python's _check_membership_is_for: refuse a
-// membership page that says it shows a different VLAN. It covers both models
-// with an 8021qMembe.cgi, the GS105PE and GS305EP.
-//
-// A GS105PE page that names no VLAN is refused too: every capture of it marks
-// one as selected. The GS305EP's page was never captured, so whether it does is
-// not known, and there a page naming no VLAN is still read as the one asked for.
-// Writes do not take that risk (see readPlusMembership).
-func checkMembershipIsFor(spec *HTTPModelSpec, html string, vid int) error {
-	if !DialectHasCSRFHash(spec.HTMLDialect) {
-		return nil
-	}
+// GS105PE membership page that shows a different VLAN, or names none. Every
+// capture marks one as selected.
+func checkMembershipIsFor(html string, vid int) error {
 	shown, ok := ParseSelectedVlan(html)
-	if !ok && isGS105PEDialect(spec) {
+	if !ok {
 		return errUnexpectedPage("8021qMembe.cgi: asked for VLAN %d but the page does not say which VLAN it shows", vid)
 	}
-	if ok && shown != vid {
+	if shown != vid {
 		return errUnexpectedPage(
 			"8021qMembe.cgi: asked for VLAN %d but the page shows VLAN %d -- refusing to report the wrong VLAN's membership", vid, shown)
 	}
@@ -287,18 +274,21 @@ func checkMembershipIsFor(spec *HTTPModelSpec, html string, vid int) error {
 }
 
 // vlanInfoFromMembership is the pure conversion of one 8021qMembe.cgi
-// response into a model.VLANInfo, mirroring Python's _vlan_info. Iterating
-// 1..portCount in order keeps the resulting port slices canonically sorted
-// with no separate sort step.
+// response into a model.VLANInfo, mirroring Python's _vlan_info.
 func vlanInfoFromMembership(vid int, membershipHTML string, portCount int, page string) (model.VLANInfo, error) {
 	states, err := parseMembership(membershipHTML, portCount, page)
 	if err != nil {
 		return model.VLANInfo{}, err
 	}
-	tagged := make([]int, 0, portCount)
-	untagged := make([]int, 0, portCount)
-	member := make([]int, 0, portCount)
-	for p := 1; p <= portCount; p++ {
+	return vlanInfo(vid, states), nil
+}
+
+// vlanInfo is a VLAN without a name from the mode of each of its ports.
+func vlanInfo(vid int, states map[int]model.VlanMode) model.VLANInfo {
+	tagged := make([]int, 0, len(states))
+	untagged := make([]int, 0, len(states))
+	member := make([]int, 0, len(states))
+	for _, p := range slices.Sorted(maps.Keys(states)) {
 		switch states[p] {
 		case model.VlanTagged:
 			tagged = append(tagged, p)
@@ -310,11 +300,10 @@ func vlanInfoFromMembership(vid int, membershipHTML string, portCount int, page 
 	}
 	return model.VLANInfo{
 		VlanID:        vid,
-		Name:          nil,
 		MemberPorts:   member,
 		TaggedPorts:   tagged,
 		UntaggedPorts: untagged,
-	}, nil
+	}
 }
 
 // --- FASTPATH VLAN-Membership page (the managed models), mirroring http_read.py lines 302-380/586-608 ---
@@ -564,7 +553,11 @@ func (r *Reader) GetStats(ctx context.Context) ([]model.PortStats, error) {
 // GetPVIDs reads the PVID (the VLAN for untagged traffic) of every port. All
 // models support it.
 func (r *Reader) GetPVIDs(ctx context.Context) ([]model.Pvid, error) {
-	path, err := requirePath(r.model.Key, r.spec.PvidPath, "port PVIDs")
+	pvidPath := r.spec.PvidPath
+	if isStandardDialect(r.spec) {
+		pvidPath = r.spec.VlanConfigPath
+	}
+	path, err := requirePath(r.model.Key, pvidPath, "port PVIDs")
 	if err != nil {
 		return nil, err
 	}
@@ -576,14 +569,17 @@ func (r *Reader) GetPVIDs(ctx context.Context) ([]model.Pvid, error) {
 }
 
 // GetVLANs reads every VLAN with its tagged and untagged ports. All models
-// support it. Name is nil on the three Plus models.
+// support it. Name is nil on the gs105pe and gs110emx.
 //
-// Except on the gs728tpp this takes about one request for each VLAN, so allow
-// for that in the context's deadline. The requests change which VLAN the
+// Except on the gs728tpp and gs305ep this takes about one request for each VLAN,
+// so allow for that in the context's deadline. The requests change which VLAN the
 // session shows, but no configuration. If the switch answers with a different
-// VLAN than the one asked for, the result is an error wrapping
-// [model.ErrHTTPUnexpectedPage]. So it is if the page does not say which VLAN it
-// shows, except on the gs305ep, whose page was never captured.
+// VLAN than the one asked for, or does not say which VLAN it shows, the result is
+// an error wrapping [model.ErrHTTPUnexpectedPage].
+//
+// A gs305ep must be in the VLAN mode "advanced 802.1Q", also for
+// [Reader.GetPVIDs]. In another the error wraps
+// [model.ErrUnsupportedCapability].
 func (r *Reader) GetVLANs(ctx context.Context) ([]model.VLANInfo, error) {
 	return r.vlans(ctx, func(int) bool { return true })
 }
@@ -638,6 +634,15 @@ func (r *Reader) vlans(ctx context.Context, wanted func(vlan int) bool) ([]model
 		return slices.DeleteFunc(vlans, others), err
 	}
 
+	if isStandardDialect(spec) {
+		html, err := r.session.GetPage(ctx, cfgPath)
+		if err != nil {
+			return nil, err
+		}
+		vlans, err := ParseVLANs(html)
+		return slices.DeleteFunc(vlans, others), err
+	}
+
 	if isFastpathDialect(spec) {
 		// vlanStatus.html gives the VLAN list, names and CURRENT member
 		// ports; the separate VLAN-Membership page is what splits those
@@ -680,22 +685,15 @@ func (r *Reader) vlans(ctx context.Context, wanted func(vlan int) bool) ([]model
 		return r.getGS110EMXVLANs(ctx, memberPath, vlanIDs)
 	}
 
-	var memberPage, csrf string
-	haveMemberPage := false
-	var selected int
-	haveSelected := false
-	if isGS105PEDialect(spec) {
-		memberPage, err = r.session.GetPage(ctx, memberPath)
-		if err != nil {
-			return nil, err
-		}
-		haveMemberPage = true
-		csrf, err = requireCSRFHash(memberPage)
-		if err != nil {
-			return nil, err
-		}
-		selected, haveSelected = ParseSelectedVlan(memberPage)
+	memberPage, err := r.session.GetPage(ctx, memberPath)
+	if err != nil {
+		return nil, err
 	}
+	csrf, err := requireCSRFHash(memberPage)
+	if err != nil {
+		return nil, err
+	}
+	selected, haveSelected := ParseSelectedVlan(memberPage)
 
 	vlanIDs, err := parseVlanIDs(spec, cfgHTML)
 	if err != nil {
@@ -707,16 +705,16 @@ func (r *Reader) vlans(ctx context.Context, wanted func(vlan int) bool) ([]model
 			continue
 		}
 		var html string
-		if haveMemberPage && haveSelected && vid == selected {
+		if haveSelected && vid == selected {
 			html = memberPage // already shown; re-POSTing it drops the link
 		} else {
-			form := membershipForm(spec, vid, csrf)
+			form := membershipForm(vid, csrf)
 			html, err = r.session.PostForm(ctx, memberPath, form)
 			if err != nil {
 				return nil, err
 			}
 		}
-		if err := checkMembershipIsFor(spec, html, vid); err != nil {
+		if err := checkMembershipIsFor(html, vid); err != nil {
 			return nil, err
 		}
 		info, err := vlanInfoFromMembership(vid, html, r.model.PortCount, membershipPageName(memberPath))

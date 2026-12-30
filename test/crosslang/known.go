@@ -98,6 +98,10 @@ const (
 	noVendorWalk = "but the vendor fan/PSU/temperature walk returned nothing"
 )
 
+// gs305epVLANs are the outcomes of a VLAN write on the web page of a GS305EP: each
+// library fails on the other's fake, which answers its page with 404.
+func gs305epVLANs(goLib, pyLib string) parts { return outcomes(goLib, "HttpError", "HttpError", pyLib) }
+
 // writeDifferences are the cases in which the libraries or the fakes disagree.
 var writeDifferences = known(
 	// The reference fake does not have the write.
@@ -126,7 +130,7 @@ var writeDifferences = known(
 	difference{"m4300-24x/http/set_port_enabled/off", byFakeRead("get_ports"), offHasNoLink},
 	difference{"m4300-24x/http/set_port_enabled/protected-forced", byFakeRead("get_ports"), offHasNoLink},
 	difference{"gsm72*/snmp/delete_vlan/existing*", byFakeRead("get_pvids"), deletedPVID},
-	difference{"gs[13]05*/http/delete_vlan/existing*", byFakeRead("get_pvids"), deletedPVID},
+	difference{"gs105pe/http/delete_vlan/existing*", byFakeRead("get_pvids"), deletedPVID},
 	difference{"gsm7252ps/http/delete_vlan/existing*", byFakeRead("get_pvids"), deletedPVID},
 	difference{"gsm7252ps/http/set_vlan_membership/excluded-from-vlan-1", byFakeRead("get_vlans"), configuredOnly},
 	difference{"m4300*/snmp/create_vlan/new", byFakeRead("get_vlans"), trunkJoins},
@@ -152,14 +156,12 @@ var writeDifferences = known(
 	difference{"*/telnet/create_vlan/vlan-*", byLibrary(cliRejected, ok).onlyPython(), checkedFirst},
 	difference{"*/ssh/add_syslog_collector/bad-port", byLibrary(cliRejected, ok).onlyPython(), checkedFirst},
 	difference{"*/telnet/add_syslog_collector/bad-port", byLibrary(cliRejected, ok).onlyPython(), checkedFirst},
-	difference{"gs[137]*/http/create_vlan/vlan-*", byLibrary("HttpError", ok).onlyPython(), checkedFirst},
+	difference{"gs[17]*/http/create_vlan/vlan-*", byLibrary("HttpError", ok).onlyPython(), checkedFirst},
+	difference{"gs[17]*/http/set_pvid/vlan-0", byLibrary("HttpError", unexpected), checkedFirst},
+	difference{"gs[17]*/http/set_pvid/vlan-4095", byLibrary("HttpError", unexpected), checkedFirst},
 	difference{"gsm7252ps/http/create_vlan/vlan-*", byLibrary("HttpError", "ValueError"), bothRefuseVLAN},
 	difference{"gsm7252ps/http/create_vlan/name-not-ascii", byLibrary("HttpError", "ValueError"), bothRefuseVLAN},
 	difference{"gsm7252ps/http/create_vlan/name-too-long", byLibrary("HttpError", "ValueError"), bothRefuseVLAN},
-	// A VLAN 0 on Go's fake is one that neither library can read.
-	difference{"gs305ep/http/create_vlan/vlan-0", parts{"get_vlans": "aabb"}, checkedFirst},
-	difference{"gs*/http/set_pvid/vlan-0", byLibrary("HttpError", unexpected), checkedFirst},
-	difference{"gs*/http/set_pvid/vlan-4095", byLibrary("HttpError", unexpected), checkedFirst},
 	difference{"*/snmp/set_pvid/no-such-port", byLibrary(snmpError, unverified).onlyPython(), checkedFirst},
 	difference{"*/snmp/set_pvid/port-zero", byLibrary(snmpError, unverified).onlyPython(), checkedFirst},
 	difference{"*/nsdp/set_pvid/port-zero", byLibrary(nsdpError, ok).onlyPython(), checkedFirst},
@@ -235,6 +237,37 @@ var writeDifferences = known(
 	difference{"gs305ep/http/clear_poe_fault/protected-forced", outcomes(ok, ok, unexpected, ok).with("get_poe", "ababbc"), inventedPage},
 	difference{"gs305ep/http/clear_poe_fault/*port*", outcomes(config, ok, unexpected, ok).with("get_poe", "abbc"), inventedPage},
 
+	// The same for its VLAN pages. Go also refuses what the switch would drop, or
+	// what could change another port.
+	difference{"gs305ep/http/set_pvid/vlan-1", gs305epVLANs(ok, ok).with(goFake, "Go").with(pythonFake, "Python").with("get_vlans", "abbc").with("get_pvids", "abca"), inventedPage},
+	difference{"gs305ep/http/set_vlan_membership/excluded-from-vlan-1", gs305epVLANs(ok, ok).with(goFake, "Go").with(pythonFake, "Python").with("get_vlans", "abbc").with("get_pvids", "abca"), inventedPage},
+	difference{"gs305ep/http/set_vlan_membership/member-to-tagged", gs305epVLANs(ok, ok).with(goFake, "Go").with(pythonFake, "Python").with("get_vlans", "abbc").with("get_pvids", "abca"), inventedPage},
+	difference{"gs305ep/http/set_vlan_membership/protected-forced", gs305epVLANs(ok, ok).with(goFake, "Go").with(pythonFake, "Python").with("get_vlans", "abbc").with("get_pvids", "abca"), inventedPage},
+	difference{"gs305ep/http/set_vlan_membership/tagged", gs305epVLANs(ok, ok).with(goFake, "Go").with(pythonFake, "Python").with("get_vlans", "abbc").with("get_pvids", "abca"), inventedPage},
+	difference{"gs305ep/http/set_pvid/existing-vlan", gs305epVLANs(ok, ok).with("get_vlans", "abbc").with("get_pvids", "abca"), inventedPage},
+	difference{"gs305ep/http/set_pvid/protected-forced", gs305epVLANs(ok, ok).with("get_vlans", "abbc").with("get_pvids", "abca"), inventedPage},
+	difference{"gs305ep/http/set_vlan_membership/member-to-untagged", gs305epVLANs(ok, ok).with("get_vlans", "abbc").with("get_pvids", "abca"), inventedPage},
+	difference{"gs305ep/http/set_vlan_membership/untagged", gs305epVLANs(ok, ok).with("get_vlans", "abbc").with("get_pvids", "abca"), inventedPage},
+	difference{"gs305ep/http/set_vlan_membership/excluded", gs305epVLANs(config, ok).with("get_vlans", "ab").with(pythonFake, "Python").with("get_pvids", "ab"), inventedPage},
+	difference{"gs305ep/http/set_vlan_membership/member-to-excluded", gs305epVLANs(config, ok).with("get_vlans", "ab").with(pythonFake, "Python").with("get_pvids", "ab"), inventedPage},
+	difference{"gs305ep/http/delete_vlan/vlan-1", gs305epVLANs(config, ok).with("get_vlans", "ab").with(pythonFake, "Python").with("get_pvids", "ab"), inventedPage},
+	difference{"gs305ep/http/delete_vlan/existing*", gs305epVLANs(config, ok).with("get_vlans", "ab").with(pythonFake, "Python").with("get_pvids", "ab"), inventedPage},
+	difference{"gs305ep/http/create_vlan/new", gs305epVLANs(ok, ok).with(goFake, "Go").with(pythonFake, "Python").with("get_vlans", "abbc"), inventedPage},
+	difference{"gs305ep/http/create_vlan/name-with-space", gs305epVLANs(ok, ok).with(goFake, "Go").with(pythonFake, "Python").with("get_vlans", "abbc"), inventedPage},
+	difference{"gs305ep/http/create_vlan/name-not-ascii", gs305epVLANs(ok, ok).with(goFake, "Go").with(pythonFake, "Python").with("get_vlans", "abbc"), inventedPage},
+	difference{"gs305ep/http/create_vlan/no-name", gs305epVLANs(config, ok).with("get_vlans", "ab").with(pythonFake, "Python"), inventedPage},
+	difference{"gs305ep/http/create_vlan/name-too-long", gs305epVLANs(config, ok).with("get_vlans", "ab").with(pythonFake, "Python"), inventedPage},
+	difference{"gs305ep/http/create_vlan/existing", gs305epVLANs(config, ok).with("get_vlans", "ab"), inventedPage},
+	difference{"gs305ep/http/create_vlan/vlan-*", gs305epVLANs("HttpError", ok).with("get_vlans", "ab").with(pythonFake, "Python"), inventedPage},
+	difference{"gs305ep/http/set_pvid/vlan-0", gs305epVLANs("HttpError", unexpected), inventedPage},
+	difference{"gs305ep/http/set_pvid/vlan-4095", gs305epVLANs("HttpError", unexpected), inventedPage},
+	difference{"gs305ep/http/*/no-such-vlan", gs305epVLANs(unexpected, unexpected), inventedPage},
+	difference{"gs305ep/http/delete_vlan/protected", gs305epVLANs(protected, protected), inventedPage},
+	difference{"gs305ep/http/set_pvid/no-such-port", gs305epVLANs(config, unverified).with(pythonFake, "Python"), inventedPage},
+	difference{"gs305ep/http/set_pvid/port-zero", gs305epVLANs(config, unverified), inventedPage},
+	difference{"gs305ep/http/set_vlan_membership/*port*", gs305epVLANs(config, unverified), inventedPage},
+	difference{"gs305ep/http/delete_vlan", parts{success: "set another PVID first"}, everyVLANIsAPVID},
+
 	// Go refuses a web write to a port that the switch does not have. Python
 	// sends it, or fails on a page which does not list the port, and on the
 	// GS305EP and GS105PE takes some for done. *port* is no-such-port and port-zero.
@@ -255,12 +288,11 @@ var writeDifferences = known(
 	difference{"gs728tpp/http/set_port_speed/*port*", byLibrary(config, unverified), noWebPort},
 	difference{"gsm72*/http/set_vlan_membership/*port*", byLibrary(config, unexpected), noWebPort},
 	difference{"m4300*/http/set_vlan_membership/*port*", byLibrary(config, unexpected), noWebPort},
-	difference{"gs[13]05*/http/set_vlan_membership/*port*", byLibrary(config, unverified), noWebPort},
+	difference{"gs105pe/http/set_vlan_membership/*port*", byLibrary(config, unverified), noWebPort},
 	difference{"gs728tpp/http/set_vlan_membership/*port*", byLibrary(config, unverified).onlyPython(), noWebPort},
 	difference{"gs728tpp/http/set_pvid/*port*", byLibrary(config, unverified).onlyPython(), noWebPort},
-	difference{"gs305ep/http/set_pvid/no-such-port", byLibrary(config, unverified).onlyPython(), noWebPort},
 	difference{"gs105pe/http/set_pvid/no-such-port", byLibrary(config, ok).onlyPython(), noWebPort},
-	difference{"gs[13]05*/http/set_pvid/port-zero", byLibrary(config, unverified), noWebPort},
+	difference{"gs105pe/http/set_pvid/port-zero", byLibrary(config, unverified), noWebPort},
 
 	difference{"gs110emx/http/set_pvid/*port*", byLibrary(config, "ValueError"), bothRefuse},
 	difference{"gs110emx/http/set_vlan_membership/*port*", byLibrary(config, "ValueError"), bothRefuse},
@@ -288,6 +320,7 @@ const (
 	noHostnameWrite  = "Python's fake ignores a new name, which the switches take (see TagHostname in virtual/state.go)"
 	notALibraryError = "Python lets a plain OSError, ValueError or UnicodeEncodeError out where Go returns an NSDP error"
 	inventedPage     = "Go and its fake follow captures of a real GS305EP or GS308EP, and Python and its fake an invented page"
+	everyVLANIsAPVID = "Go does not delete the VLAN of a PVID, and on this fake every VLAN is one"
 	noWebPort        = "Go refuses the port before it sends the write"
 	bothRefuse       = "both refuse the port, and Python with a plain ValueError"
 	bothRefuseVLAN   = "both refuse what the page does not take, and Python with a plain ValueError"
@@ -318,6 +351,9 @@ var mcpDifferences = known(
 	difference{"gs305ep/http/get_ports", parts{"result": "value | error"}, inventedPage},
 	difference{"gs305ep/http/get_poe", parts{"result": "value | error"}, inventedPage},
 	difference{"gs305ep/http/get_stats", parts{"result": "value | error"}, inventedPage},
+	difference{"gs305ep/http/get_vlans", parts{"result": "value | error"}, inventedPage},
+	difference{"gs305ep/http/get_pvids", parts{"result": "value | error"}, inventedPage},
+	difference{"gs305ep/http/delete_vlan/existing-forced", parts{success: "set another PVID first"}, everyVLANIsAPVID},
 	difference{"gs305ep/http/snapshot", parts{"result": "value | error"}, inventedPage},
 )
 
@@ -370,6 +406,9 @@ var cliDifferences = known(
 	difference{"m4300-16x/http/services*", parts{success: "returned HTTP 404"}, noWebServices},
 	difference{"gs305ep/http/ports*", parts{"stderr": "nothing | text", "exit": "0 | 1", "stdout": "text | nothing"}, inventedPage},
 	difference{"gs305ep/http/stats*", parts{"stderr": "nothing | text", "exit": "0 | 1", "stdout": "text | nothing"}, inventedPage},
+	difference{"gs305ep/http/vlans*", parts{"stderr": "nothing | text", "exit": "0 | 1", "stdout": "text | nothing"}, inventedPage},
+	difference{"gs305ep/http/pvids*", parts{"stderr": "nothing | text", "exit": "0 | 1", "stdout": "text | nothing"}, inventedPage},
+	difference{"gs305ep/http/delete_vlan/existing-forced", parts{success: "set another PVID first"}, everyVLANIsAPVID},
 	difference{"gs305ep/http/poe", parts{"stderr": "nothing | text", "exit": "0 | 1", "stdout": "text | nothing"}, inventedPage},
 	difference{"gs305ep/http/poe --json", parts{"stderr": "nothing | text", "exit": "0 | 1", "stdout": "text | nothing"}, inventedPage},
 	difference{"gs305ep/http/show*", parts{"stderr": "nothing | text", "exit": "0 | 1", "stdout": "text | nothing"}, inventedPage},

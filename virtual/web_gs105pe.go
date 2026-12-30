@@ -61,15 +61,14 @@ const gs105peNoReply = "<no reply>"
 
 // applyGS105PEWrite applies a form POSTed to 8021qCf.cgi, 8021qMembe.cgi or
 // portPVID.cgi; a form without the page's hash changes nothing. The captured
-// pages (10.1.5.30, firmware V1.6.0.4) carry the same controls as the GS305EP's
-// form handling expects, so that is shared.
+// pages (10.1.5.30, firmware V1.6.0.4) carry the controls that it expects.
 //
 // That a missing hash makes the switch ignore the request was measured for
 // selecting a VLAN on 8021qMembe.cgi (2026-07-21). It is ASSUMED for the
 // writes: no reply to one was ever captured.
 func (f *HTTPFace) applyGS105PEWrite(path string, form map[string]string) {
 	if form["hash"] == gs105peVirtualCSRFHash {
-		f.applyStandardForm(path, form)
+		f.applyGS105PEForm(path, form)
 	}
 }
 

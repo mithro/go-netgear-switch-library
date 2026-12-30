@@ -592,6 +592,11 @@ var oneStateChanges = map[string]osChange{
 			osAddVlan(st)
 			st.Pvids[osPort] = osVlan
 		},
+		prepareHTTP: func(st *virtual.State) {
+			if st.ModelKey == "gs305ep" { // where the VLAN of a PVID stays
+				st.Pvids[osPort] = 1
+			}
+		},
 		steps: []osWrite{func(ctx context.Context, sw *netgearswitch.Switch, w netgearswitch.Write) error {
 			return sw.DeleteVlan(ctx, osVlan, w)
 		}},
@@ -942,7 +947,6 @@ const (
 var oneStateWriteDifferences = []osDifference{
 	{"", "nsdp", "create_vlan", "1", "Vlans[3777].Name", "", osNoName},
 	{"gs105pe", "http", "create_vlan", "1", "Vlans[3777].Name", "", osNoName},
-	{"gs305ep", "http", "create_vlan", "1", "Vlans[3777].Name", "", osNoName},
 	{"", "nsdp", "set_mgmt_ip", "1", "Mgmt.Mode", "dhcp", osOnlyIP},
 	{"", "snmp", "set_mgmt_ip", "1", "Mgmt.Mode", "dhcp", osOnlyIP},
 	{"", "snmp", "cycle_poe clear_poe_fault", "1", "Poe[1].Detect", "3", osOffAndOn},

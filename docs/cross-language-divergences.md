@@ -420,10 +420,13 @@ Go is right and Python main (`d4e885d`) wrong in each of these.
    operation of the GS305EP (`caveatsOnlyInGo` in
    `capabilities/matrix_parity_test.go`).
 
-   The same goes for `dashboard.cgi` and `portStatistics.cgi`, which Go reads as a
-   GS308EP sends them (`webui/parse_gs305ep.go`; WEB-1 in
-   [hardware-findings.md](hardware-findings.md)). Python's `parse_port_status` and
-   `parse_port_stats` have an invented table.
+   The same goes for `dashboard.cgi`, `portStatistics.cgi` and `vlan.cgi`, which Go
+   reads as a GS308EP sends them (`webui/parse_gs305ep.go`, `webui/vlan_gs305ep.go`;
+   WEB-1 in [hardware-findings.md](hardware-findings.md)). Python has invented tables,
+   and three invented pages for the VLANs and PVIDs. So Go reports the names of the
+   VLANs and gives a new one its name, which Python does not. Go refuses to take a
+   port out of the VLAN of its PVID, to delete that VLAN, to set the PVID of a VLAN
+   that the port is not in, and to create a VLAN that exists or without a name.
 7. **A port in the switch's host** is used for the web UI (`backend_http.go`
    httpHost), and IPv6 addresses get their brackets. Python's `_http_host` always
    adds `:49152` on the M4300-16X, giving `host:8161:49152`, and adds no brackets.
@@ -470,8 +473,8 @@ Go is right and Python main (`d4e885d`) wrong in each of these.
 
 Known gaps, in both languages. Each needs a capture from a real switch:
 
-- The GS305EP's VLAN membership page (`8021qMembe.cgi`); the fixture is synthetic.
-  Until it is captured, `GetVLANs` accepts a page there that names no VLAN.
+- The GS305EP's VLANs: a page of its own, any in another VLAN mode or with a voice
+  VLAN, and any answer to a change.
 - What the GS305EP and GS105PE answer a write with, except for the GS305EP's PoE.
   Only their login page is recognised.
 - The login pages of the M4300s, and what they, the other FASTPATH models, the

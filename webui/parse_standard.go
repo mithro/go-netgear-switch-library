@@ -9,15 +9,9 @@ package webui
 //
 // This file carries the shared low-level scanning helpers (source lines
 // 58-85), the two generic token scrapers (parse_login_rand/parse_csrf_hash,
-// lines 106-115) and the HTMLDialectStandard (gs305ep) dialect's own
-// portPVID.cgi/8021qCf.cgi/8021qMembe.cgi parsers (lines 135-201,
-// 1600-1698). For the gs305ep these pages are invented: see WEB-1 in
-// docs/hardware-findings.md. GS105PE reuses ParseVLANIDs,
-// ParseMembership, ParseSelectedVlan, ParseLoginRand and ParseCSRFHash
-// verbatim (its 8021qCf.cgi/8021qMembe.cgi/login.cgi pages share this exact
-// shape byte-for-byte with gs305ep -- see parse_gs105pe.go and dossier
-// D-HTTP-P §2.5) but has its own port-status/PVID/stats parsers (its
-// portID rows never close, unlike gs305ep's).
+// lines 106-115) and the gs105pe's 8021qCf.cgi/8021qMembe.cgi parsers (lines
+// 135-201, 1600-1698). The gs305ep's own pages are in parse_gs305ep.go,
+// poe_gs305ep.go and vlan_gs305ep.go.
 //
 // Two deliberate failure shapes, preserved from the source (see its module
 // docstring):
@@ -40,12 +34,6 @@ import (
 
 	"github.com/mithro/go-netgear-switch-library/model"
 )
-
-// rowRE mirrors Python parse._ROW_RE: a CLOSED `<tr class="portID">...</tr>`
-// row, the gs305ep CGI shape. Contrast gs110emxRowStartRE/gs105peRowStartRE
-// (parse_gs110emx.go/parse_gs105pe.go), whose real firmware never closes the
-// row.
-var rowRE = regexp.MustCompile(`(?is)<tr\s+class="portID">(.*?)</tr>`)
 
 // tdRE/tagRE mirror Python parse._TD_RE/_TAG_RE, used by cells to strip a
 // row down to its per-column plain text.
@@ -164,10 +152,10 @@ func ParseLoginRand(html string) (string, bool) {
 	return m[1], true
 }
 
-var csrfHashRE = regexp.MustCompile(`name=["']hash["'][^>]*value=["']([^"']*)["']`)
+var csrfHashRE = regexp.MustCompile(`(?:name|id)=["']hash["'][^>]*value=["']([^"']*)["']`)
 
-// ParseCSRFHash returns the CSRF token (the input named "hash") of a gs305ep or
-// gs105pe page. ok is false if the page has none.
+// ParseCSRFHash returns the CSRF token (the input with the name or id "hash")
+// of a gs305ep or gs105pe page. ok is false if the page has none.
 func ParseCSRFHash(html string) (string, bool) {
 	m := csrfHashRE.FindStringSubmatch(html)
 	if m == nil {
@@ -176,37 +164,9 @@ func ParseCSRFHash(html string) (string, bool) {
 	return m[1], true
 }
 
-// pvidPairRE mirrors Python parse.parse_pvids's finditer pattern: a
-// `sel="text"` cell (the port) immediately followed by a `sel="input"` cell
-// (the PVID), scanned across the WHOLE page rather than tied to individual
-// row boundaries (the row-existence check above is a page-sanity
-// precondition only).
-var pvidPairRE = regexp.MustCompile(`(?s)<td[^>]*sel="text"[^>]*>(\d+).*?</td>\s*<td[^>]*sel="input"[^>]*>(\d+)</td>`)
-
-// ParsePVIDs parses the gs305ep PVID page (portPVID.cgi).
-func ParsePVIDs(html string) ([]model.Pvid, error) {
-	if !rowRE.MatchString(html) {
-		return nil, errUnexpectedPage(`portPVID.cgi: expected <tr class="portID"> rows, found none`)
-	}
-	matches := pvidPairRE.FindAllStringSubmatch(html, -1)
-	if len(matches) == 0 {
-		return nil, errUnexpectedPage(`portPVID.cgi: expected <td sel="text"> and <td sel="input"> cells in portID rows, found none matching`)
-	}
-	out := make([]model.Pvid, 0, len(matches))
-	for _, m := range matches {
-		port, err1 := strconv.Atoi(m[1])
-		pvid, err2 := strconv.Atoi(m[2])
-		if err1 != nil || err2 != nil {
-			return nil, errUnexpectedPage("portPVID.cgi: could not parse port/PVID pair %q/%q", m[1], m[2])
-		}
-		out = append(out, model.Pvid{Port: port, Vlan: pvid})
-	}
-	return out, nil
-}
-
 var vlanckRE = regexp.MustCompile(`name="vlanck\d+"[^>]*value="(\d+)"`)
 
-// ParseVLANIDs returns the VLAN IDs on the gs305ep or gs105pe VLAN page
+// ParseVLANIDs returns the VLAN IDs on the gs105pe VLAN page
 // (8021qCf.cgi), in ascending order.
 func ParseVLANIDs(html string) ([]int, error) {
 	matches := vlanckRE.FindAllStringSubmatch(html, -1)
@@ -232,8 +192,8 @@ var (
 	selectedVlanSelectedLastRE = regexp.MustCompile(`<option[^>]*value="(\d+)"[^>]*selected`)
 )
 
-// ParseSelectedVlan returns the VLAN that a gs305ep or gs105pe membership page
-// (8021qMembe.cgi) is showing. ok is false if none is marked.
+// ParseSelectedVlan returns the VLAN that a gs105pe membership page (8021qMembe.cgi)
+// is showing. ok is false if none is marked.
 func ParseSelectedVlan(html string) (int, bool) {
 	if m := selectedVlanValueFirstRE.FindStringSubmatch(html); m != nil {
 		if v, err := strconv.Atoi(m[1]); err == nil {
