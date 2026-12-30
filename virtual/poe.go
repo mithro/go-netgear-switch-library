@@ -2,22 +2,25 @@ package virtual
 
 import (
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 
+	"github.com/mithro/go-netgear-switch-library/internal/poe"
 	"github.com/mithro/go-netgear-switch-library/snmp"
 )
 
 // PoeConfigSim is the configuration of one PoE port, in the words that the web
 // page of the switch carries. An empty text is a value the switch does not
-// report. Only the web page of the gs305ep changes it.
+// report. The web pages change all but the class and what the port can deliver, on
+// the gs728tpp only the priority, and SNMP the priority.
 type PoeConfigSim struct {
 	// HighPower says whether the port supports high power.
 	HighPower bool
 	// MaxPowerMw is the most that the port can deliver, in milliwatts.
 	MaxPowerMw int
-	// Priority is "Low", "Medium" or "High". Over SNMP a FASTPATH switch reports
-	// only "Low", the one whose number is known.
+	// Priority is "Low", "Medium", "High" or "Critical". Over SNMP the gs728tpp
+	// has only a guessed number for "Medium" and "High".
 	Priority string
 	// PowerMode is the power-up mode, such as "802.3at" or "Disable".
 	PowerMode string
@@ -79,9 +82,10 @@ func sameConfig(n int, config PoeConfigSim, classes map[int]int) map[int]PoeConf
 
 // fastpathPoEPriorityCode and goAheadPoEPriorityCode are the numbers that stand
 // for a priority: over SNMP on the switches with FASTPATH, and on the GS728TPP
-// both over SNMP and on the web. Only Low was seen on the first.
+// both over SNMP and on the web. Only Low was seen on the first; the others are from
+// Netgear's MIB.
 var (
-	fastpathPoEPriorityCode = map[string]int{"Low": 4}
+	fastpathPoEPriorityCode = map[string]int{"Critical": 1, "High": 2, "Medium": 3, "Low": 4}
 	goAheadPoEPriorityCode  = map[string]int{"High": 1, "Medium": 2, "Low": 3}
 )
 
@@ -91,6 +95,77 @@ func goAheadPoEPriority(priority string) string {
 		return strconv.Itoa(code)
 	}
 	return ""
+}
+
+// xePoEChoices are what poeInterfaceConfiguration.html accepts, by column. The
+// gsm7252ps has no Medium, over SNMP too, which is an assumption there.
+var xePoEChoices = []struct {
+	column, label string
+	choices       []string
+	word          func(*PoeConfigSim) *string
+}{
+	{"v_1_2_5", "Port Priority", []string{"Low", "Medium", "High", "Critical"}, func(c *PoeConfigSim) *string { return &c.Priority }},
+	{"v_1_2_6", "Power Mode", []string{"Disable", "Legacy", "Pre-802.3at", "802.3at"}, func(c *PoeConfigSim) *string { return &c.PowerMode }},
+	{"v_1_2_7", "Power Limit Type", []string{"None", "Dot3AF", "User"}, func(c *PoeConfigSim) *string { return &c.LimitType }},
+	{"v_1_2_9", "Detection Type", []string{"Legacy Only", "802.3af 4point Only", "802.3af 4point and Legacy"}, func(c *PoeConfigSim) *string { return &c.DetectionType }},
+}
+
+func (s *State) offersPoEPriority(priority string) bool {
+	return s.ModelKey != "gsm7252ps" || priority != "Medium"
+}
+
+// setXEPoEConfig stores the configuration that a row of
+// poeInterfaceConfiguration.html carries, or returns the refusal and stores
+// nothing. A column that is not sent stays as it is.
+func (s *State) setXEPoEConfig(port int, cell func(column string) (string, bool)) string {
+	c, ok := s.PoeConfig[port]
+	if !ok {
+		return ""
+	}
+	refusal := func(label, value string) string {
+		return fmt.Sprintf("Error! Failed to Set '%s' with '%s'", label, value)
+	}
+	for _, setting := range xePoEChoices {
+		value, sent := cell(setting.column)
+		if !sent {
+			continue
+		}
+		if !slices.Contains(setting.choices, value) || setting.column == "v_1_2_5" && !s.offersPoEPriority(value) {
+			return refusal(setting.label, value)
+		}
+		*setting.word(&c) = value
+	}
+	if value, sent := cell("v_1_2_8"); sent {
+		unit := "mW"
+		if s.ModelKey == "m4300-16x" {
+			unit = "W"
+		}
+		limit, err := poe.Milliwatts(value, unit)
+		if err != nil || limit == nil || *limit < 3000 || *limit > c.MaxPowerMw {
+			return refusal("Power Limit", value)
+		}
+		c.LimitMw = *limit
+	}
+	s.PoeConfig[port] = c
+	return ""
+}
+
+// setPoEPriorityCode stores the priority that a number stands for over SNMP, or on
+// the page of the gs728tpp, and reports whether the switch has it.
+func (s *State) setPoEPriorityCode(port, code int) bool {
+	codes := fastpathPoEPriorityCode
+	if s.ModelKey == "gs728tpp" {
+		codes = goAheadPoEPriorityCode
+	}
+	c, ok := s.PoeConfig[port]
+	for priority, number := range codes {
+		if ok && number == code && s.offersPoEPriority(priority) {
+			c.Priority = priority
+			s.PoeConfig[port] = c
+			return true
+		}
+	}
+	return false
 }
 
 // addPoEOIDs adds the PoE tables of RFC 3621 and the vendor power column.

@@ -1277,6 +1277,13 @@ func (s *State) ApplyWrite(oid string, value any) {
 		return
 	}
 
+	if port, ok := columnTail(snmp.PethPsePortPriority+".1", oid); ok {
+		if !s.setPoEPriorityCode(port, mustInt(oid, value)) {
+			panic(fmt.Errorf("virtual: PoE port %d has no priority %v: %w", port, value, errInconsistentValue))
+		}
+		return
+	}
+
 	// 4. dot1qPvid.<port>: no existence check -- creates the entry
 	// unconditionally.
 	if port, ok := columnTail(snmp.Dot1qPvid, oid); ok {
@@ -1592,6 +1599,10 @@ func (s *State) IsWritableOID(oid string) bool {
 		return true
 	}
 	if _, ok := isPoeAdminColumn(oid); ok {
+		return true
+	}
+	// read-write in the MIB of both families; never tried on a switch
+	if _, ok := columnTail(snmp.PethPsePortPriority+".1", oid); ok {
 		return true
 	}
 	if _, ok := columnTail(snmp.Dot1qPvid, oid); ok {
