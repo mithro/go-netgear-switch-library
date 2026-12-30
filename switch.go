@@ -870,7 +870,7 @@ func (s *Switch) GetSyslog(ctx context.Context, opts ...ReadOption) (model.Syslo
 // [ErrUnsupportedCapability]. The read takes about 5 s.
 func (s *Switch) GetEventLog(ctx context.Context, opts ...ReadOption) (model.EventLog, error) {
 	o := resolveReadOptions(opts)
-	if err := s.requireEventLogBackend(o.backend); err != nil {
+	if err := s.requireSNMP(o.backend, eventLogOnlySNMP); err != nil {
 		return model.EventLog{}, err
 	}
 	var out model.EventLog
@@ -890,7 +890,7 @@ func (s *Switch) GetEventLog(ctx context.Context, opts ...ReadOption) (model.Eve
 // [Switch.GetEventLog] is, and is much faster than [Switch.GetPorts].
 func (s *Switch) EventLogPortName(ctx context.Context, port int, opts ...ReadOption) (string, error) {
 	o := resolveReadOptions(opts)
-	if err := s.requireEventLogBackend(o.backend); err != nil {
+	if err := s.requireSNMP(o.backend, eventLogOnlySNMP); err != nil {
 		return "", err
 	}
 	var out string
@@ -911,9 +911,12 @@ func (s *Switch) EventLogPortName(ctx context.Context, port int, opts ...ReadOpt
 	return out, err
 }
 
-// requireEventLogBackend refuses a backend other than SNMP before its reader
-// is built, so a backend that would first need a credential never asks for it.
-func (s *Switch) requireEventLogBackend(requested *model.Backend) error {
+const eventLogOnlySNMP = "this backend cannot serve the event log (it is read over SNMP only)"
+
+// requireSNMP refuses a backend other than SNMP, with the given reason, before its
+// reader or writer is built, so a backend that would first need a credential never
+// asks for it.
+func (s *Switch) requireSNMP(requested *model.Backend, reason string) error {
 	if requested == nil {
 		requested = s.backend
 	}
@@ -922,8 +925,7 @@ func (s *Switch) requireEventLogBackend(requested *model.Backend) error {
 		return err
 	}
 	if chosen != model.BackendSNMP {
-		return s.cannotServe(chosen, requested, fmt.Errorf(
-			"this backend cannot serve the event log (it is read over SNMP only): %w", model.ErrUnsupportedCapability))
+		return s.cannotServe(chosen, requested, fmt.Errorf("%s: %w", reason, model.ErrUnsupportedCapability))
 	}
 	return nil
 }

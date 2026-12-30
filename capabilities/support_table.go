@@ -34,6 +34,7 @@
 //	get_services            -HCT       -HCT       -HCT       --T
 //	get_syslog              SHCT       SHCT       SHCT       SHT
 //	get_event_log           ?---       ?---       S---       S--
+//	get_snmp_access         S*---      S*---      S*---      S*--
 //	nsdp_device             ----       ----       ----       ---
 //	set_port_enabled        SHCT       SHCT       SHCT       SHT
 //	set_poe                 ----       SHCT       SHCT       SHT
@@ -51,6 +52,9 @@
 //	set_hostname            S-CT       S-CT       S-CT       S-T
 //	save_config             ----       ----       S---       S--
 //	set_service             --C*T*     --C*T*     --C*T*     ---
+//	add_snmp_community      S*---      S*---      S*---      S*--
+//	change_snmp_community   S*---      S*---      S*---      S*--
+//	remove_snmp_community   S*---      S*---      S*---      S*--
 //	set_syslog_enabled      S-CT       S-CT       S-CT       S-T
 //	add_syslog_collector    --CT       --CT       --CT       --T
 //	remove_syslog_collector SHCT       SHCT       S-CT       S-T
@@ -75,6 +79,7 @@
 //	get_services            --         --         -          -          --         --
 //	get_syslog              --         --         S          S          --         --
 //	get_event_log           --         --         ?          ?          --         --
+//	get_snmp_access         --         --         ?          ?          --         --
 //	nsdp_device             N-         N-         -          -          --         N-
 //	set_port_enabled        -H         --         S          S          SH         --
 //	set_poe                 --         -H*        -          -          SH         --
@@ -92,6 +97,9 @@
 //	set_hostname            NH         N-         S          S          SH         N-
 //	save_config             --         --         -          -          --         --
 //	set_service             --         --         -          -          --         --
+//	add_snmp_community      --         --         ?          ?          --         --
+//	change_snmp_community   --         --         ?          ?          --         --
+//	remove_snmp_community   --         --         ?          ?          --         --
 //	set_syslog_enabled      --         --         S          S          --         --
 //	add_syslog_collector    --         --         -          -          --         --
 //	remove_syslog_collector --         --         S          S          --         --

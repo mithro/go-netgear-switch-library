@@ -15,8 +15,8 @@
 // fixed commit. They differ on purpose in nine: "set_pvid" over the web UI of the
 // M4300s, GSM7252PS and S3300, and "set_mgmt_ip" over SNMP on every model that
 // has a vendor MIB except the M4300-24X. Python calls these supported, but the
-// write cannot work, or cannot be checked. "save_config" and "get_poe_budget" are
-// not in that Python version.
+// write cannot work, or cannot be checked. "save_config", "get_poe_budget" and
+// the four on SNMP access are not in that Python version.
 //
 // # Operations
 //

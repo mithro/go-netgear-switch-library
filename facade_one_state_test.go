@@ -654,6 +654,37 @@ var oneStateChanges = map[string]osChange{
 		}},
 		fields: []osField{osServiceField("http")},
 	},
+	"add_snmp_community": {
+		steps: []osWrite{func(ctx context.Context, sw *netgearswitch.Switch, w netgearswitch.Write) error {
+			_, err := sw.AddSNMPCommunity(ctx, netgearswitch.NewSNMPCommunityName("test-ro"),
+				netgearswitch.SNMPCommunitySettings{Access: netgearswitch.SNMPReadOnly, AllowFrom: "192.0.2.0/24"}, w)
+			return err
+		}},
+		direct: []func(*virtual.State){osCommunity},
+		fields: []osField{osCommunities},
+	},
+	"change_snmp_community": {
+		prepare: osCommunity,
+		steps: []osWrite{func(ctx context.Context, sw *netgearswitch.Switch, w netgearswitch.Write) error {
+			_, err := sw.ChangeSNMPCommunity(ctx, netgearswitch.SNMPCommunityRef{Position: 2},
+				netgearswitch.SNMPCommunitySettings{Access: netgearswitch.SNMPReadWrite, AllowFrom: "192.0.2.7"}, w)
+			return err
+		}},
+		direct: []func(*virtual.State){func(st *virtual.State) {
+			c := &st.SNMPCommunities[1]
+			c.Access, c.Address, c.Mask = 2, "192.0.2.7", "255.255.255.255"
+		}},
+		fields: []osField{osCommunities},
+	},
+	"remove_snmp_community": {
+		prepare: osCommunity,
+		steps: []osWrite{func(ctx context.Context, sw *netgearswitch.Switch, w netgearswitch.Write) error {
+			_, err := sw.RemoveSNMPCommunity(ctx, netgearswitch.SNMPCommunityRef{Position: 2}, w)
+			return err
+		}},
+		direct: []func(*virtual.State){func(st *virtual.State) { st.SNMPCommunities = st.SNMPCommunities[:1] }},
+		fields: []osField{osCommunities},
+	},
 	"set_syslog_enabled": {
 		prepare: func(st *virtual.State) { st.Syslog.AdminMode = 2 },
 		steps: []osWrite{func(ctx context.Context, sw *netgearswitch.Switch, w netgearswitch.Write) error {
@@ -688,6 +719,29 @@ func osMember(mode netgearswitch.VlanMode) osWrite {
 		return sw.SetVlanMembership(ctx, osVlan, osPort, mode, w)
 	}
 }
+
+// osCommunity adds a second community to the one that the tests use.
+func osCommunity(st *virtual.State) {
+	st.SNMPCommunities = append(st.SNMPCommunities[:1:1], virtual.SNMPCommunitySim{Index: 2, Name: "test-ro",
+		Address: "192.0.2.0", Mask: "255.255.255.0", Access: 1, Status: 1})
+}
+
+var osCommunities = osField{name: "SNMP communities",
+	state: func(st *virtual.State) string {
+		var out []string
+		for _, c := range st.SNMPCommunities {
+			out = append(out, fmt.Sprint(c.Index, len(c.Name), " ", c.Address, " ", c.Mask, " ", c.Access == 2, c.Status == 1))
+		}
+		return strings.Join(out, ";")
+	},
+	reads: map[string]osRead{"get_snmp_access": func(ctx context.Context, sw *netgearswitch.Switch) (*string, error) {
+		access, err := sw.GetSNMPAccess(ctx)
+		var out []string
+		for _, c := range access.Communities {
+			out = append(out, fmt.Sprint(c.Position, c.NameLength, " ", c.Address, " ", c.Mask, " ", c.Access == netgearswitch.SNMPReadWrite, c.Active()))
+		}
+		return model.Ptr(strings.Join(out, ";")), err
+	}}}
 
 func osServicesOn(st *virtual.State) {
 	for _, name := range []string{"http", "https", "ssh", "telnet"} { // no page is served unless all are there
@@ -839,6 +893,25 @@ var oneStateReadOnly = map[string]osChange{
 			}
 		}},
 		fields: []osField{osSensor("fan speed", "fan", "RPM"), osSensor("temperature", "temperature", "C"), osFanInventory},
+	},
+	"get_snmp_access": {
+		direct: []func(*virtual.State){func(st *virtual.State) {
+			st.SNMPv3Users = []virtual.SNMPv3UserSim{{Name: "test-new", AuthProtocol: 3, PrivProtocol: 4}}
+		}},
+		fields: []osField{{name: "SNMPv3 users",
+			state: func(st *virtual.State) string {
+				if len(st.SNMPv3Users) == 0 {
+					return "none"
+				}
+				return st.SNMPv3Users[0].Name
+			},
+			reads: map[string]osRead{"get_snmp_access": func(ctx context.Context, sw *netgearswitch.Switch) (*string, error) {
+				access, err := sw.GetSNMPAccess(ctx)
+				if len(access.Users) == 0 {
+					return model.Ptr("none"), err
+				}
+				return &access.Users[0].Name, err
+			}}}},
 	},
 	"get_event_log": {
 		direct: []func(*virtual.State){func(st *virtual.State) {

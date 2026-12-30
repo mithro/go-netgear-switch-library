@@ -6,7 +6,11 @@ package capabilities
 // TestGoMatrixMatchesPinnedPythonMatrix once the fixture contains it, and must
 // then be removed so that its rows are compared.
 var pendingInPython = map[string]string{
-	"save_config":    "#35",
-	"set_poe_config": "no pull request yet",
-	"set_service":    "none: Python deliberately has no service writes",
+	"get_snmp_access":       "none yet: Python has nothing for SNMP access",
+	"add_snmp_community":    "none yet: Python has nothing for SNMP access",
+	"change_snmp_community": "none yet: Python has nothing for SNMP access",
+	"remove_snmp_community": "none yet: Python has nothing for SNMP access",
+	"save_config":           "#35",
+	"set_poe_config":        "no pull request yet",
+	"set_service":           "none: Python deliberately has no service writes",
 }

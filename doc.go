@@ -148,6 +148,10 @@
 // last one that lets anybody in, as far as the switch says. The error wraps
 // [ErrLockOut], which also matches [ErrProtectedPort].
 //
+// [Switch.ChangeSNMPCommunity] and [Switch.RemoveSNMPCommunity] need Force, with the
+// same error, for the community that the Switch reads with and for the last read-write
+// one. The community that it writes with can only be removed.
+//
 // Writes change the running configuration. On a FASTPATH switch an unsaved change
 // is lost when the switch restarts. [Switch.SaveConfig] saves it, over SNMP, on
 // the GSM7252PS and S3300 only:
@@ -243,7 +247,8 @@
 // is tested against the Python library's at commit
 // 23af0e1119b277defd88f52578aaeba4429299f1. It differs in nine verdicts, where
 // this library refuses a write that cannot work or cannot be checked. This library
-// also has save_config, set_poe_config and set_service. In CI each library also runs
+// also has save_config, set_poe_config, set_service and the four
+// operations on SNMP access. In CI each library also runs
 // against the other's simulated switches. The known differences are listed in
 // docs/cross-language-divergences.md and in the tests.
 //
