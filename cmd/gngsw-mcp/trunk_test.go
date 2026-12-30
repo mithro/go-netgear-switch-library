@@ -1,40 +1,13 @@
 package main
 
 import (
-	"context"
 	"strings"
 	"testing"
-
-	netgearswitch "github.com/mithro/go-netgear-switch-library"
-	"github.com/mithro/go-netgear-switch-library/fastpath"
 )
 
-// cliWriter is the SSH writer, with only what this test calls.
-type cliWriter struct {
-	netgearswitch.BackendWriter
-	w *fastpath.Writer
-}
-
-func (c cliWriter) SetPVID(ctx context.Context, port, vlan int, force bool) error {
-	return c.w.SetPVID(ctx, port, vlan, force)
-}
-
-func (c cliWriter) SetVlanMembership(ctx context.Context, vlan, port int, mode netgearswitch.VlanMode, force bool) error {
-	return c.w.SetVLANMembership(ctx, vlan, port, mode, force)
-}
-
-// The tools have no port argument for SSH, so the fake's session is registered
-// as the SSH backend. No other test of this package writes over SSH.
 func TestWriteToolsRefuseATrunkPort(t *testing.T) {
 	vsw := startVirtualSwitch(t, "m4300-24x")
-	netgearswitch.RegisterWriteBackend(netgearswitch.BackendSSH, func(sw *netgearswitch.Switch) (netgearswitch.BackendWriter, error) {
-		session, err := vsw.CliSession()
-		if err != nil {
-			return nil, err
-		}
-		w, err := fastpath.NewWriter(session, sw.Model())
-		return cliWriter{w: w}, err
-	})
+	useCommandLineOf(t, vsw, "m4300-24x")
 	session := newTestSession(t, BuildServer(writeEnabledEnv(nil)))
 	for tool, args := range map[string]map[string]any{
 		"set_pvid":            {"port": 1, "vlan": 5},
