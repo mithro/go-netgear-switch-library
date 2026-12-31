@@ -87,14 +87,38 @@ What is wanted is listed there under "To record".
 
 ## Adding a model
 
+These steps were tried with made-up models. Some tests cannot pass before the Python library
+has the model too, see the last step.
+
 1. `model/registry.go`: key, name, ports and protocols. Leave `Verified` false until there is a
    capture. A `sysObjectID` goes into package `snmp` only if a switch gave it.
-2. The protocols that it has: `webui/endpoints.go` for the pages, `fastpath/spec.go` for the
+2. `model/registry_test.go`: the same in `wantModelsInOrder`, and the number of models, which
+   stands there in several tests.
+3. The protocols that it has: `webui/endpoints.go` for the pages, `fastpath/spec.go` for the
    commands. SNMP and NSDP need nothing for the standard parts.
-3. `virtual/seed.go`: the state that the fake starts with, from the capture. A model with
-   HTTPS also needs its versions of TLS in `virtual/httpsface.go`.
-4. [models.md](models.md): two marker lines with the key, as for the other models, and below
-   them what was measured and what is not known.
-5. `go generate ./capabilities ./virtual`, then read what changed in the tables. Each "no" and
+4. Look for the key of the most similar model in all of the code, and for beginnings such as
+   `"m4300"`: `git grep -n '"m4300' -- '*.go'`. Some places in the library and in the fake
+   choose by key. A model that is not named there gets the default without a word.
+5. `virtual/seed.go`: the state that the fake starts with, from the capture, and a line in
+   `BuildState`. A model with HTTPS also needs its versions of TLS in `virtual/httpsface.go`.
+   Without a seed `go generate ./virtual` stops and names each read that has no answer; with no
+   capture to seed from, put the model into `noSeedYet` in `facade_new_fake_test.go`, with the
+   reason.
+6. [models.md](models.md): a heading with the key and two marker lines, as for the other
+   models, and around them what to look out for, what was measured and what is not known. Add
+   it to the table under "Before you change something" too.
+7. `go generate ./capabilities ./virtual`, then read what changed in the tables. Each "no" and
    "?" needs a reason that is true for this model.
-6. The Python library, or an entry in `test/crosslang` that says that it does not have it.
+8. `go test ./...`. Tests with a list or a number of models fail and say what they miss, for
+   example `TestPresentedOnEveryModel`, and with a web UI or a command line
+   `TestHTTPSpecsKeysAreCanonical` and `TestCliModelSpec_FourInstances`. Add the model there. Do
+   not make a test skip it.
+9. **The Python library needs the model too, and first.** Three tests compare all models with
+   it: `TestGoMatrixMatchesPinnedPythonMatrix` in `capabilities`, and
+   `TestModelsTextMatchesPython` and `TestModelsJSONMatchesPython` in `cmd/internal/fmtx`. Once
+   Python has it, put that commit into `test/crosslang/PYTHON_COMMIT`, copy Python's
+   `parity/capabilities.json` over `capabilities/testdata/python_matrix.json`, and take the
+   expected text of the other two from Python's `ngsw models`. Then run `make python-reference`
+   and `make crosslang`. **There is no list yet for a model that only this library has:**
+   `pendingInPython` in `capabilities/pending_test.go` is for operations. Until somebody writes
+   one, such a model cannot be merged.
