@@ -375,7 +375,9 @@ known, so it is refused.
   another Enter could take it for an answer. On a serial console the question stays open,
   and the next Enter could answer it.
 - **Answers:** text that is no known refusal does not end the wait for the key, since it
-  may only say that the work began. It is passed on as a warning.
+  may only say that the work began. It is passed on as a warning. Text that looks like a
+  refusal ends the wait at the second look, and only if no key was being made and the keys
+  are as before: "%" may also begin a line about progress.
 - **NOT KNOWN:** whether a new key has to be saved with the configuration (the manuals
   speak of key files, and do not say), how long it takes, and whether the switch asks
   anything.

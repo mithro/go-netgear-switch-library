@@ -300,6 +300,7 @@ const refusalLooks = 2
 func (w *Writer) awaitHostKey(ctx context.Context, t model.SSHKeyType, said string, before hostKeyPage) (hostKeyPage, error) {
 	command, last := hostKeyCmd(t, true), before
 	deadline := w.clock().Add(hostKeyWait)
+	worked := false // whether a key was being made at any look: then nothing was refused
 	for look := 1; ; look++ {
 		page, err := w.reader.hostKeys(ctx)
 		if err != nil {
@@ -307,11 +308,12 @@ func (w *Writer) awaitHostKey(ctx context.Context, t model.SSHKeyType, said stri
 		}
 		last = page
 		busy, there := len(page.Generating) > 0, slices.Contains(page.Present, t)
+		worked = worked || busy
 		late := !w.clock().Before(deadline)
 		switch {
 		case there && !busy:
 			return page, nil
-		case !busy && look >= refusalLooks && rejectionRE.MatchString(said):
+		case !worked && look >= refusalLooks && rejectionRE.MatchString(said):
 			return page, refusedHostKey(command, said, page)
 		case late && busy:
 			return page, unknownHostKey(command, said, page, fmt.Errorf("the switch was still generating a key after %s", hostKeyWait))
@@ -409,7 +411,7 @@ func (w *Writer) awaitDeletion(ctx context.Context, t model.SSHKeyType, said str
 
 // refusedHostKey is the error of a command that the switch refused.
 func refusedHostKey(command, said string, last hostKeyPage) error {
-	return errAnswer(said, "%q: %s; %s", command, said, whatNow(last))
+	return errAnswer(said, "%q: %s; that looks like a refusal, but look at the keys before you send it again; %s", command, said, whatNow(last))
 }
 
 // unknownHostKey is the error of a command that was sent and whose effect was not seen.

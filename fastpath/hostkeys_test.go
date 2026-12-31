@@ -162,6 +162,10 @@ func TestGenerateHostKeyWaitsForIt(t *testing.T) {
 	if got, err := keyWriter(t, s, "m4300-24x").GenerateSSHHostKey(t.Context(), model.SSHKeyRSA, true); err != nil || !strings.Contains(strings.Join(got.Warnings, "\n"), s.said) {
 		t.Errorf("an answer that looks like a refusal: %+v, %v", got, err)
 	}
+	s = &keySwitch{pages: []string{off, busy, busy, busy, off, off, done}, said: "% Generating 1024 bit RSA keys"}
+	if _, err := keyWriter(t, s, "m4300-24x").GenerateSSHHostKey(t.Context(), model.SSHKeyRSA, true); err != nil {
+		t.Errorf("the same, and the key shows some time after the work: %v", err)
+	}
 	s = &keySwitch{pages: []string{off, off, busy, done}, said: "% Generating 1024 bit RSA keys"}
 	if _, err := keyWriter(t, s, "m4300-24x").GenerateSSHHostKey(t.Context(), model.SSHKeyRSA, true); err != nil {
 		t.Errorf("the same, and the work starts late: %v", err)
@@ -305,7 +309,7 @@ func TestHostKeyFailuresAfterTheCommand(t *testing.T) {
 		{"never starts", true, keySwitch{pages: []string{none}}, "names no host key of that type", false},
 		{"no line about the work", true, keySwitch{pages: []string{"Administrative Mode: ... Disabled\nKeys Present: ... None"}}, "names no host key of that type", true},
 		{"no word for the keys", true, keySwitch{pages: []string{none, blank}}, "names no host key of that type", true},
-		{"refused", true, keySwitch{pages: []string{none}, said: "% No."}, `% No.; SSH is off`, false},
+		{"refused", true, keySwitch{pages: []string{none}, said: "% No."}, `% No.; that looks like a refusal, but look at the keys before you send it again; SSH is off`, false},
 		{"looks like a refusal while it works", true, keySwitch{pages: []string{none, busy}, said: "% Generating 1024 bit RSA keys"}, "still generating a key after 2m0s", true},
 		{"the state changes before a read fails", true, keySwitch{pages: []string{none, busy}, brokenAfter: 1, broken: gone}, "it was generating: rsa", true},
 		{"SSH turns on", true, keySwitch{pages: []string{none, sshPage("Enabled", "None", "RSA")}}, "SSH reads as on; ", true},
@@ -313,8 +317,10 @@ func TestHostKeyFailuresAfterTheCommand(t *testing.T) {
 		{"answers and dies", true, keySwitch{pages: []string{none}, said: "Sure?", broken: gone}, `answered with "Sure?"`, true},
 		{"delete: session dies", false, keySwitch{pages: []string{rsa}, failed: gone}, "gone", true},
 		{"delete: read fails", false, keySwitch{pages: []string{rsa}, broken: gone}, "gone", true},
-		{"delete: refused", false, keySwitch{pages: []string{rsa}, said: "% No."}, "% No.; SSH is off", false},
+		{"delete: refused", false, keySwitch{pages: []string{rsa}, said: "% No."}, "% No.; that looks like a refusal", false},
 		{"delete: answers without effect", false, keySwitch{pages: []string{rsa}, said: "No."}, "still names a host key", true},
+		{"delete: looks refused, and no word after it", false, keySwitch{pages: []string{rsa, blank}, said: "% Invalid input"}, "may mean that it has no key now", true},
+		{"delete: the state changes before a read fails", false, keySwitch{pages: []string{rsa, sshPage("Disabled", "Both", "None")}, brokenAfter: 1, broken: gone}, "last read: rsa, dsa", true},
 		{"delete: no effect", false, keySwitch{pages: []string{rsa}}, "still names a host key", false},
 		{"delete: no word after it", false, keySwitch{pages: []string{rsa, blank}}, "make one with " + makeRSAKey + ", which needs --force", true},
 	} {
