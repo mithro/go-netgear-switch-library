@@ -36,13 +36,13 @@ func sortedCopy(s []string) []string {
 	return out
 }
 
-func TestBuildServer_WritesDisabled_Registers23Tools(t *testing.T) {
+func TestBuildServer_WritesDisabled_Registers24Tools(t *testing.T) {
 	srv := BuildServer(mapEnv(nil))
 	got := sortedCopy(toolNames(t, srv))
 
 	want := sortedCopy(slices.Concat([]string{"list_switches", "get_support", "identify"}, readToolNames, presentedToolNames))
-	if len(got) != 23 {
-		t.Fatalf("len(tools) = %d, want 23: %v", len(got), got)
+	if len(got) != 24 {
+		t.Fatalf("len(tools) = %d, want 24: %v", len(got), got)
 	}
 	if !slices.Equal(got, want) {
 		t.Fatalf("tool names = %v, want %v", got, want)
@@ -54,15 +54,15 @@ func TestBuildServer_WritesDisabled_Registers23Tools(t *testing.T) {
 	}
 }
 
-func TestBuildServer_WritesEnabled_Registers46Tools(t *testing.T) {
+func TestBuildServer_WritesEnabled_Registers49Tools(t *testing.T) {
 	for _, truthy := range []string{"1", "true", "yes", "on", "TRUE", "Yes", " on "} {
 		t.Run(truthy, func(t *testing.T) {
 			srv := BuildServer(mapEnv(map[string]string{writeEnvVar: truthy}))
 			got := sortedCopy(toolNames(t, srv))
 
 			want := sortedCopy(slices.Concat([]string{"list_switches", "get_support", "identify"}, readToolNames, presentedToolNames, writeToolNames))
-			if len(got) != 46 {
-				t.Fatalf("len(tools) = %d, want 46: %v", len(got), got)
+			if len(got) != 49 {
+				t.Fatalf("len(tools) = %d, want 49: %v", len(got), got)
 			}
 			if !slices.Equal(got, want) {
 				t.Fatalf("tool names = %v, want %v", got, want)
@@ -90,8 +90,8 @@ func TestBuildServer_NilEnvDefaultsToRealEnvironment(t *testing.T) {
 	t.Setenv(writeEnvVar, "")
 	srv := BuildServer(nil)
 	got := toolNames(t, srv)
-	if len(got) != 23 {
-		t.Fatalf("len(tools) with nil env = %d, want 23 (write gate closed): %v", len(got), got)
+	if len(got) != 24 {
+		t.Fatalf("len(tools) with nil env = %d, want 24 (write gate closed): %v", len(got), got)
 	}
 }
 
