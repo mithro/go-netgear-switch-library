@@ -793,12 +793,16 @@ already reported a failure; the message says whether a save was requested.`,
 		if err := capabilities.RequireSupported(sw.Model(), backend, "save_config"); err != nil {
 			return cc.libraryError(err) // before the question; the M4300s refuse it over SNMP, their default
 		}
+		warning := "WARNING: this saves everything that is running, including unsaved changes made by others."
+		if wf.yes {
+			warning = "" // it is always the same, and a job that saves every night would send it by mail each time
+		}
 		approved, code, err := safety.Approve(cc.streams(), safety.WriteRequest{
 			DryRun:      wf.dryRun,
 			AssumeYes:   wf.yes,
 			Host:        sw.Host(),
 			Description: "save the running configuration to non-volatile memory",
-			Warning:     "WARNING: this saves everything that is running, including unsaved changes made by others.",
+			Warning:     warning,
 		})
 		if err != nil {
 			return cc.libraryError(err)

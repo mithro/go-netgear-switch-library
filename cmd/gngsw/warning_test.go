@@ -39,6 +39,12 @@ func TestWarningsAreThereOnceWithAndWithoutAQuestion(t *testing.T) {
 				open = nil // that one knows no HTTPS
 			}
 			_, out, errOut := runCLI(append(argv, strings.Fields(tc.line+flags+" --force")...), "n\n", open)
+			if strings.Contains(tc.line, "save-config") && strings.Contains(flags, "--yes") {
+				if strings.Contains(errOut, "WARNING") {
+					t.Errorf("%s%s: %q, but it is always true and nobody is asked", tc.line, flags, errOut)
+				}
+				continue
+			}
 			if strings.Count(errOut, tc.want) != 1 || !strings.Contains(errOut, "WARNING: ") || strings.Contains(out, "WARNING") {
 				t.Errorf("%s%s: stdout %q, stderr %q; want %q there once", tc.line, flags, out, errOut, tc.want)
 			}
