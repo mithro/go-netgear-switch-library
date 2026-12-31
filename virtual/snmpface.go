@@ -194,6 +194,9 @@ func (f *SnmpFace) handle(req *gosnmp.SnmpPacket, from netip.Addr) *gosnmp.SnmpP
 		f.view.state.lockForSNMPRead()
 	}
 	defer f.view.UnlockState()
+	if f.view.state.down() {
+		return nil
+	}
 
 	f.ensureCommunities()
 	read, write := f.view.state.communityAllows(req.Community, from)
