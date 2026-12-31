@@ -69,13 +69,22 @@ says which parts, and what to record.
 - **The S3300's port** is for NETGEAR's own support and needs a special adapter, going by an
   excerpt of its hardware guide.
 - **One user at a time.** The port is locked while it is used, and one that another program has
-  locked is refused. If somebody is logged in, that is an error, unless you give
+  locked is refused. No lock file `/var/lock/LCK..NAME` is left: a program that looks only for
+  that finds the port taken when it opens it, or, as root, not at all. If somebody is logged in, that is an error, unless you give
   `--console-use-open-session`. In a configuration mode it always is.
 - **Before the login** the program listens, and types nothing while something is printed. It
   deletes a line that somebody left half typed. The password goes only to the password prompt.
+- **Not while the switch starts.** A silent moment of a start cannot be told from a console
+  that waits. The keys can then stop the automatic boot or choose from a boot menu.
 - **At the end it logs out,** answers "no" if the switch asks whether to save, and warns if the
-  logout did not work. If the program is killed, the console stays logged in, for 5 minutes by
+  logout did not work, or if nothing was typed because a restart had been confirmed. If the program is killed, the console stays logged in, for 5 minutes by
   the manual's default.
+
+- **After a change, look again.** NETGEAR's help for the logout says "Any unsaved changes are
+  lost". It may mean only what a restart loses anyway, but nobody has tried it. So `gngsw`
+  warns after each change over the console, and the MCP server has it in `warnings`: read the
+  setting back with another command, then use `save-config` if it is to stay. In Go,
+  `Switch.LogoutWarning` has the text, and `SaveConfig` before `Close` saves in the same session.
 
 A console on another machine:
 
@@ -87,6 +96,22 @@ A console on another machine:
 | only SSH to that machine, without ser2net | run `gngsw` there; or `socat` makes a local terminal of it: `socat pty,raw,echo=0,link=$HOME/console exec:"ssh HOST socat - /dev/ttyUSB0,raw,echo=0,b115200"`. This was not tried. The lock is then on the local one only |
 
 The speed of a console server's port is set there, and `--console-baud` is refused.
+
+For ser2net 4, in `ser2net.yaml`, for this machine alone and the tunnel above:
+
+```yaml
+connection: &switch1
+    accepter: tcp,127.0.0.1,2001
+    connector: serialdev,/dev/ttyUSB0,115200n81,local
+    options:
+      kickolduser: false
+      max-connections: 1
+```
+
+ser2net 4.6.4 took this, with a simulated switch on a pseudo-terminal in place of `/dev/ttyUSB0`.
+Leave `kickolduser` off: with it a second user cuts off the first, whose session stays logged
+in for the second. The file that Debian installs turns it on for its examples. Leave
+`max-connections` at 1, or two people type into one session. Both are ser2net's own defaults.
 
 ## How to read this page
 

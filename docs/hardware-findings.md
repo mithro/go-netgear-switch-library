@@ -1191,11 +1191,14 @@ once.
 - **ASSUMED:** that the console asks `User:` and `Password:` and has the prompts of telnet;
   that the login works as there on the GSM7252PS and S3300, and Ctrl-U and `logout` too; that lines end with
   CR alone; that log messages can come in between; what `logout` asks, if anything, about
-  unsaved changes; and that after it the console asks `User:` again. What a console server says when its
-  port is in use, "Port already in use", is assumed of ser2net.
+  unsaved changes; and that after it the console asks `User:` again.
+- **MEASURED of ser2net 4.6.4** (Debian, 2026-12-31), with a simulated switch: reads and a change
+  work through it, and a second client gets "Port already in use" and CR LF.
 - **NOT KNOWN:** whether "Any unsaved changes are lost" means what is running, or only what a
   restart loses anyway. The library's `logout` comes after every use, so a change that is not
-  saved may depend on it.
+  saved may depend on it. `gngsw` and the MCP server warn of it after each change. They do not log
+  in again to look: that would type into a shared console a second time, for some seconds, and
+  end with another logout.
 - **To record,** with `gngsw --backend console --console DEVICE record DIR`: the login and the logout. By
   hand, on a spare switch: what `logout` prints after an unsaved change, and whether the
   change is still running afterwards; a wrong password; Ctrl-U in half a line; Enter at
