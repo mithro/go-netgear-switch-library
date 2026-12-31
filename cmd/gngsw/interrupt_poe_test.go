@@ -223,7 +223,7 @@ func TestInterruptedSaveConfig(t *testing.T) {
 		stdout, stderr string
 	}{
 		{true, "CONFIRMED", "interrupted once the save had ended"},
-		{false, "", "the save request WAS sent"},
+		{false, "", "the switch accepted the change, but it could not be read back: the status of the save"},
 	} {
 		vsw := startVirtualSwitch(t, "gsm7228ps")
 		vsw.State.LockState()

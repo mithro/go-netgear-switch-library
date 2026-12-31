@@ -325,10 +325,11 @@ func (s *Switch) runCLI(ctx context.Context, backend model.Backend, write bool, 
 	return err
 }
 
-// saysWhatIsSet reports whether a failed write read the setting back itself.
+// saysWhatIsSet reports whether the error of a write says itself what became of it: it read
+// the setting back, or the switch accepted the change and only reading it back failed.
 func saysWhatIsSet(err error) bool {
 	var stopped *fastpath.StoppedPartWayError
-	return errors.As(err, &stopped)
+	return errors.As(err, &stopped) || errors.Is(err, model.ErrNotReadBack)
 }
 
 // cancelledWrite is the error of a write that was cancelled once under way.

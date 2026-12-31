@@ -97,7 +97,7 @@ func TestPoEWritesNeedAKnownAdminState(t *testing.T) {
 				if from == 1 && (sess.posts != 0 || strings.Contains(err.Error(), "as before this call")) {
 					t.Errorf("%s, %q at once: %d writes were sent; err = %v", name, value, sess.posts, err)
 				}
-				if from == 2 && !strings.Contains(err.Error(), "could not be verified") {
+				if from == 2 && !strings.Contains(err.Error(), "could not be read back") {
 					t.Errorf("%s, %q later: err = %v, want it to be unverified", name, value, err)
 				}
 			}
@@ -123,7 +123,7 @@ func TestGoAheadMembershipReadBackMustListThePort(t *testing.T) {
 	sess := &changedPage{Session: webui.NewHTTPClient(addr, "password", webui.HTTPSpecs["gs728tpp"]), from: 2,
 		old: "<interfaceName>g4</interfaceName>", new: "<interfaceName>x4</interfaceName>"}
 	err := mustNewWriter(t, sess, "gs728tpp").SetVlanMembership(context.Background(), 90, 4, model.VlanExcluded, false)
-	if err == nil || !strings.Contains(err.Error(), "could not be verified") {
+	if err == nil || !strings.Contains(err.Error(), "could not be read back") {
 		t.Errorf("err = %v, want the change to be unverified", err)
 	}
 }

@@ -68,7 +68,8 @@
 //
 // Every write reads the switch back afterwards. If the new state is not there,
 // it returns a [*model.WriteVerificationError] holding the state before and
-// after. Changes to a port listed in [WithProtectedPorts] are refused with
+// after. If the switch accepted the write and reading back failed, the error wraps
+// [model.ErrNotReadBack]. Changes to a port listed in [WithProtectedPorts] are refused with
 // [model.ErrProtectedPort] unless force is true. [Writer.SetMgmtIP] and
 // [Writer.DeleteVlan] always need force.
 //

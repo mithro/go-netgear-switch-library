@@ -280,8 +280,8 @@ func (w *Writer) SaveConfig(ctx context.Context, timeouts SaveConfigTimeouts, _ 
 
 	watch := saveWatch{modelKey: w.model.Key, oids: oids, before: before, timeouts: timeouts, started: w.clock()}
 	unknown := func(err error) error {
-		return fmt.Errorf("save_config on model %q: the save request WAS sent but its status could not be followed (%s). "+
-			"Whether the configuration was saved is unknown: %w", w.model.Key, oids.Status, err)
+		return model.NotReadBack(fmt.Sprintf("save_config on model %q", w.model.Key),
+			fmt.Errorf("the status of the save could not be followed (%s), so whether the configuration was saved is NOT KNOWN: %w", oids.Status, err))
 	}
 	for {
 		now := w.clock()

@@ -186,7 +186,7 @@ func TestS3300VlanWritesAreReadBack(t *testing.T) {
 		{name: "another name", old: `VALUE="t-fpgas"`, new: `VALUE="renamed"`, want: "this was applied, but something else changed too, and the VLAN table did not read back as expected: VLAN 121 (before"},
 		{name: "another type", old: `v_2_1_3 VALUE="Auto-Video"`, new: `v_2_1_3 VALUE="Static"`, want: "VLAN 4089"},
 		{name: "the reset", old: `NAME=v_1_1_1 VALUE="Disable"`, new: `NAME=v_1_1_1 VALUE="Enable"`, want: "expected: Reset Configuration (before"},
-		{name: "not the page", old: `ACTION="/vlanConfiguration.html/a1"`, want: "the switch accepted the change, but it could not be verified", is: model.ErrHTTPUnexpectedPage},
+		{name: "not the page", old: `ACTION="/vlanConfiguration.html/a1"`, want: "the switch accepted the change, but it could not be read back", is: model.ErrHTTPUnexpectedPage},
 		{name: "too late", fail: context.DeadlineExceeded, want: "it is not known whether the request was applied", is: context.DeadlineExceeded},
 	} {
 		for op, write := range s3300VlanWrites {

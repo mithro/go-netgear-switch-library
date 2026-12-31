@@ -92,7 +92,7 @@ func (o onSwitch[P]) awaitMade(ctx context.Context, said string, before P) (P, e
 	for look := 1; ; look++ {
 		page, err := o.read(ctx)
 		if err != nil {
-			return page, o.unknown(said, last, err)
+			return page, o.unread(said, last, err)
 		}
 		last = page
 		there, making := o.there(page), o.making(page)
@@ -131,7 +131,7 @@ func (o onSwitch[P]) awaitDeleted(ctx context.Context, said string, before P) (P
 	for look := 1; ; look++ {
 		page, err := o.read(ctx)
 		if err != nil {
-			return page, o.unknown(said, last, err)
+			return page, o.unread(said, last, err)
 		}
 		last = page
 		there := o.there(page)
@@ -169,6 +169,15 @@ func (o onSwitch[P]) unknown(said string, last P, err error) error {
 		answer = fmt.Sprintf(" and answered with %q", said)
 	}
 	return fmt.Errorf("%q was sent%s, but the outcome is NOT KNOWN; do not send it again: %w; %s", o.command, answer, err, o.whatNow(last))
+}
+
+// unread is unknown if the state cannot be read. A switch that said nothing to the command
+// accepted it.
+func (o onSwitch[P]) unread(said string, last P, err error) error {
+	if said != "" {
+		return o.unknown(said, last, err)
+	}
+	return errNotReadBack(fmt.Sprintf("%q", o.command), fmt.Errorf("what the switch has now is NOT KNOWN; do not send it again: %w; %s", err, o.whatNow(last)))
 }
 
 const saveWarning = "whether the change outlasts a restart without saving the configuration is not known: the manuals do not say"

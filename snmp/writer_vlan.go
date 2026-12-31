@@ -8,6 +8,7 @@ package snmp
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"sort"
@@ -206,7 +207,7 @@ func (w *Writer) SetVlanMembership(ctx context.Context, vlanID, port int, mode m
 			return err
 		}
 		if err := w.client.Set(ctx, untaggedVb); err != nil {
-			return err
+			return afterSteps(fmt.Sprintf("VLAN %d of port %d", vlanID, port), []string{"the list of its members"}, err)
 		}
 	} else {
 		// One atomic PDU everywhere else -- the device applies both or
@@ -217,13 +218,13 @@ func (w *Writer) SetVlanMembership(ctx context.Context, vlanID, port int, mode m
 	}
 	after, err := w.vlan(ctx, vlanID)
 	if err != nil {
-		return err
+		return model.NotReadBack(fmt.Sprintf("VLAN %d of port %d", vlanID, port), err)
 	}
 	// Compare on the same footing GetVLANs reports -- physical ports only
 	// (see the physical method's doc comment).
 	keep, err := w.physical(ctx)
 	if err != nil {
-		return err
+		return model.NotReadBack(fmt.Sprintf("VLAN %d of port %d", vlanID, port), err)
 	}
 	wantEgress := filterPhysical(DecodePortBitmap(newEgress), keep)
 	wantUntagged := filterPhysical(DecodePortBitmap(newUntagged), keep)
@@ -257,6 +258,40 @@ func (w *Writer) SetVlanMembership(ctx context.Context, vlanID, port int, mode m
 	return nil
 }
 
+// afterSteps is the error err of one request of a change to what, before which the switch
+// accepted those for done.
+func afterSteps(what string, done []string, err error) error {
+	if len(done) == 0 {
+		return err
+	}
+	return fmt.Errorf("%s: the switch accepted %s, but the change stopped after that, so it may be made in part: %w", what, strings.Join(done, " and "), err)
+}
+
+// lookForVlan follows the request to create or delete a VLAN that failed with sent. Unless
+// the switch refused it, it may have been carried out, so the VLANs are read once. It
+// returns nil if done says that the change is there, and else sent and what was read. before is
+// what was read before the request, or nil. Only the VLAN and its name are looked at, not its
+// members.
+func (w *Writer) lookForVlan(ctx context.Context, vlanID int, before *model.VLANInfo, sent error, done func(now *model.VLANInfo) bool) error {
+	if errors.Is(sent, errRefused) {
+		return sent
+	}
+	now, err := w.vlan(ctx, vlanID)
+	switch {
+	case err != nil:
+		return fmt.Errorf("%w; whether VLAN %d is there now could not be read either: %w", sent, vlanID, err)
+	case done(now):
+		return nil
+	case now == nil:
+		return fmt.Errorf("%w; when read after that, VLAN %d was not there", sent, vlanID)
+	}
+	asBefore := ""
+	if before != nil && derefOrEmpty(before.Name) == derefOrEmpty(now.Name) {
+		asBefore = " as before,"
+	}
+	return fmt.Errorf("%w; when read after that, VLAN %d was there,%s with the name %q", sent, vlanID, asBefore, derefOrEmpty(now.Name))
+}
+
 // NoVLANCreateMsg is the reason [Writer.CreateVlan] gives for refusing on a
 // model whose agent cannot create a VLAN.
 const NoVLANCreateMsg = "this model's SNMP agent cannot create a VLAN: every RowStatus mechanism " +
@@ -284,7 +319,10 @@ func requireSNMPVLANCreation(m *model.SwitchModel) error {
 //
 // On gs728tpp it returns an error wrapping [model.ErrUnsupportedCapability] and
 // writes nothing; create the VLAN over HTTP there. It does not check whether
-// the VLAN already exists: the create request is sent anyway.
+// the VLAN already exists: the create request is sent anyway. If no answer comes, the
+// VLANs are read once: it is no error if the VLAN has the name now and did not before, and
+// else the error says what was read. Its members are not compared. [Writer.DeleteVlan] reads
+// them once too.
 func (w *Writer) CreateVlan(ctx context.Context, vlanID int, name string) error {
 	if err := requireSNMPVLANCreation(w.model); err != nil {
 		return err
@@ -305,11 +343,13 @@ func (w *Writer) CreateVlan(ctx context.Context, vlanID int, name string) error 
 		return err
 	}
 	if err := w.client.SetMany(ctx, []SetVarbind{rowStatusVb, nameVb}); err != nil {
-		return err
+		return w.lookForVlan(ctx, vlanID, before, err, func(now *model.VLANInfo) bool {
+			return (before == nil || derefOrEmpty(before.Name) != name) && now != nil && derefOrEmpty(now.Name) == name
+		})
 	}
 	after, err := w.vlan(ctx, vlanID)
 	if err != nil {
-		return err
+		return model.NotReadBack(fmt.Sprintf("VLAN %d", vlanID), err)
 	}
 	if after == nil || derefOrEmpty(after.Name) != name {
 		return &model.WriteVerificationError{
@@ -357,11 +397,11 @@ func (w *Writer) DeleteVlan(ctx context.Context, vlanID int, force bool) error {
 		return err
 	}
 	if err := w.client.Set(ctx, vb); err != nil {
-		return err
+		return w.lookForVlan(ctx, vlanID, before, err, func(now *model.VLANInfo) bool { return now == nil })
 	}
 	after, err := w.vlan(ctx, vlanID)
 	if err != nil {
-		return err
+		return model.NotReadBack(fmt.Sprintf("VLAN %d", vlanID), err)
 	}
 	if after != nil {
 		return &model.WriteVerificationError{
@@ -446,7 +486,7 @@ func (w *Writer) SetMgmtIP(ctx context.Context, address, netmask, gateway string
 	}
 	after, err := w.reader.GetMgmtIP(ctx)
 	if err != nil {
-		return err
+		return model.NotReadBack("the management address", err)
 	}
 	fields := [3]struct {
 		name string

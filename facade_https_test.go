@@ -280,6 +280,7 @@ func TestInventoryHTTPS(t *testing.T) {
 
 // A recording goes over HTTPS too, and leaves the session out, whatever its cookie is called.
 func TestRecordOverHTTPS(t *testing.T) {
+	t.Parallel()
 	for _, key := range onRequest {
 		vsw := startVirtualSwitch(t, key)
 		turn(vsw, "http", false)

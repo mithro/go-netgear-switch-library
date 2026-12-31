@@ -91,7 +91,7 @@ func TestSessionLostAtEachRequest(t *testing.T) {
 				if proxy.posts > 1 {
 					t.Errorf("%d changes were sent, want at most one", proxy.posts)
 				}
-				sent := err != nil && (strings.Contains(err.Error(), "was sent") || strings.Contains(err.Error(), "could not be verified"))
+				sent := err != nil && (strings.Contains(err.Error(), "was sent") || strings.Contains(err.Error(), "could not be read back"))
 				if sent != (proxy.posts == 1) {
 					t.Errorf("err = %v after %d changes", err, proxy.posts)
 				}

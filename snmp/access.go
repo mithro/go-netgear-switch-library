@@ -427,10 +427,10 @@ func (w *Writer) communityStep(ctx context.Context, what string, c communityChan
 	sent := w.client.SetMany(ctx, vbs)
 	list, err := w.communitiesAgain(ctx, c.before != nil && ownCommunity(*c.before))
 	if err != nil {
-		if sent != nil {
-			err = fmt.Errorf("%w; the request itself: %w", err, sent)
+		if sent == nil {
+			return nil, model.NotReadBack(what, fmt.Errorf("what the switch has now is NOT KNOWN. %s: %w", c.maybeLeft(), err))
 		}
-		return nil, fmt.Errorf("%s: the list of communities cannot be read back, so the outcome is NOT KNOWN. %s: %w", what, c.maybeLeft(), err)
+		return nil, fmt.Errorf("%s: the list of communities cannot be read back, so the outcome is NOT KNOWN. %s: %w; the request itself: %w", what, c.maybeLeft(), err, sent)
 	}
 	now := access.Find(list, c.name)
 	if done(now) {

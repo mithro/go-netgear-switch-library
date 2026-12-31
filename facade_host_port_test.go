@@ -21,6 +21,7 @@ const unusedPort = "1"
 // A port in the host is that of SNMP or of the web UI, whichever a call goes over. The other
 // backends leave it out, and take the address with or without it.
 func TestPortInTheHost(t *testing.T) {
+	t.Parallel()
 	addresses := []string{"127.0.0.1"}
 	if l, err := net.Listen("tcp", "[::1]:0"); err == nil {
 		_ = l.Close()

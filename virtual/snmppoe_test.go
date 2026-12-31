@@ -180,7 +180,7 @@ func TestSNMPPoEConfigHalfDone(t *testing.T) {
 		"the second is lost":          {lost(2, false), 0, 2, []string{"did not show the change within 5s", half, "It had " + had}, false},
 		"the second does nothing":     {silent(2), 0, 2, []string{"a request was accepted, but", half}, true},
 		"the switch comes back":       {nil, 5, 2, nil, false},
-		"the switch never comes back": {nil, -1, 1, []string{"the switch accepted a request", "NOT KNOWN", "The port had " + had}, false},
+		"the switch never comes back": {nil, -1, 1, []string{"the switch accepted the change", "NOT KNOWN", "The port had " + had}, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newPoEFake(t, "gsm7252ps")

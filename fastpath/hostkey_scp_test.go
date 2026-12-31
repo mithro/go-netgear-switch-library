@@ -29,14 +29,17 @@ type copySwitch struct {
 	lost     bool  // the connection ends after the copy
 	renewed  int
 
-	breakAt  int    // the connection breaks at this command, counted from 1; 0 is never
-	breakOn  string // count only this one
-	breakAs  error  // what the commands then give, or nil for ErrCliTransport
-	done     bool   // but the switch had carried that out
-	final    bool   // and no new session comes
-	broken   bool
-	n        int
-	wordless bool // the page has neither sessions nor words for the keys
+	breakAt int    // the connection breaks at this command, counted from 1; 0 is never
+	breakOn string // count only this one
+	breakAs error  // what the commands then give, or nil for ErrCliTransport
+	done    bool   // but the switch had carried that out
+	final   bool   // and no new session comes
+	broken  bool
+	n       int
+	// refuseOff is the answer to the command that turns SSH off, after which the connection
+	// breaks for good.
+	refuseOff string
+	wordless  bool // the page has neither sessions nor words for the keys
 }
 
 // breaks says whether the connection is broken, for a command that carry carries out.
@@ -77,6 +80,10 @@ func (s *copySwitch) Run(ctx context.Context, command string) (string, error) {
 		return "Telnet Server Admin Mode.... Enable\nAllow New Telnet Sessions.... Yes", nil
 	case "show port all":
 		return s.ports, nil
+	}
+	if command == "no ip ssh server enable" && s.refuseOff != "" {
+		s.breakAt, s.final = s.n+1, true
+		return s.refuseOff, nil
 	}
 	s.switchSSH(command)
 	return "", nil
@@ -281,7 +288,7 @@ func TestUploadHostKeyWhereverTheConnectionBreaks(t *testing.T) {
 					if nothing := errors.Is(err, ErrNothingChanged); nothing != strings.Contains(err.Error(), ErrNothingChanged.Error()) || nothing && (!s.ssh || slices.Contains(s.sent(), keyCopy) && !errors.Is(copied, ErrNotSent)) {
 						t.Error(what)
 					}
-					if !final && strings.Contains(err.Error(), "could not be read afterwards") {
+					if !final && errors.Is(err, model.ErrNotReadBack) || strings.Contains(err.Error(), "so whether ssh is") && strings.Contains(err.Error(), "as it was before") {
 						t.Error(what)
 					}
 					if !s.ssh && (!final && !unknown || !strings.Contains(err.Error(), turnSSHOn) || !strings.Contains(err.Error(), "a restart brings back the saved state")) {
@@ -352,5 +359,31 @@ func TestEndOfAnUploadInAHurry(t *testing.T) {
 	case <-ending.Done():
 	case <-time.After(5 * time.Second):
 		t.Error("it goes on")
+	}
+}
+
+// What the switch answered to the command that turns SSH off is not lost if the state cannot
+// be read after it.
+func TestUploadHostKeyQuotesTheRefusalToTurnSSHOff(t *testing.T) {
+	const refusal = "% Not while a session is open"
+	s := copySwitch{ssh: true, keys: "RSA", refuseOff: refusal}
+	_, err := keyWriter(t, &s, "m4300-24x").UploadSSHHostKeySCP(t.Context(), uploadKey(t), true)
+	if err == nil || !strings.Contains(err.Error(), refusal) || !strings.Contains(err.Error(), "could not be seen to be on again") || errors.Is(err, model.ErrNotReadBack) || slices.Contains(s.sent(), keyCopy) {
+		t.Errorf("%v, sent %q", err, s.sent())
+	}
+}
+
+// The switch said that it copied the key, so no later answer makes that doubtful.
+func TestUploadHostKeyWithAWrongAnswerAtTheEnd(t *testing.T) {
+	s := copySwitch{keys: "None"}
+	s.then = func(command string) {
+		if command == keyCopy {
+			s.breakAt, s.breakAs, s.final = 1, ErrCliWrongAnswer, true
+		}
+	}
+	_, err := keyWriter(t, &s, "m4300-24x").UploadSSHHostKeySCP(t.Context(), uploadKey(t), true)
+	if !errors.Is(err, model.ErrNotReadBack) || !errors.Is(err, ErrCliWrongAnswer) || strings.Contains(err.Error(), "not known whether the switch accepted") ||
+		!strings.Contains(err.Error(), "do not copy it again") {
+		t.Errorf("%v, sent %q", err, s.sent())
 	}
 }

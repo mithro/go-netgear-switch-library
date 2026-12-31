@@ -136,7 +136,8 @@ var ErrNotSent = fmt.Errorf("%w: command not sent", ErrCliTransport)
 // text that the command line would misread, a VLAN that does not exist, or a
 // speed that cannot be forced.
 //
-// If it comes from reading a setting back, the error says that the change was sent.
+// If it comes from reading a setting back, the error wraps
+// [model.ErrNotReadBack] too, or with [ErrCliWrongAnswer] says that the change was sent.
 var ErrCliCommandRejected = errors.New("fastpath: cli command rejected")
 
 // ErrCliWrongAnswer is wrapped, beside [ErrCliCommandRejected], when a command got

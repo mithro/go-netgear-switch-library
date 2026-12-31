@@ -242,6 +242,10 @@ func TestSetServiceNeverReportsSuccessItDidNotRead(t *testing.T) {
 		{"session ended after the command", func(s *serviceSwitch) {
 			s.after = func(s *serviceSwitch) (string, error) { s.broken = gone; return "", nil }
 		}, "NOT KNOWN", func(err error) bool { return errors.Is(err, ErrCliTransport) && !errors.Is(err, ErrNothingChanged) }},
+		{"refused, then unread", func(s *serviceSwitch) {
+			s.inert = true
+			s.after = func(s *serviceSwitch) (string, error) { s.broken = gone; return "% Unrecognized command", nil }
+		}, `answered with "% Unrecognized command", but`, func(err error) bool { return errors.Is(err, ErrCliTransport) && !errors.Is(err, model.ErrNotReadBack) }},
 		{"command not sent", func(s *serviceSwitch) {
 			s.inert = true
 			s.after = func(*serviceSwitch) (string, error) { return "", unsent }

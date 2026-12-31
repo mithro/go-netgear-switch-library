@@ -3,6 +3,7 @@ package model_test
 import (
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/mithro/go-netgear-switch-library/model"
@@ -153,5 +154,22 @@ func TestWriteVerificationErrorShowsPointers(t *testing.T) {
 		if got := err.Error(); got != "x "+tc.want {
 			t.Errorf("got %q, want %q", got, "x "+tc.want)
 		}
+	}
+}
+
+// What only the read failed with does not make an accepted change look like one that was
+// not made.
+func TestNotReadBack(t *testing.T) {
+	err := model.NotReadBack("the PVID of port 3", fmt.Errorf("%w: %w: %w: %w: %w: %w", model.ErrSNMP, model.ErrNothingChanged, model.ErrLockOut, model.ErrUnsupportedCapability, model.ErrConfig, &model.WriteVerificationError{Msg: "x"}))
+	if !errors.Is(err, model.ErrNotReadBack) || !errors.Is(err, model.ErrSNMP) || !errors.As(err, new(*model.WriteVerificationError)) {
+		t.Errorf("%v does not match what it should", err)
+	}
+	for _, not := range []error{model.ErrNothingChanged, model.ErrLockOut, model.ErrProtectedPort, model.ErrUnsupportedCapability, model.ErrConfig, model.ErrHTTP} {
+		if errors.Is(err, not) {
+			t.Errorf("matches %v", not)
+		}
+	}
+	if want := "the PVID of port 3: the switch accepted the change, but it could not be read back: snmp error: "; !strings.HasPrefix(err.Error(), want) {
+		t.Errorf("%q, want it to begin with %q", err, want)
 	}
 }

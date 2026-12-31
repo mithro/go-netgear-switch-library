@@ -375,11 +375,6 @@ func (s cellSteps[T]) step(ctx context.Context, last T, vb SetVarbind, done func
 		now, err = s.readAgain(ctx)
 	}
 	if err != nil {
-		answer := "the switch accepted a request"
-		if sent != nil {
-			answer = "a request failed, but may have been carried out"
-			err = fmt.Errorf("%w; the request itself: %w", err, sent)
-		}
 		had := "The port had " + s.describe(before)
 		if last != before {
 			had = fmt.Sprintf("The request before it was carried out and left the port with %s. Before that it had %s", s.describe(last), s.describe(before))
@@ -387,8 +382,11 @@ func (s cellSteps[T]) step(ctx context.Context, last T, vb SetVarbind, done func
 		if seen != nil {
 			had += ". When last read, after the request, it had " + s.describe(*seen)
 		}
-		return now, fmt.Errorf("%s: %s, and the settings cannot be read back, so the outcome is NOT KNOWN. %s. "+
-			"Read it before you try again: %w", s.what, answer, had, err)
+		if sent == nil {
+			return now, model.NotReadBack("a request for "+s.what, fmt.Errorf("what the switch has now is NOT KNOWN. %s. Read it before you try again: %w", had, err))
+		}
+		return now, fmt.Errorf("%s: a request failed, but may have been carried out, and the settings cannot be read back, so the outcome is NOT KNOWN. %s. "+
+			"Read it before you try again: %w; the request itself: %w", s.what, had, err, sent)
 	}
 	if done(now) {
 		return now, nil

@@ -453,7 +453,7 @@ type writeOp struct {
 // change was accepted exactly when the switch has changed.
 func TestWriteErrorsSayWhetherTheSwitchChanged(t *testing.T) {
 	const (
-		accepted = "the switch accepted the change, but it could not be verified"
+		accepted = "the switch accepted the change, but it could not be read back"
 		sent     = "the change was sent, but it is not known whether it was applied"
 		garbage  = "<html></html>"
 	)

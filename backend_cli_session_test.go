@@ -428,6 +428,16 @@ func TestCancelledCLIWriteSaysTheChangeMayHaveBeenMade(t *testing.T) {
 	}
 }
 
+// An error that says that the switch accepted the change gets no doubt in front.
+func TestCancelledCLIWriteThatWasAcceptedIsNotInDoubt(t *testing.T) {
+	sw := newCLISwitch(t, "gsm7252ps", WithBackend(model.BackendSSH), WithCLIClient(&recordingCLISession{}))
+	ctx, cancel := context.WithCancel(t.Context())
+	accepted := model.NotReadBack("VLAN 5", context.Canceled)
+	if err := sw.runCLI(ctx, model.BackendSSH, true, func() error { cancel(); return accepted }); !errors.Is(err, accepted) || err.Error() != accepted.Error() {
+		t.Errorf("runCLI = %v, want %v", err, accepted)
+	}
+}
+
 func TestCLIWriteCancelledInTheQueueIsNotInDoubt(t *testing.T) {
 	sw := newCLISwitch(t, "gsm7252ps", WithBackend(model.BackendSSH), WithCLIClient(&recordingCLISession{}))
 	sw.cliTurn <- struct{}{} // another operation is running

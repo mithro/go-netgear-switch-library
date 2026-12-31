@@ -21,7 +21,8 @@ const (
 	// ExitOK means success, including a dry run that refuses nothing.
 	ExitOK = 0
 	// ExitError means any failure without a code of its own, and also that the
-	// user declined.
+	// user declined. A change that wraps model.ErrNotReadBack is one: nothing was read,
+	// so nothing read back differently.
 	ExitError = 1
 	// ExitUsage means the command line was wrong. [ExitCodeFor] never returns
 	// it.
@@ -51,12 +52,16 @@ func ExitCodeFor(err error) int {
 }
 
 // CancelledWrite adds to err, the error of a write whose context was cancelled,
-// that the change may have been made, unless err says so already, or says that
+// that the change may have been made, or only the advice to read it back if err says that the
+// switch accepted it. It adds nothing if err says so already, or says that
 // nothing was changed or what is set now.
 func CancelledWrite(err error) error {
 	var stopped *fastpath.StoppedPartWayError
 	if errors.As(err, &stopped) || errors.Is(err, fastpath.ErrNothingChanged) || strings.Contains(err.Error(), "read the setting back") {
 		return err
+	}
+	if errors.Is(err, model.ErrNotReadBack) {
+		return fmt.Errorf("the write was interrupted; read the setting back: %w", err)
 	}
 	return fmt.Errorf("the write was interrupted, but the change may have been made in part or in full; read the setting back: %w", err)
 }

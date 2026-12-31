@@ -1597,17 +1597,20 @@ func TestDeployCertificateSCPIsNotUnsentOnceSomethingWas(t *testing.T) {
 	lost := fmt.Errorf("%w: busy", ErrNotSent)
 	for name, tt := range map[string]struct {
 		on             bool // HTTPS, before
+		nothing        bool // was changed
 		failing, again string
 		unsent         bool
 		says           string
 	}{
-		"first copy, HTTPS on":   {true, scpServerDest, "", false, "HTTPS was turned back on"},
-		"first copy, HTTPS off":  {false, scpServerDest, "", true, "HTTPS was off before this and still is"},
-		"second copy, HTTPS on":  {true, scpRootDest, "", false, "HTTPS was turned back on"},
-		"second copy, HTTPS off": {false, scpRootDest, "", false, "sslpem-server was copied"},
-		"turning on":             {true, "", "ip http secure-server", false, "UNKNOWN"},
-		"copy and turning on":    {true, scpServerDest, "ip http secure-server", false, "UNKNOWN"},
-		"save":                   {true, "", "write memory", false, "was not saved"},
+		"first copy, HTTPS on":   {true, false, scpServerDest, "", false, "HTTPS was turned back on"},
+		"first copy, HTTPS off":  {false, false, scpServerDest, "", true, "HTTPS was off before this and still is"},
+		"second copy, HTTPS on":  {true, false, scpRootDest, "", false, "HTTPS was turned back on"},
+		"second copy, HTTPS off": {false, false, scpRootDest, "", false, "sslpem-server was copied"},
+		"turning on":             {true, false, "", "ip http secure-server", false, "UNKNOWN"},
+		"copy and turning on":    {true, false, scpServerDest, "ip http secure-server", false, "UNKNOWN"},
+		"save":                   {true, false, "", "write memory", false, "was not saved"},
+		"turning off, HTTPS on":  {true, true, "", "no ip http secure-server", true, "HTTPS could not be turned off for the copy"},
+		"turning off, HTTPS off": {false, true, "", "no ip http secure-server", true, "HTTPS could not be turned off for the copy"},
 	} {
 		sess := newHTTPSSession()
 		if !tt.on {
@@ -1633,7 +1636,8 @@ func TestDeployCertificateSCPIsNotUnsentOnceSomethingWas(t *testing.T) {
 			return "Configuration Saved!", nil
 		}
 		err := DeployCertificateSCP(t.Context(), sess, mustGetModel(t, "m4300-16x"), "user@host", "pw", "/staging", "cert", true)
-		if !errors.Is(err, ErrCliTransport) || errors.Is(err, ErrNotSent) != tt.unsent || !strings.Contains(err.Error(), tt.says) {
+		if !errors.Is(err, ErrCliTransport) || errors.Is(err, ErrNotSent) != tt.unsent || errors.Is(err, ErrNothingChanged) != tt.nothing ||
+			tt.nothing && strings.Contains(err.Error(), "turned back on") || !strings.Contains(err.Error(), tt.says) {
 			t.Errorf("%s: %v; wraps ErrNotSent: %v", name, err, errors.Is(err, ErrNotSent))
 		}
 	}

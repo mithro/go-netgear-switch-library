@@ -193,6 +193,7 @@ func TestFacadeGetPoEBudgetRefusals(t *testing.T) {
 // Every value of every setting, which both change alike: what one wrote the other reads,
 // and it can write that back.
 func TestFacadeSetPoEConfigAlikeOverTheWebAndTheCommandLine(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	const port = 5
 	for key, off := range map[string]netgearswitch.PoEPowerMode{"gsm7252ps": "Disable", "m4300-16x": netgearswitch.PoEPowerModeDot3AF} {

@@ -29,7 +29,7 @@ func TrunkNotChecked(port, vlan int, err error) string {
 	switch {
 	case err == nil:
 		return fmt.Sprintf("whether port %d is a trunk was not checked. Its untagged traffic now goes to VLAN %d.", port, vlan)
-	case errors.As(err, &differs), strings.Contains(err.Error(), "the change was sent"): // the words of package webui
+	case errors.As(err, &differs), errors.Is(err, model.ErrNotReadBack), strings.Contains(err.Error(), "the change was sent"): // the words of package webui
 		return fmt.Sprintf("whether port %d is a trunk was not checked. If the change was made, its untagged traffic now goes to VLAN %d.", port, vlan)
 	}
 	return ""

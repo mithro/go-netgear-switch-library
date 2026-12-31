@@ -247,11 +247,11 @@ func TestGS305EPSetPoEReadsAllBack(t *testing.T) {
 		"still off":                         {page, "SUCCESS", "did not read back"},
 		"priority changed too":              {strings.Replace(on, `id="hidPortPrio" value="0"`, `id="hidPortPrio" value="2"`, 1), "SUCCESS", "PORT_PRIO changed as well"},
 		"limit changed too":                 {strings.Replace(on, `class="pwrLimit" value="30.0"`, `class="pwrLimit" value="15.4"`, 1), "SUCCESS", "POW_LIMT changed as well"},
-		"another page after":                {"<html></html>", "SUCCESS", "could not be verified"},
+		"another page after":                {"<html></html>", "SUCCESS", "could not be read back"},
 		"another answer":                    {on, "some <b>error</b>", `it answered "some error"; the page now has PoE on=true for port 1`},
 		"another answer, off":               {page, "some error", "the page now has PoE on=false for port 1"},
 		"another answer, then another page": {"<html></html>", "some error", "the page could not be read again"},
-		"unread after":                      {strings.Replace(on, ">IEEE 802<", "><", 1), "SUCCESS", "could not be verified"},
+		"unread after":                      {strings.Replace(on, ">IEEE 802<", "><", 1), "SUCCESS", "could not be read back"},
 	} {
 		sess := &gs305epPoESession{pages: []string{page, tc.after}, reply: tc.reply}
 		err := mustNewWriter(t, sess, "gs305ep").SetPoE(context.Background(), 1, true, false)

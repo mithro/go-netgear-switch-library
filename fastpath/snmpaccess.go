@@ -414,12 +414,11 @@ func (w *Writer) communityStep(ctx context.Context, what string, c *communityCha
 		if errors.Is(err, errUnknownList) {
 			next = c.byHand(nil)
 		}
-		text := fmt.Sprintf("%s: the list of communities cannot be read back, so what the switch has now is NOT KNOWN. It may have the community unfinished, open to "+
-			"every address, or out of service. %s", what, next)
+		text := "what the switch has now is NOT KNOWN. It may have the community unfinished, open to every address, or out of service. " + next
 		if cause == nil {
-			return nil, nil, fmt.Errorf("%s: %w", text, err)
+			return nil, nil, errNotReadBack(what, fmt.Errorf("%s: %w", text, err))
 		}
-		return nil, nil, fmt.Errorf("%s (%s): %w", text, err.Error(), cause)
+		return nil, nil, fmt.Errorf("%s: the list of communities cannot be read back, so %s (%s): %w", what, text, err.Error(), cause)
 	}
 	now = access.Find(list, c.name)
 	switch {
