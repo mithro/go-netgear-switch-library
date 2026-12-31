@@ -268,10 +268,11 @@ func checkPoEConfigTable(m *model.SwitchModel, text string, before model.PoEStat
 	if err != nil {
 		return err
 	}
-	if most := before.MaxPowerMw; most != nil && (*most < poe.MinLimitMw || *most > mostPortMw) {
-		return errCliCommand("PoE port %d: %d mW as the most that it can deliver cannot be right, so the unit of the port table is in doubt", before.Port, *most)
-	}
 	changesLimit := c.PowerLimitMw != nil || c.LimitType != nil && strings.EqualFold(string(*c.LimitType), string(model.PoELimitTypeUser))
+	if most := before.MaxPowerMw; changesLimit && most != nil && (*most < poe.MinLimitMw || *most > mostPortMw) {
+		return errCliCommand("PoE port %d: %d mW as the most that it can deliver cannot be right, so the unit of the port table is in doubt; "+
+			"use the HTTP backend", before.Port, *most)
+	}
 	written := map[string]bool{
 		settingPriority: c.Priority != nil, settingMode: c.PowerMode != nil, settingDetection: c.DetectionType != nil,
 		settingLimitType: c.LimitType != nil || c.PowerLimitMw != nil,
@@ -296,18 +297,15 @@ func checkPoEConfigTable(m *model.SwitchModel, text string, before model.PoEStat
 		if err != nil || limit == nil {
 			continue // status refuses that where it counts
 		}
-		lowest, most := poe.MinLimitMw, mostPortMw
+		counts := own && *before.LimitType == model.PoELimitTypeUser
 		switch {
-		case own && *before.LimitType == model.PoELimitTypeUser:
-			if before.MaxPowerMw != nil {
-				most = *before.MaxPowerMw
-			}
-		case !changesLimit || *limit == 0: // it does not count, and 0 can stand for none
-			continue
-		}
-		if *limit < lowest || *limit > most {
+		case !counts && !changesLimit:
+		case *limit == 0 && (!counts || c.PowerLimitMw != nil): // 0 can stand for none, and says nothing of the unit
+		case *limit == 0:
+			return errCliCommand("PoE port %d: the row %q has the limit 0 with the type user, so name a limit too, or use the HTTP backend", r.port, r.line)
+		case *limit < poe.MinLimitMw || *limit > mostPortMw:
 			return errCliCommand("PoE port %d: the row %q would be a limit of %d mW, since the heading says (%s), and that is outside %d-%d mW. "+
-				"So the unit is in doubt", r.port, r.line, *limit, unit, lowest, most)
+				"So the unit is in doubt; use the HTTP backend", r.port, r.line, *limit, unit, poe.MinLimitMw, mostPortMw)
 		}
 	}
 	return nil
@@ -346,8 +344,8 @@ func PoEConfigRefusal(m *model.SwitchModel) (reason string, unverified bool) {
 // A power limit is 3000 mW to the most that the port can deliver, and needs the limit
 // type user. If c changes the type to user and names no limit, the one that the table
 // shows is sent along. A protected port needs force for every change. So does, on any port,
-// a limit below what the port delivers now, and "no high-power" (802.3af) if that is more
-// than 15.4 W, since the device could lose its power.
+// a new limit below what the port delivers now, and a change to "no high-power" (802.3af)
+// if that is more than 15.4 W, since the device could lose its power.
 //
 // There is one command for each setting: power mode, limit type with the limit, detection
 // type, priority. Each is sent once. If one is refused, or its answer is lost, the rest are
@@ -379,11 +377,6 @@ func (w *Writer) SetPoEConfig(ctx context.Context, port int, c model.PoEConfig, 
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrNothingChanged, err)
 	}
-	if !force {
-		if err := poe.CheckDraw(c, before); err != nil {
-			return err
-		}
-	}
 	if c.PowerLimitMw != nil || limit == poeLimitUserCmd {
 		if err := poe.CheckLimit(c, before, 1); err != nil {
 			return err
@@ -391,8 +384,18 @@ func (w *Writer) SetPoEConfig(ctx context.Context, port int, c model.PoEConfig, 
 		mw := c.PowerLimitMw
 		if mw == nil {
 			mw = before.PowerLimitMw // CheckLimit wants one, and so does the table with the type user
+			kept := c
+			kept.PowerLimitMw = mw
+			if err := poe.CheckLimit(kept, before, 1); err != nil {
+				return fmt.Errorf("the command has to send the stored limit too, so name another one: %w", err)
+			}
 		}
 		limit = fmt.Sprintf("%s %d", poeLimitUserCmd, *mw)
+	}
+	if !force {
+		if err := poe.CheckDraw(c, before); err != nil {
+			return err
+		}
 	}
 
 	commands := slices.DeleteFunc([]string{mode, limit, detection, priority}, func(s string) bool { return s == "" })

@@ -1134,7 +1134,7 @@ func TestToolDescriptionsMatchTheLibrary(t *testing.T) {
 		"cycle_poe":               protectedDoc,
 		"clear_poe_fault":         protectedDoc,
 		"set_poe":                 protectedOffDoc,
-		"set_poe_config":          protectedDoc,
+		"set_poe_config":          poeConfigDoc,
 		"set_port_enabled":        protectedOffDoc,
 		"set_mgmt_ip":             "Needs force=true.",
 		"upload_certificate":      "Needs force=true.",

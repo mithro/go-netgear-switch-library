@@ -115,6 +115,7 @@ func registerWriteTools(s *mcp.Server, env EnvFunc) {
 // turns the port, or its PoE, off.
 const (
 	protectedDoc    = " A protected port needs force=true; other ports do not."
+	poeConfigDoc    = " A protected port needs force=true for every change."
 	protectedOffDoc = " Turning off a protected port needs force=true, and over HTTP so does turning it on."
 )
 
@@ -449,9 +450,9 @@ func registerSetPoEConfig(s *mcp.Server, env EnvFunc) {
 			"priority can be changed, and not on the GS728TPP; use backend http for the rest. The GSM7252PS and M4300-16X take " +
 			"them over ssh and telnet too, one command per setting: if it stops half way, the error says how the port is now, " +
 			"so read that before calling again. Never tried on a real switch. " +
-			"Can be disruptive: a device on the port can lose its power, so read get_poe afterwards. A limit below what the port " +
-			"delivers now, or the mode 802.3af (Disable on the GSM7252PS) on a port that delivers more than 15.4 W, is refused " +
-			"without force; the GS305EP does not check this." + protectedDoc,
+			"Can be disruptive: a device on the port can lose its power, so read get_poe afterwards. A new limit below what the port " +
+			"delivers now, or a change to the mode 802.3af (Disable on the GSM7252PS) on a port that delivers more than 15.4 W, is refused " +
+			"without force; the GS305EP does not check this." + poeConfigDoc,
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in setPoEConfigIn) (*mcp.CallToolResult, any, error) {
 		return runWrite(ctx, env, in.selectorFields, in.Backend, "set_poe_config", func(ctx context.Context, sw *netgearswitch.Switch, backend *model.Backend) error {
 			return sw.SetPoEConfig(ctx, in.Port, netgearswitch.PoEConfig{

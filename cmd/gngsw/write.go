@@ -329,8 +329,8 @@ nothing is sent again, and the error says how the port is now.
 --limit-mw needs the limit type user, which the port must have or be given. With
 --limit-type user alone the limit counts that the switch has stored.
 
-A limit below what the port delivers now, or the mode 802.3af on a port that delivers
-more than 15.4 W ("Disable" on the GSM7252PS), is refused without --force. This is not
+A new limit below what the port delivers now, or a change to the mode 802.3af on a port
+that delivers more than 15.4 W ("Disable" on the GSM7252PS), is refused without --force. This is not
 checked on the GS305EP, whose page with the settings does not show the power.
 
 None of this was ever tried on a real switch. A device on the port can lose its

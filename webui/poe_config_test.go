@@ -266,12 +266,20 @@ func TestSetPoEConfigRefusesBeforeItSends(t *testing.T) {
 	// A device that draws more than the port would still allow could lose its power. The
 	// first port of the page delivers 3500 mW.
 	drawing := strings.Replace(readFixture(t, pages["gsm7252ps"]), `NAME=1.0.48.v_1_2_15 VALUE="3500"`, `NAME=1.0.48.v_1_2_15 VALUE="15500"`, 1)
+	highPower := strings.Replace(drawing, `NAME=1.0.48.v_1_2_6 VALUE="Disable"`, `NAME=1.0.48.v_1_2_6 VALUE="802.3at"`, 1)
+	// The mode and the limit that it has already take nothing away.
+	for _, same := range []model.PoEConfig{poeConfigOf("high", "Disable", "", 0, ""), poeConfigOf("high", "", "", 15400, "")} {
+		sess := &changeSession{page: drawing}
+		if err := mustNewWriter(t, sess, "gsm7252ps").SetPoEConfig(context.Background(), 1, same, false); errors.Is(err, model.ErrProtectedPort) || len(sess.forms) != 1 {
+			t.Errorf("%s, as it is: %v after %d requests, want 1", poeConfigWords(same), err, len(sess.forms))
+		}
+	}
 	for want, tc := range map[string]struct {
 		page   string
 		config model.PoEConfig
 	}{
 		"delivers 3500 mW now, and the limit would be 3000 mW":                      {readFixture(t, pages["gsm7252ps"]), poeConfigOf("", "", "", 3000, "")},
-		"delivers 15500 mW now, and the power mode Disable allows at most 15400 mW": {drawing, poeConfigOf("", "Disable", "", 0, "")},
+		"delivers 15500 mW now, and the power mode Disable allows at most 15400 mW": {highPower, poeConfigOf("", "Disable", "", 0, "")},
 	} {
 		sess := &changeSession{page: tc.page}
 		err := mustNewWriter(t, sess, "gsm7252ps").SetPoEConfig(context.Background(), 1, tc.config, false)

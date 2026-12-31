@@ -105,9 +105,9 @@ func (s *Switch) SetPoE(ctx context.Context, port int, on bool, o Write) error {
 // a switch takes the power off the port for a moment, to apply a change, is not
 // known. So look at [Switch.GetPoE] some seconds later.
 //
-// A protected port needs Force for every change. Any port does for a limit below what
-// it delivers now, and for the mode 802.3af ("Disable" on the GSM7252PS) if it delivers
-// more than 15.4 W. The error then wraps [ErrProtectedPort]. On the GS305EP this is not
+// A protected port needs Force for every change. Any port does for a new limit below
+// what it delivers now, and for a change to the mode 802.3af ("Disable" on the GSM7252PS)
+// if it delivers more than 15.4 W. The error then wraps [ErrProtectedPort]. On the GS305EP this is not
 // checked, since its page with the settings does not show the power.
 func (s *Switch) SetPoEConfig(ctx context.Context, port int, c PoEConfig, o Write) error {
 	requested := o.Backend

@@ -74,7 +74,8 @@ func checkNewLimit(c model.PoEConfig, before model.PoEStatus, stepMw int) error 
 
 // CheckDraw returns an error if c allows a port less power than it delivers now, which
 // before must say, since that could cut off the device. It needs force, so the error wraps
-// [model.ErrProtectedPort]. A device can draw more later, and then nothing warns.
+// [model.ErrProtectedPort]. A value that the port has already takes nothing away. A device
+// can draw more later, and then nothing warns.
 func CheckDraw(c model.PoEConfig, before model.PoEStatus) error {
 	if before.PowerMw == nil {
 		return nil // PoE is off
@@ -85,12 +86,13 @@ func CheckDraw(c model.PoEConfig, before model.PoEStatus) error {
 	}
 	if c.PowerLimitMw != nil || c.LimitType != nil {
 		limit := cmp.Or(c.PowerLimitMw, before.PowerLimitMw)
-		if isUser(wantedLimitType(c, before)) && limit != nil && *limit < *before.PowerMw {
+		same := isUser(before.LimitType) && limit != nil && before.PowerLimitMw != nil && *limit == *before.PowerLimitMw
+		if isUser(wantedLimitType(c, before)) && limit != nil && *limit < *before.PowerMw && !same {
 			return refuse(*limit, "the limit would be")
 		}
 	}
 	// The GSM7252PS calls 802.3af "Disable": no high power.
-	if c.PowerMode != nil && *before.PowerMw > dot3AFMw &&
+	if c.PowerMode != nil && *before.PowerMw > dot3AFMw && !strings.EqualFold(text(c.PowerMode), text(before.PowerMode)) &&
 		(strings.EqualFold(string(*c.PowerMode), string(model.PoEPowerModeDot3AF)) || strings.EqualFold(string(*c.PowerMode), "Disable")) {
 		return refuse(dot3AFMw, fmt.Sprintf("the power mode %s allows at most", *c.PowerMode))
 	}

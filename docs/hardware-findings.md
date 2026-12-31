@@ -611,13 +611,16 @@ manuals:
   the other ports in the columns that it is to change; nothing is changed then. If only the
   new value has such a word, the change was sent, and the error says that it could not be
   read back.
-- **A wrong unit in the heading** makes a limit a thousand times too big or small. So before
-  any change, the limit of a port with the type user has to lie between 3000 mW and the
-  port's maximum, or nothing is changed. Before a change of the limit, that of any
-  port has to be 0 or between 3 and 100 W, and before all changes so has the maximum. All
-  limits on our saved web pages do: 15.4 W on a GSM7252PS, and 30 W on the other two.
-- **A change that takes power away** needs force: a limit below what the port delivers now,
-  or `no poe high-power` above 15.4 W, the most of 802.3af. The web UI of the three managed
+- **A wrong unit in the heading** makes a limit a thousand times too big or small. So nothing
+  is changed if the port has the type user and a limit that is not between 3 and 100 W.
+  Before a change of the limit, those of all ports have to be in that range or 0, and
+  the port's maximum in that range. A new limit may replace a 0. All limits on our saved
+  web pages pass: 15.4 W on a GSM7252PS, and 30 W on the other two.
+- **A stored limit above the port's maximum** does not stop other changes, and a new limit
+  repairs it. It is refused only where the command would send it again: the type user
+  without a limit.
+- **A change that takes power away** needs force: a new limit below what the port delivers
+  now, or a change to `no poe high-power` above 15.4 W, the most of 802.3af. The web UI of the three managed
   switches is treated alike. The page of the GS305EP with the settings does not show
   the power, so it is not checked there.
 - **If a command fails,** the rest are not sent, and none is sent again. What was set stays.

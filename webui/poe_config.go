@@ -29,8 +29,8 @@ const goaheadPoELimitReason = "its page takes a power limit of 0 to 30000 withou
 // user. A value that the switch does not offer gives an error wrapping
 // [model.ErrUnsupportedCapability], and one that makes no sense [model.ErrConfig];
 // nothing is sent then. A protected port needs force for every change. On the three
-// managed models so does a limit below what the port delivers now, and the mode 802.3af
-// ("Disable" on the gsm7252ps) if that is more than 15.4 W. The page of the gs305ep with
+// managed models so does a new limit below what the port delivers now, and a change to
+// the mode 802.3af ("Disable" on the gsm7252ps) if that is more than 15.4 W. The page of the gs305ep with
 // the settings does not show the power, so there nothing warns.
 //
 // The request is sent once. Afterwards the port must have the new settings and the
