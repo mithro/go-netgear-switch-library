@@ -330,7 +330,7 @@ func TestCLI(t *testing.T) {
 // goWarning is the line that gngsw prints above a write, with --yes too, if this
 // switch and backend make the write do more than its name says. Python's CLI has none, or
 // for the last three only with the question.
-var goWarning = regexp.MustCompile(`\AWARNING: (over (ssh|telnet) this puts the port in switchport mode general, [^\n]*|unless the port is on already, this also sets its speed to auto\.|the link of port \d+ (drops,|may drop) [^\n]*|over http on the GSM7252PS it is not checked whether the port is a trunk, [^\n]*|a wrong management-IP change can strand the switch\.|uploading a certificate replaces [^\n]*|this replaces the switch's running HTTPS certificate [^\n]*)\n`)
+var goWarning = regexp.MustCompile(`\AWARNING: (over (ssh|telnet) this puts the port in switchport mode general, [^\n]*|unless the port is on already, this also sets its speed to auto\.|the link of port \d+ (drops,|may drop) [^\n]*|over http on the GSM7252PS it is not checked whether the port is a trunk, [^\n]*|a wrong management-IP change can strand the switch\.( Over the web UI it also turns DHCP off\.| What the switch does with DHCP then is not known\.)?|uploading a certificate replaces [^\n]*|this replaces the switch's running HTTPS certificate [^\n]*)\n`)
 
 // trunkNote is what gngsw says after a change of a PVID over http on the GSM7252PS.
 var trunkNote = regexp.MustCompile(`(?m)^NOTE: whether port \d+ is a trunk was not checked\. [^\n]*\n`)
@@ -356,6 +356,9 @@ func TestWithoutGoWarning(t *testing.T) {
 		general + general:          general,
 		"error: no\n" + general:    "error: no\n" + general,
 		"WARNING: something new\n": "WARNING: something new\n",
+		"WARNING: a wrong management-IP change can strand the switch. Over the web UI it also turns DHCP off.\nerror: no\n":                                         "error: no\n",
+		"WARNING: a wrong management-IP change can strand the switch. What the switch does with DHCP then is not known.\n":                                          "",
+		"WARNING: a wrong management-IP change can strand the switch. Something new.\n":                                                                             "WARNING: a wrong management-IP change can strand the switch. Something new.\n",
 		"WARNING: a wrong management-IP change can strand the switch.\nerror: no\n":                                                                                 "error: no\n",
 		"WARNING: over http on the GSM7252PS it is not checked whether the port is a trunk, so.\nNOTE: whether port 2 is a trunk was not checked. So.\nerror: no\n": "error: no\n",
 		"WARNING: the link of port 2 may drop for a moment.\nerror: no\n":                                                                                           "error: no\n",
