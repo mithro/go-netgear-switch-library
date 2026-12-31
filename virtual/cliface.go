@@ -783,7 +783,6 @@ func (f *CliFace) certificateCommand(c string) (string, bool) {
 		https.Generating = hasCertificate
 	} else {
 		https.Present = noCertificate
-		f.state.webCertificate = nil
 	}
 	f.state.Services["https"] = https
 	return cliAccepted, true
