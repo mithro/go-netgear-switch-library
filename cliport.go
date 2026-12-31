@@ -64,10 +64,13 @@ func (s *Switch) cliPort(backend model.Backend) (int, error) {
 // not known, before anything is asked or sent.
 func (s *Switch) resolve(requested *model.Backend) (model.Backend, error) {
 	chosen, err := resolveBackend(s.model, requested, backendPreference)
-	if err == nil && s.cliClient == nil && (chosen == model.BackendSSH || chosen == model.BackendTelnet) {
-		_, err = s.cliPort(chosen)
+	if err != nil || s.cliClient != nil || chosen != model.BackendSSH && chosen != model.BackendTelnet {
+		return chosen, err
 	}
-	if err != nil {
+	if _, port := splitHost(s.host); port == "" {
+		return chosen, nil
+	}
+	if _, err := s.cliPort(chosen); err != nil {
 		return "", err
 	}
 	return chosen, nil

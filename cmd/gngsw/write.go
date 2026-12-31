@@ -79,11 +79,7 @@ func (cc *cmdContext) refused(sw *netgearswitch.Switch, wf *writeFlags) error {
 	if op == "" {
 		op = operations[cc.command]
 	}
-	if backend != "" {
-		if _, err := sw.ResolveBackend(backend); err != nil {
-			return err
-		}
-	} else {
+	if backend == "" {
 		var err error
 		if backend, err = sw.ResolveBackend(); err != nil {
 			return err
@@ -104,6 +100,9 @@ func (cc *cmdContext) refused(sw *netgearswitch.Switch, wf *writeFlags) error {
 	}
 	if err == nil && wf.refuses != nil {
 		err = wf.refuses(sw, backend)
+	}
+	if err == nil && cc.uses != "" {
+		_, err = sw.ResolveBackend(cc.uses)
 	}
 	if err != nil && wf.dryRun {
 		err = fmt.Errorf("DRY-RUN: this would be refused: %w", err)
