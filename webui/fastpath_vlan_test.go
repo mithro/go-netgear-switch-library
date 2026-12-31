@@ -243,7 +243,7 @@ func TestXEVlanWritesSendNothingFromAnotherPage(t *testing.T) {
 		{"create", `VALUE="ADD"`, `VALUE="DELETE"`, "labels its button"},
 		{"delete", `VALUE="DELETE"`, `VALUE="ADD"`, "labels its button"},
 		{"create", `v_6_1_4 VALUE="APPLY"`, `v_6_1_4 VALUE="CANCEL"`, "labels its button"},
-		{"delete", cell, cell + `<INPUT TYPE=hidden NAME=v_1_1_1 VALUE="Enable">`, "refusing to send"},
+		{"delete", cell, cell + `<INPUT TYPE=hidden NAME=v_1_1_1 VALUE="Enable">`, "Reset Configuration 2 times"},
 		{"delete", cell, cell + `<INPUT TYPE=hidden NAME=1.0.14.v_2_1_4 VALUE="Delete">`, ""},
 		{"create", `NAME="clazz_information"`, "", "refusing to send"},
 		{"delete", `NAME="clazz_information"`, "", "refusing to send"},

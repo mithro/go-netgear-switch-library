@@ -23,8 +23,11 @@ package webui
 //   - the page, with 53 VLANs (gsm7228ps_vlan_configuration_live.html);
 //   - the forms it sends, by pressing its buttons in a browser with the switch's own
 //     scripts (gsm7228ps_vlan_submitted_forms.json). Nine more scripts and the outer
-//     frame were never captured, and one script is the M4300-24X's. That the real
-//     ones change no field is ASSUMED.
+//     frame were never captured, so stand-ins took their place, and one script is the
+//     M4300-24X's. That the real ones change no field is ASSUMED.
+//
+// The writer sends the same fields with the same values. Their order is another, and it
+// leaves out what the browser sends twice. That an S3300 takes that is ASSUMED.
 //
 // ASSUMED there too: every answer to a form, and that a new VLAN is Static and has no
 // ports, as on the gsm7252ps.
@@ -70,6 +73,11 @@ const (
 )
 
 var (
+	// xuiVlanResetNameRE is the name of the reset in any tag, and xuiControlRE any tag
+	// that a form can send.
+	xuiVlanResetNameRE = regexp.MustCompile(`(?i)\bname\s*=\s*["']?` + xuiVlanReset + `\b`)
+	xuiControlRE       = regexp.MustCompile(`(?i)<(?:input|select|textarea|button)\b[^>]*>`)
+
 	xuiVlanNameRE = regexp.MustCompile(`^[A-Za-z0-9 _-]{0,32}$`)
 	// xuiVlanNeverSent are the cells that the page disables on every submit.
 	xuiVlanNeverSent = []string{"v_2_1_5", "v_2_1_6"}
@@ -223,6 +231,26 @@ func refuseXUIVlanReset(page XuiListPage, layout xuiVlanLayout, state vlanTable)
 	return nil
 }
 
+// checkXUIVlanResetRow returns an error unless the page has the reset once, as a hidden
+// field alone in a row of its own, as captured from both models. A second one, or a box
+// beside it, would leave open which of them says whether the reset is on.
+func checkXUIVlanResetRow(path, html string) error {
+	if n := len(xuiVlanResetNameRE.FindAllString(html, -1)); n != 1 {
+		return errUnexpectedPage("page %q has its Reset Configuration %d times, not once; refusing to use it", path, n)
+	}
+	for _, row := range xuiNavRowRE.FindAllStringSubmatch(html, -1) {
+		if !xuiVlanResetNameRE.MatchString(row[1]) {
+			continue
+		}
+		controls := xuiControlRE.FindAllString(row[1], -1)
+		if len(controls) != 1 || !strings.EqualFold(tagAttrs(controls[0])["type"], "hidden") {
+			return errUnexpectedPage("page %q has more or something else than the captured hidden field in the row of its Reset Configuration: %q; refusing to use it", path, controls)
+		}
+		return nil
+	}
+	return errUnexpectedPage("page %q has its Reset Configuration outside the row it was captured in; refusing to use it", path)
+}
+
 // xuiVlanPageWithoutReset returns page without the reset control. It refuses a
 // form that belongs to another page, one with other page-level fields than the
 // captured one, since they could be another action on the whole switch, and one
@@ -333,6 +361,9 @@ func (w *Writer) xuiVlanPage(ctx context.Context, layout xuiVlanLayout) (XuiList
 	}
 	shown := page.Nav[xuiVlanReset]
 	if page, err = xuiVlanPageWithoutReset(page, layout, w.spec.VlanRowsPath); err != nil {
+		return XuiListPage{}, nil, err
+	}
+	if err := checkXUIVlanResetRow(w.spec.VlanRowsPath, html); err != nil {
 		return XuiListPage{}, nil, err
 	}
 	state, err := readXUIVlanState(page, layout)

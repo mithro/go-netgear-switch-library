@@ -1414,7 +1414,7 @@ func (w *Writer) CreateVlan(ctx context.Context, vlanID int, name string) error 
 // just before, another VLAN may be deleted; the error then names it. Deleting a VLAN
 // that has ports was not tried on a real switch. The gsm7228ps does the same, and its
 // Auto-Video VLAN 4089 is not of type Static either; there no delete was ever run on a
-// real switch.
+// real switch. The login that comes before saves the switch's running configuration.
 //
 // The gs110emx does not delete VLAN 1, nor a VLAN that is a port's PVID. As with
 // [Writer.CreateVlan], this was never run on a real switch, and the request also

@@ -52,7 +52,8 @@ var s3300VlanWrites = map[string]func(*webui.Writer) error{
 	"delete": func(w *webui.Writer) error { return w.DeleteVlan(context.Background(), 2203, false) },
 }
 
-// The writer sends what the real page sent in a browser, and nothing else changes.
+// The writer sends the fields and values that the real page sent in a browser, and nothing
+// else changes. Their order, and what the browser sends twice, are not compared.
 func TestS3300VlanWritesSendWhatThePageSends(t *testing.T) {
 	var doc struct {
 		Runs map[string]struct {
@@ -134,6 +135,13 @@ func TestS3300VlanWritesSendNothingFromAnotherPage(t *testing.T) {
 		{both, reset, `NAME=v_1_1_1 VALUE="">`, `Reset Configuration as ""`},
 		{both, reset, `NAME=v_1_1_1 DISABLED VALUE="Disable">`, "page-level fields"},
 		{both, reset, `NAME=v_1_1_2 VALUE="Disable">`, "page-level fields"},
+		{both, reset, reset + `<INPUT TYPE=hidden NAME=v_1_1_1 VALUE="Enable">`, "Reset Configuration 2 times"},
+		{both, reset, `NAME=v_1_1_1 VALUE="Enable"><INPUT TYPE=hidden ` + reset, "Reset Configuration 2 times"},
+		{both, reset, reset + `<select name='v_1_1_1'></select>`, "Reset Configuration 2 times"},
+		{both, reset, reset + `<INPUT TYPE=checkbox CHECKED>`, "more or something else"},
+		{both, reset, reset + `<INPUT TYPE=checkbox NAME=box>`, "more or something else"},
+		{both, "xid=1_1_1 TYPE=hidden", "xid=1_1_1 TYPE=text", "more or something else"},
+		{both, `NAME="clazz_information"`, `NAME="v_1_1_1" VALUE="Enable"><INPUT NAME="clazz_information"`, "Reset Configuration 2 times"},
 		{both, reset, reset + `<INPUT TYPE=hidden NAME=v_3_1_1 VALUE="Enable">`, "page-level fields"},
 		{both, "NAME=v_2_2_1 DISABLED", "NAME=v_2_2_2 DISABLED", "disabled page-level fields"},
 		{both, "NAME=v_2_2_1 DISABLED", "NAME=v_2_2_1", "page-level fields"},
