@@ -153,6 +153,12 @@ func TestRecordEveryModel(t *testing.T) {
 			t.Run(m.Key+" "+string(backend), func(t *testing.T) {
 				t.Parallel()
 				vsw := startForRecording(t, m.Key)
+				vsw.State.LockState()
+				unknown := len(vsw.State.Ports) == 0
+				if unknown { // without a port, these fakes refuse everything
+					vsw.State.Ports[1] = &virtual.PortSim{Name: "1/0/1"}
+				}
+				vsw.State.UnlockState()
 				var options []netgearswitch.SwitchOption
 				if backend != "" {
 					options = append(options, netgearswitch.WithBackend(backend))
@@ -198,6 +204,9 @@ func TestRecordEveryModel(t *testing.T) {
 					t.Errorf("more than one login: %+v", got)
 				}
 				vsw.State.LockState()
+				if unknown {
+					delete(vsw.State.Ports, 1)
+				}
 				changed := vsw.State.Unsaved()
 				vsw.State.UnlockState()
 				if changed {
