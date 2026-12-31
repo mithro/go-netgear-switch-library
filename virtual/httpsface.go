@@ -1,13 +1,11 @@
 package virtual
 
 import (
-	"context"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
-	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -116,14 +114,15 @@ func (f *HTTPSFace) Start() (int, error) {
 	return ln.Addr().(*net.TCPAddr).Port, nil
 }
 
-// Stop closes the port and every connection.
+// Stop closes the port and waits up to 5 seconds for requests in progress. It ends
+// those that take longer and returns an error then.
 func (f *HTTPSFace) Stop() error {
 	err := f.silent.stop(f.srv, 5*time.Second)
-	if errors.Is(err, context.DeadlineExceeded) {
-		err = nil
-	}
 	f.wg.Wait()
-	return err
+	if err != nil {
+		return fmt.Errorf("virtual: HTTPSFace.Stop: %w", err)
+	}
+	return nil
 }
 
 // selfSigned makes a certificate like the one that NETGEAR's manuals say a switch

@@ -9,9 +9,9 @@ import (
 	"time"
 )
 
-// silentConns closes connections that have sent nothing yet when a web server stops.
-// [http.Server.Shutdown] waits 5 seconds for a first request on them, and HTTP clients
-// open such connections in reserve.
+// silentConns closes, when a web server stops, the connections that have not sent the
+// whole header of a first request. [http.Server.Shutdown] waits 5 seconds for it, and HTTP
+// clients open connections in reserve.
 type silentConns struct {
 	mu       sync.Mutex
 	stopping bool
