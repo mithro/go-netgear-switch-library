@@ -84,3 +84,21 @@ func TestPlansOnlyRead(t *testing.T) {
 		t.Errorf("the console records %q, %v", console.Commands, err)
 	}
 }
+
+// The S3300's page for VLANs was captured, so its address is no guess, and it is read
+// before those that are.
+func TestS3300VLANPageIsNoGuess(t *testing.T) {
+	m, err := model.GetModel("gsm7228ps")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pages, err := pagesFor(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := slices.Index(pages, Page{Path: "/vlanConfiguration.html"})
+	guess := slices.IndexFunc(pages, func(p Page) bool { return p.Guessed })
+	if at < 0 || guess < at {
+		t.Errorf("the page is number %d, the first guess %d: %v", at, guess, pages)
+	}
+}

@@ -161,7 +161,8 @@
 //
 // Each of them asks before it changes anything, and takes these flags:
 //
-//	--dry-run   print what would be done and send nothing
+//	--dry-run   print what would be done and send nothing; if the backend
+//	            refuses the command on this model, say why and exit with 1
 //	--force     allow a write that disturbs a protected port, "pvid" and
 //	            "vlan set" on a trunk port, "set-service" and
 //	            "snmp-community" where they could lock you out (see

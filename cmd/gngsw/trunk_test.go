@@ -135,7 +135,7 @@ func TestPortUpWarnsOfSpeed(t *testing.T) {
 
 // Speed and flow control interrupt the link, which is always said.
 func TestPortSettingsWarnOfTheLink(t *testing.T) {
-	m, err := netgearswitch.GetModel("gsm7252ps")
+	m, err := netgearswitch.GetModel("m4300-24x") // the GSM7252PS's page has no flow control
 	if err != nil {
 		t.Fatal(err)
 	}

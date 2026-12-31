@@ -96,11 +96,16 @@ func (w *xeVlanWire) RoundTrip(r *http.Request) (*http.Response, error) {
 
 func xeVlanWriter(t *testing.T) (*virtual.State, *webui.Writer, *xeVlanWire) {
 	t.Helper()
-	st := virtual.SeedGSM7252PS()
-	_, addr := startFace(t, "gsm7252ps", st)
+	return vlanPageWriter(t, "gsm7252ps", virtual.SeedGSM7252PS())
+}
+
+// vlanPageWriter is a writer for a fake of a model with the page xeVlanPath.
+func vlanPageWriter(t *testing.T, key string, st *virtual.State) (*virtual.State, *webui.Writer, *xeVlanWire) {
+	t.Helper()
+	_, addr := startFace(t, key, st)
 	wire := &xeVlanWire{path: xeVlanPath, left: map[string]time.Duration{}}
-	client := webui.NewHTTPClient(addr, "password", webui.HTTPSpecs["gsm7252ps"], webui.WithTransport(wire))
-	m, err := model.GetModel("gsm7252ps")
+	client := webui.NewHTTPClient(addr, "password", webui.HTTPSpecs[key], webui.WithTransport(wire))
+	m, err := model.GetModel(key)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -238,7 +243,7 @@ func TestXEVlanWritesSendNothingFromAnotherPage(t *testing.T) {
 		{"create", `VALUE="ADD"`, `VALUE="DELETE"`, "labels its button"},
 		{"delete", `VALUE="DELETE"`, `VALUE="ADD"`, "labels its button"},
 		{"create", `v_6_1_4 VALUE="APPLY"`, `v_6_1_4 VALUE="CANCEL"`, "labels its button"},
-		{"delete", cell, cell + `<INPUT TYPE=hidden NAME=v_1_1_1 VALUE="Enable">`, "refusing to send"},
+		{"delete", cell, cell + `<INPUT TYPE=hidden NAME=v_1_1_1 VALUE="Enable">`, "Reset Configuration 2 times"},
 		{"delete", cell, cell + `<INPUT TYPE=hidden NAME=1.0.14.v_2_1_4 VALUE="Delete">`, ""},
 		{"create", `NAME="clazz_information"`, "", "refusing to send"},
 		{"delete", `NAME="clazz_information"`, "", "refusing to send"},

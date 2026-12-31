@@ -602,6 +602,10 @@ func (t *serialTransport) logout() error {
 // and so is that "logout" keeps unsaved changes: they are part of the running
 // configuration, but the M4300's help says of it "Any unsaved changes are lost". The tests
 // use a simulated switch on a pseudo-terminal.
+//
+// Reading a device waits in a system call. A program built with Go 1.26 or 1.27 can then,
+// seldom, stand still for a minute or two (https://go.dev/issue/81759, which also has a
+// way around it). This package does nothing against that.
 func NewSerialTransport(cfg SerialConfig) (Transport, error) {
 	return dialSerial(context.Background(), cfg)
 }

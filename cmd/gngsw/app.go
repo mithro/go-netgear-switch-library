@@ -132,6 +132,7 @@ type cmdContext struct {
 	code  int
 
 	command      string        // as in "gngsw vlan set"
+	operation    string        // of a command that has several; see operations for the others
 	afterSecrets []afterSecret // words that no error may show
 
 	words func(string) string // set by a command that has its own words for those of the library
