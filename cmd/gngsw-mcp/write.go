@@ -207,15 +207,16 @@ func parsePortRate(rate string) (mbps int, ok bool) {
 }
 
 // portChangeNote is what a change of a port's speed or flow control does besides.
-const portChangeNote = "A member of a LAG is refused without force, over the command line and the web UIs of the managed switches; the others do not " +
-	"show membership. Over the web UI of a GS305EP the request also sends the priority 0, which may set the port's PoE priority to low, " +
+const portChangeNote = "A member of a LAG is refused without force, over SNMP, the command line and the web UIs of the managed switches, and over SNMP any port is if the switch shows no member of any LAG; the others do not " +
+	"show membership. On a GSM7252PS, S3300 or M4300 name a backend (ssh, telnet, http or snmp; the error lists those of the model). Without one it is refused, " +
+	"since a change over SNMP, the default there, follows Netgear's MIB and was never tried on a real switch. Over the web UI of a GS305EP the request also sends the priority 0, which may set the port's PoE priority to low, " +
 	"so a port with another PoE priority is refused."
 
 func registerSetPortSpeed(s *mcp.Server, env EnvFunc) {
 	addTool(s, &mcp.Tool{
 		Name: "set_port_speed",
 		Description: "Force a port's speed/duplex, or restore auto-negotiation. rate is \"auto\", or a forced rate " +
-			"spelled as the switch spells it (\"100\", \"2.5G\", \"10G\"). Over the command line 1000 cannot be FORCED -- 1000BASE-T requires " +
+			"spelled as the switch spells it (\"100\", \"2.5G\", \"10G\"). Over SNMP only 10 and 100 can be forced, an M4300 has no 10, and a fibre port takes neither. Over the command line 1000 cannot be FORCED -- 1000BASE-T requires " +
 			"auto-negotiation. Disruptive: the link of the port drops, and stays down if the other end does not match; " +
 			"if the switch is reached through this port, you may be locked out. " +
 			"A forced rate that the port has already is not sent again. \"auto\" is always sent: a port that negotiates from a " +
@@ -336,7 +337,7 @@ type setFlowControlIn struct {
 func registerSetFlowControl(s *mcp.Server, env EnvFunc) {
 	addTool(s, &mcp.Tool{
 		Name: "set_flow_control",
-		Description: "Turn IEEE 802.3x flow control on or off for a port. Served over the command line, and the web UI of most models. " +
+		Description: "Turn IEEE 802.3x flow control on or off for a port. Served over the command line, the web UI of most models, and SNMP on the GSM7252PS, S3300 and M4300. On an S3300 off may set asymmetric over SNMP, if its firmware has the values of the other models, and then reads as off. " +
 			"Disruptive: the link may drop for a moment, and pause frames change how it behaves under congestion. " +
 			"Nothing is sent if it is so already. On an M4300, on means symmetric, and a port that is set to asymmetric counts as on. " + portChangeNote,
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in setFlowControlIn) (*mcp.CallToolResult, any, error) {

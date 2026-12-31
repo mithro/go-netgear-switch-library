@@ -818,6 +818,9 @@ func TestGoSNMPClient_SetMany_InvalidValueType(t *testing.T) {
 		{"i with string value", "not an int", "i"},
 		{"u with string value", "not an int", "u"},
 		{"a with int value", 42, "a"},
+		{"o with int value", 42, "o"},
+		{"o with text that is no OID", "1.3.six", "o"},
+		{"o with an empty OID", "", "o"},
 		{"s with int value", 42, "s"},
 		{"x with int value", 42, "x"},
 		// These used to be cut to the wire width and sent, or to panic in gosnmp.

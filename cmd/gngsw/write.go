@@ -51,27 +51,25 @@ func addWriteFlags(cmd *cobra.Command) *writeFlags {
 	return wf
 }
 
-// getSwitchToWrite is getSwitch for a write. A dry run of an operation that the backend
-// refuses on this model ends here, as the real run would.
+// getSwitchToWrite is getSwitch for a write. A change that needs a named backend and has
+// none ends here, before anybody is asked to agree to it. So does a dry run of an operation
+// that the backend refuses on this model, as the real run would.
 func (cc *cmdContext) getSwitchToWrite(wf *writeFlags) (*netgearswitch.Switch, error) {
 	sw, err := cc.getSwitch()
 	if err != nil {
 		return nil, err
 	}
-	if err := cc.refusedDryRun(sw, wf); err != nil {
+	if err := cc.refused(sw, wf); err != nil {
 		cc.closeSwitch(sw)
 		return nil, err
 	}
 	return sw, nil
 }
 
-// refusedDryRun returns why the real run would be refused, if wf asks for a dry run and
-// package capabilities says that it would be. What depends on the state of the switch,
+// refused returns why this change is refused because no backend is named, and for a dry run
+// also why the real run would be, if package capabilities says that it would. What depends on the state of the switch,
 // such as a VLAN that exists, is not looked at: a dry run sends nothing.
-func (cc *cmdContext) refusedDryRun(sw *netgearswitch.Switch, wf *writeFlags) error {
-	if !wf.dryRun {
-		return nil
-	}
+func (cc *cmdContext) refused(sw *netgearswitch.Switch, wf *writeFlags) error {
 	op, backend := cc.operation, cc.uses
 	if op == "" {
 		op = operations[cc.command]
@@ -81,6 +79,18 @@ func (cc *cmdContext) refusedDryRun(sw *netgearswitch.Switch, wf *writeFlags) er
 		if backend, err = sw.ResolveBackend(); err != nil {
 			return err
 		}
+		if op == "" && !wf.dryRun {
+			return nil // a command that is not in operations; the library itself refuses
+		}
+		if err := sw.RequireNamedBackend(op); err != nil {
+			if wf.dryRun {
+				err = fmt.Errorf("DRY-RUN: this would be refused: %w", err)
+			}
+			return err
+		}
+	}
+	if !wf.dryRun {
+		return nil
 	}
 	if err := capabilities.RequireSupported(sw.Model(), backend, op); err != nil {
 		return fmt.Errorf("DRY-RUN: this would be refused: %w", err)
@@ -447,6 +457,12 @@ of the managed switches does not force 1000: gigabit over copper is always negot
 The web UIs know fewer speeds, and that of the GS110EMX only "auto"; the error lists
 what a model has.
 
+On a GSM7252PS, S3300 or M4300 choose a --backend: ssh, telnet, http or snmp (the S3300 has
+no ssh). Without one it is refused, since a change over SNMP, the default there, follows
+Netgear's MIB and was never tried on a real switch. SNMP takes auto, 10 and 100 (an M4300
+no 10), and a fixed speed only on a copper port. It reads back each step, and an error says
+what the port has now.
+
 The link of the port drops, and stays down if the other end does not match. If you reach
 the switch through this port, you may lock yourself out. --force is only for protected
 ports and LAG members; it does not make a bad speed work.
@@ -456,9 +472,10 @@ link: a port that negotiates from a limited list of speeds shows "auto" too. For
 reason nothing shows afterwards whether such a list is gone. On an M4300 "auto" was never
 tried over the command line; its manual may want a list of speeds after it.
 
-A member of a LAG is refused without --force, over the command line and the web UIs of
-the managed switches. The GS728TPP's page and those of the smaller models do not show
-membership, so there it is not noticed.
+A member of a LAG is refused without --force, over SNMP, the command line and the web UIs
+of the managed switches. Over SNMP so is any port if the switch shows no member of any LAG.
+The GS728TPP's page and those of the smaller models do not show membership, so there it is
+not noticed.
 
 On a GS305EP the request over the web also sends the priority 0, always, as in the projects
 it comes from. That may be the PoE priority, where 0 is low. So a port whose PoE priority
@@ -523,12 +540,18 @@ func newFlowControlCmd(cc *cmdContext) *cobra.Command {
 An M4300 has two kinds. "on" sets symmetric, where the port sends and obeys pause frames.
 A port that is set to asymmetric, where it only obeys them, counts as on and is left alone.
 
+On a GSM7252PS, S3300 or M4300 choose a --backend: ssh, telnet, http or snmp (the S3300 has
+no ssh). Without one it is refused, since a change over SNMP, the default there, follows
+Netgear's MIB and was never tried on a real switch. On an S3300 "off" may set asymmetric
+over SNMP, if its firmware has the values of the other models, and then reads as off.
+
 The web UIs of the GSM7252PS and GS728TPP cannot change it, and that of the GS110EMX not
 on a port with a fixed speed.
 
-A member of a LAG is refused without --force, over the command line and the web UIs of
-the managed switches. The GS728TPP's page and those of the smaller models do not show
-membership, so there it is not noticed.
+A member of a LAG is refused without --force, over SNMP, the command line and the web UIs
+of the managed switches. Over SNMP so is any port if the switch shows no member of any LAG.
+The GS728TPP's page and those of the smaller models do not show membership, so there it is
+not noticed.
 
 On a GS305EP the request over the web also sends the priority 0, always, as in the projects
 it comes from. That may be the PoE priority, where 0 is low. So a port whose PoE priority
@@ -715,6 +738,13 @@ already reported a failure; the message says whether a save was requested.`,
 			return cc.libraryError(err)
 		}
 		defer cc.closeSwitch(sw)
+		backend, err := sw.ResolveBackend()
+		if err != nil {
+			return cc.libraryError(err)
+		}
+		if err := capabilities.RequireSupported(sw.Model(), backend, "save_config"); err != nil {
+			return cc.libraryError(err) // before the question; the M4300s refuse it over SNMP, their default
+		}
 		approved, code, err := safety.Approve(cc.streams(), safety.WriteRequest{
 			DryRun:      wf.dryRun,
 			AssumeYes:   wf.yes,
@@ -896,7 +926,7 @@ at the answer, or save with "write memory" on the switch's own command line.`,
 			return cc.libraryError(err)
 		}
 		defer cc.closeSwitch(sw)
-		if err := cc.refusedDryRun(sw, wf); err != nil {
+		if err := cc.refused(sw, wf); err != nil {
 			return cc.libraryError(err)
 		}
 

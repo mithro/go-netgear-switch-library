@@ -13,8 +13,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sort"
+	"strings"
 	"sync"
 
+	"github.com/mithro/go-netgear-switch-library/capabilities"
 	"github.com/mithro/go-netgear-switch-library/model"
 	"github.com/mithro/go-netgear-switch-library/snmp"
 )
@@ -145,6 +148,51 @@ func (s *Switch) writerFor(backend model.Backend) (BackendWriter, error) {
 	}
 	s.writerCache[backend] = w
 	return w, nil
+}
+
+// RequireNamedBackend returns the error with which the change with the given name, such as
+// "set_port_speed", is refused because no backend is named, or nil. At most one backend is
+// used, as in [Switch.ResolveBackend]; one from [WithBackend] counts as named. The switch is
+// not contacted.
+//
+// A few changes that nobody has tried on a real switch are not sent over the default
+// backend; the Caveat of [For] says so. The error wraps [ErrUnsupportedCapability] and lists
+// the backends that can be named. For a name that is no operation it wraps
+// [capabilities.ErrUnknownOperation], whatever the backend. nil does not mean that the backend can make the change:
+// [For] tells.
+func (s *Switch) RequireNamedBackend(operation string, requested ...model.Backend) error {
+	if _, err := capabilities.OperationByName(operation); err != nil {
+		return err
+	}
+	if len(requested) > 0 || s.backend != nil {
+		return nil
+	}
+	chosen, err := s.ResolveBackend()
+	if err != nil {
+		return err
+	}
+	if !capabilities.NeedsNamedBackend(s.model, chosen, operation) {
+		return nil
+	}
+	var can []string
+	for _, b := range s.model.Backends {
+		if capabilities.RequireSupported(s.model, b, operation) == nil {
+			can = append(can, string(b))
+		}
+	}
+	sort.Strings(can)
+	return fmt.Errorf("model %q: %s is not sent over the default backend %s unless you name it, since nobody has tried that on a real switch: %w; request a backend (%s)",
+		s.model.Key, operation, chosen, model.ErrUnsupportedCapability, strings.Join(can, ", "))
+}
+
+// writeNamedVia is writeVia for an operation that may need a named backend.
+func (s *Switch) writeNamedVia(ctx context.Context, operation string, requested *model.Backend, fn func(BackendWriter) error) error {
+	if requested == nil {
+		if err := s.RequireNamedBackend(operation); err != nil {
+			return err
+		}
+	}
+	return s.writeVia(ctx, requested, fn)
 }
 
 // writeVia is the write-side single-backend dispatch, mirroring Python's

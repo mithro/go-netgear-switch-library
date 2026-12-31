@@ -101,6 +101,17 @@ func TestSaveConfigCommandErrors(t *testing.T) {
 	}
 }
 
+// An M4300 cannot save over SNMP, its default backend, and says so before it asks.
+func TestSaveConfigCommandRefusesBeforeItAsks(t *testing.T) {
+	vsw := startVirtualSwitch(t, "m4300-24x")
+	for _, args := range [][]string{{"save-config"}, {"save-config", "--yes"}, {"save-config", "--dry-run"}} {
+		code, out, errOut := runCLI(args, "y\n", snmpSwitchFactory(snmpSwitch(t, vsw, "m4300-24x")))
+		if code != 1 || out != "" || !strings.Contains(errOut, "backend ssh or telnet") || strings.Contains(errOut, "[y/N]") || strings.Contains(errOut, "WARNING") {
+			t.Errorf("%v: exit %d, stdout %q, stderr %q", args, code, out, errOut)
+		}
+	}
+}
+
 func TestSaveConfigCommandHelpExplainsExitCodes(t *testing.T) {
 	code, out, _ := runCLI([]string{"save-config", "--help"}, "", nil)
 	if code != 0 || !strings.Contains(out, "Exit codes:") || !strings.Contains(out, "\n  3  with a report on stdout: not confirmed") {

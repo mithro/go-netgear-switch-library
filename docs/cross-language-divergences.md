@@ -742,8 +742,8 @@ Each is a bug Python main (`23af0e1`) still has.
 What each rests on is in PORT-2 in `hardware-findings.md`.
 
 1. **A forced speed or flow control that the port plainly has already** is not sent
-   again (`SetPortSpeed` and `SetFlowControl` in `fastpath/writer.go`, `SetPortSpeed` in
-   `webui/writer.go`). Python sends it, which drops the link for nothing. Both always
+   again (`SetPortSpeed` and `SetFlowControl` in `fastpath/writer.go` and
+   `snmp/port_settings.go`, `SetPortSpeed` in `webui/writer.go`). Python sends it, which drops the link for nothing. Both always
    send `auto`, since a port limited to some speeds looks the same.
 2. **Flow control on an M4300** is turned on with `flowcontrol symmetric`, as in its
    manual. Python sends `flowcontrol`, and its fake refuses the longer form. Go's fake
@@ -759,13 +759,19 @@ What each rests on is in PORT-2 in `hardware-findings.md`.
    the speed on the GS728TPP only, and flow control on none. None of it was tried on a
    real switch, and the capability table says so, for the GS728TPP too.
 7. **A member of a LAG** is refused without force, over the command line and the web UIs of
-   the managed switches. Python does not look.
-8. **The description over the web** can be set on the S3300, GS110EMX and GS305EP too
+   the managed switches, and over SNMP. Python does not look.
+8. **Over SNMP** Go sets both on the GSM7252PS, S3300 and M4300, in Netgear's port table
+   (`snmp/port_settings.go`), and reads `speed_config` and `flow_control` from it. That
+   follows the MIB: nobody has seen the table on a switch. So a change goes over SNMP only
+   if SNMP is named, although it is the default backend. Without a name Go refuses, as Python
+   does, and lists the backends that can be named. Go refuses a dry run too. Python refuses
+   both over SNMP in any case, and gives null.
+9. **The description over the web** can be set on the S3300, GS110EMX and GS305EP too
    (`SetPortDescription` in `webui/writer.go`). Python has it on the GS728TPP only. Go
    refuses a text that is too long for the page or has a character that no capture shows. See
    PORT-3 in `hardware-findings.md`.
-9. **A space in a form for the GS110EMX** is sent as `%20`, as from the page's script. Python
-   sends `+`. Neither was tried on a real switch.
+10. **A space in a form for the GS110EMX** is sent as `%20`, as from the page's script. Python
+    sends `+`. Neither was tried on a real switch.
 
 ## Pages that show another item (December 2026)
 
