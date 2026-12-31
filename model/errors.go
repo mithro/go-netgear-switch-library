@@ -20,7 +20,8 @@ var (
 	ErrProtectedPort = errors.New("protected port")
 	// ErrLockOut means a write was refused because it could cut off access to the
 	// switch, and needs force: it turns off the service it uses itself, or the last
-	// one that is on, deletes an SSH host key, or generates one on a stack. Nothing was
+	// one that is on, deletes an SSH host key or a certificate in use, replaces a
+	// certificate, or generates either on a stack. Nothing was
 	// written. It also matches [ErrProtectedPort].
 	ErrLockOut error = lockOutError{}
 	// ErrMoreAccess means a write was refused because it would give more access with an

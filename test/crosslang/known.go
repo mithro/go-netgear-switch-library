@@ -31,6 +31,9 @@ var pendingWrites = map[string]string{
 
 	"generate_ssh_host_key": "none: Python does nothing with host keys",
 	"delete_ssh_host_key":   "none: Python does nothing with host keys",
+
+	"generate_https_certificate": "none: Python only uploads certificates",
+	"delete_https_certificate":   "none: Python only uploads certificates",
 }
 
 const snmpAccess = "none yet: Python has nothing for SNMP access"
@@ -53,11 +56,12 @@ func onlyGoHas(m *model.SwitchModel, b model.Backend, op string) bool {
 // capability table too, and sharedReads leaves them out. Once Python has one,
 // TestMCPTools fails until the entry is removed.
 var goOnlyReads = map[string]string{
-	"get_https_certificate":   "none: Python does not look at certificates",
-	"get_ssh_host_key":        "none: Python does not show host keys",
-	"get_ssh_host_key_status": "none: Python does nothing with host keys",
-	"get_snmp_access":         snmpAccess,
-	"get_support":             "none: Python keeps the reasons in its library",
+	"get_https_certificate":        "none: Python does not look at certificates",
+	"get_ssh_host_key":             "none: Python does not show host keys",
+	"get_ssh_host_key_status":      "none: Python does nothing with host keys",
+	"get_https_certificate_status": "none: Python only uploads certificates",
+	"get_snmp_access":              snmpAccess,
+	"get_support":                  "none: Python keeps the reasons in its library",
 }
 
 // sharedReads are the read operations that both libraries have.

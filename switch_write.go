@@ -539,6 +539,59 @@ func (s *Switch) changeHostKey(ctx context.Context, t SSHKeyType, o Write,
 	return result, err
 }
 
+// GenerateHTTPSCertificate makes the switch generate a certificate for its web server, and
+// waits, for 2 minutes at most, until the switch says that it has one. Read the Warnings of
+// the result: they say what to do next and what is not known. HTTPS stays off until
+// [Switch.SetService] turns it on.
+//
+// A certificate of your own is better, see [Switch.UploadCertificateSCP]: by the manuals the
+// switch's has only 1024 bits and ends after 365 days.
+//
+// Only SSH, telnet and a serial console serve it, on the GSM7252PS, M4300-24X and M4300-16X,
+// so name one in Backend. The command comes from NETGEAR's manuals and nobody has recorded
+// it on a switch.
+//
+// The error wraps [ErrLockOut] without Force if there is a certificate or the switch does
+// not say, as it would be replaced; if HTTPS is on; if [WithHTTPSCertificate] pins a
+// certificate, as the new one will be another; and on a stack of several units. With Force
+// a certificate that is there is replaced, but often nothing shows whether the new one
+// came, and then the error says that the outcome is NOT KNOWN. So call
+// [Switch.DeleteHTTPSCertificate] first. See [fastpath.Writer.GenerateHTTPSCertificate].
+func (s *Switch) GenerateHTTPSCertificate(ctx context.Context, o Write) (HTTPSCertificateResult, error) {
+	return s.changeCertificate(ctx, o, BackendWriter.GenerateHTTPSCertificate)
+}
+
+// DeleteHTTPSCertificate deletes the certificate of the switch's web server, also one that
+// was uploaded. It cannot be brought back, and without one HTTPS cannot be turned on. If
+// there is none, nothing is sent. If the switch does not say whether there is one, nothing
+// is sent either, and the error wraps [fastpath.ErrNothingChanged]. While HTTPS is on it
+// needs Force, and the error without it wraps [ErrLockOut]. The backends, models and source
+// are those of [Switch.GenerateHTTPSCertificate].
+func (s *Switch) DeleteHTTPSCertificate(ctx context.Context, o Write) (HTTPSCertificateResult, error) {
+	return s.changeCertificate(ctx, o, BackendWriter.DeleteHTTPSCertificate)
+}
+
+func (s *Switch) changeCertificate(ctx context.Context, o Write,
+	change func(BackendWriter, context.Context, bool) (HTTPSCertificateResult, error),
+) (HTTPSCertificateResult, error) {
+	var result HTTPSCertificateResult
+	err := s.writeVia(ctx, o.Backend, func(w BackendWriter) error {
+		var err error
+		result, err = change(w, ctx, o.Force)
+		return err
+	})
+	if errors.Is(err, ErrUnsupportedCapability) || errors.Is(err, ErrCredential) { // as in SetService
+		if why := fastpath.CheckCertificateWrites(s.model); why != nil {
+			return result, why
+		}
+		if o.Backend == nil && s.backend == nil {
+			return result, fmt.Errorf("model %q: only the command line generates and deletes the certificate; request backend ssh or telnet: %w",
+				s.model.Key, ErrUnsupportedCapability)
+		}
+	}
+	return result, err
+}
+
 // SaveConfigOption configures one [Switch.SaveConfig] call.
 type SaveConfigOption func(*snmp.SaveConfigTimeouts)
 

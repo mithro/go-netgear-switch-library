@@ -64,6 +64,14 @@ func (s *Switch) checkNewCertificate(want *x509.Certificate) error {
 	return nil
 }
 
+// certificatePinned says that this Switch accepts only certain certificates, or is "".
+func (s *Switch) certificatePinned() string {
+	if s.httpsCertificateList == nil {
+		return ""
+	}
+	return "an HTTPS certificate is pinned, by WithHTTPSCertificate, --https-certificate-sha256 or the inventory's https.certificate_sha256"
+}
+
 // PinnedIdentities returns the fingerprints that this Switch accepts over backend: of the
 // SSH host key for [BackendSSH], of the certificate for [BackendHTTP]. It is nil if none is
 // pinned there, and for every other backend.

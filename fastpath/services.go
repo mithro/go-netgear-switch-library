@@ -490,6 +490,9 @@ func (s serviceStates) needs(service model.Service, what, label string) string {
 		if (e.closed || e.said == "") && service == model.ServiceSSH {
 			text += ". To make one, turn SSH off again and generate it over telnet (" + makeRSAKey + ")"
 		}
+		if e.closed && service == model.ServiceHTTPS {
+			text += ". Upload one (\"upload-certificate-scp\"), or have the switch generate one (\"generate-https-certificate\")"
+		}
 		return text
 	}
 	return fmt.Sprintf("%s needs %s; the switch does not say whether it has any", serviceTitle(service), what)

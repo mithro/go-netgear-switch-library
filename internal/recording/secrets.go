@@ -124,6 +124,7 @@ const (
 
 var textPatterns = append([]pattern{
 	{"value after a word like password", regexp.MustCompile(`(?i)\b(?:` + secretWord + `|psk|pin)\b` + between + `(?:(?:name|is|r[ow]|mode|ip(?:addr|mask)[ \t]+[0-9.]+|[0-9]|encrypted)` + between + `)*` + secretValue)},
+	{"community of a trap", regexp.MustCompile(`(?i)\bsnmptrap[ \t]+(?:(?:snmpversion|ipaddr|mode)[ \t]+)?` + secretValue)},
 	{"key of a numbered type", regexp.MustCompile(`(?i)\bkey[ \t]+[0-9][ \t]+` + secretValue)},
 }, commonPatterns...)
 

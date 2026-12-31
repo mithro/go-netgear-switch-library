@@ -58,10 +58,11 @@ Not compared:
   and the `structuredContent` that Python's SDK sends beside the text;
 - Python's asynchronous API: the tests drive the synchronous one;
 - `save_config`, `set_poe_config` and the writes of SNMP communities, until Python has
-  them (its #35 has the first over SNMP only, not over the command line), `set_service`, which Python leaves out on purpose, and `generate_ssh_host_key`
-  and `delete_ssh_host_key` (all in `pendingWrites`), and the serial console, see "Reboots
+  them (its #35 has the first over SNMP only, not over the command line), `set_service`, which Python leaves out on purpose, and `generate_ssh_host_key`,
+  `delete_ssh_host_key`, `generate_https_certificate` and `delete_https_certificate` (all in `pendingWrites`), and the serial console, see "Reboots
   and the serial console";
-- `get_snmp_access`, until Python has it, and `get_ssh_host_key_status`, which only Go has
+- `get_snmp_access`, until Python has it, and `get_ssh_host_key_status` and
+  `get_https_certificate_status`, which only Go has
   (`goOnlyReads`);
 - `gngsw support` and the tool `get_support`, which show the capability table with its
   reasons and caveats. Only Go has them (`goOnlyReads`);
@@ -1059,6 +1060,26 @@ library has run them on a switch. To have the same, Python would need:
 Neither library can log in with a key or store a user's key on a switch. No supported
 switch is known to accept one.
 
+## The switch's own HTTPS certificate (December 2026)
+
+Go has `get_https_certificate_status`, `generate_https_certificate` and
+`delete_https_certificate` (`Switch.GetHTTPSCertificateStatus` and so on, `gngsw
+https-certificate-status`) for the GSM7252PS and both M4300s, over SSH, telnet and the
+console. Python only uploads certificates. The evidence is CERT-1 in
+[hardware-findings.md](hardware-findings.md): manuals, and no run on a switch. To have the
+same, Python would need:
+
+- two lines of `show ip http`, where a missing line or an unknown word is "not known", with
+  a warning, and never "no";
+- to refuse to generate one without force if there is one or that is not known, if HTTPS is
+  on, if a certificate is pinned, and on a stack;
+- to refuse to delete it without force while HTTPS is on, and always if it is not known
+  whether there is one;
+- to send the command once, wait with a limit, and then say that the outcome is not known;
+  also if one was there before and the switch was not seen at work, since then nothing shows
+  that the certificate is a new one;
+- to say that a certificate of one's own is better.
+
 ## The web UI over HTTPS on request (December 2026)
 
 Go can use the web UI of the GSM7252PS, S3300 and M4300-24X over HTTPS: `WithHTTPS`, `gngsw
@@ -1287,7 +1308,8 @@ the same, Python would need:
 - on the command line, errors that repeat neither the command nor the answer, a check of the
   characters and words that a name may have there, and warnings that the switch may log the
   command and that telnet does not encrypt it;
-- `get_event_log` to hide the name in a message with `snmp-server community`, as Go does. The
-  switch's own log and its syslog servers still have the name;
+- `get_event_log` to hide the name in a message with `snmp-server community`, `snmptrap` (whose
+  name is a community too), `snmp-server host` or `snmp-server community-group`, as Go does.
+  The last two are not in NETGEAR's manuals. The switch's own log and its syslog servers still have the name;
 - `ngsw capture` to leave out the communities and passwords, as described above for
   `gngsw capture`.

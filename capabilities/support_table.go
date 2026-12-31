@@ -20,99 +20,105 @@
 //
 // Models with a command line:
 //
-//	                        m4300-24x  m4300-16x  gsm7252ps  gsm7228ps
-//	get_ports               SHCT       SHCT       SHCT       SHT
-//	get_stats               SHCT       SHCT       SHCT       SHT
-//	get_vlans               SHCT       SHCT       SHCT       SHT
-//	get_pvids               SHCT       SHCT       SHCT       SHT
-//	get_lldp                SHCT       SHCT       SHCT       SHT
-//	get_macs                SHCT       SHCT       SHCT       SHT
-//	get_poe                 ----       SHCT       SHCT       SHT
-//	get_poe_budget          ----       S?C*T*     SHCT       SHT
-//	get_sensors             SHCT       SHCT       SHCT       S-T
-//	get_mgmt_ip             SHCT       SHCT       SHCT       SHT
-//	get_hostname            SHCT       S-CT       SHCT       SHT
-//	get_users               -HCT       -HCT       -HCT       --T
-//	get_services            -HCT       -HCT       -HCT       --T
-//	get_ssh_host_key_status -HC*T*     -HC*T*     -HC*T*     ---
-//	get_syslog              SHCT       SHCT       SHCT       SHT
-//	get_event_log           ?---       ?---       S---       S--
-//	get_snmp_access         S*-C*T*    S*-C*T*    S*-C*T*    S*-?
-//	nsdp_device             ----       ----       ----       ---
-//	set_port_enabled        SHCT       SHCT       SHCT       SHT
-//	set_poe                 ----       SHCT       SHCT       SHT
-//	set_poe_config          ----       S*H*C*T*   S*H*C*T*   S*H*?
-//	cycle_poe               ----       SHCT       SHCT       SHT
-//	clear_poe_fault         ----       SHCT       SHCT       SHT
-//	set_port_description    S-CT       S-CT       S-CT       SH*T
-//	set_port_speed          S*H*CT     S*H*CT     S*H*CT     S*H*T
-//	set_flow_control        S*H*CT     S*H*CT     S*-CT      S*H*T
-//	set_pvid                S?CT       S-CT       SHCT       S?T
-//	set_vlan_membership     SHCT       SHCT       SHCT       SHT
-//	create_vlan             S-CT       S-CT       SHCT       S?T
-//	delete_vlan             S-CT       S-CT       SHCT       S?T
-//	set_mgmt_ip             SHCT       -HCT       -HCT       -HT
-//	set_hostname            S-CT       S-CT       S-CT       S-T
-//	save_config             --C*T*     --C*T*     S*-C*T*    S*-T*
-//	set_service             --C*T*     --C*T*     --C*T*     ---
-//	add_snmp_community      S*-C*T*    S*-C*T*    S*-C*T*    S*-?
-//	change_snmp_community   S*-C*T*    S*-C*T*    S*-C*T*    S*-?
-//	remove_snmp_community   S*-C*T*    S*-C*T*    S*-C*T*    S*-?
-//	generate_ssh_host_key   ---T*      ---T*      ---T*      ---
-//	delete_ssh_host_key     ---T*      ---T*      ---T*      ---
-//	set_syslog_enabled      S-CT       S-CT       S-CT       S-T
-//	add_syslog_collector    --CT       --CT       --CT       --T
-//	remove_syslog_collector SHCT       SHCT       S-CT       S-T
-//	upload_certificate      ----       ----       ----       -H-
-//	upload_certificate_scp  --CT       --CT       --CT       ---
+//	                             m4300-24x  m4300-16x  gsm7252ps  gsm7228ps
+//	get_ports                    SHCT       SHCT       SHCT       SHT
+//	get_stats                    SHCT       SHCT       SHCT       SHT
+//	get_vlans                    SHCT       SHCT       SHCT       SHT
+//	get_pvids                    SHCT       SHCT       SHCT       SHT
+//	get_lldp                     SHCT       SHCT       SHCT       SHT
+//	get_macs                     SHCT       SHCT       SHCT       SHT
+//	get_poe                      ----       SHCT       SHCT       SHT
+//	get_poe_budget               ----       S?C*T*     SHCT       SHT
+//	get_sensors                  SHCT       SHCT       SHCT       S-T
+//	get_mgmt_ip                  SHCT       SHCT       SHCT       SHT
+//	get_hostname                 SHCT       S-CT       SHCT       SHT
+//	get_users                    -HCT       -HCT       -HCT       --T
+//	get_services                 -HCT       -HCT       -HCT       --T
+//	get_ssh_host_key_status      -HC*T*     -HC*T*     -HC*T*     ---
+//	get_https_certificate_status --C*T*     --C*T*     --C*T*     ---
+//	get_syslog                   SHCT       SHCT       SHCT       SHT
+//	get_event_log                ?---       ?---       S---       S--
+//	get_snmp_access              S*-C*T*    S*-C*T*    S*-C*T*    S*-?
+//	nsdp_device                  ----       ----       ----       ---
+//	set_port_enabled             SHCT       SHCT       SHCT       SHT
+//	set_poe                      ----       SHCT       SHCT       SHT
+//	set_poe_config               ----       S*H*C*T*   S*H*C*T*   S*H*?
+//	cycle_poe                    ----       SHCT       SHCT       SHT
+//	clear_poe_fault              ----       SHCT       SHCT       SHT
+//	set_port_description         S-CT       S-CT       S-CT       SH*T
+//	set_port_speed               S*H*CT     S*H*CT     S*H*CT     S*H*T
+//	set_flow_control             S*H*CT     S*H*CT     S*-CT      S*H*T
+//	set_pvid                     S?CT       S-CT       SHCT       S?T
+//	set_vlan_membership          SHCT       SHCT       SHCT       SHT
+//	create_vlan                  S-CT       S-CT       SHCT       S?T
+//	delete_vlan                  S-CT       S-CT       SHCT       S?T
+//	set_mgmt_ip                  SHCT       -HCT       -HCT       -HT
+//	set_hostname                 S-CT       S-CT       S-CT       S-T
+//	save_config                  --C*T*     --C*T*     S*-C*T*    S*-T*
+//	set_service                  --C*T*     --C*T*     --C*T*     ---
+//	add_snmp_community           S*-C*T*    S*-C*T*    S*-C*T*    S*-?
+//	change_snmp_community        S*-C*T*    S*-C*T*    S*-C*T*    S*-?
+//	remove_snmp_community        S*-C*T*    S*-C*T*    S*-C*T*    S*-?
+//	generate_ssh_host_key        ---T*      ---T*      ---T*      ---
+//	delete_ssh_host_key          ---T*      ---T*      ---T*      ---
+//	generate_https_certificate   --C*T*     --C*T*     --C*T*     ---
+//	delete_https_certificate     --C*T*     --C*T*     --C*T*     ---
+//	set_syslog_enabled           S-CT       S-CT       S-CT       S-T
+//	add_syslog_collector         --CT       --CT       --CT       --T
+//	remove_syslog_collector      SHCT       SHCT       S-CT       S-T
+//	upload_certificate           ----       ----       ----       -H-
+//	upload_certificate_scp       --CT       --CT       --CT       ---
 //
 // Other models:
 //
-//	                        gs110emx   gs305ep    m7300      xs748t     gs728tpp   gs105pe
-//	get_ports               NH         NH*        S*         S*         SH         NH
-//	get_stats               NH         NH*        S*         S*         S-         NH
-//	get_vlans               NH         NH*        S*         S*         SH         NH
-//	get_pvids               NH         NH*        S*         S*         SH         NH
-//	get_lldp                --         --         S*         S*         SH         --
-//	get_macs                --         --         S*         S*         SH         --
-//	get_poe                 --         -H*        -          -          SH         --
-//	get_poe_budget          --         ??         -          -          S*?        --
-//	get_sensors             --         --         S*         S*         SH         --
-//	get_mgmt_ip             NH         N-         S*         S*         SH         NH
-//	get_hostname            NH         N-         S*         S*         SH         NH
-//	get_users               --         --         -          -          --         --
-//	get_services            --         --         -          -          --         --
-//	get_ssh_host_key_status --         --         -          -          --         --
-//	get_syslog              --         --         S*         S*         --         --
-//	get_event_log           --         --         ?          ?          --         --
-//	get_snmp_access         --         --         ?          ?          --         --
-//	nsdp_device             N-         N-         -          -          --         N-
-//	set_port_enabled        -H         --         S*         S*         SH         --
-//	set_poe                 --         -H*        -          -          SH         --
-//	set_poe_config          --         -H*        -          -          -H*        --
-//	cycle_poe               --         -H*        -          -          SH         --
-//	clear_poe_fault         --         -H*        -          -          SH         --
-//	set_port_description    NH*        NH*        S*         S*         SH         N-
-//	set_port_speed          -H*        -H*        ?          ?          -H*        -H*
-//	set_flow_control        -H*        -H*        ?          ?          --         -H*
-//	set_pvid                NH         NH*        S*         S*         SH         NH
-//	set_vlan_membership     NH         NH*        S*         S*         SH         NH
-//	create_vlan             N?         NH*        S*         S*         -H         NH
-//	delete_vlan             N?         NH*        S*         S*         SH         NH
-//	set_mgmt_ip             N-         N-         ?          ?          --         N-
-//	set_hostname            NH         N-         S*         S*         SH         N-
-//	save_config             --         --         -          -          --         --
-//	set_service             --         --         -          -          --         --
-//	add_snmp_community      --         --         ?          ?          --         --
-//	change_snmp_community   --         --         ?          ?          --         --
-//	remove_snmp_community   --         --         ?          ?          --         --
-//	generate_ssh_host_key   --         --         -          -          --         --
-//	delete_ssh_host_key     --         --         -          -          --         --
-//	set_syslog_enabled      --         --         S*         S*         --         --
-//	add_syslog_collector    --         --         -          -          --         --
-//	remove_syslog_collector --         --         S*         S*         --         --
-//	upload_certificate      --         --         -          -          -H         --
-//	upload_certificate_scp  --         --         -          -          --         --
+//	                             gs110emx   gs305ep    m7300      xs748t     gs728tpp   gs105pe
+//	get_ports                    NH         NH*        S*         S*         SH         NH
+//	get_stats                    NH         NH*        S*         S*         S-         NH
+//	get_vlans                    NH         NH*        S*         S*         SH         NH
+//	get_pvids                    NH         NH*        S*         S*         SH         NH
+//	get_lldp                     --         --         S*         S*         SH         --
+//	get_macs                     --         --         S*         S*         SH         --
+//	get_poe                      --         -H*        -          -          SH         --
+//	get_poe_budget               --         ??         -          -          S*?        --
+//	get_sensors                  --         --         S*         S*         SH         --
+//	get_mgmt_ip                  NH         N-         S*         S*         SH         NH
+//	get_hostname                 NH         N-         S*         S*         SH         NH
+//	get_users                    --         --         -          -          --         --
+//	get_services                 --         --         -          -          --         --
+//	get_ssh_host_key_status      --         --         -          -          --         --
+//	get_https_certificate_status --         --         -          -          --         --
+//	get_syslog                   --         --         S*         S*         --         --
+//	get_event_log                --         --         ?          ?          --         --
+//	get_snmp_access              --         --         ?          ?          --         --
+//	nsdp_device                  N-         N-         -          -          --         N-
+//	set_port_enabled             -H         --         S*         S*         SH         --
+//	set_poe                      --         -H*        -          -          SH         --
+//	set_poe_config               --         -H*        -          -          -H*        --
+//	cycle_poe                    --         -H*        -          -          SH         --
+//	clear_poe_fault              --         -H*        -          -          SH         --
+//	set_port_description         NH*        NH*        S*         S*         SH         N-
+//	set_port_speed               -H*        -H*        ?          ?          -H*        -H*
+//	set_flow_control             -H*        -H*        ?          ?          --         -H*
+//	set_pvid                     NH         NH*        S*         S*         SH         NH
+//	set_vlan_membership          NH         NH*        S*         S*         SH         NH
+//	create_vlan                  N?         NH*        S*         S*         -H         NH
+//	delete_vlan                  N?         NH*        S*         S*         SH         NH
+//	set_mgmt_ip                  N-         N-         ?          ?          --         N-
+//	set_hostname                 NH         N-         S*         S*         SH         N-
+//	save_config                  --         --         -          -          --         --
+//	set_service                  --         --         -          -          --         --
+//	add_snmp_community           --         --         ?          ?          --         --
+//	change_snmp_community        --         --         ?          ?          --         --
+//	remove_snmp_community        --         --         ?          ?          --         --
+//	generate_ssh_host_key        --         --         -          -          --         --
+//	delete_ssh_host_key          --         --         -          -          --         --
+//	generate_https_certificate   --         --         -          -          --         --
+//	delete_https_certificate     --         --         -          -          --         --
+//	set_syslog_enabled           --         --         S*         S*         --         --
+//	add_syslog_collector         --         --         -          -          --         --
+//	remove_syslog_collector      --         --         S*         S*         --         --
+//	upload_certificate           --         --         -          -          -H         --
+//	upload_certificate_scp       --         --         -          -          --         --
 //
 // # Compared with the Python library
 //
@@ -142,8 +148,11 @@
 //
 //   - add_snmp_community
 //   - change_snmp_community
+//   - delete_https_certificate
 //   - delete_ssh_host_key
+//   - generate_https_certificate
 //   - generate_ssh_host_key
+//   - get_https_certificate_status
 //   - get_snmp_access
 //   - get_ssh_host_key_status
 //   - remove_snmp_community

@@ -66,6 +66,11 @@ type BackendWriter interface {
 	GenerateSSHHostKey(ctx context.Context, t model.SSHKeyType, force bool) (model.SSHHostKeyResult, error)
 	// DeleteSSHHostKey serves [Switch.DeleteSSHHostKey]. It must refuse without force.
 	DeleteSSHHostKey(ctx context.Context, t model.SSHKeyType, force bool) (model.SSHHostKeyResult, error)
+	// GenerateHTTPSCertificate serves [Switch.GenerateHTTPSCertificate].
+	GenerateHTTPSCertificate(ctx context.Context, force bool) (model.HTTPSCertificateResult, error)
+	// DeleteHTTPSCertificate serves [Switch.DeleteHTTPSCertificate]. It must refuse without
+	// force if HTTPS is on.
+	DeleteHTTPSCertificate(ctx context.Context, force bool) (model.HTTPSCertificateResult, error)
 	// SetSyslogEnabled serves [Switch.SetSyslogEnabled]. The built-in backends
 	// ignore force.
 	SetSyslogEnabled(ctx context.Context, enabled bool, force bool) error

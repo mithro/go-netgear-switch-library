@@ -894,13 +894,28 @@ func cliServicePresent(dotted func(label, value string) string, label string, si
 func (f *CliFace) renderHTTPService() string {
 	http := f.state.Services["http"]
 	https := f.state.Services["https"]
+	generating := ""
+	if https.Present != "" {
+		word := noCertificate
+		if https.Generating != "" {
+			if https.GeneratingShows > 0 {
+				https.GeneratingShows--
+				word = https.Generating
+				f.state.Services["https"] = https
+			} else if made, err := selfSigned(f.state.Mgmt.Address); err == nil {
+				f.state.presentCertificate(made)
+				https = f.state.Services["https"]
+			}
+		}
+		generating = "\n" + cliDotted("Certificate Generation in Progress", word)
+	}
 	return cliDotted("HTTP Mode (Unsecure)", enableWord(http.Enabled)) +
 		cliServicePort(cliDotted, "HTTP Port", http) +
 		cliServiceSessions(cliDotted, "Maximum Allowable HTTP Sessions", http) +
 		"\n" + cliDotted("HTTP Mode (Secure)", enableWord(https.Enabled)) +
 		cliServicePort(cliDotted, "Secure Port", https) +
 		cliServiceSessions(cliDotted, "Maximum Allowable HTTPS Sessions", https) +
-		cliServicePresent(cliDotted, "Certificate Present", https)
+		cliServicePresent(cliDotted, "Certificate Present", https) + generating
 }
 
 // enableWord is FASTPATH's long-form Enabled/Disabled spelling, used by

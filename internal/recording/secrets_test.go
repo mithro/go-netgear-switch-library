@@ -92,6 +92,8 @@ func TestPatterns(t *testing.T) {
 		"no snmp-server community mode s3kr1t":               "s3kr1t",
 		"snmp-server community ipaddr 192.0.2.0 s3kr1t":      "s3kr1t",
 		"snmp-server community ipmask 255.255.255.0 s3kr1t.": "s3kr1t",
+		"snmptrap s3kr1t ipaddr 192.0.2.7":                   "s3kr1t",
+		"no snmptrap mode s3kr1t 192.0.2.7":                  "s3kr1t",
 	} {
 		if got := cleanText(t, s, text, terminalText); strings.Contains(got, secret) || !strings.Contains(got, "[REMOVED]") {
 			t.Errorf("%q: %q", text, got)

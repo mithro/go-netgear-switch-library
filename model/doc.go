@@ -25,7 +25,9 @@
 //   - [NsdpDevice]: everything a Plus-class switch reports over NSDP
 //   - [SwitchData]: one of each common read, as returned by Switch.Snapshot
 //
-// Switch.SaveConfig returns a [SaveConfigResult].
+// Switch.GetSSHHostKeyStatus and Switch.GetHTTPSCertificateStatus return a
+// [SSHHostKeyStatus] and an [HTTPSCertificateStatus]. Switch.SaveConfig returns a
+// [SaveConfigResult].
 //
 // # Nil means unknown
 //

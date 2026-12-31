@@ -92,6 +92,8 @@
 //
 // [Writer.GenerateSSHHostKey] and [Writer.DeleteSSHHostKey] change the switch's own host
 // keys, over telnet or a console, and [Reader.GetSSHHostKeyStatus] says which there are.
+// [Writer.GenerateHTTPSCertificate], [Writer.DeleteHTTPSCertificate] and
+// [Reader.GetHTTPSCertificateStatus] do so for the certificate, also over SSH.
 //
 // # Enable password
 //

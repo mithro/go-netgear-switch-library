@@ -346,6 +346,11 @@ func (r *Reader) GetSSHHostKeyStatus(_ context.Context) (model.SSHHostKeyStatus,
 		r.model.Key, model.ErrUnsupportedCapability)
 }
 
+// GetHTTPSCertificateStatus always returns an error wrapping [model.ErrUnsupportedCapability].
+func (r *Reader) GetHTTPSCertificateStatus(_ context.Context) (model.HTTPSCertificateStatus, error) {
+	return model.HTTPSCertificateStatus{}, fmt.Errorf("model %q: whether there is a certificate is read over ssh and telnet only: %w", r.model.Key, model.ErrUnsupportedCapability)
+}
+
 // GetSystemInfo asks the switch which model it is, as [ReadSystemInfo] does.
 // The answer does not depend on the model this Reader was made for, so it can
 // be used to check that model.

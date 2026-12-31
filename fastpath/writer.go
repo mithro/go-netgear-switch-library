@@ -52,7 +52,9 @@ type Writer struct {
 	model          *model.SwitchModel
 	protectedPorts map[int]bool
 	serviceUse     func(model.Service) string // from WithServiceUse, or nil
-	reader         *Reader
+
+	pinnedCertificate string // from WithPinnedCertificate, or ""
+	reader            *Reader
 
 	// clock/sleep are the injectable time seam SetPoE/CyclePoE/
 	// ClearPoEFault's verify-after-write poll loops use (Task 10, dossier
@@ -118,7 +120,7 @@ func WithClock(now func() time.Time, sleep func(ctx context.Context, d time.Dura
 }
 
 // WriterOption configures a [Writer]; see [WithProtectedPorts],
-// [WithServiceUse] and [WithClock].
+// [WithServiceUse], [WithPinnedCertificate] and [WithClock].
 type WriterOption func(*Writer)
 
 // WithProtectedPorts names ports that disruptive writes must not touch unless
@@ -136,6 +138,12 @@ func WithProtectedPorts(ports ...int) WriterOption {
 // telnet the Writer knows it itself.
 func WithServiceUse(use func(model.Service) string) WriterOption {
 	return func(w *Writer) { w.serviceUse = use }
+}
+
+// WithPinnedCertificate says in why, a clause for people, that the caller accepts only
+// certain certificates of the switch. [Writer.GenerateHTTPSCertificate] then needs force.
+func WithPinnedCertificate(why string) WriterOption {
+	return func(w *Writer) { w.pinnedCertificate = why }
 }
 
 // NewWriter returns a Writer for a switch of model m. It sends nothing. A model

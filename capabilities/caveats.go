@@ -60,6 +60,15 @@ var webCaveats = map[string]map[string]string{
 
 func webCaveat(m *model.SwitchModel, op Operation) string { return webCaveats[m.Key][op.Name] }
 
+// certificateCaveat is what the operations for the HTTPS certificate rest on: CERT-1 in
+// docs/hardware-findings.md.
+func certificateCaveat(m *model.SwitchModel, op Operation) string {
+	if op.Kind == OperationKindRead {
+		return "what the switch prints about its certificate comes from a manual, which does not give the words, and was never recorded on a switch: " + fastpath.CertificateWriteSource(m)
+	}
+	return "the command comes from a manual and was never recorded on a switch: " + fastpath.CertificateWriteSource(m)
+}
+
 // hostKeyCaveat is what the command line's host key operations rest on: KEYS-1 in
 // docs/hardware-findings.md.
 func hostKeyCaveat(m *model.SwitchModel, op Operation) string {
