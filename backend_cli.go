@@ -277,7 +277,7 @@ func (s *Switch) runCLI(ctx context.Context, backend model.Backend, write bool, 
 		}
 		// Only a session that is dead or out of step matters here. Run has dropped a dead
 		// one. But if its host key changed, a new session would hide that.
-		_, err = session.Run(ctx, spec.PagingOffCmd)
+		_, err = session.do(ctx, "show ", func(s fastpath.Session) (string, error) { return s.Run(ctx, spec.PagingOffCmd) })
 		if err == nil {
 			err = session.checkQuiet()
 		}
@@ -495,7 +495,12 @@ type lazyCLISession struct {
 	// changing is true once the current operation sent more than "show" commands.
 	changing bool
 	lost     error // why the current operation lost its session
-	reused   bool  // the current operation started with a session already open
+	// unsaved is true once more than "show" commands were sent, until they were saved.
+	unsaved bool
+	// leftOpen is why a console may still be logged in. Later calls may work all the
+	// same, so [Switch.Close] returns it.
+	leftOpen error
+	reused   bool // the current operation started with a session already open
 
 	carrier model.Backend
 }
@@ -554,12 +559,23 @@ func (l *lazyCLISession) do(ctx context.Context, text string, command func(fastp
 			err = fmt.Errorf("%w: %w", errRetiredSession, err)
 		}
 		if l.session == s { // else Close took it
-			_ = s.Close()
-			l.session = nil
+			l.end()
 		}
 		l.lost = err
 	}
 	return out, err
+}
+
+// end closes the session, if there is one. Call it with l.mu held.
+func (l *lazyCLISession) end() {
+	if l.session == nil {
+		return
+	}
+	// Over SSH and telnet the session is gone in any case.
+	if err := l.session.Close(); l.carrier == model.BackendConsole {
+		l.leftOpen = err
+	}
+	l.session = nil
 }
 
 func newLazyCLISession(build func(ctx context.Context) (fastpath.Session, error)) *lazyCLISession {
@@ -593,6 +609,7 @@ func (l *lazyCLISession) resolve(ctx context.Context) (fastpath.Session, error) 
 		return nil, err
 	}
 	l.session, l.sent = s, true
+	l.leftOpen = nil // whatever was logged in there is not, or is ours again
 	return s, nil
 }
 
@@ -622,10 +639,7 @@ func (l *lazyCLISession) Resync(ctx context.Context) (late string, err error) {
 func (l *lazyCLISession) drop() {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if l.session != nil {
-		_ = l.session.Close()
-		l.session = nil
-	}
+	l.end()
 }
 
 // wrote reports whether the current operation sent a command other than "show".
@@ -635,22 +649,41 @@ func (l *lazyCLISession) wrote() bool {
 	return l.changing
 }
 
-// retire returns the session, if one was built, for Switch.Close to end, and
-// refuses to build one later. A call that overlaps Close would otherwise open a
-// session that nothing can close.
-func (l *lazyCLISession) retire() fastpath.Session {
+// unsavedChanges reports whether commands were sent that may have changed something, and
+// nothing saved it since.
+func (l *lazyCLISession) unsavedChanges() bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	s := l.session
-	l.retired, l.session = true, nil
-	return s
+	return l.unsaved
+}
+
+// retire closes the session, if one was built, for [Switch.Close], and refuses to build one
+// later. A call that overlaps Close would otherwise open a session that nothing can close.
+// The error says that a console may still be logged in, from this session or an earlier one.
+func (l *lazyCLISession) retire() error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.retired = true
+	l.end()
+	return l.leftOpen
 }
 
 var _ fastpath.Session = (*lazyCLISession)(nil)
 
 // Run builds (on first use) then delegates.
 func (l *lazyCLISession) Run(ctx context.Context, command string) (string, error) {
-	return l.do(ctx, command, func(s fastpath.Session) (string, error) { return s.Run(ctx, command) })
+	return l.do(ctx, command, func(s fastpath.Session) (string, error) {
+		if !strings.HasPrefix(command, "show ") {
+			l.setUnsaved(true)
+		}
+		return s.Run(ctx, command)
+	})
+}
+
+func (l *lazyCLISession) setUnsaved(yes bool) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.unsaved = yes
 }
 
 // RunSCPCopy builds (on first use) then delegates.
@@ -660,19 +693,20 @@ func (l *lazyCLISession) RunSCPCopy(ctx context.Context, command, scpPassword st
 
 // RunWriteMemory builds (on first use) then delegates.
 func (l *lazyCLISession) RunWriteMemory(ctx context.Context, command string, prestuff bool) (string, error) {
-	return l.do(ctx, command, func(s fastpath.Session) (string, error) { return s.RunWriteMemory(ctx, command, prestuff) })
+	return l.do(ctx, command, func(s fastpath.Session) (string, error) {
+		out, err := s.RunWriteMemory(ctx, command, prestuff)
+		if err == nil {
+			l.setUnsaved(false)
+		}
+		return out, err
+	})
 }
 
 // RunReload builds (on first use) then delegates. The session has ended
 // afterwards, so it is closed whatever came of it.
 func (l *lazyCLISession) RunReload(ctx context.Context, command string) error {
 	_, err := l.do(ctx, command, func(s fastpath.Session) (string, error) { return "", s.RunReload(ctx, command) })
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	if l.session != nil {
-		_ = l.session.Close()
-		l.session = nil
-	}
+	l.drop()
 	return err
 }
 
@@ -683,12 +717,8 @@ func (l *lazyCLISession) CarriedBy() model.Backend { return l.carrier }
 func (l *lazyCLISession) Close() error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if l.session == nil {
-		return nil
-	}
-	err := l.session.Close()
-	l.session = nil
-	return err
+	l.end()
+	return l.leftOpen
 }
 
 // defaultCLITransportKind picks the CLI transport UploadCertificateSCP dials

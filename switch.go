@@ -434,6 +434,9 @@ type consolePort struct {
 // checks that it is that of the switch at the host of this Switch. The user name and
 // password are those of SSH and telnet.
 //
+// Do not use it while the switch starts: the keys can stop the automatic boot or choose
+// from a boot menu.
+//
 // The port stays taken and logged in until [Switch.Close], which logs out. An error
 // wrapping [ErrConsoleInUse] says that another program has it or somebody is logged in.
 //
@@ -612,8 +615,9 @@ var errRetiredSession = errors.New("the switch was closed during this call")
 // Logging out works on the Plus models. No logout page is known for the
 // GS728TPP and the managed models, so their web sessions stay open until the
 // switch drops them. An error means that a web session may still be open on the
-// switch, which allows only a few at a time, or that the console may still be logged in.
-// Logging out there takes up to 10 seconds.
+// switch, which allows only a few at a time, or that the console may still be logged in,
+// also since a call before this one that failed. Logging out there takes up to 10 seconds.
+// What that may do to a change is in [Switch.LogoutWarning].
 func (s *Switch) Close() error {
 	// Taken in the order the backend builders take them. The cached readers and
 	// writers hold the sessions about to be closed, so they go too.
@@ -643,13 +647,8 @@ func (s *Switch) Close() error {
 	// this (a real socket leak, transport dossier §0/§4.3); the Go port
 	// deliberately does NOT reproduce that bug. An INJECTED cliClient
 	// (WithCLIClient) is never closed here -- this Switch does not own it.
-	for kind, c := range cliCaches {
-		if built := c.retire(); built != nil {
-			// Over SSH and telnet the session is gone in any case.
-			if closed := built.Close(); kind == cliTransportConsole {
-				err = errors.Join(err, closed)
-			}
-		}
+	for _, c := range cliCaches {
+		err = errors.Join(err, c.retire())
 	}
 	return err
 }

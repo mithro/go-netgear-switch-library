@@ -193,7 +193,7 @@ func newSharedLine() *sharedLine {
 	return l
 }
 
-// attach serves client until it leaves. ASSUMED: ser2net refuses a second one in these
+// attach serves client until it leaves. ser2net 4.6.4 refuses a second one in these
 // words. One that comes right after another has left waits until that is noticed.
 func (l *sharedLine) attach(client net.Conn) {
 	defer func() { _ = client.Close() }()

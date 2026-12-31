@@ -290,7 +290,7 @@ func TestCLISessionClosedBetweenCommandsIsLost(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		l.retire()
+		_ = l.retire()
 		if _, err := l.Run(context.Background(), "hostname x"); !errors.Is(err, errRetiredSession) {
 			t.Errorf("Run after Close = %v, want errRetiredSession", err)
 		}

@@ -106,7 +106,8 @@
 // [BackendConsole] is the command line on the switch's serial port. Say where that is
 // with [WithConsole], and name the backend; it is never a default, and no model lists it.
 // It has the operations of SSH and telnet, and what is said of those two holds for it
-// too. Call [Switch.Close] at the end, which logs out, and look at its error. No switch's
+// too. Call [Switch.Close] at the end, which logs out, and look at its error. What the logout
+// may do to unsaved changes is in [Switch.LogoutWarning]. No switch's
 // console was ever captured, so that it behaves as telnet does is assumed.
 //
 // # Reading

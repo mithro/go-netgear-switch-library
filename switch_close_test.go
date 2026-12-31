@@ -85,7 +85,7 @@ func TestCallOverlappingCloseOpensNoSession(t *testing.T) {
 		t.Error("a retired command-line session was opened")
 		return nil, nil
 	})
-	cli.retire()
+	_ = cli.retire()
 	if _, err := cli.Run(context.Background(), "show version"); !errors.Is(err, errRetiredSession) {
 		t.Errorf("command line: error = %v, want errRetiredSession", err)
 	}

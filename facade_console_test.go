@@ -3,9 +3,11 @@ package netgearswitch_test
 import (
 	"context"
 	"errors"
+	"net"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -308,4 +310,122 @@ func TestInventoryConsole(t *testing.T) {
 	if _, err := netgearswitch.LoadInventory(writeInventory(t, plus, 0o644)); !errors.Is(err, model.ErrConfig) || !strings.Contains(err.Error(), "no command line") {
 		t.Errorf("a model without a command line: %v", err)
 	}
+}
+
+// silentProxy passes on what goes to and from a console, until it falls silent as a cable
+// that is pulled out does: it takes everything and gives nothing. It does so once a client
+// types trigger, or is told to. It returns its address.
+func silentProxy(t *testing.T, console, trigger string) (device string, fallSilent func()) {
+	t.Helper()
+	listener, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = listener.Close() })
+	var silent atomic.Bool
+	pass := func(to, from net.Conn, trigger string) {
+		defer func() { _, _ = to.Close(), from.Close() }()
+		typed, buf := "", make([]byte, 1000)
+		for {
+			n, err := from.Read(buf)
+			if err != nil {
+				return
+			}
+			if typed += string(buf[:n]); trigger != "" && strings.Contains(typed, trigger) {
+				silent.Store(true)
+			}
+			if !silent.Load() {
+				_, _ = to.Write(buf[:n])
+			}
+		}
+	}
+	go func() {
+		for {
+			client, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			server, err := (&net.Dialer{}).DialContext(context.Background(), "tcp", strings.TrimPrefix(console, "tcp://"))
+			if err != nil {
+				_ = client.Close()
+				return
+			}
+			go pass(server, client, trigger)
+			go pass(client, server, "")
+		}
+	}()
+	return "tcp://" + listener.Addr().String(), func() { silent.Store(true) }
+}
+
+// If the logout fails, somebody is told, whenever it was.
+func TestConsoleThatFallsSilent(t *testing.T) {
+	const left = "the console may still be logged in"
+	for name, tt := range map[string]struct {
+		trigger string
+		inCall  bool // the call has the error of the logout too
+	}{
+		"at the end":      {"", false},
+		"in the set-up":   {"enable\r", true},
+		"during a change": {"vlan database\r", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			vsw := startWithConsole(t, "gsm7252ps")
+			device, fallSilent := silentProxy(t, consolesOf(vsw)[0], tt.trigger)
+			sw := consoleSwitch(t, "gsm7252ps", device)
+			err := sw.CreateVlan(t.Context(), 100, "x", netgearswitch.Write{})
+			if (err != nil) != (tt.trigger != "") || err != nil && strings.Contains(err.Error(), left) != tt.inCall {
+				t.Errorf("CreateVlan = %v", err)
+			}
+			fallSilent()
+			if err := sw.Close(); (err == nil) != tt.inCall || err != nil && !strings.Contains(err.Error(), left) {
+				t.Errorf("Close = %v", err)
+			}
+			if err := sw.Close(); err != nil {
+				t.Errorf("the second Close = %v", err)
+			}
+		})
+	}
+}
+
+// The warning is there after a change, until it is saved or the console is logged out.
+func TestLogoutWarning(t *testing.T) {
+	t.Parallel()
+	vsw := startWithConsole(t, "gsm7252ps")
+	sw := consoleSwitch(t, "gsm7252ps", consolesOf(vsw)[0])
+	defer func() { _ = sw.Close() }()
+	check := func(after string, want bool) {
+		t.Helper()
+		if got := sw.LogoutWarning(); strings.Contains(got, "Any unsaved changes are lost") != want || !want && got != "" {
+			t.Errorf("after %s: %q", after, got)
+		}
+	}
+	check("nothing", false)
+	if _, err := sw.GetVLANs(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	check("a read", false)
+	if err := sw.SetVlanMembership(t.Context(), 1, 999, netgearswitch.VlanTagged, netgearswitch.Write{}); err == nil {
+		t.Error("port 999 was accepted")
+	}
+	check("a change refused before it is sent", false)
+	if err := sw.CreateVlan(t.Context(), 100, "x", netgearswitch.Write{}); err != nil {
+		t.Fatal(err)
+	}
+	check("a change", true)
+	if _, err := sw.GetVLANs(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	check("a change and a read", true)
+	if _, err := sw.SaveConfig(t.Context(), netgearswitch.Write{}); err != nil {
+		t.Fatal(err)
+	}
+	check("a save", false)
+	if err := sw.CreateVlan(t.Context(), 101, "x", netgearswitch.Write{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := sw.Close(); err != nil {
+		t.Error(err)
+	}
+	check("the logout", false)
 }

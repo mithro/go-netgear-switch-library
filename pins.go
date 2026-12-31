@@ -122,6 +122,20 @@ func (s *Switch) LoginWarning(backend model.Backend) string {
 		"so changes that were not saved become permanent, whoever made them (measured with firmware 6.6.4.26)"
 }
 
+// LogoutWarning says what the logout by [Switch.Close] may do to changes made over the
+// console, in words for people. It is empty if none was sent, or the configuration was
+// saved after them. Ask before Close. Nothing in this library shows it by itself.
+//
+// NETGEAR's help for the command that logs out says "Any unsaved changes are lost". Whether
+// that means what is running was never tried.
+func (s *Switch) LogoutWarning() string {
+	if l := s.ownCLISession(model.BackendConsole); l == nil || !l.unsavedChanges() {
+		return ""
+	}
+	return "the console is logged out after this, and NETGEAR's help says of that: \"Any unsaved changes are lost\". " +
+		"Nobody has tried whether that takes back what was just changed. Read the setting back with another command, and save the configuration if it is to stay"
+}
+
 // CheckSCPCertificate makes the checks that [Switch.UploadCertificateSCP] makes of
 // c.CertPEM before it sends anything: those of [CheckCertificate], and that it is a
 // pinned one if there is a pin. Without c.CertPEM only a pin makes it an error. It
