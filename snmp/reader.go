@@ -109,14 +109,17 @@ func (r *Reader) portStatuses(ctx context.Context) ([]model.PortStatus, error) {
 
 // GetStats reads the traffic counters of the physical ports. The switch has no counter
 // of all packets, so RxPackets and TxPackets are sums; see [ParsePortStats]. That the
-// models have the multicast, broadcast and discard columns is assumed. It takes 13 walks,
-// and if one of them fails, GetStats fails.
+// models have the multicast, broadcast and discard columns is assumed. RxFCSErrors,
+// RxAlignmentErrors and Collisions are from the EtherLike-MIB, and nil if the switch does
+// not have it. It takes 17 walks, 4 of them for these three, and if one of them fails,
+// GetStats fails.
 func (r *Reader) GetStats(ctx context.Context) ([]model.PortStats, error) {
 	cols, err := walkAll(ctx, r.client,
 		IfHCInOctets, IfHCOutOctets, IfHCInUcast, IfHCOutUcast,
 		IfInErrors, IfOutErrors, IfType,
 		IfHCInMulticast, IfHCInBroadcast, IfHCOutMulticast, IfHCOutBroadcast,
 		IfInDiscards, IfOutDiscards,
+		Dot3StatsFCSErrors, Dot3StatsAlignmentErrors, Dot3StatsSingleCollision, Dot3StatsMultipleCollision,
 	)
 	if err != nil {
 		return nil, err
@@ -133,6 +136,8 @@ func (r *Reader) GetStats(ctx context.Context) ([]model.PortStats, error) {
 		InMulticast: cols[7], InBroadcast: cols[8],
 		OutMulticast: cols[9], OutBroadcast: cols[10],
 		InDiscards: cols[11], OutDiscards: cols[12],
+		FCSErrors: cols[13], AlignmentErrors: cols[14],
+		SingleCollisions: cols[15], MultipleCollisions: cols[16],
 	})
 }
 

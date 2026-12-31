@@ -42,7 +42,8 @@
 // Most reads use standard MIBs, so they work on every model:
 //
 //   - ports and counters: IF-MIB, with duplex and flow control from
-//     EtherLike-MIB where the agent has those columns
+//     EtherLike-MIB where the agent has those columns, and its FCS and alignment
+//     errors and collisions
 //   - VLANs and PVIDs: Q-BRIDGE-MIB
 //   - MAC table: Q-BRIDGE-MIB, mapped to interfaces through BRIDGE-MIB
 //   - LLDP neighbours: LLDP-MIB
