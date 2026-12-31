@@ -66,7 +66,7 @@ func TestVerboseFlag_PrintsExtraDiagnostic(t *testing.T) {
 func TestVerbosePrintsNoLineTwice(t *testing.T) {
 	vsw := startVirtualSwitch(t, "gsm7252ps")
 	_, _, errOut := runCLI([]string{"-v", "port", "999", "up", "-y"}, "", snmpSwitchFactory(snmpSwitch(t, vsw, "gsm7252ps")))
-	lines := strings.Split(strings.TrimSpace(errOut), "\n")
+	lines := strings.Split(strings.TrimSuffix(errOut, "\n"), "\n")
 	for i, line := range lines {
 		if i > 0 && line == lines[i-1] {
 			t.Errorf("a line is there twice:\n%s", errOut)
