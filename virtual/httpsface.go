@@ -1,13 +1,11 @@
 package virtual
 
 import (
-	"context"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
-	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -46,9 +44,10 @@ type HTTPSFace struct {
 
 	generate func() (*tls.Certificate, error)
 
-	port int
-	srv  *http.Server
-	wg   sync.WaitGroup
+	port   int
+	srv    *http.Server
+	silent *silentConns
+	wg     sync.WaitGroup
 }
 
 // NewHTTPSFace returns the HTTPS server of the given model, which serves pages without
@@ -95,8 +94,10 @@ func (f *HTTPSFace) Start() (int, error) {
 	for _, suite := range append(tls.CipherSuites(), tls.InsecureCipherSuites()...) {
 		ciphers = append(ciphers, suite.ID)
 	}
+	f.silent = &silentConns{}
 	f.srv = &http.Server{
-		Handler: http.HandlerFunc(f.pages.serveHTTP),
+		ConnState: f.silent.watch,
+		Handler:   http.HandlerFunc(f.pages.serveHTTP),
 		TLSConfig: &tls.Config{
 			GetCertificate: f.certificate,
 			MinVersion:     f.versions.oldest, //nolint:gosec // as old as the switch
@@ -113,16 +114,15 @@ func (f *HTTPSFace) Start() (int, error) {
 	return ln.Addr().(*net.TCPAddr).Port, nil
 }
 
-// Stop closes the port and every connection.
+// Stop closes the port and waits up to 5 seconds for requests in progress. It ends
+// those that take longer and returns an error then.
 func (f *HTTPSFace) Stop() error {
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	err := f.srv.Shutdown(ctx)
-	if errors.Is(err, context.DeadlineExceeded) {
-		err = f.srv.Close() // a client that never finished its handshake
-	}
+	err := f.silent.stop(f.srv, 5*time.Second)
 	f.wg.Wait()
-	return err
+	if err != nil {
+		return fmt.Errorf("virtual: HTTPSFace.Stop: %w", err)
+	}
+	return nil
 }
 
 // selfSigned makes a certificate like the one that NETGEAR's manuals say a switch
