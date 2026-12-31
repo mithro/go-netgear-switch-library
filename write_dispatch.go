@@ -58,6 +58,10 @@ type BackendWriter interface {
 	// SetService serves [Switch.SetService]. It must refuse without force to turn
 	// off the service it uses itself, and the last one that lets anybody in.
 	SetService(ctx context.Context, service model.Service, on bool, force bool) (model.SetServiceResult, error)
+	// GenerateSSHHostKey serves [Switch.GenerateSSHHostKey].
+	GenerateSSHHostKey(ctx context.Context, t model.SSHKeyType, force bool) (model.SSHHostKeyResult, error)
+	// DeleteSSHHostKey serves [Switch.DeleteSSHHostKey]. It must refuse without force.
+	DeleteSSHHostKey(ctx context.Context, t model.SSHKeyType, force bool) (model.SSHHostKeyResult, error)
 	// SetSyslogEnabled serves [Switch.SetSyslogEnabled]. The built-in backends
 	// ignore force.
 	SetSyslogEnabled(ctx context.Context, enabled bool, force bool) error

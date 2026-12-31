@@ -19,7 +19,8 @@ var (
 	ErrProtectedPort = errors.New("protected port")
 	// ErrLockOut means a write was refused because it could cut off access to the
 	// switch, and needs force: it turns off the service it uses itself, or the last
-	// one that is on. Nothing was written. It also matches [ErrProtectedPort].
+	// one that is on, deletes an SSH host key, or generates one on a stack. Nothing was
+	// written. It also matches [ErrProtectedPort].
 	ErrLockOut error = lockOutError{}
 	// ErrKnownUnimplemented means the switch has the feature but this library
 	// does not implement it over the backend that was asked. An example is

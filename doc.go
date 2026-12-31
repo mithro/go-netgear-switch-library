@@ -144,8 +144,9 @@
 // VLAN membership of a trunk port is refused, since it takes the port out of trunk
 // mode and can take it out of its other VLANs. [Switch.SetVlanMembership] says
 // which trunks are recognised. These always need it: [Switch.SetMgmtIP],
-// [Switch.UploadCertificate], [Switch.UploadCertificateSCP], and [Switch.DeleteVlan]
-// over NSDP. The remaining writes never do.
+// [Switch.UploadCertificate], [Switch.UploadCertificateSCP], [Switch.DeleteSSHHostKey],
+// and [Switch.DeleteVlan] over NSDP. [Switch.GenerateSSHHostKey] needs it on a stack of
+// several switches. The remaining writes never do.
 //
 // [Switch.SetService] needs Force to turn off the service it uses itself, or the
 // last one that lets anybody in, as far as the switch says. The error wraps
@@ -191,8 +192,8 @@
 // Only model and host are required. The write community and the password can
 // name an environment variable, as "${NAME}", or a command, as "!command args";
 // [ResolveSecret] has the rules. They are looked up on first use. A file with
-// either written out literally must be readable by its owner only.
-// snmp.community is always taken as written.
+// either written out literally must be readable by its owner only, which cannot be
+// checked on Windows. snmp.community is always taken as written.
 //
 // ssh.host_key_sha256 is the host key to expect, see [WithSSHHostKey], and
 // https.certificate_sha256 the certificate, see [WithHTTPSCertificate]. Each is one
@@ -258,7 +259,8 @@
 // is tested against the Python library's at commit
 // 23af0e1119b277defd88f52578aaeba4429299f1. It differs in nine verdicts, where
 // this library refuses a write that cannot work or cannot be checked. This library
-// also has save_config, set_poe_config and set_service. In CI each library also runs
+// also has save_config, set_poe_config, set_service, get_ssh_host_key_status,
+// generate_ssh_host_key and delete_ssh_host_key. In CI each library also runs
 // against the other's simulated switches. The known differences are listed in
 // docs/cross-language-divergences.md and in the tests.
 //

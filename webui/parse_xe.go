@@ -1788,6 +1788,29 @@ func ParseServicePage(htmlStr, service string) (model.ServiceStatus, error) {
 	}, nil
 }
 
+// xuiSSHKeysPresent is "Keys Present" on sshConfiguration.html, captured on a GSM7252PS
+// and an M4300-24X, both with "Both". The page of the M4300 knows DSA, RSA, Both and None.
+const xuiSSHKeysPresent = "1_7_1"
+
+// ParseSSHHostKeyStatus parses the SSH page of a gsm7252ps or M4300. A page without
+// "Keys Present", or with a word that is not known, is an error. Without a word Present is
+// nil.
+func ParseSSHHostKeyStatus(htmlStr string) (model.SSHHostKeyStatus, error) {
+	service, err := ParseServicePage(htmlStr, "ssh")
+	if err != nil {
+		return model.SSHHostKeyStatus{}, err
+	}
+	word, ok := parseXEScalars(htmlStr)[xuiSSHKeysPresent]
+	if !ok {
+		return model.SSHHostKeyStatus{}, errUnexpectedPage("ssh configuration page: no field \"Keys Present\" (v_%s)", xuiSSHKeysPresent)
+	}
+	present, ok := model.ParseSSHKeyTypes(word)
+	if !ok && word != "" { // without a word it is not known
+		return model.SSHHostKeyStatus{}, errUnexpectedPage("ssh configuration page: \"Keys Present\" is %q, which this library does not know", word)
+	}
+	return model.SSHHostKeyStatus{SSHEnabled: service.Enabled, Present: present}, nil
+}
+
 // ---------------------------------------------------------------------------
 // syslogConfiguration.html -> remote-logging configuration
 // ---------------------------------------------------------------------------

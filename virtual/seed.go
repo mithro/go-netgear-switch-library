@@ -344,7 +344,7 @@ func SeedGSM7252PS() *State {
 	s.Services = map[string]ServiceSim{
 		"http":   {Enabled: true},
 		"https":  {Enabled: true, Port: model.Ptr(443), CLIPort: model.Ptr(443)},
-		"ssh":    {Enabled: true, MaxSessions: model.Ptr(5)},
+		"ssh":    {Enabled: true, MaxSessions: model.Ptr(5), Present: "Both"}, // from the web page
 		"telnet": {Enabled: false},
 	}
 
@@ -914,7 +914,7 @@ func SeedM4300_24X() *State {
 	s.Services = map[string]ServiceSim{
 		"http":   {Enabled: true, Port: model.Ptr(80), CLIPort: model.Ptr(80)},
 		"https":  {Enabled: true, Port: model.Ptr(443), CLIPort: model.Ptr(443)},
-		"ssh":    {Enabled: true, Port: model.Ptr(22), CLIPort: model.Ptr(22), MaxSessions: model.Ptr(5)},
+		"ssh":    {Enabled: true, Port: model.Ptr(22), CLIPort: model.Ptr(22), MaxSessions: model.Ptr(5), Present: "Both"}, // from the web page
 		"telnet": {Enabled: true, CLIPort: model.Ptr(23)},
 	}
 
@@ -1111,7 +1111,7 @@ func SeedM4300_16X() *State {
 	s.Services = map[string]ServiceSim{
 		"http":   {Enabled: true, Port: model.Ptr(80), CLIPort: model.Ptr(80)},
 		"https":  {Enabled: true, Port: model.Ptr(49152), CLIPort: model.Ptr(49152)},
-		"ssh":    {Enabled: true, Port: model.Ptr(22), CLIPort: model.Ptr(22), MaxSessions: model.Ptr(5)},
+		"ssh":    {Enabled: true, Port: model.Ptr(22), CLIPort: model.Ptr(22), MaxSessions: model.Ptr(5), Present: "Both"},
 		"telnet": {Enabled: true, CLIPort: model.Ptr(23)},
 	}
 

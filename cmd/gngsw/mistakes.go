@@ -32,7 +32,7 @@ func flagError(cmd *cobra.Command, err error) error {
 		if unknown.GetSpecifiedShortnames() != "" {
 			return fmt.Errorf("unknown shorthand flag: %q; the long flags start with two dashes", name[:1])
 		}
-		if flag := secretFlagIn(cmd.Root(), name); flag != "" && !nearlyAnother(cmd.Root(), flag, name) {
+		if flag := secretFlagIn(cmd.Root(), name); flag != "" && flag != name && !nearlyAnother(cmd.Root(), flag, name) {
 			return fmt.Errorf("unknown flag: --%s with more text directly after it; there must be a space or = before the value", flag)
 		}
 	}
@@ -220,8 +220,8 @@ func replaceWord(text, word, instead string) string {
 	}
 }
 
-// ordinary reports whether word is a number or an address, or a word of the program's own language: a
-// flag, a command, or what a command takes, as in "port PORT up|down".
+// ordinary reports whether word is a number or an address, or a word of the program's own
+// language: a flag, a command, or what a command takes, as in "port PORT up|down".
 func ordinary(root *cobra.Command, word string) bool {
 	if _, err := strconv.Atoi(word); err == nil {
 		return true

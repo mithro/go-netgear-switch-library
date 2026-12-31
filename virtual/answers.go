@@ -16,43 +16,45 @@
 //
 // Models with a command line:
 //
-//	                  m4300-24x  m4300-16x  gsm7252ps  gsm7228ps
-//	get_ports         SHCT       SHCT       SHCT       SHT
-//	get_stats         SHCT       SHCT       SHCT       SHT
-//	get_vlans         SHCT       SHCT       SHCT       SHT
-//	get_pvids         SHCT       SHCT       SHCT       SHT
-//	get_lldp          SHCT       SHCT       SHCT       SHT
-//	get_macs          SHCT       SHCT       SHCT       SHT
-//	get_poe           ----       SHCT       SHCT       SHT
-//	get_poe_budget    ----       S---       SHCT       SHT
-//	get_sensors       SHCT       SHCT       SHCT       S-T
-//	get_mgmt_ip       SHCT       SHCT       SHCT       SHT
-//	get_hostname      S-CT       S-CT       S-CT       S-T
-//	get_users         -HCT       -HCT       -HCT       --T
-//	get_services      -HCT       -HCT       -HCT       --T
-//	get_syslog        SHCT       SHCT       SHCT       SHT
-//	get_event_log     ----       ----       S---       S--
-//	nsdp_device       ----       ----       ----       ---
+//	                         m4300-24x  m4300-16x  gsm7252ps  gsm7228ps
+//	get_ports                SHCT       SHCT       SHCT       SHT
+//	get_stats                SHCT       SHCT       SHCT       SHT
+//	get_vlans                SHCT       SHCT       SHCT       SHT
+//	get_pvids                SHCT       SHCT       SHCT       SHT
+//	get_lldp                 SHCT       SHCT       SHCT       SHT
+//	get_macs                 SHCT       SHCT       SHCT       SHT
+//	get_poe                  ----       SHCT       SHCT       SHT
+//	get_poe_budget           ----       S---       SHCT       SHT
+//	get_sensors              SHCT       SHCT       SHCT       S-T
+//	get_mgmt_ip              SHCT       SHCT       SHCT       SHT
+//	get_hostname             S-CT       S-CT       S-CT       S-T
+//	get_users                -HCT       -HCT       -HCT       --T
+//	get_services             -HCT       -HCT       -HCT       --T
+//	get_ssh_host_key_status  -HCT       -HCT       -HCT       ---
+//	get_syslog               SHCT       SHCT       SHCT       SHT
+//	get_event_log            ----       ----       S---       S--
+//	nsdp_device              ----       ----       ----       ---
 //
 // Other models:
 //
-//	                  gs110emx   gs305ep    m7300      xs748t     gs728tpp   gs105pe
-//	get_ports         NH         NH         S!         S!         SH         NH
-//	get_stats         NH         NH         S!         S!         S-         NH
-//	get_vlans         NH         NH         S!         S!         SH         NH
-//	get_pvids         NH         NH         S!         S!         SH         NH
-//	get_lldp          --         --         S!         S!         SH         --
-//	get_macs          --         --         S!         S!         SH         --
-//	get_poe           --         -H         -          -          SH         --
-//	get_poe_budget    --         --         -          -          S-         --
-//	get_sensors       --         --         S!         S!         SH         --
-//	get_mgmt_ip       NH         N0-        S!         S!         SH         NH
-//	get_hostname      NH         N0-        S!         S!         SH         NH
-//	get_users         --         --         -          -          --         --
-//	get_services      --         --         -          -          --         --
-//	get_syslog        --         --         S!         S!         --         --
-//	get_event_log     --         --         -          -          --         --
-//	nsdp_device       N-         N-         -          -          --         N-
+//	                         gs110emx   gs305ep    m7300      xs748t     gs728tpp   gs105pe
+//	get_ports                NH         NH         S!         S!         SH         NH
+//	get_stats                NH         NH         S!         S!         S-         NH
+//	get_vlans                NH         NH         S!         S!         SH         NH
+//	get_pvids                NH         NH         S!         S!         SH         NH
+//	get_lldp                 --         --         S!         S!         SH         --
+//	get_macs                 --         --         S!         S!         SH         --
+//	get_poe                  --         -H         -          -          SH         --
+//	get_poe_budget           --         --         -          -          S-         --
+//	get_sensors              --         --         S!         S!         SH         --
+//	get_mgmt_ip              NH         N0-        S!         S!         SH         NH
+//	get_hostname             NH         N0-        S!         S!         SH         NH
+//	get_users                --         --         -          -          --         --
+//	get_services             --         --         -          -          --         --
+//	get_ssh_host_key_status  --         --         -          -          --         --
+//	get_syslog               --         --         S!         S!         --         --
+//	get_event_log            --         --         -          -          --         --
+//	nsdp_device              N-         N-         -          -          --         N-
 //
 // Why there are gaps:
 //

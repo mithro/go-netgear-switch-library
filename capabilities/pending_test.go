@@ -9,4 +9,8 @@ var pendingInPython = map[string]string{
 	"save_config":    "#35",
 	"set_poe_config": "no pull request yet",
 	"set_service":    "none: Python deliberately has no service writes",
+
+	"generate_ssh_host_key":   "none: Python does nothing with host keys",
+	"delete_ssh_host_key":     "none: Python does nothing with host keys",
+	"get_ssh_host_key_status": "none: Python does nothing with host keys",
 }

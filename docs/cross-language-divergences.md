@@ -56,9 +56,10 @@ Not compared:
 - Go's descriptions of single MCP arguments, which Python's server does not have,
   and the `structuredContent` that Python's SDK sends beside the text;
 - Python's asynchronous API: the tests drive the synchronous one;
-- `save_config` and `set_poe_config`, until Python has them, and `set_service`, which
-  Python leaves out on purpose (all in `pendingWrites`), and the serial console,
-  see "Reboots and the serial console";
+- `save_config` and `set_poe_config`, until Python has them, `set_service`, which
+  Python leaves out on purpose, and `generate_ssh_host_key` and `delete_ssh_host_key`
+  (all in `pendingWrites`), and the serial console, see "Reboots and the serial console";
+- `get_ssh_host_key_status`, which only Go has (`goOnlyReads`);
 - `gngsw support` and the tool `get_support`, which show the capability table with its
   reasons and caveats. Only Go has them (`goOnlyReads`);
 - the words of the reasons in the capability table. Python's send the user of a GS110EMX
@@ -884,6 +885,27 @@ That the GSM7252PS speaks TLS 1.0 at most, and the M4300-24X only 1.2, is from t
 pages; for the S3300, M4300-16X and GS728TPP the versions are assumed. Neither new
 function was run against a switch.
 
+## SSH host keys and login keys (December 2026)
+
+Go has `get_ssh_host_key_status`, `generate_ssh_host_key` and `delete_ssh_host_key`
+(`Switch.GetSSHHostKeyStatus` and so on, `gngsw ssh-host-key-status`) for the GSM7252PS and
+both M4300s. Python has none of them. The evidence is KEYS-1 in
+[hardware-findings.md](hardware-findings.md): the commands are from manuals, and neither
+library has run them on a switch. To have the same, Python would need:
+
+- "Keys Present" from the SSH page and from `show ip ssh`, where "None" means no key, an
+  empty value that it is not known, and a missing line or another word is an error;
+- to refuse both changes while SSH is on, and so over SSH;
+- to refuse to replace a key, since the switch shows nothing that could prove it: delete
+  first, which always needs force, then generate;
+- to refuse to generate one without force on a stack, or if the keys are not known;
+- to refuse to turn SSH on while a key is being generated;
+- to send the command once, wait with a limit, and then say that the outcome is not known;
+- to say after each command that SSH is off, which keys were last read, and what to do.
+
+Neither library can log in with a key or store a user's key on a switch. No supported
+switch is known to accept one.
+
 ## Pinning the SSH host key and the HTTPS certificate (December 2026)
 
 In Go the inventory can say what to expect, as `ssh.host_key_sha256` and
@@ -930,6 +952,24 @@ warns when the secret itself is given, or is in `--scp-source`. The read communi
 - a notice at a terminal of what to type, and one if a file or pipe takes longer than a
   second;
 - errors that do not repeat the file name, which can be the password itself by mistake.
+
+A file that holds a secret may be used by its owner alone, or it is refused
+(`EnsureSecureFile`). On Windows every mode looks open to others, so Python refuses every
+inventory there with a password or write community written out; Go does not check there.
+To have the same, Python would need to leave out the check if `os.name` is "nt".
+
+`gngsw capture` leaves values that can hold secrets out of its walk and notes how many
+that were. By published copies of NETGEAR's MIBs these are, below the vendor's base,
+`.1.2.6` (SNMP communities and trap receivers), `.1.2.9.1` and `.1.2.9.2` (file
+transfers), `.1.2.1.7` (IAS users), `.1.2.28` (RADIUS dynamic authorization) and
+`.14.1.6.9` (mail servers), and in the standard MIBs the trap communities of RMON. Below
+the vendor's base only the groups 1, 14, 15 and 43 are kept, and the others are named in a
+note: those of RADIUS (8) and TACACS (18) hold keys, and not all of them were read. Its
+file is readable by its owner alone, also one that was there before, and it warns that
+there may be other secrets in it. `ngsw capture` does none of this. Go also runs
+`snmpbulkwalk` with `-On`, so its OIDs are always numbers; a walk without numbers counts
+as failed. The JSON has the same shape. Whether a switch answers for the values left out
+was not looked at.
 
 Go shows what is typed when it asks for the read community; Python does not.
 

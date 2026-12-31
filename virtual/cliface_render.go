@@ -936,8 +936,33 @@ func (f *CliFace) renderTelnetService() string {
 // command (see cliDottedColon).
 func (f *CliFace) renderSSHService() string {
 	ssh := f.state.Services["ssh"]
+	generating := ""
+	if ssh.Present != "" {
+		word := "None"
+		if ssh.Generating != "" {
+			if ssh.GeneratingShows > 0 {
+				ssh.GeneratingShows--
+				word = ssh.Generating
+			} else {
+				ssh = f.hostKeyMade(ssh)
+			}
+			f.state.Services["ssh"] = ssh
+		}
+		generating = "\n" + cliDottedColon("Key Generation In Progress", word)
+	}
 	return cliDottedColon("Administrative Mode", enableWord(ssh.Enabled)) +
 		cliServicePort(cliDottedColon, "SSH Port", ssh) +
 		cliServiceSessions(cliDottedColon, "Max SSH Sessions Allowed", ssh) +
-		cliServicePresent(cliDottedColon, "Keys Present", ssh)
+		cliServicePresent(cliDottedColon, "Keys Present", ssh) + generating
+}
+
+// hostKeyMade puts the key that was being generated among those that are present.
+func (*CliFace) hostKeyMade(ssh ServiceSim) ServiceSim {
+	if ssh.Present == "None" {
+		ssh.Present = ssh.Generating
+	} else if ssh.Present != ssh.Generating {
+		ssh.Present = "Both"
+	}
+	ssh.Generating = ""
+	return ssh
 }
