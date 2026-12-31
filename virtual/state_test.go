@@ -773,6 +773,18 @@ func TestSnapshotAndRestorePreserveNoStaticRow(t *testing.T) {
 }
 
 // A SET that fails takes the state back, and PoE with it.
+func TestRestorePutsTheShellBack(t *testing.T) {
+	st := SeedGSM7252PS()
+	st.Shell.Banner, st.Dot1qVLANsOff = "before", true
+	want := st.Shell
+	snap := st.Snapshot()
+	st.Shell, st.Dot1qVLANsOff = ShellSim{Banner: "after"}, false
+	st.Restore(snap)
+	if st.Shell != want || !st.Dot1qVLANsOff {
+		t.Errorf("after Restore: %+v, VLANs off %v", st.Shell, st.Dot1qVLANsOff)
+	}
+}
+
 func TestRestorePutsPoEBack(t *testing.T) {
 	st, want := SeedGSM7252PS(), SeedGSM7252PS()
 	snap := st.Snapshot()

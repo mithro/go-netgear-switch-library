@@ -66,6 +66,7 @@ func (f *ConsoleFace) Serve(ctx context.Context, line io.ReadWriter) error {
 	in := &cliInput{r: bufio.NewReader(serial), lfIsEnter: f.LFIsEnter, keepsCtrlU: f.KeepsCtrlU, typed: f.HalfTyped, serial: serial}
 	err := f.serveAsLeft(ctx, line, in)
 	for errors.Is(err, errRestarted) || errors.Is(err, errSessionEnded) {
+		_, _ = in.r.Discard(in.r.Buffered()) // typed ahead; what came after the restart is in serial
 		serial.next()
 		in.skipLF = false
 		if _, err = in.line(); err == nil {

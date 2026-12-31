@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/tls"
 	"errors"
 	"io"
 	"net"
@@ -590,7 +591,7 @@ func TestACommandFromBeforeARestartDoesNothing(t *testing.T) {
 	}
 }
 
-// rebootsAt is a serial line on which somebody else reboots the switch once it has shown at.
+// rebootsAt is a serial line on which somebody else reboots the switch once it has shown at, if that is not "".
 type rebootsAt struct {
 	io.Reader
 	shown bytes.Buffer
@@ -600,24 +601,116 @@ type rebootsAt struct {
 
 func (l *rebootsAt) Write(p []byte) (int, error) {
 	n, err := l.shown.Write(p)
-	if bytes.HasSuffix(l.shown.Bytes(), []byte(l.at)) {
+	if l.at != "" && bytes.HasSuffix(l.shown.Bytes(), []byte(l.at)) {
 		rebootBy(l.state)()
 	}
 	return n, err
 }
 
-// A command that was typed in full before the restart does nothing on the console either.
-func TestAConsoleCommandFromBeforeARestartDoesNothing(t *testing.T) {
-	st := SeedM4300_24X()
+// serveTyped has a console, at a command prompt, read chunks, one at a time. Somebody else
+// reboots the switch once the console has shown at, if that is not "".
+func serveTyped(t *testing.T, st *State, at string, chunks ...string) (shown string) {
+	t.Helper()
 	st.Restart.Restarts = true
 	face := NewConsoleFace(st, fastpath.CLISpecs["m4300-24x"], "admin", "x")
 	face.LoggedIn = true
-	line := &rebootsAt{Reader: strings.NewReader("\rconfigure terminal\r"), at: "configure terminal\r\n", state: st}
+	var typed []io.Reader
+	for _, chunk := range chunks {
+		typed = append(typed, strings.NewReader(chunk))
+	}
+	line := &rebootsAt{Reader: io.MultiReader(typed...), at: at, state: st}
 	if err := face.Serve(t.Context(), line); !errors.Is(err, io.EOF) {
 		t.Error(err)
 	}
-	if shown := line.shown.String(); st.Reboots != 1 || !strings.HasSuffix(shown, line.at) {
-		t.Errorf("%d reboots, and the console showed %q", st.Reboots, shown)
+	return line.shown.String()
+}
+
+// What was typed before a restart, also ahead, does nothing after it: not the command, and
+// not the login behind it.
+func TestTypedBeforeARestartDoesNothingOnTheConsole(t *testing.T) {
+	const command, login = "configure terminal\r\n", "XX\radmin\rx\r"
+	for name, tc := range map[string]struct {
+		at     string // when somebody else reboots
+		chunks []string
+		ends   string
+	}{
+		"a command":              {command, []string{"\rconfigure terminal\r"}, command},
+		"a login typed ahead":    {command, []string{"\rconfigure terminal\r" + login}, command},
+		"behind the y of reload": {"", []string{"\rreload\ryy" + login}, "y\r\n"},
+		"and then an LF":         {command, []string{"\rconfigure terminal\r", "\n"}, command + "\r\nUser:"},
+	} {
+		st := SeedM4300_24X()
+		if shown := serveTyped(t, st, tc.at, tc.chunks...); st.Reboots != 1 || !strings.HasSuffix(shown, tc.ends) {
+			t.Errorf("%s: %d reboots, and the console showed %q", name, st.Reboots, shown)
+		}
+	}
+}
+
+// A line keeps what came after a restart, but not over the next one.
+func TestWhatALineKeepsIsLostAtTheNextRestart(t *testing.T) {
+	st := SeedM4300_24X()
+	st.Restart.Restarts = true
+	line := &bootLine{Reader: io.MultiReader(strings.NewReader("ab"), strings.NewReader("cd")), state: st, boot: st.bootNow()}
+	p := make([]byte, 8)
+	for range 2 {
+		rebootBy(st)()
+		if n, err := line.Read(p); n != 0 || !errors.Is(err, errRestarted) {
+			t.Fatalf("%q, %v", p[:n], err)
+		}
+		line.next()
+	}
+	if n, err := line.Read(p); string(p[:n]) != "cd" || err != nil {
+		t.Errorf("%q, %v; want what came after the second restart", p[:n], err)
+	}
+}
+
+// Between a restart and the end of its connections the web servers do not answer on one
+// from before it.
+func TestAWebConnectionFromBeforeARestart(t *testing.T) {
+	sw, err := NewVirtualSwitch("m4300-24x", WithRestart(0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sw.State.Services["http"], sw.State.Services["https"] = ServiceSim{Enabled: true}, ServiceSim{Enabled: true}
+	sw.State.saveNow()
+	if err := sw.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = sw.Stop() }()
+	address := func(port int) string { return net.JoinHostPort("127.0.0.1", strconv.Itoa(port)) }
+	for name, dial := range map[string]func() (net.Conn, error){
+		"http": func() (net.Conn, error) { return net.Dial("tcp", address(sw.HTTPPort)) },
+		"https": func() (net.Conn, error) {
+			return tls.Dial("tcp", address(sw.HTTPSPort), &tls.Config{InsecureSkipVerify: true, MinVersion: tls.VersionTLS10, CipherSuites: allCiphers()}) //nolint:gosec // the fake's own
+		},
+	} {
+		conn, err := dial()
+		if err != nil {
+			t.Fatal(name, err)
+		}
+		_ = conn.SetDeadline(time.Now().Add(30 * time.Second))
+		answers := bufio.NewReader(conn)
+		get := func() error {
+			if _, err := io.WriteString(conn, "GET /no-such-page HTTP/1.1\r\nHost: x\r\n\r\n"); err != nil {
+				return err
+			}
+			resp, err := http.ReadResponse(answers, nil)
+			if err != nil {
+				return err
+			}
+			defer func() { _ = resp.Body.Close() }()
+			_, err = io.Copy(io.Discard, resp.Body)
+			return err
+		}
+		if err := get(); err != nil {
+			t.Errorf("%s before the restart: %v", name, err)
+		}
+		hangUp := rebootBy(sw.State)
+		if err := get(); err == nil {
+			t.Errorf("%s: an answer after the restart", name)
+		}
+		hangUp()
+		_ = conn.Close()
 	}
 }
 
