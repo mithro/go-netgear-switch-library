@@ -48,8 +48,8 @@ var fieldsAtARestart = map[reflect.Type]map[string][]string{
 	reflect.TypeFor[VlanSim]():      {saved: {"Name", "Member", "Untagged", "ConfiguredOnly"}, apart: {"NoStaticRow"}}, // nothing writes it
 	reflect.TypeFor[MgmtSim]():      {saved: {"Address", "Netmask", "Gateway", "Mode"}},
 	reflect.TypeFor[UserSim]():      {saved: {"Name", "HTTPAccessMode", "CLIAccessMode", "SNMPv3Access", "SNMPv3Auth", "SNMPv3Encryption"}},
-	reflect.TypeFor[ServiceSim](): {saved: {"Enabled", "Port", "CLIPort", "NewSessions", "MaxSessions", "Present", // the host keys too
-		"Generating", "GeneratingShows"}},
+	reflect.TypeFor[ServiceSim](): {saved: {"Enabled", "Port", "CLIPort", "NewSessions", "MaxSessions", "Present"}, // the host keys too, but see TestARestartAndTheCertificate
+		reset: {"Generating"}, kept: {"GeneratingShows"}},
 	reflect.TypeFor[SyslogSim]():          {saved: {"AdminMode", "LocalPort"}, parts: {"Collectors"}},
 	reflect.TypeFor[SyslogCollectorSim](): {saved: {"Host", "Port", "Severity", "Status", "Index"}},
 	reflect.TypeFor[SNMPCommunitySim]():   {saved: {"Index", "Name", "Address", "Mask", "Access", "Status"}},

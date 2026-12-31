@@ -21,8 +21,9 @@ import (
 // State.Unsaved compares. It sets the counters, the uptime and the event log to nothing,
 // and ends every session and connection. What the switch sees of its neighbours, such as
 // links, addresses and sensors, stays, except that a port which the restart turns on
-// again also has its link again. Certificates stay too, and so does the status of the last
-// save. SSH host keys go back with the services.
+// again also has its link again. Certificates stay too, also one that was deleted stays
+// deleted, and so does the status of the last save. SSH host keys go back with the services.
+// A key or certificate that is being made is not made.
 type RestartSim struct {
 	// Restarts makes a reboot restart the fake.
 	Restarts bool
@@ -159,7 +160,16 @@ func (s *State) copyConfig(from *State) {
 	s.SwitchportGeneralTagged = cloneIntIntBoolMap(from.SwitchportGeneralTagged)
 
 	s.Hostname, s.Mgmt, s.Syslog = from.Hostname, from.Mgmt, cloneSyslogSim(from.Syslog)
-	s.Users, s.Services = cloneUsersSlice(from.Users), cloneServicesMap(from.Services)
+	services := cloneServicesMap(from.Services)
+	for name, service := range services { // see runningConfig
+		now := s.Services[name]
+		service.Generating, service.GeneratingShows = "", now.GeneratingShows
+		if name == "https" {
+			service.Present = now.Present
+		}
+		services[name] = service
+	}
+	s.Users, s.Services = cloneUsersSlice(from.Users), services
 	s.SNMPCommunities, s.SNMPv3Users = slices.Clone(from.SNMPCommunities), slices.Clone(from.SNMPv3Users)
 }
 

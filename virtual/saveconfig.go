@@ -206,10 +206,18 @@ func (s *State) runningConfig() string {
 		}
 		return out
 	}
+	services := cloneServicesMap(s.Services)
+	for name, service := range services {
+		service.Generating, service.GeneratingShows = "", 0 // work, not configuration
+		if name == "https" {
+			service.Present = "" // the certificate is a file of its own
+		}
+		services[name] = service
+	}
 	syslog := s.Syslog
 	syslog.Collectors = append([]SyslogCollectorSim{}, syslog.Collectors...) // nil and empty are the same
 	text, err := json.Marshal([]any{
-		ports, poe, poeConfig, vlans, s.Pvids, s.Hostname, s.Mgmt, syslog, s.Users, s.Services,
+		ports, poe, poeConfig, vlans, s.Pvids, s.Hostname, s.Mgmt, syslog, s.Users, services,
 		s.SwitchportAccessVlan, s.SwitchportNativeVlan, allowed,
 		generalLists(s.SwitchportGeneralUntagged), generalLists(s.SwitchportGeneralTagged), s.accessConfig(), s.Dot1qVLANsOff,
 	})
