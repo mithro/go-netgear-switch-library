@@ -170,6 +170,7 @@ func TestGetPortsWalksOIDsInOrderAndJoinsFields(t *testing.T) {
 	want := []string{
 		IfAdminStatus, IfOperStatus, IfHighSpeed, IfName, IfAlias, IfType,
 		Dot3StatsDuplexStatus, Dot3PauseAdminMode, Dot3PauseOperMode,
+		"1.3.6.1.4.1.4526.10.1.2.13.1.11", "1.3.6.1.4.1.4526.10.1.2.13.1.13", "1.3.6.1.4.1.4526.10.1.2.13.1.14",
 	}
 	if diff := cmp.Diff(want, fc.walked); diff != "" {
 		t.Errorf("walked OIDs mismatch (-want +got):\n%s", diff)

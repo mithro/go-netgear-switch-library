@@ -154,10 +154,11 @@ func (s *Switch) SetPortDescription(ctx context.Context, port int, description s
 // SetPortSpeed fixes the speed and duplex of a port with [ForcedPortSpeed], or
 // lets it negotiate with [AutoPortSpeed]. Other values of speed are not valid.
 // The link drops for a moment. A protected port needs Force. The command
-// line and the web UIs serve it; name the backend, since neither is the default.
+// line and the web UIs serve it, and SNMP on the GSM7252PS, S3300 and M4300. Without a
+// backend in o it goes over SNMP on these models, which was never tried on a real switch.
 // Which speeds can be fixed depends on the model and the backend, and another one is
 // refused before anything is sent, or by the switch: see
-// fastpath.Writer.SetPortSpeed and webui.Writer.SetPortSpeed.
+// fastpath.Writer.SetPortSpeed, webui.Writer.SetPortSpeed and snmp.Writer.SetPortSpeed.
 //
 // A fixed speed that the port has already is not sent again. AutoPortSpeed is always
 // sent, since a port limited to some speeds looks the same.
@@ -168,8 +169,9 @@ func (s *Switch) SetPortSpeed(ctx context.Context, port int, speed PortSpeed, o 
 }
 
 // SetFlowControl turns IEEE 802.3x flow control on a port on or off. A
-// protected port needs Force. The command line serves it, and the web UI
-// of most models. Name the backend, since neither is the default.
+// protected port needs Force. The command line serves it, the web UI of most models, and
+// SNMP on the GSM7252PS, S3300 and M4300. Without a backend in o it goes over SNMP on these
+// models, which was never tried on a real switch.
 func (s *Switch) SetFlowControl(ctx context.Context, port int, enabled bool, o Write) error {
 	return s.writeVia(ctx, o.Backend, func(w BackendWriter) error {
 		return w.SetFlowControl(ctx, port, enabled, o.Force)

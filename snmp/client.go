@@ -102,13 +102,13 @@ type SetVarbind struct {
 }
 
 // NewSetVarbind returns a SetVarbind for the type letters i (INTEGER), u
-// (Gauge32), s and x (OCTET STRING) and a (IpAddress). Any other letter is an
+// (Gauge32), s and x (OCTET STRING), a (IpAddress) and o (OBJECT IDENTIFIER). Any other letter is an
 // error, which wraps none of the model.Err values. Whether value suits the
 // letter is checked only when it is sent.
 func NewSetVarbind(oid string, value any, typeLetter string) (SetVarbind, error) {
-	validLetters := map[string]bool{"i": true, "u": true, "s": true, "x": true, "a": true}
+	validLetters := map[string]bool{"i": true, "u": true, "s": true, "x": true, "a": true, "o": true}
 	if !validLetters[typeLetter] {
-		return SetVarbind{}, fmt.Errorf("unknown SET type letter %q; expected one of [a i s u x]", typeLetter)
+		return SetVarbind{}, fmt.Errorf("unknown SET type letter %q; expected one of [a i o s u x]", typeLetter)
 	}
 	return SetVarbind{OID: oid, Value: value, TypeLetter: typeLetter}, nil
 }

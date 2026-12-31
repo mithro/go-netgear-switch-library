@@ -43,8 +43,9 @@ var tables = []string{
 	"1.3.6.1.2.1.105",      // PoE
 }
 
-// vendorTables are below the model's vendor OID: Netgear's port table and PoE group.
-var vendorTables = []string{".1.2.13", ".15"}
+// vendorTables are below the model's vendor OID: Netgear's port table, the list of LAGs
+// and that of their members, and the PoE group.
+var vendorTables = []string{".1.2.13", ".1.2.2.2", ".1.2.2.3", ".15"}
 
 // saveStatus has the two values of SAVE-1: agentSaveConfig and agentSaveConfigStatus.
 // Reading them changes nothing.

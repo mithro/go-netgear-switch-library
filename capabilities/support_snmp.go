@@ -17,6 +17,9 @@ var accessOps = map[string]bool{
 	"get_snmp_access": true, "add_snmp_community": true, "change_snmp_community": true, "remove_snmp_community": true,
 }
 
+// portSettingOps are the operations on the set speed and flow control.
+var portSettingOps = map[string]bool{"set_port_speed": true, "set_flow_control": true}
+
 // snmpSupport derives the SNMP-backend verdict for (m, op). SnmpReader/
 // SnmpWriter serve almost everything from standard MIBs; the model-dependent
 // refusals below are the guards they raise themselves -- this function reads
@@ -71,6 +74,13 @@ func snmpSupport(m *model.SwitchModel, op Operation) (Support, string) {
 	}
 	if accessOps[op.Name] {
 		if reason, unverified := snmp.AccessRefusal(m); unverified {
+			return SupportUnverified, reason
+		} else if reason != "" {
+			return SupportUnsupported, reason
+		}
+	}
+	if portSettingOps[op.Name] {
+		if reason, unverified := snmp.PortSettingsRefusal(m); unverified {
 			return SupportUnverified, reason
 		} else if reason != "" {
 			return SupportUnsupported, reason

@@ -78,7 +78,9 @@ func walkAll(ctx context.Context, c Client, oids ...string) ([][]Row, error) {
 
 // GetPorts reads the state of the physical ports: administrative and link
 // state, speed, name, description, duplex and flow control. See
-// [ParsePortStatus] for when a field is nil.
+// [ParsePortStatus] for when a field is nil. On the models that [PortSettingsRefusal]
+// does not name it also reads the set speed and flow control from NETGEAR's port table,
+// and both stay nil if the switch does not have it.
 func (r *Reader) GetPorts(ctx context.Context) ([]model.PortStatus, error) {
 	cols, err := walkAll(ctx, r.client,
 		IfAdminStatus, IfOperStatus, IfHighSpeed, IfName, IfAlias, IfType,
@@ -87,7 +89,14 @@ func (r *Reader) GetPorts(ctx context.Context) ([]model.PortStatus, error) {
 	if err != nil {
 		return nil, err
 	}
-	return ParsePortStatus(cols[0], cols[1], cols[2], cols[3], cols[4], cols[5], cols[6], append(cols[7], cols[8]...))
+	ports, err := ParsePortStatus(cols[0], cols[1], cols[2], cols[3], cols[4], cols[5], cols[6], append(cols[7], cols[8]...))
+	if err != nil {
+		return nil, err
+	}
+	if err := r.addPortSettings(ctx, ports); err != nil {
+		return nil, err
+	}
+	return ports, nil
 }
 
 // GetStats reads the traffic counters of the physical ports. The switch has no counter

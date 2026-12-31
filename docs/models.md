@@ -115,7 +115,7 @@ the MCP tools.
 | web UI, SSH, telnet | `get_users`, `get_services` |
 | web UI, SSH\*, telnet\* | `get_ssh_host_key_status` |
 | SNMP\* | `get_snmp_access`, `add_snmp_community`, `change_snmp_community`, `remove_snmp_community` |
-| web UI\*, SSH, telnet | `set_port_speed`, `set_flow_control` |
+| SNMP\*, web UI\*, SSH, telnet | `set_port_speed`, `set_flow_control` |
 | SSH\*, telnet\* | `set_service` |
 | telnet\* | `generate_ssh_host_key`, `delete_ssh_host_key` |
 | SSH, telnet | `add_syslog_collector`, `upload_certificate_scp` |
@@ -165,7 +165,7 @@ the MCP tools.
 | web UI, SSH\*, telnet\* | `get_ssh_host_key_status` |
 | SNMP\* | `get_snmp_access`, `add_snmp_community`, `change_snmp_community`, `remove_snmp_community` |
 | SNMP\*, web UI\* | `set_poe_config` |
-| web UI\*, SSH, telnet | `set_port_speed`, `set_flow_control` |
+| SNMP\*, web UI\*, SSH, telnet | `set_port_speed`, `set_flow_control` |
 | SSH\*, telnet\* | `set_service` |
 | telnet\* | `generate_ssh_host_key`, `delete_ssh_host_key` |
 | SSH, telnet | `add_syslog_collector`, `upload_certificate_scp` |
@@ -218,10 +218,11 @@ the MCP tools.
 | SNMP | `get_event_log` |
 | SNMP\* | `get_snmp_access`, `save_config`, `add_snmp_community`, `change_snmp_community`, `remove_snmp_community` |
 | SNMP\*, web UI\* | `set_poe_config` |
-| web UI\*, SSH, telnet | `set_port_speed` |
-| SSH, telnet | `set_flow_control`, `add_syslog_collector`, `upload_certificate_scp` |
+| SNMP\*, web UI\*, SSH, telnet | `set_port_speed` |
+| SNMP\*, SSH, telnet | `set_flow_control` |
 | SSH\*, telnet\* | `set_service` |
 | telnet\* | `generate_ssh_host_key`, `delete_ssh_host_key` |
+| SSH, telnet | `add_syslog_collector`, `upload_certificate_scp` |
 | refused, not checked: SSH, telnet | `set_poe_config` |
 | not available | `nsdp_device`, `upload_certificate` |
 
@@ -279,7 +280,7 @@ This is the S3300-52X-PoE+. `s3300` is another name for the key.
 | SNMP | `get_event_log` |
 | SNMP\* | `get_snmp_access`, `save_config`, `add_snmp_community`, `change_snmp_community`, `remove_snmp_community` |
 | SNMP\*, web UI\* | `set_poe_config` |
-| web UI\*, telnet | `set_port_speed`, `set_flow_control` |
+| SNMP\*, web UI\*, telnet | `set_port_speed`, `set_flow_control` |
 | web UI, telnet | `set_mgmt_ip` |
 | web UI | `upload_certificate` |
 | refused, not checked: telnet | `set_poe_config` |
@@ -420,8 +421,8 @@ its SNMP agent has the same tables as the M4300's is a guess, and so is every wr
 | Works over | Operations |
 |---|---|
 | SNMP\* | `get_ports`, `get_stats`, `get_vlans`, `get_pvids`, `get_lldp`, `get_macs`, `get_sensors`, `get_mgmt_ip`, `get_hostname`, `get_syslog`, `set_port_enabled`, `set_port_description`, `set_pvid`, `set_vlan_membership`, `create_vlan`, `delete_vlan`, `set_hostname`, `set_syslog_enabled`, `remove_syslog_collector` |
-| refused, not checked: SNMP | `get_event_log`, `get_snmp_access`, `set_mgmt_ip`, `add_snmp_community`, `change_snmp_community`, `remove_snmp_community` |
-| not available | `get_poe`, `get_poe_budget`, `get_users`, `get_services`, `get_ssh_host_key_status`, `nsdp_device`, `set_poe`, `set_poe_config`, `cycle_poe`, `clear_poe_fault`, `set_port_speed`, `set_flow_control`, `save_config`, `set_service`, `generate_ssh_host_key`, `delete_ssh_host_key`, `add_syslog_collector`, `upload_certificate`, `upload_certificate_scp` |
+| refused, not checked: SNMP | `get_event_log`, `get_snmp_access`, `set_port_speed`, `set_flow_control`, `set_mgmt_ip`, `add_snmp_community`, `change_snmp_community`, `remove_snmp_community` |
+| not available | `get_poe`, `get_poe_budget`, `get_users`, `get_services`, `get_ssh_host_key_status`, `nsdp_device`, `set_poe`, `set_poe_config`, `cycle_poe`, `clear_poe_fault`, `save_config`, `set_service`, `generate_ssh_host_key`, `delete_ssh_host_key`, `add_syslog_collector`, `upload_certificate`, `upload_certificate_scp` |
 
 <!-- end m7300 -->
 
@@ -446,8 +447,8 @@ its SNMP agent has the same tables as the S3300's is a guess, and so is every wr
 | Works over | Operations |
 |---|---|
 | SNMP\* | `get_ports`, `get_stats`, `get_vlans`, `get_pvids`, `get_lldp`, `get_macs`, `get_sensors`, `get_mgmt_ip`, `get_hostname`, `get_syslog`, `set_port_enabled`, `set_port_description`, `set_pvid`, `set_vlan_membership`, `create_vlan`, `delete_vlan`, `set_hostname`, `set_syslog_enabled`, `remove_syslog_collector` |
-| refused, not checked: SNMP | `get_event_log`, `get_snmp_access`, `set_mgmt_ip`, `add_snmp_community`, `change_snmp_community`, `remove_snmp_community` |
-| not available | `get_poe`, `get_poe_budget`, `get_users`, `get_services`, `get_ssh_host_key_status`, `nsdp_device`, `set_poe`, `set_poe_config`, `cycle_poe`, `clear_poe_fault`, `set_port_speed`, `set_flow_control`, `save_config`, `set_service`, `generate_ssh_host_key`, `delete_ssh_host_key`, `add_syslog_collector`, `upload_certificate`, `upload_certificate_scp` |
+| refused, not checked: SNMP | `get_event_log`, `get_snmp_access`, `set_port_speed`, `set_flow_control`, `set_mgmt_ip`, `add_snmp_community`, `change_snmp_community`, `remove_snmp_community` |
+| not available | `get_poe`, `get_poe_budget`, `get_users`, `get_services`, `get_ssh_host_key_status`, `nsdp_device`, `set_poe`, `set_poe_config`, `cycle_poe`, `clear_poe_fault`, `save_config`, `set_service`, `generate_ssh_host_key`, `delete_ssh_host_key`, `add_syslog_collector`, `upload_certificate`, `upload_certificate_scp` |
 
 <!-- end xs748t -->
 

@@ -62,6 +62,15 @@ var deliberateDifferences = map[matrixKey]Support{
 	{"m4300-24x", "http", "set_pvid"}: SupportUnsupported,
 }
 
+// refusedByBoth are the writes that Python says no backend of its kind serves, where Go
+// says that a recording is missing.
+var refusedByBoth = map[matrixKey]bool{
+	{"m7300", "snmp", "set_port_speed"}:    true,
+	{"m7300", "snmp", "set_flow_control"}:  true,
+	{"xs748t", "snmp", "set_port_speed"}:   true,
+	{"xs748t", "snmp", "set_flow_control"}: true,
+}
+
 // onlyInGo are the writes that Go has and Python does not: "Speed and flow control of
 // a port" there. They have a caveat too.
 var onlyInGo = map[matrixKey]bool{
@@ -74,6 +83,14 @@ var onlyInGo = map[matrixKey]bool{
 	{"gsm7228ps", "http", "set_flow_control"}: true,
 	{"gsm7228ps", "http", "set_port_speed"}:   true,
 	{"gsm7252ps", "http", "set_port_speed"}:   true,
+	{"gsm7228ps", "snmp", "set_flow_control"}: true,
+	{"gsm7228ps", "snmp", "set_port_speed"}:   true,
+	{"gsm7252ps", "snmp", "set_flow_control"}: true,
+	{"gsm7252ps", "snmp", "set_port_speed"}:   true,
+	{"m4300-16x", "snmp", "set_flow_control"}: true,
+	{"m4300-16x", "snmp", "set_port_speed"}:   true,
+	{"m4300-24x", "snmp", "set_flow_control"}: true,
+	{"m4300-24x", "snmp", "set_port_speed"}:   true,
 	{"m4300-16x", "http", "set_flow_control"}: true,
 	{"m4300-16x", "http", "set_port_speed"}:   true,
 	{"m4300-24x", "http", "set_flow_control"}: true,
@@ -153,6 +170,12 @@ func TestGoMatrixMatchesPinnedPythonMatrix(t *testing.T) {
 				t.Errorf("%v: Python no longer says supported, so remove it from deliberateDifferences", k)
 			}
 			want.Support, want.ReasonNonEmpty = string(goSupport), true
+		}
+		if refusedByBoth[k] {
+			if want.Support != string(SupportUnsupported) {
+				t.Errorf("%v: Python no longer says unsupported, so remove it from refusedByBoth", k)
+			}
+			want.Support = string(SupportUnverified)
 		}
 		if onlyInGo[k] {
 			if want.Support == string(SupportSupported) {

@@ -397,6 +397,12 @@ of the managed switches does not force 1000: gigabit over copper is always negot
 The web UIs know fewer speeds, and that of the GS110EMX only "auto"; the error lists
 what a model has.
 
+On a GSM7252PS, S3300 or M4300 it goes over SNMP unless you choose another --backend. That
+follows Netgear's MIB and was never tried on a real switch. It takes auto, 10 and 100 (an
+M4300 no 10), and a fixed speed only on a copper port. It reads back each step, and an
+error says what the port has now. If the firmware does not have the table, use ssh, telnet
+or http.
+
 The link of the port drops, and stays down if the other end does not match. If you reach
 the switch through this port, you may lock yourself out. --force is only for protected
 ports and LAG members; it does not make a bad speed work.
@@ -406,8 +412,8 @@ link: a port that negotiates from a limited list of speeds shows "auto" too. For
 reason nothing shows afterwards whether such a list is gone. On an M4300 "auto" was never
 tried over the command line; its manual may want a list of speeds after it.
 
-A member of a LAG is refused without --force, over the command line and the web UIs of
-the managed switches. The GS728TPP's page and those of the smaller models do not show
+A member of a LAG is refused without --force, over SNMP, the command line and the web UIs
+of the managed switches. Over SNMP so is any port if the switch does not show its LAGs. The GS728TPP's page and those of the smaller models do not show
 membership, so there it is not noticed.
 
 On a GS305EP the request over the web also sends the priority 0, always, as in the projects

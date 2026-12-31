@@ -336,6 +336,20 @@ type VendorOids struct {
 	// CommunityTable is the table of the SNMP communities
 	// (agentSnmpCommunityConfigTable). It holds their names, which are secrets.
 	CommunityTable string
+	// PortDefaultType is the column of the type that a port has without
+	// auto-negotiation (agentPortDefaultType), an OID of dot3MauType. This and the next
+	// four are from NETGEAR's MIB and have not been read on a real switch.
+	PortDefaultType string
+	// PortAutoNeg is the column that turns auto-negotiation on (1) and off (2).
+	PortAutoNeg string
+	// PortFlowControl is the column of the set flow control: 1 symmetric, 2 asymmetric,
+	// 3 off, or on the S3300 1 on, 2 off.
+	PortFlowControl string
+	// LagIndex is the column that has a row for each LAG (agentLagSummaryLagIndex).
+	LagIndex string
+	// LagMember is the column of the ports in LAGs (agentLagDetailedIfIndex). Its index
+	// is the LAG and the port.
+	LagMember string
 	// MgmtWriteAddrUnverified is where [Writer.SetMgmtIP] writes the address.
 	// It is a placeholder, not confirmed on a real switch.
 	MgmtWriteAddrUnverified string
@@ -369,6 +383,11 @@ func vendorOidsFor(base string) VendorOids {
 		EventLogMessage:            base + ".1.1.2.4.1.3",
 		CommunityCreate:            base + ".1.2.6.1.0",
 		CommunityTable:             base + ".1.2.6.2",
+		PortDefaultType:            base + ".1.2.13.1.11",
+		PortAutoNeg:                base + ".1.2.13.1.13",
+		PortFlowControl:            base + ".1.2.13.1.14",
+		LagIndex:                   base + ".1.2.2.2.1.1",
+		LagMember:                  base + ".1.2.2.3.1.2",
 		MgmtWriteAddrUnverified:    base + ".98.1",
 		MgmtWriteNetmaskUnverified: base + ".98.2",
 		MgmtWriteGatewayUnverified: base + ".98.3",

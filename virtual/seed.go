@@ -565,6 +565,10 @@ func SeedGSM7228PS() *State {
 	mgmt := MgmtSim{Address: "10.1.5.11", Netmask: "255.255.255.0", Gateway: "10.1.5.1", Mode: "dhcp"}
 
 	s := NewState("gsm7228ps")
+	s.LAGs = map[int][]int{}
+	for lag := 314; lag <= 339; lag++ { // the 26 interfaces above the ports in VLAN 1
+		s.LAGs[lag] = nil
+	}
 
 	s.Ports = withPacketKinds(withDefaultIfType(ports))
 

@@ -239,6 +239,7 @@ func (s *State) OIDMap() map[string]OIDEntry {
 		out[colKey(snmp.Dot1qPvid, port)] = entry("Gauge32", strconv.Itoa(pv))
 	}
 
+	s.addPortTableOIDs(out)
 	s.addPoEOIDs(out, v)
 
 	// Vendor box sensors (fan RPM / PSU watts / temperature) -- only for a

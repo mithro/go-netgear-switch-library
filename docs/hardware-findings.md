@@ -732,7 +732,7 @@ speed. Every one but NSDP says whether a port is on. What a page does not say is
 | Model and backend | Also read | Not there |
 |---|---|---|
 | GSM7252PS, S3300, M4300: command line | duplex now, set speed and duplex, set flow control | description, which takes one `show port description` per port, not captured; flow control now |
-| GSM7252PS, S3300, M4300: SNMP | name, description, `ifOperStatus` | duplex (GSM7252PS, M4300) and flow control (GSM7252PS), as measured, and not tried on the others; set speed: the MAU-MIB would have it, not walked |
+| GSM7252PS, S3300, M4300: SNMP | name, description, `ifOperStatus` | duplex (GSM7252PS, M4300) and flow control (GSM7252PS), as measured, and not tried on the others. The set speed and flow control are asked for in Netgear's port table, which nobody has seen, see [PORT-2](#port-2-open-setting-speed-duplex-and-flow-control); null if the switch does not have it |
 | GS728TPP: SNMP | the same, duplex now, set flow control, flow control now | set speed |
 | GS728TPP: web | name, description, duplex now, set speed and duplex, set flow control, flow control now | |
 | M4300: web | name, set speed and duplex, set flow control, duplex now where the text names it ("10G Full", but "1000 Mbps") | description |
@@ -806,9 +806,12 @@ speed. Every one but NSDP says whether a port is on. What a page does not say is
 | GS110EMX: web | `port_settings.html`: auto | on, off, if the port is set to auto or turned off |
 | GS305EP: web | `port_status.cgi`: auto, 10 and 100 half and full | on, off |
 | GS105PE: web | `status.cgi`: auto, 10 and 100 half and full | on, off |
-| SNMP and NSDP, every model | refused | refused |
+| GSM7252PS, S3300: SNMP | Netgear's port table: auto, 10 and 100 half and full on a copper port | the same table: on, off |
+| M4300: SNMP | the same without 10 | the same |
+| other models: SNMP; NSDP, every model | refused | refused |
 
-**None of the web changes was tried on a real switch.** What each rests on:
+**None of the changes over the web or SNMP was tried on a real switch.** What each web one
+rests on (for SNMP see below):
 
 - **Managed switches:** the request that turns a port on or off, which the Python project
   ran on one of each (2026-07-30), with other values in the columns. On the M4300
@@ -891,6 +894,44 @@ speed. Every one but NSDP says whether a port is on. What a page does not say is
   get no connection are tried again, for up to about 50 s. How long a link really takes
   was not measured.
 
+### Over SNMP
+
+`agentPortConfigTable` is `.1.2.13` under the vendor root, in NETGEAR-SWITCHING-MIB (GSM7252PS,
+M4300) and NETGEAR-SMART-SWITCHING-MIB (S3300), read in the copies that
+[SNMP-1](#snmp-1-open-snmp-communities-and-snmpv3-users) names. **No recording of ours or of
+the Python project has a row of it.** The three columns are read-write in both:
+
+| Column | What the text says |
+|---|---|
+| 11 `agentPortDefaultType` | the type of the port as a `dot3MauType`. While the port negotiates it is only kept, for when auto-negotiation is turned off; without auto-negotiation it takes effect |
+| 13 `agentPortAutoNegAdminStatus` | 1 on, 2 off |
+| 14 `agentPortDot3FlowControlMode` | GSM7252PS and M4300: 1 symmetric, 2 asymmetric, 3 off, since 2011 at least. S3300: 1 on, 2 off |
+
+- **Two settings for one speed:** the library writes the type first, which changes nothing
+  while the port negotiates, reads it back, and only then turns auto-negotiation off. Auto
+  is the second alone. If a step fails it stops, sends nothing again, and says what the port
+  has. A lost answer is settled by reading.
+- **2.5G, 5G and 10G are refused.** The managed MIB does list a 2.5G and a 10G type, but only
+  as "BaseX", not for copper ports, and no 5G. The S3300's names a `dot3MauType10GBaseSX`,
+  which IANA does not have. 1000 is refused as on the command line, though the MIBs of the
+  managed switches list it. 10 is refused on an M4300, which was seen to offer 100 and 10G.
+- **Fibre ports** can only be set to auto. A speed is fixed only if column 11 has a copper
+  type. If an M4300 shows its 10GBASE-T ports as 10GBASE-X, that refuses them too: the first
+  walk will tell.
+- **Flow control on a GSM7252PS:** its command line offers only on and off, so its firmware may
+  have the S3300's list. So 2 reads as null there, and turning it off sends 3, which such a
+  firmware should refuse.
+- **LAGs:** `agentLagSummaryConfigTable` (`.1.2.2.2`) has a row for each,
+  `agentLagDetailedConfigTable` (`.1.2.2.3`) one for each member. If the switch shows no LAG
+  at all, it is not known whether the port is in one, and force is needed.
+- **Assumed in the fake:** all of the above, that a copper port keeps 1000BASE-T, and that the
+  agent refuses a type that the port does not have.
+- **To find out** from the walks: does the firmware have the table; which type has a copper, an
+  SFP and a 10GBASE-T port, with and without auto-negotiation; which flow control value has a
+  port that the command line shows as off; do the LAG tables show LAGs without members. Then,
+  with the owner's yes and on a port without a link, one change to 100 and back to auto, and
+  flow control on and off, each compared with `show port`.
+
 **To record,** all of it by reading only:
 
 1. Command line of an M4300 and an S3300, with `show` commands only: `show port all`, and
@@ -904,9 +945,9 @@ speed. Every one but NSDP says whether a port is on. What a page does not say is
    later fetch there is only the checksum. Also the port page with a description that has
    a space, `&` or `%`, to see how it is written there.
 3. SNMP walks for the set speed and flow control: `1.3.6.1.4.1.4526.10.1.2.13` on the
-   GSM7252PS and an M4300, `1.3.6.1.4.1.4526.11.1.2.13` on the S3300 (the number is
-   assumed), and `1.3.6.1.2.1.26` (MAU) on every model. Netgear's MIB has columns there
-   that can be written. Until then SNMP refuses both.
+   GSM7252PS and an M4300, `1.3.6.1.4.1.4526.11.1.2.13` on the S3300, the LAGs in
+   `.1.2.2.2` and `.1.2.2.3` under the same roots, and `1.3.6.1.2.1.26` (MAU) on every
+   model. `gngsw record` walks them all. What they have to answer is under "Over SNMP".
 4. The port page of each switch in this table with one port set to a fixed speed and one
    with flow control turned on, and of the GSM7252PS the list in the head of Physical Mode
    (`/scripts/_xe_portsConfiguration.js`).

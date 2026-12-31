@@ -1,8 +1,11 @@
 package capabilities
 
 import (
+	"strings"
+
 	"github.com/mithro/go-netgear-switch-library/fastpath"
 	"github.com/mithro/go-netgear-switch-library/model"
+	"github.com/mithro/go-netgear-switch-library/snmp"
 )
 
 // What the web operations of the gs305ep rest on. Nobody has saved a page of one
@@ -83,6 +86,20 @@ const managedPortCaveat = "it is the request that switches the port, with other 
 
 func portSettingCaveat(m *model.SwitchModel) string {
 	return portSettingCaveats[m.Key] + "; never tried on a real switch"
+}
+
+// snmpPortSettingCaveat is what a change of a port's speed or flow control over SNMP
+// rests on.
+func snmpPortSettingCaveat(m *model.SwitchModel, op Operation) string {
+	switch {
+	case op.Name == "set_flow_control" && m.Key == "gsm7252ps":
+		return snmp.PortSettingsCaveat + "; its three values may be only two on this model, and then turning flow control off is refused"
+	case op.Name == "set_flow_control":
+		return snmp.PortSettingsCaveat
+	case strings.HasPrefix(m.Key, "m4300-"):
+		return snmp.PortSettingsCaveat + "; auto, and 100 on a copper port"
+	}
+	return snmp.PortSettingsCaveat + "; auto, and 10 and 100 on a copper port"
 }
 
 // poeConfigCaveat is what a change of the PoE configuration rests on. None was

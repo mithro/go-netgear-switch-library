@@ -31,6 +31,7 @@ import (
 	"math"
 	"net"
 	"net/netip"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -368,6 +369,16 @@ func (c *GoSNMPClient) Set(ctx context.Context, vb SetVarbind) error {
 // it; see [WithRetries]. So the switch may get it more than once. If no answer comes,
 // it is not known whether the values were set.
 func (c *GoSNMPClient) SetMany(ctx context.Context, vbs []SetVarbind) error {
+	return c.setMany(ctx, vbs, c.retries)
+}
+
+// SetOnce is Set, but a request without an answer is not sent again. It is for a change
+// that must not be made twice, such as one that interrupts a link.
+func (c *GoSNMPClient) SetOnce(ctx context.Context, vb SetVarbind) error {
+	return c.setMany(ctx, []SetVarbind{vb}, 0)
+}
+
+func (c *GoSNMPClient) setMany(ctx context.Context, vbs []SetVarbind, retries int) error {
 	if len(vbs) == 0 {
 		return nil
 	}
@@ -385,6 +396,7 @@ func (c *GoSNMPClient) SetMany(ctx context.Context, vbs []SetVarbind) error {
 		return c.hostErr
 	}
 	g := c.session(ctx)
+	g.Retries = retries
 	if err := g.Connect(); err != nil {
 		return fmt.Errorf("connect to %s for SET %v: %w: %w", c.target(), oidsOf(vbs), err, model.ErrSNMP)
 	}
@@ -417,7 +429,7 @@ func oidsOf(vbs []SetVarbind) []string {
 
 // toSetPDU maps a SetVarbind to the gosnmp wire type/value its
 // TypeLetter selects. NewSetVarbind already validates TypeLetter is one
-// of i/u/s/x/a, so the default case below is unreachable via that
+// of i/u/s/x/a/o, so the default case below is unreachable via that
 // constructor; it stays as defense against a SetVarbind built without it.
 func toSetPDU(vb SetVarbind) (gosnmp.SnmpPDU, error) {
 	switch vb.TypeLetter {
@@ -450,6 +462,12 @@ func toSetPDU(vb SetVarbind) (gosnmp.SnmpPDU, error) {
 			return gosnmp.SnmpPDU{}, errOID(vb.OID, "%q is not an IPv4 address", s)
 		}
 		return gosnmp.SnmpPDU{Name: vb.OID, Type: gosnmp.IPAddress, Value: s}, nil
+	case "o":
+		s, ok := vb.Value.(string)
+		if !ok || !numericOID.MatchString(s) {
+			return gosnmp.SnmpPDU{}, errOID(vb.OID, "%v is not a numeric OID for SET type 'o'", vb.Value)
+		}
+		return gosnmp.SnmpPDU{Name: vb.OID, Type: gosnmp.ObjectIdentifier, Value: s}, nil
 	case "s", "x":
 		b, ok := toOctetBytes(vb.Value)
 		if !ok {
@@ -460,6 +478,8 @@ func toSetPDU(vb SetVarbind) (gosnmp.SnmpPDU, error) {
 		return gosnmp.SnmpPDU{}, errOID(vb.OID, "unsupported SET type letter %q", vb.TypeLetter)
 	}
 }
+
+var numericOID = regexp.MustCompile(`^[0-2](\.[0-9]+)+$`)
 
 // toOctetBytes converts a SET varbind value to the raw bytes an
 // OctetString PDU carries: a []byte value passes through; a string value
