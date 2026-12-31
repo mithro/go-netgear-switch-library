@@ -218,7 +218,7 @@ const (
 )
 
 // howToReport ends the errors about a prompt or echo that this package does not know.
-const howToReport = "please report this to github.com/mithro/go-netgear-switch-library with a copy of a session typed by hand, for example from the program \"script\": the login, enable, terminal length 0 and one show command, without the passwords"
+const howToReport = "please report this to github.com/mithro/go-netgear-switch-library with what \"gngsw record DIRECTORY\" writes, after reading all of it for secrets (docs/recording.md); or with a copy of a session typed by hand, for example from the program \"script\": the login, enable, terminal length 0 and one show command, without the passwords"
 
 // received is what one read of the transport gave.
 type received struct {
