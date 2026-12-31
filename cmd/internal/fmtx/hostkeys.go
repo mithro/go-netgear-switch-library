@@ -29,6 +29,9 @@ func HostKeyResultText(r model.SSHHostKeyResult) string {
 	if !r.Changed {
 		lines[0] = "ok: there was no such host key; nothing was sent. The switch has these: " + keyTypes(r.After.Present)
 	}
+	if r.SHA256 != "" {
+		lines = append(lines, "the RSA key that was copied: "+r.SHA256)
+	}
 	for _, w := range r.Warnings {
 		lines = append(lines, "warning: "+w)
 	}

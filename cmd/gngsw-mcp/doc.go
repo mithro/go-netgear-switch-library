@@ -100,7 +100,7 @@
 //	remove_syslog_collector, save_config, set_flow_control, set_hostname,
 //	set_mgmt_ip, set_poe, set_poe_config, set_port_description, set_port_enabled,
 //	set_port_speed, set_pvid, set_service, set_syslog_enabled, set_vlan_membership,
-//	upload_certificate, upload_certificate_scp
+//	upload_certificate, upload_certificate_scp, upload_ssh_host_key_scp
 //
 // Writes follow the protected-port rules of the netgearswitch package; the force argument
 // overrides them. set_pvid and set_vlan_membership also need it for a trunk port over
@@ -143,8 +143,9 @@
 // telnet or console on the GSM7252PS and M4300s. Nobody has tried them on a real switch.
 //
 // generate_ssh_host_key and delete_ssh_host_key work over telnet or the console, with SSH
-// off. No tool takes a private key: loading one into the switch, and logging in with one,
-// are not supported.
+// off. upload_ssh_host_key_scp works over the same two, and turns SSH off and on again itself.
+// It makes the switch fetch a key of the user's own from an SCP server. It takes the public
+// key only, so that the private one is in no call. Logging in with a key is not supported.
 //
 // generate_https_certificate and delete_https_certificate work over ssh, telnet and the
 // console. The switch's own certificate is weak and ends after a year, so
@@ -165,10 +166,11 @@
 //
 // On SIGINT or SIGTERM a write that is running may go on for up to 80 seconds. One
 // that puts something back when it is cut short, which are cycle_poe,
-// clear_poe_fault and upload_certificate_scp, is cancelled after 10 seconds, and
-// gets up to 75 seconds more to put PoE or HTTPS back on. A certificate copy that is
+// clear_poe_fault, upload_certificate_scp and upload_ssh_host_key_scp, is cancelled after 10
+// seconds, and gets up to 75 seconds more to put PoE, HTTPS or SSH back on. A certificate copy that is
 // still under way 20 seconds into those is given up, and HTTPS turned on over a new
-// connection, perhaps while the switch still copies. All of this ends within
+// connection, perhaps while the switch still copies. After a host key's copy that is given up,
+// SSH stays off. All of this ends within
 // the 90 seconds that systemd waits by default. New writes are refused meanwhile. A
 // second signal stops the server at once.
 //

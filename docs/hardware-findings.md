@@ -47,7 +47,7 @@ Only what the sections below do not ask for already, and where to find the rest.
 | creating and deleting VLANs on the S3300's web page | refused | VLAN-3 |
 | the PVID on the web pages of the S3300 and M4300-24X | refused | PVID-1 |
 | turning services on and off | enabled, with a caveat | SERVICES-1 |
-| creating and deleting SSH host keys | enabled, with a caveat | KEYS-1 |
+| creating and deleting SSH host keys, and copying one of your own | enabled, with a caveat | KEYS-1 |
 | creating and deleting the HTTPS certificate on the switch | enabled, with a caveat | CERT-1 |
 | changing SNMP communities | enabled, with a caveat | SNMP-1 |
 | the PoE configuration; on the GS728TPP one port with medium and one with high | enabled, with a caveat | POE-2 |
@@ -564,7 +564,7 @@ is turned off.
 
 ## KEYS-1 (open): SSH host keys, and logging in with a key
 
-Nothing here was run against a switch. "Excerpt" is what a web search showed of a post on
+Nothing here was run against a supported switch. "Excerpt" is what a web search showed of a post on
 community.netgear.com, which does not let programs read its pages.
 
 ### Which host keys a switch has
@@ -615,8 +615,41 @@ known, so it is refused.
   default, but since 8.8 it refuses the SHA-1 signature `ssh-rsa`: if the switch has no
   other, it needs `-o HostKeyAlgorithms=+ssh-rsa`. DSA has been off in OpenSSH since 7.0
   and is gone from 10.0, and this library does not log in with it either.
-- **A key made elsewhere:** the manuals have `copy <url> nvram:sshkey-rsa2` and the like,
-  which excerpts name as the way to 2048 bits. Not implemented.
+### Copying one of your own
+
+`upload_ssh_host_key_scp` sends `copy scp://USER@HOST/PATH nvram:sshkey-rsa2`. Nobody has run it
+on a supported switch. What it rests on:
+
+| What | Evidence |
+|---|---|
+| the command, over TFTP, SFTP, SCP or xmodem; `sshkey-rsa1` (SSH version 1) and `sshkey-dsa` besides | FROM THE MANUALS, 202-11054-02 for the GSM7252PS and 202-11814-02 for the M4300s. They say nothing more of it |
+| a path of up to 160 characters and a file name of up to 31 | FROM THE MANUAL for the M4300; applied to all |
+| the file is "PEM encoded" | FROM THE user manual of the M4300 (202-11865-02), pages 515 to 518; ASSUMED for the GSM7252PS |
+| SSH must be off, without open sessions | the same manual, four times, for this copy; ASSUMED for the GSM7252PS |
+| PEM is PKCS#1, "BEGIN RSA PRIVATE KEY", without a passphrase | INFERRED. The guide of another FASTPATH switch, the Sun Netra CP3240 (<https://docs.oracle.com/cd/E19859-01/820-3252-11/FP44ucgMGMTSecurity.html>), makes the key with `ssh-keygen -q -t rsa -N ''`, which wrote that form until OpenSSH 7.8 |
+| the private key, not the public one | the same guide; an excerpt of an M4100 that answered "Key file not valid!" to a `.pub` file |
+| 4096 bits work | excerpt, an M4100 with 10.0.2.21, over TFTP. A GSM7224 took such a key and then logged "host key is corrupt (did not decode)"; which form that file had is not said |
+| "Host key file transfer operation completed successfully." after a question (y/n) | the same M4100 |
+
+- **What the library takes:** RSA, 2048 to 4096 bits, only that form, with nothing else in
+  the file. OpenSSH's own format and PKCS#8 are refused, with the command that converts them.
+  This keeps out what may work, but a key that the switch cannot decode leaves it without SSH.
+- **Not over SSH,** unlike the certificate, because of the rule above. With SSH on it needs
+  force, turns SSH off, copies, turns SSH on, and compares the key that is presented.
+- **No RSA1 or DSA key:** no current client uses either.
+- **The words of the success** begin with "Host key", which the copy of a certificate takes
+  for the question about the SCP server's key. So here only "(yes/no" counts as that. If a
+  switch asks in other words, the copy ends as NOT KNOWN after 20 seconds, with SSH off.
+- **NOT KNOWN:** all of the dialogue on the supported switches; whether a stack is at risk, as it is
+  when keys are generated; whether the switch looks at the file before it replaces the old key; whether the
+  key outlasts a restart without a save ("nvram:" suggests it); whether SCP works at all
+  while the switch's SSH server is off.
+- **To record,** on a spare switch with a serial console: `show ip ssh` before and after; the whole
+  dialogue of the copy; `show logging buffered` after `ip ssh server enable`, where related switches
+  say "successfully loaded RSA2 key"; the fingerprint from `ssh-host-key`, compared with
+  `ssh-keygen -l`; the same after a restart without a save; the answers to a `.pub` file, to OpenSSH's own
+  format, to PKCS#8, and to a copy with SSH on. Use a key made for this, and take the SCP
+  password out of the recording.
 
 ### Logging in with a key
 

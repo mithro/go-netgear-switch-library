@@ -53,7 +53,8 @@ type Writer struct {
 	protectedPorts map[int]bool
 	serviceUse     func(model.Service) string // from WithServiceUse, or nil
 
-	pinnedCertificate string // from WithPinnedCertificate, or ""
+	pinnedCertificate string                     // from WithPinnedCertificate, or ""
+	hostKeyCheck      func(sha256 string) string // from WithHostKeyCheck, or nil
 	reader            *Reader
 
 	// clock/sleep are the injectable time seam SetPoE/CyclePoE/
@@ -120,7 +121,7 @@ func WithClock(now func() time.Time, sleep func(ctx context.Context, d time.Dura
 }
 
 // WriterOption configures a [Writer]; see [WithProtectedPorts],
-// [WithServiceUse], [WithPinnedCertificate] and [WithClock].
+// [WithServiceUse], [WithPinnedCertificate], [WithHostKeyCheck] and [WithClock].
 type WriterOption func(*Writer)
 
 // WithProtectedPorts names ports that disruptive writes must not touch unless
@@ -144,6 +145,13 @@ func WithServiceUse(use func(model.Service) string) WriterOption {
 // certain certificates of the switch. [Writer.GenerateHTTPSCertificate] then needs force.
 func WithPinnedCertificate(why string) WriterOption {
 	return func(w *Writer) { w.pinnedCertificate = why }
+}
+
+// WithHostKeyCheck makes check say, in a clause for people, why the caller would not accept
+// an SSH host key with that SHA-256 fingerprint, or return "" if it would.
+// [Writer.UploadSSHHostKeySCP] then needs force for such a key.
+func WithHostKeyCheck(check func(sha256 string) string) WriterOption {
+	return func(w *Writer) { w.hostKeyCheck = check }
 }
 
 // NewWriter returns a Writer for a switch of model m. It sends nothing. A model

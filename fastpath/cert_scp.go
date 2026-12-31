@@ -174,7 +174,7 @@ func (e *OnlySaveFailedError) Unwrap() error { return e.Err }
 
 // ErrNothingChanged is wrapped by the error of [DeployCertificateSCP],
 // [Writer.SetService], [Writer.SetPoEConfig], [Writer.GenerateSSHHostKey],
-// [Writer.DeleteSSHHostKey] or an operation on an SNMP community if it stopped before it sent the switch anything that changes
+// [Writer.DeleteSSHHostKey], [Writer.UploadSSHHostKeySCP] or an operation on an SNMP community if it stopped before it sent the switch anything that changes
 // it. It is [model.ErrNothingChanged].
 var ErrNothingChanged = model.ErrNothingChanged
 

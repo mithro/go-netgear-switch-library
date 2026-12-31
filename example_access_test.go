@@ -257,6 +257,52 @@ func ExampleSwitch_GenerateSSHHostKey() {
 	// SSH works with the new key; the switch says: Configuration Saved!
 }
 
+// The switch fetches an SSH host key of your own from an SCP server, over telnet because SSH
+// must be off meanwhile. Telnet sends the passwords in clear text, that of the SCP server
+// too, so do this on a network that you trust, or over a serial console.
+func ExampleSwitch_UploadSSHHostKeySCP() {
+	vsw, m := startVirtual("m4300-24x")
+	defer vsw.Stop()               //nolint:errcheck // nothing to do about it
+	keyPEM, _ := makeHostKey(2048) // read the copy of the key from a file
+	vsw.State.LockState()
+	vsw.State.ScpFiles = map[string]string{"scp://deploy@192.0.2.5/staging/switch.key": keyPEM}
+	vsw.State.UnlockState()
+
+	sw := newCLISwitch(vsw, m, netgearswitch.BackendTelnet) // New with WithCLIPassword and WithBackend
+	defer func() {
+		if err := sw.Close(); err != nil { // the switch may still count the login
+			log.Print(err)
+		}
+	}()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+	defer cancel()
+
+	key := netgearswitch.SCPHostKey{
+		Source:   "deploy@192.0.2.5",
+		Password: "example", // the SCP server's; get it with ResolveSecret
+		File:     "/staging/switch.key",
+		KeyPEM:   keyPEM, // only checked; the switch fetches the file itself
+	}
+	// Force: the old key is replaced, and SSH, which is on, goes off for the copy.
+	done, err := sw.UploadSSHHostKeySCP(ctx, key, netgearswitch.Write{Force: true})
+	if err != nil {
+		log.Print(err) // it says whether the key was copied, and how SSH is
+		return
+	}
+	for _, w := range done.Warnings {
+		log.Print(w)
+	}
+	// Pin done.SHA256 from now on, with WithSSHHostKey.
+	now, err := sw.GetSSHHostKey(ctx)
+	if err != nil {
+		log.Print(err)
+		return
+	}
+	fmt.Println("the switch presents the new key:", now.SHA256 == done.SHA256)
+	// Output:
+	// the switch presents the new key: true
+}
+
 // Which types of host key the switch has. GetSSHHostKey gives the fingerprint.
 func ExampleSwitch_GetSSHHostKeyStatus() {
 	vsw, m := startVirtual("gsm7252ps")

@@ -62,7 +62,8 @@ func TestLoginWarningOfEveryCommand(t *testing.T) {
 		"set-service": "ssh on", "cycle-poe": "2", "clear-poe-fault": "2", "pvid": "2 1", "vlan set": "1 2 tagged", "vlan create": "77 x",
 		"vlan delete": "77", "ip set": "192.0.2.9 255.255.255.0 192.0.2.1", "hostname set": "x", "syslog set": "on",
 		"syslog add": "192.0.2.3", "syslog remove": "192.0.2.3", "generate-ssh-host-key": "rsa", "delete-ssh-host-key": "rsa",
-		"upload-certificate": "--cert " + cert + " --key " + key,
+		"upload-ssh-host-key-scp": "--scp-source a@b --remote-file /k --key " + key + " --scp-password-file " + secretFile(t, "x"),
+		"upload-certificate":      "--cert " + cert + " --key " + key,
 	}
 	warned := 0
 	for _, m := range model.Models() {

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net"
 	"os"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -120,6 +121,23 @@ func TestDialoguesOutOfStep(t *testing.T) {
 		d, _ = readyDriver(t, bytewise, left+"reload\r\nrefused\r\n(SW) #")
 		if err := d.RunReload(ctx, "reload"); !errors.Is(err, ErrCliWrongAnswer) || !strings.Contains(err.Error(), "not rebooted") {
 			t.Errorf("reload, refused: %v", err)
+		}
+	}
+	// "Host key" in the report of a success is no question about the SCP server's key.
+	for _, bytewise := range []bool{false, true} {
+		d, transport := readyDriver(t, bytewise,
+			"copy scp://u@h/f nvram:sshkey-rsa2\r\nThe authenticity of host can't be established.\r\nContinue connecting (yes/no)? ",
+			"yes\r\nRemote Password:", "\r\nData Type... SSH RSA2 key\r\nAre you sure you want to start? (y/n) ",
+			"y\r\nHost key file transfer operation completed successfully.\r\n\r\n(SW) #")
+		if out, err := d.RunSCPCopy(ctx, "copy scp://u@h/f nvram:sshkey-rsa2", "p"); err != nil || !strings.Contains(out, "completed successfully") {
+			t.Errorf("host key: %q, %v", out, err)
+		}
+		if writes := transport.writesSnapshot(); !slices.Equal(writes[len(writes)-4:], []string{"copy scp://u@h/f nvram:sshkey-rsa2\r\n", "yes\r\n", "p\r\n", "y"}) {
+			t.Errorf("host key: typed %q", writes)
+		}
+		d, _ = readyDriver(t, bytewise, "copy scp://u@h/f nvram:sshkey-rsa2\r\nKey file not valid!\r\n\r\n(SW) #")
+		if _, err := d.RunSCPCopy(ctx, "copy scp://u@h/f nvram:sshkey-rsa2", "p"); !refused(err) || !strings.Contains(err.Error(), "Key file not valid!") {
+			t.Errorf("bad host key: %v", err)
 		}
 	}
 	// In step, they work with an echo.

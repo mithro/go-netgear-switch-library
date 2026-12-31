@@ -2055,6 +2055,11 @@ func (w *Writer) DeleteSSHHostKey(_ context.Context, _ model.SSHKeyType, _ bool)
 	return model.SSHHostKeyResult{}, fmt.Errorf("model %q: host keys are generated and deleted over telnet only; the page for it in the manual was never captured: %w", w.model.Key, model.ErrUnsupportedCapability)
 }
 
+// UploadSSHHostKeySCP always returns an error wrapping [model.ErrUnsupportedCapability].
+func (w *Writer) UploadSSHHostKeySCP(_ context.Context, _ model.SCPHostKey, _ bool) (model.SSHHostKeyResult, error) {
+	return model.SSHHostKeyResult{}, fmt.Errorf("model %q: a host key is copied over telnet only; the page for it in the manual was never captured: %w", w.model.Key, model.ErrUnsupportedCapability)
+}
+
 // GenerateHTTPSCertificate always returns an error wrapping [model.ErrUnsupportedCapability].
 func (w *Writer) GenerateHTTPSCertificate(_ context.Context, _ bool) (model.HTTPSCertificateResult, error) {
 	return model.HTTPSCertificateResult{}, fmt.Errorf("model %q: the certificate is generated and deleted over ssh and telnet only, and no web page for it was captured: %w", w.model.Key, model.ErrUnsupportedCapability)

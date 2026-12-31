@@ -39,7 +39,8 @@ type Write struct {
 	// of a LAG (see [Switch.SetPortSpeed]), one that could cut the power of a device (see
 	// [Switch.SetPoEConfig]), one that could cut off access to the switch (see
 	// [Switch.SetService] and [Switch.RemoveSNMPCommunity]) or replace its host key or
-	// certificate (see [Switch.GenerateSSHHostKey] and [Switch.GenerateHTTPSCertificate]),
+	// certificate (see [Switch.GenerateSSHHostKey], [Switch.UploadSSHHostKeySCP] and
+	// [Switch.GenerateHTTPSCertificate]),
 	// or one of the few that always need it: [Switch.SetMgmtIP],
 	// [Switch.UploadCertificate], [Switch.DeleteSSHHostKey], [Switch.DeleteHTTPSCertificate]
 	// and, over NSDP, [Switch.DeleteVlan]. [Switch.UploadCertificateSCP] needs it too, and has an argument
@@ -524,6 +525,44 @@ func (s *Switch) GenerateSSHHostKey(ctx context.Context, t SSHKeyType, o Write) 
 // here too.
 func (s *Switch) DeleteSSHHostKey(ctx context.Context, t SSHKeyType, o Write) (SSHHostKeyResult, error) {
 	return s.changeHostKey(ctx, t, o, BackendWriter.DeleteSSHHostKey)
+}
+
+// UploadSSHHostKeySCP makes the switch fetch an SSH host key of your own from an SCP server,
+// over telnet or a serial console, so name one of them in Backend. It works on the
+// GSM7252PS, M4300-24X and M4300-16X. The command comes from NETGEAR's manuals and nobody
+// has recorded it on a switch.
+//
+// The private key must be on the server already, as an RSA key of 2048 to 4096 bits in PEM
+// of the kind PKCS#1 ("BEGIN RSA PRIVATE KEY"), without a passphrase; "ssh-keygen -t rsa -b
+// 2048 -m PEM -N ”" makes one. key also holds a copy of it or its public key, which is
+// checked before anything is sent; [CheckSSHHostKey] does only that. The switch fetches the
+// key over SCP, which encrypts it. But telnet shows the SCP password, like that of the
+// switch, to anybody on the way.
+//
+// By the manual for the M4300, SSH must be off for this, without open sessions. If it is
+// on, it is turned off for the copy, and on again afterwards. If it is off, it stays off.
+//
+// Without Force the error wraps [ErrLockOut] if the switch has an RSA key or does not say,
+// if SSH is on, if [WithSSHHostKey] pins host keys and the new one is not among them, and on
+// a stack of several units.
+//
+// If SSH is on again, it then looks for up to 15 s at the host key that the switch presents. A
+// [*WriteVerificationError] means that this is another one, and an error wrapping
+// [ErrCouldNotRead] that nothing more is known; in both the key was copied. An error that
+// says NOT KNOWN means that it may have been. Do not send it again then: look with
+// [Switch.GetSSHHostKeyStatus] and [Switch.GetSSHHostKey]. The result has the new
+// fingerprint, for [WithSSHHostKey]. See [fastpath.Writer.UploadSSHHostKeySCP].
+func (s *Switch) UploadSSHHostKeySCP(ctx context.Context, key SCPHostKey, o Write) (SSHHostKeyResult, error) {
+	result, err := s.changeHostKey(ctx, SSHKeyRSA, o, func(w BackendWriter, ctx context.Context, _ SSHKeyType, force bool) (SSHHostKeyResult, error) {
+		return w.UploadSSHHostKeySCP(ctx, key, force)
+	})
+	if err != nil || !result.After.SSHEnabled {
+		return result, err
+	}
+	if err := s.confirmHostKey(ctx, result.SHA256); err != nil {
+		return SSHHostKeyResult{}, err
+	}
+	return result, nil
 }
 
 func (s *Switch) changeHostKey(ctx context.Context, t SSHKeyType, o Write,

@@ -27,7 +27,7 @@ var writeToolNames = []string{
 	"remove_syslog_collector", "set_flow_control", "set_hostname", "set_syslog_enabled",
 	"set_port_enabled", "set_poe", "set_poe_config", "set_vlan_membership", "create_vlan", "delete_vlan",
 	"cycle_poe", "clear_poe_fault", "set_service", "change_snmp_community", "remove_snmp_community",
-	"generate_ssh_host_key", "delete_ssh_host_key", "generate_https_certificate", "delete_https_certificate", "save_config", "set_mgmt_ip", "upload_certificate", "upload_certificate_scp",
+	"generate_ssh_host_key", "delete_ssh_host_key", "generate_https_certificate", "delete_https_certificate", "save_config", "set_mgmt_ip", "upload_certificate", "upload_certificate_scp", "upload_ssh_host_key_scp",
 }
 
 func sortedCopy(s []string) []string {
@@ -54,15 +54,15 @@ func TestBuildServer_WritesDisabled_Registers25Tools(t *testing.T) {
 	}
 }
 
-func TestBuildServer_WritesEnabled_Registers52Tools(t *testing.T) {
+func TestBuildServer_WritesEnabled_Registers53Tools(t *testing.T) {
 	for _, truthy := range []string{"1", "true", "yes", "on", "TRUE", "Yes", " on "} {
 		t.Run(truthy, func(t *testing.T) {
 			srv := BuildServer(mapEnv(map[string]string{writeEnvVar: truthy}))
 			got := sortedCopy(toolNames(t, srv))
 
 			want := sortedCopy(slices.Concat([]string{"list_switches", "get_support", "identify"}, readToolNames, presentedToolNames, writeToolNames))
-			if len(got) != 52 {
-				t.Fatalf("len(tools) = %d, want 52: %v", len(got), got)
+			if len(got) != 53 {
+				t.Fatalf("len(tools) = %d, want 53: %v", len(got), got)
 			}
 			if !slices.Equal(got, want) {
 				t.Fatalf("tool names = %v, want %v", got, want)

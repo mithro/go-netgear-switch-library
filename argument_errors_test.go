@@ -97,6 +97,18 @@ func wrongArguments() []wrongArgument {
 		_, err := s.DeleteSSHHostKey(c, "ecdsa", w)
 		return err
 	})
+	for what, key := range map[string]netgearswitch.SCPHostKey{
+		"key":    {Source: "user@192.0.2.5", File: "/k", KeyPEM: "x"},
+		"no key": {Source: "user@192.0.2.5", File: "/k"},
+		"source": {Source: "user@two words", File: "/k", PublicKey: publicKey()},
+		"secret": {Source: "user:pw@192.0.2.5", File: "/k", PublicKey: publicKey()},
+		"file":   {Source: "user@192.0.2.5", File: "k", PublicKey: publicKey()},
+	} {
+		add("upload_ssh_host_key_scp", what, func(c C, s *S, w W) error {
+			_, err := s.UploadSSHHostKeySCP(c, key, w)
+			return err
+		})
+	}
 	name := netgearswitch.NewSNMPCommunityName("example")
 	for what, settings := range map[string]netgearswitch.SNMPCommunitySettings{
 		"access":  {Access: "all", AllowFrom: netgearswitch.AnySNMPAddress},

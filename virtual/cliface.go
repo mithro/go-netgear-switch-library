@@ -46,6 +46,8 @@ package virtual
 import (
 	"bufio"
 	"context"
+	"crypto/x509"
+	"encoding/pem"
 	"fmt"
 	"io"
 	"net"
@@ -674,10 +676,13 @@ func (f *CliFace) configCommand(c string) (string, bool) {
 
 // --- dispatch (dossier §3.5/§3.7) ---------------------------------------
 
-func (f *CliFace) httpsOn() bool {
+func (f *CliFace) httpsOn() bool { return f.serviceOn("https") }
+func (f *CliFace) sshOn() bool   { return f.serviceOn("ssh") }
+
+func (f *CliFace) serviceOn(name string) bool {
 	f.state.LockState()
 	defer f.state.UnlockState()
-	return f.state.Services["https"].Enabled
+	return f.state.Services[name].Enabled
 }
 
 // cliServiceRE matches the commands that turn a service on or off.
@@ -726,7 +731,8 @@ func (f *CliFace) serviceCommand(c string) (string, bool) {
 // replaces a key without a question, that an accepted command prints nothing, and that
 // deleting a key that is not there is accepted.
 //
-// The fake's SSH server does not use these keys; see WithSSHHostKey.
+// The fake's SSH server does not use these keys; see WithSSHHostKey. It goes back to that
+// one if a key that was copied is replaced or deleted.
 var cliHostKeyRE = regexp.MustCompile(`^(no )?crypto key generate (rsa|dsa)$`)
 
 func (f *CliFace) hostKeyCommand(c string) (string, bool) {
@@ -739,9 +745,12 @@ func (f *CliFace) hostKeyCommand(c string) (string, bool) {
 	}
 	ssh := f.state.Services["ssh"]
 	if ssh.Enabled {
-		return "SSH must be disabled first.", true
+		return cliSSHMustBeOff, true
 	}
 	word := strings.ToUpper(m[2])
+	if word == "RSA" {
+		f.state.sshHostKey = nil
+	}
 	if m[1] == "" {
 		if ssh.Present == "" {
 			ssh.Present = "None"
@@ -907,9 +916,53 @@ func latin1(bytes string) string {
 	return string(out)
 }
 
+// The words of the fake about a copied SSH host key. The success and the refusal of a bad
+// file are what a user reported of an M4100. ASSUMED: all else.
+const (
+	cliKeyCopied    = "Host key file transfer operation completed successfully."
+	cliKeyNotValid  = "Key file not valid!"
+	cliNoFile       = "Error during file transfer: file not found"
+	cliSSHMustBeOff = "SSH must be disabled first."
+)
+
+const hostKeyDest = "nvram:sshkey-rsa2"
+
+// copyHostKey is RunSCPCopy for an SSH host key. ASSUMED: that a key which is not PEM of
+// the kind PKCS#1 without a passphrase is refused, and that one is replaced without a
+// question. The caller holds the State lock.
+func (f *CliFace) copyHostKey(source string) (string, error) {
+	ssh := f.state.Services["ssh"]
+	if ssh.Enabled {
+		return "", fmt.Errorf("%w: %s", fastpath.ErrCliCommandRejected, cliSSHMustBeOff)
+	}
+	file, ok := f.state.ScpFiles[source]
+	if !ok {
+		return "", fmt.Errorf("%w: %s", fastpath.ErrCliCommandRejected, cliNoFile)
+	}
+	block, _ := pem.Decode([]byte(file))
+	if block == nil || block.Type != "RSA PRIVATE KEY" || len(block.Headers) > 0 {
+		return "", fmt.Errorf("%w: %s", fastpath.ErrCliCommandRejected, cliKeyNotValid)
+	}
+	key, err := x509.ParsePKCS1PrivateKey(block.Bytes)
+	if err != nil {
+		return "", fmt.Errorf("%w: %s", fastpath.ErrCliCommandRejected, cliKeyNotValid)
+	}
+	f.state.sshHostKey = key
+	switch ssh.Present {
+	case "DSA":
+		ssh.Present = "Both"
+	case "None":
+		ssh.Present = "RSA"
+	}
+	f.state.Services["ssh"] = ssh
+	return cliKeyCopied, nil
+}
+
 // RunSCPCopy records a `copy <source> <dest>` command in State.ScpCertDeploy
 // and reports success. The HTTPS server then presents the file, see State.ScpFiles.
 // The password is ignored.
+// An SSH host key, for nvram:sshkey-rsa2, is not recorded: it has to be in State.ScpFiles,
+// SSH has to be off, and the SSH server presents it once SSH is on again.
 // While the switch's HTTPS service is on, or if the command is malformed, it
 // returns an error wrapping [fastpath.ErrCliCommandRejected]. It takes the
 // State lock.
@@ -924,10 +977,13 @@ func (f *CliFace) RunSCPCopy(ctx context.Context, command, _ string) (string, er
 	if m == nil {
 		return "", fmt.Errorf("%w: %% Invalid input: expected 'copy <src> <dest>'", fastpath.ErrCliCommandRejected)
 	}
+	source, dest := m[1], m[2]
+	if dest == hostKeyDest && f.state.ModelKey != "gsm7228ps" {
+		return f.copyHostKey(source)
+	}
 	if f.state.Services["https"].Enabled {
 		return "", fmt.Errorf("%w: %s", fastpath.ErrCliCommandRejected, cliHTTPSMustBeOff)
 	}
-	source, dest := m[1], m[2]
 	d := f.deploy()
 	d.Commands = append(d.Commands, trimmed)
 	d.Copies = append(d.Copies, ScpCopy{Source: source, Dest: dest})

@@ -72,6 +72,11 @@
 // those of the model as far as known; see WithTLSVersions. SSL 3, which gsm7252ps also
 // has, is missing.
 //
+// # SSH host key
+//
+// Each start makes a new key, unless WithSSHHostKey gave one. A key that "copy scp://...
+// nvram:sshkey-rsa2" fetched from State.ScpFiles takes its place, once SSH is on again.
+//
 // # Credentials
 //
 //   - SNMP: v2c with community "public" for reads and writes; WithCommunity
@@ -183,8 +188,8 @@
 // gs305ep or gs105pe, only adds to State.Reboots, and "reload" ends the session.
 // No switch's words for either were captured: see ReloadSim, which can also make
 // the fake refuse, ask something else, stay up or answer slowly. ConsoleFace is
-// the command line on a serial console. An SCP copy command is refused while HTTPS is on;
-// otherwise it is recorded in State.ScpCertDeploy and nothing is fetched. A
+// the command line on a serial console. An SCP copy command for a certificate is refused
+// while HTTPS is on, and otherwise recorded in State.ScpCertDeploy. Nothing is fetched. A
 // configuration save over SNMP takes about as long as on the real switch. It matters
 // only to State.Unsaved: nothing brings the saved configuration back. The idle timeout
 // of web sessions is not modelled.

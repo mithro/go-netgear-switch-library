@@ -134,6 +134,7 @@ func newRootCmd(cc *cmdContext) *cobra.Command {
 	root.AddCommand(newClearPoEFaultCmd(cc))
 	root.AddCommand(newUploadCertificateCmd(cc))
 	root.AddCommand(newUploadCertificateSCPCmd(cc))
+	root.AddCommand(newUploadHostKeyCmd(cc))
 	root.AddCommand(newPVIDCmd(cc))
 	root.AddCommand(newVlanCmd(cc))
 	root.AddCommand(newIPCmd(cc))

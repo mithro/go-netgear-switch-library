@@ -140,10 +140,14 @@ func changeOnSwitch[R any](cc *cmdContext, wf *writeFlags, description, warning 
 }
 
 // warnOfTelnet says that telnet does not encrypt the password, unless the warning about
-// pins has just said it.
+// pins has just said it. No other warning speaks of the SCP password.
 func (cc *cmdContext) warnOfTelnet(sw *netgearswitch.Switch) {
 	backend, err := sw.ResolveBackend()
-	if err == nil && backend == model.BackendTelnet && sw.PinWarning(backend) == "" {
+	switch {
+	case err != nil || backend != model.BackendTelnet:
+	case operations[cc.command] == "upload_ssh_host_key_scp":
+		say(cc.app.Stderr, "warning: ", "telnet sends the switch's password and the SCP password unencrypted")
+	case sw.PinWarning(backend) == "":
 		say(cc.app.Stderr, "warning: ", "telnet sends the password unencrypted")
 	}
 }

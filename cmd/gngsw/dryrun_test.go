@@ -35,8 +35,9 @@ func TestDryRunOfWhatIsRefused(t *testing.T) {
 		"syslog set": "on", "syslog add": "192.0.2.3", "syslog remove": "192.0.2.3",
 		"generate-ssh-host-key": "rsa", "delete-ssh-host-key": "rsa", "generate-https-certificate": "", "delete-https-certificate": "",
 		"snmp-community add": "--name-file " + password + " --access read-only --allow-from any", "snmp-community change": "1 --access read-only", "snmp-community remove": "1",
-		"upload-certificate":     "--cert " + cert + " --key " + key,
-		"upload-certificate-scp": "--scp-source a@b --scp-password-file " + password,
+		"upload-certificate":      "--cert " + cert + " --key " + key,
+		"upload-ssh-host-key-scp": "--scp-source a@b --remote-file /k --key " + key + " --scp-password-file " + password,
+		"upload-certificate-scp":  "--scp-source a@b --scp-password-file " + password,
 	}
 	for path, name := range operations {
 		if op, err := capabilities.OperationByName(name); err != nil || op.Kind != capabilities.OperationKindWrite {

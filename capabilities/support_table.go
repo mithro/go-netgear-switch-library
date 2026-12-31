@@ -61,6 +61,7 @@
 //	remove_snmp_community        S*-C*T*    S*-C*T*    S*-C*T*    S*-?
 //	generate_ssh_host_key        ---T*      ---T*      ---T*      ---
 //	delete_ssh_host_key          ---T*      ---T*      ---T*      ---
+//	upload_ssh_host_key_scp      ---T*      ---T*      ---T*      ---
 //	generate_https_certificate   --C*T*     --C*T*     --C*T*     ---
 //	delete_https_certificate     --C*T*     --C*T*     --C*T*     ---
 //	set_syslog_enabled           S-CT       S-CT       S-CT       S-T
@@ -112,6 +113,7 @@
 //	remove_snmp_community        --         --         ?          ?          --         --
 //	generate_ssh_host_key        --         --         -          -          --         --
 //	delete_ssh_host_key          --         --         -          -          --         --
+//	upload_ssh_host_key_scp      --         --         -          -          --         --
 //	generate_https_certificate   --         --         -          -          --         --
 //	delete_https_certificate     --         --         -          -          --         --
 //	set_syslog_enabled           --         --         S*         S*         --         --
@@ -160,4 +162,5 @@
 //   - save_config
 //   - set_poe_config
 //   - set_service
+//   - upload_ssh_host_key_scp
 package capabilities

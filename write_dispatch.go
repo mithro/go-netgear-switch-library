@@ -66,6 +66,8 @@ type BackendWriter interface {
 	GenerateSSHHostKey(ctx context.Context, t model.SSHKeyType, force bool) (model.SSHHostKeyResult, error)
 	// DeleteSSHHostKey serves [Switch.DeleteSSHHostKey]. It must refuse without force.
 	DeleteSSHHostKey(ctx context.Context, t model.SSHKeyType, force bool) (model.SSHHostKeyResult, error)
+	// UploadSSHHostKeySCP serves [Switch.UploadSSHHostKeySCP].
+	UploadSSHHostKeySCP(ctx context.Context, key model.SCPHostKey, force bool) (model.SSHHostKeyResult, error)
 	// GenerateHTTPSCertificate serves [Switch.GenerateHTTPSCertificate].
 	GenerateHTTPSCertificate(ctx context.Context, force bool) (model.HTTPSCertificateResult, error)
 	// DeleteHTTPSCertificate serves [Switch.DeleteHTTPSCertificate]. It must refuse without
