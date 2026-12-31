@@ -160,6 +160,8 @@ type Switch struct {
 	// spans reads, writes AND cert-upload (webui/types.go).
 	httpClient webui.Session
 
+	https *bool // from WithHTTPS
+
 	// httpSessionMu guards httpSessionCache below.
 	httpSessionMu sync.Mutex
 	// httpSessionCache is the lazily-built DEFAULT webui.Session this Switch
@@ -367,7 +369,7 @@ func WithSSHPort(port int) SwitchOption {
 
 // WithHTTPSPort sets the TCP port on which [Switch.GetHTTPSCertificate] looks for
 // the switch's HTTPS server. The default is 443, and on the M4300-16X the port of
-// its web UI. It does not change where the web UI backend connects.
+// its web UI. The web UI backend connects there only if [WithHTTPS] asks for HTTPS.
 func WithHTTPSPort(port int) SwitchOption {
 	return func(sw *Switch) { p := port; sw.httpsPort = &p }
 }
@@ -392,9 +394,9 @@ func WithSSHHostKey(fingerprints ...string) SwitchOption {
 
 // WithHTTPSCertificate makes the web UI accept only a switch that presents one of the
 // certificates with these SHA-256 fingerprints, as [Switch.GetHTTPSCertificate] shows
-// them. It is for the M4300-16X, the only model whose web UI is used over HTTPS. Give two
-// while the certificate is being changed: [Switch.UploadCertificateSCP] refuses to
-// install one that is not in the list.
+// them. It is for the M4300-16X, and for the models on which [WithHTTPS] has asked for
+// HTTPS. Give two while the certificate is being changed: [Switch.UploadCertificateSCP] and
+// [Switch.UploadCertificate] refuse to install one that is not in the list.
 //
 // Another certificate gives an error wrapping [ErrIdentityMismatch] before anything is
 // requested. No other way to reach the switch is tried instead. Without this option any
@@ -405,7 +407,7 @@ func WithSSHHostKey(fingerprints ...string) SwitchOption {
 // tells.
 //
 // [New] returns an error wrapping [ErrConfig] if there is no fingerprint or one cannot
-// be read, if the web UI of the model is not used over HTTPS, or together with
+// be read, if the web UI is not used over HTTPS, or together with
 // [WithHTTPClient].
 func WithHTTPSCertificate(fingerprints ...string) SwitchOption {
 	return func(sw *Switch) { sw.httpsCertificates = &fingerprints }
@@ -460,7 +462,7 @@ func sortedUniquePorts(ports []int) []int {
 // read.
 //
 // host is an address or name. For SNMP and the web UI it may carry a port, as
-// "192.0.2.10:8161"; for SSH and telnet use [WithSSHPort] and [WithTelnetPort].
+// "192.0.2.10:8161", also with [WithHTTPS]; for SSH and telnet use [WithSSHPort] and [WithTelnetPort].
 // Without one the web UI is reached on the model's own port, which is 49152 on
 // the M4300-16X.
 //
@@ -496,6 +498,12 @@ func New(m *model.SwitchModel, host string, opts ...SwitchOption) (*Switch, erro
 	if sw.cliPassword == nil {
 		sw.cliPassword = sw.httpPassword
 	}
+	if err := checkHTTPS(m, sw.https); err != nil {
+		return nil, err
+	}
+	if sw.https != nil && *sw.https && sw.httpClient != nil {
+		return nil, fmt.Errorf("HTTPS is asked for, but the client given to WithHTTPClient decides that itself: %w", model.ErrConfig)
+	}
 	if err := sw.readPins(); err != nil {
 		return nil, err
 	}
@@ -511,6 +519,7 @@ func New(m *model.SwitchModel, host string, opts ...SwitchOption) (*Switch, erro
 //     [WithNSDPPasswordResolver]
 //   - NSDP interface: [WithNSDPInterface]
 //   - protected ports: [WithProtectedPorts]
+//   - web UI over HTTPS or not: [WithHTTPS]
 //   - pinned SSH host keys: [WithSSHHostKey]
 //   - pinned HTTPS certificates: [WithHTTPSCertificate]
 //
@@ -541,6 +550,9 @@ func FromConfig(cfg SwitchConfig, opts ...SwitchOption) (*Switch, error) {
 		return cfg.HTTPPassword(os.LookupEnv, nil)
 	}))
 	configOpts = append(configOpts, WithProtectedPorts(cfg.ProtectedPorts...))
+	if cfg.HTTPS != nil {
+		configOpts = append(configOpts, WithHTTPS(*cfg.HTTPS))
+	}
 	if cfg.SSHHostKeySHA256 != nil {
 		configOpts = append(configOpts, WithSSHHostKey(cfg.SSHHostKeySHA256...))
 	}

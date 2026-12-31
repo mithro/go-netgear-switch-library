@@ -20,8 +20,11 @@ func readHostKeyPins(m *model.SwitchModel, fingerprints []string) (*pin.List, er
 }
 
 // readCertificatePins is readHostKeyPins for HTTPS certificates.
-func readCertificatePins(m *model.SwitchModel, fingerprints []string) (*pin.List, error) {
-	if spec, err := webui.HTTPSpec(m); err != nil || !m.HasBackend(model.BackendHTTP) || !spec.Secure {
+func readCertificatePins(m *model.SwitchModel, https *bool, fingerprints []string) (*pin.List, error) {
+	if spec, err := webSpec(m, https); err != nil || !spec.Secure {
+		if on := true; checkHTTPS(m, &on) == nil {
+			return nil, fmt.Errorf("an HTTPS certificate is pinned, but the web UI of model %q is used over plain HTTP unless HTTPS is asked for, with https.use = true in the inventory, --https or WithHTTPS(true), so it could never be checked: %w", m.Key, model.ErrConfig)
+		}
 		return nil, fmt.Errorf("an HTTPS certificate is pinned, but this library uses no HTTPS for the web UI of model %q, so it could never be checked: %w", m.Key, model.ErrConfig)
 	}
 	return pin.Certificates(fingerprints)
@@ -40,7 +43,7 @@ func (s *Switch) readPins() (err error) {
 		if s.httpClient != nil {
 			return fmt.Errorf("an HTTPS certificate is pinned, but it could never be checked with the client given to WithHTTPClient: %w", model.ErrConfig)
 		}
-		s.httpsCertificateList, err = readCertificatePins(s.model, *s.httpsCertificates)
+		s.httpsCertificateList, err = readCertificatePins(s.model, s.https, *s.httpsCertificates)
 	}
 	return err
 }
@@ -92,7 +95,7 @@ func (s *Switch) PinWarning(backend model.Backend) string {
 		over = "SSH, where no host key is pinned"
 	case backend == model.BackendHTTP && s.httpsCertificateList == nil:
 		over = "the web UI, where no certificate is pinned"
-		if spec, err := webui.HTTPSpec(s.model); err == nil && !spec.Secure {
+		if !s.WebOverHTTPS() {
 			over = "the web UI, which is not encrypted and checks nothing"
 		}
 	default:

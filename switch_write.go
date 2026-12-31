@@ -447,7 +447,9 @@ func (s *Switch) SetHostname(ctx context.Context, name string, o Write) error {
 //
 // Without Force, two things are refused with an error wrapping [ErrLockOut], which
 // says what would be lost: turning off the service that the call itself goes over,
-// and turning off the last one that lets anybody in, as far as the switch says. With
+// and turning off the last one that lets anybody in, as far as the switch says. The first
+// includes HTTP or HTTPS, whichever [WithHTTPS] makes the web UI of this Switch use, if it
+// was told to use it, with WithHTTPS or [WithBackend], or has logged in there. With
 // [WithCLIClient] the call goes over what [fastpath.CarriedBy] says of that session;
 // if that is nothing, turning off SSH or telnet needs Force. With Force the switch
 // may end the session, and then the error says that the outcome is NOT KNOWN. The

@@ -158,8 +158,7 @@ func (s *Switch) webLoginMay() string {
 }
 
 func (s *Switch) webIsEncrypted() bool {
-	spec, err := webui.HTTPSpec(s.model)
-	return err == nil && spec.Secure
+	return s.WebOverHTTPS()
 }
 
 func (s *Switch) recordingWarnings(backend model.Backend) []string {
@@ -490,7 +489,7 @@ func timedOut(err error) bool {
 }
 
 func (r *recordRun) pages(ctx context.Context, plan recording.Plan) error {
-	spec, err := webui.HTTPSpec(r.sw.model)
+	spec, err := r.sw.webSpec()
 	if err != nil {
 		return err
 	}
@@ -500,7 +499,7 @@ func (r *recordRun) pages(ctx context.Context, plan recording.Plan) error {
 	if r.sw.httpsCertificateList != nil {
 		options = append(options, webui.WithCertificateSHA256(r.sw.httpsCertificateList.Fingerprints()...))
 	}
-	err = guard.Run(ctx, webui.NewHTTPClient(httpHost(r.sw.host, spec), r.web, spec, options...), r.options.timing())
+	err = guard.Run(ctx, webui.NewHTTPClient(r.sw.webHost(spec), r.web, spec, options...), r.options.timing())
 	r.out.Web = guard.Exchanges()
 	return err
 }

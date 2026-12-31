@@ -9,7 +9,6 @@ import (
 
 	"github.com/mithro/go-netgear-switch-library/internal/presented"
 	"github.com/mithro/go-netgear-switch-library/model"
-	"github.com/mithro/go-netgear-switch-library/webui"
 )
 
 // defaultHTTPSPort is where every model but the M4300-16X has HTTPS. That is
@@ -79,7 +78,7 @@ func (s *Switch) httpsAddress() (string, error) {
 	if s.model.HasBackend(model.BackendNSDP) {
 		return "", fmt.Errorf("model %q: NETGEAR's manual for this Plus model mentions no HTTPS: %w", s.model.Key, model.ErrUnsupportedCapability)
 	}
-	spec, err := webui.HTTPSpec(s.model)
+	spec, err := s.webSpec()
 	if err != nil {
 		return "", err
 	}

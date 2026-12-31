@@ -40,6 +40,8 @@ type SwitchConfig struct {
 	// SSHHostKeySHA256 are the fingerprints from ssh.host_key_sha256, or nil when not
 	// set. See [WithSSHHostKey].
 	SSHHostKeySHA256 []string
+	// HTTPS is https.use, or nil when not set. See [WithHTTPS].
+	HTTPS *bool
 	// HTTPSCertificateSHA256 are the fingerprints from https.certificate_sha256, or nil
 	// when not set. See [WithHTTPSCertificate].
 	HTTPSCertificateSHA256 []string
@@ -179,6 +181,7 @@ func switchFromTable(name string, table map[string]any) (cfg SwitchConfig, hasLi
 const (
 	hostKeyField     = "host_key_sha256"
 	certificateField = "certificate_sha256"
+	useField         = "use"
 )
 
 // checkPinPlaces refuses everything in an inventory that looks like a pin but would not be
@@ -240,22 +243,22 @@ func checkPinPlace(path toml.Key, value any) error {
 	last := path[len(path)-1]
 	home := strings.ToLower(strings.TrimSpace(last))
 	isHome := home == "ssh" || home == "https"
-	field := map[string]string{"ssh": hostKeyField, "https": certificateField}
+	fields := map[string][]string{"ssh": {hostKeyField}, "https": {useField, certificateField}}
 	if inSwitch && len(path) == 3 && isHome && home == last {
 		table, ok := value.(map[string]any)
 		if !ok {
 			return pinError(path, "ssh and https must be tables")
 		}
 		if len(table) == 0 {
-			return pinError(path, "the table %s is empty; its only key is %s", last, field[last])
+			return pinError(path, "the table %s is empty; it can have %s", last, strings.Join(fields[last], " and "))
 		}
 		return nil
 	}
-	if inSwitch && len(path) == 4 && field[path[2]] != "" {
-		if last == field[path[2]] {
+	if inSwitch && len(path) == 4 && fields[path[2]] != nil {
+		if slices.Contains(fields[path[2]], last) {
 			return nil
 		}
-		return pinError(path, "unknown key %q in the table %s; its only key is %s", last, path[2], field[path[2]])
+		return pinError(path, "unknown key %q in the table %s; it can have %s", last, path[2], strings.Join(fields[path[2]], " and "))
 	}
 	switch value.(type) {
 	case map[string]any, []map[string]any:
@@ -281,7 +284,8 @@ func pinError(path toml.Key, format string, args ...any) error {
 	return err
 }
 
-// readPins reads the fingerprints of ssh.host_key_sha256 and https.certificate_sha256.
+// readPins reads https.use and the fingerprints of ssh.host_key_sha256 and
+// https.certificate_sha256.
 // checkPinPlaces has looked at the rest of the two tables.
 func (c *SwitchConfig) readPins(table map[string]any) error {
 	ssh, sshOK := subtable(table, "ssh")
@@ -298,11 +302,21 @@ func (c *SwitchConfig) readPins(table map[string]any) error {
 			return err
 		}
 	}
+	if value := https[useField]; value != nil {
+		use, ok := value.(bool)
+		if !ok {
+			return fmt.Errorf("https.%s must be true or false", useField)
+		}
+		if err := checkHTTPS(c.Model, &use); err != nil {
+			return err
+		}
+		c.HTTPS = &use
+	}
 	if value := https[certificateField]; value != nil {
 		if c.HTTPSCertificateSHA256, err = fingerprints("https."+certificateField, value); err != nil {
 			return err
 		}
-		if _, err := readCertificatePins(c.Model, c.HTTPSCertificateSHA256); err != nil {
+		if _, err := readCertificatePins(c.Model, c.HTTPS, c.HTTPSCertificateSHA256); err != nil {
 			return err
 		}
 	}
