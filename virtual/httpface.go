@@ -53,7 +53,6 @@ package virtual
 
 import (
 	"bytes"
-	"context"
 	"crypto/rand"
 	"encoding/xml"
 	"fmt"
@@ -129,6 +128,7 @@ type HTTPFace struct {
 
 	mu       sync.Mutex // guards srv/listener (Start/Stop lifecycle only)
 	srv      *http.Server
+	silent   *silentConns
 	listener net.Listener
 	wg       sync.WaitGroup
 
@@ -182,7 +182,8 @@ func (f *HTTPFace) Start() (port int, err error) {
 	if err != nil {
 		return 0, fmt.Errorf("virtual: HTTPFace.Start: listen tcp on %s: %w", f.host, err)
 	}
-	srv := &http.Server{Handler: http.HandlerFunc(f.serveHTTP)}
+	f.silent = &silentConns{}
+	srv := &http.Server{Handler: http.HandlerFunc(f.serveHTTP), ConnState: f.silent.watch}
 	f.listener = ln
 	f.srv = srv
 
@@ -202,11 +203,12 @@ func (f *HTTPFace) Start() (port int, err error) {
 	return tcpAddr.Port, nil
 }
 
-// Stop closes the listener and waits up to 5 seconds for requests in progress.
+// Stop closes the listener and waits up to 5 seconds for requests in progress. It ends
+// those that take longer and returns an error then.
 // It does nothing if the face is not running.
 func (f *HTTPFace) Stop() error {
 	f.mu.Lock()
-	srv := f.srv
+	srv, silent := f.srv, f.silent
 	f.srv = nil
 	f.listener = nil
 	f.mu.Unlock()
@@ -214,9 +216,7 @@ func (f *HTTPFace) Stop() error {
 	if srv == nil {
 		return nil
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	err := srv.Shutdown(ctx)
+	err := silent.stop(srv, 5*time.Second)
 	f.wg.Wait()
 	if err != nil {
 		return fmt.Errorf("virtual: HTTPFace.Stop: %w", err)
