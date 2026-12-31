@@ -584,6 +584,12 @@ type State struct {
 	PortTableDelay time.Duration
 	// NoPortTable makes the agent have neither NETGEAR's port table nor its LAG tables.
 	NoPortTable bool
+	// NoPoETable makes the agent show no more of NETGEAR's PoE table than the power that
+	// each port delivers.
+	NoPoETable bool
+	// OldPoETable makes the agent show NETGEAR's PoE table as a MIB of 2007 has it, where
+	// the columns of the lowest and highest limit are the power-up and the classification mode.
+	OldPoETable bool
 	// SNMPv3Users are the rows of the standard user table. The fake has the table but
 	// does not speak SNMPv3.
 	SNMPv3Users []SNMPv3UserSim
@@ -879,6 +885,8 @@ func (s *State) Snapshot() *State {
 		ShownCommunities:          slices.Clone(s.ShownCommunities),
 		LAGs:                      cloneLAGs(s.LAGs),
 		NoPortTable:               s.NoPortTable,
+		NoPoETable:                s.NoPoETable,
+		OldPoETable:               s.OldPoETable,
 		HideLAGMembers:            s.HideLAGMembers,
 		PortTableDelay:            s.PortTableDelay,
 		SNMPv3Users:               slices.Clone(s.SNMPv3Users),
@@ -947,6 +955,7 @@ func (s *State) Restore(snap *State) {
 	s.HideCommunityNames = snap.HideCommunityNames
 	s.ShownCommunities = snap.ShownCommunities
 	s.LAGs, s.NoPortTable = snap.LAGs, snap.NoPortTable
+	s.NoPoETable, s.OldPoETable = snap.NoPoETable, snap.OldPoETable
 	s.HideLAGMembers, s.PortTableDelay = snap.HideLAGMembers, snap.PortTableDelay
 	s.SNMPv3Users = snap.SNMPv3Users
 	s.EventLog = snap.EventLog
@@ -1475,7 +1484,7 @@ func (s *State) ApplyWrite(oid string, value any) {
 		return
 	}
 
-	if s.applyCommunityWrite(oid, value) || s.applyPortTableWrite(oid, value) {
+	if s.applyCommunityWrite(oid, value) || s.applyPortTableWrite(oid, value) || s.applyPoETableWrite(oid, value) {
 		return
 	}
 
@@ -1828,6 +1837,9 @@ func (s *State) IsWritableOID(oid string) bool {
 		return true
 	}
 	if s.isWritableCommunityOID(oid) {
+		return true
+	}
+	if port, _ := s.poeTableCell(oid); port != 0 {
 		return true
 	}
 	if _, sim := s.portTableCell(oid); sim != nil {

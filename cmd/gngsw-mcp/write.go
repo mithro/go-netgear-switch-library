@@ -499,8 +499,9 @@ func registerSetPoEConfig(s *mcp.Server, env EnvFunc) {
 	addTool(s, &mcp.Tool{
 		Name: "set_poe_config",
 		Description: "Change a port's PoE priority, power mode, limit type, power limit or detection type; the settings that " +
-			"are not named stay. The words are those of get_poe. Over snmp, the default of the managed models, only the " +
-			"priority can be changed, and not on the GS728TPP; use backend http for the rest. The GSM7252PS and M4300-16X take " +
+			"are not named stay. The words are those of get_poe. Over snmp, the default of the managed models, the " +
+			"priority can be changed, but not on the GS728TPP. The limit type, power limit and detection type go over snmp only with " +
+			"backend=snmp, since nobody has seen these columns on a switch; get_poe over snmp does not show them, so read them with get_poe and backend http. The power mode does not go over snmp. Use backend http for the rest. The GSM7252PS and M4300-16X take " +
 			"them over ssh, telnet and the console too, one command per setting: if it stops half way, the error says how the port is now, " +
 			"so read that before calling again. Never tried on a real switch. " +
 			"Can be disruptive: a device on the port can lose its power, so read get_poe afterwards. A new limit below what the port " +

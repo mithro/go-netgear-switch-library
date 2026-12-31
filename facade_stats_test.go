@@ -32,7 +32,8 @@ func setCounters(p *virtual.PortSim, base uint64) {
 const (
 	plusCounters = "rx_bytes=1 rx_fcs_errors=4096 tx_bytes=2"
 	webCounters  = "collisions=393216 link_down_events=524288 rx_broadcast=128 rx_errors=16 rx_packets=196 tx_errors=32 tx_packets=776"
-	snmpCounters = "rx_broadcast=128 rx_bytes=1 rx_discards=1024 rx_errors=16 rx_multicast=64 rx_packets=196 rx_unicast=4 " +
+	snmpCounters = "collisions=393216 rx_alignment_errors=8192 rx_broadcast=128 rx_bytes=1 rx_discards=1024 rx_errors=16 " +
+		"rx_fcs_errors=4096 rx_multicast=64 rx_packets=196 rx_unicast=4 " +
 		"tx_broadcast=512 tx_bytes=2 tx_discards=2048 tx_errors=32 tx_multicast=256 tx_packets=776 tx_unicast=8"
 	cliCounters = "collisions=393216 rx_alignment_errors=8192 rx_broadcast=128 rx_bytes=1 rx_discards=1024 rx_errors=16 " +
 		"rx_fcs_errors=4096 rx_fragments=32768 rx_jabbers=65536 rx_multicast=64 rx_packets=196 rx_too_short=16384 rx_unicast=4 " +

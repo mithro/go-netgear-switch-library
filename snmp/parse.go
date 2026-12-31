@@ -348,6 +348,9 @@ type PortStatsCols struct {
 	// These are walks of [IfHCInMulticast], [IfHCInBroadcast], [IfHCOutMulticast],
 	// [IfHCOutBroadcast], [IfInDiscards] and [IfOutDiscards].
 	InMulticast, InBroadcast, OutMulticast, OutBroadcast, InDiscards, OutDiscards []Row
+	// These are walks of [Dot3StatsFCSErrors], [Dot3StatsAlignmentErrors],
+	// [Dot3StatsSingleCollision] and [Dot3StatsMultipleCollision].
+	FCSErrors, AlignmentErrors, SingleCollisions, MultipleCollisions []Row
 }
 
 // ParsePortStats builds the traffic counters from the walks in cols, sorted by port.
@@ -355,7 +358,9 @@ type PortStatsCols struct {
 // did not report is nil, not 0. RxPackets and TxPackets are the sums of the unicast,
 // multicast and broadcast packets, and nil for a port that does not have all three
 // or if a sum does not fit in 64 bits. The columns are walked one after the other,
-// so a sum is not of one moment. A malformed row gives an error wrapping
+// so a sum is not of one moment. Collisions is the sum of the two collision columns, and
+// nil without both. An interface that only these two, FCSErrors or AlignmentErrors have is
+// left out. A malformed row gives an error wrapping
 // [model.ErrSNMP].
 func ParsePortStats(cols PortStatsCols) ([]model.PortStats, error) {
 	physical, err := physicalPorts(cols.IfTypes)
@@ -393,12 +398,37 @@ func ParsePortStats(cols PortStatsCols) ([]model.PortStats, error) {
 		}
 	}
 
+	fcs, err := IndexIntColumn(cols.FCSErrors, Dot3StatsFCSErrors)
+	if err != nil {
+		return nil, err
+	}
+	alignment, err := IndexIntColumn(cols.AlignmentErrors, Dot3StatsAlignmentErrors)
+	if err != nil {
+		return nil, err
+	}
+	single, err := IndexIntColumn(cols.SingleCollisions, Dot3StatsSingleCollision)
+	if err != nil {
+		return nil, err
+	}
+	multiple, err := IndexIntColumn(cols.MultipleCollisions, Dot3StatsMultipleCollision)
+	if err != nil {
+		return nil, err
+	}
+	counter := func(column map[int]int64, port int) *uint64 {
+		if value, ok := column[port]; ok {
+			return model.Ptr(uint64(value))
+		}
+		return nil
+	}
+
 	ports := filterPhysical(slices.Sorted(maps.Keys(byPort)), physical)
 	result := make([]model.PortStats, 0, len(ports))
 	for _, p := range ports {
 		stats := byPort[p]
 		stats.RxPackets = counters.Sum(stats.RxUnicast, stats.RxMulticast, stats.RxBroadcast)
 		stats.TxPackets = counters.Sum(stats.TxUnicast, stats.TxMulticast, stats.TxBroadcast)
+		stats.RxFCSErrors, stats.RxAlignmentErrors = counter(fcs, p), counter(alignment, p)
+		stats.Collisions = counters.Sum(counter(single, p), counter(multiple, p))
 		result = append(result, *stats)
 	}
 	return result, nil

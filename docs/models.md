@@ -265,6 +265,8 @@ the MCP tools.
 - **PoE over the command line** follows the manual: `show poe` gives powers without a unit
   there, so the budget has none if the switch does the same, and changing the configuration
   has [never been tried](hardware-findings.md#poe-2-2026-12-31-changing-the-poe-configuration).
+- **PoE limit and detection over SNMP** follow the text of NETGEAR's MIB and have never been
+  tried, so [SNMP has to be named](hardware-findings.md#more-than-the-priority-over-snmp) for them.
 - **Not known:** what `show poe` prints, and its web page with the PoE budget; whether a web
   login saves the configuration.
 - **Recording still missing:** a command line session with `show poe` and `show poe port
@@ -325,6 +327,8 @@ the MCP tools.
 - **The PoE priority** has no "medium" here.
 - **Changing the PoE configuration over the command line** follows the manual, and has
   [never been tried](hardware-findings.md#poe-2-2026-12-31-changing-the-poe-configuration).
+- **PoE limit and detection over SNMP** follow the text of NETGEAR's MIB and have never been
+  tried, so [SNMP has to be named](hardware-findings.md#more-than-the-priority-over-snmp) for them.
 - **PoE budget over SNMP** is in milliwatts, measured on both switches.
 - **Saving over SNMP** was accepted from another program, see
   [SAVE-1](hardware-findings.md#save-1-2026-12-12-saving-the-configuration-over-snmp).
@@ -386,6 +390,8 @@ This is the S3300-52X-PoE+. `s3300` is another name for the key.
   tagged member would end up untagged.
 - **Found by its product number,** not by its description: that of the S3300-28X, which is not
   supported, cannot be told apart.
+- **PoE limit and detection over SNMP** follow the text of NETGEAR's MIB and have never been
+  tried, so [SNMP has to be named](hardware-findings.md#more-than-the-priority-over-snmp) for them.
 - **PoE budget over SNMP** is in milliwatts, and the power available reads 0, while the
   command line and the web page say 390 W. The library then reports it as not known.
 - **Saving over SNMP** was accepted from another program, see

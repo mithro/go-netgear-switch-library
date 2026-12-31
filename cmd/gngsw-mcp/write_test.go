@@ -494,6 +494,25 @@ func TestSetPoEConfigTool(t *testing.T) {
 	}
 }
 
+// More than the priority goes over SNMP only if it is named.
+func TestSetPoEConfigToolOverSNMP(t *testing.T) {
+	vsw := startVirtualSwitch(t, "gsm7228ps")
+	session := newTestSession(t, BuildServer(writeEnabledEnv(nil)))
+	args := map[string]any{"host": fmt.Sprintf("%s:%d", vsw.Host, vsw.SnmpPort), "model": "gsm7228ps", "community": "public", "port": 2, "limit_type": "class"}
+	limitType := func() string {
+		vsw.State.LockState()
+		defer vsw.State.UnlockState()
+		return vsw.State.PoeConfig[2].LimitType
+	}
+	if got := jsonObjectOf(t, callTool(t, session, "set_poe_config", args)); got["unsupported"] != true || !strings.Contains(fmt.Sprint(got["detail"]), "unless you name it") || limitType() != "User" {
+		t.Errorf("not named: %v", got)
+	}
+	args["backend"] = "snmp"
+	if got := jsonObjectOf(t, callTool(t, session, "set_poe_config", args)); got["ok"] != true || limitType() != "Dot3AF" {
+		t.Errorf("named: %v", got)
+	}
+}
+
 // TestSetPoETool_AppliesAndRoundTrips proves set_poe reaches the real SNMP
 // write+verify path against gsm7252ps: port 1 starts PoE-delivering on this
 // model's seed data (facade_write_integration_test.go's own capstone relies

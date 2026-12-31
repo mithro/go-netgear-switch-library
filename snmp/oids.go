@@ -83,7 +83,23 @@ const (
 	// writable.
 	IfAlias = "1.3.6.1.2.1.31.1.1.1.18"
 
-	// EtherLike-MIB (RFC 3635) duplex and flow control. Not every agent has
+	// EtherLike-MIB (RFC 3635) counters of errors and collisions, in dot3StatsTable, whose
+	// index is the ifIndex. That a GSM7252PS (2026-08-03) and an M4300 (2026-08-02) have such
+	// counters in it was measured; the values were not saved.
+
+	// Dot3StatsAlignmentErrors is dot3StatsAlignmentErrors.
+	Dot3StatsAlignmentErrors = "1.3.6.1.2.1.10.7.2.1.2"
+	// Dot3StatsFCSErrors is dot3StatsFCSErrors, without frames that are too long or too
+	// short.
+	Dot3StatsFCSErrors = "1.3.6.1.2.1.10.7.2.1.3"
+	// Dot3StatsSingleCollision is dot3StatsSingleCollisionFrames: frames sent after one
+	// collision.
+	Dot3StatsSingleCollision = "1.3.6.1.2.1.10.7.2.1.4"
+	// Dot3StatsMultipleCollision is dot3StatsMultipleCollisionFrames: frames sent after
+	// more than one.
+	Dot3StatsMultipleCollision = "1.3.6.1.2.1.10.7.2.1.5"
+
+	// EtherLike-MIB duplex and flow control. Not every agent has
 	// these columns. Measured 2026-08-03: a GS728TPP has them for all its
 	// interfaces; a GSM7252PS has neither, only counters.
 
@@ -291,6 +307,20 @@ type VendorOids struct {
 	Base string
 	// PoEPowerMw is the column of power delivered per port, in milliwatts.
 	PoEPowerMw string
+	// The next six are other columns of the same table (agentPethPsePortTable), from the
+	// text of NETGEAR-POWER-ETHERNET-MIB. Nobody has read them on a switch.
+
+	// PoELimit is the column of set power limits, in milliwatts.
+	PoELimit string
+	// PoELimitType is the column that says where the limit comes from.
+	PoELimitType string
+	// PoEHighPower is the column that says whether the port may deliver high power.
+	PoEHighPower string
+	// PoEDetection is the column of detection types.
+	PoEDetection string
+	// PoELimitMin and PoELimitMax are the columns of the lowest and highest limit that a
+	// port takes, in milliwatts.
+	PoELimitMin, PoELimitMax string
 	// BoxFan is the column of fan speeds, in RPM.
 	BoxFan string
 	// BoxPSUPower is the column of power supply readings, in watts.
@@ -371,6 +401,12 @@ func vendorOidsFor(base string) VendorOids {
 	return VendorOids{
 		Base:                       base,
 		PoEPowerMw:                 base + ".15.1.1.1.2",
+		PoELimit:                   base + ".15.1.1.1.1",
+		PoELimitType:               base + ".15.1.1.1.6",
+		PoEHighPower:               base + ".15.1.1.1.7",
+		PoEDetection:               base + ".15.1.1.1.8",
+		PoELimitMin:                base + ".15.1.1.1.11",
+		PoELimitMax:                base + ".15.1.1.1.12",
 		BoxFan:                     base + ".43.1.6.1.4",
 		BoxPSUPower:                base + ".43.1.8.1.5",
 		BoxTemp:                    base + ".43.1.15.1.3",
