@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mithro/go-netgear-switch-library/fastpath"
 	"github.com/mithro/go-netgear-switch-library/model"
 	"github.com/mithro/go-netgear-switch-library/snmp"
 )
@@ -336,7 +337,7 @@ func TestSNMPCommunitiesWithHiddenNames(t *testing.T) {
 		}
 		got, err := reader.GetSNMPAccess(ctx)
 		if err != nil || got.Communities[0].ThisConnection != nil || !strings.Contains(strings.Join(got.Warnings, "\n"), "seems to hide the names") ||
-			!strings.Contains(strings.Join(got.Warnings, "\n"), "web UI and its own command line are other ways") {
+			!strings.Contains(strings.Join(got.Warnings, "\n"), "The backend ssh, telnet or console may be another way") {
 			t.Errorf("list: %v, %v", got, err)
 		}
 		before := f.list()
@@ -349,7 +350,7 @@ func TestSNMPCommunitiesWithHiddenNames(t *testing.T) {
 		}
 		for i, err := range []error{changeErr, removeErr, addErr} {
 			if err == nil || !strings.Contains(err.Error(), wants[i]) || !strings.Contains(err.Error(), "Nothing was sent") && i != 1 ||
-				(i != 1 || more != nil) && !strings.Contains(err.Error(), "web UI and its own command line are other ways") || strings.Contains(err.Error(), "does not fit") {
+				(i != 1 || more != nil) && !strings.Contains(err.Error(), "The backend ssh, telnet or console may be another way") || strings.Contains(err.Error(), "does not fit") {
 				t.Errorf("%d communities: %v, want %q", len(before), err, wants[i])
 			}
 		}
@@ -766,5 +767,58 @@ func TestSnmpFaceAnswersAfterASeedWithoutCommunities(t *testing.T) {
 	got, err := reader.GetSNMPAccess(context.Background())
 	if err != nil || len(got.Communities) != 1 || got.Communities[0].Name.Reveal() != "test-rw" {
 		t.Errorf("%v, %v, want the community of the switch", got, err)
+	}
+}
+
+// On the command line the fake has the rules of the manuals, and the same list.
+func TestCommunityCommandsOfTheFake(t *testing.T) {
+	ctx := context.Background()
+	for _, key := range cliModels {
+		sw, err := NewVirtualSwitch(key, WithCommunity("test-rw"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		face := NewCliFace(sw.State, fastpath.CLISpecs[key])
+		run := func(command string) string {
+			t.Helper()
+			out, err := face.Run(ctx, command)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return out
+		}
+		if out := run("snmp-server community test-new"); out == cliAccepted {
+			t.Errorf("%s: outside configuration mode: %q", key, out)
+		}
+		run("configure")
+		if key == "gsm7228ps" { // no manual
+			if out := run("snmp-server community test-new"); out == cliAccepted || len(sw.State.SNMPCommunities) != 1 {
+				t.Errorf("%s: %q", key, out)
+			}
+			continue
+		}
+		for _, command := range []string{"snmp-server community test-new", "snmp-server community test-new", "snmp-server community ipaddr 192.0.2.0 test-new",
+			"snmp-server community ipmask 255.255.255.0 test-new", "snmp-server community rw test-new", "no snmp-server community mode test-new"} {
+			if out := run(command); out != cliAccepted {
+				t.Errorf("%s: %s: %q", key, command, out)
+			}
+		}
+		if want := (SNMPCommunitySim{Index: 2, Name: "test-new", Address: "192.0.2.0", Mask: "255.255.255.0", Access: communityReadWrite, Status: communityNotInService}); len(sw.State.SNMPCommunities) != 2 || sw.State.SNMPCommunities[1] != want {
+			t.Errorf("%s: %v", key, sw.State.SNMPCommunities)
+		}
+		for _, command := range []string{"snmp-server community ro", "snmp-server community test-01234567890123", "snmp-server community ro test-other", "no snmp-server community test-other",
+			"no snmp-server community rw test-new", "snmp-server community ipaddr any test-new", "snmp-server community test-new rw ipaddress 192.0.2.0"} {
+			if out := run(command); out == cliAccepted {
+				t.Errorf("%s: %s: %q", key, command, out)
+			}
+		}
+		for i := range 5 {
+			if out := run(fmt.Sprint("snmp-server community test-", i)); (out == cliAccepted) != (i < 4) {
+				t.Errorf("%s: number %d: %q", key, i+3, out)
+			}
+		}
+		if out := run("no snmp-server community test-new"); out != cliAccepted || len(sw.State.SNMPCommunities) != 5 {
+			t.Errorf("%s: %q, %v", key, out, sw.State.SNMPCommunities)
+		}
 	}
 }

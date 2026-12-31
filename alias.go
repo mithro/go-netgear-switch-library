@@ -108,6 +108,9 @@ type (
 	// SNMPCommunityRef names the community to change or remove. See
 	// [model.SNMPCommunityRef].
 	SNMPCommunityRef = model.SNMPCommunityRef
+	// SNMPCommunityExpectation is what a community must be to be changed or removed. See
+	// [model.SNMPCommunityExpectation].
+	SNMPCommunityExpectation = model.SNMPCommunityExpectation
 	// SNMPCommunityResult is what a change of a community did. See
 	// [model.SNMPCommunityResult].
 	SNMPCommunityResult = model.SNMPCommunityResult
@@ -396,9 +399,10 @@ func NewSNMPCommunityName(name string) SNMPCommunityName { return model.NewSNMPC
 // What an SNMP community may do, and how [SNMPCommunitySettings] says that every
 // address may use it.
 const (
-	SNMPReadOnly   = model.SNMPReadOnly
-	SNMPReadWrite  = model.SNMPReadWrite
-	AnySNMPAddress = model.AnySNMPAddress
+	SNMPReadOnly       = model.SNMPReadOnly
+	SNMPReadWrite      = model.SNMPReadWrite
+	SNMPAccessNotKnown = model.SNMPAccessNotKnown
+	AnySNMPAddress     = model.AnySNMPAddress
 )
 
 // The types of SSH host key; see [model.SSHKeyRSA] and the constant beside it.

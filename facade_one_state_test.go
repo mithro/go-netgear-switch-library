@@ -960,6 +960,9 @@ var oneStateReadOnly = map[string]osChange{
 			},
 			reads: map[string]osRead{"get_snmp_access": func(ctx context.Context, sw *netgearswitch.Switch) (*string, error) {
 				access, err := sw.GetSNMPAccess(ctx)
+				if access.UsersNotRead {
+					return nil, err
+				}
 				if len(access.Users) == 0 {
 					return model.Ptr("none"), err
 				}
