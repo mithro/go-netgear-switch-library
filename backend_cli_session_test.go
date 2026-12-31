@@ -1059,3 +1059,21 @@ func TestNoisySessionIsReplacedBeforeAWrite(t *testing.T) {
 		}
 	}
 }
+
+// Nobody waits for the second attempt of a read whose context has ended.
+func TestCancelledReadIsNotRepeated(t *testing.T) {
+	sw, opened := switchWithMortalSessions(t)
+	if _, err := sw.GetPorts(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	s := (*opened)[0]
+	s.dieOn = "show port all"
+	s.during = func(string) { cancel() }
+	if _, err := sw.GetPorts(ctx); !errors.Is(err, fastpath.ErrCliTransport) || len(*opened) != 1 {
+		t.Errorf("%v, with %d sessions, want the error of the first", err, len(*opened))
+	}
+	if _, err := sw.GetPorts(t.Context()); err != nil || len(*opened) != 2 {
+		t.Errorf("the next read: %v, with %d sessions", err, len(*opened))
+	}
+}

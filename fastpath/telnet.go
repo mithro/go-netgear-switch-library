@@ -58,8 +58,8 @@
 //   - Read arms a per-call deadline on the underlying net.Conn before every
 //     Transport.Read, exactly like ssh.go's sshTransport.Read (see that
 //     file's doc comment for the failure-mode rationale) -- session.go's
-//     10,000-iteration readOn loop has no wall-clock bound of its own,
-//     so a wedged/never-responding switch must be caught here.
+//     readOn waits up to half an hour for a switch that sends something, so
+//     a wedged/never-responding one must be caught here.
 
 package fastpath
 
@@ -99,7 +99,8 @@ type TelnetConfig struct {
 	// Password is the login password.
 	Password string
 	// Timeout limits the TCP connection attempt, each read during login and
-	// each later read. Zero or negative means 20 seconds.
+	// each later read. Zero or negative means 20 seconds. The login ends after 2
+	// minutes in any case, also if the switch keeps sending.
 	Timeout time.Duration
 }
 
@@ -372,23 +373,24 @@ func (t *telnetTransport) Close() error {
 // literal substring search (telnet.py:50-53) -- NOT promptRE/passwordRE,
 // which are ShellDriver's own concern and never applied during login. A
 // wedged/never-responding server surfaces here as t.Read's own deadline
-// error, bounding this loop exactly like readOn in session.go bounds
-// ShellDriver's post-login reads.
-func telnetReadUntil(t *telnetTransport, needle string) (string, error) {
-	var buf strings.Builder
+// error, and one that keeps sending something else ends at deadline.
+func telnetReadUntil(t *telnetTransport, needle string, deadline time.Time) error {
+	seen := "" // only what may be the start of needle is kept
 	chunk := make([]byte, 256)
-	for {
+	for time.Now().Before(deadline) {
 		n, err := t.Read(chunk)
 		if n > 0 {
-			buf.Write(chunk[:n])
-			if strings.Contains(buf.String(), needle) {
-				return buf.String(), nil
+			seen += string(chunk[:n])
+			if strings.Contains(seen, needle) {
+				return nil
 			}
+			seen = seen[max(0, len(seen)-len(needle)):]
 		}
 		if err != nil {
-			return "", err
+			return err
 		}
 	}
+	return fmt.Errorf("the switch kept sending, but did not ask %q in time", needle)
 }
 
 // telnetLogin mirrors Python `_login` (telnet.py:50-55) exactly: wait for
@@ -397,13 +399,14 @@ func telnetReadUntil(t *telnetTransport, needle string) (string, error) {
 // password write -- the caller's ShellDriver.Setup performs the first real
 // readOn against whatever comes back next.
 func telnetLogin(t *telnetTransport, username, password string) error {
-	if _, err := telnetReadUntil(t, "User:"); err != nil {
+	deadline := time.Now().Add(chosenLimits.login)
+	if err := telnetReadUntil(t, "User:", deadline); err != nil {
 		return err
 	}
 	if _, err := t.Write([]byte(username + "\r\n")); err != nil {
 		return err
 	}
-	if _, err := telnetReadUntil(t, "Password:"); err != nil {
+	if err := telnetReadUntil(t, "Password:", deadline); err != nil {
 		return err
 	}
 	if _, err := t.Write([]byte(password + "\r\n")); err != nil {

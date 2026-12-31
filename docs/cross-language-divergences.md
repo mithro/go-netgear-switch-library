@@ -648,6 +648,13 @@ Each is a bug Python main (`23af0e1`) still has.
    read is repeated once on a new session. A write is never repeated; its error
    says the outcome is unknown. Python too replaces the session now (#38), but
    repeats no read.
+   A wait for an answer ends in Go after half an hour, a file copy after two hours, the
+   login after two minutes and a reload after five (`fastpath/prompt.go` limits), also if
+   the switch keeps sending, for instance log lines. When the caller's context ends, a
+   "show" command gets 2 seconds more and any other 20, so that a session whose answer
+   came can still clean up. Python counts 10,000 reads instead (`_MAX_READS`), which
+   can take hours if log lines come one by one, and can also cut off a long table that
+   comes in small pieces. All these times are chosen, not measured.
    A call that Close cuts short fails and opens no other session. A write
    cancelled once under way says that the change may have been made.
 4. **A failed certificate copy does not leave HTTPS off**

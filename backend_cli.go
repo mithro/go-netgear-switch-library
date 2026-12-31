@@ -304,7 +304,7 @@ func (s *Switch) runCLI(ctx context.Context, backend model.Backend, write bool, 
 		return err
 	case write:
 		return fmt.Errorf("the command-line session failed during this write, so the switch may have done all, part or none of it; read the setting back before trying again: %w", err)
-	case replaceable && !errors.Is(err, model.ErrIdentityMismatch):
+	case replaceable && ctx.Err() == nil && !errors.Is(err, model.ErrIdentityMismatch):
 		return run()
 	}
 	return err

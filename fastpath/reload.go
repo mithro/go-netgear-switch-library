@@ -34,6 +34,9 @@ var saveQuestionRE = regexp.MustCompile(`(?i)^(?:.*[.!]\s*)?(?:(?:would you like
 // questionEndRE matches the end of a line that waits for a yes or no.
 var questionEndRE = regexp.MustCompile(`(?i)(?:\?|[(\[]\s*y(?:es)?\s*/\s*n(?:o)?\s*[)\]])\s*[:?]?$`)
 
+// maxReloadText is how many bytes a switch may print after "reload".
+const maxReloadText = 1 << 20
+
 // controlRE matches terminal control sequences and control characters.
 var controlRE = regexp.MustCompile(`\x1b\[[0-?]*[ -/]*[@-~]|[\x00-\x1f\x7f-\x{9f}]`)
 
@@ -96,7 +99,9 @@ func quoteEnd(text string) string {
 // text can look like a prompt. A hang-up counts as a reboot if "y" was sent before
 // it was noticed, so a connection lost at that very moment does too.
 //
-// ctx is checked before the command and before each answer. A question that is
+// ctx is checked before the command and before each answer. If it ends while the switch
+// says nothing that ends the command, RunReload gives up 20 seconds later, and after 5
+// minutes in any case. A question that is
 // left without an answer is still open at the switch until the session closes; on
 // a serial console, until somebody answers it there. The gsm7252ps soon gives up
 // waiting for the answer to "write memory". If it does so here as well, which
@@ -139,10 +144,12 @@ func (d *ShellDriver) RunReload(ctx context.Context, command string) error {
 		return nil
 	}
 	chunk := make([]byte, recvChunkSize)
-	for range maxReads {
-		n, err := d.read(chunk)
+	waiting, stop := patient(ctx, d.limits.cancelChange, d.limits.reload)
+	defer stop()
+	for len(transcript) <= min(maxReloadText, d.limits.bytes) {
+		n, err := d.read(waiting, chunk)
 		if n == 0 {
-			silent := err == nil || errors.Is(err, os.ErrDeadlineExceeded)
+			silent := err == nil || errors.Is(err, os.ErrDeadlineExceeded) || errors.Is(err, errCutOff)
 			question := pendingLine(text)
 			switch {
 			case d.closed.Load():
