@@ -48,7 +48,8 @@ func (s *ipv6Session) PostXML(ctx context.Context, path, body string) (string, e
 func newIPv6Session(t *testing.T, gateways ...string) (*ipv6Session, *virtual.State, *webui.Writer) {
 	t.Helper()
 	st := newState(t, "gs728tpp")
-	st.MgmtIPv6.Addresses = append(st.MgmtIPv6.Addresses, virtual.IPv6AddressSim{Address: "2001:db8::7", PrefixLen: 64, Configured: true})
+	st.MgmtIPv6.Addresses = append(st.MgmtIPv6.Addresses, virtual.IPv6AddressSim{Address: "2001:db8::7", PrefixLen: 64, Configured: true},
+		virtual.IPv6AddressSim{Address: "fe80::77", PrefixLen: 64, Configured: true})
 	if len(gateways) > 0 {
 		st.MgmtIPv6.Gateway, st.MgmtIPv6.Gateways = gateways[0], gateways[1:]
 	}
@@ -86,6 +87,9 @@ func TestIPv6ChangeRequests(t *testing.T) {
 		"remove": {"", func(w *webui.Writer) (model.IPv6ChangeResult, error) {
 			return w.DeleteIPv6Address(t.Context(), "2001:db8::7", 64, false)
 		}, body(`<IPv6AddressList action="delete"><IPv6addressEntry><interfaceName>VLAN5</interfaceName><IPv6Address>2001:db8::7</IPv6Address><prefixLength>64</prefixLength><type>2</type></IPv6addressEntry></IPv6AddressList>`)},
+		"remove link-local": {"", func(w *webui.Writer) (model.IPv6ChangeResult, error) {
+			return w.DeleteIPv6Address(t.Context(), "fe80::77", 64, false)
+		}, body(`<IPv6AddressList action="delete"><IPv6addressEntry><interfaceName>VLAN5</interfaceName><IPv6Address>fe80::77</IPv6Address><prefixLength>64</prefixLength><type>1</type></IPv6addressEntry></IPv6AddressList>`)},
 		"first gateway": {"", func(w *webui.Writer) (model.IPv6ChangeResult, error) {
 			return w.SetIPv6Gateway(t.Context(), "2001:db8::1", false)
 		}, body(gateway("set", "2001:db8::1", "2"))},
