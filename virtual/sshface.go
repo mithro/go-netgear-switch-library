@@ -295,7 +295,13 @@ func (c *sshUntrackOnClose) Close() error {
 // contract as strong as HTTPFace's Go-native one, not merely as strong as
 // gliderlabs' own (weaker) default.
 func (f *SSHFace) handleSession(sess gliderssh.Session) {
+	f.mu.Lock()
+	if f.conns == nil { // Stop is waiting already, or has done so
+		f.mu.Unlock()
+		return
+	}
 	f.wg.Add(1)
+	f.mu.Unlock()
 	defer f.wg.Done()
 	face := NewCliFace(f.state, f.spec)
 	face.boot, _ = sess.Context().Value(bootKey{}).(*boot)
