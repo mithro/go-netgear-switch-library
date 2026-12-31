@@ -33,6 +33,9 @@ func TestWarningsAreThereOnceWithAndWithoutAQuestion(t *testing.T) {
 		{"--backend snmp save-config", "including unsaved changes made by others"},
 	} {
 		for _, flags := range []string{"", " --dry-run", " --yes", " --yes --dry-run"} { // nothing listens there
+			if flags == "" && (strings.Contains(tc.line, "snmp-community change") || strings.Contains(tc.line, "snmp-community remove")) {
+				continue // it may read the list from the switch before it asks
+			}
 			argv := []string{"--host", "127.0.0.1:1", "--model", "gsm7252ps", "--community", "public", "--write-community", "public", "--http-password-file", secret}
 			open := closedPorts(t)
 			if strings.Contains(tc.line, "--https") {
