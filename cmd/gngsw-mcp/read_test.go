@@ -54,6 +54,7 @@ var readToolCases = []readToolCase{
 	{"get_poe", func(ctx context.Context, sw *netgearswitch.Switch) (any, error) { return sw.GetPoE(ctx) }},
 	{"get_poe_budget", func(ctx context.Context, sw *netgearswitch.Switch) (any, error) { return sw.GetPoEBudget(ctx) }},
 	{"get_mgmt_ip", func(ctx context.Context, sw *netgearswitch.Switch) (any, error) { return sw.GetMgmtIP(ctx) }},
+	{"get_ipv6_config", func(ctx context.Context, sw *netgearswitch.Switch) (any, error) { return sw.GetIPv6Config(ctx) }},
 	{"get_hostname", func(ctx context.Context, sw *netgearswitch.Switch) (any, error) { return sw.GetHostname(ctx) }},
 	{"get_users", func(ctx context.Context, sw *netgearswitch.Switch) (any, error) { return sw.GetUsers(ctx) }},
 	{"get_services", func(ctx context.Context, sw *netgearswitch.Switch) (any, error) { return sw.GetServices(ctx) }},

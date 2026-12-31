@@ -91,6 +91,11 @@ type (
 	// SetServiceResult is what [Switch.SetService] did. See
 	// [model.SetServiceResult].
 	SetServiceResult = model.SetServiceResult
+	// IPv6Config is the IPv6 side of the management interface, from
+	// [Switch.GetIPv6Config]. See [model.IPv6Config].
+	IPv6Config = model.IPv6Config
+	// IPv6Address is one address in an [IPv6Config]. See [model.IPv6Address].
+	IPv6Address = model.IPv6Address
 	// SNMPAccess says who may use SNMP, from [Switch.GetSNMPAccess]. See
 	// [model.SNMPAccess].
 	SNMPAccess = model.SNMPAccess

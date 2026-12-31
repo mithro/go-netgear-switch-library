@@ -57,6 +57,17 @@ func refused(sw *netgearswitch.Switch, write func(context.Context, *netgearswitc
 	return sw.DryRun(context.Background(), write)
 }
 
+// refusedFirst says what refused does for a command that the default backend, SNMP, never
+// serves: before a community is asked for, which would be of no use.
+func (cc *cmdContext) refusedFirst(call func(context.Context, *netgearswitch.Switch) error) error {
+	sw, err := cc.resolveSwitch(true)
+	if err != nil {
+		return err
+	}
+	defer cc.closeSwitch(sw)
+	return refused(sw, call)
+}
+
 // refusedUnread is refused for a command that has yet to read a file or a secret: write lacks
 // what is in it, so only these count: that the switch cannot do such a thing at all, and that
 // the backend cannot be used, as when it is not known which port SSH has.
@@ -932,7 +943,7 @@ at the answer, or save with "write memory" on the switch's own command line.`,
 		// Resolve the switch FIRST, then read the local password file --
 		// see newUploadCertificateCmd's identical comment; mirrors
 		// main.py's _cmd_upload_certificate_scp exactly.
-		sw, err := cc.resolveSwitch()
+		sw, err := cc.resolveSwitch(cc.dryRun)
 		if err != nil {
 			return cc.libraryError(err)
 		}

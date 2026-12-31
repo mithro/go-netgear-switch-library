@@ -316,6 +316,9 @@ func SeedGSM7252PS() *State {
 	s.Lldp = lldp
 
 	s.Mgmt = mgmt
+	s.MgmtIPv6 = MgmtIPv6Sim{Enabled: true, DHCP: true, Autoconfig: true, // fastpath/testdata/cli/gsm7252ps_show_network.txt
+		Addresses: []IPv6AddressSim{{Address: "FE80::E291:F5FF:FE0C:D6DB", PrefixLen: 64}, {Address: "2404:E80:A137:105::22", PrefixLen: 128}},
+		Gateways:  []string{"FE80::AFF:FE01:501", "FE80::8E3B:ADFF:FE69:1C3B"}}
 
 	// MEASURED 2026-08-03 on 10.1.5.22's own userManagement.html. The
 	// wording is that PAGE's, not the CLI's -- the same switch's
@@ -602,6 +605,9 @@ func SeedGSM7228PS() *State {
 	s.Lldp = lldp
 
 	s.Mgmt = mgmt
+	s.MgmtIPv6 = MgmtIPv6Sim{Enabled: true, DHCP: true, Autoconfig: true, // fastpath/testdata/cli/gsm7228ps_network.txt
+		Addresses: []IPv6AddressSim{{Address: "fe80::abd:43ff:fe6b:b8d8", PrefixLen: 64}, {Address: "2404:e80:a137:105::11", PrefixLen: 128}},
+		Gateways:  []string{"fe80::aff:fe01:501", "fe80::8e3b:adff:fe69:1c3b"}}
 
 	s.Users = []UserSim{
 		{Name: "admin", HTTPAccessMode: "Super User", CLIAccessMode: "Read/Write"},
@@ -1121,6 +1127,8 @@ func SeedM4300_16X() *State {
 	s.Lldp = lldp
 
 	s.Mgmt = mgmt
+	s.MgmtIPv6 = MgmtIPv6Sim{Enabled: true, DHCP: true, Interface: "vlan 5", // fastpath/testdata/cli/m4300_16x_show_ip_management.txt
+		Addresses: []IPv6AddressSim{{Address: "fe80::8e3b:adff:fe69:1c3b", PrefixLen: 64}, {Address: "2404:e80:a137:105::20", PrefixLen: 64, Origin: "DHCP"}}}
 
 	s.Users = []UserSim{
 		{Name: "admin", HTTPAccessMode: "Super User", CLIAccessMode: "Privilege-15"},
@@ -1383,6 +1391,8 @@ func SeedGS728TPP() *State {
 	s.Lldp = lldp
 
 	s.Mgmt = mgmt
+	s.MgmtIPv6 = MgmtIPv6Sim{Enabled: true, Autoconfig: true, Interface: "VLAN5", // issue #28 of the Python library
+		Addresses: []IPv6AddressSim{{Address: "fe80::b239:56ff:fe77:5429", PrefixLen: 64, Origin: "5"}}}
 
 	s.ModelName = "GS728TPP"
 

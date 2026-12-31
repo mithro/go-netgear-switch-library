@@ -152,21 +152,21 @@ type cmdContext struct {
 // prompt=prompt)). The caller MUST defer Close() on a successful result,
 // mirroring resolve.Resolve's own doc comment.
 func (cc *cmdContext) getSwitch() (*netgearswitch.Switch, error) {
-	sw, err := cc.resolveSwitch()
+	sw, err := cc.resolveSwitch(cc.dryRun)
 	if err == nil {
 		cc.remarkOnLogin(sw)
 	}
 	return sw, err
 }
 
-func (cc *cmdContext) resolveSwitch() (*netgearswitch.Switch, error) {
-	if !cc.dryRun { // which uses none, so it does not ask for a community either
+func (cc *cmdContext) resolveSwitch(noSecrets bool) (*netgearswitch.Switch, error) {
+	if !noSecrets { // a dry run uses none, so it does not ask for a community either
 		if err := cc.readSecrets(); err != nil {
 			return nil, err
 		}
 	}
 	p := cc.flags.params()
-	p.NoCredentials = p.NoCredentials || cc.dryRun
+	p.NoCredentials = p.NoCredentials || noSecrets
 	if cc.app.SwitchFactory != nil {
 		return cc.app.SwitchFactory(p)
 	}

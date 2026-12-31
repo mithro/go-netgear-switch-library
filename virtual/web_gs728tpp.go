@@ -307,6 +307,7 @@ type goAheadWcdRoute struct {
 
 var goAheadWcdRoutes = []goAheadWcdRoute{
 	{"SystemInfo_master", RenderGS728TPPDeviceInfoAndSensors},
+	{"{IPv6InterfaceList}", RenderGS728TPPIPv6},
 	{"IPConf_master", RenderGS728TPPMgmtIP},
 	{"portConfiguration_master", RenderGS728TPPPorts},
 	{"PortPvidConf_master", RenderGS728TPPPvidsMembership},

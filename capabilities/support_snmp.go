@@ -17,6 +17,9 @@ var accessOps = map[string]bool{
 	"get_snmp_access": true, "add_snmp_community": true, "change_snmp_community": true, "remove_snmp_community": true,
 }
 
+const noIPv6WalkMsg = "nobody has recorded what this model says about its IPv6 addresses over SNMP. NETGEAR's MIB for the " +
+	"M4300 has objects for them, and the standard ipAddressTable has the addresses"
+
 // portSettingOps are the operations on the set speed and flow control.
 var portSettingOps = map[string]bool{"set_port_speed": true, "set_flow_control": true}
 
@@ -25,6 +28,9 @@ var portSettingOps = map[string]bool{"set_port_speed": true, "set_flow_control":
 // refusals below are the guards they raise themselves -- this function reads
 // the SAME model/snmp package data those guards read, never a parallel rule.
 func snmpSupport(m *model.SwitchModel, op Operation) (Support, string) {
+	if op.Name == "get_ipv6_config" {
+		return SupportUnverified, noIPv6WalkMsg
+	}
 	if op.Name == "set_poe_config" {
 		if reason := snmp.PoEConfigRefusal(m); reason != "" {
 			return SupportUnsupported, reason

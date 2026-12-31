@@ -379,3 +379,22 @@ func TestNsdpDeviceText(t *testing.T) {
 		t.Errorf("NsdpDeviceText(PortCount=0) = %q, want it to end in the digit 0, not a dash (is-None check, not falsy)", got)
 	}
 }
+
+func TestIPv6Text(t *testing.T) {
+	full := model.IPv6Config{Enabled: model.Ptr(true), Interface: model.Ptr("vlan 5"), DHCP: model.Ptr(false), Gateways: []string{"fe80::1", "2001:db8::1"},
+		Addresses: []model.IPv6Address{
+			{Address: "fe80::7", PrefixLen: 64, Scope: model.IPv6LinkLocal},
+			{Address: "2001:db8::7", PrefixLen: 128, Scope: model.IPv6Global, Origin: model.Ptr(model.IPv6FromDHCP), OriginText: model.Ptr("DHCP")},
+			{Address: "2001:db8::8", PrefixLen: 64, Scope: model.IPv6Global, OriginText: model.Ptr("3")},
+		}}
+	for want, cfg := range map[string]model.IPv6Config{
+		"ipv6:       on\ninterface:  vlan 5\ndhcpv6:     off\nautoconfig: -\naddress:    fe80::7/64 (link-local)\n" +
+			"address:    2001:db8::7/128 (global, dhcp)\naddress:    2001:db8::8/64 (global, the switch says \"3\")\n" +
+			"gateway:    fe80::1\ngateway:    2001:db8::1": full,
+		"ipv6:       -\ninterface:  -\ndhcpv6:     -\nautoconfig: -\naddress:    none\ngateway:    none": {},
+	} {
+		if got := IPv6Text(cfg); got != want {
+			t.Errorf("IPv6Text() =\n%s\nwant\n%s", got, want)
+		}
+	}
+}

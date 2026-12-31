@@ -13,7 +13,7 @@ var operations = map[string]string{
 	"gngsw ports": "get_ports", "gngsw stats": "get_stats", "gngsw vlans": "get_vlans", "gngsw pvids": "get_pvids",
 	"gngsw lldp": "get_lldp", "gngsw macs": "get_macs", "gngsw sensors": "get_sensors", "gngsw poe-budget": "get_poe_budget",
 	"gngsw users": "get_users", "gngsw services": "get_services", "gngsw events": "get_event_log", "gngsw nsdp-device": "nsdp_device",
-	"gngsw ip": "get_mgmt_ip", "gngsw hostname": "get_hostname", "gngsw syslog": "get_syslog", "gngsw poe": "get_poe",
+	"gngsw ip": "get_mgmt_ip", "gngsw ip6": "get_ipv6_config", "gngsw hostname": "get_hostname", "gngsw syslog": "get_syslog", "gngsw poe": "get_poe",
 	"gngsw set-poe-config": "set_poe_config", "gngsw port": "set_port_enabled", "gngsw describe": "set_port_description",
 	"gngsw speed": "set_port_speed", "gngsw flow-control": "set_flow_control", "gngsw set-service": "set_service",
 	"gngsw ssh-host-key-status": "get_ssh_host_key_status", "gngsw generate-ssh-host-key": "generate_ssh_host_key",

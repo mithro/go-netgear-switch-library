@@ -12,14 +12,14 @@ import (
 )
 
 func TestOperationTableShape(t *testing.T) {
-	if len(ReadOperations) != 19 {
-		t.Errorf("len(ReadOperations) = %d, want 19", len(ReadOperations))
+	if len(ReadOperations) != 20 {
+		t.Errorf("len(ReadOperations) = %d, want 20", len(ReadOperations))
 	}
 	if len(WriteOperations) != 29 {
 		t.Errorf("len(WriteOperations) = %d, want 29", len(WriteOperations))
 	}
-	if len(Operations) != 48 {
-		t.Errorf("len(Operations) = %d, want 48", len(Operations))
+	if len(Operations) != 49 {
+		t.Errorf("len(Operations) = %d, want 49", len(Operations))
 	}
 	for _, op := range ReadOperations {
 		if op.Kind != OperationKindRead {
@@ -37,7 +37,7 @@ func TestOperationNamesExactAndOrdered(t *testing.T) {
 	wantRead := []string{
 		"get_ports", "get_stats", "get_vlans", "get_pvids", "get_lldp",
 		"get_macs", "get_poe", "get_poe_budget", "get_sensors", "get_mgmt_ip", "get_hostname",
-		"get_users", "get_services", "get_ssh_host_key_status", "get_https_certificate_status", "get_syslog", "get_event_log", "get_snmp_access", "nsdp_device",
+		"get_users", "get_services", "get_ssh_host_key_status", "get_https_certificate_status", "get_syslog", "get_event_log", "get_snmp_access", "get_ipv6_config", "nsdp_device",
 	}
 	wantWrite := []string{
 		"set_port_enabled", "set_poe", "set_poe_config", "cycle_poe", "clear_poe_fault",

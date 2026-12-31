@@ -387,6 +387,34 @@ type MgmtSim struct {
 	Mode string
 }
 
+// MgmtIPv6Sim is the IPv6 side of the management interface. Nothing in the fake writes it.
+type MgmtIPv6Sim struct {
+	// Enabled is whether IPv6 is on.
+	Enabled bool
+	// Interface is the management interface as the switch writes it. An M4300 without
+	// one says only that. The other models with a command line do not show it.
+	Interface string
+	// Addresses are the addresses, as the switch writes them.
+	Addresses []IPv6AddressSim
+	// Gateways are the default routers, as the switch writes them.
+	Gateways []string
+	// DHCP is whether DHCPv6 is on. The GS728TPP does not show it.
+	DHCP bool
+	// Autoconfig is whether autoconfiguration is on. The M4300s do not show it.
+	Autoconfig bool
+}
+
+// IPv6AddressSim is one IPv6 address.
+type IPv6AddressSim struct {
+	// Address is the address without the prefix length.
+	Address string
+	// PrefixLen is the prefix length.
+	PrefixLen int
+	// Origin is the word in brackets on an M4300, such as "DHCP", and the number on the
+	// GS728TPP. The other models do not show it.
+	Origin string
+}
+
 // UserSim is one login account. It is shown by the user pages and by `show
 // users`; it does not decide who may log in to the fake.
 //
@@ -556,6 +584,8 @@ type State struct {
 	Lldp []LldpSim
 	// Mgmt is the management address.
 	Mgmt MgmtSim
+	// MgmtIPv6 is its IPv6 side.
+	MgmtIPv6 MgmtIPv6Sim
 
 	// Users is the login accounts. The seeds of the four models with a command line
 	// have them.
@@ -902,6 +932,7 @@ func (s *State) Snapshot() *State {
 		BridgePorts:               cloneIntIntMap(s.BridgePorts),
 		Lldp:                      cloneLldpSlice(s.Lldp),
 		Mgmt:                      s.Mgmt,
+		MgmtIPv6:                  cloneMgmtIPv6(s.MgmtIPv6),
 		Users:                     cloneUsersSlice(s.Users),
 		Services:                  cloneServicesMap(s.Services),
 		Syslog:                    cloneSyslogSim(s.Syslog),
@@ -979,6 +1010,7 @@ func (s *State) Restore(snap *State) {
 	s.BridgePorts = snap.BridgePorts
 	s.Lldp = snap.Lldp
 	s.Mgmt = snap.Mgmt
+	s.MgmtIPv6 = snap.MgmtIPv6
 	s.Users = snap.Users
 	s.Services = snap.Services
 	s.Syslog = snap.Syslog

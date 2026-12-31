@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<ResponseData>
+<DeviceConfiguration>
+<IPv6InterfaceList type="section">
+  <InterfaceEntry>
+    <interfaceID>5</interfaceID><interfaceType>3</interfaceType><interfaceName>VLAN5</interfaceName>
+    <DADAttemptsNo>1</DADAttemptsNo><status>1</status><MTU>1500</MTU>
+    <statelessAutoconfigEnable>1</statelessAutoconfigEnable>
+    <ICMPUnreachSendEnable>1</ICMPUnreachSendEnable><MLDVersion>2</MLDVersion>
+  </InterfaceEntry>
+</IPv6InterfaceList>
+<IPv6AddressList type="section">
+  <IPv6addressEntry>
+    <interfaceName>VLAN5</interfaceName><interfaceType>3</interfaceType><interfaceID>5</interfaceID>
+    <type>1</type><EUI64Enable></EUI64Enable>
+    <IPv6Address>fe80::b239:56ff:fe77:5429</IPv6Address>
+    <origin>5</origin><status>1</status><prefixLength>64</prefixLength>
+  </IPv6addressEntry>
+  <!-- ff02::1 and the solicited-node multicast group follow with type 4 -->
+</IPv6AddressList>
+<IPv6GatewayList type="section">
+</IPv6GatewayList>
+<IPv4InterfaceList type="section"><ifEntry><interfaceName>VLAN5</interfaceName><IPAddr>10.2.5.10</IPAddr><subnetMask>255.255.255.0</subnetMask><owner>2</owner></ifEntry></IPv4InterfaceList>
+</DeviceConfiguration>
+</ResponseData>

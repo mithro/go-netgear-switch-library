@@ -93,6 +93,7 @@ gsm7252ps
   /sshConfiguration.html
   /telnet.html
   /portPvidConfiguration.html
+  /ipv6Configuration.html
   /scripts/_xe_httpConfiguration.js
   /scripts/_xe_httpsConfiguration.js
   /scripts/_xe_sshConfiguration.js
@@ -151,6 +152,7 @@ gsm7228ps
   /base/js/browser.js
   /base/js/jquery-3.5.1.min.js
   /base/js/jquery-ui-1.12.1.min.js
+? /ipv6Configuration.html
 ? /scripts/_xe_httpsConfiguration.js
 ? /scripts/_xe_telnet.js
 ? /scripts/_xeobj_jsvars.js
@@ -180,6 +182,7 @@ gs728tpp
   wcd?{file=/Switching/VLAN/VlanConfBasic_master.xml}{VLANList}
   wcd?{file=/System/PoE/PoeInterfaceConf_master.xml}{PoEPSEInterfaceList}
   wcd?{file=/System/LLDP/NeighborsInformation_master.xml}{LLDPMEDNeighborList}
+  wcd?{file=/System/Management/IPConf_master.xml}{IPv6InterfaceList}{IPv6AddressList}{IPv6GatewayList}{IPv4InterfaceList}
   wcd?{file=/Switching/VLAN/PortPvidConf_master_745.xml}{VLANInterfaceList}
 gs105pe
   /status.cgi

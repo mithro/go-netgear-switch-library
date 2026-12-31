@@ -80,6 +80,8 @@
 //	https-certificate  the certificate the switch presents over HTTPS
 //	identify           ask the switch for its model over SNMP
 //	ip                 management address
+//	ip6                IPv6 addresses and gateways of the management interface;
+//	                   not over SNMP, the default
 //	lldp               LLDP neighbours
 //	macs               MAC address table
 //	models             the known models; needs no switch

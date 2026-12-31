@@ -37,3 +37,8 @@ branch. `gsm7228ps_vlan_configuration_live.html` is the S3300's page for creatin
 VLANs, read from 10.1.5.11 (firmware 6.6.4.26) on 30 December 2026.
 `gsm7228ps_vlan_submitted_forms.json` has what that page sent in a browser on the same day,
 with a local web server in place of the switch. No form was sent to a switch.
+
+`gs728tpp_ipv6.xml` is not a byte copy. It is the answer quoted in Python's issue #28 (firmware
+6.0.1.30), which has a comment in place of the multicast rows. The frame
+around it and the `IPv4InterfaceList`, which the library asks for too, were added from
+`gs728tpp_mgmt_ip.xml`.

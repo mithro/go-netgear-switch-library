@@ -41,11 +41,12 @@ var tables = []string{
 	"1.3.6.1.2.1.16.1",     // RMON: counters
 	"1.0.8802.1.1.2.1.4",   // LLDP: neighbours
 	"1.3.6.1.2.1.105",      // PoE
+	"1.3.6.1.2.1.4.34.1",   // ipAddressTable: IPv6 addresses
 }
 
 // vendorTables are below the model's vendor OID: Netgear's port table, the list of LAGs
-// and that of their members, and the PoE group.
-var vendorTables = []string{".1.2.13", ".1.2.2.2", ".1.2.2.3", ".15"}
+// and that of their members, the PoE group, and the management address with IPv6.
+var vendorTables = []string{".1.2.13", ".1.2.2.2", ".1.2.2.3", ".15", ".1.2.3"}
 
 // saveStatus has the two values of SAVE-1: agentSaveConfig and agentSaveConfigStatus.
 // Reading them changes nothing.
@@ -170,7 +171,7 @@ func commandsFor(m *model.SwitchModel, ports []int) ([]string, error) {
 	}
 	commands := []string{
 		spec.VersionCmd, longCommand, spec.HostsCmd, "show ip http", "show telnetcon", "show ip ssh",
-		spec.PortStatusCmd, spec.VlanBriefCmd, spec.VlanDetail(1), spec.PvidCmd, spec.LldpCmd,
+		spec.PortStatusCmd, spec.VlanBriefCmd, spec.VlanDetail(1), spec.PvidCmd, spec.LldpCmd, spec.NetworkCmd,
 	}
 	if m.PoEPortCount > 0 {
 		commands = append(commands, spec.PoeBudgetCmd, spec.PoeCmd, "show poe port configuration all")
@@ -227,7 +228,7 @@ func pagesFor(m *model.SwitchModel) ([]Page, error) {
 		}
 	}
 	add(false, spec.DashboardPath, spec.PortConfigPath, spec.StatsPath, spec.SysinfoPath, spec.VlanConfigPath,
-		spec.PoEConfigPath, spec.PoEStatusPath, spec.PoEBudgetPath, spec.LLDPPath)
+		spec.PoEConfigPath, spec.PoEStatusPath, spec.PoEBudgetPath, spec.LLDPPath, spec.IPv6Path)
 	services := []string{spec.HTTPServicePath, spec.HTTPSServicePath, spec.SSHServicePath, spec.TelnetServicePath}
 	if m.Key != "m4300-16x" { // nobody has seen them there
 		add(false, services...)
@@ -246,6 +247,7 @@ func pagesFor(m *model.SwitchModel) ([]Page, error) {
 		add(false, "/function.js")
 		add(true, "/plus_utility.cgi")
 	case "gsm7252ps":
+		add(false, "/ipv6Configuration.html") // its system page has a link to it
 		add(false, scripts("/scripts/_xe_", "httpConfiguration", "httpsConfiguration", "sshConfiguration", "telnet",
 			"portsConfiguration", "portPvidConfiguration", "vlanConfiguration")...)
 		add(false, scripts("/scripts/", slices.Concat(sharedScripts, siteScripts)...)...)
@@ -257,6 +259,7 @@ func pagesFor(m *model.SwitchModel) ([]Page, error) {
 		add(false, scripts("/scripts/_xe_", "portsConfiguration", "portPvidConfiguration", "vlanConfiguration")...)
 		add(false, scripts("/scripts/", slices.Concat(sharedScripts, siteScripts)...)...)
 		add(false, scripts("/base/js/", slices.Concat(baseScripts, []string{"browser", "jquery-3.5.1.min", "jquery-ui-1.12.1.min"})...)...)
+		add(true, "/ipv6Configuration.html")
 		add(true, scripts("/scripts/_xe_", "httpsConfiguration", "telnet")...)
 		add(true, scripts("/scripts/", helperScripts...)...)
 	case "m4300-24x", "m4300-16x":

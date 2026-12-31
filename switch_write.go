@@ -23,7 +23,6 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/mithro/go-netgear-switch-library/capabilities"
 	"github.com/mithro/go-netgear-switch-library/fastpath"
 	"github.com/mithro/go-netgear-switch-library/model"
 	"github.com/mithro/go-netgear-switch-library/nsdp"
@@ -748,13 +747,7 @@ func (s *Switch) SaveConfig(ctx context.Context, o Write, opts ...SaveConfigOpti
 		refusal = noSNMP
 	}
 	if refusal != nil {
-		var others []string // that can save
-		for _, b := range s.model.Backends {
-			if b != chosen && capabilities.RequireSupported(s.model, b, "save_config") == nil {
-				others = append(others, string(b))
-			}
-		}
-		err = s.cannotServeBut(chosen, requested, refusal, others)
+		err = s.cannotServeBut(chosen, requested, refusal, s.servedBy("save_config", chosen))
 	}
 	return result, err
 }
