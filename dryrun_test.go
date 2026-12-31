@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"slices"
 	"strings"
 	"testing"
@@ -112,7 +113,9 @@ func TestDryRunAgreesWithTheChange(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
+				port := nobodyConnects(t)
 				plain, err := netgearswitch.New(m, "127.0.0.1", append(slices.Clone(both),
+					netgearswitch.WithHTTPSPort(port), netgearswitch.WithSSHPort(port), netgearswitch.WithTelnetPort(port),
 					netgearswitch.WithSNMPWriteCommunityResolver(secret), netgearswitch.WithNSDPPasswordResolver(secret),
 					netgearswitch.WithHTTPPasswordResolver(secret), netgearswitch.WithCLIPasswordResolver(secret))...)
 				if err != nil {
@@ -151,6 +154,30 @@ func TestDryRunAgreesWithTheChange(t *testing.T) {
 			})
 		}
 	}
+}
+
+// nobodyConnects returns a TCP port, and fails the test if anybody connects to it.
+func nobodyConnects(t *testing.T) int {
+	t.Helper()
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	connected := make(chan bool)
+	go func() {
+		conn, err := listener.Accept()
+		if err == nil {
+			_ = conn.Close()
+		}
+		connected <- err == nil
+	}()
+	t.Cleanup(func() {
+		_ = listener.Close()
+		if <-connected {
+			t.Error("a dry run opened a connection")
+		}
+	})
+	return listener.Addr().(*net.TCPAddr).Port
 }
 
 // carriedCLI says what it runs over, as a session of this library does.
