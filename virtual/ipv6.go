@@ -181,11 +181,15 @@ func cliEnabled(on bool) string {
 }
 
 // renderNetworkIPv6 returns what "show network" and, on the M4300s, "show ip management"
-// say about IPv6. The lines are those of the captures in fastpath/testdata/cli. ASSUMED:
+// say about IPv6. The lines are those of the captures in fastpath/testdata/cli, where the gsm7252ps alone writes addresses in upper case. ASSUMED:
 // "None" without DHCPv6, which is the word of NETGEAR's MIB, "Disabled" for what is off,
 // and that nothing but the values changes then.
 func (f *CliFace) renderNetworkIPv6() []string {
 	m := f.state.MgmtIPv6
+	written := strings.ToLower
+	if f.state.ModelKey == "gsm7252ps" {
+		written = strings.ToUpper
+	}
 	var lines []string
 	add := func(label, value string) { // the captures have no space at the end
 		lines = append(lines, strings.TrimRight(cliDotted(label, value), " "))
@@ -198,7 +202,7 @@ func (f *CliFace) renderNetworkIPv6() []string {
 		add("IPv6 Interface Status/Operational Mode", "Up")
 		add("IPv6 Management Interface", m.Interface)
 		for i, a := range m.Addresses {
-			text := fmt.Sprintf("%s/%d", strings.ToUpper(a.Address), a.PrefixLen)
+			text := fmt.Sprintf("%s/%d", written(a.Address), a.PrefixLen)
 			if a.Origin != "" {
 				text += " [" + a.Origin + "]"
 			}
@@ -208,7 +212,7 @@ func (f *CliFace) renderNetworkIPv6() []string {
 			}
 			add("IPv6 Prefix is ", text)
 		}
-		add("IPv6 Default Gateway", strings.ToUpper(strings.Join(m.shownGateways(), "")))
+		add("IPv6 Default Gateway", written(strings.Join(m.shownGateways(), "")))
 		add("IPv6 Next Hop Interface", "")
 		add("IPv6 Routing Mode", "Enabled")
 		add("IPv6 Enable Mode", cliEnabled(m.Enabled))
@@ -217,10 +221,10 @@ func (f *CliFace) renderNetworkIPv6() []string {
 	}
 	add("IPv6 Administrative Mode", cliEnabled(m.Enabled))
 	for _, a := range m.Addresses {
-		add("IPv6 Prefix is ", fmt.Sprintf("%s/%d", strings.ToUpper(a.Address), a.PrefixLen))
+		add("IPv6 Prefix is ", fmt.Sprintf("%s/%d", written(a.Address), a.PrefixLen))
 	}
 	for _, g := range m.shownGateways() {
-		add("IPv6 Default Router", strings.ToUpper(g))
+		add("IPv6 Default Router", written(g))
 	}
 	protocol := "None"
 	if m.DHCP {

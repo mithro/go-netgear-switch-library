@@ -141,12 +141,12 @@ func TestIPv6ChangeRefused(t *testing.T) {
 	} {
 		for _, force := range []bool{false, true} {
 			s, _, w := newIPv6Session(t, strings.Fields(tc.gateways)...)
-			s.local = "2001:db8:5::1"
-			if s.remote = "2001:db8::7"; tc.want != model.ErrLockOut {
-				s.local, s.remote = "192.0.2.9", "192.0.2.1"
+			needed := errors.Is(tc.want, model.ErrLockOut)
+			if needed {
+				s.local, s.remote = "2001:db8:5::1", "2001:db8::7"
 			}
 			r, err := tc.call(w, force)
-			if force && tc.want == model.ErrLockOut {
+			if force && needed {
 				if err != nil || !r.Changed || len(s.posted) != 1 {
 					t.Errorf("%s with force: %+v, %v", name, r, err)
 				}

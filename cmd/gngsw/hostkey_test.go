@@ -9,7 +9,10 @@ import (
 	netgearswitch "github.com/mithro/go-netgear-switch-library"
 	"github.com/mithro/go-netgear-switch-library/cmd/internal/fmtx"
 	"github.com/mithro/go-netgear-switch-library/cmd/internal/resolve"
+	"github.com/mithro/go-netgear-switch-library/cmd/internal/safety"
+	"github.com/mithro/go-netgear-switch-library/fastpath"
 	"github.com/mithro/go-netgear-switch-library/virtual"
+	"net/netip"
 )
 
 func TestHostKeyCommands(t *testing.T) {
@@ -163,5 +166,36 @@ func TestIP6Changes(t *testing.T) {
 	}
 	if code, _, errOut := runCLI(strings.Fields("--host 192.0.2.1 --model gs728tpp ip6 --community public"), "", nil); code == 0 || !strings.Contains(errOut, "(http)") {
 		t.Errorf("without --backend: exit %d, %q", code, errOut)
+	}
+}
+
+// overIPv6 is a session that says it goes to 2001:db8::7 from another network.
+type overIPv6 struct{ fastpath.Session }
+
+func (overIPv6) ConnectedTo() (local, remote netip.Addr) {
+	return netip.MustParseAddr("2001:db8:5::1"), netip.MustParseAddr("2001:db8::7")
+}
+
+func TestIP6AsksForForce(t *testing.T) {
+	vsw := startVirtualSwitch(t, "gsm7252ps")
+	at := func(resolve.Params) (*netgearswitch.Switch, error) {
+		session, err := vsw.CliSession()
+		if err != nil {
+			t.Fatal(err)
+		}
+		m, err := netgearswitch.GetModel("gsm7252ps")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return netgearswitch.New(m, vsw.Host, netgearswitch.WithCLIClient(overIPv6{session}), netgearswitch.WithBackend(netgearswitch.BackendSSH))
+	}
+	for _, line := range []string{"ip6 set off -y", "ip6 set off -y --force"} {
+		want := safety.ExitProtected
+		if strings.HasSuffix(line, "force") {
+			want = safety.ExitOK
+		}
+		if code, out, errOut := runCLI(strings.Fields(line), "", at); code != want {
+			t.Errorf("%s: exit %d, %q, %q", line, code, out, errOut)
+		}
 	}
 }

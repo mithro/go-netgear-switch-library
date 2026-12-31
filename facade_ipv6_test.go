@@ -9,7 +9,10 @@ import (
 	"testing"
 
 	netgearswitch "github.com/mithro/go-netgear-switch-library"
+	"github.com/mithro/go-netgear-switch-library/fastpath"
 	"github.com/mithro/go-netgear-switch-library/model"
+	"github.com/mithro/go-netgear-switch-library/virtual"
+	"net/netip"
 )
 
 // Where the IPv6 settings cannot be read, the refusal says why, before anything asks for
@@ -140,6 +143,51 @@ func TestFacadeIPv6ChangeWarns(t *testing.T) {
 			if err := sw.Close(); err != nil {
 				t.Error(err)
 			}
+		}
+	}
+}
+
+// overIPv6 is a session that says it goes to 2001:db8::7 from another network.
+type overIPv6 struct{ fastpath.Session }
+
+func (overIPv6) ConnectedTo() (local, remote netip.Addr) {
+	return netip.MustParseAddr("2001:db8:5::1"), netip.MustParseAddr("2001:db8::7")
+}
+
+// What needs Force is the same for each call, and only what the connection itself needs.
+func TestFacadeIPv6ChangeForce(t *testing.T) {
+	for name, call := range map[string]func(*netgearswitch.Switch, netgearswitch.Write) (netgearswitch.IPv6ChangeResult, error){
+		"off": func(sw *netgearswitch.Switch, w netgearswitch.Write) (netgearswitch.IPv6ChangeResult, error) {
+			return sw.SetIPv6Enabled(t.Context(), false, w)
+		},
+		"address": func(sw *netgearswitch.Switch, w netgearswitch.Write) (netgearswitch.IPv6ChangeResult, error) {
+			return sw.DeleteIPv6Address(t.Context(), "2001:db8::7", 64, w)
+		},
+		"gateway": func(sw *netgearswitch.Switch, w netgearswitch.Write) (netgearswitch.IPv6ChangeResult, error) {
+			return sw.SetIPv6Gateway(t.Context(), "fe80::9", w)
+		},
+		"none": func(sw *netgearswitch.Switch, w netgearswitch.Write) (netgearswitch.IPv6ChangeResult, error) {
+			return sw.DeleteIPv6Gateway(t.Context(), w)
+		},
+	} {
+		vsw := startVirtualSwitch(t, "gsm7252ps")
+		vsw.State.LockState()
+		vsw.State.MgmtIPv6.Gateway, vsw.State.MgmtIPv6.Gateways = "fe80::1", nil
+		vsw.State.MgmtIPv6.Addresses = append(vsw.State.MgmtIPv6.Addresses, virtual.IPv6AddressSim{Address: "2001:db8::7", PrefixLen: 64, Configured: true})
+		vsw.State.UnlockState()
+		session, err := vsw.CliSession()
+		if err != nil {
+			t.Fatal(err)
+		}
+		sw, err := netgearswitch.New(mustModel(t, "gsm7252ps"), vsw.Host, netgearswitch.WithCLIClient(overIPv6{session}), netgearswitch.WithBackend(netgearswitch.BackendSSH))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := call(sw, netgearswitch.Write{}); !errors.Is(err, netgearswitch.ErrLockOut) {
+			t.Errorf("%s without Force: %v", name, err)
+		}
+		if r, err := call(sw, netgearswitch.Write{Force: true}); err != nil || !r.Changed {
+			t.Errorf("%s with Force: %+v, %v", name, r, err)
 		}
 	}
 }

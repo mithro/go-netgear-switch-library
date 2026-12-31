@@ -23,8 +23,11 @@ const (
 // Change is one change of the IPv6 side of the management interface, the same for every
 // way to the switch.
 type Change struct {
-	Kind      Kind
-	Address   string // for the two kinds with an address, and the gateway of SetGateway
+	// Kind is what the change does.
+	Kind Kind
+	// Address is for the two kinds with an address, and the gateway of SetGateway.
+	Address string
+	// PrefixLen is for the two kinds with an address.
 	PrefixLen int
 }
 
@@ -87,7 +90,8 @@ type Plan struct {
 	// Done is true if there is nothing to send.
 	Done bool
 	// Cuts is true if the connection may end by the change. It then needs force.
-	Cuts     bool
+	Cuts bool
+	// Warnings are sentences for a person, never nil.
 	Warnings []string
 }
 

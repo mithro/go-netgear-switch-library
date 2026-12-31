@@ -43,7 +43,7 @@ func TestConsoleOfTheInventoryOnly(t *testing.T) {
 	for tool, args := range map[string]map[string]any{
 		"set_port_description": {"port": 3, "description": "x"}, "set_pvid": {"port": 3, "vlan": 1}, "set_service": {"service": "http", "enabled": false},
 		"change_snmp_community": {"position": 1, "access": "read-only", "force": true}, "remove_snmp_community": {"position": 2, "expect_name_length": 7, "force": true},
-		"set_ipv6_address": {"address": "2001:db8::2", "prefix_len": 64}, "set_ipv6_enabled": {"enabled": true},
+		"set_ipv6_address": {"address": "2001:db8::2", "prefix_len": 64},
 		"get_snmp_access": nil, "save_config": nil, "get_ports": nil,
 	} {
 		all := map[string]any{"switch": "with", "backend": "console"}
