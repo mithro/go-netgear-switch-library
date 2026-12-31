@@ -599,7 +599,9 @@ changes no user.
 Nothing is saved, so a restart of the switch brings the old state back, unless
 save-config is used.
 
-SNMP cannot be turned on or off: no command for it is known.`,
+SNMP cannot be turned on or off: no command for it is known. Neither can NSDP: the
+page for it was never captured. "set-service nsdp off" says where the web UI of a
+Plus model has it, from NETGEAR's manuals.`,
 		Args: cobra.ExactArgs(2),
 	}
 	wf := addWriteFlags(cmd)

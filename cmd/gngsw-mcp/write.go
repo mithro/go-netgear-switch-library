@@ -674,7 +674,7 @@ func registerSetService(s *mcp.Server, env EnvFunc) {
 			"unless the user has agreed to that. With it the session may end before the state is read back, which is " +
 			"an error saying that something is NOT KNOWN: do not repeat the call, use get_services over another backend. " +
 			"Turning a service on creates no certificate or host keys. Pass the returned 'warnings' on to the user. " +
-			"Nothing is saved: a restart of the switch brings the old state back, unless save_config is used. SNMP cannot be turned on or off.",
+			"Nothing is saved: a restart of the switch brings the old state back, unless save_config is used. SNMP cannot be turned on or off, and neither can NSDP: with service \"nsdp\" the error says where a person finds it in the web UI.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in setServiceIn) (*mcp.CallToolResult, any, error) {
 		var result model.SetServiceResult
 		return runWriteFor(ctx, env, in.selectorFields, in.Backend, name, noWarnings, func(ctx context.Context, sw *netgearswitch.Switch, backend *model.Backend) (err error) {

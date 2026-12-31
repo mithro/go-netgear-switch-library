@@ -166,6 +166,8 @@ gs110emx
   /iss/specific/Cf8021q.html
   /iss/specific/vlan_pvidsetting.html
 ? /function.js
+? /frame.js
+? /script.js
 gs305ep
   /dashboard.cgi
   /portStatistics.cgi
@@ -185,3 +187,5 @@ gs105pe
   /switch_info.cgi
   /8021qCf.cgi
   /portPVID.cgi
+  /function.js
+? /plus_utility.cgi

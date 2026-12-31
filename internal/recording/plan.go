@@ -239,7 +239,12 @@ func pagesFor(m *model.SwitchModel) ([]Page, error) {
 	// never seen comes after all that was, and guessed scripts come last.
 	switch m.Key {
 	case "gs110emx":
-		add(true, "/function.js")
+		// Its pages load all three. One may name the page with the setting for NSDP.
+		add(true, "/function.js", "/frame.js", "/script.js")
+	case "gs105pe":
+		// /plus_utility.cgi has the setting for NSDP in the firmware of the GS305E. See NSDP-1.
+		add(false, "/function.js")
+		add(true, "/plus_utility.cgi")
 	case "gsm7252ps":
 		add(false, scripts("/scripts/_xe_", "httpConfiguration", "httpsConfiguration", "sshConfiguration", "telnet",
 			"portsConfiguration", "portPvidConfiguration", "vlanConfiguration")...)

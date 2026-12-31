@@ -299,7 +299,8 @@ func WithNSDPInterface(s string) SwitchOption {
 
 // WithNSDPClient makes NSDP reads and writes use c instead of a client opened
 // for the host. For writes, c must also implement [nsdp.WriteClient]. The
-// caller keeps ownership.
+// caller keeps ownership. If the switch does not answer, the error says where its setting for
+// NSDP is only if c was made with [nsdp.WithSettingPlace].
 func WithNSDPClient(c nsdp.Client) SwitchOption {
 	return func(sw *Switch) { sw.nsdpClient = c }
 }

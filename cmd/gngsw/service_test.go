@@ -55,6 +55,7 @@ func TestSetServiceCommand(t *testing.T) {
 		{[]string{"ftp", "on"}, 2, `unknown service "ftp"`},
 		{[]string{"http", "up"}, 2, "invalid state"},
 		{[]string{"snmp", "off"}, 1, "none that turns SNMP on or off"},
+		{[]string{"nsdp", "on"}, 1, "whether NSDP is on can be neither read nor changed"},
 	} {
 		if code, _, errOut := run("", append(tc.args, "--yes")...); code != tc.code || !strings.Contains(errOut, tc.says) {
 			t.Errorf("%q: exit %d, %q", tc.args, code, errOut)

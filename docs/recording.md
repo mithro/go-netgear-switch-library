@@ -80,6 +80,8 @@ The names are the sections of [hardware-findings.md](hardware-findings.md).
 - **TRUNK-1:** the configuration of one port.
 - **LLDP-1:** neighbours over SNMP, with all columns, and one in detail.
 - **POE-1, POE-2:** the PoE tables and the port configuration.
+- **NSDP-1:** of a GS105PE the page with the setting for NSDP, at an address known from its
+  sisters; of a GS110EMX the scripts that may name that page. Both with `--backend http`.
 - **SAVE-1:** what the switch says about saving, read only.
 - **WEB-1, VLAN-1, VLAN-2, VLAN-3:** the pages for ports and VLANs, and some addresses that are
   known from other models only.
