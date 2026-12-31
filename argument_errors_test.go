@@ -143,9 +143,11 @@ var backendKinds = map[model.Backend]error{
 
 // noWrongArgument are the writes that wrongArguments leaves out.
 var noWrongArgument = map[string]string{
-	"save_config":             "has no argument",
-	"set_syslog_enabled":      "takes true or false",
-	"remove_syslog_collector": "looks for the host in the switch's list",
+	"save_config":                "has no argument",
+	"generate_https_certificate": "has no argument",
+	"delete_https_certificate":   "has no argument",
+	"set_syslog_enabled":         "takes true or false",
+	"remove_syslog_collector":    "looks for the host in the switch's list",
 }
 
 // textsSent has the texts of wrongArguments that are sent, or for which the switch is read

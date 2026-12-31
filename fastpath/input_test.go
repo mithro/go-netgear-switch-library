@@ -10,9 +10,6 @@ import (
 	"github.com/mithro/go-netgear-switch-library/model"
 )
 
-// TestCallerTextCannotCarryACommand gives every write that takes text from the
-// caller the characters a shell acts on. Each must be refused with nothing at
-// all sent.
 func TestShellDriverBlamesNoArgument(t *testing.T) {
 	// Part of a command can be a name that the switch gave.
 	for _, command := range []string{"show a\nreload", "show ?", "show (x)#"} {
@@ -23,6 +20,9 @@ func TestShellDriverBlamesNoArgument(t *testing.T) {
 	}
 }
 
+// TestCallerTextCannotCarryACommand gives every write that takes text from the
+// caller the characters a shell acts on. Each must be refused with nothing at
+// all sent.
 func TestCallerTextCannotCarryACommand(t *testing.T) {
 	ctx := context.Background()
 	anywhere := map[string]string{
