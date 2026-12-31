@@ -161,8 +161,7 @@ func cc3ServedBackends(modelKey string, ep virtual.Endpoints) map[model.Backend]
 // fidelity bug.
 //
 // The other entries are values that only Go's seed has: the address of the
-// m4300-16x and DHCP on the gsm7228ps (both from the command line of the real
-// switches), and the invented counters of the gs728tpp.
+// m4300-16x (from its command line), and the invented counters of the gs728tpp.
 //
 // Every triple listed here still gets a genuine, non-hardcoded differential
 // (see buildCC3Payload/goLibraryReadJSON and cc3_read_diff.py's
@@ -193,9 +192,6 @@ var referenceUnavailableInPythonFake = map[string]bool{
 	"m4300-16x/snmp/get_mgmt_ip":    true,
 	"gsm7228ps/telnet/get_users":    true,
 	"gsm7228ps/telnet/get_services": true,
-	"gsm7228ps/telnet/get_mgmt_ip":  true,
-	"gsm7228ps/snmp/get_mgmt_ip":    true,
-	"gsm7228ps/http/get_mgmt_ip":    true,
 	"gs728tpp/snmp/get_stats":       true,
 }
 
@@ -383,10 +379,10 @@ const wantCC3TripleCount = 193
 // Python's library reads the SAME thing from the Go fake as it does from its
 // own in-process Python reference fake for every one of them -- except the
 // four documented, self-verifying substitutions below, applied to exactly
-// twenty-one triples out of 193 (and the management addresses of
-// _KNOWN_MGMT_IP_DIVERGENCE):
+// eighteen triples out of 193 (and the management addresses of
+// _KNOWN_MGMT_IP_DIVERGENCE and modes of _KNOWN_MGMT_MODE_DIVERGENCE):
 //
-//   - referenceUnavailableInPythonFake (14 triples): the Python reference
+//   - referenceUnavailableInPythonFake (11 triples): the Python reference
 //     fake cannot serve get_users/get_services over telnet at all, or its seed
 //     lacks what Go's has (see that map's own doc comment) -- these run a READER-PARITY check
 //     (Go-lib(Go-fake) == Python-lib(Go-fake), both reading the SAME live

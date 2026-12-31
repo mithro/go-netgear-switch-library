@@ -225,6 +225,7 @@ var writeDifferences = known(
 
 	// Go refuses a write that it could not verify.
 	difference{"gsm72*/snmp/set_mgmt_ip/forced", outcomes(unsupported, unverified, unsupported, ok).onlyPython(), mgmtIPUnverifiable},
+	difference{"m4300-24x/snmp/set_mgmt_ip/forced", byFakeRead("get_mgmt_ip"), dhcpStays},
 	difference{"m4300-16x/snmp/set_mgmt_ip/forced", outcomes(unsupported, unverified, unsupported, ok).onlyPython(), mgmtIPUnverifiable},
 	difference{"m7300/snmp/set_mgmt_ip/forced", byLibrary(unsupported, ok).onlyPython(), mgmtIPUnverifiable},
 	difference{"xs748t/snmp/set_mgmt_ip/forced", byLibrary(unsupported, ok).onlyPython(), mgmtIPUnverifiable},
@@ -361,6 +362,7 @@ const (
 	checkedFirst       = "Go refuses the number before it sends anything"
 	checkedText        = "Go refuses the text before it sends anything"
 	halfWritten        = "Go refuses the text before it sends anything; Python fails after it changed the switch"
+	dhcpStays          = "Go's seed has DHCP, as recorded, and Python's has a static address. On both fakes a write over SNMP leaves that as it is; what a switch does is not known"
 	mgmtIPUnverifiable = "Go refuses what the switch's agent would not report back; Python writes, then may fail to verify"
 
 	checksFiles      = "Go checks a certificate and its key before it sends them"
