@@ -261,6 +261,9 @@ type ShellDriver struct {
 	// closed is set by Close, which may come while a command is running. What
 	// Read then returns is no sign of what the switch did.
 	closed atomic.Bool
+	// hidden is true from a command that shows or has secrets until the prompt after it was
+	// seen. Until then no error quotes the switch or a command, see hideScreen.
+	hidden bool
 }
 
 // NewShellDriver returns a ShellDriver over a transport that has already logged
@@ -277,7 +280,11 @@ func NewShellDriver(transport Transport, cfg ShellDriverConfig) *ShellDriver {
 	if cfg.Newline == "" {
 		cfg.Newline = cli.Newline(transport)
 	}
-	return &ShellDriver{transport: transport, cfg: cfg, limits: chosenLimits}
+	d := &ShellDriver{transport: transport, cfg: cfg, limits: chosenLimits}
+	if t, ok := transport.(interface{ hidden() bool }); ok {
+		d.hidden = t.hidden()
+	}
+	return d
 }
 
 // String does not show the enable password.
@@ -383,11 +390,15 @@ func (d *ShellDriver) Setup(ctx context.Context) error {
 		return fmt.Errorf("the login was cut short: %w", err)
 	}
 	if err != nil {
+		if d.hidden {
+			return fmt.Errorf("the command prompt after the login could not be told from other text: %w", withoutScreen(err))
+		}
 		if d.cfg.EnablePassword != "" {
 			all = strings.ReplaceAll(all, decodeLatin1([]byte(d.cfg.EnablePassword)), "***")
 		}
 		return fmt.Errorf("%w; the command prompt could not be told from other text; since the login the switch sent %s; if the login was right, %s", err, quoteEnd(all), howToReport(d.CarriedBy()))
 	}
+	d.hideScreen(false)
 	return nil
 }
 
@@ -457,7 +468,31 @@ func (d *ShellDriver) setup(ctx context.Context) (all string, from int, err erro
 // stands in the middle of the answer, the error wraps [ErrCliWrongAnswer] and the
 // session takes no more commands. The switch acts on a "?" at once, as a
 // request for help, and a line break would start a second command.
+//
+// While a command runs that shows or changes SNMP communities, or shows the switch's log,
+// and until the prompt after it was seen, no error quotes what the switch sent or the
+// command: the names of communities are secrets, and by the manuals the log has every
+// command. That goes for the errors of Close and of the login of the next console session too.
 func (d *ShellDriver) Run(ctx context.Context, command string) (string, error) {
+	if !d.hidden && !hasSecrets(command) {
+		return d.run(ctx, command)
+	}
+	d.hideScreen(true)
+	out, err := d.run(ctx, command)
+	if err != nil {
+		what := "the command"
+		if !hasSecrets(command) || strings.HasPrefix(command, "show ") {
+			what = fmt.Sprintf("%q", command)
+		}
+		err = hideNames(what, err)
+	}
+	if !d.waiting { // nothing was sent, or the prompt was seen
+		d.hideScreen(false)
+	}
+	return out, err
+}
+
+func (d *ShellDriver) run(ctx context.Context, command string) (string, error) {
 	if err := d.begin(ctx, command); err != nil {
 		return "", err
 	}
@@ -817,29 +852,56 @@ func runChange(ctx context.Context, sess Session, command string) (doubt string,
 // this wrong strands the shared session in a nested config prompt,
 // corrupting every subsequent read on that session -- including this same
 // write's own verify-after-write read-back.
+//
+// If every command was accepted and the connection fails on the way out, what follows gets
+// a new session, see renewSession: the change is made, and can be read back.
 func inMode(ctx context.Context, sess Session, enter, body []string, exitCmd string) error {
+	left, err := inModeOnce(ctx, sess, enter, body, exitCmd)
+	if err == nil && left != nil {
+		renewSession(sess, left)
+	}
+	return err
+}
+
+// inModeOnce is inMode without a new session. left is why the way out of the mode failed.
+func inModeOnce(ctx context.Context, sess Session, enter, body []string, exitCmd string) (left, err error) {
 	entered := 0
 	defer func() {
-		leaveMode(ctx, sess, exitCmd, entered)
+		left = leaveMode(ctx, sess, exitCmd, entered)
 	}()
 	for _, cmd := range enter {
 		if err := run(ctx, sess, cmd); err != nil {
-			return err
+			return nil, err
 		}
 		entered++
 	}
-	return runChanges(ctx, sess, body)
+	return nil, runChanges(ctx, sess, body)
+}
+
+// renewSession lets the current operation go on with a new session after cause ended the
+// last one, if sess can do that. A new session is in no mode, so call it only if every
+// command that changes something was answered, or if what follows only reads.
+func renewSession(sess Session, cause error) bool {
+	s, ok := sess.(interface{ Renew(cause error) })
+	if ok {
+		s.Renew(cause)
+	}
+	return ok
 }
 
 // leaveMode sends exitCmd once for each level, even if ctx has ended, or the next command
 // would run in that mode. It takes cancelChange at most, with the grace of the last one.
-// What comes of it is not reported, so as not to hide a real failure.
-func leaveMode(ctx context.Context, sess Session, exitCmd string, levels int) {
+// The error is that of a session that failed or is out of step meanwhile. It must not hide
+// a real failure.
+func leaveMode(ctx context.Context, sess Session, exitCmd string, levels int) error {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), chosenLimits.cancelChange-chosenLimits.cancelShow)
 	defer cancel()
 	for range levels {
-		_, _ = sess.Run(ctx, exitCmd)
+		if _, err := sess.Run(ctx, exitCmd); errors.Is(err, ErrCliTransport) || errors.Is(err, ErrCliWrongAnswer) {
+			return err
+		}
 	}
+	return nil
 }
 
 // String hides the password from fmt, which does not call it for a value in an

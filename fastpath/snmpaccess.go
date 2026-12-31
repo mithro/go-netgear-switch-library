@@ -157,7 +157,12 @@ func parseSNMPCommunities(text string) ([]model.SNMPCommunity, error) {
 // command, or the end of a console session, can still get the rest of an answer.
 const notQuoted = "text that is not shown, since it can contain the name of an SNMP community"
 
-func mayNameCommunity(text string) bool { return strings.Contains(strings.ToLower(text), "community") }
+// bareCommunityRowRE matches a row of the table whose head is not there.
+var bareCommunityRowRE = regexp.MustCompile(`\d+(?:\.\d+){3} +\d+(?:\.\d+){3} +(?:Read|$)`)
+
+func mayNameCommunity(text string) bool {
+	return strings.Contains(strings.ToLower(text), "community") || bareCommunityRowRE.MatchString(text)
+}
 
 // maskedName reports whether the switch seems to show stars instead of the name.
 func maskedName(c model.SNMPCommunity) bool { return strings.Trim(c.Name.Reveal(), "*") == "" }
@@ -306,7 +311,7 @@ func (w *Writer) configure(ctx context.Context, commands [][2]string) (sent bool
 	if err := send(w.spec.ConfigureCmd, w.spec.ConfigureCmd); err != nil {
 		return false, err
 	}
-	defer leaveMode(ctx, w.session, w.spec.ExitCmd, 1)
+	defer func() { _ = leaveMode(ctx, w.session, w.spec.ExitCmd, 1) }() // see readBack
 	for _, c := range commands {
 		err := send(c[0], c[1])
 		if err != nil && notSent(err) {
@@ -337,18 +342,11 @@ func communityCmd(name model.SNMPCommunityName, no bool, words string) [2]string
 // cause is what stopped the change, or nil. After one, or if the session was lost on the
 // way out of configuration mode, a new session may serve: what follows only reads.
 func (w *Writer) readBack(ctx context.Context, c *communityChange, cause error) ([]model.SNMPCommunity, error) {
-	renew := func(cause error) bool {
-		s, ok := w.session.(interface{ Renew(cause error) })
-		if ok {
-			s.Renew(cause)
-		}
-		return ok
-	}
 	if cause != nil {
-		renew(cause)
+		renewSession(w.session, cause)
 	}
 	_, err := w.session.Run(ctx, w.spec.HostsCmd)
-	if err != nil && cause == nil && renew(err) {
+	if err != nil && cause == nil && renewSession(w.session, err) {
 		_, err = w.session.Run(ctx, w.spec.HostsCmd)
 	}
 	if err != nil {

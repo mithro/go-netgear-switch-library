@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -254,13 +255,16 @@ func TestFacadeGuardsItsCommunitiesOnTheCommandLine(t *testing.T) {
 
 // cutter passes on a connection until the client has sent word, and then ends it. It
 // takes others afterwards if again is true. The answer to word still comes if answered is.
-func cutter(t *testing.T, to, word string, again, answered bool) (port int) {
+// typed returns all that clients have sent, once the switch has it.
+func cutter(t *testing.T, to, word string, again, answered bool) (port int, typed func() string) {
 	t.Helper()
 	l, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = l.Close() })
+	var mu sync.Mutex
+	var all strings.Builder
 	go func() {
 		for cut := false; ; {
 			client, err := l.Accept()
@@ -290,6 +294,9 @@ func cutter(t *testing.T, to, word string, again, answered bool) (port int) {
 			for {
 				n, err := client.Read(chunk)
 				sent = append(sent, chunk[:n]...)
+				mu.Lock()
+				all.Write(chunk[:n])
+				mu.Unlock()
 				last := !cut && strings.Contains(string(sent), word+"\r")
 				deaf.Store(last && !answered)
 				if _, writeErr := server.Write(chunk[:n]); err != nil || writeErr != nil {
@@ -305,7 +312,11 @@ func cutter(t *testing.T, to, word string, again, answered bool) (port int) {
 			_ = server.Close()
 		}
 	}()
-	return l.Addr().(*net.TCPAddr).Port
+	return l.Addr().(*net.TCPAddr).Port, func() string {
+		mu.Lock()
+		defer mu.Unlock()
+		return all.String()
+	}
 }
 
 // The connection ends with a command that has the name in it. No error shows it, and a new
@@ -328,7 +339,7 @@ func TestFacadeLosesTheCommandLineInAChange(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			vsw, _ := cliAccess(t, "m4300-24x", netgearswitch.BackendTelnet)
-			port := cutter(t, fmt.Sprintf("%s:%d", vsw.Host, vsw.TelnetPort), tc.word, tc.again, tc.heard)
+			port, _ := cutter(t, fmt.Sprintf("%s:%d", vsw.Host, vsw.TelnetPort), tc.word, tc.again, tc.heard)
 			sw, err := netgearswitch.New(mustModel(t, "m4300-24x"), "127.0.0.1", netgearswitch.WithCLIPassword(cliAccessPassword),
 				netgearswitch.WithBackend(netgearswitch.BackendTelnet), netgearswitch.WithTelnetPort(port))
 			if err != nil {

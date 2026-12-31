@@ -96,6 +96,7 @@ type communitySwitch struct {
 	fail    func(command string) (carriedOut bool, out string, err error)
 	config  bool
 	renewed int
+	log     string // "show logging buffered"
 }
 
 func (s *communitySwitch) CarriedBy() model.Backend { return s.carrier }
@@ -123,6 +124,8 @@ func (s *communitySwitch) do(command string) string {
 	case "exit":
 		s.config = false
 		return ""
+	case "show logging buffered":
+		return s.log
 	case "show hosts":
 		return "Host name... x"
 	case "show snmpcommunity":

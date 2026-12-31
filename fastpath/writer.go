@@ -1302,7 +1302,8 @@ func (w *Writer) SetMgmtIP(ctx context.Context, address, netmask, gateway string
 		return err
 	}
 	if len(configCmds) > 0 {
-		if err := inMode(ctx, w.session, []string{w.spec.ConfigureCmd}, configCmds, w.spec.ExitCmd); err != nil {
+		// Not inMode: a new session could reach another device at the old address.
+		if _, err := inModeOnce(ctx, w.session, []string{w.spec.ConfigureCmd}, configCmds, w.spec.ExitCmd); err != nil {
 			return err
 		}
 	}

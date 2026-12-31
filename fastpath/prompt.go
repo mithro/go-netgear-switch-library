@@ -421,6 +421,9 @@ func (d *ShellDriver) CheckQuiet() error {
 	n, _, err := d.readWithin(context.Background(), chunk, quietTime)
 	if n > 0 {
 		d.waiting = true
+		if d.hidden {
+			return fmt.Errorf("%w: nothing was asked, but the switch sent %s", ErrCliWrongAnswer, notQuoted)
+		}
 		return fmt.Errorf("%w: nothing was asked, but the switch sent %s", ErrCliWrongAnswer, quoteStart(decodeLatin1(chunk[:n])))
 	}
 	if err != nil {
@@ -450,10 +453,18 @@ func (d *ShellDriver) Resync(ctx context.Context) (late string, err error) {
 		return late, fmt.Errorf("%w: read failed: %w", ErrCliTransport, err)
 	}
 	d.waiting = false
+	hidden := d.hidden
 	if _, err := d.Run(ctx, d.cfg.PagingOffCmd); err != nil {
 		return late, err
 	}
-	return late, d.CheckQuiet()
+	if hidden { // more of the answer can still come
+		d.hideScreen(true)
+	}
+	if err := d.CheckQuiet(); err != nil {
+		return late, err
+	}
+	d.hideScreen(false)
+	return late, nil
 }
 
 // errUnclear is returned by readOn if it waited long enough after a text that is unclear.
