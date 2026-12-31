@@ -96,14 +96,17 @@ func WithRetries(n int) ClientOption {
 }
 
 // NewGoSNMPClient returns a client for host, given as a name or address with an
-// optional port ("192.0.2.10:1161"). The port defaults to 161, also when the
-// given port is not a valid number. Nothing is sent, so a wrong host or
-// community shows up only in the first call. If host contains "@", every call
-// returns an error wrapping [model.ErrConfig].
+// optional port ("192.0.2.10:1161", "[2001:db8::1]:1161"). The port defaults to 161.
+// Nothing is sent, so a wrong host or community shows up only in the first call. If host
+// contains "@" or its port is not a number from 1 to 65535, every call returns an error
+// wrapping [model.ErrConfig].
 func NewGoSNMPClient(host, community string, opts ...ClientOption) *GoSNMPClient {
-	h, port := splitHostPort(host)
+	h, port, err := splitHostPort(host)
+	if bad := model.CheckHost(host); bad != nil {
+		err = bad
+	}
 	c := &GoSNMPClient{
-		hostErr:   model.CheckHost(host),
+		hostErr:   err,
 		host:      h,
 		port:      port,
 		community: community,
@@ -116,19 +119,21 @@ func NewGoSNMPClient(host, community string, opts ...ClientOption) *GoSNMPClient
 	return c
 }
 
-// splitHostPort splits "host:port" into (host, port); a bare host (no
-// colon, or a colon net.SplitHostPort can't parse) yields (host,
-// defaultPort).
-func splitHostPort(host string) (string, uint16) {
-	h, p, err := net.SplitHostPort(host)
-	if err != nil {
-		return host, defaultPort
+// splitHostPort splits "host:port". An IPv6 address needs brackets if there is a port, and
+// can have them if there is none.
+func splitHostPort(host string) (string, uint16, error) {
+	name, port, err := net.SplitHostPort(host)
+	if err != nil { // no port
+		if strings.HasPrefix(host, "[") && strings.HasSuffix(host, "]") {
+			host = host[1 : len(host)-1]
+		}
+		return host, defaultPort, nil
 	}
-	n, err := strconv.ParseUint(p, 10, 16)
-	if err != nil {
-		return h, defaultPort
+	n, err := strconv.ParseUint(port, 10, 16)
+	if err != nil || n == 0 {
+		return name, 0, fmt.Errorf("host %q: %q is not a port from 1 to 65535: %w", host, port, model.ErrConfig)
 	}
-	return h, uint16(n) //nolint:gosec // bounds-checked by ParseUint(..., 16)
+	return name, uint16(n), nil
 }
 
 // target renders host:port for error messages.
