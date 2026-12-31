@@ -59,7 +59,7 @@ Not compared:
 - Python's asynchronous API: the tests drive the synchronous one;
 - `save_config`, `set_poe_config` and the writes of SNMP communities, until Python has
   them (its #35 has the first over SNMP only, not over the command line), `set_service`, which Python leaves out on purpose, and `generate_ssh_host_key`,
-  `delete_ssh_host_key`, `upload_ssh_host_key_scp`, `generate_https_certificate` and `delete_https_certificate` (all in `pendingWrites`), and the serial console, see "Reboots
+  `delete_ssh_host_key`, `upload_ssh_host_key_scp`, `generate_https_certificate` and `delete_https_certificate`, and the five changes of IPv6 (all in `pendingWrites`), and the serial console, see "Reboots
   and the serial console";
 - `get_snmp_access` and `get_ipv6_config`, until Python has them, and `get_ssh_host_key_status` and
   `get_https_certificate_status`, which only Go has
@@ -1402,8 +1402,9 @@ the same, Python would need:
 ## The IPv6 management address (January 2027)
 
 Go has `get_ipv6_config`; Python has a wish (its issue #28) and a plan (its #29), whose names Go
-uses, `ip6` on the command line included. Neither library can set anything. When Python gets it,
-the two should agree on:
+uses, `ip6` on the command line included. Go also sets it, on the GSM7252PS and GS728TPP, with
+`set_ipv6_address`, `delete_ipv6_address` and `set_ipv6_gateway` from the plan, and `set_ipv6_enabled`
+and `delete_ipv6_gateway`, which the plan does not have (all in `pendingWrites`). When Python gets it, the two should agree on:
 
 - a list of gateways, since a GSM7252PS shows two. The plan has one;
 - `origin`: null where the switch does not say it. The plan has the words `static` and
@@ -1411,4 +1412,11 @@ the two should agree on:
   configured. `origin_text` has the switch's own word;
 - null for DHCPv6 and autoconfiguration where they are not shown;
 - multicast groups left out, which the plan lists;
-- no field in `snapshot`. The plan has one.
+- no field in `snapshot`. The plan has one;
+- `force` only for what the call's own connection needs. The plan asks for it always. Where
+  the connection is not known, Go warns;
+- a change that is there already: Go sends nothing and says so;
+- no `eui64`, which the plan offers: the switch then makes an address that the library cannot
+  compare with what was asked;
+- the M4300s, which the plan includes: Go refuses them, since `ipv6 management` deletes the interface
+  that was there (IPV6-1 in `docs/hardware-findings.md`).

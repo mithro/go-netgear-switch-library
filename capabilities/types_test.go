@@ -15,11 +15,11 @@ func TestOperationTableShape(t *testing.T) {
 	if len(ReadOperations) != 20 {
 		t.Errorf("len(ReadOperations) = %d, want 20", len(ReadOperations))
 	}
-	if len(WriteOperations) != 29 {
-		t.Errorf("len(WriteOperations) = %d, want 29", len(WriteOperations))
+	if len(WriteOperations) != 34 {
+		t.Errorf("len(WriteOperations) = %d, want 34", len(WriteOperations))
 	}
-	if len(Operations) != 49 {
-		t.Errorf("len(Operations) = %d, want 49", len(Operations))
+	if len(Operations) != 54 {
+		t.Errorf("len(Operations) = %d, want 54", len(Operations))
 	}
 	for _, op := range ReadOperations {
 		if op.Kind != OperationKindRead {
@@ -45,6 +45,7 @@ func TestOperationNamesExactAndOrdered(t *testing.T) {
 		"set_pvid", "set_vlan_membership", "create_vlan", "delete_vlan",
 		"set_mgmt_ip", "set_hostname", "save_config", "set_service",
 		"add_snmp_community", "change_snmp_community", "remove_snmp_community",
+		"set_ipv6_enabled", "set_ipv6_address", "delete_ipv6_address", "set_ipv6_gateway", "delete_ipv6_gateway",
 		"generate_ssh_host_key", "delete_ssh_host_key", "upload_ssh_host_key_scp", "generate_https_certificate", "delete_https_certificate", "set_syslog_enabled",
 		"add_syslog_collector", "remove_syslog_collector",
 		"upload_certificate", "upload_certificate_scp",

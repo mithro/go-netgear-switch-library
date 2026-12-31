@@ -36,6 +36,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/netip"
 	"strings"
 	"sync"
 
@@ -610,6 +611,13 @@ func (l *lazyCLISession) resolve(ctx context.Context) (fastpath.Session, error) 
 	}
 	l.session, l.sent = s, true
 	return s, nil
+}
+
+// ConnectedTo is [fastpath.ConnectedTo] for the session, if there is one.
+func (l *lazyCLISession) ConnectedTo() (local, remote netip.Addr) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return fastpath.ConnectedTo(l.session)
 }
 
 // checkQuiet is [fastpath.ShellDriver.CheckQuiet], for a session that has it.

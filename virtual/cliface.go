@@ -588,6 +588,9 @@ func (f *CliFace) configCommand(c string) (string, bool) {
 		f.state.Mgmt.Mode = "static"
 		return cliAccepted, true
 	}
+	if m := cliNetworkIPv6RE.FindStringSubmatch(c); m != nil {
+		return f.networkIPv6(m[1] != "", m[2], m[3]), true
+	}
 	if f.mode() == cliModeVlanDB {
 		return f.vlanDBCommand(c)
 	}

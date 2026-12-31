@@ -30,8 +30,8 @@
 //   - [PresentedCertificate] and [PresentedHostKey]: what its servers present
 //
 // Some changes say what they did: [SetServiceResult], [SNMPCommunityResult],
-// [SSHHostKeyResult], [HTTPSCertificateResult] and [SaveConfigResult]. [PoEConfig] and
-// [SNMPCommunitySettings] are what to set.
+// [SSHHostKeyResult], [HTTPSCertificateResult], [IPv6ChangeResult] and [SaveConfigResult].
+// [PoEConfig] and [SNMPCommunitySettings] are what to set.
 //
 // # Nil means unknown
 //

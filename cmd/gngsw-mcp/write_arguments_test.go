@@ -109,6 +109,23 @@ func TestWriteTools_ArgumentsReachTheSwitch(t *testing.T) {
 				"address": "192.0.2.10", "netmask": "255.255.255.128", "gateway": "192.0.2.1", "force": true,
 			}, "192.0.2.10 255.255.255.128 192.0.2.1"},
 		}},
+		{"ipv6", func(st *virtual.State) string {
+			out := fmt.Sprintf("on %t gateway %q", st.MgmtIPv6.Enabled, st.MgmtIPv6.Gateway)
+			for _, a := range st.MgmtIPv6.Addresses {
+				if a.Configured {
+					out += fmt.Sprintf(" %s/%d", a.Address, a.PrefixLen)
+				}
+			}
+			return out
+		}, []step{
+			{"set_ipv6_enabled", map[string]any{"enabled": false, "backend": "ssh"}, `on false gateway ""`},
+			{"set_ipv6_enabled", map[string]any{"enabled": true, "backend": "ssh"}, `on true gateway ""`},
+			{"set_ipv6_address", map[string]any{"address": "2001:DB8::2", "prefix_len": 48, "backend": "ssh"}, `on true gateway "" 2001:db8::2/48`},
+			{"set_ipv6_address", map[string]any{"address": "2001:db8::3", "prefix_len": 64, "backend": "ssh"}, `on true gateway "" 2001:db8::2/48 2001:db8::3/64`},
+			{"delete_ipv6_address", map[string]any{"address": "2001:db8::2", "prefix_len": 48, "backend": "ssh"}, `on true gateway "" 2001:db8::3/64`},
+			{"set_ipv6_gateway", map[string]any{"gateway": "fe80::1", "backend": "ssh"}, `on true gateway "fe80::1" 2001:db8::3/64`},
+			{"delete_ipv6_gateway", map[string]any{"backend": "ssh"}, `on true gateway "" 2001:db8::3/64`},
+		}},
 		{"set_hostname", func(st *virtual.State) string { return st.Hostname }, []step{
 			{"set_hostname", map[string]any{"name": "rack-7"}, "rack-7"},
 		}},

@@ -161,6 +161,7 @@ func (s *State) copyConfig(from *State) {
 	s.SwitchportGeneralTagged = cloneIntIntBoolMap(from.SwitchportGeneralTagged)
 
 	s.Hostname, s.Mgmt, s.Syslog = from.Hostname, from.Mgmt, cloneSyslogSim(from.Syslog)
+	s.MgmtIPv6 = cloneMgmtIPv6(from.MgmtIPv6)
 	services := cloneServicesMap(from.Services)
 	for name, service := range services { // see runningConfig
 		now := s.Services[name]

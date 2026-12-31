@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -122,5 +123,45 @@ func TestIP6(t *testing.T) {
 	code, out, _ := runCLI([]string{"ip6", "--json"}, "", at)
 	if err := json.Unmarshal([]byte(out), &got); err != nil || code != 0 || got.Enabled == nil || *got.Enabled || !strings.Contains(out, `"addresses": []`) {
 		t.Errorf("ip6 --json: exit %d, %q, %v", code, out, err)
+	}
+}
+
+func TestIP6Changes(t *testing.T) {
+	vsw := startVirtualSwitch(t, "gsm7252ps")
+	at := func(resolve.Params) (*netgearswitch.Switch, error) { return cliBackedSwitch(t, vsw, "gsm7252ps"), nil }
+	state := func() string {
+		vsw.State.LockState()
+		defer vsw.State.UnlockState()
+		out := fmt.Sprintf("%t %s", vsw.State.MgmtIPv6.Enabled, vsw.State.MgmtIPv6.Gateway)
+		for _, a := range vsw.State.MgmtIPv6.Addresses {
+			if a.Configured {
+				out += fmt.Sprintf(" %s/%d", a.Address, a.PrefixLen)
+			}
+		}
+		return out
+	}
+	for _, tc := range []struct{ line, want, says string }{
+		{"ip6 add 2001:DB8::2/64", "true  2001:db8::2/64", "address:    2001:db8::2/64"},
+		{"ip6 add 2001:db8::2/64", "true  2001:db8::2/64", "nothing was sent"},
+		{"ip6 gateway fe80::1", "true fe80::1 2001:db8::2/64", "not saved"},
+		{"ip6 del-gateway", "true  2001:db8::2/64", "warning: which address of the switch"},
+		{"ip6 del 2001:db8::2/64", "true ", "ok: remove the IPv6 address 2001:db8::2/64\n"},
+		{"ip6 set off", "false ", "ipv6:       off"},
+		{"ip6 set on", "true ", "ipv6:       on"},
+	} {
+		if code, out, errOut := runCLI(append(strings.Fields(tc.line), "-y"), "", at); code != 0 || !strings.Contains(out, tc.says) || state() != tc.want {
+			t.Errorf("%s: exit %d, %q, %q, the switch has %q", tc.line, code, out, errOut, state())
+		}
+	}
+	if code, out, _ := runCLI(strings.Fields("ip6 set off"), "n\n", at); code == 0 || state() != "true " {
+		t.Errorf("not agreed to: exit %d, %q, %q", code, out, state())
+	}
+	var got netgearswitch.IPv6ChangeResult
+	code, out, _ := runCLI(strings.Fields("ip6 add 2001:db8::3/64 -y --json"), "", at)
+	if err := json.Unmarshal([]byte(out), &got); err != nil || code != 0 || !got.Changed || len(got.Warnings) == 0 {
+		t.Errorf("--json: exit %d, %q, %v", code, out, err)
+	}
+	if code, _, errOut := runCLI(strings.Fields("--host 192.0.2.1 --model gs728tpp ip6 --community public"), "", nil); code == 0 || !strings.Contains(errOut, "(http)") {
+		t.Errorf("without --backend: exit %d, %q", code, errOut)
 	}
 }

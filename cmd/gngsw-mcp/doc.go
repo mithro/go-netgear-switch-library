@@ -95,10 +95,10 @@
 // Available only if NGSW_MCP_ALLOW_WRITES is 1, true, yes or on:
 //
 //	add_syslog_collector, change_snmp_community, clear_poe_fault, create_vlan, cycle_poe,
-//	delete_https_certificate, delete_ssh_host_key, delete_vlan, generate_https_certificate,
-//	generate_ssh_host_key, remove_snmp_community,
+//	delete_https_certificate, delete_ipv6_address, delete_ipv6_gateway, delete_ssh_host_key,
+//	delete_vlan, generate_https_certificate, generate_ssh_host_key, remove_snmp_community,
 //	remove_syslog_collector, save_config, set_flow_control, set_hostname,
-//	set_mgmt_ip, set_poe, set_poe_config, set_port_description, set_port_enabled,
+//	set_ipv6_address, set_ipv6_enabled, set_ipv6_gateway, set_mgmt_ip, set_poe, set_poe_config, set_port_description, set_port_enabled,
 //	set_port_speed, set_pvid, set_service, set_syslog_enabled, set_vlan_membership,
 //	upload_certificate, upload_certificate_scp, upload_ssh_host_key_scp
 //
@@ -133,6 +133,12 @@
 // command are two steps, so two calls at once that turn off each other's service can lock
 // everybody out. Its commands come from NETGEAR's manuals and nobody has recorded them on
 // a switch.
+//
+// set_ipv6_enabled, set_ipv6_address, delete_ipv6_address, set_ipv6_gateway and
+// delete_ipv6_gateway need force for what the server's own connection needs. On a
+// console, or through a tunnel, that is not known, and a warning says so. They work with
+// "backend" ssh, telnet or console on the GSM7252PS, and, but for the first, http on the
+// GS728TPP.
 //
 // get_snmp_access gives the length of a community's name but never the name, which is a
 // secret, and no tool adds a community, since the name would be in the call. Use

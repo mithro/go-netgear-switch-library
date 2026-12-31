@@ -141,7 +141,7 @@ func TestSavesAtOnce(t *testing.T) {
 		}
 		sw.State.Hostname = "changed"
 		sw.State.reboot()()
-		want := m.Key == "gs105pe" || m.Key == "gs110emx" || m.Key == "gs305ep"
+		want := m.Key == "gs105pe" || m.Key == "gs110emx" || m.Key == "gs305ep" || m.Key == "gs728tpp"
 		if kept := sw.State.Hostname == "changed"; kept != want {
 			t.Errorf("%s: an unsaved change is kept: %v", m.Key, kept)
 		}

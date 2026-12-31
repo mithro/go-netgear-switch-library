@@ -20,13 +20,14 @@ import (
 
 // goodArguments has every write once with arguments that a switch may take. Port 1 is
 // protected in the tests.
+func second(_ any, err error) error { return err }
+
 func goodArguments(certPEM, keyPEM, hostKeyPEM string) []wrongArgument {
 	type (
 		C = context.Context
 		S = netgearswitch.Switch
 		W = netgearswitch.Write
 	)
-	second := func(_ any, err error) error { return err }
 	name, position := netgearswitch.NewSNMPCommunityName("example"), 1
 	ref := netgearswitch.SNMPCommunityRef{Position: &position}
 	settings := netgearswitch.SNMPCommunitySettings{Access: netgearswitch.SNMPReadOnly, AllowFrom: "192.0.2.7"}
@@ -73,6 +74,13 @@ func goodArguments(certPEM, keyPEM, hostKeyPEM string) []wrongArgument {
 	add("add_snmp_community", "good", func(c C, s *S, w W) error { return second(s.AddSNMPCommunity(c, name, settings, w)) })
 	add("change_snmp_community", "good", func(c C, s *S, w W) error { return second(s.ChangeSNMPCommunity(c, ref, settings, w)) })
 	add("remove_snmp_community", "good", func(c C, s *S, w W) error { return second(s.RemoveSNMPCommunity(c, ref, w)) })
+	for _, on := range []bool{true, false} {
+		add("set_ipv6_enabled", fmt.Sprintf("good %v", on), func(c C, s *S, w W) error { return second(s.SetIPv6Enabled(c, on, w)) })
+	}
+	add("set_ipv6_address", "good", func(c C, s *S, w W) error { return second(s.SetIPv6Address(c, "2001:db8::7", 64, w)) })
+	add("delete_ipv6_address", "good", func(c C, s *S, w W) error { return second(s.DeleteIPv6Address(c, "2001:db8::7", 64, w)) })
+	add("set_ipv6_gateway", "good", func(c C, s *S, w W) error { return second(s.SetIPv6Gateway(c, "fe80::1", w)) })
+	add("delete_ipv6_gateway", "good", func(c C, s *S, w W) error { return second(s.DeleteIPv6Gateway(c, w)) })
 	add("upload_certificate", "good", func(c C, s *S, w W) error { return s.UploadCertificate(c, certPEM, keyPEM, w.Force) })
 	add("upload_certificate_scp", "good", func(c C, s *S, w W) error {
 		return s.UploadCertificateSCP(c, netgearswitch.SCPCertificate{Source: "user@host", Password: "x", RemoteDir: "/x"}, w.Force)

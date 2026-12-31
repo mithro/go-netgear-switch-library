@@ -23,7 +23,6 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/mithro/go-netgear-switch-library/capabilities"
 	"github.com/mithro/go-netgear-switch-library/fastpath"
 	"github.com/mithro/go-netgear-switch-library/model"
 	"github.com/mithro/go-netgear-switch-library/snmp"
@@ -38,7 +37,7 @@ type Write struct {
 	// [Switch.SetVlanMembership]), one that changes the speed or flow control of a member
 	// of a LAG (see [Switch.SetPortSpeed]), one that could cut the power of a device (see
 	// [Switch.SetPoEConfig]), one that could cut off access to the switch (see
-	// [Switch.SetService] and [Switch.RemoveSNMPCommunity]) or replace its host key or
+	// [Switch.SetService], [Switch.RemoveSNMPCommunity] and [Switch.SetIPv6Address]) or replace its host key or
 	// certificate (see [Switch.GenerateSSHHostKey], [Switch.UploadSSHHostKeySCP] and
 	// [Switch.GenerateHTTPSCertificate]),
 	// or one of the few that always need it: [Switch.SetMgmtIP],
@@ -743,13 +742,7 @@ func (s *Switch) SaveConfig(ctx context.Context, o Write, opts ...SaveConfigOpti
 		refusal = noSNMP
 	}
 	if refusal != nil {
-		var others []string // that can save
-		for _, b := range s.model.Backends {
-			if b != chosen && capabilities.RequireSupported(s.model, b, "save_config") == nil {
-				others = append(others, string(b))
-			}
-		}
-		err = s.cannotServeBut(chosen, requested, refusal, others)
+		err = s.cannotServeBut(chosen, requested, refusal, s.servedBy("save_config", chosen))
 	}
 	return result, err
 }

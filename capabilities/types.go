@@ -163,6 +163,13 @@ var WriteOperations = []Operation{
 		Backends: append([]model.Backend{model.BackendSNMP}, cliBackends...)},
 	{Name: "remove_snmp_community", Kind: OperationKindWrite, Summary: "Remove an SNMP community",
 		Backends: append([]model.Backend{model.BackendSNMP}, cliBackends...)},
+	// The five changes of the IPv6 side of the management interface: support_ipv6.go says
+	// what each gap is.
+	{Name: "set_ipv6_enabled", Kind: OperationKindWrite, Summary: "Turn IPv6 on the management interface on or off"},
+	{Name: "set_ipv6_address", Kind: OperationKindWrite, Summary: "Add an IPv6 address to the management interface"},
+	{Name: "delete_ipv6_address", Kind: OperationKindWrite, Summary: "Remove an IPv6 address from the management interface"},
+	{Name: "set_ipv6_gateway", Kind: OperationKindWrite, Summary: "Set the management interface's IPv6 gateway"},
+	{Name: "delete_ipv6_gateway", Kind: OperationKindWrite, Summary: "Remove the management interface's IPv6 gateway"},
 	// generate_ssh_host_key, delete_ssh_host_key, upload_ssh_host_key_scp: from NETGEAR's manuals, like
 	// set_service. Not over SSH, because it must be off. Python has none of them.
 	{Name: "generate_ssh_host_key", Kind: OperationKindWrite, Summary: "Generate an SSH host key",

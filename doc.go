@@ -186,7 +186,7 @@
 //   - [Switch.GenerateHTTPSCertificate] if there is a certificate or that is not known, if
 //     HTTPS is on, if one is pinned, and on a stack, as for the host key.
 //   - [Switch.DeleteHTTPSCertificate] always, since the certificate cannot be brought back.
-//   - The three calls below, if they could end the access to the switch.
+//   - The calls below, if they could end the access to the switch.
 //
 // [Switch.SetService] needs Force to turn off the service it uses itself, or the last one
 // that lets anybody in, as far as the switch says. With [WithHTTPS] it also does to turn
@@ -201,6 +201,10 @@
 // [SNMPCommunitySettings].RefuseMore is set, a change that gives more access needs Force
 // too, and the error wraps [ErrMoreAccess]. Positions in the list can move, so
 // [SNMPCommunityRef] can also say what the community must be.
+//
+// [Switch.SetIPv6Enabled], [Switch.DeleteIPv6Address], [Switch.SetIPv6Gateway] and
+// [Switch.DeleteIPv6Gateway] need Force, with the same error, to take away what their own
+// connection to the switch needs. If that is not known, a warning in the result says so.
 //
 // Writes change the running configuration. On a FASTPATH switch an unsaved change is lost
 // when the switch restarts. On the S3300 that holds only until the next login to its web

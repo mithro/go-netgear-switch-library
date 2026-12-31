@@ -146,7 +146,8 @@
 //     ends the making of one too); that the status of the
 //     last save over SNMP stays; and what the console shows.
 //   - Assumed too, and to be changed with SaveConfigSim.SavesAtOnce: that a gs105pe,
-//     gs110emx and gs305ep keep every change, and that all others lose it. The manual of
+//     gs110emx, gs305ep and gs728tpp keep every change, and that all others lose it. Only the
+//     gs728tpp was seen to write its startup configuration at once, by its page for IPv6. The manual of
 //     the S3300 (gsm7228ps) says that it saves changes by itself.
 //
 // No restart of a switch was ever recorded, so a test against it shows that the library

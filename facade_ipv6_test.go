@@ -2,7 +2,9 @@ package netgearswitch_test
 
 import (
 	"errors"
+	"net"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -32,6 +34,111 @@ func TestFacadeIPv6Refusals(t *testing.T) {
 			}
 			if _, err := sw.GetIPv6Config(t.Context(), netgearswitch.WithReadBackend(backend)); !errors.Is(err, netgearswitch.ErrUnsupportedCapability) || !strings.Contains(err.Error(), want) {
 				t.Errorf("%s over %s: %v, want a refusal with %q", m.Key, backend, err, want)
+			}
+		}
+	}
+}
+
+// So is a refused change, with what would have to be recorded. If no backend was named, the
+// error of what another backend serves names that one.
+func TestFacadeIPv6ChangeRefusals(t *testing.T) {
+	type change struct {
+		name string
+		call func(*netgearswitch.Switch, netgearswitch.Write) error
+	}
+	changes := []change{
+		{"set_ipv6_enabled", func(sw *netgearswitch.Switch, w netgearswitch.Write) error {
+			return second(sw.SetIPv6Enabled(t.Context(), true, w))
+		}},
+		{"set_ipv6_address", func(sw *netgearswitch.Switch, w netgearswitch.Write) error {
+			return second(sw.SetIPv6Address(t.Context(), "2001:db8::7", 64, w))
+		}},
+		{"delete_ipv6_address", func(sw *netgearswitch.Switch, w netgearswitch.Write) error {
+			return second(sw.DeleteIPv6Address(t.Context(), "2001:db8::7", 64, w))
+		}},
+		{"set_ipv6_gateway", func(sw *netgearswitch.Switch, w netgearswitch.Write) error {
+			return second(sw.SetIPv6Gateway(t.Context(), "fe80::1", w))
+		}},
+		{"delete_ipv6_gateway", func(sw *netgearswitch.Switch, w netgearswitch.Write) error {
+			return second(sw.DeleteIPv6Gateway(t.Context(), w))
+		}},
+	}
+	served := map[string]string{"gsm7252ps": "ssh telnet", "gs728tpp": "http"}
+	for _, m := range model.Models() {
+		for _, backend := range m.Backends {
+			for _, c := range changes {
+				if slices.Contains(strings.Fields(served[m.Key]), string(backend)) && (m.Key != "gs728tpp" || c.name != "set_ipv6_enabled") {
+					continue
+				}
+				sw, err := netgearswitch.New(mustModel(t, m.Key), "192.0.2.1") // without a password
+				if err != nil {
+					t.Fatal(err)
+				}
+				err = c.call(sw, netgearswitch.Write{Force: true, Backend: &backend})
+				want := ""
+				switch {
+				case strings.HasPrefix(m.Key, "m4300"):
+					want = "deletes the one that was there"
+				case m.Key == "gsm7228ps", m.Key == "gs728tpp" && c.name == "set_ipv6_enabled":
+					want = "To add this, record"
+				}
+				if !errors.Is(err, netgearswitch.ErrUnsupportedCapability) || !strings.Contains(err.Error(), want) {
+					t.Errorf("%s of %s over %s: %v, want %q", c.name, m.Key, backend, err, want)
+				}
+			}
+		}
+	}
+	read := change{"get_ipv6_config", func(sw *netgearswitch.Switch, _ netgearswitch.Write) error {
+		return second(sw.GetIPv6Config(t.Context()))
+	}}
+	for key, want := range map[string]string{"gsm7252ps": "(ssh, telnet)", "gs728tpp": "(http)"} {
+		for _, c := range append(changes[1:], read) {
+			sw, err := netgearswitch.New(mustModel(t, key), "192.0.2.1")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := c.call(sw, netgearswitch.Write{}); !errors.Is(err, netgearswitch.ErrUnsupportedCapability) || !strings.Contains(err.Error(), want) {
+				t.Errorf("%s of %s over the default: %v, want %q", c.name, key, err, want)
+			}
+		}
+	}
+}
+
+// Over a tunnel, or to a fake switch on this computer, nobody can say what the
+// connection needs, so a warning says that.
+func TestFacadeIPv6ChangeWarns(t *testing.T) {
+	for key, backends := range map[string][]netgearswitch.Backend{"gsm7252ps": {netgearswitch.BackendSSH, netgearswitch.BackendTelnet}, "gs728tpp": {netgearswitch.BackendHTTP}} {
+		for _, backend := range backends {
+			vsw := startVirtualSwitch(t, key)
+			m := mustModel(t, key)
+			var sw *netgearswitch.Switch
+			var err error
+			if backend == netgearswitch.BackendHTTP {
+				sw, err = netgearswitch.New(m, net.JoinHostPort(vsw.Host, strconv.Itoa(vsw.HTTPPort)), netgearswitch.WithHTTPPassword("password"))
+			} else {
+				sw, err = netgearswitch.New(m, vsw.Host, netgearswitch.WithSSHPort(vsw.SSHPort), netgearswitch.WithTelnetPort(vsw.TelnetPort),
+					netgearswitch.WithCLIUsername("admin"), netgearswitch.WithCLIPassword("password"))
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			w := netgearswitch.Write{Backend: &backend}
+			for _, call := range []func() (netgearswitch.IPv6ChangeResult, error){
+				func() (netgearswitch.IPv6ChangeResult, error) {
+					return sw.SetIPv6Address(t.Context(), "2001:db8::7", 64, w)
+				},
+				func() (netgearswitch.IPv6ChangeResult, error) {
+					return sw.DeleteIPv6Address(t.Context(), "2001:db8::7", 64, w)
+				},
+			} {
+				r, err := call()
+				text := strings.Join(r.Warnings, " ")
+				if err != nil || !r.Changed || !strings.Contains(text, "this connection goes to 127.0.0.1") && len(r.After.Addresses) < len(r.Before.Addresses) || !strings.Contains(text, "restart") {
+					t.Errorf("%s over %s: %+v, %v", key, backend, r, err)
+				}
+			}
+			if err := sw.Close(); err != nil {
+				t.Error(err)
 			}
 		}
 	}

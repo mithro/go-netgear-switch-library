@@ -335,7 +335,9 @@ func TestNoPinWarningIfTheBackendRefuses(t *testing.T) {
 				"services": "", "events": "", "nsdp-device": "", "ip": "", "ip6": "", "hostname": "", "syslog": "", "poe": "", "set-poe-config": "2 --priority high",
 				"port": "2 up", "describe": "2 x", "speed": "2 auto", "flow-control": "2 on", "set-service": "ssh on", "save-config": "",
 				"cycle-poe": "2", "clear-poe-fault": "2", "pvid": "2 1", "vlan set": "1 2 tagged", "vlan create": "77 x", "vlan delete": "77 --force",
-				"ip set": "192.0.2.9 255.255.255.0 192.0.2.1 --force", "hostname set": "x", "syslog set": "on", "syslog add": "192.0.2.3", "syslog remove": "192.0.2.3",
+				"ip set": "192.0.2.9 255.255.255.0 192.0.2.1 --force", "hostname set": "x",
+				"ip6 set": "on", "ip6 add": "2001:db8::7/64", "ip6 del": "2001:db8::7/64", "ip6 gateway": "fe80::1", "ip6 del-gateway": "",
+				"syslog set": "on", "syslog add": "192.0.2.3", "syslog remove": "192.0.2.3",
 				"snmp-access": "", "snmp-community change": "1 --access read-only", "snmp-community remove": "1",
 			} {
 				can, err := capabilities.ForKey(model, netgearswitch.Backend(backend), operations["gngsw "+command])

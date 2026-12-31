@@ -144,6 +144,14 @@
 //	generate-ssh-host-key rsa|dsa         make the switch generate an SSH host key
 //	hostname set NAME                     set the host name
 //	ip set ADDRESS NETMASK GATEWAY        set the management address
+//	ip6 add ADDRESS/LENGTH                add an IPv6 address to the management
+//	                                      interface; this and the next three on the
+//	                                      GSM7252PS and GS728TPP only
+//	ip6 del ADDRESS/LENGTH                remove an IPv6 address
+//	ip6 del-gateway                       remove the IPv6 gateway
+//	ip6 gateway ADDRESS                   set the IPv6 gateway
+//	ip6 set on|off                        IPv6 on the management interface;
+//	                                      GSM7252PS only
 //	poe PORT on|off|cycle|clear-fault     control PoE
 //	port PORT up|down                     enable or disable a port
 //	pvid PORT VLAN                        set a port's default VLAN
@@ -199,7 +207,7 @@
 //	--force     allow a write that disturbs a protected port, "pvid" and
 //	            "vlan set" on a trunk port, "set-service" and
 //	            "snmp-community" where they could lock you out (see
-//	            below), "generate-ssh-host-key" on a stack,
+//	            below), "ip6" for what gngsw's own connection needs, "generate-ssh-host-key" on a stack,
 //	            "upload-ssh-host-key-scp" over a key that is there or with
 //	            SSH on, and the few that always need it, such as "ip set"
 //	-y, --yes   do not ask; warnings are printed all the same, but for that of

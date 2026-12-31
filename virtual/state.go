@@ -387,7 +387,8 @@ type MgmtSim struct {
 	Mode string
 }
 
-// MgmtIPv6Sim is the IPv6 side of the management interface. Nothing in the fake writes it.
+// MgmtIPv6Sim is the IPv6 side of the management interface. The command line of the
+// gsm7252ps and the web UI of the gs728tpp change it.
 type MgmtIPv6Sim struct {
 	// Enabled is whether IPv6 is on.
 	Enabled bool
@@ -396,7 +397,9 @@ type MgmtIPv6Sim struct {
 	Interface string
 	// Addresses are the addresses, as the switch writes them.
 	Addresses []IPv6AddressSim
-	// Gateways are the default routers, as the switch writes them.
+	// Gateway is the default router that was configured, or "".
+	Gateway string
+	// Gateways are the default routers that the switch learnt, as it writes them.
 	Gateways []string
 	// DHCP is whether DHCPv6 is on. The GS728TPP does not show it.
 	DHCP bool
@@ -413,6 +416,9 @@ type IPv6AddressSim struct {
 	// Origin is the word in brackets on an M4300, such as "DHCP", and the number on the
 	// GS728TPP. The other models do not show it.
 	Origin string
+	// Configured is true for an address that was configured on the fake. Only that can be
+	// removed. No switch shows it.
+	Configured bool
 }
 
 // UserSim is one login account. It is shown by the user pages and by `show

@@ -11,11 +11,15 @@ import (
 // gs728tpp, whose page was captured on a switch with firmware 6.0.1.30. DHCP is nil:
 // the page has nothing on it.
 func (r *Reader) GetIPv6Config(ctx context.Context) (model.IPv6Config, error) {
-	path, err := requirePath(r.model.Key, r.spec.IPv6Path, "IPv6 configuration")
+	return getIPv6Config(ctx, r.session, r.model, r.spec)
+}
+
+func getIPv6Config(ctx context.Context, session Session, m *model.SwitchModel, spec *HTTPModelSpec) (model.IPv6Config, error) {
+	path, err := requirePath(m.Key, spec.IPv6Path, "IPv6 configuration")
 	if err != nil {
 		return model.IPv6Config{}, err
 	}
-	page, err := r.session.GetPage(ctx, path)
+	page, err := session.GetPage(ctx, path)
 	if err != nil {
 		return model.IPv6Config{}, err
 	}
