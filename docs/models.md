@@ -27,7 +27,7 @@ as part of its work.
   uplink: `WithProtectedPorts`, or `protected_ports` in the inventory.
 - Over SSH and telnet on the M4300s and S3300, the PVID or VLAN membership of a trunk, because
   it can take the port out of its other VLANs. Not every trunk is recognised. SNMP, the default,
-  leaves the port's other tagged VLANs alone, and so never refuses a trunk.
+  leaves the port's other tagged VLANs alone, so a trunk needs no `Force` there.
 - Always: the management address, uploading a certificate, deleting an SSH host key, and
   deleting a VLAN over NSDP. Each can cut you off, or cannot be undone.
 - Turning off the service that the call itself uses, or the last one that lets anybody in, and
@@ -85,7 +85,9 @@ the MCP tools.
 
 - **Not saved until you save it, and not with this library.** `save_config` does not have this
   model. Use the switch's own command line or web UI, or a restart undoes your change.
-- **Over SNMP**, a port has one untagged VLAN: making it untagged in another replaces the first.
+- **Over SNMP**, a port has one untagged VLAN: making it untagged in another replaces the first,
+  and taking it out of its only one makes it untagged in VLAN 1. If it is tagged in VLAN 1,
+  that is refused, with `Force` too.
   The library puts it in access mode if it has no tagged VLAN then, and in trunk mode otherwise.
 - **Over SSH and telnet**, a change of PVID or VLAN membership puts the port in general mode.
   That could cut off what is behind a trunk, so a trunk needs `Force`, see
