@@ -8,14 +8,15 @@ import (
 // Service names one of a switch's management services.
 type Service string
 
-// The services. [ServiceSNMP] can be neither read nor switched; it is here so
-// that asking for it gives the reason.
+// The services. [ServiceSNMP] and [ServiceNSDP] can be neither read nor switched; they are
+// here so that asking for them gives the reason.
 const (
 	ServiceHTTP   Service = "http"
 	ServiceHTTPS  Service = "https"
 	ServiceTelnet Service = "telnet"
 	ServiceSSH    Service = "ssh"
 	ServiceSNMP   Service = "snmp"
+	ServiceNSDP   Service = "nsdp"
 )
 
 // SwitchableServices lists the services that can be turned on and off, in the
@@ -23,7 +24,7 @@ const (
 var SwitchableServices = []Service{ServiceHTTP, ServiceHTTPS, ServiceTelnet, ServiceSSH}
 
 // CheckSwitchable returns nil if s can be turned on and off on some model. For
-// [ServiceSNMP] the error wraps [ErrUnsupportedCapability], and for any other name
+// [ServiceSNMP] and [ServiceNSDP] the error wraps [ErrUnsupportedCapability], and for any other name
 // [ErrConfig].
 func (s Service) CheckSwitchable() error {
 	var names []string
@@ -37,6 +38,10 @@ func (s Service) CheckSwitchable() error {
 		return fmt.Errorf("the SNMP commands in NETGEAR's manuals for the M4300 (12.0.15) and GSM7252PS (10.0) "+
 			"have none that turns SNMP on or off, only settings for who may use it: see add_snmp_community, change_snmp_community and remove_snmp_community: %w",
 			ErrUnsupportedCapability)
+	}
+	if s == ServiceNSDP {
+		return fmt.Errorf("whether NSDP is on can be neither read nor changed on any model: "+
+			"no page or command for it was ever captured: %w", ErrUnsupportedCapability)
 	}
 	return fmt.Errorf("unknown service %q: it must be one of %s: %w", string(s), strings.Join(names, ", "), ErrConfig)
 }

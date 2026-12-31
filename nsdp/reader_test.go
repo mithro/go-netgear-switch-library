@@ -506,6 +506,8 @@ func TestReader_GetUsersGetServicesRefuseByExactMessage(t *testing.T) {
 	_, err = reader.GetServices(ctx)
 	if err == nil || !strings.Contains(err.Error(), nsdp.NoServicesMsg) {
 		t.Errorf("GetServices() error = %v, want it to contain %q", err, nsdp.NoServicesMsg)
+	} else if !strings.Contains(err.Error(), "whether NSDP is on can be neither read nor changed") {
+		t.Errorf("GetServices() error = %v, want it to say why NSDP is not among them", err)
 	}
 	_, err = reader.GetSyslog(ctx)
 	if err == nil || !strings.Contains(err.Error(), nsdp.NoSyslogMsg) {

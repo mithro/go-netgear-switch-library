@@ -404,7 +404,7 @@ func (r *Reader) GetUsers(_ context.Context) ([]model.SwitchUser, error) {
 // [model.ErrUnsupportedCapability]: NSDP does not report the management
 // services.
 func (r *Reader) GetServices(_ context.Context) ([]model.ServiceStatus, error) {
-	return nil, fmt.Errorf("model %q: %s: %w", r.model.Key, NoServicesMsg, model.ErrUnsupportedCapability)
+	return nil, fmt.Errorf("model %q: %s: %w", r.model.Key, NoServicesMsg+"; "+SettingRefusal(r.model), model.ErrUnsupportedCapability)
 }
 
 // GetSSHHostKeyStatus always returns an error wrapping

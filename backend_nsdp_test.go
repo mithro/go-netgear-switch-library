@@ -11,7 +11,10 @@ package netgearswitch
 import (
 	"context"
 	"errors"
+	"net"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/mithro/go-netgear-switch-library/model"
 	"github.com/mithro/go-netgear-switch-library/nsdp"
@@ -391,5 +394,31 @@ func TestNSDPDevice_ContextCanceledPropagates(t *testing.T) {
 	_, err = sw.NSDPDevice(ctx)
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("NSDPDevice() error = %v, want wrapping context.Canceled", err)
+	}
+}
+
+// A switch that does not answer over NSDP at all may have it turned off, so the error says
+// where the setting is, for reads and writes.
+func TestNSDPSilenceNamesTheSetting(t *testing.T) {
+	silent, err := net.ListenPacket("udp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = silent.Close() }()
+	m, err := model.GetModel("gs105pe")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sw, err := New(m, "127.0.0.1", WithNSDPPassword("test"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = sw.Close() }()
+	sw.nsdpOptions = []nsdp.Option{nsdp.WithClientPort(0), nsdp.WithServerPort(silent.LocalAddr().(*net.UDPAddr).Port), nsdp.WithTimeout(50 * time.Millisecond)}
+	_, readErr := sw.GetPorts(t.Context())
+	for name, err := range map[string]error{"read": readErr, "write": sw.SetPVID(t.Context(), 1, 1, Write{})} {
+		if !errors.Is(err, model.ErrNSDP) || !strings.Contains(err.Error(), "turned off on the switch: look in its web UI under System > Management > Switch Management Mode") {
+			t.Errorf("%s: %v", name, err)
+		}
 	}
 }

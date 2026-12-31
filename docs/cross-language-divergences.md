@@ -1412,3 +1412,10 @@ the two should agree on:
 - null for DHCPv6 and autoconfiguration where they are not shown;
 - multicast groups left out, which the plan lists;
 - no field in `snapshot`. The plan has one.
+
+## Whether NSDP is on (January 2027)
+
+Neither library can read or change it; Python's
+[issue #25](https://github.com/mithro/python-netgear-switch-library/issues/25) asks for it. Go has the service name
+`nsdp`, whose error says where the web UI has the setting. So does Go's error when a switch that has not
+answered before stays silent over NSDP; Python's says only that the request timed out. See NSDP-1 in `docs/hardware-findings.md`.

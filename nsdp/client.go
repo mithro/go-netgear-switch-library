@@ -22,6 +22,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/mithro/go-netgear-switch-library/model"
@@ -218,7 +219,9 @@ type UDPClient struct {
 	authScheme     string
 	resolvedScheme string
 
-	portWait time.Duration // the constant, but for tests
+	answered     atomic.Bool   // whether the switch has answered this client
+	settingPlace string        // see [WithSettingPlace]
+	portWait     time.Duration // the constant, but for tests
 }
 
 // Option configures a [UDPClient] in [NewUDPClient].
@@ -248,6 +251,11 @@ func WithInterface(iface string) Option { return func(c *UDPClient) { c.Interfac
 // WithClientMAC sets the 6-byte sender address put in each request. It takes
 // precedence over the address of the interface.
 func WithClientMAC(mac []byte) Option { return func(c *UDPClient) { c.ClientMAC = mac } }
+
+// WithSettingPlace sets where in the switch's web UI its setting for NSDP is, for the error
+// when nothing at all comes back and the switch has not answered this client before; see
+// [SettingPlace].
+func WithSettingPlace(place string) Option { return func(c *UDPClient) { c.settingPlace = place } }
 
 // WithAuthScheme sets how the password is sent: "v1", "v2" or "auto". The
 // default is "auto", which asks the switch before the first write and remembers
@@ -406,8 +414,11 @@ func (c *UDPClient) ask(ctx context.Context, p *port, req Packet, address netip.
 			var netErr net.Error
 			if errors.As(err, &netErr) && netErr.Timeout() {
 				hint := ""
-				if m.ignored == 0 {
+				if m.ignored == 0 && !c.answered.Load() { // else NSDP is on, and it can be reached
 					hint = ". NSDP usually works only from the switch's own network, not through a router or VPN"
+					if c.settingPlace != "" {
+						hint += ". It may also be turned off on the switch: look in its web UI under " + c.settingPlace
+					}
 				}
 				if ended != nil {
 					err = ended
@@ -417,6 +428,7 @@ func (c *UDPClient) ask(ctx context.Context, p *port, req Packet, address netip.
 			return nil, err
 		}
 		if reply, ok := m.match(buf[:n], sender.Addr().Unmap()); ok {
+			c.answered.Store(true)
 			return reply, nil
 		}
 	}

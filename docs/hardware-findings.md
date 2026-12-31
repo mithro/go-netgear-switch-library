@@ -28,12 +28,16 @@ Only what the sections below do not ask for already, and where to find the rest.
   and the scripts that make their forms (SERVICES-1).
 - GS110EMX, with `--backend http`: `/function.js` (PORT-2), and its port page with a link of
   2.5 or 5 Gbit/s (PORT-1).
+- GS105PE, with `--backend http`: `/plus_utility.cgi`, the page with the setting for NSDP, at a
+  guessed address (NSDP-1). GS110EMX: `/frame.js` and `/script.js`, which may name that page.
 
 **It does not make these yet:**
 
 - M4300s: the page Switching > Ports > Port Description, and Security > Access > SSH > Host Keys
   Management (KEYS-1).
 - S3300: the page Security > Access > HTTPS > Certificate Management.
+- GS110EMX: the page System > Management > Discovery and Management; GS305EP: the page SETTINGS >
+  SWITCH DISCOVERY (NSDP-1). Their addresses are not known.
 - SNMP walks of the vendor's tables for SSH and HTTPS, `1.3.6.1.4.1.4526.10.11.1` and
   `.11.2`, and `.10.1.2.18`; on the S3300 below `4526.11`. The MIB has them; searches on an S3300 and
   an M4300-24X found no sign of them.
@@ -52,6 +56,7 @@ Only what the sections below do not ask for already, and where to find the rest.
 | changing SNMP communities | enabled, with a caveat | SNMP-1 |
 | the PoE configuration; on the GS728TPP one port with medium and one with high | enabled, with a caveat | POE-2 |
 | the management address on the GS110EMX's web page | enabled, with a caveat | MGMT-1 |
+| whether NSDP is on, and turning it on and off | refused | NSDP-1 |
 
 The fourth to seventh can lock everybody out, so they need a spare switch with a serial console.
 
@@ -1890,3 +1895,55 @@ an unknown word in brackets or an unknown origin is shown as it is, since the ad
    for their `origin` and `type`.
 4. By hand, an M4300 with an address of its own and one from autoconfiguration: `show ip management`.
 5. By hand, a switch with IPv6 or DHCPv6 off: `show network` or `show ip management`.
+
+## NSDP-1 (open): whether NSDP is on, and turning it on and off
+
+`set_service` with `nsdp` is refused on every model, and `get_services` does not show NSDP. The Plus switches
+have a setting for it in the web UI, but no page with it was ever captured. The refusal says where the setting
+is, and so does the error when a switch does not answer over NSDP at all. Everything here was read on
+2027-01-01; nothing of it was tried on a switch.
+
+| Model | The setting | From | Its page |
+|---|---|---|---|
+| GS110EMX | System > Management > Discovery and Management, NSDP: Disable or Enable, on by default | manuals 202-11810-01 (2017) and -05 (2021) | address and form not known |
+| the same, from firmware 1.0.1.4 | NSDP Discovery, on by default, and NSDP Management, off by default | [release note](https://kb.netgear.com/000061329/GS110EMX-Firmware-Version-1-0-1-4) | the same |
+| GS105PE | System > Management > Switch Management Mode: "Web browser only" or "Web browser and Plus Utility". The first is the default from 1.6.0.6 on | [release note](https://kb.netgear.com/000061257/GS105PE-Firmware-Version-1-6-0-6) | known from two sisters, below |
+| GS305EP | SETTINGS > SWITCH DISCOVERY, a button for NSDP, on by default | manual 202-12193-02 (January 2021) | address and form not known |
+| M4300-24X, M4300-16X | the manual of the command line does not mention NSDP | 202-11997-09 | none known |
+| GSM7252PS | the same | 202-11054-02 | none known |
+| S3300, GS728TPP | the manuals only list "Smart Control Center: Enabled" as a default, and no setting | 202-11377-01, 202-11137-01 | none known |
+| the models from data sheets | not looked up | | |
+
+This library speaks NSDP only with the first three models, and has no captures of NSDP from the others.
+
+- **The GS105PE's page, third-party:** the firmware of its sister GS305E has a page `plus_utility.cgi`, "Switch
+  Management Mode", with a form that sends `plusUtility`, `1` for "Web browser only" and `0` for "Web browser and
+  Plus Utility", and `hash` (dump in [olerem/bootrom-collection](https://github.com/olerem/bootrom-collection),
+  commit `87567814`, `realtek_rtl8367n/netger_gs305e/flash_rom.txt`). The project
+  [b1tninja/gs105ev2](https://github.com/b1tninja/gs105ev2) (commit `d034bee7`) read the same in the firmware
+  of a GS105Ev2, and has a program that sends it, but reports no run of it. That a GS105PE has the page at
+  this address is ASSUMED, and what it answers to the form is not known.
+- **What the setting does to NSDP is not known.** The help text in the GS305E's firmware says of "Web browser only"
+  that the switch can no longer be managed with the Plus Utility, but that this program still finds it. That
+  this means NSDP is our reading: the text does not name it. The GS105Ev2 project got no answer at
+  all from a switch with firmware 1.6.0.6, and supposes that this setting is why; it did not read the setting.
+  So "off" may mean that only writes fail, or that nothing answers.
+- **Newer firmware may have no NSDP.** A GS105Ev2 has none from 1.6.0.15 on
+  ([release note](https://kb.netgear.com/000070626/GS105Ev2-Firmware-Version-1-6-0-24)). According to the
+  GS105Ev2 project its page is then `switch_discovery.cgi`, for UPnP; NETGEAR does not say that. A GS105PE seems
+  to keep NSDP: its firmware 1.6.0.17 still answered in a simulator, as the Python project found, and NETGEAR's notes
+  for it say nothing of an end. For the GS305EP they say that
+  the old Switch Discovery Tool, which used NSDP, no longer works from 1.0.1.4 on, and that UPnP is new
+  ([release note](https://kb.netgear.com/000066309/GS305EP-Firmware-Version-1-0-1-4)).
+- **Two GS110EMX did not answer** over NSDP on 2026-10-14, beside one that did with the same firmware
+  ([issue #21](https://github.com/mithro/python-netgear-switch-library/issues/21) of the Python library). On 2026-12-30 all
+  three answered reads (`nsdp/testdata/gs110emx_reply_headers.json`). Why they did not before, and whether this setting had
+  to do with it, is not known.
+- **To record,** reading only: on a GS105PE `gngsw --backend http record DIR`. On a GS110EMX and a GS305EP, log
+  in with a browser, open the page and save its source and address; on a GS110EMX note
+  also whether it answers over NSDP at that time.
+- **To settle,** on a spare switch, with the web UI open: turn the setting off by hand, save the source of the page
+  again and what the browser sent, and see what NSDP then does: `gngsw --backend nsdp ports`, and `gngsw --backend nsdp
+  hostname set` with the name that it has. Then turn it on again.
+- **When this is built,** turning NSDP off has to be refused without force over NSDP itself, and the web UI is the
+  only way to turn it on again.
