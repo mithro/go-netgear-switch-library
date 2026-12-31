@@ -653,11 +653,13 @@ func registerSaveConfig(s *mcp.Server, env EnvFunc) {
 			"status 3, 2, 3); with backend ssh or telnet on these and the M4300s, which NEED the backend named " +
 			"(S3300: telnet only, and that it knows the command, write memory, is assumed). No one restarted a switch to see the saved configuration (write_verified stays " +
 			"false). Returns what was observed: 'confirmed' (and 'ok') is true only when the SNMP status " +
-			"changed around the request and ended complete, or when the switch's log has a new line about it. " +
+			"changed around the request and ended complete, or, over ssh or telnet, when the switch said that it saved " +
+			"and no more, or said nothing at all, AND its log has a new line about it. " +
 			"'outcome' is 'confirmed' or 'not_confirmed'; a failure has 'error' and no 'outcome'. 'not_confirmed' is NOT a " +
-			"failure: the save may have run, and nothing showed that it did. Over ssh or telnet it is the normal end on " +
-			"the M4300s and the GSM7252PS: 'said' has the switch's answer, 'unconfirmed' says why, and saving again shows " +
-			"nothing more, so do not repeat it. If an 'error' says NOT KNOWN, do not save again either: ask the user.",
+			"failure: the save may have run, and nothing showed that it did; 'unconfirmed' says why. Over ssh or telnet it is the normal end on " +
+			"the M4300s and the GSM7252PS: 'said' has the switch's answer, and saving again shows " +
+			"nothing more, so do not repeat it. Nor on the S3300 over telnet: it was seen to log only the saves of web " +
+			"logins, so saving again may show nothing more. If an 'error' says NOT KNOWN, do not save again either: ask the user.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in saveConfigIn) (*mcp.CallToolResult, any, error) {
 		ctx, end, err := beginWrite(ctx, name)
 		if err != nil {
@@ -762,7 +764,10 @@ func registerUploadCertificateSCP(s *mcp.Server, env EnvFunc) {
 			"running certificate (toggles the secure web server, which is on afterwards even if it was off) and saves " +
 			"the whole running configuration. Needs force=true. Afterwards it compares the certificate that the " +
 			"switch presents with cert_pem, or without that only with the one before: 'error' also when it is not " +
-			"the new one or could not be read. Pass any 'warnings' on to the user. " +
+			"the new one or could not be read. If 'error' says that the certificate was copied and that whether the " +
+			"configuration was saved is NOT KNOWN, or that it was not saved, do not upload it again: 'error' also says " +
+			"whether the new certificate is in use. Show the user the switch's answer; they can save with write memory " +
+			"on the switch's own command line. Pass any 'warnings' on to the user. " +
 			"Takes NO 'backend' parameter: this IS the CLI/SCP mechanism, the sibling of the web UI's upload_certificate.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in uploadCertificateSCPIn) (*mcp.CallToolResult, any, error) {
 		return runCertificateUpload(ctx, env, in.selectorFields, "upload_certificate_scp", func(sw *netgearswitch.Switch) ([]string, error) {

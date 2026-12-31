@@ -246,12 +246,14 @@ manufactures fields no reader consumes.
   read as quoted by a search engine, since the pages refused to load): "Config file
   'startup-config' created successfully", then "Configuration Not Saved!", and the
   changes were gone after a restart. So the first line alone shows nothing.
-- **ASSUMED:** "Configuration Saved!" after a save that worked. Only a line that begins with
-  that counts. Any other answer gives an error that says NOT KNOWN, whatever the log says;
+- **ASSUMED:** "Configuration Saved!" after a save that worked. Only a line with that and
+  nothing else counts, but dots may come before it. If the switch says more afterwards, the
+  save is not confirmed, and the certificate deployment says NOT KNOWN. Any other answer gives an error that says NOT KNOWN, whatever the log says;
   so does the certificate deployment.
 - **ASSUMED:** the words of the question. The library answers "y" once, and only if the
   question is whether to save, such as "Are you sure you want to save? (y/n)", which the fake
-  switches of this project and the Python one ask. It leaves any other open and quotes it.
+  switches of this project and the Python one ask. It leaves any other open and quotes it,
+  and also one with a word such as "erase", "overwrite" or "reboot" in it or before it.
 - **What confirms a save:** only a new "Configuration propagation successful for config
   type 0" in `show logging buffered`. It was seen on an S3300, for the saves of web logins
   (WEB-2). Whether `write memory` logs it, and whether other models do, is not known, so

@@ -153,6 +153,20 @@ func TestFacadeSaveConfigFailuresOverTheCommandLine(t *testing.T) {
 	}
 }
 
+// The fake says more after "Configuration Saved!", and its log has the line all the same.
+func TestFacadeSaveConfigWithMoreAfterSaved(t *testing.T) {
+	telnet := netgearswitch.BackendTelnet
+	for _, key := range []string{"gsm7252ps", "gsm7228ps", "m4300-24x", "m4300-16x"} {
+		_, sw := saveByCLI(t, key, func(c *virtual.SaveConfigSim) {
+			c.Answer, c.Logs = "Configuration Saved!\n\nFlash write failed on unit 2", true
+		})
+		got, err := sw.SaveConfig(t.Context(), netgearswitch.Write{Backend: &telnet})
+		if err != nil || got.Confirmed || !strings.Contains(got.Unconfirmed, "Flash write failed on unit 2") {
+			t.Errorf("%s: %+v, %v", key, got, err)
+		}
+	}
+}
+
 // A question about something else gets no answer, and the next call uses a new session.
 func TestFacadeSaveConfigLeavesAnotherQuestionOpen(t *testing.T) {
 	telnet := netgearswitch.BackendTelnet

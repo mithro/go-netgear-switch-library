@@ -251,6 +251,7 @@ type ShellDriver struct {
 	// waiting is true from sending a command until its prompt is seen. If
 	// that never happens, later output could belong to the old command.
 	waiting bool
+	last    string // the last command that begin let through
 	shell   shell
 	earlier []string      // the commands that Run has sent
 	asked   time.Time     // when something was last sent
@@ -317,7 +318,7 @@ func (d *ShellDriver) begin(ctx context.Context, command string) error {
 	if d.waiting {
 		return fmt.Errorf("%w: an earlier command on this session never finished; open a new session", ErrNotSent)
 	}
-	d.waiting = true
+	d.waiting, d.last = true, command
 	return nil
 }
 
@@ -624,9 +625,10 @@ func (d *ShellDriver) RunSCPCopy(ctx context.Context, command, scpPassword strin
 //
 // It answers one question with "y", and only if it asks whether to save, also in those 20
 // seconds: a question left open would take the next command for its answer. No question of
-// a real switch was captured, so which ones count is ASSUMED. At any other, and at a second
-// one, it stops and leaves it open. The error then wraps [ErrCliWrongAnswer], and the
-// session takes no more commands. With prestuff the "y" goes along with the command, so it
+// a real switch was captured, so which ones count is ASSUMED. One does not if a word such as
+// "erase", "overwrite" or "reboot" is in it or in the text before it. At any other, and at
+// a second one, it stops and leaves it open. The error then wraps [ErrCliWrongAnswer], and
+// the session takes no more commands. With prestuff the "y" goes along with the command, so it
 // answers whatever is asked first.
 //
 // If the switch only prints a known error message or says that the configuration was not
@@ -665,13 +667,19 @@ func (d *ShellDriver) RunWriteMemory(ctx context.Context, command string, prestu
 			if !asked {
 				break
 			}
-			switch {
-			case answeredAt > 0:
+			if answeredAt > 0 {
 				return false, leftOpen(question, "after the first question was answered, and this library left that without an answer")
-			case !saveConfirmRE.MatchString(question) && prestuff:
-				return false, leftOpen(question, "which this library does not know, and may have taken the \"y\" sent with the command for the answer")
-			case !saveConfirmRE.MatchString(question):
-				return false, leftOpen(question, "which this library does not know and left without an answer")
+			}
+			why := ""
+			if word := saveDangerRE.FindString(text[after : after+end]); word != "" {
+				why = fmt.Sprintf("with the word %q in or before it, which may be about more than a save", word)
+			} else if !saveConfirmRE.MatchString(question) {
+				why = "which this library does not know"
+			}
+			if why != "" && prestuff {
+				return false, leftOpen(question, why+", and may have taken the \"y\" sent with the command for the answer")
+			} else if why != "" {
+				return false, leftOpen(question, why+", and left without an answer")
 			}
 			if answeredAt = after + end; !prestuff {
 				answeredAt = len(text)

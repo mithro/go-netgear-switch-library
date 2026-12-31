@@ -37,6 +37,7 @@ func TestSaveConfigTool(t *testing.T) {
 	want := map[string]any{
 		"ok": false, "op": "save_config", "model": "gsm7252ps", "status_before": "SAVING_COMPLETE",
 		"statuses_after": []any{"SAVING_COMPLETE"}, "in_process_seen": false, "confirmed": false, "write_verified": false, "outcome": "not_confirmed",
+		"unconfirmed": "the status read complete before the request and at every poll after it, as on an idle switch",
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("unconfirmed save = %v, want %v", got, want)
@@ -53,6 +54,28 @@ func TestSaveConfigTool(t *testing.T) {
 		if got["unsupported"] != true || got["op"] != "save_config" || got["detail"] == nil {
 			t.Errorf("%s = %v, want unsupported", name, got)
 		}
+	}
+}
+
+func TestSaveDescriptions(t *testing.T) {
+	tools, err := newTestSession(t, BuildServer(writeEnabledEnv(nil))).ListTools(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string][]string{
+		"save_config":            {"said nothing at all, AND its log has a new line", "Nor on the S3300 over telnet"},
+		"upload_certificate_scp": {"do not upload it again", "whether the new certificate is in use"},
+	}
+	for _, tool := range tools.Tools {
+		for _, text := range want[tool.Name] {
+			if !strings.Contains(tool.Description, text) {
+				t.Errorf("%s does not say %q: %s", tool.Name, text, tool.Description)
+			}
+		}
+		delete(want, tool.Name)
+	}
+	if len(want) != 0 {
+		t.Errorf("not listed: %v", want)
 	}
 }
 

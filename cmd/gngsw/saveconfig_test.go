@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -71,7 +72,7 @@ func TestSaveConfigCommandUnconfirmed(t *testing.T) {
 	if err := json.Unmarshal([]byte(out), &got); err != nil {
 		t.Fatalf("%v: %q", err, out)
 	}
-	if code != 3 || got["confirmed"] != false || got["status_before"] != "SAVING_COMPLETE" || len(got) != 6 {
+	if code != 3 || got["confirmed"] != false || got["status_before"] != "SAVING_COMPLETE" || len(got) != 7 || !strings.Contains(fmt.Sprint(got["unconfirmed"]), "read complete before the request") {
 		t.Errorf("exit %d, %v; want exit 3 and not confirmed", code, got)
 	}
 	code, out, _ = run("", "--yes")
@@ -103,6 +104,13 @@ func TestSaveConfigCommandErrors(t *testing.T) {
 func TestSaveConfigCommandHelpExplainsExitCodes(t *testing.T) {
 	code, out, _ := runCLI([]string{"save-config", "--help"}, "", nil)
 	if code != 0 || !strings.Contains(out, "Exit codes:") || !strings.Contains(out, "\n  3  with a report on stdout: not confirmed") {
+		t.Errorf("exit %d, help:\n%s", code, out)
+	}
+}
+
+func TestUploadCertificateSCPHelpSaysWhatAnOpenSaveMeans(t *testing.T) {
+	code, out, _ := runCLI([]string{"upload-certificate-scp", "--help"}, "", nil)
+	if code != 0 || !strings.Contains(out, "Do not upload it again") || !strings.Contains(out, "write memory") {
 		t.Errorf("exit %d, help:\n%s", code, out)
 	}
 }

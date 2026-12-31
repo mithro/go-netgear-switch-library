@@ -60,11 +60,12 @@ type SaveConfigResult struct {
 	// final status is then SaveComplete and the status reacted to the request: it was
 	// not SaveComplete before, or it was seen to leave SaveComplete after. Over the
 	// command line the switch's log has a new line about a stored configuration; its
-	// answer alone does not count. If false, the save may have run, but nothing
+	// answer alone does not count, and if it says more after "saved", nothing does. If false, the save may have run, but nothing
 	// observed shows it.
 	Confirmed bool `json:"confirmed"`
-	// Unconfirmed says why not, if Confirmed is false: that the log has no such line, or
-	// that it could not be read. Over SNMP it is empty.
+	// Unconfirmed says why not, if Confirmed is false. Over SNMP the status read complete
+	// all along. Over the command line the log has no such line or could not be read, or the
+	// switch said something else after "saved".
 	Unconfirmed string `json:"unconfirmed,omitempty"`
 	// WriteVerified is false until this library's own save has been run on this
 	// model's hardware and the saved configuration compared. That is not the

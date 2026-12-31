@@ -75,6 +75,9 @@ func TestSaveConfigReportOverTheCommandLine(t *testing.T) {
 		if normal := strings.Contains(got, "the normal end on this model") && strings.Contains(got, "Saving again shows nothing more"); normal != (key != "gsm7228ps") {
 			t.Errorf("%s: says that this is normal: %v", key, normal)
 		}
+		if also := strings.Contains(got, "This is not a failure") && strings.Contains(got, "saving again may show nothing more"); also != (key == "gsm7228ps") {
+			t.Errorf("%s: %s", key, got)
+		}
 		want := `{"model":"` + key + `","said":"Configuration Saved!","in_process_seen":false,"confirmed":false,"unconfirmed":"` + why + `","write_verified":false}`
 		if got, err := json.Marshal(r); err != nil || strings.ReplaceAll(string(got), `\u0027`, "'") != want {
 			t.Errorf("%s, %v", got, err)

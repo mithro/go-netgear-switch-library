@@ -705,7 +705,9 @@ func defaultCLITransportKind(m *model.SwitchModel) cliTransportKind {
 // connection broke off on the way and from.CertPEM is given. An error wrapping
 // [ErrCertificateNotInUse] means that all of the above was done but the switch does
 // not present the new certificate, and one wrapping [ErrCouldNotRead] that nothing
-// more is known. Give from.CertPEM, or the library cannot tell the new certificate
+// more is known. If only saving the configuration failed, or whether it worked is not known,
+// the error is a [*fastpath.OnlySaveFailedError]. It says whether the new certificate is in
+// use, and that there is no need to upload it again. Give from.CertPEM, or the library cannot tell the new certificate
 // from any other.
 //
 // With [WithHTTPSCertificate] the new certificate must be in that list already. If it is
@@ -763,6 +765,10 @@ func (s *Switch) UploadCertificateSCP(ctx context.Context, from SCPCertificate, 
 		}
 		return fmt.Errorf("%w; HTTPS was turned on at the second attempt", cause)
 	})
+	var onlySave *fastpath.OnlySaveFailedError
+	if errors.As(err, &onlySave) {
+		return s.lookAfterCopy(ctx, err, want, before)
+	}
 	if own := s.ownCLISession(kind.backend()); err != nil && want != nil && errors.Is(err, fastpath.ErrCliTransport) && own != nil && own.wrote() {
 		return s.lookAfterUnknown(ctx, err, want) // the connection broke off after something was sent
 	}

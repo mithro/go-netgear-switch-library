@@ -628,6 +628,8 @@ is assumed: no manual describes its command line.
 Over the command line, "NOT CONFIRMED" and exit code 3 are the normal end on the
 M4300s and the GSM7252PS: the switch says that it saved, and nothing else shows
 it, since only an S3300 is known to log a save. Saving again shows nothing more.
+An S3300 was seen to log the saves of web logins; whether it logs this one is not
+known, so there too saving again may show nothing more.
 A failure also exits with 3 or 1, but prints "error: ..." on stderr and nothing
 on stdout; after a save the report is on stdout.
 
@@ -637,14 +639,15 @@ check the saved configuration.
 
 Exit codes:
   0  the save is confirmed: the switch's save status changed around the
-     request and ended complete, or its log has a new line about a stored
-     configuration (also for --dry-run)
+     request and ended complete, or it said "Configuration Saved" and no more,
+     or nothing at all, and its log has a new line about a stored configuration
+     (also for --dry-run)
   1  error: the switch or backend cannot do this, the request failed, the
      status could not be read, or you answered no
   2  wrong usage
   3  with a report on stdout: not confirmed. The status read complete all along,
-     or the switch said on its command line that it saved and its log does not
-     show it. The save may have run, but nothing showed it.
+     or the switch said on its command line that it saved, and its log does not
+     show it or it said more after that. The save may have run, but nothing showed it.
      With an error on stderr: the switch reported a failure, gave an unknown
      answer, did not finish in time, or was already saving
 
@@ -814,7 +817,12 @@ HTTPS is left as it was, or the error says that it is off or not known.
 Afterwards the certificate that the switch presents is compared with --cert, a local
 copy of the staged one, which is also checked before anything is sent. Without
 --cert the switch only has to present another certificate than before. It always
-needs --force.`,
+needs --force.
+
+If the certificate was copied but whether the configuration was saved is not
+known, for example since the switch's answer is not, the command fails, and the
+error says whether the new certificate is in use. Do not upload it again then. Look
+at the answer, or save with "write memory" on the switch's own command line.`,
 		Args: cobra.NoArgs,
 	}
 	var scpSource, scpPasswordFile, remoteDir, certPath string

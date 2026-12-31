@@ -21,10 +21,11 @@ import (
 //     created successfully". So that line alone shows nothing.
 //   - "Configuration Saved!" is ASSUMED to be its counterpart.
 //
-// An answer counts as "saved" only if a line begins with that. Every other text, such as
+// An answer counts as "saved" only if a line holds that and nothing else but dots before
+// it, which some commands print while they work. Every other text, such as
 // "No configuration saved", is not known.
 var (
-	savedRE    = regexp.MustCompile(`(?im)^configuration\s+saved(?:\s+successfully)?\s*[.!]?$`)
+	savedRE    = regexp.MustCompile(`(?im)^[. ]*configuration\s+saved(?:\s+successfully)?\s*[.!]?$`)
 	notSavedRE = regexp.MustCompile(`(?i)[^\r\n]*\bnot\s+saved\b[^\r\n]*`)
 )
 
@@ -35,6 +36,12 @@ var (
 var saveConfirmRE = regexp.MustCompile(`(?i)^(?:.*[.!:?]\s*)?(?:(?:are you sure (?:that )?you (?:want|wish|would like)|would you like|do you (?:want|wish)) to )?` +
 	`save(?: (?:the|this|these|them|it|your|all|any|current|running|unsaved|system|switch|startup|config|configuration|settings|changes|now|to|nvram|flash|memory))*` +
 	`\s*\??\s*\(\s*y\s*/\s*n\s*\)$`)
+
+// saveDangerRE matches words that must not come before the "y", in the question or in the
+// text before it. A save does overwrite the saved configuration, so a real question could
+// say that. But no capture shows it, and "overwrite" could as well be about a backup. To
+// leave a question open costs only the save, so that word counts too.
+var saveDangerRE = regexp.MustCompile(`(?i)\b(?:eras|delet|overwr|reset|reload|reboot|restart|factory|default|format|clear|remov|discard|wip)[a-z]*`)
 
 // yesNoRE matches the end of a question.
 var yesNoRE = regexp.MustCompile(`(?i)\(\s*y\s*/\s*n\s*\)`)
@@ -52,7 +59,8 @@ func firstQuestion(text string) (question string, end int, asked bool) {
 type saveAnswer struct {
 	said   string // in lines, without the question; empty if it said nothing
 	failed string // the line that says that it was refused or not saved, or empty
-	saved  bool   // a line says that it was saved
+	saved  string // the line that says that it was saved, or empty
+	after  string // what else came after that line, which could be about a failure
 	doubt  bool   // an error came before the question, which was answered all the same
 }
 
@@ -77,7 +85,10 @@ func judgeSave(text string) saveAnswer {
 		}
 	}
 	a := saveAnswer{said: lines(text)}
-	a.saved = savedRE.MatchString(a.said)
+	if at := savedRE.FindStringIndex(a.said); at != nil {
+		a.saved = strings.TrimLeft(a.said[at[0]:at[1]], ". \n")
+		a.after = lines(savedRE.ReplaceAllString(a.said[at[1]:], ""))
+	}
 	a.failed = strings.TrimSpace(cmp.Or(notSavedRE.FindString(a.said), rejectionRE.FindString(a.said)))
 	a.doubt = rejectionRE.MatchString(before)
 	return a
@@ -85,7 +96,7 @@ func judgeSave(text string) saveAnswer {
 
 // refusal is the error if the switch said that it did not save, and nothing else.
 func (a saveAnswer) refusal() error {
-	if a.failed == "" || a.saved {
+	if a.failed == "" || a.saved != "" {
 		return nil
 	}
 	return withNotSaved(errCliCommand("%q: %s", scpWriteMemoryCmd, a.failed))
@@ -100,9 +111,10 @@ func withNotSaved(refusal error) error {
 	return fmt.Errorf("%w: %w", refusal, &model.WriteVerificationError{Msg: "the switch says that it did not save the configuration", After: "not saved"})
 }
 
-// problem is nil only if the switch said that it saved, and nothing against that.
+// problem is nil only if the switch said that it saved, and nothing known to be against
+// that. See more for any other text.
 func (a saveAnswer) problem() error {
-	if a.saved && a.failed == "" && !a.doubt {
+	if a.saved != "" && a.failed == "" && !a.doubt {
 		return nil
 	}
 	if err := a.refusal(); err != nil {
@@ -116,13 +128,38 @@ func (a saveAnswer) problem() error {
 	}
 }
 
-// shown is the answer on one line, cut if it is long.
+// more says what else the switch said after "Configuration Saved!", if it did. This
+// library does not know what that means, so it is no error, but the save is not confirmed.
+func (a saveAnswer) more() string {
+	if a.after == "" {
+		return ""
+	}
+	return fmt.Sprintf("after %q the switch also said %q, which this library does not know", a.saved, cut(a.after, 300))
+}
+
+// shown is the answer on one line. If it is long it is cut, but the lines that counted are
+// in it.
 func (a saveAnswer) shown() string {
-	const most = 300
-	if out := []rune(strings.ReplaceAll(a.said, "\n", " ")); len(out) > most {
+	out := cut(a.said, 300)
+	if strings.Contains(out, cut(a.saved, 300)) && strings.Contains(out, cut(a.failed, 300)) {
+		return out
+	}
+	out = cut(a.said, 150)
+	for _, line := range []string{a.saved, a.failed} {
+		if line != "" {
+			out += " " + cut(line, 70)
+		}
+	}
+	return out
+}
+
+// cut returns text on one line, and no more than most characters of it.
+func cut(text string, most int) string {
+	text = strings.ReplaceAll(text, "\n", " ")
+	if out := []rune(text); len(out) > most {
 		return string(out[:most]) + "..."
 	}
-	return strings.ReplaceAll(a.said, "\n", " ")
+	return text
 }
 
 // logBufferCmd shows the log that the switch keeps in memory.
@@ -147,11 +184,13 @@ const (
 // There is no error if the switch says "Configuration Saved!", which is then in Said. No
 // model's answer was recorded, so that is not taken for a proof: Confirmed is true only if
 // the switch's own log, read before and after, also has a new line that says that a
-// configuration was stored. Unconfirmed says why not. Such a line was seen on an S3300
-// only. So on the other models a save that is not confirmed is the normal end, and saving
-// again shows nothing more. If the switch says nothing at all, but its log has the line,
-// Confirmed is true as well. A save by somebody else at the same moment leaves the same
-// line. The saved configuration itself is not read, since it can hold passwords.
+// configuration was stored, and the switch said nothing else after "saved". Unconfirmed
+// says why not. Such a line was seen on an S3300 only, and there for the saves of a web
+// login. So on the other models a save that is not confirmed is the normal end, and saving
+// again shows nothing more; on an S3300 it may well show nothing more either. If the switch
+// says nothing at all, but its log has the line, Confirmed is true as well. A save by
+// somebody else at the same moment leaves the same line. The saved configuration itself is
+// not read, since it can hold passwords.
 //
 // Errors:
 //
@@ -194,8 +233,8 @@ func (w *Writer) SaveConfig(ctx context.Context, _ bool) (model.SaveConfigResult
 		return none, unknown(err)
 	}
 
-	result := model.SaveConfigResult{ModelKey: w.model.Key, Said: answer.shown(), Unconfirmed: unusable}
-	if unusable == "" {
+	result := model.SaveConfigResult{ModelKey: w.model.Key, Said: answer.shown(), Unconfirmed: cmp.Or(answer.more(), unusable)}
+	if result.Unconfirmed == "" {
 		result.Unconfirmed = w.newSavedLine(ctx, before)
 	}
 	result.Confirmed = result.Unconfirmed == ""

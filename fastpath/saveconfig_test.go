@@ -72,18 +72,28 @@ func TestSaveConfigByWriteMemory(t *testing.T) {
 		"the old number again":        {logs(old, strings.Replace(old, "02:21:02", "12:21:02", 1)), savedAnswer, false, 3},
 		"a line without a number":     {logs("", "Configuration propagation successful for config type 0"), savedAnswer, true, 1},
 		"the log fails afterwards":    {logs(old, ErrCliTransport), savedAnswer, false, 1},
+		"dots before the answer":      {logs("", old), strings.Replace(savedAnswer, "Configuration S", ".....Configuration S", 1), true, 1},
+		"more after the answer":       {logs("", old), strings.Replace(savedAnswer, "Saved!", "Saved!\r\nFlash write failed on unit 2", 1), false, 0},
 		"no answer, but the log says": {logs(old, old+second), "write memory\r\n(SW) #", true, 1},
 	} {
 		s := &saver{answer: tt.answer}
 		s.runFn = tt.run
 		got, err := save(t, "m4300-24x", s)
-		said := map[bool]string{true: "Configuration Saved!"}[tt.answer == savedAnswer]
-		if err != nil || got.Confirmed != tt.confirmed || got.Said != said || got.WriteVerified || got.ModelKey != "m4300-24x" {
+		said := map[string]string{"dots before the answer": ".....Configuration Saved!", "no answer, but the log says": "",
+			"more after the answer": "Configuration Saved! Flash write failed on unit 2"}
+		want, other := said[name]
+		if !other {
+			want = "Configuration Saved!"
+		}
+		if err != nil || got.Confirmed != tt.confirmed || (got.Unconfirmed == "") != got.Confirmed || got.Said != want || got.WriteVerified || got.ModelKey != "m4300-24x" {
 			t.Errorf("%s: %+v, %v", name, got, err)
 		}
-		want := append([]string{logBufferCmd, "write memory"}, slices.Repeat([]string{logBufferCmd}, tt.looks)...)
-		if !slices.Equal(s.calls, want) {
-			t.Errorf("%s: sent %q, want %q", name, s.calls, want)
+		if name == "more after the answer" && !strings.Contains(got.Unconfirmed, "Flash write failed on unit 2") {
+			t.Errorf("%s: %q", name, got.Unconfirmed)
+		}
+		sent := append([]string{logBufferCmd, "write memory"}, slices.Repeat([]string{logBufferCmd}, tt.looks)...)
+		if !slices.Equal(s.calls, sent) {
+			t.Errorf("%s: sent %q, want %q", name, s.calls, sent)
 		}
 	}
 }
@@ -133,7 +143,7 @@ func TestSaveConfigByWriteMemoryFailures(t *testing.T) {
 	}
 }
 
-// Only a line that begins with "Configuration Saved" is taken for a saved one, whatever the
+// Only a line with "Configuration Saved" and nothing else but dots is taken for a saved one, whatever the
 // log says. The certificate deployment judges the answer in the same way.
 func TestAnswersToWriteMemory(t *testing.T) {
 	const yes, no, unknown = "saved", "was NOT saved", "NOT KNOWN"
@@ -152,6 +162,8 @@ func TestAnswersToWriteMemory(t *testing.T) {
 		"Error: flash is full":                               no,
 		"Configuration could not be saved":                   unknown,
 		"No configuration saved":                             unknown,
+		". . Configuration Saved!":                           yes,
+		"x.Configuration Saved!":                             unknown,
 		"Configuration saved: none":                          unknown,
 		"Could not write the file":                           unknown,
 		"Error: clock not set\r\nConfiguration Saved!":       unknown,
@@ -182,6 +194,49 @@ func TestAnswersToWriteMemory(t *testing.T) {
 				t.Errorf("%q: certificate: %v, want %s", text, err, want)
 			}
 		}
+	}
+}
+
+// What the switch says after "saved" is no error of a save, which can tell by its result,
+// but one of the certificate deployment, which cannot.
+func TestCertificateWithMoreAfterSaved(t *testing.T) {
+	sess := newHTTPSSession()
+	sess.runWriteMemFn = func(string, bool) (string, error) {
+		return "write memory\r\nConfiguration Saved!\r\nFlash write failed on unit 2\r\n(SW) #", nil
+	}
+	err := DeployCertificateSCP(t.Context(), sess, mustGetModel(t, "m4300-16x"), "user@host", "pw", "/staging", "cert", false)
+	var onlySave *OnlySaveFailedError
+	if !errors.As(err, &onlySave) || !strings.Contains(err.Error(), "NOT KNOWN") || !strings.Contains(err.Error(), "Flash write failed on unit 2") {
+		t.Errorf("%v, want the switch's words", err)
+	}
+}
+
+// A long answer is cut, but the lines that counted are shown.
+func TestLongAnswersShowWhatCounted(t *testing.T) {
+	long := strings.Repeat("line of text\n", 60)
+	for answer, want := range map[string][]string{
+		long + "Configuration Saved!":                              {"line of text", "Configuration Saved!"},
+		long + "Error: no space\n" + long + "Configuration Saved!": {"Error: no space", "Configuration Saved!"},
+		"Configuration Saved!\n" + long:                            {"Configuration Saved! line of text"},
+		long:                                                       {"line of text"},
+	} {
+		got := judgeSave(answer).shown()
+		for _, part := range want {
+			if !strings.Contains(got, part) {
+				t.Errorf("%q lacks %q", got, part)
+			}
+		}
+		if len([]rune(got)) > 303 || !strings.Contains(got, "...") {
+			t.Errorf("%d characters: %q", len([]rune(got)), got)
+		}
+	}
+}
+
+// A short answer is shown once and whole, however long its lines are.
+func TestShortAnswersAreShownWhole(t *testing.T) {
+	const answer = "The configuration of this switch and of all the units in its stack was for some reason not saved"
+	if got := judgeSave(answer + "\nbye").shown(); got != answer+" bye" {
+		t.Errorf("%q", got)
 	}
 }
 
@@ -216,6 +271,10 @@ func TestQuestionsOfWriteMemory(t *testing.T) {
 		{"Save and erase the backup? (y/n) ", "", "Save and erase the backup? (y/n)"},
 		{"Erase the saved configuration? (y/n) ", "", "Erase the saved configuration? (y/n)"},
 		{"(y/n) ", "", "(y/n)"},
+		{"This will erase the backup. Save now? (y/n) ", "", "This will erase the backup. Save now? (y/n)"},
+		{"All other files will be DELETED.\r\n" + sure, "", "Are you sure you want to save? (y/n)"},
+		{"This will overwrite the old one. Save? (y/n)", "", "This will overwrite the old one. Save? (y/n)"},
+		{"The switch reboots afterwards. Save? (y/n)", "", "The switch reboots afterwards. Save? (y/n)"},
 		{sure, "y\r\nErase the backup configuration? (y/n) ", "Erase the backup configuration? (y/n)"},
 		{sure, "y\r\n" + sure, "Are you sure you want to save? (y/n)"},
 	} {
@@ -247,11 +306,19 @@ func TestQuestionsOfWriteMemory(t *testing.T) {
 				if !errors.Is(err, ErrCliWrongAnswer) || refused(err) || !strings.Contains(err.Error(), fmt.Sprintf("%q", c.left)) {
 					t.Errorf("%q, prestuff %v: %v, want the question", c.asked, prestuff, err)
 				}
-				if c.asked != sure && strings.Contains(err.Error(), "may have taken the") != prestuff {
+				if c.then == "" && strings.Contains(err.Error(), "may have taken the") != prestuff {
 					t.Errorf("%q, prestuff %v: %v", c.asked, prestuff, err)
 				}
 				if _, err := d.Run(t.Context(), "show version"); !errors.Is(err, ErrNotSent) {
 					t.Errorf("%q: the next command: %v", c.asked, err)
+				}
+				// Nor may Resync type into the open question.
+				sent := len(transport.writesSnapshot())
+				if _, err := d.Resync(t.Context()); !errors.Is(err, ErrNotSent) || len(transport.writesSnapshot()) != sent {
+					t.Errorf("%q: brought back in step: %v, typed %q", c.asked, err, transport.writesSnapshot()[sent:])
+				}
+				if _, err := d.Run(t.Context(), "show version"); !errors.Is(err, ErrNotSent) {
+					t.Errorf("%q: the next command after that: %v", c.asked, err)
 				}
 			}
 		}

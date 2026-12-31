@@ -23,7 +23,7 @@ type SaveConfigReport struct {
 	InProcessSeen bool `json:"in_process_seen"`
 	// Confirmed reports whether the status showed that this save ran.
 	Confirmed bool `json:"confirmed"`
-	// Unconfirmed says why a save over the command line is not confirmed.
+	// Unconfirmed says why a save is not confirmed.
 	Unconfirmed string `json:"unconfirmed,omitempty"`
 	// WriteVerified is false until a save was checked on this model's hardware.
 	WriteVerified bool `json:"write_verified"`
@@ -85,6 +85,8 @@ func saveByCLIText(r SaveConfigReport) string {
 		lines = append(lines, "NOT CONFIRMED: apart from that answer nothing shows the save: "+r.Unconfirmed)
 		if r.Model != "gsm7228ps" {
 			lines = append(lines, "This is the normal end on this model, and not a failure: only an S3300 is known to log a save. Saving again shows nothing more")
+		} else {
+			lines = append(lines, "This is not a failure. An S3300 was seen to log the saves of web logins; whether it logs this one is not known, so saving again may show nothing more")
 		}
 	}
 	if !r.WriteVerified {

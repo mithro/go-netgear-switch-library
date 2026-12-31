@@ -203,6 +203,25 @@ func (s *Switch) lookAfterUnknown(ctx context.Context, err error, want *x509.Cer
 	return fmt.Errorf("%w. Nor does looking help: %s", err, looked.Error())
 }
 
+// lookAfterCopy adds to err what the switch presents, if the certificate was copied and
+// only saving the configuration went wrong or is not known. want and before are as for
+// confirmCertificate.
+func (s *Switch) lookAfterCopy(ctx context.Context, err error, want *x509.Certificate, before *model.PresentedCertificate) error {
+	const next = `Do not upload the same file again: it is on the switch, and only the save is open. ` +
+		`Look at the switch's answer in this error, or save with "write memory" on the switch's own command line`
+	if ctx.Err() != nil {
+		return fmt.Errorf("%w. What the switch presents was not looked at. %s", err, next)
+	}
+	looked := s.confirmCertificate(ctx, "the certificate was copied", want, before)
+	switch {
+	case looked == nil:
+		return fmt.Errorf("%w. The switch presents the new certificate, so it IS IN USE. %s", err, next)
+	case errors.Is(looked, model.ErrCertificateNotInUse):
+		return fmt.Errorf("%w. The new certificate is not in use: %s. %s", err, looked.Error(), next)
+	}
+	return fmt.Errorf("%w. Whether the new certificate is in use is NOT KNOWN: %s. %s", err, looked.Error(), next)
+}
+
 func notInUse(done, why string) error {
 	return fmt.Errorf("%s, %w: %s", done, model.ErrCertificateNotInUse, why)
 }

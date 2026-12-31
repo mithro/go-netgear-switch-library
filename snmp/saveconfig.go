@@ -193,11 +193,16 @@ func (w *saveWatch) observe(status model.SaveConfigStatus, now time.Time) (resul
 		if !confirmed && w.settling(now) {
 			return result, false, nil
 		}
+		unconfirmed := ""
+		if !confirmed {
+			unconfirmed = "the status read complete before the request and at every poll after it, as on an idle switch"
+		}
 		return model.SaveConfigResult{
 			ModelKey:      w.modelKey,
 			StatusBefore:  w.before,
 			StatusesAfter: w.seen,
 			Confirmed:     confirmed,
+			Unconfirmed:   unconfirmed,
 			WriteVerified: w.oids.WriteVerified,
 		}, true, nil
 	default:

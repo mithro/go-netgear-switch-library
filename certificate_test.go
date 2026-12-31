@@ -340,6 +340,14 @@ func (s brokenSave) RunWriteMemory(ctx context.Context, command string, prestuff
 	return "", errors.Join(err, fastpath.ErrCliTransport)
 }
 
+// brokenCopy is a session that breaks off once the file was copied.
+type brokenCopy struct{ fastpath.Session }
+
+func (s brokenCopy) RunSCPCopy(ctx context.Context, command, password string) (string, error) {
+	_, err := s.Session.RunSCPCopy(ctx, command, password)
+	return "", errors.Join(err, fastpath.ErrCliTransport)
+}
+
 func TestUploadCertificateSCPLooksWhenTheConnectionBreaks(t *testing.T) {
 	shortWait(t)
 	vsw, sw := startFake(t, "gsm7252ps")
@@ -353,8 +361,15 @@ func TestUploadCertificateSCPLooksWhenTheConnectionBreaks(t *testing.T) {
 	}
 	from := stagedCertificate(false)
 	from.CertPEM = certPEM
-	if err := sw.UploadCertificateSCP(t.Context(), from, true); !errors.Is(err, fastpath.ErrCliTransport) || !strings.Contains(err.Error(), "it IS IN USE; if it was already before") {
+	if err := sw.UploadCertificateSCP(t.Context(), from, true); !errors.Is(err, fastpath.ErrCliTransport) || !strings.Contains(err.Error(), "it IS IN USE. Do not upload the same file again") {
 		t.Errorf("%v, want what the switch presents in it", err)
+	}
+	sw.openCLISession = func(context.Context, *Switch, cliTransportKind) (fastpath.Session, error) {
+		session, err := vsw.CliSession()
+		return brokenCopy{session}, err
+	}
+	if err := sw.UploadCertificateSCP(t.Context(), from, true); !errors.Is(err, fastpath.ErrCliTransport) || !strings.Contains(err.Error(), "it IS IN USE; if it was already before") {
+		t.Errorf("during the copy: %v, want what the switch presents in it", err)
 	}
 
 	sw.openCLISession = func(context.Context, *Switch, cliTransportKind) (fastpath.Session, error) {
@@ -506,6 +521,67 @@ func TestUploadCertificateSCPLooksAtWhatTheSwitchPresents(t *testing.T) {
 		if err := sw.UploadCertificateSCP(ctx, from, true); !errors.Is(err, ErrCouldNotRead) || !strings.Contains(err.Error(), "NOT KNOWN") {
 			t.Errorf("%s, HTTPS off before: %v, want ErrCouldNotRead", key, err)
 		}
+	}
+}
+
+// If only the save is open, the error says whether the new certificate is in use, and that
+// the file need not be sent again.
+func TestUploadCertificateSCPLooksWhenOnlyTheSaveIsOpen(t *testing.T) {
+	shortWait(t)
+	const inUse, notUsed, notKnown = "it IS IN USE", "The new certificate is not in use", "Whether the new certificate is in use is NOT KNOWN"
+	for _, key := range []string{"gsm7252ps", "m4300-24x", "m4300-16x"} {
+		for _, tt := range []struct {
+			name      string
+			answer    func(*virtual.SaveConfigSim)
+			copy, bad bool // with CertPEM, and with a file that the switch does not use
+			off       bool // HTTPS is off before
+			save      string
+			look      string
+		}{
+			{"an unknown answer", func(c *virtual.SaveConfigSim) { c.Answer = "Something else" }, true, false, false, "NOT KNOWN", inUse},
+			{"an unknown answer, no copy", func(c *virtual.SaveConfigSim) { c.Answer = "Something else" }, false, false, false, "NOT KNOWN", inUse},
+			{"an unknown question", func(c *virtual.SaveConfigSim) { c.Question = "Erase the backup? (y/n) " }, false, false, false, "NOT KNOWN", inUse},
+			{"refused", func(c *virtual.SaveConfigSim) { c.Refuse = true }, true, false, false, "was not saved", inUse},
+			{"not used", func(c *virtual.SaveConfigSim) { c.Answer = "Something else" }, true, true, false, "NOT KNOWN", notUsed},
+			{"not used, no copy", func(c *virtual.SaveConfigSim) { c.Answer = "Something else" }, false, true, false, "NOT KNOWN", notUsed},
+			{"nothing to compare with", func(c *virtual.SaveConfigSim) { c.Answer = "Something else" }, false, false, true, "NOT KNOWN", notKnown},
+		} {
+			vsw, sw := startFake(t, key)
+			certPEM, keyPEM := uploadPair(t)
+			if tt.bad {
+				_, keyPEM = uploadPair(t)
+			}
+			setHTTPS(vsw, !tt.off)
+			vsw.State.LockState()
+			vsw.State.ScpFiles = map[string]string{"scp://user@host/staging/" + strings.ReplaceAll(vsw.Host, ".", "-") + "-server.pem": certPEM + keyPEM}
+			tt.answer(&vsw.State.SaveConfig)
+			vsw.State.UnlockState()
+			from := stagedCertificate(false)
+			if tt.copy {
+				from.CertPEM = certPEM
+			}
+			err := sw.UploadCertificateSCP(t.Context(), from, true)
+			var onlySave *fastpath.OnlySaveFailedError
+			if !errors.As(err, &onlySave) {
+				t.Errorf("%s, %s: %v, want an OnlySaveFailedError", key, tt.name, err)
+				continue
+			}
+			for _, want := range []string{tt.save, tt.look, "Do not upload the same file again"} {
+				if !strings.Contains(err.Error(), want) {
+					t.Errorf("%s, %s: %v lacks %q", key, tt.name, err, want)
+				}
+			}
+			if errors.Is(err, ErrCertificateNotInUse) {
+				t.Errorf("%s, %s: wraps ErrCertificateNotInUse, which means that all else worked", key, tt.name)
+			}
+		}
+	}
+	// Once ctx has ended nothing is looked at, but the advice stands.
+	sw := newCLISwitch(t, "m4300-24x")
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err := sw.lookAfterCopy(ctx, fastpath.ErrCliTransport, nil, nil); !errors.Is(err, fastpath.ErrCliTransport) || !strings.Contains(err.Error(), "not looked at. Do not upload") {
+		t.Errorf("cancelled: %v", err)
 	}
 }
 
