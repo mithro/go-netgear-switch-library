@@ -36,3 +36,7 @@ var notInPythonFake = map[string]string{
 	"get_users":    `"show users" did not return the expected output`,
 	"get_services": `"show ip http" did not return the expected output`,
 }
+
+// noCountersInPythonFake is where get_stats finds nothing: Python's seed of this model
+// has no counters, and Go's has invented ones.
+const noCountersInPythonFake = "gs728tpp/snmp/get_stats"

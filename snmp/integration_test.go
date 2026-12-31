@@ -155,8 +155,8 @@ func TestGSM7252PSCapstoneEveryReadOpIsNonVacuousAndPinnedToSeedData(t *testing.
 	if mgmt.Address == nil || *mgmt.Address != "10.1.5.22" {
 		t.Errorf("mgmt.Address = %s, want \"10.1.5.22\"", derefStr(mgmt.Address))
 	}
-	if mgmt.Mode != model.IPModeStatic {
-		t.Errorf("mgmt.Mode = %v, want IPModeStatic", mgmt.Mode)
+	if mgmt.Mode != model.IPModeDHCP {
+		t.Errorf("mgmt.Mode = %v, want IPModeDHCP", mgmt.Mode)
 	}
 	if mgmt.BaseMac == nil || *mgmt.BaseMac != "E0:91:F5:0C:D6:DB" {
 		t.Errorf("mgmt.BaseMac = %s, want \"E0:91:F5:0C:D6:DB\"", derefStr(mgmt.BaseMac))

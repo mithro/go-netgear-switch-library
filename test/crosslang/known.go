@@ -225,6 +225,7 @@ var writeDifferences = known(
 
 	// Go refuses a write that it could not verify.
 	difference{"gsm72*/snmp/set_mgmt_ip/forced", outcomes(unsupported, unverified, unsupported, ok).onlyPython(), mgmtIPUnverifiable},
+	difference{"m4300-24x/snmp/set_mgmt_ip/forced", byFakeRead("get_mgmt_ip"), dhcpStays},
 	difference{"m4300-16x/snmp/set_mgmt_ip/forced", outcomes(unsupported, unverified, unsupported, ok).onlyPython(), mgmtIPUnverifiable},
 	difference{"m7300/snmp/set_mgmt_ip/forced", byLibrary(unsupported, ok).onlyPython(), mgmtIPUnverifiable},
 	difference{"xs748t/snmp/set_mgmt_ip/forced", byLibrary(unsupported, ok).onlyPython(), mgmtIPUnverifiable},
@@ -361,6 +362,7 @@ const (
 	checkedFirst       = "Go refuses the number before it sends anything"
 	checkedText        = "Go refuses the text before it sends anything"
 	halfWritten        = "Go refuses the text before it sends anything; Python fails after it changed the switch"
+	dhcpStays          = "Go's seed has DHCP, as recorded, and Python's has a static address. On both fakes a write over SNMP leaves that as it is; what a switch does is not known"
 	mgmtIPUnverifiable = "Go refuses what the switch's agent would not report back; Python writes, then may fail to verify"
 
 	checksFiles      = "Go checks a certificate and its key before it sends them"
@@ -387,8 +389,6 @@ const (
 	moreOnPage        = "Go reads the port descriptions from this page; Python leaves them out"
 	otherFault        = "port 6 has the detection status otherFault, which Go reports as a fault and Python over SNMP as unknown"
 	noSensors         = "nobody has captured this model's sensors, so its fake has none"
-	noWebServices     = "nobody has captured this model's page, so its fake answers 404"
-	noWebUsers        = "the fake serves the page without a row, because nobody has captured this model's users"
 )
 
 // mcpDifferences are the cases in which the two MCP servers disagree, or a
@@ -401,8 +401,6 @@ var mcpDifferences = known(
 	difference{"m7300/snmp/get_sensors", parts{success: noVendorWalk}, noSensors},
 	difference{"xs748t/snmp/get_sensors", parts{success: noVendorWalk}, noSensors},
 	difference{"m4300-24x/http/set_vlan_membership/tagged", parts{success: "switch refused VLAN 4 port 7"}, accessRefusedOnWeb},
-	difference{"m4300-16x/http/get_users", parts{success: "no user rows on page"}, noWebUsers},
-	difference{"m4300-16x/http/get_services", parts{success: "returned HTTP 404"}, noWebServices},
 	difference{"gs110emx/http/get_ports", parts{"result": "value | value"}, notItsName},
 	difference{"gs110emx/http/snapshot", parts{"result": "value | value"}, notItsName},
 	difference{"gsm7252ps/snmp/get_poe", parts{"result": "value | value"}, otherFault},
@@ -476,8 +474,6 @@ var cliDifferences = known(
 	difference{"m7300/snmp/sensors*", parts{success: noVendorWalk}, noSensors},
 	difference{"xs748t/snmp/sensors*", parts{success: noVendorWalk}, noSensors},
 	difference{"m4300-24x/http/set_vlan_membership/tagged", parts{success: "switch refused VLAN 4 port 7"}, accessRefusedOnWeb},
-	difference{"m4300-16x/http/users*", parts{success: "no user rows on page"}, noWebUsers},
-	difference{"m4300-16x/http/services*", parts{success: "returned HTTP 404"}, noWebServices},
 	difference{"gs305ep/http/ports*", parts{"stderr": "nothing | text", "exit": "0 | 1", "stdout": "text | nothing"}, inventedPage},
 	difference{"gs305ep/http/stats*", parts{"stderr": "nothing | text", "exit": "0 | 1", "stdout": "text | nothing"}, inventedPage},
 	difference{"gs305ep/http/vlans*", parts{"stderr": "nothing | text", "exit": "0 | 1", "stdout": "text | nothing"}, inventedPage},

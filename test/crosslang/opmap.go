@@ -105,21 +105,6 @@ func checkGetPorts(ctx context.Context, t *testing.T, sw *netgearswitch.Switch, 
 	}
 }
 
-// statsKnownEmpty documents the one (model) whose hand-authored fake seed
-// never populates ANY port's traffic counters, so GetStats() genuinely --
-// honestly -- returns zero rows: gs728tpp. snmp.ParsePortStats derives its
-// port SET from the union of the six HC-counter OID subtrees GetStats
-// walks (see its own doc comment in snmp/parse.go), not from ifType alone,
-// so an agent that never populated any of those six subtrees for a given
-// model answers an empty union, not 28 rows of nil counters. SeedGS728TPP's
-// own doc comment (virtual/seed.go) lists exactly which fields were
-// cross-verified against real hardware -- ports/vlans/pvids/macs/lldp/poe/
-// mgmt-IP -- and per-port SNMP traffic counters are conspicuously absent
-// from that list.
-var statsKnownEmpty = map[string]bool{
-	"gs728tpp": true,
-}
-
 // statsPin is one model's pinned GetStats() counter row: a single port
 // virtual/seed.go's own hand-authored PortSim literal gives an EXPLICIT,
 // non-default RxOctets/TxOctets/RxErrors -- never port 1 by default; picked
@@ -131,8 +116,7 @@ type statsPin struct {
 }
 
 // statsPinned is the pinned counter row for every suite1Models entry
-// capabilities.Matrix marks Supported for get_stats (excluding gs728tpp --
-// see statsKnownEmpty), each grounded in virtual/seed.go's own literal
+// capabilities.Matrix marks Supported for get_stats, each grounded in virtual/seed.go's own literal
 // PortSim assignment for that exact port and cross-checked against a live
 // GoFakeProvider round trip while building this suite:
 //   - m4300-24x port 1: SeedM4300_24X's own ports[1] literal (RxOctets
@@ -153,6 +137,7 @@ type statsPin struct {
 //     TxOctets 2000000, RxErrors 0).
 //   - gs105pe port 5: SeedGS105PE's own ports[5] literal (RxOctets
 //     29303468, TxOctets 289149, RxErrors 228666).
+//   - gs728tpp port 12: invented by SeedGS728TPP.
 var statsPinned = map[string]statsPin{
 	"m4300-24x": {port: 1, rx: 14_778_916_968_081, tx: 11_768_639_639_224, rxErr: 5},
 	"m4300-16x": {port: 16, rx: 3_347_925_876, tx: 7_868_391, rxErr: 0},
@@ -161,6 +146,7 @@ var statsPinned = map[string]statsPin{
 	"gs110emx":  {port: 8, rx: 59_921_732_691, tx: 78_637_274_870, rxErr: 0},
 	"gs305ep":   {port: 1, rx: 1_000_000, tx: 2_000_000, rxErr: 0},
 	"gs105pe":   {port: 5, rx: 29_303_468, tx: 289_149, rxErr: 228_666},
+	"gs728tpp":  {port: 12, rx: 1_200_000, tx: 2_400_000, rxErr: 0},
 }
 
 // statsBytesUnavailableOverHTTP documents the three managed/S3300 HTTP
@@ -186,12 +172,6 @@ func checkGetStats(ctx context.Context, t *testing.T, sw *netgearswitch.Switch, 
 	stats, err := sw.GetStats(ctx, netgearswitch.WithReadBackend(backend))
 	if err != nil {
 		t.Fatalf("GetStats() over %s error = %v", backend, err)
-		return
-	}
-	if statsKnownEmpty[m.Key] {
-		if len(stats) != 0 {
-			t.Errorf("GetStats() over %s returned %d rows, want exactly 0 (documented gap -- see statsKnownEmpty)", backend, len(stats))
-		}
 		return
 	}
 	if want := portRowsWant(m); len(stats) != want {
@@ -484,18 +464,10 @@ func checkGetSensors(ctx context.Context, t *testing.T, sw *netgearswitch.Switch
 	}
 }
 
-// mgmtIPKnownBlank documents the two models whose hand-authored fake seed
-// never configures a real management-IP: gs305ep's SeedGS305EP never
-// assigns State.Mgmt at all (it stays at NewState's own placeholder
-// 0.0.0.0/dhcp default), and m4300-16x's SeedM4300_16X explicitly assigns
-// that SAME placeholder value itself (virtual/seed.go: `mgmt :=
-// MgmtSim{Address: "0.0.0.0", ..., Mode: "dhcp"}`) rather than a real
-// captured address, unlike every other hand-authored seed in this file.
-// Either way GetMgmtIP() over any backend honestly reports exactly what
-// this fake was given -- a placeholder, not a broken read.
+// mgmtIPKnownBlank is the model whose seed, all of it invented, has no
+// management address.
 var mgmtIPKnownBlank = map[string]bool{
-	"gs305ep":   true,
-	"m4300-16x": true,
+	"gs305ep": true,
 }
 
 func checkGetMgmtIP(ctx context.Context, t *testing.T, sw *netgearswitch.Switch, backend model.Backend, m *model.SwitchModel) {
@@ -536,17 +508,6 @@ func checkGetHostname(ctx context.Context, t *testing.T, sw *netgearswitch.Switc
 	}
 }
 
-// usersKnownEmpty documents the two models whose hand-authored fake seed
-// never populates State.Users: m4300-16x's SeedM4300_16X and gsm7228ps's
-// SeedGSM7228PS neither one ever assigns State.Users (unlike gsm7252ps's
-// and m4300-24x's own seeds, which both do), leaving it at NewState's
-// empty-slice default -- an unmeasured gap on those two SKUs specifically,
-// not a broken read.
-var usersKnownEmpty = map[string]bool{
-	"m4300-16x": true,
-	"gsm7228ps": true,
-}
-
 // expectedUser is one local login account this suite pins EXACTLY, both
 // spellings of its access-mode text plus the SNMPv3 columns only the CLI
 // face ever populates -- see usersExpected's own doc comment for why a
@@ -564,14 +525,9 @@ type expectedUser struct {
 	snmpv3Encryption string
 }
 
-// usersExpected is the exact, complete set of local login accounts every
-// suite1Models entry with a seeded State.Users carries (virtual/seed.go's
-// own `s.Users = []UserSim{...}` literal in SeedGSM7252PS and
-// SeedM4300_24X -- the only two Seed* functions that populate it; the other
-// two suite1Models entries with a get_users-capable backend never do -- see
-// usersKnownEmpty), read directly off that source and cross-checked against
-// a live GoFakeProvider round trip over every get_users-capable backend
-// (HTTP, SSH, Telnet) each model serves.
+// usersExpected is the exact, complete set of local login accounts of every
+// suite1Models entry with a get_users-capable backend, from the seeds in
+// virtual/seed.go. Those of the m4300-16x and gsm7228ps are assumed there.
 //
 // AccessMode is genuinely backend-dependent, not one seeded string:
 // UserSim's own doc comment records that the SAME account reads DIFFERENT
@@ -612,6 +568,14 @@ var usersExpected = map[string][]expectedUser{
 		},
 		{name: "guest", httpAccess: "Read Only", cliAccess: "Privilege-1", privileged: false},
 	},
+	"m4300-16x": {
+		{name: "admin", httpAccess: "Super User", cliAccess: "Privilege-15", privileged: true},
+		{name: "guest", httpAccess: "Read Only", cliAccess: "Privilege-1", privileged: false},
+	},
+	"gsm7228ps": {
+		{name: "admin", httpAccess: "Super User", cliAccess: "Read/Write", privileged: true},
+		{name: "guest", httpAccess: "Read Only", cliAccess: "Read Only", privileged: false},
+	},
 }
 
 // userRowKey canonicalises one user row (either an expectedUser's seeded
@@ -640,9 +604,6 @@ func checkGetUsers(ctx context.Context, t *testing.T, sw *netgearswitch.Switch, 
 	if err != nil {
 		t.Fatalf("GetUsers() over %s error = %v", backend, err)
 		return
-	}
-	if usersKnownEmpty[m.Key] {
-		return // documented gap -- see usersKnownEmpty.
 	}
 	want, ok := usersExpected[m.Key]
 	if !ok {
