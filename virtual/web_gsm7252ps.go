@@ -544,6 +544,7 @@ func xeStatusTable(title string, rows []xeStatusRow) string {
 type xeStatusRow struct{ Label, Value string }
 
 // fastpathNameRow is the row with the switch's name on the system information page.
+// ASSUMED: that the switch escapes a quote in the name. No captured name has one.
 func fastpathNameRow(state *State) string {
 	return `<tr><td class="font10Bold">System Name</td><td><INPUT class="input" type="TEXT" name="sysName" SIZE="32" MAXLENGTH="255" VALUE="` +
 		html.EscapeString(state.Hostname) + "\"></td></tr>\n"

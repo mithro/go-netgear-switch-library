@@ -1735,7 +1735,7 @@ const (
 // ParseXUIHostname returns the host name from the system information page of a
 // gsm7252ps, gsm7228ps or m4300-24x: the input "sysName" of its form, captured from all
 // three. It is empty if the switch has not been named; a page without the input is an
-// error.
+// error. ASSUMED: that the switch escapes a quote in the name. No captured name has one.
 func ParseXUIHostname(htmlStr string) (string, error) {
 	var names []string
 	for _, tag := range htmlTags(htmlStr) {
