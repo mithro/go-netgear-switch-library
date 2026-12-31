@@ -43,6 +43,8 @@ func onlyGoHas(m *model.SwitchModel, b model.Backend, op string) bool {
 		return (b == model.BackendHTTP || b == model.BackendSNMP) && m.Key != "gs728tpp" && supports(m, b, op)
 	case "set_port_description":
 		return b == model.BackendHTTP && m.Key != "gs728tpp" && supports(m, b, op)
+	case "set_mgmt_ip":
+		return b == model.BackendHTTP && m.Key == "gs110emx"
 	case "get_poe_budget":
 		return m.Key == "m4300-16x" && (b == model.BackendSSH || b == model.BackendTelnet)
 	}

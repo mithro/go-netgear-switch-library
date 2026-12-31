@@ -2347,13 +2347,20 @@ func (w *Writer) setGS110EMXHostname(ctx context.Context, name string) error {
 }
 
 // SetMgmtIP gives the switch a static management address. Supported by the four
-// managed models. Without force the error wraps [model.ErrProtectedPort].
+// managed models and the gs110emx. Without force the error wraps [model.ErrProtectedPort].
 //
 // The change moves the address that the session itself uses. The method then
 // reads the page back from the old address, so an error can mean that the
 // change worked. It has not been tested on a real switch, only against the fake
 // one.
+//
+// On the gs110emx an address, netmask or gateway that cannot be one gives an error
+// wrapping [model.ErrConfig], and nothing is sent, nor if the switch has all three already
+// and no DHCP. DHCP is turned off with the same request.
 func (w *Writer) SetMgmtIP(ctx context.Context, address, netmask, gateway string, force bool) error {
+	if w.spec.HTMLDialect == HTMLDialectGS110EMX {
+		return w.setGS110EMXMgmtIP(ctx, address, netmask, gateway, force)
+	}
 	path, fields, err := requireXUIMgmtFields(w.spec)
 	if err != nil {
 		return err

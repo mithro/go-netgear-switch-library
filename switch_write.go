@@ -656,9 +656,10 @@ func (s *Switch) RemoveSyslogCollector(ctx context.Context, host string, o Write
 // to another address can also end in an error.
 //
 // NSDP and the command line serve it, and so does the web UI of the M4300s,
-// GSM7252PS and S3300. SNMP serves it only on the M4300-24X; the other models
-// do not report all three values over SNMP, or are not known to, so it could
-// not be checked. The GS728TPP does not support it at all.
+// GSM7252PS, S3300 and GS110EMX, which was never tried on a real switch. SNMP serves
+// it only on the M4300-24X; the other models do not report all three values over SNMP,
+// or are not known to, so it could not be checked. The GS728TPP does not support it
+// at all.
 //
 // Over SNMP the objects it writes have not been verified on a switch.
 func (s *Switch) SetMgmtIP(ctx context.Context, address, netmask, gateway string, o Write) error {

@@ -47,6 +47,7 @@ Only what the sections below do not ask for already, and where to find the rest.
 | creating and deleting SSH host keys | enabled, with a caveat | KEYS-1 |
 | changing SNMP communities | enabled, with a caveat | SNMP-1 |
 | the PoE configuration; on the GS728TPP one port with medium and one with high | enabled, with a caveat | POE-2 |
+| the management address on the GS110EMX's web page | enabled, with a caveat | MGMT-1 |
 
 The fourth to sixth can lock everybody out, so they need a spare switch with a serial console.
 
@@ -1495,3 +1496,28 @@ The Plus switches have no list of neighbours.
   4. `show` commands only, on each model with a command line: `show snmpcommunity`,
      `show snmp-server`, `show snmptrap`, `show trapflags`, `show users`.
   5. The web pages below System > SNMP, opened but not submitted.
+
+## MGMT-1 (open): the management address on the GS110EMX's web page
+
+`set_mgmt_ip` over HTTP sends the form of `sysInfo.html`. NSDP, the default, does the same with a
+request of its own; neither was ever tried on a real switch.
+
+- **Known:** the page and its form (`webui/testdata/http/gs110emx_sysinfo.html`): the name, DHCP on (1) or off
+  (2), address, netmask and gateway. The page's script `submitSwitchInfoForm()` sends the whole form with
+  `ACTION=Apply` (read on 10.1.5.27, firmware 1.0.2.8, 2026-08-05).
+- **Tried:** the same request, by the Python project on that switch, with a new name and the address as it was.
+  The switch took it, and address, netmask and gateway stayed as they were.
+- **Another program sends it too:** minkenet, with DHCP off as 2 and the three addresses
+  (`device/switch/netgear/gs110emx/write/name+ip.js`, commit `12330d37`). It leaves out `refresh` and `errMsg`.
+- **Not known:** what the switch answers when the address changes, and whether before or after it moves; whether it
+  applies the change at once, and keeps it after a restart; what its error for a bad value looks like; whether the
+  session goes on at the new address. The place of the session at the old one may stay taken
+  until it runs out.
+- **What the library does:** it sends the request once, and reads the page at the old address. If nothing answers there,
+  or another switch does, the error says that the outcome is not known and where to look. It does not log in at
+  the new address. An address that cannot be a switch's is refused before the login; that the gateway is in the
+  same network is not checked. If the switch has these values already and no DHCP, nothing is sent.
+- **In the fake** the address changes only in the pages: it goes on answering where it was.
+- **To settle,** on a spare switch, with a computer in both networks and its button for a factory reset in reach: note
+  `gngsw ip` over NSDP and HTTP; `gngsw --backend http ip set` with another address of the same network, and
+  record what comes back; look for the switch over NSDP; set the old address again; restart it and read again.

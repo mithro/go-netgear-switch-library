@@ -660,6 +660,10 @@ Go is right and Python main (`23af0e1`) wrong in each of these.
     own. Python (`parse_xui_list_page`,
     `parse.py:2481`) skips a row that it does not recognise, so a port or VLAN is
     missing without a word, and a VLAN that exists can be created again.
+16. **The management address of the GS110EMX** can be set over HTTP (`setGS110EMXMgmtIP` in
+    `webui/gs110emx_address.go`; MGMT-1 in docs/hardware-findings.md). Python refuses it for want of a
+    form of the managed models, though it sends the same form for the name (`_set_gs110emx_hostname`).
+    Go also refuses, before the login, what cannot be an address, and sends nothing if the switch has the values.
 
 Known gaps, in both languages. Each needs a capture from a real switch:
 
