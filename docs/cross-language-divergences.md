@@ -64,6 +64,9 @@ Not compared:
   or GS105PE to HTTP for PoE, which neither has, and that of a GS305EP or GS105PE to
   HTTP for turning a port on or off, which neither library can do there. Go names
   another backend only where that one works (`TestReasonsPointToWhatWorks`);
+- the warning that `gngsw` prints on standard error before it logs in to the web UI of an
+  S3300, which saves the configuration (WEB-2 in `docs/hardware-findings.md`). Python has
+  this in its documentation, and its CLI prints nothing;
 - what a client does about lost packets, slow answers, cancelling and dropped
   connections, which each library's own tests cover;
 - `cycle_poe` and `clear_poe_fault` through the CLIs and MCP servers on more than
@@ -690,6 +693,10 @@ Each is a bug Python main (`23af0e1`) still has.
     hangs up, the MCP server lets a running write finish, within the limits in
     `cmd/gngsw-mcp/doc.go`. Python
     installs no handler for either command, so a signal can leave a PoE port off.
+
+10. **`gngsw record`** (`record.go`, `internal/recording`) is in Go only: it records what
+    nobody has seen of a switch, by reading only, see `recording.md`, also for what a web login may do. `capture` is as in
+    Python, with a snapshot and an SNMP walk.
 
 ## Speed and flow control of a port (December 2026)
 

@@ -57,6 +57,11 @@
 // where gngsw warns that the password goes out unprotected. Choose the backend with that
 // in mind.
 //
+// On the S3300 (gsm7228ps) every login to the web UI makes the switch save its running
+// configuration, so with backend "http" even a read makes unsaved changes permanent, and
+// upload_certificate always logs in there. The descriptions of the backend argument and of
+// upload_certificate say so. No tool uses the web UI of an S3300 otherwise.
+//
 // Prefer the inventory: what a tool gets as an argument, such as community,
 // http_password, scp_password or key_pem, has been seen by the model that wrote the
 // call and by whatever keeps a record of it.

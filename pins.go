@@ -101,6 +101,20 @@ func (s *Switch) PinWarning(backend model.Backend) string {
 	return fmt.Sprintf("%s is pinned for this switch, but the PASSWORD goes over %s; anything that answers at its address gets it", pinned, over)
 }
 
+// LoginWarning says what a login over backend itself does to this switch, in words for
+// people, or "" if nothing is known of it. On the S3300 (gsm7228ps) every login to the web
+// UI, reads included, makes the switch save its running configuration. Nothing in this
+// library shows it by itself.
+//
+// [Switch.UploadCertificate] logs in to the web UI whatever the backend is.
+func (s *Switch) LoginWarning(backend model.Backend) string {
+	if spec, err := webui.HTTPSpec(s.model); backend != model.BackendHTTP || err != nil || !spec.LoginSavesConfig {
+		return ""
+	}
+	return "every login to this switch's web UI, also one only to read, makes the switch save its running configuration, " +
+		"so changes that were not saved become permanent, whoever made them (measured with firmware 6.6.4.26)"
+}
+
 // CheckSCPCertificate makes the checks that [Switch.UploadCertificateSCP] makes of
 // c.CertPEM before it sends anything: those of [CheckCertificate], and that it is a
 // pinned one if there is a pin. Without c.CertPEM only a pin makes it an error. It

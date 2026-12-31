@@ -91,6 +91,7 @@ type clientConfig struct {
 	verifyTLS bool
 	pinned    *[]string
 	transport http.RoundTripper
+	around    func(http.RoundTripper) http.RoundTripper
 	now       func() time.Time
 }
 
@@ -123,6 +124,13 @@ func WithTransport(rt http.RoundTripper) ClientOption {
 	return func(c *clientConfig) { c.transport = rt }
 }
 
+// WithTransportAround puts a transport of the caller's around the one that the client
+// uses, for example to watch or refuse requests. Unlike [WithTransport] it leaves the
+// client's own settings and [WithCertificateSHA256] in force.
+func WithTransportAround(around func(http.RoundTripper) http.RoundTripper) ClientOption {
+	return func(c *clientConfig) { c.around = around }
+}
+
 // WithLoginClock replaces the clock that times the pause after useless logins,
 // which the package comment describes. It is meant for tests.
 func WithLoginClock(now func() time.Time) ClientOption {
@@ -152,6 +160,10 @@ const loginPause = time.Minute
 // holds one login to one switch and logs in on first use. Call
 // [HTTPClient.Close] when finished. Connections are not reused, because Plus
 // switches close idle ones.
+//
+// Where [HTTPModelSpec].LoginSavesConfig is true, as on the gsm7228ps, every login makes
+// the switch save its running configuration. That includes a login only to read, and
+// each further one after a session has ended.
 //
 // Goroutines that start together share one login, but see the package comment
 // on concurrency: the switch keeps state per session too.
@@ -228,6 +240,10 @@ func NewHTTPClient(host, password string, spec *HTTPModelSpec, opts ...ClientOpt
 	transport := cfg.transport
 	if transport == nil {
 		transport = &http.Transport{DisableKeepAlives: true, TLSClientConfig: tlsConfig}
+	}
+
+	if cfg.around != nil {
+		transport = cfg.around(transport)
 	}
 
 	// nil PublicSuffixList: this jar is scoped to exactly one host for

@@ -102,7 +102,8 @@
 // and say in the error how it was left.
 //
 // Writes change the running configuration only. [Writer.SaveConfig] saves it on
-// gsm7252ps and gsm7228ps. It has not been run on a real switch.
+// gsm7252ps and gsm7228ps. It has not been run on a real switch. On gsm7228ps every login
+// to the web UI, by anybody, saves too. Whether an SNMP write does is not known.
 //
 // VLAN membership is written in one of two ways, chosen by the SnmpVlanWrite
 // field of [model.SwitchModel]:

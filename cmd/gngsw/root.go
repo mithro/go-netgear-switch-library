@@ -133,6 +133,7 @@ func newRootCmd(cc *cmdContext) *cobra.Command {
 	root.AddCommand(newHostnameCmd(cc))
 	root.AddCommand(newSyslogCmd(cc))
 	root.AddCommand(newCaptureCmd(cc))
+	root.AddCommand(newRecordCmd(cc))
 
 	return root
 }

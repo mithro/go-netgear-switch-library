@@ -117,6 +117,7 @@ type Switch struct {
 	// nsdpInterface, if set, names the network interface NSDP UDP broadcast
 	// discovery should bind to; stored for slice 05.
 	nsdpInterface *string
+	nsdpOptions   []nsdp.Option // for tests, which cannot have the fixed ports
 
 	// nsdpClient, if non-nil, is used as-is by BOTH the NSDP BackendBuilder
 	// and BackendWriter (backend_nsdp.go's buildNSDPClient) instead of
@@ -432,7 +433,7 @@ func WithCLIClient(session fastpath.Session) SwitchOption {
 // model's own default. A call can still name another one, with
 // [WithReadBackend] or Write.Backend. If the model does not have b, every call
 // that uses it returns an error wrapping [ErrUnsupportedCapability]; New itself
-// does not check.
+// does not check. With [BackendHTTP] see [Switch.LoginWarning].
 func WithBackend(b model.Backend) SwitchOption {
 	return func(sw *Switch) { sw.backend = &b }
 }
@@ -644,6 +645,9 @@ type ReadOption func(*readOptions)
 // WithReadBackend makes one read use backend b, whatever the default is. If b
 // cannot serve the read, the error wraps [ErrUnsupportedCapability]; no other
 // backend is tried.
+//
+// On the S3300 (gsm7228ps), a read over [BackendHTTP] makes the switch save its running
+// configuration, because every web login does. See [Switch.LoginWarning].
 func WithReadBackend(b model.Backend) ReadOption {
 	return func(o *readOptions) { o.backend = &b }
 }

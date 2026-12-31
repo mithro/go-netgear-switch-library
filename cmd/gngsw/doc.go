@@ -42,6 +42,12 @@
 // checked, a note says so. If the password of a switch with a pin goes over a connection
 // that checks nothing, there is a warning.
 //
+// On the S3300 (gsm7228ps) every login to the web UI makes the switch save its running
+// configuration, so with --backend http even a read makes unsaved changes permanent,
+// whoever made them. upload-certificate always logs in there. Each such command prints a
+// warning first, on standard error. Without --backend http the other commands do not use
+// the web UI of an S3300.
+//
 // # Commands that read
 //
 //	capture OUTPUT     save a snapshot and an SNMP walk to a JSON file;
@@ -62,6 +68,9 @@
 //	poe-budget         PoE power the switch can supply and is supplying
 //	ports              port state
 //	pvids              default VLAN of each port
+//	record DIRECTORY   record what nobody has seen of a switch yet, for the
+//	                   authors; see below; --dry-run, --port N,
+//	                   --hide-names, --yes
 //	sensors            temperature, fans and power supplies
 //	services           whether HTTP, HTTPS, SSH and telnet are on
 //	show               ports, VLANs, PoE and more in one snapshot
@@ -83,6 +92,18 @@
 // nothing is known about the certificate or key. That does not mean that there is
 // none, or that HTTPS or SSH is off. HTTPS is looked for on port 443, on the
 // M4300-16X on 49152, and SSH on port 22.
+//
+// record is slow and careful: some web pages, "show" commands and SNMP tables, one
+// after the other, on every interface that the model has, except that telnet needs
+// --backend telnet, because it sends the password unencrypted. It prints what it will
+// do and asks first; without a terminal it needs --yes. With --dry-run it prints
+// everything that it would send, sends nothing and needs no password. It logs in at most
+// once on each interface, and stops when a switch does not answer or asks something
+// unexpected. --port says which port the commands for one port are about, and can be
+// repeated. Known passwords, communities and sessions, and what looks like a password,
+// key or hash, are taken out before anything is written. Read all of it before you give
+// it to anybody. --hide-names also replaces host names, descriptions and neighbours'
+// names, as far as they are recognised.
 //
 // # Commands that write
 //
@@ -179,7 +200,9 @@
 // names, so that it is not known which one that is. If a step fails, the error says what
 // is or may be left behind and how to finish or remove it.
 //
-// Changes are lost when the switch restarts unless they are saved. save-config
+// Changes are lost when the switch restarts unless they are saved. On the S3300 the next
+// login to the web UI saves them, whoever logs in; that of the command that made a change
+// comes before it, so it should not (inferred, not measured). save-config
 // does that on two models, and upload-certificate-scp as part of its work. Both
 // save everything that is running, including unsaved changes made by others.
 // save-config prints whether the switch was seen to save. Nobody has yet restarted
