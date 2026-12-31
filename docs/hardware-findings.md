@@ -923,6 +923,10 @@ The Plus switches have no list of neighbours.
   - that nobody can use a community in the status config, which the text says only of
     "not in service". Taking a community that is in use out of service was never seen;
   - that a restart undoes a change that was not saved;
+  - that the names in the table are the real ones. If the connection's own community is
+    not in the list, every change is refused and it is not known which one is in use;
+  - what an address with the mask 0.0.0.0 means. By the MIB no client fits, but it is
+    shown as it is, with a warning if it is read-write;
   - in the fake: `noAccess` for a SET with a read-only community, `inconsistentValue`
     for a cell of a community that is not in config and for a seventh one, the lowest free
     number for a new one.
@@ -934,7 +938,8 @@ The Plus switches have no list of neighbours.
      community, and have the serial console at hand.
   2. On the same: adding a community over SNMP, with the table read after each step.
   3. Reading only, on each model: a walk of the table (columns 1 to 6), and of
-     `usmUserTable` and `vacmSecurityToGroupTable`.
+     `usmUserTable` and `vacmSecurityToGroupTable`. Do the names show as they are, and
+     does an entry have position 0?
   4. `show` commands only, on each model with a command line: `show snmpcommunity`,
      `show snmp-server`, `show snmptrap`, `show trapflags`, `show users`.
   5. The web pages below System > SNMP, opened but not submitted.

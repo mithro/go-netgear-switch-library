@@ -1072,7 +1072,12 @@ the same, Python would need:
   community or shows a name;
 - the order out of service, settings, read back, on, and an error that says what is left
   behind if a step fails;
+- to read the list back again when an answer is lost, and then an error that says what may
+  be out of service, how to finish the change, and not to save before that;
 - to refuse, without force, what could end the access over SNMP, and with force too a
-  change of the community that the write itself uses;
+  change of the community that the write itself uses, or any change if it is not known
+  which one that is;
+- over MCP, to ask for force before a community becomes read-write or open to every
+  address;
 - `ngsw capture` to leave out the communities and passwords, as described above for
   `gngsw capture`.
