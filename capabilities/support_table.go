@@ -31,7 +31,7 @@
 //	get_poe_budget          ----       S?C*T*     SHCT       SHT
 //	get_sensors             SHCT       SHCT       SHCT       S-T
 //	get_mgmt_ip             SHCT       SHCT       SHCT       SHT
-//	get_hostname            S-CT       S-CT       S-CT       S-T
+//	get_hostname            SHCT       S-CT       SHCT       SHT
 //	get_users               -HCT       -HCT       -HCT       --T
 //	get_services            -HCT       -HCT       -HCT       --T
 //	get_ssh_host_key_status -HC*T*     -HC*T*     -HC*T*     ---
@@ -47,7 +47,7 @@
 //	set_port_description    S-CT       S-CT       S-CT       S-T
 //	set_port_speed          S*H*CT     S*H*CT     S*H*CT     S*H*T
 //	set_flow_control        S*H*CT     S*H*CT     S*-CT      S*H*T
-//	set_pvid                S-CT       S-CT       S-CT       S-T
+//	set_pvid                S?CT       S-CT       SHCT       S?T
 //	set_vlan_membership     SHCT       SHCT       SHCT       SHT
 //	create_vlan             S-CT       S-CT       SHCT       S?T
 //	delete_vlan             S-CT       S-CT       SHCT       S?T
@@ -124,7 +124,7 @@
 // work or cannot be checked:
 //
 //   - set_mgmt_ip over snmp: gsm7228ps, gsm7252ps, m4300-16x, m7300, xs748t
-//   - set_pvid over http: gsm7228ps, gsm7252ps, m4300-16x, m4300-24x
+//   - set_pvid over http: gsm7228ps, m4300-16x, m4300-24x
 //
 // It does not have these:
 //

@@ -76,6 +76,7 @@ func RenderM4300Ports(state *State, errMsg string) string {
 		sim := state.Ports[port]
 		inst := fastpathInstance(index, len(ports))
 		cells := m4300Cell(inst, "1_2_1", m4300Iface(port), "baseinterfaceListing_Interfaces")
+		cells += m4300Cell(inst, "1_2_4", fastpathPortType(sim), "baseport_Type")
 		cells += m4300Cell(inst, "1_2_6", enableDisable(sim.Admin), "baseport_AdminMode")
 		cells += m4300Cell(inst, "1_2_10", linkUpDown(sim.Link), "baseport_LinkStatus2")
 		speed, duplex := managedSpeedSetting(sim)
@@ -137,25 +138,6 @@ func RenderM4300PortStatistics(state *State) string {
 	return m4300Page(body)
 }
 
-// RenderM4300Pvids returns the PVID page.
-func RenderM4300Pvids(state *State) string {
-	body := ""
-	physical := map[int]bool{}
-	for _, p := range m4300PhysicalPorts(state) {
-		physical[p] = true
-	}
-	for _, port := range sortedIntKeys(state.Pvids) {
-		if !physical[port] {
-			continue
-		}
-		inst := fmt.Sprintf("1.%d.24", port)
-		body += m4300Cell(inst, "1_2_1", m4300Iface(port), "baseinterfaceListing_Interfaces")
-		body += m4300Cell(inst, "1_2_2", strconv.Itoa(port), "baseport_ifIndex")
-		body += m4300Cell(inst, "1_4_1", strconv.Itoa(state.Pvids[port]), "SwitchingVlanPortConfig_Pvid")
-	}
-	return m4300Page(body)
-}
-
 // RenderM4300Vlans returns the VLAN status page. Link aggregation groups appear
 // as "lag N".
 func RenderM4300Vlans(state *State) string {
@@ -198,6 +180,7 @@ func RenderM4300Sysinfo(state *State) string {
 		}
 	}
 	return "<html><body><table>\n" +
+		fastpathNameRow(state) +
 		"<tr><td>IPv4 Management Address</td>" +
 		"<td><a href='/v1/mgmtVlanIpv4Configuration.html'>" + state.Mgmt.Address +
 		"/" + state.Mgmt.Netmask + "</a></td></tr>\n" +

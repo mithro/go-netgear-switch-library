@@ -27,6 +27,11 @@ Four more are from Python PRs #39 and #44. They were read on 30 December 2026:
 `{gsm7252ps,gsm7228ps}_xe_poeInterfaceConfiguration.js`, the script that holds
 the labels of the PoE page (`/scripts/_xe_poeInterfaceConfiguration.js`).
 
+Two are from Python PR #48 (917750d), read on 31 December 2026:
+`fastpath_pvid_submitted_forms.json`, what the APPLY of three captured PVID pages sends in
+a browser, and `gsm7252ps_pvid_apply_replies.json`, four requests to a real GSM7252PS with
+what its answers said. The answers themselves are pages of the switch and are not kept.
+
 Two are from Python's branch `s3300-http-vlan`, commit 0222c93, which is not in its main
 branch. `gsm7228ps_vlan_configuration_live.html` is the S3300's page for creating and deleting
 VLANs, read from 10.1.5.11 (firmware 6.6.4.26) on 30 December 2026.

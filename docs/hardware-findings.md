@@ -10,6 +10,46 @@ Most of what is asked for below under "To record" and only needs reading is reco
 web: every web login makes the S3300 save its running configuration, and whether other
 models do so is not known.
 
+## Wishes (2026-12-31): recordings and trials that would settle the most
+
+Only what the sections below do not ask for already, and where to find the rest.
+
+**`gngsw record` makes these now,** by reading only:
+
+- S3300: `show poe port configuration all`, with `--backend telnet`. With `--port N` also what
+  TRUNK-1 asks for.
+- S3300, with `--backend http`: the page of the HTTPS service, whose address is a guess.
+- M4300-24X and M4300-16X, with `--backend http`: the page that creates VLANs, and of the -16X
+  the page with the PoE budget. Both addresses are guesses.
+- GS110EMX, with `--backend http`: `/function.js` (PORT-2), and its port page with a link of
+  2.5 or 5 Gbit/s (PORT-1).
+
+**It does not make these yet:**
+
+- M4300-16X: `/v1/portPvidConfiguration.html`, `NetGearAppJS.js` and `NetGearGlobalJS.js`
+  (PVID-1), and its system information page, for the host name.
+- M4300s: the page Switching > Ports > Port Description, and Security > Access > SSH > Host Keys
+  Management (KEYS-1).
+- S3300: the page Security > Access > HTTPS > Certificate Management.
+- SNMP walks of the vendor's tables for SSH and HTTPS, `1.3.6.1.4.1.4526.10.11.1` and
+  `.11.2`, and `.10.1.2.18`; on the S3300 below `4526.11`. The MIB has them; searches on an S3300 and
+  an M4300-24X found no sign of them.
+- Everything about SNMP communities (SNMP-1), because it holds secrets.
+
+**A trial on a real switch is missing,** and until then:
+
+| What | State | Section |
+|---|---|---|
+| VLANs on the GS110EMX's web page | refused | VLAN-2 |
+| creating and deleting VLANs on the S3300's web page | refused | VLAN-3 |
+| the PVID on the web pages of the S3300 and M4300-24X | refused | PVID-1 |
+| turning services on and off | enabled, with a caveat | SERVICES-1 |
+| creating and deleting SSH host keys | enabled, with a caveat | KEYS-1 |
+| changing SNMP communities | enabled, with a caveat | SNMP-1 |
+| the PoE configuration; on the GS728TPP one port with medium and one with high | enabled, with a caveat | POE-2 |
+
+The fourth to sixth can lock everybody out, so they need a spare switch with a serial console.
+
 ## Gate-2 (2026-08-20): live re-verification + fake-fidelity fixes
 
 Three real switches were read live this session, over both SNMP and NSDP
@@ -900,6 +940,39 @@ refuses it, before the login; SNMP, the default, and telnet do the same job.
 
   Trying what the switch refuses is not needed: the library refuses those itself. Then set
   `VlanRowsVerified` in `webui/endpoints.go`, and the same in Python.
+
+## PVID-1 (2026-12-30): setting a PVID on the web page of the managed models
+
+Measured by the Python project (its #48, commit 917750d). This library sends the same
+request, but has not sent it to a real switch.
+
+- **The live run** was on a GSM7252PS (10.1.5.23, firmware 10.0.0.53). Port 1/0/45, without
+  link, description or LAG, went from PVID 1 to 4001 and back, twice. Each request was
+  answered after some 2 s, and one change took 9 to 12 s. The answer is the page again.
+  `webui/testdata/http/gsm7252ps_pvid_apply_replies.json` has the requests and what the
+  answers said. Only the Configured and the Current PVID of that port changed, both at
+  once. SNMP showed no change to other PVIDs, VLANs, port state, descriptions and PoE.
+- **A VLAN that the port is not in** is accepted there: VLAN 4001 had just been created
+  without ports. That the port then still was not in it is inferred.
+- **The pages and forms** of the GSM7252PS (10.1.5.22), S3300 (10.1.5.11, firmware 6.6.4.26) and
+  M4300-24X (10.1.5.13, firmware 12.0.13.8) are captures. The forms were sent by a browser with
+  the switches' own scripts (`fastpath_pvid_submitted_forms.json`). A few scripts were not
+  captured; that they change no field is assumed.
+- **Not known, GSM7252PS:** how it refuses; what it does with a port in a LAG, whose Current
+  PVID was 0 in the capture. The library refuses such a port. Whether a login or APPLY saves
+  the configuration.
+- **Not known, S3300 and M4300-24X:** all answers, since nothing was ever sent to them. Above all:
+  whether a port in access or trunk mode takes the change, as the command line drops it
+  without a word; whether a new PVID changes the VLANs of the port; what becomes of a VLAN
+  that the port is not in. The library refuses that VLAN, a port in a LAG, and without force
+  one with tagged VLANs.
+- **M4300-16X:** its page and scripts were never captured.
+- **To close it,** on one S3300 and one M4300-24X, with the owner's yes: take a port without
+  link that is in no LAG, in general mode and untagged in two VLANs. Note all PVIDs, VLANs and
+  the port's mode over SNMP. Change the PVID to the other VLAN and back with one
+  `webui.Writer`, since the root package refuses, and compare everything after each step. The
+  login on the S3300 saves the configuration, so look for unsaved changes first. Then set
+  `PvidRowsVerified` in `webui/endpoints.go`, in both libraries.
 
 ## PORT-1 (open): what each backend says about a port
 

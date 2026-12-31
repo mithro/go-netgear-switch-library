@@ -12,7 +12,7 @@ package virtual
 // The S3300 Smart-Managed-Pro web UI shares the sibling gsm7252ps Cheetah XE
 // cell grid for ports/stats/PVIDs/VLANs/PoE/LLDP, so those pages are
 // rendered by the exact gsm7252ps renderers (RenderXEPortStatistics,
-// RenderXEPvids, RenderXELLDP -- called directly by httpface.go, no wrapper
+// RenderFastpathPvids, RenderXELLDP -- called directly by httpface.go, no wrapper
 // needed here) -- the reader keys off the ifindex/port columns, which are
 // identical. Only three pages differ and are rendered here, matching the
 // real captures in webui/testdata/http/gsm7228ps_*.html and the
@@ -163,6 +163,7 @@ func RenderS3300Sysinfo(state *State) string {
 	return "<html><body><form>\n<table>\n" +
 		"<tr><td class=\"defaultFontBold\" aid=\"1_1_1_left\">Product Name</td>" +
 		"<td class=\"defaultFont\" aid=\"1_1_1_right\">" + state.ModelName + "</td></tr>\n" +
+		fastpathNameRow(state) +
 		"<tr><td class=\"defaultFontBold\" aid=\"1_16_1_left\">Base MAC Address</td>" +
 		"<td class=\"defaultFont\" aid=\"1_16_1_right\">" + mac + "</td></tr>\n" +
 		"<tr><td class=\"defaultFontBold\">Temperature traps range</td>" +

@@ -97,6 +97,14 @@ func httpSupport(m *model.SwitchModel, spec *webui.HTTPModelSpec, op Operation) 
 		if reason := webui.PVIDWriteRefusal(spec); reason != "" {
 			return SupportUnsupported, reason
 		}
+		if reason := webui.PVIDWriteUnverified(spec); reason != "" {
+			return SupportUnverified, reason
+		}
+	}
+	if op.Name == "get_hostname" {
+		if reason := webui.HostnameReadRefusal(spec); reason != "" {
+			return SupportUnsupported, reason
+		}
 	}
 	if op.Name == "set_flow_control" {
 		if reason := webui.FlowControlRefusal(spec); reason != "" {
@@ -153,14 +161,7 @@ func httpPathFor(spec *webui.HTTPModelSpec, op Operation) string {
 	case "get_ssh_host_key_status":
 		return spec.SSHServicePath
 	case "get_hostname":
-		// Only two identity pages carry the field (gs110emx's sysInfo.html
-		// and gs105pe's switch_info.cgi) plus the GoAhead DeviceBasicInfo
-		// section; webui.HasSysinfoHostname decides, so there is one
-		// definition rather than two that can drift.
-		if webui.HasSysinfoHostname(spec) {
-			return spec.SysinfoPath
-		}
-		return ""
+		return spec.SysinfoPath
 	case "get_mgmt_ip":
 		return webui.MgmtIPPath(spec)
 	case "set_mgmt_ip":

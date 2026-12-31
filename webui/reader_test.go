@@ -375,11 +375,6 @@ func TestGSM7228PSReadsAreGroundedNotRefused(t *testing.T) {
 	_, err = r.GetSensors(ctx)
 	wantUnsupported(t, err, "GetSensors") // S3300 sysInfo has no live fan/temp table
 
-	// S3300's sysInfo exposes only the Base MAC Address -- no switch_name
-	// field, so GetHostname is refused by name, mirroring GS305EP/M4300/
-	// XE_FASTPATH.
-	_, err = r.GetHostname(ctx)
-	wantUnsupported(t, err, "GetHostname")
 }
 
 // --- gs110emx (GS110EMX dialect) -- test_http_read.py::_gs110emx_pages ---
@@ -954,13 +949,40 @@ func TestM4300HTTPMgmtAndSensors(t *testing.T) {
 	}
 }
 
-// TestM4300GetHostnameUnsupported proves the M4300's identity page carries
-// no host-name field -- this model reads its name over SNMP or the CLI
-// instead.
-func TestM4300GetHostnameUnsupported(t *testing.T) {
-	r := mustNewReader(t, newFakeSession(m4300Pages(t)), "m4300-24x")
-	_, err := r.GetHostname(context.Background())
+// The managed models show their name in a field of the system information page.
+func TestFastpathHostname(t *testing.T) {
+	for key, want := range map[string]struct {
+		pages map[string]any
+		name  string
+	}{
+		"gsm7252ps": {gsm7252psPages(t), "sw-netgear-gsm7252ps-s1.welland.mithis.com"},
+		"gsm7228ps": {gsm7228psPages(t), "sw-netgear-s3300-1"},
+		"m4300-24x": {m4300Pages(t), "sw-netgear-m4300-24x"},
+	} {
+		got, err := mustNewReader(t, newFakeSession(want.pages), key).GetHostname(context.Background())
+		if err != nil || got != want.name {
+			t.Errorf("%s: %q, %v; want %q", key, got, err, want.name)
+		}
+	}
+	_, err := mustNewReader(t, newFakeSession(m4300Pages(t)), "m4300-16x").GetHostname(context.Background())
 	wantUnsupported(t, err, "GetHostname")
+	if !strings.Contains(err.Error(), "nobody has captured") {
+		t.Errorf("m4300-16x: %v", err)
+	}
+}
+
+func TestParseXUIHostname(t *testing.T) {
+	const field = `<INPUT class="input" type="TEXT" name="sysName" SIZE="32" VALUE="%s">`
+	for value, want := range map[string]string{"": "", "a &amp; &quot;b&quot; &lt;c>": `a & "b" <c>`} {
+		if got, err := webui.ParseXUIHostname(fmt.Sprintf(field, value)); err != nil || got != want {
+			t.Errorf("%q: %q, %v; want %q", value, got, err, want)
+		}
+	}
+	for _, page := range []string{"", `<INPUT type="TEXT" name="sysName">`, fmt.Sprintf(field+field, "a", "b")} {
+		if got, err := webui.ParseXUIHostname(page); !errors.Is(err, model.ErrHTTPUnexpectedPage) {
+			t.Errorf("%q: %q, %v; want an unexpected page", page, got, err)
+		}
+	}
 }
 
 // TestM4300HTTPLLDPMatchesLiveSNMP mirrors test_http_read.py::
@@ -1188,16 +1210,6 @@ func TestGSM7252PSEveryReadOpIsServedOverHTTP(t *testing.T) {
 	if mgmt.Mode != model.IPModeDHCP {
 		t.Errorf("Mode = %v, want IPModeDHCP", mgmt.Mode)
 	}
-}
-
-// TestGSM7252PSGetHostnameUnsupported proves the XE_FASTPATH dialect's
-// identity page carries no host-name field -- the one op that is NOT full
-// parity with SNMP/CLI on this model (this model reads its name over SNMP
-// or the CLI instead).
-func TestGSM7252PSGetHostnameUnsupported(t *testing.T) {
-	r := mustNewReader(t, newFakeSession(gsm7252psPages(t)), "gsm7252ps")
-	_, err := r.GetHostname(context.Background())
-	wantUnsupported(t, err, "GetHostname")
 }
 
 // TestReadFastpathMembershipPostsWhenBaseGETShowsAnotherVLAN exercises
