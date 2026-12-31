@@ -57,7 +57,7 @@ func (r *Recording) Write(ctx context.Context, directory string, secrets *Secret
 	if err != nil {
 		return "", err
 	}
-	summary := secrets.Text(r.summary(files, secrets.Replaced(), listNames(found, insteads), hideNames))
+	summary := secrets.Text(r.summary(files, secrets.Replaced(), secrets.listNames(found, insteads), hideNames))
 	files = append(files, file{"SUMMARY.txt", []byte(summary)})
 	for _, f := range files {
 		if err := writeNew(filepath.Join(directory, f.name), f.data); err != nil {
@@ -85,6 +85,7 @@ func (r *Recording) names(ctx context.Context) []Name {
 	if host := hostName(r.Host); host != "" {
 		n.add("address given for the switch", host)
 	}
+	n.presented(r.Presented)
 	n.snmp(r.Tables)
 	n.nsdp(r.NSDP)
 	n.web(ctx, r.Model, r.Web)

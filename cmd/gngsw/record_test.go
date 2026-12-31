@@ -90,6 +90,49 @@ func TestRecordDryRunNeedsNoCredentials(t *testing.T) {
 	}
 }
 
+// The plan says what the pins do, and what is not protected.
+func TestRecordPlanSaysWhatPinsDo(t *testing.T) {
+	key, certificate := "SHA256:"+strings.Repeat("A", 43), strings.Repeat("ab", 32)
+	for name, tt := range map[string]struct {
+		args      []string
+		want, not []string
+	}{
+		"both pinned": {
+			[]string{"--model", "m4300-16x", "--ssh-host-key-sha256", key, "--https-certificate-sha256", certificate},
+			[]string{"first read the HTTPS certificate, without a login, and send nothing else if", "first read the SSH host key, without a login, and send nothing else if", "over http"},
+			[]string{"is not checked", "PASSWORD"},
+		},
+		"only the key": {
+			[]string{"--model", "m4300-16x", "--ssh-host-key-sha256", key},
+			[]string{"warning: an SSH host key is pinned for this switch, but the PASSWORD goes over the web UI, where no certificate is pinned"},
+			[]string{"is not checked"},
+		},
+		"key and plain HTTP": {
+			[]string{"--model", "gsm7252ps", "--ssh-host-key-sha256", key, "--backend", "http"},
+			[]string{"but the PASSWORD goes over the web UI, which is not encrypted", "first read the SSH host key, without a login, and send"},
+			[]string{"is not checked"},
+		},
+	} {
+		var out, errOut bytes.Buffer
+		app := &App{Stdout: &out, Stderr: &errOut, Stdin: strings.NewReader(""), Env: func(string) (string, bool) { return "", false }}
+		code := Run(append(tt.args, "--host", "192.0.2.1", "record", "x", "--dry-run"), app)
+		text := out.String() + errOut.String()
+		if code != safety.ExitOK {
+			t.Errorf("%s: exit %d", name, code)
+		}
+		for _, want := range tt.want {
+			if strings.Count(text, want) != 1 {
+				t.Errorf("%s: %q is there %d times in\n%s", name, want, strings.Count(text, want), text)
+			}
+		}
+		for _, not := range tt.not {
+			if strings.Contains(text, not) {
+				t.Errorf("%s: %q is in\n%s", name, not, text)
+			}
+		}
+	}
+}
+
 // Trouble gives a failure, and the summary all the same.
 func TestRecordCommandAfterTrouble(t *testing.T) {
 	vsw := startVirtualSwitch(t, "gsm7252ps")

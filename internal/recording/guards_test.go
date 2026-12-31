@@ -81,11 +81,19 @@ func TestNSDPGuardRefuses(t *testing.T) {
 	}
 }
 
-type webServer struct{ sent []string }
+type webServer struct {
+	sent   []string
+	header http.Header
+	body   string
+}
 
 func (w *webServer) RoundTrip(req *http.Request) (*http.Response, error) {
 	w.sent = append(w.sent, req.Method+" "+req.URL.RequestURI())
-	return &http.Response{StatusCode: 200, Header: http.Header{}, Body: io.NopCloser(strings.NewReader("<html>"))}, nil
+	header := w.header
+	if header == nil {
+		header = http.Header{}
+	}
+	return &http.Response{StatusCode: 200, Header: header, Body: io.NopCloser(strings.NewReader("<html>" + w.body))}, nil
 }
 
 // The guard lets nothing through but what the plan has, and each page once.
@@ -177,5 +185,99 @@ func TestWebGuardRefuses(t *testing.T) {
 	}
 	if exchanges := guard.Exchanges(); len(exchanges) != 1 || len(exchanges[0].Fields) != 1 || exchanges[0].Fields[0] != "pwd" {
 		t.Errorf("recorded %+v", exchanges)
+	}
+}
+
+// sendAll sends requests of the form "GET /address" and returns what the guard let through.
+func sendAll(t *testing.T, key string, phase webPhase, inner *webServer, requests ...string) (*Web, *Secrets) {
+	t.Helper()
+	m, err := model.GetModel(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec, err := webui.HTTPSpec(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	secrets := &Secrets{}
+	guard := NewWeb(spec, []Page{{Path: "/page.html"}}, secrets)
+	around := guard.Around(inner)
+	guard.enter(phase)
+	for _, request := range requests {
+		method, address, _ := strings.Cut(request, " ")
+		req, err := http.NewRequestWithContext(context.Background(), method, "http://192.0.2.1"+address, http.NoBody)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if resp, err := around.RoundTrip(req); err == nil {
+			_ = resp.Body.Close()
+		}
+	}
+	return guard, secrets
+}
+
+// The login and the logout have their own short lists.
+func TestWebGuardAroundThePages(t *testing.T) {
+	const login = "GET /cs1/System.xml?action=login&user=a&password=b"
+	for _, tt := range []struct {
+		name, key string
+		phase     webPhase
+		requests  []string
+		passed    int
+	}{
+		{"login page", "gsm7252ps", webLogin, []string{"GET /base/cheetah_login.html"}, 1},
+		{"a page of the plan at the login", "gsm7252ps", webLogin, []string{"GET /page.html"}, 0},
+		{"any page at the login", "gsm7252ps", webLogin, []string{"GET /sysInfo.html"}, 0},
+		{"login page with a query", "gsm7252ps", webLogin, []string{"GET /base/cheetah_login.html?x=1"}, 0},
+		{"GS728TPP", "gs728tpp", webLogin, []string{"GET /", login}, 2},
+		{"GS728TPP twice", "gs728tpp", webLogin, []string{"GET /", login, login}, 2},
+		{"GS728TPP, another action", "gs728tpp", webLogin, []string{"GET /cs1/System.xml?action=reboot"}, 0},
+		{"logout", "gs110emx", webLogout, []string{"GET /iss/specific/logout.html?Gambit=abc"}, 1},
+		{"logout twice", "gs110emx", webLogout, []string{"GET /iss/specific/logout.html", "GET /iss/specific/logout.html"}, 1},
+		{"logout by POST", "gs110emx", webLogout, []string{"POST /iss/specific/logout.html"}, 0},
+		{"a page at the logout", "gs110emx", webLogout, []string{"GET /page.html"}, 0},
+		{"no logout is known", "gsm7252ps", webLogout, []string{"GET /logout.html", "GET /page.html", "GET /"}, 0},
+	} {
+		inner := &webServer{}
+		sendAll(t, tt.key, tt.phase, inner, tt.requests...)
+		if len(inner.sent) != tt.passed {
+			t.Errorf("%s: sent %q", tt.name, inner.sent)
+		}
+	}
+}
+
+// What the switch hands out as a session is a secret from then on.
+func TestWebSessionsBecomeSecrets(t *testing.T) {
+	const session = "Zq7session"
+	for name, tt := range map[string]struct {
+		key, request string
+		header       http.Header
+		body         string
+	}{
+		"cookie":            {"gsm7252ps", "GET /base/cheetah_login.html", http.Header{"Set-Cookie": {"OTHER=" + session + "; path=/"}}, ""},
+		"Gambit":            {"gs110emx", "GET /", nil, `<input type="hidden" name="Gambit" value="` + session + `">`},
+		"GS728TPP, address": {"gs728tpp", "GET /", http.Header{"Location": {"/" + session + "/config/log_off_page.htm"}}, ""},
+		"GS728TPP, header":  {"gs728tpp", "GET /", http.Header{"Sessionid": {session}}, ""},
+	} {
+		_, secrets := sendAll(t, tt.key, webLogin, &webServer{header: tt.header, body: tt.body}, tt.request)
+		if got := cleanText(t, secrets, "a "+session+" b", knownOnly); got != "a [REMOVED] b" {
+			t.Errorf("%s: %q", name, got)
+		}
+	}
+}
+
+// A short cookie counts if it is the one of the login.
+func TestShortSessionCookie(t *testing.T) {
+	m, err := model.GetModel("gsm7252ps")
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec, err := webui.HTTPSpec(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, secrets := sendAll(t, "gsm7252ps", webLogin, &webServer{header: http.Header{"Set-Cookie": {spec.CookieName + "=q7z"}}}, "GET "+spec.LoginPath)
+	if got := cleanText(t, secrets, "a q7z b", knownOnly); got != "a [REMOVED] b" {
+		t.Errorf("%q", got)
 	}
 }

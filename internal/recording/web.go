@@ -49,12 +49,13 @@ type Web struct {
 	secrets *Secrets
 	inner   http.RoundTripper
 
-	mu        sync.Mutex
-	phase     webPhase
-	pages     []string // still to read
-	loginSent bool
-	stopped   bool
-	exchanges []Exchange
+	mu         sync.Mutex
+	phase      webPhase
+	pages      []string // still to read
+	loginSent  bool
+	logoutSent bool
+	stopped    bool
+	exchanges  []Exchange
 }
 
 // NewWeb returns the guard for a client of spec that is to read pages.
@@ -139,7 +140,9 @@ func (w *Web) allow(req *http.Request) (string, bool) {
 	switch {
 	case w.phase == webLogout:
 		page := w.withoutSession(path, query)
-		return page, get && page != "" && page == w.spec.LogoutPath
+		ok := get && !w.logoutSent && page != "" && page == w.spec.LogoutPath
+		w.logoutSent = w.logoutSent || ok
+		return page, ok
 	case w.stopped:
 		return path, false
 	case w.phase == webPages:
@@ -162,8 +165,8 @@ func (w *Web) allow(req *http.Request) (string, bool) {
 		ok := w.spec.Scheme != webui.LoginSchemeXMLAPI && path == to && query == "" && !w.loginSent
 		w.loginSent = w.loginSent || ok
 		return path, ok
-	default: // the login page, or where a redirect leads
-		return path, get && allowedPage(path+"?"+query)
+	default:
+		return path, get && path == w.spec.LoginPath && query == ""
 	}
 }
 
@@ -226,6 +229,12 @@ func (w *Web) RoundTrip(req *http.Request) (*http.Response, error) {
 		return nil, err
 	}
 	w.exchanges = append(w.exchanges, exchange)
+	if req.Method == http.MethodPost {
+		// The client would follow a redirect, to a page that is not in the list. How a real
+		// switch answers a login was never seen. A cookie that came with it still counts.
+		resp.Header = resp.Header.Clone()
+		resp.Header.Del("Location")
+	}
 	resp.Body = io.NopCloser(bytes.NewReader(exchange.Body))
 	return resp, nil
 }

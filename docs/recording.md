@@ -10,22 +10,37 @@ real one without the owner's yes.
 
        gngsw --config switches.toml --switch NAME record out --dry-run
 
+   It also says what is not encrypted, and what stays behind on the switch.
 2. Close other sessions on the switch, then record:
 
        gngsw --config switches.toml --switch NAME record recordings/NAME
 
    It says what it will do and asks.
 3. Read **all** of the files before you give them to anybody, `SUMMARY.txt` first.
-   `--hide-names` also replaces the names that it recognises.
+   `--hide-names` also replaces the names that it recognises, those in the certificate too.
 
 | Switch | Command | Pauses | What it gives |
 |---|---|---|---|
-| GSM7252PS | `record DIR` | 1 min | SNMP, web pages, SSH session |
-| M4300-24X, M4300-16X | `record DIR` | 1 min | the same |
-| S3300 (gsm7228ps) | `record DIR`, then `--backend telnet record DIR2` | 1 min | SNMP, web pages; the session needs telnet, which sends the password unencrypted |
-| GS728TPP | `record DIR` | 15 s | SNMP, web pages |
-| GS110EMX, GS305EP, GS105PE | `record DIR` | 10 s | NSDP, web pages |
-| M7300, XS748T | `record DIR` | 15 s | SNMP; nothing of these two was ever seen |
+| M4300-16X | `record DIR` | 1 min | SNMP, web pages over HTTPS, SSH session |
+| GSM7252PS, M4300-24X | `record DIR` | 1 min | SNMP, SSH session |
+| S3300 (gsm7228ps) | `record DIR` | 15 s | SNMP |
+| GS728TPP, M7300, XS748T | `record DIR` | 15 s | SNMP; nothing of the last two was ever seen |
+| GS110EMX, GS305EP, GS105PE | `record DIR` | 1 s | NSDP |
+
+The rest sends the password **unencrypted**, so it has to be asked for, each time with a new
+directory:
+
+| Switch | Command | What goes unencrypted |
+|---|---|---|
+| GSM7252PS, M4300-24X, S3300, GS728TPP | `--backend http record DIR` | the password |
+| GS110EMX, GS305EP, GS105PE | `--backend http record DIR` | a hash of it, from which a weak one can be guessed |
+| GSM7252PS, M4300-24X, M4300-16X, S3300 | `--backend telnet record DIR` | the password; only the S3300 needs this, the others have SSH |
+
+SNMP v2c always sends the community unencrypted.
+
+**Do not repeat recordings of web pages often.** For the GSM7252PS, S3300, both M4300 and
+GS728TPP no logout page is known. Each run leaves a web login open until the switch ends it,
+and a switch takes only a few at a time.
 
 SNMP takes one request for each row, with a pause of 20 ms. On a switch with 52 ports that
 is some thousand rows, so expect several minutes. This is an estimate: nobody has measured
@@ -57,8 +72,15 @@ value, or whether a saved configuration survives a restart.
 
 - Over SSH or telnet: `enable`, its password, `terminal length 0`, `exit`, a space at
   the pager, and commands that begin with `show`. Never a `?`.
-- Over HTTP: one login, one GET for each page in the list, and the logout.
-- Over SNMP: GET and GETNEXT. Over NSDP: one read.
+  If the switch asks about unsaved changes at `exit`, the program hangs up without an
+  answer.
+- Over HTTP: one login, one GET for each page in the list, and the logout where one is
+  known.
+- Over SNMP: GET and GETNEXT. A request that gets no answer is sent once more; that is
+  the only thing repeated. Over NSDP: one read.
+- Before all that: a connection for the HTTPS certificate and one for the SSH host key,
+  without a login. If one is pinned and another comes, or none, the run ends there, before
+  any password or community is sent.
 
 A guard at each connection checks this again and refuses anything else, whatever the list
 says. There is one connection at a time, one second between two requests, and at most one

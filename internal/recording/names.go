@@ -84,6 +84,28 @@ func (n *names) snmp(tables []Table) {
 	}
 }
 
+// makerRE has parts of a certificate's name that say nothing about the owner.
+var makerRE = regexp.MustCompile(`(?i)^(?:[a-z]{2}|netgear.*)$`)
+
+func (n *names) presented(values map[string]any) {
+	for _, value := range values {
+		certificate, ok := value.(model.PresentedCertificate)
+		if !ok {
+			continue
+		}
+		for _, part := range slices.Concat(strings.FieldsFunc(certificate.Subject, betweenParts), strings.FieldsFunc(certificate.Issuer, betweenParts), certificate.Names) {
+			if _, value, ok := strings.Cut(part, "="); ok {
+				part = value
+			}
+			if !makerRE.MatchString(strings.TrimSpace(part)) {
+				n.add("certificate's name", part)
+			}
+		}
+	}
+}
+
+func betweenParts(r rune) bool { return r == ',' || r == '+' }
+
 func (n *names) nsdp(reply *nsdp.Packet) {
 	if reply == nil {
 		return
@@ -296,12 +318,12 @@ func inWord(b byte) bool {
 }
 
 // listNames says for the summary which names were found.
-func listNames(list []Name, insteads []string) []string {
+func (s *Secrets) listNames(list []Name, insteads []string) []string {
 	lines := make([]string, len(list))
 	for i, name := range list {
 		switch {
 		case insteads == nil:
-			lines[i] = fmt.Sprintf("%s: %q", name.Kind, name.Text)
+			lines[i] = fmt.Sprintf("%s: %q", name.Kind, s.found(name.Text))
 		case insteads[i] == "":
 			lines[i] = name.Kind + ": one that is too short to be replaced, and so still there"
 		default:

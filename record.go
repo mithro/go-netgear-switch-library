@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -61,6 +62,12 @@ type RecordingPlan struct {
 	Host, Model string
 	// Interfaces are the ones used, one after the other.
 	Interfaces []RecordingInterface
+	// Identities is what is read first, without a login: the HTTPS certificate and the
+	// SSH host key, and which of them are compared with a pinned one.
+	Identities []string
+	// Warnings are sentences about what is not protected, and what stays behind on the
+	// switch.
+	Warnings []string
 	// LeftOut has a line for each interface that is not used, with the reason.
 	LeftOut []string
 	// Requests is the number of requests, where each SNMP table counts as one. It
@@ -90,6 +97,9 @@ func (s *Switch) PlanRecording(options RecordOptions) (RecordingPlan, error) {
 		case s.backend == nil && backend == model.BackendConsole:
 			plan.LeftOut = append(plan.LeftOut, "console: not recorded")
 			continue
+		case s.backend == nil && backend == model.BackendHTTP && !s.webIsEncrypted():
+			plan.LeftOut = append(plan.LeftOut, "http: "+webUnencrypted[s.model.HasBackend(model.BackendNSDP)]+", so it has to be asked for by name")
+			continue
 		}
 		list, err := recording.For(s.model, backend, options.Ports)
 		if err != nil {
@@ -100,6 +110,7 @@ func (s *Switch) PlanRecording(options RecordOptions) (RecordingPlan, error) {
 			return RecordingPlan{}, err
 		}
 		plan.Interfaces = append(plan.Interfaces, RecordingInterface{backend, lines, list})
+		plan.Warnings = append(plan.Warnings, s.recordingWarnings(backend)...)
 		plan.Requests += list.Requests()
 		pause := options.timing().Pause
 		if backend == model.BackendSSH || backend == model.BackendTelnet {
@@ -107,8 +118,88 @@ func (s *Switch) PlanRecording(options RecordOptions) (RecordingPlan, error) {
 		}
 		plan.Pauses += time.Duration(list.Requests()) * pause
 	}
+	for _, identity := range s.identities() {
+		plan.Identities = append(plan.Identities, identity.line())
+		plan.Requests++
+		plan.Pauses += options.timing().Pause
+	}
 	return plan, nil
 }
+
+// webUnencrypted says what goes over a web UI without HTTPS, on a Plus model or another.
+var webUnencrypted = map[bool]string{
+	false: "it sends the password unencrypted",
+	true:  "it sends a hash of the password unencrypted, from which a weak one can be guessed",
+}
+
+func (s *Switch) webIsEncrypted() bool {
+	spec, err := webui.HTTPSpec(s.model)
+	return err == nil && spec.Secure
+}
+
+func (s *Switch) recordingWarnings(backend model.Backend) []string {
+	var warnings []string
+	if warning := s.PinWarning(backend); warning != "" {
+		warnings = append(warnings, warning)
+	}
+	switch backend {
+	case model.BackendSNMP:
+		warnings = append(warnings, "SNMP v2c sends the community unencrypted, as with every other command")
+	case model.BackendTelnet:
+		warnings = append(warnings, "telnet sends the password unencrypted")
+	case model.BackendHTTP:
+		if !s.webIsEncrypted() {
+			warnings = append(warnings, "the web UI is used without HTTPS: "+webUnencrypted[s.model.HasBackend(model.BackendNSDP)])
+		}
+		if spec, err := webui.HTTPSpec(s.model); err == nil && spec.LogoutPath == "" {
+			warnings = append(warnings, "no logout page is known for this model, so the web login stays open until the switch ends it. A switch takes only a few at a time: do not repeat this often")
+		}
+	}
+	return warnings
+}
+
+// identity is something that a switch presents without a login.
+type identity struct {
+	name, what string
+	pinned     []string
+	used       bool // the interface it belongs to can be used
+	get        func(context.Context) (value any, sha256 string, err error)
+}
+
+func (i identity) line() string {
+	line := "read the " + i.what + ", without a login"
+	if i.pinned != nil {
+		line += ", and send nothing else if it is not a pinned one"
+	}
+	return line
+}
+
+// identities are those to read: on every interface that could be used, or only on the one
+// asked for, and wherever one is pinned.
+func (s *Switch) identities() []identity {
+	wanted := func(backend model.Backend) bool { return s.backend == nil || *s.backend == backend }
+	var list []identity
+	pinned := s.PinnedIdentities(model.BackendHTTP)
+	if _, err := s.httpsAddress(); err == nil && (wanted(model.BackendHTTP) || pinned != nil) {
+		list = append(list, identity{"https_certificate", "HTTPS certificate", pinned, wanted(model.BackendHTTP), func(ctx context.Context) (any, string, error) {
+			value, err := s.GetHTTPSCertificate(ctx)
+			if err == nil && pinned != nil && !value.KeyProven { // anybody can send a copy
+				err = fmt.Errorf("nothing shows that its sender has the key: %s", strings.Join(value.Warnings, "; "))
+			}
+			return value, value.SHA256, err
+		}})
+	}
+	keys := s.PinnedIdentities(model.BackendSSH)
+	if s.model.HasBackend(model.BackendSSH) && (wanted(model.BackendSSH) || keys != nil) {
+		list = append(list, identity{"ssh_host_key", "SSH host key", keys, wanted(model.BackendSSH), func(ctx context.Context) (any, string, error) {
+			value, err := s.GetSSHHostKey(ctx)
+			return value, value.SHA256, err
+		}})
+	}
+	return list
+}
+
+const hangUp = "hang up, without an answer if the switch asks about unsaved changes"
 
 // recordingLines adds to the plan what comes before and after it.
 func (s *Switch) recordingLines(backend model.Backend, plan recording.Plan) ([]string, error) {
@@ -120,18 +211,15 @@ func (s *Switch) recordingLines(backend model.Backend, plan recording.Plan) ([]s
 			return nil, err
 		}
 		before := []string{"log in, once: GET " + spec.LoginPath + ", then the password"}
-		if _, err := s.httpsAddress(); err == nil {
-			before = append([]string{"read the HTTPS certificate, without a login"}, before...)
-		}
 		after := "no logout page is known: the login stays open until the switch ends it"
 		if spec.LogoutPath != "" {
 			after = "log out: GET " + spec.LogoutPath
 		}
 		return append(append(before, lines...), after), nil
 	case model.BackendSSH:
-		return append([]string{"read the SSH host key, without a login", "log in, once"}, append(lines, "hang up")...), nil
+		return append([]string{"log in, once"}, append(lines, hangUp)...), nil
 	case model.BackendTelnet:
-		return append([]string{"log in, once, with the password unencrypted"}, append(lines, "hang up")...), nil
+		return append([]string{"log in, once, with the password unencrypted"}, append(lines, hangUp)...), nil
 	default:
 		return lines, nil
 	}
@@ -142,8 +230,12 @@ func (s *Switch) recordingLines(backend model.Backend, plan recording.Plan) ([]s
 // lists: "show" commands, GETs of web pages, SNMP GET and GETNEXT, one NSDP read. A
 // guard at each connection refuses anything else.
 //
+// It first reads the HTTPS certificate and the SSH host key. If one is pinned and another
+// comes, nothing else is sent, so no password or community either.
+//
 // It uses one interface after the other, or only that of [WithBackend], and logs in at
-// most once on each. If the switch refuses a connection or a login, the next interface
+// most once on each. Telnet, and a web UI without HTTPS, are only used with WithBackend,
+// since they send the password unencrypted. If the switch refuses a connection or a login, the next interface
 // is tried. Any other trouble, such as a time-out or an unexpected question, ends the
 // recording. Either way what was read is written, and the error says what went wrong.
 //
@@ -175,7 +267,13 @@ func (s *Switch) Record(ctx context.Context, directory string, options RecordOpt
 
 	ctx, cancel := context.WithTimeout(ctx, recordLimit)
 	defer cancel()
-	trouble := run.interfaces(ctx, plan)
+	trouble := run.identities(ctx)
+	if trouble == nil {
+		trouble = run.interfaces(ctx, plan)
+	}
+	if trouble != nil {
+		trouble = cleanedError{trouble, run.secrets.Text(trouble.Error())}
+	}
 	// Not with ctx: what there is gets written even after a cancellation.
 	summary, err := run.out.Write(context.WithoutCancel(ctx), directory, run.secrets, options.HideNames)
 	if err != nil {
@@ -184,6 +282,16 @@ func (s *Switch) Record(ctx context.Context, directory string, options RecordOpt
 	}
 	return summary, trouble
 }
+
+// cleanedError has the text of another error without the secrets. It does not give out
+// that error, whose text has them.
+type cleanedError struct {
+	err  error
+	text string
+}
+
+func (e cleanedError) Error() string        { return e.text }
+func (e cleanedError) Is(target error) bool { return errors.Is(e.err, target) }
 
 type recordRun struct {
 	sw        *Switch
@@ -283,7 +391,7 @@ func (r *recordRun) interfaces(ctx context.Context, plan RecordingPlan) error {
 			continue
 		}
 		troubles = append(troubles, fmt.Errorf("%s: %w", use.Backend, err))
-		r.note(fmt.Sprintf("%s: NOT COMPLETE: %s", use.Backend, r.secrets.Text(err.Error())))
+		r.note(fmt.Sprintf("%s: NOT COMPLETE: %s", use.Backend, err)) // Write takes the secrets out
 		stopped = !recording.Harmless(err)
 	}
 	r.out.Notes = append(r.out.Notes, plan.LeftOut...)
@@ -304,35 +412,43 @@ func (r *recordRun) use(ctx context.Context, use RecordingInterface) (err error)
 		r.out.NSDP, err = recording.NSDP(ctx, client, use.plan)
 		return err
 	case model.BackendHTTP:
-		if err := presentedTo(ctx, r, "https_certificate", r.sw.GetHTTPSCertificate); err != nil {
-			return err
-		}
 		return r.pages(ctx, use.plan)
 	default:
-		if use.Backend == model.BackendSSH {
-			if err := presentedTo(ctx, r, "ssh_host_key", r.sw.GetSSHHostKey); err != nil {
-				return err
-			}
-		}
 		return r.shell(ctx, use)
 	}
 }
 
-// presentedTo records a certificate or host key, or why there is none. Only a switch
-// that does not answer is trouble.
-func presentedTo[T any](ctx context.Context, r *recordRun, name string, get func(context.Context) (T, error)) error {
-	value, err := get(ctx)
-	switch {
-	case err == nil:
-		r.out.Presented[name] = value
-	case errors.Is(err, model.ErrUnsupportedCapability), errors.Is(err, model.ErrKnownUnimplemented):
-		return nil
-	case ctx.Err() != nil || timedOut(err):
-		return fmt.Errorf("%w: %w", recording.ErrTrouble, err)
-	default:
-		r.out.Presented[name] = "could not be read: " + err.Error()
+// identities records what the switch presents, and compares it with the pinned ones, before
+// anything secret is sent.
+func (r *recordRun) identities(ctx context.Context) error {
+	for _, id := range r.sw.identities() {
+		value, sha256, err := id.get(ctx)
+		switch {
+		case ctx.Err() != nil || err != nil && timedOut(err) && (id.used || id.pinned == nil):
+			err = fmt.Errorf("%w: %w", recording.ErrTrouble, err)
+		case err != nil && id.pinned != nil && id.used:
+			err = fmt.Errorf("%w: the %s could not be compared with the pinned one: %w", recording.ErrTrouble, id.what, err)
+		case err != nil:
+			r.out.Presented[id.name] = "could not be read: " + err.Error()
+			if id.pinned != nil {
+				r.note(fmt.Sprintf("the %s could not be compared with the pinned one, but no password depends on it here", id.what))
+			}
+			err = nil
+		default:
+			r.out.Presented[id.name] = value
+			if id.pinned != nil && !slices.Contains(id.pinned, sha256) {
+				err = fmt.Errorf("%w: the %s is %s, which is not pinned: either the switch has a new one or this is not the switch: %w", recording.ErrTrouble, id.what, sha256, model.ErrIdentityMismatch)
+			}
+		}
+		if err != nil {
+			r.note("NOT COMPLETE, stopped before any password or community was sent: " + err.Error())
+			return err
+		}
+		if err := recording.Wait(ctx, r.options.timing().Pause); err != nil {
+			return err
+		}
 	}
-	return recording.Wait(ctx, r.options.timing().Pause)
+	return nil
 }
 
 func timedOut(err error) bool {

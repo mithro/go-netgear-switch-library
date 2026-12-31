@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 )
@@ -68,6 +69,8 @@ func written(text string) []string {
 		url.QueryEscape(text), url.PathEscape(text), strings.ReplaceAll(url.QueryEscape(text), "+", "%20"),
 		strings.ReplaceAll(text, "\xff", "\xff\xff"), // telnet
 	}
+	quoted := strconv.Quote(text) // as an error has it, or JSON
+	forms = append(forms, quoted[1:len(quoted)-1])
 	for _, quote := range []string{`"`, "&quot;", "&#34;", "&#x22;"} {
 		for _, apostrophe := range []string{"'", "&apos;", "&#39;", "&#x27;"} {
 			forms = append(forms, strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;", `"`, quote, "'", apostrophe).Replace(text))
@@ -293,6 +296,16 @@ func (s *Secrets) mark() (string, error) {
 // Text replaces the known secrets and names in a text of our own, such as an error.
 func (s *Secrets) Text(text string) string {
 	out, err := s.clean([][]byte{[]byte(text)}, knownOnly)
+	if err != nil {
+		return "(not shown: " + err.Error() + ")"
+	}
+	return string(out[0])
+}
+
+// found is Text for something that a switch sent, so also without what looks like a
+// secret. It must be called before the text is quoted.
+func (s *Secrets) found(text string) string {
+	out, err := s.clean([][]byte{[]byte(text)}, terminalText)
 	if err != nil {
 		return "(not shown: " + err.Error() + ")"
 	}

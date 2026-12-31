@@ -9,6 +9,24 @@ import (
 	"github.com/mithro/go-netgear-switch-library/model"
 )
 
+func TestNotEvenShown(t *testing.T) {
+	for command, allowed := range map[string]bool{
+		"show running-config interface 1/0/1": true, "show running-config": false, "show running-config all": false,
+		"show running-config backup": false, "show running-config interface": false, "show running-config interface 1/0/1 x": false,
+		"show run": false, "show r interface 1/0/1": false, "show tech-support": false, "show tech": false, "show t": false,
+		"show telnetcon": true, "show version": true,
+	} {
+		if allowedCommand(command) != allowed {
+			t.Errorf("%q: allowed %v", command, !allowed)
+		}
+	}
+	for _, page := range []string{"/applyConfig.html", "/logoff.html", "/base/poweroff.cgi", "/poeCycle.html", "/start_test.html", "/copy.html", "/LOGOFF.cgi"} {
+		if allowedPage(page) {
+			t.Errorf("%s is allowed", page)
+		}
+	}
+}
+
 // Everything in every plan passes the guards, and is of a kind that only reads.
 func TestPlansOnlyRead(t *testing.T) {
 	for _, m := range model.Models() {

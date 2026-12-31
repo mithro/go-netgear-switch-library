@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -239,5 +240,67 @@ func TestHiddenNamesKeepTheirLength(t *testing.T) {
 	want := insteads[0] + " attic-swan " + insteads[0] + " ab " + insteads[2][:len("Alice's long de")]
 	if got != want {
 		t.Errorf("%q, want %q", got, want)
+	}
+}
+
+// Text around what was replaced can make up another secret.
+func TestSecretMadeByAReplacement(t *testing.T) {
+	s := &Secrets{}
+	s.Add("admin password", testSecret)
+	s.Add("SNMP community", "x[REMOVED]y")
+	if out, err := s.clean([][]byte{[]byte("x" + testSecret + "y")}, knownOnly); err == nil {
+		t.Errorf("%q", out)
+	}
+}
+
+// The summary is shown on the terminal too, so it hides what the files hide.
+func TestSummaryShowsNoSecret(t *testing.T) {
+	const own = `a"b\c` + "\u00e9" + `d'e`
+	for _, hide := range []bool{false, true} {
+		s := &Secrets{}
+		s.Add("admin password", own)
+		r := smallRecording(t)
+		r.Notes = []string{"http: NOT COMPLETE: " + own + " and " + strconv.Quote(own)}
+		r.Tables[0].Rows = append(r.Tables[0].Rows,
+			snmp.Row{OID: "1.3.6.1.2.1.31.1.1.1.18.2", SnmpType: "OctetString", Value: "wifi password: hunter2abc"},
+			snmp.Row{OID: "1.3.6.1.2.1.31.1.1.1.18.3", SnmpType: "OctetString", Value: "desk " + own})
+		summary, err := r.Write(context.Background(), t.TempDir(), s, hide)
+		if err != nil {
+			t.Fatal(err)
+		}
+		quoted := strconv.Quote(own)
+		for _, secret := range []string{"hunter2abc", own, quoted[1 : len(quoted)-1]} {
+			if strings.Contains(summary, secret) {
+				t.Errorf("hide %v: %s is in\n%s", hide, secret, summary)
+			}
+		}
+		if !hide && !strings.Contains(summary, `"wifi password: [REMOVED]"`) {
+			t.Errorf("the name is not listed:\n%s", summary)
+		}
+	}
+}
+
+func TestNamesInTheCertificate(t *testing.T) {
+	for _, hide := range []bool{false, true} {
+		r := smallRecording(t)
+		r.Presented["https_certificate"] = model.PresentedCertificate{
+			Subject: `CN=closet.example,O=Bob\, Carol & Co,C=US`, Issuer: "CN=Attic CA+OU=NETGEAR", Names: []string{"closet.example", "www.closet.example", "192.0.2.7"}, SHA256: "AA:BB",
+		}
+		directory := t.TempDir()
+		summary, err := r.Write(context.Background(), directory, &Secrets{}, hide)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, text := readAll(t, directory)
+		for _, name := range []string{"closet", "Bob", "Carol", "Attic CA"} {
+			if strings.Contains(text+summary, name) == hide {
+				t.Errorf("hide %v: %s there: %v", hide, name, !hide)
+			}
+		}
+		for _, kept := range []string{"C=US", "NETGEAR", "192.0.2.7", "AA:BB"} {
+			if !strings.Contains(text, kept) {
+				t.Errorf("hide %v: %s is gone", hide, kept)
+			}
+		}
 	}
 }

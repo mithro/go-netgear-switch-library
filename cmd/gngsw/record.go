@@ -22,8 +22,14 @@ func newRecordCmd(cc *cmdContext) *cobra.Command {
 		Long: `Records what a switch sends to "show" commands, for some web pages and SNMP tables,
 in new files in DIRECTORY, which must not exist yet. It changes nothing on the switch.
 
---dry-run prints everything that would be sent. Telnet is only used with
---backend telnet. The files are private until somebody has read all of them: only
+--dry-run prints everything that would be sent. A backend that would send the
+password unencrypted is only used if it is named: --backend telnet, or --backend http on
+all models but the M4300-16X. The HTTPS certificate and the SSH host key are read first,
+and if one is not the pinned one, no password or community is sent. An SNMP request that
+gets no answer is sent once more; nothing else is repeated. If the switch asks about
+unsaved changes at the end, the program hangs up without an answer.
+
+The files are private until somebody has read all of them: only
 secrets that are known or look like one are taken out.`,
 	}
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "print everything that would be sent, and send nothing")
@@ -99,6 +105,9 @@ func runRecord(cc *cmdContext, sw *netgearswitch.Switch, directory string, optio
 func writeRecordingPlan(w io.Writer, plan netgearswitch.RecordingPlan, all bool) error {
 	var text strings.Builder
 	fmt.Fprintf(&text, "%s at %s: %d requests, one after the other, nothing is changed\n", plan.Model, plan.Host, plan.Requests)
+	for _, line := range plan.Identities {
+		fmt.Fprintf(&text, "first %s\n", line)
+	}
 	for _, use := range plan.Interfaces {
 		fmt.Fprintf(&text, "over %s\n", use.Backend)
 		if all {
@@ -109,6 +118,9 @@ func writeRecordingPlan(w io.Writer, plan netgearswitch.RecordingPlan, all bool)
 	}
 	for _, line := range plan.LeftOut {
 		fmt.Fprintf(&text, "not over %s\n", line)
+	}
+	for _, line := range plan.Warnings {
+		fmt.Fprintf(&text, "warning: %s\n", line)
 	}
 	fmt.Fprintf(&text, "pauses: about %s, and more for each SNMP row and for the answers; it stops after 30 minutes\n", plan.Pauses.Round(time.Second))
 	_, err := io.WriteString(w, text.String())

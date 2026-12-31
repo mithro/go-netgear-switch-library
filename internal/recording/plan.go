@@ -69,12 +69,27 @@ const (
 // showRE is what every other command must look like.
 var showRE = regexp.MustCompile(`^show +[a-z0-9][a-z0-9 /-]*$`)
 
+// The switch takes a command that is cut short, so each beginning of these counts.
 func allowedCommand(line string) bool {
-	return line == enableCommand || line == pagerCommand || line == exitCommand || showRE.MatchString(line)
+	if line == enableCommand || line == pagerCommand || line == exitCommand {
+		return true
+	}
+	if !showRE.MatchString(line) {
+		return false
+	}
+	words := strings.Fields(line)
+	switch {
+	case strings.HasPrefix("tech-support", words[1]):
+		return false // long, and full of secrets
+	case strings.HasPrefix("running-config", words[1]):
+		// By the manual, "show running-config NAME.scr" writes a file.
+		return len(words) == 4 && words[1] == "running-config" && words[2] == "interface"
+	}
+	return true
 }
 
 // denyRE has words that no address of a page to read contains.
-var denyRE = regexp.MustCompile(`(?i)reboot|reload|restart|reset|factory|default|delete|clear|erase|save|upgrade|update|upload|download|logout|_rw\b|/a1\b`)
+var denyRE = regexp.MustCompile(`(?i)reboot|reload|restart|reset|factory|default|delete|clear|erase|save|upgrade|update|upload|download|logout|logoff|applyConfig|poweroff|cycle|start|copy|_rw\b|/a1\b`)
 
 func allowedPage(path string) bool { return !denyRE.MatchString(path) }
 
