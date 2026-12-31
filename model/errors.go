@@ -18,10 +18,11 @@ var (
 	// power of a device, or is one of the operations that always needs force. Nothing was
 	// written.
 	ErrProtectedPort = errors.New("protected port")
-	// ErrLockOut means a write was refused because it could cut off access to the
-	// switch, and needs force: it turns off the service it uses itself, or the last
-	// one that is on, deletes an SSH host key, or generates one on a stack. Nothing was
-	// written. It also matches [ErrProtectedPort].
+	// ErrLockOut means a write was refused because it could cut off access to the switch,
+	// and needs force: it turns off the service it uses itself, or the last one that is
+	// on, takes away an SNMP community that this library uses or the last read-write one,
+	// deletes an SSH host key, or generates one on a stack. Nothing was written. It also
+	// matches [ErrProtectedPort].
 	ErrLockOut error = lockOutError{}
 	// ErrMoreAccess means a write was refused because it would give more access with an
 	// SNMP community than before, and the caller asked for that to need force, see

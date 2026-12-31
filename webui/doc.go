@@ -191,14 +191,14 @@
 //
 // Each request has a limit of 15 seconds. It is 60 seconds for one to the page that
 // creates and deletes the VLANs of a gsm7252ps, and for the write to that page of a
-// gs110emx. A GET whose connection is dropped is
-// tried up to three times in all. A POST is never repeated, because a dropped
-// connection does not show whether the switch applied it. For the same reason a POST
-// does not follow a redirect: it is an error that says so, and wraps
-// [model.ErrHTTPAuth] if the redirect leads to the login page. Only the login follows
-// a 301, 302 or 303, with a GET and on the same host, port and scheme, or from HTTP to
-// HTTPS as said above. The password is sent once. A read follows a redirect within the same limits only. If one leads to the login page
-// elsewhere, the session is gone, and the next call logs in again.
+// gs110emx. A GET whose connection is dropped is tried up to three times in all. A POST
+// is never repeated, because a dropped connection does not show whether the switch
+// applied it. For the same reason a POST does not follow a redirect: it is an error that
+// says so, and wraps [model.ErrHTTPAuth] if the redirect leads to the login page. Only
+// the login follows a 301, 302 or 303, with a GET and on the same host, port and scheme,
+// or from HTTP to HTTPS as said above. The password is sent once. A read follows a
+// redirect within the same limits only. If one leads to the login page elsewhere, the
+// session is gone, and the next call logs in again.
 //
 // # Writes
 //
@@ -241,8 +241,8 @@
 //   - [model.ErrHTTPUnexpectedPage]: the page was not the expected one.
 //   - [model.ErrConfig]: the host is not usable, or the switch's page does not
 //     list the port.
-//   - [model.ErrHTTP]: any other HTTP or transport failure. It also matches the
-//     two above.
+//   - [model.ErrHTTP]: any other HTTP or transport failure. [model.ErrHTTPAuth]
+//     and [model.ErrHTTPUnexpectedPage] match it too.
 //
 // # Concurrency
 //

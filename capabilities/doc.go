@@ -16,11 +16,12 @@
 //
 // # Operations
 //
-// An [Operation] is named in snake case. The name is that of the Switch method
-// in the root package: "get_vlans" is Switch.GetVLANs and "set_poe" is
-// Switch.SetPoE. [Operations] lists them all, [ReadOperations] and
-// [WriteOperations] list each kind, and [OperationByName] finds one. Identify,
-// Snapshot, ResolveBackend and EventLogPortName are not in the table.
+// An [Operation] is named in snake case. The name is that of the Switch method in the
+// root package: "get_vlans" is Switch.GetVLANs and "set_poe" is Switch.SetPoE.
+// [Operations] lists them all, [ReadOperations] and [WriteOperations] list each kind, and
+// [OperationByName] finds one. Identify, Snapshot, ResolveBackend and EventLogPortName
+// are not in the table, nor are GetHTTPSCertificate and GetSSHHostKey, which do not log
+// in.
 //
 // # Verdicts
 //

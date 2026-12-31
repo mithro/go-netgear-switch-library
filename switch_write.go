@@ -36,9 +36,11 @@ type Write struct {
 	// Force allows a write that would otherwise be refused with
 	// [ErrProtectedPort]: one that disturbs a protected port, one that takes a
 	// trunk port out of trunk mode (see [Switch.SetVlanMembership]), one that could
-	// cut off access to the switch (see [Switch.SetService]), or one of
-	// the few that always need it, [Switch.SetMgmtIP] and, over NSDP,
-	// [Switch.DeleteVlan].
+	// cut off access to the switch (see [Switch.SetService] and
+	// [Switch.RemoveSNMPCommunity]), or one of the few that always need it:
+	// [Switch.SetMgmtIP], [Switch.UploadCertificate], [Switch.DeleteSSHHostKey] and,
+	// over NSDP, [Switch.DeleteVlan]. [Switch.UploadCertificateSCP] needs it too, and has
+	// an argument for it.
 	Force bool
 	// Backend names the backend for this write; nil means the default. If it
 	// cannot serve the write, the error wraps [ErrUnsupportedCapability]; no
@@ -109,10 +111,10 @@ func (s *Switch) SetPoE(ctx context.Context, port int, on bool, o Write) error {
 // a switch takes the power off the port for a moment, to apply a change, is not
 // known. So look at [Switch.GetPoE] some seconds later.
 //
-// A protected port needs Force for every change. Any port does for a new limit below
-// what it delivers now, and for a change to the mode 802.3af ("Disable" on the GSM7252PS)
-// if it delivers more than 15.4 W. The error then wraps [ErrProtectedPort]. On the GS305EP this is not
-// checked, since its page with the settings does not show the power.
+// A protected port needs Force for every change. Any port does for a new limit below what
+// it delivers now, and for a change to the mode 802.3af ("Disable" on the GSM7252PS) if
+// it delivers more than 15.4 W. The error then wraps [ErrProtectedPort]. On the GS305EP
+// this is not checked, since its page with the settings does not show the power.
 func (s *Switch) SetPoEConfig(ctx context.Context, port int, c PoEConfig, o Write) error {
 	var requested []model.Backend
 	if o.Backend != nil {
@@ -433,8 +435,8 @@ func (s *Switch) SetHostname(ctx context.Context, name string, o Write) error {
 // the Warnings of the result: they say what else the service needs, such as a
 // certificate, and what is not known.
 //
-// Only the command line serves it, on the GSM7252PS, M4300-24X and M4300-16X, so
-// name SSH or telnet in Backend. [ServiceSNMP], and the S3300, return an error
+// Only the command line serves it, on the GSM7252PS, M4300-24X and M4300-16X, so name
+// SSH, telnet or the console in Backend. [ServiceSNMP], and the S3300, return an error
 // wrapping [ErrUnsupportedCapability].
 //
 // The commands come from NETGEAR's manuals and nobody has recorded them on a
@@ -483,9 +485,10 @@ func (s *Switch) SetService(ctx context.Context, service Service, on bool, o Wri
 // and waits, for 2 minutes at most, until the switch names it. Read the Warnings of the
 // result: they say what to do next and what is not known.
 //
-// Only telnet serves it, on the GSM7252PS, M4300-24X and M4300-16X, so name it in Backend.
-// SSH must be off, see [Switch.SetService], which is why SSH cannot serve it. Telnet sends
-// the password unencrypted, and until SSH is on again the switch cannot be reached over it.
+// Only telnet and the console serve it, on the GSM7252PS, M4300-24X and M4300-16X, so
+// name one of them in Backend. SSH must be off, see [Switch.SetService], which is why SSH
+// cannot serve it. Telnet sends the password unencrypted, and until SSH is on again the
+// switch cannot be reached over it.
 //
 // The command comes from NETGEAR's manuals and nobody has recorded it on a switch. That
 // SSH must be off is from the user manual of the M4300 alone.
@@ -543,7 +546,7 @@ func (s *Switch) changeHostKey(ctx context.Context, t SSHKeyType, o Write,
 type SaveConfigOption func(*snmp.SaveConfigTimeouts)
 
 // WithSaveConfigTimeouts sets how long to wait for the save over SNMP. The default is
-// [DefaultSaveConfigTimeouts]. It has no effect over SSH and telnet.
+// [DefaultSaveConfigTimeouts]. It has no effect over the command line.
 func WithSaveConfigTimeouts(t SaveConfigTimeouts) SaveConfigOption {
 	return func(st *snmp.SaveConfigTimeouts) { *st = t }
 }
@@ -560,17 +563,18 @@ func WithSaveConfigTimeouts(t SaveConfigTimeouts) SaveConfigOption {
 // as far as this library goes, not a limit of the switches.
 //
 // Check Confirmed in the result. If it is false the save may have run, but nothing showed
-// it. Over SNMP an idle switch also reports that saving is complete. Over the command line
-// the switch has said that the configuration was saved, see Said. That does not count,
-// since nobody has recorded a real switch's answer, and the words looked for are assumed.
-// Only a new line in the switch's log counts, which was seen on an S3300 alone; Unconfirmed
-// says what is missing. If the switch said something else after "saved", or something
-// before it that sounds like a failure, that is in AlsoSaid: read it, since the save may
-// have failed, and the log does not count either. Otherwise on the M4300s, and on the GSM7252PS over the command line, false
-// is the normal end, and saving again shows nothing more. On the S3300 the line was seen for
-// web logins only, so there too saving again may show nothing more. A refused request, a failed save,
-// an unknown answer and a timeout are errors; see [snmp.Writer.SaveConfig] and
-// [fastpath.Writer.SaveConfig]. After an error that says NOT KNOWN nothing is sent again.
+// it. Over SNMP an idle switch also reports that saving is complete. Over the command
+// line the switch has said that the configuration was saved, see Said. That does not
+// count, since nobody has recorded a real switch's answer, and the words looked for are
+// assumed. Only a new line in the switch's log counts, which was seen on an S3300 alone;
+// Unconfirmed says what is missing. If the switch said something else after "saved", or
+// something before it that sounds like a failure, that is in AlsoSaid: read it, since the
+// save may have failed, and the log does not count either. Otherwise on the M4300s, and
+// on the GSM7252PS over the command line, false is the normal end, and saving again shows
+// nothing more. On the S3300 the line was seen for web logins only, so there too saving
+// again may show nothing more. A refused request, a failed save, an unknown answer and a
+// timeout are errors; see [snmp.Writer.SaveConfig] and [fastpath.Writer.SaveConfig].
+// After an error that says NOT KNOWN nothing is sent again.
 //
 // That the S3300 has the command, "write memory", is assumed too.
 //
@@ -627,10 +631,10 @@ func (s *Switch) SetSyslogEnabled(ctx context.Context, enabled bool, o Write) er
 // send, from 0 (emergency) to 7 (debug), normally
 // [model.DefaultSyslogSeverity]. It never needs Force.
 //
-// It refuses, without changing anything, if host is already configured, since
-// the switch would then send every message twice; the error then wraps
-// [fastpath.ErrCliCommandRejected]. Only the command line serves
-// it, so name [BackendSSH] or [BackendTelnet].
+// It refuses, without changing anything, if host is already configured, since the switch
+// would then send every message twice; the error then wraps
+// [fastpath.ErrCliCommandRejected]. Only the command line serves it, so name
+// [BackendSSH], [BackendTelnet] or [BackendConsole].
 func (s *Switch) AddSyslogCollector(ctx context.Context, host string, port, severity int, o Write) error {
 	return s.writeVia(ctx, o.Backend, func(w BackendWriter) error {
 		return w.AddSyslogCollector(ctx, host, port, severity, o.Force)

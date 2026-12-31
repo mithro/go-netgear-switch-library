@@ -55,9 +55,9 @@
 //   - m4300-16x: SSH, and telnet on port 23
 //   - gsm7228ps (alias s3300): telnet only, on port 60000
 //
-// The S3300 runs no SSH listener on any port (measured 2026-07-30 on
-// 10.1.5.11). [TelnetConfig] knows nothing about models, so pass
-// [CliModelSpec.TelnetPort] as its Port; the zero value means 23.
+// The S3300 runs no SSH listener on any port (measured 2026-07-30). [TelnetConfig] knows
+// nothing about models, so pass [CliModelSpec.TelnetPort] as its Port; the zero value
+// means 23.
 //
 // [NewSerialTransport] offers the same command line over a serial line, by
 // default at 115200 baud, 8N1, or over a raw TCP port of a console server. It needs a

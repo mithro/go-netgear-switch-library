@@ -183,7 +183,8 @@ func (p portSettings) describe(m *model.SwitchModel) string {
 }
 
 // readPortSettings walks the columns. The key is the table's index, which the MIB says is
-// the bridge port and not the interface; ifIndex tells whether they are the same. A switch without the table gives no ports.
+// the bridge port and not the interface; ifIndex tells whether they are the same. A
+// switch without the table gives no ports.
 func (r *Reader) readPortSettings(ctx context.Context) (map[int]portSettings, error) {
 	vendor, err := GetVendorOids(r.model)
 	if err != nil {
@@ -456,10 +457,11 @@ func portCell(column string, port int, value any, letter string) SetVarbind {
 //
 // The speed and auto-negotiation are two settings. The speed is written first, which
 // changes nothing while the port negotiates, and auto-negotiation is turned off only when
-// the speed reads back, for which the switch has a few seconds. After [model.AutoPortSpeed]
-// the port keeps the last fixed speed for when auto-negotiation is turned off. If a step fails, SetPortSpeed stops, and the error says what the
-// port has now. No request is sent twice, unless w has a client of your own that does so.
-// Once the change has begun, it goes on for up to a minute even if ctx ends.
+// the speed reads back, for which the switch has a few seconds. After
+// [model.AutoPortSpeed] the port keeps the last fixed speed for when auto-negotiation is
+// turned off. If a step fails, SetPortSpeed stops, and the error says what the port has
+// now. No request is sent twice, unless w has a client of your own that does so. Once the
+// change has begun, it goes on for up to a minute even if ctx ends.
 //
 // A fixed speed that the port plainly has already is not sent again. [model.AutoPortSpeed]
 // is always sent, since a port limited to some speeds may look the same; nothing shows
