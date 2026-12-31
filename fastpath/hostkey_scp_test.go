@@ -194,6 +194,9 @@ func TestUploadHostKeyTurnsSSHOffAndOn(t *testing.T) {
 		if !slices.Equal(s.sent(), tc.sent) || s.ssh != tc.on {
 			t.Errorf("%s: sent %q, SSH %v", name, s.sent(), s.ssh)
 		}
+		if errors.Is(err, ErrNotSent) {
+			t.Errorf("%s: wraps ErrNotSent, but SSH was turned off: %v", name, err)
+		}
 		if slices.Contains(s.sent(), keyCopy) && errors.Is(err, ErrNothingChanged) != (name == "not sent") {
 			t.Errorf("%s: wraps ErrNothingChanged: %v", name, err)
 		}
@@ -254,10 +257,14 @@ func TestUploadHostKeyWhereverTheConnectionBreaks(t *testing.T) {
 	key := uploadKey(t)
 	for _, final := range []bool{false, true} {
 		for _, done := range []bool{false, true} {
-			for _, copied := range []error{nil, fmt.Errorf("%w: busy", ErrNotSent), copyRefusedError{ErrCliCommandRejected}} {
+			for i, copied := range []error{nil, fmt.Errorf("%w: busy", ErrNotSent), copyRefusedError{ErrCliCommandRejected}, nil} {
 				broke := true
+				var breakAs error
+				if i == 3 && !done {
+					breakAs = fmt.Errorf("%w: busy", ErrNotSent)
+				}
 				for at := 1; broke; at++ {
-					s := copySwitch{ssh: true, keys: "RSA", copied: copied, breakAt: at, done: done, final: final}
+					s := copySwitch{ssh: true, keys: "RSA", copied: copied, breakAt: at, breakAs: breakAs, done: done, final: final}
 					_, err := keyWriter(t, &s, "m4300-24x").UploadSSHHostKeySCP(t.Context(), key, true)
 					broke = s.n >= at
 					what := fmt.Sprintf("copy %v, break at %d, done %v, final %v: SSH %v, sent %q, %v", copied, at, done, final, s.ssh, s.sent(), err)
@@ -266,6 +273,9 @@ func TestUploadHostKeyWhereverTheConnectionBreaks(t *testing.T) {
 							t.Error(what)
 						}
 						continue
+					}
+					if len(s.sent()) > 0 && errors.Is(err, ErrNotSent) {
+						t.Error("wraps ErrNotSent: " + what)
 					}
 					unknown := strings.Contains(err.Error(), "the outcome of the copy is NOT KNOWN")
 					if nothing := errors.Is(err, ErrNothingChanged); nothing != strings.Contains(err.Error(), ErrNothingChanged.Error()) || nothing && (!s.ssh || slices.Contains(s.sent(), keyCopy) && !errors.Is(copied, ErrNotSent)) {
