@@ -32,8 +32,8 @@ func CheckChange(c model.PoEConfig) error {
 	if c.PowerLimitMw != nil && c.LimitType != nil {
 		for _, other := range []model.PoELimitType{model.PoELimitTypeClass, model.PoELimitTypeNone} {
 			if strings.EqualFold(string(*c.LimitType), string(other)) {
-				return fmt.Errorf("a power limit counts only with the limit type %q, and the change names the limit type %q: %w",
-					model.PoELimitTypeUser, other, model.ErrConfig)
+				return fmt.Errorf("%w: a power limit counts only with the limit type %q, and the change names the limit type %q: %w",
+					model.ErrNothingChanged, model.PoELimitTypeUser, other, model.ErrConfig)
 			}
 		}
 	}
