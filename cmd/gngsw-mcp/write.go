@@ -715,9 +715,11 @@ func registerUploadCertificate(s *mcp.Server, env EnvFunc) {
 			"yet implemented reports that honestly. HIGHLY disruptive -- replaces the running certificate, and the " +
 			"private key crosses the network unencrypted. Needs force=true. The files are checked first, and " +
 			"afterwards the certificate that the switch presents: 'error' also when it presents another one or " +
-			"could not be asked. According to the manuals these switches take a certificate only while HTTPS is off, but an S3300 took one with HTTPS on; " +
-			"this does not check it. With HTTPS off, 'error' says that the switch accepted it and that it could not be read, " +
-			"as expected; the next step is to turn HTTPS on and call get_https_certificate. Pass any 'warnings' on to the user. Deliberately " +
+			"could not be asked. According to the manuals these switches take a certificate only while HTTPS is off, but " +
+			"an S3300 with HTTPS on said that it had taken one; this does not check it. If the switch refuses, HTTPS has " +
+			"to be turned off and the upload repeated, which is up to the user. With HTTPS off, 'error' says that the " +
+			"switch accepted it and that it could not be read, as expected; the next step is to turn HTTPS on and call " +
+			"get_https_certificate. Pass any 'warnings' on to the user. Deliberately " +
 			"takes NO 'backend' parameter: this op is the web UI's certificate upload specifically, and " +
 			"upload_certificate_scp is the separate CLI/SCP mechanism. " + webLoginNote + ".",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in uploadCertificateIn) (*mcp.CallToolResult, any, error) {
