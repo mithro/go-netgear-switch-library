@@ -726,9 +726,8 @@ given as --key are not sent, with a warning.
 
 NETGEAR's manuals say that these switches take a certificate only while HTTPS is
 off, but an S3300 took one with HTTPS on. This command does not look whether it is
-on. Afterwards it compares the
-certificate that the switch presents, for up to 15 s, and fails if that is another
-one or could not be read. While HTTPS is off that failure is EXPECTED: if it says
+on. Afterwards it compares the certificate that the switch presents, for up to 15 s,
+and fails if that is another one or could not be read. While HTTPS is off that failure is EXPECTED: if it says
 that the switch accepted the certificate, turn HTTPS on and compare what
 "gngsw https-certificate" shows. It always needs --force.`,
 		Args: cobra.NoArgs,
