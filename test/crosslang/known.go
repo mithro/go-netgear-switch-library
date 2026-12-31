@@ -302,13 +302,13 @@ var writeDifferences = known(
 	difference{"gs305ep/http/set_poe/o*", outcomes(ok, unexpected, unexpected, ok).with("get_poe", "abbc"), inventedPage},
 	difference{"gs305ep/http/set_poe/off", parts{goFake: "Go", pythonFake: "Python"}, inventedPage},
 	difference{"gs305ep/http/set_poe/protected-forced", outcomes(ok, unexpected, unexpected, ok).with("get_poe", "abbc").with(goFake, "Go").with(pythonFake, "Python"), inventedPage},
-	difference{"gs305ep/http/set_poe/*port*", outcomes(config, unexpected, unexpected, ok).with("get_poe", "ab"), inventedPage},
+	difference{"gs305ep/http/set_poe/*port*", outcomes(config, unexpected, config, ok).with("get_poe", "ab"), inventedPage},
 	difference{"gs305ep/http/cycle_poe/cycle", outcomes(ok, ok, unexpected, ok).with("get_poe", "ababbc"), inventedPage},
 	difference{"gs305ep/http/cycle_poe/protected-forced", outcomes(ok, ok, unexpected, ok).with("get_poe", "ababbc"), inventedPage},
-	difference{"gs305ep/http/cycle_poe/*port*", outcomes(config, ok, unexpected, ok).with("get_poe", "abbc"), inventedPage},
+	difference{"gs305ep/http/cycle_poe/*port*", outcomes(config, ok, config, ok).with("get_poe", "abbc"), inventedPage},
 	difference{"gs305ep/http/clear_poe_fault/clear", outcomes(ok, ok, unexpected, ok).with("get_poe", "ababbc"), inventedPage},
 	difference{"gs305ep/http/clear_poe_fault/protected-forced", outcomes(ok, ok, unexpected, ok).with("get_poe", "ababbc"), inventedPage},
-	difference{"gs305ep/http/clear_poe_fault/*port*", outcomes(config, ok, unexpected, ok).with("get_poe", "abbc"), inventedPage},
+	difference{"gs305ep/http/clear_poe_fault/*port*", outcomes(config, ok, config, ok).with("get_poe", "abbc"), inventedPage},
 
 	// The same for its VLAN pages. Go also refuses what the switch would drop, or
 	// what could change another port.
@@ -336,9 +336,9 @@ var writeDifferences = known(
 	difference{"gs305ep/http/set_pvid/vlan-4095", gs305epVLANs("HttpError", unexpected), inventedPage},
 	difference{"gs305ep/http/*/no-such-vlan", gs305epVLANs(unexpected, unexpected), inventedPage},
 	difference{"gs305ep/http/delete_vlan/protected", gs305epVLANs(protected, protected), inventedPage},
-	difference{"gs305ep/http/set_pvid/no-such-port", gs305epVLANs(config, unverified).with(pythonFake, "Python"), inventedPage},
-	difference{"gs305ep/http/set_pvid/port-zero", gs305epVLANs(config, unverified), inventedPage},
-	difference{"gs305ep/http/set_vlan_membership/*port*", gs305epVLANs(config, unverified), inventedPage},
+	difference{"gs305ep/http/set_pvid/no-such-port", outcomes(config, "HttpError", config, unverified).with(pythonFake, "Python"), inventedPage},
+	difference{"gs305ep/http/set_pvid/port-zero", outcomes(config, "HttpError", config, unverified), inventedPage},
+	difference{"gs305ep/http/set_vlan_membership/*port*", outcomes(config, "HttpError", config, unverified), inventedPage},
 	difference{"gs305ep/http/delete_vlan", parts{success: "set another PVID first"}, everyVLANIsAPVID},
 
 	// Go refuses a web write to a port that the switch does not have. Python

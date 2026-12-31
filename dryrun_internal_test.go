@@ -32,21 +32,29 @@ func TestADryRunHasEverySetting(t *testing.T) {
 	pin := "SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
 	sw, err := New(m, "192.0.2.1", WithBackend(model.BackendHTTP), WithProtectedPorts(1), WithNSDPInterface("eth0"), WithHTTPS(true),
 		WithHTTPSPort(444), WithSSHPort(23), WithTelnetPort(24), WithConsole("/dev/ttyS0", 9600), WithOpenConsoleSession(),
+		WithSNMPCommunity("c"), WithSNMPWriteCommunityResolver(func() (*string, error) { return nil, nil }), WithHTTPPassword("p"), WithCLIPassword("p"), WithNSDPPassword("p"),
 		WithSSHHostKey(pin), WithHTTPSCertificate(strings.Repeat("ab", 32)))
 	if err != nil {
 		t.Fatal(err)
 	}
 	sw.nsdpOptions = []nsdp.Option{nsdp.WithClientPort(1)}
+	sw.httpSessionCache = newLazyHTTPSession(nil) // as after a read
 	from, to := reflect.ValueOf(sw).Elem(), reflect.ValueOf(sw.onTrial(&trial{cancel: func() {}})).Elem()
 	for i := range from.NumField() {
 		name := from.Type().Field(i).Name
 		if settings[name] == replaced[name] {
 			t.Errorf("%s: put it into one of the two lists, and into onTrial", name)
 		}
+		a, b := from.Field(i), to.Field(i)
 		if !settings[name] {
+			switch a.Kind() {
+			case reflect.Pointer, reflect.Func, reflect.Chan, reflect.Map:
+				if !a.IsNil() && a.Pointer() == b.Pointer() {
+					t.Errorf("%s: a dry run has the one of the Switch itself", name)
+				}
+			}
 			continue
 		}
-		a, b := from.Field(i), to.Field(i)
 		same := false
 		if a.Kind() == reflect.Slice {
 			same = a.Pointer() == b.Pointer() && a.Len() == b.Len()

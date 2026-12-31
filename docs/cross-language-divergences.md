@@ -798,6 +798,8 @@ Each is a bug Python main (`23af0e1`) still has.
     asked. Python's `do_write` (`cli/safety.py`) never calls the library in a dry run: it prints that it
     would do it, with exit code 0, whatever the arguments, and only its argument parser refuses anything.
     Without `--dry-run` Go refuses these before the question, and Python after the answer.
+    For that the web UIs' writer refuses a port outside 1 to the model's port count before it reads a page, as
+    the other backends do (`guard` in `webui/writer.go`). Which of the rest a page has only the switch can say.
     The MCP servers have no dry run in either language.
 
 ## Speed, flow control and description of a port (December 2026)
