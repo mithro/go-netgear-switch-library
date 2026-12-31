@@ -330,6 +330,15 @@ func TestSNMPPortChangeWithSideEffects(t *testing.T) {
 			return true, true
 		}
 	}
+	n := 0
+	other(func(p *PortSim) {
+		if n++; n == 2 {
+			p.KeptType = 15 // after it was read back
+		}
+	})
+	if err := f.writer.SetPortSpeed(t.Context(), 3, model.ForcedPortSpeed(100, true), false); err == nil || !strings.Contains(err.Error(), "The port now has auto-negotiation off, fixed at 100BASE-TX half duplex") {
+		t.Errorf("another type: %v", err)
+	}
 	other(func(p *PortSim) { p.FlowControl = true })
 	if err := f.writer.SetPortSpeed(t.Context(), 3, model.AutoPortSpeed(), false); err == nil || !strings.Contains(err.Error(), "was made, but the port's flow control changed too") {
 		t.Errorf("speed: %v", err)

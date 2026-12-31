@@ -425,7 +425,7 @@ func (w *Writer) SetPortSpeed(ctx context.Context, port int, speed model.PortSpe
 	now := before
 	if fixedType != "" && now.fixedType != fixedType {
 		now, err = w.portStep(ctx, port, what, before, portCell(vendor.PortDefaultType, port, fixedType, "o"),
-			func(p portSettings) bool { return p.fixedType == fixedType && p.autoNeg == before.autoNeg })
+			func(p portSettings) bool { return p.fixedType == fixedType })
 		if err != nil {
 			return err
 		}
