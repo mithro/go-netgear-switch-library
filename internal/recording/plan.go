@@ -193,13 +193,16 @@ func commandsFor(m *model.SwitchModel, ports []int) ([]string, error) {
 // page a browser shows that without the switch, see SERVICES-1 in docs/hardware-findings.md.
 var (
 	// sharedScripts are on the GSM7252PS, S3300 and M4300-24X: the Python project has the
-	// SHA-256 of each, but for the last one of the M4300-24X, which its pages name.
-	sharedScripts = []string{
-		"xui_common", "xui_submit", "xui_shed", "xui_map", "xui_load", "xui_oem", "xui_oem_util", "_xeobj_enum",
-		"NetGearAppJS", "NetGearGlobalJS",
-	}
+	// SHA-256 of each.
+	sharedScripts = []string{"xui_common", "xui_submit", "xui_shed", "xui_map", "xui_load", "xui_oem", "xui_oem_util", "_xeobj_enum"}
+	// siteScripts are too, except that the last one is only named by the pages of the M4300s.
+	siteScripts = []string{"NetGearAppJS", "NetGearGlobalJS"}
 	// helperScripts are named by the pages of the M4300s only.
 	helperScripts = []string{"_xeobj_jsvars", "_xeobj_validate", "_xeobj_buttonStyles", "xui_types", "xui_error", "xui_debug"}
+	// m4300Scripts are the rest that these pages name.
+	m4300Scripts = []string{"sprintf", "_xeobj_refresh_profiles", "xui_jspagination"}
+	// baseScripts are those of the page's frame, as jQuery, on the S3300 and M4300s.
+	baseScripts = []string{"rollover", "xui_enhancements", "chosen.jquery", "jquery.nanoscroller.min"}
 )
 
 func scripts(directory string, names ...string) []string {
@@ -224,33 +227,51 @@ func pagesFor(m *model.SwitchModel) ([]Page, error) {
 		}
 	}
 	add(false, spec.DashboardPath, spec.PortConfigPath, spec.StatsPath, spec.SysinfoPath, spec.VlanConfigPath,
-		spec.PoEConfigPath, spec.PoEStatusPath, spec.PoEBudgetPath, spec.LLDPPath,
-		spec.HTTPServicePath, spec.HTTPSServicePath, spec.SSHServicePath, spec.TelnetServicePath)
+		spec.PoEConfigPath, spec.PoEStatusPath, spec.PoEBudgetPath, spec.LLDPPath)
+	services := []string{spec.HTTPServicePath, spec.HTTPSServicePath, spec.SSHServicePath, spec.TelnetServicePath}
+	if m.Key != "m4300-16x" { // nobody has seen them there
+		add(false, services...)
+	}
 	if m.Key != "gs305ep" { // its reader never opens that page
 		add(false, spec.PvidPath)
 	}
-	// The addresses that were never seen come after the others, since a strange answer ends
-	// the recording. The scripts come last, since they can be had without a login too.
+	// A strange answer ends the recording, and another try is another login. So what was
+	// never seen comes after all that was, and guessed scripts come last.
 	switch m.Key {
 	case "gs110emx":
 		add(true, "/function.js")
 	case "gsm7252ps":
-		add(false, scripts("/scripts/_xe_", "httpConfiguration", "httpsConfiguration", "sshConfiguration", "telnet", "portsConfiguration")...)
-		add(false, scripts("/scripts/", sharedScripts...)...)
+		add(false, scripts("/scripts/_xe_", "httpConfiguration", "httpsConfiguration", "sshConfiguration", "telnet",
+			"portsConfiguration", "portPvidConfiguration", "vlanConfiguration")...)
+		add(false, scripts("/scripts/", slices.Concat(sharedScripts, siteScripts)...)...)
+		add(false, scripts("/base/js/", "rollover", "browser")...)
 		add(true, scripts("/scripts/", helperScripts...)...)
 	case "gsm7228ps":
-		add(false, spec.VlanRowsPath)
-		add(true, "/httpConfiguration.html", "/httpsConfiguration.html", "/sshConfiguration.html", "/telnet.html")
-		add(false, scripts("/scripts/_xe_", "portsConfiguration")...)
-		add(false, scripts("/scripts/", sharedScripts...)...)
+		// The Python project had these from an S3300 on 2026-08-03, and a 404 for that of SSH.
+		add(false, spec.VlanRowsPath, "/httpConfiguration.html", "/httpsConfiguration.html", "/telnet.html")
+		add(false, scripts("/scripts/_xe_", "portsConfiguration", "portPvidConfiguration", "vlanConfiguration")...)
+		add(false, scripts("/scripts/", slices.Concat(sharedScripts, siteScripts)...)...)
+		add(false, scripts("/base/js/", slices.Concat(baseScripts, []string{"browser", "jquery-3.5.1.min", "jquery-ui-1.12.1.min"})...)...)
 		add(true, scripts("/scripts/_xe_", "httpsConfiguration", "telnet")...)
 		add(true, scripts("/scripts/", helperScripts...)...)
 	case "m4300-24x", "m4300-16x":
+		add(false, scripts("/v1/scripts/", slices.Concat(sharedScripts, helperScripts, m4300Scripts)...)...)
+		add(false, scripts("/v1/base/js/", slices.Concat(baseScripts, []string{"nav_nls", "sprintf"})...)...)
+		if m.Key == "m4300-24x" {
+			add(false, scripts("/v1/scripts/", siteScripts...)...)
+			add(false, scripts("/v1/base/js/", "browser", "jquery-1.12.4.min", "jquery-ui-1.10.3.custom")...)
+		} else {
+			add(false, scripts("/v1/base/js/", "jquery-3.6.0.min", "jquery-ui-1.13.1.min")...)
+		}
+		add(true, services...)
 		add(true, "/v1/vlanConfiguration.html")
 		if m.PoEPortCount > 0 {
 			add(true, "/v1/poeConfiguration.html")
 		}
-		add(false, scripts("/v1/scripts/", slices.Concat(sharedScripts, helperScripts)...)...)
+		// The 16X's pages name them with a version behind, or not in full. On the 24X they
+		// were added above.
+		add(true, scripts("/v1/scripts/", siteScripts...)...)
+		add(true, scripts("/v1/base/js/", "browser")...)
 	}
 	return pages, nil
 }

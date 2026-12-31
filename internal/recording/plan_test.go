@@ -2,6 +2,7 @@ package recording
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"regexp"
 	"slices"
@@ -105,13 +106,11 @@ func TestS3300VLANPageIsNoGuess(t *testing.T) {
 	}
 }
 
-// Every script that a captured page about a service loads is in the plan, and not as a guess.
-func TestThePlanHasTheScriptsOfTheServicePages(t *testing.T) {
-	scriptRE := regexp.MustCompile(`(?i)<script[^>]* src="(/(?:v1/)?scripts/[^"]+)"`)
-	// Not needed for a form: a second copy of sprintf, the pages of a long table, the list
-	// of profiles. None is in the SHA-256 list of the Python project either.
-	unneeded := regexp.MustCompile(`/(sprintf|xui_jspagination|_xeobj_refresh_profiles)\.js$`)
-	for key, prefix := range map[string]string{"gsm7252ps": "gsm7252ps", "gsm7228ps": "gsm7228ps", "m4300-24x": "m4300_24x"} {
+// Every script that a captured page about a service, a VLAN or a port loads is in the plan,
+// and not as a guess.
+func TestThePlanHasTheScriptsOfThePages(t *testing.T) {
+	scriptRE := regexp.MustCompile(`(?i)<script[^>]* src=["'](/[^"'?]+\.js)(["'?])`)
+	for key, prefix := range map[string]string{"gsm7252ps": "gsm7252ps", "gsm7228ps": "gsm7228ps", "m4300-24x": "m4300_24x", "m4300-16x": "m4300_16x"} {
 		m, err := model.GetModel(key)
 		if err != nil {
 			t.Fatal(err)
@@ -121,14 +120,14 @@ func TestThePlanHasTheScriptsOfTheServicePages(t *testing.T) {
 			t.Fatal(err)
 		}
 		found := 0
-		for _, name := range []string{"http_configuration", "https_configuration", "ssh_configuration", "telnet"} {
+		for _, name := range []string{"http_configuration", "https_configuration", "ssh_configuration", "telnet", "portsConfiguration", "portPvidConfiguration", "vlan_configuration_live"} {
 			html, err := os.ReadFile("../../webui/testdata/http/" + prefix + "_" + name + ".html")
 			if err != nil {
-				continue // of the S3300 there is only one
+				continue // not all were captured
 			}
 			for _, script := range scriptRE.FindAllStringSubmatch(string(html), -1) {
 				found++
-				if !unneeded.MatchString(script[1]) && !slices.Contains(pages, Page{Path: script[1]}) {
+				if script[2] != "?" && !slices.Contains(pages, Page{Path: script[1]}) {
 					t.Errorf("%s: %s loads %s, which is not in the plan", key, name, script[1])
 				}
 			}
@@ -136,5 +135,40 @@ func TestThePlanHasTheScriptsOfTheServicePages(t *testing.T) {
 		if found == 0 {
 			t.Errorf("%s: no captured page names a script", key)
 		}
+	}
+}
+
+// The whole list, in its order, since it decides what one login brings. "?" is before a
+// guess. A strange answer ends the recording, so no guess comes before what is known.
+func TestWebPlans(t *testing.T) {
+	list, err := os.ReadFile("testdata/web_plans.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got strings.Builder
+	for _, m := range model.Models() {
+		if !m.HasBackend(model.BackendHTTP) {
+			continue
+		}
+		pages, err := pagesFor(m)
+		if err != nil {
+			t.Fatal(err)
+		}
+		fmt.Fprintf(&got, "%s\n", m.Key)
+		guess, guessedScript := false, false
+		for _, page := range pages {
+			mark, script := " ", strings.HasSuffix(page.Path, ".js")
+			if page.Guessed {
+				mark = "?"
+			}
+			fmt.Fprintf(&got, "%s %s\n", mark, page.Path)
+			if guess && !page.Guessed || guessedScript && !script {
+				t.Errorf("%s: %s comes too late", m.Key, page.Path)
+			}
+			guess, guessedScript = page.Guessed, page.Guessed && script
+		}
+	}
+	if got.String() != string(list) {
+		t.Errorf("the plans changed. If that is meant, change testdata/web_plans.txt too:\n%s", got.String())
 	}
 }
