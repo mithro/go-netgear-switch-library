@@ -70,7 +70,7 @@ type selectorFields struct {
 // upload_certificate/upload_certificate_scp, which deliberately omit it (see
 // write.go's own doc comment on those two).
 type backendField struct {
-	Backend *string `json:"backend,omitempty" jsonschema:"pin the protocol used: snmp|nsdp|http|ssh|telnet|console; omit to use the model's default backend. console needs console.device in the server's own inventory"`
+	Backend *string `json:"backend,omitempty" jsonschema:"pin the protocol used: snmp|nsdp|http|ssh|telnet|console; omit to use the model's default backend. console is the serial port, where somebody may be working: only if the user asks for it, and only for a switch with console.device in the server's own inventory"`
 }
 
 // backendDoc is appended to every one of the 15 generically-registered read
@@ -81,7 +81,7 @@ type backendField struct {
 // server.py's write tools are declared individually with a plain docstring,
 // never routed through the `_register_read`-equivalent helper that adds this
 // suffix.
-const backendDoc = " Optional 'backend' pins the protocol used: snmp|nsdp|http|ssh|telnet|console. Omit it to use the model's default backend. The chosen backend either serves the operation or the call fails -- it is NEVER quietly run over a different protocol. 'console' is the serial port, only for a switch whose entry in the server's own inventory ($NGSW_INVENTORY) has console.device. Somebody may be working there: use it only if the user asks for it."
+const backendDoc = " Optional 'backend' pins the protocol used: snmp|nsdp|http|ssh|telnet|console. Omit it to use the model's default backend. The chosen backend either serves the operation or the call fails -- it is NEVER quietly run over a different protocol."
 
 // backendNames maps every backend name this server accepts (case-
 // insensitively, see parseBackendName) to its model.Backend, mirroring
