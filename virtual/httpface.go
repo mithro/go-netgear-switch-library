@@ -122,9 +122,13 @@ type HTTPFace struct {
 	// lock, which serveHTTP holds for the whole request. token is the one the
 	// request being answered carries.
 	sessions []string
-	logins   int
-	token    string
-	known    map[string]bool // built once at construction; read-only thereafter
+	// boot is the number of the boot that all of these belong to, and hangUp ends the
+	// connections of a boot that has just ended.
+	boot   int
+	hangUp func()
+	logins int
+	token  string
+	known  map[string]bool // built once at construction; read-only thereafter
 
 	mu       sync.Mutex // guards srv/listener (Start/Stop lifecycle only)
 	srv      *http.Server
@@ -316,6 +320,17 @@ func (f *HTTPFace) serveHTTP(w http.ResponseWriter, r *http.Request) {
 	f.state.received.webRequests.Add(1)
 	f.state.LockState()
 	defer f.state.UnlockState()
+	if f.state.down() {
+		panic(http.ErrAbortHandler) // which closes the connection
+	}
+	f.endOldSessions()
+	defer func() {
+		if f.hangUp != nil {
+			_ = http.NewResponseController(w).Flush() // the answer to the reboot
+			f.hangUp()
+			f.hangUp = nil
+		}
+	}()
 
 	switch r.Method {
 	case http.MethodGet:
@@ -327,6 +342,13 @@ func (f *HTTPFace) serveHTTP(w http.ResponseWriter, r *http.Request) {
 		// this mock (like the Python one) never receives any other verb from
 		// webui.HTTPClient/the eventual Reader/Writer.
 		w.WriteHeader(http.StatusNotImplemented)
+	}
+}
+
+// endOldSessions forgets the logins from before a restart. Hold the State lock.
+func (f *HTTPFace) endOldSessions() {
+	if number := f.state.boot.number; number != f.boot {
+		f.boot, f.cookies, f.sessions = number, nil, nil
 	}
 }
 
@@ -621,6 +643,7 @@ func (f *HTTPFace) SimulateSessionExpiry() {
 func (f *HTTPFace) HeldSessions() int {
 	f.state.LockState()
 	defer f.state.UnlockState()
+	f.endOldSessions()
 	return len(f.sessions)
 }
 
@@ -1451,7 +1474,7 @@ func (f *HTTPFace) plusReboot(form map[string]string) string {
 		hash = gs105peVirtualCSRFHash
 	}
 	if form["hash"] == hash {
-		f.state.Reboots++
+		f.hangUp = f.state.reboot()
 	}
 	return "<html><body>made up: no switch's reply to a reboot was captured</body></html>"
 }

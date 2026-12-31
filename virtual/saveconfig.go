@@ -65,8 +65,14 @@ type SaveConfigSim struct {
 	// Clock replaces time.Now if it is not nil.
 	Clock func() time.Time
 
-	// saved is the configuration that was last saved, as runningConfig gave it.
-	saved string
+	// SavesAtOnce keeps every change over a restart, as if each had been saved. ASSUMED
+	// for gs105pe, gs110emx and gs305ep, which have no known way to save. The gs728tpp
+	// has a startup configuration, so there a change is lost, which is ASSUMED too. The
+	// manual of the S3300 says that it saves changes by itself, which was never seen.
+	SavesAtOnce bool
+
+	// saved is the configuration that was last saved.
+	saved savedConfig
 	// logged counts the lines in the log.
 	logged int
 	// Requests counts the accepted enable(1) requests.
@@ -75,7 +81,13 @@ type SaveConfigSim struct {
 	// RequestedAt is when the save in flight was requested, or the zero time.
 	RequestedAt time.Time
 	// pending is what the save in flight will store.
-	pending string
+	pending savedConfig
+}
+
+// savedConfig is one saved configuration. It is never changed, so copies may share it.
+type savedConfig struct {
+	text   string // as runningConfig gave it
+	config *State // with nothing in it but the configuration
 }
 
 func newSaveConfigSim(modelKey string) SaveConfigSim {
@@ -86,6 +98,7 @@ func newSaveConfigSim(modelKey string) SaveConfigSim {
 		InProcessDelay: 130 * time.Millisecond,
 		InProcess:      observedSaveTime[modelKey],
 		Logs:           modelKey == "gsm7228ps",
+		SavesAtOnce:    modelKey == "gs105pe" || modelKey == "gs110emx" || modelKey == "gs305ep",
 	}
 }
 
@@ -100,7 +113,7 @@ func (c *SaveConfigSim) now() time.Time {
 // still in flight it starts over, so the status reads its old value again for
 // InProcessDelay. That is an assumption: nobody has sent a real switch a second
 // request during a save.
-func (c *SaveConfigSim) start(running string) {
+func (c *SaveConfigSim) start(running savedConfig) {
 	c.Requests++
 	c.pending = running
 	if c.StatusOnSave == model.SaveComplete && c.InProcess > 0 {
@@ -162,6 +175,11 @@ func (s *State) runningConfig() string {
 	for port, p := range s.Poe {
 		poe[port] = p.Admin
 	}
+	poeConfig := map[int]PoeConfigSim{}
+	for port, c := range s.PoeConfig {
+		c.HighPower, c.MaxPowerMw, c.Class = false, 0, 0 // of the port and its device
+		poeConfig[port] = c
+	}
 	type vlanConfig struct {
 		Name                             string
 		Member, Untagged, ConfiguredOnly []int
@@ -190,7 +208,7 @@ func (s *State) runningConfig() string {
 	syslog := s.Syslog
 	syslog.Collectors = append([]SyslogCollectorSim{}, syslog.Collectors...) // nil and empty are the same
 	text, err := json.Marshal([]any{
-		ports, poe, vlans, s.Pvids, s.Hostname, s.Mgmt, syslog, s.Users, s.Services,
+		ports, poe, poeConfig, vlans, s.Pvids, s.Hostname, s.Mgmt, syslog, s.Users, s.Services,
 		s.SwitchportAccessVlan, s.SwitchportNativeVlan, allowed,
 		generalLists(s.SwitchportGeneralUntagged), generalLists(s.SwitchportGeneralTagged), s.accessConfig(),
 	})
@@ -206,13 +224,21 @@ func (s *State) runningConfig() string {
 // LockState while a switch is running.
 func (s *State) Unsaved() bool {
 	s.SaveConfig.StatusNow()
-	return s.runningConfig() != s.SaveConfig.saved
+	return s.runningConfig() != s.SaveConfig.saved.text
+}
+
+// toSave is the running configuration as a save stores it.
+func (s *State) toSave() savedConfig {
+	text := s.runningConfig() // first, since it fills in defaults
+	config := NewState(s.ModelKey)
+	config.copyConfig(s)
+	return savedConfig{text, config}
 }
 
 // saveNow saves the configuration at once, as the CLI's "write memory" does. It
 // also replaces what an SNMP save in flight will store.
 func (s *State) saveNow() {
-	running := s.runningConfig()
+	running := s.toSave()
 	s.SaveConfig.saved, s.SaveConfig.pending = running, running
 }
 
@@ -269,7 +295,7 @@ func (s *State) applySaveRequest(value int) {
 	case s.SaveConfig.Refuse:
 		panic(fmt.Errorf("virtual: this agent refuses to save the configuration: %w", errCommitFailed))
 	case value == 1:
-		s.SaveConfig.start(s.runningConfig())
+		s.SaveConfig.start(s.toSave())
 	}
 }
 

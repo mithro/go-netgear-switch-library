@@ -78,6 +78,8 @@ type NsdpFace struct {
 	// for the same reason as salt: State is deep-copied by Snapshot and must
 	// stay a pure data projection.
 	authFailures int
+
+	boot int // the number of the boot that they belong to
 }
 
 // nextSalt issues a fresh 4-byte AUTH_V2_SALT and stores it for the next v2
@@ -278,6 +280,15 @@ func sendNSDP(conn *net.UDPConn, to *net.UDPAddr, p nsdp.Packet) {
 func (f *NsdpFace) handle(req nsdp.Packet) (*nsdp.Packet, error) {
 	f.state.LockState()
 	defer f.state.UnlockState()
+	if f.state.down() {
+		return nil, nil
+	}
+	if number := f.state.boot.number; number != f.boot {
+		f.boot, f.authFailures = number, 0
+		f.saltMu.Lock()
+		f.saltCounter = 0 // the one it gave out before is no longer good
+		f.saltMu.Unlock()
+	}
 
 	switch req.Op {
 	case nsdp.OpReadRequest:

@@ -58,10 +58,11 @@ func NewConsoleFace(state *State, spec *fastpath.CliModelSpec, username, passwor
 	return &ConsoleFace{state: state, spec: spec, username: username, password: password}
 }
 
-// Serve answers what comes over line until reading or writing it fails, or the
-// switch has been rebooted. Its error is that of a login or of Before.
+// Serve answers what comes over line until reading or writing it fails, or a reboot has
+// ended the session of a switch that does not restart (see RestartSim). After a restart
+// Enter shows the login again. Its error is that of a login or of Before.
 func (f *ConsoleFace) Serve(ctx context.Context, line io.ReadWriter) error {
-	in := &cliInput{r: bufio.NewReader(line), lfIsEnter: f.LFIsEnter, keepsCtrlU: f.KeepsCtrlU, typed: f.HalfTyped}
+	in := &cliInput{r: bufio.NewReader(whileUp{line, f.state}), lfIsEnter: f.LFIsEnter, keepsCtrlU: f.KeepsCtrlU, typed: f.HalfTyped}
 	write := func(text string) bool {
 		_, err := io.WriteString(line, text)
 		return err == nil
@@ -118,8 +119,16 @@ func (f *ConsoleFace) Serve(ctx context.Context, line io.ReadWriter) error {
 			loggedIn = user == f.username && password == f.password
 		}
 		write("\r\n")
+		restarted := f.state.restartedSince()
+		face.hungUp = restarted
 		if !cliServe(ctx, line, in, face, modelKey) {
-			return nil
+			if !restarted() {
+				return nil
+			}
+			_, _ = in.r.Discard(in.r.Buffered()) // typed before it went down
+			if _, err := in.line(); err != nil {
+				return err
+			}
 		}
 		face = NewCliFace(f.state, f.spec)
 	}

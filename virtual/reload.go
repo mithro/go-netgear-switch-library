@@ -29,7 +29,8 @@ const (
 	ReloadHangsUp ReloadEnd = iota
 	// ReloadPrompts gives a new prompt and does not reboot.
 	ReloadPrompts
-	// ReloadSilent reboots, but says nothing more and leaves the connection open.
+	// ReloadSilent reboots, but says nothing more and leaves the connection open. If the
+	// fake restarts (see RestartSim), all connections close when it is up again.
 	ReloadSilent
 )
 
@@ -105,8 +106,12 @@ func cliReload(ctx context.Context, write func(string) bool, in *cliInput, face 
 	}
 	if sim.AfterYes != ReloadPrompts { // before the notice, which ends the client's wait
 		face.state.LockState()
-		face.state.Reboots++
+		hangUp, back := face.state.reboot(), face.state.Restart.Down
 		face.state.UnlockState()
+		if sim.AfterYes == ReloadSilent {
+			defer time.AfterFunc(back, hangUp).Stop()
+		}
+		defer hangUp()
 	}
 	if sim.Notice != "" {
 		if err := say(sim.Notice); err != nil {

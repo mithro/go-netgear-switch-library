@@ -271,6 +271,7 @@ func (f *SSHFace) handleSession(sess gliderssh.Session) {
 	f.wg.Add(1)
 	defer f.wg.Done()
 	face := NewCliFace(f.state, f.spec)
+	face.hungUp = f.state.restartedSince()
 	// CliFace.Close is a documented no-op (cliface.go); nothing to report.
 	defer func() { _ = face.Close() }()
 	// ModelKey is set once at construction and never changed afterward in

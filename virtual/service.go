@@ -8,7 +8,7 @@ func (s *State) hangsUp(service string) bool {
 	s.LockState()
 	defer s.UnlockState()
 	sim, known := s.Services[service]
-	return known && !sim.Enabled && !s.servedOff[service]
+	return s.down() || known && !sim.Enabled && !s.servedOff[service]
 }
 
 // serveUntilOn makes service answer although it is off, until it has been turned on. The
@@ -40,8 +40,11 @@ func untilTurnedOff(ln net.Listener, state *State, service string) *serviceListe
 func (l *serviceListener) Accept() (net.Conn, error) {
 	for {
 		conn, err := l.Listener.Accept()
-		if err != nil || !l.state.hangsUp(l.service) {
-			return conn, err
+		if err != nil {
+			return nil, err
+		}
+		if !l.state.hangsUp(l.service) {
+			return l.state.untilRestart(conn), nil
 		}
 		_ = conn.Close()
 	}

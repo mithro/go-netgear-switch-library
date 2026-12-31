@@ -110,6 +110,10 @@ type ShellSim struct {
 	LogoutAsks bool
 	// PromptNameLength cuts a longer name. 0 does not. Not captured.
 	PromptNameLength int
+	// LogoutLosesUnsaved makes "logout" bring back the saved configuration. NETGEAR's help
+	// for it says "Any unsaved changes are lost", which may mean only what a restart
+	// loses. Not captured.
+	LogoutLosesUnsaved bool
 }
 
 // cliListenerLoop drives one already-authenticated CLI connection to
@@ -129,7 +133,8 @@ func cliListenerLoop(ctx context.Context, w io.Writer, r *bufio.Reader, face *Cl
 }
 
 // cliServe is cliListenerLoop on input whose last line may have ended with a CR. It
-// reports whether "logout" ended the session.
+// reports whether the session ended so that a console shows the login next: by "logout",
+// or by a restart since the last command.
 func cliServe(ctx context.Context, w io.Writer, in *cliInput, face *CliFace, modelKey string) (loggedOut bool) {
 	write := func(s string) bool {
 		_, err := io.WriteString(w, s)
@@ -150,7 +155,7 @@ func cliServe(ctx context.Context, w io.Writer, in *cliInput, face *CliFace, mod
 			return false // clean close or read error -- nothing more to serve
 		}
 		if face.hungUp != nil && face.hungUp() {
-			return false // since the last command
+			return true // since the last command
 		}
 		// Echo the command line back first -- a real terminal echoes typed
 		// input, and ShellDriver begins an answer there.
@@ -209,8 +214,15 @@ func cliServe(ctx context.Context, w io.Writer, in *cliInput, face *CliFace, mod
 }
 
 // cliLogout ends the session, and first asks whether to save if the fake is set to.
-func cliLogout(ctx context.Context, write func(string) bool, in *cliInput, face *CliFace) error {
+func cliLogout(ctx context.Context, write func(string) bool, in *cliInput, face *CliFace) (err error) {
 	face.state.LockState()
+	defer func() {
+		face.state.LockState()
+		defer face.state.UnlockState()
+		if err == nil && face.state.Shell.LogoutLosesUnsaved {
+			face.state.loadSaved()
+		}
+	}()
 	asks := face.state.Shell.LogoutAsks && face.state.Unsaved()
 	face.state.UnlockState()
 	if !asks {
