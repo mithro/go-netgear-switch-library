@@ -208,6 +208,46 @@ func MgmtIPText(cfg model.MgmtIPConfig) string {
 	}, "\n")
 }
 
+// IPv6Text returns the IPv6 side of the management interface, with a line for each
+// address and gateway.
+func IPv6Text(cfg model.IPv6Config) string {
+	onOff := func(v *bool) string {
+		switch {
+		case v == nil:
+			return "-"
+		case *v:
+			return "on"
+		}
+		return "off"
+	}
+	lines := []string{
+		"ipv6:       " + onOff(cfg.Enabled),
+		"interface:  " + strOrDash(cfg.Interface),
+		"dhcpv6:     " + onOff(cfg.DHCP),
+		"autoconfig: " + onOff(cfg.Autoconfig),
+	}
+	if len(cfg.Addresses) == 0 {
+		lines = append(lines, "address:    none")
+	}
+	for _, a := range cfg.Addresses {
+		line := fmt.Sprintf("address:    %s/%d (%s", a.Address, a.PrefixLen, a.Scope)
+		switch {
+		case a.Origin != nil:
+			line += ", " + *a.Origin
+		case a.OriginText != nil:
+			line += fmt.Sprintf(", the switch says %q", *a.OriginText)
+		}
+		lines = append(lines, line+")")
+	}
+	if len(cfg.Gateways) == 0 {
+		lines = append(lines, "gateway:    none")
+	}
+	for _, g := range cfg.Gateways {
+		lines = append(lines, "gateway:    "+g)
+	}
+	return strings.Join(lines, "\n")
+}
+
 // HostnameText returns name unchanged. It exists to be passed to [Emit].
 func HostnameText(name string) string { return name }
 

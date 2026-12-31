@@ -80,6 +80,7 @@ The names are the sections of [hardware-findings.md](hardware-findings.md).
 - **TRUNK-1:** the configuration of one port.
 - **LLDP-1:** neighbours over SNMP, with all columns, and one in detail.
 - **POE-1, POE-2:** the PoE tables and the port configuration.
+- **IPV6-1:** the management address, IPv6 included.
 - **SAVE-1:** what the switch says about saving, read only.
 - **WEB-1, VLAN-1, VLAN-2, VLAN-3:** the pages for ports and VLANs, and some addresses that are
   known from other models only.

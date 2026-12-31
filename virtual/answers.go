@@ -39,6 +39,7 @@
 //	get_syslog                    SHCT       SHCT       SHCT       SHT
 //	get_event_log                 ----       ----       S---       S--
 //	get_snmp_access               S-CT       S-CT       S-CT       S--
+//	get_ipv6_config               --CT       --CT       --CT       --T
 //	nsdp_device                   ----       ----       ----       ---
 //
 // Other models:
@@ -62,6 +63,7 @@
 //	get_syslog                    --         --         S!         S!         --         --
 //	get_event_log                 --         --         -          -          --         --
 //	get_snmp_access               --         --         -          -          --         --
+//	get_ipv6_config               --         --         -          -          -H         --
 //	nsdp_device                   N-         N-         -          -          --         N-
 //
 // Why there are gaps:

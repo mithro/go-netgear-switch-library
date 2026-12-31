@@ -54,6 +54,7 @@ var operationFacadeMethod = map[string]string{
 	"set_mgmt_ip":             "SetMgmtIP",
 	"set_hostname":            "SetHostname",
 	"get_snmp_access":         "GetSNMPAccess",
+	"get_ipv6_config":         "GetIPv6Config",
 	"add_snmp_community":      "AddSNMPCommunity",
 	"change_snmp_community":   "ChangeSNMPCommunity",
 	"remove_snmp_community":   "RemoveSNMPCommunity",

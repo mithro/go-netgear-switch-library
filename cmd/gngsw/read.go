@@ -132,11 +132,24 @@ func isTerminal(w io.Writer) bool {
 // readCommands lists every pure-read subcommand's constructor, mirroring
 // main.py's build_parser() sequence of read_cmd(...) calls one-for-one
 // (name, facade method, renderer, help text) -- registered from root.go's
-// newRootCmd in this exact order. newSNMPAccessCmd and the last three are Go's own.
+// newRootCmd in this exact order. newSNMPAccessCmd, newIP6Cmd and the last four are Go's own.
 var readCommands = []func(cc *cmdContext) *cobra.Command{
 	newPortsCmd, newStatsCmd, newVlansCmd, newPvidsCmd, newLLDPCmd, newMacsCmd,
-	newSensorsCmd, newPoeBudgetCmd, newUsersCmd, newServicesCmd, newEventsCmd, newSNMPAccessCmd, newShowCmd, newIdentifyCmd, newNSDPDeviceCmd,
+	newSensorsCmd, newPoeBudgetCmd, newUsersCmd, newServicesCmd, newEventsCmd, newSNMPAccessCmd, newIP6Cmd, newShowCmd, newIdentifyCmd, newNSDPDeviceCmd,
 	newHTTPSCertificateCmd, newSSHHostKeyCmd, newHostKeyStatusCmd, newCertificateStatusCmd,
+}
+
+func newIP6Cmd(cc *cmdContext) *cobra.Command {
+	return &cobra.Command{
+		Use: "ip6", Short: "show the management interface's IPv6 addresses and gateways", Args: cobra.NoArgs,
+		Long: "Show the IPv6 side of the management interface: whether IPv6 is on, the addresses, the\ngateways, and whether DHCPv6 and autoconfiguration are on. \"-\" is what the switch does not\nshow. " +
+			"SNMP, the default, does not serve this: use --backend ssh or telnet on the GSM7252PS\nand M4300s, telnet on the S3300 and http on the GS728TPP. It only shows; \"gngsw ip\" has the\nIPv4 address.",
+		RunE: func(*cobra.Command, []string) error {
+			return runRead(cc, func(ctx context.Context, sw *netgearswitch.Switch) (netgearswitch.IPv6Config, error) {
+				return sw.GetIPv6Config(ctx)
+			}, fmtx.IPv6Text)
+		},
+	}
 }
 
 func newPortsCmd(cc *cmdContext) *cobra.Command {

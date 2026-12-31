@@ -173,7 +173,7 @@ func (f *CliFace) renderNetwork() string {
 	if f.state.Mgmt.Mode == "dhcp" {
 		proto = "DHCP"
 	}
-	return strings.Join([]string{
+	return strings.Join(append([]string{
 		cliDotted("Interface Status", "Up"),
 		cliDotted("IP Address", f.state.Mgmt.Address),
 		cliDotted("Subnet Mask", f.state.Mgmt.Netmask),
@@ -181,7 +181,7 @@ func (f *CliFace) renderNetwork() string {
 		cliDotted("Burned In MAC Address", cliMacHex(f.state.NsdpMac[:])),
 		cliDotted("Configured IPv4 Protocol", proto),
 		cliDotted("Management VLAN ID", "1"),
-	}, "\n")
+	}, f.renderNetworkIPv6()...), "\n")
 }
 
 // --- show hosts -------------------------------------------------------------

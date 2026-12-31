@@ -109,6 +109,8 @@ var ReadOperations = []Operation{
 	// caveats say.
 	{Name: "get_snmp_access", Kind: OperationKindRead, Summary: "Which SNMP communities, without their names, and SNMPv3 users there are",
 		Backends: append([]model.Backend{model.BackendSNMP}, cliBackends...)},
+	// get_ipv6_config: the gaps are missing captures, and support_*.go says which.
+	{Name: "get_ipv6_config", Kind: OperationKindRead, Summary: "IPv6 addresses, gateways and settings of the management interface"},
 	{Name: "nsdp_device", Kind: OperationKindRead, Summary: "Full NSDP device record", Backends: []model.Backend{model.BackendNSDP}},
 }
 

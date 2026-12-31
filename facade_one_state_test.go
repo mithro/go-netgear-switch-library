@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"maps"
 	"net"
+	"net/netip"
 	"reflect"
 	"slices"
 	"strconv"
@@ -96,6 +97,15 @@ func osPortField(name string, state func(*virtual.PortSim) string, value func(ne
 		reads: map[string]osRead{"get_ports": func(ctx context.Context, sw *netgearswitch.Switch) (*string, error) {
 			rows, err := sw.GetPorts(ctx)
 			return osOf(rows, err, func(p netgearswitch.PortStatus) bool { return p.Port == osPort }, value)
+		}}}
+}
+
+func osIPv6Field(name string, state func(virtual.MgmtIPv6Sim) string, value func(netgearswitch.IPv6Config) *string) osField {
+	return osField{name: name,
+		state: func(st *virtual.State) string { return state(st.MgmtIPv6) },
+		reads: map[string]osRead{"get_ipv6_config": func(ctx context.Context, sw *netgearswitch.Switch) (*string, error) {
+			c, err := sw.GetIPv6Config(ctx)
+			return value(c), err
 		}}}
 }
 
@@ -872,6 +882,41 @@ func osServiceField(name string) osField {
 // oneStateReadOnly has an entry for each read operation with values that no
 // write operation changes: the change is made in State only.
 var oneStateReadOnly = map[string]osChange{
+	"get_ipv6_config": {
+		prepare: func(st *virtual.State) {
+			st.MgmtIPv6 = virtual.MgmtIPv6Sim{Enabled: true, Interface: "VLAN5", Addresses: []virtual.IPv6AddressSim{{Address: "FE80::7", PrefixLen: 64}}}
+		},
+		direct: []func(*virtual.State){func(st *virtual.State) {
+			st.MgmtIPv6.Enabled = false
+			st.MgmtIPv6.DHCP = true
+			st.MgmtIPv6.Autoconfig = true
+			st.MgmtIPv6.Addresses = append(st.MgmtIPv6.Addresses, virtual.IPv6AddressSim{Address: "2001:DB8:0::7", PrefixLen: 48})
+			st.MgmtIPv6.Gateways = []string{"2001:DB8::1"}
+		}},
+		fields: []osField{
+			osIPv6Field("IPv6 on", func(m virtual.MgmtIPv6Sim) string { return fmt.Sprint(m.Enabled) },
+				func(c netgearswitch.IPv6Config) *string { return osText(c.Enabled) }),
+			osIPv6Field("DHCPv6", func(m virtual.MgmtIPv6Sim) string { return fmt.Sprint(m.DHCP) },
+				func(c netgearswitch.IPv6Config) *string { return osText(c.DHCP) }),
+			osIPv6Field("autoconfiguration", func(m virtual.MgmtIPv6Sim) string { return fmt.Sprint(m.Autoconfig) },
+				func(c netgearswitch.IPv6Config) *string { return osText(c.Autoconfig) }),
+			osIPv6Field("IPv6 addresses", func(m virtual.MgmtIPv6Sim) string {
+				var out []string
+				for _, a := range m.Addresses {
+					out = append(out, fmt.Sprintf("%s/%d", netip.MustParseAddr(a.Address), a.PrefixLen))
+				}
+				return fmt.Sprint(out)
+			}, func(c netgearswitch.IPv6Config) *string {
+				var out []string
+				for _, a := range c.Addresses {
+					out = append(out, fmt.Sprintf("%s/%d", a.Address, a.PrefixLen))
+				}
+				return model.Ptr(fmt.Sprint(out))
+			}),
+			osIPv6Field("IPv6 gateways", func(m virtual.MgmtIPv6Sim) string { return strings.ToLower(fmt.Sprint(m.Gateways)) },
+				func(c netgearswitch.IPv6Config) *string { return model.Ptr(fmt.Sprint(c.Gateways)) }),
+		},
+	},
 	"get_users": {
 		prepare: func(st *virtual.State) {
 			st.Users = []virtual.UserSim{{Name: "admin", HTTPAccessMode: "Super User", CLIAccessMode: "Privilege-15"}}

@@ -332,7 +332,7 @@ func TestNoPinWarningIfTheBackendRefuses(t *testing.T) {
 		for _, backend := range []string{"snmp", "http", "telnet"} {
 			for command, args := range map[string]string{
 				"ports": "", "stats": "", "vlans": "", "pvids": "", "lldp": "", "macs": "", "sensors": "", "poe-budget": "", "users": "",
-				"services": "", "events": "", "nsdp-device": "", "ip": "", "hostname": "", "syslog": "", "poe": "", "set-poe-config": "2 --priority high",
+				"services": "", "events": "", "nsdp-device": "", "ip": "", "ip6": "", "hostname": "", "syslog": "", "poe": "", "set-poe-config": "2 --priority high",
 				"port": "2 up", "describe": "2 x", "speed": "2 auto", "flow-control": "2 on", "set-service": "ssh on", "save-config": "",
 				"cycle-poe": "2", "clear-poe-fault": "2", "pvid": "2 1", "vlan set": "1 2 tagged", "vlan create": "77 x", "vlan delete": "77 --force",
 				"ip set": "192.0.2.9 255.255.255.0 192.0.2.1 --force", "hostname set": "x", "syslog set": "on", "syslog add": "192.0.2.3", "syslog remove": "192.0.2.3",

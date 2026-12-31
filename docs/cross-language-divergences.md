@@ -61,7 +61,7 @@ Not compared:
   them (its #35 has the first over SNMP only, not over the command line), `set_service`, which Python leaves out on purpose, and `generate_ssh_host_key`,
   `delete_ssh_host_key`, `upload_ssh_host_key_scp`, `generate_https_certificate` and `delete_https_certificate` (all in `pendingWrites`), and the serial console, see "Reboots
   and the serial console";
-- `get_snmp_access`, until Python has it, and `get_ssh_host_key_status` and
+- `get_snmp_access` and `get_ipv6_config`, until Python has them, and `get_ssh_host_key_status` and
   `get_https_certificate_status`, which only Go has
   (`goOnlyReads`);
 - `gngsw support` and the tool `get_support`, which show the capability table with its
@@ -1398,3 +1398,17 @@ the same, Python would need:
   are in which of NETGEAR's manuals. The switch's own log and its syslog servers still have them;
 - `ngsw capture` to leave out the communities and passwords, as described above for
   `gngsw capture`.
+
+## The IPv6 management address (January 2027)
+
+Go has `get_ipv6_config`; Python has a wish (its issue #28) and a plan (its #29), whose names Go
+uses, `ip6` on the command line included. Neither library can set anything. When Python gets it,
+the two should agree on:
+
+- a list of gateways, since a GSM7252PS shows two. The plan has one;
+- `origin`: null where the switch does not say it. The plan has the words `static` and
+  `link-layer`, but nothing captured shows how a switch marks an address that somebody
+  configured. `origin_text` has the switch's own word;
+- null for DHCPv6 and autoconfiguration where they are not shown;
+- multicast groups left out, which the plan lists;
+- no field in `snapshot`. The plan has one.

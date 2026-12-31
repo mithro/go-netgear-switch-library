@@ -39,6 +39,7 @@
 //	get_syslog                   SHCT       SHCT       SHCT       SHT
 //	get_event_log                ?---       ?---       S---       S--
 //	get_snmp_access              S*-C*T*    S*-C*T*    S*-C*T*    S*-?
+//	get_ipv6_config              ??CT       ??CT       ??CT       ??T
 //	nsdp_device                  ----       ----       ----       ---
 //	set_port_enabled             SHCT       SHCT       SHCT       SHT
 //	set_poe                      ----       SHCT       SHCT       SHT
@@ -91,6 +92,7 @@
 //	get_syslog                   --         --         S*         S*         --         --
 //	get_event_log                --         --         ?          ?          --         --
 //	get_snmp_access              --         --         ?          ?          --         --
+//	get_ipv6_config              --         --         ?          ?          ?H         --
 //	nsdp_device                  N-         N-         -          -          --         N-
 //	set_port_enabled             -H         --         S*         S*         SH         --
 //	set_poe                      --         -H*        -          -          SH         --
@@ -156,6 +158,7 @@
 //   - generate_https_certificate
 //   - generate_ssh_host_key
 //   - get_https_certificate_status
+//   - get_ipv6_config
 //   - get_snmp_access
 //   - get_ssh_host_key_status
 //   - remove_snmp_community

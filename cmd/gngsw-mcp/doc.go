@@ -87,7 +87,7 @@
 // Always available:
 //
 //	list_switches, get_support, identify, snapshot, get_device, get_event_log,
-//	get_hostname, get_https_certificate, get_https_certificate_status, get_lldp,
+//	get_hostname, get_https_certificate, get_https_certificate_status, get_ipv6_config, get_lldp,
 //	get_macs, get_mgmt_ip, get_poe, get_poe_budget, get_ports, get_pvids, get_sensors, get_services,
 //	get_snmp_access, get_ssh_host_key, get_ssh_host_key_status, get_stats, get_syslog,
 //	get_users, get_vlans

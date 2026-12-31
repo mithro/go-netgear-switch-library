@@ -111,3 +111,16 @@ func TestInterruptedHostKeyCommandSaysWhetherAnythingWasSent(t *testing.T) {
 		}
 	}
 }
+
+func TestIP6(t *testing.T) {
+	vsw := startVirtualSwitch(t, "m4300-24x")
+	at := func(resolve.Params) (*netgearswitch.Switch, error) { return cliBackedSwitch(t, vsw, "m4300-24x"), nil }
+	if code, out, errOut := runCLI([]string{"ip6"}, "", at); code != 0 || out != "ipv6:       off\ninterface:  -\ndhcpv6:     -\nautoconfig: -\naddress:    none\ngateway:    none\n" {
+		t.Errorf("ip6: exit %d, %q, %q", code, out, errOut)
+	}
+	var got netgearswitch.IPv6Config
+	code, out, _ := runCLI([]string{"ip6", "--json"}, "", at)
+	if err := json.Unmarshal([]byte(out), &got); err != nil || code != 0 || got.Enabled == nil || *got.Enabled || !strings.Contains(out, `"addresses": []`) {
+		t.Errorf("ip6 --json: exit %d, %q, %v", code, out, err)
+	}
+}

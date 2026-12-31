@@ -116,6 +116,9 @@ func httpSupport(m *model.SwitchModel, spec *webui.HTTPModelSpec, op Operation) 
 			return SupportUnsupported, reason
 		}
 	}
+	if op.Name == "get_ipv6_config" && spec.IPv6Path == "" && m.HasCommandLine() {
+		return SupportUnverified, "the web UI has a page for IPv6, but nobody has recorded it"
+	}
 	path := httpPathFor(spec, op)
 	if path == "" {
 		return SupportUnsupported, fmt.Sprintf("model %q: this library knows no web page for %s (%s)", m.Key, op.Name, op.Summary)
@@ -209,6 +212,7 @@ func httpPathFor(spec *webui.HTTPModelSpec, op Operation) string {
 		"get_macs":             spec.MacTablePath,
 		"get_lldp":             spec.LLDPPath,
 		"get_syslog":           spec.SyslogPath,
+		"get_ipv6_config":      spec.IPv6Path,
 		"get_users":            spec.UsersPath,
 		"set_poe":              spec.PoEConfigPath,
 		"set_poe_config":       spec.PoEConfigPath,

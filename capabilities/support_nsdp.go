@@ -27,6 +27,7 @@ import (
 // edit as the constant itself -- mirrors Python's _nsdp_support refusals
 // dict verbatim (capabilities.py:227-236).
 var nsdpRefusals = map[string]string{
+	"get_ipv6_config": "no NSDP tag for IPv6 is known",
 	"get_macs":        nsdp.NoMACsMsg,
 	"get_lldp":        nsdp.NoLLDPMsg,
 	"get_sensors":     nsdp.NoSensorsMsg,

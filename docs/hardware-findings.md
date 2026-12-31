@@ -1834,3 +1834,57 @@ request of its own; neither was ever tried on a real switch.
 - **To settle,** on a spare switch, with a computer in both networks and its button for a factory reset in reach: note
   `gngsw ip` over NSDP and HTTP; `gngsw --backend http ip set` with another address of the same network, and
   record what comes back; look for the switch over NSDP; set the old address again; restart it and read again.
+
+## IPV6-1 (open): the IPv6 management address
+
+`get_ipv6_config` reads it. Nothing sets it yet.
+
+**What a switch showed:**
+
+- **GSM7252PS and S3300**, `show network`: IPv6 on, a line `IPv6 Prefix is` for each address, one
+  `IPv6 Default Router` for each router (two on both), `Configured IPv6 Protocol` DHCP and
+  `IPv6 AutoConfig Mode`. The addresses do not say where they come from.
+- **M4300-16X**, `show ip management`: the interface (vlan 5), one label for both addresses with
+  `[DHCP]` behind the second, an empty gateway, `IPv6 Enable Mode` and `Address DHCP Mode`. It
+  says nothing about autoconfiguration.
+- **M4300-24X**, the same command: only `IPv6 Management Interface is not Configured.` The library
+  calls this off. INFERRED: the manual says that a switch has no such interface by default.
+- **GS728TPP**, its web page `IPConf_master.xml` (firmware 6.0.1.30, Python's issue #28): state,
+  autoconfiguration, addresses with an `origin`, and an empty list of gateways. Only the link-local
+  address was there, with origin 5. The library calls 5 "autoconfigured", as that issue does; in the
+  standard IP-MIB 5 is linklayer, so on another address it could mean something else. That project
+  later set a gateway, which read back with `type` 1, though it had been sent as `addrType` 2.
+- **GSM7252PS**, the web: `sysInfo.html` has the addresses, with a link to `/ipv6Configuration.html`.
+
+**Read, but never seen:** the word for off (`Disabled`, `None`, and 2 on the GS728TPP), other words in
+brackets than `DHCP`, and several gateways on an M4300. An unknown state is an error that quotes it;
+an unknown word in brackets or an unknown origin is shown as it is, since the address is right all the same.
+
+**Not read, and why:**
+
+- **SNMP:** the MIB for the M4300 (230-11706-02, see POE-2) has the objects of `network ipv6`, below
+  `agentNetworkConfigGroup` (`<vendor base>.1.2.3`, 12 to 17), and the standard ipAddressTable
+  (`1.3.6.1.2.1.4.34.1`) has a prefix and an origin for each address. No walk of either was
+  kept. An M4300 rejects the other `network` commands, so the first may be empty there.
+- **The web pages of the GSM7252PS, S3300 and M4300s:** not recorded.
+- **GS110EMX, GS305EP, GS105PE:** no page and no NSDP tag for IPv6 is known.
+- **The service port** (`show serviceport`) and routing interfaces: not the management interface.
+
+**What setting would rest on.** Nobody has recorded any of these commands:
+
+| Model | Source | Commands |
+|---|---|---|
+| GSM7252PS | FROM THE MANUAL, 202-11054-02, page 717 and 718 | privileged mode: `[no] network ipv6 enable`, `[no] network ipv6 address {ADDRESS/LENGTH [eui64] \| autoconfig \| dhcp}`, `network ipv6 gateway ADDRESS`, `no network ipv6 gateway`. Several addresses can be configured |
+| M4300 | FROM THE MANUAL, 202-11997-09, page 65 and 828 to 830 | global configuration: `ipv6 management {vlan N \| port U/S/P} {autoconfig \| dhcp \| PREFIX LENGTH}`, `no ipv6 management`. It **deletes the interface that was there**. More addresses: `[no] ipv6 address ADDRESS/LENGTH [eui64]`, `[no] ipv6 address autoconfig` and `dhcp` in the configuration of an interface (page 828 to 830). A gateway: `ipv6 route ::/0 ...` (page 830), with the interface if it is link-local. INFERRED: that these two work for the management interface |
+| S3300 | none | no manual describes its command line |
+| GS728TPP | the page's own script, and one change by the Python project | `IPv6AddressList` and `IPv6GatewayList`, with set and delete. It is saved at once, as far as the downloaded configuration shows |
+
+**Recordings needed,** by reading only. `gngsw record` makes the first three now:
+
+1. Over SNMP, all models: the two tables above.
+2. With `--backend http`: `/ipv6Configuration.html` of the GSM7252PS and S3300 (guessed there) and
+   `/v1/mgmtVlanIpv6Configuration.html` of the M4300s (guessed).
+3. With `--backend http`, the GS728TPP: the page now that it has a static address and a gateway,
+   for their `origin` and `type`.
+4. By hand, an M4300 with an address of its own and one from autoconfiguration: `show ip management`.
+5. By hand, a switch with IPv6 or DHCPv6 off: `show network` or `show ip management`.

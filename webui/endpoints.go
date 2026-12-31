@@ -299,6 +299,9 @@ type HTTPModelSpec struct {
 	// for gs305ep and gs105pe, where none is known, and for the gs728tpp, which
 	// uses XMLWritePath.
 	PortConfigPath string
+	// IPv6Path is the page with the IPv6 addresses of the management interface.
+	IPv6Path string
+
 	// MgmtIPFields names the inputs of the page at MgmtIPPath. It is set for
 	// the four managed models and nil for the others.
 	MgmtIPFields *XuiMgmtIPFields
@@ -755,6 +758,8 @@ var gs728tppSpec = HTTPModelSpec{
 		"{DeviceBasicInfo}{TimeSetting}{DiagnosticsUnitList}",
 	MgmtIPPath: "wcd?{file=/System/Management/IPConf_master.xml}" +
 		"{IPv4InterfaceList}{IPv4GatewayList}",
+	IPv6Path: "wcd?{file=/System/Management/IPConf_master.xml}" +
+		"{IPv6InterfaceList}{IPv6AddressList}{IPv6GatewayList}{IPv4InterfaceList}",
 	// poe_config_path: "" (no HTTP write flow for PoE on this model).
 	PoEStatusPath:  "wcd?{file=/System/PoE/PoeInterfaceConf_master.xml}{PoEPSEInterfaceList}",
 	VlanConfigPath: "wcd?{file=/Switching/VLAN/VlanConfBasic_master.xml}{VLANList}",

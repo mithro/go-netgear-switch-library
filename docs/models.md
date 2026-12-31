@@ -189,11 +189,12 @@ the MCP tools.
 | web UI, SSH\*, telnet\* | `get_ssh_host_key_status` |
 | SSH\*, telnet\* | `get_https_certificate_status`, `save_config`, `set_service`, `generate_https_certificate`, `delete_https_certificate` |
 | SNMP\*, SSH\*, telnet\* | `get_snmp_access`, `add_snmp_community`, `change_snmp_community`, `remove_snmp_community` |
+| SSH, telnet | `get_ipv6_config`, `add_syslog_collector`, `upload_certificate_scp` |
 | SNMP, SSH, telnet | `set_port_description`, `set_pvid`, `create_vlan`, `delete_vlan`, `set_hostname`, `set_syslog_enabled` |
 | SNMP\*, web UI\*, SSH, telnet | `set_port_speed`, `set_flow_control` |
 | telnet\* | `generate_ssh_host_key`, `delete_ssh_host_key`, `upload_ssh_host_key_scp` |
-| SSH, telnet | `add_syslog_collector`, `upload_certificate_scp` |
 | refused, not checked: SNMP | `get_event_log` |
+| refused, not checked: SNMP, web UI | `get_ipv6_config` |
 | refused, not checked: web UI | `set_pvid` |
 | not available | `get_poe`, `get_poe_budget`, `nsdp_device`, `set_poe`, `set_poe_config`, `cycle_poe`, `clear_poe_fault`, `upload_certificate` |
 
@@ -247,12 +248,13 @@ the MCP tools.
 | web UI, SSH\*, telnet\* | `get_ssh_host_key_status` |
 | SSH\*, telnet\* | `get_https_certificate_status`, `save_config`, `set_service`, `generate_https_certificate`, `delete_https_certificate` |
 | SNMP\*, SSH\*, telnet\* | `get_snmp_access`, `add_snmp_community`, `change_snmp_community`, `remove_snmp_community` |
+| SSH, telnet | `get_ipv6_config`, `add_syslog_collector`, `upload_certificate_scp` |
 | SNMP\*, web UI\*, SSH\*, telnet\* | `set_poe_config` |
 | SNMP\*, web UI\*, SSH, telnet | `set_port_speed`, `set_flow_control` |
 | telnet\* | `generate_ssh_host_key`, `delete_ssh_host_key`, `upload_ssh_host_key_scp` |
-| SSH, telnet | `add_syslog_collector`, `upload_certificate_scp` |
 | refused, not checked: web UI | `get_poe_budget` |
 | refused, not checked: SNMP | `get_event_log` |
+| refused, not checked: SNMP, web UI | `get_ipv6_config` |
 | not available | `nsdp_device`, `upload_certificate` |
 
 <!-- end m4300-16x -->
@@ -304,12 +306,13 @@ the MCP tools.
 | SSH\*, telnet\* | `get_https_certificate_status`, `set_service`, `generate_https_certificate`, `delete_https_certificate` |
 | SNMP | `get_event_log` |
 | SNMP\*, SSH\*, telnet\* | `get_snmp_access`, `save_config`, `add_snmp_community`, `change_snmp_community`, `remove_snmp_community` |
+| SSH, telnet | `get_ipv6_config`, `add_syslog_collector`, `upload_certificate_scp` |
 | SNMP\*, web UI\*, SSH\*, telnet\* | `set_poe_config` |
 | SNMP, SSH, telnet | `set_port_description`, `set_hostname`, `set_syslog_enabled`, `remove_syslog_collector` |
 | SNMP\*, web UI\*, SSH, telnet | `set_port_speed` |
 | SNMP\*, SSH, telnet | `set_flow_control` |
 | telnet\* | `generate_ssh_host_key`, `delete_ssh_host_key`, `upload_ssh_host_key_scp` |
-| SSH, telnet | `add_syslog_collector`, `upload_certificate_scp` |
+| refused, not checked: SNMP, web UI | `get_ipv6_config` |
 | not available | `nsdp_device`, `upload_certificate` |
 
 <!-- end gsm7252ps -->
@@ -380,7 +383,7 @@ This is the S3300-52X-PoE+. `s3300` is another name for the key.
 |---|---|
 | SNMP, web UI, telnet | `get_ports`, `get_stats`, `get_vlans`, `get_pvids`, `get_lldp`, `get_macs`, `get_poe`, `get_poe_budget`, `get_mgmt_ip`, `get_hostname`, `get_syslog`, `set_port_enabled`, `set_poe`, `cycle_poe`, `clear_poe_fault`, `set_vlan_membership` |
 | SNMP, telnet | `get_sensors`, `set_pvid`, `create_vlan`, `delete_vlan`, `set_hostname`, `set_syslog_enabled`, `remove_syslog_collector` |
-| telnet | `get_users`, `get_services`, `add_syslog_collector` |
+| telnet | `get_users`, `get_services`, `get_ipv6_config`, `add_syslog_collector` |
 | SNMP | `get_event_log` |
 | SNMP\* | `get_snmp_access`, `add_snmp_community`, `change_snmp_community`, `remove_snmp_community` |
 | SNMP\*, web UI\* | `set_poe_config` |
@@ -390,6 +393,7 @@ This is the S3300-52X-PoE+. `s3300` is another name for the key.
 | SNMP\*, telnet\* | `save_config` |
 | web UI | `upload_certificate` |
 | refused, not checked: telnet | `get_snmp_access`, `set_poe_config`, `add_snmp_community`, `change_snmp_community`, `remove_snmp_community` |
+| refused, not checked: SNMP, web UI | `get_ipv6_config` |
 | refused, not checked: web UI | `set_pvid`, `create_vlan`, `delete_vlan` |
 | not available | `get_ssh_host_key_status`, `get_https_certificate_status`, `nsdp_device`, `set_service`, `generate_ssh_host_key`, `delete_ssh_host_key`, `upload_ssh_host_key_scp`, `generate_https_certificate`, `delete_https_certificate`, `upload_certificate_scp` |
 
@@ -453,7 +457,7 @@ This is the S3300-52X-PoE+. `s3300` is another name for the key.
 | NSDP, web UI\* | `set_port_description`, `set_mgmt_ip` |
 | web UI\* | `set_port_speed`, `set_flow_control` |
 | refused, not checked: web UI | `create_vlan`, `delete_vlan` |
-| not available | `get_lldp`, `get_macs`, `get_poe`, `get_poe_budget`, `get_sensors`, `get_users`, `get_services`, `get_ssh_host_key_status`, `get_https_certificate_status`, `get_syslog`, `get_event_log`, `get_snmp_access`, `set_poe`, `set_poe_config`, `cycle_poe`, `clear_poe_fault`, `save_config`, `set_service`, `add_snmp_community`, `change_snmp_community`, `remove_snmp_community`, `generate_ssh_host_key`, `delete_ssh_host_key`, `upload_ssh_host_key_scp`, `generate_https_certificate`, `delete_https_certificate`, `set_syslog_enabled`, `add_syslog_collector`, `remove_syslog_collector`, `upload_certificate`, `upload_certificate_scp` |
+| not available | `get_lldp`, `get_macs`, `get_poe`, `get_poe_budget`, `get_sensors`, `get_users`, `get_services`, `get_ssh_host_key_status`, `get_https_certificate_status`, `get_syslog`, `get_event_log`, `get_snmp_access`, `get_ipv6_config`, `set_poe`, `set_poe_config`, `cycle_poe`, `clear_poe_fault`, `save_config`, `set_service`, `add_snmp_community`, `change_snmp_community`, `remove_snmp_community`, `generate_ssh_host_key`, `delete_ssh_host_key`, `upload_ssh_host_key_scp`, `generate_https_certificate`, `delete_https_certificate`, `set_syslog_enabled`, `add_syslog_collector`, `remove_syslog_collector`, `upload_certificate`, `upload_certificate_scp` |
 
 <!-- end gs110emx -->
 
@@ -504,7 +508,7 @@ other projects.
 | web UI\* | `get_poe`, `set_poe`, `set_poe_config`, `cycle_poe`, `clear_poe_fault`, `set_port_speed`, `set_flow_control` |
 | NSDP | `get_mgmt_ip`, `get_hostname`, `nsdp_device`, `set_mgmt_ip`, `set_hostname` |
 | refused, not checked: NSDP, web UI | `get_poe_budget` |
-| not available | `get_lldp`, `get_macs`, `get_sensors`, `get_users`, `get_services`, `get_ssh_host_key_status`, `get_https_certificate_status`, `get_syslog`, `get_event_log`, `get_snmp_access`, `set_port_enabled`, `save_config`, `set_service`, `add_snmp_community`, `change_snmp_community`, `remove_snmp_community`, `generate_ssh_host_key`, `delete_ssh_host_key`, `upload_ssh_host_key_scp`, `generate_https_certificate`, `delete_https_certificate`, `set_syslog_enabled`, `add_syslog_collector`, `remove_syslog_collector`, `upload_certificate`, `upload_certificate_scp` |
+| not available | `get_lldp`, `get_macs`, `get_sensors`, `get_users`, `get_services`, `get_ssh_host_key_status`, `get_https_certificate_status`, `get_syslog`, `get_event_log`, `get_snmp_access`, `get_ipv6_config`, `set_port_enabled`, `save_config`, `set_service`, `add_snmp_community`, `change_snmp_community`, `remove_snmp_community`, `generate_ssh_host_key`, `delete_ssh_host_key`, `upload_ssh_host_key_scp`, `generate_https_certificate`, `delete_https_certificate`, `set_syslog_enabled`, `add_syslog_collector`, `remove_syslog_collector`, `upload_certificate`, `upload_certificate_scp` |
 
 <!-- end gs305ep -->
 
@@ -536,7 +540,7 @@ its SNMP agent has the same tables as the M4300's is a guess, and so is every wr
 | Works over | Operations |
 |---|---|
 | SNMP\* | `get_ports`, `get_stats`, `get_vlans`, `get_pvids`, `get_lldp`, `get_macs`, `get_sensors`, `get_mgmt_ip`, `get_hostname`, `get_syslog`, `set_port_enabled`, `set_port_description`, `set_pvid`, `set_vlan_membership`, `create_vlan`, `delete_vlan`, `set_hostname`, `set_syslog_enabled`, `remove_syslog_collector` |
-| refused, not checked: SNMP | `get_event_log`, `get_snmp_access`, `set_port_speed`, `set_flow_control`, `set_mgmt_ip`, `add_snmp_community`, `change_snmp_community`, `remove_snmp_community` |
+| refused, not checked: SNMP | `get_event_log`, `get_snmp_access`, `get_ipv6_config`, `set_port_speed`, `set_flow_control`, `set_mgmt_ip`, `add_snmp_community`, `change_snmp_community`, `remove_snmp_community` |
 | not available | `get_poe`, `get_poe_budget`, `get_users`, `get_services`, `get_ssh_host_key_status`, `get_https_certificate_status`, `nsdp_device`, `set_poe`, `set_poe_config`, `cycle_poe`, `clear_poe_fault`, `save_config`, `set_service`, `generate_ssh_host_key`, `delete_ssh_host_key`, `upload_ssh_host_key_scp`, `generate_https_certificate`, `delete_https_certificate`, `add_syslog_collector`, `upload_certificate`, `upload_certificate_scp` |
 
 <!-- end m7300 -->
@@ -562,7 +566,7 @@ its SNMP agent has the same tables as the S3300's is a guess, and so is every wr
 | Works over | Operations |
 |---|---|
 | SNMP\* | `get_ports`, `get_stats`, `get_vlans`, `get_pvids`, `get_lldp`, `get_macs`, `get_sensors`, `get_mgmt_ip`, `get_hostname`, `get_syslog`, `set_port_enabled`, `set_port_description`, `set_pvid`, `set_vlan_membership`, `create_vlan`, `delete_vlan`, `set_hostname`, `set_syslog_enabled`, `remove_syslog_collector` |
-| refused, not checked: SNMP | `get_event_log`, `get_snmp_access`, `set_port_speed`, `set_flow_control`, `set_mgmt_ip`, `add_snmp_community`, `change_snmp_community`, `remove_snmp_community` |
+| refused, not checked: SNMP | `get_event_log`, `get_snmp_access`, `get_ipv6_config`, `set_port_speed`, `set_flow_control`, `set_mgmt_ip`, `add_snmp_community`, `change_snmp_community`, `remove_snmp_community` |
 | not available | `get_poe`, `get_poe_budget`, `get_users`, `get_services`, `get_ssh_host_key_status`, `get_https_certificate_status`, `nsdp_device`, `set_poe`, `set_poe_config`, `cycle_poe`, `clear_poe_fault`, `save_config`, `set_service`, `generate_ssh_host_key`, `delete_ssh_host_key`, `upload_ssh_host_key_scp`, `generate_https_certificate`, `delete_https_certificate`, `add_syslog_collector`, `upload_certificate`, `upload_certificate_scp` |
 
 <!-- end xs748t -->
@@ -597,9 +601,10 @@ its SNMP agent has the same tables as the S3300's is a guess, and so is every wr
 | SNMP, web UI | `get_ports`, `get_vlans`, `get_pvids`, `get_lldp`, `get_macs`, `get_poe`, `get_sensors`, `get_mgmt_ip`, `get_hostname`, `set_port_enabled`, `set_poe`, `cycle_poe`, `clear_poe_fault`, `set_port_description`, `set_pvid`, `set_vlan_membership`, `delete_vlan`, `set_hostname` |
 | SNMP | `get_stats` |
 | SNMP\* | `get_poe_budget` |
+| web UI | `get_ipv6_config`, `create_vlan`, `upload_certificate` |
 | web UI\* | `set_poe_config`, `set_port_speed` |
-| web UI | `create_vlan`, `upload_certificate` |
 | refused, not checked: web UI | `get_poe_budget` |
+| refused, not checked: SNMP | `get_ipv6_config` |
 | not available | `get_users`, `get_services`, `get_ssh_host_key_status`, `get_https_certificate_status`, `get_syslog`, `get_event_log`, `get_snmp_access`, `nsdp_device`, `set_flow_control`, `set_mgmt_ip`, `save_config`, `set_service`, `add_snmp_community`, `change_snmp_community`, `remove_snmp_community`, `generate_ssh_host_key`, `delete_ssh_host_key`, `upload_ssh_host_key_scp`, `generate_https_certificate`, `delete_https_certificate`, `set_syslog_enabled`, `add_syslog_collector`, `remove_syslog_collector`, `upload_certificate_scp` |
 
 <!-- end gs728tpp -->
@@ -641,7 +646,7 @@ its SNMP agent has the same tables as the S3300's is a guess, and so is every wr
 | NSDP, web UI | `get_ports`, `get_stats`, `get_vlans`, `get_pvids`, `get_mgmt_ip`, `get_hostname`, `set_pvid`, `set_vlan_membership`, `create_vlan`, `delete_vlan` |
 | NSDP | `nsdp_device`, `set_port_description`, `set_mgmt_ip`, `set_hostname` |
 | web UI\* | `set_port_speed`, `set_flow_control` |
-| not available | `get_lldp`, `get_macs`, `get_poe`, `get_poe_budget`, `get_sensors`, `get_users`, `get_services`, `get_ssh_host_key_status`, `get_https_certificate_status`, `get_syslog`, `get_event_log`, `get_snmp_access`, `set_port_enabled`, `set_poe`, `set_poe_config`, `cycle_poe`, `clear_poe_fault`, `save_config`, `set_service`, `add_snmp_community`, `change_snmp_community`, `remove_snmp_community`, `generate_ssh_host_key`, `delete_ssh_host_key`, `upload_ssh_host_key_scp`, `generate_https_certificate`, `delete_https_certificate`, `set_syslog_enabled`, `add_syslog_collector`, `remove_syslog_collector`, `upload_certificate`, `upload_certificate_scp` |
+| not available | `get_lldp`, `get_macs`, `get_poe`, `get_poe_budget`, `get_sensors`, `get_users`, `get_services`, `get_ssh_host_key_status`, `get_https_certificate_status`, `get_syslog`, `get_event_log`, `get_snmp_access`, `get_ipv6_config`, `set_port_enabled`, `set_poe`, `set_poe_config`, `cycle_poe`, `clear_poe_fault`, `save_config`, `set_service`, `add_snmp_community`, `change_snmp_community`, `remove_snmp_community`, `generate_ssh_host_key`, `delete_ssh_host_key`, `upload_ssh_host_key_scp`, `generate_https_certificate`, `delete_https_certificate`, `set_syslog_enabled`, `add_syslog_collector`, `remove_syslog_collector`, `upload_certificate`, `upload_certificate_scp` |
 
 <!-- end gs105pe -->
 

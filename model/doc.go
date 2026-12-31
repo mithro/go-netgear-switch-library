@@ -19,7 +19,7 @@
 //   - [PoEStatus]: Power over Ethernet state, power drawn and configuration
 //   - [PoEBudget]: Power over Ethernet power available and in use
 //   - [Sensor]: temperature, fan and power-supply readings
-//   - [MgmtIPConfig]: the switch's own address
+//   - [MgmtIPConfig] and [IPv6Config]: the switch's own addresses
 //   - [SwitchUser], [ServiceStatus], [SyslogConfig], [EventLog]: accounts,
 //     management services, remote logging, and the switch's own log
 //   - [NsdpDevice]: everything a Plus-class switch reports over NSDP

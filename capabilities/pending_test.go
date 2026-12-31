@@ -10,6 +10,7 @@ var pendingInPython = map[string]string{
 	"set_poe_config": "no pull request yet",
 	"set_service":    "none: Python deliberately has no service writes",
 
+	"get_ipv6_config":       "none yet: Python's issue #28 and its plan, #29",
 	"get_snmp_access":       "none yet: Python has nothing for SNMP access",
 	"add_snmp_community":    "none yet: Python has nothing for SNMP access",
 	"change_snmp_community": "none yet: Python has nothing for SNMP access",

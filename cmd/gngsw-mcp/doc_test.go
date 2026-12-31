@@ -50,7 +50,7 @@ func TestDocMatchesServer(t *testing.T) {
 		slices.Sort(names)
 		return names
 	}
-	const tool = `\b([a-z]+(?:_[a-z]+)+|identify|snapshot)[,\n]`
+	const tool = `\b([a-z]+(?:_[a-z][a-z0-9]*)+|identify|snapshot)[,\n]`
 	_, reads, _ = bytes.Cut(reads, []byte("Always available:"))
 	writes, _, _ = bytes.Cut(writes, []byte("Writes follow"))
 	if got, want := matches(tool, reads), sortedTools(noEnv); !slices.Equal(got, want) {

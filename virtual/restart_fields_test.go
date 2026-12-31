@@ -30,7 +30,7 @@ var fieldsAtARestart = map[reflect.Type]map[string][]string{
 			"NsdpMac", "SysDescr", "SysObjectID", "UploadedCert", "ScpCertDeploy",
 			// Settings that nothing here writes.
 			"NsdpPassword", "NsdpQosEngine", "NsdpPortMirroringDest", "NsdpPortMirroringSources", "NsdpIgmpSnoopingEnabled",
-			"NsdpIgmpSnoopingVlan", "NsdpBroadcastFiltering", "NsdpLoopDetection",
+			"NsdpIgmpSnoopingVlan", "NsdpBroadcastFiltering", "NsdpLoopDetection", "MgmtIPv6",
 			// How the fake behaves.
 			"HideCommunityNames", "ShownCommunities", "HideLAGMembers", "PortTableDelay", "NoPortTable", "NoPoETable", "OldPoETable", "NsdpAuthV2",
 			"HTTPMaxSessions", "Dot1dBaseMacASCII", "VLANPortListWidth", "ScpFiles", "VlanMembershipPage", "Reload", "Shell",

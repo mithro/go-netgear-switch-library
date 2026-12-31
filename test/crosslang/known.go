@@ -64,6 +64,7 @@ var goOnlyReads = map[string]string{
 	"get_ssh_host_key_status":      "none: Python does nothing with host keys",
 	"get_https_certificate_status": "none: Python only uploads certificates",
 	"get_snmp_access":              snmpAccess,
+	"get_ipv6_config":              "none yet: Python's issue #28 and its plan, #29",
 	"get_support":                  "none: Python keeps the reasons in its library",
 }
 
