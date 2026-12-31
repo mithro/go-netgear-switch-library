@@ -68,6 +68,7 @@ const (
 
 // Fault is what goes wrong with one request. The zero value is nothing.
 type Fault struct {
+	// Kind is what goes wrong.
 	Kind FaultKind
 	// Delay is how long the answer, or closing the connection, comes later. The switch has
 	// acted by then, and its other interfaces go on. The next request on the same

@@ -151,15 +151,15 @@
 // State.Fault is a function that is asked about every request, over any interface, and says
 // what goes wrong with it: the request or the answer is lost, the answer comes late or is
 // cut off, the connection is dropped before or after the switch has acted, or the switch
-// refuses. [State]'s Fault example does that to the second change. Nothing is random, and
-// without the function nothing changes.
+// refuses. The example of [State] named Fault loses the answer to the second change.
+// Nothing is random, and without the function nothing changes.
 //
 // What is known of real switches, and what is invented:
 //
-//   - When a real switch loses an answer or drops a connection is not known, only that some
-//     do: a gs110emx and a gsm7252ps drop web connections now and then. What the client sees
-//     is that of any network. A delay over SNMP or NSDP holds up the requests after
-//     it, as if the switch served one at a time, which is assumed.
+//   - Losing, delaying and cutting off answers, and dropping connections, are invented:
+//     they are what a network can do to any switch. When a real switch does so itself is
+//     not known. A delay over SNMP or NSDP holds up the requests after it, as if the switch
+//     served one at a time, which is assumed.
 //   - Refuse answers in a form that real switches use: an SNMP error status, a web page with
 //     an HTTP status, result 0x0300 (error 3, read-only) of NSDP as measured on a gs110emx,
 //     and "% Invalid input detected at '^' marker." of the command line. That a real switch
