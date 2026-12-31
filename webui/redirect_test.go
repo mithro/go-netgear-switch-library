@@ -112,15 +112,15 @@ func TestLoginRedirects(t *testing.T) {
 			{302, "/next", false, 1, true},
 			{303, "/next", false, 1, true},
 			{302, self + ":80/next", false, 1, true},
-			{302, "https://switch.invalid/next", false, 1, true},
-			{302, "https://switch.invalid/down", false, 1, false}, // which goes back to http
+			{302, "https://switch.invalid/next", false, 0, false}, // HTTPS has to be asked for
+			{302, "/up", false, 1, false},                         // which goes to https
 			{307, "/next", false, 0, false},
 			{308, "/next", false, 0, false},
 			{302, far + "/next", false, 0, false},
 			{302, self + ":81/next", false, 0, false},
 			{302, "/far", false, 1, false}, // which goes to another host
 			{302, "/loop", false, 9, false},
-			{302, "https://switch.invalid/port", false, 1, false}, // which goes to another port
+			{302, "/port", false, 1, false}, // which goes to another port
 			{307, "/next?Gambit=SECRET", false, 0, false},
 			{302, far + "/next", true, 0, true},
 			{307, "/next", true, 0, true},
@@ -157,9 +157,9 @@ func TestLoginRedirects(t *testing.T) {
 				case "/far":
 					redirect(302, far+"/next")
 				case "/port":
-					redirect(302, "https://switch.invalid:444/next")
-				case "/down":
-					redirect(302, self+"/next")
+					redirect(302, self+":444/next")
+				case "/up":
+					redirect(302, "https://switch.invalid/next")
 				}
 				return resp, nil
 			})))
@@ -172,6 +172,9 @@ func TestLoginRedirects(t *testing.T) {
 			}
 			if !c.ok && c.to != "/loop" && !strings.Contains(err.Error(), "not followed") {
 				t.Errorf("%s: %v does not name the redirect", name, err)
+			}
+			if says := err != nil && strings.Contains(err.Error(), "HTTPS, that has to be asked for"); says != (strings.HasPrefix(c.to, "https:") || c.to == "/up") {
+				t.Errorf("%s: %v, and says how to ask for HTTPS: %v", name, err, says)
 			}
 			if err != nil && strings.Contains(err.Error(), "SECRET") {
 				t.Errorf("%s: the error shows the query: %v", name, err)
@@ -230,7 +233,7 @@ func TestReadIsRedirectedOnTheSwitchOnly(t *testing.T) {
 		ok bool
 	}{
 		{"/next", true},
-		{"https://switch.invalid/next", true},
+		{"https://switch.invalid/next", false}, // HTTPS has to be asked for
 		{"http://other.invalid/next", false},
 		{"http://switch.invalid:81/next", false},
 		{"/loop", false},

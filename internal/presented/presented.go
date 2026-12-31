@@ -5,7 +5,8 @@
 // It accepts any certificate and any key, and speaks versions of TLS and SSH
 // algorithms that are no longer secure, because showing what is there is its
 // purpose. All of these settings are made here, for one connection at a time, which
-// is closed before a function returns. Nothing hands them or the connection out.
+// is closed before a function returns. Nothing hands them or the connection out, except
+// [AllowOldTLS], for a web UI that has only old TLS.
 package presented
 
 import (
@@ -74,7 +75,7 @@ func Certificate(ctx context.Context, address string, expected *pin.List) (model
 		CipherSuites:       allCipherSuites(),
 		// Without the large post-quantum key the first message fits in one packet.
 		// Some old servers cannot read one that comes in two.
-		CurvePreferences: []tls.CurveID{tls.X25519, tls.CurveP256, tls.CurveP384, tls.CurveP521},
+		CurvePreferences: smallCurves(),
 		// Called before the server has proved that it has the key, so that the
 		// certificate is known even if that then fails.
 		VerifyConnection: func(state tls.ConnectionState) error {
@@ -99,6 +100,22 @@ func Certificate(ctx context.Context, address string, expected *pin.List) (model
 		out.Warnings = append(out.Warnings, notExpected("certificate", expected))
 	}
 	return out, nil
+}
+
+func smallCurves() []tls.CurveID {
+	return []tls.CurveID{tls.X25519, tls.CurveP256, tls.CurveP384, tls.CurveP521}
+}
+
+// AllowOldTLS lets config use TLS 1.0 and the ciphers of its time, but not RC4. It is for
+// the login to a switch that has nothing newer, so config must be for that switch alone.
+//
+// All is named here, since what Go allows by default depends on its version and on GODEBUG.
+func AllowOldTLS(config *tls.Config) {
+	config.MinVersion = tls.VersionTLS10
+	config.CurvePreferences = smallCurves()
+	config.CipherSuites = slices.DeleteFunc(allCipherSuites(), func(id uint16) bool {
+		return strings.Contains(tls.CipherSuiteName(id), "RC4")
+	})
 }
 
 // allCipherSuites are the insecure ones too.
