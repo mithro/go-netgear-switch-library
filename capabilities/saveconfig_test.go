@@ -1,13 +1,14 @@
 package capabilities
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/mithro/go-netgear-switch-library/model"
 )
 
-func TestSaveConfigIsSupportedOverSNMPOnTwoModelsOnly(t *testing.T) {
+func TestWhatCanSaveTheConfiguration(t *testing.T) {
 	op, err := OperationByName("save_config")
 	if err != nil {
 		t.Fatal(err)
@@ -16,23 +17,21 @@ func TestSaveConfigIsSupportedOverSNMPOnTwoModelsOnly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	supported := map[string]bool{}
+	var supported []string
 	for _, c := range caps {
 		if c.Supported() {
-			supported[c.ModelKey+"/"+string(c.Backend)] = true
+			supported = append(supported, c.ModelKey+"/"+string(c.Backend))
+			if byLog := strings.Contains(c.Caveat, "the switch's log shows it"); byLog != (c.Backend != model.BackendSNMP) {
+				t.Errorf("%s/%s: %q", c.ModelKey, c.Backend, c.Caveat)
+			}
 		} else if c.Reason == "" {
 			t.Errorf("%s/%s refuses without a reason", c.ModelKey, c.Backend)
 		}
 	}
-	if len(supported) != 2 || !supported["gsm7252ps/snmp"] || !supported["gsm7228ps/snmp"] {
-		t.Errorf("supported on %v, want gsm7252ps/snmp and gsm7228ps/snmp", supported)
-	}
-
-	c, err := ForKey("gsm7252ps", model.BackendSSH, "save_config")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if c.Supported() || !strings.Contains(c.Reason, "only over snmp") {
-		t.Errorf("gsm7252ps over ssh: %s %q", c.Support, c.Reason)
+	slices.Sort(supported)
+	want := []string{"gsm7228ps/snmp", "gsm7228ps/telnet", "gsm7252ps/snmp", "gsm7252ps/ssh", "gsm7252ps/telnet",
+		"m4300-16x/ssh", "m4300-16x/telnet", "m4300-24x/ssh", "m4300-24x/telnet"}
+	if !slices.Equal(supported, want) {
+		t.Errorf("supported on %v, want %v", supported, want)
 	}
 }

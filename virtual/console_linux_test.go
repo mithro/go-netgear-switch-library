@@ -149,3 +149,31 @@ func TestNamesThatAreNotASCIIOverAConsole(t *testing.T) {
 		return shellOver(t, tr, err)
 	})
 }
+
+func TestSaveConfigOverAConsole(t *testing.T) {
+	for _, st := range []*State{SeedM4300_24X(), SeedM4300_16X(), SeedGSM7252PS(), SeedGSM7228PS()} {
+		t.Run(st.ModelKey, func(t *testing.T) {
+			t.Parallel()
+			m, err := model.GetModel(st.ModelKey)
+			if err != nil {
+				t.Fatal(err)
+			}
+			st.Hostname = "changed"
+			path, line := startConsole(t, NewConsoleFace(st, fastpath.CLISpecs[m.Key], "admin", "s3cret"))
+			tr, err := fastpath.NewSerialTransport(fastpath.SerialConfig{Device: path, Username: "admin", Password: "s3cret", Timeout: 5 * time.Second})
+			w, err := fastpath.NewWriter(shellOver(t, tr, err), m)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := w.SaveConfig(t.Context(), false)
+			if err != nil || got.Said != "Configuration Saved!" || got.Confirmed != st.SaveConfig.Logs {
+				t.Errorf("%+v, %v", got, err)
+			}
+			st.LockState()
+			defer st.UnlockState()
+			if n := strings.Count(line.keys(), "write memory"); n != 1 || st.Unsaved() {
+				t.Errorf("sent %d times, unsaved %v", n, st.Unsaved())
+			}
+		})
+	}
+}

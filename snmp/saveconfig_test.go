@@ -193,6 +193,9 @@ func TestSaveConfigOutcomes(t *testing.T) {
 				ModelKey: "gsm7252ps", StatusBefore: tt.answers[0].(model.SaveConfigStatus),
 				StatusesAfter: tt.after, Confirmed: tt.confirmed,
 			}
+			if !tt.confirmed {
+				want.Unconfirmed = "the status read complete before the request and at every poll after it, as on an idle switch"
+			}
 			if !reflect.DeepEqual(got, want) {
 				t.Errorf("got %+v, want %+v", got, want)
 			}

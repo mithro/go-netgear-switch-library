@@ -21,7 +21,7 @@ import (
 // ask for its cases (writeOps, cliWrite, and the calls in libraries.go and
 // worker.py).
 var pendingWrites = map[string]string{
-	"save_config":    "#35",
+	"save_config":    "#35, over SNMP only",
 	"set_poe_config": "no pull request yet",
 	"set_service":    "none: Python deliberately has no service writes",
 

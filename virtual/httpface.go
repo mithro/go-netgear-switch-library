@@ -460,7 +460,7 @@ func (f *HTTPFace) handlePost(w http.ResponseWriter, r *http.Request) {
 	if path == loginPostPath {
 		ok := f.loginResponse(form) == "OK"
 		if ok && f.spec.LoginSavesConfig {
-			f.state.saveNow()
+			f.state.saveAndLog()
 		}
 		if f.spec.SessionTokenField != "" {
 			f.send(w, f.tokenLogin(ok), http.StatusOK, false)

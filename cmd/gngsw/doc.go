@@ -119,8 +119,8 @@
 //	poe PORT on|off|cycle|clear-fault     control PoE
 //	port PORT up|down                     enable or disable a port
 //	pvid PORT VLAN                        set a port's default VLAN
-//	save-config                           save the running configuration over
-//	                                      SNMP; GSM7252PS and S3300 only
+//	save-config                           save the running configuration; the
+//	                                      M4300s need SSH or telnet for it
 //	set-poe-config PORT                   change a port's PoE settings;
 //	                                      --priority, --power-mode, --limit-type,
 //	                                      --limit-mw, --detection
@@ -173,7 +173,9 @@
 // upload-certificate-scp only with --cert, and afterwards compare it with what the
 // switch presents. If the switch took it but presents another one, or could not be
 // asked, the command says so and fails. After upload-certificate that is expected while
-// HTTPS is off, as the manuals want it: turn HTTPS on and run https-certificate.
+// HTTPS is off, as the manuals want it: turn HTTPS on and run https-certificate. If
+// upload-certificate-scp copied the certificate and only the save is open, the error says
+// so, and whether the new one is in use: do not upload it again.
 //
 // Protected ports come from the inventory, so with --host there are none.
 //
@@ -204,8 +206,9 @@
 // Changes are lost when the switch restarts unless they are saved. On the S3300 the next
 // login to the web UI saves them, whoever logs in; that of the command that made a change
 // comes before it, so it should not (inferred, not measured). save-config
-// saves them on two models, and upload-certificate-scp as part of its work. Both
-// save everything that is running, including unsaved changes made by others.
+// saves them, on the M4300s only with --backend ssh or telnet, and upload-certificate-scp as
+// part of its work. Both save everything that is running, including unsaved changes made
+// by others.
 // save-config prints whether the switch was seen to save. Nobody has yet restarted
 // a switch to check the saved configuration.
 //
