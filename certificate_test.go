@@ -232,55 +232,58 @@ func TestUploadCertificateOutcomeNotKnown(t *testing.T) {
 		return err
 	}
 	for _, key := range []string{"gsm7228ps", "gs728tpp"} {
-		for _, tt := range []struct {
-			name, says string
-			https      bool
-			on         tampered
-		}{
-			{"taken, reply lost", "it IS IN USE", true, func(r *http.Request) (*http.Response, error) {
-				return nil, errors.Join(pass(r), io.ErrUnexpectedEOF)
-			}},
-			{"taken, unknown page", "it IS IN USE", true, func(r *http.Request) (*http.Response, error) {
-				return reply(r, "<html>Welcome</html>"), pass(r)
-			}},
-			{"not taken, reply lost", "The new certificate is not in use", true, func(*http.Request) (*http.Response, error) { return nil, io.ErrUnexpectedEOF }},
-			{"HTTPS off", "Nor does looking help", false, func(r *http.Request) (*http.Response, error) { return reply(r, "<html>Welcome</html>"), pass(r) }},
-		} {
-			vsw, sw := startFake(t, key)
-			setHTTPS(vsw, tt.https)
+		t.Run(key, func(t *testing.T) {
+			t.Parallel()
+			for _, tt := range []struct {
+				name, says string
+				https      bool
+				on         tampered
+			}{
+				{"taken, reply lost", "it IS IN USE", true, func(r *http.Request) (*http.Response, error) {
+					return nil, errors.Join(pass(r), io.ErrUnexpectedEOF)
+				}},
+				{"taken, unknown page", "it IS IN USE", true, func(r *http.Request) (*http.Response, error) {
+					return reply(r, "<html>Welcome</html>"), pass(r)
+				}},
+				{"not taken, reply lost", "The new certificate is not in use", true, func(*http.Request) (*http.Response, error) { return nil, io.ErrUnexpectedEOF }},
+				{"HTTPS off", "Nor does looking help", false, func(r *http.Request) (*http.Response, error) { return reply(r, "<html>Welcome</html>"), pass(r) }},
+			} {
+				vsw, sw := startFake(t, key)
+				setHTTPS(vsw, tt.https)
+				spec, err := webui.HTTPSpec(sw.model)
+				if err != nil {
+					t.Fatal(err)
+				}
+				sw.httpClient = webui.NewHTTPClient(sw.host, "password", spec, webui.WithTransport(tt.on))
+				certPEM, keyPEM := uploadPair(t)
+				err = sw.UploadCertificate(t.Context(), certPEM, keyPEM, true)
+				if !errors.Is(err, webui.ErrUploadNotKnown) || !errors.Is(err, ErrHTTP) || !strings.Contains(err.Error(), tt.says) || errors.Is(err, ErrCertificateNotInUse) {
+					t.Errorf("%s, %s: %v", key, tt.name, err)
+				}
+			}
+
+			// A refusal, and a login that failed, are no reason to look.
+			_, sw := startFake(t, key)
+			sw.readCertificate = func(context.Context) (model.PresentedCertificate, error) {
+				t.Errorf("%s: looked", key)
+				return model.PresentedCertificate{}, model.ErrCouldNotRead
+			}
 			spec, err := webui.HTTPSpec(sw.model)
 			if err != nil {
 				t.Fatal(err)
 			}
-			sw.httpClient = webui.NewHTTPClient(sw.host, "password", spec, webui.WithTransport(tt.on))
 			certPEM, keyPEM := uploadPair(t)
-			err = sw.UploadCertificate(t.Context(), certPEM, keyPEM, true)
-			if !errors.Is(err, webui.ErrUploadNotKnown) || !errors.Is(err, ErrHTTP) || !strings.Contains(err.Error(), tt.says) || errors.Is(err, ErrCertificateNotInUse) {
-				t.Errorf("%s, %s: %v", key, tt.name, err)
+			sw.httpClient = webui.NewHTTPClient(sw.host, "wrong", spec)
+			if err := sw.UploadCertificate(t.Context(), certPEM, keyPEM, true); !errors.Is(err, ErrHTTP) || errors.Is(err, webui.ErrUploadNotKnown) {
+				t.Errorf("%s with a wrong password: %v", key, err)
 			}
-		}
-
-		// A refusal, and a login that failed, are no reason to look.
-		_, sw := startFake(t, key)
-		sw.readCertificate = func(context.Context) (model.PresentedCertificate, error) {
-			t.Errorf("%s: looked", key)
-			return model.PresentedCertificate{}, model.ErrCouldNotRead
-		}
-		spec, err := webui.HTTPSpec(sw.model)
-		if err != nil {
-			t.Fatal(err)
-		}
-		certPEM, keyPEM := uploadPair(t)
-		sw.httpClient = webui.NewHTTPClient(sw.host, "wrong", spec)
-		if err := sw.UploadCertificate(t.Context(), certPEM, keyPEM, true); !errors.Is(err, ErrHTTP) || errors.Is(err, webui.ErrUploadNotKnown) {
-			t.Errorf("%s with a wrong password: %v", key, err)
-		}
-		sw.httpClient = webui.NewHTTPClient(sw.host, "password", spec, webui.WithTransport(tampered(func(r *http.Request) (*http.Response, error) {
-			return reply(r, `<?xml version="1.0" ?><ResponseData><statusCode>7</statusCode><statusString>Error: bad file</statusString></ResponseData>`), nil
-		})))
-		if err := sw.UploadCertificate(t.Context(), certPEM, keyPEM, true); !errors.Is(err, ErrHTTP) || errors.Is(err, webui.ErrUploadNotKnown) {
-			t.Errorf("%s refused: %v", key, err)
-		}
+			sw.httpClient = webui.NewHTTPClient(sw.host, "password", spec, webui.WithTransport(tampered(func(r *http.Request) (*http.Response, error) {
+				return reply(r, `<?xml version="1.0" ?><ResponseData><statusCode>7</statusCode><statusString>Error: bad file</statusString></ResponseData>`), nil
+			})))
+			if err := sw.UploadCertificate(t.Context(), certPEM, keyPEM, true); !errors.Is(err, ErrHTTP) || errors.Is(err, webui.ErrUploadNotKnown) {
+				t.Errorf("%s refused: %v", key, err)
+			}
+		})
 	}
 }
 
@@ -467,60 +470,63 @@ func TestUploadCertificateLooksAtWhatTheSwitchPresents(t *testing.T) {
 
 func TestUploadCertificateSCPLooksAtWhatTheSwitchPresents(t *testing.T) {
 	shortWait(t)
-	ctx := t.Context()
 	for _, key := range []string{"gsm7252ps", "m4300-24x", "m4300-16x"} {
-		vsw, sw := startFake(t, key)
-		certPEM, keyPEM := uploadPair(t)
-		_, otherKey := uploadPair(t)
-		old, _ := newPair(t, 2048, func(c *x509.Certificate) { c.NotAfter = time.Now().Add(-time.Minute) })
-		from := stagedCertificate(false)
-		put := func(file string) {
-			vsw.State.LockState()
-			defer vsw.State.UnlockState()
-			vsw.State.ScpFiles = map[string]string{"scp://user@host/staging/" + strings.ReplaceAll(vsw.Host, ".", "-") + "-server.pem": file}
-		}
-		touched := func() bool {
-			vsw.State.LockState()
-			defer vsw.State.UnlockState()
-			return vsw.State.ScpCertDeploy != nil
-		}
-		put(certPEM + keyPEM)
+		t.Run(key, func(t *testing.T) {
+			t.Parallel()
+			ctx := t.Context()
+			vsw, sw := startFake(t, key)
+			certPEM, keyPEM := uploadPair(t)
+			_, otherKey := uploadPair(t)
+			old, _ := newPair(t, 2048, func(c *x509.Certificate) { c.NotAfter = time.Now().Add(-time.Minute) })
+			from := stagedCertificate(false)
+			put := func(file string) {
+				vsw.State.LockState()
+				defer vsw.State.UnlockState()
+				vsw.State.ScpFiles = map[string]string{"scp://user@host/staging/" + strings.ReplaceAll(vsw.Host, ".", "-") + "-server.pem": file}
+			}
+			touched := func() bool {
+				vsw.State.LockState()
+				defer vsw.State.UnlockState()
+				return vsw.State.ScpCertDeploy != nil
+			}
+			put(certPEM + keyPEM)
 
-		from.CertPEM = certPEM
-		if err := sw.UploadCertificateSCP(ctx, from, false); !errors.Is(err, ErrProtectedPort) || !strings.Contains(err.Error(), "saves the whole") || touched() {
-			t.Errorf("%s without force: %v", key, err)
-		}
-		from.CertPEM = old
-		if err := sw.UploadCertificateSCP(ctx, from, true); !errors.Is(err, ErrConfig) || touched() {
-			t.Errorf("%s with an old certificate: %v", key, err)
-		}
+			from.CertPEM = certPEM
+			if err := sw.UploadCertificateSCP(ctx, from, false); !errors.Is(err, ErrProtectedPort) || !strings.Contains(err.Error(), "saves the whole") || touched() {
+				t.Errorf("%s without force: %v", key, err)
+			}
+			from.CertPEM = old
+			if err := sw.UploadCertificateSCP(ctx, from, true); !errors.Is(err, ErrConfig) || touched() {
+				t.Errorf("%s with an old certificate: %v", key, err)
+			}
 
-		// A file whose key does not fit is copied, and not used.
-		from.CertPEM = certPEM
-		put(certPEM + otherKey)
-		if err := sw.UploadCertificateSCP(ctx, from, true); !errors.Is(err, ErrCertificateNotInUse) || !strings.Contains(err.Error(), "copied and the configuration saved") {
-			t.Errorf("%s with a bad file: %v, want ErrCertificateNotInUse", key, err)
-		}
-		from.CertPEM = ""
-		if err := sw.UploadCertificateSCP(ctx, from, true); !errors.Is(err, ErrCertificateNotInUse) || !strings.Contains(err.Error(), "had before") {
-			t.Errorf("%s with a bad file and no copy: %v, want ErrCertificateNotInUse", key, err)
-		}
+			// A file whose key does not fit is copied, and not used.
+			from.CertPEM = certPEM
+			put(certPEM + otherKey)
+			if err := sw.UploadCertificateSCP(ctx, from, true); !errors.Is(err, ErrCertificateNotInUse) || !strings.Contains(err.Error(), "copied and the configuration saved") {
+				t.Errorf("%s with a bad file: %v, want ErrCertificateNotInUse", key, err)
+			}
+			from.CertPEM = ""
+			if err := sw.UploadCertificateSCP(ctx, from, true); !errors.Is(err, ErrCertificateNotInUse) || !strings.Contains(err.Error(), "had before") {
+				t.Errorf("%s with a bad file and no copy: %v, want ErrCertificateNotInUse", key, err)
+			}
 
-		put(certPEM + keyPEM)
-		if err := sw.UploadCertificateSCP(ctx, from, true); err != nil {
-			t.Errorf("%s without a copy: %v", key, err)
-		}
-		from.CertPEM = certPEM
-		if err := sw.UploadCertificateSCP(ctx, from, true); err != nil {
-			t.Errorf("%s again, with a copy: %v", key, err)
-		}
+			put(certPEM + keyPEM)
+			if err := sw.UploadCertificateSCP(ctx, from, true); err != nil {
+				t.Errorf("%s without a copy: %v", key, err)
+			}
+			from.CertPEM = certPEM
+			if err := sw.UploadCertificateSCP(ctx, from, true); err != nil {
+				t.Errorf("%s again, with a copy: %v", key, err)
+			}
 
-		// Without a copy, and with nothing to compare with, nobody knows.
-		setHTTPS(vsw, false)
-		from.CertPEM = ""
-		if err := sw.UploadCertificateSCP(ctx, from, true); !errors.Is(err, ErrCouldNotRead) || !strings.Contains(err.Error(), "NOT KNOWN") {
-			t.Errorf("%s, HTTPS off before: %v, want ErrCouldNotRead", key, err)
-		}
+			// Without a copy, and with nothing to compare with, nobody knows.
+			setHTTPS(vsw, false)
+			from.CertPEM = ""
+			if err := sw.UploadCertificateSCP(ctx, from, true); !errors.Is(err, ErrCouldNotRead) || !strings.Contains(err.Error(), "NOT KNOWN") {
+				t.Errorf("%s, HTTPS off before: %v, want ErrCouldNotRead", key, err)
+			}
+		})
 	}
 }
 

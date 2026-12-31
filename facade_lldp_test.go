@@ -73,10 +73,7 @@ func TestLLDPOfEveryBackend(t *testing.T) {
 func eachLLDPBackend(t *testing.T, neighbours []virtual.LldpSim, check func(*testing.T, *model.SwitchModel, model.Backend, []netgearswitch.LLDPNeighbor)) {
 	t.Helper()
 	for _, m := range model.Models() {
-		vsw, err := virtual.NewVirtualSwitch(m.Key)
-		if err != nil {
-			t.Fatal(err)
-		}
+		vsw := startfake.New(t, m.Key)
 		if len(vsw.State.Ports) == 0 { // the M7300 and the XS748T were never captured
 			vsw.State.Ports = map[int]*virtual.PortSim{osPort: {Name: "1/0/1", IfType: 6}}
 		}

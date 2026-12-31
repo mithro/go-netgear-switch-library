@@ -147,8 +147,12 @@ func (s *Switch) SetPortEnabled(ctx context.Context, port int, enabled bool, o W
 }
 
 // SetPortDescription sets the text label of a port; "" clears it. A protected
-// port needs Force. SNMP, NSDP and the command line serve it, and so does the
-// web UI of the GS728TPP.
+// port needs Force. SNMP, NSDP and the command line serve it, and so do the web UIs of
+// the GS728TPP, S3300, GS110EMX and GS305EP. The last three take printable ASCII without
+// & < > " ' \ and %, and up to 64, 20 and 16 characters. Their request carries the port's
+// other settings too, so a GS110EMX port with a fixed speed is refused, and a GS305EP port
+// whose PoE priority is not low. That was never tried on a real switch: see
+// webui.Writer.SetPortDescription.
 func (s *Switch) SetPortDescription(ctx context.Context, port int, description string, o Write) error {
 	return s.writeVia(ctx, o.Backend, func(w BackendWriter) error {
 		return w.SetPortDescription(ctx, port, description, o.Force)
@@ -184,12 +188,20 @@ func (s *Switch) SetFlowControl(ctx context.Context, port int, enabled bool, o W
 }
 
 // SetPVID sets the default VLAN of a port. A protected port needs Force. Every
-// backend serves it, except the web UI of the M4300s, GSM7252PS and S3300. Over
-// SSH and telnet on the M4300s and S3300 it also changes the port's switchport
-// mode, and a trunk port needs Force; see [Switch.SetVlanMembership]. What a PVID
+// backend serves it, except the web UI of the M4300s and S3300: that of the S3300 and
+// M4300-24X was never tried on a real switch, and is refused before the login. The web
+// UI of the GSM7252PS refuses a port in a link aggregation group, also with Force. The
+// port need not be in the VLAN there: untagged traffic then goes to the new VLAN at once.
+//
+// Over SSH and telnet on the M4300s and S3300 it also changes the port's switchport
+// mode, and a trunk port needs Force; see [Switch.SetVlanMembership]. Otherwise nothing
+// checks whether the port is a trunk, so list uplinks with [WithProtectedPorts]. What a PVID
 // set over SNMP does to a trunk port of an M4300 is not known. On the web UI of the
 // GS305EP the port must be in the VLAN already.
 func (s *Switch) SetPVID(ctx context.Context, port, vlan int, o Write) error {
+	if err := s.refuseUnverifiedWrite(o.Backend, webui.PVIDWriteUnverified); err != nil {
+		return err
+	}
 	return s.writeVia(ctx, o.Backend, func(w BackendWriter) error {
 		return w.SetPVID(ctx, port, vlan, o.Force)
 	})
@@ -288,6 +300,12 @@ type vlanReader interface {
 // refuseUnverifiedVLANWrite refuses op, "create_vlan" or "delete_vlan", over a web UI
 // on which it was never run; see [webui.VLANWriteUnverified].
 func (s *Switch) refuseUnverifiedVLANWrite(op string, backend *model.Backend) error {
+	return s.refuseUnverifiedWrite(backend, func(spec *webui.HTTPModelSpec) string { return webui.VLANWriteUnverified(spec, op) })
+}
+
+// refuseUnverifiedWrite refuses a write over the web UI, before the login, if unverified
+// has a reason to.
+func (s *Switch) refuseUnverifiedWrite(backend *model.Backend, unverified func(*webui.HTTPModelSpec) string) error {
 	if backend == nil {
 		backend = s.backend
 	}
@@ -299,7 +317,7 @@ func (s *Switch) refuseUnverifiedVLANWrite(op string, backend *model.Backend) er
 	if err != nil {
 		return err
 	}
-	if reason := webui.VLANWriteUnverified(spec, op); reason != "" {
+	if reason := unverified(spec); reason != "" {
 		return s.cannotServe(chosen, backend, fmt.Errorf("%s: %w", reason, model.ErrUnsupportedCapability))
 	}
 	return nil

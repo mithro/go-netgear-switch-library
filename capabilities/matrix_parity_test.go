@@ -55,11 +55,18 @@ var deliberateDifferences = map[matrixKey]Support{
 
 	// Python's writer (http_write.py:972) scrapes a CSRF hash that
 	// *_portPvidConfiguration.html in webui/testdata/http does not carry, so it
-	// always fails: "HTTP writes" there, and webui.PVIDWriteRefusal.
-	{"gsm7228ps", "http", "set_pvid"}: SupportUnsupported,
-	{"gsm7252ps", "http", "set_pvid"}: SupportUnsupported,
+	// always fails: "HTTP writes" there. Its #48, not merged, has the verdicts of Go.
+	{"gsm7228ps", "http", "set_pvid"}: SupportUnverified,
 	{"m4300-16x", "http", "set_pvid"}: SupportUnsupported,
-	{"m4300-24x", "http", "set_pvid"}: SupportUnsupported,
+	{"m4300-24x", "http", "set_pvid"}: SupportUnverified,
+}
+
+// onlyGoReads are the reads that Go has and Python does not, from pages that Python has
+// captured too: "HTTP reads" there.
+var onlyGoReads = map[matrixKey]bool{
+	{"gsm7228ps", "http", "get_hostname"}: true,
+	{"gsm7252ps", "http", "get_hostname"}: true,
+	{"m4300-24x", "http", "get_hostname"}: true,
 }
 
 // pendingVerdicts are the operations that Python's table has as unsupported, until a
@@ -77,32 +84,35 @@ var pendingVerdicts = map[matrixKey]Support{
 	{"xs748t", "snmp", "set_flow_control"}: SupportUnverified,
 }
 
-// onlyInGo are what Go has and Python does not: "Speed and flow control of a port" and
-// "PoE configuration and power budget" there. They have a caveat too.
+// onlyInGo are what Go has and Python does not: "Speed, flow control and description
+// of a port" and "PoE configuration and power budget" there. They have a caveat too.
 var onlyInGo = map[matrixKey]bool{
-	{"gs105pe", "http", "set_flow_control"}:   true,
-	{"gs105pe", "http", "set_port_speed"}:     true,
-	{"gs110emx", "http", "set_flow_control"}:  true,
-	{"gs110emx", "http", "set_port_speed"}:    true,
-	{"gs305ep", "http", "set_flow_control"}:   true,
-	{"gs305ep", "http", "set_port_speed"}:     true,
-	{"gsm7228ps", "http", "set_flow_control"}: true,
-	{"gsm7228ps", "http", "set_port_speed"}:   true,
-	{"gsm7252ps", "http", "set_port_speed"}:   true,
-	{"gsm7228ps", "snmp", "set_flow_control"}: true,
-	{"gsm7228ps", "snmp", "set_port_speed"}:   true,
-	{"gsm7252ps", "snmp", "set_flow_control"}: true,
-	{"gsm7252ps", "snmp", "set_port_speed"}:   true,
-	{"m4300-16x", "snmp", "set_flow_control"}: true,
-	{"m4300-16x", "snmp", "set_port_speed"}:   true,
-	{"m4300-24x", "snmp", "set_flow_control"}: true,
-	{"m4300-24x", "snmp", "set_port_speed"}:   true,
-	{"m4300-16x", "http", "set_flow_control"}: true,
-	{"m4300-16x", "http", "set_port_speed"}:   true,
-	{"m4300-16x", "ssh", "get_poe_budget"}:    true,
-	{"m4300-16x", "telnet", "get_poe_budget"}: true,
-	{"m4300-24x", "http", "set_flow_control"}: true,
-	{"m4300-24x", "http", "set_port_speed"}:   true,
+	{"gs105pe", "http", "set_flow_control"}:       true,
+	{"gs105pe", "http", "set_port_speed"}:         true,
+	{"gs110emx", "http", "set_flow_control"}:      true,
+	{"gs110emx", "http", "set_port_speed"}:        true,
+	{"gs305ep", "http", "set_flow_control"}:       true,
+	{"gs305ep", "http", "set_port_speed"}:         true,
+	{"gsm7228ps", "http", "set_flow_control"}:     true,
+	{"gsm7228ps", "http", "set_port_speed"}:       true,
+	{"gsm7252ps", "http", "set_port_speed"}:       true,
+	{"gsm7228ps", "snmp", "set_flow_control"}:     true,
+	{"gsm7228ps", "snmp", "set_port_speed"}:       true,
+	{"gsm7252ps", "snmp", "set_flow_control"}:     true,
+	{"gsm7252ps", "snmp", "set_port_speed"}:       true,
+	{"m4300-16x", "snmp", "set_flow_control"}:     true,
+	{"m4300-16x", "snmp", "set_port_speed"}:       true,
+	{"m4300-24x", "snmp", "set_flow_control"}:     true,
+	{"m4300-24x", "snmp", "set_port_speed"}:       true,
+	{"m4300-16x", "http", "set_flow_control"}:     true,
+	{"m4300-16x", "http", "set_port_speed"}:       true,
+	{"m4300-16x", "ssh", "get_poe_budget"}:        true,
+	{"m4300-16x", "telnet", "get_poe_budget"}:     true,
+	{"m4300-24x", "http", "set_flow_control"}:     true,
+	{"m4300-24x", "http", "set_port_speed"}:       true,
+	{"gs110emx", "http", "set_port_description"}:  true,
+	{"gs305ep", "http", "set_port_description"}:   true,
+	{"gsm7228ps", "http", "set_port_description"}: true,
 }
 
 // caveatsOnlyInGo are where Go says more of what an answer rests on. Python has
@@ -179,6 +189,12 @@ func TestGoMatrixMatchesPinnedPythonMatrix(t *testing.T) {
 			}
 			want.Support, want.ReasonNonEmpty = string(goSupport), true
 		}
+		if onlyGoReads[k] {
+			if want.Support == string(SupportSupported) {
+				t.Errorf("%v: Python supports it too, so remove it from onlyGoReads", k)
+			}
+			want.Support, want.ReasonNonEmpty = string(SupportSupported), false
+		}
 		if goSupport, ok := pendingVerdicts[k]; ok {
 			if want.Support != string(SupportUnsupported) {
 				t.Errorf("%v: Python no longer says unsupported, so remove it from pendingVerdicts", k)
@@ -213,6 +229,11 @@ func TestGoMatrixMatchesPinnedPythonMatrix(t *testing.T) {
 	for k := range deliberateDifferences {
 		if !seen[k] {
 			t.Errorf("deliberateDifferences has %v, which matches no row", k)
+		}
+	}
+	for k := range onlyGoReads {
+		if !seen[k] {
+			t.Errorf("onlyGoReads has %v, which matches no row", k)
 		}
 	}
 	for k := range pendingVerdicts {

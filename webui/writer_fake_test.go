@@ -30,6 +30,7 @@ func newState(t *testing.T, key string) *virtual.State {
 		"gs305ep":   virtual.SeedGS305EP,
 		"gs728tpp":  virtual.SeedGS728TPP,
 		"gsm7252ps": virtual.SeedGSM7252PS,
+		"gsm7228ps": virtual.SeedGSM7228PS,
 		"m4300-24x": virtual.SeedM4300_24X,
 	}[key]
 	if !ok {
@@ -191,17 +192,21 @@ func TestSetPoERefusesAPortWithoutPoE(t *testing.T) {
 	}
 }
 
-func TestSetPVIDIsRefusedOnTheFastpathModels(t *testing.T) {
-	for _, key := range []string{"m4300-24x", "m4300-16x", "gsm7252ps", "gsm7228ps"} {
-		sess := newXUIFakeSession(nil) // any request is an error
-		w := mustNewWriter(t, sess, key, webui.WithProtectedPorts(1))
-		err := w.SetPVID(context.Background(), 1, 1, false)
-		wantUnsupported(t, err, key)
-		if !strings.Contains(err.Error(), "still needed: ") {
-			t.Errorf("%s: %q does not say what is missing", key, err)
+func TestSetPVIDIsRefusedOnTheM4300_16X(t *testing.T) {
+	const key = "m4300-16x"
+	sess := newXUIFakeSession(nil) // any request is an error
+	w := mustNewWriter(t, sess, key, webui.WithProtectedPorts(1))
+	err := w.SetPVID(context.Background(), 1, 1, false)
+	wantUnsupported(t, err, key)
+	if !strings.Contains(err.Error(), "still needed: ") {
+		t.Errorf("%q does not say what is missing", err)
+	}
+	for key, unverified := range map[string]bool{"gsm7252ps": false, "gsm7228ps": true, "m4300-24x": true, "m4300-16x": false, "gs105pe": false} {
+		if reason := webui.PVIDWriteUnverified(webui.HTTPSpecs[key]); (reason != "") != unverified {
+			t.Errorf("%s: unverified: %q", key, reason)
 		}
 	}
-	for _, key := range []string{"gs105pe", "gs110emx", "gs305ep", "gs728tpp"} {
+	for _, key := range []string{"gs105pe", "gs110emx", "gs305ep", "gs728tpp", "gsm7252ps", "gsm7228ps", "m4300-24x"} {
 		if reason := webui.PVIDWriteRefusal(webui.HTTPSpecs[key]); reason != "" {
 			t.Errorf("%s: refused: %s", key, reason)
 		}
@@ -494,6 +499,7 @@ func TestWriteErrorsSayWhetherTheSwitchChanged(t *testing.T) {
 			unmeasured := key == "gs305ep" && op.name != "SetPoE" || key == "gs105pe" || op.name == "SetHostname" && key == "gs110emx"
 			for how, page := range map[string]string{"error": "", "garbage": garbage, "login page": loginPage(t, key)} {
 				t.Run(fmt.Sprintf("%s/%s/%s", key, op.name, how), func(t *testing.T) {
+					t.Parallel()
 					sawChange, sawApply := false, false
 					for n := 1; ; n++ {
 						st := newState(t, key)
@@ -580,6 +586,7 @@ func resets(key string) []writeOp {
 }
 
 func TestAResetAnsweredByTheLoginPageIsNotASuccess(t *testing.T) {
+	t.Parallel()
 	for _, key := range []string{"gs305ep", "gsm7252ps"} {
 		for _, op := range resets(key) {
 			pages := []string{loginPage(t, key)}
@@ -826,6 +833,7 @@ func TestGS110EMXPortWriteRequiresSuccess(t *testing.T) {
 // sent. What is written here is what a missing port reads as anyway, so
 // verification would not catch it.
 func TestWritesRefuseAPortTheSwitchLacks(t *testing.T) {
+	t.Parallel()
 	type write struct {
 		name string
 		run  func(ctx context.Context, w *webui.Writer, port int) error
@@ -845,9 +853,9 @@ func TestWritesRefuseAPortTheSwitchLacks(t *testing.T) {
 		return w.SetPortSpeed(ctx, p, model.AutoPortSpeed(), false)
 	}}
 	for key, writes := range map[string][]write{
-		"gs305ep":   {poeOff, cycle, clearFault, pvid, exclude},
+		"gs305ep":   {poeOff, cycle, clearFault, pvid, exclude, describe},
 		"gs105pe":   {pvid, exclude},
-		"gs110emx":  {pvid, exclude, disable},
+		"gs110emx":  {pvid, exclude, disable, describe},
 		"gsm7252ps": {poeOff, cycle, clearFault, exclude, disable},
 		"m4300-24x": {exclude, disable},
 		"gs728tpp":  {poeOff, cycle, clearFault, pvid, exclude, disable, describe, speed},

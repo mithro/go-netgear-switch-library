@@ -94,6 +94,16 @@ var portSettingCaveats = map[string]string{
 
 const managedPortCaveat = "it is the request that switches the port, with other values from the page"
 
+// portDescriptionCaveats are the same for a port's description, where they say more than
+// that the web UI has it.
+var portDescriptionCaveats = map[string]string{
+	"gsm7228ps": managedPortCaveat + "; up to 64 characters, as in the manual",
+	"gs110emx": "it is the request that switches the port, with the field for the text added, as the py-netgear-plus project sends it; up to 20 characters, and a port with a fixed speed is " +
+		"refused, since the request sends the speed too and its code is not known",
+	"gs305ep": "it is the request of the ntgrrc project, and the page is read as that of the sister model GS308EP; up to 16 characters; it " +
+		"always sends the priority 0, which may be the PoE priority, so a port whose PoE priority is not low is refused",
+}
+
 func portSettingCaveat(m *model.SwitchModel) string {
 	return portSettingCaveats[m.Key] + "; never tried on a real switch"
 }

@@ -445,6 +445,7 @@ func TestUploadCertificate_KnownUnimplementedMechanismRefusesBeforeCredentialRes
 }
 
 func TestUploadCertificate_BypassesReadsVerifiedGate(t *testing.T) {
+	shortWait(t) // the switch never presents the certificate
 	// gsm7228ps is grounded for cert upload even when (hypothetically)
 	// ReadsVerified is false -- UploadCertificate must bypass that gate
 	// entirely (Python's _cert_writer comment: "INDEPENDENT of read
@@ -464,6 +465,7 @@ func TestUploadCertificate_BypassesReadsVerifiedGate(t *testing.T) {
 	if err != nil {
 		t.Fatalf("New() error = %v", err)
 	}
+	presentNewCertificates(sw)
 	err = sw.UploadCertificate(context.Background(), certPEM, keyPEM, true)
 	// We expect a genuine ErrHTTP (the fake's canned page fails the
 	// "completed successfully" check) -- NOT ErrUnsupportedCapability from

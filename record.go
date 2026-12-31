@@ -21,9 +21,10 @@ const (
 	recordPause = time.Second
 	recordRow   = 20 * time.Millisecond
 	recordLimit = 30 * time.Minute
-	// recordQuiet is about how long the dialogue waits after each prompt.
-	recordQuiet = 500 * time.Millisecond
 )
+
+// recordQuiet is how long the dialogue waits after each prompt. A variable for the tests.
+var recordQuiet = 500 * time.Millisecond
 
 // RecordOptions are the choices for [Switch.Record].
 type RecordOptions struct {
@@ -39,7 +40,7 @@ type RecordOptions struct {
 }
 
 func (o RecordOptions) timing() recording.Timing {
-	timing := recording.Timing{Pause: recordPause, Row: recordRow}
+	timing := recording.Timing{Pause: recordPause, Row: recordRow, Quiet: recordQuiet}
 	if o.Pause > 0 {
 		timing.Pause, timing.Row = o.Pause, min(o.Pause, recordRow)
 	}

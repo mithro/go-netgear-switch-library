@@ -914,8 +914,8 @@ func (s *Switch) GetSSHHostKeyStatus(ctx context.Context, opts ...ReadOption) (S
 	return out, err
 }
 
-// GetHostname returns the switch's host name. SNMP, NSDP and the command line
-// serve it, and so does the web UI of the GS110EMX, GS105PE and GS728TPP.
+// GetHostname returns the switch's host name. Every backend serves it, except the web
+// UI of the GS305EP and M4300-16X.
 func (s *Switch) GetHostname(ctx context.Context, opts ...ReadOption) (string, error) {
 	o := resolveReadOptions(opts)
 	var out string

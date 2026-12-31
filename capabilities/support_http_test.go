@@ -166,8 +166,7 @@ func TestHTTPSupportGetHostnameGate(t *testing.T) {
 	if err != nil {
 		t.Fatalf("OperationByName(get_hostname): %v", err)
 	}
-	// gs110emx, gs105pe and gs728tpp (GoAhead) all carry the field.
-	for _, key := range []string{"gs110emx", "gs105pe", "gs728tpp"} {
+	for _, key := range []string{"gs110emx", "gs105pe", "gs728tpp", "gsm7252ps", "gsm7228ps", "m4300-24x"} {
 		m, spec := mustHTTPSpec(t, key)
 		support, reason := httpSupport(m, spec, op)
 		if support != SupportSupported {
@@ -177,14 +176,11 @@ func TestHTTPSupportGetHostnameGate(t *testing.T) {
 			t.Errorf("httpSupport(%s, get_hostname) reason = %q, want empty", key, reason)
 		}
 	}
-	// gs305ep (STANDARD dialect) has no identity-page host-name field.
-	m, spec := mustHTTPSpec(t, "gs305ep")
-	support, reason := httpSupport(m, spec, op)
-	if support != SupportUnsupported {
-		t.Errorf("httpSupport(gs305ep, get_hostname) = %v, want SupportUnsupported", support)
-	}
-	if reason == "" {
-		t.Error("httpSupport(gs305ep, get_hostname) reason is empty")
+	for key, want := range map[string]string{"gs305ep": "does not expose a host name field", "m4300-16x": "nobody has captured"} {
+		m, spec := mustHTTPSpec(t, key)
+		if support, reason := httpSupport(m, spec, op); support != SupportUnsupported || !strings.Contains(reason, want) {
+			t.Errorf("httpSupport(%s, get_hostname) = %v, %q", key, support, reason)
+		}
 	}
 }
 

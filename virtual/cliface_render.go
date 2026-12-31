@@ -359,8 +359,12 @@ func (f *CliFace) renderPorts() string {
 		if sim.FlowControl {
 			flow = "Enable"
 		}
+		kind := ""
+		if sim.InLAG {
+			kind = "PC Mbr"
+		}
 		row := []string{
-			f.iface(p), "", admin, sim.physicalMode(), physStatus, link, "Enable", "Enable", flow,
+			f.iface(p), kind, admin, sim.physicalMode(), physStatus, link, "Enable", "Enable", flow,
 		}
 		if stackCapable {
 			row = append(row, "Yes")
@@ -465,11 +469,12 @@ func (f *CliFace) renderPvids() string {
 			pvid = v
 		}
 		pvidStr := strconv.Itoa(pvid)
-		filter := "Enable"
-		if !f.hasSwitchportModes() || f.general(p) {
-			filter = "Disable"
+		current := pvidStr
+		if f.state.ModelKey == "gsm7252ps" && f.state.Ports[p].InLAG {
+			current = "0" // as captured
 		}
-		rows = append(rows, []string{f.iface(p), pvidStr, pvidStr, "Admit All", filter, filter, "Enable", "0"})
+		filter := enableDisable(f.state.ingressFiltering(p))
+		rows = append(rows, []string{f.iface(p), pvidStr, current, "Admit All", filter, filter, "Enable", "0"})
 	}
 	return cliTable(headers, widths, rows)
 }

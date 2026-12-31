@@ -41,6 +41,8 @@ func onlyGoHas(m *model.SwitchModel, b model.Backend, op string) bool {
 	switch op {
 	case "set_port_speed", "set_flow_control":
 		return (b == model.BackendHTTP || b == model.BackendSNMP) && m.Key != "gs728tpp" && supports(m, b, op)
+	case "set_port_description":
+		return b == model.BackendHTTP && m.Key != "gs728tpp" && supports(m, b, op)
 	case "get_poe_budget":
 		return m.Key == "m4300-16x" && (b == model.BackendSSH || b == model.BackendTelnet)
 	}
@@ -91,6 +93,9 @@ const (
 func outcomes(goOnGo, pyOnGo, goOnPy, pyOnPy string) parts {
 	return parts{"outcome": strings.Join([]string{goOnGo, pyOnGo, goOnPy, pyOnPy}, " | ")}
 }
+
+// onlyGoWritesPVID is the web PVID of the GSM7252PS, which Python's fake has no form for.
+var onlyGoWritesPVID = outcomes(ok, unexpected, unexpected, unexpected).with(goFake, "Go")
 
 // byLibrary are outcomes that do not depend on the fake.
 func byLibrary(goLib, pyLib string) parts { return outcomes(goLib, pyLib, goLib, pyLib) }
@@ -356,8 +361,15 @@ var writeDifferences = known(
 	difference{"gs110emx/http/set_pvid/*port*", byLibrary(config, "ValueError"), bothRefuse},
 	difference{"gs110emx/http/set_vlan_membership/*port*", byLibrary(config, "ValueError"), bothRefuse},
 
-	// Go refuses every web PVID on these four before it asks for a page.
-	difference{"gsm72*/http/set_pvid/existing-vlan", byLibrary(unsupported, unexpected), noWebPVID},
+	// PENDING: only Python's #48 writes this page, and has it in its fake.
+	difference{"gsm7252ps/http/set_pvid/existing-vlan", onlyGoWritesPVID, pythonPVIDPage},
+	difference{"gsm7252ps/http/set_pvid/vlan-1", onlyGoWritesPVID, pythonPVIDPage},
+	difference{"gsm7252ps/http/set_pvid/protected-forced", onlyGoWritesPVID, pythonPVIDPage},
+	difference{"gsm7252ps/http/set_pvid/*port*", byLibrary(config, unexpected), noWebPort},
+	difference{"gsm7252ps/http/set_pvid/vlan-[04]*", byLibrary("HttpError", unexpected), checkedFirst},
+
+	// Go refuses the web PVID on the others before it asks for a page.
+	difference{"gsm7228ps/http/set_pvid/existing-vlan", byLibrary(unsupported, unexpected), noWebPVID},
 	difference{"m4300*/http/set_pvid/existing-vlan", byLibrary(unsupported, unexpected), noWebPVID},
 )
 
@@ -390,7 +402,9 @@ const (
 	noWebPort        = "Go refuses the port before it sends the write"
 	bothRefuse       = "both refuse the port, and Python with a plain ValueError"
 	bothRefuseVLAN   = "both refuse what the page does not take, and Python with a plain ValueError"
-	noWebPVID        = "Go says that the web page is not understood (PVIDWriteRefusal in webui/writer.go); Python fails for want of a hidden field"
+	onlyGoHostname   = "Python says that these pages lack the host name, and they have it; see \"The host name on the web pages\" in docs/cross-language-divergences.md"
+	pythonPVIDPage   = "Go writes the page as a real switch took it; Python's library and fake need its #48 for that"
+	noWebPVID        = "Go says that the page was never written on a real switch, or not captured (webui/fastpath_pvid.go); Python fails for want of a hidden field"
 
 	sdkWrites         = "it is what the SDK writes by itself"
 	forceWhen         = "Python says that force is always needed, which it is not in either library"
@@ -414,6 +428,8 @@ var mcpDifferences = known(
 	difference{"m7300/snmp/get_sensors", parts{success: noVendorWalk}, noSensors},
 	difference{"xs748t/snmp/get_sensors", parts{success: noVendorWalk}, noSensors},
 	difference{"m4300-24x/http/set_vlan_membership/tagged", parts{success: "switch refused VLAN 4 port 7"}, accessRefusedOnWeb},
+	difference{"gsm72*/http/get_hostname", parts{"result": "value | unsupported"}, onlyGoHostname},
+	difference{"m4300-24x/http/get_hostname", parts{"result": "value | unsupported"}, onlyGoHostname},
 	difference{"gs110emx/http/get_ports", parts{"result": "value | value"}, notItsName},
 	difference{"gs110emx/http/snapshot", parts{"result": "value | value"}, notItsName},
 	difference{"gsm7252ps/snmp/get_poe", parts{"result": "value | value"}, otherFault},
@@ -456,6 +472,8 @@ var mcpToolDifferences = known(
 	difference{"set_port_enabled", parts{"description": "2ba18417"}, forceWhen},
 	difference{"set_flow_control", parts{"description": "ee89b272"}, linkDrops},
 	difference{"set_port_speed", parts{"description": "481ecbf6"}, linkDrops},
+	difference{"set_port_description", parts{"description": "c511b0ba"},
+		"Go sets it over more web UIs, and says what their request carries; see \"Speed, flow control and description of a port\" in docs/cross-language-divergences.md"},
 	difference{"set_pvid", parts{"description": "b4856127"}, forceWhen},
 	difference{"set_vlan_membership", parts{"description": "385ee567"}, forceWhen},
 	difference{"remove_syslog_collector", parts{"description": "68cf3feb"}, moreBackends},
@@ -489,6 +507,8 @@ var cliDifferences = known(
 	difference{"m7300/snmp/sensors*", parts{success: noVendorWalk}, noSensors},
 	difference{"xs748t/snmp/sensors*", parts{success: noVendorWalk}, noSensors},
 	difference{"m4300-24x/http/set_vlan_membership/tagged", parts{success: "switch refused VLAN 4 port 7"}, accessRefusedOnWeb},
+	difference{"gsm72*/http/hostname*", parts{"stderr": "nothing | text", "exit": "0 | 1", "stdout": "text | nothing"}, onlyGoHostname},
+	difference{"m4300-24x/http/hostname*", parts{"stderr": "nothing | text", "exit": "0 | 1", "stdout": "text | nothing"}, onlyGoHostname},
 	difference{"gs305ep/http/ports*", parts{"stderr": "nothing | text", "exit": "0 | 1", "stdout": "text | nothing"}, inventedPage},
 	difference{"gs305ep/http/stats*", parts{"stderr": "nothing | text", "exit": "0 | 1", "stdout": "text | nothing"}, inventedPage},
 	difference{"gs305ep/http/vlans*", parts{"stderr": "nothing | text", "exit": "0 | 1", "stdout": "text | nothing"}, inventedPage},

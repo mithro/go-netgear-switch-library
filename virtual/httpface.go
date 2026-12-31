@@ -267,6 +267,9 @@ func xuiWriteHTTPPaths(spec *webui.HTTPModelSpec) map[string]string {
 			out[p+"/a1"] = p
 		}
 	}
+	if webui.PVIDWriteUnverified(spec) != "" || spec.PvidRowsVerified {
+		out[spec.PvidPath+"/a1"] = spec.PvidPath // not that of the M4300-16X, which is not known
+	}
 	return out
 }
 
@@ -1496,6 +1499,9 @@ func (f *HTTPFace) renderFastpathXUIPage(path string, form map[string]string) (s
 		}
 		return AnswerXEVlanConfig(f.state, pagePath, form), true
 	}
+	if path == f.spec.PvidPath+"/a1" {
+		return AnswerFastpathPvids(f.state, pagePath, form), true
+	}
 	if pagePath == f.spec.SyslogPath && f.spec.SyslogPath != "" {
 		// Collector row add/delete. Only the M4300 pages carry the metadata
 		// the writer depends on, and webui.Writer refuses the other
@@ -1591,7 +1597,7 @@ func (f *HTTPFace) renderM4300Page(path string) (string, bool) {
 	case path == spec.StatsPath:
 		return RenderM4300PortStatistics(f.state), true
 	case path == spec.PvidPath:
-		return RenderM4300Pvids(f.state), true
+		return RenderFastpathPvids(f.state, path, ""), true
 	case path == spec.VlanConfigPath:
 		return RenderM4300Vlans(f.state), true
 	case path == spec.MacTablePath:
@@ -1639,7 +1645,7 @@ func (f *HTTPFace) renderS3300Page(path string) (string, bool) {
 	case spec.StatsPath:
 		return RenderXEPortStatistics(f.state), true
 	case spec.PvidPath:
-		return RenderXEPvids(f.state), true
+		return RenderFastpathPvids(f.state, path, ""), true
 	case spec.VlanConfigPath:
 		return RenderS3300Vlans(f.state), true
 	case spec.MacTablePath:
@@ -1670,7 +1676,7 @@ func (f *HTTPFace) renderXEPage(path string) (string, bool) {
 	case spec.StatsPath:
 		return RenderXEPortStatistics(f.state), true
 	case spec.PvidPath:
-		return RenderXEPvids(f.state), true
+		return RenderFastpathPvids(f.state, path, ""), true
 	case spec.VlanConfigPath:
 		return RenderXEVlans(f.state), true
 	case spec.MacTablePath:

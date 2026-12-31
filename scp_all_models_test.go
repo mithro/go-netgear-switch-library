@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/mithro/go-netgear-switch-library/fastpath"
+	"github.com/mithro/go-netgear-switch-library/internal/startfake"
 	"github.com/mithro/go-netgear-switch-library/model"
 	"github.com/mithro/go-netgear-switch-library/virtual"
 )
@@ -30,10 +31,7 @@ func TestCertificateCopyOnEveryModel(t *testing.T) {
 					if !m.HasBackend(kind.backend()) {
 						t.Skipf("%s has no %s", key, kind)
 					}
-					vsw, err := virtual.NewVirtualSwitch(key, virtual.WithCLIPassword("password"))
-					if err != nil {
-						t.Fatal(err)
-					}
+					vsw := startfake.New(t, key, virtual.WithCLIPassword("password"))
 					if err := vsw.Start(); err != nil {
 						t.Fatal(err)
 					}
@@ -114,10 +112,7 @@ func httpsIsOn(t *testing.T, sw *Switch) bool {
 
 // The fake must not take a copy on a model that has none.
 func TestCertificateCopyIsRefusedByOtherModels(t *testing.T) {
-	vsw, err := virtual.NewVirtualSwitch("gsm7228ps", virtual.WithCLIPassword("password"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	vsw := startfake.New(t, "gsm7228ps", virtual.WithCLIPassword("password"))
 	if err := vsw.Start(); err != nil {
 		t.Fatal(err)
 	}
