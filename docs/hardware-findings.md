@@ -419,6 +419,29 @@ speak TLS 1.0 or only SSL 3, which this library does not have. Known so far:
   whether the M4300-16X makes a new certificate each time HTTPS is turned on. To record:
   both outputs before and after each.
 
+## HTTPS-1 (open): the web UI over HTTPS on request
+
+`WithHTTPS(true)`, `gngsw --https` and `https.use = true` make the web backend use HTTPS on
+the GSM7252PS, S3300 and M4300-24X. No login over it was ever made on a real one.
+
+- **Measured:** something answers HTTPS on port 443 of the GSM7252PS and M4300-24X. On the
+  M4300-16X, over HTTPS: the cookie is called SIDSSL, and a form without an `Origin` header
+  gets 403.
+- **From a captured page:** the GSM7252PS offers SSL 3 and TLS 1, the M4300-24X "TLS Version 1.2".
+- **From the manual:** the S3300 has HTTPS on port 443, off until it is turned on, with SSL 3 and
+  TLS 1.
+- **ASSUMED:** pages, forms and login are those of plain HTTP; the cookie is SID or SIDSSL (both are
+  accepted); a login to the S3300 saves the configuration here too; the M4300-24X has a
+  cipher that Go offers by default, so not only RSA key exchange.
+- A switch with only SSL 3 cannot be reached. No logout is known, as over HTTP.
+
+To record from each model, with HTTPS on: `gngsw https-certificate`, which shows the version of
+TLS, then `gngsw --https --backend http record DIR` and the same with `ports`. If one fails, its
+error. Also of use: the name of the cookie in a browser, whether port 80 redirects to HTTPS and
+the other way round, how long `ports` takes compared with plain HTTP (every request makes a
+new connection, and an old switch is slow at that), and whether a web login survives when HTTP
+is turned off.
+
 ## KEYS-1 (open): SSH host keys, and logging in with a key
 
 Nothing here was run against a switch. "Excerpt" is what a web search showed of a post on

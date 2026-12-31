@@ -33,6 +33,7 @@ switch save its configuration, and most of these send the password **unencrypted
 | Switch | Command | What goes unencrypted |
 |---|---|---|
 | M4300-16X | `--backend http record DIR` | nothing, this one uses HTTPS |
+| GSM7252PS, M4300-24X, S3300 | `--backend http --https record DIR` | nothing, if the switch has HTTPS on; never tried, and wanted for HTTPS-1 |
 | GSM7252PS, M4300-24X, S3300, GS728TPP | `--backend http record DIR` | the password |
 | GS110EMX, GS305EP, GS105PE | `--backend http record DIR` | a hash of it, from which a weak one can be guessed |
 | GSM7252PS, M4300-24X, M4300-16X, S3300 | `--backend telnet record DIR` | the password; only the S3300 needs this, the others have SSH |
