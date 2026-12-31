@@ -58,6 +58,17 @@ func TestChangeIsReadBackOverANewConnection(t *testing.T) {
 			_, err := sw.DeleteSSHHostKey(ctx, netgearswitch.SSHKeyRSA, w)
 			return err
 		}, "exit", "no crypto key generate rsa"},
+		"generate_https_certificate": {nil, func(sw *netgearswitch.Switch) error {
+			_, err := sw.GenerateHTTPSCertificate(ctx, w)
+			return err
+		}, "exit", "crypto certificate generate"},
+		"delete_https_certificate": {func(sw *netgearswitch.Switch) error {
+			_, err := sw.GenerateHTTPSCertificate(ctx, w)
+			return err
+		}, func(sw *netgearswitch.Switch) error {
+			_, err := sw.DeleteHTTPSCertificate(ctx, w)
+			return err
+		}, "exit", "no crypto certificate generate"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

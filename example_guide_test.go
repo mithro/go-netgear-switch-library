@@ -350,6 +350,59 @@ func ExampleWithSSHHostKey() {
 	// another key, no password sent: true
 }
 
+// Giving a switch its first certificate, made by the switch itself, and turning HTTPS on.
+// One of your own is better: see Switch.UploadCertificateSCP.
+func ExampleSwitch_GenerateHTTPSCertificate() {
+	vsw, m := startVirtual("m4300-24x")
+	defer vsw.Stop() //nolint:errcheck // nothing to do about it
+	vsw.State.LockState()
+	vsw.State.Services["https"] = virtual.ServiceSim{Present: "No"}
+	vsw.State.UnlockState()
+	sw, err := netgearswitch.New(m, vsw.Host, netgearswitch.WithCLIPassword("password"),
+		netgearswitch.WithSSHPort(vsw.SSHPort), netgearswitch.WithHTTPSPort(vsw.HTTPSPort),
+		netgearswitch.WithBackend(netgearswitch.BackendSSH))
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer func() {
+		if err := sw.Close(); err != nil {
+			log.Print(err)
+		}
+	}()
+
+	// The switch may take 2 minutes for the certificate alone.
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
+	defer cancel()
+	made, err := sw.GenerateHTTPSCertificate(ctx, netgearswitch.Write{})
+	if errors.Is(err, netgearswitch.ErrLockOut) {
+		log.Print("not without somebody's consent: ", err)
+		return
+	} else if err != nil {
+		log.Print(err) // if it says that the outcome is NOT KNOWN, do not just try again
+		return
+	}
+	turned, err := sw.SetService(ctx, netgearswitch.ServiceHTTPS, true, netgearswitch.Write{})
+	if err != nil {
+		log.Print(err)
+		return
+	}
+	for _, w := range slices.Concat(made.Warnings, turned.Warnings) {
+		log.Print(w) // such as that it is not saved
+	}
+
+	// Over a network that you trust: this is what to pin.
+	certificate, err := sw.GetHTTPSCertificate(ctx)
+	if err != nil {
+		log.Print(err)
+		return
+	}
+	fmt.Println("HTTPS is on:", turned.After.Enabled)
+	fmt.Println("a fingerprint to pin:", certificate.SHA256 != "")
+	// Output:
+	// HTTPS is on: true
+	// a fingerprint to pin: true
+}
+
 // Moving a port to a new VLAN: create the VLAN, make the port an untagged member,
 // set the port's default VLAN, and take the port out of its other VLANs.
 func ExampleSwitch_SetVlanMembership() {

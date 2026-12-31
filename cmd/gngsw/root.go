@@ -134,6 +134,8 @@ func newRootCmd(cc *cmdContext) *cobra.Command {
 	root.AddCommand(newSNMPCommunityCmd(cc))
 	root.AddCommand(newHostKeyCmd(cc, true))
 	root.AddCommand(newHostKeyCmd(cc, false))
+	root.AddCommand(newCertificateCmd(cc, true))
+	root.AddCommand(newCertificateCmd(cc, false))
 	root.AddCommand(newSaveConfigCmd(cc))
 	root.AddCommand(newCyclePoECmd(cc))
 	root.AddCommand(newClearPoEFaultCmd(cc))

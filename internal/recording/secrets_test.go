@@ -92,6 +92,12 @@ func TestPatterns(t *testing.T) {
 		"no snmp-server community mode s3kr1t":               "s3kr1t",
 		"snmp-server community ipaddr 192.0.2.0 s3kr1t":      "s3kr1t",
 		"snmp-server community ipmask 255.255.255.0 s3kr1t.": "s3kr1t",
+		"snmptrap s3kr1t ipaddr 192.0.2.7":                   "s3kr1t",
+		"no snmptrap mode s3kr1t 192.0.2.7":                  "s3kr1t",
+		"username snmpv3 encryption bob des s3kr1t":          "s3kr1t",
+		"ip ospf authentication encrypt s3kr1t 5":            "s3kr1t",
+		"user 1 password encrypted 42 65 74 74":              "42 65 74 74",
+		"copy scp://bob:s3kr1t@192.0.2.7/x nvram:script":     "s3kr1t",
 	} {
 		if got := cleanText(t, s, text, terminalText); strings.Contains(got, secret) || !strings.Contains(got, "[REMOVED]") {
 			t.Errorf("%q: %q", text, got)
@@ -105,12 +111,26 @@ func TestPatterns(t *testing.T) {
 		`<Community>qqzz</Community>`:                       "qqzz",
 		"Set-Cookie: SID=abcdef; path=/":                    "abcdef",
 		`<a href="/x.html?Gambit=abcdefgh">`:                "abcdefgh",
+		"<td>username bob password s3kr1t level 1</td>":     "s3kr1t",
 	} {
 		if got := cleanText(t, s, text, webText); strings.Contains(got, secret) || !strings.Contains(got, "[REMOVED]") {
 			t.Errorf("%q: %q", text, got)
 		}
 	}
-	for _, text := range []string{"VLAN 1 default", "Password:", "1/0/1 28:c6:8e:00:00:01", "<td>PoE</td>", "keyboard 7 x", "Pinning 12", "SSH key present"} {
+	// The line end stays, and in a page the tags.
+	for text, want := range map[string]string{
+		"#snmptrap s3kr1t ipaddr 192.0.2.7\r\n(sw) #": "#snmptrap [REMOVED]\r\n(sw) #",
+		"<td>snmptrap s3kr1t</td><td>x</td>":          "<td>snmptrap [REMOVED]</td><td>x</td>",
+	} {
+		what := terminalText
+		if text[0] == '<' {
+			what = webText
+		}
+		if got := cleanText(t, s, text, what); got != want {
+			t.Errorf("%q became %q, not %q", text, got, want)
+		}
+	}
+	for _, text := range []string{"snmptrap source-interface 1/0/1", "copy scp://bob@192.0.2.7/x nvram:script", "VLAN 1 default", "Password:", "1/0/1 28:c6:8e:00:00:01", "<td>PoE</td>", "keyboard 7 x", "Pinning 12", "SSH key present"} {
 		if got := cleanText(t, s, text, terminalText); got != text {
 			t.Errorf("%q became %q", text, got)
 		}

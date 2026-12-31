@@ -62,6 +62,8 @@ type BackendReader interface {
 	GetServices(ctx context.Context) ([]model.ServiceStatus, error)
 	// GetSSHHostKeyStatus serves [Switch.GetSSHHostKeyStatus].
 	GetSSHHostKeyStatus(ctx context.Context) (model.SSHHostKeyStatus, error)
+	// GetHTTPSCertificateStatus serves [Switch.GetHTTPSCertificateStatus].
+	GetHTTPSCertificateStatus(ctx context.Context) (model.HTTPSCertificateStatus, error)
 	// GetHostname serves [Switch.GetHostname].
 	GetHostname(ctx context.Context) (string, error)
 	// GetSyslog serves [Switch.GetSyslog].

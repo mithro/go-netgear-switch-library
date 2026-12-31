@@ -2060,6 +2060,16 @@ func (w *Writer) DeleteSSHHostKey(_ context.Context, _ model.SSHKeyType, _ bool)
 	return model.SSHHostKeyResult{}, fmt.Errorf("model %q: host keys are generated and deleted over telnet only; the page for it in the manual was never captured: %w", w.model.Key, model.ErrUnsupportedCapability)
 }
 
+// GenerateHTTPSCertificate always returns an error wrapping [model.ErrUnsupportedCapability].
+func (w *Writer) GenerateHTTPSCertificate(_ context.Context, _ bool) (model.HTTPSCertificateResult, error) {
+	return model.HTTPSCertificateResult{}, fmt.Errorf("model %q: the certificate is generated and deleted over ssh and telnet only, and no web page for it was captured: %w", w.model.Key, model.ErrUnsupportedCapability)
+}
+
+// DeleteHTTPSCertificate always returns an error wrapping [model.ErrUnsupportedCapability].
+func (w *Writer) DeleteHTTPSCertificate(_ context.Context, _ bool) (model.HTTPSCertificateResult, error) {
+	return model.HTTPSCertificateResult{}, fmt.Errorf("model %q: the certificate is generated and deleted over ssh and telnet only, and no web page for it was captured: %w", w.model.Key, model.ErrUnsupportedCapability)
+}
+
 // SetSyslogEnabled always returns an error wrapping
 // [model.ErrUnsupportedCapability]. It is not implemented for the web
 // interface.

@@ -1016,6 +1016,11 @@ func (r *Reader) GetSSHHostKeyStatus(ctx context.Context) (model.SSHHostKeyStatu
 	return ParseSSHHostKeyStatus(html)
 }
 
+// GetHTTPSCertificateStatus always returns an error wrapping [model.ErrUnsupportedCapability].
+func (r *Reader) GetHTTPSCertificateStatus(_ context.Context) (model.HTTPSCertificateStatus, error) {
+	return model.HTTPSCertificateStatus{}, fmt.Errorf("model %q: whether there is a certificate is read over ssh and telnet only, and no web page for it was captured: %w", r.model.Key, model.ErrUnsupportedCapability)
+}
+
 // GetSyslog reads the remote logging settings and collectors. Supported by the
 // four managed models.
 func (r *Reader) GetSyslog(ctx context.Context) (model.SyslogConfig, error) {

@@ -388,6 +388,9 @@ const NoServicesMsg = "this backend does not expose management-service state (ht
 // NoSSHMsg is the reason [Reader.GetSSHHostKeyStatus] gives for refusing.
 const NoSSHMsg = "no SSH server is known on this model"
 
+// NoCertificateMsg is the reason [Reader.GetHTTPSCertificateStatus] gives for refusing.
+const NoCertificateMsg = "no HTTPS server is known on this model"
+
 // NoSyslogMsg is the reason [Reader.GetSyslog] gives for refusing.
 const NoSyslogMsg = "this backend does not expose remote-logging configuration"
 
@@ -408,6 +411,11 @@ func (r *Reader) GetServices(_ context.Context) ([]model.ServiceStatus, error) {
 // [model.ErrUnsupportedCapability]: no SSH server is known on a Plus model.
 func (r *Reader) GetSSHHostKeyStatus(_ context.Context) (model.SSHHostKeyStatus, error) {
 	return model.SSHHostKeyStatus{}, fmt.Errorf("model %q: %s: %w", r.model.Key, NoSSHMsg, model.ErrUnsupportedCapability)
+}
+
+// GetHTTPSCertificateStatus always returns an error wrapping [model.ErrUnsupportedCapability].
+func (r *Reader) GetHTTPSCertificateStatus(_ context.Context) (model.HTTPSCertificateStatus, error) {
+	return model.HTTPSCertificateStatus{}, fmt.Errorf("model %q: %s: %w", r.model.Key, NoCertificateMsg, model.ErrUnsupportedCapability)
 }
 
 // GetSyslog always returns an error wrapping [model.ErrUnsupportedCapability]:

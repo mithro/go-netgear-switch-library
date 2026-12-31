@@ -41,6 +41,10 @@ func (f *fakeReader) GetServices(context.Context) ([]model.ServiceStatus, error)
 func (*fakeReader) GetSSHHostKeyStatus(context.Context) (model.SSHHostKeyStatus, error) {
 	return model.SSHHostKeyStatus{}, nil
 }
+
+func (*fakeReader) GetHTTPSCertificateStatus(context.Context) (model.HTTPSCertificateStatus, error) {
+	return model.HTTPSCertificateStatus{}, nil
+}
 func (f *fakeReader) GetHostname(context.Context) (string, error) { return "", nil }
 func (f *fakeReader) GetSyslog(context.Context) (model.SyslogConfig, error) {
 	return model.SyslogConfig{}, nil

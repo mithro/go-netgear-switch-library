@@ -48,11 +48,12 @@ Only what the sections below do not ask for already, and where to find the rest.
 | the PVID on the web pages of the S3300 and M4300-24X | refused | PVID-1 |
 | turning services on and off | enabled, with a caveat | SERVICES-1 |
 | creating and deleting SSH host keys | enabled, with a caveat | KEYS-1 |
+| creating and deleting the HTTPS certificate on the switch | enabled, with a caveat | CERT-1 |
 | changing SNMP communities | enabled, with a caveat | SNMP-1 |
 | the PoE configuration; on the GS728TPP one port with medium and one with high | enabled, with a caveat | POE-2 |
 | the management address on the GS110EMX's web page | enabled, with a caveat | MGMT-1 |
 
-The fourth to sixth can lock everybody out, so they need a spare switch with a serial console.
+The fourth to seventh can lock everybody out, so they need a spare switch with a serial console.
 
 ## Gate-2 (2026-08-20): live re-verification + fake-fidelity fixes
 
@@ -487,6 +488,54 @@ speak TLS 1.0 or only SSL 3, which this library does not have. Known so far:
   stay the same after a restart, a firmware update and a reset to factory settings, and
   whether the M4300-16X makes a new certificate each time HTTPS is turned on. To record:
   both outputs before and after each.
+
+## CERT-1 (open): the HTTPS certificate that the switch makes itself
+
+Nothing here was run against a switch, and neither repository has a capture of it: the lines
+kept of `show ip http` do not include those about the certificate.
+
+FROM THE MANUALS: 202-11054-02 (page 651) for the GSM7252PS, version 10.0, and for the M4300s
+202-11814-02 (June 2018, page 79), version 12.0.6. That is an older edition than the one that
+SERVICES-1 cites; whether the newer one says the same was not looked at.
+
+- **Commands**, in configuration mode: `crypto certificate generate`, and `no` before it
+  deletes the certificate files, "regardless of whether they are self-signed or downloaded".
+- **What it makes:** an RSA key of 1024 bits, 365 days, and as common name the lowest IP
+  address of the switch. So uploading one of your own is better, which help and warnings say.
+- **`show ip http`:** "Certificate Present" and "Certificate Generation in Progress". The
+  manuals give no words for either. The library takes yes, true and present, and no, false,
+  not present and none, all ASSUMED. Any other word, and a missing line, is "not known".
+- **HTTPS on or off:** the user manual of the M4300 wants it off for downloading a
+  certificate to the switch, and says that it can be turned on only if there is one. Of
+  generating and deleting it says nothing. So with HTTPS on the library wants force to
+  generate one. To delete one always needs it, since it cannot be brought back.
+- **A certificate that is there:** that it is replaced is ASSUMED. For the host keys the
+  manuals say so, for this they do not. The library wants force, and calls the new one done
+  only if the switch was seen at work and did not answer with what looks like a refusal,
+  such as "% Generation failed". Even then a warning says that only another fingerprint
+  proves it. The library does not compare them itself: whether a running web server takes the
+  new certificate at once is not known, so the same fingerprint would show nothing. A switch that is quicker than the first look
+  gives "NOT KNOWN", so deleting first is what it advises.
+- **Stacks:** NETGEAR's notes for the M4300 firmware 12.0.19.24 name certificates as well, see
+  KEYS-1.
+- **On the web:** the user manual of the M4300 (page 509 to 512) has it under Security, Access,
+  HTTPS, Certificate Management, with None, Generate and Delete. The page was never captured,
+  so this is known and not implemented.
+- **ASSUMED:** that the dates come from the switch's clock.
+- **NOT KNOWN:** whether the switch asks anything, how long it takes, whether it must be
+  saved, and whether a running web server takes the new certificate at once.
+
+To record with a command that only shows something, on each model: all of `show ip http`.
+
+On a spare switch with a serial console, never on a stack:
+1. HTTPS off, delete the certificate, `show ip http`, generate, and show every second until
+   it is there: the words for yes and no, messages, questions, delay.
+2. Generate again over the one that is there.
+3. HTTPS on, then `gngsw https-certificate`: bits, days, name, and whether the first day is
+   that of the switch's clock. Again with a clock that was never set.
+4. Restart without saving, and look whether it is the same certificate.
+5. Generate and delete with HTTPS on, looking with `gngsw https-certificate` after each.
+6. `ip http secure-server` without a certificate.
 
 ## HTTPS-1 (open): the web UI over HTTPS on request
 

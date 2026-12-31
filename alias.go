@@ -130,6 +130,12 @@ type (
 	// SSHHostKeyResult is what [Switch.GenerateSSHHostKey] or
 	// [Switch.DeleteSSHHostKey] did. See [model.SSHHostKeyResult].
 	SSHHostKeyResult = model.SSHHostKeyResult
+	// HTTPSCertificateStatus is what [Switch.GetHTTPSCertificateStatus] returns. See
+	// [model.HTTPSCertificateStatus].
+	HTTPSCertificateStatus = model.HTTPSCertificateStatus
+	// HTTPSCertificateResult is what [Switch.GenerateHTTPSCertificate] or
+	// [Switch.DeleteHTTPSCertificate] did. See [model.HTTPSCertificateResult].
+	HTTPSCertificateResult = model.HTTPSCertificateResult
 	// Service names a management service, for [Switch.SetService]. See
 	// [model.Service].
 	Service = model.Service

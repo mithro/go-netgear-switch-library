@@ -194,7 +194,8 @@ func TestParsePortStatusKeepsOperStatus(t *testing.T) {
 }
 
 // The switch logs commands, and the name of a community is a secret.
-func TestParseEventLogHidesCommunities(t *testing.T) {
+// More commands are in the tests of internal/cmdsecret.
+func TestParseEventLogHidesSecrets(t *testing.T) {
 	for message, want := range map[string]string{
 		"snmp-server community Zzqx":                                  "snmp-server community (hidden)",
 		"CLI:admin: no snmp-server community Zzqx":                    "CLI:admin: no snmp-server community (hidden)",
@@ -207,8 +208,27 @@ func TestParseEventLogHidesCommunities(t *testing.T) {
 		`snmp-server community "Zzqx Zzqx"`:                           "snmp-server community (hidden)",
 		"snmp-s com modeZzqx rw":                                      "snmp-s com (hidden)",
 		"snmp-server community ipa 192.0.2.0 Zzqx":                    "snmp-server community (hidden)",
-		"snmp-server community mode Zzqx\nsnmp-server community Zzqx": "snmp-server community mode (hidden)\nsnmp-server community (hidden)",
+		"snmp-server community mode Zzqx\nsnmp-server community Zzqx": "snmp-server community mode (hidden)",
 		"snmp-server community ro":                                    "snmp-server community (hidden)",
+		"snmptrap Zzqx ipaddr 192.0.2.7 snmpversion snmpv2":           "snmptrap (hidden)",
+		"CLI:admin: no snmptrap Zzqx ip6addr 2001:db8::7":             "CLI:admin: no snmptrap (hidden)",
+		"snmptrap snmpversion Zzqx 192.0.2.7 snmpv1":                  "snmptrap snmpversion (hidden)",
+		"snmptrap ipaddr Zzqx 192.0.2.7 192.0.2.8":                    "snmptrap ipaddr (hidden)",
+		"no snmptrap mode Zzqx 192.0.2.7":                             "no snmptrap mode (hidden)",
+		"SNMPTRAP mode":                                               "SNMPTRAP (hidden)",
+		`snmpt "Zzqx Zzqx" ipaddr 192.0.2.7`:                          "snmpt (hidden)",
+		"snmptrap source-interfaceZzqx ipaddr 192.0.2.7":              "snmptrap (hidden)",
+		"snmptrap Zzqx ipaddr 192.0.2.7\nsnmptrap source-interface 1": "snmptrap (hidden)",
+		"no snmptrap source-interface":                                "no snmptrap source-interface",
+		"snmp-server host 192.0.2.7 Zzqx":                             "snmp-server host 192.0.2.7 (hidden)",
+		"snmp-server host 192.0.2.7 traps version 2 Zzqx":             "snmp-server host 192.0.2.7 (hidden)",
+		"snmp-server community-group Zzqx admins":                     "snmp-server community-group (hidden)",
+		"username snmpv3 encryption office des Zzqx":                  "username snmpv3 encryption office des (hidden)",
+		"username office password Zzqx level 15":                      "username office password (hidden)",
+		"copy scp://office:Zzqx@192.0.2.7/x nvram:script":             "copy scp://office:(hidden)@192.0.2.7/x nvram:script",
+		"Password changed for user office":                            "Password changed for user office",
+		"snmp-server enable traps linkmode":                           "snmp-server enable traps linkmode",
+		"snmpTrapTask: queue is full":                                 "snmpTrapTask: queue is full",
 		"snmp-server contact office":                                  "snmp-server contact office",
 		"Link Up: 1/0/7  ":                                            "Link Up: 1/0/7  ",
 		"SNMP community list changed":                                 "SNMP community list changed",

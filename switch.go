@@ -974,6 +974,36 @@ func (s *Switch) GetSSHHostKeyStatus(ctx context.Context, opts ...ReadOption) (S
 	return out, err
 }
 
+// GetHTTPSCertificateStatus says whether the switch has a certificate for its web server,
+// whether it is generating one, and whether HTTPS is on. Present and Generating are nil if
+// the switch does not say, or says it in a word that is not known; the Warnings tell which.
+// Only the command line serves it, on the GSM7252PS, M4300-24X and M4300-16X. The lines come
+// from NETGEAR's manuals, and nobody has recorded them on a switch.
+//
+// [Switch.GetHTTPSCertificate] shows the certificate that the switch presents.
+func (s *Switch) GetHTTPSCertificateStatus(ctx context.Context, opts ...ReadOption) (HTTPSCertificateStatus, error) {
+	o := resolveReadOptions(opts)
+	var out HTTPSCertificateStatus
+	err := s.readVia(ctx, o.backend, func(r BackendReader) error {
+		v, err := r.GetHTTPSCertificateStatus(ctx)
+		if err != nil {
+			return err
+		}
+		out = v
+		return nil
+	})
+	if errors.Is(err, ErrUnsupportedCapability) || errors.Is(err, ErrCredential) { // as in SetService
+		if why := fastpath.CheckCertificateWrites(s.model); why != nil {
+			return out, why
+		}
+		if o.backend == nil && s.backend == nil {
+			return out, fmt.Errorf("model %q: only the command line says whether there is a certificate; request backend ssh, telnet or console: %w",
+				s.model.Key, ErrUnsupportedCapability)
+		}
+	}
+	return out, err
+}
+
 // GetHostname returns the switch's host name. Every backend serves it, except the web
 // UI of the GS305EP and M4300-16X.
 func (s *Switch) GetHostname(ctx context.Context, opts ...ReadOption) (string, error) {
@@ -1011,8 +1041,8 @@ func (s *Switch) GetSyslog(ctx context.Context, opts ...ReadOption) (model.Syslo
 // changes, PoE and spanning-tree events. The switch keeps the last 256. For
 // where the switch sends its log, see [Switch.GetSyslog].
 //
-// The switch may log commands. The name of an SNMP community in one is hidden here, but
-// the switch's own log and its syslog servers still have it.
+// The switch may log commands. A password, a key or the name of an SNMP community in one is
+// hidden here, but the switch's own log and its syslog servers still have it.
 //
 // Only SNMP serves it, and only on the GSM7252PS and the S3300, where a capture
 // proves the table; other models return an error wrapping

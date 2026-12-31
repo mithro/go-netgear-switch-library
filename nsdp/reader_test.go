@@ -646,14 +646,15 @@ func TestReader_GetPortsMapsPortName(t *testing.T) {
 
 func TestExportedRefusalMessagesNonEmpty(t *testing.T) {
 	for name, msg := range map[string]string{
-		"NoMACsMsg":     nsdp.NoMACsMsg,
-		"NoLLDPMsg":     nsdp.NoLLDPMsg,
-		"NoSensorsMsg":  nsdp.NoSensorsMsg,
-		"NoPoEReadMsg":  nsdp.NoPoEReadMsg,
-		"NoUsersMsg":    nsdp.NoUsersMsg,
-		"NoServicesMsg": nsdp.NoServicesMsg,
-		"NoSyslogMsg":   nsdp.NoSyslogMsg,
-		"NoSSHMsg":      nsdp.NoSSHMsg,
+		"NoMACsMsg":        nsdp.NoMACsMsg,
+		"NoLLDPMsg":        nsdp.NoLLDPMsg,
+		"NoSensorsMsg":     nsdp.NoSensorsMsg,
+		"NoPoEReadMsg":     nsdp.NoPoEReadMsg,
+		"NoUsersMsg":       nsdp.NoUsersMsg,
+		"NoServicesMsg":    nsdp.NoServicesMsg,
+		"NoSyslogMsg":      nsdp.NoSyslogMsg,
+		"NoSSHMsg":         nsdp.NoSSHMsg,
+		"NoCertificateMsg": nsdp.NoCertificateMsg,
 	} {
 		if msg == "" {
 			t.Errorf("%s is empty", name)

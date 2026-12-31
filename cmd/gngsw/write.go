@@ -586,7 +586,8 @@ outcome is then not known, which is an error (exit code 1); read it back with
 "services" over another backend.
 
 Turning a service on creates no certificate or host keys (for those, see
-generate-ssh-host-key) and changes no user.
+generate-ssh-host-key, generate-https-certificate and upload-certificate-scp) and
+changes no user.
 Nothing is saved, so a restart of the switch brings the old state back, unless
 save-config is used.
 

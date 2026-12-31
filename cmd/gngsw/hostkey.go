@@ -86,50 +86,61 @@ func newHostKeyCmd(cc *cmdContext, generate bool) *cobra.Command {
 		if err := t.Check(); err != nil {
 			return cc.usageError("%s", err)
 		}
-		sw, err := cc.getSwitch()
-		if err != nil {
-			return cc.libraryError(err)
-		}
-		defer cc.closeSwitch(sw)
-		var result model.SSHHostKeyResult
-		changeKey := func(ctx context.Context, sw *netgearswitch.Switch) (err error) {
-			result, err = change(sw, ctx, t, netgearswitch.Write{Force: wf.force})
-			return err
-		}
-		if err := refused(sw, changeKey); err != nil {
-			return cc.libraryError(err)
-		}
-		cc.warnOfTelnet(sw)
-		approved, code, err := safety.Approve(cc.streams(), safety.WriteRequest{
-			DryRun:      wf.dryRun,
-			AssumeYes:   wf.yes,
-			Host:        sw.Host(),
-			Description: fmt.Sprintf("%s the SSH host key of type %s", verb, t),
-			Warning:     warning,
-		})
-		if err != nil {
-			return cc.libraryError(err)
-		}
-		if !approved {
-			cc.code = code
-			return nil
-		}
-		interrupted, err := interruptible(cc.app.Stderr, func(ctx context.Context) error { return changeKey(ctx, sw) })
-		if err != nil {
-			if interrupted {
-				err = safety.CancelledWrite(err)
-			}
-			return cc.libraryError(err)
-		}
-		if err := fmtx.Emit(cc.app.Stdout, result, cc.flags.asJSON, fmtx.HostKeyResultText); err != nil {
-			return err
-		}
-		if interrupted {
-			return cc.libraryError(interruptedHostKey(result))
-		}
-		return nil
+		return changeOnSwitch(cc, wf, fmt.Sprintf("%s the SSH host key of type %s", verb, t), warning,
+			func(ctx context.Context, sw *netgearswitch.Switch, w netgearswitch.Write) (model.SSHHostKeyResult, error) {
+				return change(sw, ctx, t, w)
+			}, fmtx.HostKeyResultText, interruptedHostKey)
 	}
 	return cmd
+}
+
+// changeOnSwitch asks, and then has the switch make or delete something itself. text shows
+// the result, and interrupted is the error if ctrl-C came too late.
+func changeOnSwitch[R any](cc *cmdContext, wf *writeFlags, description, warning string,
+	change func(context.Context, *netgearswitch.Switch, netgearswitch.Write) (R, error), text func(R) string, interruptedAfter func(R) error,
+) error {
+	sw, err := cc.getSwitch()
+	if err != nil {
+		return cc.libraryError(err)
+	}
+	defer cc.closeSwitch(sw)
+	var result R
+	write := func(ctx context.Context, sw *netgearswitch.Switch) (err error) {
+		result, err = change(ctx, sw, netgearswitch.Write{Force: wf.force})
+		return err
+	}
+	if err := refused(sw, write); err != nil {
+		return cc.libraryError(err)
+	}
+	cc.warnOfTelnet(sw)
+	approved, code, err := safety.Approve(cc.streams(), safety.WriteRequest{
+		DryRun:      wf.dryRun,
+		AssumeYes:   wf.yes,
+		Host:        sw.Host(),
+		Description: description,
+		Warning:     warning,
+	})
+	if err != nil {
+		return cc.libraryError(err)
+	}
+	if !approved {
+		cc.code = code
+		return nil
+	}
+	interrupted, err := interruptible(cc.app.Stderr, func(ctx context.Context) error { return write(ctx, sw) })
+	if err != nil {
+		if interrupted {
+			err = safety.CancelledWrite(err)
+		}
+		return cc.libraryError(err)
+	}
+	if err := fmtx.Emit(cc.app.Stdout, result, cc.flags.asJSON, text); err != nil {
+		return err
+	}
+	if interrupted {
+		return cc.libraryError(interruptedAfter(result))
+	}
+	return nil
 }
 
 // warnOfTelnet says that telnet does not encrypt the password, unless the warning about

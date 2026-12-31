@@ -26,11 +26,12 @@
 //   - [SwitchData]: one of each common read, as returned by Switch.Snapshot
 //   - [SNMPAccess]: who may use SNMP
 //   - [SSHHostKeyStatus]: which SSH host keys the switch says it has
+//   - [HTTPSCertificateStatus]: whether the switch says it has an HTTPS certificate
 //   - [PresentedCertificate] and [PresentedHostKey]: what its servers present
 //
 // Some changes say what they did: [SetServiceResult], [SNMPCommunityResult],
-// [SSHHostKeyResult] and [SaveConfigResult]. [PoEConfig] and [SNMPCommunitySettings]
-// are what to set.
+// [SSHHostKeyResult], [HTTPSCertificateResult] and [SaveConfigResult]. [PoEConfig] and
+// [SNMPCommunitySettings] are what to set.
 //
 // # Nil means unknown
 //

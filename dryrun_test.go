@@ -64,6 +64,8 @@ func goodArguments(certPEM, keyPEM string) []wrongArgument {
 	}
 	add("generate_ssh_host_key", "good", func(c C, s *S, w W) error { return second(s.GenerateSSHHostKey(c, "rsa", w)) })
 	add("delete_ssh_host_key", "good", func(c C, s *S, w W) error { return second(s.DeleteSSHHostKey(c, "rsa", w)) })
+	add("generate_https_certificate", "good", func(c C, s *S, w W) error { return second(s.GenerateHTTPSCertificate(c, w)) })
+	add("delete_https_certificate", "good", func(c C, s *S, w W) error { return second(s.DeleteHTTPSCertificate(c, w)) })
 	add("add_snmp_community", "good", func(c C, s *S, w W) error { return second(s.AddSNMPCommunity(c, name, settings, w)) })
 	add("change_snmp_community", "good", func(c C, s *S, w W) error { return second(s.ChangeSNMPCommunity(c, ref, settings, w)) })
 	add("remove_snmp_community", "good", func(c C, s *S, w W) error { return second(s.RemoveSNMPCommunity(c, ref, w)) })

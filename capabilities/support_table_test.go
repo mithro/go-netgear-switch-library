@@ -144,7 +144,7 @@ func pythonDifferences(t *testing.T) string {
 func textTable(models []*model.SwitchModel) string {
 	var b strings.Builder
 	row := func(name string, cell func(*model.SwitchModel) string) {
-		line := fmt.Sprintf("\t%-24s", name)
+		line := fmt.Sprintf("\t%-29s", name)
 		for _, m := range models {
 			line += fmt.Sprintf("%-11s", cell(m))
 		}

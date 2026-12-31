@@ -222,7 +222,7 @@ func TestPrintedInventoryLines(t *testing.T) {
 				t.Errorf("%s: with the lines pasted: exit %d, %q", tt.command, code, errOut)
 			}
 			again := []string{"--config", path, "--switch", name, tt.command}
-			if code, out, _ := runCLI(again, "", fromInventory(vsw)); code != 0 || strings.Contains(out, "[switches.") || strings.Contains(out, "NOT") {
+			if code, out, _ := runCLI(again, "", fromInventory(vsw)); code != 0 || strings.Contains(out, "[switches.") || strings.Contains(out, "NOT VERIFIED") {
 				t.Errorf("%s: already pinned: exit %d, %q", tt.command, code, out)
 			}
 			// With one digit changed the switch is another.

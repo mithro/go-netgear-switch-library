@@ -61,12 +61,16 @@ var operationFacadeMethod = map[string]string{
 	"get_ssh_host_key_status": "GetSSHHostKeyStatus",
 	"generate_ssh_host_key":   "GenerateSSHHostKey",
 	"delete_ssh_host_key":     "DeleteSSHHostKey",
-	"save_config":             "SaveConfig",
-	"set_syslog_enabled":      "SetSyslogEnabled",
-	"add_syslog_collector":    "AddSyslogCollector",
-	"remove_syslog_collector": "RemoveSyslogCollector",
-	"upload_certificate":      "UploadCertificate",
-	"upload_certificate_scp":  "UploadCertificateSCP",
+
+	"get_https_certificate_status": "GetHTTPSCertificateStatus",
+	"generate_https_certificate":   "GenerateHTTPSCertificate",
+	"delete_https_certificate":     "DeleteHTTPSCertificate",
+	"save_config":                  "SaveConfig",
+	"set_syslog_enabled":           "SetSyslogEnabled",
+	"add_syslog_collector":         "AddSyslogCollector",
+	"remove_syslog_collector":      "RemoveSyslogCollector",
+	"upload_certificate":           "UploadCertificate",
+	"upload_certificate_scp":       "UploadCertificateSCP",
 }
 
 func TestOperationsAreFacadeMethods(t *testing.T) {

@@ -38,12 +38,13 @@ type Write struct {
 	// [Switch.SetVlanMembership]), one that changes the speed or flow control of a member
 	// of a LAG (see [Switch.SetPortSpeed]), one that could cut the power of a device (see
 	// [Switch.SetPoEConfig]), one that could cut off access to the switch (see
-	// [Switch.SetService] and [Switch.RemoveSNMPCommunity]) or replace its host key (see
-	// [Switch.GenerateSSHHostKey]), or one of the few that always need it:
-	// [Switch.SetMgmtIP], [Switch.UploadCertificate], [Switch.DeleteSSHHostKey] and, over
-	// NSDP, [Switch.DeleteVlan]. [Switch.UploadCertificateSCP] needs it too, and has an
-	// argument for it. Over SNMP, a change of the community that the Switch writes with
-	// is refused with Force too.
+	// [Switch.SetService] and [Switch.RemoveSNMPCommunity]) or replace its host key or
+	// certificate (see [Switch.GenerateSSHHostKey] and [Switch.GenerateHTTPSCertificate]),
+	// or one of the few that always need it: [Switch.SetMgmtIP],
+	// [Switch.UploadCertificate], [Switch.DeleteSSHHostKey], [Switch.DeleteHTTPSCertificate]
+	// and, over NSDP, [Switch.DeleteVlan]. [Switch.UploadCertificateSCP] needs it too, and has an argument
+	// for it. Over SNMP, a change of the community that the Switch writes with is refused
+	// with Force too.
 	Force bool
 	// Backend names the backend for this write; nil means the default. If it
 	// cannot serve the write, the error wraps [ErrUnsupportedCapability]; no
@@ -543,6 +544,62 @@ func (s *Switch) changeHostKey(ctx context.Context, t SSHKeyType, o Write,
 		}
 		if o.Backend == nil && s.backend == nil {
 			return result, fmt.Errorf("model %q: only telnet serves SSH host keys, since SSH must be off; request backend telnet: %w",
+				s.model.Key, ErrUnsupportedCapability)
+		}
+	}
+	return result, err
+}
+
+// GenerateHTTPSCertificate makes the switch generate a certificate for its web server, and
+// waits, for 2 minutes at most, until the switch says that it has one. Read the Warnings of
+// the result: they say what to do next and what is not known. HTTPS stays off until
+// [Switch.SetService] turns it on.
+//
+// A certificate of your own is better, see [Switch.UploadCertificateSCP]: by the manuals the
+// switch's has only 1024 bits and ends after 365 days.
+//
+// Only SSH, telnet and a serial console serve it, on the GSM7252PS, M4300-24X and M4300-16X,
+// so name one in Backend. The command comes from NETGEAR's manuals and nobody has recorded
+// it on a switch.
+//
+// The error wraps [ErrLockOut] without Force if there is a certificate or the switch does
+// not say, as it would be replaced; if HTTPS is on; if [WithHTTPSCertificate] pins a
+// certificate, as the new one will be another; and on a stack of several units. With Force
+// a certificate that is there is replaced, but often nothing shows whether the new one
+// came, and then the error says that the outcome is NOT KNOWN. Without an error too, only
+// another fingerprint than before proves it, see [Switch.GetHTTPSCertificate]. So call
+// [Switch.DeleteHTTPSCertificate] first. See [fastpath.Writer.GenerateHTTPSCertificate].
+func (s *Switch) GenerateHTTPSCertificate(ctx context.Context, o Write) (HTTPSCertificateResult, error) {
+	return s.changeCertificate(ctx, o, BackendWriter.GenerateHTTPSCertificate)
+}
+
+// DeleteHTTPSCertificate deletes the certificate of the switch's web server, also one that
+// was uploaded. If there is none, nothing is sent. If the switch does not say whether there
+// is one, nothing is sent either, and the error wraps [fastpath.ErrNothingChanged].
+//
+// To delete one always needs Force, and the error without it wraps [ErrLockOut]: it cannot
+// be brought back, and by NETGEAR's user manual for the M4300 HTTPS can be turned on only
+// with a certificate. The backends, models and source are those of
+// [Switch.GenerateHTTPSCertificate].
+func (s *Switch) DeleteHTTPSCertificate(ctx context.Context, o Write) (HTTPSCertificateResult, error) {
+	return s.changeCertificate(ctx, o, BackendWriter.DeleteHTTPSCertificate)
+}
+
+func (s *Switch) changeCertificate(ctx context.Context, o Write,
+	change func(BackendWriter, context.Context, bool) (HTTPSCertificateResult, error),
+) (HTTPSCertificateResult, error) {
+	var result HTTPSCertificateResult
+	err := s.writeVia(ctx, o.Backend, func(w BackendWriter) error {
+		var err error
+		result, err = change(w, ctx, o.Force)
+		return err
+	})
+	if errors.Is(err, ErrUnsupportedCapability) || errors.Is(err, ErrCredential) { // as in SetService
+		if why := fastpath.CheckCertificateWrites(s.model); why != nil {
+			return result, why
+		}
+		if o.Backend == nil && s.backend == nil {
+			return result, fmt.Errorf("model %q: only the command line generates and deletes the certificate; request backend ssh or telnet: %w",
 				s.model.Key, ErrUnsupportedCapability)
 		}
 	}
