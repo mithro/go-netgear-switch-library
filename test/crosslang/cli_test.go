@@ -344,6 +344,7 @@ func TestWithoutGoWarning(t *testing.T) {
 		login + "error: no\n":      "error: no\n",
 		login + general:            "",
 		login + login:              login,
+		"warning: another\n":       "warning: another\n",
 		general + "error: no\n":    "error: no\n",
 		general + general:          general,
 		"error: no\n" + general:    "error: no\n" + general,
