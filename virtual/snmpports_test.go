@@ -190,7 +190,7 @@ func TestSNMPPortSettingsRefused(t *testing.T) {
 		return func(w *snmp.Writer) error { return w.SetFlowControl(context.Background(), port, true, force) }
 	}
 	protect := []snmp.WriterOption{snmp.WithProtectedPorts(3)}
-	inLAG := func(st *State) { st.LAGs = map[int][]int{418: {3, 4}} }
+	inLAG := func(st *State) { st.LAGs = map[int][]int{418: {3, 4, 15}} }
 	noTable := func(st *State) { st.NoPortTable = true }
 	for name, tc := range map[string]struct {
 		key     string
@@ -239,7 +239,7 @@ func TestSNMPPortSettingsRefused(t *testing.T) {
 	if err := forced(100, 3, true)(f.writer); err != nil || f.port(3).PhysicalMode != "100 Full" {
 		t.Errorf("with force: %v, %q", err, f.port(3).PhysicalMode)
 	}
-	// Port 5 is no member, though the LAG has others.
+	// Port 5 is no member, though 15 is.
 	if err := forced(100, 5, false)(f.writer); err != nil {
 		t.Errorf("a port beside the LAG: %v", err)
 	}
