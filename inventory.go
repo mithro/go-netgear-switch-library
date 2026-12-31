@@ -25,7 +25,8 @@ type SwitchConfig struct {
 	Name string
 	// Model is the registry entry for the model key.
 	Model *model.SwitchModel
-	// Host is the address or host name.
+	// Host is the address or host name, with a port for SNMP and the web UI if they are not
+	// on the usual one. See [New].
 	Host string
 	// SNMPCommunity is the read community from snmp.community, used as written,
 	// or nil when not set.

@@ -89,7 +89,7 @@ func newRootCmd(cc *cmdContext) *cobra.Command {
 	pf := root.PersistentFlags()
 	pf.StringVar(&cc.flags.config, "config", "", "TOML inventory file")
 	pf.StringVar(&cc.flags.switchName, "switch", "", "switch name from the inventory")
-	pf.StringVar(&cc.flags.host, "host", "", "switch host (with --model)")
+	pf.StringVar(&cc.flags.host, "host", "", "switch host (with --model); a port in it, as 192.0.2.10:8161, is for SNMP and the web UI only")
 	pf.StringVar(&cc.flags.modelKey, "model", "", "model key (with --host)")
 	pf.Var(cc.secretFlag(&cc.flags.community, "--community", "--community-file FILE", notPublic), "community", "SNMP read community override; other users of this computer may be able to see it, see --community-file")
 	pf.Var(fileFlag{&cc.flags.communityFile}, "community-file", "file holding the SNMP read community; - is a line of standard input")

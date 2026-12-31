@@ -10,7 +10,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/mithro/go-netgear-switch-library/fastpath"
 	"github.com/mithro/go-netgear-switch-library/internal/recording"
 	"github.com/mithro/go-netgear-switch-library/model"
 	"github.com/mithro/go-netgear-switch-library/snmp"
@@ -538,35 +537,4 @@ func (r *recordRun) shell(ctx context.Context, use RecordingInterface) error {
 		stream = nil
 	}
 	return recording.Shell(ctx, transport, use.plan.Commands, r.cli, stream, r.options.timing(), r.secrets)
-}
-
-// dialCLI connects and logs in over backend, unless ctx ends first. trace is not for SSH.
-func (s *Switch) dialCLI(ctx context.Context, backend model.Backend, password string, trace func(sent bool, data []byte)) (fastpath.Transport, error) {
-	host, _ := splitHost(s.host) // a port there is for SNMP and the web UI
-	if backend == model.BackendConsole {
-		config := s.consoleConfig(password)
-		config.Trace = trace
-		return dialTransport(ctx, config)
-	}
-	if backend == model.BackendTelnet {
-		spec, err := fastpath.CLISpec(s.model)
-		if err != nil {
-			return nil, err
-		}
-		port := spec.TelnetPort
-		if s.telnetPort != nil {
-			port = *s.telnetPort
-		}
-		return dialTransport(ctx, fastpath.TelnetConfig{
-			Host: host, Port: port, Username: s.cliUsername, Password: password, Trace: trace,
-		})
-	}
-	config := fastpath.SSHConfig{Host: host, Port: 22, Username: s.cliUsername, Password: password}
-	if s.sshPort != nil {
-		config.Port = *s.sshPort
-	}
-	if s.sshHostKeyList != nil {
-		config.HostKeySHA256 = s.sshHostKeyList.Fingerprints()
-	}
-	return dialTransport(ctx, config)
 }

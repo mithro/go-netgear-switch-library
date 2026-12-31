@@ -496,10 +496,12 @@ func sortedUniquePorts(ports []int) []int {
 // read.
 //
 // host is an address or name. For SNMP and the web UI it may carry a port, as
-// "192.0.2.10:8161", also with [WithHTTPS]; for SSH and telnet use [WithSSHPort] and
-// [WithTelnetPort].
-// Without one the web UI is reached on the model's own port, which is 49152 on
-// the M4300-16X.
+// "192.0.2.10:8161" or "[2001:db8::1]:8161", also with [WithHTTPS]. The same one is used
+// for whichever of the two a call goes over, so if they differ, use one Switch for each.
+// NSDP, SSH, telnet and the console ignore it; for SSH and telnet there are [WithSSHPort]
+// and [WithTelnetPort].
+// Without a port the web UI is reached on the model's own, which is 49152 on the
+// M4300-16X.
 //
 // A nil m, or a host that contains "@", returns an error wrapping [ErrConfig].
 // An "@" usually means that a user name or password was put in front of the

@@ -218,7 +218,8 @@
 //	nsdp.interface = "eth0"
 //	http.password = "${DESK_PASSWORD}"
 //
-// Only model and host are required. The write community and the password can
+// Only model and host are required. A port in host is for SNMP and the web UI, see [New].
+// The write community and the password can
 // name an environment variable, as "${NAME}", or a command, as "!command args";
 // [ResolveSecret] has the rules. They are looked up on first use. A file with
 // either written out literally must be readable by its owner only, which cannot be

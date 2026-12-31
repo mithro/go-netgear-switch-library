@@ -23,7 +23,8 @@
 //	--console DEVICE             serial console, or tcp://HOST:PORT; see below
 //	--console-baud N             its speed, if that is not 115200
 //	--console-use-open-session   use it also if somebody is logged in there
-//	--host ADDRESS               switch address, with --model
+//	--host ADDRESS               switch address, with --model; a port in it is for
+//	                             SNMP and the web UI only
 //	--http-password TEXT         admin password: web UI, SSH, telnet and NSDP writes
 //	--http-password-file FILE    file with the admin password
 //	--https                      use the web UI over HTTPS, --https=false over plain HTTP

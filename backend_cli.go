@@ -342,6 +342,37 @@ func (s *Switch) ownCLISession(backend model.Backend) *lazyCLISession {
 	return s.cliSessionCache[cliTransports[backend]]
 }
 
+// dialCLI connects and logs in over backend, unless ctx ends first. trace is not for SSH.
+func (s *Switch) dialCLI(ctx context.Context, backend model.Backend, password string, trace func(sent bool, data []byte)) (fastpath.Transport, error) {
+	host, _ := splitHost(s.host) // a port there is for SNMP and the web UI, see New
+	if backend == model.BackendConsole {
+		config := s.consoleConfig(password)
+		config.Trace = trace
+		return dialTransport(ctx, config)
+	}
+	if backend == model.BackendTelnet {
+		spec, err := fastpath.CLISpec(s.model)
+		if err != nil {
+			return nil, err
+		}
+		port := spec.TelnetPort
+		if s.telnetPort != nil {
+			port = *s.telnetPort
+		}
+		return dialTransport(ctx, fastpath.TelnetConfig{
+			Host: host, Port: port, Username: s.cliUsername, Password: password, Trace: trace,
+		})
+	}
+	config := fastpath.SSHConfig{Host: host, Port: 22, Username: s.cliUsername, Password: password}
+	if s.sshPort != nil {
+		config.Port = *s.sshPort
+	}
+	if s.sshHostKeyList != nil {
+		config.HostKeySHA256 = s.sshHostKeyList.Fingerprints()
+	}
+	return dialTransport(ctx, config)
+}
+
 // buildDefaultCLISession resolves sw's OWN cliPassword cell, dials the
 // kind-appropriate byte transport (SSH on sw.sshPort or 22; telnet on
 // sw.telnetPort or the model's CliModelSpec.TelnetPort), wraps it in a
@@ -366,41 +397,7 @@ func buildDefaultCLISession(ctx context.Context, sw *Switch, kind cliTransportKi
 		return nil, err
 	}
 
-	var transport fastpath.Transport
-	switch kind {
-	case cliTransportSSH:
-		var hostKeys []string
-		if sw.sshHostKeyList != nil {
-			hostKeys = sw.sshHostKeyList.Fingerprints()
-		}
-		port := 22
-		if sw.sshPort != nil {
-			port = *sw.sshPort
-		}
-		transport, err = dialTransport(ctx, fastpath.SSHConfig{
-			Host:     sw.host,
-			Port:     port,
-			Username: sw.cliUsername,
-			Password: required,
-
-			HostKeySHA256: hostKeys,
-		})
-	case cliTransportTelnet:
-		port := spec.TelnetPort
-		if sw.telnetPort != nil {
-			port = *sw.telnetPort
-		}
-		transport, err = dialTransport(ctx, fastpath.TelnetConfig{
-			Host:     sw.host,
-			Port:     port,
-			Username: sw.cliUsername,
-			Password: required,
-		})
-	case cliTransportConsole:
-		transport, err = dialTransport(ctx, sw.consoleConfig(required))
-	default:
-		return nil, fmt.Errorf("unknown CLI transport kind %d", int(kind))
-	}
+	transport, err := sw.dialCLI(ctx, kind.backend(), required, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -814,7 +811,8 @@ func (s *Switch) UploadCertificateSCP(ctx context.Context, from SCPCertificate, 
 			before = &got
 		}
 	}
-	base := strings.ReplaceAll(s.host, ".", "-")
+	name, _ := splitHost(s.host)
+	base := strings.ReplaceAll(name, ".", "-")
 	err = s.runCLI(ctx, kind.backend(), true, func() error {
 		err := fastpath.DeployCertificateSCP(ctx, session, s.model, from.Source, from.Password, from.RemoteDir, base, from.Chain)
 		var off *fastpath.HTTPSOffError
