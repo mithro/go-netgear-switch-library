@@ -15,8 +15,10 @@ package virtual
 // assertSeedMatchesCapture.
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"reflect"
 	"sort"
@@ -26,6 +28,7 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
+	"github.com/mithro/go-netgear-switch-library/fastpath"
 	"github.com/mithro/go-netgear-switch-library/model"
 	"github.com/mithro/go-netgear-switch-library/snmp"
 )
@@ -495,8 +498,6 @@ func TestMgmtIPOverSNMPMatchesCaptures(t *testing.T) {
 		{SeedGSM7228PS(), captureGSM7228PS},
 	} {
 		t.Run(tt.seed.ModelKey, func(t *testing.T) {
-			// The same address in every fake, as the M4300-16X seed has none.
-			tt.seed.Mgmt = MgmtSim{Address: "10.1.5.20", Netmask: "255.255.255.0", Gateway: "10.1.5.1"}
 			m := tt.seed.OIDMap()
 			got, err := snmp.ParseMgmtIP(
 				rowsFor(m, snmp.IPAdEntAddr), rowsFor(m, snmp.IPAdEntNetmask),
@@ -510,9 +511,8 @@ func TestMgmtIPOverSNMPMatchesCaptures(t *testing.T) {
 				t.Errorf("netmask %s, gateway %s; capture has netmask %s, gateway %s",
 					strPtrDebug(got.Netmask), strPtrDebug(got.Gateway), strPtrDebug(want.Netmask), strPtrDebug(want.Gateway))
 			}
-			// The M4300-16X's address was read live after its capture was made.
-			if derefStr(got.Address) != "10.1.5.20" {
-				t.Errorf("address = %s, want 10.1.5.20", strPtrDebug(got.Address))
+			if derefStr(got.Address) != tt.seed.Mgmt.Address {
+				t.Errorf("address = %s, want %s", strPtrDebug(got.Address), tt.seed.Mgmt.Address)
 			}
 		})
 	}
@@ -1295,4 +1295,64 @@ func intSliceContains(s []int, v int) bool {
 		}
 	}
 	return false
+}
+
+// recording is a session that answers every command with the same recorded output.
+type recording struct {
+	fastpath.Session
+	text string
+}
+
+func (r recording) Run(context.Context, string) (string, error) { return r.text, nil }
+
+func TestSeedMgmtMatchesTheRecordedCommandLine(t *testing.T) {
+	for file, seed := range map[string]*State{
+		"gsm7252ps_show_network.txt":       SeedGSM7252PS(),
+		"gsm7228ps_network.txt":            SeedGSM7228PS(),
+		"m4300_24x_show_ip_management.txt": SeedM4300_24X(),
+		"m4300_16x_show_ip_management.txt": SeedM4300_16X(),
+	} {
+		text, err := os.ReadFile("../fastpath/testdata/cli/" + file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		m, err := model.GetModel(seed.ModelKey)
+		if err != nil {
+			t.Fatal(err)
+		}
+		reader, err := fastpath.NewReader(recording{text: string(text)}, m)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := reader.GetMgmtIP(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		recorded := MgmtSim{Address: derefStr(got.Address), Netmask: derefStr(got.Netmask), Gateway: derefStr(got.Gateway), Mode: string(got.Mode)}
+		if seed.Mgmt != recorded {
+			t.Errorf("%s: the seed has %+v, the switch said %+v", seed.ModelKey, seed.Mgmt, recorded)
+		}
+	}
+}
+
+// The S3300 listed 80, 443 and 60000 as its open TCP ports, and the last is telnet. The
+// web UI of the M4300-16X answers on 49152; its other ports are assumed.
+func TestSeedServices(t *testing.T) {
+	for _, tt := range []struct {
+		seed *State
+		want map[string]int
+	}{
+		{SeedGSM7228PS(), map[string]int{"http": 80, "https": 443, "telnet": 60000}},
+		{SeedM4300_16X(), map[string]int{"http": 80, "https": 49152, "ssh": 22, "telnet": 23}},
+	} {
+		on := map[string]int{}
+		for name, s := range tt.seed.Services {
+			if s.Enabled {
+				on[name] = *s.CLIPort
+			}
+		}
+		if !maps.Equal(on, tt.want) {
+			t.Errorf("%s: services on %v, want %v", tt.seed.ModelKey, on, tt.want)
+		}
+	}
 }

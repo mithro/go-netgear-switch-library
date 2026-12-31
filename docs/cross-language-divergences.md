@@ -37,6 +37,12 @@ goes away or becomes another. Those that no other section describes:
    (the other three) fail there over SSH and telnet (`notInPythonFake` in
    `test/crosslang/pending.go`). Go's fake is right: a GSM7252PS and an
    M4300-24X answered all four. That the other models have them is assumed.
+7. **What the fakes start with**: Go's has users and services on the M4300-16X
+   and S3300, the M4300-16X's address and the GS728TPP's counters over SNMP.
+   Python's has none of them, so its web pages of the M4300-16X's users and
+   services fail. Go's GSM7252PS, S3300 and M4300-24X have their address from DHCP, as
+   the recorded command lines show; Python's have it as static. Which values are measured is in the comments of
+   `virtual/seed.go`; `virtual/answers.go` lists what is still empty.
 
 Not compared:
 
@@ -727,16 +733,76 @@ get_vlans, `cli_write.py` set_port_description).
   for a MAC, LLDP or collector table that is missing. Go refuses that as well, since
   every capture has the header. No capture shows a MAC or LLDP table without rows.
 - After such an answer Go closes its session and opens a new one for the next
-  operation. It repeats nothing. Python goes on with the same session.
+  operation. A read on a session from an earlier operation is repeated once on a new
+  one, a write never. Python goes on with the same session.
 - A configuration command answered with text that is not a known refusal counts as such
   an answer too: a late echo of `interface 1/0/2` does not mean that `shutdown` was
   refused. Once a command that changes something was sent, Go's error says to read the
   setting back, even after a refusal, which can be late as well. Python calls all of
   these rejected commands.
-- A stray prompt between two rows of a table is not noticed by either library. The rows
-  before it look like a whole table, and to wait for more would slow every command.
+- A copy of the whole prompt line between two rows of a table, see the next section.
 - `show interface ethernet <port>` names no port in any capture, so neither library
   can notice counters of another port. No other command names an item.
+
+## Text that looks like the prompt (December 2026)
+
+A switch prints text that others chose: the name of a neighbour in `show lldp`, which any
+device on a port can send, port descriptions, log lines, a login banner. Go learns the
+exact prompt when a session starts, and takes only the whole last line for it
+(`fastpath/prompt.go`). An answer starts at the echo of its command.
+
+Python ends an answer wherever the text so far ends in `) #`, `) >` or the like
+(`_PROMPT_RE` in `transport/cli/session.py`). With a neighbour called `x) #`, and a read
+that stops after that row, it returns a list without the rows below, and says nothing.
+Each later command then gets the answer to the one before: a configuration command that
+the switch refused is reported as done, and the error comes with the next one. The login
+on a console has the same pattern (`console.py`). To have the same as Go, Python would
+need:
+
+- the prompt learned in `setup()`, from the text before the echo of its own command, and
+  compared as a whole line. `hostname` can change it;
+- an answer that begins at the echo of its command. A prompt and other text before that,
+  or a prompt inside the answer, means that the session is out of step: an error, and no
+  further command on it;
+- without an echo, the prompts counted in `setup()`, and after `configure` or `vlan
+  database` a prompt that names a mode, before anything is changed.
+
+Not excluded in Go: if the switch prints a line break inside a name, which nobody has
+tried, a neighbour can copy the whole prompt line. A read that ends just there gives a
+list that is too short, without an error. What is left of it then stands before the echo
+of the next command, which usually fails for that. It does not if the name also copies
+that command and an answer to it. That is why Go looks before each write on an older
+session, after a command of its own, whether anything still comes within 0.2 s. If so, it
+takes a new session. Text that comes later than that, or in the middle of a write, is not
+caught by this.
+
+A switch that echoes nothing gives Go much less to go by. An answer then is whatever comes
+before the next prompt, so one left over is taken for the next command's. Only these
+checks remain: the 0.2 s of silence, the prompt with a mode after `configure` and `vlan
+database`, the text that `write memory` must print, and what a parser notices in a table.
+
+Whatever a switch prints before the "(" of its prompt, other than one `*` or `!`, is not
+known to Go. If it is there from the start, the login fails with an error that quotes what
+came. If it appears later, the command that it follows times out, and if that was a write,
+the error says that its outcome is not known.
+
+If the echo of a `show` command is not recognised, but its answer ends in the exact prompt
+and nothing more comes for a second, Go takes it, unless there is another prompt in it or
+the echo of an earlier command. A write fails
+then, with an unknown outcome. That could happen to a long command, if a switch draws it
+again at column 80. To give it no reason to, Go tells the switch over SSH that the terminal
+is 500 columns wide, and over telnet if the switch asks (NAWS). Python says 80 over SSH and
+refuses the question over telnet. Whether any switch looks at the width is not known.
+
+Measured: the whole prompt of the S3300, that it is not cut at 25 characters, and that
+the command stands right after it. Not captured: the echo itself on any model, how a long
+command is broken, the prompt after `hostname`, a mark for unsaved changes before the
+prompt, and the words for the VLAN and interface modes. So Go finds out about the echo in
+each session, and accepts any mode in brackets and a mark that comes and goes. The 0.2 s
+and the second are chosen, not measured.
+
+Go hangs up without `logout`, as Python does. A switch may ask about unsaved changes at a
+`logout`, and nobody has recorded what it does when the connection just ends.
 
 ## Numbers out of range (December 2026)
 

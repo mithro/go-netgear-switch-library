@@ -95,9 +95,10 @@ func withPacketKinds(ports map[int]*PortSim) map[int]*PortSim {
 // Two non-physical interfaces, 417 and 418, are included so that a reader must
 // filter them out.
 //
-// Not measured: the MAC table and the BridgePorts map, the LLDP neighbour,
-// Mgmt.Mode and Mgmt.Gateway, and the sysDescr text, whose firmware version
-// differs from Firmware.
+// The management address is from "show network" on the same switch.
+//
+// Not measured: the MAC table and the BridgePorts map, the LLDP neighbour, and the
+// sysDescr text, whose firmware version differs from Firmware.
 func SeedGSM7252PS() *State {
 	ports := map[int]*PortSim{
 		1:   {Name: "1/0/1", Admin: true, Link: true, Speed: 1000, RxOctets: model.Ptr(uint64(45747246)), TxOctets: model.Ptr(uint64(912689098)), RxUcast: model.Ptr(uint64(217358)), TxUcast: model.Ptr(uint64(235430)), RxErrors: model.Ptr(uint64(0)), TxErrors: model.Ptr(uint64(0)), Description: model.Ptr("eth0.rpi5-pmod")},
@@ -272,7 +273,7 @@ func SeedGSM7252PS() *State {
 		{TimeMark: 75, LocalPort: 49, RemIdx: 7, Chassis: string([]byte{0xc8, 0x00, 0x84, 0x89, 0x71, 0x70}), PortID: "1/xg51", PortDesc: "eth0", SysName: "sw-cisco-shed"},
 	}
 
-	mgmt := MgmtSim{Address: "10.1.5.22", Netmask: "255.255.255.0", Gateway: "10.1.5.1", Mode: "static"}
+	mgmt := MgmtSim{Address: "10.1.5.22", Netmask: "255.255.255.0", Gateway: "10.1.5.1", Mode: "dhcp"}
 
 	s := NewState("gsm7252ps")
 
@@ -404,7 +405,10 @@ func SeedGSM7252PS() *State {
 // sensors, address, base MAC, and the MAC and LLDP rows are the captured
 // values. Two PoE ports deliver power and one reports a fault.
 //
-// Not measured: Mgmt.Mode and Mgmt.Gateway. Users and Services are empty.
+// "show network" gave the address with DHCP and the gateway (July 2026). Services are
+// from the switch's own list of open TCP ports, which had only 80, 443 and 60000; the last
+// one is telnet. "show users" lists two accounts, but their names and levels were not kept,
+// so guest and the words for both levels are ASSUMED.
 func SeedGSM7228PS() *State {
 	ports := map[int]*PortSim{
 		1:  {Name: "1/g1", Admin: true, Link: false, Speed: 0, RxOctets: model.Ptr(uint64(0)), TxOctets: model.Ptr(uint64(0)), RxUcast: model.Ptr(uint64(0)), TxUcast: model.Ptr(uint64(0)), RxErrors: model.Ptr(uint64(0)), TxErrors: model.Ptr(uint64(0))},
@@ -558,7 +562,7 @@ func SeedGSM7228PS() *State {
 		{TimeMark: 2, LocalPort: 51, RemIdx: 2, Chassis: string([]byte{0xe0, 0x91, 0xf5, 0x0c, 0xd5, 0xc7}), PortID: "1/0/50", PortDesc: "1/0/50", SysName: "sw-netgear-gsm7252ps-s2.welland.mithis.com", MgmtAddress: "10.1.5.23"},
 	}
 
-	mgmt := MgmtSim{Address: "10.1.5.11", Netmask: "255.255.255.0", Gateway: "10.1.5.1", Mode: "static"}
+	mgmt := MgmtSim{Address: "10.1.5.11", Netmask: "255.255.255.0", Gateway: "10.1.5.1", Mode: "dhcp"}
 
 	s := NewState("gsm7228ps")
 
@@ -591,6 +595,17 @@ func SeedGSM7228PS() *State {
 	s.Lldp = lldp
 
 	s.Mgmt = mgmt
+
+	s.Users = []UserSim{
+		{Name: "admin", HTTPAccessMode: "Super User", CLIAccessMode: "Read/Write"},
+		{Name: "guest", HTTPAccessMode: "Read Only", CLIAccessMode: "Read Only"},
+	}
+	s.Services = map[string]ServiceSim{
+		"http":   {Enabled: true, CLIPort: model.Ptr(80)},
+		"https":  {Enabled: true, CLIPort: model.Ptr(443)},
+		"ssh":    {}, // it has no SSH server
+		"telnet": {Enabled: true, CLIPort: model.Ptr(60000)},
+	}
 
 	s.ModelName = "GSM7228PS"
 
@@ -770,6 +785,8 @@ func applySwitchportSeed(s *State, table map[int]switchportSeedRow) {
 // MAC table is a part of the captured one. This model returns its base MAC as
 // text, so Dot1dBaseMacASCII is set. Every port is in access or trunk mode.
 //
+// The management address is from "show ip management" on the same switch.
+//
 // Not measured: SysDescr.
 func SeedM4300_24X() *State {
 	ports := map[int]*PortSim{
@@ -844,7 +861,7 @@ func SeedM4300_24X() *State {
 		{TimeMark: 1, LocalPort: 6, RemIdx: 1, Chassis: string([]byte{0xe4, 0x5f, 0x01, 0x8d, 0xf4, 0xfd}), PortID: string([]byte{0xe4, 0x5f, 0x01, 0x8d, 0xf4, 0xfd}), PortDesc: "eth0", SysName: "rpi4-ups", MgmtAddress: "10.1.90.248"},
 	}
 
-	mgmt := MgmtSim{Address: "10.1.5.13", Netmask: "255.255.255.0", Gateway: "10.1.5.1", Mode: "static"}
+	mgmt := MgmtSim{Address: "10.1.5.13", Netmask: "255.255.255.0", Gateway: "10.1.5.1", Mode: "dhcp"}
 
 	s := NewState("m4300-24x")
 
@@ -979,8 +996,13 @@ func SeedM4300_24X() *State {
 // VLANs, PoE, sensors and base MAC are the captured values. Ports 11 and 12
 // deliver 5000 mW and 2100 mW.
 //
-// The capture held no management address, so Mgmt is left at 0.0.0.0 with DHCP.
-// Users and Services are empty. SysDescr and SysObjectID are placeholders.
+// The management address is from "show ip management" on the same switch (July 2026).
+// SysDescr and SysObjectID are placeholders.
+//
+// ASSUMED: Users are those of the M4300-24X, and Services too, except for the HTTPS port.
+// Measured is that admin can log in, that SSH and telnet work, that port 80 answers, and
+// that this web UI answers on port 49152. That the command line and the web page name that
+// port is inferred.
 func SeedM4300_16X() *State {
 	ports := map[int]*PortSim{
 		1:   {Name: "1/0/1", Admin: true, Link: false, Speed: 0, RxOctets: model.Ptr(uint64(0)), TxOctets: model.Ptr(uint64(0)), RxErrors: model.Ptr(uint64(0)), TxErrors: model.Ptr(uint64(0))},
@@ -1063,7 +1085,7 @@ func SeedM4300_16X() *State {
 		{TimeMark: 1, LocalPort: 16, RemIdx: 1, Chassis: string([]byte{0x00, 0x0a, 0xfa, 0x24, 0x28, 0x25}), PortID: string([]byte{0x00, 0x0a, 0xfa, 0x24, 0x28, 0x1f}), PortDesc: "eth8", SysName: "ten64.welland.mithis.com", MgmtAddress: "10.1.5.1", OUIs: [][2]int{{0x00120f, 3}, {0x00120f, 1}}},
 	}
 
-	mgmt := MgmtSim{Address: "0.0.0.0", Netmask: "0.0.0.0", Gateway: "0.0.0.0", Mode: "dhcp"}
+	mgmt := MgmtSim{Address: "10.1.5.20", Netmask: "255.255.255.0", Gateway: "10.1.5.1", Mode: "dhcp"}
 
 	s := NewState("m4300-16x")
 
@@ -1089,6 +1111,17 @@ func SeedM4300_16X() *State {
 	s.Lldp = lldp
 
 	s.Mgmt = mgmt
+
+	s.Users = []UserSim{
+		{Name: "admin", HTTPAccessMode: "Super User", CLIAccessMode: "Privilege-15"},
+		{Name: "guest", HTTPAccessMode: "Read Only", CLIAccessMode: "Privilege-1"},
+	}
+	s.Services = map[string]ServiceSim{
+		"http":   {Enabled: true, Port: model.Ptr(80), CLIPort: model.Ptr(80)},
+		"https":  {Enabled: true, Port: model.Ptr(49152), CLIPort: model.Ptr(49152)},
+		"ssh":    {Enabled: true, Port: model.Ptr(22), CLIPort: model.Ptr(22), MaxSessions: model.Ptr(5), Present: "Both"},
+		"telnet": {Enabled: true, CLIPort: model.Ptr(23)},
+	}
 
 	s.NsdpMac = [6]byte{0x8c, 0x3b, 0xad, 0x69, 0x1c, 0x38}
 
@@ -1140,6 +1173,8 @@ func SeedM4300_16X() *State {
 // This model's agent has no vendor OIDs, so Sensors is empty and PoE power is
 // not available over SNMP. Its fans and power supplies appear as an inventory
 // in EntityComponents, and their health on the web page in HTTPSensors.
+//
+// Invented: the counters, of which no recording was kept.
 // SysObjectID is the value the switch returns, not a subtree it serves.
 func SeedGS728TPP() *State {
 	// ServesEtherlike: true on every physical port below -- this agent DOES
@@ -1306,9 +1341,19 @@ func SeedGS728TPP() *State {
 
 	mgmt := MgmtSim{Address: "10.2.5.10", Netmask: "255.255.255.0", Gateway: "10.2.5.1", Mode: "static"}
 
+	for port := 1; port <= 28; port++ {
+		sim, n := ports[port], uint64(0)
+		if sim.Link {
+			n = uint64(port) * 1000
+		}
+		sim.RxOctets, sim.TxOctets = model.Ptr(n*100), model.Ptr(n*200)
+		sim.RxUcast, sim.TxUcast = model.Ptr(n), model.Ptr(n*2)
+		sim.RxErrors, sim.TxErrors = model.Ptr(uint64(0)), model.Ptr(uint64(0))
+	}
+
 	s := NewState("gs728tpp")
 
-	s.Ports = withDefaultIfType(ports)
+	s.Ports = withPacketKinds(withDefaultIfType(ports))
 
 	s.Vlans = vlans
 

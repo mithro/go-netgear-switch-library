@@ -2850,19 +2850,13 @@ func TestHTTPFaceS3300Face404sAPathTheSpecDoesNotServe(t *testing.T) {
 // 16X-only PoE page (the 24X genuinely has none).
 func TestHTTPFaceM4300ServesEveryReadOpFromState(t *testing.T) {
 	tests := []struct {
-		modelKey string
-		seed     func() *State
-		hasPoE   bool
-		// usersSeeded is true only for m4300-24x: SeedM4300_16X leaves
-		// State.Users/Services unset (unmeasured on that SKU -- see its
-		// own doc comment), even though webui.HTTPModelSpec inherits
-		// m4300-24x's UsersPath/*ServicePath paths unchanged. This proves
-		// the fake honestly 404s those paths on m4300-16x rather than
-		// serving m4300-24x's data under a different model's name.
-		usersSeeded bool
+		modelKey  string
+		seed      func() *State
+		hasPoE    bool
+		httpsPort int
 	}{
-		{"m4300-24x", SeedM4300_24X, false, true},
-		{"m4300-16x", SeedM4300_16X, true, false},
+		{"m4300-24x", SeedM4300_24X, false, 443},
+		{"m4300-16x", SeedM4300_16X, true, 49152},
 	}
 	for _, tt := range tests {
 		t.Run(tt.modelKey, func(t *testing.T) {
@@ -2964,36 +2958,26 @@ func TestHTTPFaceM4300ServesEveryReadOpFromState(t *testing.T) {
 				}
 			}
 
-			if tt.usersSeeded {
-				users, err := reader.GetUsers(ctx)
-				if err != nil {
-					t.Fatalf("GetUsers() error = %v", err)
-				}
-				if len(users) != 2 || users[0].Name != "admin" || users[0].AccessMode != "Super User" {
-					t.Errorf("GetUsers() = %+v, want [admin/Super User, guest/Read Only]", users)
-				}
-				services, err := reader.GetServices(ctx)
-				if err != nil {
-					t.Fatalf("GetServices() error = %v", err)
-				}
-				byName := make(map[string]model.ServiceStatus, len(services))
-				for _, s := range services {
-					byName[s.Name] = s
-				}
-				if !byName["http"].Enabled || byName["http"].Port == nil || *byName["http"].Port != 80 {
-					t.Errorf("GetServices()[http] = %+v, want enabled=true, port=80", byName["http"])
-				}
-			} else {
-				// The spec inherits m4300-24x's UsersPath/*ServicePath
-				// unchanged, but this SKU's own seed never populated
-				// State.Users/Services -- the fake must 404 those paths
-				// honestly rather than serving another model's data.
-				if _, err := reader.GetUsers(ctx); err == nil {
-					t.Error("GetUsers() on m4300-16x (unseeded) error = nil, want a 404")
-				}
-				if _, err := reader.GetServices(ctx); err == nil {
-					t.Error("GetServices() on m4300-16x (unseeded) error = nil, want a 404")
-				}
+			users, err := reader.GetUsers(ctx)
+			if err != nil {
+				t.Fatalf("GetUsers() error = %v", err)
+			}
+			if len(users) != 2 || users[0].Name != "admin" || users[0].AccessMode != "Super User" {
+				t.Errorf("GetUsers() = %+v, want [admin/Super User, guest/Read Only]", users)
+			}
+			services, err := reader.GetServices(ctx)
+			if err != nil {
+				t.Fatalf("GetServices() error = %v", err)
+			}
+			byName := make(map[string]model.ServiceStatus, len(services))
+			for _, s := range services {
+				byName[s.Name] = s
+			}
+			if !byName["http"].Enabled || byName["http"].Port == nil || *byName["http"].Port != 80 {
+				t.Errorf("GetServices()[http] = %+v, want enabled=true, port=80", byName["http"])
+			}
+			if https := byName["https"]; !https.Enabled || https.Port == nil || *https.Port != tt.httpsPort {
+				t.Errorf("GetServices()[https] = %+v, want enabled=true, port=%d", https, tt.httpsPort)
 			}
 		})
 	}

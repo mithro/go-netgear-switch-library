@@ -454,7 +454,11 @@ func TestSNMPCommunityThatTurnsOnWithOtherSettings(t *testing.T) {
 
 func TestRemovingTheOwnCommunityIsNotKnown(t *testing.T) {
 	f := newAccessFake(t, "gsm7252ps", openTest(2, "test-ro", 1))
+	start := time.Now()
 	_, err := f.writer.RemoveSNMPCommunity(context.Background(), model.SNMPCommunityRef{Position: model.Ptr(1)}, true)
+	if took := time.Since(start); took > 30*time.Second {
+		t.Errorf("took %s: the list was asked for again and again, though nobody can answer", took)
+	}
 	if err == nil || !strings.Contains(err.Error(), "NOT KNOWN") || len(f.list()) != 1 {
 		t.Errorf("%v, %v", err, f.list())
 	}
