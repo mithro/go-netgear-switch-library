@@ -136,7 +136,8 @@
 //   - Assumed: that a save still in process is lost; that the counters, the uptime and the
 //     event log start at 0; that every session and the lock after wrong NSDP passwords end;
 //     that certificates stay, whether saved or not; that SSH host keys which were not saved
-//     are gone; that one of either that was being made is not made; that the status of the
+//     are gone; that one of either that was being made is not made (deleting the certificate
+//     ends the making of one too); that the status of the
 //     last save over SNMP stays; and what the console shows.
 //   - Assumed too, and to be changed with SaveConfigSim.SavesAtOnce: that a gs105pe,
 //     gs110emx and gs305ep keep every change, and that all others lose it. The manual of

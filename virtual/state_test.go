@@ -772,7 +772,6 @@ func TestSnapshotAndRestorePreserveNoStaticRow(t *testing.T) {
 	}
 }
 
-// A SET that fails takes the state back, and PoE with it.
 func TestRestorePutsTheShellBack(t *testing.T) {
 	st := SeedGSM7252PS()
 	st.Shell.Banner, st.Dot1qVLANsOff = "before", true
@@ -785,6 +784,7 @@ func TestRestorePutsTheShellBack(t *testing.T) {
 	}
 }
 
+// A SET that fails takes the state back, and PoE with it.
 func TestRestorePutsPoEBack(t *testing.T) {
 	st, want := SeedGSM7252PS(), SeedGSM7252PS()
 	snap := st.Snapshot()

@@ -803,10 +803,13 @@ func (f *CliFace) certificateCommand(c string) (string, bool) {
 	if generate {
 		if https.Present == "" {
 			https.Present = noCertificate
+			if f.state.webCertificate != nil {
+				https.Present = hasCertificate
+			}
 		}
 		https.Generating = hasCertificate
 	} else {
-		https.Present, f.state.webCertificate = noCertificate, nil
+		https.Present, https.Generating, f.state.webCertificate = noCertificate, "", nil
 	}
 	f.state.Services["https"] = https
 	return cliAccepted, true
