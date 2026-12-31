@@ -159,7 +159,7 @@ func (w *Writer) checkHostKeyWrite(t model.SSHKeyType) error {
 		return err
 	}
 	if CarriedBy(w.session) == model.BackendSSH {
-		return fmt.Errorf("model %q: SSH must be off while a host key is generated or deleted, so it cannot be done over SSH; use telnet: %w",
+		return fmt.Errorf("model %q: SSH must be off while a host key is generated, deleted or copied, so it cannot be done over SSH; use telnet: %w",
 			w.model.Key, model.ErrUnsupportedCapability)
 	}
 	return nil
@@ -174,12 +174,20 @@ func (w *Writer) readyForHostKeys(ctx context.Context) (hostKeyPage, error) {
 		return page, fmt.Errorf("%w, because the state of the host keys could not be read: %w", ErrNothingChanged, err)
 	case page.SSHEnabled:
 		return page, fmt.Errorf("%w: SSH is on, and it must be off; %s. Turn it off first (\"--backend telnet set-service ssh off\")", ErrNothingChanged, w.sshOffRule())
-	case page.sessions != nil && *page.sessions > 0:
-		return page, fmt.Errorf("%w: %d SSH sessions are still open, and there may be none; %s", ErrNothingChanged, *page.sessions, w.sshOffRule())
-	case len(page.Generating) > 0:
-		return page, fmt.Errorf("%w: the switch is already generating a host key (%s)", ErrNothingChanged, keyNames(page.Generating))
 	}
-	return page, nil
+	return page, w.quietForHostKeys(page)
+}
+
+// quietForHostKeys refuses to go on if SSH, which is off, still has open sessions, or if a
+// key is being made.
+func (w *Writer) quietForHostKeys(page hostKeyPage) error {
+	switch {
+	case page.sessions != nil && *page.sessions > 0:
+		return fmt.Errorf("%w: %d SSH sessions are still open, and there may be none; %s", ErrNothingChanged, *page.sessions, w.sshOffRule())
+	case len(page.Generating) > 0:
+		return fmt.Errorf("%w: the switch is already generating a host key (%s)", ErrNothingChanged, keyNames(page.Generating))
+	}
+	return nil
 }
 
 // sshOffRule says where the rule comes from that SSH must be off.

@@ -151,6 +151,7 @@ func registerWriteTools(s *mcp.Server, env EnvFunc) {
 	registerSetMgmtIP(s, env)
 	registerUploadCertificate(s, env)
 	registerUploadCertificateSCP(s, env)
+	registerUploadHostKeySCP(s, env)
 }
 
 // protectedDoc ends the description of a write that is refused on a protected

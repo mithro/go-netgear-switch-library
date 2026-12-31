@@ -35,7 +35,8 @@ var fieldsAtARestart = map[reflect.Type]map[string][]string{
 			"HideCommunityNames", "ShownCommunities", "HideLAGMembers", "PortTableDelay", "NoPortTable", "NoPoETable", "OldPoETable", "NsdpAuthV2",
 			"HTTPMaxSessions", "Dot1dBaseMacASCII", "VLANPortListWidth", "ScpFiles", "VlanMembershipPage", "Reload", "Shell",
 		},
-		apart: {"received", "ModelKey", "webCertificate", "PDUEgressWrites", "Reboots", "mu", "servedOff", "boot", "generation"},
+		apart: {"received", "ModelKey", "webCertificate", "sshHostKey", // saved, see TestARestartAndACopiedHostKey
+			"PDUEgressWrites", "Reboots", "mu", "servedOff", "boot", "generation"},
 	},
 	reflect.TypeFor[PortSim](): {
 		saved: {"Admin", "Description", "FlowControl", "PhysicalMode", "KeptType", "AutonegAdmin", "SpeedAdmin", "DuplexAdminMode"},

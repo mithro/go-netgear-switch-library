@@ -161,11 +161,13 @@ var WriteOperations = []Operation{
 		Backends: append([]model.Backend{model.BackendSNMP}, cliBackends...)},
 	{Name: "remove_snmp_community", Kind: OperationKindWrite, Summary: "Remove an SNMP community",
 		Backends: append([]model.Backend{model.BackendSNMP}, cliBackends...)},
-	// generate_ssh_host_key, delete_ssh_host_key: from NETGEAR's manuals, like
-	// set_service. Not over SSH, because it must be off. Python has neither.
+	// generate_ssh_host_key, delete_ssh_host_key, upload_ssh_host_key_scp: from NETGEAR's manuals, like
+	// set_service. Not over SSH, because it must be off. Python has none of them.
 	{Name: "generate_ssh_host_key", Kind: OperationKindWrite, Summary: "Generate an SSH host key",
 		Backends: []model.Backend{model.BackendTelnet, model.BackendConsole}},
 	{Name: "delete_ssh_host_key", Kind: OperationKindWrite, Summary: "Delete an SSH host key",
+		Backends: []model.Backend{model.BackendTelnet, model.BackendConsole}},
+	{Name: "upload_ssh_host_key_scp", Kind: OperationKindWrite, Summary: "Copy an SSH host key of your own from an SCP server",
 		Backends: []model.Backend{model.BackendTelnet, model.BackendConsole}},
 	// generate_https_certificate, delete_https_certificate: likewise, but also over SSH.
 	{Name: "generate_https_certificate", Kind: OperationKindWrite, Summary: "Generate the switch's own HTTPS certificate",

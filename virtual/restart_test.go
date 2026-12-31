@@ -545,7 +545,8 @@ func TestACommandFromBeforeARestartDoesNothing(t *testing.T) {
 	_, ran := face.Run(t.Context(), "configure terminal")
 	_, saved := face.RunWriteMemory(t.Context(), "write memory", false)
 	_, copied := face.RunSCPCopy(t.Context(), "copy scp://u@h/a.pem nvram:sslpem-server", "")
-	for what, err := range map[string]error{"a command": ran, "write memory": saved, "a copy": copied} {
+	_, keyed := face.RunSCPCopy(t.Context(), "copy scp://u@h/a.key "+hostKeyDest, "")
+	for what, err := range map[string]error{"a command": ran, "write memory": saved, "a copy": copied, "a copy of a host key": keyed} {
 		if !errors.Is(err, errSessionEnded) {
 			t.Errorf("%s: %v", what, err)
 		}

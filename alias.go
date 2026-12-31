@@ -128,8 +128,11 @@ type (
 	// [model.SSHHostKeyStatus].
 	SSHHostKeyStatus = model.SSHHostKeyStatus
 	// SSHHostKeyResult is what [Switch.GenerateSSHHostKey] or
-	// [Switch.DeleteSSHHostKey] did. See [model.SSHHostKeyResult].
+	// [Switch.DeleteSSHHostKey] or [Switch.UploadSSHHostKeySCP] did. See [model.SSHHostKeyResult].
 	SSHHostKeyResult = model.SSHHostKeyResult
+	// SCPHostKey says what [Switch.UploadSSHHostKeySCP] copies, and from where. See
+	// [model.SCPHostKey].
+	SCPHostKey = model.SCPHostKey
 	// HTTPSCertificateStatus is what [Switch.GetHTTPSCertificateStatus] returns. See
 	// [model.HTTPSCertificateStatus].
 	HTTPSCertificateStatus = model.HTTPSCertificateStatus

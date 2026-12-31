@@ -127,6 +127,8 @@ func callOver(sw *netgearswitch.Switch, b model.Backend, method string) error {
 			arg = netgearswitch.SNMPCommunityRef{Position: model.Ptr(2)}
 		case netgearswitch.SSHKeyType:
 			arg = netgearswitch.SSHKeyRSA
+		case netgearswitch.SCPHostKey:
+			arg = netgearswitch.SCPHostKey{Source: "a@192.0.2.5", File: "/k", PublicKey: publicKey()}
 		case int:
 			arg = 2
 		case bool:

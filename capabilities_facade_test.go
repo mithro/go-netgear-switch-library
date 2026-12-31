@@ -60,6 +60,7 @@ var operationFacadeMethod = map[string]string{
 	"set_service":             "SetService",
 	"get_ssh_host_key_status": "GetSSHHostKeyStatus",
 	"generate_ssh_host_key":   "GenerateSSHHostKey",
+	"upload_ssh_host_key_scp": "UploadSSHHostKeySCP",
 	"delete_ssh_host_key":     "DeleteSSHHostKey",
 
 	"get_https_certificate_status": "GetHTTPSCertificateStatus",

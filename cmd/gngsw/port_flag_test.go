@@ -71,6 +71,45 @@ func TestPortsOfSSHAndTelnet(t *testing.T) {
 		}
 	}
 
+	// This one goes over telnet or the console. A password from standard input is not asked for.
+	keyPEM := secretFile(t, func() string { _, key := newKeyPair(t); return key }())
+	upload := " upload-ssh-host-key-scp --force --scp-source a@b --remote-file /k --key " + keyPEM + " --scp-password-file "
+	for last, starts := range map[string]string{" --yes": "error: the port 1 in the host", " --dry-run": "error: DRY-RUN: this would be refused: the port 1 in the host"} {
+		stdin := strings.NewReader("hunter2\n")
+		var out, errOut strings.Builder
+		code := Run(strings.Fields("--host 127.0.0.1:1 --model gsm7252ps --http-password-file "+secret+" --backend telnet"+upload+"-"+last), &App{Stdin: stdin, Stdout: &out, Stderr: &errOut})
+		if code != 1 || out.Len() != 0 || !strings.HasPrefix(errOut.String(), starts) || !strings.Contains(errOut.String(), "--telnet-port") || stdin.Len() != len("hunter2\n") {
+			t.Errorf("%s: exit %d, %q, %q, %d bytes left", last, code, out.String(), errOut.String(), stdin.Len())
+		}
+	}
+	for _, way := range []string{"--backend telnet --telnet-port " + strconv.Itoa(vsw.TelnetPort), "--backend console --console tcp://127.0.0.1:1"} {
+		code, out, errOut := run(way + upload + secret + " --dry-run")
+		if code != 0 || !strings.HasPrefix(out, "DRY-RUN: would copy the SSH host key") ||
+			strings.Count(errOut, "WARNING: if SSH is on, the key that the switch presents after the copy will not be compared") != 1 {
+			t.Errorf("%s: exit %d, %q, %q", way, code, out, errOut)
+		}
+	}
+
+	// Nor for a path or source that is refused.
+	for line, says := range map[string]string{
+		"upload-ssh-host-key-scp --remote-file k --scp-source a@b --key " + keyPEM:        "must be the absolute path",
+		"upload-ssh-host-key-scp --remote-file /k --scp-source a:sesam@b --key " + keyPEM: "must not contain a password",
+		"upload-ssh-host-key-scp --remote-file /k --scp-source scp://a@b --key " + keyPEM: "without scp://",
+		"upload-certificate-scp --scp-source scp://a@b --remote-dir /d":                   "without scp://",
+		"upload-certificate-scp --scp-source scp://b --remote-dir /d":                     "without scp://",
+		"upload-certificate-scp --scp-source D/a:sesam@b --remote-dir /d":                 `no "/" before the "@"`,
+		"upload-certificate-scp --scp-source a@b --remote-dir staging":                    "must be an absolute path",
+	} {
+		for _, last := range []string{" --yes", " --yes --force", " --dry-run"} {
+			stdin := strings.NewReader("hunter2\n")
+			var out, errOut strings.Builder
+			code := Run(strings.Fields("--host 127.0.0.1 --model gsm7252ps --http-password-file "+secret+" --backend telnet "+line+" --scp-password-file -"+last), &App{Stdin: stdin, Stdout: &out, Stderr: &errOut})
+			if code != 1 || out.Len() != 0 || !strings.Contains(errOut.String(), says) || strings.Contains(errOut.String(), "sesam") || stdin.Len() != len("hunter2\n") {
+				t.Errorf("%s%s: exit %d, %q, %q, %d bytes left", line, last, code, out.String(), errOut.String(), stdin.Len())
+			}
+		}
+	}
+
 	// The flag wins over the inventory.
 	inventory := filepath.Join(t.TempDir(), "switches.toml")
 	for _, tc := range []struct {

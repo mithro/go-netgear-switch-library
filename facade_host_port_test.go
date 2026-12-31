@@ -138,6 +138,9 @@ func TestPortInTheHostIsNotForTheCommandLine(t *testing.T) {
 	refused("the host key", "SSH", err)
 	source := netgearswitch.SCPCertificate{Source: "user@192.0.2.9", Password: "pw", RemoteDir: "/staging"}
 	refused("a certificate over SCP", "SSH", sw.UploadCertificateSCP(t.Context(), source, true))
+	key := netgearswitch.SCPHostKey{Source: "user@192.0.2.9", File: "/k", PublicKey: publicKey()}
+	_, err = sw.UploadSSHHostKeySCP(t.Context(), key, netgearswitch.Write{Backend: &telnet, Force: true})
+	refused("an SSH host key over SCP", "telnet", err)
 	plan, err := sw.PlanRecording(quickRecording)
 	if err != nil {
 		t.Fatal(err)

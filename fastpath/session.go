@@ -69,19 +69,34 @@ var passwordRE = regexp.MustCompile(`[Pp]assword:\s*$`)
 // every ShellDriver read loop uses.
 const recvChunkSize = 4096
 
-// The five SCP sentinels (transport dossier §1.1, session.py:39-47) are
-// NOT anchored to end-of-buffer (unlike passwordRE): they appear
-// inline as the switch's SCP client runs, so they are matched anywhere in
-// the buffer accumulated since the last answered prompt. GROUNDED in the
-// working certbot-hook FastpathScpUpdater._send_copy regexes per the pin's
-// own comment.
+// What the switch says in a copy over SCP. They are not anchored to the end, unlike
+// passwordRE, and are matched in all that came since the last answer. They began as those
+// of a certbot hook in use, by way of Python (session.py:39-47). scpTOFURE, scpHostKeyLineRE
+// and scpNotValidRE are this library's own.
 var (
-	scpTOFURE     = regexp.MustCompile(`(?i)host key|continue connecting|\(yes\s*/\s*no`)
-	scpPasswordRE = regexp.MustCompile(`[Pp]assword:`)
-	scpConfirmRE  = regexp.MustCompile(`\(y\s*/\s*n\)`)
-	scpSuccessRE  = regexp.MustCompile(`(?i)bytes transferred|completed successfully|operation completed`)
-	scpFailureRE  = regexp.MustCompile(`(?i)transfer failed|failed!|%\s*error|error during`)
+	// The question whether to trust the SCP server's key. The hook takes every "host key"
+	// for it, which messages that ask nothing have too: "Host key verification failed.", and
+	// an M4100's "Host key file transfer operation completed successfully." So here it
+	// counts only in scpHostKeyLineRE, which is for a line that has not ended.
+	scpTOFURE        = regexp.MustCompile(`(?i)\(yes\s*/\s*no|continue connecting[^\r\n]*[?:]`)
+	scpHostKeyLineRE = regexp.MustCompile(`(?i)host key[^\r\n]*[?:][ \t]*$`)
+	scpPasswordRE    = regexp.MustCompile(`[Pp]assword:`)
+	scpConfirmRE     = regexp.MustCompile(`\(y\s*/\s*n\)`)
+	scpSuccessRE     = regexp.MustCompile(`(?i)bytes transferred|completed successfully|operation completed`)
+	scpFailureRE     = regexp.MustCompile(`(?i)transfer failed|failed!|%\s*error|error during`)
+	// As a user reported it of an M4100, for a public key.
+	scpNotValidRE = regexp.MustCompile(`(?i)\bfile not valid\b`)
 )
+
+// copyRefusedError is in the error of [ShellDriver.RunSCPCopy] if the switch said in known
+// words that it did not copy. Without it the prompt came back after something else, which
+// can be a success in words that nobody has recorded.
+type copyRefusedError struct{ error }
+
+func (e copyRefusedError) Unwrap() error { return e.error }
+
+// consoleQuestion is what an error says if a question may have been left open.
+const consoleQuestion = "If the connection is a serial console, a question may still be open there, where the next Enter could answer it"
 
 // rejectionRE matches a line with which a switch refused a command. Measured:
 // "% Invalid input detected at '^' marker.", "% Unrecognized command",
@@ -538,7 +553,12 @@ func (d *ShellDriver) run(ctx context.Context, command string) (string, error) {
 }
 
 // RunSCPCopy implements [Session]. The host key of the SCP server is always
-// accepted. Each read is bounded by the transport's timeout, so a transfer that
+// accepted, with one "yes"; a second such question is left open, and the copy fails. The
+// question is one with "(yes/no" or "continue connecting", or a line about a "host key" that
+// ends in "?" or ":" and after which nothing comes for a second. Any other question stays
+// open too, and the error quotes it, unless "password:" or "(y/n)" is in it.
+//
+// Each read is bounded by the transport's timeout, so a transfer that
 // prints nothing for longer than that fails. One that goes on printing may take 2 hours.
 // Once the switch has reported success or failure, its prompt must follow within 2
 // minutes. After each of these limits the error wraps [ErrCliTransport], and the file may
@@ -567,15 +587,30 @@ func (d *ShellDriver) RunSCPCopy(ctx context.Context, command, scpPassword strin
 	if err := d.writeLine(command); err != nil {
 		return "", err
 	}
+	hide := func(text string) string {
+		if scpPassword == "" {
+			return text
+		}
+		return strings.ReplaceAll(text, decodeLatin1([]byte(scpPassword)), "***") // as an echo reads
+	}
 	var transcript strings.Builder
 	var buf strings.Builder
 	succeeded, failed, answered := false, false, false
+	trusted, loggedIn := false, false // the SCP server's key was accepted, the password sent
 	chunk := make([]byte, recvChunkSize)
 	waiting, stop := d.limits.patient(ctx, d.limits.cancelCopy, d.limits.copying)
 	defer stop()
 	reported := false // success or failure
 	for transcript.Len() <= d.limits.bytes {
-		n, err := d.read(waiting, chunk)
+		var n int
+		var err error
+		silent := false // after what may be a question; the rest of its line can still come
+		if !failed && !trusted && !loggedIn && scpHostKeyLineRE.MatchString(buf.String()) {
+			n, silent, err = d.readWithin(waiting, chunk, unclearTime)
+			silent = silent && err == nil
+		} else {
+			n, err = d.read(waiting, chunk)
+		}
 		if n > 0 {
 			received := decodeLatin1(chunk[:n])
 			transcript.WriteString(received)
@@ -585,7 +620,10 @@ func (d *ShellDriver) RunSCPCopy(ctx context.Context, command, scpPassword strin
 		// After a failure keep reading, so that the prompt which follows is
 		// not left for the next command.
 		failed = failed || scpFailureRE.MatchString(text)
-		if !failed && scpTOFURE.MatchString(text) {
+		// Once only: the rest of the question may come in a later read, and a second "yes"
+		// would answer whatever comes next.
+		if !failed && !trusted && (silent || scpTOFURE.MatchString(text)) {
+			trusted = true
 			if err := d.writeLine("yes"); err != nil {
 				return "", err
 			}
@@ -594,6 +632,7 @@ func (d *ShellDriver) RunSCPCopy(ctx context.Context, command, scpPassword strin
 			continue
 		}
 		if !failed && scpPasswordRE.MatchString(text) {
+			loggedIn = true
 			if err := d.writeLine(scpPassword); err != nil {
 				return "", err
 			}
@@ -627,17 +666,24 @@ func (d *ShellDriver) RunSCPCopy(ctx context.Context, command, scpPassword strin
 			}
 			d.waiting = false
 			if failed || !succeeded {
-				said := HideSCPPassword(cleanOutput(text, command))
-				if scpPassword != "" {
-					said = strings.ReplaceAll(said, decodeLatin1([]byte(scpPassword)), "***") // as an echo reads
+				said := cleanOutput(text, command)
+				err := fmt.Errorf("%w: %q: the switch did not report a completed copy; it said %q", ErrCliCommandRejected, HideSCPPassword(command), hide(HideSCPPassword(said)))
+				if failed || rejectionRE.MatchString(said) || scpNotValidRE.MatchString(said) {
+					err = copyRefusedError{err}
 				}
-				return "", fmt.Errorf("%w: %q: the switch did not report a completed copy; it said %q", ErrCliCommandRejected, HideSCPPassword(command), said)
+				return "", err
 			}
 			return transcript.String(), nil
 		}
 		if n == 0 {
 			if err != nil && !errors.Is(err, io.EOF) {
-				return "", inDoubt(fmt.Errorf("%w: read failed: %w", ErrCliTransport, err), command)
+				last := HideSCPPassword(lastWords(command, hide(text)))
+				if answered && strings.TrimSpace(text) == "" {
+					last = "; after this library's last answer the switch said nothing"
+				} else if pendingLine(text) != "" {
+					last += ". " + consoleQuestion
+				}
+				return "", inDoubt(fmt.Errorf("%w: read failed: %w%s", ErrCliTransport, err, last), command)
 			}
 			break
 		}
@@ -687,8 +733,7 @@ func (d *ShellDriver) RunWriteMemory(ctx context.Context, command string, prestu
 	waiting, stop := d.limits.patient(ctx, d.limits.cancelChange, d.limits.answer)
 	defer stop()
 	leftOpen := func(question, why string) error {
-		return errOutOfStep(command, fmt.Sprintf("the switch asked %q, %s. If the connection is a serial console, "+
-			"a question may still be open there, where the next Enter could answer it", question, why))
+		return errOutOfStep(command, fmt.Sprintf("the switch asked %q, %s. %s", question, why, consoleQuestion))
 	}
 	transcript, err := d.readOn(waiting, "", func(text string) (done bool, err error) {
 		_, after, found := typed(text, command)

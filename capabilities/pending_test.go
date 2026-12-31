@@ -16,6 +16,7 @@ var pendingInPython = map[string]string{
 	"remove_snmp_community": "none yet: Python has nothing for SNMP access",
 
 	"generate_ssh_host_key":   "none: Python does nothing with host keys",
+	"upload_ssh_host_key_scp": "none: Python does nothing with host keys",
 	"delete_ssh_host_key":     "none: Python does nothing with host keys",
 	"get_ssh_host_key_status": "none: Python does nothing with host keys",
 

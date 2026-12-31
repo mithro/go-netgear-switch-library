@@ -21,7 +21,8 @@ var operations = map[string]string{
 	"gngsw generate-https-certificate": "generate_https_certificate", "gngsw delete-https-certificate": "delete_https_certificate",
 	"gngsw save-config": "save_config", "gngsw cycle-poe": "cycle_poe", "gngsw clear-poe-fault": "clear_poe_fault",
 	"gngsw upload-certificate": "upload_certificate", "gngsw upload-certificate-scp": "upload_certificate_scp",
-	"gngsw pvid": "set_pvid", "gngsw vlan set": "set_vlan_membership", "gngsw vlan create": "create_vlan",
+	"gngsw upload-ssh-host-key-scp": "upload_ssh_host_key_scp",
+	"gngsw pvid":                    "set_pvid", "gngsw vlan set": "set_vlan_membership", "gngsw vlan create": "create_vlan",
 	"gngsw vlan delete": "delete_vlan", "gngsw ip set": "set_mgmt_ip", "gngsw hostname set": "set_hostname",
 	"gngsw syslog set": "set_syslog_enabled", "gngsw syslog add": "add_syslog_collector", "gngsw syslog remove": "remove_syslog_collector",
 	"gngsw snmp-access": "get_snmp_access", "gngsw snmp-community add": "add_snmp_community",
@@ -76,8 +77,9 @@ func (cc *cmdContext) remarkOnLogin(sw *netgearswitch.Switch) {
 		given      []string
 		checked    bool
 	}{
-		{"--ssh-host-key-sha256", "SSH", cc.flags.sshHostKeys, backend == netgearswitch.BackendSSH},
-		// upload-certificate-scp compares the new certificate with it.
+		{"--ssh-host-key-sha256", "SSH", cc.flags.sshHostKeys, backend == netgearswitch.BackendSSH || operations[cc.command] == "upload_ssh_host_key_scp"},
+		// upload-ssh-host-key-scp compares the new key with it, and upload-certificate-scp the
+		// new certificate with the next one.
 		{"--https-certificate-sha256", "HTTPS", cc.flags.httpsCertificates, backend == netgearswitch.BackendHTTP || operations[cc.command] == "upload_certificate_scp"},
 	} {
 		if len(pin.given) > 0 && !pin.checked {
