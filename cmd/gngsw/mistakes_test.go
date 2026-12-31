@@ -25,6 +25,7 @@ func TestMistakesDoNotShowSecrets(t *testing.T) {
 		"--dry-run --scp-source user:hunter2@host upload-certificate-scp":     "--dry-run must come after its command",
 		"--jsn --http-password hunter2":                                       "unknown flag: --jsn",
 		"--jsn --http-password=hunter2 ports":                                 "unknown flag: --jsn",
+		"port --scp-source hunter2 5 up":                                      "unknown flag: --scp-source\n",
 		"--http-pasword hunter2 ports":                                        "unknown flag: --http-pasword",
 		"--http-pasword=hunter2 ports":                                        "unknown flag: --http-pasword",
 		"-http-password hunter2 ports":                                        `unknown shorthand flag: "t"`,

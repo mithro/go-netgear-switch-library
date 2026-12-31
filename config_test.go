@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -150,6 +151,14 @@ func TestResolveSecretRunnerTimeout(t *testing.T) {
 	}
 }
 
+// needsModes skips a test of permissions where Go does not show them.
+func needsModes(t *testing.T) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("Go does not show permissions there")
+	}
+}
+
 func TestEnsureSecureFileOK(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "secure.toml")
@@ -162,6 +171,7 @@ func TestEnsureSecureFileOK(t *testing.T) {
 }
 
 func TestEnsureSecureFileInsecure(t *testing.T) {
+	needsModes(t)
 	dir := t.TempDir()
 	path := filepath.Join(dir, "insecure.toml")
 	if err := os.WriteFile(path, []byte("data"), 0o644); err != nil {
@@ -177,6 +187,7 @@ func TestEnsureSecureFileInsecure(t *testing.T) {
 }
 
 func TestEnsureSecureFileGroupWritable(t *testing.T) {
+	needsModes(t)
 	dir := t.TempDir()
 	path := filepath.Join(dir, "group-writable.toml")
 	if err := os.WriteFile(path, []byte("data"), 0o660); err != nil {

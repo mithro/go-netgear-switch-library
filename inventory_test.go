@@ -139,6 +139,7 @@ func TestLoadInventoryProtectedPortsMixedTypesRejected(t *testing.T) {
 }
 
 func TestLoadInventoryLiteralSecretInsecureFile(t *testing.T) {
+	needsModes(t)
 	content := "[switches.a]\nmodel = \"gs305ep\"\nhost = \"10.0.0.1\"\nhttp = { password = \"literal-secret\" }\n"
 	path := writeInventory(t, content, 0o644)
 
