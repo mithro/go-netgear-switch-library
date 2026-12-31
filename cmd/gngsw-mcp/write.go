@@ -205,8 +205,8 @@ func parsePortRate(rate string) (mbps int, ok bool) {
 
 // portChangeNote is what a change of a port's speed or flow control does besides.
 const portChangeNote = "A member of a LAG is refused without force, over SNMP, the command line and the web UIs of the managed switches; the others do not " +
-	"show membership. The default on a GSM7252PS, S3300 or M4300 is SNMP, which follows Netgear's MIB and was never tried on a real switch: " +
-	"if it is refused there, name another backend. Over the web UI of a GS305EP the request also sends the priority 0, which may set the port's PoE priority to low, " +
+	"show membership. On a GSM7252PS, S3300 or M4300 name a backend (ssh, telnet, http or snmp; the error lists those of the model). Without one it is refused, " +
+	"since a change over SNMP, the default there, follows Netgear's MIB and was never tried on a real switch. Over the web UI of a GS305EP the request also sends the priority 0, which may set the port's PoE priority to low, " +
 	"so a port with another PoE priority is refused."
 
 func registerSetPortSpeed(s *mcp.Server, env EnvFunc) {

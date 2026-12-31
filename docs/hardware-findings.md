@@ -1004,6 +1004,11 @@ the Python project has a row of it.** The three columns are read-write in both:
   port that the command line shows as off; do the LAG tables show LAGs without members. Then,
   with the owner's yes and on a port without a link, one change to 100 and back to auto, and
   flow control on and off, each compared with `show port`.
+- **SNMP has to be named** for a change (`--backend snmp`), because it is the default backend
+  of these models and nobody has tried it. After a trial on a model, take that model out of
+  `portSettingsByName` in `snmp/port_settings.go`, one line; the refusal and the support tables
+  follow. Then correct the texts too: the help of `gngsw speed` and `flow-control`,
+  `portChangeNote` in `cmd/gngsw-mcp/write.go`, and the docs of `SetPortSpeed`.
 
 **To record,** all of it by reading only:
 

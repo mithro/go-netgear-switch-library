@@ -761,9 +761,10 @@ What each rests on is in PORT-2 in `hardware-findings.md`.
    the managed switches, and over SNMP. Python does not look.
 8. **Over SNMP** Go sets both on the GSM7252PS, S3300 and M4300, in Netgear's port table
    (`snmp/port_settings.go`), and reads `speed_config` and `flow_control` from it. That
-   follows the MIB: nobody has seen the table on a switch. SNMP is the default backend, so
-   without `--backend` such a change now goes there, where it was refused before. Python
-   refuses both over SNMP, and gives null.
+   follows the MIB: nobody has seen the table on a switch. So a change goes over SNMP only
+   if SNMP is named, although it is the default backend. Without a name Go refuses, as Python
+   does, and lists the backends that can be named. Go refuses a dry run too. Python refuses
+   both over SNMP in any case, and gives null.
 
 ## Pages that show another item (December 2026)
 

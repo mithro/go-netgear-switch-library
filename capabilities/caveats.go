@@ -91,15 +91,27 @@ func portSettingCaveat(m *model.SwitchModel) string {
 // snmpPortSettingCaveat is what a change of a port's speed or flow control over SNMP
 // rests on.
 func snmpPortSettingCaveat(m *model.SwitchModel, op Operation) string {
+	caveat := snmp.PortSettingsCaveat
 	switch {
 	case op.Name == "set_flow_control" && m.Key == "gsm7252ps":
-		return snmp.PortSettingsCaveat + "; its three values may be only two on this model, and then turning flow control off is refused"
+		caveat += "; its three values may be only two on this model, and then turning flow control off is refused"
 	case op.Name == "set_flow_control":
-		return snmp.PortSettingsCaveat
 	case strings.HasPrefix(m.Key, "m4300-"):
-		return snmp.PortSettingsCaveat + "; auto, and 100 on a copper port"
+		caveat += "; auto, and 100 on a copper port"
+	default:
+		caveat += "; auto, and 10 and 100 on a copper port"
 	}
-	return snmp.PortSettingsCaveat + "; auto, and 10 and 100 on a copper port"
+	if NeedsNamedBackend(m, model.BackendSNMP, op.Name) {
+		caveat += "; so SNMP has to be named, although it is the default backend"
+	}
+	return caveat
+}
+
+// NeedsNamedBackend reports whether the operation goes over backend only if the caller
+// names that backend, even where it is the model's default. That is so for a change that
+// the library can send but nobody has tried on a switch, if it was refused before.
+func NeedsNamedBackend(m *model.SwitchModel, backend model.Backend, operation string) bool {
+	return backend == model.BackendSNMP && portSettingOps[operation] && snmp.PortSettingsNeedName(m)
 }
 
 // poeConfigCaveat is what a change of the PoE configuration rests on. None was

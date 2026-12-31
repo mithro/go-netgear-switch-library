@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"maps"
 	"strings"
 	"testing"
 
@@ -64,17 +65,18 @@ func TestWriteTool_AppliesAndRoundTrips(t *testing.T) {
 	}
 }
 
-// TestWriteTool_UnsupportedOpReportsHonestly proves that set_flow_control run over gs728tpp's default SNMP backend reports the
+// TestWriteTool_UnsupportedOpReportsHonestly proves set_flow_control (FASTPATH
+// CLI only) run over gsm7228ps's default SNMP backend reports the
 // structured {"unsupported": true, ...} shape rather than silently
 // succeeding or crashing.
 func TestWriteTool_UnsupportedOpReportsHonestly(t *testing.T) {
-	vsw := startVirtualSwitch(t, "gs728tpp")
+	vsw := startVirtualSwitch(t, "gsm7228ps")
 	srv := BuildServer(writeEnabledEnv(nil))
 	session := newTestSession(t, srv)
 
 	host := fmt.Sprintf("%s:%d", vsw.Host, vsw.SnmpPort)
 	res := callTool(t, session, "set_flow_control", map[string]any{
-		"host": host, "model": "gs728tpp", "community": "public",
+		"host": host, "model": "gsm7228ps", "community": "public",
 		"port": 1, "enabled": true, "force": true,
 	})
 	if res.IsError {
@@ -1175,5 +1177,29 @@ func TestUploadCertificateSCPTool_ForceAndCopy(t *testing.T) {
 	args["cert_pem"] = certPEM
 	if got := call(); got["ok"] != true || copies() != 1 {
 		t.Errorf("with the right copy: %v, %d copies", got, copies())
+	}
+}
+
+// Nobody has tried a change of a port's speed or flow control over SNMP, the default
+// backend here, so it has to be named.
+func TestPortSettingsNeedANamedBackend(t *testing.T) {
+	vsw := startVirtualSwitch(t, "gsm7228ps")
+	vsw.State.Ports[5].PhysicalMode, vsw.State.Ports[5].FlowControl = "Auto", false
+	session := newTestSession(t, BuildServer(writeEnabledEnv(nil)))
+	for tool, more := range map[string]map[string]any{"set_port_speed": {"rate": "100"}, "set_flow_control": {"enabled": true}} {
+		args := map[string]any{"host": fmt.Sprintf("%s:%d", vsw.Host, vsw.SnmpPort), "model": "gsm7228ps", "community": "public", "port": 5}
+		maps.Copy(args, more)
+		if text := textOf(t, callTool(t, session, tool, args)); !strings.Contains(text, `"unsupported": true`) || !strings.Contains(text, "request a backend (http, snmp, telnet)") {
+			t.Errorf("%s: %s", tool, text)
+		}
+		args["backend"] = "snmp"
+		if text := textOf(t, callTool(t, session, tool, args)); !strings.Contains(text, `"ok": true`) {
+			t.Errorf("%s over snmp: %s", tool, text)
+		}
+	}
+	vsw.State.LockState()
+	defer vsw.State.UnlockState()
+	if p := vsw.State.Ports[5]; p.PhysicalMode != "100 Full" || !p.FlowControl {
+		t.Errorf("the port has %q and flow control %v", p.PhysicalMode, p.FlowControl)
 	}
 }

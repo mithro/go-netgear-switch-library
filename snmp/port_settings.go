@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -17,6 +18,17 @@ import (
 
 // PortSettingsCaveat is what setting the speed and flow control of a port rests on.
 const PortSettingsCaveat = "follows the text of NETGEAR's MIB; nobody has read or changed this table on a real switch"
+
+// portSettingsByName are the models on which a change of the speed or flow control of a
+// port goes over SNMP only if the caller names SNMP, since nobody has tried it on one.
+// To lift that for a model after a trial (PORT-2), take it out of this line.
+var portSettingsByName = []string{"gsm7252ps", "gsm7228ps", "m4300-24x", "m4300-16x"}
+
+// PortSettingsNeedName reports whether SNMP has to be named to change the speed or flow
+// control of a port of model m. It is so where nobody has tried such a change.
+func PortSettingsNeedName(m *model.SwitchModel) bool {
+	return slices.Contains(portSettingsByName, m.Key)
+}
 
 // PortSettingsRefusal returns why the speed and flow control of model m's ports cannot be
 // set over SNMP, or "" if they can. unverified is true if only a recording is missing.

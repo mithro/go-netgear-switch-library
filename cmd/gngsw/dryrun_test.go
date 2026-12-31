@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -87,5 +88,35 @@ func TestDryRunOfWhatIsRefused(t *testing.T) {
 	}
 	if refused < 100 || would < 100 {
 		t.Errorf("%d refused, %d not", refused, would)
+	}
+}
+
+// Over the default backend of a GSM7252PS nobody has tried these, so SNMP has to be named,
+// for a dry run as for the change itself.
+func TestSpeedAndFlowControlNeedANamedBackend(t *testing.T) {
+	for _, line := range []string{"speed 5 100", "flow-control 5 on"} {
+		vsw := startVirtualSwitch(t, "gsm7252ps")
+		vsw.State.Ports[5].PhysicalMode, vsw.State.Ports[5].FlowControl = "Auto", false
+		changed := func() bool {
+			vsw.State.LockState()
+			defer vsw.State.UnlockState()
+			return vsw.State.Ports[5].PhysicalMode == "100 Full" || vsw.State.Ports[5].FlowControl
+		}
+		argv := append(strings.Fields(line), "--host", fmt.Sprintf("%s:%d", vsw.Host, vsw.SnmpPort), "--model", "gsm7252ps",
+			"--community", "public", "--write-community", "public", "--ssh-host-key-sha256", "SHA256:"+strings.Repeat("A", 43))
+		for _, last := range []string{"--dry-run", "-y"} {
+			code, out, errOut := runCLI(append(argv[:len(argv):len(argv)], last), "", nil)
+			if code != safety.ExitError || out != "" || !strings.Contains(errOut, "snmp, ssh, telnet)") || changed() || strings.Contains(errOut, "note: ") ||
+				strings.Contains(errOut, "DRY-RUN: this would be refused") != (last == "--dry-run") {
+				t.Errorf("%s %s: exit %d, %q, %q", line, last, code, out, errOut)
+			}
+		}
+		argv = append(argv, "--backend", "snmp")
+		if code, out, errOut := runCLI(append(argv[:len(argv):len(argv)], "--dry-run"), "", nil); code != safety.ExitOK || !strings.HasPrefix(out, "DRY-RUN: would ") || changed() {
+			t.Errorf("%s over snmp, dry: exit %d, %q, %q", line, code, out, errOut)
+		}
+		if code, out, errOut := runCLI(append(argv, "-y"), "", nil); code != safety.ExitOK || !changed() {
+			t.Errorf("%s over snmp: exit %d, %q, %q", line, code, out, errOut)
+		}
 	}
 }

@@ -42,6 +42,9 @@ func (cc *cmdContext) remarkOnLogin(sw *netgearswitch.Switch) {
 		}
 	}
 	if op, ok := operations[cc.command]; ok {
+		if cc.uses == "" && sw.RequireNamedBackend(op) != nil {
+			return // so is this
+		}
 		if can, err := capabilities.ForKey(sw.Model().Key, backend, op); err == nil && !can.Supported() {
 			return // it is refused before anything is sent
 		}

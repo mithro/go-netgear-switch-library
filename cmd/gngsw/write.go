@@ -81,6 +81,9 @@ func (cc *cmdContext) refusedDryRun(sw *netgearswitch.Switch, wf *writeFlags) er
 		if backend, err = sw.ResolveBackend(); err != nil {
 			return err
 		}
+		if err := sw.RequireNamedBackend(op); err != nil {
+			return fmt.Errorf("DRY-RUN: this would be refused: %w", err)
+		}
 	}
 	if err := capabilities.RequireSupported(sw.Model(), backend, op); err != nil {
 		return fmt.Errorf("DRY-RUN: this would be refused: %w", err)
@@ -439,11 +442,11 @@ of the managed switches does not force 1000: gigabit over copper is always negot
 The web UIs know fewer speeds, and that of the GS110EMX only "auto"; the error lists
 what a model has.
 
-On a GSM7252PS, S3300 or M4300 it goes over SNMP unless you choose another --backend. That
-follows Netgear's MIB and was never tried on a real switch. It takes auto, 10 and 100 (an
-M4300 no 10), and a fixed speed only on a copper port. It reads back each step, and an
-error says what the port has now. If the firmware does not have the table, use ssh, telnet
-or http.
+On a GSM7252PS, S3300 or M4300 choose a --backend: ssh, telnet, http or snmp (the S3300 has
+no ssh). Without one it is refused, since a change over SNMP, the default there, follows
+Netgear's MIB and was never tried on a real switch. SNMP takes auto, 10 and 100 (an M4300
+no 10), and a fixed speed only on a copper port. It reads back each step, and an error says
+what the port has now.
 
 The link of the port drops, and stays down if the other end does not match. If you reach
 the switch through this port, you may lock yourself out. --force is only for protected
@@ -521,11 +524,15 @@ func newFlowControlCmd(cc *cmdContext) *cobra.Command {
 An M4300 has two kinds. "on" sets symmetric, where the port sends and obeys pause frames.
 A port that is set to asymmetric, where it only obeys them, counts as on and is left alone.
 
+On a GSM7252PS, S3300 or M4300 choose a --backend: ssh, telnet, http or snmp (the S3300 has
+no ssh). Without one it is refused, since a change over SNMP, the default there, follows
+Netgear's MIB and was never tried on a real switch.
+
 The web UIs of the GSM7252PS and GS728TPP cannot change it, and that of the GS110EMX not
 on a port with a fixed speed.
 
-A member of a LAG is refused without --force, over the command line and the web UIs of
-the managed switches. The GS728TPP's page and those of the smaller models do not show
+A member of a LAG is refused without --force, over SNMP, the command line and the web UIs
+of the managed switches. Over SNMP so is any port if the switch does not show its LAGs. The GS728TPP's page and those of the smaller models do not show
 membership, so there it is not noticed.
 
 On a GS305EP the request over the web also sends the priority 0, always, as in the projects

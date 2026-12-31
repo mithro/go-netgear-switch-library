@@ -40,6 +40,11 @@ as part of its work.
 access were never tried on a real switch.** They follow NETGEAR's manuals and MIB. Have a serial
 console at hand.
 
+**The speed and flow control of a port over SNMP** were not tried on a real switch either. SNMP
+is the default of the M4300s, GSM7252PS and S3300, so there such a change is refused until you
+name a backend: `--backend` for `gngsw`, `backend` in the MCP tools, `Write.Backend` or
+`WithBackend` in Go.
+
 **Nothing listed here restarts the switch.** Only `Writer.Reboot` in the packages `fastpath` and
 `webui` does.
 
