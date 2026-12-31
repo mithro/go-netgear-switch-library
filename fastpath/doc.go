@@ -165,7 +165,8 @@
 // Changes apply to the running configuration only and are lost at the next
 // reboot. [Writer.Reboot] never saves them. To keep them, call
 // [Session].RunWriteMemory with "write memory". DeployCertificateSCP does this
-// itself.
+// itself. On gsm7228ps every login to the web UI, by anybody, saves them as well; a telnet
+// login does not.
 //
 // Ports named in [WithProtectedPorts] are refused with [model.ErrProtectedPort]
 // unless force is true. Each method's comment says when the check applies.

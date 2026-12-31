@@ -719,7 +719,7 @@ func registerUploadCertificate(s *mcp.Server, env EnvFunc) {
 			"which this does not check; 'error' then says that the switch accepted it and that it could not be read, " +
 			"as expected, and the next step is to turn HTTPS on and call get_https_certificate. Pass any 'warnings' on to the user. Deliberately " +
 			"takes NO 'backend' parameter: this op is the web UI's certificate upload specifically, and " +
-			"upload_certificate_scp is the separate CLI/SCP mechanism.",
+			"upload_certificate_scp is the separate CLI/SCP mechanism. " + webLoginNote + ".",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in uploadCertificateIn) (*mcp.CallToolResult, any, error) {
 		return runCertificateUpload(ctx, env, in.selectorFields, "upload_certificate", func(sw *netgearswitch.Switch) ([]string, error) {
 			return sw.CheckCertificateAndKey(in.CertPEM, in.KeyPEM)
