@@ -46,12 +46,12 @@ import (
 )
 
 func init() {
-	RegisterBackend(model.BackendSSH, buildCLIReaderSSH)
-	RegisterBackend(model.BackendTelnet, buildCLIReaderTelnet)
-	RegisterBackend(model.BackendConsole, func(sw *Switch) (BackendReader, error) { return buildCLIReader(sw, cliTransportConsole) })
-	RegisterWriteBackend(model.BackendSSH, buildCLIWriterSSH)
-	RegisterWriteBackend(model.BackendTelnet, buildCLIWriterTelnet)
-	RegisterWriteBackend(model.BackendConsole, func(sw *Switch) (BackendWriter, error) { return buildCLIWriter(sw, cliTransportConsole) })
+	registerBackend(model.BackendSSH, buildCLIReaderSSH)
+	registerBackend(model.BackendTelnet, buildCLIReaderTelnet)
+	registerBackend(model.BackendConsole, func(sw *Switch) (BackendReader, error) { return buildCLIReader(sw, cliTransportConsole) })
+	registerWriteBackend(model.BackendSSH, buildCLIWriterSSH)
+	registerWriteBackend(model.BackendTelnet, buildCLIWriterTelnet)
+	registerWriteBackend(model.BackendConsole, func(sw *Switch) (BackendWriter, error) { return buildCLIWriter(sw, cliTransportConsole) })
 }
 
 // cliTransportKind selects which byte transport a CLI session dials. A Switch

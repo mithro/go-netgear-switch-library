@@ -55,6 +55,22 @@ func TestPortsOfSSHAndTelnet(t *testing.T) {
 		}
 	}
 
+	// Nobody is asked for a secret that is then of no use.
+	for _, line := range []string{
+		"--backend ssh upload-certificate-scp --force --scp-source a@b --scp-password-file -",
+		"upload-certificate-scp --force --scp-source a@b --scp-password-file -", // SSH, though the default is another
+		"--backend telnet snmp-community add --access read-only --allow-from any --name-file -",
+	} {
+		for _, last := range []string{" --yes", " --dry-run"} {
+			stdin := strings.NewReader("hunter2\n")
+			var out, errOut strings.Builder
+			code := Run(strings.Fields("--host 127.0.0.1:1 --model gsm7252ps --http-password-file "+secret+" "+line+last), &App{Stdin: stdin, Stdout: &out, Stderr: &errOut})
+			if code != 1 || out.Len() != 0 || !strings.Contains(errOut.String(), "the port 1 in the host") || stdin.Len() != len("hunter2\n") {
+				t.Errorf("%s%s: exit %d, %q, %q, %d bytes left", line, last, code, out.String(), errOut.String(), stdin.Len())
+			}
+		}
+	}
+
 	// This one goes over telnet or the console. A password from standard input is not asked for.
 	keyPEM := secretFile(t, func() string { _, key := newKeyPair(t); return key }())
 	upload := " upload-ssh-host-key-scp --force --scp-source a@b --remote-file /k --key " + keyPEM + " --scp-password-file "

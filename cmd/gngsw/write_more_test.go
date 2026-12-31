@@ -258,7 +258,7 @@ func TestWrite_UploadCertificate_DryRun(t *testing.T) {
 
 	argv := []string{
 		"--host", host, "--model", "gsm7228ps", "--backend", "http", "--http-password", "password",
-		"upload-certificate", "--cert", certPath, "--key", keyPath, "--dry-run",
+		"upload-certificate", "--cert", certPath, "--key", keyPath, "--force", "--dry-run",
 	}
 	code, out, errOut := runCLI(argv, "", nil)
 	if code != safety.ExitOK {
@@ -310,7 +310,7 @@ func TestWrite_UploadCertificateSCP_DryRun(t *testing.T) {
 		t.Fatalf("WriteFile() error = %v", err)
 	}
 
-	argv := []string{"upload-certificate-scp", "--scp-source", "user@stagehost", "--scp-password-file", pwFile, "--dry-run"}
+	argv := []string{"upload-certificate-scp", "--scp-source", "user@stagehost", "--scp-password-file", pwFile, "--force", "--dry-run"}
 	code, out, errOut := runCLI(argv, "", factory)
 	if code != safety.ExitOK {
 		t.Fatalf("exit code = %d, want 0 (stderr=%q)", code, errOut)
@@ -385,10 +385,14 @@ func TestWrite_UploadCertificate_BadFiles(t *testing.T) {
 	}
 	cert, key, password := file("cert.pem", certPEM), file("key.pem", otherKey), file("pw", "scp-password")
 	for want, argv := range map[string][]string{
-		"private key cannot be used": {"upload-certificate", "--cert", cert, "--key", key, "--force"},
+		"private key cannot be used": {"--host", "127.0.0.1", "--model", "gsm7228ps", "upload-certificate", "--cert", cert, "--key", key, "--force"},
 		"no PEM certificate":         {"upload-certificate-scp", "--scp-source", "u@h", "--scp-password-file", password, "--cert", password, "--force"},
 		"pass force=true":            {"upload-certificate-scp", "--scp-source", "u@h", "--scp-password-file", password, "--cert", cert, "-y"},
 	} {
+		factory := factory
+		if argv[0] == "--host" { // the GSM7252PS takes no upload over the web
+			factory = nil
+		}
 		code, out, errOut := runCLI(argv, "y\n", factory)
 		if code == safety.ExitOK || !strings.Contains(errOut, want) || strings.Contains(out, "ok:") {
 			t.Errorf("%v: exit %d, %q, stderr %q; want %q", argv, code, out, errOut, want)
@@ -449,7 +453,7 @@ func TestWrite_IPSet_SaysWhatItDoes(t *testing.T) {
 			return runCLI(append([]string{"--host", fmt.Sprintf("%s:%d", vsw.Host, vsw.HTTPPort), "--model", "gs110emx", "--backend", backend, "--http-password", "password"}, argv...), "n\n", nil)
 		}
 		web := backend == "http"
-		code, out, errOut := run(append(slices.Clone(good), "--dry-run")...)
+		code, out, errOut := run(append(slices.Clone(good), "--force", "--dry-run")...)
 		if code != safety.ExitOK || strings.Contains(out, "gw 10.1.5.1 and turn DHCP off") != web {
 			t.Errorf("%s, dry run: %d, %q, %q", backend, code, out, errOut)
 		}
@@ -458,7 +462,7 @@ func TestWrite_IPSet_SaysWhatItDoes(t *testing.T) {
 			t.Errorf("%s, asked: %q", backend, all)
 		}
 		for _, last := range []string{"--dry-run", "--force"} {
-			code, out, errOut = run("ip", "set", "10.1.5", "1.2.3.4", "10.1.5.1", last)
+			code, out, errOut = run("ip", "set", "10.1.5", "1.2.3.4", "10.1.5.1", "--force", last)
 			if code == safety.ExitOK || !strings.Contains(errOut, `"10.1.5" is not an IPv4 address`) || strings.Contains(out+errOut, "About to") {
 				t.Errorf("%s %s, bad address: %d, %q, %q", backend, last, code, out, errOut)
 			}

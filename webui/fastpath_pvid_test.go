@@ -152,7 +152,7 @@ func TestSetPVIDRefusals(t *testing.T) {
 		"VLAN 0":                  {key: "gsm7252ps", vlan: -1, want: model.ErrHTTP, text: "-1"},
 		"VLAN 4095":               {key: "gsm7252ps", vlan: 4095, want: model.ErrHTTP, text: "4095"},
 		"no such VLAN":            {key: "gsm7252ps", vlan: 4001, want: model.ErrHTTPUnexpectedPage, text: "VLAN 4001 does not exist"},
-		"no such port":            {key: "gsm7252ps", port: 77, want: model.ErrConfig, text: "port 77 is not on this page"},
+		"no such port":            {key: "gsm7252ps", port: 77, want: model.ErrConfig, text: "port 77 is outside 1-52"},
 		"LAG":                     {key: "gsm7252ps", port: 50, want: model.ErrUnsupportedCapability, text: "LAG"},
 		"LAG, forced":             {key: "m4300-24x", port: 21, vlan: 10, force: true, want: model.ErrUnsupportedCapability, text: "LAG"},
 		"S3300 not a member":      {key: "gsm7228ps", vlan: 121, force: true, want: model.ErrConfig, text: "port 5 is not in VLAN 121"},

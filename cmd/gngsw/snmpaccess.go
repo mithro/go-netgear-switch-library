@@ -363,12 +363,24 @@ func communityWords(text string) string {
 // for the chosen one, or "" if nobody is asked.
 func (cc *cmdContext) runCommunityWrite(wf *writeFlags, nameFile string, chosen *model.SNMPCommunityRef, describe func(shown string) string, warning string,
 	change func(context.Context, *netgearswitch.Switch, model.SNMPCommunityRef) (model.SNMPCommunityResult, error)) error {
-	sw, err := cc.getSwitchToWrite(wf)
+	sw, err := cc.getSwitch()
 	if err != nil {
 		return cc.libraryError(err)
 	}
 	defer cc.closeSwitch(sw)
 	cc.words = communityWords
+	ref, shown := model.SNMPCommunityRef{}, ""
+	if chosen != nil {
+		ref = *chosen
+	}
+	var result model.SNMPCommunityResult
+	write := func(ctx context.Context, sw *netgearswitch.Switch) (err error) {
+		result, err = change(ctx, sw, ref)
+		return err
+	}
+	if err := cc.refusedUnread(sw, write); err != nil {
+		return cc.libraryError(err)
+	}
 	var name model.SNMPCommunityName
 	if nameFile != "" {
 		secret, err := cc.readSecret("--name-file", nameFile)
@@ -380,11 +392,10 @@ func (cc *cmdContext) runCommunityWrite(wf *writeFlags, nameFile string, chosen 
 			return cc.libraryError(err)
 		}
 	}
-	ref, shown := model.SNMPCommunityRef{}, ""
-	if chosen != nil {
-		ref = *chosen
-	}
 	ref.Name = name
+	if err := refused(sw, write); err != nil {
+		return cc.libraryError(err)
+	}
 	backend, _ := sw.ResolveBackend() // the change itself reports an error
 	if backend == netgearswitch.BackendTelnet {
 		// Before the list is read, which sends the names already.
@@ -417,7 +428,6 @@ func (cc *cmdContext) runCommunityWrite(wf *writeFlags, nameFile string, chosen 
 		cc.code = code
 		return nil
 	}
-	var result model.SNMPCommunityResult
 	const risk = ", which can leave the community out of service or unfinished"
 	interrupted, err := interruptibleRisk(cc.app.Stderr, risk, func(ctx context.Context) (err error) {
 		result, err = change(ctx, sw, ref)

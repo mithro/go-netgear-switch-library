@@ -193,13 +193,13 @@ func TestGS110EMXWriteRefusals(t *testing.T) {
 		{"membership in no such VLAN", func() error { return w.SetVlanMembership(ctx, 4000, 2, model.VlanTagged, false) },
 			"VLAN 4000 does not exist", model.ErrHTTPUnexpectedPage},
 		{"membership of no such port", func() error { return w.SetVlanMembership(ctx, 90, 11, model.VlanTagged, false) },
-			"not one of this switch's 10 ports", model.ErrConfig},
+			"port 11 is outside 1-10", model.ErrConfig},
 		{"PVID the port is not in", func() error { return w.SetPVID(ctx, 3, 90, false) },
 			"Port 3 is not a member of VLAN 90!", model.ErrHTTP},
 		{"PVID of no such VLAN", func() error { return w.SetPVID(ctx, 3, 4000, false) },
 			"VLAN 4000 does not exist", model.ErrHTTPUnexpectedPage},
 		{"PVID of no such port", func() error { return w.SetPVID(ctx, 11, 1, false) },
-			"not one of this switch's ports", model.ErrConfig},
+			"port 11 is outside 1-10", model.ErrConfig},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			if err := tt.do(); !errors.Is(err, tt.is) || !strings.Contains(err.Error(), tt.want) {

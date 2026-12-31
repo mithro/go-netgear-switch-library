@@ -18,7 +18,7 @@ import (
 
 // Exit codes of gngsw.
 const (
-	// ExitOK means success, including a dry run.
+	// ExitOK means success, including a dry run that refuses nothing.
 	ExitOK = 0
 	// ExitError means any failure without a code of its own, and also that the
 	// user declined.
@@ -126,6 +126,9 @@ func DoWrite(streams Streams, req WriteRequest) (int, error) {
 	return ExitOK, nil
 }
 
+// NotAsked follows the line of a dry run, on Err.
+const NotAsked = "note: the switch was not asked, so the change may still fail, for example for a port or VLAN that the switch lacks or a missing password"
+
 // Approve is DoWrite without the action and its "ok: ..." line, for a command
 // that reports its own outcome. approved is true only if the write should go
 // ahead. If it is false, code is the exit code: ExitOK for a dry run, ExitError
@@ -138,6 +141,9 @@ func Approve(streams Streams, req WriteRequest) (approved bool, code int, err er
 	}
 	if req.DryRun {
 		if _, err := fmt.Fprintf(streams.Out, "DRY-RUN: would %s on %s (nothing sent)\n", req.Description, req.Host); err != nil {
+			return false, ExitError, err
+		}
+		if _, err := fmt.Fprintln(streams.Err, NotAsked); err != nil {
 			return false, ExitError, err
 		}
 		return false, ExitOK, nil

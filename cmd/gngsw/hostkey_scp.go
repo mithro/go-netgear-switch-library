@@ -70,16 +70,26 @@ func newUploadHostKeyCmd(cc *cmdContext) *cobra.Command {
 	wf := addWriteFlags(cmd)
 	cmd.RunE = func(*cobra.Command, []string) error {
 		// First, so that nobody is asked for the SCP password if this is refused anyway.
-		sw, err := cc.getSwitchToWrite(wf)
+		sw, err := cc.getSwitch()
 		if err != nil {
 			return cc.libraryError(err)
 		}
 		defer cc.closeSwitch(sw)
+		var key netgearswitch.SCPHostKey
+		upload := func(ctx context.Context, sw *netgearswitch.Switch, w netgearswitch.Write) (netgearswitch.SSHHostKeyResult, error) {
+			return sw.UploadSSHHostKeySCP(ctx, key, w)
+		}
+		if err := cc.refusedUnread(sw, func(ctx context.Context, sw *netgearswitch.Switch) error {
+			_, err := upload(ctx, sw, netgearswitch.Write{Force: wf.force})
+			return err
+		}); err != nil {
+			return cc.libraryError(err)
+		}
 		pem, err := os.ReadFile(keyPath)
 		if err != nil {
 			return cc.fail(safety.ExitError, "%s", err)
 		}
-		key := netgearswitch.SCPHostKey{Source: source, File: remoteFile, KeyPEM: string(pem)}
+		key = netgearswitch.SCPHostKey{Source: source, File: remoteFile, KeyPEM: string(pem)}
 		fingerprint, err := netgearswitch.CheckSSHHostKey(key)
 		if err != nil {
 			return cc.libraryError(err)
@@ -93,10 +103,7 @@ func newUploadHostKeyCmd(cc *cmdContext) *cobra.Command {
 		if more := sw.HostKeyUploadWarning(); more != "" {
 			warning += "\nWARNING: " + more + "."
 		}
-		return changeOn(cc, sw, wf, description, warning,
-			func(ctx context.Context, sw *netgearswitch.Switch, w netgearswitch.Write) (netgearswitch.SSHHostKeyResult, error) {
-				return sw.UploadSSHHostKeySCP(ctx, key, w)
-			}, fmtx.HostKeyResultText, interruptedHostKey)
+		return changeOn(cc, sw, wf, description, warning, upload, fmtx.HostKeyResultText, interruptedHostKey)
 	}
 	return cmd
 }

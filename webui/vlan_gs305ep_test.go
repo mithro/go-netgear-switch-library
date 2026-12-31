@@ -186,9 +186,10 @@ func TestGS305EPVLANWrites(t *testing.T) {
 	t.Parallel()
 	before := changedVLANPage(t)
 	row := row100.FindString(before)
-	excluded8 := changedVLANPage(t, change{`'31222222'`, `'31222223'`}, change{`<span>2 3 4 5 6 7 8 <i`, `<span>2 3 4 5 6 7 <i`})
-	if last := strings.LastIndex(excluded8, "1*, 100, "); last >= 0 { // that of port 8
-		excluded8 = excluded8[:last] + strings.Replace(excluded8[last:], "1*, 100, ", "1*, ", 1)
+	excluded5 := changedVLANPage(t, change{`'31222222'`, `'31223222'`}, change{`<span>2 3 4 5 6 7 8 <i`, `<span>2 3 4 6 7 8 <i`})
+	if lists := strings.SplitAfterN(excluded5, "1*, 100, ", 5); len(lists) == 5 { // the fourth is that of port 5
+		lists[3] = strings.Replace(lists[3], "1*, 100, ", "1*, ", 1)
+		excluded5 = strings.Join(lists, "")
 	}
 	row200 := strings.NewReplacer("</i>100<", "</i>200<", "a name", "new", "31222222", "33333333", "2 3 4 5 6 7 8 ", "").Replace(row)
 	for name, tc := range map[string]struct {
@@ -198,8 +199,8 @@ func TestGS305EPVLANWrites(t *testing.T) {
 	}{
 		"add a tagged port": {setMode(100, 1, model.VlanTagged), changedVLANPage(t, port1Tag, port1List, port1PVIDs), map[string]string{
 			"ACTION": "Apply", "VLAN_ID": "100", "VLAN_NAME": "a name", "hiddenMem": "11222222"}},
-		"exclude a port": {setMode(100, 8, model.VlanExcluded), excluded8, map[string]string{
-			"ACTION": "Apply", "VLAN_ID": "100", "VLAN_NAME": "a name", "hiddenMem": "31222223"}},
+		"exclude a port": {setMode(100, 5, model.VlanExcluded), excluded5, map[string]string{
+			"ACTION": "Apply", "VLAN_ID": "100", "VLAN_NAME": "a name", "hiddenMem": "31223222"}},
 		"create": {createVLAN(200, "new"), strings.NewReplacer(row, row+row200, vlanNum2, `id='vlanNum' value='3'`).Replace(before), map[string]string{
 			"ACTION": "Add", "VLAN_ID": "200", "VLAN_NAME": "new", "hiddenMem": "33333333"}},
 		"delete": {deleteVLAN(100), gone100.Replace(strings.Replace(before, row, "", 1)), map[string]string{

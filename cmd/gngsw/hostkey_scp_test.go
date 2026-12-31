@@ -13,6 +13,7 @@ import (
 	"time"
 
 	netgearswitch "github.com/mithro/go-netgear-switch-library"
+	"github.com/mithro/go-netgear-switch-library/cmd/internal/safety"
 	"github.com/mithro/go-netgear-switch-library/fastpath"
 	"github.com/mithro/go-netgear-switch-library/model"
 	"github.com/mithro/go-netgear-switch-library/virtual"
@@ -48,7 +49,7 @@ func TestUploadHostKeyCommand(t *testing.T) {
 	}
 
 	code, out, errOut := run("", keyPEM, "--dry-run")
-	if code != 0 || out != "DRY-RUN: would copy the SSH host key "+fingerprint+" to it from scp://keys@192.0.2.5/k.key on "+vsw.Host+" (nothing sent)\n" || !warned(errOut) {
+	if code != 0 || out != "DRY-RUN: would copy the SSH host key "+fingerprint+" to it from scp://keys@192.0.2.5/k.key on "+vsw.Host+" (nothing sent)\n" || !warned(strings.TrimSuffix(errOut, safety.NotAsked+"\n")) {
 		t.Errorf("dry run: exit %d, %q, %q", code, out, errOut)
 	}
 	if code, _, errOut := run("", strings.ReplaceAll(keyPEM, "RSA PRIVATE", "PRIVATE"), "--dry-run"); code != 1 || !strings.Contains(errOut, "PKCS#8") {

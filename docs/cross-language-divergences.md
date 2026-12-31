@@ -791,9 +791,18 @@ Each is a bug Python main (`23af0e1`) still has.
 10. **`gngsw record`** (`record.go`, `internal/recording`) is in Go only: it records what
     nobody has seen of a switch, by reading only, see `recording.md`, also for what a web login may do. `capture` is as in
     Python, with a snapshot and an SNMP walk.
-11. **`--dry-run` of what the backend refuses on this model** is an error in Go with exit code
-    1 (`refusedDryRun` in `cmd/gngsw/write.go`): the support tables say so without asking the
-    switch. Python prints that it would do it.
+11. **`--dry-run` refuses what the change itself would be refused for without asking the switch**:
+    a VLAN 5000, port 0, a backend that cannot do it on this model, a protected port or an `ip set`
+    without `--force`. Text and exit code are those of the change, after "DRY-RUN: this would be refused:".
+    Go runs the write of the library up to its first request (`Switch.DryRun` in `dryrun.go`), so there is
+    no second list of checks. If nothing is refused, a note on standard error says that the switch was not
+    asked. The switch's passwords and communities are not read or asked for; Python asks for a read community
+    that is not given. Its `do_write` (`cli/safety.py`) never calls the library in a dry run: it prints that it
+    would do it, with exit code 0, whatever the arguments, and only its argument parser refuses anything.
+    Without `--dry-run` Go refuses these before the question, and Python after the answer.
+    For that the web UIs' writer refuses a port outside 1 to the model's port count before it reads a page, as
+    the other backends do (`guard` in `webui/writer.go`). Which of the rest a page has only the switch can say.
+    The MCP servers have no dry run in either language.
 
 ## Speed, flow control and description of a port (December 2026)
 

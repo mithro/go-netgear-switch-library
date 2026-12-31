@@ -180,8 +180,8 @@ func TestDoWriteDryRun(t *testing.T) {
 	if out.String() != want {
 		t.Errorf("DoWrite(dry-run) wrote %q, want %q", out.String(), want)
 	}
-	if errBuf.Len() != 0 {
-		t.Errorf("DoWrite(dry-run) wrote to Err: %q, want nothing", errBuf.String())
+	if errBuf.String() != NotAsked+"\n" {
+		t.Errorf("DoWrite(dry-run) wrote to Err: %q, want %q", errBuf.String(), NotAsked)
 	}
 	if actionCalled {
 		t.Error("DoWrite(dry-run) called Action, want it to send nothing")
@@ -271,6 +271,9 @@ func TestDoWriteWarnsWhetherItAsksOrNot(t *testing.T) {
 		want := warning
 		if !req.AssumeYes && !req.DryRun {
 			want += question
+		}
+		if req.DryRun {
+			want += NotAsked + "\n"
 		}
 		streams, _, errBuf := newStreams("y\n")
 		req.Host, req.Description, req.Warning = "10.0.0.5", "reboot switch", "WARNING: this will drop all links."

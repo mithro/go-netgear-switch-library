@@ -22,8 +22,8 @@ import (
 )
 
 func init() {
-	RegisterBackend(model.BackendNSDP, buildNSDPReader)
-	RegisterWriteBackend(model.BackendNSDP, buildNSDPWriter)
+	registerBackend(model.BackendNSDP, buildNSDPReader)
+	registerWriteBackend(model.BackendNSDP, buildNSDPWriter)
 }
 
 // buildNSDPClient returns sw's injected nsdp.Client as-is, or builds a
@@ -55,7 +55,14 @@ func buildNSDPClient(sw *Switch) (nsdp.Client, error) {
 		opts = append(opts, nsdp.WithInterface(*sw.nsdpInterface))
 	}
 	host, _ := splitHost(sw.host) // a port there is for SNMP and the web UI, see New
-	return nsdp.NewUDPClient(host, append(opts, sw.nsdpOptions...)...)
+	client, err := nsdp.NewUDPClient(host, append(opts, sw.nsdpOptions...)...)
+	if err != nil {
+		return nil, err
+	}
+	if sw.trial != nil { // the client was made for its error alone
+		return trialNSDP{sw.trial}, nil
+	}
+	return client, nil
 }
 
 // buildNSDPReader is the BackendBuilder registered for model.BackendNSDP: it

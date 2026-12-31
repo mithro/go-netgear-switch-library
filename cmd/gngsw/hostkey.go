@@ -99,7 +99,7 @@ func newHostKeyCmd(cc *cmdContext, generate bool) *cobra.Command {
 func changeOnSwitch[R any](cc *cmdContext, wf *writeFlags, description, warning string,
 	change func(context.Context, *netgearswitch.Switch, netgearswitch.Write) (R, error), text func(R) string, interruptedAfter func(R) error,
 ) error {
-	sw, err := cc.getSwitchToWrite(wf)
+	sw, err := cc.getSwitch()
 	if err != nil {
 		return cc.libraryError(err)
 	}
@@ -107,10 +107,18 @@ func changeOnSwitch[R any](cc *cmdContext, wf *writeFlags, description, warning 
 	return changeOn(cc, sw, wf, description, warning, change, text, interruptedAfter)
 }
 
-// changeOn is changeOnSwitch for a switch from getSwitchToWrite, which the caller closes.
+// changeOn is changeOnSwitch for a switch that the caller already has, and closes.
 func changeOn[R any](cc *cmdContext, sw *netgearswitch.Switch, wf *writeFlags, description, warning string,
 	change func(context.Context, *netgearswitch.Switch, netgearswitch.Write) (R, error), text func(R) string, interruptedAfter func(R) error,
 ) error {
+	var result R
+	write := func(ctx context.Context, sw *netgearswitch.Switch) (err error) {
+		result, err = change(ctx, sw, netgearswitch.Write{Force: wf.force})
+		return err
+	}
+	if err := refused(sw, write); err != nil {
+		return cc.libraryError(err)
+	}
 	cc.warnOfTelnet(sw)
 	approved, code, err := safety.Approve(cc.streams(), safety.WriteRequest{
 		DryRun:      wf.dryRun,
@@ -126,15 +134,11 @@ func changeOn[R any](cc *cmdContext, sw *netgearswitch.Switch, wf *writeFlags, d
 		cc.code = code
 		return nil
 	}
-	var result R
 	risk := ""
 	if operations[cc.command] == "upload_ssh_host_key_scp" {
 		risk = ", which can leave SSH off"
 	}
-	interrupted, err := interruptibleRisk(cc.app.Stderr, risk, func(ctx context.Context) (err error) {
-		result, err = change(ctx, sw, netgearswitch.Write{Force: wf.force})
-		return err
-	})
+	interrupted, err := interruptibleRisk(cc.app.Stderr, risk, func(ctx context.Context) error { return write(ctx, sw) })
 	if err != nil {
 		if interrupted {
 			err = safety.CancelledWrite(err)

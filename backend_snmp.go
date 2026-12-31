@@ -26,8 +26,8 @@ import (
 )
 
 func init() {
-	RegisterBackend(model.BackendSNMP, buildSNMPReader)
-	RegisterWriteBackend(model.BackendSNMP, buildSNMPWriter)
+	registerBackend(model.BackendSNMP, buildSNMPReader)
+	registerWriteBackend(model.BackendSNMP, buildSNMPWriter)
 }
 
 // requireSNMPCommunity mirrors Python's _require_community: a nil

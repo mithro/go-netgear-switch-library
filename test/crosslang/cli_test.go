@@ -339,23 +339,28 @@ var trunkNote = regexp.MustCompile(`(?m)^NOTE: whether port \d+ is a trunk was n
 // configuration. Python says it only in its documentation.
 var loginWarning = regexp.MustCompile(`\Awarning: every login to this switch's web UI, [^\n]*\n`)
 
+// notAsked ends what a dry run of gngsw says.
+var notAsked = regexp.MustCompile(`(?m)^note: the switch was not asked, [^\n]*\n\z`)
+
 func withoutGoWarning(stderr string) string {
-	return trunkNote.ReplaceAllString(goWarning.ReplaceAllString(loginWarning.ReplaceAllString(stderr, ""), ""), "")
+	return trunkNote.ReplaceAllString(notAsked.ReplaceAllString(goWarning.ReplaceAllString(loginWarning.ReplaceAllString(stderr, ""), ""), ""), "")
 }
 
 func TestWithoutGoWarning(t *testing.T) {
 	const general = "WARNING: over ssh this puts the port in switchport mode general, which can take it out of its other VLANs.\n"
 	const login = "warning: every login to this switch's web UI, also one only to read, does something.\n"
 	for in, want := range map[string]string{
-		general:                    "",
-		login + "error: no\n":      "error: no\n",
-		login + general:            "",
-		login + login:              login,
-		"warning: another\n":       "warning: another\n",
-		general + "error: no\n":    "error: no\n",
-		general + general:          general,
-		"error: no\n" + general:    "error: no\n" + general,
-		"WARNING: something new\n": "WARNING: something new\n",
+		general:                                 "",
+		"note: the switch was not asked, so.\n": "",
+		"note: the switch was not asked, so.\nerror: no\n": "note: the switch was not asked, so.\nerror: no\n",
+		login + "error: no\n":                              "error: no\n",
+		login + general:                                    "",
+		login + login:                                      login,
+		"warning: another\n":                               "warning: another\n",
+		general + "error: no\n":                            "error: no\n",
+		general + general:                                  general,
+		"error: no\n" + general:                            "error: no\n" + general,
+		"WARNING: something new\n":                         "WARNING: something new\n",
 		"WARNING: a wrong management-IP change can strand the switch. Over the web UI it also turns DHCP off.\nerror: no\n":                                         "error: no\n",
 		"WARNING: a wrong management-IP change can strand the switch. What the switch does with DHCP then is not known.\n":                                          "",
 		"WARNING: a wrong management-IP change can strand the switch. Something new.\n":                                                                             "WARNING: a wrong management-IP change can strand the switch. Something new.\n",
@@ -414,7 +419,7 @@ func TestCLIArguments(t *testing.T) {
 		"models": true, "models-json": true, "json-before-command": true, "identify": true, "identify-json": true,
 		"backend-upper-case": true, "secret-in-file": true, "community-asked-for": true, "inventory": true, "inventory-with-a-pin": true,
 		"events-one-port": true, "events-one-port-json": true,
-		"answer-yes": true, "protected-forced": true, "protected-dry-run": true, "poe-off": true,
+		"answer-yes": true, "protected-forced": true, "protected-forced-dry-run": true, "poe-off": true,
 		"help": true, "help-command": true,
 	}
 	pinned := filepath.Join(filepath.Dir(inventory), "pinned.toml")
@@ -504,6 +509,7 @@ func TestCLIArguments(t *testing.T) {
 		{"protected", "", append([]string{"port", "2", "down", "-y"}, byName...)},
 		{"protected-forced", "", append([]string{"port", "2", "down", "-y", "--force"}, byName...)},
 		{"protected-dry-run", "", append([]string{"port", "2", "down", "--dry-run"}, byName...)},
+		{"protected-forced-dry-run", "", append([]string{"port", "2", "down", "--dry-run", "--force"}, byName...)},
 		{"port-word", "", append([]string{"port", "two", "down", "-y"}, sel...)},
 		{"port-negative", "", append([]string{"port", "-2", "down", "-y"}, sel...)},
 		{"port-spaces", "", append([]string{"port", " 2", "down", "-y"}, sel...)},
