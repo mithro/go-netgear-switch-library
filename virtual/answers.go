@@ -7,8 +7,12 @@
 // package capabilities: S for SNMP, N for NSDP, H for the web UI, C for SSH and T for telnet.
 // A dash is an operation that the backend does not support. Behind a letter,
 //
-//   - 0 means that the answer is empty: no rows, no name, no address, or all services off
+//   - 0 means that the answer is empty: no rows, no name, no address, no traffic
+//     counters, or all services off; or that the model has no seed and this is a default
 //   - an exclamation mark means that there is an error instead
+//
+// A default of a model with a seed, such as remote logging off, counts as an answer. The
+// serial console is not covered; it has the same commands as SSH and telnet.
 //
 // The table has nothing on whether the values are measured; see the comment of each Seed
 // function. The fakes carry out every write that the capability table lists, except those
@@ -52,14 +56,14 @@
 //	get_users                --         --         -          -          --         --
 //	get_services             --         --         -          -          --         --
 //	get_ssh_host_key_status  --         --         -          -          --         --
-//	get_syslog               --         --         S          S          --         --
+//	get_syslog               --         --         S0         S0         --         --
 //	get_event_log            --         --         -          -          --         --
 //	nsdp_device              N-         N-         -          -          --         N-
 //
 // Why there are gaps:
 //
-//   - gs305ep: all of its seed is invented, and has no address (get_mgmt_ip)
-//   - gs305ep: all of its seed is invented, and has no name (get_hostname)
-//   - m7300: there is no seed, since no recording of this switch is known (get_hostname, get_lldp, get_macs, get_mgmt_ip, get_ports, get_pvids, get_sensors, get_stats, get_vlans)
-//   - xs748t: there is no seed, since no recording of this switch is known (get_hostname, get_lldp, get_macs, get_mgmt_ip, get_ports, get_pvids, get_sensors, get_stats, get_vlans)
+//   - gs305ep over nsdp: all of its seed is invented, and has no address (get_mgmt_ip)
+//   - gs305ep over nsdp: all of its seed is invented, and has no name (get_hostname)
+//   - m7300 over snmp: there is no seed, since no recording of this switch is known (get_hostname, get_lldp, get_macs, get_mgmt_ip, get_ports, get_pvids, get_sensors, get_stats, get_syslog, get_vlans)
+//   - xs748t over snmp: there is no seed, since no recording of this switch is known (get_hostname, get_lldp, get_macs, get_mgmt_ip, get_ports, get_pvids, get_sensors, get_stats, get_syslog, get_vlans)
 package virtual

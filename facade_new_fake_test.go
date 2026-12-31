@@ -21,15 +21,15 @@ var updateTables = flag.Bool("update", false, "rewrite the generated table of wh
 const newFakeTable = "virtual/answers.go"
 
 // noSeedYet says why a new fake has no answer to a read that its model supports, by
-// "model operation". The test fails for one that is missing or not needed.
+// "model backend operation". The test fails for one that is missing or not needed.
 var noSeedYet = func() map[string]string {
 	out := map[string]string{
-		"gs305ep get_hostname": "all of its seed is invented, and has no name",
-		"gs305ep get_mgmt_ip":  "all of its seed is invented, and has no address",
+		"gs305ep nsdp get_hostname": "all of its seed is invented, and has no name",
+		"gs305ep nsdp get_mgmt_ip":  "all of its seed is invented, and has no address",
 	}
 	for _, key := range []string{"m7300", "xs748t"} {
-		for _, op := range strings.Fields("get_ports get_stats get_vlans get_pvids get_lldp get_macs get_sensors get_mgmt_ip get_hostname") {
-			out[key+" "+op] = "there is no seed, since no recording of this switch is known"
+		for _, op := range strings.Fields("get_ports get_stats get_vlans get_pvids get_lldp get_macs get_sensors get_mgmt_ip get_hostname get_syslog") {
+			out[key+" snmp "+op] = "there is no seed, since no recording of this switch is known"
 		}
 	}
 	return out
@@ -46,19 +46,25 @@ func TestNewFakesAnswer(t *testing.T) {
 		for _, m := range model.Models() {
 			t.Run(m.Key, func(t *testing.T) {
 				t.Parallel()
-				clients := newOSClients(t, startVirtualSwitch(t, m.Key), m)
+				vsw := startVirtualSwitch(t, m.Key)
+				seeded := len(vsw.State.Ports) > 0
+				clients := newOSClients(t, vsw, m)
 				for _, op := range capabilities.ReadOperations {
 					for _, b := range capabilities.BackendsFor(m) {
 						if !capabilities.For(m, b, op).Supported() {
 							continue
 						}
 						mark, why := newFakeAnswer(t, clients[b], b, op)
+						if mark == "" && !seeded { // a default, such as remote logging off
+							mark, why = "0", "an answer without a seed"
+						}
 						mu.Lock()
-						marks[m.Key+" "+string(b)+" "+op.Name] = mark
-						if key := m.Key + " " + op.Name; mark != "" {
+						key := m.Key + " " + string(b) + " " + op.Name
+						marks[key] = mark
+						if mark != "" {
 							gaps[key] = true
 							if noSeedYet[key] == "" {
-								t.Errorf("%s over %s: %s; seed it, or give the reason in noSeedYet", key, b, why)
+								t.Errorf("%s: %s; seed it, or give the reason in noSeedYet", key, why)
 							}
 						}
 						mu.Unlock()
@@ -105,6 +111,8 @@ func newFakeAnswer(t *testing.T, sw *netgearswitch.Switch, b model.Backend, op c
 		empty = !slices.ContainsFunc(v, func(s netgearswitch.ServiceStatus) bool { return s.Enabled })
 	case netgearswitch.MgmtIPConfig:
 		empty = v.Address == nil || *v.Address == "0.0.0.0"
+	case []netgearswitch.PortStats: // error counters alone are no traffic
+		empty = !slices.ContainsFunc(v, func(s netgearswitch.PortStats) bool { return s.RxBytes != nil || s.RxPackets != nil })
 	default:
 		r := reflect.Indirect(out[0])
 		empty = r.IsZero() || r.Kind() == reflect.Slice && r.Len() == 0
@@ -122,8 +130,12 @@ Each cell has one letter for each backend of the model, as in the support tables
 package capabilities: S for SNMP, N for NSDP, H for the web UI, C for SSH and T for telnet.
 A dash is an operation that the backend does not support. Behind a letter,
 
-  - 0 means that the answer is empty: no rows, no name, no address, or all services off
+  - 0 means that the answer is empty: no rows, no name, no address, no traffic
+    counters, or all services off; or that the model has no seed and this is a default
   - an exclamation mark means that there is an error instead
+
+A default of a model with a seed, such as remote logging off, counts as an answer. The
+serial console is not covered; it has the same commands as SSH and telnet.
 
 The table has nothing on whether the values are measured; see the comment of each Seed
 function. The fakes carry out every write that the capability table lists, except those
@@ -176,10 +188,11 @@ func newFakeSource(marks map[string]string) string {
 	table("Other models", other)
 	if len(noSeedYet) > 0 {
 		doc += "\nWhy there are gaps:\n\n"
-		ops := map[string][]string{} // by model and reason
+		ops := map[string][]string{} // by model, backend and reason
 		for _, key := range slices.Sorted(maps.Keys(noSeedYet)) {
-			m, op, _ := strings.Cut(key, " ")
-			ops[m+"\n"+noSeedYet[key]] = append(ops[m+"\n"+noSeedYet[key]], op)
+			i := strings.LastIndex(key, " ")
+			where := strings.Replace(key[:i], " ", " over ", 1) + "\n" + noSeedYet[key]
+			ops[where] = append(ops[where], key[i+1:])
 		}
 		for _, key := range slices.Sorted(maps.Keys(ops)) {
 			m, reason, _ := strings.Cut(key, "\n")
