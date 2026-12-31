@@ -10,6 +10,7 @@ import (
 	"github.com/mithro/go-netgear-switch-library/cmd/internal/safety"
 	"github.com/mithro/go-netgear-switch-library/fastpath"
 	"github.com/mithro/go-netgear-switch-library/model"
+	"github.com/mithro/go-netgear-switch-library/virtual"
 )
 
 func TestWriteOnATrunkPort(t *testing.T) {
@@ -202,15 +203,16 @@ func TestPortSettingsWarnOfThePriority(t *testing.T) {
 }
 
 // Over http on the GSM7252PS nothing stops a change of an uplink but protected_ports.
-func TestPVIDOverHTTPSaysThatATrunkIsNotRecognised(t *testing.T) {
-	const warning = "WARNING: over http on the GSM7252PS a trunk is not recognised, and the port need not be in the VLAN"
+func TestPVIDOverHTTPSaysThatATrunkIsNotChecked(t *testing.T) {
+	const warning = "WARNING: over http on the GSM7252PS it is not checked whether the port is a trunk, nor is it over its other backends, and the port need not be in the VLAN"
 	const note = "NOTE: whether port 45 is a trunk was not checked. Its untagged traffic now goes to VLAN 99."
-	vsw := startVirtualSwitch(t, "gsm7252ps")
-	m, err := netgearswitch.GetModel("gsm7252ps")
-	if err != nil {
-		t.Fatal(err)
-	}
-	run := func(backend netgearswitch.Backend, flag, answer string) (int, string) {
+	switches := map[string]*virtual.VirtualSwitch{"gsm7252ps": startVirtualSwitch(t, "gsm7252ps"), "gs110emx": startVirtualSwitch(t, "gs110emx")}
+	run := func(key string, backend netgearswitch.Backend, args []string, flag, answer string) (int, string) {
+		m, err := netgearswitch.GetModel(key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		vsw := switches[key]
 		port := vsw.HTTPPort
 		if backend == netgearswitch.BackendSNMP {
 			port = vsw.SnmpPort
@@ -221,7 +223,7 @@ func TestPVIDOverHTTPSaysThatATrunkIsNotRecognised(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		args := []string{"pvid", "45", "99"}
+		args = append([]string{"pvid"}, args...)
 		if flag != "" {
 			args = append(args, flag)
 		}
@@ -230,27 +232,31 @@ func TestPVIDOverHTTPSaysThatATrunkIsNotRecognised(t *testing.T) {
 	}
 	http, snmp := netgearswitch.BackendHTTP, netgearswitch.BackendSNMP
 	for _, tc := range []struct {
+		model        string
 		backend      netgearswitch.Backend
+		args         []string
 		flag, answer string
 		code         int
 		warned, done int
 	}{
-		{http, "--dry-run", "", safety.ExitOK, 1, 0},
-		{http, "", "n\n", safety.ExitError, 1, 0},
-		{http, "", "y\n", safety.ExitOK, 1, 1},
-		{http, "--yes", "", safety.ExitOK, 1, 1},
-		{snmp, "--yes", "", safety.ExitOK, 0, 0},
+		{"gsm7252ps", http, []string{"45", "99"}, "--dry-run", "", safety.ExitOK, 1, 0},
+		{"gsm7252ps", http, []string{"45", "99"}, "", "n\n", safety.ExitError, 1, 0},
+		{"gsm7252ps", http, []string{"45", "99"}, "", "y\n", safety.ExitOK, 1, 1},
+		{"gsm7252ps", http, []string{"45", "99"}, "--yes", "", safety.ExitOK, 1, 1},
+		{"gsm7252ps", http, []string{"50", "99"}, "--yes", "", safety.ExitError, 1, 0}, // in a LAG, so refused
+		{"gsm7252ps", snmp, []string{"45", "99"}, "--yes", "", safety.ExitOK, 0, 0},
+		{"gs110emx", http, []string{"9", "1"}, "--yes", "", safety.ExitOK, 0, 0},
 	} {
-		code, stderr := run(tc.backend, tc.flag, tc.answer)
-		if code != tc.code || strings.Count(stderr, warning) != tc.warned || strings.Count(stderr, note) != tc.done {
-			t.Errorf("%s %q %q = %d, stderr %q", tc.backend, tc.flag, tc.answer, code, stderr)
+		code, stderr := run(tc.model, tc.backend, tc.args, tc.flag, tc.answer)
+		if code != tc.code || strings.Count(stderr, warning) != tc.warned || strings.Count(stderr, "NOTE: ") != tc.done || strings.Count(stderr, note) != tc.done {
+			t.Errorf("%s %s %q %q %q = %d, stderr %q", tc.model, tc.backend, tc.args, tc.flag, tc.answer, code, stderr)
 		}
 		if before, _, asked := strings.Cut(stderr, "\nAbout to "); asked && !strings.Contains(before, warning) {
 			t.Errorf("the warning is not above the question: %q", stderr)
 		}
 	}
 	_, help, _ := runCLI([]string{"pvid", "--help"}, "", nil)
-	if text := strings.Join(strings.Fields(help), " "); !strings.Contains(text, "a member of a LAG is refused, also with --force. A trunk is not recognised there, and the port need not be in the VLAN: untagged traffic then goes to the new VLAN at once. List uplinks in protected_ports.") {
+	if text := strings.Join(strings.Fields(help), " "); !strings.Contains(text, "No other backend checks whether the port is a trunk, and on the GSM7252PS none does. Over http on the GSM7252PS, a member of a LAG is refused, also with --force. The port need not be in the VLAN: untagged traffic then goes to the new VLAN at once. List uplinks in protected_ports.") {
 		t.Errorf("the help does not say it:\n%s", help)
 	}
 }

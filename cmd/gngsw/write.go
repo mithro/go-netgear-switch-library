@@ -1016,20 +1016,15 @@ func generalModeWarning(sw *netgearswitch.Switch, force bool) string {
 	return fmt.Sprintf("WARNING: over %s this puts the port in switchport mode general, which can take it out of its other VLANs. %s", backend, trunk)
 }
 
-const webPVIDHelp = `Over http on the GSM7252PS, a member of a LAG is refused, also with --force. A trunk
-is not recognised there, and the port need not be in the VLAN: untagged traffic then
-goes to the new VLAN at once. List uplinks in protected_ports.`
+const webPVIDHelp = `No other backend checks whether the port is a trunk, and on the GSM7252PS none does.
 
-// webPVIDUnchecked reports whether sw's backend sets a PVID without a look at the port's
-// VLANs, on a page that does not show them. It is said before the change and after it.
-func webPVIDUnchecked(sw *netgearswitch.Switch) bool {
-	backend, err := sw.ResolveBackend()
-	return err == nil && backend == model.BackendHTTP && sw.Model().Key == "gsm7252ps"
-}
+Over http on the GSM7252PS, a member of a LAG is refused, also with --force. The port
+need not be in the VLAN: untagged traffic then goes to the new VLAN at once. List
+uplinks in protected_ports.`
 
 func pvidWarning(sw *netgearswitch.Switch, force bool) string {
-	if webPVIDUnchecked(sw) {
-		return "WARNING: over http on the GSM7252PS a trunk is not recognised, and the port need not be in the VLAN: untagged traffic then goes to the new VLAN at once. List uplinks in protected_ports."
+	if safety.WebPVIDUnchecked(sw, nil) {
+		return "WARNING: over http on the GSM7252PS it is not checked whether the port is a trunk, nor is it over its other backends, and the port need not be in the VLAN: untagged traffic then goes to the new VLAN at once. List uplinks in protected_ports."
 	}
 	return generalModeWarning(sw, force)
 }
@@ -1052,8 +1047,8 @@ func newPVIDCmd(cc *cmdContext) *cobra.Command {
 			if err := sw.SetPVID(ctx, port, vlan, netgearswitch.Write{Force: wf.force}); err != nil {
 				return err
 			}
-			if webPVIDUnchecked(sw) {
-				_, _ = fmt.Fprintf(cc.app.Stderr, "NOTE: whether port %d is a trunk was not checked. Its untagged traffic now goes to VLAN %d.\n", port, vlan)
+			if safety.WebPVIDUnchecked(sw, nil) {
+				_, _ = fmt.Fprintf(cc.app.Stderr, "NOTE: %s\n", safety.TrunkNotChecked(port, vlan, nil))
 			}
 			return nil
 		})

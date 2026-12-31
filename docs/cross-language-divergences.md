@@ -683,6 +683,9 @@ and are refused before the login, the M4300-16X's page is not known. See PVID-1 
    show what is in effect. Python looks at the row of the port.
 4. **S3300 and M4300-24X,** when written with the writer itself: a port with tagged VLANs needs
    force, and a VLAN that the port is not in is refused. Python sends both.
+5. **On the GSM7252PS nothing checks whether the port is a trunk,** in either library. Go says
+   so: gngsw before and after the change, and the MCP tool in the `warnings` of its result, if
+   the change was sent.
 
 ## Command-line backend and gngsw (December 2026)
 

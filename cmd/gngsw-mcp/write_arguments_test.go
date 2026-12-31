@@ -192,8 +192,8 @@ func TestSetPVIDSaysWhatItDoesNotRecognise(t *testing.T) {
 			continue
 		}
 		for _, want := range []string{
-			"Over http on the gsm7252ps, a member of a LAG is refused, also with force.",
-			"A trunk is not recognised there, and the port need not be in the VLAN: untagged traffic then goes to the new VLAN at once. List uplinks in protected_ports.",
+			"No other backend checks whether the port is a trunk, and on the gsm7252ps none does.",
+			"Over http on the gsm7252ps, a member of a LAG is refused, also with force, and the port need not be in the VLAN: untagged traffic then goes to the new VLAN at once. List uplinks in protected_ports, and pass any 'warnings' on to the user.",
 		} {
 			if !strings.Contains(tool.Description, want) {
 				t.Errorf("set_pvid does not say %q: %s", want, tool.Description)
@@ -202,6 +202,44 @@ func TestSetPVIDSaysWhatItDoesNotRecognise(t *testing.T) {
 		return
 	}
 	t.Error("no set_pvid")
+}
+
+// The warning of gngsw is in the result too, but only if something was sent.
+func TestSetPVIDWarnsThatATrunkWasNotChecked(t *testing.T) {
+	const warning = "whether port 45 is a trunk was not checked. Its untagged traffic now goes to VLAN 99."
+	for _, tc := range []struct {
+		model, backend string
+		port, vlan     int
+		ok, warned     bool
+	}{
+		{"gsm7252ps", "http", 45, 99, true, true},
+		{"gsm7252ps", "http", 45, 777, false, false}, // no such VLAN
+		{"gsm7252ps", "http", 50, 99, false, false},  // in a LAG
+		{"gsm7252ps", "snmp", 45, 99, true, false},
+		{"gs110emx", "http", 9, 1, true, false},
+	} {
+		vsw := startVirtualSwitch(t, tc.model)
+		before := newSwitch
+		t.Cleanup(func() { newSwitch = before })
+		newSwitch = func(p resolve.Params, opts ...resolve.Option) (*netgearswitch.Switch, error) {
+			if tc.backend == "http" {
+				p.Host = fmt.Sprintf("%s:%d", vsw.Host, vsw.HTTPPort)
+			}
+			sw, err := before(p, opts...)
+			if err == nil {
+				netgearswitch.WithHTTPPassword("password")(sw)
+			}
+			return sw, err
+		}
+		got := jsonObjectOf(t, callTool(t, newTestSession(t, BuildServer(writeEnabledEnv(nil))), "set_pvid", map[string]any{
+			"host": fmt.Sprintf("%s:%d", vsw.Host, vsw.SnmpPort), "model": tc.model, "backend": tc.backend, "port": tc.port, "vlan": tc.vlan, "community": "public",
+		}))
+		warnings, _ := got["warnings"].([]any)
+		if (got["ok"] == true) != tc.ok || (len(warnings) == 1 && warnings[0] == warning) != tc.warned || !tc.warned && got["warnings"] != nil {
+			t.Errorf("%+v: %v", tc, got)
+		}
+		newSwitch = before
+	}
 }
 
 // The descriptions of the tools say what the request does besides.
