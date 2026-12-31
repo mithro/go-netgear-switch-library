@@ -142,8 +142,10 @@
 // version of Go nor GODEBUG changes them. The other clients keep Go's defaults, which
 // refuse a switch that has only TLS 1.1 or only RSA key exchange.
 //
-// A redirect between HTTP and HTTPS is not followed, in either direction: the error says
-// where it leads.
+// On these three a redirect from HTTP to HTTPS is an error, which says that HTTPS has to be
+// asked for. On the gs728tpp and the Plus models, where it cannot be, one on the same host
+// is followed, except where no redirect is. That is HTTPS without a check of the
+// certificate. None from HTTPS to HTTP is followed.
 //
 // The certificate of the switch is not checked by default, because these
 // switches ship with self-signed ones. An HTTPS connection is then encrypted
@@ -194,8 +196,8 @@
 // connection does not show whether the switch applied it. For the same reason a POST
 // does not follow a redirect: it is an error that says so, and wraps
 // [model.ErrHTTPAuth] if the redirect leads to the login page. Only the login follows
-// a 301, 302 or 303, with a GET and on the same host, port and scheme. The password is sent once. A
-// read follows a redirect within the same limits only. If one leads to the login page
+// a 301, 302 or 303, with a GET and on the same host, port and scheme, or from HTTP to
+// HTTPS as said above. The password is sent once. A read follows a redirect within the same limits only. If one leads to the login page
 // elsewhere, the session is gone, and the next call logs in again.
 //
 // # Writes

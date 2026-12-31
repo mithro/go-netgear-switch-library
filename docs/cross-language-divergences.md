@@ -1058,8 +1058,9 @@ Go can use the web UI of the GSM7252PS, S3300 and M4300-24X over HTTPS: `WithHTT
 HTTPS on the M4300-16X only, as in Go without these. It IGNORES `https.use`: with the same
 inventory it sends the password over plain HTTP and says nothing.
 
-Go no longer follows a redirect from HTTP to HTTPS on the same host, since that would be
-HTTPS that nobody asked for, without a check of the certificate. It is an error that says so.
+On these three models Go does not follow a redirect from HTTP to HTTPS on the same host, since
+that would be HTTPS that nobody asked for, without a check of the certificate. It is an error
+that says so. On the GS728TPP and the Plus models, where HTTPS cannot be asked for, Go follows it.
 
 ## Pinning the SSH host key and the HTTPS certificate (December 2026)
 
