@@ -56,7 +56,7 @@ type SaveConfigResult struct {
 	// Said is what the switch answered over the command line, such as
 	// "Configuration Saved!". Over SNMP it is empty.
 	Said string `json:"said,omitempty"`
-	// AlsoSaid is the part of Said that puts the save in doubt: text after "saved", or a
+	// AlsoSaid is the part of the answer that puts the save in doubt: text after "saved", or a
 	// line before it that sounds like a failure, such as "Flash write failed on unit 2".
 	// Show it to whoever asked for the save, since it may have failed. If it is not empty,
 	// Confirmed is false.
