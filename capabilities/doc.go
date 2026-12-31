@@ -31,8 +31,8 @@
 // [SupportSupported] means that the library implements the operation for that
 // model and backend. It does not mean that it has been run on a real switch.
 // The other verdicts come with a reason. They say what this library does, and
-// not always what the switch could do: "save_config", for example, is implemented
-// over SNMP on two models only.
+// not always what the switch could do: "save_config" over HTTP, for example, is not
+// implemented, although NETGEAR's manual for the M4300 has a web page for it.
 //
 // The tables at the end of this documentation show every verdict.
 package capabilities
