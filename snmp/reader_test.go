@@ -3,6 +3,7 @@ package snmp
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -234,7 +235,7 @@ func TestGetPortsPopulatesFullDuplexAndFlowControlWhenEtherLikeServed(t *testing
 
 // --- GetStats --------------------------------------------------------------
 
-func TestGetStatsWalksThirteenOIDsInOrderAndJoinsFields(t *testing.T) {
+func TestGetStatsWalksOIDsInOrderAndJoinsFields(t *testing.T) {
 	fc := newFakeReaderClient(fullReaderTables(t))
 	r, err := NewReader(fc, mustModel(t, "gsm7252ps"))
 	if err != nil {
@@ -245,7 +246,8 @@ func TestGetStatsWalksThirteenOIDsInOrderAndJoinsFields(t *testing.T) {
 		t.Fatalf("GetStats: %v", err)
 	}
 	want := []string{IfHCInOctets, IfHCOutOctets, IfHCInUcast, IfHCOutUcast, IfInErrors, IfOutErrors, IfType,
-		IfHCInMulticast, IfHCInBroadcast, IfHCOutMulticast, IfHCOutBroadcast, IfInDiscards, IfOutDiscards}
+		IfHCInMulticast, IfHCInBroadcast, IfHCOutMulticast, IfHCOutBroadcast, IfInDiscards, IfOutDiscards,
+		Dot3StatsFCSErrors, Dot3StatsAlignmentErrors, Dot3StatsSingleCollision, Dot3StatsMultipleCollision}
 	if diff := cmp.Diff(want, fc.walked); diff != "" {
 		t.Errorf("walked OIDs mismatch (-want +got):\n%s", diff)
 	}
@@ -256,10 +258,75 @@ func TestGetStatsWalksThirteenOIDsInOrderAndJoinsFields(t *testing.T) {
 	if s.Port != 1 || s.RxBytes == nil || *s.RxBytes != 100 || s.TxBytes == nil || *s.TxBytes != 200 ||
 		s.RxPackets == nil || *s.RxPackets != 17 || s.TxPackets == nil || *s.TxPackets != 31 ||
 		*s.RxUnicast != 10 || *s.RxMulticast != 3 || *s.RxBroadcast != 4 || *s.TxUnicast != 20 || *s.TxMulticast != 5 || *s.TxBroadcast != 6 ||
-		*s.RxDiscards != 7 || *s.TxDiscards != 8 ||
+		*s.RxDiscards != 7 || *s.TxDiscards != 8 || s.RxFCSErrors != nil || s.RxAlignmentErrors != nil || s.Collisions != nil ||
 		s.RxErrors == nil || *s.RxErrors != 0 || s.TxErrors == nil || *s.TxErrors != 0 {
 		t.Errorf("stats[0] = %+v, mismatched expected counters", s)
 	}
+}
+
+// The columns of the EtherLike-MIB fill their own fields. One that cannot be read, or has
+// a wrong type, is an error.
+func TestGetStatsReadsEtherLikeCounters(t *testing.T) {
+	columns := []string{Dot3StatsFCSErrors, Dot3StatsAlignmentErrors, Dot3StatsSingleCollision, Dot3StatsMultipleCollision}
+	read := func(change func(map[string][]Row), fail string) ([]model.PortStats, error) {
+		tables := fullReaderTables(t)
+		for i, column := range columns {
+			// 418 is a LAG and 7 is an interface that no other table has.
+			tables[column] = intRows(column, map[int]int64{1: 10 << i, 7: 1, 418: 2})
+		}
+		tables[IfHCInOctets] = intRows(IfHCInOctets, map[int]int64{1: 100, 2: 5, 418: 9})
+		tables[IfType] = intRows(IfType, map[int]int64{1: 6, 2: 6, 7: 6, 418: 161})
+		change(tables)
+		r, err := NewReader(failingWalk{newFakeReaderClient(tables), fail}, mustModel(t, "gsm7252ps"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r.GetStats(context.Background())
+	}
+	show := func(v *uint64) string {
+		if v == nil {
+			return "nil"
+		}
+		return fmt.Sprint(*v)
+	}
+	for missing, want := range map[string]string{
+		"none": "10 20 120", columns[0]: "nil 20 120", columns[1]: "10 nil 120", columns[2]: "10 20 nil", columns[3]: "10 20 nil",
+	} {
+		stats, err := read(func(tables map[string][]Row) { delete(tables, missing) }, "")
+		if err != nil || len(stats) != 2 || stats[0].Port != 1 || stats[1].Port != 2 {
+			t.Errorf("without %s: %+v, %v, want ports 1 and 2", missing, stats, err)
+			continue
+		}
+		if got := strings.Join([]string{show(stats[0].RxFCSErrors), show(stats[0].RxAlignmentErrors), show(stats[0].Collisions)}, " "); got != want {
+			t.Errorf("without %s: FCS, alignment, collisions = %s, want %s", missing, got, want)
+		}
+		if s := stats[1]; s.RxFCSErrors != nil || s.RxAlignmentErrors != nil || s.Collisions != nil {
+			t.Errorf("port 2 has no row and has %+v", s)
+		}
+	}
+	for _, column := range columns {
+		if _, err := read(func(tables map[string][]Row) { tables[column] = []Row{NewStrRow(column+".1", "many")} }, ""); !errors.Is(err, model.ErrSNMP) || !strings.Contains(err.Error(), column) {
+			t.Errorf("%s with text: %v", column, err)
+		}
+		if _, err := read(func(map[string][]Row) {}, column); !errors.Is(err, errWalk) {
+			t.Errorf("%s cannot be read: %v", column, err)
+		}
+	}
+}
+
+var errWalk = errors.New("no answer")
+
+// failingWalk cannot walk the table fail.
+type failingWalk struct {
+	Client
+	fail string
+}
+
+func (c failingWalk) Walk(ctx context.Context, oid string) ([]Row, error) {
+	if oid == c.fail {
+		return nil, errWalk
+	}
+	return c.Client.Walk(ctx, oid)
 }
 
 // --- GetVLANs / GetPVIDs -----------------------------------------------

@@ -401,11 +401,15 @@ type PortStats struct {
 	// normal length. The command line counts fragments, jabbers and alignment errors
 	// apart from it; whether the "CRC Error Packets" of the Plus switches include those
 	// is not known. They are part of RxErrors where the switch has that. It is the only
-	// error counter of the Plus switches. It is nil over SNMP and on the web pages of
-	// the managed switches.
+	// error counter of the Plus switches. Over SNMP it is nil if the switch does not have
+	// the table (EtherLike-MIB); that it counts the same as the command line there is
+	// assumed, since the definitions agree. It is nil on the web pages of the managed
+	// switches.
 	RxFCSErrors *uint64 `json:"rx_fcs_errors"`
-	// RxAlignmentErrors counts packets received with a broken last byte. This and the
-	// next three are parts of RxErrors that only the command line shows.
+	// RxAlignmentErrors counts packets received with a broken last byte. It is a part of
+	// RxErrors that the command line and, as RxFCSErrors, SNMP show. By the standard (RFC
+	// 3635) it stays 0 over SNMP on links of 1 Gbit/s and more. The next three are parts of
+	// RxErrors that only the command line shows.
 	RxAlignmentErrors *uint64 `json:"rx_alignment_errors"`
 	// RxTooShort counts packets under 64 bytes with a right checksum.
 	RxTooShort *uint64 `json:"rx_too_short"`
@@ -416,9 +420,9 @@ type PortStats struct {
 	// Collisions counts packets that were sent after one or more collisions, which
 	// only a half-duplex link has. Packets given up after too many collisions
 	// ("Excessive Collision Frames") are left out, because they were not sent. On the
-	// command line it is the sum of "Single" and "Multiple Collision Frames". That the
-	// web pages of the managed switches count the same is assumed: every captured
-	// number is 0.
+	// command line and over SNMP it is the sum of "Single" and "Multiple Collision
+	// Frames", over SNMP as RxFCSErrors. That the web pages of the managed switches count
+	// the same is assumed: every captured number is 0.
 	Collisions *uint64 `json:"collisions"`
 	// LinkDownEvents counts how often the link went down. Only the web pages of the
 	// S3300 and the M4300 show it.

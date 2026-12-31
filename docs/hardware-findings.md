@@ -1313,7 +1313,7 @@ them.
 | S3300: command line, assumed the same | | | | |
 | GSM7252PS: web, captured | none | all, both ways; broadcast received | received and sent | collisions |
 | S3300, M4300: web, captured on the S3300 and the M4300-24X | none | the same | the same | collisions, link down events |
-| SNMP, all models | both ways | unicast; multicast and broadcast are assumed, and so the sum | received and sent | discards both ways, assumed |
+| SNMP, all models | both ways | unicast; multicast and broadcast are assumed, and so the sum | received and sent; FCS and alignment if the switch has `dot3StatsTable` | discards both ways, assumed; collisions as FCS |
 | GS728TPP: web | refused: no page is known | | | |
 | GS110EMX, GS105PE: web and NSDP, captured | both ways | none | FCS only | none |
 | GS305EP: web, from pages of a GS308EP, and NSDP | both ways | none | FCS only | none |
@@ -1330,6 +1330,27 @@ them.
 - **FCS errors** are packets with a wrong checksum and a normal length. The command line
   counts fragments, jabbers and alignment errors apart from them. Whether the "CRC Error
   Packets" of the Plus switches include those is not known.
+- **`dot3StatsTable` over SNMP** (EtherLike-MIB, `1.3.6.1.2.1.10.7.2`) has FCS and
+  alignment errors and collisions in columns 2 to 5. Measured by the Python project: the
+  GSM7252PS (10.1.5.22) has the table up to column 16, the M4300 has error counters in it,
+  the GS728TPP (10.2.5.10) has it with column 19, and the S3300 has 1416 values under
+  `1.3.6.1.2.1.10.7`. No values were saved, nor a list of the columns, so that 2 to 5 are
+  there is assumed, and which rows. Nothing is known of the M7300 and XS748T. A column or row
+  that is missing gives null.
+  - By RFC 3635 `dot3StatsFCSErrors` leaves out frames that are too long or too short, and
+    those with a broken last byte are in `dot3StatsAlignmentErrors` alone. That is what the
+    command line's "FCS Errors" and "Alignment Errors" mean, so both go into the same
+    fields. That the numbers are the same is assumed.
+  - Collisions are `dot3StatsSingleCollisionFrames` and `dot3StatsMultipleCollisionFrames`,
+    which leave each other out and count only frames that were sent in the end. Late (column
+    8) and excessive collisions (column 9) are not read: a late one is counted as a collision
+    too, and a frame with excessive ones was not sent.
+  - **A 0 may mean "not counted".** By the RFC alignment errors do not count above 100
+    Mbit/s, nor collisions at full duplex. It does not say what a switch answers for a
+    counter that it does not support, and some may say 0.
+  - All are 32 bits wide. The 64-bit ones (`dot3HCStatsTable`) are not read.
+  - Too short, fragments and jabbers are not in this table but in RMON (`etherStatsTable`),
+    and are not read over SNMP.
 - **Receive errors** are the same number over SNMP and on the web page: 188 and 98 on
   ports 9 and 12 of the GSM7252PS, 5 on port 1 of the M4300-24X. On the command line the
   one port with errors had 6, all of them FCS errors.
@@ -1361,7 +1382,9 @@ them.
    `ifOutDiscards` above 0, read over SNMP and the command line at the same time, shows
    whether the packets sent include the discarded ones.
 2. SNMP walks of `1.3.6.1.2.1.10.7` (EtherLike: FCS errors and collisions) and
-   `1.3.6.1.2.1.16.1` (RMON: too short, fragments, jabbers) on one of each model.
+   `1.3.6.1.2.1.16.1` (RMON: too short, fragments, jabbers) on one of each model, together
+   with `show interface ethernet` for the same ports. `gngsw record DIR` reads both tables.
+   Best is a port with FCS errors: the command line of the M4300-24X showed 6 on one.
 3. `show interface ethernet <port>` on the S3300.
 4. NSDP port statistics together with the web page on a Plus switch with traffic.
 

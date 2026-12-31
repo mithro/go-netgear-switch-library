@@ -270,6 +270,8 @@ backend, and is null where the switch does not tell.
   `tx_unicast`, `tx_multicast`, `tx_broadcast`, `rx_discards`, `tx_discards`,
   `rx_fcs_errors`, `rx_alignment_errors`, `rx_too_short`, `rx_fragments`, `rx_jabbers`,
   `collisions` and `link_down_events`. `gngsw stats` has a column for `rx_fcs_errors`.
+  Over SNMP `rx_fcs_errors`, `rx_alignment_errors` and `collisions` come from the
+  EtherLike-MIB (`dot3StatsTable`), in 4 more walks. Python reads only the duplex there.
 - The crosslang tests put Go's numbers back into the old fields and compare those
   (`test/crosslang/counters.go`). They fail once Python has the new fields, but
   not over SNMP for the new meaning of `rx_packets` alone, since Python's fake has no
