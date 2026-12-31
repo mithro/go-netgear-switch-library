@@ -549,6 +549,36 @@ func TestRecordWithoutTheCertificate(t *testing.T) {
 	}
 }
 
+// An interface that is to be used, and that does not even show its key in time, is a switch
+// in trouble: it gets no password and no community, also over the other interfaces.
+func TestRecordStopsIfTheKeyIsNotShownInTime(t *testing.T) {
+	t.Parallel()
+	silent, err := net.Listen("tcp", "127.0.0.1:0") // takes the connection and never speaks
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = silent.Close() }()
+	vsw := startForRecording(t, "gsm7252ps")
+	address, kinds := snmpRelay(t, vsw.SnmpPort)
+	m, err := netgearswitch.GetModel("gsm7252ps")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sw, err := netgearswitch.New(m, address, netgearswitch.WithSNMPCommunity(recordCommunity), netgearswitch.WithCLIPassword(recordPassword),
+		netgearswitch.WithSSHPort(silent.Addr().(*net.TCPAddr).Port), netgearswitch.WithHTTPSPort(vsw.HTTPSPort))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = sw.Close() }()
+	summary, err := sw.Record(t.Context(), filepath.Join(t.TempDir(), "recording"), quickRecording)
+	if err == nil || !strings.Contains(err.Error(), "the time ran out") || !strings.Contains(summary, "stopped before any password or community was sent") {
+		t.Errorf("%v\n%s", err, summary)
+	}
+	if got := vsw.Received(); len(kinds()) != 0 || got != (virtual.Received{}) {
+		t.Errorf("the switch got %v over SNMP and %+v", kinds(), got)
+	}
+}
+
 // The server shows the pinned certificate first and another one afterwards. The connection
 // with the password must notice.
 func TestRecordChecksTheCertificateAgain(t *testing.T) {
