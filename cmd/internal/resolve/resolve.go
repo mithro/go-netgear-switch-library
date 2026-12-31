@@ -174,7 +174,11 @@ func fromInventory(p Params, o options) (*netgearswitch.Switch, error) {
 	if err != nil {
 		return nil, err
 	}
-	if https != nil {
+	var refused error // instead of the web password
+	if p.HTTPS == nil && https != nil {
+		refused = variableRefused(cfg.Model, *https, cfg.HTTPSCertificateSHA256)
+	}
+	if https != nil && refused == nil {
 		cfg.HTTPS = https
 	}
 
@@ -220,6 +224,9 @@ func fromInventory(p Params, o options) (*netgearswitch.Switch, error) {
 	// http.password secret spec is resolved lazily via o.env.
 	pwResolver := httpPasswordResolver(p.HTTPPassword, func() (*string, error) { return cfg.HTTPPassword(o.env, nil) })
 	fcOpts = append(fcOpts, netgearswitch.WithNSDPPasswordResolver(pwResolver), netgearswitch.WithHTTPPasswordResolver(pwResolver))
+	if refused != nil {
+		fcOpts = append(fcOpts, refuseWeb(refused, pwResolver)...)
+	}
 
 	if backend != nil {
 		fcOpts = append(fcOpts, netgearswitch.WithBackend(*backend))
@@ -263,8 +270,8 @@ func fromHostModel(p Params, o options) (*netgearswitch.Switch, error) {
 	if iface := nsdpInterfaceOverride(p.NSDPInterface, nil); iface != nil {
 		swOpts = append(swOpts, netgearswitch.WithNSDPInterface(*iface))
 	}
+	pwResolver := httpPasswordResolver(p.HTTPPassword, nil)
 	if p.HTTPPassword != "" {
-		pwResolver := httpPasswordResolver(p.HTTPPassword, nil)
 		swOpts = append(swOpts, netgearswitch.WithNSDPPasswordResolver(pwResolver), netgearswitch.WithHTTPPasswordResolver(pwResolver))
 	}
 
@@ -272,7 +279,15 @@ func fromHostModel(p Params, o options) (*netgearswitch.Switch, error) {
 	if err != nil {
 		return nil, err
 	}
-	if https != nil {
+	fromVariable := p.HTTPS == nil && https != nil
+	var refused error
+	if fromVariable && p.HTTPSCertificateSHA256 == nil {
+		refused = variableRefused(m, *https, nil)
+	}
+	switch {
+	case refused != nil:
+		swOpts = append(swOpts, refuseWeb(refused, pwResolver)...)
+	case https != nil:
 		swOpts = append(swOpts, netgearswitch.WithHTTPS(*https))
 	}
 	if p.SSHHostKeySHA256 != nil {
@@ -291,7 +306,33 @@ func fromHostModel(p Params, o options) (*netgearswitch.Switch, error) {
 	}
 	swOpts = append(swOpts, consoleOpts...)
 
-	return netgearswitch.New(m, p.Host, swOpts...)
+	sw, err := netgearswitch.New(m, p.Host, swOpts...)
+	if err != nil && fromVariable {
+		err = fmt.Errorf("%w (NGSW_HTTPS is %t)", err, *https)
+	}
+	return sw, err
+}
+
+// variableRefused is why NGSW_HTTPS cannot be followed for m, with these pins, or nil. The
+// variable is for all switches, so it must not stop what does not use the web UI.
+func variableRefused(m *model.SwitchModel, on bool, pins []string) error {
+	opts := []netgearswitch.SwitchOption{netgearswitch.WithHTTPS(on)}
+	if pins != nil {
+		opts = append(opts, netgearswitch.WithHTTPSCertificate(pins...))
+	}
+	if _, err := netgearswitch.New(m, "192.0.2.1", opts...); err != nil {
+		return fmt.Errorf("the web UI is not used, because NGSW_HTTPS is %t: %w", on, err)
+	}
+	return nil
+}
+
+// refuseWeb makes every login to the web UI fail with why. The command line otherwise takes
+// its password from there, so that is set apart.
+func refuseWeb(why error, password func() (*string, error)) []netgearswitch.SwitchOption {
+	return []netgearswitch.SwitchOption{
+		netgearswitch.WithHTTPPasswordResolver(func() (*string, error) { return nil, why }),
+		netgearswitch.WithCLIPasswordResolver(password),
+	}
 }
 
 // httpsOverride is the flag, or else the environment variable NGSW_HTTPS, or nil. A value
