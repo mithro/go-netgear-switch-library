@@ -79,6 +79,22 @@ func TestARestartAndACopiedHostKey(t *testing.T) {
 	}
 }
 
+// Generating or deleting an RSA key replaces a copied one, a DSA key does not.
+func TestAGeneratedKeyReplacesACopiedOne(t *testing.T) {
+	for command, stays := range map[string]bool{
+		"crypto key generate rsa": false, "no crypto key generate rsa": false, "crypto key generate dsa": true, "no crypto key generate dsa": true,
+	} {
+		st := SeedM4300_24X()
+		st.Services["ssh"] = ServiceSim{Present: "Both"}
+		st.sshHostKey = newTestRSAKey(t)
+		face := NewCliFace(st, fastpath.CLISpecs["m4300-24x"])
+		face.run("configure")
+		if out := face.run(command); out != "" || (st.sshHostKey != nil) != stays {
+			t.Errorf("%s: %q, the copied key stays: %v", command, out, st.sshHostKey != nil)
+		}
+	}
+}
+
 func sameKey(got, want crypto.Signer) bool {
 	return got != nil && want.Public().(*rsa.PublicKey).Equal(got.Public())
 }

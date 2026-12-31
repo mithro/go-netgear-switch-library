@@ -596,6 +596,11 @@ func TestSCPServerKeyIsAcceptedOnce(t *testing.T) {
 		if writes := transport.writesSnapshot(); writes[len(writes)-1] != command+"\r\n" {
 			t.Errorf("%s, changed key: typed %q", dest, writes)
 		}
+		// These words without a question mark or colon ask nothing.
+		plain := &splitTransport{says: []string{command + "\r\nYou can continue connecting\r\n"}}
+		if _, err := NewShellDriver(plain, ShellDriverConfig{}).RunSCPCopy(context.Background(), command, "p"); err == nil || !slices.Equal(plain.typed, typed[:1]) {
+			t.Errorf("%s, no question: typed %q, %v", dest, plain.typed, err)
+		}
 		// Nothing is answered after a failure.
 		for _, question := range []string{"Continue connecting (yes/no)? ", "Remote Password:", "Try again? (y/n) "} {
 			fails := &splitTransport{says: []string{command + "\r\nTransfer failed\r\n" + question}}
@@ -730,4 +735,21 @@ func TestSCPKnownRefusals(t *testing.T) {
 			t.Errorf("%q: %v", said, err)
 		}
 	}
+}
+
+// A line about a "host key" that goes on within the second was no question.
+func TestSCPHostKeyLineThatGoesOn(t *testing.T) {
+	t.Parallel()
+	const command = "copy scp://u@h/f nvram:sshkey-rsa2"
+	l := newLogging(func(string) string { return "" })
+	l.every = 0
+	d := logIn(l)
+	l.text <- command + "\r\nRSA host key fingerprint is ab:"
+	time.AfterFunc(unclearTime/4, func() { l.text <- "cd\r\n" })
+	ctx, cancel := context.WithTimeout(t.Context(), 2*unclearTime)
+	defer cancel()
+	if _, err := d.RunSCPCopy(ctx, command, "p"); err == nil || l.sent() != command {
+		t.Errorf("typed %q, %v", l.sent(), err)
+	}
+	_ = d.Close()
 }

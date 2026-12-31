@@ -1,6 +1,7 @@
 package fastpath
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"crypto/rsa"
@@ -28,9 +29,11 @@ type copySwitch struct {
 	lost     bool  // the connection ends after the copy
 	renewed  int
 
-	breakAt  int  // the connection breaks at this command, counted from 1; 0 is never
-	done     bool // but the switch had carried that out
-	final    bool // and no new session comes
+	breakAt  int    // the connection breaks at this command, counted from 1; 0 is never
+	breakOn  string // count only this one
+	breakAs  error  // what the commands then give, or nil for ErrCliTransport
+	done     bool   // but the switch had carried that out
+	final    bool   // and no new session comes
 	broken   bool
 	n        int
 	wordless bool // the page has neither sessions nor words for the keys
@@ -54,8 +57,8 @@ func (s *copySwitch) Run(ctx context.Context, command string) (string, error) {
 	if s.lost && slices.Contains(s.calls, keyCopy) && s.renewed == 0 {
 		return "", ErrCliTransport
 	}
-	if s.breakAt > 0 && s.breaks(func() { s.switchSSH(command) }) {
-		return "", ErrCliTransport
+	if s.breakAt > 0 && (s.broken || s.breakOn == "" || s.breakOn == command) && s.breaks(func() { s.switchSSH(command) }) {
+		return "", cmp.Or(s.breakAs, ErrCliTransport)
 	}
 	s.calls = append(s.calls, command)
 	if s.then != nil {
@@ -97,7 +100,7 @@ func (s *copySwitch) RunSCPCopy(ctx context.Context, command, _ string) (string,
 	if err := ctx.Err(); err != nil {
 		return "", fmt.Errorf("%w: %w", errCancelledFirst, err)
 	}
-	if s.breakAt > 0 && s.breaks(func() { s.keys = "RSA" }) {
+	if s.breakAt > 0 && s.breakOn == "" && s.breaks(func() { s.keys = "RSA" }) {
 		return "", ErrCliTransport
 	}
 	s.calls = append(s.calls, command)
@@ -191,6 +194,14 @@ func TestUploadHostKeyTurnsSSHOffAndOn(t *testing.T) {
 		if !slices.Equal(s.sent(), tc.sent) || s.ssh != tc.on {
 			t.Errorf("%s: sent %q, SSH %v", name, s.sent(), s.ssh)
 		}
+		if slices.Contains(s.sent(), keyCopy) && errors.Is(err, ErrNothingChanged) != (name == "not sent") {
+			t.Errorf("%s: wraps ErrNothingChanged: %v", name, err)
+		}
+	}
+	// An answer to another command calls for a new session as well.
+	mixed := copySwitch{ssh: true, keys: "RSA", breakAt: 1, breakAs: ErrCliWrongAnswer, breakOn: "ip ssh server enable"}
+	if _, err := keyWriter(t, &mixed, "gsm7252ps").UploadSSHHostKeySCP(t.Context(), key, true); err != nil || !mixed.ssh || mixed.renewed != 1 {
+		t.Errorf("a wrong answer: %v, SSH %v, %d new sessions", err, mixed.ssh, mixed.renewed)
 	}
 	// Ctrl-C during the copy must not leave SSH off.
 	ctx, cancel := context.WithCancel(t.Context())
