@@ -3,6 +3,7 @@ package netgearswitch_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net"
 	"path/filepath"
 	"strconv"
@@ -417,6 +418,23 @@ func TestLogoutWarning(t *testing.T) {
 		t.Fatal(err)
 	}
 	check("a change and a read", true)
+	const saved, trouble = "Configuration Saved!", "Flash write failed on unit 2"
+	for _, tc := range []struct {
+		answer string
+		refuse bool
+		known  bool
+	}{{answer: "Something else"}, {answer: "."}, {refuse: true}, {answer: saved + "\n" + trouble, known: true}, {answer: trouble + "\n" + saved, known: true}} {
+		vsw.State.LockState()
+		vsw.State.SaveConfig.Answer, vsw.State.SaveConfig.Refuse = tc.answer, tc.refuse
+		vsw.State.UnlockState()
+		if _, err := sw.SaveConfig(t.Context(), netgearswitch.Write{}); (err == nil) != tc.known {
+			t.Errorf("%+v: %v", tc, err)
+		}
+		check(fmt.Sprintf("a save with %+v", tc), true)
+	}
+	vsw.State.LockState()
+	vsw.State.SaveConfig.Answer = ""
+	vsw.State.UnlockState()
 	if _, err := sw.SaveConfig(t.Context(), netgearswitch.Write{}); err != nil {
 		t.Fatal(err)
 	}

@@ -182,7 +182,8 @@ func buildCLIWriter(sw *Switch, kind cliTransportKind) (BackendWriter, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &cliWriterAdapter{Writer: writer}, nil
+	own, _ := session.(*lazyCLISession)
+	return &cliWriterAdapter{Writer: writer, session: own}, nil
 }
 
 // requireCLIPassword rejects a nil (unresolved/unconfigured) CLI login
@@ -447,6 +448,7 @@ func dialTransport(ctx context.Context, config any) (fastpath.Transport, error) 
 // (fastpath/writer.go) -- and are promoted verbatim from the embedded Writer.
 type cliWriterAdapter struct {
 	*fastpath.Writer
+	session *lazyCLISession // nil for one that was injected
 }
 
 var _ BackendWriter = (*cliWriterAdapter)(nil)
@@ -464,7 +466,11 @@ func (a *cliWriterAdapter) DeleteVlan(ctx context.Context, vlanID int, force boo
 
 // SaveConfig delegates to the embedded Writer's SaveConfig, which has fixed waits.
 func (a *cliWriterAdapter) SaveConfig(ctx context.Context, _ snmp.SaveConfigTimeouts, force bool) (model.SaveConfigResult, error) {
-	return a.Writer.SaveConfig(ctx, force)
+	result, err := a.Writer.SaveConfig(ctx, force)
+	if a.session != nil && err == nil && result.Said != "" && result.AlsoSaid == "" { // the switch said that it saved
+		a.session.setUnsaved(false)
+	}
+	return result, err
 }
 
 // SetVlanMembership delegates to the embedded Writer's SetVLANMembership.
@@ -650,7 +656,7 @@ func (l *lazyCLISession) wrote() bool {
 }
 
 // unsavedChanges reports whether commands were sent that may have changed something, and
-// nothing saved it since.
+// the switch did not say since that it saved them.
 func (l *lazyCLISession) unsavedChanges() bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -693,13 +699,7 @@ func (l *lazyCLISession) RunSCPCopy(ctx context.Context, command, scpPassword st
 
 // RunWriteMemory builds (on first use) then delegates.
 func (l *lazyCLISession) RunWriteMemory(ctx context.Context, command string, prestuff bool) (string, error) {
-	return l.do(ctx, command, func(s fastpath.Session) (string, error) {
-		out, err := s.RunWriteMemory(ctx, command, prestuff)
-		if err == nil {
-			l.setUnsaved(false)
-		}
-		return out, err
-	})
+	return l.do(ctx, command, func(s fastpath.Session) (string, error) { return s.RunWriteMemory(ctx, command, prestuff) })
 }
 
 // RunReload builds (on first use) then delegates. The session has ended

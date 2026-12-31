@@ -123,8 +123,9 @@ func (s *Switch) LoginWarning(backend model.Backend) string {
 }
 
 // LogoutWarning says what the logout by [Switch.Close] may do to changes made over the
-// console, in words for people. It is empty if none was sent, or the configuration was
-// saved after them. Ask before Close. Nothing in this library shows it by itself.
+// console, in words for people. It is empty if none was sent, or [Switch.SaveConfig]
+// went over the console after them and the switch said that it saved, and nothing that puts
+// that in doubt. Ask before Close. Nothing in this library shows it by itself.
 //
 // NETGEAR's help for the command that logs out says "Any unsaved changes are lost". Whether
 // that means what is running was never tried.

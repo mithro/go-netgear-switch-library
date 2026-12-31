@@ -5,7 +5,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"maps"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -149,5 +151,60 @@ func TestFailedLogoutOfTheConsoleIsInTheWarnings(t *testing.T) {
 	got := endConsole(sw, &backend)
 	if len(got) != 2 || !strings.Contains(got[0], "Any unsaved changes are lost") || !strings.Contains(got[1], "may still be logged in") {
 		t.Errorf("warnings %q", got)
+	}
+}
+
+// cutAtLogout passes on what goes to and from a console, and hangs up instead of the logout.
+func cutAtLogout(t *testing.T, console string) (device string) {
+	t.Helper()
+	listener, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = listener.Close() })
+	go func() {
+		for {
+			client, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			server, err := (&net.Dialer{}).DialContext(context.Background(), "tcp", console)
+			if err != nil {
+				_ = client.Close()
+				return
+			}
+			go func() { _, _ = io.Copy(client, server) }()
+			go func() {
+				defer func() { _, _ = client.Close(), server.Close() }()
+				buf := make([]byte, 4096)
+				for {
+					n, err := client.Read(buf)
+					if err != nil || strings.Contains(string(buf[:n]), "logout") {
+						return
+					}
+					if _, err := server.Write(buf[:n]); err != nil {
+						return
+					}
+				}
+			}()
+		}
+	}()
+	return "tcp://" + listener.Addr().String()
+}
+
+// So is it after a save that went well.
+func TestFailedLogoutAfterASaveIsInTheWarnings(t *testing.T) {
+	vsw := startVirtualSwitch(t, "gsm7228ps", virtual.WithConsole()) // whose log confirms a save
+	inventory := filepath.Join(t.TempDir(), "switches.toml")
+	const entry = "[switches.a]\nmodel = \"gsm7228ps\"\nhost = \"192.0.2.1\"\nhttp.password = \"${PASSWORD}\"\nconsole.device = %q\n"
+	if err := os.WriteFile(inventory, fmt.Appendf(nil, entry, cutAtLogout(t, fmt.Sprintf("127.0.0.1:%d", vsw.ConsolePort))), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PASSWORD", "password")
+	session := newTestSession(t, BuildServer(mapEnv(map[string]string{inventoryEnvVar: inventory, "PASSWORD": "password", writeEnvVar: "1"})))
+	got := jsonObjectOf(t, callTool(t, session, "save_config", map[string]any{"switch": "a", "backend": "console"}))
+	warnings, _ := got["warnings"].([]any)
+	if got["ok"] != true || len(warnings) != 1 || !strings.Contains(fmt.Sprint(warnings), "may still be logged in") {
+		t.Errorf("%v", got)
 	}
 }

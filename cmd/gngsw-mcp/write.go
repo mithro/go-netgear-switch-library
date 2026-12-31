@@ -698,6 +698,8 @@ type saveConfigOutcome struct {
 	// Outcome tells a save that nothing showed from a failure, which has "error".
 	Outcome string `json:"outcome"`
 	fmtx.SaveConfigReport
+	// Warnings are about the console, see endConsole.
+	Warnings []string `json:"warnings,omitempty"`
 }
 
 func registerSaveConfig(s *mcp.Server, env EnvFunc) {
@@ -742,7 +744,7 @@ func registerSaveConfig(s *mcp.Server, env EnvFunc) {
 		if result.Confirmed {
 			outcome = "confirmed"
 		}
-		return jsonResult(saveConfigOutcome{OK: result.Confirmed, Op: name, Outcome: outcome, SaveConfigReport: fmtx.NewSaveConfigReport(result)})
+		return jsonResult(saveConfigOutcome{OK: result.Confirmed, Op: name, Outcome: outcome, SaveConfigReport: fmtx.NewSaveConfigReport(result), Warnings: endConsole(sw, backend)})
 	})
 }
 
