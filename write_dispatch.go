@@ -82,7 +82,7 @@ type noSaveConfig struct{ modelKey string }
 
 // SaveConfig always returns an error wrapping model.ErrUnsupportedCapability.
 func (n noSaveConfig) SaveConfig(context.Context, snmp.SaveConfigTimeouts, bool) (model.SaveConfigResult, error) {
-	return model.SaveConfigResult{}, fmt.Errorf("model %q: save_config is implemented over SNMP only (GSM7252PS and S3300); "+
+	return model.SaveConfigResult{}, fmt.Errorf("model %q: save_config is implemented over SNMP (GSM7252PS and S3300) and the command line only; "+
 		"this backend has no implementation of it. That is a limit of this library, not a finding about the switch: %w",
 		n.modelKey, model.ErrUnsupportedCapability)
 }

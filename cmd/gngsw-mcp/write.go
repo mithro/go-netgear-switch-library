@@ -612,7 +612,7 @@ func registerSetService(s *mcp.Server, env EnvFunc) {
 			"unless the user has agreed to that. With it the session may end before the state is read back, which is " +
 			"an error saying that the outcome is NOT KNOWN: do not repeat the call, use get_services over another backend. " +
 			"Turning a service on creates no certificate or host keys. Pass the returned 'warnings' on to the user. " +
-			"Nothing is saved: a restart of the switch brings the old state back. SNMP cannot be turned on or off.",
+			"Nothing is saved: a restart of the switch brings the old state back, unless save_config is used. SNMP cannot be turned on or off.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in setServiceIn) (*mcp.CallToolResult, any, error) {
 		var result model.SetServiceResult
 		var done bool
@@ -641,6 +641,8 @@ type saveConfigIn struct {
 type saveConfigOutcome struct {
 	OK bool   `json:"ok"`
 	Op string `json:"op"`
+	// Outcome tells a save that nothing showed from a failure, which has "error".
+	Outcome string `json:"outcome"`
 	fmtx.SaveConfigReport
 }
 
@@ -648,12 +650,19 @@ func registerSaveConfig(s *mcp.Server, env EnvFunc) {
 	const name = "save_config"
 	addTool(s, &mcp.Tool{
 		Name: name,
-		Description: "Save the running configuration to non-volatile memory. SNMP only, on the GSM7252PS and S3300 " +
-			"only; the SET was accepted on both on 2026-12-12 (status 3, 2, 3) but no one restarted a switch to see " +
-			"the saved configuration (write_verified stays false). Stores EVERYTHING currently running, including " +
-			"others' unsaved changes. Returns what was observed: 'confirmed' (and 'ok') is true only when the status " +
-			"changed around the request and ended complete. False without an 'error' means the save may have run; " +
-			"nothing showed that it did.",
+		Description: "Save the running configuration to non-volatile memory. Stores EVERYTHING currently running, including " +
+			"others' unsaved changes. Over SNMP on the GSM7252PS and S3300 (the SET was accepted on both on 2026-12-12, " +
+			"status 3, 2, 3); with backend ssh or telnet on these and the M4300s, which NEED the backend named " +
+			"(S3300: telnet only, and that it knows the command, write memory, is assumed). No one restarted a switch to see the saved configuration (write_verified stays " +
+			"false). Returns what was observed: 'confirmed' (and 'ok') is true only when the SNMP status " +
+			"changed around the request and ended complete, or, over ssh or telnet, when the switch said that it saved " +
+			"and nothing that puts it in doubt, or said nothing at all, AND its log has a new line about it. " +
+			"'outcome' is 'confirmed' or 'not_confirmed'; a failure has 'error' and no 'outcome'. 'not_confirmed' is NOT a " +
+			"failure: the save may have run, and nothing showed that it did; 'unconfirmed' says why. Over ssh or telnet it is the normal end on " +
+			"the M4300s and the GSM7252PS: 'said' has the switch's answer, and saving again shows " +
+			"nothing more, so do not repeat it. Nor on the S3300 over telnet: it was seen to log only the saves of web " +
+			"logins, so saving again may show nothing more. BUT if there is 'also_said', the switch said something that puts " +
+			"the save in doubt: it may have FAILED, so show that text to the user. If an 'error' says NOT KNOWN, do not save again either: ask the user.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in saveConfigIn) (*mcp.CallToolResult, any, error) {
 		ctx, end, err := beginWrite(ctx, name)
 		if err != nil {
@@ -675,7 +684,11 @@ func registerSaveConfig(s *mcp.Server, env EnvFunc) {
 			// If cancelled, err says whether a save was requested.
 			return jsonResult(writeResult(name, err))
 		}
-		return jsonResult(saveConfigOutcome{OK: result.Confirmed, Op: name, SaveConfigReport: fmtx.NewSaveConfigReport(result)})
+		outcome := "not_confirmed"
+		if result.Confirmed {
+			outcome = "confirmed"
+		}
+		return jsonResult(saveConfigOutcome{OK: result.Confirmed, Op: name, Outcome: outcome, SaveConfigReport: fmtx.NewSaveConfigReport(result)})
 	})
 }
 
@@ -754,7 +767,10 @@ func registerUploadCertificateSCP(s *mcp.Server, env EnvFunc) {
 			"running certificate (toggles the secure web server, which is on afterwards even if it was off) and saves " +
 			"the whole running configuration. Needs force=true. Afterwards it compares the certificate that the " +
 			"switch presents with cert_pem, or without that only with the one before: 'error' also when it is not " +
-			"the new one or could not be read. Pass any 'warnings' on to the user. " +
+			"the new one or could not be read. If 'error' says that the certificate was copied and that whether the " +
+			"configuration was saved is NOT KNOWN, or that it was not saved, do not upload it again: 'error' also says " +
+			"whether the new certificate is in use. Show the user the switch's answer; they can save with write memory " +
+			"on the switch's own command line. Pass any 'warnings' on to the user. " +
 			"Takes NO 'backend' parameter: this IS the CLI/SCP mechanism, the sibling of the web UI's upload_certificate.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in uploadCertificateSCPIn) (*mcp.CallToolResult, any, error) {
 		return runCertificateUpload(ctx, env, in.selectorFields, "upload_certificate_scp", func(sw *netgearswitch.Switch) ([]string, error) {

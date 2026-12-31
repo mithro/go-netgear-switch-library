@@ -163,8 +163,8 @@
 // may have been made. Read the setting back on a new session.
 //
 // Changes apply to the running configuration only and are lost at the next
-// reboot. [Writer.Reboot] never saves them. To keep them, call
-// [Session].RunWriteMemory with "write memory". DeployCertificateSCP does this
+// reboot. [Writer.Reboot] never saves them. [Writer.SaveConfig] keeps them,
+// and everything else that is running. DeployCertificateSCP saves by
 // itself. On gsm7228ps every login to the web UI, by anybody, saves them as well; a telnet
 // login does not.
 //

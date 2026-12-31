@@ -65,7 +65,8 @@ func GetSaveConfigOids(m *model.SwitchModel) (SaveConfigOids, error) {
 	}
 	sort.Strings(known)
 	return SaveConfigOids{}, fmt.Errorf("model %q: saving the running configuration over SNMP is only supported on %s "+
-		"(the models whose agent was read answering the save objects); no other model's agent has been checked: %w",
+		"(the models whose agent was read answering the save objects); no other model's agent has been checked. "+
+		"A FASTPATH switch can save over its command line instead, backend ssh or telnet: %w",
 		m.Key, strings.Join(known, ", "), model.ErrUnsupportedCapability)
 }
 
@@ -192,11 +193,16 @@ func (w *saveWatch) observe(status model.SaveConfigStatus, now time.Time) (resul
 		if !confirmed && w.settling(now) {
 			return result, false, nil
 		}
+		unconfirmed := ""
+		if !confirmed {
+			unconfirmed = "the status read complete before the request and at every poll after it, as on an idle switch"
+		}
 		return model.SaveConfigResult{
 			ModelKey:      w.modelKey,
 			StatusBefore:  w.before,
 			StatusesAfter: w.seen,
 			Confirmed:     confirmed,
+			Unconfirmed:   unconfirmed,
 			WriteVerified: w.oids.WriteVerified,
 		}, true, nil
 	default:

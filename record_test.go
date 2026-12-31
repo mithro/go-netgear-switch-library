@@ -203,6 +203,9 @@ func TestRecordEveryModel(t *testing.T) {
 				if got.Passwords > 1 || got.UserNames > 1+1 { // reading the host key names a user, without a password
 					t.Errorf("more than one login: %+v", got)
 				}
+				if got.WithoutLogin != 0 {
+					t.Errorf("%d requests for pages behind the login came without one", got.WithoutLogin)
+				}
 				vsw.State.LockState()
 				if unknown {
 					delete(vsw.State.Ports, 1)

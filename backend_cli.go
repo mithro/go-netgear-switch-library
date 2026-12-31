@@ -42,6 +42,7 @@ import (
 	"github.com/mithro/go-netgear-switch-library/fastpath"
 	"github.com/mithro/go-netgear-switch-library/internal/cli"
 	"github.com/mithro/go-netgear-switch-library/model"
+	"github.com/mithro/go-netgear-switch-library/snmp"
 )
 
 func init() {
@@ -176,7 +177,7 @@ func buildCLIWriter(sw *Switch, kind cliTransportKind) (BackendWriter, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &cliWriterAdapter{Writer: writer, noSaveConfig: noSaveConfig{sw.model.Key}}, nil
+	return &cliWriterAdapter{Writer: writer}, nil
 }
 
 // requireCLIPassword rejects a nil (unresolved/unconfigured) CLI login
@@ -422,7 +423,6 @@ func dialTransport(ctx context.Context, config any) (fastpath.Transport, error) 
 // (fastpath/writer.go) -- and are promoted verbatim from the embedded Writer.
 type cliWriterAdapter struct {
 	*fastpath.Writer
-	noSaveConfig
 }
 
 var _ BackendWriter = (*cliWriterAdapter)(nil)
@@ -436,6 +436,11 @@ func (a *cliWriterAdapter) CreateVlan(ctx context.Context, vlanID int, name stri
 // DeleteVlan delegates to the embedded Writer's DeleteVLAN.
 func (a *cliWriterAdapter) DeleteVlan(ctx context.Context, vlanID int, force bool) error {
 	return a.DeleteVLAN(ctx, vlanID, force)
+}
+
+// SaveConfig delegates to the embedded Writer's SaveConfig, which has fixed waits.
+func (a *cliWriterAdapter) SaveConfig(ctx context.Context, _ snmp.SaveConfigTimeouts, force bool) (model.SaveConfigResult, error) {
+	return a.Writer.SaveConfig(ctx, force)
 }
 
 // SetVlanMembership delegates to the embedded Writer's SetVLANMembership.
@@ -488,7 +493,8 @@ func (l *lazyCLISession) renew() {
 }
 
 // Renew is renew for package fastpath, after cause cut a change short: what follows only
-// reads what is set. After a wrong answer the session may be out of step, so it is closed.
+// reads what is set. After a wrong answer the session may be out of step, so it is closed;
+// Resync is only for after a "show" command.
 func (l *lazyCLISession) Renew(cause error) {
 	if errors.Is(cause, fastpath.ErrCliWrongAnswer) {
 		_ = l.Close()
@@ -574,6 +580,18 @@ func (l *lazyCLISession) checkQuiet() error {
 		return driver.CheckQuiet()
 	}
 	return nil
+}
+
+// Resync is [fastpath.ShellDriver.Resync], for a session that has it.
+func (l *lazyCLISession) Resync(ctx context.Context) (late string, err error) {
+	return l.do(ctx, "show ", func(s fastpath.Session) (string, error) {
+		if driver, ok := s.(interface {
+			Resync(ctx context.Context) (string, error)
+		}); ok {
+			return driver.Resync(ctx)
+		}
+		return "", nil
+	})
 }
 
 // drop closes the session. The next command opens another.
@@ -695,7 +713,9 @@ func defaultCLITransportKind(m *model.SwitchModel) cliTransportKind {
 // connection broke off on the way and from.CertPEM is given. An error wrapping
 // [ErrCertificateNotInUse] means that all of the above was done but the switch does
 // not present the new certificate, and one wrapping [ErrCouldNotRead] that nothing
-// more is known. Give from.CertPEM, or the library cannot tell the new certificate
+// more is known. If only saving the configuration failed, or whether it worked is not known,
+// the error is a [*fastpath.OnlySaveFailedError]. It says whether the new certificate is in
+// use, and that there is no need to upload it again. Give from.CertPEM, or the library cannot tell the new certificate
 // from any other.
 //
 // With [WithHTTPSCertificate] the new certificate must be in that list already. If it is
@@ -753,6 +773,10 @@ func (s *Switch) UploadCertificateSCP(ctx context.Context, from SCPCertificate, 
 		}
 		return fmt.Errorf("%w; HTTPS was turned on at the second attempt", cause)
 	})
+	var onlySave *fastpath.OnlySaveFailedError
+	if errors.As(err, &onlySave) {
+		return s.lookAfterCopy(ctx, err, want, before)
+	}
 	if own := s.ownCLISession(kind.backend()); err != nil && want != nil && errors.Is(err, fastpath.ErrCliTransport) && own != nil && own.wrote() {
 		return s.lookAfterUnknown(ctx, err, want) // the connection broke off after something was sent
 	}

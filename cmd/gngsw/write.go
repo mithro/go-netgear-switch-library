@@ -580,7 +580,8 @@ outcome is then not known, which is an error (exit code 1); read it back with
 
 Turning a service on creates no certificate or host keys (for those, see
 generate-ssh-host-key) and changes no user.
-Nothing is saved, so a restart of the switch brings the old state back.
+Nothing is saved, so a restart of the switch brings the old state back, unless
+save-config is used.
 
 SNMP cannot be turned on or off: no command for it is known.`,
 		Args: cobra.ExactArgs(2),
@@ -660,24 +661,42 @@ func newSaveConfigCmd(cc *cmdContext) *cobra.Command {
 	cmd := &cobra.Command{
 		Use: "save-config",
 		Short: "save the running configuration to non-volatile memory " +
-			"(SNMP; GSM7252PS and S3300 only; accepted by both on 2026-12-12, " +
+			"(SNMP on the GSM7252PS and S3300, --backend ssh or telnet on these and the M4300s; " +
 			"not yet checked by a restart)",
-		Long: `Save the running configuration to non-volatile memory, over SNMP, on the
-GSM7252PS and S3300 only. This saves everything that is running, including
-unsaved changes made by others.
+		Long: `Save the running configuration to non-volatile memory. This saves everything
+that is running, including unsaved changes made by others.
 
-Both switches accepted the request on 2026-12-12. Nobody has yet restarted one
-to check the saved configuration.
+It goes over SNMP on the GSM7252PS and S3300. With --backend ssh or --backend
+telnet it uses "write memory" on the command line, on these and on the M4300s,
+which need the option. The S3300 has telnet only, and that it knows this command
+is assumed: no manual describes its command line.
+
+Over the command line, "NOT CONFIRMED" and exit code 3 are the normal end on the
+M4300s and the GSM7252PS: the switch says that it saved, and nothing else shows
+it, since only an S3300 is known to log a save. Saving again shows nothing more.
+An S3300 was seen to log the saves of web logins; whether it logs this one is not
+known, so there too saving again may show nothing more.
+A failure also exits with 3 or 1, but prints "error: ..." on stderr and nothing
+on stdout; after a save the report is on stdout.
+
+The GSM7252PS and S3300 accepted the SNMP request on 2026-12-12. What a switch
+answers to "write memory" was never recorded. Nobody has yet restarted a switch to
+check the saved configuration.
 
 Exit codes:
   0  the save is confirmed: the switch's save status changed around the
-     request and ended complete (also for --dry-run)
+     request and ended complete, or it said "Configuration Saved" and nothing
+     that puts it in doubt, or nothing at all, and its log has a new line about a stored configuration
+     (also for --dry-run)
   1  error: the switch or backend cannot do this, the request failed, the
      status could not be read, or you answered no
   2  wrong usage
-  3  not confirmed: the status read complete all along, so the save may have
-     run but nothing showed it; or the switch reported a failure, did not
-     finish in time, or was already saving
+  3  with a report on stdout: not confirmed. The status read complete all along,
+     or the switch said on its command line that it saved, and its log does not
+     show it. The save may have run, but nothing showed it. If the switch said something
+     that puts the save in doubt, the report quotes it: the save may have failed.
+     With an error on stderr: the switch reported a failure, gave an unknown
+     answer, did not finish in time, or was already saving
 
 After exit code 3, or an error once the request was sent, the configuration may
 or may not have been saved. The command does not start a save while one is
@@ -697,6 +716,7 @@ already reported a failure; the message says whether a save was requested.`,
 			AssumeYes:   wf.yes,
 			Host:        sw.Host(),
 			Description: "save the running configuration to non-volatile memory",
+			Warning:     "WARNING: this saves everything that is running, including unsaved changes made by others.",
 		})
 		if err != nil {
 			return cc.libraryError(err)
@@ -844,7 +864,12 @@ HTTPS is left as it was, or the error says that it is off or not known.
 Afterwards the certificate that the switch presents is compared with --cert, a local
 copy of the staged one, which is also checked before anything is sent. Without
 --cert the switch only has to present another certificate than before. It always
-needs --force.`,
+needs --force.
+
+If the certificate was copied but whether the configuration was saved is not
+known, for example since the switch's answer is not, the command fails, and the
+error says whether the new certificate is in use. Do not upload it again then. Look
+at the answer, or save with "write memory" on the switch's own command line.`,
 		Args: cobra.NoArgs,
 	}
 	var scpSource, scpPasswordFile, remoteDir, certPath string
