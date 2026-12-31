@@ -50,7 +50,7 @@ func buildNSDPClient(sw *Switch) (nsdp.Client, error) {
 	if sw.nsdpClient != nil {
 		return sw.nsdpClient, nil
 	}
-	var opts []nsdp.Option
+	opts := []nsdp.Option{nsdp.WithSettingPlace(nsdp.SettingPlace(sw.model))}
 	if sw.nsdpInterface != nil {
 		opts = append(opts, nsdp.WithInterface(*sw.nsdpInterface))
 	}

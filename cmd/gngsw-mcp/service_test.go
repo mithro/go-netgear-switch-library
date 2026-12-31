@@ -26,4 +26,7 @@ func TestSetServiceTool(t *testing.T) {
 	if got = call(map[string]any{"service": "snmp", "enabled": false}); got["unsupported"] != true {
 		t.Errorf("snmp off = %v, want unsupported", got)
 	}
+	if got = call(map[string]any{"service": "nsdp", "enabled": true}); got["unsupported"] != true {
+		t.Errorf("nsdp on = %v, want unsupported", got)
+	}
 }

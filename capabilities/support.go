@@ -21,6 +21,7 @@ import (
 
 	"github.com/mithro/go-netgear-switch-library/fastpath"
 	"github.com/mithro/go-netgear-switch-library/model"
+	"github.com/mithro/go-netgear-switch-library/nsdp"
 	"github.com/mithro/go-netgear-switch-library/webui"
 )
 
@@ -76,6 +77,15 @@ func sortedBackendNames(backends []model.Backend) string {
 	return strings.Join(names, ", ")
 }
 
+// nsdpSettingNote is why NSDP is no service that can be read or switched on m, for the end
+// of a reason, or "" for a model without NSDP.
+func nsdpSettingNote(m *model.SwitchModel) string {
+	if !m.HasBackend(model.BackendNSDP) {
+		return ""
+	}
+	return "; " + nsdp.SettingRefusal(m)
+}
+
 // why returns the reason in err without the "unsupported capability" that it wraps:
 // the verdict says that already.
 func why(err error) string {
@@ -97,6 +107,9 @@ func For(m *model.SwitchModel, backend model.Backend, op Operation) Capability {
 
 	if backendRestricts(op, backend) {
 		reason := fmt.Sprintf("%s is served only over %s", op.Name, sortedBackendNames(op.Backends))
+		if op.Name == "set_service" || op.Name == "get_services" {
+			reason += nsdpSettingNote(m)
+		}
 		return Capability{ModelKey: m.Key, Backend: backend, Operation: op, Support: SupportUnsupported, Reason: reason}
 	}
 
@@ -140,6 +153,9 @@ func For(m *model.SwitchModel, backend model.Backend, op Operation) Capability {
 		}
 	default: // SSH, telnet, console
 		support, reason = cliSupport(m, op)
+	}
+	if op.Name == "get_services" && support != SupportSupported {
+		reason += nsdpSettingNote(m)
 	}
 	out := Capability{ModelKey: m.Key, Backend: backend, Operation: op, Support: support, Reason: reason}
 	if out.Supported() && backend == model.BackendHTTP {

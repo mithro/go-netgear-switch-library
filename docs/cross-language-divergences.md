@@ -1420,3 +1420,10 @@ and `delete_ipv6_gateway`, which the plan does not have (all in `pendingWrites`)
   compare with what was asked;
 - the M4300s, which the plan includes: Go refuses them, since `ipv6 management` deletes the interface
   that was there (IPV6-1 in `docs/hardware-findings.md`).
+
+## Whether NSDP is on (January 2027)
+
+Neither library can read or change it; Python's
+[issue #25](https://github.com/mithro/python-netgear-switch-library/issues/25) asks for it. Go has the service name
+`nsdp`, whose error says where the web UI has the setting. So does Go's error when a switch that has not
+answered before stays silent over NSDP; Python's says only that the request timed out. See NSDP-1 in `docs/hardware-findings.md`.

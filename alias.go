@@ -436,6 +436,7 @@ const (
 	ServiceTelnet = model.ServiceTelnet
 	ServiceSSH    = model.ServiceSSH
 	ServiceSNMP   = model.ServiceSNMP
+	ServiceNSDP   = model.ServiceNSDP
 )
 
 // The VLAN modes of a Plus switch; see [model.VLANEngineDisabled] and the
