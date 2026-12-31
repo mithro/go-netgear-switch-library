@@ -153,6 +153,10 @@ const loginPause = time.Minute
 // [HTTPClient.Close] when finished. Connections are not reused, because Plus
 // switches close idle ones.
 //
+// Where [HTTPModelSpec].LoginSavesConfig is true, as on the gsm7228ps, every login makes
+// the switch save its running configuration. That includes a login only to read, and
+// each further one after a session has ended.
+//
 // Goroutines that start together share one login, but see the package comment
 // on concurrency: the switch keeps state per session too.
 type HTTPClient struct {

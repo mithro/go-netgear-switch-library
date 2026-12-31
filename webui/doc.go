@@ -30,6 +30,9 @@
 //
 // Nothing is sent until the first read or write, which logs in by itself.
 //
+// On a gsm7228ps (S3300) each login makes the switch save its running configuration, so
+// even a read makes unsaved changes permanent. See [HTTPModelSpec].LoginSavesConfig.
+//
 // # Which models, and what they can do
 //
 // [HTTPSpecs] holds one [HTTPModelSpec] for each of the eight supported models.
