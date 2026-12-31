@@ -393,6 +393,41 @@ func TestGS110EMXConcurrentUseTakesOneSession(t *testing.T) {
 	}
 }
 
+// Close while other calls run: they end, none logs in again, and no session is left. A
+// missing lock only shows if a call and Close meet, so it takes several rounds.
+func TestCloseWhileOtherCallsRun(t *testing.T) {
+	for range 20 {
+		face, client := emxFace(t, slots(5))
+		c := client()
+		if _, err := c.GetPage(context.Background(), emxSysinfo); err != nil {
+			t.Fatal(err)
+		}
+		start := make(chan struct{})
+		var wg sync.WaitGroup
+		for range 4 {
+			wg.Go(func() {
+				<-start
+				for {
+					if _, err := c.GetPage(context.Background(), emxSysinfo); err != nil {
+						if !errors.Is(err, model.ErrHTTP) {
+							t.Error(err)
+						}
+						return
+					}
+				}
+			})
+		}
+		close(start)
+		if err := c.Close(); err != nil {
+			t.Error(err)
+		}
+		wg.Wait()
+		if n := face.HeldSessions(); n != 0 {
+			t.Errorf("%d sessions held after Close", n)
+		}
+	}
+}
+
 // Every HTTP model must be able to log out of its own fake.
 func TestCloseIsCleanOnEveryModel(t *testing.T) {
 	for key := range webui.HTTPSpecs {

@@ -124,6 +124,7 @@ func TestS3300VlanWritesRefuse(t *testing.T) {
 // ADD carries the page's Reset Configuration, which erases every VLAN. Nothing is sent
 // from a page that shows it as anything but off, or that is not as captured.
 func TestS3300VlanWritesSendNothingFromAnotherPage(t *testing.T) {
+	t.Parallel()
 	const reset = `NAME=v_1_1_1 VALUE="Disable">`
 	both := []string{"add", "delete"}
 	for _, c := range []struct {
@@ -173,6 +174,7 @@ func TestS3300VlanWritesSendNothingFromAnotherPage(t *testing.T) {
 
 // A write is sent once, and is no success unless the page then reads back as it should.
 func TestS3300VlanWritesAreReadBack(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		name, answer, old, new string
 		fail                   error

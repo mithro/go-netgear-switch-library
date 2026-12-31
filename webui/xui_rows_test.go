@@ -39,6 +39,7 @@ func xuiTablePages(t *testing.T) map[string]string {
 }
 
 func TestXUIRowCountOfEveryCapture(t *testing.T) {
+	t.Parallel()
 	pages := xuiTablePages(t)
 	if len(pages) != 32 {
 		t.Errorf("%d captured pages with table rows, want 32", len(pages))

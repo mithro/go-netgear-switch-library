@@ -347,6 +347,7 @@ func TestXEVlanWritesAreReadBack(t *testing.T) {
 // The switch ignores the write and the page read back is cut off. Without its last
 // row it would look as if that VLAN had been deleted.
 func TestXEVlanReadBackThatIsCutOff(t *testing.T) {
+	t.Parallel()
 	page := virtual.RenderXEVlanConfig(virtual.SeedGSM7252PS(), xeVlanPath, "")
 	lastRow := strings.Index(page, `v_2_1_1 VALUE="141"`)
 	if lastRow < 0 {
