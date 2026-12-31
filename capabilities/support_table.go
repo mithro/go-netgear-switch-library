@@ -31,7 +31,7 @@
 //	get_poe_budget          ----       S???       SHCT       SHT
 //	get_sensors             SHCT       SHCT       SHCT       S-T
 //	get_mgmt_ip             SHCT       SHCT       SHCT       SHT
-//	get_hostname            S-CT       S-CT       S-CT       S-T
+//	get_hostname            SHCT       S-CT       SHCT       SHT
 //	get_users               -HCT       -HCT       -HCT       --T
 //	get_services            -HCT       -HCT       -HCT       --T
 //	get_ssh_host_key_status -HC*T*     -HC*T*     -HC*T*     ---

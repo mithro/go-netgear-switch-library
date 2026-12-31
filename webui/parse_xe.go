@@ -35,6 +35,7 @@ package webui
 
 import (
 	"fmt"
+	"html"
 	"regexp"
 	"sort"
 	"strconv"
@@ -1665,6 +1666,24 @@ const (
 	xuiUserNameCoord       = "1_1_2" // "User Name"   -> admin / guest
 	xuiUserAccessModeCoord = "1_1_5" // "Access Mode" -> Super User / Read Only
 )
+
+// ParseXUIHostname returns the host name from the system information page of a
+// gsm7252ps, gsm7228ps or m4300-24x: the input "sysName" of its form, captured from all
+// three. It is empty if the switch has not been named; a page without the input is an
+// error.
+func ParseXUIHostname(htmlStr string) (string, error) {
+	var names []string
+	for _, tag := range htmlTags(htmlStr) {
+		value, ok := tag.attrs["value"]
+		if ok && tag.name == "input" && tag.attrs["name"] == "sysName" {
+			names = append(names, html.UnescapeString(value))
+		}
+	}
+	if len(names) != 1 {
+		return "", errUnexpectedPage("sysInfo.html: %d inputs with the name of the switch, not one", len(names))
+	}
+	return names[0], nil
+}
 
 // ParseXUIUsers parses the login accounts page (userManagement.html) of a
 // gsm7252ps or M4300. AccessMode is the page's own wording, such as "Super

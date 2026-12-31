@@ -163,6 +163,7 @@ func RenderS3300Sysinfo(state *State) string {
 	return "<html><body><form>\n<table>\n" +
 		"<tr><td class=\"defaultFontBold\" aid=\"1_1_1_left\">Product Name</td>" +
 		"<td class=\"defaultFont\" aid=\"1_1_1_right\">" + state.ModelName + "</td></tr>\n" +
+		fastpathNameRow(state) +
 		"<tr><td class=\"defaultFontBold\" aid=\"1_16_1_left\">Base MAC Address</td>" +
 		"<td class=\"defaultFont\" aid=\"1_16_1_right\">" + mac + "</td></tr>\n" +
 		"<tr><td class=\"defaultFontBold\">Temperature traps range</td>" +

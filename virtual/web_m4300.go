@@ -198,6 +198,7 @@ func RenderM4300Sysinfo(state *State) string {
 		}
 	}
 	return "<html><body><table>\n" +
+		fastpathNameRow(state) +
 		"<tr><td>IPv4 Management Address</td>" +
 		"<td><a href='/v1/mgmtVlanIpv4Configuration.html'>" + state.Mgmt.Address +
 		"/" + state.Mgmt.Netmask + "</a></td></tr>\n" +

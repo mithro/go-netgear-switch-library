@@ -219,6 +219,15 @@ has what it rests on.
    M4300-24X. Python's fakes have them on auto. The crosslang
    tests give Python's fakes the same speeds (`FORCED_10G` in `worker.py`).
 
+## The host name on the web pages (December 2026)
+
+Go reads the host name from the system information page of the GSM7252PS, S3300 and
+M4300-24X (`ParseXUIHostname`; `onlyGoReads` in `capabilities/matrix_parity_test.go`). All
+three captured pages have it in the field `sysName`, and the captures are in both
+repositories. Python says that these pages do not have it. The page of the M4300-16X was
+never captured, so there Go says that it does not know. Go only reads the field: what the
+page's form does with it was never captured.
+
 ## Port counters (December 2026)
 
 **Python has to follow.** Two fields of `get_stats` changed their meaning in Go, and

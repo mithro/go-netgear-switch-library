@@ -110,11 +110,11 @@ the MCP tools.
 
 | Works over | Operations |
 |---|---|
-| SNMP, web UI, SSH, telnet | `get_ports`, `get_stats`, `get_vlans`, `get_pvids`, `get_lldp`, `get_macs`, `get_sensors`, `get_mgmt_ip`, `get_syslog`, `set_port_enabled`, `set_vlan_membership`, `set_mgmt_ip`, `remove_syslog_collector` |
-| SNMP, SSH, telnet | `get_hostname`, `set_port_description`, `set_pvid`, `create_vlan`, `delete_vlan`, `set_hostname`, `set_syslog_enabled` |
+| SNMP, web UI, SSH, telnet | `get_ports`, `get_stats`, `get_vlans`, `get_pvids`, `get_lldp`, `get_macs`, `get_sensors`, `get_mgmt_ip`, `get_hostname`, `get_syslog`, `set_port_enabled`, `set_vlan_membership`, `set_mgmt_ip`, `remove_syslog_collector` |
 | web UI, SSH, telnet | `get_users`, `get_services` |
 | web UI, SSH\*, telnet\* | `get_ssh_host_key_status` |
 | SNMP\* | `get_snmp_access`, `add_snmp_community`, `change_snmp_community`, `remove_snmp_community` |
+| SNMP, SSH, telnet | `set_port_description`, `set_pvid`, `create_vlan`, `delete_vlan`, `set_hostname`, `set_syslog_enabled` |
 | web UI\*, SSH, telnet | `set_port_speed`, `set_flow_control` |
 | SSH\*, telnet\* | `set_service` |
 | telnet\* | `generate_ssh_host_key`, `delete_ssh_host_key` |
@@ -211,13 +211,13 @@ the MCP tools.
 
 | Works over | Operations |
 |---|---|
-| SNMP, web UI, SSH, telnet | `get_ports`, `get_stats`, `get_vlans`, `get_pvids`, `get_lldp`, `get_macs`, `get_poe`, `get_poe_budget`, `get_sensors`, `get_mgmt_ip`, `get_syslog`, `set_port_enabled`, `set_poe`, `cycle_poe`, `clear_poe_fault`, `set_vlan_membership`, `create_vlan`, `delete_vlan` |
-| SNMP, SSH, telnet | `get_hostname`, `set_port_description`, `set_pvid`, `set_hostname`, `set_syslog_enabled`, `remove_syslog_collector` |
+| SNMP, web UI, SSH, telnet | `get_ports`, `get_stats`, `get_vlans`, `get_pvids`, `get_lldp`, `get_macs`, `get_poe`, `get_poe_budget`, `get_sensors`, `get_mgmt_ip`, `get_hostname`, `get_syslog`, `set_port_enabled`, `set_poe`, `cycle_poe`, `clear_poe_fault`, `set_vlan_membership`, `create_vlan`, `delete_vlan` |
 | web UI, SSH, telnet | `get_users`, `get_services`, `set_mgmt_ip` |
 | web UI, SSH\*, telnet\* | `get_ssh_host_key_status` |
 | SNMP | `get_event_log` |
 | SNMP\* | `get_snmp_access`, `save_config`, `add_snmp_community`, `change_snmp_community`, `remove_snmp_community` |
 | SNMP\*, web UI\* | `set_poe_config` |
+| SNMP, SSH, telnet | `set_port_description`, `set_pvid`, `set_hostname`, `set_syslog_enabled`, `remove_syslog_collector` |
 | web UI\*, SSH, telnet | `set_port_speed` |
 | SSH, telnet | `set_flow_control`, `add_syslog_collector`, `upload_certificate_scp` |
 | SSH\*, telnet\* | `set_service` |
@@ -273,8 +273,8 @@ This is the S3300-52X-PoE+. `s3300` is another name for the key.
 
 | Works over | Operations |
 |---|---|
-| SNMP, web UI, telnet | `get_ports`, `get_stats`, `get_vlans`, `get_pvids`, `get_lldp`, `get_macs`, `get_poe`, `get_poe_budget`, `get_mgmt_ip`, `get_syslog`, `set_port_enabled`, `set_poe`, `cycle_poe`, `clear_poe_fault`, `set_vlan_membership` |
-| SNMP, telnet | `get_sensors`, `get_hostname`, `set_port_description`, `set_pvid`, `create_vlan`, `delete_vlan`, `set_hostname`, `set_syslog_enabled`, `remove_syslog_collector` |
+| SNMP, web UI, telnet | `get_ports`, `get_stats`, `get_vlans`, `get_pvids`, `get_lldp`, `get_macs`, `get_poe`, `get_poe_budget`, `get_mgmt_ip`, `get_hostname`, `get_syslog`, `set_port_enabled`, `set_poe`, `cycle_poe`, `clear_poe_fault`, `set_vlan_membership` |
+| SNMP, telnet | `get_sensors`, `set_port_description`, `set_pvid`, `create_vlan`, `delete_vlan`, `set_hostname`, `set_syslog_enabled`, `remove_syslog_collector` |
 | telnet | `get_users`, `get_services`, `add_syslog_collector` |
 | SNMP | `get_event_log` |
 | SNMP\* | `get_snmp_access`, `save_config`, `add_snmp_community`, `change_snmp_community`, `remove_snmp_community` |

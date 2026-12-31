@@ -62,6 +62,14 @@ var deliberateDifferences = map[matrixKey]Support{
 	{"m4300-24x", "http", "set_pvid"}: SupportUnsupported,
 }
 
+// onlyGoReads are the reads that Go has and Python does not, from pages that Python has
+// captured too: "HTTP reads" there.
+var onlyGoReads = map[matrixKey]bool{
+	{"gsm7228ps", "http", "get_hostname"}: true,
+	{"gsm7252ps", "http", "get_hostname"}: true,
+	{"m4300-24x", "http", "get_hostname"}: true,
+}
+
 // onlyInGo are the writes that Go has and Python does not: "Speed and flow control of
 // a port" there. They have a caveat too.
 var onlyInGo = map[matrixKey]bool{
@@ -154,6 +162,12 @@ func TestGoMatrixMatchesPinnedPythonMatrix(t *testing.T) {
 			}
 			want.Support, want.ReasonNonEmpty = string(goSupport), true
 		}
+		if onlyGoReads[k] {
+			if want.Support == string(SupportSupported) {
+				t.Errorf("%v: Python supports it too, so remove it from onlyGoReads", k)
+			}
+			want.Support, want.ReasonNonEmpty = string(SupportSupported), false
+		}
 		if onlyInGo[k] {
 			if want.Support == string(SupportSupported) {
 				t.Errorf("%v: Python supports it too, so remove it from onlyInGo", k)
@@ -182,6 +196,11 @@ func TestGoMatrixMatchesPinnedPythonMatrix(t *testing.T) {
 	for k := range deliberateDifferences {
 		if !seen[k] {
 			t.Errorf("deliberateDifferences has %v, which matches no row", k)
+		}
+	}
+	for k := range onlyGoReads {
+		if !seen[k] {
+			t.Errorf("onlyGoReads has %v, which matches no row", k)
 		}
 	}
 	for k := range onlyInGo {

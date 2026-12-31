@@ -559,6 +559,12 @@ func xeStatusTable(title string, rows []xeStatusRow) string {
 
 type xeStatusRow struct{ Label, Value string }
 
+// fastpathNameRow is the row with the switch's name on the system information page.
+func fastpathNameRow(state *State) string {
+	return `<tr><td class="font10Bold">System Name</td><td><INPUT class="input" type="TEXT" name="sysName" SIZE="32" MAXLENGTH="255" VALUE="` +
+		html.EscapeString(state.Hostname) + "\"></td></tr>\n"
+}
+
 // RenderXESysinfo returns the system information page: management address, base
 // MAC and state.SysinfoSensors.
 func RenderXESysinfo(state *State) string {
@@ -586,9 +592,7 @@ func RenderXESysinfo(state *State) string {
 	return "<html><body><form>\n<table>\n" +
 		"<tr><td class=\"font10Bold\">Product Name</td>" +
 		"<td class=\"font10\">" + state.ModelName + "</td></tr>\n" +
-		"<tr><td class=\"font10Bold\">System Name</td>" +
-		"<td><INPUT class=\"input\" type=\"TEXT\" name=\"sysName\" " +
-		"VALUE=\"" + state.Hostname + "\"></td></tr>\n" +
+		fastpathNameRow(state) +
 		"<tr><td class=\"font10Bold\">IPv4 Network Interface</td>" +
 		"<td class=\"font10\"><a href=\"/ipConfiguration.html\">" +
 		state.Mgmt.Address + "/" + state.Mgmt.Netmask + "</a></td></tr>\n" +
