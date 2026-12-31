@@ -95,7 +95,7 @@
 //
 // Writes follow the protected-port rules of the netgearswitch package; the
 // force argument overrides them. set_pvid and set_vlan_membership also need it for
-// a trunk port over ssh and telnet on the M4300s and S3300, since they can take the
+// a trunk port over ssh, telnet and the console on the M4300s and S3300, since they can take the
 // port out of its other VLANs there; their descriptions say which trunks are
 // recognised. The server does not ask for confirmation. That
 // is up to the client.

@@ -162,7 +162,7 @@ const (
 )
 
 // trunkDoc is protectedDoc for the two writes that can put a port in general mode.
-const trunkDoc = " A protected port needs force=true. So does a trunk port over ssh or telnet on the M4300s and " +
+const trunkDoc = " A protected port needs force=true. So does a trunk port over ssh, telnet or the console on the M4300s and " +
 	"S3300: there the write puts the port in switchport mode general, which can take it out of its other VLANs " +
 	"and cut off the network behind it. On the S3300 that means every port that is tagged in a VLAN. " +
 	"Not recognised, and so not refused: a trunk that carries only its native VLAN, and a member of a LAG. " +
@@ -501,7 +501,7 @@ func registerSetPoEConfig(s *mcp.Server, env EnvFunc) {
 		Description: "Change a port's PoE priority, power mode, limit type, power limit or detection type; the settings that " +
 			"are not named stay. The words are those of get_poe. Over snmp, the default of the managed models, only the " +
 			"priority can be changed, and not on the GS728TPP; use backend http for the rest. The GSM7252PS and M4300-16X take " +
-			"them over ssh and telnet too, one command per setting: if it stops half way, the error says how the port is now, " +
+			"them over ssh, telnet and the console too, one command per setting: if it stops half way, the error says how the port is now, " +
 			"so read that before calling again. Never tried on a real switch. " +
 			"Can be disruptive: a device on the port can lose its power, so read get_poe afterwards. A new limit below what the port " +
 			"delivers now, or a change to the mode 802.3af (Disable on the GSM7252PS) on a port that delivers more than 15.4 W, is refused " +
@@ -714,7 +714,7 @@ func registerSaveConfig(s *mcp.Server, env EnvFunc) {
 			"changed around the request and ended complete, or, over ssh or telnet, when the switch said that it saved " +
 			"and nothing that puts it in doubt, or said nothing at all, AND its log has a new line about it. " +
 			"'outcome' is 'confirmed' or 'not_confirmed'; a failure has 'error' and no 'outcome'. 'not_confirmed' is NOT a " +
-			"failure: the save may have run, and nothing showed that it did; 'unconfirmed' says why. Over ssh or telnet it is the normal end on " +
+			"failure: the save may have run, and nothing showed that it did; 'unconfirmed' says why. Over ssh, telnet or the console it is the normal end on " +
 			"the M4300s and the GSM7252PS: 'said' has the switch's answer, and saving again shows " +
 			"nothing more, so do not repeat it. Nor on the S3300 over telnet: it was seen to log only the saves of web " +
 			"logins, so saving again may show nothing more. BUT if there is 'also_said', the switch said something that puts " +

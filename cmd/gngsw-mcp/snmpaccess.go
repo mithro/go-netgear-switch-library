@@ -47,7 +47,7 @@ func runCommunityWrite(ctx context.Context, env EnvFunc, sel selectorFields, bac
 }
 
 const communityDoc = " Call get_snmp_access just before, since positions can move, and compare 'before' in the answer with it. " +
-	"The change is not saved until save_config, on an M4300 with the backend ssh or telnet, and a restart should undo it until then. " +
+	"The change is not saved until save_config, on an M4300 with the backend ssh, telnet or console, and a restart should undo it until then. " +
 	"On the S3300 the next login to its web UI, by anybody, saves it too, also a read over http, and whether an SNMP write does is not known. Pass the returned 'warnings' " +
 	"on to the user. If an error says that something was left behind, or that the outcome is NOT KNOWN, tell the user, and do not repeat the call. " +
 	"If the switch hides the names of communities, most changes are refused. Its web UI and its own command line are other ways for the user, which nobody has recorded for this."
