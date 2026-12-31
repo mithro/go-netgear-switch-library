@@ -498,6 +498,7 @@ func BackendsFor(m *model.SwitchModel) []model.Backend {
 
 // Matrix returns the verdict for each combination of the given models, their
 // backends and the given operations. Nil means all models or all operations.
+// An unknown model gives an error wrapping [ErrUnknownModel].
 // See [capabilities.Matrix].
 func Matrix(modelKeys []string, operations []capabilities.Operation) ([]capabilities.Capability, error) {
 	return capabilities.Matrix(modelKeys, operations)

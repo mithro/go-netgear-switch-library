@@ -55,7 +55,9 @@
 //     switch.
 //
 // The package documentation of capabilities has a table of what each model
-// supports over each protocol.
+// supports over each protocol. The file docs/models.md in the repository has a section
+// for each model, with what was measured and what to look out for:
+// https://github.com/mithro/go-netgear-switch-library/blob/main/docs/models.md
 //
 // # Backends
 //
@@ -240,12 +242,24 @@
 //		// sent, but reads back differently
 //	}
 //
+// Every method that talks to a switch can return an error that wraps
+// [ErrUnsupportedCapability], [ErrCredential], or that of the protocol: [ErrSNMP],
+// [ErrNSDP], [ErrHTTP], or for SSH and telnet those of package fastpath. The comments
+// of the methods name the others.
+//
 // # Timeouts
 //
 // Give the context a deadline. Cancelling a context does not always interrupt a
 // request that is waiting for the switch. Without a deadline an SNMP request
 // waits 10 s and is retried once, an NSDP request waits 2 s, a web UI request
 // 15 s and a command 20 s. One read can take many requests.
+//
+// Those 20 s are for a switch that says nothing. One that keeps sending gets up to half
+// an hour for a command, since a long table can take that on a slow console. A command
+// that is waiting when the context ends may go on for up to 2 s if it reads and 20 s if
+// it writes, so that the write can clean up. Leaving a configuration mode may take 20 s
+// more. A certificate copy may go on for 2 minutes, and turning HTTPS on again after it
+// for up to 100 s. Connecting and logging in end with the context.
 //
 // NSDP requests of one program wait for each other, also those to different
 // switches, so silent switches add up: ten of them hold up a request
@@ -270,23 +284,16 @@
 // # Verification
 //
 // Tests run each operation against the simulated switches. The capability table
-// is tested against the Python library's at commit
-// 23af0e1119b277defd88f52578aaeba4429299f1. It differs in nine verdicts, where
-// this library refuses a write that cannot work or cannot be checked. This library
-// also has save_config, set_poe_config, set_service, the four operations on SNMP
-// access, get_ssh_host_key_status, generate_ssh_host_key and delete_ssh_host_key. In CI
-// each library also runs against the other's simulated switches. The known differences are
-// listed in docs/cross-language-divergences.md and in the tests.
+// is tested against the Python library's; package capabilities lists where they
+// differ. In CI each library also runs against the other's simulated switches. The
+// known differences are listed in docs/cross-language-divergences.md and in the tests.
 //
-// On real switches, this library's reads were run on 20 August 2026 over SNMP
-// and NSDP, on an M4300-24X, a GSM7252PS and a GS110EMX. On 31 July 2026 it
-// logged in to the web UI of a GS110EMX and read its ports. Reading its VLANs
-// that way failed, and the fix has not been tried on a switch. The repository
-// has no record of SSH, telnet, any write, or the web UI of any other model
-// being used by this library on a real switch. That includes [Switch.SaveConfig]
-// and what the library does when a write is interrupted. The device behaviour
-// described here with a date was mostly measured by the Python project.
-// docs/hardware-findings.md has the details.
+// On real switches this library has only read, on three models, over SNMP, NSDP and
+// one web UI. No write has been recorded, nor SSH or telnet. That includes
+// [Switch.SaveConfig] and what the library does when a write is interrupted. The
+// README has the list under Status, with dates. The device behaviour described here
+// with a date was mostly measured by the Python project. docs/hardware-findings.md
+// has the details.
 //
 // # Other packages
 //

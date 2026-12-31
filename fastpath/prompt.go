@@ -18,12 +18,15 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/mithro/go-netgear-switch-library/internal/cli"
 	"io"
 	"os"
 	"regexp"
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/mithro/go-netgear-switch-library/model"
 )
 
 // promptRE matches a line that is a prompt, by its look: "(name) #", "(name) >",
@@ -181,10 +184,10 @@ func (s *shell) isUnclear(text, command string) bool {
 // judge decides about an answer that isUnclear when nothing more came. That of a "show"
 // command is taken, unless there is another prompt in it, or the echo of an earlier
 // command. The rest of the line in which the command was typed is its echo.
-func (s *shell) judge(text, command string, earlier []string) (string, error) {
+func (s *shell) judge(text, command string, earlier []string, over model.Backend) (string, error) {
 	came := "in place of the command the switch repeated " + quoteStart(text)
 	if !strings.HasPrefix(command, "show ") {
-		return "", fmt.Errorf("%w: %q was sent, but %s, so whether it was carried out is not known; %s", ErrCliTransport, HideSCPPassword(command), came, howToReport)
+		return "", fmt.Errorf("%w: %q was sent, but %s, so whether it was carried out is not known; %s", ErrCliTransport, HideSCPPassword(command), came, howToReport(over))
 	}
 	first, rest, _ := strings.Cut(text, "\n")
 	body := rest[:strings.LastIndexByte(rest, '\n')+1]
@@ -193,7 +196,7 @@ func (s *shell) judge(text, command string, earlier []string) (string, error) {
 	}
 	old := func(command string) bool { _, _, found := typed(text, command); return found }
 	if s.hasPrompt(body) || slices.ContainsFunc(earlier, old) {
-		return "", errOutOfStep(command, came+"; if that is only another form of the command, "+howToReport)
+		return "", errOutOfStep(command, came+"; if that is only another form of the command, "+howToReport(over))
 	}
 	body = strings.ReplaceAll(strings.ReplaceAll(body, "\r\n", "\n"), "\r", "\n")
 	return strings.Trim(body, "\n"), nil
@@ -218,7 +221,17 @@ const (
 )
 
 // howToReport ends the errors about a prompt or echo that this package does not know.
-const howToReport = "please report this to github.com/mithro/go-netgear-switch-library with a copy of a session typed by hand, for example from the program \"script\": the login, enable, terminal length 0 and one show command, without the passwords"
+// "gngsw record" makes the recording over SSH and telnet, but not over a serial console.
+func howToReport(over model.Backend) string {
+	const where = "please report this to github.com/mithro/go-netgear-switch-library with "
+	switch over {
+	case model.BackendSSH:
+		return where + `what "gngsw --backend ssh record DIRECTORY" writes, once you have read it for secrets (docs/recording.md)`
+	case model.BackendTelnet:
+		return where + `what "gngsw --backend telnet record DIRECTORY" writes, once you have read it for secrets (docs/recording.md); telnet sends the password unencrypted`
+	}
+	return where + `a copy of a session typed by hand, for example from the program "script": the login, enable, terminal length 0 and one show command, without the passwords`
+}
 
 // received is what one read of the transport gave.
 type received struct {
@@ -243,31 +256,123 @@ func (d *ShellDriver) startRead() {
 	}()
 }
 
-// read is Read of the transport.
-func (d *ShellDriver) read(p []byte) (int, error) {
-	for d.pending != nil {
-		got := <-d.pending
-		d.pending = nil
-		if len(got.data) > 0 || !errors.Is(got.err, os.ErrDeadlineExceeded) {
+// limits are how long the driver waits, and for how much. All of them are chosen, not
+// measured. They end a wait in which the switch does send something, for instance a log
+// line every second; one that sends nothing is noticed by the transport.
+type limits struct {
+	// answer is for the answer to a command. It must be enough for a long one on a slow
+	// console: 9600 baud are 960 characters a second, so a table of 16,000 MAC addresses
+	// takes about a quarter of an hour. Lines of a table and log lines look alike, so this
+	// is a total.
+	answer time.Duration
+	// login is for all of Setup, and for the prompt after a copy that has ended.
+	login   time.Duration
+	copying time.Duration // for a file copy that still prints something
+	reload  time.Duration
+	// cancelShow and cancelChange are how long a "show" command and any other may go on
+	// after the context has ended. If the answer comes in that time, the session stays
+	// good, and a certificate deployment for instance can turn HTTPS on again. The second
+	// is as long as the transports wait for a switch that says nothing.
+	cancelShow, cancelChange time.Duration
+	// cancelCopy is the same for a file copy. HTTPS is off meanwhile, and only a session
+	// whose copy has ended can turn it on again.
+	cancelCopy time.Duration
+	// bytes is as much as Python reads: 10,000 times 4096.
+	bytes int
+}
+
+var chosenLimits = limits{
+	answer: 30 * time.Minute, login: 2 * time.Minute, copying: 2 * time.Hour, reload: 5 * time.Minute,
+	cancelShow: 2 * time.Second, cancelChange: 20 * time.Second, cancelCopy: 2 * time.Minute,
+	bytes: 10_000 * recvChunkSize,
+}
+
+// changesNothing reports whether command is a "show" command, the one that turns paging
+// off, or "exit". Nothing is lost if the wait for one of them is cut off.
+func (d *ShellDriver) changesNothing(command string) bool {
+	return strings.HasPrefix(command, "show ") || command == d.cfg.PagingOffCmd || command == "exit"
+}
+
+// grace is how long command may go on after its context has ended.
+func (d *ShellDriver) grace(command string) time.Duration {
+	if d.changesNothing(command) {
+		return d.limits.cancelShow
+	}
+	return d.limits.cancelChange
+}
+
+// errCutOff is wrapped by the error of a wait that this package ended itself.
+var errCutOff = cli.ErrCutOff
+
+// patient returns a context that ends grace after ctx does, and after limit in any case.
+// Its cause says which. Once [cli.Hurry] of ctx is closed, no more than cancelChange is
+// left of grace. Call stop when the wait is over.
+func (l limits) patient(ctx context.Context, grace, limit time.Duration) (waiting context.Context, stop func()) {
+	waiting, end := context.WithCancelCause(context.WithoutCancel(ctx))
+	timer := time.AfterFunc(limit, func() { end(fmt.Errorf("it still had not finished after %s", limit)) })
+	unhook := context.AfterFunc(ctx, func() {
+		if grace > 0 {
+			over, hurry, hurried := time.After(grace), cli.Hurry(ctx), (<-chan time.Time)(nil)
+			for waits := true; waits; {
+				select {
+				case <-over:
+					waits = false
+				case <-hurried:
+					waits = false
+				case <-hurry:
+					hurry, hurried = nil, time.After(l.cancelChange)
+				case <-waiting.Done():
+					return
+				}
+			}
+		}
+		end(ctx.Err())
+	})
+	return waiting, func() {
+		unhook()
+		timer.Stop()
+		end(nil)
+	}
+}
+
+func cutOff(ctx context.Context) error { return fmt.Errorf("%w: %w", errCutOff, context.Cause(ctx)) }
+
+// read is Read of the transport. If ctx ends first, the error wraps errCutOff, and that
+// Read goes on, see startRead.
+func (d *ShellDriver) read(ctx context.Context, p []byte) (int, error) {
+	for old := d.pending != nil; ; old = false {
+		if ctx.Err() != nil { // also so that no other Read begins
+			return 0, cutOff(ctx)
+		}
+		d.startRead()
+		select {
+		case <-ctx.Done():
+			return 0, cutOff(ctx)
+		case got := <-d.pending:
+			d.pending = nil
+			// The time of an old read began before this command. It counts only if nearly
+			// all of it has passed since then.
+			if old && len(got.data) == 0 && errors.Is(got.err, os.ErrDeadlineExceeded) && time.Since(d.asked) < got.took*9/10 {
+				continue
+			}
 			return copy(p, got.data), got.err // both have recvChunkSize
 		}
-		// That time began before this command. It counts only if nearly all of it has
-		// passed since then.
-		if time.Since(d.asked) >= got.took*9/10 {
-			return 0, got.err
-		}
 	}
-	return d.transport.Read(p)
 }
 
 // readWithin is read, but gives up after limit, and then silent is true. So it is if the
 // transport says that nothing more is coming, with io.EOF if the connection has closed.
-func (d *ShellDriver) readWithin(p []byte, limit time.Duration) (n int, silent bool, err error) {
+func (d *ShellDriver) readWithin(ctx context.Context, p []byte, limit time.Duration) (n int, silent bool, err error) {
 	timer := time.NewTimer(limit)
 	defer timer.Stop()
 	for {
+		if ctx.Err() != nil {
+			return 0, false, cutOff(ctx)
+		}
 		d.startRead()
 		select {
+		case <-ctx.Done():
+			return 0, false, cutOff(ctx)
 		case got := <-d.pending:
 			d.pending = nil
 			switch {
@@ -289,10 +394,7 @@ func (d *ShellDriver) unread(ctx context.Context) (string, error) {
 	var all strings.Builder
 	chunk := make([]byte, recvChunkSize)
 	for end := time.Now().Add(settleTime); time.Now().Before(end) && all.Len() < maxSettle; {
-		if err := ctx.Err(); err != nil {
-			return all.String(), err
-		}
-		n, silent, err := d.readWithin(chunk, quietTime)
+		n, silent, err := d.readWithin(ctx, chunk, quietTime)
 		all.WriteString(decodeLatin1(chunk[:n]))
 		if silent {
 			return all.String(), nil
@@ -314,7 +416,7 @@ func (d *ShellDriver) unread(ctx context.Context) (string, error) {
 // answer for it.
 func (d *ShellDriver) CheckQuiet() error {
 	chunk := make([]byte, recvChunkSize)
-	n, _, err := d.readWithin(chunk, quietTime)
+	n, _, err := d.readWithin(context.Background(), chunk, quietTime)
 	if n > 0 {
 		d.waiting = true
 		return fmt.Errorf("%w: nothing was asked, but the switch sent %s", ErrCliWrongAnswer, quoteStart(decodeLatin1(chunk[:n])))
@@ -333,13 +435,13 @@ var errUnclear = errors.New("the text is unclear")
 // error wrapping [ErrCliTransport] if the stream ends first, with the text so far. If
 // unclear, which may be nil, is true for the text and nothing more comes for
 // unclearTime, it returns errUnclear. So it does if it has waited like this for
-// settleTime, although more did come.
-func (d *ShellDriver) readOn(text string, done func(text string) (bool, error), unclear func(text string) bool) (string, error) {
+// settleTime, although more did come. It also ends with ctx.
+func (d *ShellDriver) readOn(ctx context.Context, text string, done func(text string) (bool, error), unclear func(text string) bool) (string, error) {
 	var all strings.Builder
 	all.WriteString(text)
 	chunk := make([]byte, recvChunkSize)
 	var since time.Time // the first wait
-	for range maxReads {
+	for all.Len() <= d.limits.bytes {
 		var n int
 		var err error
 		if unclear != nil && unclear(text) {
@@ -349,11 +451,11 @@ func (d *ShellDriver) readOn(text string, done func(text string) (bool, error), 
 				return text, errUnclear
 			}
 			var silent bool
-			if n, silent, err = d.readWithin(chunk, unclearTime); silent {
+			if n, silent, err = d.readWithin(ctx, chunk, unclearTime); silent {
 				return text, errUnclear
 			}
 		} else {
-			n, err = d.read(chunk)
+			n, err = d.read(ctx, chunk)
 		}
 		if n > 0 {
 			all.WriteString(decodeLatin1(chunk[:n]))
@@ -366,16 +468,16 @@ func (d *ShellDriver) readOn(text string, done func(text string) (bool, error), 
 		if err != nil && !errors.Is(err, io.EOF) {
 			return text, fmt.Errorf("%w: read failed: %w", ErrCliTransport, err)
 		}
-		break
+		return text, fmt.Errorf("%w: no CLI prompt seen before end of stream", ErrCliTransport)
 	}
-	return text, fmt.Errorf("%w: no CLI prompt seen before end of stream", ErrCliTransport)
+	return text, fmt.Errorf("%w: %w after %d bytes without a CLI prompt", ErrCliTransport, errCutOff, all.Len())
 }
 
 // readPrompt reads until something that looks like a prompt comes after from, or the
 // question for a password. command is what was sent. A log line may follow the prompt at
 // once, so then it waits a little.
-func (d *ShellDriver) readPrompt(all string, from int, command string) (string, error) {
-	all, err := d.readOn(all, func(text string) (bool, error) {
+func (d *ShellDriver) readPrompt(ctx context.Context, all string, from int, command string) (string, error) {
+	all, err := d.readOn(ctx, all, func(text string) (bool, error) {
 		return promptRE.MatchString(pendingLine(text[from:])) || command != "" && passwordRE.MatchString(text[from:]), nil
 	}, promptBeforeLog(from, command))
 	if errors.Is(err, errUnclear) {

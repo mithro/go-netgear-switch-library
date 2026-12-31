@@ -113,4 +113,36 @@
 //	remove_syslog_collector --         --         S*         S*         --         --
 //	upload_certificate      --         --         -          -          -H         --
 //	upload_certificate_scp  --         --         -          -          --         --
+//
+// # Compared with the Python library
+//
+// The Python library at commit
+// 23af0e1119b277defd88f52578aaeba4429299f1
+// has the same verdicts, except for the following.
+//
+// It calls these writes supported. This library refuses them, because they cannot
+// work or cannot be checked:
+//
+//   - set_mgmt_ip over snmp: gsm7228ps, gsm7252ps, m4300-16x, m7300, xs748t
+//   - set_pvid over http: gsm7228ps, gsm7252ps, m4300-16x, m4300-24x
+//
+// It does not have these:
+//
+//   - set_flow_control over http:
+//     gs105pe, gs110emx, gs305ep, gsm7228ps, m4300-16x, m4300-24x
+//   - set_port_speed over http:
+//     gs105pe, gs110emx, gs305ep, gsm7228ps, gsm7252ps, m4300-16x, m4300-24x
+//
+// Nor does it have these operations at all:
+//
+//   - add_snmp_community
+//   - change_snmp_community
+//   - delete_ssh_host_key
+//   - generate_ssh_host_key
+//   - get_snmp_access
+//   - get_ssh_host_key_status
+//   - remove_snmp_community
+//   - save_config
+//   - set_poe_config
+//   - set_service
 package capabilities

@@ -58,6 +58,7 @@
 package fastpath
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -145,6 +146,11 @@ type sshTransport struct {
 // [model.ErrConfig]. Every other error wraps [ErrCliTransport], a wrong password
 // included. There is no context parameter; cfg.Timeout bounds the call.
 func NewSSHTransport(cfg SSHConfig) (Transport, error) {
+	return dialSSH(context.Background(), cfg)
+}
+
+// dialSSH is NewSSHTransport, but gives up when ctx ends.
+func dialSSH(ctx context.Context, cfg SSHConfig) (Transport, error) {
 	if err := model.CheckHost(cfg.Host); err != nil {
 		return nil, err
 	}
@@ -171,7 +177,7 @@ func NewSSHTransport(cfg SSHConfig) (Transport, error) {
 
 	clientCfg := &ssh.ClientConfig{
 		User: cfg.Username,
-		Auth: []ssh.AuthMethod{ssh.Password(cfg.Password)},
+		Auth: []ssh.AuthMethod{ssh.PasswordCallback(func() (string, error) { return cfg.Password, ctx.Err() })},
 		// paramiko.Transport (ssh.py:98) does no host-key check at all
 		// (never paramiko.SSHClient) -- match that exactly, not a TOFU
 		// or known_hosts check, unless the caller pinned a key.
@@ -191,29 +197,35 @@ func NewSSHTransport(cfg SSHConfig) (Transport, error) {
 	// sshTransport -- Read needs it to arm a per-call deadline (see
 	// sshTransport.Read's doc comment); ssh.Client/ssh.Session never
 	// expose the conn themselves.
-	dialled, err := net.DialTimeout("tcp", addr, timeout)
+	dialled, err := (&net.Dialer{Timeout: timeout}).DialContext(ctx, "tcp", addr)
 	if err != nil {
-		return nil, fmt.Errorf("%w: SSH connect/auth failed: %w", ErrCliTransport, err)
+		return nil, fmt.Errorf("%w: SSH connect/auth failed: %w", ErrCliTransport, endedBy(ctx, err))
 	}
 	conn := &watchedConn{Conn: dialled}
+	finished := closeAtEnd(ctx, conn)
 	// One limit for the handshake, the login and opening the shell: none of
 	// them has a timeout of its own (ClientConfig.Timeout is for ssh.Dial).
 	_ = conn.SetDeadline(time.Now().Add(timeout))
 	sconn, chans, reqs, err := ssh.NewClientConn(conn, addr, clientCfg)
 	if err != nil {
+		_ = finished()
 		_ = conn.Close()
 		var other *pin.MismatchError
 		if errors.As(err, &other) {
 			return nil, other
 		}
-		return nil, fmt.Errorf("%w: SSH connect/auth failed: %w", ErrCliTransport, err)
+		return nil, fmt.Errorf("%w: SSH connect/auth failed: %w", ErrCliTransport, endedBy(ctx, err))
 	}
 	client := ssh.NewClient(sconn, chans, reqs)
 
 	t, err := newSSHShellTransport(client, conn, timeout)
+	if late := finished(); err == nil && late != nil {
+		_ = t.Close()
+		err = late
+	}
 	if err != nil {
 		_ = client.Close() // also closes conn (Client.Close tears down the whole chain down to it).
-		return nil, fmt.Errorf("%w: SSH connect/auth failed: %w", ErrCliTransport, err)
+		return nil, fmt.Errorf("%w: SSH connect/auth failed: %w", ErrCliTransport, endedBy(ctx, err))
 	}
 	_ = conn.SetDeadline(time.Time{})
 	t.hostKey = pinned
