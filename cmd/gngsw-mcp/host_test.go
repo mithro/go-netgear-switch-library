@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
@@ -81,5 +82,19 @@ func TestAPortInTheHostIsNotForSSH(t *testing.T) {
 		if text := textOf(t, callTool(t, session, tool, args)); !strings.Contains(text, "the port 2222 in the host") || !strings.Contains(text, "in the inventory") {
 			t.Errorf("%s: %s", tool, text)
 		}
+	}
+	described := 0
+	for tool, def := range listToolDefs(t, session) {
+		text := fmt.Sprint(def.InputSchema)
+		if !strings.Contains(text, "SSH and telnet are refused with one") {
+			continue
+		}
+		described++
+		if !strings.Contains(text, "SSH and telnet are refused with one unless the inventory says their port") {
+			t.Errorf("%s does not say where their port belongs: %s", tool, text)
+		}
+	}
+	if described < 2 {
+		t.Errorf("%d tools say what a port in the host is for", described)
 	}
 }

@@ -57,7 +57,7 @@ type EnvFunc func(string) (string, bool)
 // given", exactly matching resolve.Params' own zero-value convention.
 type selectorFields struct {
 	Switch        string `json:"switch,omitempty"        jsonschema:"inventory switch name (with config or $NGSW_INVENTORY)"`
-	Host          string `json:"host,omitempty"          jsonschema:"switch host or IP address (with model); a port in it is for SNMP and the web UI only, and SSH and telnet are refused with one"`
+	Host          string `json:"host,omitempty"          jsonschema:"switch host or IP address (with model); a port in it is for SNMP and the web UI only, and SSH and telnet are refused with one unless the inventory says their port"`
 	Model         string `json:"model,omitempty"         jsonschema:"switch model key (with host)"`
 	Config        string `json:"config,omitempty"        jsonschema:"path to a TOML inventory file"`
 	Community     string `json:"community,omitempty"     jsonschema:"SNMP read community"`
