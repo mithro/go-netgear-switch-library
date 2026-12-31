@@ -10,6 +10,45 @@ Most of what is asked for below under "To record" and only needs reading is reco
 web: every web login makes the S3300 save its running configuration, and whether other
 models do so is not known.
 
+## Wishes (2026-12-31): recordings and trials that would settle the most
+
+Only what the sections below do not ask for already, and where to find the rest.
+
+**`gngsw record` makes these now,** by reading only:
+
+- S3300: `show poe port configuration all`, with `--backend telnet`. With `--port N` also what
+  TRUNK-1 asks for.
+- S3300, with `--backend http`: the page of the HTTPS service, whose address is a guess.
+- M4300-24X and M4300-16X, with `--backend http`: the page that creates VLANs, and of the -16X
+  the page with the PoE budget. Both addresses are guesses.
+- GS110EMX, with `--backend http`: `/function.js` (PORT-2), and its port page with a link of
+  2.5 or 5 Gbit/s (PORT-1).
+
+**It does not make these yet:**
+
+- M4300-16X: `/v1/portPvidConfiguration.html`, `NetGearAppJS.js` and `NetGearGlobalJS.js`
+  (PVID-1), and its system information page, for the host name.
+- M4300s: the page Switching > Ports > Port Description, and Security > Access > SSH > Host Keys
+  Management (KEYS-1).
+- S3300: the page Security > Access > HTTPS > Certificate Management.
+- SNMP walks of the vendor's tables for SSH and HTTPS, `1.3.6.1.4.1.4526.10.11.1` and
+  `.11.2`, and `.10.1.2.18`; on the S3300 below `4526.11`. The MIB has them; searches on an S3300 and
+  an M4300-24X found no sign of them.
+- Everything about SNMP communities (SNMP-1), because it holds secrets.
+
+**A trial on a real switch is missing,** and until then:
+
+| What | State | Section |
+|---|---|---|
+| VLANs on the GS110EMX's web page | refused | VLAN-2 |
+| the PVID on the web pages of the S3300 and M4300-24X | refused | PVID-1 |
+| turning services on and off | enabled, with a caveat | SERVICES-1 |
+| creating and deleting SSH host keys | enabled, with a caveat | KEYS-1 |
+| changing SNMP communities | enabled, with a caveat | SNMP-1 |
+| the PoE configuration; on the GS728TPP one port with medium and one with high | enabled, with a caveat | POE-2 |
+
+The third to fifth can lock everybody out, so they need a spare switch with a serial console.
+
 ## Gate-2 (2026-08-20): live re-verification + fake-fidelity fixes
 
 Three real switches were read live this session, over both SNMP and NSDP
