@@ -8,6 +8,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/mithro/go-netgear-switch-library/model"
 )
 
 // readyDriver is a driver after Setup on a switch that echoes, whose next answers are
@@ -158,7 +160,7 @@ func TestUnknownEchoIsShown(t *testing.T) {
 			_, err = d.RunWriteMemory(context.Background(), command, true)
 		}
 		if !errors.Is(err, ErrCliTransport) || errors.Is(err, ErrNotSent) || !strings.Contains(err.Error(), "not known") ||
-			!strings.Contains(err.Error(), `"conf (expanded)"`) || !strings.Contains(err.Error(), howToReport) {
+			!strings.Contains(err.Error(), `"conf (expanded)"`) || !strings.Contains(err.Error(), "by hand") {
 			t.Errorf("another echo of %s: %v", command, err)
 		}
 	}
@@ -483,5 +485,18 @@ func TestDeadSwitchAfterTheCheck(t *testing.T) {
 	start := time.Now()
 	if _, err := d.Run(context.Background(), "show x"); !errors.Is(err, os.ErrDeadlineExceeded) || time.Since(start) > slow.limit*3/2 {
 		t.Errorf("after %s: %v", time.Since(start), err)
+	}
+}
+
+// "gngsw record" has no serial console, and must be told which of the others to use.
+func TestHowToReportNamesTheInterface(t *testing.T) {
+	const byHand = "typed by hand"
+	for over, want := range map[model.Backend]string{
+		model.BackendSSH: `"gngsw --backend ssh record DIRECTORY"`, model.BackendTelnet: `"gngsw --backend telnet record DIRECTORY"`,
+		model.BackendConsole: byHand, "": byHand,
+	} {
+		if got := howToReport(over); !strings.Contains(got, want) || strings.Contains(got, "unencrypted") != (over == model.BackendTelnet) {
+			t.Errorf("over %q: %s", over, got)
+		}
 	}
 }
