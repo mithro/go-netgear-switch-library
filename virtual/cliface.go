@@ -48,6 +48,7 @@ import (
 	"context"
 	"crypto/x509"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -215,8 +216,31 @@ type CliFace struct {
 	// interface mode; nil when not in interface mode.
 	ifacePort *int
 
-	// hungUp reports whether the switch has ended this session. Nil means never.
-	hungUp func() bool
+	// boot is the one that the session belongs to, and service the one that it ends with.
+	// Without them neither a restart nor turning off a service ends it.
+	boot    *boot
+	service string
+}
+
+// errSessionEnded is what a command gets if the switch had ended the session before.
+var errSessionEnded = errors.New("virtual: the switch has ended this session")
+
+// lock takes the State lock for a command of this session, unless the switch has ended it.
+func (f *CliFace) lock() error {
+	f.state.LockState()
+	if f.boot != nil && f.boot != f.state.currentBoot() || f.service != "" && f.state.turnedOff(f.service) {
+		f.state.UnlockState()
+		return errSessionEnded
+	}
+	return nil
+}
+
+func (f *CliFace) ended() bool {
+	if f.lock() != nil {
+		return true
+	}
+	f.state.UnlockState()
+	return false
 }
 
 // NewCliFace returns a session in EXEC mode over state. spec gives the model's
@@ -788,10 +812,13 @@ func (f *CliFace) certificateCommand(c string) (string, bool) {
 	if generate {
 		if https.Present == "" {
 			https.Present = noCertificate
+			if f.state.webCertificate != nil {
+				https.Present = hasCertificate
+			}
 		}
 		https.Generating = hasCertificate
 	} else {
-		https.Present = noCertificate
+		https.Present, https.Generating, f.state.webCertificate = noCertificate, "", nil
 	}
 	f.state.Services["https"] = https
 	return cliAccepted, true
@@ -897,14 +924,17 @@ func (f *CliFace) Run(ctx context.Context, command string) (string, error) {
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
-	return latin1(f.answer(command)), nil
+	out, err := f.answer(command)
+	return latin1(out), err
 }
 
 // answer is what the switch sends, byte by byte.
-func (f *CliFace) answer(command string) string {
-	f.state.LockState()
+func (f *CliFace) answer(command string) (string, error) {
+	if err := f.lock(); err != nil {
+		return "", err
+	}
 	defer f.state.UnlockState()
-	return f.run(command)
+	return f.run(command), nil
 }
 
 // latin1 reads bytes as the library's client does (fastpath.ShellDriver).
@@ -970,7 +1000,9 @@ func (f *CliFace) RunSCPCopy(ctx context.Context, command, _ string) (string, er
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
-	f.state.LockState()
+	if err := f.lock(); err != nil {
+		return "", err
+	}
 	defer f.state.UnlockState()
 	trimmed := strings.TrimSpace(command)
 	m := cliCopyRE.FindStringSubmatch(trimmed)
@@ -1012,7 +1044,9 @@ func (f *CliFace) RunWriteMemory(ctx context.Context, command string, _ bool) (s
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
-	f.state.LockState()
+	if err := f.lock(); err != nil {
+		return "", err
+	}
 	defer f.state.UnlockState()
 	c := strings.TrimSpace(command)
 	if c == "reload" {

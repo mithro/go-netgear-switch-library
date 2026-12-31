@@ -127,6 +127,31 @@
 // protocol, since it was last saved. Each login to the web UI of a gsm7228ps saves it, as
 // on the real switch.
 //
+// # Restarting
+//
+// By default a reboot, by "reload" on the command line or on the web page of a gs305ep or
+// gs105pe, is only counted in State.Reboots. With [WithRestart], or State.Restart, the
+// switch restarts: it loses what was not saved, ends every session and connection, and
+// answers nothing for the time given.
+//
+//   - From NETGEAR's manuals for the GSM7252PS and M4300: "write memory" stores the running
+//     configuration as the one to start with. That a change which was not saved is gone
+//     after a restart was reported by owners of an M4100.
+//   - Measured, but not with a restart: what saves, and how long a save over SNMP takes.
+//   - Assumed: that a save still in process is lost; that the counters, the uptime and the
+//     event log start at 0; that every session and the lock after wrong NSDP passwords end;
+//     that certificates stay, whether saved or not; that SSH host keys which were not saved
+//     are gone, also one that was copied to the switch, although its command names
+//     "nvram:", and the one before is back; that one of either that was being made is not made (deleting the certificate
+//     ends the making of one too); that the status of the
+//     last save over SNMP stays; and what the console shows.
+//   - Assumed too, and to be changed with SaveConfigSim.SavesAtOnce: that a gs105pe,
+//     gs110emx and gs305ep keep every change, and that all others lose it. The manual of
+//     the S3300 (gsm7228ps) says that it saves changes by itself.
+//
+// No restart of a switch was ever recorded, so a test against it shows that the library
+// does what it says, not that a switch does.
+//
 // # Provoking refusals and failures
 //
 // There is no general way to inject an error, a delay or a lost packet. These
@@ -184,14 +209,12 @@
 // The fake is the management interface only. It forwards no traffic, learns no
 // addresses, and its counters stand still. It serves the pages, commands and
 // OIDs this library uses; other paths answer 404 and other commands are
-// rejected. A reboot, by "reload" on the command line or on the web page of a
-// gs305ep or gs105pe, only adds to State.Reboots, and "reload" ends the session.
-// No switch's words for either were captured: see ReloadSim, which can also make
-// the fake refuse, ask something else, stay up or answer slowly. ConsoleFace is
+// rejected. A reboot asked for over NSDP does nothing. No switch's words for a reboot
+// were captured: see ReloadSim, which can also make the fake refuse, ask something else,
+// stay up or answer slowly. ConsoleFace is
 // the command line on a serial console. An SCP copy command for a certificate is refused
 // while HTTPS is on, and otherwise recorded in State.ScpCertDeploy. Nothing is fetched. A
-// configuration save over SNMP takes about as long as on the real switch. It matters
-// only to State.Unsaved: nothing brings the saved configuration back. The idle timeout
+// configuration save over SNMP takes about as long as on the real switch. The idle timeout
 // of web sessions is not modelled.
 //
 // # Concurrency

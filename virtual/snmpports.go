@@ -151,10 +151,11 @@ func (s *State) applyPortTableWrite(oid string, value any) bool {
 	}
 	try := *sim // refused at once, or carried out later
 	s.changePort(column, &try, oid, value)
+	boot := s.currentBoot()
 	time.AfterFunc(s.PortTableDelay, func() {
 		s.LockState()
 		defer s.UnlockState()
-		if _, sim := s.portTableCell(oid); sim != nil {
+		if _, sim := s.portTableCell(oid); sim != nil && s.currentBoot() == boot { // a restart loses it
 			s.changePort(column, sim, oid, value)
 		}
 	})

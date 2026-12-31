@@ -354,6 +354,8 @@ func (f *fake) anonymous(text string) string {
 // exportedFields copies the exported fields of a state into a map: its private
 // ones are locks and callbacks.
 func (f *fake) exportedFields() map[string]any {
+	f.goState.LockState()
+	defer f.goState.UnlockState()
 	v := reflect.ValueOf(f.goState).Elem()
 	out := map[string]any{}
 	for i := range v.NumField() {
@@ -362,9 +364,10 @@ func (f *fake) exportedFields() map[string]any {
 			out[field.Name] = v.Field(i).Interface()
 		}
 	}
-	if f.backend == model.BackendHTTP && webui.HTTPSpecs[f.model.Key].LoginSavesConfig {
-		// What is saved then changes with each login, which says nothing of the write.
-		out["SaveConfig"] = f.goState.SaveConfig.Requests
+	out["SaveConfig"] = f.goState.SaveConfig.Requests
+	if f.backend != model.BackendHTTP || !webui.HTTPSpecs[f.model.Key].LoginSavesConfig {
+		// Otherwise it changes with each login, which says nothing of the write.
+		out["Unsaved"] = f.goState.Unsaved()
 	}
 	return out
 }

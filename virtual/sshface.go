@@ -214,7 +214,8 @@ func (f *SSHFace) Stop() error {
 // lifetime, never shrinking until Stop.
 //
 // It is also where the server takes up a host key that was copied to the switch.
-func (f *SSHFace) trackConn(_ gliderssh.Context, conn net.Conn) net.Conn {
+func (f *SSHFace) trackConn(ctx gliderssh.Context, conn net.Conn) net.Conn {
+	ctx.SetValue(bootKey{}, bootOf(conn))
 	signer := f.presentedKey()
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -292,6 +293,7 @@ func (f *SSHFace) handleSession(sess gliderssh.Session) {
 	f.wg.Add(1)
 	defer f.wg.Done()
 	face := NewCliFace(f.state, f.spec)
+	face.boot, _ = sess.Context().Value(bootKey{}).(*boot)
 	// CliFace.Close is a documented no-op (cliface.go); nothing to report.
 	defer func() { _ = face.Close() }()
 	// ModelKey is set once at construction and never changed afterward in

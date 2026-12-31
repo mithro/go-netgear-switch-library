@@ -278,6 +278,10 @@ func RenderGS728TPPDeviceInfoAndSensors(state *State) string {
 	for _, s := range state.SysinfoSensors() {
 		fmt.Fprintf(&diag, "<%s>%s</%s>", s.Instance, s.Raw, s.Instance)
 	}
+	upTime := "1366421600"
+	if state.currentBoot().number > 0 {
+		upTime = "0"
+	}
 	dev := "<DeviceBasicInfo type=\"section\">" +
 		"<deviceName>" + xmlEscape(state.Hostname) + "</deviceName>" +
 		"<model>164</model>" +
@@ -285,9 +289,9 @@ func RenderGS728TPPDeviceInfoAndSensors(state *State) string {
 		"<MacAddre>" + goAheadMacText(state.NsdpMac) + "</MacAddre>" +
 		"<serialNumber>" + xmlEscape(state.Serial) + "</serialNumber>" +
 		"<bootVersion>2.0.0.11</bootVersion>" +
-		"<systemUpTime>1366421600</systemUpTime></DeviceBasicInfo>"
+		"<systemUpTime>" + upTime + "</systemUpTime></DeviceBasicInfo>"
 	diagSec := "<DiagnosticsUnitList type=\"section\"><Entry><unitID>1</unitID>" +
-		diag.String() + "<upTime>1366421600</upTime></Entry></DiagnosticsUnitList>"
+		diag.String() + "<upTime>" + upTime + "</upTime></Entry></DiagnosticsUnitList>"
 	return goAheadWcd(dev + diagSec)
 }
 

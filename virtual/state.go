@@ -733,9 +733,10 @@ type State struct {
 	PDUEgressWrites map[int]bool
 
 	// Reboots counts the reboots that were asked for and confirmed, over the
-	// command line or the web page. The fake does not restart: its configuration
-	// stays as it was, saved or not.
+	// command line or the web page.
 	Reboots int
+	// Restart is what such a reboot does. The zero value only counts it.
+	Restart RestartSim
 	// Reload is how the command line answers "reload". The zero value is a
 	// switch that asks and reboots.
 	Reload ReloadSim
@@ -776,6 +777,10 @@ type State struct {
 	// servedOff has the services that were off when their server started, and have not
 	// been on since. They answer all the same, see serveUntilOn.
 	servedOff map[string]bool
+
+	// boot is the time since the last restart. Like mu it is the same in a
+	// Snapshot, and Restore leaves it alone.
+	boot *boot
 
 	// generation goes up each time the lock is taken by anyone who might change
 	// a field, which is everyone but SnmpFace's reads. Counting locks rather
@@ -824,6 +829,7 @@ func NewState(modelKey string) *State {
 		SwitchportGeneralTagged:   map[int]map[int]bool{},
 		PDUEgressWrites:           map[int]bool{},
 		mu:                        &sync.Mutex{},
+		boot:                      newBoot(0, time.Time{}),
 	}
 }
 
@@ -932,8 +938,12 @@ func (s *State) Snapshot() *State {
 		SwitchportGeneralTagged:   cloneIntIntBoolMap(s.SwitchportGeneralTagged),
 		PDUEgressWrites:           cloneIntBoolMap(s.PDUEgressWrites),
 		Reboots:                   s.Reboots,
+		Restart:                   s.Restart,
 		Reload:                    s.Reload,
+		Shell:                     s.Shell,
+		Dot1qVLANsOff:             s.Dot1qVLANsOff,
 		mu:                        s.mu, // same lock object, not a fresh one -- see Restore's own note.
+		boot:                      s.boot,
 	}
 	return cp
 }
@@ -1000,8 +1010,9 @@ func (s *State) Restore(snap *State) {
 	s.SwitchportGeneralUntagged = snap.SwitchportGeneralUntagged
 	s.SwitchportGeneralTagged = snap.SwitchportGeneralTagged
 	s.PDUEgressWrites = snap.PDUEgressWrites
-	s.Reboots = snap.Reboots
-	s.Reload = snap.Reload
+	s.Reboots, s.Restart = snap.Reboots, snap.Restart
+	s.Reload, s.Shell = snap.Reload, snap.Shell
+	s.Dot1qVLANsOff = snap.Dot1qVLANsOff
 	// mu: deliberately not assigned -- see the doc comment above.
 }
 

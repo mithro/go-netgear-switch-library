@@ -110,6 +110,10 @@ type ShellSim struct {
 	LogoutAsks bool
 	// PromptNameLength cuts a longer name. 0 does not. Not captured.
 	PromptNameLength int
+	// LogoutLosesUnsaved makes "logout" bring back the saved configuration. NETGEAR's help
+	// for it says "Any unsaved changes are lost", which may mean only what a restart
+	// loses. Not captured.
+	LogoutLosesUnsaved bool
 }
 
 // cliListenerLoop drives one already-authenticated CLI connection to
@@ -129,7 +133,8 @@ func cliListenerLoop(ctx context.Context, w io.Writer, r *bufio.Reader, face *Cl
 }
 
 // cliServe is cliListenerLoop on input whose last line may have ended with a CR. It
-// reports whether "logout" ended the session.
+// reports whether the session ended so that a console shows the login next: by "logout",
+// or by a restart since the last command.
 func cliServe(ctx context.Context, w io.Writer, in *cliInput, face *CliFace, modelKey string) (loggedOut bool) {
 	write := func(s string) bool {
 		_, err := io.WriteString(w, s)
@@ -149,8 +154,8 @@ func cliServe(ctx context.Context, w io.Writer, in *cliInput, face *CliFace, mod
 		if command == "" && err != nil {
 			return false // clean close or read error -- nothing more to serve
 		}
-		if face.hungUp != nil && face.hungUp() {
-			return false // since the last command
+		if face.ended() {
+			return true // since the last command, or while this one was typed
 		}
 		// Echo the command line back first -- a real terminal echoes typed
 		// input, and ShellDriver begins an answer there.
@@ -173,7 +178,7 @@ func cliServe(ctx context.Context, w io.Writer, in *cliInput, face *CliFace, mod
 			}
 			continue
 		}
-		run := func(_ context.Context, command string) (string, error) { return face.answer(command), nil }
+		run := func(_ context.Context, command string) (string, error) { return face.answer(command) }
 		if cliDialogue(face, command) {
 			run = func(ctx context.Context, command string) (string, error) {
 				return cliConverse(ctx, write, in, face, command)
@@ -183,7 +188,7 @@ func cliServe(ctx context.Context, w io.Writer, in *cliInput, face *CliFace, mod
 		if runErr != nil {
 			return false // ctx cancelled, or face itself became unusable
 		}
-		if face.hungUp != nil && face.hungUp() {
+		if face.ended() {
 			return false
 		}
 		if output != "" {
@@ -210,21 +215,33 @@ func cliServe(ctx context.Context, w io.Writer, in *cliInput, face *CliFace, mod
 
 // cliLogout ends the session, and first asks whether to save if the fake is set to.
 func cliLogout(ctx context.Context, write func(string) bool, in *cliInput, face *CliFace) error {
-	face.state.LockState()
-	asks := face.state.Shell.LogoutAsks && face.state.Unsaved()
-	face.state.UnlockState()
-	if !asks {
-		return nil
-	}
-	if !write("\r\n" + cliSaveQuestion) {
-		return io.ErrClosedPipe
-	}
-	key, err := in.key()
-	if err != nil || key != 'y' {
+	if err := face.lock(); err != nil {
 		return err
 	}
-	_, err = face.RunWriteMemory(ctx, "write memory", false)
-	return err
+	asks := face.state.Shell.LogoutAsks && face.state.Unsaved()
+	face.state.UnlockState()
+	if asks {
+		if !write("\r\n" + cliSaveQuestion) {
+			return io.ErrClosedPipe
+		}
+		key, err := in.key()
+		if err != nil {
+			return err
+		}
+		if key == 'y' {
+			if _, err := face.RunWriteMemory(ctx, "write memory", false); err != nil {
+				return err
+			}
+		}
+	}
+	if err := face.lock(); err != nil {
+		return err
+	}
+	defer face.state.UnlockState()
+	if face.state.Shell.LogoutLosesUnsaved {
+		face.state.loadSaved()
+	}
+	return nil
 }
 
 // cliInput reads what a client types. A line ends with CR, LF or CR LF.
@@ -238,9 +255,14 @@ type cliInput struct {
 	// keepsCtrlU makes Ctrl-U a character like any other (see ConsoleFace.KeepsCtrlU).
 	keepsCtrlU bool
 	typed      string // before anything was read
+
+	serial *bootLine // under r on a console, else nil
 }
 
 func (in *cliInput) key() (byte, error) {
+	if in.serial != nil && in.serial.restarted() {
+		_, _ = in.r.Discard(in.r.Buffered()) // typed before
+	}
 	b, err := in.r.ReadByte()
 	if err == nil && b == '\n' && in.skipLF {
 		b, err = in.r.ReadByte()
