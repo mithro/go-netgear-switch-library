@@ -141,9 +141,10 @@
 //
 //   - gsm7252ps, gsm7228ps, m4300-24x, m4300-16x: SNMP captures of real
 //     switches, in testdata/captures. A few values are filled in where the
-//     capture had none.
+//     capture had none. Assumed are the users of the gsm7228ps and m4300-16x, and
+//     the services of the m4300-16x except for HTTPS on port 49152.
 //   - gs728tpp: values read from a real switch; the capture itself is not in
-//     the repository.
+//     the repository. The counters are invented.
 //   - gs105pe: values read from a real switch; no capture file.
 //   - gs110emx: values from saved pages of a real switch. VLAN 90's members and
 //     the QoS, mirroring, IGMP, broadcast and loop values are invented.
@@ -151,7 +152,8 @@
 //     about a real gs305ep. Its web pages have the shape of captured ones.
 //   - m7300, xs748t: no seed. The switch starts blank, with no ports.
 //
-// Each Seed function's comment says which of its values were not measured.
+// Each Seed function's comment says which of its values were not measured. "What a new
+// fake answers" below lists the reads for which a seed has nothing.
 // Seeds are snapshots: the switches they came from have changed since.
 //
 // # Limits
@@ -175,3 +177,5 @@
 // request or command, so several clients may use one switch at once. Separate
 // VirtualSwitch values share nothing and suit parallel tests.
 package virtual
+
+//go:generate go test -run ^TestNewFakesAnswer$ .. -update

@@ -320,8 +320,8 @@ func TestCliFaceReadRoundTripGSM7252PS(t *testing.T) {
 		if mgmt.Address == nil || *mgmt.Address != st.Mgmt.Address {
 			t.Errorf("MgmtIP Address = %v, want %s", mgmt.Address, st.Mgmt.Address)
 		}
-		if mgmt.Mode != model.IPModeStatic {
-			t.Errorf("MgmtIP Mode = %v, want static", mgmt.Mode)
+		if mgmt.Mode != model.IPModeDHCP {
+			t.Errorf("MgmtIP Mode = %v, want dhcp", mgmt.Mode)
 		}
 	})
 
@@ -394,8 +394,8 @@ func TestCliFaceReadRoundTripM430024X(t *testing.T) {
 		if err != nil {
 			t.Fatalf("GetMgmtIP: %v", err)
 		}
-		if mgmt.Mode != model.IPModeStatic {
-			t.Errorf("MgmtIP Mode = %v, want static (parsed via the M4300 \"Method\" label fallback)", mgmt.Mode)
+		if mgmt.Mode != model.IPModeDHCP {
+			t.Errorf("MgmtIP Mode = %v, want dhcp (parsed via the M4300 \"Method\" label fallback)", mgmt.Mode)
 		}
 		if mgmt.Address == nil || *mgmt.Address != "10.1.5.13" {
 			t.Errorf("MgmtIP Address = %v, want 10.1.5.13", mgmt.Address)
@@ -1051,10 +1051,12 @@ func TestCliFaceModeStackExitEnd(t *testing.T) {
 
 // --- SCP stand-in + write-memory/reload ---------------------------------
 
-// The m4300-16x and gsm7228ps seeds have no services to change.
+// A State that a test made can have no services to change.
 func TestCliFaceHTTPSCommandsWithoutSeededServices(t *testing.T) {
 	for key, seed := range map[string]func() *State{"m4300-16x": SeedM4300_16X, "gsm7228ps": SeedGSM7228PS} {
-		face, _ := newTestCliFace(t, key, seed())
+		state := seed()
+		state.Services = map[string]ServiceSim{}
+		face, _ := newTestCliFace(t, key, state)
 		for _, step := range [][2]string{{"ip http secure-server", "Enabled"}, {"no ip http secure-server", "Disabled"}} {
 			if _, err := face.Run(context.Background(), step[0]); err != nil {
 				t.Fatal(err)
