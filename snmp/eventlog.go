@@ -212,9 +212,10 @@ type EventLogRows struct {
 // little: "Error: password expired" loses its last word. Still shown are
 //   - a password or key alone, without the rest of its command, that is neither at the start of
 //     the message or a line nor after punctuation, as in "entered password X";
-//   - a password in plain words, such as "the password of bob is X";
+//   - a password in plain words, such as "the password of bob is X", unless the message or the
+//     part of it after punctuation begins with "password";
 //   - one that is itself a word of such messages, as in "enable password changed", or begins
-//     like one, as in "password changed by X";
+//     like one, as in "password changed by X", but not with "to", "with" or a colon later;
 //   - commands with words shortened further than expected, and those not known here.
 func ParseEventLog(in EventLogRows, timeBase, messageBase string) (model.EventLog, error) {
 	t0, ok0 := firstInt(in.Total)

@@ -14,7 +14,7 @@ import (
 //     "usern" on. What is needed at least is a guess,
 //   - {*} is any word, or several in quotes.
 //
-// The secret comes after the expression.
+// The secret comes after the expression, which ends with the first character of it.
 //
 // "Both manuals" are NETGEAR's 202-11054-02 (GSM7252PS) and 202-11814-02 (M4300).
 
@@ -35,7 +35,7 @@ var commands = []string{
 
 	// Only the manual of the M4300.
 	`{server-k|ey} `, // and client HOST server-key
-	`{prox|y-ip-address} {*} (?:[^\r\n]* )?{pas|sword} `,
+	`{prox|y-ip-address} {*} (?:[^\r\n]*? )??{pas|sword} `,
 
 	// In neither manual, but other switches have them.
 	`{snmp-s|erver} {com|munity}-[a-z]+ `, // community-map, community-group
@@ -45,7 +45,7 @@ var commands = []string{
 	`{usern|ame} {*} (?:privilege [0-9]+ )?(?:{pas|sword}|secret) `,
 	`{ena|ble} secret (?:{l|evel} [0-9]+|[0-9]) `,
 	`(?:sntp|ntp) {authentication-k|ey} {*} (?:{m|d5} )?`,
-	`(?:radius|tacacs)-server (?:host {*} (?:[^\r\n]* )?)?key `,
+	`(?:radius|tacacs)-server (?:host {*} (?:[^\r\n]*? )??)?key `,
 }
 
 const level = `(?:{l|evel} {*} (?:{o|verride-complexity-check} )?)?`
@@ -56,13 +56,26 @@ const level = `(?:{l|evel} {*} (?:{o|verride-complexity-check} )?)?`
 // prompt it is a command, whatever follows. Both manuals have them.
 var lineCommands = []string{
 	`^[ \t]*(?:{pas|sword}|key|{keyst|ring}) (?:{enc|rypted}|7) `,
-	`[#>][ \t]*(?:(?:{ena|ble} |{user|name} {*} ` + level + `)?{pas|sword}|key|{keyst|ring}) `,
+	`[#>][ \t]*` + alone,
 }
+
+// pageCommands are those of lineCommands that a page can only mean as a command: after "CLI:"
+// and maybe a user, as in a log, or after a prompt such as "(Switch) #". After "#" alone they
+// could be a style sheet, as after ":not(.x) #".
+var pageCommands = []string{
+	`\bCLI:(?:[^\r\n<>"']{0,80}:)?` + pageSpace + alone,
+	`(?:^|[^\w-])\([^()\r\n<>"']{1,80}\)` + pageSpace + `#` + pageSpace + alone,
+}
+
+const (
+	pageSpace = `(?:[ \t]|&nbsp;|&#160;)*`
+	alone     = `(?:(?:{ena|ble} |{user|name} {*} ` + level + `)?{pas|sword}|key|{keyst|ring}) `
+)
 
 // logCommands are for a log only, where hiding too much is better than hiding too little. A
 // message can quote a command in many ways.
 var logCommands = []string{
-	`[:)][ \t]*(?:(?:{ena|ble} |{user|name} {*} ` + level + `)?{pas|sword}|key|{keyst|ring}) `,
+	`[:)][ \t]*` + alone,
 }
 
 // sentences are for a log only too, and can be plain words as well, such as "Password changed
@@ -71,19 +84,37 @@ var sentences = []string{
 	`(?:^|[\];,=|/"'-])[ \t]*(?:{pas|sword}|key|{keyst|ring}) `,
 	`{ena|ble} {pas|sword} `,
 	`{user|name} {*} ` + level + `{pas|sword} `,
-	`\b(?:secret|passphrase|key-string|pre-shared-key) `,
+	`\b(?:secret|passphrase|passwd|key-string|pre-shared-key) `,
+}
+
+// values are the same for "password: X", "password=X" and "newPassword":"X". A line break
+// after the colon ends them: "Password:" alone is what a login asks.
+var values = []string{
+	`(?:password|passwd|passphrase|pwd|secret|\bpass)["']?[ \t]*[:=][ \t]*`,
 }
 
 // plainWords is what a message says of a password. A password that is such a word stays too.
 var plainWords = regexp.MustCompile(`(?i)^(?:` +
 	outcome + `[.!]?|` +
-	outcome + `[.,;]? (?:for|by|from|on|at|in|via|with|after|because|due|failed|successfully)\b.*|` +
+	outcome + `[.,;]? (?:for|by|from|on|at|in|via|after|because|due|failed|successfully)\b.*|` +
 	`(?:for|of) .* ` + outcome + `[.!]?|` +
 	`(?:is|was|has|has been) (?:not|too|required|` + outcome + `)\b.*|` +
+	`will expire\b.*|` +
 	`(?:too|must|does|cannot|not) .*)\s*$`)
 
 // "set" and "loaded" are not among them, since those messages lose just the one word.
-const outcome = `(?:changed|expired|failed|mismatch|incorrect|invalid|rejected|accepted|updated|reset|deleted|generated|missing|exchange)`
+const outcome = `(?:change )?(?:changed|expired|failed|mismatch|incorrect|invalid|rejected|accepted|updated|reset|deleted|generated|missing|exchange)`
+
+// Such words are not plain if a password can follow, as in "changed from X to Y", "changed
+// with X" or "updated for bob: X". A time has a colon as well, and "due to" gives a reason.
+var (
+	nameRE   = regexp.MustCompile(`(?i)\b(?:to|with)\b|[:=]`)
+	noNameRE = regexp.MustCompile(`(?i)\bdue to\b|\b[0-9]{1,2}:[0-9]{2}:[0-9]{2}\b|\bat [0-9]{1,2}:[0-9]{2}\b`)
+)
+
+func isPlain(text string) bool {
+	return plainWords.MatchString(text) && !nameRE.MatchString(noNameRE.ReplaceAllString(text, ""))
+}
 
 // urlPassword is SCHEME://USER:PASSWORD@HOST, as copy may take it. The manuals have the user
 // in it but not the password. The last @ counts, since a password can have one.
@@ -91,11 +122,20 @@ const outcome = `(?:changed|expired|failed|mismatch|incorrect|invalid|rejected|a
 // A password with a space or a quote is found in a log only, by copyPassword: that reads up to
 // the last @ of the line, which would damage a page.
 var (
-	urlPassword  = regexp.MustCompile(`(?i)\b[a-z][a-z0-9+.-]*://[^\s/:@"'<>]*:([^\s"'<>]+)@`)
-	copyPassword = regexp.MustCompile(`(?i)\b(?:scp|sftp|ftp)://[^\s/:@"'<>]*:([^\r\n]+)@`)
-	// portRE is a port instead.
-	portRE = regexp.MustCompile(`^[0-9]+(?:/|\s|$)`)
+	urlPassword  = regexp.MustCompile(`(?i)\b[a-z][a-z0-9+.-]*://[^\s/:@"'<>]*:([^\s"'<>])`)
+	copyPassword = regexp.MustCompile(`(?i)\b(?:scp|sftp|ftp)://[^\s/:@"'<>]*:([^\r\n])`)
+	// portRE is a port instead, after a host.
+	portRE = regexp.MustCompile(`^[0-9]+(?:/|\s)`)
+	copyRE = regexp.MustCompile(`(?i)^(?:scp|sftp|ftp)://`)
+	ipRE   = regexp.MustCompile(`^[0-9]+(?:\.[0-9]+){3}$`)
 )
+
+// isPort is whether what follows the colon at the end of url is a port. For copy a name before
+// it is a user, and only an address is a host.
+func isPort(url, after string) bool {
+	_, host, _ := strings.Cut(strings.TrimSuffix(url, ":"), "://")
+	return host != "" && (!copyRE.MatchString(url) || ipRE.MatchString(host)) && portRE.MatchString(after)
+}
 
 // trapSource is the one form of snmptrap without a secret.
 var trapSource = regexp.MustCompile(`(?i)^snmpt[a-z]*[ \t]+source-interface(?:\s|$)`)
@@ -104,14 +144,16 @@ var trapSource = regexp.MustCompile(`(?i)^snmpt[a-z]*[ \t]+source-interface(?:\s
 // has the form of a command.
 var (
 	labelRE = regexp.MustCompile(`(?i)^username[ \t]+(?:and|or|/|&amp;)[ \t]`)
-	codeRE  = regexp.MustCompile(`^[-=:+?!)&|,;}\]]+(?:[ \t"'(]|$)`)
+	codeRE  = regexp.MustCompile(`^[-=:+?!)&|,;}\]]+(?:[ \t\r\n"'(]|$)`)
 )
 
 var (
 	everywhere = append([]*regexp.Regexp{urlPassword}, expressions(commands)...)
 	inLines    = expressions(lineCommands)
+	inPages    = expressions(pageCommands)
 	inLogs     = append([]*regexp.Regexp{copyPassword}, expressions(logCommands)...)
 	inSentence = expressions(sentences)
+	inValues   = expressions(values)
 )
 
 var wordRE = regexp.MustCompile(`\{([^|{}]+)\|([^|{}]*)\}`)
@@ -131,7 +173,7 @@ func expressions(list []string) []*regexp.Regexp {
 			`{*}`, `(?:"[^"\r\n]*"|\S+)`,
 			`[ \t]`, `[ \t]`, // not the space in it
 			` `, `(?:[ \t]|&nbsp;|&#160;)+`,
-		).Replace(command) + `(\S[^\r\n]*)`)
+		).Replace(command) + `(\S)`)
 	}
 	return all
 }
@@ -143,92 +185,179 @@ type Span struct {
 	End   int // End is the index after the last byte.
 }
 
-// find looks for the lists in text. ends says where the secret from start to end really ends. If
-// that is at start, there is none, and the search goes on there.
-func find(text string, ends func(command string, start, end int) int, lists ...[]*regexp.Regexp) []Span {
+// endFunc says where the secret from start on ends, at limit at the latest. If that is at start,
+// there is none, and the search goes on there. No start is before that of the last call.
+type endFunc func(command string, start, limit int) int
+
+// find looks for the lists in text. ends returns a function for each expression.
+//
+// A page can be one line of megabytes with many commands. So no expression reads on after the
+// start of a secret, and no ends may read the line from its start for each.
+func find(text string, ends func() endFunc, lists ...[]*regexp.Regexp) []Span {
 	var spans []Span
 	for _, re := range slices.Concat(lists...) {
+		end := ends()
+		switch re {
+		case urlPassword:
+			end = urlEnd(text, " \t\r\n\f\v\"'<>", end)
+		case copyPassword:
+			end = urlEnd(text, "\r\n", end)
+		}
 		for from := 0; ; {
 			at := re.FindStringSubmatchIndex(text[from:])
 			if at == nil {
 				break
 			}
-			start, end := from+at[2], from+at[3]
-			isPort := (re == urlPassword || re == copyPassword) && portRE.MatchString(text[start:end])
-			if isPort || trapSource.MatchString(text[from+at[0]:end]) {
-				end = start
-			} else if ends != nil {
-				end = ends(text[from+at[0]:start], start, end)
+			start := from + at[2]
+			command := text[from+at[0] : start]
+			from = start
+			if !trapSource.MatchString(text[start-len(command):]) {
+				from = end(command, start, len(text))
 			}
-			if end > start {
-				spans = append(spans, Span{start, end})
+			if from > start {
+				spans = append(spans, Span{start, from})
 			}
-			from = end
 		}
 	}
 	return spans
 }
 
+// lineEnd returns where the line ends that start is in.
+func lineEnd(text string, start int) int {
+	if i := strings.IndexAny(text[start:], "\r\n"); i >= 0 {
+		return start + i
+	}
+	return len(text)
+}
+
+// toLineEnd is for find: a secret goes up to the end of its line.
+func toLineEnd(text string) func() endFunc {
+	return func() endFunc {
+		end := 0
+		return func(_ string, start, limit int) int {
+			if start >= end {
+				end = lineEnd(text, start)
+			}
+			return min(end, limit)
+		}
+	}
+}
+
+// urlEnd is for find: the password in a URL goes up to the last @ before one of stops, but not
+// beyond end.
+func urlEnd(text, stops string, end endFunc) endFunc {
+	stop, last := 0, 0 // of the part that was looked at last
+	return func(url string, start, _ int) int {
+		if start >= stop {
+			if stop = strings.IndexAny(text[start:], stops); stop < 0 {
+				stop = len(text) - start
+			}
+			stop += start
+			last = start + strings.LastIndexByte(text[start:stop], '@')
+		}
+		if last <= start || isPort(url, text[start:]) {
+			return start
+		}
+		return end(url, start, last)
+	}
+}
+
 // InSession returns the secrets in the text of a session on the command line, or in a value
 // that a switch sent. They can overlap.
-func InSession(text string) []Span { return find(text, nil, everywhere, inLines) }
+func InSession(text string) []Span { return find(text, toLineEnd(text), everywhere, inLines) }
 
 // InPage returns the secrets in a web page, script or header. They can overlap, and each ends
 // before the next tag, line break or end of the string that it is in. A password or key alone
-// is not found, nor is one after "enable" or "user NAME", since a label can look the same.
+// is found only after "CLI:" or a prompt, and so is one after "enable" or "user NAME", since a
+// label can look the same.
 func InPage(text string) []Span {
-	return find(text, func(command string, start, end int) int {
-		if labelRE.MatchString(command) || codeRE.MatchString(text[start:end]) {
-			return start
+	return find(text, func() endFunc {
+		quotes := quoteScanner{text: text}
+		return func(command string, start, limit int) int {
+			if labelRE.MatchString(command) || codeRE.MatchString(text[start:]) {
+				return start
+			}
+			return quotes.end(command, start, limit)
 		}
-		line := strings.LastIndexAny(text[:start], "\r\n") + 1
-		return start + pageEnd(text[line:end], start-line)
-	}, everywhere)
+	}, everywhere, inPages)
 }
 
 var breakRE = regexp.MustCompile(`(?i)^(?:<|&#0*(?:10|13);|&#x0*[ad];)`)
 
-// pageEnd returns how far the text from start on can be a secret.
-func pageEnd(line string, start int) int {
-	open := byte(0) // the quote that began the string at i
-	for i := 0; i < len(line); i++ {
-		c := line[i]
+// quoteScanner goes through a page once and knows which string it is in.
+type quoteScanner struct {
+	text string
+	at   int
+	open byte // the quote that began the string at at, or 0
+}
+
+// end is an endFunc.
+func (q *quoteScanner) end(_ string, start, limit int) int {
+	for ; q.at < start; q.at++ {
+		c := q.text[q.at]
 		switch {
-		case c == '\\' && open != 0 && i+1 < len(line):
-			if i >= start && strings.IndexByte("nr", line[i+1]) >= 0 {
-				return i - start
-			}
-			i++
-		case i >= start && (c == '<' || c == '&') && breakRE.MatchString(line[i:]):
-			return i - start
+		case c == '\r' || c == '\n':
+			q.open = 0
+		case q.escape(q.at):
+			q.at++
 		case c != '"' && c != '\'' && c != '`':
-		case c == open:
-			if i >= start {
-				return i - start
-			}
-			open = 0
-		case open == 0 && i < start && (c != '\'' || i == 0 || !isLetter(line[i-1])):
-			open = c
+		case c == q.open:
+			q.open = 0
+		case q.open == 0 && (q.at == 0 || !isInWord(c, q.text[q.at-1])):
+			q.open = c
 		}
 	}
-	return len(line) - start
+	for i := q.at; i < limit; i++ {
+		c := q.text[i]
+		switch {
+		case c == '\r' || c == '\n' || q.open != 0 && c == q.open:
+			return i
+		case q.escape(i):
+			if strings.IndexByte("nr", q.text[i+1]) >= 0 {
+				return i
+			}
+			i++
+		case (c == '<' || c == '&') && breakRE.MatchString(q.text[i:]):
+			return i
+		}
+	}
+	return limit
+}
+
+// escape is whether a backslash at i, in a string, takes the next character with it.
+func (q *quoteScanner) escape(i int) bool {
+	return q.text[i] == '\\' && q.open != 0 && i+1 < len(q.text) && q.text[i+1] != '\r' && q.text[i+1] != '\n'
+}
+
+// isInWord is whether quote after before begins no string: an apostrophe as in "don't", or
+// inches or feet as in 12".
+func isInWord(quote, before byte) bool {
+	return quote != '`' && before >= '0' && before <= '9' || quote == '\'' && isLetter(before)
 }
 
 func isLetter(c byte) bool { return c|0x20 >= 'a' && c|0x20 <= 'z' }
+
+// unlessPlain is toLineEnd for sentences.
+func unlessPlain(text string) func() endFunc {
+	return func() endFunc {
+		return func(_ string, start, limit int) int {
+			if end := min(lineEnd(text, start), limit); !isPlain(text[start:end]) {
+				return end
+			}
+			return start
+		}
+	}
+}
 
 // HideInMessage returns a message of a log with "(hidden)" for each secret. A line break may
 // stand anywhere in a command.
 func HideInMessage(text string) string {
 	var spans []Span
 	for _, text := range []string{text, strings.NewReplacer("\r", " ", "\n", " ").Replace(text)} {
-		spans = append(spans, find(text, nil, everywhere, inLines, inLogs)...)
-		spans = append(spans, find(text, func(_ string, start, end int) int {
-			if plainWords.MatchString(text[start:end]) {
-				return start
-			}
-			return end
-		}, inSentence)...)
+		spans = append(spans, find(text, toLineEnd(text), everywhere, inLines, inLogs)...)
+		spans = append(spans, find(text, unlessPlain(text), inSentence)...)
 	}
+	spans = append(spans, find(text, unlessPlain(text), inValues)...)
 	slices.SortFunc(spans, func(a, b Span) int { return a.Start - b.Start })
 	var out strings.Builder
 	at := 0

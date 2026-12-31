@@ -2,11 +2,13 @@ package cmdsecret
 
 import (
 	"io/fs"
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 // In a command here, {...} is what has to be hidden.
@@ -130,6 +132,45 @@ func TestHideInMessage(t *testing.T) {
 		"copy scp://:{Zzqx}@192.0.2.7/x nvram:script",
 		`copy "scp://bob:{Zz "qx}@192.0.2.7/x" nvram:script`,
 
+		// Digits are a password too after a user name, and even after none.
+		"copy scp://bob:{12345678}@192.0.2.7/x nvram:script",
+		"copy scp://bob:{1234/ab}@192.0.2.7/x nvram:script",
+		"copy ftp://bob:{12 34}@192.0.2.7/x nvram:script",
+		"copy sftp://bob.smith:{1234/ab}@192.0.2.7/x nvram:script",
+		"copy scp://:{1234/ab}@192.0.2.7/x nvram:script",
+		"copy scp://192.0.2.7:{1234}@192.0.2.8/x nvram:script",
+		"copy http://bob:{12345678}@192.0.2.7/x nvram:script",
+		"copy http://:{1234/ab}@192.0.2.7/x nvram:script",
+		"username bob password {scp://a:b@c d}", // one within the other
+
+		// A sentence can have the password.
+		"Password {changed from Zzqx to Zzqy}",
+		"Password {changed with Zzqx}",
+		"Password {changed to Zzqx}",
+		"Password {changed by bob with Zzqx}",
+		"Password {is changed to Zzqx}",
+		"Password {updated for bob: Zzqx}",
+		"Password {updated for bob:Zzqx}",
+		"Password {for bob: Zzqx changed}",
+		"Password {changed by bob due to age: Zzqx}",
+		"Password {changed at 12:34 to Zzqx}",
+		"password {for bob Zzqx}",
+		"password {is Zzqx}",
+		"User admin password {reset to Zzqx}",
+
+		"password: {Zzqx Zzqx}",
+		"Password:{Zzqx}",
+		"password={Zzqx}",
+		"New password = {Zzqx}",
+		"http_password={Zzqx}",
+		"username=bob&password={Zzqx&level=1}",
+		`"newPassword":{"Zzqx","n":1}`,
+		"passwd: {Zzqx}",
+		"pass={Zzqx}",
+		"secret={Zzqx}",
+		"passwd {Zzqx}",
+		"user bob passwd {Zzqx}",
+
 		// After a colon or prompt it is taken for a command.
 		"Error: password {expired}",
 		"#key {mismatch}",
@@ -175,6 +216,16 @@ func TestOrdinaryMessagesStay(t *testing.T) {
 		"sftp://192.0.2.7:22 for bob@example.org",
 		"there is no password set",
 		"Password:\r\nWelcome",
+		"Password: ",
+		"Password: changed by admin",
+		"passwd changed for bob",
+		"password will expire in 5 days",
+		"password change failed",
+		"Password change failed for user bob",
+		"Password changed by bob from 192.0.2.7",
+		"Password changed for bob at 12:34",
+		"Password changed for bob on Jan 01 12:34:56",
+		"Password rejected due to its length",
 		"Key exchange failed",
 		"SSHD: host key is missing",
 		"Authentication failed for user bob from 192.0.2.7",
@@ -251,6 +302,36 @@ func TestInPage(t *testing.T) {
 		`<a href="scp://bob:[Zzqx]@192.0.2.7/x">x</a>`,
 		"username bob password [Zzqx]\r\n<p>",
 
+		`<a href="scp://bob:[12345678]@192.0.2.7/x">x</a>`,
+		"http://192.0.2.7:80/a?mail=bob@example.org",
+		"x = `scp://bob:[Zzqx]`+`z@h`;",
+		"http://h:80/a,http://h:80/b,scp://bob:[Zz@qx]@h",
+		"scp://bob:[Zzqx]@h scp://bob:x scp://bob:[Zzqx]@h",
+
+		"<td>CLI:admin:password [Zzqx]</td>",
+		"<td>CLI:admin: enable password [Zzqx]</td>",
+		"<td>CLI:192.0.2.7:bob:key [Zzqx]</td>",
+		"<td>(Switch) #password [Zzqx]</td>",
+		"<td>(Switch)&nbsp;#enable&nbsp;password&nbsp;[Zzqx]</td>",
+		"(Switch) (Config-line)# user bob password [Zzqx level 1]<br>",
+		"<td>proxy-ip-address 192.0.2.7 password [Zzqx]</td><td>proxy-ip-address 192.0.2.7 password [Zzqx]</td>",
+
+		// After a digit a quote begins no string.
+		`<td>12" rack username bob password [Zz"qx]</td>`,
+		`<td>6' rack username bob password [Zz'qx]</td>`,
+		`f("username bob password [Zzqx]", 12, "username bob password [Zzqx]");`,
+		"don\"t\nusername bob password [Zz\"qx]\n",
+
+		// These stay, as docs/recording.md says.
+		"<td>password Zzqx</td>",
+		"<td>key Zzqx</td>",
+		"<td>enable password Zzqx</td>",
+		"<td>user bob password Zzqx</td>",
+		"<td>password encrypted Zzqx</td>",
+		"<td>key encrypted Zzqx</td>",
+		"#password input { color: red }",
+		":not(.x) #password input { color: red }",
+
 		"<td>Username and password </td><td>x</td>",
 		"<td>Username and password required</td>",
 		`x = "snmptrap " + name + "y";`,
@@ -271,6 +352,71 @@ func TestInPage(t *testing.T) {
 	}
 }
 
+// A page can be one line of megabytes. A time that grows with the square of the length would be
+// 1024 times as long here, and one that grows with the length 32 times.
+func growsWithTheSquare(t *testing.T, name, part string, length int, search func(text string)) {
+	t.Helper()
+	const times = 32
+	shortest := func(text string, runs int) time.Duration {
+		best := time.Duration(math.MaxInt64)
+		for range runs {
+			start := time.Now()
+			search(text)
+			best = min(best, time.Since(start))
+		}
+		return max(best, 1)
+	}
+	short, long := strings.Repeat(part, length/len(part)), strings.Repeat(part, times*length/len(part))
+	grown := 0.0
+	for range 5 { // another program can hold up a run, but hardly each
+		if grown = float64(shortest(long, 1)) / float64(shortest(short, 5)); grown < 200 {
+			return
+		}
+	}
+	t.Errorf("%s: %d times the length takes %.0f times as long", name, times, grown)
+}
+
+var longLines = map[string]string{
+	"commands":       "<td>username bob password Zzqx</td>",
+	"without tags":   "snmptrap = 1; username and password (Switch) #password = ",
+	"a port":         "http://h:80/a,",
+	"a port, spaces": "http://h:80/a ",
+	"no at":          "scp://bob:Zzqx,",
+	"no at, spaces":  "scp://bob:Zzqx ",
+	"passwords":      "scp://bob:Zzqx@h ",
+	"open quotes":    `username "bob password Zzqx<`,
+	"trap source":    "snmptrap source-interface ",
+	"another start":  "proxy-ip-address 192.0.2.7 password Zzqx<",
+	"key later":      "radius-server host 192.0.2.7 <",
+}
+
+func TestOneLongLine(t *testing.T) {
+	for name, part := range longLines {
+		growsWithTheSquare(t, name, part, 4<<10, func(text string) { InPage(text) })
+	}
+}
+
+// The same without the expressions, whose time would hide a short search from the start of the
+// line.
+func TestEndsInOneLongLine(t *testing.T) {
+	for name, part := range longLines {
+		for kind, ends := range map[string]func(text string) endFunc{
+			"line": func(text string) endFunc { return toLineEnd(text)() },
+			"page": func(text string) endFunc { return (&quoteScanner{text: text}).end },
+			"URL":  func(text string) endFunc { return urlEnd(text, " <", (&quoteScanner{text: text}).end) },
+		} {
+			growsWithTheSquare(t, name+", "+kind, part, 64<<10, func(text string) {
+				end, from := ends(text), 0
+				for start := max(strings.LastIndex(part, "Zzqx"), 9); start < len(text); start += len(part) {
+					if start >= from {
+						from = end("scp://bob:", start, len(text))
+					}
+				}
+			})
+		}
+	}
+}
+
 func TestInSession(t *testing.T) {
 	for _, want := range []string{
 		"(Switch) #enable password [Zzqx Zzqx]\r\n(Switch) #",
@@ -285,6 +431,7 @@ func TestInSession(t *testing.T) {
 		"enable secret level 5 [Zzqx]",
 		"sntp authentication-key 1 md5 [Zzqx]",
 		"copy http://:[Zzqx]@192.0.2.7/x nvram:script",
+		"copy scp://bob:[12345678]@192.0.2.7/x nvram:script",
 
 		"Key switch",
 		"Key Length: 1024",
