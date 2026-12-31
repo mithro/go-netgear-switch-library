@@ -18,7 +18,7 @@ import (
 
 // Exit codes of gngsw.
 const (
-	// ExitOK means success, including a dry run.
+	// ExitOK means success, including a dry run that refuses nothing.
 	ExitOK = 0
 	// ExitError means any failure without a code of its own, and also that the
 	// user declined.

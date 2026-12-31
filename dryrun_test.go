@@ -5,9 +5,13 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"os"
+	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	netgearswitch "github.com/mithro/go-netgear-switch-library"
 	"github.com/mithro/go-netgear-switch-library/capabilities"
@@ -167,11 +171,16 @@ func nobodyConnects(t *testing.T) int {
 	}
 	connected := make(chan bool)
 	go func() {
-		conn, err := listener.Accept()
-		if err == nil {
+		once := false
+		for {
+			conn, err := listener.Accept()
+			if err != nil {
+				connected <- once
+				return
+			}
+			once = true
 			_ = conn.Close()
 		}
-		connected <- err == nil
 	}()
 	t.Cleanup(func() {
 		_ = listener.Close()
@@ -227,4 +236,112 @@ func ExampleSwitch_DryRun() {
 	// Output:
 	// <nil>
 	// VLAN id must be 1-4094, got 5000: snmp error
+}
+
+// Inside a dry run no method of a Switch reaches the network or a secret, whatever it is for.
+// The methods are found by reflection, so a new one is tried too. If it takes a context it has
+// to come to the point where it needs the switch, on some model, or the test shows nothing.
+func TestNoMethodConnectsInADryRun(t *testing.T) {
+	certPEM, keyPEM := newKeyPair(t)
+	position, directory := 1, filepath.Join(t.TempDir(), "recording")
+	// Arguments by type, and for a method whose words have to mean something by name.
+	byType := map[reflect.Type]any{}
+	for _, v := range []any{
+		2, true, "x", netgearswitch.Write{Force: true}, netgearswitch.AutoPortSpeed(), netgearswitch.VlanTagged, netgearswitch.Service("ssh"), netgearswitch.SSHKeyType("rsa"),
+		netgearswitch.PoEConfig{Priority: model.Ptr(netgearswitch.PoEPriorityHigh)}, netgearswitch.NewSNMPCommunityName("example"), netgearswitch.SNMPCommunityRef{Position: &position},
+		netgearswitch.SNMPCommunitySettings{Access: netgearswitch.SNMPReadOnly, AllowFrom: "192.0.2.7"},
+		netgearswitch.SCPCertificate{Source: "user@host", Password: "x", RemoteDir: "/x"}, netgearswitch.RecordOptions{}, model.BackendSNMP,
+	} {
+		byType[reflect.TypeOf(v)] = v
+	}
+	byName := map[string][]any{
+		"SetMgmtIP":             {"192.0.2.9", "255.255.255.0", "192.0.2.1", netgearswitch.Write{Force: true}},
+		"AddSyslogCollector":    {"192.0.2.9", 514, 6, netgearswitch.Write{}},
+		"RemoveSyslogCollector": {"192.0.2.9", netgearswitch.Write{}},
+		"UploadCertificate":     {certPEM, keyPEM, true},
+		"Record":                {directory, netgearswitch.RecordOptions{}},
+		"DryRun":                {func(ctx context.Context, sw *netgearswitch.Switch) error { _, err := sw.GetSSHHostKey(ctx); return err }},
+	}
+	methods, isContext := reflect.TypeFor[*netgearswitch.Switch](), reflect.TypeFor[context.Context]()
+	stopped := map[string]bool{}
+	for _, m := range model.Models() {
+		for _, backend := range append(slices.Clone(m.Backends), "") {
+			port := nobodyConnects(t)
+			packets, err := net.ListenPacket("udp", fmt.Sprintf("127.0.0.1:%d", port)) // SNMP
+			for range 20 {
+				if err == nil {
+					break
+				}
+				port = nobodyConnects(t) // another program has that port for UDP
+				packets, err = net.ListenPacket("udp", fmt.Sprintf("127.0.0.1:%d", port))
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			secret := func() (*string, error) {
+				t.Error("a dry run asked for a secret")
+				return nil, errCounted
+			}
+			options := []netgearswitch.SwitchOption{
+				netgearswitch.WithHTTPSPort(port), netgearswitch.WithSSHPort(port), netgearswitch.WithTelnetPort(port), netgearswitch.WithSNMPCommunity("public"),
+				netgearswitch.WithSNMPWriteCommunityResolver(secret), netgearswitch.WithNSDPPasswordResolver(secret),
+				netgearswitch.WithHTTPPasswordResolver(secret), netgearswitch.WithCLIPasswordResolver(secret),
+			}
+			if backend != "" {
+				options = append(options, netgearswitch.WithBackend(backend))
+			}
+			sw, err := netgearswitch.New(m, fmt.Sprintf("127.0.0.1:%d", port), options...)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for i := range methods.NumMethod() {
+				method := methods.Method(i)
+				takesContext := method.Type.NumIn() > 1 && method.Type.In(1) == isContext
+				var failed error
+				refusal := sw.DryRun(t.Context(), func(ctx context.Context, sw *netgearswitch.Switch) error {
+					in := []reflect.Value{reflect.ValueOf(sw)}
+					if takesContext {
+						in = append(in, reflect.ValueOf(ctx))
+					}
+					last := method.Type.NumIn()
+					if method.Type.IsVariadic() {
+						last--
+					}
+					for j, first := len(in), len(in); j < last; j++ {
+						value, ok := byType[method.Type.In(j)]
+						if named := byName[method.Name]; named != nil {
+							value, ok = named[j-first], true
+						}
+						if !ok {
+							t.Fatalf("%s: say what to give it for a %v", method.Name, method.Type.In(j))
+						}
+						in = append(in, reflect.ValueOf(value))
+					}
+					for _, out := range method.Func.Call(in) {
+						if err, ok := out.Interface().(error); ok {
+							failed = err
+						}
+					}
+					return failed
+				})
+				if failed != nil && refusal == nil {
+					stopped[method.Name] = true
+				}
+			}
+			_ = packets.SetReadDeadline(time.Now().Add(time.Millisecond))
+			if n, _, err := packets.ReadFrom(make([]byte, 1500)); err == nil {
+				t.Errorf("%s over %q: a dry run sent %d bytes", m.Key, backend, n)
+			}
+			_ = packets.Close()
+		}
+	}
+	for i := range methods.NumMethod() {
+		method := methods.Method(i)
+		if method.Type.NumIn() > 1 && method.Type.In(1) == isContext && method.Name != "DryRun" && !stopped[method.Name] {
+			t.Errorf("%s never came to the point where it needs the switch: give it better arguments", method.Name)
+		}
+	}
+	if _, err := os.Lstat(directory); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("a dry run made the directory of a recording: %v", err)
+	}
 }

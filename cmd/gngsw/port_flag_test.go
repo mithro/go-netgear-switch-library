@@ -58,6 +58,7 @@ func TestPortsOfSSHAndTelnet(t *testing.T) {
 	// Nobody is asked for a secret that is then of no use.
 	for _, line := range []string{
 		"--backend ssh upload-certificate-scp --force --scp-source a@b --scp-password-file -",
+		"upload-certificate-scp --force --scp-source a@b --scp-password-file -", // SSH, though the default is another
 		"--backend telnet snmp-community add --access read-only --allow-from any --name-file -",
 	} {
 		for _, last := range []string{" --yes", " --dry-run"} {

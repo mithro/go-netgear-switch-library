@@ -315,6 +315,9 @@ func (s *Switch) recordingLines(backend model.Backend, plan recording.Plan) ([]s
 // Close any other use of the switch first. Injected clients such as [WithSNMPClient]
 // are refused, since nothing would guard them.
 func (s *Switch) Record(ctx context.Context, directory string, options RecordOptions) (string, error) {
+	if s.trial != nil {
+		return "", s.trial.stop()
+	}
 	if s.snmpClient != nil || s.nsdpClient != nil || s.httpClient != nil || s.cliClient != nil {
 		return "", fmt.Errorf("a recording makes its own connections, so no client can be given to it: %w", model.ErrConfig)
 	}

@@ -86,9 +86,7 @@ func newRootCmd(cc *cmdContext) *cobra.Command {
 	root.SetFlagErrorFunc(flagError)
 	root.PersistentPreRun = func(cmd *cobra.Command, _ []string) {
 		cc.command = cmd.CommandPath()
-		if dry := cmd.Flags().Lookup("dry-run"); dry != nil && cc.command != "gngsw record" {
-			cc.dryRun = dry.Value.String() == "true"
-		}
+		cc.dryRun = isDryRun(cmd)
 	}
 
 	pf := root.PersistentFlags()
@@ -150,4 +148,11 @@ func newRootCmd(cc *cmdContext) *cobra.Command {
 	root.AddCommand(newRecordCmd(cc))
 
 	return root
+}
+
+// isDryRun tells whether cmd changes a switch and has --dry-run. That of "record" is another
+// thing: it shows a plan.
+func isDryRun(cmd *cobra.Command) bool {
+	dry := cmd.Flags().Lookup("dry-run")
+	return dry != nil && dry.Value.String() == "true" && cmd.CommandPath() != "gngsw record"
 }

@@ -289,7 +289,8 @@ func Run(argv []string, app *App) int {
 		if cmd == root && strings.HasPrefix(err.Error(), "unknown command ") {
 			err = unknownCommand(root, argv, err)
 		}
-		say(app.Stderr, "error: ", cc.usageText(err.Error()))
+		cc.dryRun = isDryRun(cmd) // wrong arguments end the command before anything sets it
+		cc.sayError(cc.usageText(err.Error()))
 		return safety.ExitUsage
 	}
 	return cc.code

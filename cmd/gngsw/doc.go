@@ -326,7 +326,8 @@
 //
 // # Exit codes
 //
-//	0  success, or a dry run
+//	0  success, or a dry run that refuses nothing; one that does gives the
+//	   code of the change itself: 1, 2 or 4
 //	1  error, or the answer to the question was no
 //	2  wrong usage
 //	3  the switch did not read back as requested; for save-config also that

@@ -248,3 +248,77 @@ func TestDryRunNeedsNoSecret(t *testing.T) {
 		}
 	}
 }
+
+// What the model or backend cannot do is refused before a file or secret is read, for a dry
+// run as for the change itself.
+func TestRefusedBeforeAFileIsRead(t *testing.T) {
+	none := filepath.Join(t.TempDir(), "none")
+	password := filepath.Join(t.TempDir(), "pw")
+	if err := os.WriteFile(password, []byte("secret\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	kinds := map[error]int{model.ErrUnsupportedCapability: 0, model.ErrKnownUnimplemented: 0}
+	for _, m := range model.Models() {
+		for _, backend := range m.Backends {
+			for _, c := range []struct {
+				op   string
+				over model.Backend
+				line string
+			}{
+				{"add_snmp_community", backend, "snmp-community add --access read-only --allow-from any --name-file " + none},
+				{"change_snmp_community", backend, "snmp-community change --access read-only --name-file " + none},
+				{"remove_snmp_community", backend, "snmp-community remove --name-file " + none},
+				{"upload_certificate", model.BackendHTTP, "upload-certificate --force --cert " + none + " --key " + none},
+				{"upload_certificate_scp", model.BackendSSH, "upload-certificate-scp --force --scp-source a@b --scp-password-file " + none},
+			} {
+				can, err := capabilities.ForKey(m.Key, c.over, c.op)
+				if err != nil {
+					t.Fatal(err)
+				}
+				for _, last := range []string{"--dry-run", "--yes"} {
+					argv := append([]string{"--host", "127.0.0.1", "--model", m.Key, "--backend", string(backend), "--community", "public", "--http-password-file", password},
+						strings.Fields(c.line+" "+last)...)
+					code, out, errOut := runCLI(argv, "", closedPorts(t))
+					read := strings.Contains(errOut, "no such file")
+					if code != safety.ExitError || out != "" || read != can.Supported() {
+						t.Errorf("%s %s over %s on %s: exit %d, %q, %q", c.op, last, backend, m.Key, code, out, errOut)
+					}
+					for kind := range kinds {
+						if !read && strings.Contains(errOut, kind.Error()) {
+							kinds[kind]++
+						}
+					}
+				}
+			}
+		}
+	}
+	for kind, n := range kinds {
+		if n == 0 {
+			t.Errorf("nothing was refused as %v", kind)
+		}
+	}
+}
+
+// Every error of a dry run says that it is one, also that of a wrong number of arguments.
+// "record --dry-run" is no such dry run: it shows a plan.
+func TestWhichErrorsAreThoseOfADryRun(t *testing.T) {
+	const prefix = "error: DRY-RUN: this would be refused: "
+	for line, dry := range map[string]bool{
+		"port 2 --dry-run":                     true,
+		"port 2":                               false,
+		"port 2 --dry-run=false":               false,
+		"set-poe-config 2 --limit-mw x":        false,
+		"upload-certificate --dry-run --force": true, // --cert is missing
+		"upload-certificate --force":           false,
+		"--host 192.0.2.1 record x --dry-run":  false, // --model is missing
+		"record x --dry-run --json":            false,
+		"record --dry-run":                     false,
+		"--host 192.0.2.1 port 2 up --dry-run": true,
+		"--host 192.0.2.1 port 2 up --yes":     false,
+	} {
+		code, out, errOut := runCLI(strings.Fields(line), "", nil)
+		if code == safety.ExitOK || out != "" || !strings.HasPrefix(errOut, "error: ") || strings.HasPrefix(errOut, prefix) != dry || strings.Contains(errOut, "DRY-RUN") != dry {
+			t.Errorf("%s: exit %d, %q, %q", line, code, out, errOut)
+		}
+	}
+}

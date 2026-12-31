@@ -28,7 +28,8 @@ import (
 // on the switch is not checked: a port that a web page has to list, a VLAN that has to
 // exist, a trunk or LAG member that needs Force, a password that is missing or wrong. Nor
 // is anything checked over a backend from [RegisterWriteBackend], whose code could
-// connect by itself.
+// connect by itself, or that a client from [WithNSDPClient] can write, which the change
+// itself refuses if it can only read.
 func (s *Switch) DryRun(ctx context.Context, write func(context.Context, *Switch) error) error {
 	if err := ctx.Err(); err != nil {
 		return err

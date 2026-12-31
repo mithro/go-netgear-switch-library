@@ -704,7 +704,7 @@ Exit codes:
   0  the save is confirmed: the switch's save status changed around the
      request and ended complete, or it said "Configuration Saved" and nothing
      that puts it in doubt, or nothing at all, and its log has a new line about a stored configuration
-     (also for --dry-run)
+     (also for a --dry-run that refuses nothing)
   1  error: the switch or backend cannot do this, the request failed, the
      status could not be read, or you answered no
   2  wrong usage
