@@ -38,13 +38,13 @@ func checkText(what, text string) error {
 	for _, c := range text {
 		switch {
 		case c == '?':
-			return errCliCommand("%s %q contains %q, which the switch acts on at once; nothing was sent", what, shown, c)
+			return errCliArgument("%s %q contains %q, which the switch acts on at once; nothing was sent", what, shown, c)
 		case c < ' ' || c > '~':
-			return errCliCommand("%s %q contains %q; only printable ASCII can be sent to the command line safely; nothing was sent", what, shown, c)
+			return errCliArgument("%s %q contains %q; only printable ASCII can be sent to the command line safely; nothing was sent", what, shown, c)
 		}
 	}
 	if promptInTextRE.MatchString(text) {
-		return errCliCommand("%s %q contains text that looks like the switch's prompt; nothing was sent", what, shown)
+		return errCliArgument("%s %q contains text that looks like the switch's prompt; nothing was sent", what, shown)
 	}
 	return nil
 }
@@ -53,10 +53,10 @@ func checkText(what, text string) error {
 // would start another argument, and a quote would open or close a string.
 func checkWord(what, text string) error {
 	if text == "" {
-		return errCliCommand("%s must not be empty; nothing was sent", what)
+		return errCliArgument("%s must not be empty; nothing was sent", what)
 	}
 	if strings.ContainsAny(text, " '\"") {
-		return errCliCommand("%s %q must not contain a space or a quote; nothing was sent", what, HideSCPPassword(text))
+		return errCliArgument("%s %q must not contain a space or a quote; nothing was sent", what, HideSCPPassword(text))
 	}
 	return checkText(what, text)
 }

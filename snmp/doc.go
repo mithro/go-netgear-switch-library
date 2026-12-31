@@ -96,8 +96,8 @@
 // needs force, and uses OIDs that have not been confirmed on a real switch.
 //
 // A VLAN ID outside 1 to 4094, or a port outside 1 to the model's PortCount, gives
-// an error wrapping [model.ErrSNMP], and nothing is sent. PortCount can be higher
-// than the number of ports: it is 28 on the 24-port M4300-24X.
+// an error wrapping [model.ErrSNMP] and [model.ErrConfig], and nothing is sent.
+// PortCount can be higher than the number of ports: it is 28 on the 24-port M4300-24X.
 //
 // [Writer.CyclePoE] and [Writer.ClearPoEFault] turn PoE off and on in separate
 // requests. If they fail or are cancelled in between, they put PoE back as it was

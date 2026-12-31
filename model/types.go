@@ -41,6 +41,15 @@ const (
 	VlanExcluded VlanMode = "excluded"
 )
 
+// Check returns an error wrapping [ErrConfig] unless m is one of the three modes.
+func (m VlanMode) Check() error {
+	switch m {
+	case VlanUntagged, VlanTagged, VlanExcluded:
+		return nil
+	}
+	return fmt.Errorf("unknown VLAN mode %q: it must be %s, %s or %s; nothing was sent: %w", string(m), VlanUntagged, VlanTagged, VlanExcluded, ErrConfig)
+}
+
 // IPMode is how the switch gets its management address.
 type IPMode string
 
@@ -91,6 +100,20 @@ func ForcedPortSpeed(speedMbps int, fullDuplex bool) PortSpeed {
 		SpeedMbps:     Ptr(speedMbps),
 		FullDuplex:    Ptr(fullDuplex),
 	}
+}
+
+// Check returns an error wrapping [ErrConfig] unless p is auto, or has a rate of 1 or more
+// and a duplex. Whether a switch supports the rate is not checked.
+func (p PortSpeed) Check() error {
+	switch {
+	case p.Autonegotiate:
+		return nil
+	case p.SpeedMbps == nil || p.FullDuplex == nil:
+		return fmt.Errorf("a fixed speed needs a rate and a duplex: %w", ErrConfig)
+	case *p.SpeedMbps < 1:
+		return fmt.Errorf("a fixed speed must be positive, not %d Mbit/s: %w", *p.SpeedMbps, ErrConfig)
+	}
+	return nil
 }
 
 // String returns "auto", or for example "100M full-duplex".
@@ -588,7 +611,7 @@ var SyslogSeverityLabels = map[int]string{
 func SyslogSeverityLabel(level int) (string, error) {
 	word, ok := SyslogSeverityLabels[level]
 	if !ok {
-		return "", fmt.Errorf("syslog severity %d is outside the standard range 0-7", level)
+		return "", ArgumentError(fmt.Errorf("syslog severity %d is outside the standard range 0-7", level))
 	}
 	return word, nil
 }
@@ -598,7 +621,7 @@ func SyslogSeverityLabel(level int) (string, error) {
 func SyslogSeverityWord(level int) (string, error) {
 	word, ok := SyslogSeverityWords[level]
 	if !ok {
-		return "", fmt.Errorf("syslog severity %d is outside the standard range 0-7", level)
+		return "", ArgumentError(fmt.Errorf("syslog severity %d is outside the standard range 0-7", level))
 	}
 	return word, nil
 }

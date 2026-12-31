@@ -928,6 +928,14 @@ page (#42).
 2. **The command-line writer also refuses** a port outside 1 to the registry's port
    count, a syslog port outside 1-65535 and a forced speed below 1
    (`fastpath/writer.go`).
+3. **An argument that is refused before anything is sent matches `ErrConfig`** on every
+   backend, besides the kind it had (`model.ArgumentError`): ports, VLAN ids, names,
+   descriptions, speeds, syslog ports and severities. The texts are the same as before.
+   Python raises `SnmpError`, `NsdpError`, `HttpError`, `CliCommandError` or `ValueError`,
+   and `ConfigError` only for some. A refusal that depends on what the switch holds, such
+   as a VLAN that does not exist, is no `ErrConfig` in Go either.
+4. **A VLAN mode other than tagged, untagged and excluded is refused** (`VlanMode.Check`).
+   In Python `VlanMode` is an enum, so there is no such value. In Go it is a string.
 
 ## Trunk ports and general mode (December 2026)
 

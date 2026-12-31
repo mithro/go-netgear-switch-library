@@ -38,7 +38,9 @@ var (
 	// ErrCredential means a community or password is missing, or could not be
 	// resolved from its environment variable or command.
 	ErrCredential = errors.New("credential error")
-	// ErrConfig means an invalid argument or an invalid inventory file.
+	// ErrConfig means an invalid argument or an invalid inventory file. An argument that a
+	// protocol package refuses can also match the error of that protocol, such as
+	// [ErrSNMP]; nothing was changed on the switch then either.
 	ErrConfig = errors.New("config error")
 	// ErrUnknownModel means a model key that is not in the registry.
 	ErrUnknownModel = errors.New("unknown switch model")
@@ -119,3 +121,15 @@ func shown(state any) any {
 	}
 	return state
 }
+
+// argumentError is an error that also matches ErrConfig, without words of its own.
+type argumentError struct{ err error }
+
+func (e argumentError) Error() string        { return e.err.Error() }
+func (e argumentError) Unwrap() error        { return e.err }
+func (e argumentError) Is(target error) bool { return target == ErrConfig }
+
+// ArgumentError returns err so that it matches [ErrConfig] as well as what it matched
+// before. The text stays the same. The packages of this library use it for an argument
+// that they refuse before they change anything.
+func ArgumentError(err error) error { return argumentError{err} }

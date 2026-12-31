@@ -178,6 +178,12 @@ func errCliCommand(format string, a ...any) error {
 	return fmt.Errorf("%w: %s", ErrCliCommandRejected, fmt.Sprintf(format, a...))
 }
 
+// errCliArgument is the same for an argument that is refused before anything is sent. It
+// matches [model.ErrConfig] too.
+func errCliArgument(format string, a ...any) error {
+	return model.ArgumentError(errCliCommand(format, a...))
+}
+
 // errAnswer is the error of a command that was answered with text, which is not what
 // it prints: a refusal, or else [ErrCliWrongAnswer].
 func errAnswer(text, format string, a ...any) error {
@@ -201,7 +207,7 @@ func errNotReadBack(what string, err error) error {
 // above the model's PortCount, an upper bound, whatever force says.
 func (w *Writer) guard(port int, force bool) error {
 	if port < 1 || port > w.model.PortCount {
-		return errCliCommand("port %d is outside 1-%d, the port range of model %q", port, w.model.PortCount, w.model.Key)
+		return errCliArgument("port %d is outside 1-%d, the port range of model %q", port, w.model.PortCount, w.model.Key)
 	}
 	if w.protectedPorts[port] && !force {
 		return fmt.Errorf("port %d is protected; pass force=true to override: %w", port, model.ErrProtectedPort)
@@ -487,6 +493,9 @@ func (w *Writer) DeleteVLAN(ctx context.Context, vlan int, force bool) error {
 // link aggregation group. Those are changed without force. Like an access port, a
 // trunk without tagged VLANs can leave its VLAN for VLAN 1, so read its VLANs back.
 func (w *Writer) SetVLANMembership(ctx context.Context, vlan, port int, mode model.VlanMode, force bool) error {
+	if err := mode.Check(); err != nil {
+		return err
+	}
 	if err := model.CheckVLANID(vlan, ErrCliCommandRejected); err != nil {
 		return err
 	}
@@ -643,7 +652,7 @@ func strPtrEqual(a, b *string) bool {
 // text without asking the switch, or nil.
 func CheckPortDescription(text string) error {
 	if strings.Contains(text, "'") {
-		return errCliCommand("description %q contains a single quote, which would end the text early; nothing was sent", text)
+		return errCliArgument("description %q contains a single quote, which would end the text early; nothing was sent", text)
 	}
 	return checkText("description", text)
 }
@@ -754,13 +763,13 @@ func (w *Writer) SetPortSpeed(ctx context.Context, port int, speed model.PortSpe
 		return err
 	}
 	if !speed.Autonegotiate && (speed.SpeedMbps == nil || speed.FullDuplex == nil) {
-		return errCliCommand("a forced speed needs both a rate and a duplex; use model.ForcedPortSpeed or model.AutoPortSpeed")
+		return errCliArgument("a forced speed needs both a rate and a duplex; use model.ForcedPortSpeed or model.AutoPortSpeed")
 	}
 	if !speed.Autonegotiate && *speed.SpeedMbps < 1 {
-		return errCliCommand("a forced speed must be positive, got %d Mbit/s", *speed.SpeedMbps)
+		return errCliArgument("a forced speed must be positive, got %d Mbit/s", *speed.SpeedMbps)
 	}
 	if !speed.Autonegotiate && *speed.SpeedMbps == 1000 {
-		return errCliCommand(
+		return errCliArgument(
 			"1000 Mbit/s cannot be FORCED on this firmware -- 1000BASE-T " +
 				"requires auto-negotiation, so the CLI offers 1000 only as an " +
 				"advertised rate. Use model.AutoPortSpeed() instead.",
@@ -1127,7 +1136,7 @@ func (w *Writer) SetHostname(ctx context.Context, name string, _ bool) error {
 		// CLEARING a host name is a different operation -- FASTPATH spells
 		// it "no hostname" -- and that has not been driven against real
 		// hardware here, so it is not offered rather than guessed at.
-		return errors.New("hostname must not be empty; clearing a switch's host name is `no hostname` on FASTPATH, which this library does not implement because it has not been verified on a device")
+		return model.ArgumentError(errors.New("hostname must not be empty; clearing a switch's host name is `no hostname` on FASTPATH, which this library does not implement because it has not been verified on a device"))
 	}
 	if err := checkWord("hostname", name); err != nil {
 		return err
@@ -1191,15 +1200,19 @@ func (w *Writer) SetSyslogEnabled(ctx context.Context, enabled bool, _ bool) err
 // [model.DefaultSyslogSeverity] are the usual values.
 //
 // If a collector for host already exists, the error wraps
-// [ErrCliCommandRejected] and nothing is changed. A severity outside 0 to 7 is
-// also an error. This does not turn remote logging on; see
+// [ErrCliCommandRejected] and nothing is changed. A port or severity out of
+// range wraps [model.ErrConfig], and nothing is sent. This does not turn remote logging on; see
 // [Writer.SetSyslogEnabled]. The final bool, force, is ignored.
 func (w *Writer) AddSyslogCollector(ctx context.Context, host string, port, severity int, _ bool) error {
 	if err := checkWord("syslog collector", host); err != nil {
 		return err
 	}
 	if port < 1 || port > 65535 {
-		return errCliCommand("syslog port must be 1-65535, got %d", port)
+		return errCliArgument("syslog port must be 1-65535, got %d", port)
+	}
+	cmd, err := w.spec.LoggingHostAdd(host, port, severity)
+	if err != nil {
+		return err
 	}
 	before, err := w.reader.GetSyslog(ctx)
 	if err != nil {
@@ -1209,10 +1222,6 @@ func (w *Writer) AddSyslogCollector(ctx context.Context, host string, port, seve
 		if srv.Host == host {
 			return errCliCommand("a syslog collector for %q already exists", host)
 		}
-	}
-	cmd, err := w.spec.LoggingHostAdd(host, port, severity)
-	if err != nil {
-		return err
 	}
 	if err := inMode(ctx, w.session, []string{w.spec.ConfigureCmd}, []string{cmd}, w.spec.ExitCmd); err != nil {
 		return err

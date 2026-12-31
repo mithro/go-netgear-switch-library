@@ -127,6 +127,9 @@ func (w *Writer) physical(ctx context.Context) (map[int]bool, error) {
 // afterwards covers every physical port of that VLAN. On gsm7228ps the bitmaps
 // go in two requests; elsewhere one request sets both or neither.
 func (w *Writer) SetVlanMembership(ctx context.Context, vlanID, port int, mode model.VlanMode, force bool) error {
+	if err := mode.Check(); err != nil {
+		return err
+	}
 	if err := model.CheckVLANID(vlanID, model.ErrSNMP); err != nil {
 		return err
 	}

@@ -76,9 +76,9 @@ func sharedWrites() []capabilities.Operation {
 	})
 }
 
-// plainErrors are the errors that wrap none of the library's own kinds, by some
-// of their text. Python raises ValueError for the same arguments. goError calls
-// any other such error "unclassified", which agrees with nothing.
+// plainErrors are errors that match ErrConfig at most, by some of their text.
+// Python raises ValueError for the same arguments. goError calls any other error
+// without a kind "unclassified", which agrees with nothing.
 var plainErrors = []string{
 	"hostname must not be empty",
 	"is outside the standard range 0-7",
