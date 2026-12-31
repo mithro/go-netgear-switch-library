@@ -145,15 +145,21 @@ func TestSNMPCommunityCommands(t *testing.T) {
 	// Giving access away is said before the question.
 	for args, says := range map[string]string{
 		"--access rw --allow-from any":          "it will be read-write and open to every address, so anybody",
-		"--access rw":                           "it will be read-write. If it is open to every address",
+		"--access rw":                           "it will be read-write. Anybody at the addresses that it allows, which can be every one",
 		"--allow-from any":                      "it will be open to every address. If it is read-write",
-		"--inactive":                            "it will be turned on as it is",
+		"--inactive":                            "it will be turned on as it is. If it is read-write, anybody at the addresses that it allows",
 		"--allow-from 128.0.0.0/1":              "if it is read-write (see snmp-access), anybody at 128.0.0.0/1 who",
 		"--access rw --allow-from 192.0.2.0/24": "it will be read-write from 192.0.2.0/24, so anybody there",
 	} {
 		code, _, errOut := run("n\n", append([]string{"snmp-community", "change", "1"}, strings.Fields(args)...)...)
 		if code != 1 || !strings.Contains(errOut, "nobody can use the community for a moment") || !strings.Contains(errOut, says) {
 			t.Errorf("change %s: exit %d, %s", args, code, errOut)
+		}
+	}
+	for access, says := range map[string]bool{"rw": true, "ro": false} {
+		code, _, errOut := run("test-new\nn\n", "snmp-community", "add", "--name-file", "-", "--access", access, "--allow-from", "128.0.0.0/1")
+		if code != 1 || strings.Contains(errOut, "it will be read-write from 128.0.0.0/1, so anybody there who") != says {
+			t.Errorf("add %s: exit %d, %s", access, code, errOut)
 		}
 	}
 	if _, _, errOut := run("n\n", "snmp-community", "change", "1", "--access", "ro"); strings.Contains(errOut, "anybody") {

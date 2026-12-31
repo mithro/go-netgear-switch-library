@@ -253,21 +253,24 @@ func settingsText(s model.SNMPCommunitySettings) string {
 // openSettingsWarning says before the question what the settings give away. In a change,
 // one that is missing is not known yet.
 func openSettingsWarning(s model.SNMPCommunitySettings, change bool) string {
-	const danger = "anybody who can reach the switch and knows or guesses its name can change the switch."
+	const (
+		danger = "anybody who can reach the switch and knows or guesses its name can change the switch."
+		knows  = "who knows or guesses its name can change the switch."
+	)
 	rw, open := s.Access == model.SNMPReadWrite, s.AllowFrom == model.AnySNMPAddress
 	switch {
 	case rw && open:
 		return "WARNING: it will be read-write and open to every address, so " + danger
 	case change && rw && s.AllowFrom == "":
-		return "WARNING: it will be read-write. If it is open to every address (see snmp-access), " + danger
+		return "WARNING: it will be read-write. Anybody at the addresses that it allows, which can be every one (see snmp-access), " + knows
 	case change && open && s.Access == "":
 		return "WARNING: it will be open to every address. If it is read-write (see snmp-access), " + danger
-	case change && rw:
-		return "WARNING: it will be read-write from " + s.AllowFrom + ", so anybody there who knows or guesses its name can change the switch."
+	case rw:
+		return "WARNING: it will be read-write from " + s.AllowFrom + ", so anybody there " + knows
 	case change && s.AllowFrom != "" && s.Access == "":
-		return "WARNING: if it is read-write (see snmp-access), anybody at " + s.AllowFrom + " who knows or guesses its name can change the switch."
+		return "WARNING: if it is read-write (see snmp-access), anybody at " + s.AllowFrom + " " + knows
 	case change && s.Empty():
-		return "WARNING: it will be turned on as it is. If it is read-write and open to every address (see snmp-access), " + danger
+		return "WARNING: it will be turned on as it is. If it is read-write, anybody at the addresses that it allows, which can be every one (see snmp-access), " + knows
 	}
 	return ""
 }

@@ -33,7 +33,8 @@ as part of its work.
 - Turning off the service that the call itself uses, or the last one that lets anybody in, and
   generating a host key on a stack.
 - An SNMP community that this program uses, and the last one that can write. The one that the
-  change itself goes out with is refused with `Force` too.
+  change itself goes out with is refused with `Force` too. So is every change if the switch
+  hides the names. Over MCP, giving more access with a community needs `force` as well.
 
 **`set_service`, `generate_ssh_host_key`, `delete_ssh_host_key` and the operations on SNMP
 access were never tried on a real switch.** They follow NETGEAR's manuals and MIB. Have a serial

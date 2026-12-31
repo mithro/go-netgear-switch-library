@@ -23,8 +23,8 @@ var (
 	// written. It also matches [ErrProtectedPort].
 	ErrLockOut error = lockOutError{}
 	// ErrMoreAccess means a write was refused because it would give more access with an
-	// SNMP community than before, and the caller asked for that to need force, see [SNMPCommunitySettings]. Nothing was written. It also matches
-	// [ErrProtectedPort].
+	// SNMP community than before, and the caller asked for that to need force, see
+	// [SNMPCommunitySettings]. Nothing was written. It also matches [ErrProtectedPort].
 	ErrMoreAccess error = moreAccessError{}
 	// ErrKnownUnimplemented means the switch has the feature but this library
 	// does not implement it over the backend that was asked. An example is

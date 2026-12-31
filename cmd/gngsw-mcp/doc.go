@@ -121,8 +121,8 @@
 // secret, and no tool adds a community, since the name would be in the call. Use
 // "gngsw snmp-access --show-names" and "gngsw snmp-community add" for these.
 // change_snmp_community and remove_snmp_community take the position. They need force
-// for what could end the access over SNMP, and to give more access than before. What they remove, this server cannot put back. Nobody has tried the
-// three on a real switch.
+// for what could end the access over SNMP, and to give more access than before. What they
+// remove, this server cannot put back. Nobody has tried the three on a real switch.
 //
 // generate_ssh_host_key and delete_ssh_host_key work over telnet and with SSH off. No
 // tool takes a private key: loading one into the switch, and logging in with one, are

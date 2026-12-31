@@ -395,6 +395,68 @@ func TestSNMPCommunityChangeWithTwoOfItsOwn(t *testing.T) {
 	}
 }
 
+// Force lifts every reason, so the error has them all.
+func TestSNMPCommunityRefusalGivesEveryReason(t *testing.T) {
+	ctx := context.Background()
+	narrow := testCommunity(2, "test-ro", "192.0.2.0", "255.255.255.0", 1, 1)
+	f := newAccessFake(t, "gsm7252ps", narrow)
+	reads := snmp.WithReadCommunity(func(n model.SNMPCommunityName) *bool { return model.Ptr(n.Reveal() == "test-ro") })
+	w, err := snmp.NewWriter(f.client, f.modelInfo, reads)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ref := model.SNMPCommunityRef{Position: model.Ptr(2)}
+	settings := model.SNMPCommunitySettings{Access: model.SNMPReadWrite, AllowFrom: "any", RefuseMore: true}
+	_, err = w.ChangeSNMPCommunity(ctx, ref, settings, false)
+	if !errors.Is(err, model.ErrMoreAccess) || !errors.Is(err, model.ErrLockOut) || f.client.sets != 0 {
+		t.Fatalf("%v", err)
+	}
+	for _, reason := range []string{"would make it read-write", "would open it to every address", "this program reads with it", "force=true"} {
+		if !strings.Contains(err.Error(), reason) {
+			t.Errorf("change: no %q in %v", reason, err)
+		}
+	}
+	if _, err := w.ChangeSNMPCommunity(ctx, ref, settings, true); err != nil {
+		t.Errorf("with force: %v", err)
+	}
+	// A removal, by a connection that reads with test-rw as well.
+	own, err := snmp.NewWriter(&spoiler{GoSNMPClient: f.dial("test-rw")}, f.modelInfo,
+		snmp.WithReadCommunity(func(n model.SNMPCommunityName) *bool { return model.Ptr(n.Reveal() == "test-rw") }))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.change(func(st *State) { st.SNMPCommunities[1] = narrow })
+	_, err = own.RemoveSNMPCommunity(ctx, model.SNMPCommunityRef{Position: model.Ptr(1)}, false)
+	for _, reason := range []string{"this connection itself uses it", "this program reads with it", "last one with write access"} {
+		if err == nil || !strings.Contains(err.Error(), reason) {
+			t.Errorf("remove: no %q in %v", reason, err)
+		}
+	}
+}
+
+// Whatever gives write access to some addresses says so in the result.
+func TestSNMPCommunityResultTellsOfWriteAccess(t *testing.T) {
+	ctx := context.Background()
+	const says = "that could not before"
+	off := testCommunity(2, "test-r2", "192.0.2.0", "255.255.255.0", 2, 3)
+	f := newAccessFake(t, "gsm7252ps", off)
+	ref := model.SNMPCommunityRef{Position: model.Ptr(2), Inactive: true}
+	got, err := f.writer.ChangeSNMPCommunity(ctx, ref, model.SNMPCommunitySettings{}, false)
+	if err != nil || !strings.Contains(strings.Join(got.Warnings, "\n"), says) {
+		t.Errorf("turned on: %v, %v", got, err)
+	}
+	f.change(func(st *State) { st.SNMPCommunities[1] = off })
+	if got, err = f.writer.ChangeSNMPCommunity(ctx, ref, model.SNMPCommunitySettings{Access: model.SNMPReadOnly}, false); err != nil || strings.Contains(strings.Join(got.Warnings, "\n"), says) {
+		t.Errorf("turned on as read-only: %v, %v", got, err)
+	}
+	for access, warns := range map[model.SNMPAccessMode]bool{model.SNMPReadWrite: true, model.SNMPReadOnly: false} {
+		got, err := f.writer.AddSNMPCommunity(ctx, model.NewSNMPCommunityName("test-new"+string(access[5])), model.SNMPCommunitySettings{Access: access, AllowFrom: "128.0.0.0/1"}, false)
+		if err != nil || strings.Contains(strings.Join(got.Warnings, "\n"), says) != warns {
+			t.Errorf("added %s: %v, %v", access, got, err)
+		}
+	}
+}
+
 func TestWiderSNMPCommunityWarns(t *testing.T) {
 	ctx := context.Background()
 	f := newAccessFake(t, "gsm7252ps", testCommunity(2, "test-r2", "192.0.2.0", "255.255.255.0", 2, 1))

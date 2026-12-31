@@ -119,6 +119,8 @@ What has not:
 - Changing the PoE configuration (`set_poe_config`) was never tried on a real switch
   by anyone we know of. Its requests follow saved pages, Netgear's MIB and another
   project's code.
+- The SNMP communities are read and changed as NETGEAR's MIB says. Nobody has done either
+  on a real switch.
 - The M7300-24XF and the XS748T are registered from data sheets.
 - The PoE pages of the GS305EP are known only from another project's captures of a
   real one, of unknown firmware. Nobody has used this library's PoE on a GS305EP.
