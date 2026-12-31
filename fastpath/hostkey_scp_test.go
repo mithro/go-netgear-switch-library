@@ -260,6 +260,9 @@ func TestUploadHostKeyWhereverTheConnectionBreaks(t *testing.T) {
 					if nothing := errors.Is(err, ErrNothingChanged); nothing != strings.Contains(err.Error(), ErrNothingChanged.Error()) || nothing && (!s.ssh || slices.Contains(s.sent(), keyCopy) && !errors.Is(copied, ErrNotSent)) {
 						t.Error(what)
 					}
+					if !final && strings.Contains(err.Error(), "could not be read afterwards") {
+						t.Error(what)
+					}
 					if !s.ssh && (!final && !unknown || !strings.Contains(err.Error(), turnSSHOn) || !strings.Contains(err.Error(), "a restart brings back the saved state")) {
 						t.Error(what)
 					}
