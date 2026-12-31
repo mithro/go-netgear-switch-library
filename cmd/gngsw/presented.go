@@ -22,8 +22,8 @@ func newHTTPSCertificateCmd(cc *cmdContext) *cobra.Command {
 Up to TLS 1.2 it can also mean that the switch stopped directly after it sent the
 certificate.
 
-On the M4300-16X, or with HTTPS asked for, it ends with the lines for the inventory that make gngsw expect
-this certificate, unless one is pinned already.`,
+On the M4300-16X, or with HTTPS asked for, it ends with the lines for the inventory that
+make gngsw expect this certificate, unless one is pinned already.`,
 		RunE: func(*cobra.Command, []string) error {
 			return runPresented(cc, netgearswitch.BackendHTTP, (*netgearswitch.Switch).GetHTTPSCertificate, func(sw *netgearswitch.Switch, c netgearswitch.PresentedCertificate) string {
 				text := fmtx.CertificateText(c)

@@ -79,6 +79,8 @@
 //   - m7300 and xs748t: GetSNMPAccess and the writes of communities
 //   - gs728tpp, m7300 and xs748t: SetPortSpeed and SetFlowControl
 //   - every model except m4300-24x: SetMgmtIP
+//   - every model except gsm7252ps, gsm7228ps and m4300-16x: SetPoEConfig; on these it
+//     has all settings but the power mode
 //
 // # Communities
 //

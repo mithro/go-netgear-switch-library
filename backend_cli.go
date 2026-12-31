@@ -766,14 +766,14 @@ func defaultCLITransportKind(m *model.SwitchModel) cliTransportKind {
 // copies. Nobody has tried what a switch does then. Turning HTTPS on takes up to 50
 // seconds for each of two attempts.
 //
-// Afterwards it looks at what the switch presents for up to 15 s, also if the
-// connection broke off on the way and from.CertPEM is given. An error wrapping
-// [ErrCertificateNotInUse] means that all of the above was done but the switch does
-// not present the new certificate, and one wrapping [ErrCouldNotRead] that nothing
-// more is known. If only saving the configuration failed, or whether it worked is not known,
-// the error is a [*fastpath.OnlySaveFailedError]. It says whether the new certificate is in
-// use, and that there is no need to upload it again. Give from.CertPEM, or the library cannot tell the new certificate
-// from any other.
+// Afterwards it looks at what the switch presents for up to 15 s, also if the connection
+// broke off on the way and from.CertPEM is given. An error wrapping
+// [ErrCertificateNotInUse] means that all of the above was done but the switch does not
+// present the new certificate, and one wrapping [ErrCouldNotRead] that nothing more is
+// known. If only saving the configuration failed, or whether it worked is not known, the
+// error is a [*fastpath.OnlySaveFailedError]. It says whether the new certificate is in
+// use, and that there is no need to upload it again. Give from.CertPEM, or the library
+// cannot tell the new certificate from any other.
 //
 // With [WithHTTPSCertificate] the new certificate must be in that list already. If it is
 // not, or from.CertPEM is empty, the error wraps [ErrConfig] and nothing is sent, with

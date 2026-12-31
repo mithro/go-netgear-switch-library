@@ -197,11 +197,11 @@ type PortStatus struct {
 	// FlowControlActive is whether the link uses flow control now, which it does if
 	// both ends agreed. Only the GS728TPP tells. It is nil on a port without link.
 	FlowControlActive *bool `json:"flow_control_active"`
-	// SpeedConfig is the configured speed and duplex, as opposed to what the
-	// link negotiated. The command line and the web pages report it. Over
-	// SNMP it is from Netgear's port table, which only the GSM7252PS, S3300 and M4300 may
-	// have, and nil if the switch does not show that. It is nil over NSDP, and for a disabled port on the web pages of the Plus switches,
-	// where that is one of the choices for the speed.
+	// SpeedConfig is the configured speed and duplex, as opposed to what the link
+	// negotiated. The command line and the web pages report it. Over SNMP it is from
+	// Netgear's port table, which only the GSM7252PS, S3300 and M4300 may have, and nil
+	// if the switch does not show that. It is nil over NSDP, and for a disabled port on
+	// the web pages of the Plus switches, where that is one of the choices for the speed.
 	SpeedConfig *PortSpeed `json:"speed_config"`
 	// OperStatus is the IF-MIB ifOperStatus value (RFC 2863): 1 up, 2 down, 3
 	// testing, 4 unknown, 5 dormant, 6 notPresent, 7 lowerLayerDown. Only SNMP

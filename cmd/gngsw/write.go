@@ -329,22 +329,24 @@ change. The words are those that "gngsw poe" shows; which of them a switch takes
 depends on the model, and an error lists them.
 
 Over SNMP, the default backend of the managed models, the priority can be changed, but
-not on the GS728TPP. The limit type, power limit and detection type can be too, one after
-the other, but only with --backend snmp: that follows the text of NETGEAR's MIB, and
-nobody has seen these columns on a switch. If the switch does not show them, nothing is
-sent. "gngsw poe" shows these three only with --backend http. The power mode cannot be changed over SNMP. Add --backend http for it, and for the
-GS728TPP and GS305EP. On the GS728TPP only the priority can be changed.
+not on the GS728TPP. The limit type, power limit and detection type can be too, one
+after the other, but only with --backend snmp: that follows the text of NETGEAR's MIB,
+and nobody has seen these columns on a switch. If the switch does not show them, nothing
+is sent. "gngsw poe" shows these three only with --backend http. The power mode cannot
+be changed over SNMP. Add --backend http for it, and for the GS728TPP and GS305EP. On
+the GS728TPP only the priority can be changed.
 
-The GSM7252PS and M4300-16X also take all but the priority medium with --backend ssh or
-telnet. There each setting is a command of its own. If one fails, the rest are not sent,
-nothing is sent again, and the error says how the port is now.
+The GSM7252PS and M4300-16X also take all but the priority medium with --backend ssh,
+telnet or console. There each setting is a command of its own. If one fails, the rest
+are not sent, nothing is sent again, and the error says how the port is now.
 
 --limit-mw needs the limit type user, which the port must have or be given. With
 --limit-type user alone the limit counts that the switch has stored.
 
 A new limit below what the port delivers now, or a change to the mode 802.3af on a port
-that delivers more than 15.4 W ("Disable" on the GSM7252PS), is refused without --force. This is not
-checked on the GS305EP, whose page with the settings does not show the power.
+that delivers more than 15.4 W ("Disable" on the GSM7252PS), is refused without --force.
+This is not checked on the GS305EP, whose page with the settings does not show the
+power.
 
 None of this was ever tried on a real switch. A device on the port can lose its
 power, for example if the limit is too low. Whether a switch interrupts the power
