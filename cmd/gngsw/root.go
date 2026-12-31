@@ -103,7 +103,9 @@ func newRootCmd(cc *cmdContext) *cobra.Command {
 	}
 	pf.Var(backendFlag{&cc.flags.backend}, "backend", "run the operation over EXACTLY this backend (snmp/nsdp/http/ssh/telnet/console) instead of the model's default; the operation fails if that backend cannot serve it -- it is never re-routed to another protocol")
 	pf.StringArrayVar(&cc.flags.sshHostKeys, "ssh-host-key-sha256", nil, "SHA-256 fingerprint of the SSH host key to expect at --host, as ssh-host-key shows it; can be given more than once; checked only by a command that uses SSH, see --backend, which then sends nothing if the key is another")
-	pf.StringArrayVar(&cc.flags.httpsCertificates, "https-certificate-sha256", nil, "SHA-256 fingerprint of the certificate to expect at --host, as https-certificate shows it, for the M4300-16X; can be given more than once; checked only by a command that uses the web UI, see --backend, which then sends nothing if the certificate is another, and by the certificate uploads")
+	pf.Var(optionalBool{&cc.flags.https}, "https", "use the web UI over HTTPS, or with --https=false over plain HTTP, instead of the model's default; the other one is never tried instead. HTTPS can be asked for on the GSM7252PS, S3300 and M4300-24X, and the M4300-16X always uses it; overrides the inventory's https.use")
+	pf.Lookup("https").NoOptDefVal = "true"
+	pf.StringArrayVar(&cc.flags.httpsCertificates, "https-certificate-sha256", nil, "SHA-256 fingerprint of the certificate to expect at --host, as https-certificate shows it, for the M4300-16X, or with --https; can be given more than once; checked only by a command that uses the web UI, see --backend, which then sends nothing if the certificate is another, and by the certificate uploads")
 	pf.BoolVar(&cc.flags.asJSON, "json", false, "emit machine-readable JSON output")
 	pf.BoolVarP(&cc.flags.verbose, "verbose", "v", false, "print diagnostics on error")
 

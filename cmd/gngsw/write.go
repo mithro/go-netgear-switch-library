@@ -913,8 +913,10 @@ save its running configuration, so unsaved changes become permanent.`,
 			return cc.fail(safety.ExitError, "%s", err)
 		}
 		description := fmt.Sprintf("upload SSL certificate (%s) + key (%s)", certPath, keyPath)
-		warning := "WARNING: uploading a certificate replaces the switch's running certificate and restarts its web server. " +
-			"The private key crosses the network unencrypted."
+		warning := "WARNING: uploading a certificate replaces the switch's running certificate and restarts its web server."
+		if !sw.WebOverHTTPS() {
+			warning += " The private key crosses the network unencrypted."
+		}
 		if err := cc.warnAboutCertificate(sw.CheckCertificateAndKey(certPEM, keyPEM)); err != nil {
 			return cc.libraryError(err)
 		}

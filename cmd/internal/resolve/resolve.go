@@ -57,6 +57,9 @@ type Params struct {
 	// switch given with Host, nil if there are none. For one from the inventory they
 	// must be in it.
 	SSHHostKeySHA256, HTTPSCertificateSHA256 []string
+	// HTTPS says whether the web UI is used over HTTPS, nil if that was not given. It wins
+	// over the NGSW_HTTPS env var and the inventory's https.use.
+	HTTPS *bool
 }
 
 // String hides the communities and the password from fmt, which does not call it for a value in an
@@ -147,6 +150,14 @@ func fromInventory(p Params, o options) (*netgearswitch.Switch, error) {
 		return nil, fmt.Errorf("switch %q not found in %s: %w", p.Switch, p.Config, model.ErrConfig)
 	}
 
+	https, err := httpsOverride(p.HTTPS, o.env)
+	if err != nil {
+		return nil, err
+	}
+	if https != nil {
+		cfg.HTTPS = https
+	}
+
 	// --nsdp-interface wins over the inventory's nsdp.interface; feed the
 	// (possibly overridden) value through FromConfig's own mapping rather
 	// than re-deriving it, mirroring _nsdp_interface.
@@ -232,6 +243,13 @@ func fromHostModel(p Params, o options) (*netgearswitch.Switch, error) {
 		swOpts = append(swOpts, netgearswitch.WithNSDPPasswordResolver(pwResolver), netgearswitch.WithHTTPPasswordResolver(pwResolver))
 	}
 
+	https, err := httpsOverride(p.HTTPS, o.env)
+	if err != nil {
+		return nil, err
+	}
+	if https != nil {
+		swOpts = append(swOpts, netgearswitch.WithHTTPS(*https))
+	}
 	if p.SSHHostKeySHA256 != nil {
 		swOpts = append(swOpts, netgearswitch.WithSSHHostKey(p.SSHHostKeySHA256...))
 	}
@@ -244,6 +262,26 @@ func fromHostModel(p Params, o options) (*netgearswitch.Switch, error) {
 	}
 
 	return netgearswitch.New(m, p.Host, swOpts...)
+}
+
+// httpsOverride is the flag, or else the environment variable NGSW_HTTPS, or nil. A value
+// that cannot be read is an error, as it may have been meant to protect the password.
+func httpsOverride(flag *bool, env func(string) (string, bool)) (*bool, error) {
+	if flag != nil {
+		return flag, nil
+	}
+	value, _ := env("NGSW_HTTPS")
+	on := false
+	switch strings.ToLower(strings.TrimSpace(value)) {
+	case "":
+		return nil, nil
+	case "1", "true", "yes", "on":
+		on = true
+	case "0", "false", "no", "off":
+	default:
+		return nil, fmt.Errorf("NGSW_HTTPS is %q; it must be true or false: %w", value, model.ErrConfig)
+	}
+	return &on, nil
 }
 
 // usesSNMP reports whether operations on m will go over SNMP: it has SNMP, and

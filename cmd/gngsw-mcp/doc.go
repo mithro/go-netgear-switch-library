@@ -51,9 +51,15 @@
 // http.password in the inventory. It serves the web UI, SSH, telnet and NSDP
 // writes.
 //
+// The web UI is used over plain HTTP except on the M4300-16X. On the GSM7252PS, S3300 and
+// M4300-24X the inventory's https.use = true asks for HTTPS, and the environment variable
+// NGSW_HTTPS (true or false) does so for every switch and wins; on a model that cannot do
+// what it says, each call is then an error. No tool argument changes it. Nobody has tried
+// HTTPS on these three.
+//
 // If the inventory pins an SSH host key or an HTTPS certificate, a tool that goes over SSH
-// or the web UI of the M4300-16X sends nothing to anything else. Over telnet, the web UI of
-// the other models, SNMP and NSDP nothing is checked, and this server does NOT say so,
+// or a web UI used over HTTPS sends nothing to anything else. Over telnet, a web UI over
+// plain HTTP, SNMP and NSDP nothing is checked, and this server does NOT say so,
 // where gngsw warns that the password goes out unprotected. Choose the backend with that
 // in mind.
 //

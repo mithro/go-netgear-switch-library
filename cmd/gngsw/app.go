@@ -89,6 +89,7 @@ type globalFlags struct {
 	asJSON, verbose                    bool
 	needsSNMP, noCredentials           bool // set by the command, not flags
 	sshHostKeys, httpsCertificates     []string
+	https                              *bool // nil if not given
 
 	communityFile, writeCommunityFile, httpPasswordFile string
 }
@@ -109,7 +110,7 @@ func (f *globalFlags) params() resolve.Params {
 		NSDPInterface:  f.nsdpInterface,
 		HTTPPassword:   f.httpPassword,
 
-		SSHHostKeySHA256: f.sshHostKeys, HTTPSCertificateSHA256: f.httpsCertificates,
+		SSHHostKeySHA256: f.sshHostKeys, HTTPSCertificateSHA256: f.httpsCertificates, HTTPS: f.https,
 	}
 }
 
