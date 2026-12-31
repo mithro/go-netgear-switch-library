@@ -105,6 +105,8 @@ func snmpPortSettingCaveat(m *model.SwitchModel, op Operation) string {
 	switch {
 	case op.Name == "set_flow_control" && m.Key == "gsm7252ps":
 		caveat += "; its three values may be only two on this model, and then turning flow control off is refused"
+	case op.Name == "set_flow_control" && m.Key == "gsm7228ps":
+		caveat += "; its MIB has two values, and if the firmware has the three of the managed switches, turning flow control off sets asymmetric and reads back as off"
 	case op.Name == "set_flow_control":
 	case strings.HasPrefix(m.Key, "m4300-"):
 		caveat += "; auto, and 100 on a copper port"

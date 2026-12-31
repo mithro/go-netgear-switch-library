@@ -24,6 +24,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/mithro/go-netgear-switch-library/internal/lldp"
 	"github.com/mithro/go-netgear-switch-library/model"
@@ -96,7 +97,8 @@ type PortSim struct {
 	// negotiated speed.
 	PhysicalMode string
 	// KeptType is the last number of the dot3MauType that a negotiating port shows over
-	// SNMP as the one for when auto-negotiation is off. 0 is 30, 1000BASE-T.
+	// SNMP as the one for when auto-negotiation is off. 0 is 30, 1000BASE-T, and
+	// [NoPortType] none.
 	KeptType int
 	// AutonegAdmin is the configured autonegotiation in the GoAhead web UI: "1"
 	// for negotiating, "2" for forced. "" shows as "1", which is what a
@@ -571,6 +573,11 @@ type State struct {
 	// show them, beside the ports with IfType 161 as LAGs without members; the command
 	// line and the web pages of the fake do not.
 	LAGs map[int][]int
+	// HideLAGMembers makes the agent show its LAGs but no member of any.
+	HideLAGMembers bool
+	// PortTableDelay is how long after its answer the agent carries out a change to
+	// NETGEAR's port table.
+	PortTableDelay time.Duration
 	// NoPortTable makes the agent have neither NETGEAR's port table nor its LAG tables.
 	NoPortTable bool
 	// SNMPv3Users are the rows of the standard user table. The fake has the table but
@@ -868,6 +875,8 @@ func (s *State) Snapshot() *State {
 		ShownCommunities:          slices.Clone(s.ShownCommunities),
 		LAGs:                      cloneLAGs(s.LAGs),
 		NoPortTable:               s.NoPortTable,
+		HideLAGMembers:            s.HideLAGMembers,
+		PortTableDelay:            s.PortTableDelay,
 		SNMPv3Users:               slices.Clone(s.SNMPv3Users),
 		EventLog:                  s.EventLog.clone(),
 		SaveConfig:                s.SaveConfig,
@@ -934,6 +943,7 @@ func (s *State) Restore(snap *State) {
 	s.HideCommunityNames = snap.HideCommunityNames
 	s.ShownCommunities = snap.ShownCommunities
 	s.LAGs, s.NoPortTable = snap.LAGs, snap.NoPortTable
+	s.HideLAGMembers, s.PortTableDelay = snap.HideLAGMembers, snap.PortTableDelay
 	s.SNMPv3Users = snap.SNMPv3Users
 	s.EventLog = snap.EventLog
 	s.SaveConfig = snap.SaveConfig

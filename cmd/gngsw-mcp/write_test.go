@@ -1187,7 +1187,7 @@ func TestPortSettingsNeedANamedBackend(t *testing.T) {
 	vsw.State.Ports[5].PhysicalMode, vsw.State.Ports[5].FlowControl = "Auto", false
 	session := newTestSession(t, BuildServer(writeEnabledEnv(nil)))
 	for tool, more := range map[string]map[string]any{"set_port_speed": {"rate": "100"}, "set_flow_control": {"enabled": true}} {
-		args := map[string]any{"host": fmt.Sprintf("%s:%d", vsw.Host, vsw.SnmpPort), "model": "gsm7228ps", "community": "public", "port": 5}
+		args := map[string]any{"host": fmt.Sprintf("%s:%d", vsw.Host, vsw.SnmpPort), "model": "gsm7228ps", "community": "public", "port": 5, "force": true}
 		maps.Copy(args, more)
 		if text := textOf(t, callTool(t, session, tool, args)); !strings.Contains(text, `"unsupported": true`) || !strings.Contains(text, "request a backend (http, snmp, telnet)") {
 			t.Errorf("%s: %s", tool, text)

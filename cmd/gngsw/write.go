@@ -458,8 +458,9 @@ reason nothing shows afterwards whether such a list is gone. On an M4300 "auto" 
 tried over the command line; its manual may want a list of speeds after it.
 
 A member of a LAG is refused without --force, over SNMP, the command line and the web UIs
-of the managed switches. Over SNMP so is any port if the switch does not show its LAGs. The GS728TPP's page and those of the smaller models do not show
-membership, so there it is not noticed.
+of the managed switches. Over SNMP so is any port if the switch shows no member of any LAG.
+The GS728TPP's page and those of the smaller models do not show membership, so there it is
+not noticed.
 
 On a GS305EP the request over the web also sends the priority 0, always, as in the projects
 it comes from. That may be the PoE priority, where 0 is low. So a port whose PoE priority
@@ -526,14 +527,16 @@ A port that is set to asymmetric, where it only obeys them, counts as on and is 
 
 On a GSM7252PS, S3300 or M4300 choose a --backend: ssh, telnet, http or snmp (the S3300 has
 no ssh). Without one it is refused, since a change over SNMP, the default there, follows
-Netgear's MIB and was never tried on a real switch.
+Netgear's MIB and was never tried on a real switch. On an S3300 "off" may set asymmetric
+over SNMP, if its firmware has the values of the other models, and then reads as off.
 
 The web UIs of the GSM7252PS and GS728TPP cannot change it, and that of the GS110EMX not
 on a port with a fixed speed.
 
 A member of a LAG is refused without --force, over SNMP, the command line and the web UIs
-of the managed switches. Over SNMP so is any port if the switch does not show its LAGs. The GS728TPP's page and those of the smaller models do not show
-membership, so there it is not noticed.
+of the managed switches. Over SNMP so is any port if the switch shows no member of any LAG.
+The GS728TPP's page and those of the smaller models do not show membership, so there it is
+not noticed.
 
 On a GS305EP the request over the web also sends the priority 0, always, as in the projects
 it comes from. That may be the PoE priority, where 0 is low. So a port whose PoE priority

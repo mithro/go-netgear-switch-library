@@ -20,7 +20,9 @@ type portClient struct {
 	sets     []string
 	before   func(n int) (send, answer bool)
 	pauses   int
-	loseRead int // the number of reads to lose once a SET went out, or -1 for all
+	loseFrom int           // the SET from which on loseRead counts
+	wait     time.Duration // how long a pause really takes
+	loseRead int           // the number of reads to lose once a SET went out, or -1 for all
 }
 
 func (c *portClient) SetOnce(ctx context.Context, vb snmp.SetVarbind) error {
@@ -40,7 +42,7 @@ func (c *portClient) SetOnce(ctx context.Context, vb snmp.SetVarbind) error {
 }
 
 func (c *portClient) Walk(ctx context.Context, oid string) ([]snmp.Row, error) {
-	if len(c.sets) > 0 && c.loseRead != 0 {
+	if len(c.sets) > max(0, c.loseFrom-1) && c.loseRead != 0 {
 		c.loseRead--
 		return nil, fmt.Errorf("no answer: %w", model.ErrSNMP)
 	}
@@ -49,6 +51,7 @@ func (c *portClient) Walk(ctx context.Context, oid string) ([]snmp.Row, error) {
 
 // pause is the time between two reads. After ten the time for the change is over.
 func (c *portClient) pause(ctx context.Context) error {
+	time.Sleep(c.wait)
 	if c.pauses++; c.pauses > 10 {
 		return context.DeadlineExceeded
 	}
@@ -125,7 +128,10 @@ const (
 func TestSNMPPortSettingsOnEveryModel(t *testing.T) {
 	for _, key := range accessModels {
 		t.Run(key, func(t *testing.T) {
-			f := newPortFake(t, key, func(st *State) { st.Ports[3].PhysicalMode, st.Ports[3].FlowControl = "", false })
+			f := newPortFake(t, key, func(st *State) {
+				st.Ports[3].PhysicalMode, st.Ports[3].FlowControl = "", false
+				st.LAGs = map[int][]int{700: {7}}
+			})
 			ctx := t.Context()
 			flowOff := "14.3=3"
 			if key == "gsm7228ps" {
@@ -191,6 +197,7 @@ func TestSNMPPortSettingsRefused(t *testing.T) {
 	}
 	protect := []snmp.WriterOption{snmp.WithProtectedPorts(3)}
 	inLAG := func(st *State) { st.LAGs = map[int][]int{418: {3, 4, 15}} }
+	noMembers := func(st *State) { st.HideLAGMembers = true }
 	noTable := func(st *State) { st.NoPortTable = true }
 	for name, tc := range map[string]struct {
 		key     string
@@ -200,18 +207,28 @@ func TestSNMPPortSettingsRefused(t *testing.T) {
 		is      error
 		says    string
 	}{
-		"1000":            {"gsm7252ps", nil, nil, forced(1000, 3, true), model.ErrUnsupportedCapability, "needs auto-negotiation"},
-		"2500":            {"m4300-16x", nil, nil, forced(2500, 3, true), model.ErrUnsupportedCapability, "no type for it on a copper port"},
-		"5000":            {"m4300-16x", nil, nil, forced(5000, 3, true), model.ErrUnsupportedCapability, "no type for it on a copper port"},
-		"10000":           {"gsm7252ps", nil, nil, forced(10000, 3, true), model.ErrUnsupportedCapability, "no type for it on a copper port"},
-		"40":              {"gsm7252ps", nil, nil, forced(40, 3, true), model.ErrUnsupportedCapability, "has no type for it"},
-		"no duplex":       {"gsm7252ps", nil, nil, func(w *snmp.Writer) error { return w.SetPortSpeed(context.Background(), 3, model.PortSpeed{}, true) }, model.ErrUnsupportedCapability, "a rate and a duplex"},
-		"fibre, fixed":    {"gsm7252ps", nil, nil, forced(100, 49, true), model.ErrUnsupportedCapability, "port 49 has auto-negotiation off, fixed at 10GBASE-X"},
-		"fibre, auto":     {"gsm7252ps", func(st *State) { st.Ports[49].PhysicalMode, st.Ports[49].KeptType = "Auto", mau10GBaseX }, nil, forced(100, 49, true), model.ErrUnsupportedCapability, "10GBASE-X kept"},
-		"protected":       {"gsm7252ps", nil, protect, forced(100, 3, false), model.ErrProtectedPort, "is protected"},
-		"protected, flow": {"gsm7252ps", nil, protect, flow(3, false), model.ErrProtectedPort, "is protected"},
-		"LAG":             {"gsm7252ps", inLAG, nil, forced(100, 3, false), model.ErrProtectedPort, "port 3 is a member of a LAG"},
-		"LAG, flow":       {"gsm7252ps", inLAG, nil, flow(4, false), model.ErrProtectedPort, "port 4 is a member of a LAG"},
+		"1000":                     {"gsm7252ps", nil, nil, forced(1000, 3, true), model.ErrUnsupportedCapability, "needs auto-negotiation"},
+		"2500":                     {"m4300-16x", nil, nil, forced(2500, 3, true), model.ErrUnsupportedCapability, "no type for it on a copper port"},
+		"5000":                     {"m4300-16x", nil, nil, forced(5000, 3, true), model.ErrUnsupportedCapability, "no type for it on a copper port"},
+		"10000":                    {"gsm7252ps", nil, nil, forced(10000, 3, true), model.ErrUnsupportedCapability, "no type for it on a copper port"},
+		"20G":                      {"m4300-24x", nil, nil, forced(20000, 3, true), model.ErrUnsupportedCapability, "no type for it on a copper port"},
+		"25G":                      {"m4300-24x", nil, nil, forced(25000, 3, true), model.ErrUnsupportedCapability, "no type for it on a copper port"},
+		"40G":                      {"m4300-24x", nil, nil, forced(40000, 3, true), model.ErrUnsupportedCapability, "no type for it on a copper port"},
+		"100G":                     {"m4300-24x", nil, nil, forced(100000, 3, true), model.ErrUnsupportedCapability, "no type for it on a copper port"},
+		"no members":               {"gsm7252ps", noMembers, nil, forced(100, 3, false), model.ErrProtectedPort, "shows LAGs but no member of any"},
+		"no members, flow":         {"gsm7252ps", noMembers, nil, flow(3, false), model.ErrProtectedPort, "shows LAGs but no member of any"},
+		"another interface":        {"gsm7252ps", func(st *State) { st.BridgePorts = map[int]int{3: 4, 4: 3} }, nil, forced(100, 3, true), model.ErrSNMP, "the interface 4 for it"},
+		"another, flow":            {"gsm7252ps", func(st *State) { st.BridgePorts = map[int]int{3: 4, 4: 3} }, nil, flow(3, true), model.ErrSNMP, "the interface 4 for it"},
+		"S3300 without 1000BASE-T": {"gsm7228ps", func(st *State) { st.Ports[3].PhysicalMode, st.Ports[3].KeptType = "Auto", NoPortType }, nil, forced(100, 3, true), model.ErrUnsupportedCapability, "a type that is not known (0.0) kept"},
+		"M4300-16X with 10GBASE-X": {"m4300-16x", func(st *State) { st.Ports[3].PhysicalMode, st.Ports[3].KeptType = "Auto", mau10GBaseX }, nil, forced(100, 3, true), model.ErrUnsupportedCapability, "10GBASE-X kept"},
+		"40":                       {"gsm7252ps", nil, nil, forced(40, 3, true), model.ErrUnsupportedCapability, "has no type for it"},
+		"no duplex":                {"gsm7252ps", nil, nil, func(w *snmp.Writer) error { return w.SetPortSpeed(context.Background(), 3, model.PortSpeed{}, true) }, model.ErrUnsupportedCapability, "a rate and a duplex"},
+		"fibre, fixed":             {"gsm7252ps", nil, nil, forced(100, 49, true), model.ErrUnsupportedCapability, "port 49 has auto-negotiation off, fixed at 10GBASE-X"},
+		"fibre, auto":              {"gsm7252ps", func(st *State) { st.Ports[49].PhysicalMode, st.Ports[49].KeptType = "Auto", mau10GBaseX }, nil, forced(100, 49, true), model.ErrUnsupportedCapability, "10GBASE-X kept"},
+		"protected":                {"gsm7252ps", nil, protect, forced(100, 3, false), model.ErrProtectedPort, "is protected"},
+		"protected, flow":          {"gsm7252ps", nil, protect, flow(3, false), model.ErrProtectedPort, "is protected"},
+		"LAG":                      {"gsm7252ps", inLAG, nil, forced(100, 3, false), model.ErrProtectedPort, "port 3 is a member of a LAG"},
+		"LAG, flow":                {"gsm7252ps", inLAG, nil, flow(4, false), model.ErrProtectedPort, "port 4 is a member of a LAG"},
 		"LAGs not shown": {"m4300-16x", func(st *State) {
 			for port, sim := range st.Ports {
 				if sim.IfType == 161 {
@@ -239,6 +256,18 @@ func TestSNMPPortSettingsRefused(t *testing.T) {
 	if err := forced(100, 3, true)(f.writer); err != nil || f.port(3).PhysicalMode != "100 Full" {
 		t.Errorf("with force: %v, %q", err, f.port(3).PhysicalMode)
 	}
+	// Without members to see, too, and only auto is left where no copper type shows.
+	f = newPortFake(t, "gsm7252ps", noMembers)
+	if err := forced(100, 3, true)(f.writer); err != nil {
+		t.Errorf("no members, with force: %v", err)
+	}
+	for key, kept := range map[string]int{"gsm7228ps": NoPortType, "m4300-16x": mau10GBaseX} {
+		f := newPortFake(t, key, func(st *State) { st.Ports[3].PhysicalMode, st.Ports[3].KeptType = "Auto", kept })
+		if err := f.writer.SetPortSpeed(t.Context(), 3, model.AutoPortSpeed(), true); err != nil || len(f.client.sets) != 1 {
+			t.Errorf("auto on %s: %v, sent %v", key, err, f.client.sets)
+		}
+	}
+	f = newPortFake(t, "gsm7252ps", inLAG, protect...)
 	// Port 5 is no member, though 15 is.
 	if err := forced(100, 5, false)(f.writer); err != nil {
 		t.Errorf("a port beside the LAG: %v", err)
@@ -278,10 +307,10 @@ func TestSNMPPortSpeedHalfDone(t *testing.T) {
 	}{
 		"the answer to the first is lost":    {lost(1, true), 0, 2, "100 Full", nil, false},
 		"the answer to the second is lost":   {lost(2, true), 0, 2, "100 Full", nil, false},
-		"the first is lost":                  {lost(1, false), 0, 1, "", []string{"does not show the change", "The port is as it was: " + asBefore, "no answer"}, false},
-		"the second is lost":                 {lost(2, false), 0, 2, "", []string{"does not show the change", stored, "It had " + asBefore, "no answer"}, false},
-		"the first does nothing":             {silent(1), 0, 1, "", []string{"accepted a request, but does not show", "The port is as it was"}, true},
-		"the second does nothing":            {silent(2), 0, 2, "", []string{"accepted a request, but does not show", stored}, true},
+		"the first is lost":                  {lost(1, false), 0, 1, "", []string{"did not show the change within 5s", "The port is as it was: " + asBefore, "no answer"}, false},
+		"the second is lost":                 {lost(2, false), 0, 2, "", []string{"did not show the change within 5s", stored, "It had " + asBefore, "no answer"}, false},
+		"the first does nothing":             {silent(1), 0, 1, "", []string{"a request was accepted, but the switch did not show the change within 5s", "The port is as it was"}, true},
+		"the second does nothing":            {silent(2), 0, 2, "", []string{"a request was accepted, but the switch did not show the change within 5s", stored}, true},
 		"the link takes time to come back":   {nil, 5, 2, "100 Full", nil, false},
 		"it never comes back":                {nil, -1, 1, "", []string{"the switch accepted a request", "NOT KNOWN", "The port had " + asBefore}, false},
 		"it never comes back, and no answer": {lost(1, true), -1, 1, "", []string{"may have been carried out", "NOT KNOWN", "the request itself"}, false},
@@ -396,5 +425,101 @@ func TestSNMPPortTableFollowsTheMode(t *testing.T) {
 		if speed, _ := f.read(t, 3); speed != want {
 			t.Errorf("%s reads as %q, want %q", mode, speed, want)
 		}
+	}
+}
+
+// An agent may carry a change out a moment after it answered, or when its answer was lost.
+func TestSNMPPortChangeThatTakesAMoment(t *testing.T) {
+	for _, answer := range []bool{true, false} {
+		f := newPortFake(t, "gsm7252ps", func(st *State) {
+			st.Ports[3].PhysicalMode, st.Ports[3].FlowControl, st.PortTableDelay = "", false, 100*time.Millisecond
+		})
+		f.client.wait = 60 * time.Millisecond
+		f.client.before = func(int) (bool, bool) { return true, answer }
+		if err := f.writer.SetPortSpeed(t.Context(), 3, model.ForcedPortSpeed(100, true), false); err != nil || !slices.Equal(f.client.sets, []string{setFull100, negOff}) {
+			t.Errorf("speed, answered %v: %v, sent %v", answer, err, f.client.sets)
+		}
+		f.client.pauses, f.client.sets = 0, nil
+		if err := f.writer.SetFlowControl(t.Context(), 3, true, false); err != nil || len(f.client.sets) != 1 {
+			t.Errorf("flow control, answered %v: %v, sent %v", answer, err, f.client.sets)
+		}
+	}
+}
+
+// A refusal is an answer, so nothing is waited for.
+func TestSNMPPortChangeRefusedByTheAgent(t *testing.T) {
+	f := newPortFake(t, "m4300-24x", func(st *State) { st.Ports[3].PhysicalMode = "" })
+	f.client.before = func(int) (bool, bool) {
+		f.State.LockState()
+		defer f.State.UnlockState()
+		f.State.Ports[3].KeptType = mau10GBaseX // no longer a copper one
+		return true, true
+	}
+	err := f.writer.SetPortSpeed(t.Context(), 3, model.ForcedPortSpeed(100, true), false)
+	if err == nil || !strings.Contains(err.Error(), "does not show the change") || !strings.Contains(err.Error(), "error-status") || f.client.pauses != 0 {
+		t.Errorf("%v, after %d pauses", err, f.client.pauses)
+	}
+}
+
+// If the second step cannot be read back, the error says what the first one did.
+func TestSNMPPortSpeedNotKnownAtTheSecondStep(t *testing.T) {
+	f := newPortFake(t, "gsm7252ps", func(st *State) { st.Ports[3].PhysicalMode = "" })
+	f.client.loseFrom, f.client.loseRead = 2, -1
+	err := f.writer.SetPortSpeed(t.Context(), 3, model.ForcedPortSpeed(100, true), false)
+	for _, want := range []string{"NOT KNOWN", "left the port with auto-negotiation on, and 100BASE-TX full duplex kept", "Before that it had auto-negotiation on, and 1000BASE-T"} {
+		if !strings.Contains(fmt.Sprint(err), want) {
+			t.Errorf("error %v\nwants %q", err, want)
+		}
+	}
+}
+
+// Giving up before the request stops the change, and after it does not stop the check.
+func TestSNMPFlowControlCancelled(t *testing.T) {
+	f := newPortFake(t, "gsm7252ps", func(st *State) { st.Ports[3].FlowControl = false })
+	ctx, cancel := context.WithCancel(t.Context())
+	f.client.before = func(int) (bool, bool) { cancel(); return true, true }
+	if err := f.writer.SetFlowControl(ctx, 3, true, false); err != nil || !f.port(3).FlowControl {
+		t.Errorf("cancelled after the request: %v, %v", err, f.port(3).FlowControl)
+	}
+	// The caller gives up while the port is read for the first time.
+	f.client.sets, f.client.before = nil, nil
+	ctx, cancel = context.WithCancel(t.Context())
+	client := &cancelAfterReads{portClient: f.client, cancel: cancel, column: "1.3.6.1.4.1.4526.10.1.2.2.3.1.2"}
+	w, err := snmp.NewWriter(client, f.modelInfo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := w.SetFlowControl(ctx, 3, false, false); !errors.Is(err, context.Canceled) || !strings.Contains(err.Error(), "nothing was sent") || len(f.client.sets) != 0 {
+		t.Errorf("cancelled before the request: %v, sent %v", err, f.client.sets)
+	}
+}
+
+// cancelAfterReads ends the caller's context after the walk of column, the last before a change.
+type cancelAfterReads struct {
+	*portClient
+	cancel context.CancelFunc
+	column string
+}
+
+func (c *cancelAfterReads) Walk(ctx context.Context, oid string) ([]snmp.Row, error) {
+	rows, err := c.portClient.Walk(ctx, oid)
+	if oid == c.column {
+		c.cancel()
+	}
+	return rows, err
+}
+
+// The rows of the table are bridge ports, which the switch may count in another way.
+func TestSNMPPortTableOfBridgePorts(t *testing.T) {
+	f := newPortFake(t, "gsm7252ps", func(st *State) {
+		st.BridgePorts = map[int]int{3: 4, 4: 3}
+		st.Ports[3].PhysicalMode, st.Ports[4].PhysicalMode = "100 Full", "Auto"
+	})
+	if speed, flow := f.read(t, 3); speed != "nil" || flow != "nil" {
+		t.Errorf("port 3 reads as %q and %q, from the row of port 4", speed, flow)
+	}
+	v, _ := snmp.GetVendorOids(f.modelInfo)
+	if err := f.client.Set(t.Context(), snmp.SetVarbind{OID: v.PortAutoNeg + ".4", Value: 1, TypeLetter: "i"}); err != nil || f.port(3).PhysicalMode != "Auto" {
+		t.Errorf("row 4 is port 3: %v, %q", err, f.port(3).PhysicalMode)
 	}
 }

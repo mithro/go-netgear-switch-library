@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/mithro/go-netgear-switch-library/model"
 )
@@ -117,6 +118,8 @@ type portSettings struct {
 	// auto-negotiation. With it, the type is only kept.
 	fixedType string
 	flow      int64
+	// ifIndex is the interface that the row says it is for.
+	ifIndex int64
 }
 
 // speed is the setting as every backend gives it, or nil if it is not understood.
@@ -179,13 +182,14 @@ func (p portSettings) describe(m *model.SwitchModel) string {
 	return speed + "; flow control " + flow
 }
 
-// readPortSettings walks the three columns. A switch without the table gives no ports.
+// readPortSettings walks the columns. The key is the table's index, which the MIB says is
+// the bridge port and not the interface; ifIndex tells whether they are the same. A switch without the table gives no ports.
 func (r *Reader) readPortSettings(ctx context.Context) (map[int]portSettings, error) {
 	vendor, err := GetVendorOids(r.model)
 	if err != nil {
 		return nil, err
 	}
-	cols, err := walkAll(ctx, r.client, vendor.PortDefaultType, vendor.PortAutoNeg, vendor.PortFlowControl)
+	cols, err := walkAll(ctx, r.client, vendor.PortDefaultType, vendor.PortAutoNeg, vendor.PortFlowControl, vendor.PortIfIndex)
 	if err != nil {
 		return nil, err
 	}
@@ -198,6 +202,10 @@ func (r *Reader) readPortSettings(ctx context.Context) (map[int]portSettings, er
 		return nil, misfitError{err.Error()}
 	}
 	flow, err := IndexIntColumn(cols[2], vendor.PortFlowControl)
+	if err != nil {
+		return nil, misfitError{err.Error()}
+	}
+	ifIndex, err := IndexIntColumn(cols[3], vendor.PortIfIndex)
 	if err != nil {
 		return nil, misfitError{err.Error()}
 	}
@@ -215,11 +223,17 @@ func (r *Reader) readPortSettings(ctx context.Context) (map[int]portSettings, er
 		p.flow = v
 		out[port] = p
 	}
+	for port, v := range ifIndex {
+		p := out[port]
+		p.ifIndex = v
+		out[port] = p
+	}
 	return out, nil
 }
 
 // addPortSettings fills in the settings from NETGEAR's table, on the models that may have
-// it. If the switch shows none for a port, its fields stay as they are.
+// it. If the switch shows none for a port, or says that the row is another interface's, its
+// fields stay as they are. A row that does not say whose it is counts as the port's.
 func (r *Reader) addPortSettings(ctx context.Context, ports []model.PortStatus) error {
 	if reason, _ := PortSettingsRefusal(r.model); reason != "" {
 		return nil
@@ -230,6 +244,9 @@ func (r *Reader) addPortSettings(ctx context.Context, ports []model.PortStatus) 
 	}
 	for i := range ports {
 		p := settings[ports[i].Port]
+		if p.ifIndex != 0 && p.ifIndex != int64(ports[i].Port) {
+			continue
+		}
 		ports[i].SpeedConfig = p.speed(r.model)
 		if p.flow != 0 {
 			ports[i].FlowControl = p.flowControl(r.model)
@@ -260,7 +277,7 @@ func fixedTypeFor(m *model.SwitchModel, speed model.PortSpeed) (oid, refusal str
 		return "", prefix + "the ports of an M4300 were seen to offer 100 and 10G, and no 10"
 	case mbps == 1000:
 		return "", prefix + "1000BASE-T needs auto-negotiation. Use auto instead"
-	case mbps == 2500 || mbps == 5000 || mbps == 10000:
+	case slices.Contains([]int{2500, 5000, 10000, 20000, 25000, 40000, 100000}, mbps):
 		return "", prefix + "NETGEAR's MIB lists no type for it on a copper port, and does not say which ports take the types of other ports. " +
 			"The command line may offer it"
 	}
@@ -287,6 +304,10 @@ func (w *Writer) portToSet(ctx context.Context, port int, force bool) (portSetti
 	if !ok {
 		return none, errSNMP("NETGEAR's port table on the switch has no port %d. Nothing was sent", port)
 	}
+	if now.ifIndex != int64(port) {
+		return none, errSNMP("row %d of NETGEAR's port table is not known to be port %d: the switch gives the interface %d for it (agentPortIfIndex; 0 is no answer). "+
+			"Nothing was sent; use the command line or the web UI", port, port, now.ifIndex)
+	}
 	if force {
 		return now, nil
 	}
@@ -295,8 +316,12 @@ func (w *Writer) portToSet(ctx context.Context, port int, force bool) (portSetti
 	if err != nil {
 		return none, fmt.Errorf("whether port %d is in a LAG cannot be read; nothing was sent: %w", port, err)
 	}
-	if len(lags[0]) == 0 && len(lags[1]) == 0 {
-		return none, fmt.Errorf("the switch does not show its LAGs over SNMP, so it is not known whether port %d is a member of one, which the change may take it out of. "+
+	if len(lags[1]) == 0 {
+		shown := "does not show its LAGs"
+		if len(lags[0]) != 0 {
+			shown = "shows LAGs but no member of any"
+		}
+		return none, fmt.Errorf("the switch "+shown+" over SNMP, so it is not known whether port %d is a member of one, which the change may take it out of. "+
 			"Nothing was changed; pass force=true to do it anyway: %w", port, model.ErrProtectedPort)
 	}
 	for _, row := range lags[1] {
@@ -309,6 +334,10 @@ func (w *Writer) portToSet(ctx context.Context, port int, force bool) (portSetti
 	return now, nil
 }
 
+// portSettle is how long a port is read again if it does not show a change at once. That a
+// switch may take a moment is assumed.
+const portSettle = 5 * time.Second
+
 // onceSetter is an optional extension of [WriteClient] that never sends a request twice.
 type onceSetter interface {
 	SetOnce(ctx context.Context, vb SetVarbind) error
@@ -316,22 +345,33 @@ type onceSetter interface {
 
 // portStep writes one cell of a port and reads the port back. It is done when done says so
 // of what is read: a request that failed can have been carried out all the same, and is
-// not sent again. If it is not done, the error says how the port was left.
-func (w *Writer) portStep(ctx context.Context, port int, what string, before portSettings, vb SetVarbind, done func(portSettings) bool) (portSettings, error) {
+// not sent again. If it is not done, the port is read again for [portSettle], unless the
+// switch refused, and then the error says how the port was left. before is what the port had
+// before the change, and last what it had before this step.
+func (w *Writer) portStep(ctx context.Context, port int, what string, before, last portSettings, vb SetVarbind, done func(portSettings) bool) (portSettings, error) {
 	set := w.client.Set
 	if once, ok := w.client.(onceSetter); ok {
 		set = once.SetOnce
 	}
 	sent := set(ctx, vb)
 	now, err := w.portSettingsAgain(ctx, port)
+	var waited time.Duration
+	for err == nil && !done(now) && waited < portSettle && !errors.Is(sent, errRefused) && w.sleep(ctx, w.accessPause) == nil {
+		waited += w.accessPause
+		now, err = w.portSettingsAgain(ctx, port)
+	}
 	if err != nil {
 		answer := "the switch accepted a request"
 		if sent != nil {
 			answer = "a request failed, but may have been carried out"
 			err = fmt.Errorf("%w; the request itself: %w", err, sent)
 		}
-		return now, fmt.Errorf("%s: %s, and the settings cannot be read back, so the outcome is NOT KNOWN. The port had %s. "+
-			"Read it before you try again: %w", what, answer, before.describe(w.model), err)
+		had := "The port had " + before.describe(w.model)
+		if last != before {
+			had = fmt.Sprintf("The request before it was carried out and left the port with %s. Before that it had %s", last.describe(w.model), before.describe(w.model))
+		}
+		return now, fmt.Errorf("%s: %s, and the settings cannot be read back, so the outcome is NOT KNOWN. %s. "+
+			"Read it before you try again: %w", what, answer, had, err)
 	}
 	if done(now) {
 		return now, nil
@@ -340,10 +380,14 @@ func (w *Writer) portStep(ctx context.Context, port int, what string, before por
 	if now != before {
 		left = fmt.Sprintf("The port now has %s. It had %s", now.describe(w.model), before.describe(w.model))
 	}
-	if sent != nil {
-		return now, fmt.Errorf("%s: a request failed, and the switch does not show the change. %s: %w", what, left, sent)
+	shown := "the switch does not show the change"
+	if waited > 0 {
+		shown = fmt.Sprintf("the switch did not show the change within %s", formatSeconds(waited))
 	}
-	return now, w.portMismatch(what+": the switch accepted a request, but does not show the change. "+left, before, now)
+	if sent != nil {
+		return now, fmt.Errorf("%s: a request failed, and %s. %s: %w", what, shown, left, sent)
+	}
+	return now, w.portMismatch(fmt.Sprintf("%s: a request was accepted, but %s. %s", what, shown, left), before, now)
 }
 
 func (w *Writer) portMismatch(msg string, before, now portSettings) error {
@@ -381,12 +425,14 @@ func portCell(column string, port int, value any, letter string) SetVarbind {
 // Only 10 and 100 Mbit/s can be fixed, on an M4300 only 100, and only on a port that the
 // switch describes as a copper one. Any other speed or port is refused with an error
 // wrapping [model.ErrUnsupportedCapability]. A protected port needs force, and so does a
-// member of a LAG, and any port if the switch does not show its LAGs; the error wraps
-// [model.ErrProtectedPort].
+// member of a LAG, and any port if the switch does not show the members of its LAGs, which
+// is so too if no LAG has one; the error wraps [model.ErrProtectedPort]. The table counts
+// bridge ports, so a port is refused if the switch does not say that its row is this port.
 //
 // The speed and auto-negotiation are two settings. The speed is written first, which
 // changes nothing while the port negotiates, and auto-negotiation is turned off only when
-// the speed reads back. If a step fails, SetPortSpeed stops, and the error says what the
+// the speed reads back, for which the switch has a few seconds. After [model.AutoPortSpeed]
+// the port keeps the last fixed speed for when auto-negotiation is turned off. If a step fails, SetPortSpeed stops, and the error says what the
 // port has now. No request is sent twice, unless w has a client of your own that does so.
 // Once the change has begun, it goes on for up to a minute even if ctx ends.
 //
@@ -434,14 +480,14 @@ func (w *Writer) SetPortSpeed(ctx context.Context, port int, speed model.PortSpe
 	now := before
 	// Neither step is made if the port plainly has the fixed speed.
 	if fixedType != "" && now.fixedType != fixedType {
-		now, err = w.portStep(ctx, port, what, before, portCell(vendor.PortDefaultType, port, fixedType, "o"),
+		now, err = w.portStep(ctx, port, what, before, now, portCell(vendor.PortDefaultType, port, fixedType, "o"),
 			func(p portSettings) bool { return p.fixedType == fixedType })
 		if err != nil {
 			return err
 		}
 	}
 	if want := map[bool]int64{true: autoNegOn, false: autoNegOff}[speed.Autonegotiate]; speed.Autonegotiate || now.autoNeg != want {
-		now, err = w.portStep(ctx, port, what, before, portCell(vendor.PortAutoNeg, port, want, "i"),
+		now, err = w.portStep(ctx, port, what, before, now, portCell(vendor.PortAutoNeg, port, want, "i"),
 			func(p portSettings) bool {
 				return p.autoNeg == want && (speed.Autonegotiate || p.fixedType == fixedType)
 			})
@@ -463,6 +509,8 @@ func (w *Writer) SetPortSpeed(ctx context.Context, port int, speed model.PortSpe
 // port of an M4300 that is set to asymmetric counts as on and is left alone. Whether a
 // GSM7252PS has three values, as in its MIB, or only on and off, as on its command line, is
 // not known: there this value reads as nil, and the switch may refuse to turn flow control off.
+// An S3300 has two values in its MIB, where 2 is off. If its firmware has the three all the
+// same, turning flow control off sets asymmetric, and that reads as off.
 func (w *Writer) SetFlowControl(ctx context.Context, port int, enabled bool, force bool) error {
 	if reason, _ := PortSettingsRefusal(w.model); reason != "" {
 		return fmt.Errorf("%s: %w", reason, model.ErrUnsupportedCapability)
@@ -496,7 +544,7 @@ func (w *Writer) SetFlowControl(ctx context.Context, port int, enabled bool, for
 		want = flowSymmetric
 	}
 	what := fmt.Sprintf("port %d flow control -> %v", port, enabled)
-	now, err := w.portStep(ctx, port, what, before, portCell(vendor.PortFlowControl, port, want, "i"),
+	now, err := w.portStep(ctx, port, what, before, before, portCell(vendor.PortFlowControl, port, want, "i"),
 		func(p portSettings) bool { return p.flow == want })
 	if err != nil {
 		return err

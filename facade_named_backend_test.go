@@ -68,6 +68,15 @@ func TestPortSettingsOverTheDefaultBackendAreRefused(t *testing.T) {
 	}
 }
 
+// Which values the flow control of these two has is not known, and what that means differs.
+func TestCaveatsOfFlowControlOverSNMP(t *testing.T) {
+	for key, want := range map[string]string{"gsm7252ps": "turning flow control off is refused", "gsm7228ps": "sets asymmetric and reads back as off"} {
+		if can, err := netgearswitch.ForKey(key, netgearswitch.BackendSNMP, "set_flow_control"); err != nil || !strings.Contains(can.Caveat, want) {
+			t.Errorf("%s: %q, %v; want %q", key, can.Caveat, err, want)
+		}
+	}
+}
+
 // Everything else goes over the default backend as before.
 func TestWhichChangesNeedANamedBackend(t *testing.T) {
 	n := 0

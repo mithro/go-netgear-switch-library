@@ -144,7 +144,7 @@ func (w *Writer) poeStatus(ctx context.Context, port int) (*model.PoEStatus, err
 // reader, or nil if the port is absent from the walk. Mirrors Python's
 // SnmpWriter._port_status.
 func (w *Writer) portStatus(ctx context.Context, port int) (*model.PortStatus, error) {
-	statuses, err := w.reader.GetPorts(ctx)
+	statuses, err := w.reader.portStatuses(ctx)
 	if err != nil {
 		return nil, err
 	}

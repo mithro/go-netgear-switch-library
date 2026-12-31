@@ -1013,36 +1013,52 @@ rests on (for SNMP see below):
 `agentPortConfigTable` is `.1.2.13` under the vendor root, in NETGEAR-SWITCHING-MIB (GSM7252PS,
 M4300) and NETGEAR-SMART-SWITCHING-MIB (S3300), read in the copies that
 [SNMP-1](#snmp-1-open-snmp-communities-and-snmpv3-users) names. **No recording of ours or of
-the Python project has a row of it.** The three columns are read-write in both:
+the Python project has a row of it.** Column 2 is read-only, the others are read-write in both:
 
 | Column | What the text says |
 |---|---|
+| 2 `agentPortIfIndex` | the interface that the row is for. The index of the table is `agentPortDot1dBasePort`, the bridge port |
 | 11 `agentPortDefaultType` | the type of the port as a `dot3MauType`. While the port negotiates it is only kept, for when auto-negotiation is turned off; without auto-negotiation it takes effect |
 | 13 `agentPortAutoNegAdminStatus` | 1 on, 2 off |
 | 14 `agentPortDot3FlowControlMode` | GSM7252PS and M4300: 1 symmetric, 2 asymmetric, 3 off, since 2011 at least. S3300: 1 on, 2 off |
 
 - **Two settings for one speed:** the library writes the type first, which changes nothing
   while the port negotiates, reads it back, and only then turns auto-negotiation off. Auto
-  is the second alone. If a step fails it stops, sends nothing again, and says what the port
-  has. A lost answer is settled by reading.
-- **2.5G, 5G and 10G are refused.** The managed MIB does list a 2.5G and a 10G type, but only
-  as "BaseX", not for copper ports, and no 5G. The S3300's names a `dot3MauType10GBaseSX`,
+  is the second alone, and leaves the last fixed type in column 11. If a step fails it stops,
+  sends nothing again, and says what the port has. A lost answer is settled by reading. A
+  change that does not show at once is looked for again for 5 s, unless the agent refused it;
+  how long a switch takes is not known.
+- **The index is the bridge port.** That it is the number of the interface too is assumed.
+  Before a change the library reads column 2, and refuses if that is not the port,
+  or missing. `get_ports` gives null for a port whose row says that it is another interface's.
+- **What `get_ports` does with an odd value:** one that is not in the MIB's list gives null for
+  that port. One of a wrong type, or a table that cannot be read, is an error. Turning a port
+  on or off, its description and cycling its PoE do not read this table.
+- **2.5G, 5G, 10G and more are refused.** The managed MIB does list types for 2.5G, 10G, 20G,
+  25G, 40G and 100G, but not for copper ports, and no 5G. The S3300's names a `dot3MauType10GBaseSX`,
   which IANA does not have. 1000 is refused as on the command line, though the MIBs of the
   managed switches list it. 10 is refused on an M4300, which was seen to offer 100 and 10G.
 - **Fibre ports** can only be set to auto. A speed is fixed only if column 11 has a copper
-  type. If an M4300 shows its 10GBASE-T ports as 10GBASE-X, that refuses them too: the first
-  walk will tell.
+  type. If an M4300 shows its 10GBASE-T ports as 10GBASE-X, every fixed speed is refused there
+  and only auto works. The same is so on an S3300 whose copper ports show no copper type: its
+  MIB does not list 1000BASE-T. The first walk will tell.
 - **Flow control on a GSM7252PS:** its command line offers only on and off, so its firmware may
   have the S3300's list. So 2 reads as null there, and turning it off sends 3, which such a
   firmware should refuse.
+- **Flow control on an S3300:** its MIB has two values. If its firmware has the three of the
+  managed switches all the same, turning it off sends 2, which is asymmetric there, and that
+  reads back as off. Nothing would show it but the command line or the web page.
 - **LAGs:** `agentLagSummaryConfigTable` (`.1.2.2.2`) has a row for each,
-  `agentLagDetailedConfigTable` (`.1.2.2.3`) one for each member. If the switch shows no LAG
-  at all, it is not known whether the port is in one, and force is needed.
+  `agentLagDetailedConfigTable` (`.1.2.2.3`) one for each member. If the switch shows no
+  member of any LAG, it is not known whether the port is in one, and force is needed. That is
+  so too on a switch whose LAGs have no members.
 - **Assumed in the fake:** all of the above, that a copper port keeps 1000BASE-T, and that the
   agent refuses a type that the port does not have.
-- **To find out** from the walks: does the firmware have the table; which type has a copper, an
+- **To find out** from the walks: does the firmware have the table; is column 2 the same as the
+  index, and what is it for the ports of a second unit; which type has a copper, an
   SFP and a 10GBASE-T port, with and without auto-negotiation; which flow control value has a
-  port that the command line shows as off; do the LAG tables show LAGs without members. Then,
+  port that the command line shows as off; do the LAG tables show LAGs without members,
+  and the members of one that has some. Then,
   with the owner's yes and on a port without a link, one change to 100 and back to auto, and
   flow control on and off, each compared with `show port`.
 - **SNMP has to be named** for a change (`--backend snmp`), because it is the default backend

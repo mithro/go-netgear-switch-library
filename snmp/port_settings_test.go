@@ -13,7 +13,7 @@ import (
 	"github.com/mithro/go-netgear-switch-library/model"
 )
 
-// portSettingTables is NETGEAR's table for port 5, and one LAG without members.
+// portSettingTables is NETGEAR's table for port 5, and one LAG with port 6.
 func portSettingTables(t *testing.T, key, fixedType string, autoNeg, flow int64) map[string][]Row {
 	t.Helper()
 	v, err := GetVendorOids(mustModel(t, key))
@@ -23,6 +23,8 @@ func portSettingTables(t *testing.T, key, fixedType string, autoNeg, flow int64)
 	tables := map[string][]Row{
 		IfAdminStatus: intRows(IfAdminStatus, map[int]int64{5: 1}),
 		v.LagIndex:    intRows(v.LagIndex, map[int]int64{700: 700}),
+		v.LagMember:   {NewIntRow(v.LagMember+".700.6", 6)},
+		v.PortIfIndex: intRows(v.PortIfIndex, map[int]int64{5: 5}),
 	}
 	if fixedType != "" {
 		tables[v.PortDefaultType] = strRows(v.PortDefaultType, map[int]string{5: fixedType})
@@ -102,7 +104,7 @@ func TestPortFlowControlHasTwoSources(t *testing.T) {
 // A table that does not fit the MIB is an error at once, without waiting.
 func TestPortSettingsThatDoNotFit(t *testing.T) {
 	v := vendorOidsFor("1.3.6.1.4.1.4526.10")
-	for _, column := range []string{v.PortDefaultType, v.PortAutoNeg, v.PortFlowControl} {
+	for _, column := range []string{v.PortDefaultType, v.PortAutoNeg, v.PortFlowControl, v.PortIfIndex} {
 		tables := portSettingTables(t, "gsm7252ps", "", 1, 3)
 		tables[column] = []Row{NewIntRow(column+".x", 1)}
 		w, err := NewWriter(newFakeWriteClient(tables, false), mustModel(t, "gsm7252ps"))
@@ -188,5 +190,86 @@ func TestCopperTypes(t *testing.T) {
 	slices.Sort(got)
 	if want := []int{10, 11, 15, 16, 29, 30, 54, 103, 104}; !slices.Equal(got, want) {
 		t.Errorf("copper types %v, want %v", got, want)
+	}
+}
+
+// walkFailer cannot walk one column.
+type walkFailer struct {
+	*fakeWriteClient
+	column string
+}
+
+func (c walkFailer) Walk(ctx context.Context, oid string) ([]Row, error) {
+	if oid == c.column {
+		return nil, errSNMP("no answer")
+	}
+	return c.fakeWriteClient.Walk(ctx, oid)
+}
+
+// What reads or changes only the state of a port does not touch the port table, and
+// GetPorts fails with it.
+func TestOtherPortWritesDoNotNeedThePortTable(t *testing.T) {
+	v := vendorOidsFor("1.3.6.1.4.1.4526.10")
+	for _, column := range []string{v.PortDefaultType, v.PortAutoNeg, v.PortFlowControl, v.PortIfIndex} {
+		for name, do := range map[string]func(*Writer) error{
+			"SetPortEnabled":     func(w *Writer) error { return w.SetPortEnabled(context.Background(), 5, false, false) },
+			"SetPortDescription": func(w *Writer) error { return w.SetPortDescription(context.Background(), 5, "x", false) },
+			"CyclePoE's wait": func(w *Writer) error {
+				_, err := w.portStatus(context.Background(), 5)
+				return err
+			},
+		} {
+			broken, whole := portSettingTables(t, "gsm7252ps", "", 1, 3), portSettingTables(t, "gsm7252ps", "", 1, 3)
+			apply := name != "SetPortDescription" // the fake client stores no text, so it is there already
+			if !apply {
+				broken[IfAlias], whole[IfAlias] = strRows(IfAlias, map[int]string{5: "x"}), strRows(IfAlias, map[int]string{5: "x"})
+			}
+			broken[column] = []Row{NewStrRow(column+".5", "x"), NewIntRow(column+".x", 1)}
+			for kind, client := range map[string]WriteClient{
+				"wrong type":  newFakeWriteClient(broken, apply),
+				"failed walk": walkFailer{newFakeWriteClient(whole, apply), column},
+			} {
+				w, err := NewWriter(client, mustModel(t, "gsm7252ps"))
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := do(w); err != nil {
+					t.Errorf("%s with a %s in %s: %v", name, kind, column, err)
+				}
+				if _, err := w.reader.GetPorts(t.Context()); !errors.Is(err, model.ErrSNMP) {
+					t.Errorf("GetPorts with a %s in %s: %v", kind, column, err)
+				}
+			}
+		}
+	}
+}
+
+// The table's index is the bridge port. A row that is another interface's says nothing of
+// the port, and is not written.
+func TestPortSettingsOfAnotherInterface(t *testing.T) {
+	v := vendorOidsFor("1.3.6.1.4.1.4526.10")
+	for ifIndex, shown := range map[int64]bool{5: true, 6: false, 0: true} {
+		tables := portSettingTables(t, "gsm7252ps", "1.3.6.1.2.1.26.4.30", 1, 3)
+		tables[v.PortIfIndex] = nil
+		if ifIndex != 0 {
+			tables[v.PortIfIndex] = intRows(v.PortIfIndex, map[int]int64{5: ifIndex})
+		}
+		client := newFakeWriteClient(tables, true)
+		w, err := NewWriter(client, mustModel(t, "gsm7252ps"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		ports, err := w.reader.GetPorts(t.Context())
+		if err != nil || (ports[0].SpeedConfig != nil) != shown || (ports[0].FlowControl != nil) != shown {
+			t.Errorf("interface %d: %+v, %v", ifIndex, ports, err)
+		}
+		err = w.SetFlowControl(t.Context(), 5, true, true)
+		if ifIndex == 5 {
+			if err != nil || len(client.sets) != 1 {
+				t.Errorf("%v, sent %v", err, client.sets)
+			}
+		} else if !errors.Is(err, model.ErrSNMP) || !strings.Contains(err.Error(), fmt.Sprintf("the interface %d for it", ifIndex)) || len(client.sets) != 0 {
+			t.Errorf("interface %d: %v, sent %v", ifIndex, err, client.sets)
+		}
 	}
 }

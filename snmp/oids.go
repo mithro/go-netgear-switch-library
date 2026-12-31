@@ -336,9 +336,12 @@ type VendorOids struct {
 	// CommunityTable is the table of the SNMP communities
 	// (agentSnmpCommunityConfigTable). It holds their names, which are secrets.
 	CommunityTable string
+	// PortIfIndex is the column of the interface that a row of the port table is for
+	// (agentPortIfIndex). The table's index is the bridge port. This and the next five are
+	// from NETGEAR's MIB and have not been read on a real switch.
+	PortIfIndex string
 	// PortDefaultType is the column of the type that a port has without
-	// auto-negotiation (agentPortDefaultType), an OID of dot3MauType. This and the next
-	// four are from NETGEAR's MIB and have not been read on a real switch.
+	// auto-negotiation (agentPortDefaultType), an OID of dot3MauType.
 	PortDefaultType string
 	// PortAutoNeg is the column that turns auto-negotiation on (1) and off (2).
 	PortAutoNeg string
@@ -383,6 +386,7 @@ func vendorOidsFor(base string) VendorOids {
 		EventLogMessage:            base + ".1.1.2.4.1.3",
 		CommunityCreate:            base + ".1.2.6.1.0",
 		CommunityTable:             base + ".1.2.6.2",
+		PortIfIndex:                base + ".1.2.13.1.2",
 		PortDefaultType:            base + ".1.2.13.1.11",
 		PortAutoNeg:                base + ".1.2.13.1.13",
 		PortFlowControl:            base + ".1.2.13.1.14",

@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/mithro/go-netgear-switch-library/snmp"
 )
@@ -40,6 +41,31 @@ func (sim *PortSim) portType() int {
 	return mau1000BaseT
 }
 
+// typeOID is the port's agentPortDefaultType.
+func (sim *PortSim) typeOID() string {
+	if sim.portType() == NoPortType {
+		return "0.0"
+	}
+	return mauTypeRoot + strconv.Itoa(sim.portType())
+}
+
+// NoPortType is a [PortSim].KeptType for a port that shows no type, 0.0. The MIB of the
+// S3300 does not list 1000BASE-T, so what it shows for a copper port is not known.
+const NoPortType = -1
+
+// portOfRow returns the interface of a row of the port table and its state, or nil if it is
+// not a physical port. The table's index is the bridge port.
+func (s *State) portOfRow(row int) (int, *PortSim) {
+	port, mapped := s.BridgePorts[row]
+	if !mapped {
+		port = row
+	}
+	if sim := s.Ports[port]; sim != nil && sim.IfType == 6 {
+		return port, sim
+	}
+	return port, nil
+}
+
 // portTableOids returns the model's OIDs, or nil if its agent has no such table.
 func (s *State) portTableOids() *snmp.VendorOids {
 	if reason, _ := snmp.PortSettingsRefusal(s.mustModel()); reason != "" || s.NoPortTable {
@@ -61,12 +87,17 @@ func (s *State) addPortTableOIDs(out map[string]OIDEntry) {
 	if v == nil {
 		return
 	}
-	lags := map[int]bool{}
+	lags, rows := map[int]bool{}, maps.Clone(s.BridgePorts)
 	for port, sim := range s.Ports {
-		switch sim.IfType {
-		case 161:
+		if sim.IfType == 161 {
 			lags[port] = true
-		case 6:
+		}
+		if _, mapped := rows[port]; !mapped {
+			rows[port] = port
+		}
+	}
+	for row := range rows {
+		if port, sim := s.portOfRow(row); sim != nil {
 			autoNeg, flow := 2, s.flowOffCode()
 			if sim.physicalMode() == "Auto" {
 				autoNeg = 1
@@ -74,13 +105,17 @@ func (s *State) addPortTableOIDs(out map[string]OIDEntry) {
 			if sim.FlowControl {
 				flow = 1
 			}
-			out[colKey(v.PortDefaultType, port)] = entry("OID", mauTypeRoot+strconv.Itoa(sim.portType()))
-			out[colKey(v.PortAutoNeg, port)] = entry("INTEGER", strconv.Itoa(autoNeg))
-			out[colKey(v.PortFlowControl, port)] = entry("INTEGER", strconv.Itoa(flow))
+			out[colKey(v.PortDefaultType, row)] = entry("OID", sim.typeOID())
+			out[colKey(v.PortIfIndex, row)] = entry("INTEGER", strconv.Itoa(port))
+			out[colKey(v.PortAutoNeg, row)] = entry("INTEGER", strconv.Itoa(autoNeg))
+			out[colKey(v.PortFlowControl, row)] = entry("INTEGER", strconv.Itoa(flow))
 		}
 	}
 	for lag, members := range s.LAGs {
 		lags[lag] = true
+		if s.HideLAGMembers {
+			break
+		}
 		for _, port := range members {
 			out[fmt.Sprintf("%s.%d.%d", v.LagMember, lag, port)] = entry("INTEGER", strconv.Itoa(port))
 		}
@@ -94,8 +129,8 @@ func (s *State) addPortTableOIDs(out map[string]OIDEntry) {
 func (s *State) portTableCell(oid string) (column string, sim *PortSim) {
 	if v := s.portTableOids(); v != nil {
 		for _, column := range []string{v.PortDefaultType, v.PortAutoNeg, v.PortFlowControl} {
-			if port, ok := columnTail(column, oid); ok {
-				if sim := s.Ports[port]; sim != nil && sim.IfType == 6 {
+			if row, ok := columnTail(column, oid); ok {
+				if _, sim := s.portOfRow(row); sim != nil {
 					return column, sim
 				}
 			}
@@ -110,6 +145,25 @@ func (s *State) applyPortTableWrite(oid string, value any) bool {
 	if sim == nil {
 		return false
 	}
+	if s.PortTableDelay == 0 {
+		s.changePort(column, sim, oid, value)
+		return true
+	}
+	try := *sim // refused at once, or carried out later
+	s.changePort(column, &try, oid, value)
+	time.AfterFunc(s.PortTableDelay, func() {
+		s.LockState()
+		defer s.UnlockState()
+		if _, sim := s.portTableCell(oid); sim != nil {
+			s.changePort(column, sim, oid, value)
+		}
+	})
+	return true
+}
+
+// changePort writes one cell of the table, and panics with an error for the agent if the
+// port does not take the value.
+func (s *State) changePort(column string, sim *PortSim, oid string, value any) {
 	v := s.portTableOids()
 	switch column {
 	case v.PortDefaultType:
@@ -119,7 +173,7 @@ func (s *State) applyPortTableWrite(oid string, value any) bool {
 		}
 		if sim.physicalMode() == "Auto" {
 			sim.KeptType = mau
-			return true
+			return
 		}
 		sim.fixAt(mau)
 	case v.PortAutoNeg:
@@ -140,7 +194,6 @@ func (s *State) applyPortTableWrite(oid string, value any) bool {
 		}
 		sim.FlowControl = code == 1
 	}
-	return true
 }
 
 // takesType reports whether a port can be fixed at a type: a copper one at 10 and 100, but
@@ -149,7 +202,7 @@ func (s *State) takesType(sim *PortSim, mau int) bool {
 	if mau == sim.portType() {
 		return true
 	}
-	if sim.portType() == mau10GBaseX {
+	if sim.portType() == mau10GBaseX || sim.portType() == NoPortType {
 		return false
 	}
 	return mau == 15 || mau == 16 || (mau == 10 || mau == 11) && !strings.HasPrefix(s.ModelKey, "m4300-")

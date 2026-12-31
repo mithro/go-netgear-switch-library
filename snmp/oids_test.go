@@ -148,6 +148,7 @@ func TestGetVendorOidsGSM7252PS(t *testing.T) {
 		EventLogMessage:            "1.3.6.1.4.1.4526.10.1.1.2.4.1.3",
 		CommunityCreate:            "1.3.6.1.4.1.4526.10.1.2.6.1.0",
 		CommunityTable:             "1.3.6.1.4.1.4526.10.1.2.6.2",
+		PortIfIndex:                "1.3.6.1.4.1.4526.10.1.2.13.1.2",
 		PortDefaultType:            "1.3.6.1.4.1.4526.10.1.2.13.1.11",
 		PortAutoNeg:                "1.3.6.1.4.1.4526.10.1.2.13.1.13",
 		PortFlowControl:            "1.3.6.1.4.1.4526.10.1.2.13.1.14",

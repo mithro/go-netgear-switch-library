@@ -133,7 +133,7 @@ func errOID(oid string, format string, a ...any) error {
 }
 
 // errRefused is in the error of a walk that the agent answered with "no such name",
-// "no access" or "authorization error".
+// "no access" or "authorization error", and of a SET that it answered with any error.
 var errRefused = errors.New("refused by the agent")
 
 // refusedError makes an error count as errRefused and leaves its text alone.

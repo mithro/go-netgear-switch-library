@@ -80,16 +80,11 @@ func walkAll(ctx context.Context, c Client, oids ...string) ([][]Row, error) {
 // state, speed, name, description, duplex and flow control. See
 // [ParsePortStatus] for when a field is nil. On the models that [PortSettingsRefusal]
 // does not name it also reads the set speed and flow control from NETGEAR's port table,
-// and both stay nil if the switch does not have it.
+// and both stay nil if the switch does not have it. They are nil too for a port whose value
+// is not one of those that the MIB lists, and for a row that the switch says is another
+// interface's. A value of a wrong type is an error, as is a table that cannot be read.
 func (r *Reader) GetPorts(ctx context.Context) ([]model.PortStatus, error) {
-	cols, err := walkAll(ctx, r.client,
-		IfAdminStatus, IfOperStatus, IfHighSpeed, IfName, IfAlias, IfType,
-		Dot3StatsDuplexStatus, Dot3PauseAdminMode, Dot3PauseOperMode,
-	)
-	if err != nil {
-		return nil, err
-	}
-	ports, err := ParsePortStatus(cols[0], cols[1], cols[2], cols[3], cols[4], cols[5], cols[6], append(cols[7], cols[8]...))
+	ports, err := r.portStatuses(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -97,6 +92,19 @@ func (r *Reader) GetPorts(ctx context.Context) ([]model.PortStatus, error) {
 		return nil, err
 	}
 	return ports, nil
+}
+
+// portStatuses is GetPorts without NETGEAR's port table. What needs no more than a port's
+// state must not fail over a table that nobody has seen.
+func (r *Reader) portStatuses(ctx context.Context) ([]model.PortStatus, error) {
+	cols, err := walkAll(ctx, r.client,
+		IfAdminStatus, IfOperStatus, IfHighSpeed, IfName, IfAlias, IfType,
+		Dot3StatsDuplexStatus, Dot3PauseAdminMode, Dot3PauseOperMode,
+	)
+	if err != nil {
+		return nil, err
+	}
+	return ParsePortStatus(cols[0], cols[1], cols[2], cols[3], cols[4], cols[5], cols[6], append(cols[7], cols[8]...))
 }
 
 // GetStats reads the traffic counters of the physical ports. The switch has no counter

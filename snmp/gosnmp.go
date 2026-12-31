@@ -412,8 +412,8 @@ func (c *GoSNMPClient) setMany(ctx context.Context, vbs []SetVarbind, retries in
 		if idx := int(pkt.ErrorIndex); idx >= 1 && idx <= len(vbs) {
 			failingOID = vbs[idx-1].OID
 		}
-		return errSNMP("SET %v on %s: agent rejected %s with error-status %s",
-			oidsOf(vbs), c.target(), failingOID, pkt.Error)
+		return refusedError{errSNMP("SET %v on %s: agent rejected %s with error-status %s",
+			oidsOf(vbs), c.target(), failingOID, pkt.Error)}
 	}
 	return nil
 }
