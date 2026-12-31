@@ -216,7 +216,8 @@ func resolveBackend(m *model.SwitchModel, requested *model.Backend, preference [
 // ResolveBackend returns the backend a call would use, without contacting the
 // switch: the one requested, else the one from [WithBackend], else the model's
 // default. At most one argument is used. A backend the model does not have
-// returns an error wrapping [ErrUnsupportedCapability]. It does not tell
+// returns an error wrapping [ErrUnsupportedCapability], and SSH or telnet on a port that is
+// not known one wrapping [ErrConfig], see [WithSSHPort]. It does not tell
 // whether that backend supports a given operation; [For] does.
 func (s *Switch) ResolveBackend(requested ...model.Backend) (model.Backend, error) {
 	var effective *model.Backend
@@ -225,7 +226,7 @@ func (s *Switch) ResolveBackend(requested ...model.Backend) (model.Backend, erro
 	} else {
 		effective = s.backend
 	}
-	return resolveBackend(s.model, effective, backendPreference)
+	return s.resolve(effective)
 }
 
 // cannotServe builds the error for "chosen cannot serve this operation",
@@ -270,7 +271,7 @@ func (s *Switch) cannotServeBut(chosen model.Backend, requested *model.Backend, 
 //     with this Switch's pinned default (s.backend) if requested is nil --
 //     this SAME coalesced value, not the raw per-call argument, is what
 //     cannotServe sees below (A.3's trap).
-//  2. chosen := resolveBackend(s.model, effective, backendPreference) --
+//  2. chosen := s.resolve(effective) --
 //     raises directly (resolveBackend's two message shapes) if effective
 //     names a backend the model lacks, or (only when effective is nil) if
 //     the model declares nothing backendPreference lists at all. There is
@@ -292,7 +293,7 @@ func (s *Switch) readVia(ctx context.Context, requested *model.Backend, fn func(
 		effective = s.backend
 	}
 
-	chosen, err := resolveBackend(s.model, effective, backendPreference)
+	chosen, err := s.resolve(effective)
 	if err != nil {
 		return err
 	}

@@ -1,7 +1,9 @@
 package netgearswitch_test
 
 import (
+	"errors"
 	"net"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -94,5 +96,130 @@ func TestPortInTheHostElsewhere(t *testing.T) {
 	defer vsw.State.UnlockState()
 	if vsw.State.ScpCertDeploy == nil || !strings.Contains(strings.Join(vsw.State.ScpCertDeploy.Commands, "\n"), "/127-0-0-1") || strings.Contains(strings.Join(vsw.State.ScpCertDeploy.Commands, "\n"), ":"+unusedPort) {
 		t.Errorf("copied %+v", vsw.State.ScpCertDeploy)
+	}
+}
+
+// The port in the host is not that of SSH or telnet, and their usual one can be another
+// machine behind a port forwarding. So nothing goes there until somebody says the port.
+func TestPortInTheHostIsNotForTheCommandLine(t *testing.T) {
+	const host = "192.0.2.1:2222"
+	ssh, telnet := model.BackendSSH, model.BackendTelnet
+	community := netgearswitch.WithSNMPCommunity("public")
+	refused := func(what, says string, err error) {
+		t.Helper()
+		if !errors.Is(err, netgearswitch.ErrConfig) || !strings.Contains(err.Error(), "the port 2222 in the host") || !strings.Contains(err.Error(), says) {
+			t.Errorf("%s: %v", what, err)
+		}
+	}
+	// newSwitchAt fails the test if a password is asked for.
+	for backend, says := range map[model.Backend]string{ssh: "port 22 there, the usual one for SSH", telnet: "port 23 there, the usual one for telnet"} {
+		named := newSwitchAt(t, "gsm7252ps", host, community, netgearswitch.WithBackend(backend))
+		_, err := named.GetPorts(t.Context())
+		refused("a read over the Switch's "+string(backend), says, err)
+		_, err = named.PlanRecording(quickRecording)
+		refused("a recording over "+string(backend), says, err)
+
+		sw := newSwitchAt(t, "gsm7252ps", host, community)
+		_, err = sw.GetPorts(t.Context(), netgearswitch.WithReadBackend(backend))
+		refused("a read over "+string(backend), says, err)
+		refused("a write over "+string(backend), says, sw.SetPVID(t.Context(), 3, 1, netgearswitch.Write{Backend: &backend}))
+		_, err = sw.SaveConfig(t.Context(), netgearswitch.Write{Backend: &backend})
+		refused("a save over "+string(backend), says, err)
+		_, err = sw.ResolveBackend(backend)
+		refused("ResolveBackend "+string(backend), says, err)
+	}
+	s3300 := newSwitchAt(t, "gsm7228ps", host, community, netgearswitch.WithBackend(telnet))
+	_, err := s3300.GetPorts(t.Context())
+	refused("an S3300", "port 60000 there", err)
+
+	// These use SSH without a backend that is named.
+	sw := newSwitchAt(t, "gsm7252ps", host, community)
+	_, err = sw.GetSSHHostKey(t.Context())
+	refused("the host key", "SSH", err)
+	source := netgearswitch.SCPCertificate{Source: "user@192.0.2.9", Password: "pw", RemoteDir: "/staging"}
+	refused("a certificate over SCP", "SSH", sw.UploadCertificateSCP(t.Context(), source, true))
+	plan, err := sw.PlanRecording(quickRecording)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, use := range plan.Interfaces {
+		if use.Backend == ssh {
+			t.Error("a recording goes over SSH")
+		}
+	}
+	if left := strings.Join(plan.LeftOut, "\n"); !strings.Contains(left, "ssh: the port 2222 in the host") || strings.Contains(strings.Join(plan.Identities, "\n"), "SSH") {
+		t.Errorf("left out %q, identities %q", left, plan.Identities)
+	}
+
+	// With their own port there is nothing to refuse.
+	for host, backend := range map[string]model.Backend{"192.0.2.1:22": ssh, "192.0.2.1:23": telnet, "192.0.2.1:": ssh, "[2001:db8::1]": telnet} {
+		if _, err := newSwitchAt(t, "gsm7252ps", host).ResolveBackend(backend); err != nil {
+			t.Errorf("%s over %s: %v", host, backend, err)
+		}
+	}
+}
+
+// A port that is none is the same error whatever the backend.
+func TestPortThatIsNone(t *testing.T) {
+	m, err := netgearswitch.GetModel("gsm7252ps")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, host := range []string{"192.0.2.1:99999", "192.0.2.1:snmp", "192.0.2.1:0", "[2001:db8::1]:x"} {
+		texts := map[string]bool{}
+		for _, backend := range m.Backends {
+			_, err := netgearswitch.New(m, host, netgearswitch.WithBackend(backend))
+			if !errors.Is(err, netgearswitch.ErrConfig) {
+				t.Fatalf("%s over %s: %v", host, backend, err)
+			}
+			texts[err.Error()] = true
+		}
+		if len(texts) != 1 {
+			t.Errorf("%s: %v", host, texts)
+		}
+	}
+	for _, opt := range []netgearswitch.SwitchOption{netgearswitch.WithSSHPort(-1), netgearswitch.WithTelnetPort(65536)} {
+		if _, err := netgearswitch.New(m, "192.0.2.1", opt); !errors.Is(err, netgearswitch.ErrConfig) {
+			t.Errorf("a port for the command line that is none: %v", err)
+		}
+	}
+}
+
+func TestNSDPOverIPv6(t *testing.T) {
+	sw := newSwitchAt(t, "gs110emx", "[::1]", netgearswitch.WithBackend(model.BackendNSDP))
+	if _, err := sw.GetPorts(t.Context()); err == nil || !strings.Contains(err.Error(), "::1 is an IPv6 address, and NSDP works over IPv4 only") {
+		t.Errorf("%v", err)
+	}
+}
+
+func TestPortsInTheInventory(t *testing.T) {
+	load := func(model, lines string) (netgearswitch.SwitchConfig, error) {
+		path := filepath.Join(t.TempDir(), "switches.toml")
+		if err := os.WriteFile(path, []byte("[switches.a]\nhost = \"192.0.2.1:8161\"\nmodel = \""+model+"\"\n"+lines), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		inventory, err := netgearswitch.LoadInventory(path)
+		return inventory["a"], err
+	}
+	cfg, err := load("gsm7252ps", "ssh.port = 2222\ntelnet.port = 2323\n")
+	if err != nil || cfg.SSHPort != 2222 || cfg.TelnetPort != 2323 {
+		t.Fatalf("%+v, %v", cfg, err)
+	}
+	sw, err := netgearswitch.FromConfig(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, backend := range []model.Backend{model.BackendSSH, model.BackendTelnet} {
+		if _, err := sw.ResolveBackend(backend); err != nil {
+			t.Error(err)
+		}
+	}
+	for _, lines := range []string{"ssh.port = 0", "ssh.port = 65536", "ssh.port = \"22\"", "telnet.port = true", "telnet.prot = 23", "telnet = 23", "ssh.prot = 22"} {
+		if _, err := load("gsm7252ps", lines); !errors.Is(err, netgearswitch.ErrConfig) {
+			t.Errorf("%s: %v", lines, err)
+		}
+	}
+	if _, err := load("gsm7228ps", "ssh.port = 22"); !errors.Is(err, netgearswitch.ErrConfig) {
+		t.Errorf("SSH on an S3300: %v", err)
 	}
 }

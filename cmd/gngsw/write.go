@@ -79,7 +79,11 @@ func (cc *cmdContext) refused(sw *netgearswitch.Switch, wf *writeFlags) error {
 	if op == "" {
 		op = operations[cc.command]
 	}
-	if backend == "" {
+	if backend != "" {
+		if _, err := sw.ResolveBackend(backend); err != nil {
+			return err
+		}
+	} else {
 		var err error
 		if backend, err = sw.ResolveBackend(); err != nil {
 			return err

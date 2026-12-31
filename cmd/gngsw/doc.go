@@ -24,7 +24,8 @@
 //	--console-baud N             its speed, if that is not 115200
 //	--console-use-open-session   use it also if somebody is logged in there
 //	--host ADDRESS               switch address, with --model; a port in it is for
-//	                             SNMP and the web UI only
+//	                             SNMP and the web UI only, and SSH and telnet
+//	                             are refused without --ssh-port or --telnet-port
 //	--http-password TEXT         admin password: web UI, SSH, telnet and NSDP writes
 //	--http-password-file FILE    file with the admin password
 //	--https                      use the web UI over HTTPS, --https=false over plain HTTP
@@ -36,7 +37,10 @@
 //	--nsdp-interface NAME        network interface for NSDP
 //	--ssh-host-key-sha256 FINGERPRINT
 //	                             SSH host key to expect at --host; checked over SSH
+//	--ssh-port PORT              port of SSH, 22 if not given
 //	--switch NAME                switch name in the inventory
+//	--telnet-port PORT           port of telnet, 60000 on the S3300 and 23 elsewhere if
+//	                             not given
 //	-v, --verbose                print more about errors
 //	--write-community TEXT       SNMP write community
 //	--write-community-file FILE  file with the SNMP write community

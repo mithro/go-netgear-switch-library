@@ -616,8 +616,12 @@ Go is right and Python main (`23af0e1`) wrong in each of these.
    httpHost), and IPv6 addresses get their brackets. Python's `_http_host` always
    adds `:49152` on the M4300-16X, giving `host:8161:49152`, and adds no brackets.
    A host no URL can be made from is a configuration error in Go. SNMP uses the port too,
-   as in Python with net-snmp; one that is no number from 1 to 65535 is an error. SSH, telnet
-   and NSDP leave it out, where Python looks up a host of the name `host:8161`.
+   as in Python with net-snmp; one that is no number from 1 to 65535 is an error,
+   whatever the backend. NSDP leaves it out. SSH and telnet are refused with one that is not
+   their own, as their usual port there can be another machine behind a port forwarding, and
+   it would get the password. `WithSSHPort`, `--ssh-port` and `ssh.port` in the inventory say
+   the port, and the same for telnet. A recording that names no backend leaves SSH out then and says so. Python looks up
+   a host of the name `host:8161`, and has no way to say the port of SSH or telnet.
 8. **Power cycling on the GS728TPP** (`webui/writer.go` goaheadPoERearm) puts the
    port's PoE back as it was when a step fails or the call is cancelled, and says
    how the port was left, as over SNMP. One step differs from SNMP: there Go waits

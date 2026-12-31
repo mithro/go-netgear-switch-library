@@ -6,6 +6,7 @@
 package resolve
 
 import (
+	"cmp"
 	"fmt"
 	"os"
 	"strconv"
@@ -62,6 +63,9 @@ type Params struct {
 	// HTTPPassword is the admin password for the web UI, SSH, telnet and NSDP
 	// writes. It wins over the inventory's http.password.
 	HTTPPassword string
+	// SSHPort and TelnetPort are the ports of SSH and telnet, or 0. They win over the
+	// inventory's ssh.port and telnet.port.
+	SSHPort, TelnetPort int
 	// SSHHostKeySHA256 and HTTPSCertificateSHA256 are the fingerprints to expect of a
 	// switch given with Host, nil if there are none. For one from the inventory they
 	// must be in it.
@@ -182,6 +186,8 @@ func fromInventory(p Params, o options) (*netgearswitch.Switch, error) {
 		cfg.HTTPS = https
 	}
 
+	cfg.SSHPort, cfg.TelnetPort = cmp.Or(p.SSHPort, cfg.SSHPort), cmp.Or(p.TelnetPort, cfg.TelnetPort)
+
 	// --nsdp-interface wins over the inventory's nsdp.interface; feed the
 	// (possibly overridden) value through FromConfig's own mapping rather
 	// than re-deriving it, mirroring _nsdp_interface.
@@ -260,7 +266,7 @@ func fromHostModel(p Params, o options) (*netgearswitch.Switch, error) {
 		return nil, err
 	}
 
-	var swOpts []netgearswitch.SwitchOption
+	swOpts := []netgearswitch.SwitchOption{netgearswitch.WithSSHPort(p.SSHPort), netgearswitch.WithTelnetPort(p.TelnetPort)}
 	if community != nil {
 		swOpts = append(swOpts, netgearswitch.WithSNMPCommunity(*community))
 	}

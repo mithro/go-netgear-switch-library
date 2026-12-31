@@ -344,29 +344,22 @@ func (s *Switch) ownCLISession(backend model.Backend) *lazyCLISession {
 
 // dialCLI connects and logs in over backend, unless ctx ends first. trace is not for SSH.
 func (s *Switch) dialCLI(ctx context.Context, backend model.Backend, password string, trace func(sent bool, data []byte)) (fastpath.Transport, error) {
-	host, _ := splitHost(s.host) // a port there is for SNMP and the web UI, see New
 	if backend == model.BackendConsole {
 		config := s.consoleConfig(password)
 		config.Trace = trace
 		return dialTransport(ctx, config)
 	}
+	port, err := s.cliPort(backend)
+	if err != nil {
+		return nil, err
+	}
+	host, _ := splitHost(s.host)
 	if backend == model.BackendTelnet {
-		spec, err := fastpath.CLISpec(s.model)
-		if err != nil {
-			return nil, err
-		}
-		port := spec.TelnetPort
-		if s.telnetPort != nil {
-			port = *s.telnetPort
-		}
 		return dialTransport(ctx, fastpath.TelnetConfig{
 			Host: host, Port: port, Username: s.cliUsername, Password: password, Trace: trace,
 		})
 	}
-	config := fastpath.SSHConfig{Host: host, Port: 22, Username: s.cliUsername, Password: password}
-	if s.sshPort != nil {
-		config.Port = *s.sshPort
-	}
+	config := fastpath.SSHConfig{Host: host, Port: port, Username: s.cliUsername, Password: password}
 	if s.sshHostKeyList != nil {
 		config.HostKeySHA256 = s.sshHostKeyList.Fingerprints()
 	}
@@ -800,6 +793,8 @@ func (s *Switch) UploadCertificateSCP(ctx context.Context, from SCPCertificate, 
 			return fmt.Errorf("the names of the files start with the host of the switch, so give that and not only its console: %w", model.ErrConfig)
 		}
 		kind = cliTransportConsole
+	} else if _, err := s.cliPort(kind.backend()); err != nil && s.cliClient == nil {
+		return err
 	}
 	session, err := s.cliSession(kind)
 	if err != nil {

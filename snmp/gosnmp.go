@@ -39,6 +39,7 @@ import (
 
 	"github.com/gosnmp/gosnmp"
 
+	"github.com/mithro/go-netgear-switch-library/internal/hostport"
 	"github.com/mithro/go-netgear-switch-library/model"
 )
 
@@ -119,21 +120,14 @@ func NewGoSNMPClient(host, community string, opts ...ClientOption) *GoSNMPClient
 	return c
 }
 
-// splitHostPort splits "host:port". An IPv6 address needs brackets if there is a port, and
-// can have them if there is none.
+// splitHostPort splits "host:port". Without a port it is that of SNMP.
 func splitHostPort(host string) (string, uint16, error) {
-	name, port, err := net.SplitHostPort(host)
-	if err != nil { // no port
-		if strings.HasPrefix(host, "[") && strings.HasSuffix(host, "]") {
-			host = host[1 : len(host)-1]
-		}
-		return host, defaultPort, nil
+	name, port, err := hostport.Split(host)
+	if err != nil || port == "" {
+		return name, defaultPort, err
 	}
 	n, err := strconv.ParseUint(port, 10, 16)
-	if err != nil || n == 0 {
-		return name, 0, fmt.Errorf("host %q: %q is not a port from 1 to 65535: %w", host, port, model.ErrConfig)
-	}
-	return name, uint16(n), nil
+	return name, uint16(n), err
 }
 
 // target renders host:port for error messages.

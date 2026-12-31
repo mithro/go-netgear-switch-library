@@ -89,7 +89,7 @@ func newRootCmd(cc *cmdContext) *cobra.Command {
 	pf := root.PersistentFlags()
 	pf.StringVar(&cc.flags.config, "config", "", "TOML inventory file")
 	pf.StringVar(&cc.flags.switchName, "switch", "", "switch name from the inventory")
-	pf.StringVar(&cc.flags.host, "host", "", "switch host (with --model); a port in it, as 192.0.2.10:8161, is for SNMP and the web UI only")
+	pf.StringVar(&cc.flags.host, "host", "", "switch host (with --model); a port in it, as 192.0.2.10:8161, is for SNMP and the web UI only, and SSH and telnet then need --ssh-port or --telnet-port")
 	pf.StringVar(&cc.flags.modelKey, "model", "", "model key (with --host)")
 	pf.Var(cc.secretFlag(&cc.flags.community, "--community", "--community-file FILE", notPublic), "community", "SNMP read community override; other users of this computer may be able to see it, see --community-file")
 	pf.Var(fileFlag{&cc.flags.communityFile}, "community-file", "file holding the SNMP read community; - is a line of standard input")
@@ -105,6 +105,8 @@ func newRootCmd(cc *cmdContext) *cobra.Command {
 	pf.StringVar(&cc.flags.console, "console", "", "serial console for --backend console: a device such as /dev/ttyUSB0, or tcp://HOST:PORT for a raw TCP port of a console server, to which the password goes unencrypted; not while the switch starts, since the keys can stop the boot; after a change read the setting back, as the logout may undo it; overrides NGSW_CONSOLE and the inventory's console.device")
 	pf.IntVar(&cc.flags.consoleBaud, "console-baud", 0, "speed of the serial console (default 115200; some older switches have 9600); overrides NGSW_CONSOLE_BAUD and the inventory's console.baud")
 	pf.BoolVar(&cc.flags.consoleUseOpenSession, "console-use-open-session", false, "use the console also if somebody is logged in there, except in a configuration mode, and log that session out at the end")
+	pf.Var(portFlag{&cc.flags.sshPort}, "ssh-port", "TCP port of SSH (default 22); needed if --host has a port, which is for SNMP and the web UI; overrides the inventory's ssh.port")
+	pf.Var(portFlag{&cc.flags.telnetPort}, "telnet-port", "TCP port of telnet (default 60000 on the S3300, 23 elsewhere); needed if --host has a port, which is for SNMP and the web UI; overrides the inventory's telnet.port")
 	pf.StringArrayVar(&cc.flags.sshHostKeys, "ssh-host-key-sha256", nil, "SHA-256 fingerprint of the SSH host key to expect at --host, as ssh-host-key shows it; can be given more than once; checked only by a command that uses SSH, see --backend, which then sends nothing if the key is another")
 	pf.Var(optionalBool{&cc.flags.https}, "https", "use the web UI over HTTPS, or with --https=false over plain HTTP, instead of the model's default; the other one is never tried instead. HTTPS can be asked for on the GSM7252PS, S3300 and M4300-24X, and the M4300-16X always uses it. Without a pinned certificate, see --https-certificate-sha256, whatever answers at the address gets the password; overrides the inventory's https.use")
 	pf.Lookup("https").NoOptDefVal = "true"

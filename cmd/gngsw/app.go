@@ -90,6 +90,7 @@ type globalFlags struct {
 	needsSNMP, noCredentials           bool // set by the command, not flags
 	sshHostKeys, httpsCertificates     []string
 	https                              *bool // nil if not given
+	sshPort, telnetPort                int   // 0 if not given
 
 	console               string
 	consoleBaud           int
@@ -119,6 +120,7 @@ func (f *globalFlags) params() resolve.Params {
 		ConsoleUseOpenSession: f.consoleUseOpenSession,
 
 		SSHHostKeySHA256: f.sshHostKeys, HTTPSCertificateSHA256: f.httpsCertificates, HTTPS: f.https,
+		SSHPort: f.sshPort, TelnetPort: f.telnetPort,
 	}
 }
 

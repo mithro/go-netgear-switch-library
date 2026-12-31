@@ -107,6 +107,15 @@ func (s *Switch) PlanRecording(options RecordOptions) (RecordingPlan, error) {
 			plan.LeftOut = append(plan.LeftOut, "http: "+why+", so it has to be asked for by name")
 			continue
 		}
+		if _, ok := cliTransports[backend]; ok && backend != model.BackendConsole && s.cliClient == nil {
+			if _, err := s.cliPort(backend); err != nil {
+				if s.backend != nil {
+					return RecordingPlan{}, err
+				}
+				plan.LeftOut = append(plan.LeftOut, fmt.Sprintf("%s: %s", backend, err))
+				continue
+			}
+		}
 		if backend == model.BackendConsole && s.console == nil {
 			return RecordingPlan{}, fmt.Errorf("no serial console is given for %q: %w", s.host, model.ErrConfig)
 		}
@@ -228,7 +237,7 @@ func (s *Switch) identities(plan RecordingPlan) []identity {
 		}})
 	}
 	keys := s.PinnedIdentities(model.BackendSSH)
-	if s.model.HasBackend(model.BackendSSH) && (wanted(model.BackendSSH) || keys != nil) {
+	if _, err := s.cliPort(model.BackendSSH); err == nil && s.model.HasBackend(model.BackendSSH) && (wanted(model.BackendSSH) || keys != nil) {
 		list = append(list, identity{"ssh_host_key", "SSH host key", keys, used(model.BackendSSH), func(ctx context.Context) (any, string, error) {
 			value, err := s.GetSSHHostKey(ctx)
 			return value, value.SHA256, err
