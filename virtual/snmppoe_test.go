@@ -208,7 +208,7 @@ func TestSNMPPoEConfigWithSideEffects(t *testing.T) {
 		"high power":              {poeChange("", 0, "legacy only", ""), func(_ *State, c *PoeConfigSim) { c.PowerMode = "Disable" }, "high power not allowed"},
 		"the priority":            {poeChange("", 7000, "", ""), func(_ *State, c *PoeConfigSim) { c.Priority = "High" }, "and has PoE on, the priority high"},
 		"a limit without meaning": {poeChange("class", 0, "", ""), func(_ *State, c *PoeConfigSim) { c.LimitMw = 30000 }, ""},
-		"the limit resets":        {poeChange("user", 0, "", ""), func(_ *State, c *PoeConfigSim) { c.LimitMw = 3000 }, "a stored power limit of 3000 mW"},
+		"the limit resets":        {poeChange("user", 0, "", "high"), func(_ *State, c *PoeConfigSim) { c.LimitMw = 3000 }, "a stored power limit of 3000 mW"},
 	} {
 		f := newPoEFake(t, "m4300-16x")
 		f.State.LockState()
@@ -230,6 +230,9 @@ func TestSNMPPoEConfigWithSideEffects(t *testing.T) {
 		err := f.writer.SetPoEConfig(t.Context(), 3, tc.change, false)
 		if tc.says == "" && err != nil || tc.says != "" && (!errors.As(err, new(*model.WriteVerificationError)) || !strings.Contains(err.Error(), tc.says)) {
 			t.Errorf("%s: %v, want %q", name, err, tc.says)
+		}
+		if len(f.client.vbs) != 1 { // so the priority does not follow a limit that is wrong
+			t.Errorf("%s: sent %v", name, f.client.vbs)
 		}
 	}
 }

@@ -159,7 +159,8 @@ func (s *Switch) writerFor(backend model.Backend) (BackendWriter, error) {
 // backend; the Caveat of [For] says so. The error wraps [ErrUnsupportedCapability] and lists
 // the backends that can be named. For a name that is no operation it wraps
 // [capabilities.ErrUnknownOperation], whatever the backend. nil does not mean that the backend can make the change:
-// [For] tells.
+// [For] tells. For "set_poe_config" it depends on the settings, so nil is returned, and
+// [Switch.CheckPoEConfig] tells.
 func (s *Switch) RequireNamedBackend(operation string, requested ...model.Backend) error {
 	if _, err := capabilities.OperationByName(operation); err != nil {
 		return err
