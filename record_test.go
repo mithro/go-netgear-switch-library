@@ -154,7 +154,8 @@ func TestRecordEveryModel(t *testing.T) {
 				t.Parallel()
 				vsw := startForRecording(t, m.Key)
 				vsw.State.LockState()
-				if len(vsw.State.Ports) == 0 { // without a port, these fakes refuse everything
+				unknown := len(vsw.State.Ports) == 0
+				if unknown { // without a port, these fakes refuse everything
 					vsw.State.Ports[1] = &virtual.PortSim{Name: "1/0/1"}
 				}
 				vsw.State.UnlockState()
@@ -203,6 +204,9 @@ func TestRecordEveryModel(t *testing.T) {
 					t.Errorf("more than one login: %+v", got)
 				}
 				vsw.State.LockState()
+				if unknown {
+					delete(vsw.State.Ports, 1)
+				}
 				changed := vsw.State.Unsaved()
 				vsw.State.UnlockState()
 				if changed {
