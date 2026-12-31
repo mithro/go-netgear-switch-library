@@ -144,7 +144,7 @@ func (w *Writer) poeStatus(ctx context.Context, port int) (*model.PoEStatus, err
 // reader, or nil if the port is absent from the walk. Mirrors Python's
 // SnmpWriter._port_status.
 func (w *Writer) portStatus(ctx context.Context, port int) (*model.PortStatus, error) {
-	statuses, err := w.reader.GetPorts(ctx)
+	statuses, err := w.reader.portStatuses(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -469,17 +469,6 @@ func (w *Writer) RemoveSyslogCollector(ctx context.Context, host string, _ bool)
 	return nil
 }
 
-// SetPortSpeed always returns an error wrapping
-// [model.ErrUnsupportedCapability]. SNMP reports the speed a link negotiated,
-// and no column holding the configured speed has been found on these switches.
-// Use the CLI, or HTTP where the model supports it.
-func (w *Writer) SetPortSpeed(_ context.Context, _ int, _ model.PortSpeed, _ bool) error {
-	return fmt.Errorf(
-		"model %q: SNMP exposes only the NEGOTIATED port rate (ifSpeed); no configured speed/duplex column has been located: %w",
-		w.model.Key, model.ErrUnsupportedCapability,
-	)
-}
-
 // SetService always returns an error wrapping [model.ErrUnsupportedCapability]. No
 // SNMP object for the management services has been located.
 func (w *Writer) SetService(_ context.Context, _ model.Service, _ bool, _ bool) (model.SetServiceResult, error) {
@@ -497,16 +486,6 @@ func (w *Writer) GenerateSSHHostKey(_ context.Context, _ model.SSHKeyType, _ boo
 // DeleteSSHHostKey always returns an error wrapping [model.ErrUnsupportedCapability].
 func (w *Writer) DeleteSSHHostKey(_ context.Context, _ model.SSHKeyType, _ bool) (model.SSHHostKeyResult, error) {
 	return model.SSHHostKeyResult{}, fmt.Errorf("model %q: host keys are generated and deleted over telnet only: %w", w.model.Key, model.ErrUnsupportedCapability)
-}
-
-// SetFlowControl always returns an error wrapping
-// [model.ErrUnsupportedCapability]. No write of flow control over SNMP has been
-// tried on a real switch. Use the CLI.
-func (w *Writer) SetFlowControl(_ context.Context, _ int, _ bool, _ bool) error {
-	return fmt.Errorf(
-		"model %q: no SNMP flow-control write has been established (dot3PauseAdminMode is read-only in this library): %w",
-		w.model.Key, model.ErrUnsupportedCapability,
-	)
 }
 
 // SetPVID sets the VLAN given to untagged frames arriving on a port. It does

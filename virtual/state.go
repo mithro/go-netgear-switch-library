@@ -24,6 +24,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/mithro/go-netgear-switch-library/internal/lldp"
 	"github.com/mithro/go-netgear-switch-library/model"
@@ -99,6 +100,10 @@ type PortSim struct {
 	// command line's "Physical Mode" column. "" shows as "Auto". Speed is the
 	// negotiated speed.
 	PhysicalMode string
+	// KeptType is the last number of the dot3MauType that a negotiating port shows over
+	// SNMP as the one for when auto-negotiation is off. 0 is 30, 1000BASE-T, and
+	// [NoPortType] none.
+	KeptType int
 	// AutonegAdmin is the configured autonegotiation in the GoAhead web UI: "1"
 	// for negotiating, "2" for forced. "" shows as "1", which is what a
 	// GS728TPP (10.2.5.10, firmware 6.0.1.30) returned for every port on
@@ -568,6 +573,17 @@ type State struct {
 	HideCommunityNames bool
 	// ShownCommunities are the positions whose names HideCommunityNames leaves as they are.
 	ShownCommunities []int
+	// LAGs are the members of each LAG by its ifIndex. Only NETGEAR's LAG tables over SNMP
+	// show them, beside the ports with IfType 161 as LAGs without members; the command
+	// line and the web pages of the fake do not.
+	LAGs map[int][]int
+	// HideLAGMembers makes the agent show its LAGs but no member of any.
+	HideLAGMembers bool
+	// PortTableDelay is how long after its answer the agent carries out a change to
+	// NETGEAR's port table.
+	PortTableDelay time.Duration
+	// NoPortTable makes the agent have neither NETGEAR's port table nor its LAG tables.
+	NoPortTable bool
 	// SNMPv3Users are the rows of the standard user table. The fake has the table but
 	// does not speak SNMPv3.
 	SNMPv3Users []SNMPv3UserSim
@@ -861,6 +877,10 @@ func (s *State) Snapshot() *State {
 		SNMPCommunities:           slices.Clone(s.SNMPCommunities),
 		HideCommunityNames:        s.HideCommunityNames,
 		ShownCommunities:          slices.Clone(s.ShownCommunities),
+		LAGs:                      cloneLAGs(s.LAGs),
+		NoPortTable:               s.NoPortTable,
+		HideLAGMembers:            s.HideLAGMembers,
+		PortTableDelay:            s.PortTableDelay,
 		SNMPv3Users:               slices.Clone(s.SNMPv3Users),
 		EventLog:                  s.EventLog.clone(),
 		SaveConfig:                s.SaveConfig,
@@ -926,6 +946,8 @@ func (s *State) Restore(snap *State) {
 	s.SNMPCommunities = snap.SNMPCommunities
 	s.HideCommunityNames = snap.HideCommunityNames
 	s.ShownCommunities = snap.ShownCommunities
+	s.LAGs, s.NoPortTable = snap.LAGs, snap.NoPortTable
+	s.HideLAGMembers, s.PortTableDelay = snap.HideLAGMembers, snap.PortTableDelay
 	s.SNMPv3Users = snap.SNMPv3Users
 	s.EventLog = snap.EventLog
 	s.SaveConfig = snap.SaveConfig
@@ -1453,7 +1475,7 @@ func (s *State) ApplyWrite(oid string, value any) {
 		return
 	}
 
-	if s.applyCommunityWrite(oid, value) {
+	if s.applyCommunityWrite(oid, value) || s.applyPortTableWrite(oid, value) {
 		return
 	}
 
@@ -1806,6 +1828,9 @@ func (s *State) IsWritableOID(oid string) bool {
 		return true
 	}
 	if s.isWritableCommunityOID(oid) {
+		return true
+	}
+	if _, sim := s.portTableCell(oid); sim != nil {
 		return true
 	}
 	if _, ok := columnTail(snmp.IfAdminStatus, oid); ok {

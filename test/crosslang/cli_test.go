@@ -541,7 +541,9 @@ func TestCLIPrograms(t *testing.T) {
 	} {
 		t.Run(strconv.Itoa(i), func(t *testing.T) {
 			argv = append(argv, cliSelector(f)...)
-			for part, detail := range compareCLI(findings{}, runProgram(t, goProgram("gngsw"), "", argv), runProgram(t, needPython(t, "ngsw"), "", argv)) {
+			g, p := runProgram(t, goProgram("gngsw"), "", argv), runProgram(t, needPython(t, "ngsw"), "", argv)
+			g.Stdout, p.Stdout = f.withoutOnlyGo(g.Stdout, false), f.withoutOnlyGo(p.Stdout, true)
+			for part, detail := range compareCLI(findings{}, g, p) {
 				t.Errorf("%q: %s differs:\n%s", argv, part, detail.detail)
 			}
 		})

@@ -758,41 +758,6 @@ func TestSetPortDescriptionProtectedPortBlocksWithoutForce(t *testing.T) {
 	}
 }
 
-// --- SetPortSpeed / SetFlowControl: always refused ----------------------
-
-func TestSetPortSpeedAlwaysRefusesByName(t *testing.T) {
-	client := newScriptedWriteClient(nil, nil)
-	w, err := NewWriter(client, mustModel(t, "gsm7252ps"))
-	if err != nil {
-		t.Fatalf("NewWriter: %v", err)
-	}
-	err = w.SetPortSpeed(context.Background(), 5, model.AutoPortSpeed(), false)
-	if !errors.Is(err, model.ErrUnsupportedCapability) {
-		t.Fatalf("SetPortSpeed error = %v, want ErrUnsupportedCapability", err)
-	}
-	if !strings.Contains(err.Error(), "NEGOTIATED port rate") {
-		t.Errorf("SetPortSpeed error = %q, want it to explain the negotiated-vs-configured distinction", err.Error())
-	}
-	if len(client.sets) != 0 {
-		t.Errorf("sets = %+v, want none: SetPortSpeed must never issue a SET", client.sets)
-	}
-}
-
-func TestSetFlowControlAlwaysRefusesByName(t *testing.T) {
-	client := newScriptedWriteClient(nil, nil)
-	w, err := NewWriter(client, mustModel(t, "gsm7252ps"))
-	if err != nil {
-		t.Fatalf("NewWriter: %v", err)
-	}
-	err = w.SetFlowControl(context.Background(), 5, true, false)
-	if !errors.Is(err, model.ErrUnsupportedCapability) {
-		t.Fatalf("SetFlowControl error = %v, want ErrUnsupportedCapability", err)
-	}
-	if len(client.sets) != 0 {
-		t.Errorf("sets = %+v, want none: SetFlowControl must never issue a SET", client.sets)
-	}
-}
-
 // setVarbindsEqual compares two []SetVarbind slices for exact equality
 // (OID, Value, TypeLetter).
 func setVarbindsEqual(a, b []SetVarbind) bool {
