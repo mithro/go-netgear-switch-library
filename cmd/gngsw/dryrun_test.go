@@ -164,7 +164,7 @@ func TestDryRunRefusesWrongArguments(t *testing.T) {
 			{"snmp-community", "add", "--name-file", password, "--access", "x", "--allow-from", "any"},
 		},
 		"change_snmp_community":  {{"snmp-community", "change", "1", "--access", "x"}},
-		"remove_snmp_community":  {{"snmp-community", "remove", "--", "-1"}},
+		"remove_snmp_community":  {{"snmp-community", "remove", "x"}},
 		"upload_certificate":     {{"upload-certificate", "--force", "--cert", password, "--key", password}, {"upload-certificate", "--cert", filepath.Join(dir, "none"), "--key", password}},
 		"upload_certificate_scp": {{"upload-certificate-scp", "--force", "--scp-source", "nobody", "--scp-password-file", password}, {"upload-certificate-scp", "--scp-source", "a@b", "--scp-password-file", empty}},
 	}

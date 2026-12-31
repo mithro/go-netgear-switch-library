@@ -860,6 +860,10 @@ func TestWritesRefuseAPortTheSwitchLacks(t *testing.T) {
 		"m4300-24x": {exclude, disable},
 		"gs728tpp":  {poeOff, cycle, clearFault, pvid, exclude, disable, describe, speed},
 	} {
+		m, err := model.GetModel(key)
+		if err != nil {
+			t.Fatal(err)
+		}
 		for _, op := range writes {
 			for _, port := range noSuchPorts(key, op.name) {
 				st := newState(t, key)
@@ -867,7 +871,11 @@ func TestWritesRefuseAPortTheSwitchLacks(t *testing.T) {
 				_, addr := startFace(t, key, st)
 				sess := &applyCounter{Session: webui.NewHTTPClient(addr, "password", webui.HTTPSpecs[key])}
 				err := op.run(context.Background(), mustNewWriter(t, sess, key), port)
-				if !errors.Is(err, model.ErrConfig) || !strings.Contains(err.Error(), fmt.Sprintf("port %d is not", port)) {
+				says := fmt.Sprintf("port %d is not", port) // on the page
+				if port < 1 || port > m.PortCount {
+					says = fmt.Sprintf("port %d is outside 1-", port)
+				}
+				if !errors.Is(err, model.ErrConfig) || !strings.Contains(err.Error(), says) {
 					t.Errorf("%s %s port %d: err = %v, want ErrConfig naming the port", key, op.name, port, err)
 				}
 				if sess.applies != 0 || settings(t, st) != before {
@@ -878,11 +886,15 @@ func TestWritesRefuseAPortTheSwitchLacks(t *testing.T) {
 	}
 }
 
-// noSuchPorts are ports key lacks for op; the GS305EP has PoE on four of five.
+// noSuchPorts are ports key lacks for op; the GS305EP has PoE on four of five, and the
+// M4300-24X has 24 of the 28 ports of its family.
 func noSuchPorts(key, op string) []int {
 	ports := []int{-1, 0, 99}
 	if key == "gs305ep" && strings.Contains(op, "PoE") {
 		ports = append(ports, 5)
+	}
+	if key == "m4300-24x" {
+		ports = append(ports, 27)
 	}
 	return ports
 }

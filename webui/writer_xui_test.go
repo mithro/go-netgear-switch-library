@@ -199,12 +199,12 @@ func TestFastpathSetPortEnabledSurfacesSwitchRefusal(t *testing.T) {
 
 func TestFastpathSetPortEnabledRejectsAPortThePageDoesNotRender(t *testing.T) {
 	sess := newXUIFakeSession(map[string]string{
-		"/portsConfiguration.html": readFixture(t, "gsm7252ps_portsConfiguration.html"),
+		"/portsConfiguration.html": regexp.MustCompile(`1/0/7\b`).ReplaceAllString(readFixture(t, "gsm7252ps_portsConfiguration.html"), "1/0/77"),
 	})
 	w := mustNewWriter(t, sess, "gsm7252ps")
-	err := w.SetPortEnabled(context.Background(), 99, false, false)
+	err := w.SetPortEnabled(context.Background(), 7, false, false)
 	if !errors.Is(err, model.ErrConfig) || !strings.Contains(err.Error(), "not on this page") {
-		t.Errorf("SetPortEnabled(99): error = %v, want ErrConfig mentioning \"not on this page\"", err)
+		t.Errorf("SetPortEnabled(7): error = %v, want ErrConfig mentioning \"not on this page\"", err)
 	}
 }
 
@@ -1076,11 +1076,11 @@ func TestGS110EMXPortNoMustBeSemicolonTerminatedAtTheWriterLevel(t *testing.T) {
 	}
 }
 
-func TestGS110EMXRejectsAPortItDoesNotRender(t *testing.T) {
+func TestGS110EMXRejectsAPortItLacks(t *testing.T) {
 	w := mustNewWriter(t, newGS110EMXFakeSession(), "gs110emx")
 	err := w.SetPortEnabled(context.Background(), 99, false, false)
-	if !errors.Is(err, model.ErrConfig) || !strings.Contains(err.Error(), "not on this page") {
-		t.Errorf("SetPortEnabled(99) on gs110emx: error = %v, want ErrConfig mentioning \"not on this page\"", err)
+	if !errors.Is(err, model.ErrConfig) || !strings.Contains(err.Error(), "outside 1-10") {
+		t.Errorf("SetPortEnabled(99) on gs110emx: error = %v, want ErrConfig mentioning \"outside 1-10\"", err)
 	}
 }
 

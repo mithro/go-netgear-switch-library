@@ -432,7 +432,7 @@ func WithClock(now func() time.Time, sleep func(ctx context.Context, d time.Dura
 // backends do. That is an upper bound: which ports a page has only the switch can say.
 func (w *Writer) guard(port int, force bool) error {
 	if port < 1 || port > w.model.PortCount {
-		return model.ArgumentError(fmt.Errorf("port %d is outside 1-%d, the port range of model %q: %w", port, w.model.PortCount, w.model.Key, model.ErrHTTP))
+		return fmt.Errorf("port %d is outside 1-%d, the port range of model %q: %w", port, w.model.PortCount, w.model.Key, model.ErrConfig)
 	}
 	if w.protectedPorts[port] && !force {
 		return fmt.Errorf("port %d is protected on %q; pass force=true: %w", port, w.model.Key, model.ErrProtectedPort)

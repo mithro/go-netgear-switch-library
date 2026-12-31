@@ -237,7 +237,7 @@ func TestWrongArgumentsAreConfigErrors(t *testing.T) {
 						t.Errorf("%s: %v, want ErrConfig", what, err)
 					}
 					number := strings.HasPrefix(a.what, "VLAN ") || strings.HasPrefix(a.what, "port ")
-					if kind := backendKinds[backend]; number && !errors.Is(err, kind) {
+					if kind := backendKinds[backend]; number && backend != model.BackendHTTP && !errors.Is(err, kind) {
 						t.Errorf("%s: %v, want %v too", what, err, kind)
 					}
 					refused[a.op] = true
