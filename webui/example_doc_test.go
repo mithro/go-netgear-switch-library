@@ -86,3 +86,39 @@ func ExampleParseMembership() {
 	// port 5: excluded
 	// 11232
 }
+
+// ExampleWriter_SetPoE turns the power of a port off. A Writer reads every change back.
+func ExampleWriter_SetPoE() {
+	vsw, err := virtual.NewVirtualSwitch("gs305ep")
+	if err != nil {
+		panic(err)
+	}
+	if err := vsw.Start(); err != nil {
+		panic(err)
+	}
+	defer func() { _ = vsw.Stop() }()
+
+	m, err := model.GetModel("gs305ep")
+	if err != nil {
+		panic(err)
+	}
+	spec, err := webui.HTTPSpec(m)
+	if err != nil {
+		panic(err)
+	}
+	client := webui.NewHTTPClient(fmt.Sprintf("%s:%d", vsw.Host, vsw.HTTPPort), "password", spec)
+	defer func() { _ = client.Close() }() // logs out
+	writer, err := webui.NewWriter(client, m, webui.WithProtectedPorts(5))
+	if err != nil {
+		panic(err)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := writer.SetPoE(ctx, 1, false, false); err != nil {
+		panic(err)
+	}
+	fmt.Println("port 1 supplies no power now")
+	// Output:
+	// port 1 supplies no power now
+}

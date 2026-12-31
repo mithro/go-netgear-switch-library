@@ -2,6 +2,7 @@ package fastpath_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"time"
@@ -136,4 +137,56 @@ func ExampleCliModelSpec_Iface() {
 	// m4300-24x 1/0/7
 	// gsm7228ps 1/g7
 	// 1/xg49
+}
+
+// Name a port and read the name back, over telnet. A Writer checks every change itself.
+func ExampleWriter_SetPortDescription() {
+	vsw, err := virtual.NewVirtualSwitch("gsm7252ps")
+	if err != nil {
+		panic(err)
+	}
+	if err := vsw.Start(); err != nil {
+		panic(err)
+	}
+	defer func() { _ = vsw.Stop() }()
+
+	m, err := model.GetModel("gsm7252ps")
+	if err != nil {
+		panic(err)
+	}
+	spec, err := fastpath.CLISpec(m)
+	if err != nil {
+		panic(err)
+	}
+	transport, err := fastpath.NewTelnetTransport(fastpath.TelnetConfig{
+		Host:     vsw.Host,
+		Port:     vsw.TelnetPort,
+		Username: "admin",
+		Password: "password",
+	})
+	if err != nil {
+		panic(err)
+	}
+	session := fastpath.NewShellDriver(transport, fastpath.ShellDriverConfig{
+		EnableCmd:    spec.EnableCmd,
+		PagingOffCmd: spec.PagingOffCmd,
+	})
+	defer func() { _ = session.Close() }()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := session.Setup(ctx); err != nil {
+		panic(err)
+	}
+	writer, err := fastpath.NewWriter(session, m, fastpath.WithProtectedPorts(49, 50))
+	if err != nil {
+		panic(err)
+	}
+	fmt.Println("port 7:", writer.SetPortDescription(ctx, 7, "printer", false))
+
+	err = writer.SetPortEnabled(ctx, 49, false, false)
+	fmt.Println("port 49 off, refused:", errors.Is(err, model.ErrProtectedPort))
+	// Output:
+	// port 7: <nil>
+	// port 49 off, refused: true
 }

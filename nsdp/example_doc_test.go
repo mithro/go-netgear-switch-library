@@ -88,3 +88,44 @@ func ExampleParsePortStatus() {
 	fmt.Println(st.PortID, st.Speed.SpeedMbps(), *st.FlowControl)
 	// Output: 8 1000 true
 }
+
+// Change the host name of a simulated GS110EMX. Writes need the switch's password.
+func ExampleWriter_SetHostname() {
+	vsw, err := virtual.NewVirtualSwitch("gs110emx")
+	if err != nil {
+		panic(err)
+	}
+	if err := vsw.Start(); err != nil {
+		panic(err)
+	}
+	defer func() { _ = vsw.Stop() }()
+
+	m, err := model.GetModel("gs110emx")
+	if err != nil {
+		panic(err)
+	}
+	client, err := nsdp.NewUDPClient(vsw.Host,
+		nsdp.WithServerPort(vsw.NsdpPort),
+		nsdp.WithClientPort(0),
+	)
+	if err != nil {
+		panic(err)
+	}
+	writer, err := nsdp.NewWriter(client, m, "password")
+	if err != nil {
+		panic(err)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := writer.SetHostname(ctx, "sw-lab", false); err != nil {
+		panic(err)
+	}
+	reader, err := nsdp.NewReader(client, m)
+	if err != nil {
+		panic(err)
+	}
+	fmt.Println(reader.GetHostname(ctx))
+	// Output:
+	// sw-lab <nil>
+}
