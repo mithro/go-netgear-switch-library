@@ -175,7 +175,7 @@ func runReadSuite(t *testing.T, provider Provider, modelKey string) {
 	}
 
 	served := servedBackends(modelKey, ep)
-	trips, err := triples(modelKey, capabilities.ReadOperations, served)
+	trips, err := triples(modelKey, sharedReads(), served)
 	if err != nil {
 		t.Fatalf("triples(%q): %v", modelKey, err)
 	}

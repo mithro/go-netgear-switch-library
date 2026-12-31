@@ -293,6 +293,7 @@ func TestTheLastWayInIsWhatTheSwitchSaysItIs(t *testing.T) {
 		{"ssh", ssh, "Max SSH Sessions Allowed: ..... 5", "", "left on: ssh"},
 		{"ssh", ssh, "Max SSH Sessions Allowed: ..... many", "", `whether ssh lets anybody in is not known: "Max SSH Sessions Allowed" is "many"`},
 		{"ssh", ssh, "Keys Present: ..... None", `"Keys Present" is "None"`, "ssh is on but lets nobody in"},
+		{"ssh", ssh, "Keys Present: .....", `ssh is on but may let nobody in ("Keys Present" is empty`, `whether ssh lets anybody in is not known: "Keys Present" is empty`},
 		{"ssh", ssh, "Keys Present: ..... No", `"Keys Present" is "No"`, "ssh is on but lets nobody in"},
 		{"ssh", ssh, "Keys Present: ..... Both", "", "left on: ssh"},
 		{"ssh", ssh, "Keys Present: ..... Perhaps", "", `"Keys Present" is "Perhaps", which this library does not know`},

@@ -1,6 +1,9 @@
 package capabilities
 
-import "github.com/mithro/go-netgear-switch-library/model"
+import (
+	"github.com/mithro/go-netgear-switch-library/fastpath"
+	"github.com/mithro/go-netgear-switch-library/model"
+)
 
 // What the web operations of the gs305ep rest on. Nobody has saved a page of one
 // for this library; docs/hardware-findings.md has the details.
@@ -43,6 +46,23 @@ var webCaveats = map[string]map[string]string{
 }
 
 func webCaveat(m *model.SwitchModel, op Operation) string { return webCaveats[m.Key][op.Name] }
+
+// hostKeyCaveat is what the command line's host key operations rest on: KEYS-1 in
+// docs/hardware-findings.md.
+func hostKeyCaveat(m *model.SwitchModel, op Operation) string {
+	spec, err := fastpath.CLISpec(m)
+	if err != nil {
+		return ""
+	}
+	if op.Kind == OperationKindRead {
+		return "what the switch prints about its keys comes from a manual and was never recorded on a switch: " + spec.ServiceWriteSource
+	}
+	sshOff := "; that SSH must be off is from the user manual of the M4300"
+	if m.Key == "gsm7252ps" {
+		sshOff += ", and assumed for this model"
+	}
+	return "the command comes from a manual and was never recorded on a switch: " + spec.ServiceWriteSource + sshOff
+}
 
 // portSettingCaveats are what a change of a port's speed or flow control over the web
 // rests on, by model. None was ever tried on a real switch.

@@ -81,10 +81,10 @@ const (
 // The words after the labels that are not counts. The manual has "yes" and "no" for
 // telnet. For the host keys, saved web pages show "Both", and the page of the
 // M4300-24X also knows "RSA", "DSA" and "None". ASSUMED: that the command line uses
-// the same words, and all others.
+// the same words, and all others. "DSA" is a no, since nobody can log in: see entry.
 var (
-	yesWords = []string{"yes", "true", "present", "both", "rsa", "dsa"}
-	noWords  = []string{"no", "false", "not present", "none"}
+	yesWords = []string{"yes", "true", "present", "both", "rsa"}
+	noWords  = []string{"no", "false", "not present", "none", "dsa"}
 )
 
 // entry is what one entryLine says.
@@ -95,15 +95,24 @@ type entry struct {
 	overruled   bool // closed or unclear, but this session got in; see letIn
 }
 
-func (e entry) String() string { return fmt.Sprintf("%q is %q", e.label, e.said) }
+func (e entry) String() string {
+	switch {
+	case e.said == "":
+		return fmt.Sprintf("%q is empty, which may mean that there are none", e.label)
+	case strings.EqualFold(e.said, "dsa"):
+		return fmt.Sprintf("%q is %q, a type with which neither this library nor a current OpenSSH logs in", e.label, e.said)
+	}
+	return fmt.Sprintf("%q is %q", e.label, e.said)
+}
 
 // readEntries returns the entryLines of service that text has.
 func readEntries(service model.Service, text string) []entry {
 	var out []entry
 	fields := serviceFields(text)
 	for _, line := range entryLines[service] {
-		said := strings.TrimSpace(fields[line.label])
-		if said == "" {
+		word, there := fields[line.label]
+		said := strings.TrimSpace(word)
+		if said == "" && (!there || line.label != hostKeysLabel) {
 			continue
 		}
 		e := entry{label: line.label, said: truncateWords(said, 200)}
@@ -126,6 +135,10 @@ func readEntries(service model.Service, text string) []entry {
 type serviceStates struct {
 	list    []model.ServiceStatus
 	entries map[model.Service][]entry
+	// generating is the type of the SSH host key that is being made, or "" if there is none
+	// or the switch does not say. oddGenerating is what it says if that is another word,
+	// such as "No": no switch's word for it was recorded.
+	generating, oddGenerating string
 }
 
 // letIn notes that this session goes over service. Over SSH that shows that the switch
@@ -148,6 +161,15 @@ func (s serviceStates) closed(service model.Service) (entry, bool) {
 		}
 	}
 	return entry{}, false
+}
+
+// noWayIn is closed, and also true if the switch names no host key and does not say that
+// it has none.
+func (s serviceStates) noWayIn(service model.Service) (entry, bool) {
+	if e, known := s.line(service, hostKeysLabel); known && e.said == "" && !e.overruled {
+		return e, true
+	}
+	return s.closed(service)
 }
 
 // line returns what the switch says after label, if it does.
@@ -183,7 +205,7 @@ func (s serviceStates) on() []model.Service {
 // waysIn lists the services other than except over which a login may work.
 func (s serviceStates) waysIn(except model.Service) []model.Service {
 	return slices.DeleteFunc(s.on(), func(service model.Service) bool {
-		_, closed := s.closed(service)
+		_, closed := s.noWayIn(service)
 		return service == except || closed
 	})
 }
@@ -268,8 +290,12 @@ func (w *Writer) guardLockOut(service model.Service, states serviceStates, force
 func (s serviceStates) offAfter(service model.Service) string {
 	var parts []string
 	for _, other := range s.on() {
-		if e, closed := s.closed(other); closed && other != service {
-			parts = append(parts, fmt.Sprintf("%s is on but lets nobody in (%s)", other, e))
+		if e, closed := s.noWayIn(other); closed && other != service {
+			lets := "lets"
+			if !e.closed { // the switch says nothing after "Keys Present"
+				lets = "may let"
+			}
+			parts = append(parts, fmt.Sprintf("%s is on but %s nobody in (%s)", other, lets, e))
 		}
 	}
 	if len(parts) == 0 {
@@ -296,7 +322,8 @@ func (s serviceStates) offAfter(service model.Service) string {
 //     see [CarriedBy]. Over a serial console neither SSH nor telnet is in use.
 //   - No other of the four would be left on. One that is on does not count if the
 //     same pages say that nobody gets in: no sessions allowed, no certificate, no
-//     host keys, or no new telnet logins. If they do not say, it counts. If this
+//     host key but a DSA one, or no new telnet logins. If they do not say, it counts,
+//     except that SSH does not if "Keys Present" has no word after it. If this
 //     session goes over SSH, there is a host key, so that line does not matter.
 //     Whether a firewall, an access list or a password keeps you out is not known.
 //
@@ -333,6 +360,11 @@ func (w *Writer) SetService(ctx context.Context, service model.Service, on bool,
 		if err := w.guardLockOut(service, before, force); err != nil {
 			return none, err
 		}
+	}
+
+	if on && service == model.ServiceSSH && before.generating != "" {
+		return none, fmt.Errorf("%w: the switch is generating an SSH host key (%s), and SSH must be off until that is done; look with %s",
+			ErrNothingChanged, before.generating, lookAtKeys)
 	}
 
 	if err := ctx.Err(); err != nil {
@@ -392,6 +424,10 @@ func (w *Writer) serviceWarnings(service model.Service, on bool, before, after s
 			out = append(out, after.needs(service, "a certificate", certificateLabel))
 		case model.ServiceSSH:
 			out = append(out, after.needs(service, "host keys", hostKeysLabel))
+			if before.oddGenerating != "" {
+				out = append(out, fmt.Sprintf("the switch said %q for %q, which this library does not know; if it was generating a key, SSH should have stayed off until that was done",
+					before.oddGenerating, generatingLabel))
+			}
 		default:
 			out = append(out, serviceTitle(service)+" sends passwords unencrypted")
 		}
@@ -417,7 +453,11 @@ func (w *Writer) serviceWarnings(service model.Service, on bool, before, after s
 		}
 		for _, e := range after.entries[open] {
 			if e.unclear {
-				out = append(out, fmt.Sprintf("whether %s lets anybody in is not known: %s, which this library does not know", open, e))
+				what := ", which this library does not know"
+				if e.said == "" {
+					what = ""
+				}
+				out = append(out, fmt.Sprintf("whether %s lets anybody in is not known: %s%s", open, e, what))
 			}
 			if e.overruled {
 				out = append(out, fmt.Sprintf("the switch says that %s, although this session goes over %s; a new login may fail", e, open))
@@ -438,7 +478,11 @@ func (w *Writer) serviceWarnings(service model.Service, on bool, before, after s
 // needs says what service cannot work without, and what the switch says about it.
 func (s serviceStates) needs(service model.Service, what, label string) string {
 	if e, known := s.line(service, label); known {
-		return fmt.Sprintf("%s needs %s; the switch says that %s", serviceTitle(service), what, e)
+		text := fmt.Sprintf("%s needs %s; the switch says that %s", serviceTitle(service), what, e)
+		if (e.closed || e.said == "") && service == model.ServiceSSH {
+			text += ". To make one, turn SSH off again and generate it over telnet (" + makeRSAKey + ")"
+		}
+		return text
 	}
 	return fmt.Sprintf("%s needs %s; the switch does not say whether it has any", serviceTitle(service), what)
 }
