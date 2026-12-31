@@ -350,6 +350,13 @@ func TestSNMPAccessOverTheCommandLine(t *testing.T) {
 		if code, out, errOut = run(backend, "", "snmp-community", "remove", "3", "--yes"); code != 0 {
 			t.Errorf("remove: exit %d, %s%s", code, out, errOut)
 		}
+		// Telnet's warning comes once, before the list is read: here a wrong position ends it then.
+		for _, args := range [][]string{{"9"}, {"2"}, {"9", "--yes"}, {"2", "--dry-run"}} {
+			code, _, errOut = run(backend, "n\n", append([]string{"snmp-community", "remove"}, args...)...)
+			if (code == 0) != (len(args) == 2 && args[1] == "--dry-run") || strings.Count(errOut, open) != map[bool]int{true: 1}[telnet] {
+				t.Errorf("%v %q: exit %d, %s", backend, args, code, errOut)
+			}
+		}
 		// The one that this program reads with only needs --force here.
 		if code, _, errOut = run(backend, "", "snmp-community", "change", "1", "--access", "ro", "--yes"); code != 4 || !strings.Contains(errOut, "this program itself uses it over SNMP") {
 			t.Errorf("change its own: exit %d, %s", code, errOut)

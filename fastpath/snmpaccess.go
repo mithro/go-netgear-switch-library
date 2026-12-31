@@ -292,11 +292,17 @@ type communityChange struct {
 
 func (c *communityChange) sent() bool { return c.last != "" }
 
-// byHand is what is left if this program does not understand the list any more.
-func (c *communityChange) byHand() string {
-	return fmt.Sprintf("This program cannot repair that. The last command that went out was %q. By hand, on the switch's own command line and with the name of the community "+
+// byHand is what is left if this program does not understand the list any more, or, if now
+// is not nil, only the words for the access and state of that community.
+func (c *communityChange) byHand(now *model.SNMPCommunity) string {
+	can := "This program cannot repair that"
+	if now != nil {
+		can = "This program can still remove the community, but not change it or turn it on. To remove it, use " +
+			c.tool("remove_snmp_community", now.Position, !access.MayBeUsed(*now), model.SNMPCommunitySettings{})
+	}
+	return fmt.Sprintf("%s. The last command that went out was %q. By hand, on the switch's own command line and with the name of the community "+
 		"for NAME, \"show snmpcommunity\" shows the communities; after \"configure\", \"snmp-server community mode NAME\" turns it on, and "+
-		"\"no snmp-server community NAME\" removes it. Do not save the configuration before that", c.last)
+		"\"no snmp-server community NAME\" removes it. Do not save the configuration before that", can, c.last)
 }
 
 func (c *communityChange) tool(op string, position int, inactive bool, s model.SNMPCommunitySettings) string {
@@ -406,7 +412,7 @@ func (w *Writer) communityStep(ctx context.Context, what string, c *communityCha
 	if err != nil {
 		next := "Look with get_snmp_access, and do not repeat the change before that"
 		if errors.Is(err, errUnknownList) {
-			next = c.byHand()
+			next = c.byHand(nil)
 		}
 		text := fmt.Sprintf("%s: the list of communities cannot be read back, so what the switch has now is NOT KNOWN. It may have the community unfinished, open to "+
 			"every address, or out of service. %s", what, next)
@@ -422,7 +428,7 @@ func (w *Writer) communityStep(ctx context.Context, what string, c *communityCha
 			cause = ErrCliCommandRejected
 		}
 		return nil, nil, &StoppedPartWayError{fmt.Errorf("%s: whether the switch did it, and whether the community can be used, is NOT KNOWN: the list has %q for its access "+
-			"and status, which this program does not know. The switch now has %s. %s: %w", what, unknown[now.Position], now, c.byHand(), cause)}
+			"and status, which this program does not know. The switch now has %s. %s: %w", what, unknown[now.Position], now, c.byHand(now), cause)}
 	case cause != nil && done(now):
 		return nil, nil, &StoppedPartWayError{fmt.Errorf("%s: this step is done, but the change stopped there because of an answer that was not expected. %s: %w",
 			what, c.left(now, list), cause)}

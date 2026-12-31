@@ -1287,5 +1287,7 @@ the same, Python would need:
 - on the command line, errors that repeat neither the command nor the answer, a check of the
   characters and words that a name may have there, and warnings that the switch may log the
   command and that telnet does not encrypt it;
+- `get_event_log` to hide the name in a message with `snmp-server community`, as Go does. The
+  switch's own log and its syslog servers still have the name;
 - `ngsw capture` to leave out the communities and passwords, as described above for
   `gngsw capture`.

@@ -192,3 +192,32 @@ func TestParsePortStatusKeepsOperStatus(t *testing.T) {
 		t.Errorf("port 3 oper status = %d, want nil", *ports[2].OperStatus)
 	}
 }
+
+// The switch logs commands, and the name of a community is a secret.
+func TestParseEventLogHidesCommunities(t *testing.T) {
+	for message, want := range map[string]string{
+		"snmp-server community Zzqx":                                  "snmp-server community (hidden)",
+		"CLI:admin: no snmp-server community Zzqx":                    "CLI:admin: no snmp-server community (hidden)",
+		"snmp-server community ipaddr 192.0.2.0 Zzqx":                 "snmp-server community ipaddr 192.0.2.0 (hidden)",
+		"snmp-server community ipmask 255.255.255.0 Zzqx":             "snmp-server community ipmask 255.255.255.0 (hidden)",
+		"no snmp-server community mode Zzqx":                          "no snmp-server community mode (hidden)",
+		"snmp-server community ro Zzqx":                               "snmp-server community ro (hidden)",
+		"SNMP-Server  Community RW  Zzqx ":                            "SNMP-Server  Community RW  (hidden)",
+		"snmp-server community Zzqx rw ipaddress 192.0.2.7":           "snmp-server community (hidden)",
+		`snmp-server community "Zzqx Zzqx"`:                           "snmp-server community (hidden)",
+		"snmp-s com modeZzqx rw":                                      "snmp-s com (hidden)",
+		"snmp-server community ipa 192.0.2.0 Zzqx":                    "snmp-server community (hidden)",
+		"snmp-server community mode Zzqx\nsnmp-server community Zzqx": "snmp-server community mode (hidden)\nsnmp-server community (hidden)",
+		"snmp-server community ro":                                    "snmp-server community (hidden)",
+		"snmp-server contact office":                                  "snmp-server contact office",
+		"Link Up: 1/0/7  ":                                            "Link Up: 1/0/7  ",
+		"SNMP community list changed":                                 "SNMP community list changed",
+	} {
+		in := eventRing(1, 500, uptimeStamp)
+		in.Messages[0] = NewStrRow(testMessageBase+".0", message)
+		log, err := parseRing(in)
+		if err != nil || len(log.Events) != 1 || log.Events[0].Message != want {
+			t.Errorf("%q: %v, %v; want %q", message, log.Events, err, want)
+		}
+	}
+}

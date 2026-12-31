@@ -49,7 +49,8 @@ const positionHelp = `
 Before the question the list is read, and the question shows what is at the position. If
 the list changed until the answer, nothing is sent. Positions move: on the command line,
 removing a community moves those after it up by one, and over SNMP the numbers can be
-others. With --yes nothing is shown first, so run snmp-access just before.
+others. With --yes nothing is shown first, so run snmp-access just before; to remove
+several, start with the highest position, or use --name-file.
 `
 
 const telnetNamesWarning = "WARNING: telnet sends the names of all communities without encryption."
@@ -384,6 +385,11 @@ func (cc *cmdContext) runCommunityWrite(wf *writeFlags, nameFile string, chosen 
 		ref = *chosen
 	}
 	ref.Name = name
+	backend, _ := sw.ResolveBackend() // the change itself reports an error
+	if backend == netgearswitch.BackendTelnet {
+		// Before the list is read, which sends the names already.
+		_, _ = fmt.Fprintln(cc.app.Stderr, telnetNamesWarning)
+	}
 	if chosen != nil && !wf.dryRun && !wf.yes {
 		if err := cc.reading(func(ctx context.Context) error {
 			list, err := sw.GetSNMPAccess(ctx)
@@ -397,10 +403,8 @@ func (cc *cmdContext) runCommunityWrite(wf *writeFlags, nameFile string, chosen 
 			return cc.libraryError(err)
 		}
 	}
-	switch backend, _ := sw.ResolveBackend(); backend { // the change itself reports an error
-	case netgearswitch.BackendTelnet:
-		warning = strings.TrimSpace(warning + "\n" + telnetNamesWarning + "\n" + cliNamesWarning)
-	case netgearswitch.BackendSSH, netgearswitch.BackendConsole:
+	switch backend {
+	case netgearswitch.BackendSSH, netgearswitch.BackendTelnet, netgearswitch.BackendConsole:
 		warning = strings.TrimSpace(warning + "\n" + cliNamesWarning)
 	}
 	approved, code, err := safety.Approve(cc.streams(), safety.WriteRequest{

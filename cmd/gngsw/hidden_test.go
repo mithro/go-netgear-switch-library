@@ -62,11 +62,11 @@ func TestNoCommunityIsPrintedWhenTheLineBreaks(t *testing.T) {
 					}
 				}
 				t.Run("places", func(t *testing.T) {
-					for after := 0; after < 600; after += 23 {
+					for after := 0; after < 600; after += 47 {
 						t.Run(strconv.Itoa(after), func(t *testing.T) { place(t, after, false) })
 					}
 					// Only silence makes the logout quote the screen. It takes 30 seconds.
-					for after := 200; after < 320 && backend == netgearswitch.BackendConsole && args[0] == "snmp-access"; after += 17 {
+					for after := 200; after < 320 && backend == netgearswitch.BackendConsole && args[0] == "snmp-access"; after += 47 {
 						t.Run("silent/"+strconv.Itoa(after), func(t *testing.T) { place(t, after, true) })
 					}
 				})

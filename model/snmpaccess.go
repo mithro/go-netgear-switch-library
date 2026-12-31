@@ -255,6 +255,17 @@ func (e SNMPCommunityExpectation) Empty() bool {
 	return e.Access == "" && e.AllowFrom == "" && e.NameLength == nil
 }
 
+// Check returns an error wrapping [ErrConfig] if Access is set to something that no
+// community can have. The error does not repeat it, since it can be the name of a community
+// in the wrong place.
+func (e SNMPCommunityExpectation) Check() error {
+	switch e.Access {
+	case "", SNMPReadOnly, SNMPReadWrite, SNMPAccessNotKnown:
+		return nil
+	}
+	return fmt.Errorf("unknown SNMP access to expect: it must be %s, %s or %q; nothing was sent: %w", SNMPReadOnly, SNMPReadWrite, SNMPAccessNotKnown, ErrConfig)
+}
+
 // Fits reports whether c is as expected.
 func (e SNMPCommunityExpectation) Fits(c SNMPCommunity) bool {
 	if e.AllowFrom != "" && e.AllowFrom != c.AllowFrom {

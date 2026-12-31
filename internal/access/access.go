@@ -187,12 +187,13 @@ func Choose(list []model.SNMPCommunity, ref model.SNMPCommunityRef, otherWay str
 	return c, nil
 }
 
-// CheckRef refuses a ref that does not name a community in exactly one way.
+// CheckRef refuses a ref that does not name a community in exactly one way, or expects an
+// access that there is not.
 func CheckRef(ref model.SNMPCommunityRef) error {
 	if (ref.Name.Len() > 0) == (ref.Position != nil) {
 		return fmt.Errorf("name the SNMP community by its position or by its name, and not by both: %w", model.ErrConfig)
 	}
-	return nil
+	return ref.Expect.Check()
 }
 
 // MayBeUsed reports whether c is active, or its state is not known.

@@ -545,7 +545,7 @@ func TestCommunityCommandsWithoutEffect(t *testing.T) {
 // says how to repair it by hand, and the list, a removal and another addition still work.
 func TestAnUnknownWordForOff(t *testing.T) {
 	ctx := context.Background()
-	manual := []string{`"no snmp-server community mode NAME"`, `"show snmpcommunity"`, `"snmp-server community mode NAME"`, `"no snmp-server community NAME"`, "cannot repair"}
+	manual := []string{`"no snmp-server community mode NAME"`, `"show snmpcommunity"`, `"snmp-server community mode NAME"`, `"no snmp-server community NAME"`, "This program can still remove the community"}
 	check := func(err error) {
 		t.Helper()
 		var stopped *StoppedPartWayError
@@ -557,12 +557,18 @@ func TestAnUnknownWordForOff(t *testing.T) {
 				t.Errorf("no %s in %v", says, err)
 			}
 		}
+		if strings.Contains(err.Error(), "cannot repair") {
+			t.Errorf("%v", err)
+		}
 		noNames(t, err)
 	}
 	s, w := newCommunitySwitch(t)
 	s.off = "Disabled"
 	_, err := w.ChangeSNMPCommunity(ctx, first, readNet, false)
 	check(err)
+	if !strings.Contains(err.Error(), "use remove_snmp_community with position 1, backend") {
+		t.Errorf("%v", err)
+	}
 	if len(s.changes()) != 1 {
 		t.Errorf("sent %q", s.changes())
 	}

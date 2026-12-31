@@ -57,22 +57,27 @@ const communityDoc = " Call get_snmp_access just before, since the positions cha
 
 // communityExpectation is what the caller saw in the list.
 type communityExpectation struct {
-	ExpectAccess     *string `json:"expect_access,omitempty" jsonschema:"the access of the community in get_snmp_access; if it is another now, nothing is sent"`
+	ExpectAccess     *string `json:"expect_access,omitempty" jsonschema:"the access of the community in get_snmp_access: read-only, read-write or not known; if it is another now, nothing is sent"`
 	ExpectAllowFrom  *string `json:"expect_allow_from,omitempty" jsonschema:"its allow_from in get_snmp_access; if it is another now, nothing is sent"`
 	ExpectNameLength *int    `json:"expect_name_length,omitempty" jsonschema:"its name_length in get_snmp_access; if it is another now, nothing is sent"`
 }
 
 // ref names the community at position. The values are the client's, and one of them can be
 // the name of a community in the wrong place, so no error repeats them.
-func (e communityExpectation) ref(position int, inactive bool) model.SNMPCommunityRef {
+func (e communityExpectation) ref(position int, inactive bool) (model.SNMPCommunityRef, error) {
 	ref := model.SNMPCommunityRef{Position: &position, Inactive: inactive, Expect: model.SNMPCommunityExpectation{NameLength: e.ExpectNameLength}}
+	for _, text := range []*string{e.ExpectAccess, e.ExpectAllowFrom} {
+		if text != nil && *text == "" { // the library would take it for no expectation
+			return ref, fmt.Errorf("expect_access and expect_allow_from cannot be empty; leave out what you do not know; nothing was sent: %w", model.ErrConfig)
+		}
+	}
 	if e.ExpectAccess != nil {
 		ref.Expect.Access = model.SNMPAccessMode(*e.ExpectAccess)
 	}
 	if e.ExpectAllowFrom != nil {
 		ref.Expect.AllowFrom = *e.ExpectAllowFrom
 	}
-	return ref
+	return ref, nil
 }
 
 type changeSNMPCommunityIn struct {
@@ -97,6 +102,10 @@ func registerChangeSNMPCommunity(s *mcp.Server, env EnvFunc) {
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in changeSNMPCommunityIn) (*mcp.CallToolResult, any, error) {
 		return runCommunityWrite(ctx, env, in.selectorFields, in.Backend, name,
 			func(ctx context.Context, sw *netgearswitch.Switch, backend *model.Backend) (model.SNMPCommunityResult, error) {
+				ref, err := in.ref(in.Position, in.Inactive)
+				if err != nil {
+					return model.SNMPCommunityResult{}, err
+				}
 				settings := model.SNMPCommunitySettings{RefuseMore: true}
 				if in.Access != nil {
 					settings.Access = model.SNMPAccessMode(*in.Access)
@@ -104,7 +113,7 @@ func registerChangeSNMPCommunity(s *mcp.Server, env EnvFunc) {
 				if in.AllowFrom != nil {
 					settings.AllowFrom = *in.AllowFrom
 				}
-				return sw.ChangeSNMPCommunity(ctx, in.ref(in.Position, in.Inactive), settings,
+				return sw.ChangeSNMPCommunity(ctx, ref, settings,
 					netgearswitch.Write{Force: in.Force, Backend: backend})
 			})
 	})
@@ -130,7 +139,10 @@ func registerRemoveSNMPCommunity(s *mcp.Server, env EnvFunc) {
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in removeSNMPCommunityIn) (*mcp.CallToolResult, any, error) {
 		return runCommunityWrite(ctx, env, in.selectorFields, in.Backend, name,
 			func(ctx context.Context, sw *netgearswitch.Switch, backend *model.Backend) (model.SNMPCommunityResult, error) {
-				ref := in.ref(in.Position, in.Inactive)
+				ref, err := in.ref(in.Position, in.Inactive)
+				if err != nil {
+					return model.SNMPCommunityResult{}, err
+				}
 				if ref.Expect.Empty() {
 					return model.SNMPCommunityResult{}, fmt.Errorf("say what is at the position, with expect_access, expect_allow_from or expect_name_length "+
 						"from get_snmp_access, since positions can move; nothing was sent: %w", model.ErrConfig)
