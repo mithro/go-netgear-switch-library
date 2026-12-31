@@ -167,6 +167,7 @@ func TestSetPVIDRefusals(t *testing.T) {
 		"other button":            {key: "gsm7252ps", change: edits(`VALUE="APPLY"`, `VALUE="RESET"`), want: model.ErrHTTPUnexpectedPage, text: "RESET"},
 		"no page field":           {key: "gsm7252ps", change: edits(`NAME=v_1_3_1 `, `NAME=v_1_3_9 `), want: model.ErrHTTPUnexpectedPage, text: "page-level fields"},
 		"another column":          {key: "gsm7252ps", change: edits(`v_1_2_8 `, `v_1_2_7 `), want: model.ErrHTTPUnexpectedPage, text: "columns that were captured"},
+		"one more column":         {key: "gsm7252ps", change: edits(`NAME=1.44.52.v_1_2_8 `, `NAME=1.44.52.v_1_2_7 VALUE="0"><INPUT TYPE=hidden NAME=1.44.52.v_1_2_8 `), want: model.ErrHTTPUnexpectedPage, text: "columns that were captured"},
 		"no checkbox":             {key: "gsm7252ps", change: edits(`name="1.44.52.gecb297"`, ``), want: model.ErrHTTPUnexpectedPage, text: "checkbox"},
 		"a port twice":            {key: "gsm7252ps", change: edits(`VALUE="1/0/45"`, `VALUE="1/0/44"`), want: model.ErrHTTPUnexpectedPage, text: "twice"},
 	} {
