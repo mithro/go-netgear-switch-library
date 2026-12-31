@@ -1059,6 +1059,17 @@ library has run them on a switch. To have the same, Python would need:
 Neither library can log in with a key or store a user's key on a switch. No supported
 switch is known to accept one.
 
+## The web UI over HTTPS on request (December 2026)
+
+Go can use the web UI of the GSM7252PS, S3300 and M4300-24X over HTTPS: `WithHTTPS`, `gngsw
+--https`, `NGSW_HTTPS`, `https.use` in the inventory. In Python each model has one fixed scheme,
+HTTPS on the M4300-16X only, as in Go without these. It IGNORES `https.use`: with the same
+inventory it sends the password over plain HTTP and says nothing.
+
+On these three models Go does not follow a redirect from HTTP to HTTPS on the same host, since
+that would be HTTPS that nobody asked for, without a check of the certificate. It is an error
+that says so. On the GS728TPP and the Plus models, where HTTPS cannot be asked for, Go follows it.
+
 ## Pinning the SSH host key and the HTTPS certificate (December 2026)
 
 In Go the inventory can say what to expect, as `ssh.host_key_sha256` and

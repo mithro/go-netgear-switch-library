@@ -338,9 +338,18 @@ func (f *HTTPFace) newCookie() string {
 	return value
 }
 
+// cookieName is the name of the session cookie. The m4300-24x is ASSUMED to call it as the
+// m4300-16x does over HTTPS, and the others to have one name only.
+func (f *HTTPFace) cookieName(r *http.Request) string {
+	if r.TLS != nil && f.spec.ModelKey == "m4300-24x" {
+		return "SIDSSL"
+	}
+	return f.spec.CookieName
+}
+
 // loggedIn reports whether r has the cookie of a login to this face.
 func (f *HTTPFace) loggedIn(r *http.Request) bool {
-	return slices.ContainsFunc(r.CookiesNamed(f.spec.CookieName), func(c *http.Cookie) bool { return slices.Contains(f.cookies, c.Value) })
+	return slices.ContainsFunc(r.CookiesNamed(f.cookieName(r)), func(c *http.Cookie) bool { return slices.Contains(f.cookies, c.Value) })
 }
 
 // countWithoutLogin counts r if its model has a login cookie and r is without one. It is
@@ -361,19 +370,16 @@ func (f *HTTPFace) refererOK(r *http.Request, isPost bool) bool {
 	if r.Header.Get("Referer") == "" {
 		return false
 	}
-	if isPost && f.spec.Secure {
+	if isPost && (f.spec.Secure || r.TLS != nil) { // seen on the m4300-16x, over HTTPS
 		return r.Header.Get("Origin") != ""
 	}
 	return true
 }
 
-// send mirrors Python Handler._send: always Content-Type text/html, an
-// explicit Content-Length, and the Set-Cookie of a new login only when withCookie.
-func (f *HTTPFace) send(w http.ResponseWriter, text string, status int, withCookie bool) {
+// send mirrors Python Handler._send: always Content-Type text/html and an
+// explicit Content-Length.
+func (f *HTTPFace) send(w http.ResponseWriter, text string, status int) {
 	data := []byte(text)
-	if withCookie {
-		w.Header().Set("Set-Cookie", f.spec.CookieName+"="+f.newCookie()+"; path=/")
-	}
 	w.Header().Set("Content-Type", "text/html")
 	w.Header().Set("Content-Length", strconv.Itoa(len(data)))
 	w.WriteHeader(status)
@@ -383,7 +389,7 @@ func (f *HTTPFace) send(w http.ResponseWriter, text string, status int, withCook
 func (f *HTTPFace) handleGet(w http.ResponseWriter, r *http.Request) {
 	path := r.URL.Path
 	if !f.refererOK(r, false) {
-		f.send(w, "403 Forbidden", http.StatusForbidden, false)
+		f.send(w, "403 Forbidden", http.StatusForbidden)
 		return
 	}
 	if f.spec.HTMLDialect == webui.HTMLDialectGoAheadXML {
@@ -391,22 +397,22 @@ func (f *HTTPFace) handleGet(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if path == f.spec.LoginPath {
-		f.send(w, f.renderLogin(), http.StatusOK, false)
+		f.send(w, f.renderLogin(), http.StatusOK)
 		return
 	}
 	if !f.known[path] {
-		f.send(w, notFoundBody, http.StatusNotFound, false)
+		f.send(w, notFoundBody, http.StatusNotFound)
 		return
 	}
 	f.countWithoutLogin(r)
 	if field := f.spec.SessionTokenField; field != "" {
 		token := r.URL.Query().Get(field)
 		if path == f.spec.LogoutPath {
-			f.send(w, f.tokenLogout(token), http.StatusOK, false)
+			f.send(w, f.tokenLogout(token), http.StatusOK)
 			return
 		}
 		if !f.tokenLive(token) {
-			f.send(w, RenderGS110EMXSessionLost(), http.StatusOK, false)
+			f.send(w, RenderGS110EMXSessionLost(), http.StatusOK)
 			return
 		}
 	}
@@ -417,16 +423,16 @@ func (f *HTTPFace) handleGet(w http.ResponseWriter, r *http.Request) {
 		// TASK 9/10 SEAM: this model's HTMLDialect has no renderer wired yet
 		// (see dispatchRender's doc comment) -- an honest 404, never the
 		// STANDARD-dialect fallback rendering the wrong shape.
-		f.send(w, notFoundBody, http.StatusNotFound, false)
+		f.send(w, notFoundBody, http.StatusNotFound)
 		return
 	}
-	f.send(w, page, http.StatusOK, false)
+	f.send(w, page, http.StatusOK)
 }
 
 func (f *HTTPFace) handlePost(w http.ResponseWriter, r *http.Request) {
 	path := r.URL.Path
 	if !f.refererOK(r, true) {
-		f.send(w, "403 Forbidden", http.StatusForbidden, false)
+		f.send(w, "403 Forbidden", http.StatusForbidden)
 		return
 	}
 	if f.spec.HTMLDialect == webui.HTMLDialectGoAheadXML {
@@ -448,7 +454,7 @@ func (f *HTTPFace) handlePost(w http.ResponseWriter, r *http.Request) {
 	if path == f.spec.CertUploadPath && strings.HasPrefix(contentType, "multipart/form-data") {
 		f.countWithoutLogin(r)
 		status, page := f.handleCertUpload(contentType, raw)
-		f.send(w, page, status, false)
+		f.send(w, page, status)
 		return
 	}
 
@@ -463,24 +469,27 @@ func (f *HTTPFace) handlePost(w http.ResponseWriter, r *http.Request) {
 			f.state.saveAndLog()
 		}
 		if f.spec.SessionTokenField != "" {
-			f.send(w, f.tokenLogin(ok), http.StatusOK, false)
+			f.send(w, f.tokenLogin(ok), http.StatusOK)
 			return
 		}
 		body := "Login failed"
 		if ok {
 			body = "OK"
 		}
-		f.send(w, body, http.StatusOK, ok)
+		if ok {
+			w.Header().Set("Set-Cookie", f.cookieName(r)+"="+f.newCookie()+"; path=/")
+		}
+		f.send(w, body, http.StatusOK)
 		return
 	}
 
 	if !f.known[path] {
-		f.send(w, notFoundBody, http.StatusNotFound, false)
+		f.send(w, notFoundBody, http.StatusNotFound)
 		return
 	}
 	f.countWithoutLogin(r)
 	if field := f.spec.SessionTokenField; field != "" && !f.tokenLive(form[field]) {
-		f.send(w, RenderGS110EMXSessionLost(), http.StatusOK, false)
+		f.send(w, RenderGS110EMXSessionLost(), http.StatusOK)
 		return
 	}
 	f.renderMu.Lock()
@@ -489,13 +498,13 @@ func (f *HTTPFace) handlePost(w http.ResponseWriter, r *http.Request) {
 	if !implemented {
 		// TASK 9/10 SEAM: see handleGet's matching branch / dispatchRender's
 		// doc comment.
-		f.send(w, notFoundBody, http.StatusNotFound, false)
+		f.send(w, notFoundBody, http.StatusNotFound)
 		return
 	}
 	if page == gs105peNoReply {
 		panic(http.ErrAbortHandler) // net/http then closes the connection
 	}
-	f.send(w, page, http.StatusOK, false)
+	f.send(w, page, http.StatusOK)
 }
 
 // parseHTTPFormBody url-decodes raw and collapses each key to its FIRST
@@ -699,20 +708,20 @@ func (f *HTTPFace) goaheadGet(w http.ResponseWriter, r *http.Request) {
 		// SimulateGoAheadSessionExpiry) answers the same way even with an
 		// otherwise-valid cookie.
 		if !f.loggedIn(r) || f.consumeGoAheadSessionExpiry() {
-			f.send(w, UnauthenticatedResponse(), http.StatusOK, false)
+			f.send(w, UnauthenticatedResponse(), http.StatusOK)
 			return
 		}
 		f.renderMu.Lock()
 		page, ok := RenderGS728TPPWcd(f.state, decoded[strings.Index(decoded, "wcd?"):])
 		f.renderMu.Unlock()
 		if !ok {
-			f.send(w, notFoundBody, http.StatusNotFound, false)
+			f.send(w, notFoundBody, http.StatusNotFound)
 			return
 		}
-		f.send(w, page, http.StatusOK, false)
+		f.send(w, page, http.StatusOK)
 		return
 	}
-	f.send(w, notFoundBody, http.StatusNotFound, false)
+	f.send(w, notFoundBody, http.StatusNotFound)
 }
 
 // goaheadPost serves the GoAhead XML_API write flow: a POST of an XML body
@@ -727,11 +736,11 @@ func (f *HTTPFace) goaheadPost(w http.ResponseWriter, r *http.Request) {
 	// SimulateGoAheadSessionExpiry) answers the same way even with an
 	// otherwise-valid cookie; the write is never applied in that case.
 	if !f.loggedIn(r) || f.consumeGoAheadSessionExpiry() {
-		f.send(w, UnauthenticatedResponse(), http.StatusOK, false)
+		f.send(w, UnauthenticatedResponse(), http.StatusOK)
 		return
 	}
 	if !strings.HasSuffix(pathOnly, "/wcd") {
-		f.send(w, notFoundBody, http.StatusNotFound, false)
+		f.send(w, notFoundBody, http.StatusNotFound)
 		return
 	}
 	raw, _ := io.ReadAll(r.Body)

@@ -136,6 +136,17 @@
 // is not added automatically: pass "host:49152" to [NewHTTPClient] for that
 // model. The root package does this itself.
 //
+// [HTTPModelSpec.OverHTTPS] is for the gsm7252ps, gsm7228ps and m4300-24x over HTTPS, on
+// port 443. Nobody has tried that on a real one. For the first two the client then accepts
+// TLS 1.0 and its ciphers, but not RC4; the settings are named in full, so neither the
+// version of Go nor GODEBUG changes them. The other clients keep Go's defaults, which
+// refuse a switch that has only TLS 1.1 or only RSA key exchange.
+//
+// On these three a redirect from HTTP to HTTPS is an error, which says that HTTPS has to be
+// asked for. On the gs728tpp and the Plus models, where it cannot be, one on the same host
+// is followed, except where no redirect is. That is HTTPS without a check of the
+// certificate. None from HTTPS to HTTP is followed.
+//
 // The certificate of the switch is not checked by default, because these
 // switches ship with self-signed ones. An HTTPS connection is then encrypted
 // but the client cannot tell the switch from an impostor. Use
@@ -185,8 +196,8 @@
 // connection does not show whether the switch applied it. For the same reason a POST
 // does not follow a redirect: it is an error that says so, and wraps
 // [model.ErrHTTPAuth] if the redirect leads to the login page. Only the login follows
-// a 301, 302 or 303, with a GET and on the same host. The password is sent once. A
-// read follows a redirect on the same host only. If one leads to the login page
+// a 301, 302 or 303, with a GET and on the same host, port and scheme, or from HTTP to
+// HTTPS as said above. The password is sent once. A read follows a redirect within the same limits only. If one leads to the login page
 // elsewhere, the session is gone, and the next call logs in again.
 //
 // # Writes

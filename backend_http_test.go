@@ -684,3 +684,33 @@ func TestHTTPWritesKeepPortProtection(t *testing.T) {
 		}
 	}
 }
+
+// A browser leaves the usual port out of Host, Referer and Origin.
+func TestWebHostWithoutTheUsualPort(t *testing.T) {
+	m, err := GetModel("m4300-24x")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tt := range []struct {
+		host string
+		opts []SwitchOption
+		want string
+	}{
+		{"192.0.2.1:443", nil, "192.0.2.1"},
+		{"192.0.2.1:8443", nil, "192.0.2.1:8443"},
+		{"192.0.2.1:80", []SwitchOption{WithHTTPSPort(443)}, "192.0.2.1"},
+		{"[2001:db8::1]:443", nil, "[2001:db8::1]"},
+	} {
+		sw, err := New(m, tt.host, append(tt.opts, WithHTTPS(true))...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		spec, err := sw.webSpec()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := sw.webHost(spec); got != tt.want {
+			t.Errorf("%s: %q, want %q", tt.host, got, tt.want)
+		}
+	}
+}

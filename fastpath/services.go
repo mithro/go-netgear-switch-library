@@ -250,7 +250,10 @@ func (d *ShellDriver) CarriedBy() model.Backend {
 // inUse says why turning service off may end the writer's own session, or returns "".
 func (w *Writer) inUse(service model.Service) string {
 	if service != model.ServiceSSH && service != model.ServiceTelnet {
-		return "" // no command line runs over the web UI
+		if w.serviceUse == nil {
+			return "" // no command line runs over the web UI
+		}
+		return w.serviceUse(service)
 	}
 	switch carrier := CarriedBy(w.session); carrier {
 	case model.Backend(service):

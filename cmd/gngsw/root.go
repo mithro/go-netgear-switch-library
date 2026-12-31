@@ -106,7 +106,9 @@ func newRootCmd(cc *cmdContext) *cobra.Command {
 	pf.IntVar(&cc.flags.consoleBaud, "console-baud", 0, "speed of the serial console (default 115200; some older switches have 9600); overrides NGSW_CONSOLE_BAUD and the inventory's console.baud")
 	pf.BoolVar(&cc.flags.consoleUseOpenSession, "console-use-open-session", false, "use the console also if somebody is logged in there, except in a configuration mode, and log that session out at the end")
 	pf.StringArrayVar(&cc.flags.sshHostKeys, "ssh-host-key-sha256", nil, "SHA-256 fingerprint of the SSH host key to expect at --host, as ssh-host-key shows it; can be given more than once; checked only by a command that uses SSH, see --backend, which then sends nothing if the key is another")
-	pf.StringArrayVar(&cc.flags.httpsCertificates, "https-certificate-sha256", nil, "SHA-256 fingerprint of the certificate to expect at --host, as https-certificate shows it, for the M4300-16X; can be given more than once; checked only by a command that uses the web UI, see --backend, which then sends nothing if the certificate is another, and by the certificate uploads")
+	pf.Var(optionalBool{&cc.flags.https}, "https", "use the web UI over HTTPS, or with --https=false over plain HTTP, instead of the model's default; the other one is never tried instead. HTTPS can be asked for on the GSM7252PS, S3300 and M4300-24X, and the M4300-16X always uses it. Without a pinned certificate, see --https-certificate-sha256, whatever answers at the address gets the password; overrides the inventory's https.use")
+	pf.Lookup("https").NoOptDefVal = "true"
+	pf.StringArrayVar(&cc.flags.httpsCertificates, "https-certificate-sha256", nil, "SHA-256 fingerprint of the certificate to expect at --host, as https-certificate shows it, for the M4300-16X, or with --https; can be given more than once; checked only by a command that uses the web UI, see --backend, which then sends nothing if the certificate is another, and by the certificate uploads")
 	pf.BoolVar(&cc.flags.asJSON, "json", false, "emit machine-readable JSON output")
 	pf.BoolVarP(&cc.flags.verbose, "verbose", "v", false, "print diagnostics on error")
 

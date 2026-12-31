@@ -58,6 +58,9 @@ func (cc *cmdContext) remarkOnLogin(sw *netgearswitch.Switch) {
 			return
 		}
 	}
+	if cc.flags.https != nil && backend != netgearswitch.BackendHTTP {
+		say(cc.app.Stderr, "note: ", fmt.Sprintf("--https changes nothing here: this command uses %s, not the web UI", backend))
+	}
 	for _, pin := range []struct {
 		flag, what string
 		given      []string

@@ -77,8 +77,8 @@ func httpHost(host string, spec *webui.HTTPModelSpec) string {
 	if port == "" && spec.WebPort != nil {
 		port = strconv.Itoa(*spec.WebPort)
 	}
-	if port == "" {
-		return name
+	if port == "" || spec.Secure && port == strconv.Itoa(defaultHTTPSPort) {
+		return name // as a browser writes it in Host, Referer and Origin
 	}
 	return name + ":" + port
 }
@@ -101,7 +101,7 @@ func httpReadsSupported(m *model.SwitchModel) bool {
 
 // buildDefaultHTTPSession resolves sw's OWN httpPassword resolveOnce cell
 // and builds a not-yet-connected webui.HTTPClient targeting
-// httpHost(sw.host, spec) -- mirroring build_sync_http_client. No I/O:
+// sw.webHost(spec) -- mirroring build_sync_http_client. No I/O:
 // webui.NewHTTPClient only constructs an http.Client/cookie jar; the first
 // real network request happens on first Login/GetPage/PostForm/etc, which
 // is why this is safe to call from lazyHTTPSession's deferred build
@@ -120,7 +120,7 @@ func buildDefaultHTTPSession(sw *Switch, spec *webui.HTTPModelSpec) (webui.Sessi
 	if sw.httpsCertificateList != nil {
 		opts = append(opts, webui.WithCertificateSHA256(sw.httpsCertificateList.Fingerprints()...))
 	}
-	return webui.NewHTTPClient(httpHost(sw.host, spec), required, spec, opts...), nil
+	return webui.NewHTTPClient(sw.webHost(spec), required, spec, opts...), nil
 }
 
 // httpSession returns s's injected webui.Session as-is (WithHTTPClient), or
@@ -161,7 +161,7 @@ func buildHTTPReader(sw *Switch) (BackendReader, error) {
 	if !httpReadsSupported(sw.model) {
 		return nil, fmt.Errorf("model %q HTTP reads are UNVERIFIED-pending-capture: %w", sw.model.Key, model.ErrUnsupportedCapability)
 	}
-	spec, err := webui.HTTPSpec(sw.model)
+	spec, err := sw.webSpec()
 	if err != nil {
 		return nil, err
 	}
@@ -246,7 +246,7 @@ func buildHTTPWriter(sw *Switch) (BackendWriter, error) {
 	if !httpReadsSupported(sw.model) {
 		return nil, fmt.Errorf("model %q HTTP writes are UNVERIFIED-pending-capture: %w", sw.model.Key, model.ErrUnsupportedCapability)
 	}
-	spec, err := webui.HTTPSpec(sw.model)
+	spec, err := sw.webSpec()
 	if err != nil {
 		return nil, err
 	}
@@ -439,11 +439,13 @@ func (l *lazyHTTPSession) PostXML(ctx context.Context, path, body string) (strin
 // in it is sent. Chain certificates must be in certPEM: those that are only in keyPEM are
 // not sent.
 // Without force it then always refuses, with an error wrapping [ErrProtectedPort]:
-// a bad certificate can lock everyone out of the web UI, and both models serve it
-// over plain HTTP, so the private key crosses the network unencrypted.
+// a bad certificate can lock everyone out of the web UI, and over plain HTTP the
+// private key crosses the network unencrypted. On the S3300 [WithHTTPS] avoids that. Add
+// [WithHTTPSCertificate], or whatever answers at the switch's address gets the key.
 //
 // NETGEAR's manuals for both models say that a certificate can be loaded only while
-// HTTPS is off. An S3300-52X said that it had taken one with HTTPS on (July 2026). This
+// HTTPS is off. By them an upload over HTTPS cannot work, but an S3300-52X said that it had
+// taken one with HTTPS on (July 2026). This
 // does not look whether it is on, nor turn it off or on. If the switch refuses, turn HTTPS
 // off, upload, take the error below that wraps [ErrCouldNotRead], turn HTTPS on and
 // compare [Switch.GetHTTPSCertificate].
@@ -464,7 +466,7 @@ func (s *Switch) UploadCertificate(ctx context.Context, certPEM, keyPEM string, 
 	if !s.model.HasBackend(model.BackendHTTP) {
 		return fmt.Errorf("model %q has no HTTP backend: %w", s.model.Key, model.ErrUnsupportedCapability)
 	}
-	spec, err := webui.HTTPSpec(s.model)
+	spec, err := s.webSpec()
 	if err != nil {
 		return err
 	}
@@ -477,7 +479,17 @@ func (s *Switch) UploadCertificate(ctx context.Context, certPEM, keyPEM string, 
 		if want, err = s.checkPair(certPEM, keyPEM, time.Now()); err != nil {
 			return err
 		}
+		if err := s.checkNewCertificate(want); err != nil {
+			return err
+		}
 		if !force {
+			switch {
+			case spec.Secure && s.httpsCertificateList == nil:
+				return errNeedsForce("no certificate is pinned, so whatever answers at the switch's address gets the private key; " +
+					"pin the one it has now and the new one, with https.certificate_sha256 in the inventory, --https-certificate-sha256 or WithHTTPSCertificate")
+			case spec.Secure:
+				return errNeedsForce("a bad certificate can lock everyone out of the web UI, which is used over HTTPS here")
+			}
 			return errNeedsForce("this model's web UI is plain HTTP, so the private key crosses the network unencrypted")
 		}
 	}

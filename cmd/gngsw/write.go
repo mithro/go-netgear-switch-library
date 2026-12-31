@@ -883,6 +883,10 @@ Afterwards the command compares the certificate that the switch presents, for up
 failure is EXPECTED: if it says that the switch accepted the certificate, turn HTTPS on
 and compare what "gngsw https-certificate" shows. It always needs --force.
 
+The private key crosses the network unencrypted. On the S3300 --https avoids that. Then
+pin the present certificate and the new one too, with --https-certificate-sha256 or in the
+inventory: without a pin, whatever answers at the switch's address gets the key.
+
 It logs in to the web UI whatever --backend says. On the S3300 that makes the switch
 save its running configuration, so unsaved changes become permanent.`,
 		Args: cobra.NoArgs,
@@ -917,8 +921,13 @@ save its running configuration, so unsaved changes become permanent.`,
 			return cc.fail(safety.ExitError, "%s", err)
 		}
 		description := fmt.Sprintf("upload SSL certificate (%s) + key (%s)", certPath, keyPath)
-		warning := "WARNING: uploading a certificate replaces the switch's running certificate and restarts its web server. " +
-			"The private key crosses the network unencrypted."
+		warning := "WARNING: uploading a certificate replaces the switch's running certificate and restarts its web server."
+		switch {
+		case !sw.WebOverHTTPS():
+			warning += " The private key crosses the network unencrypted."
+		case sw.PinnedIdentities(netgearswitch.BackendHTTP) == nil:
+			warning += " No certificate is pinned, so whatever answers at the switch's address gets the private key: pin the present one and the new one, with --https-certificate-sha256 or https.certificate_sha256 in the inventory."
+		}
 		if err := cc.warnAboutCertificate(sw.CheckCertificateAndKey(certPEM, keyPEM)); err != nil {
 			return cc.libraryError(err)
 		}

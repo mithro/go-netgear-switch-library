@@ -183,6 +183,9 @@ type HTTPModelSpec struct {
 	// CookieName is the session cookie that a successful login must set. It is
 	// empty on the gs110emx, which uses SessionTokenField instead.
 	CookieName string
+	// OtherCookieName is a second name that the session cookie may have. It is set only by
+	// [HTTPModelSpec.OverHTTPS], since the name there was seen on the m4300-16x alone.
+	OtherCookieName string
 	// NeedsRand is true if the password is hashed with a random value from the
 	// login page.
 	NeedsRand bool
@@ -278,8 +281,14 @@ type HTTPModelSpec struct {
 	CertUploadFormFields map[string]string
 
 	// Secure is true if the web interface uses HTTPS. Only the m4300-16x sets
-	// it.
+	// it, and [HTTPModelSpec.OverHTTPS] for some others.
 	Secure bool
+	// HTTPSOnRequest is true in what [HTTPModelSpec.OverHTTPS] returns for a model that is
+	// used over plain HTTP otherwise.
+	HTTPSOnRequest bool
+	// OldTLS is true if the client has to accept TLS 1.0 and its ciphers. They are allowed
+	// for the connections of this one client only.
+	OldTLS bool
 	// VlanMembershipPostPath is where the VLAN membership form is posted. Empty
 	// means VlanMembershipPath.
 	VlanMembershipPostPath string

@@ -473,7 +473,7 @@ func TestInventoryPins(t *testing.T) {
 		"ssh.host_key_sha256 = 7":                                   "a string or a list of strings",
 		"https.certificate_sha256 = [7]":                            "a string or a list of strings",
 		"ssh = \"" + otherKey + "\"":                                "must be tables",
-		"ssh.host_key = \"" + otherKey + "\"":                       `unknown key "host_key" in the table ssh; its only key is host_key_sha256`,
+		"ssh.host_key = \"" + otherKey + "\"":                       `unknown key "host_key" in the table ssh; it can have host_key_sha256`,
 		"ssh.certificate_sha256 = \"" + otherCertificate + "\"":     `unknown key "certificate_sha256"`,
 		"https.verify = true":                                       `unknown key "verify" in the table https`,
 		"http.certificate_sha256 = \"" + otherCertificate + "\"":    "switches.x.http.certificate_sha256 would be ignored",

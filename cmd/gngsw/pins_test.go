@@ -473,7 +473,8 @@ func TestNoInventoryLinesForAnUnprovenCertificate(t *testing.T) {
 }
 
 // remarkOnPins says nothing about upload-certificate, which goes over the web UI whatever
-// --backend says: where it works, nothing can be pinned.
+// --backend says: where it works, nothing can be pinned, except on an S3300 with --https,
+// and there the pin is checked.
 func TestNoModelWithAPinTakesACertificateOverTheWeb(t *testing.T) {
 	for _, m := range netgearswitch.Models() {
 		can, err := capabilities.ForKey(m.Key, netgearswitch.BackendHTTP, "upload_certificate")
