@@ -45,8 +45,8 @@ import (
 )
 
 func init() {
-	RegisterBackend(model.BackendHTTP, buildHTTPReader)
-	RegisterWriteBackend(model.BackendHTTP, buildHTTPWriter)
+	registerBackend(model.BackendHTTP, buildHTTPReader)
+	registerWriteBackend(model.BackendHTTP, buildHTTPWriter)
 }
 
 // requireHTTPPassword mirrors Python's _require_http_password: a nil OR

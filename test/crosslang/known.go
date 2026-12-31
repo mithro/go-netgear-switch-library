@@ -306,13 +306,13 @@ var writeDifferences = known(
 	difference{"gs305ep/http/set_poe/o*", outcomes(ok, unexpected, unexpected, ok).with("get_poe", "abbc"), inventedPage},
 	difference{"gs305ep/http/set_poe/off", parts{goFake: "Go", pythonFake: "Python"}, inventedPage},
 	difference{"gs305ep/http/set_poe/protected-forced", outcomes(ok, unexpected, unexpected, ok).with("get_poe", "abbc").with(goFake, "Go").with(pythonFake, "Python"), inventedPage},
-	difference{"gs305ep/http/set_poe/*port*", outcomes(config, unexpected, unexpected, ok).with("get_poe", "ab"), inventedPage},
+	difference{"gs305ep/http/set_poe/*port*", outcomes(config, unexpected, config, ok).with("get_poe", "ab"), inventedPage},
 	difference{"gs305ep/http/cycle_poe/cycle", outcomes(ok, ok, unexpected, ok).with("get_poe", "ababbc"), inventedPage},
 	difference{"gs305ep/http/cycle_poe/protected-forced", outcomes(ok, ok, unexpected, ok).with("get_poe", "ababbc"), inventedPage},
-	difference{"gs305ep/http/cycle_poe/*port*", outcomes(config, ok, unexpected, ok).with("get_poe", "abbc"), inventedPage},
+	difference{"gs305ep/http/cycle_poe/*port*", outcomes(config, ok, config, ok).with("get_poe", "abbc"), inventedPage},
 	difference{"gs305ep/http/clear_poe_fault/clear", outcomes(ok, ok, unexpected, ok).with("get_poe", "ababbc"), inventedPage},
 	difference{"gs305ep/http/clear_poe_fault/protected-forced", outcomes(ok, ok, unexpected, ok).with("get_poe", "ababbc"), inventedPage},
-	difference{"gs305ep/http/clear_poe_fault/*port*", outcomes(config, ok, unexpected, ok).with("get_poe", "abbc"), inventedPage},
+	difference{"gs305ep/http/clear_poe_fault/*port*", outcomes(config, ok, config, ok).with("get_poe", "abbc"), inventedPage},
 
 	// The same for its VLAN pages. Go also refuses what the switch would drop, or
 	// what could change another port.
@@ -340,9 +340,9 @@ var writeDifferences = known(
 	difference{"gs305ep/http/set_pvid/vlan-4095", gs305epVLANs("HttpError", unexpected), inventedPage},
 	difference{"gs305ep/http/*/no-such-vlan", gs305epVLANs(unexpected, unexpected), inventedPage},
 	difference{"gs305ep/http/delete_vlan/protected", gs305epVLANs(protected, protected), inventedPage},
-	difference{"gs305ep/http/set_pvid/no-such-port", gs305epVLANs(config, unverified).with(pythonFake, "Python"), inventedPage},
-	difference{"gs305ep/http/set_pvid/port-zero", gs305epVLANs(config, unverified), inventedPage},
-	difference{"gs305ep/http/set_vlan_membership/*port*", gs305epVLANs(config, unverified), inventedPage},
+	difference{"gs305ep/http/set_pvid/no-such-port", outcomes(config, "HttpError", config, unverified).with(pythonFake, "Python"), inventedPage},
+	difference{"gs305ep/http/set_pvid/port-zero", outcomes(config, "HttpError", config, unverified), inventedPage},
+	difference{"gs305ep/http/set_vlan_membership/*port*", outcomes(config, "HttpError", config, unverified), inventedPage},
 	difference{"gs305ep/http/delete_vlan", parts{success: "set another PVID first"}, everyVLANIsAPVID},
 
 	// Go refuses a web write to a port that the switch does not have. Python
@@ -406,6 +406,7 @@ const (
 	mgmtIPUnverifiable = "Go refuses what the switch's agent would not report back; Python writes, then may fail to verify"
 
 	notOnThisBackend = "deliberate, see docs/cross-language-divergences.md: the backend cannot do it on this model, and only Go says so in a dry run"
+	onlyGoRefusesDry = "deliberate, see docs/cross-language-divergences.md: only Go refuses in a dry run what it would refuse without asking the switch"
 	checksFiles      = "Go checks a certificate and its key before it sends them"
 	looksAfterwards  = "Go looks at the certificate that the switch presents afterwards, and Python's fake has no HTTPS server"
 	warnsOfName      = "Go warns that the certificate does not name the switch"
@@ -552,14 +553,26 @@ var cliDifferences = known(
 // refusesDryRun is when Go refuses what Python does, or only says it would do.
 var refusesDryRun = parts{"stderr": "text | nothing", "stdout": "nothing | text", "exit": "1 | 0"}
 
+// refusesDryRunUnforced is refusesDryRun for want of --force.
+var refusesDryRunUnforced = parts{"stderr": "text | nothing", "stdout": "nothing | text", "exit": "4 | 0"}
+
 // cliArgumentDifferences are the command lines the CLIs take differently.
 var cliArgumentDifferences = known(
 	difference{"secret-in-file", parts{"stderr": "nothing | text", "exit": "0 | 2", "stdout": "text | nothing"},
 		"only Go has --community-file, --write-community-file and --http-password-file"},
-	difference{"dry-run/set_mgmt_ip/*", refusesDryRun, notOnThisBackend},
+	difference{"dry-run/set_mgmt_ip/[^n]*", refusesDryRun, notOnThisBackend},
+	difference{"dry-run/set_mgmt_ip/not-forced", refusesDryRunUnforced, onlyGoRefusesDry},
+	difference{"dry-run/set_mgmt_ip/no-gateway", refusesDryRun, notOnThisBackend},
+	difference{"dry-run/*/no-such-port", refusesDryRun, onlyGoRefusesDry},
+	difference{"dry-run/*/port-zero", refusesDryRun, onlyGoRefusesDry},
+	difference{"dry-run/*/vlan-0", refusesDryRun, onlyGoRefusesDry},
+	difference{"dry-run/*/vlan-4095", refusesDryRun, onlyGoRefusesDry},
+	difference{"dry-run/set_port_speed/1000*-full", refusesDryRun, onlyGoRefusesDry},
+	difference{"dry-run/set_port_speed/nonsense", refusesDryRun, onlyGoRefusesDry},
 	difference{"dry-run/add_syslog_collector/[^b]*", refusesDryRun, notOnThisBackend},
 	difference{"dry-run/add_syslog_collector/bad-port", refusesDryRun, notOnThisBackend},
 	difference{"dry-run/upload_certificate/*", refusesDryRun, notOnThisBackend},
+	difference{"protected-dry-run", refusesDryRunUnforced, onlyGoRefusesDry},
 	difference{"inventory-with-a-useless-pin", refusesDryRun,
 		"deliberate, see docs/cross-language-divergences.md: Python ignores the pinned key or certificate; Go refuses one that could never be checked"},
 	difference{"backend-upper-case", parts{"stderr": "nothing | text", "exit": "0 | 2", "stdout": "text | nothing"},

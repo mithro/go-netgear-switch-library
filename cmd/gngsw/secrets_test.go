@@ -69,7 +69,7 @@ func TestSecretsAmongTheArgumentsGiveAWarning(t *testing.T) {
 		t.Errorf("a write community: %s", stderr)
 	}
 
-	argv := []string{"upload-certificate-scp", "--dry-run", "--scp-password-file", secretFile(t, "hunter2\n"), "--scp-source"}
+	argv := []string{"upload-certificate-scp", "--dry-run", "--force", "--scp-password-file", secretFile(t, "hunter2\n"), "--scp-source"}
 	for source, warned := range map[string]bool{"user@host": false, "user@host:22": false, "user:hunter2@host": true} {
 		code, stdout, stderr := runCLI(append(argv, source), "", dummySwitchFactory(t, "gsm7252ps"))
 		if code != safety.ExitOK || strings.Contains(stderr, "given with --scp-source") != warned || strings.Contains(stdout+stderr, "hunter2") {

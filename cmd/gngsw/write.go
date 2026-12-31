@@ -21,13 +21,10 @@ import (
 	"syscall"
 
 	netgearswitch "github.com/mithro/go-netgear-switch-library"
-	"github.com/mithro/go-netgear-switch-library/capabilities"
 	"github.com/mithro/go-netgear-switch-library/cmd/internal/fmtx"
 	"github.com/mithro/go-netgear-switch-library/cmd/internal/safety"
 	"github.com/mithro/go-netgear-switch-library/fastpath"
-	"github.com/mithro/go-netgear-switch-library/internal/mgmtip"
 	"github.com/mithro/go-netgear-switch-library/model"
-	"github.com/mithro/go-netgear-switch-library/webui"
 	"github.com/spf13/cobra"
 )
 
@@ -37,9 +34,6 @@ type writeFlags struct {
 	dryRun bool
 	yes    bool
 	force  bool
-	// refuses, if set, returns why the backend would refuse the arguments whatever the state
-	// of the switch, or nil. It is asked before anybody is.
-	refuses func(sw *netgearswitch.Switch, backend model.Backend) error
 }
 
 // addWriteFlags registers --dry-run/-y,--yes/--force on cmd's OWN (local,
@@ -50,66 +44,31 @@ type writeFlags struct {
 // captured by the command's RunE closure.
 func addWriteFlags(cmd *cobra.Command) *writeFlags {
 	wf := &writeFlags{}
-	cmd.Flags().BoolVar(&wf.dryRun, "dry-run", false, "print the operation that would be sent, or why it would be refused, and send nothing")
+	cmd.Flags().BoolVar(&wf.dryRun, "dry-run", false, "print the operation that would be sent, or why it would be refused, as far as that is known without asking the switch; send nothing")
 	cmd.Flags().BoolVarP(&wf.yes, "yes", "y", false, "skip the confirmation prompt")
 	cmd.Flags().BoolVar(&wf.force, "force", false, "override protected_ports and other force-gates")
 	return wf
 }
 
-// getSwitchToWrite is getSwitch for a write. A change that needs a named backend and has
-// none ends here, before anybody is asked to agree to it. So does a dry run of an operation
-// that the backend refuses on this model, as the real run would.
-func (cc *cmdContext) getSwitchToWrite(wf *writeFlags) (*netgearswitch.Switch, error) {
-	sw, err := cc.getSwitch()
-	if err != nil {
-		return nil, err
-	}
-	if err := cc.refused(sw, wf); err != nil {
-		cc.closeSwitch(sw)
-		return nil, err
-	}
-	return sw, nil
+// refused returns why the library refuses write before it sends anything, or nil. Every
+// command that changes a switch asks it before it asks the user, and a dry run ends there:
+// see [netgearswitch.Switch.DryRun].
+func refused(sw *netgearswitch.Switch, write func(context.Context, *netgearswitch.Switch) error) error {
+	return sw.DryRun(context.Background(), write)
 }
 
-// refused returns why this change is refused because no backend is named, or because the
-// backend does not take its arguments, and for a dry run
-// also why the real run would be, if package capabilities says that it would. What depends on the state of the switch,
-// such as a VLAN that exists, is not looked at: a dry run sends nothing.
-func (cc *cmdContext) refused(sw *netgearswitch.Switch, wf *writeFlags) error {
-	err := cc.whyRefused(sw, wf)
-	if err != nil && wf.dryRun {
-		err = fmt.Errorf("DRY-RUN: this would be refused: %w", err)
-	}
-	return err
-}
-
-// whyRefused is refused without the words for a dry run.
-func (cc *cmdContext) whyRefused(sw *netgearswitch.Switch, wf *writeFlags) error {
-	op, backend := cc.operation, cc.uses
-	if op == "" {
-		op = operations[cc.command]
-	}
-	if backend == "" {
-		var err error
-		if backend, err = sw.ResolveBackend(); err != nil {
-			return err
-		}
-		if op == "" && !wf.dryRun {
-			return nil // a command that is not in operations; the library itself refuses
-		}
-		if err := sw.RequireNamedBackend(op); err != nil {
-			return err
-		}
+// refusedUnread is refused for a command that has yet to read a file or a secret: write lacks
+// what is in it, so only these count: that the switch cannot do such a thing at all, and that
+// the backend cannot be used, as when it is not known which port SSH has.
+func (cc *cmdContext) refusedUnread(sw *netgearswitch.Switch, write func(context.Context, *netgearswitch.Switch) error) error {
+	if err := refused(sw, write); errors.Is(err, model.ErrUnsupportedCapability) || errors.Is(err, model.ErrKnownUnimplemented) {
+		return err
 	}
 	var err error
-	if wf.dryRun {
-		err = capabilities.RequireSupported(sw.Model(), backend, op)
-	}
-	if err == nil && wf.refuses != nil {
-		err = wf.refuses(sw, backend)
-	}
-	if err == nil && cc.uses != "" {
+	if cc.uses != "" {
 		_, err = sw.ResolveBackend(cc.uses)
+	} else {
+		_, err = sw.ResolveBackend()
 	}
 	return err
 }
@@ -127,7 +86,7 @@ func (cc *cmdContext) whyRefused(sw *netgearswitch.Switch, wf *writeFlags) error
 // main.py's do_write NEVER printing the exception itself -- that happens
 // only in main()'s own except block).
 func (cc *cmdContext) runWrite(wf *writeFlags, description, warning string, action func(ctx context.Context, sw *netgearswitch.Switch) error) error {
-	sw, err := cc.getSwitchToWrite(wf)
+	sw, err := cc.getSwitch()
 	if err != nil {
 		return cc.libraryError(err)
 	}
@@ -144,6 +103,9 @@ func (cc *cmdContext) runWrite(wf *writeFlags, description, warning string, acti
 // through the single-call runWrite above). The caller owns sw (built via
 // cc.getSwitch()) and is responsible for closing it.
 func (cc *cmdContext) runWriteWithSwitch(sw *netgearswitch.Switch, wf *writeFlags, description, warning string, action func(ctx context.Context, sw *netgearswitch.Switch) error) error {
+	if err := refused(sw, action); err != nil {
+		return cc.libraryError(err)
+	}
 	code, err := safety.DoWrite(cc.streams(), safety.WriteRequest{
 		DryRun:      wf.dryRun,
 		AssumeYes:   wf.yes,
@@ -296,10 +258,6 @@ func newPoeCmd(cc *cmdContext) *cobra.Command {
 		}
 		action := args[1]
 		description := fmt.Sprintf("set PoE port %d -> %s", port, action)
-		cc.operation = map[string]string{"cycle": "cycle_poe", "clear-fault": "clear_poe_fault"}[action]
-		if cc.operation == "" {
-			cc.operation = "set_poe"
-		}
 		switch action {
 		case "on":
 			return cc.runWrite(wf, description, "", func(ctx context.Context, sw *netgearswitch.Switch) error {
@@ -395,7 +353,6 @@ others, protected ones too. A protected port needs --force for every change.`,
 		if len(changes) == 0 {
 			return cc.usageError("name at least one setting: --priority, --power-mode, --limit-type, --limit-mw or --detection")
 		}
-		wf.refuses = func(sw *netgearswitch.Switch, _ model.Backend) error { return sw.CheckPoEConfig(c) }
 		description := fmt.Sprintf("set PoE of port %d: %s", port, strings.Join(changes, ", "))
 		return cc.runWrite(wf, description, "", func(ctx context.Context, sw *netgearswitch.Switch) error {
 			return sw.SetPoEConfig(ctx, port, c, netgearswitch.Write{Force: wf.force})
@@ -468,19 +425,6 @@ request could change those. SNMP and NSDP, the defaults, send the description al
 		if text != "" {
 			description = fmt.Sprintf("describe port %d as %s", port, pyRepr(text))
 		}
-		wf.refuses = func(sw *netgearswitch.Switch, backend model.Backend) error {
-			switch backend {
-			case model.BackendHTTP:
-				spec, err := webui.HTTPSpec(sw.Model())
-				if err != nil {
-					return err
-				}
-				return webui.CheckPortDescription(spec, text)
-			case model.BackendSSH, model.BackendTelnet, model.BackendConsole:
-				return fastpath.CheckPortDescription(text)
-			}
-			return nil
-		}
 		return cc.runWrite(wf, description, "", func(ctx context.Context, sw *netgearswitch.Switch) error {
 			return sw.SetPortDescription(ctx, port, text, netgearswitch.Write{Force: wf.force})
 		})
@@ -550,16 +494,6 @@ is not low is refused, and the PoE priority is read back afterwards.`,
 			}
 			speed = netgearswitch.ForcedPortSpeed(rate, duplex == "full")
 			description = fmt.Sprintf("force port %d to %d Mbit/s %s-duplex", port, rate, duplex)
-		}
-		wf.refuses = func(sw *netgearswitch.Switch, backend model.Backend) error {
-			if backend != model.BackendHTTP {
-				return nil
-			}
-			spec, err := webui.HTTPSpec(sw.Model())
-			if err != nil {
-				return err
-			}
-			return webui.CheckPortSpeed(spec, speed)
 		}
 		warn := func(sw *netgearswitch.Switch) string {
 			return fmt.Sprintf("WARNING: the link of port %d drops, and stays down if the other end does not match. "+
@@ -672,17 +606,23 @@ SNMP cannot be turned on or off: no command for it is known.`,
 		service, state := model.Service(args[0]), args[1]
 		if err := service.CheckSwitchable(); errors.Is(err, model.ErrConfig) {
 			return cc.usageError("%s", err)
-		} else if err != nil {
-			return cc.libraryError(err)
 		}
 		if state != "on" && state != "off" {
 			return cc.usageError("invalid state %q: must be 'on' or 'off'", state)
 		}
-		sw, err := cc.getSwitchToWrite(wf)
+		sw, err := cc.getSwitch()
 		if err != nil {
 			return cc.libraryError(err)
 		}
 		defer cc.closeSwitch(sw)
+		var result model.SetServiceResult
+		set := func(ctx context.Context, sw *netgearswitch.Switch) (err error) {
+			result, err = sw.SetService(ctx, service, state == "on", netgearswitch.Write{Force: wf.force})
+			return err
+		}
+		if err := refused(sw, set); err != nil {
+			return cc.libraryError(err)
+		}
 		warning := "WARNING: the change is not saved, so a restart of the switch undoes it."
 		if state == "off" {
 			warning = "WARNING: this can cut off access to the switch. It is not saved, so a restart of the switch undoes it."
@@ -701,11 +641,7 @@ SNMP cannot be turned on or off: no command for it is known.`,
 			cc.code = code
 			return nil
 		}
-		var result model.SetServiceResult
-		interrupted, err := interruptible(cc.app.Stderr, func(ctx context.Context) (err error) {
-			result, err = sw.SetService(ctx, service, state == "on", netgearswitch.Write{Force: wf.force})
-			return err
-		})
+		interrupted, err := interruptible(cc.app.Stderr, func(ctx context.Context) error { return set(ctx, sw) })
 		if err != nil {
 			if interrupted {
 				err = safety.CancelledWrite(err)
@@ -768,7 +704,7 @@ Exit codes:
   0  the save is confirmed: the switch's save status changed around the
      request and ended complete, or it said "Configuration Saved" and nothing
      that puts it in doubt, or nothing at all, and its log has a new line about a stored configuration
-     (also for --dry-run)
+     (also for a --dry-run that refuses nothing)
   1  error: the switch or backend cannot do this, the request failed, the
      status could not be read, or you answered no
   2  wrong usage
@@ -787,17 +723,18 @@ already reported a failure; the message says whether a save was requested.`,
 	}
 	wf := addWriteFlags(cmd)
 	cmd.RunE = func(*cobra.Command, []string) error {
-		sw, err := cc.getSwitchToWrite(wf)
+		sw, err := cc.getSwitch()
 		if err != nil {
 			return cc.libraryError(err)
 		}
 		defer cc.closeSwitch(sw)
-		backend, err := sw.ResolveBackend()
-		if err != nil {
-			return cc.libraryError(err)
+		var result model.SaveConfigResult
+		save := func(ctx context.Context, sw *netgearswitch.Switch) (err error) {
+			result, err = sw.SaveConfig(ctx, netgearswitch.Write{Force: wf.force})
+			return err
 		}
-		if err := capabilities.RequireSupported(sw.Model(), backend, "save_config"); err != nil {
-			return cc.libraryError(err) // before the question; the M4300s refuse it over SNMP, their default
+		if err := refused(sw, save); err != nil {
+			return cc.libraryError(err)
 		}
 		warning := "WARNING: this saves everything that is running, including unsaved changes made by others."
 		if wf.yes {
@@ -817,11 +754,7 @@ already reported a failure; the message says whether a save was requested.`,
 			cc.code = code
 			return nil
 		}
-		var result model.SaveConfigResult
-		interrupted, err := interruptible(cc.app.Stderr, func(ctx context.Context) (err error) {
-			result, err = sw.SaveConfig(ctx, netgearswitch.Write{Force: wf.force})
-			return err
-		})
+		interrupted, err := interruptible(cc.app.Stderr, func(ctx context.Context) error { return save(ctx, sw) })
 		if err != nil { // it says whether a save was requested
 			return cc.libraryError(err)
 		}
@@ -920,17 +853,24 @@ save its running configuration, so unsaved changes become permanent.`,
 		// not be masked by a file-not-found error that happened to run
 		// first only because of this file's own evaluation order.
 		cc.uses = netgearswitch.BackendHTTP
-		sw, err := cc.getSwitchToWrite(wf)
+		sw, err := cc.getSwitch()
 		if err != nil {
 			return cc.libraryError(err)
 		}
 		defer cc.closeSwitch(sw)
 
-		certPEM, err := readTextFile(certPath)
+		var certPEM, keyPEM string
+		upload := func(ctx context.Context, sw *netgearswitch.Switch) error {
+			return sw.UploadCertificate(ctx, certPEM, keyPEM, wf.force)
+		}
+		if err := cc.refusedUnread(sw, upload); err != nil {
+			return cc.libraryError(err)
+		}
+		certPEM, err = readTextFile(certPath)
 		if err != nil {
 			return cc.fail(safety.ExitError, "%s", err)
 		}
-		keyPEM, err := readTextFile(keyPath)
+		keyPEM, err = readTextFile(keyPath)
 		if err != nil {
 			return cc.fail(safety.ExitError, "%s", err)
 		}
@@ -945,9 +885,7 @@ save its running configuration, so unsaved changes become permanent.`,
 		if err := cc.warnAboutCertificate(sw.CheckCertificateAndKey(certPEM, keyPEM)); err != nil {
 			return cc.libraryError(err)
 		}
-		return cc.runWriteWithSwitch(sw, wf, description, warning, func(ctx context.Context, sw *netgearswitch.Switch) error {
-			return sw.UploadCertificate(ctx, certPEM, keyPEM, wf.force)
-		})
+		return cc.runWriteWithSwitch(sw, wf, description, warning, upload)
 	}
 	return cmd
 }
@@ -996,15 +934,20 @@ at the answer, or save with "write memory" on the switch's own command line.`,
 			return cc.libraryError(err)
 		}
 		defer cc.closeSwitch(sw)
-		if err := cc.refused(sw, wf); err != nil {
+		var scpPassword, certPEM string
+		upload := func(ctx context.Context, sw *netgearswitch.Switch) error {
+			return sw.UploadCertificateSCP(ctx, netgearswitch.SCPCertificate{
+				Source: scpSource, Password: scpPassword, RemoteDir: remoteDir, Chain: chain, CertPEM: certPEM,
+			}, wf.force)
+		}
+		if err := cc.refusedUnread(sw, upload); err != nil {
 			return cc.libraryError(err)
 		}
 
-		scpPassword, err := cc.readSecret("--scp-password-file", scpPasswordFile)
+		scpPassword, err = cc.readSecret("--scp-password-file", scpPasswordFile)
 		if err != nil {
 			return cc.libraryError(err)
 		}
-		var certPEM string
 		if certPath != "" {
 			if certPEM, err = readTextFile(certPath); err != nil {
 				return cc.fail(safety.ExitError, "%s", err)
@@ -1017,11 +960,7 @@ at the answer, or save with "write memory" on the switch's own command line.`,
 		from := strings.TrimPrefix(fastpath.HideSCPPassword("scp://"+scpSource), "scp://") + remoteDir
 		description := "deploy SSL certificate over SCP from " + from
 		warning := "WARNING: this replaces the switch's running HTTPS certificate (disables + re-enables the secure web server); stage the PEM on the SCP source first."
-		return cc.runWriteWithSwitch(sw, wf, description, warning, func(ctx context.Context, sw *netgearswitch.Switch) error {
-			return sw.UploadCertificateSCP(ctx, netgearswitch.SCPCertificate{
-				Source: scpSource, Password: scpPassword, RemoteDir: remoteDir, Chain: chain, CertPEM: certPEM,
-			}, wf.force)
-		})
+		return cc.runWriteWithSwitch(sw, wf, description, warning, upload)
 	}
 	return cmd
 }
@@ -1053,7 +992,7 @@ func (cc *cmdContext) runPortVlanWrite(wf *writeFlags, description string, actio
 // runWarnedWrite is runWrite with a warning that depends on the switch, so the help
 // alone does not tell whether it applies.
 func (cc *cmdContext) runWarnedWrite(wf *writeFlags, description string, warn func(*netgearswitch.Switch) string, action func(ctx context.Context, sw *netgearswitch.Switch) error) error {
-	sw, err := cc.getSwitchToWrite(wf)
+	sw, err := cc.getSwitch()
 	if err != nil {
 		return cc.libraryError(err)
 	}
@@ -1241,25 +1180,19 @@ func newIPSetCmd(cc *cmdContext) *cobra.Command {
 		address, netmask, gateway := args[0], args[1], args[2]
 		description := fmt.Sprintf("set mgmt IP %s netmask %s gw %s", address, netmask, gateway)
 		warning := "WARNING: a wrong management-IP change can strand the switch."
-		wf.refuses = func(_ *netgearswitch.Switch, backend model.Backend) error {
-			switch backend {
-			case model.BackendHTTP:
-				description += " and turn DHCP off"
-				warning += " Over the web UI it also turns DHCP off."
-			case model.BackendNSDP: // leaves DHCP as it is
-			default:
-				warning += " What the switch does with DHCP then is not known."
-			}
-			if !wf.force && !wf.dryRun {
-				return nil // the library asks for force first
-			}
-			return mgmtip.Check(address, netmask, gateway)
-		}
-		sw, err := cc.getSwitchToWrite(wf)
+		sw, err := cc.getSwitch()
 		if err != nil {
 			return cc.libraryError(err)
 		}
 		defer cc.closeSwitch(sw)
+		switch backend, _ := sw.ResolveBackend(); backend { // the write itself reports an error
+		case model.BackendHTTP:
+			description += " and turn DHCP off"
+			warning += " Over the web UI it also turns DHCP off."
+		case model.BackendNSDP: // leaves DHCP as it is
+		default:
+			warning += " What the switch does with DHCP then is not known."
+		}
 		return cc.runWriteWithSwitch(sw, wf, description, warning, func(ctx context.Context, sw *netgearswitch.Switch) error {
 			return sw.SetMgmtIP(ctx, address, netmask, gateway, netgearswitch.Write{Force: wf.force})
 		})

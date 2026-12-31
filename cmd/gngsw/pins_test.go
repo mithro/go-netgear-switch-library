@@ -21,6 +21,7 @@ import (
 	netgearswitch "github.com/mithro/go-netgear-switch-library"
 	"github.com/mithro/go-netgear-switch-library/capabilities"
 	"github.com/mithro/go-netgear-switch-library/cmd/internal/resolve"
+	"github.com/mithro/go-netgear-switch-library/cmd/internal/safety"
 	"github.com/mithro/go-netgear-switch-library/virtual"
 	"github.com/spf13/cobra"
 )
@@ -49,6 +50,9 @@ func atSwitch(vsw *virtual.VirtualSwitch) func(resolve.Params) (*netgearswitch.S
 		}
 		if p.Backend != "" {
 			opts = append(opts, netgearswitch.WithBackend(netgearswitch.Backend(p.Backend)))
+		}
+		if p.Console != "" {
+			opts = append(opts, netgearswitch.WithConsole(p.Console, 0))
 		}
 		return netgearswitch.New(m, p.Host, opts...)
 	}
@@ -330,8 +334,8 @@ func TestNoPinWarningIfTheBackendRefuses(t *testing.T) {
 				"ports": "", "stats": "", "vlans": "", "pvids": "", "lldp": "", "macs": "", "sensors": "", "poe-budget": "", "users": "",
 				"services": "", "events": "", "nsdp-device": "", "ip": "", "hostname": "", "syslog": "", "poe": "", "set-poe-config": "2 --priority high",
 				"port": "2 up", "describe": "2 x", "speed": "2 auto", "flow-control": "2 on", "set-service": "ssh on", "save-config": "",
-				"cycle-poe": "2", "clear-poe-fault": "2", "pvid": "2 1", "vlan set": "1 2 tagged", "vlan create": "77 x", "vlan delete": "77",
-				"ip set": "192.0.2.9 255.255.255.0 192.0.2.1", "hostname set": "x", "syslog set": "on", "syslog add": "192.0.2.3", "syslog remove": "192.0.2.3",
+				"cycle-poe": "2", "clear-poe-fault": "2", "pvid": "2 1", "vlan set": "1 2 tagged", "vlan create": "77 x", "vlan delete": "77 --force",
+				"ip set": "192.0.2.9 255.255.255.0 192.0.2.1 --force", "hostname set": "x", "syslog set": "on", "syslog add": "192.0.2.3", "syslog remove": "192.0.2.3",
 				"snmp-access": "", "snmp-community change": "1 --access read-only", "snmp-community remove": "1",
 			} {
 				can, err := capabilities.ForKey(model, netgearswitch.Backend(backend), operations["gngsw "+command])
@@ -399,6 +403,7 @@ func TestNoteAboutAPinThatIsNotChecked(t *testing.T) {
 		"port 2 up --dry-run":                                                                         nil,
 	} {
 		_, _, errOut := runCLI(append([]string{"--host", "127.0.0.1", "--model", "m4300-16x", "--community", "public", "--http-password-file", password}, strings.Fields(line)...), "", closedPorts(t))
+		errOut = strings.TrimSuffix(errOut, safety.NotAsked+"\n")
 		if got := strings.Count(errOut, "note: ") + strings.Count(errOut, "warning: an"); got != len(want) {
 			t.Errorf("%s: %q, want %q", line, errOut, want)
 		}
@@ -416,7 +421,7 @@ func TestNoNoteAboutAPinFromTheInventory(t *testing.T) {
 	if err := os.WriteFile(path, []byte("[switches.a]\nmodel = \"m4300-16x\"\nhost = \"192.0.2.1\"\nssh.host_key_sha256 = \""+someKey+"\"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if code, _, errOut := runCLI([]string{"--config", path, "--switch", "a", "hostname", "set", "x", "--dry-run"}, "", nil); code != 0 || errOut != "" {
+	if code, _, errOut := runCLI([]string{"--config", path, "--switch", "a", "hostname", "set", "x", "--dry-run"}, "", nil); code != 0 || errOut != safety.NotAsked+"\n" {
 		t.Errorf("exit %d, %q", code, errOut)
 	}
 }

@@ -428,7 +428,12 @@ func WithClock(now func() time.Time, sleep func(ctx context.Context, d time.Dura
 
 // guard refuses port when it is protected and force is false, mirroring
 // Python's HttpWriter._guard verbatim (including the exact message text).
+// It also refuses a port above the model's PortCount, whatever force says, as the other
+// backends do. That is an upper bound: which ports a page has only the switch can say.
 func (w *Writer) guard(port int, force bool) error {
+	if port < 1 || port > w.model.PortCount {
+		return fmt.Errorf("port %d is outside 1-%d, the port range of model %q: %w", port, w.model.PortCount, w.model.Key, model.ErrConfig)
+	}
 	if w.protectedPorts[port] && !force {
 		return fmt.Errorf("port %d is protected on %q; pass force=true: %w", port, w.model.Key, model.ErrProtectedPort)
 	}

@@ -42,6 +42,9 @@ func (s *Switch) GetHTTPSCertificate(ctx context.Context) (model.PresentedCertif
 	if err != nil {
 		return model.PresentedCertificate{}, err
 	}
+	if s.trial != nil {
+		return model.PresentedCertificate{}, s.trial.stop()
+	}
 	return presented.Certificate(ctx, address, s.httpsCertificateList)
 }
 
@@ -65,6 +68,9 @@ func (s *Switch) GetSSHHostKey(ctx context.Context) (model.PresentedHostKey, err
 	port, err := s.cliPort(model.BackendSSH)
 	if err != nil {
 		return model.PresentedHostKey{}, err
+	}
+	if s.trial != nil {
+		return model.PresentedHostKey{}, s.trial.stop()
 	}
 	name, _ := splitHost(s.host)
 	return presented.HostKey(ctx, net.JoinHostPort(name, strconv.Itoa(port)), s.sshHostKeyList)

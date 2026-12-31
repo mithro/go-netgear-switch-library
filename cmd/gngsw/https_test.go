@@ -1,6 +1,8 @@
 package main
 
 import (
+	"crypto/sha256"
+	"encoding/pem"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -69,13 +71,15 @@ func TestUploadCertificateSaysWhoGetsTheKey(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	block, _ := pem.Decode([]byte(certPEM))
+	newCert := fmt.Sprintf("%x", sha256.Sum256(block.Bytes)) // else the upload is refused
 	for _, tt := range []struct {
 		flags     []string
 		want, not string
 	}{
 		{nil, listens, answers},
 		{[]string{"--https"}, answers, listens},
-		{[]string{"--https", "--https-certificate-sha256", someCertificate}, "restarts its web server.", "gets the private key"},
+		{[]string{"--https", "--https-certificate-sha256", newCert}, "restarts its web server.", "gets the private key"},
 	} {
 		argv := append([]string{"--host", "192.0.2.1", "--model", "gsm7228ps"}, tt.flags...)
 		argv = append(argv, "upload-certificate", "--cert", cert, "--key", key, "--force")

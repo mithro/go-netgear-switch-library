@@ -230,8 +230,7 @@ func TestWrongArgumentsAreConfigErrors(t *testing.T) {
 						continue
 					}
 					if c.sent != 0 {
-						// The web pages list the ports, see TestWrongPortsOnTheWebPages.
-						if !textIsSent(m, backend, a) && (backend != model.BackendHTTP || !strings.HasPrefix(a.what, "port ")) {
+						if !textIsSent(m, backend, a) {
 							t.Errorf("%s: %d requests, then %v", what, c.sent, err)
 						}
 						continue
@@ -246,11 +245,10 @@ func TestWrongArgumentsAreConfigErrors(t *testing.T) {
 					refused[a.op] = true
 				}
 				for _, op := range capabilities.WriteOperations {
-					if backend == model.BackendSNMP && op.Name == "set_hostname" {
+					if (backend == model.BackendSNMP || m.Key == "gs728tpp") && op.Name == "set_hostname" {
 						continue // any text is sent
 					}
-					if support, _ := capabilities.ForKey(m.Key, backend, op.Name); support.Supported() && noWrongArgument[op.Name] == "" &&
-						!refused[op.Name] && backend != model.BackendHTTP {
+					if support, _ := capabilities.ForKey(m.Key, backend, op.Name); support.Supported() && noWrongArgument[op.Name] == "" && !refused[op.Name] {
 						t.Errorf("%s over %s: no wrong argument of %s was refused before anything was sent", m.Key, backend, op.Name)
 					}
 				}
@@ -333,7 +331,8 @@ func TestRefusalsThatAreNoConfigErrors(t *testing.T) {
 	}
 }
 
-// The web pages list the ports, so a wrong one is refused only after reading.
+// A wrong port changes nothing on the web pages. One that the model could have and the page
+// does not list, such as 27 on the M4300-24X, is refused after reading.
 func TestWrongPortsOnTheWebPages(t *testing.T) {
 	for _, m := range model.Models() {
 		if !m.HasBackend(model.BackendHTTP) {
@@ -354,6 +353,17 @@ func TestWrongPortsOnTheWebPages(t *testing.T) {
 			}
 			if err := a.call(t.Context(), sw, netgearswitch.Write{Force: true}); !errors.Is(err, model.ErrConfig) {
 				t.Errorf("%s: %s with a wrong %s: %v, want ErrConfig", m.Key, a.op, a.what, err)
+			}
+		}
+		if m.Key == "m4300-24x" {
+			for what, err := range map[string]error{
+				"enabled":     sw.SetPortEnabled(t.Context(), 27, false, netgearswitch.Write{Force: true}),
+				"speed":       sw.SetPortSpeed(t.Context(), 27, netgearswitch.AutoPortSpeed(), netgearswitch.Write{Force: true}),
+				"VLAN member": sw.SetVlanMembership(t.Context(), 1, 27, netgearswitch.VlanTagged, netgearswitch.Write{Force: true}),
+			} {
+				if !errors.Is(err, model.ErrConfig) || strings.Contains(err.Error(), "outside 1-") {
+					t.Errorf("%s of port 27 of the M4300-24X: %v", what, err)
+				}
 			}
 		}
 		if settings() != before {

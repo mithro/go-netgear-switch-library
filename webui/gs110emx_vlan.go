@@ -212,9 +212,6 @@ func checkGS110EMXPageReply(spec *HTTPModelSpec, reply, what string) error {
 // one as all excluded and so cannot say so itself.
 func (w *Writer) setGS110EMXMembership(ctx context.Context, path string, vlan, port int, mode model.VlanMode) error {
 	name := membershipPageName(path)
-	if port < 1 || port > w.model.PortCount {
-		return fmt.Errorf("%s: port %d is not one of this switch's %d ports: %w", name, port, w.model.PortCount, model.ErrConfig)
-	}
 	if err := w.requireVlanExists(ctx, vlan); err != nil {
 		return err
 	}
