@@ -98,7 +98,11 @@ A guard at each connection checks this again and refuses anything else, whatever
 says. There is one connection at a time, one second between two requests, and at most one
 login for each interface. A refused connection or login ends that interface only. After a
 time-out, an unknown question or anything else unexpected, nothing more is sent at all.
-What was read until then is written.
+The one exception is an HTTPS port that stays silent when its certificate is not pinned
+and nothing in the run needs it. What was read until then is written.
+
+In `nsdp.json` the text of a name has one character for each byte, so a name with letters
+such as "ü" can look wrong there. The hex beside it is exact.
 
 `show` commands only show something according to NETGEAR's manuals. That a GET of these
 pages changes nothing is known for the captured ones and assumed for those marked as
