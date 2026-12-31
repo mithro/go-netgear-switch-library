@@ -313,10 +313,10 @@ func TestARestartUndoesWhatWritesCallNotSaved(t *testing.T) {
 	}
 }
 
-// LogoutWarning is right about both meanings of "Any unsaved changes are lost": that the
+// LogoutWarning agrees with the fake for both meanings of "Any unsaved changes are lost": that the
 // logout itself takes a change back, and that only a restart does. Without a warning
 // neither does.
-func TestLogoutWarningIsTrueAtALogoutAndARestart(t *testing.T) {
+func TestLogoutWarningAgreesWithTheFake(t *testing.T) {
 	t.Parallel()
 	for _, saves := range []bool{false, true} {
 		for _, logoutLoses := range []bool{false, true} {

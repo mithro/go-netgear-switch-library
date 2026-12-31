@@ -135,7 +135,8 @@
 //   - Measured, but not with a restart: what saves, and how long a save over SNMP takes.
 //   - Assumed: that a save still in process is lost; that the counters, the uptime and the
 //     event log start at 0; that every session and the lock after wrong NSDP passwords end;
-//     that certificates stay; and what the console shows.
+//     that certificates stay; that SSH host keys which were not saved are gone; that the
+//     status of the last save over SNMP stays; and what the console shows.
 //   - Assumed too, and to be changed with SaveConfigSim.SavesAtOnce: that a gs105pe,
 //     gs110emx and gs305ep keep every change, and that all others lose it. The manual of
 //     the S3300 (gsm7228ps) says that it saves changes by itself.
