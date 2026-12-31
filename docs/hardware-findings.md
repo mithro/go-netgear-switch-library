@@ -780,7 +780,8 @@ refuses it, before the login; SNMP, the default, and telnet do the same job.
      that lost its session logs in by itself on the next call, and that saves. Go on with
      step 8.
   8. Before any other web login, look over telnet whether **the write itself saved**: a new
-     line at the end of `show logging buffered`, or a new time in the header of
+     "Configuration propagation successful" line in `show logging buffered` (other new lines
+     do not count), or a new time in the header of
      `show startup-config`, since you noted them in step 7. This decides whether a
      restart can help in step 9. Then compare everything from step 5, the VLANs and the rest
      over SNMP and the running configuration with its copy.
