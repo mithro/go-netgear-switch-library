@@ -278,11 +278,17 @@
 //
 // A console is shared, so gngsw is careful with it. It takes the port for itself, and
 // refuses one that another program has locked. It listens first, and types nothing while
-// something is printed, as during a start. It deletes a line that somebody left half
+// something is printed, as during a start. But do not use it while the switch starts: a start
+// that prints nothing for a while cannot be told from a console that waits, and the keys can
+// then stop the automatic boot or choose from a boot menu. It deletes a line that somebody left half
 // typed. If somebody is logged in, it refuses, unless --console-use-open-session is given,
 // and always in a configuration mode. It types the password only at the password prompt
 // after its user name, and once. At the end it logs out, and warns if that did not work.
 // Ctrl-C does that too; a killed gngsw leaves the console logged in.
+//
+// NETGEAR's help for that logout says "Any unsaved changes are lost". Nobody has tried whether
+// it takes back what is running, so gngsw warns after each change over the console: read the
+// setting back with another command, then use save-config if it is to stay.
 //
 // No console of a switch was ever recorded: that it behaves as telnet does is assumed.
 // See "record".

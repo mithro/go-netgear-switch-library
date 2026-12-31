@@ -65,8 +65,10 @@
 // The backend "console" is the serial port of the switch. It works only for a switch
 // whose entry in NGSW_INVENTORY has console.device. No tool argument names a port, nor an
 // inventory with one, so that a model cannot type into any device or address. The console is
-// never a default, takes some seconds, and is refused while somebody is logged in there. A warning
-// in the server's log says if one may still be logged in after a call.
+// never a default, takes some seconds, and is refused while somebody is logged in there. After
+// a change its result has "warnings": the console was logged out, which by NETGEAR's help
+// loses unsaved changes, and nobody has tried what that means. They also say if it may still be
+// logged in; after a read only the server's log does.
 //
 // Prefer the inventory: what a tool gets as an argument, such as community,
 // http_password, scp_password or key_pem, has been seen by the model that wrote the

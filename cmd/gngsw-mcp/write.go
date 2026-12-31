@@ -33,6 +33,14 @@ import (
 // server.py's `sw = resolver(...); chosen = _as_backend(backend); return
 // _write(name, lambda: sw.method(..., backend=chosen))` shape exactly.
 func runWrite(ctx context.Context, env EnvFunc, sel selectorFields, backendName *string, opName string, action func(ctx context.Context, sw *netgearswitch.Switch, backend *model.Backend) error) (*mcp.CallToolResult, any, error) {
+	return runWriteFor(ctx, env, sel, backendName, opName, action, func(warnings []string) any {
+		return withWarnings(writeResult(opName, nil), warnings)
+	})
+}
+
+// runWriteFor is runWrite for a tool with a result of its own, which done makes if action
+// succeeds, with the warnings about the console.
+func runWriteFor(ctx context.Context, env EnvFunc, sel selectorFields, backendName *string, opName string, action func(ctx context.Context, sw *netgearswitch.Switch, backend *model.Backend) error, done func(warnings []string) any) (*mcp.CallToolResult, any, error) {
 	ctx, end, err := beginWrite(ctx, opName)
 	if err != nil {
 		return nil, nil, err
@@ -52,7 +60,33 @@ func runWrite(ctx context.Context, env EnvFunc, sel selectorFields, backendName 
 	if opErr != nil && ctx.Err() != nil {
 		opErr = safety.CancelledWrite(opErr)
 	}
-	return jsonResult(writeResult(opName, opErr))
+	warnings := endConsole(sw, backend)
+	if opErr != nil {
+		return jsonResult(withWarnings(writeResult(opName, opErr), warnings))
+	}
+	return jsonResult(done(warnings))
+}
+
+func withWarnings(result map[string]any, warnings []string) map[string]any {
+	if len(warnings) > 0 {
+		result["warnings"] = warnings
+	}
+	return result
+}
+
+// endConsole logs out of the console, if that is backend, and returns what the user should
+// know of it. Other sessions are left to closeSwitch, which only writes to the log.
+func endConsole(sw *netgearswitch.Switch, backend *model.Backend) (warnings []string) {
+	if backend == nil || *backend != netgearswitch.BackendConsole {
+		return nil
+	}
+	if warning := sw.LogoutWarning(); warning != "" {
+		warnings = append(warnings, warning)
+	}
+	if err := sw.Close(); err != nil {
+		warnings = append(warnings, err.Error())
+	}
+	return warnings
 }
 
 // runCertificateUpload is runWrite's twin for upload_certificate/
@@ -619,16 +653,13 @@ func registerSetService(s *mcp.Server, env EnvFunc) {
 			"Nothing is saved: a restart of the switch brings the old state back, unless save_config is used. SNMP cannot be turned on or off.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in setServiceIn) (*mcp.CallToolResult, any, error) {
 		var result model.SetServiceResult
-		var done bool
-		res, out, err := runWrite(ctx, env, in.selectorFields, in.Backend, name, func(ctx context.Context, sw *netgearswitch.Switch, backend *model.Backend) (err error) {
+		return runWriteFor(ctx, env, in.selectorFields, in.Backend, name, func(ctx context.Context, sw *netgearswitch.Switch, backend *model.Backend) (err error) {
 			result, err = sw.SetService(ctx, model.Service(in.Service), in.Enabled, netgearswitch.Write{Force: in.Force, Backend: backend})
-			done = err == nil
 			return err
+		}, func(warnings []string) any {
+			result.Warnings = append(result.Warnings, warnings...)
+			return setServiceOutcome{OK: true, Op: name, SetServiceResult: result}
 		})
-		if !done {
-			return res, out, err
-		}
-		return jsonResult(setServiceOutcome{OK: true, Op: name, SetServiceResult: result})
 	})
 }
 
@@ -686,7 +717,7 @@ func registerSaveConfig(s *mcp.Server, env EnvFunc) {
 		result, err := sw.SaveConfig(ctx, netgearswitch.Write{Force: in.Force, Backend: backend})
 		if err != nil {
 			// If cancelled, err says whether a save was requested.
-			return jsonResult(writeResult(name, err))
+			return jsonResult(withWarnings(writeResult(name, err), endConsole(sw, backend)))
 		}
 		outcome := "not_confirmed"
 		if result.Confirmed {

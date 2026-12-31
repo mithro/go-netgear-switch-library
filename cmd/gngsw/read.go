@@ -319,6 +319,9 @@ func newEventsCmd(cc *cmdContext) *cobra.Command {
 // closeSwitch ends sw's sessions. A failure is a warning, not the command's
 // result: the operation itself has already succeeded or been reported.
 func (cc *cmdContext) closeSwitch(sw *netgearswitch.Switch) {
+	if warning := sw.LogoutWarning(); warning != "" {
+		defer say(cc.app.Stderr, "warning: ", warning)
+	}
 	// Ctrl-C must not cut the logout of a console short.
 	if err := cc.reading(func(context.Context) error { return sw.Close() }); err != nil {
 		say(cc.app.Stderr, "warning: ", err.Error())

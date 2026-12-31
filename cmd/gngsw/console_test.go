@@ -87,6 +87,18 @@ func TestConsoleWrites(t *testing.T) {
 	if code, out, errOut := runWithEnv(nil, append(flags, "describe", "3", "by console", "--yes")...); code != safety.ExitOK {
 		t.Errorf("describe: exit %d\n%s\n%s", code, out, errOut)
 	}
+	const lost = "Any unsaved changes are lost"
+	for line, warnings := range map[string]int{
+		"describe 3 again --yes": 1, "describe 3 again --yes --json": 1, "describe 3 again --dry-run": 0, "vlans": 0, "save-config --yes": 0, "set-service http off --yes": 1,
+	} {
+		_, out, errOut := runWithEnv(nil, append(flags, strings.Fields(line)...)...)
+		if strings.Count(errOut, lost) != warnings || strings.Contains(out, lost) {
+			t.Errorf("%s: %d warnings, want %d\n%s\n%s", line, strings.Count(errOut, lost), warnings, out, errOut)
+		}
+	}
+	if code, _, errOut := runWithEnv(nil, append(flags, "describe", "3", "by console", "--yes")...); code != safety.ExitOK {
+		t.Errorf("exit %d\n%s", code, errOut)
+	}
 	vsw.State.LockState()
 	defer vsw.State.UnlockState()
 	if got := vsw.State.Ports[3].Description; got == nil || *got != "by console" {

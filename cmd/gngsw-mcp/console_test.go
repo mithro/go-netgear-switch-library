@@ -5,12 +5,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	netgearswitch "github.com/mithro/go-netgear-switch-library"
 	"github.com/mithro/go-netgear-switch-library/virtual"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -26,10 +28,22 @@ func TestConsoleOfTheInventoryOnly(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("PASSWORD", "password")
-	session := newTestSession(t, BuildServer(mapEnv(map[string]string{inventoryEnvVar: inventory, "NGSW_CONSOLE": device, "PASSWORD": "password"})))
+	session := newTestSession(t, BuildServer(mapEnv(map[string]string{inventoryEnvVar: inventory, "NGSW_CONSOLE": device, "PASSWORD": "password", writeEnvVar: "1"})))
 	for range 2 { // the second only if the first logged out
 		if res := callTool(t, session, "get_vlans", map[string]any{"switch": "with", "backend": "console"}); res.IsError || strings.Contains(textOf(t, res), `"error"`) {
 			t.Errorf("get_vlans: %s", textOf(t, res))
+		}
+	}
+	for tool, args := range map[string]map[string]any{
+		"set_port_description": {"port": 3, "description": "x"}, "set_service": {"service": "http", "enabled": false},
+		"save_config": nil, "get_ports": nil,
+	} {
+		all := map[string]any{"switch": "with", "backend": "console"}
+		maps.Copy(all, args)
+		got := textOf(t, callTool(t, session, tool, all))
+		warned := strings.Contains(got, `"warnings"`) && strings.Contains(got, "Any unsaved changes are lost")
+		if strings.Contains(got, `"error"`) || warned != strings.HasPrefix(tool, "set_") {
+			t.Errorf("%s: %s", tool, got)
 		}
 	}
 	before := vsw.Received().Passwords
@@ -91,5 +105,29 @@ func TestStoppingServerLogsOutOfTheConsole(t *testing.T) {
 	}
 	if res := callTool(t, newTestSession(t, BuildServer(env)), "get_vlans", args); res.IsError || strings.Contains(textOf(t, res), `"error"`) {
 		t.Errorf("the console was left so: %s", textOf(t, res))
+	}
+}
+
+// The user is told if the logout after a change fails, not only the log.
+func TestFailedLogoutOfTheConsoleIsInTheWarnings(t *testing.T) {
+	vsw := startVirtualSwitch(t, "gsm7252ps", virtual.WithConsole())
+	m, err := netgearswitch.GetModel("gsm7252ps")
+	if err != nil {
+		t.Fatal(err)
+	}
+	backend := netgearswitch.BackendConsole
+	sw, err := netgearswitch.New(m, "192.0.2.1", netgearswitch.WithCLIPassword("password"), netgearswitch.WithConsole(fmt.Sprintf("tcp://127.0.0.1:%d", vsw.ConsolePort), 0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := sw.SetPortDescription(t.Context(), 3, "x", netgearswitch.Write{Backend: &backend}); err != nil {
+		t.Fatal(err)
+	}
+	if err := vsw.Stop(); err != nil {
+		t.Fatal(err)
+	}
+	got := endConsole(sw, &backend)
+	if len(got) != 2 || !strings.Contains(got[0], "Any unsaved changes are lost") || !strings.Contains(got[1], "may still be logged in") {
+		t.Errorf("warnings %q", got)
 	}
 }

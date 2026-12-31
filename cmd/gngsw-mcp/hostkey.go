@@ -32,16 +32,13 @@ func registerHostKeyTools(s *mcp.Server, env EnvFunc) {
 		addTool(s, &mcp.Tool{Name: name, Description: description + both},
 			func(ctx context.Context, _ *mcp.CallToolRequest, in hostKeyIn) (*mcp.CallToolResult, any, error) {
 				var result model.SSHHostKeyResult
-				var done bool
-				res, out, err := runWrite(ctx, env, in.selectorFields, in.Backend, name, func(ctx context.Context, sw *netgearswitch.Switch, backend *model.Backend) (err error) {
+				return runWriteFor(ctx, env, in.selectorFields, in.Backend, name, func(ctx context.Context, sw *netgearswitch.Switch, backend *model.Backend) (err error) {
 					result, err = change(sw, ctx, model.SSHKeyType(in.Type), netgearswitch.Write{Force: in.Force, Backend: backend})
-					done = err == nil
 					return err
+				}, func(warnings []string) any {
+					result.Warnings = append(result.Warnings, warnings...)
+					return hostKeyOutcome{OK: true, Op: name, SSHHostKeyResult: result}
 				})
-				if !done {
-					return res, out, err
-				}
-				return jsonResult(hostKeyOutcome{OK: true, Op: name, SSHHostKeyResult: result})
 			})
 	}
 	register("generate_ssh_host_key", "Make the switch generate an SSH host key, and wait up to 2 minutes until it names it. It does not replace a key "+

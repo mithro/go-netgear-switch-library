@@ -70,7 +70,7 @@ type selectorFields struct {
 // upload_certificate/upload_certificate_scp, which deliberately omit it (see
 // write.go's own doc comment on those two).
 type backendField struct {
-	Backend *string `json:"backend,omitempty" jsonschema:"pin the protocol used: snmp|nsdp|http|ssh|telnet|console; omit to use the model's default backend. console is the serial port, where somebody may be working: only if the user asks for it, and only for a switch with console.device in the server's own inventory"`
+	Backend *string `json:"backend,omitempty" jsonschema:"pin the protocol used: snmp|nsdp|http|ssh|telnet|console; omit to use the model's default backend. console is the serial port, where somebody may be working: only if the user asks for it, and only for a switch with console.device in the server's own inventory, and not while the switch starts. After a change over it, pass the returned 'warnings' on to the user"`
 }
 
 // backendDoc is appended to every one of the 15 generically-registered read
