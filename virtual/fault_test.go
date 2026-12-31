@@ -173,8 +173,7 @@ func TestFaults(t *testing.T) {
 					t.Errorf("changed: %v, want %v", changed, want.acts)
 				}
 				st.UnlockState()
-				// Over SNMP and NSDP the library may find by reading that the change was made.
-				if (err != nil) != want.fails && (err != nil || !want.acts) {
+				if (err != nil) != want.fails {
 					t.Errorf("the client got %v", err)
 				}
 				if name == "refuse" && (err == nil || !strings.Contains(err.Error(), client.refused)) {

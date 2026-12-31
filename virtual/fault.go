@@ -72,7 +72,8 @@ type Fault struct {
 	Kind FaultKind
 	// Delay is how long the answer, or closing the connection, comes later. The switch has
 	// acted by then, and its other interfaces go on. The next request on the same
-	// connection, or over SNMP or NSDP any next request, is read after that.
+	// connection, or over SNMP or NSDP any next request, is read after that. A restart in the
+	// meantime loses the answer.
 	Delay time.Duration
 	// Code is the refusal in a number: the SNMP error status (0 means 5, genErr), the HTTP
 	// status (0 means 500), or the result in an NSDP packet (0 means 0x0300, error 3, naming
@@ -177,10 +178,16 @@ func (f *HTTPFace) serveFaulty(w http.ResponseWriter, r *http.Request) {
 		return page, fault, hangUp
 	}()
 	if hangUp != nil { // it was a reboot
-		defer hangUp()
+		if fault.Delay > 0 || fault.Kind == LoseAnswer {
+			hangUp() // nothing outlasts it, nor this connection
+		} else {
+			defer hangUp()
+		}
 	}
 	page.send(w, r, fault)
-	_ = http.NewResponseController(w).Flush()
+	if hangUp != nil {
+		_ = http.NewResponseController(w).Flush() // before that, and not else: it changes the header
+	}
 }
 
 func (f *HTTPFace) request(r *http.Request, body []byte) Request {

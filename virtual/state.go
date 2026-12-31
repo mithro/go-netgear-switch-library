@@ -743,7 +743,8 @@ type State struct {
 	// failures" in the package documentation.
 	//
 	// It is called with the lock held, so one call at a time: it may count and look at the
-	// State, but must not lock it. Hold the lock too to set it, or to read what it counts,
+	// State, but must not lock it, or everything hangs, Stop too. Two States with a Fault are
+	// never equal to reflect.DeepEqual. Hold the lock too to set it, or to read what it counts,
 	// while the switch is running. It is not asked while the switch restarts, nor about an
 	// SNMP request whose community the switch does not know.
 	Fault func(Request) Fault

@@ -56,6 +56,8 @@ type SnmpFace struct {
 	conn *net.UDPConn
 	stop context.CancelFunc
 	wg   sync.WaitGroup
+
+	faultBoot *boot // of the last request with a Fault; only serve uses it
 }
 
 // NewSnmpFace returns an SnmpFace serving view on host, normally "127.0.0.1".
@@ -172,8 +174,13 @@ func (f *SnmpFace) serve(ctx context.Context, conn *net.UDPConn) {
 		if err != nil {
 			continue
 		}
-		if !fault.wait(ctx) {
-			return
+		if fault != (Fault{}) {
+			if !fault.wait(ctx) {
+				return
+			}
+			if f.view.state.bootNow() != f.faultBoot { // a restart loses it
+				continue
+			}
 		}
 		if out = fault.packet(out); out != nil {
 			_, _ = conn.WriteToUDP(out, raddr)
@@ -221,6 +228,9 @@ func (f *SnmpFace) handle(req *gosnmp.SnmpPacket, from netip.Addr) (*gosnmp.Snmp
 		RequestID: req.RequestID,
 	}
 	fault := f.view.state.faultFor(func() Request { return snmpRequest(req) })
+	if fault != (Fault{}) {
+		f.faultBoot = f.view.state.currentBoot()
+	}
 	if fault.Kind == Refuse {
 		resp.Variables, resp.Error, resp.ErrorIndex = echoRequest(req.Variables), gosnmp.SNMPError(cmp.Or(fault.Code, int(gosnmp.GenErr))), 1 //nolint:gosec // a test's own number
 		return resp, fault
