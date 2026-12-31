@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mithro/go-netgear-switch-library/internal/cmdsecret"
 	"github.com/mithro/go-netgear-switch-library/model"
 )
 
@@ -44,36 +45,6 @@ const (
 )
 
 var eventTimeRE = regexp.MustCompile(`^([A-Za-z]{3})\s+(\d{1,2})\s+(\d{2}):(\d{2}):(\d{2})\s+(\d{4})$`)
-
-// communityInEventREs match a command with the name of an SNMP community, which is a secret,
-// up to the name. The words before it are optional, and the switch takes the start of a word
-// for the word.
-//
-// From NETGEAR's manuals: snmp-server community and snmptrap, whose name is the community
-// that a trap is sent with. They have neither snmp-server host nor community-group, which
-// other switches do.
-var communityInEventREs = []*regexp.Regexp{
-	regexp.MustCompile(`(?i)(\bsnmp-s[a-z]*\s+com[a-z-]*\s+(?:(?:ipaddr(?:ess)?|ipmask)\s+[0-9.]+\s+|(?:mode|ro|rw)\s+)*)\S.*`),
-	regexp.MustCompile(`(?i)(\bsnmp-s[a-z]*\s+ho[a-z]*\s+\S+\s+)\S.*`),
-	regexp.MustCompile(`(?i)(\bsnmpt(?:r(?:ap?)?)?\s+(?:(?:snmpversion|ipaddr|mode)\s+)?)\S.*`),
-}
-
-// trapSourceRE matches the one form of snmptrap that has no name.
-var trapSourceRE = regexp.MustCompile(`(?i)^snmptrap\s+source-interface\b`)
-
-// hideCommunity takes the name out of a message. What follows the name goes too, since a
-// name in quotes can have spaces.
-func hideCommunity(message string) string {
-	for _, re := range communityInEventREs {
-		message = re.ReplaceAllStringFunc(message, func(command string) string {
-			if trapSourceRE.MatchString(command) {
-				return command
-			}
-			return re.ReplaceAllString(command, "${1}(hidden)")
-		})
-	}
-	return message
-}
 
 var eventMonths = map[string]time.Month{
 	"jan": time.January, "feb": time.February, "mar": time.March,
@@ -232,9 +203,12 @@ type EventLogRows struct {
 // every age is too small by a multiple of about 497 days, and this cannot be
 // detected.
 //
-// If a message has a command with the name of an SNMP community, such as "snmp-server
-// community" or "snmptrap", "(hidden)" stands for the name and what follows. The switch's own log, and the syslog servers that it sends to, still
-// have the name.
+// If a message has a command with a password, a key or the name of an SNMP community,
+// "(hidden)" stands for it and for what follows in the line. In a URL, only the password is
+// replaced. The switch's own log, and the syslog servers that it sends to, still have it.
+//
+// The commands known are those of NETGEAR's manuals and a few of other switches. "Password
+// changed" and the like can lose their last word, since it could be a password.
 func ParseEventLog(in EventLogRows, timeBase, messageBase string) (model.EventLog, error) {
 	t0, ok0 := firstInt(in.Total)
 	t1, ok1 := firstInt(in.TotalAfter)
@@ -311,7 +285,7 @@ func ParseEventLog(in EventLogRows, timeBase, messageBase string) (model.EventLo
 
 	events := make([]model.Event, len(rows))
 	for i, row := range rows {
-		events[i] = model.Event{Message: hideCommunity(messageText[row]), TimeText: timeText[row]}
+		events[i] = model.Event{Message: cmdsecret.Hide(messageText[row]), TimeText: timeText[row]}
 		if stamps[i] >= 0 {
 			events[i].AgeSeconds = model.Ptr(max(0, upTicks-stamps[i]) / 100)
 		}

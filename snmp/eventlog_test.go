@@ -194,7 +194,8 @@ func TestParsePortStatusKeepsOperStatus(t *testing.T) {
 }
 
 // The switch logs commands, and the name of a community is a secret.
-func TestParseEventLogHidesCommunities(t *testing.T) {
+// More commands are in the tests of internal/cmdsecret.
+func TestParseEventLogHidesSecrets(t *testing.T) {
 	for message, want := range map[string]string{
 		"snmp-server community Zzqx":                                  "snmp-server community (hidden)",
 		"CLI:admin: no snmp-server community Zzqx":                    "CLI:admin: no snmp-server community (hidden)",
@@ -222,6 +223,10 @@ func TestParseEventLogHidesCommunities(t *testing.T) {
 		"snmp-server host 192.0.2.7 Zzqx":                             "snmp-server host 192.0.2.7 (hidden)",
 		"snmp-server host 192.0.2.7 traps version 2 Zzqx":             "snmp-server host 192.0.2.7 (hidden)",
 		"snmp-server community-group Zzqx admins":                     "snmp-server community-group (hidden)",
+		"username snmpv3 encryption office des Zzqx":                  "username snmpv3 encryption office des (hidden)",
+		"username office password Zzqx level 15":                      "username office password (hidden)",
+		"copy scp://office:Zzqx@192.0.2.7/x nvram:script":             "copy scp://office:(hidden)@192.0.2.7/x nvram:script",
+		"Password changed for user office":                            "Password changed for user office",
 		"snmp-server enable traps linkmode":                           "snmp-server enable traps linkmode",
 		"snmpTrapTask: queue is full":                                 "snmpTrapTask: queue is full",
 		"snmp-server contact office":                                  "snmp-server contact office",

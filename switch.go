@@ -1031,8 +1031,8 @@ func (s *Switch) GetSyslog(ctx context.Context, opts ...ReadOption) (model.Syslo
 // changes, PoE and spanning-tree events. The switch keeps the last 256. For
 // where the switch sends its log, see [Switch.GetSyslog].
 //
-// The switch may log commands. The name of an SNMP community in one is hidden here, but
-// the switch's own log and its syslog servers still have it.
+// The switch may log commands. A password, a key or the name of an SNMP community in one is
+// hidden here, but the switch's own log and its syslog servers still have it.
 //
 // Only SNMP serves it, and only on the GSM7252PS and the S3300, where a capture
 // proves the table; other models return an error wrapping

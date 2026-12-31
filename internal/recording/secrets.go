@@ -11,6 +11,8 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+
+	"github.com/mithro/go-netgear-switch-library/internal/cmdsecret"
 )
 
 // Secrets finds passwords and the like in what a switch sent, and replaces them. With
@@ -124,7 +126,6 @@ const (
 
 var textPatterns = append([]pattern{
 	{"value after a word like password", regexp.MustCompile(`(?i)\b(?:` + secretWord + `|psk|pin)\b` + between + `(?:(?:name|is|r[ow]|mode|ip(?:addr|mask)[ \t]+[0-9.]+|[0-9]|encrypted)` + between + `)*` + secretValue)},
-	{"community of a trap", regexp.MustCompile(`(?i)\bsnmptrap[ \t]+(?:(?:snmpversion|ipaddr|mode)[ \t]+)?` + secretValue)},
 	{"key of a numbered type", regexp.MustCompile(`(?i)\bkey[ \t]+[0-9][ \t]+` + secretValue)},
 }, commonPatterns...)
 
@@ -175,6 +176,15 @@ func patternSpans(text string, patterns []pattern) []span {
 	return spans
 }
 
+// commandSpans finds the secrets in commands, which a log can have too.
+func commandSpans(text string) []span {
+	var spans []span
+	for _, found := range cmdsecret.Find(text) {
+		spans = append(spans, span{start: found.Start, end: found.End, label: "secret in a command"})
+	}
+	return spans
+}
+
 // inputSpans finds the values of inputs for a password or token.
 func inputSpans(text string) []span {
 	var spans []span
@@ -219,9 +229,15 @@ func (s *Secrets) clean(chunks [][]byte, what kind) ([][]byte, error) {
 	switch what {
 	case knownOnly:
 	case terminalText:
-		spans = append(spans, patternSpans(whole, textPatterns)...)
+		spans = append(append(spans, patternSpans(whole, textPatterns)...), commandSpans(whole)...)
 	case webText:
 		spans = append(append(spans, patternSpans(whole, webPatterns)...), inputSpans(whole)...)
+		for _, found := range commandSpans(whole) {
+			if tag := strings.IndexByte(whole[found.start:found.end], '<'); tag > 0 {
+				found.end = found.start + tag
+			}
+			spans = append(spans, found)
+		}
 	}
 	spans = merge(append(spans, s.nameSpans(whole)...))
 

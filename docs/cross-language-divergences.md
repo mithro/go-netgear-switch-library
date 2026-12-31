@@ -1323,8 +1323,8 @@ the same, Python would need:
 - on the command line, errors that repeat neither the command nor the answer, a check of the
   characters and words that a name may have there, and warnings that the switch may log the
   command and that telnet does not encrypt it;
-- `get_event_log` to hide the name in a message with `snmp-server community`, `snmptrap` (whose
-  name is a community too), `snmp-server host` or `snmp-server community-group`, as Go does.
-  The last two are not in NETGEAR's manuals. The switch's own log and its syslog servers still have the name;
+- `get_event_log` to hide the passwords, keys and names of communities in logged commands, as Go
+  does, from the same list as a recording: `internal/cmdsecret` has the commands, and says which
+  are in which of NETGEAR's manuals. The switch's own log and its syslog servers still have them;
 - `ngsw capture` to leave out the communities and passwords, as described above for
   `gngsw capture`.

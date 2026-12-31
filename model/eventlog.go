@@ -12,8 +12,8 @@ import (
 type Event struct {
 	// Message is the event text exactly as the switch holds it, for example
 	// "Link Down: 1/0/12". Trailing and inner padding is the firmware's own
-	// and is kept. Only the name of an SNMP community in a command is hidden, see
-	// snmp.ParseEventLog.
+	// and is kept. Only a password, a key or the name of an SNMP community in a command is
+	// hidden, see snmp.ParseEventLog.
 	Message string `json:"message"`
 	// TimeText is the switch's time text exactly as it stands, for example
 	// "Dec 10 18:38:17 2026". The switch does not state its time zone, so
