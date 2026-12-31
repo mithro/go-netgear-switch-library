@@ -8,7 +8,8 @@ import (
 )
 
 func main() {
-	// Limits an error in Go to about a tenth of a second; see main in cmd/gngsw-mcp.
+	// Limits an error in Go (https://go.dev/issue/81759) to about a tenth of a second; see
+	// main in cmd/gngsw-mcp.
 	go func() {
 		for {
 			time.Sleep(100 * time.Millisecond)
