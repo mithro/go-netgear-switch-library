@@ -320,7 +320,8 @@ func TestSerialClose(t *testing.T) {
 		"asked by enable":      {"\r\nPassword:", map[string][]string{"\r": {prompt}, "logout\r": {user}}, nil, "\rlogout\r", ""},
 		"logged out by others": {prompt + "logout" + user, nil, nil, "", ""},
 		"never logged in":      {prompt, nil, func(t *serialTransport) { t.setLoggedIn(false) }, "", ""},
-		"told to reboot":       {prompt, nil, (*serialTransport).willReboot, "", ""},
+		"told to reboot":       {prompt, nil, (*serialTransport).willReboot, "", "may still be logged in"},
+		"rebooted":             {"\r\nboot\r\n\r\nUser:", nil, (*serialTransport).willReboot, "", ""},
 		"the line fails":       {prompt, nil, func(t *serialTransport) { _ = t.port.Close() }, "", "may still be logged in"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -487,5 +488,17 @@ func TestSerialWritesNothingAtALoginPrompt(t *testing.T) {
 	}
 	if err := tr.Close(); err != nil || c.keys() != typed { // nothing to log out of
 		t.Errorf("Close = %v, typed %q", err, strings.TrimPrefix(c.keys(), typed))
+	}
+}
+
+// That session is not to be used, but it is open, so it is logged out.
+func TestSerialLogsOutWhereAnEmptyPasswordWasRight(t *testing.T) {
+	c := newFakeLine(inTurn(map[string][]string{firstKeys: {"\r\nPassword:"}, "\r": {"\r\n(SW) >"}, "logout\r": {"\r\nUser:"}}))
+	tr, err := loginOn(t, c, true)
+	if err == nil || !strings.Contains(err.Error(), "an empty one was right") {
+		t.Errorf("login = %v", err)
+	}
+	if err := tr.Close(); err != nil || c.keys() != firstKeys+"\rlogout\r" {
+		t.Errorf("Close = %v after %q", err, c.keys())
 	}
 }

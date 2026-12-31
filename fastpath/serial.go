@@ -507,11 +507,15 @@ func (t *serialTransport) Close() error {
 	}
 	t.closing = true
 	t.announce()
-	loggedIn := t.loggedIn && !t.rebooting
+	loggedIn, rebooting := t.loggedIn && !consoleUserRE.MatchString(pendingLine(t.tail)), t.rebooting
 	t.mu.Unlock()
 
 	var err error
-	if loggedIn {
+	switch {
+	case !loggedIn:
+	case rebooting: // even a prompt can be text of the boot
+		err = fmt.Errorf("%w: the restart of the switch was confirmed, so nothing more was typed. If it does not restart, the console may still be logged in; log out there by hand", ErrCliTransport)
+	default:
 		err = t.logout()
 	}
 	err = errors.Join(err, t.port.Close())
@@ -577,8 +581,11 @@ func (t *serialTransport) logout() error {
 // NewSerialTransport opens a switch's serial console and logs in. Pass the
 // result to [NewShellDriver], and close that at the end: this logs out.
 //
-// The port is taken for this program alone. If another one has it, or somebody is logged
-// in, the error wraps [ErrConsoleInUse]. A program that takes no lock is not noticed.
+// The port is taken for this program alone, with flock and TIOCEXCL. If another one has it,
+// or somebody is logged in, the error wraps [ErrConsoleInUse]. A program that takes no lock is not noticed.
+// A lock file /var/lock/LCK..NAME of another program is respected, but none is left: a
+// program that looks for nothing else does not notice this one until it opens the port,
+// which fails unless it runs as root.
 //
 // A console may be in any state, so the call first listens for a second. While
 // the console prints something it types nothing: the switch may be starting. Then it
@@ -586,7 +593,10 @@ func (t *serialTransport) logout() error {
 // at the line the switch then waits on. At "User:" it types the user name, and only at the
 // "Password:" that follows the password. At anything else, a (y/n) question for instance,
 // it types nothing and returns an error that quotes the screen. That Enter cannot be
-// avoided, and accepts the default answer of a question that has one.
+// avoided, and accepts the default answer of a question that has one. A switch that starts
+// and is silent for longer than the call listens cannot be told from one that waits: the
+// keys can then stop the automatic boot or choose from a boot menu, so do not call this
+// while the switch starts.
 //
 // It never tries a login twice. A user name or password containing a control character
 // gives an error wrapping [model.ErrCredential], a Device or Baud that cannot be one
@@ -595,7 +605,7 @@ func (t *serialTransport) logout() error {
 // Closing the transport leaves a configuration mode, sends "logout" and waits up to
 // 10 seconds for the login prompt. It answers "n" if the switch asks to save. If that fails
 // the error says that the console may still be logged in. After a confirmed reboot nothing
-// is sent. A program that is killed leaves the console logged in; the M4300 ends that
+// is sent, and the error says so, unless the switch asks for a login by then. A program that is killed leaves the console logged in; the M4300 ends that
 // after 5 minutes unless set otherwise, by its manual.
 //
 // No switch's console was captured. That it asks for the login as telnet does is assumed,

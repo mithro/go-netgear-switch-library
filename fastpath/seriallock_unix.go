@@ -18,7 +18,8 @@ var serialLockDir = "/var/lock"
 
 // lockPort makes sure that no other program uses the port, before anything about it is
 // changed, and keeps others away that ask for the same lock. Opening the port then keeps
-// all others away but root (TIOCEXCL, by go.bug.st/serial).
+// all others away but root (TIOCEXCL, by go.bug.st/serial). It leaves no file of its own
+// in serialLockDir, which would stay behind if this program was killed.
 func lockPort(device string) (release func(), err error) {
 	name := device
 	if target, err := filepath.EvalSymlinks(device); err == nil { // such as /dev/serial/by-id
@@ -50,8 +51,15 @@ func lockPort(device string) (release func(), err error) {
 		return fail(err)
 	}
 	var locked error
-	if err := raw.Control(func(fd uintptr) { locked = syscall.Flock(int(fd), syscall.LOCK_EX|syscall.LOCK_NB) }); err != nil {
+	var exclusive bool
+	if err := raw.Control(func(fd uintptr) {
+		exclusive = isExclusive(int(fd))
+		locked = syscall.Flock(int(fd), syscall.LOCK_EX|syscall.LOCK_NB)
+	}); err != nil {
 		return fail(err)
+	}
+	if exclusive { // which stops everybody but root from opening it
+		return fail(fmt.Errorf("%w: another program has the port for itself", ErrConsoleInUse))
 	}
 	if errors.Is(locked, syscall.EWOULDBLOCK) {
 		return fail(fmt.Errorf("%w: another program has locked the port", ErrConsoleInUse))
