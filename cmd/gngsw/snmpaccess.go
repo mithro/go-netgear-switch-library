@@ -378,7 +378,7 @@ func (cc *cmdContext) runCommunityWrite(wf *writeFlags, nameFile string, chosen 
 		result, err = change(ctx, sw, ref)
 		return err
 	}
-	if err := refusedHere(sw, write); err != nil {
+	if err := cc.refusedUnread(sw, write); err != nil {
 		return cc.libraryError(err)
 	}
 	var name model.SNMPCommunityName

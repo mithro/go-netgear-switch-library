@@ -57,13 +57,20 @@ func refused(sw *netgearswitch.Switch, write func(context.Context, *netgearswitc
 	return sw.DryRun(context.Background(), write)
 }
 
-// refusedHere is refused for a command that has yet to read a file: write lacks what is in
-// it, so only that the switch cannot do such a thing at all counts.
-func refusedHere(sw *netgearswitch.Switch, write func(context.Context, *netgearswitch.Switch) error) error {
+// refusedUnread is refused for a command that has yet to read a file or a secret: write lacks
+// what is in it, so only these count: that the switch cannot do such a thing at all, and that
+// the backend cannot be used, as when it is not known which port SSH has.
+func (cc *cmdContext) refusedUnread(sw *netgearswitch.Switch, write func(context.Context, *netgearswitch.Switch) error) error {
 	if err := refused(sw, write); errors.Is(err, model.ErrUnsupportedCapability) || errors.Is(err, model.ErrKnownUnimplemented) {
 		return err
 	}
-	return nil
+	var err error
+	if cc.uses != "" {
+		_, err = sw.ResolveBackend(cc.uses)
+	} else {
+		_, err = sw.ResolveBackend()
+	}
+	return err
 }
 
 // runWrite is the shared body every disruptive write subcommand's RunE
@@ -856,7 +863,7 @@ save its running configuration, so unsaved changes become permanent.`,
 		upload := func(ctx context.Context, sw *netgearswitch.Switch) error {
 			return sw.UploadCertificate(ctx, certPEM, keyPEM, wf.force)
 		}
-		if err := refusedHere(sw, upload); err != nil {
+		if err := cc.refusedUnread(sw, upload); err != nil {
 			return cc.libraryError(err)
 		}
 		certPEM, err = readTextFile(certPath)
@@ -933,7 +940,7 @@ at the answer, or save with "write memory" on the switch's own command line.`,
 				Source: scpSource, Password: scpPassword, RemoteDir: remoteDir, Chain: chain, CertPEM: certPEM,
 			}, wf.force)
 		}
-		if err := refusedHere(sw, upload); err != nil {
+		if err := cc.refusedUnread(sw, upload); err != nil {
 			return cc.libraryError(err)
 		}
 

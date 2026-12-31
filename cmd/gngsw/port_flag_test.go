@@ -55,6 +55,21 @@ func TestPortsOfSSHAndTelnet(t *testing.T) {
 		}
 	}
 
+	// Nobody is asked for a secret that is then of no use.
+	for _, line := range []string{
+		"--backend ssh upload-certificate-scp --force --scp-source a@b --scp-password-file -",
+		"--backend telnet snmp-community add --access read-only --allow-from any --name-file -",
+	} {
+		for _, last := range []string{" --yes", " --dry-run"} {
+			stdin := strings.NewReader("hunter2\n")
+			var out, errOut strings.Builder
+			code := Run(strings.Fields("--host 127.0.0.1:1 --model gsm7252ps --http-password-file "+secret+" "+line+last), &App{Stdin: stdin, Stdout: &out, Stderr: &errOut})
+			if code != 1 || out.Len() != 0 || !strings.Contains(errOut.String(), "the port 1 in the host") || stdin.Len() != len("hunter2\n") {
+				t.Errorf("%s%s: exit %d, %q, %q, %d bytes left", line, last, code, out.String(), errOut.String(), stdin.Len())
+			}
+		}
+	}
+
 	// The flag wins over the inventory.
 	inventory := filepath.Join(t.TempDir(), "switches.toml")
 	for _, tc := range []struct {
