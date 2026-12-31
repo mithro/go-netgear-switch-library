@@ -717,7 +717,7 @@ var oneStateChanges = map[string]osChange{
 		direct: []func(*virtual.State){func(st *virtual.State) { st.Syslog.Collectors = nil }},
 		fields: []osField{osSyslogServers},
 	},
-	"save_config":            {unreadable: "only SNMP can start a save and only SNMP can read its status; TestUnsavedCountsEveryProtocol in virtual checks what is saved"},
+	"save_config":            {unreadable: "only SNMP has a status that can be read, and a save over the command line is in the switch's log at most; TestUnsavedCountsEveryProtocol in virtual checks what is saved"},
 	"upload_certificate":     {unreadable: "only the switch's HTTPS server shows it, see certificate_test.go"},
 	"upload_certificate_scp": {unreadable: "only the switch's HTTPS server shows it, see certificate_test.go"},
 }
