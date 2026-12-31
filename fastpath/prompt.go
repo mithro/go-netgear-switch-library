@@ -261,7 +261,7 @@ func (d *ShellDriver) read(p []byte) (int, error) {
 }
 
 // readWithin is read, but gives up after limit, and then silent is true. So it is if the
-// transport says that nothing more is coming.
+// transport says that nothing more is coming, with io.EOF if the connection has closed.
 func (d *ShellDriver) readWithin(p []byte, limit time.Duration) (n int, silent bool, err error) {
 	timer := time.NewTimer(limit)
 	defer timer.Stop()
@@ -274,7 +274,7 @@ func (d *ShellDriver) readWithin(p []byte, limit time.Duration) (n int, silent b
 			case len(got.data) == 0 && errors.Is(got.err, os.ErrDeadlineExceeded):
 				continue // that time began earlier, and says nothing about this one
 			case len(got.data) == 0 && (got.err == nil || errors.Is(got.err, io.EOF)):
-				return 0, true, nil
+				return 0, true, got.err
 			}
 			return copy(p, got.data), false, got.err
 		case <-timer.C:
@@ -294,7 +294,10 @@ func (d *ShellDriver) unread(ctx context.Context) (string, error) {
 		}
 		n, silent, err := d.readWithin(chunk, quietTime)
 		all.WriteString(decodeLatin1(chunk[:n]))
-		if silent || err != nil {
+		if silent {
+			return all.String(), nil
+		}
+		if err != nil {
 			return all.String(), err
 		}
 	}
@@ -303,8 +306,8 @@ func (d *ShellDriver) unread(ctx context.Context) (string, error) {
 
 // CheckQuiet returns an error wrapping [ErrCliWrongAnswer] if the switch still sends
 // something although the last command has its answer. The session is then out of step, or
-// something else writes to it, and the driver takes no more commands. It takes 0.2 s at
-// most.
+// something else writes to it, and the driver takes no more commands. If the connection has
+// closed or fails, the error wraps [ErrCliTransport]. It takes 0.2 s at most.
 //
 // A text that others chose can hold copies of the prompt and of whole commands with their
 // answers. Use this before a command that changes something, so that such a copy cannot

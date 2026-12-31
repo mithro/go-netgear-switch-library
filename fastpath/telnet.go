@@ -120,8 +120,9 @@ const (
 )
 
 // terminalWidth and terminalHeight are the window that a switch is told of, over SSH, and
-// over telnet if it asks. The width is more than any command of this package, so that a
-// switch has no reason to wrap or redraw one while it echoes it. ASSUMED: nobody has seen
+// over telnet if it asks. The width is more than any command of this package, except for
+// an SCP copy with a very long path, so that a switch has no reason to wrap or redraw one
+// while it echoes it. ASSUMED: nobody has seen
 // what a switch does at column 80, nor whether it looks at the width at all. Neither byte
 // of either number is 255, which telnet would have to double.
 const (

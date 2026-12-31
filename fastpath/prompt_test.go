@@ -229,10 +229,11 @@ func TestSetupErrorHidesTheEnablePassword(t *testing.T) {
 
 // Whatever comes unasked shows that the session is out of step.
 func TestCheckQuiet(t *testing.T) {
-	d, transport := readyDriver(t, false, "terminal length 0\r\n(SW) #")
-	if err := d.CheckQuiet(); err != nil {
+	quiet := readySlow(&slowTransport{came: make(chan string), limit: time.Second})
+	if err := quiet.CheckQuiet(); err != nil {
 		t.Errorf("a quiet switch: %v", err)
 	}
+	d, transport := readyDriver(t, false, "terminal length 0\r\n(SW) #")
 	if _, err := d.Run(context.Background(), "terminal length 0"); err != nil {
 		t.Fatal(err)
 	}
@@ -442,6 +443,17 @@ func readySlow(slow *slowTransport) *ShellDriver {
 	d.shell = shell{echoes: true}
 	d.shell.learn("(SW)")
 	return d
+}
+
+// A switch that hung up is silent too, but no change may be sent to it.
+func TestCheckQuietAfterTheSwitchHungUp(t *testing.T) {
+	d, _ := readyDriver(t, false) // its Read gives io.EOF
+	if err := d.CheckQuiet(); !errors.Is(err, ErrCliTransport) {
+		t.Errorf("%v, want ErrCliTransport", err)
+	}
+	if _, err := d.Run(context.Background(), "configure"); !errors.Is(err, ErrNotSent) {
+		t.Errorf("the session goes on: %v", err)
+	}
 }
 
 // A read that was left over long ago and has timed out says nothing about now.
