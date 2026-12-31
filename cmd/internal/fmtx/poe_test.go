@@ -1,6 +1,7 @@
 package fmtx
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/mithro/go-netgear-switch-library/model"
@@ -69,6 +70,11 @@ func TestPoeBudget(t *testing.T) {
   }
 ]`; got != want {
 		t.Errorf("JSON =\n%s\nwant\n%s", got, want)
+	}
+	unknown := []model.PoEBudget{{Group: 1, ThresholdPercent: model.Ptr(90)}}
+	if got := PoeBudgetTable(unknown); !strings.Contains(got, "1      -       -            -             90") ||
+		!strings.HasSuffix(got, "in which unit, so they are left out.") || strings.Contains(got, "inferred") {
+		t.Errorf("PoeBudgetTable() of an unknown unit =\n%s", got)
 	}
 	b[0].PowerUnitConfirmed = true
 	if got := PoeBudgetTable(b); got != table {

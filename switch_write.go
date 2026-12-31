@@ -83,7 +83,10 @@ func (s *Switch) SetPoE(ctx context.Context, port int, on bool, o Write) error {
 // can be written back.
 //
 // The web UI of the GSM7252PS, S3300, M4300-16X and GS305EP changes all of them,
-// and that of the GS728TPP the priority. SNMP, the default backend of the managed
+// and that of the GS728TPP the priority. The command line of the GSM7252PS and
+// M4300-16X changes all of them too, except to the priority medium. Its commands are
+// known only from manuals, and it needs one for each setting, so a change can stop half
+// way; the error then says how the port is now. SNMP, the default backend of the managed
 // models, changes the priority of the first three alone. For everything else the
 // error wraps [ErrUnsupportedCapability] and names the backend to use, if there is
 // one; no other backend is tried. It does so too for a value that the switch does
@@ -91,7 +94,8 @@ func (s *Switch) SetPoE(ctx context.Context, port int, on bool, o Write) error {
 //
 // A power limit counts only with the limit type [PoELimitTypeUser]. It must be at
 // least 3000 mW, no more than the port can deliver, and a number that the switch
-// can store: in steps of 10 mW on the M4300-16X, and of 100 mW on the GS305EP.
+// can store: in steps of 10 mW over the web UI of the M4300-16X, and of 100 mW on the
+// GS305EP.
 //
 // No such change was ever sent to a real switch by this library;
 // docs/hardware-findings.md says what each rests on. A change can cost a device
@@ -99,8 +103,12 @@ func (s *Switch) SetPoE(ctx context.Context, port int, on bool, o Write) error {
 // the device does not suit. A port with a higher priority also goes before the
 // others when power runs short, and a protected port may then lose its power. Whether
 // a switch takes the power off the port for a moment, to apply a change, is not
-// known. So look at [Switch.GetPoE] some seconds later. A protected port needs
-// Force for every change.
+// known. So look at [Switch.GetPoE] some seconds later.
+//
+// A protected port needs Force for every change. Any port does for a new limit below
+// what it delivers now, and for a change to the mode 802.3af ("Disable" on the GSM7252PS)
+// if it delivers more than 15.4 W. The error then wraps [ErrProtectedPort]. On the GS305EP this is not
+// checked, since its page with the settings does not show the power.
 func (s *Switch) SetPoEConfig(ctx context.Context, port int, c PoEConfig, o Write) error {
 	requested := o.Backend
 	if requested == nil {

@@ -469,13 +469,13 @@ func TestMCPResults(t *testing.T) {
 			return !noBackendArgument[op] || supports(m, b, op) && !pythonDialsSSH(m, b)
 		}
 		for _, op := range sharedReads() {
-			if served(op.Name) {
+			if served(op.Name) && !onlyGoHas(m, b, op.Name) {
 				compare(op.Name, mcpReadTool(op.Name), mcpReadTool(op.Name), supports(m, b, op.Name), nil, nil)
 			}
 		}
 		compare("snapshot", "snapshot", "snapshot", true, nil, nil)
 		for _, op := range sharedWrites() {
-			if !served(op.Name) || onlyGoWrites(m, b, op.Name) {
+			if !served(op.Name) || onlyGoHas(m, b, op.Name) {
 				continue
 			}
 			usual := writeOps[op.Name].usual(factsFor(m)).name

@@ -173,9 +173,24 @@ func (e *OnlySaveFailedError) Error() string { return e.Err.Error() }
 func (e *OnlySaveFailedError) Unwrap() error { return e.Err }
 
 // ErrNothingChanged is wrapped by the error of [DeployCertificateSCP],
-// [Writer.SetService], [Writer.GenerateSSHHostKey] or [Writer.DeleteSSHHostKey] if it
-// stopped before it sent the switch anything that changes it.
-var ErrNothingChanged = errors.New("nothing was copied or changed")
+// [Writer.SetService], [Writer.SetPoEConfig], [Writer.GenerateSSHHostKey] or
+// [Writer.DeleteSSHHostKey] if it stopped before it sent the switch anything that changes
+// it. It is [model.ErrNothingChanged].
+var ErrNothingChanged = model.ErrNothingChanged
+
+// StoppedPartWayError is the error of a change that takes several commands, of which not
+// all worked, if the setting was read once more afterwards. It says what is set now, so
+// there is no need to read that again.
+type StoppedPartWayError struct {
+	// Err says what was sent, what is set now, and why the change stopped.
+	Err error
+}
+
+// Error is that of Err.
+func (e *StoppedPartWayError) Error() string { return e.Err.Error() }
+
+// Unwrap returns Err.
+func (e *StoppedPartWayError) Unwrap() error { return e.Err }
 
 // notSaved says what a deployment that stopped before "write memory" leaves on
 // the switch.

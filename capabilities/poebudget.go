@@ -20,6 +20,11 @@ func poeBudget(m *model.SwitchModel, backend model.Backend, op Operation) Capabi
 	}
 	refusal := fastpath.PoEBudgetRefusal // SSH and telnet
 	switch backend {
+	case model.BackendSSH, model.BackendTelnet:
+		if m.Key == "m4300-16x" {
+			c.Caveat = "the output of \"show poe\" is known only from a manual, whose sample gives the powers without a unit: " +
+				"if the switch does too, they are left out and PowerUnitConfirmed is false. To settle it, record \"show poe\""
+		}
 	case model.BackendSNMP:
 		refusal = snmp.PoEBudgetRefusal
 		if m.SNMPPoEBudget != nil && m.SNMPPoEBudget.UnitInferred {
