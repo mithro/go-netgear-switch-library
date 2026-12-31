@@ -24,6 +24,7 @@ type portClient struct {
 	failAfterPause bool          // no read is answered after the first pause
 	loseFrom       int           // the SET from which on loseRead counts
 	wait           time.Duration // how long a pause really takes
+	hidePort3      int           // the number of reads without rows of port 3 once a SET went out, or -1 for all
 	loseRead       int           // the number of reads to lose once a SET went out, or -1 for all
 }
 
@@ -48,7 +49,12 @@ func (c *portClient) Walk(ctx context.Context, oid string) ([]snmp.Row, error) {
 		c.loseRead--
 		return nil, fmt.Errorf("no answer: %w", model.ErrSNMP)
 	}
-	return c.GoSNMPClient.Walk(ctx, oid)
+	rows, err := c.GoSNMPClient.Walk(ctx, oid)
+	if len(c.sets) > 0 && c.hidePort3 != 0 {
+		c.hidePort3--
+		rows = slices.DeleteFunc(rows, func(row snmp.Row) bool { return strings.HasSuffix(row.OID, ".3") })
+	}
+	return rows, err
 }
 
 // WalkBulk is what the PoE operations use.

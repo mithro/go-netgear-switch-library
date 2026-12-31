@@ -121,8 +121,8 @@
 // and [Switch.GetPoEBudget] the power that the whole switch can supply and is
 // supplying. How much of the configuration is reported depends on the model and
 // the backend: see [PoEStatus]. [Switch.SetPoEConfig]
-// changes it, over the web UI or the command line. SNMP has all but the power mode, and only
-// the priority was seen there.
+// changes it, over the web UI or the command line. SNMP has all but the power mode. Of
+// all that, only the priority's code for low was seen on a switch.
 //
 // # Writing
 //

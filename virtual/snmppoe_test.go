@@ -131,6 +131,19 @@ func TestSNMPPoEConfigRefused(t *testing.T) {
 		t.Errorf("the priority without the table: %v", err)
 	}
 
+	// The table of 2007 has other settings where the limits are.
+	f = newPoEFake(t, "gsm7252ps")
+	f.State.LockState()
+	f.State.OldPoETable = true
+	f.State.UnlockState()
+	if err := f.writer.SetPoEConfig(t.Context(), 3, poeChange("user", 7000, "", ""), true); !errors.Is(err, model.ErrUnsupportedCapability) ||
+		!strings.Contains(err.Error(), "gives 1 as the highest limit") || !strings.Contains(err.Error(), "use the HTTP backend") || len(f.client.vbs) != 0 {
+		t.Errorf("a limit in the old table: %v, sent %v", err, f.client.vbs)
+	}
+	if err := f.writer.SetPoEConfig(t.Context(), 3, poeChange("class", 0, "legacy only", ""), false); err != nil || f.poe(3).LimitType != "Dot3AF" {
+		t.Errorf("the types in the old table: %v, %+v", err, f.poe(3))
+	}
+
 	// The switch refuses a request: nothing more is sent, and there is no waiting.
 	f = newPoEFake(t, "gsm7228ps")
 	f.client.before = func(n int) (bool, bool) {
@@ -185,6 +198,24 @@ func TestSNMPPoEConfigHalfDone(t *testing.T) {
 				t.Errorf("error %T, a verification error: %v", err, !tc.verify)
 			}
 		})
+	}
+
+	// The port is missing from the tables when it is read back, for a while or for good.
+	for name, change := range map[string]func(*portFake) error{
+		"PoE": func(f *portFake) error {
+			return f.writer.SetPoEConfig(t.Context(), 3, poeChange("none", 0, "", ""), false)
+		},
+		"speed": func(f *portFake) error {
+			return f.writer.SetPortSpeed(t.Context(), 3, model.ForcedPortSpeed(100, true), true)
+		},
+	} {
+		for hidden, says := range map[int]string{40: "", -1: "NOT KNOWN"} {
+			f := newPoEFake(t, "gsm7252ps")
+			f.client.hidePort3 = hidden
+			if err := change(f); (err == nil) != (says == "") || err != nil && (!strings.Contains(err.Error(), says) || !strings.Contains(err.Error(), "port 3 any more")) || f.client.pauses == 0 {
+				t.Errorf("%s, missing for %d reads: %v after %d pauses", name, hidden, err, f.client.pauses)
+			}
+		}
 	}
 
 	// The caller gives up after the first step: the second is made all the same.

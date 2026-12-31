@@ -687,21 +687,29 @@ Netgear, EdgeSwitch, Dell and Quanta, 2026-12-31) do not have the group either.
 | 8 | detection: none(0), legacy(1), 4-point 802.3af(2), that and legacy(3), 2-point 802.3af(4), that and legacy(5), read-write | written: 1 to 3, which the web pages offer |
 | 11, 12 | lowest and highest limit in milliwatts, read-only | read: a new limit must be between them |
 
-- **Copies of the MIB:** the one that Netgear offers for the M4300, `fastpath_power_ethernet.my`
+- **Four copies of the MIB:** the one that Netgear offers for the M4300, `fastpath_power_ethernet.my`
   in the archive named below (revision of 2 March 2018, SHA-256 `52a76185…f6415f`); one of 2007 for
-  Smart switches (`kcsinclair/mibs`); and one of 2015 for a switch by Quanta (`mibs/quanta` in
-  LibreNMS). No copy is known to be for the GSM7252PS or the S3300. All
-  three agree on the columns 1, 7 and 8, up to the names in column 8. That of 2007 has no
-  none(3) in column 6, and lacks columns 11 and 12.
+  Smart switches (`Netgear-MIB` in `kcsinclair/mibs`); another of 2007 for *managed* ones (`BROADCOM/fastpath_power_ethernet.my`
+  there, `ng7000managedswitch 15`, last revision 17 August 2007, SHA-256 `b6169090…f15eac`); and one of 2015 for a switch by Quanta (`mibs/quanta` in
+  LibreNMS). No copy is known to be for the GSM7252PS or the S3300; by its age
+  and kind the second of 2007 is nearest to the GSM7252PS. All agree on the columns 1, 7 and 8, up to the
+  names in column 8. In column 6 only the one for Smart switches has no none(3).
+- **Columns 11 and 12 differ.** The one for Smart switches lacks them. In the other of 2007 they are settings:
+  11 is the power-up mode, ieee802dot3af(0), high-inrush(1), pre-802dot3at(2) and ieee802dot3at(3), and 12 the
+  classification, bypass(0) or standard(1). A highest limit that is missing or below 3000 is therefore
+  reported as a sign of such an older table, and no limit is sent. The limit type class or none and the detection type
+  are changed there too, as their columns are the same.
 - **The power mode is refused.** Column 7 does not say which of the modes a port has. The copy
   for Quanta has a column 13 with the modes, disable(0), legacy(1), pre-dot3at(2), dot3at(3) and
-  upoe(4). The M4300's names it in its history and does not have it.
+  upoe(4). The M4300's names it in its history and does not have it. In the older copy column 11 is such a
+  mode, but in the M4300's it is the lowest limit, so a number there would have to be told apart first.
 - **What our web pages lead one to expect** in columns 6, 1 and 8, if the firmware follows the MIB: on a
   GSM7252PS 2, 15400 and 2; on the S3300 2, 30000 and 2; on the M4300-16X 1, 30000 and 2.
-- **Checked before anything is sent:** the port has these cells; the codes it has now, of what is
-  to change, are in the MIB; the highest limit, and the stored one unless it is 0, are between 3 and
-  100 W when read as milliwatts; the new limit is in the range that the port gives. So a table that is missing or
-  in another unit gives an error, and changes nothing.
+- **Checked before anything is sent:** the port has the cells that are to change; every code that it shows in the
+  columns 6, 7 and 8 is in the MIB. For a limit that is to count, also: the highest limit, and the stored one unless it is 0,
+  are between 3 and 100 W when read as milliwatts, and the new limit is in the range that the port gives. So a table that is
+  missing, and limits in another unit, give an error, and nothing is sent. **Not recognised:** a table whose columns are
+  shifted or mean something else, if small numbers that would fit stand in them.
 - **One request for each setting,** sent once: limit, limit type, detection, priority. The limit
   goes first, as it does not count before the type is user. A setting that the port has already is
   not sent. After each the port is read until it shows the change, for up to 5 s; if it does not,

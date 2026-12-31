@@ -92,6 +92,9 @@ func TestSetPoEConfigCommand(t *testing.T) {
 		{"3 --limit-mw 7000 --dry-run", overSNMP, safety.ExitError, "DRY-RUN: this would be refused"},
 		{"3 --power-mode legacy", overSNMP, safety.ExitError, "use the HTTP backend"},
 		{"3 --power-mode legacy --dry-run", named, safety.ExitError, "DRY-RUN: this would be refused"},
+		{"3 --limit-mw 7000 --limit-type class", named, safety.ExitError, "counts only with the limit type"}, // and no question
+		{"3 --limit-mw 7000 --limit-type none --dry-run", named, safety.ExitError, "DRY-RUN: this would be refused"},
+		{"3 --limit-mw 7000 --limit-type class --dry-run", snmpSwitchFactory(web), safety.ExitError, "DRY-RUN: this would be refused"},
 		{"3 --limit-mw 2000", named, safety.ExitError, "outside 3000-"},
 		{"3 --limit-mw 7000 --dry-run", named, safety.ExitOK, "DRY-RUN"},
 		{"3 --limit-mw 3000 -y", named, safety.ExitProtected, "delivers"},

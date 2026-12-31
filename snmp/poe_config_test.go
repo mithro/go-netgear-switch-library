@@ -181,8 +181,8 @@ func TestSetPoEConfigLooksAtTheTable(t *testing.T) {
 		"below the least limit":         {2, 15400, 2, 32000, 5000, limit(4000), model.ErrConfig, "is below 5000 mW"},
 		"above the highest limit":       {2, 15400, 2, 18000, 3000, limit(20000), model.ErrConfig, "outside 3000-18000 mW"},
 		"below 3 W":                     {2, 15400, 2, 32000, 1, limit(2999), model.ErrConfig, "outside 3000-"},
-		"no highest limit":              {2, 15400, 2, notShown, 3000, limit(7000), model.ErrConfig, "does not say how much power"},
-		"highest limit in W":            {2, 15400, 2, 32, 3, limit(7000), model.ErrSNMP, "gives 32 as the highest limit that the port takes"},
+		"no highest limit":              {2, 15400, 2, notShown, 3000, limit(7000), model.ErrUnsupportedCapability, "does not show the highest limit that the port takes. Its firmware may have an older PoE table"},
+		"highest limit in W":            {2, 15400, 2, 32, 3, limit(7000), model.ErrUnsupportedCapability, "gives 32 as the highest limit that the port takes"},
 		"highest limit in tenths of mW": {2, 15400, 2, 320000, 3000, limit(7000), model.ErrSNMP, "unit is in doubt"},
 		"stored limit in W":             {2, 15, 2, 32000, 3000, limit(7000), model.ErrSNMP, "gives 15 as the stored limit"},
 		"a stored 0":                    {1, 0, 2, 32000, 3000, model.PoEConfig{LimitType: user.LimitType, PowerLimitMw: model.Ptr(7000)}, nil, ""},
@@ -191,9 +191,14 @@ func TestSetPoEConfigLooksAtTheTable(t *testing.T) {
 		"the limit without the type":    {1, 15400, 2, 32000, 3000, limit(7000), model.ErrConfig, "counts only with the limit type"},
 		"to class without a limit":      {2, 15400, 2, notShown, notShown, class, nil, ""},
 		"unknown limit type":            {7, 15400, 2, 32000, 3000, class, model.ErrSNMP, "has the limit type 7"},
-		"no limit type":                 {notShown, 15400, 2, 32000, 3000, class, model.ErrSNMP, "has the limit type -1"},
+		"no limit type":                 {notShown, 15400, 2, 32000, 3000, class, model.ErrSNMP, "shows no limit type"},
 		"unknown detection type":        {2, 15400, 6, 32000, 3000, legacy, model.ErrSNMP, "has the detection type 6"},
-		"unknown, but not changed":      {7, 15400, 2, 32000, 3000, legacy, nil, ""},
+		"highest limit 0":               {1, 15400, 2, 0, 1, user, model.ErrUnsupportedCapability, "older PoE table"},
+		"highest limit 1":               {2, 15400, 2, 1, 3, limit(7000), model.ErrUnsupportedCapability, "use the HTTP backend"},
+		"an old table, no limit":        {2, 15400, 2, 1, 3, class, nil, ""},
+		"unknown, but not changed":      {7, 15400, 2, 32000, 3000, legacy, model.ErrSNMP, "has the limit type 7"},
+		"the other way round":           {2, 15400, 77, 32000, 3000, class, model.ErrSNMP, "has the detection type 77"},
+		"no detection type":             {2, 15400, notShown, 32000, 3000, legacy, model.ErrSNMP, "shows no detection type"},
 		"2-point detection now":         {2, 15400, 5, 32000, 3000, legacy, nil, ""},
 	} {
 		client := newFakeWriteClient(vendorPoETables(v, tc.limitType, tc.limit, tc.detection, tc.most, tc.least), true)
@@ -218,6 +223,33 @@ func TestSetPoEConfigLooksAtTheTable(t *testing.T) {
 		}
 	}
 
+	// An unknown code for high power stops every change but that of the priority.
+	for change, sent := range map[model.PoEConfig]int{class: 0, legacy: 0, {Priority: model.Ptr(model.PoEPriorityHigh)}: 1} {
+		tables := vendorPoETables(v, 2, 15400, 2, 32000, 3000)
+		tables[v.PoEHighPower] = intRows(v.PoEHighPower+".1", map[int]int64{1: 9})
+		client := newFakeWriteClient(tables, true)
+		w, _ := NewWriter(client, mustModel(t, "gsm7252ps"), noWaiting)
+		if err := w.SetPoEConfig(context.Background(), 1, change, false); len(client.sets) != sent || sent == 0 && !strings.Contains(fmt.Sprint(err), "the code for high power 9") {
+			t.Errorf("high power 9: %v, sent %v", err, client.sets)
+		}
+	}
+	if got := (poeCodes{1, 4, 7000, 2, 2, 9}).describe(); !strings.HasSuffix(got, "high power with the unknown code 9") {
+		t.Errorf("describe: %s", got)
+	}
+
+	// What is wrong with the row of another port does not matter, and with its own does.
+	for port, sent := range map[int]int{1: 1, 2: 0} {
+		tables := vendorPoETables(v, 2, 15400, 2, 32000, 3000)
+		for column := range tables {
+			tables[column] = append(tables[column], NewStrRow(column+".1.2", "?"), NewStrRow(column+".x", "?"))
+		}
+		client := newFakeWriteClient(tables, true)
+		w, _ := NewWriter(client, mustModel(t, "gsm7252ps"), noWaiting)
+		if err := w.SetPoEConfig(context.Background(), port, legacy, false); (err == nil) != (sent == 1) || len(client.sets) != sent {
+			t.Errorf("port 2 has text, change of port %d: %v, sent %v", port, err, client.sets)
+		}
+	}
+
 	// Without the power it is not known whether the change takes some away, unless PoE is off.
 	for admin, sent := range map[int64]int{1: 0, 2: 1} {
 		tables := vendorPoETables(v, 2, 15400, 2, 32000, 3000)
@@ -232,6 +264,7 @@ func TestSetPoEConfigLooksAtTheTable(t *testing.T) {
 
 // Which values are refused without contacting the switch.
 func TestCheckPoEConfig(t *testing.T) {
+	class := model.Ptr(model.PoELimitTypeClass)
 	for _, tc := range []struct {
 		key    string
 		config model.PoEConfig
@@ -241,6 +274,9 @@ func TestCheckPoEConfig(t *testing.T) {
 		{"gsm7252ps", model.PoEConfig{Priority: model.Ptr(model.PoEPriorityHigh)}, nil, false},
 		{"gsm7228ps", model.PoEConfig{Priority: model.Ptr(model.PoEPriorityMedium), LimitType: model.Ptr(model.PoELimitTypeNone)}, nil, true},
 		{"m4300-16x", model.PoEConfig{PowerLimitMw: model.Ptr(3000)}, nil, true},
+		{"m4300-16x", model.PoEConfig{PowerLimitMw: model.Ptr(7000), LimitType: model.Ptr(model.PoELimitTypeUser)}, nil, true},
+		{"m4300-16x", model.PoEConfig{PowerLimitMw: model.Ptr(7000), LimitType: class}, model.ErrConfig, true},
+		{"m4300-16x", model.PoEConfig{PowerLimitMw: model.Ptr(7000), LimitType: model.Ptr(model.PoELimitTypeNone)}, model.ErrConfig, true},
 		{"m4300-16x", model.PoEConfig{PowerLimitMw: model.Ptr(2999)}, model.ErrConfig, true},
 		{"m4300-16x", model.PoEConfig{PowerLimitMw: model.Ptr(100_001)}, model.ErrConfig, true},
 		{"m4300-16x", model.PoEConfig{DetectionType: model.Ptr(model.PoEDetectionTypeDot3AF4PointLegacy)}, nil, true},

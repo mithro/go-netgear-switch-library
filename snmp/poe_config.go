@@ -1,10 +1,13 @@
 package snmp
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"maps"
+	"slices"
 	"strconv"
+	"strings"
 
 	"github.com/mithro/go-netgear-switch-library/internal/poe"
 	"github.com/mithro/go-netgear-switch-library/model"
@@ -49,8 +52,10 @@ func CheckPoEConfig(m *model.SwitchModel, c model.PoEConfig) error {
 	return err
 }
 
-// The codes of agentPethPowerLimitType and agentPethPowerDetectionType. The copies of the
-// MIB from 2007 to 2018 agree on them, except that the one of 2007 has no limit type none.
+// The codes of agentPethPowerLimitType and agentPethPowerDetectionType. The four copies of
+// the MIB that were compared (POE-2), from 2007 to 2018, agree on them, except that the one
+// of 2007 for Smart switches has no limit type none. They do not agree on the columns of
+// the lowest and highest limit, which are other settings in one of them.
 var (
 	poeLimitTypes = map[int64]model.PoELimitType{
 		1: model.PoELimitTypeClass, 2: model.PoELimitTypeUser, 3: model.PoELimitTypeNone,
@@ -148,6 +153,9 @@ func (p poeCodes) describe() string {
 	text := map[int64]string{1: "PoE on", 2: "PoE off"}[p.admin]
 	if text == "" {
 		text = "PoE neither on nor off"
+		if p.admin != notShown {
+			text += fmt.Sprintf(" (code %d)", p.admin)
+		}
 	}
 	s := p.status(0)
 	if s.Priority != nil {
@@ -162,8 +170,8 @@ func (p poeCodes) describe() string {
 	if s.DetectionType != nil {
 		text += ", the detection type " + string(*s.DetectionType)
 	}
-	if high := map[int64]string{1: "allowed", 2: "not allowed"}[p.highPower]; high != "" {
-		text += ", high power " + high
+	if p.highPower != notShown {
+		text += ", high power " + cmp.Or(map[int64]string{1: "allowed", 2: "not allowed"}[p.highPower], fmt.Sprintf("with the unknown code %d", p.highPower))
 	}
 	return text
 }
@@ -178,7 +186,7 @@ type poeCell struct {
 }
 
 // readPoECells reads the cells of one port. The rows of both tables have the PSE group and
-// the port as their index.
+// the port as their index. Only the port's own rows count, whatever is wrong with another.
 func (w *Writer) readPoECells(ctx context.Context, port int, cells []poeCell) error {
 	for _, cell := range cells {
 		*cell.into = notShown
@@ -186,6 +194,11 @@ func (w *Writer) readPoECells(ctx context.Context, port int, cells []poeCell) er
 		if err != nil {
 			return err
 		}
+		rows = slices.DeleteFunc(slices.Clone(rows), func(row Row) bool {
+			index, _ := suffix(row, cell.column)
+			_, of, _ := strings.Cut(index, ".")
+			return of != strconv.Itoa(port)
+		})
 		values, err := poeColumn(rows, cell.column)
 		if err != nil {
 			return misfitError{err.Error()}
@@ -220,9 +233,9 @@ func (w *Writer) readPoECodes(ctx context.Context, port int, vendor bool) (poeCo
 // This was never tried on a real switch. The codes of the priority are from Netgear's MIB
 // for the M4300, and only the one for low has been seen on a switch. The power limit, limit
 // type and detection type are in another table of NETGEAR's, and nobody has read these
-// columns. If the switch does not show them, the error wraps
-// [model.ErrUnsupportedCapability], and one with a code or a limit that does not fit the MIB
-// wraps [model.ErrSNMP]; nothing is sent.
+// columns. If the switch does not show them, or no highest limit that can be one, the error
+// wraps [model.ErrUnsupportedCapability], and one with a code or a limit that does not fit
+// the MIB wraps [model.ErrSNMP]; nothing is sent. [Reader.GetPoE] does not show these three.
 //
 // A power limit is 3000 mW to the most that the switch says the port can deliver, and needs
 // the limit type user. Without force a new limit below what the port delivers now is refused
@@ -269,7 +282,13 @@ func (w *Writer) SetPoEConfig(ctx context.Context, port int, c model.PoEConfig, 
 
 	v, _ := GetVendorOids(w.model) // the refusals above leave only models that have them
 	steps := cellSteps[poeCodes]{w, fmt.Sprintf("the PoE configuration of port %d", port),
-		func(ctx context.Context) (poeCodes, error) { return w.readPoECodes(ctx, port, vendor) }, poeCodes.describe, before}
+		func(ctx context.Context) (poeCodes, error) {
+			now, err := w.readPoECodes(ctx, port, vendor)
+			if err == nil && now.admin == notShown && now.priority == notShown {
+				err = errSNMP("the switch shows no PoE port %d any more", port)
+			}
+			return now, err
+		}, poeCodes.describe, before}
 	expected, now := before, before
 	for _, s := range []struct {
 		column, letter string
@@ -312,13 +331,29 @@ func (w *Writer) checkPoETable(ctx context.Context, port int, c model.PoEConfig,
 		return fmt.Errorf("model %q: the switch shows no settings of port %d in NETGEAR's PoE table (agentPethPsePortTable), so its firmware does not "+
 			"have them or does not show them to this community. Nothing was sent; use the HTTP backend: %w", w.model.Key, port, model.ErrUnsupportedCapability)
 	}
-	// A code that the MIB does not have says that the others may mean something else too.
-	limits := want.limit != notShown || want.limitType != notShown
-	if _, ok := poeLimitTypes[before.limitType]; !ok && limits {
-		return errSNMP("PoE port %d has the limit type %d, which is not in NETGEAR's MIB (-1 is no answer). Nothing was sent; use the HTTP backend", port, before.limitType)
+	// A code that the MIB does not have says that the others may mean something else too, so
+	// it stops every change. Codes that are in the MIB prove nothing: a table whose columns
+	// have other meanings, but small numbers too, looks the same.
+	for _, shown := range []struct {
+		what  string
+		code  int64
+		known bool
+	}{
+		{"limit type", before.limitType, poeLimitTypes[before.limitType] != ""},
+		{"detection type", before.detection, poeDetectionTypes[before.detection] != ""},
+		{"code for high power", before.highPower, before.highPower == 1 || before.highPower == 2},
+	} {
+		if shown.code != notShown && !shown.known {
+			return errSNMP("PoE port %d has the %s %d, which is not in NETGEAR's MIB, so the other columns may mean something else too. "+
+				"Nothing was sent; use the HTTP backend", port, shown.what, shown.code)
+		}
 	}
-	if _, ok := poeDetectionTypes[before.detection]; !ok && want.detection != notShown {
-		return errSNMP("PoE port %d has the detection type %d, which is not in NETGEAR's MIB (-1 is no answer). Nothing was sent; use the HTTP backend", port, before.detection)
+	limits := want.limit != notShown || want.limitType != notShown
+	if limits && before.limitType == notShown {
+		return errSNMP("PoE port %d: the switch shows no limit type. Nothing was sent; use the HTTP backend", port)
+	}
+	if want.detection != notShown && before.detection == notShown {
+		return errSNMP("PoE port %d: the switch shows no detection type. Nothing was sent; use the HTTP backend", port)
 	}
 	if !limits {
 		return nil
@@ -334,9 +369,15 @@ func (w *Writer) checkPoETable(ctx context.Context, port int, c model.PoEConfig,
 	inMw := func(value int64) bool { return value >= poe.MinLimitMw && value <= poe.MostPortMw }
 	user := c.PowerLimitMw != nil || want.limitType != notShown && want.isUser()
 	if user {
-		if most != notShown {
-			now.MaxPowerMw = model.Ptr(int(most))
+		if most < poe.MinLimitMw {
+			shown := "does not show the highest limit that the port takes"
+			if most != notShown {
+				shown = fmt.Sprintf("gives %d as the highest limit that the port takes, which is not one in mW", most)
+			}
+			return fmt.Errorf("model %q: the switch %s. Its firmware may have an older PoE table, without the limits. "+
+				"Nothing was sent to port %d; use the HTTP backend: %w", w.model.Key, shown, port, model.ErrUnsupportedCapability)
 		}
+		now.MaxPowerMw = model.Ptr(int(most))
 		for _, shown := range []struct {
 			what  string
 			value int64

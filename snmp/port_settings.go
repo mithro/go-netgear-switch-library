@@ -411,7 +411,8 @@ func (s cellSteps[T]) mismatch(problem string, now T) error {
 }
 
 // readAgain reads a port after a request. The link that drops may be the one to
-// the switch, so a read without an answer is tried again while there is time.
+// the switch, so a read without an answer, or without the port, is tried again while there
+// is time.
 func (s cellSteps[T]) readAgain(ctx context.Context) (T, error) {
 	for {
 		now, err := s.read(ctx)
@@ -430,7 +431,7 @@ func (w *Writer) portSteps(port int, what string, before portSettings) cellSteps
 		}
 		now, ok := settings[port]
 		if !ok {
-			return now, misfitError{fmt.Sprintf("the port table has no port %d any more", port)}
+			return now, errSNMP("the port table has no port %d any more", port)
 		}
 		return now, nil
 	}, func(p portSettings) string { return p.describe(w.model) }, before}

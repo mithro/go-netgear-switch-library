@@ -253,13 +253,18 @@ func (s *State) addPoEOIDs(out map[string]OIDEntry, v *snmp.VendorOids) {
 			if config.PowerMode == "Disable" {
 				highPower = 2
 			}
+			least, most := entry("Gauge32", "3000"), entry("Gauge32", strconv.Itoa(config.MaxPowerMw))
+			if s.OldPoETable {
+				mode := map[string]int{"Legacy": 1, "Pre-802.3at": 2, "802.3at": 3}[config.PowerMode]
+				least, most = entry("INTEGER", strconv.Itoa(mode)), entry("INTEGER", "1")
+			}
 			for column, cell := range map[string]OIDEntry{
 				v.PoELimit:     entry("Gauge32", strconv.Itoa(config.LimitMw)),
 				v.PoELimitType: entry("INTEGER", strconv.Itoa(snmpPoELimitType[config.LimitType])),
 				v.PoEHighPower: entry("INTEGER", strconv.Itoa(highPower)),
 				v.PoEDetection: entry("INTEGER", strconv.Itoa(snmpPoEDetection[config.DetectionType])),
-				v.PoELimitMin:  entry("Gauge32", "3000"),
-				v.PoELimitMax:  entry("Gauge32", strconv.Itoa(config.MaxPowerMw)),
+				v.PoELimitMin:  least,
+				v.PoELimitMax:  most,
 			} {
 				out[fmt.Sprintf("%s.1.%d", column, port)] = cell
 			}

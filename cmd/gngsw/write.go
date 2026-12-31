@@ -331,7 +331,7 @@ Over SNMP, the default backend of the managed models, the priority can be change
 not on the GS728TPP. The limit type, power limit and detection type can be too, one after
 the other, but only with --backend snmp: that follows the text of NETGEAR's MIB, and
 nobody has seen these columns on a switch. If the switch does not show them, nothing is
-sent. The power mode cannot be changed over SNMP. Add --backend http for it, and for the
+sent. "gngsw poe" shows these three only with --backend http. The power mode cannot be changed over SNMP. Add --backend http for it, and for the
 GS728TPP and GS305EP. On the GS728TPP only the priority can be changed.
 
 The GSM7252PS and M4300-16X also take all but the priority medium with --backend ssh or

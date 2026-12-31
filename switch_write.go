@@ -90,7 +90,8 @@ func (s *Switch) SetPoE(ctx context.Context, port int, on bool, o Write) error {
 // models, changes the priority of the first three. There it also changes the limit type,
 // power limit and detection type, one request each, but only if SNMP is named, in o or with
 // [WithBackend]: that follows the text of NETGEAR's MIB, and nobody has read those columns
-// on a switch. For the power mode, for the other models and for a value that the switch does
+// on a switch. [Switch.GetPoE] over SNMP does not show these three either: read them over
+// HTTP. For the power mode, for the other models and for a value that the switch does
 // not offer, such as the priority medium on a GSM7252PS, the error wraps
 // [ErrUnsupportedCapability], and names the backend to use, if there is one; no other
 // backend is tried. [Switch.CheckPoEConfig] tells beforehand.
