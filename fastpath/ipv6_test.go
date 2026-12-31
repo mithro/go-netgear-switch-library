@@ -80,6 +80,7 @@ func TestGetIPv6ConfigOtherAnswers(t *testing.T) {
 		"router":         {"IPv6 Default Gateway...........................", "IPv6 Router.................................... fe80::1", "unknown label"},
 		"DHCPv6 label":   {"Address DHCP Mode..............................", "DHCPv6 Mode....................................", "unknown label"},
 		"one dot":        {"IPv6 Default Gateway...........................", "IPv6 Default Router: fe80::1", "IPv6 Default Router: fe80::1"},
+		"without label":  {"IPv6 Default Gateway...........................", "\nIPv6 is starting", "IPv6 is starting"},
 		"IPv4 label":     {"IP Address..................................... 10.1.5.20", "IP Address..................................... 2001:db8::1", "another label"},
 		"no value":       {" fe80::8e3b:adff:fe69:1c3b/64", "", "unknown"},
 		"empty line":     {"fe80::8e3b:adff:fe69:1c3b/64\n", "fe80::8e3b:adff:fe69:1c3b/64\n\n", "2404:e80:a137:105::20/64 [DHCP]"},
