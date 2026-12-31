@@ -601,14 +601,14 @@ watts too.
 | GS728TPP, web | priority | the page's own list of codes. That a request may leave out the other settings is assumed; the measured one that switches PoE does |
 | GS305EP, web | all five | ntgrrc's requests. 0 (low), 3 (802.3at), 2 (user) and 2 (IEEE 802) are on its saved page beside their words, the other codes only in ntgrrc |
 | GSM7252PS and M4300-16X, command line | all five, but no medium | NETGEAR's manuals alone, see below |
-| GSM7252PS, S3300 and M4300-16X, SNMP | priority | `pethPsePortPowerPriority`, read-write in Netgear's MIB, whose codes are above |
+| GSM7252PS, S3300 and M4300-16X, SNMP | priority | `pethPsePortPowerPriority`, read-write in Netgear's MIB, whose codes are below |
+| the same, SNMP, only if it is named | power limit, limit type, detection type | the text of Netgear's PoE MIB alone, see below |
 
 Refused, with the reason in the capability table:
 
 - **The command line of the S3300.** No manual describes its commands.
 - **SNMP on the GS728TPP.** Its code 2 may be medium or high.
-- **Mode, limit and detection over SNMP.** Netgear's MIB has columns for them in its
-  own subtree (group 15), which nobody has read.
+- **The power mode over SNMP,** see below.
 - **The GS728TPP's power limit.** Its page takes 0 to 30000 without a unit, and the
   manual says up to 15.4 W.
 - **NSDP** has no PoE at all.
@@ -668,6 +668,62 @@ manuals:
 - **To settle:** `show poe port configuration all` after each value of each setting, on both
   models, noting the firmware.
 
+### More than the priority over SNMP
+The table is `agentPethPsePortTable`, `.15.1.1` below the vendor root, in
+NETGEAR-POWER-ETHERNET-MIB. It adds columns to the standard table of PoE ports, so its rows
+have the same index: the group and the port.
+
+**Seen on a switch: column 2 alone,** the power that a port delivers. The library has always
+read it on all three models. Its rows are those of the ports, and its values are milliwatts, as on
+the web pages. That is all that is known of the table: no walk of the other columns was saved,
+by us or by the Python project. Public walks that were looked through (LibreNMS's test data for
+Netgear, EdgeSwitch, Dell and Quanta, 2026-12-31) do not have the group either.
+
+| Column | Meaning in the MIB | The library |
+|---|---|---|
+| 1 | power limit in milliwatts, read-write | written |
+| 6 | limit type: dot3af(1), user(2), none(3), read-write | written: class, user, none |
+| 7 | high power allowed, yes or no, read-write | read, and has to stay as it is |
+| 8 | detection: none(0), legacy(1), 4-point 802.3af(2), that and legacy(3), 2-point 802.3af(4), that and legacy(5), read-write | written: 1 to 3, which the web pages offer |
+| 11, 12 | lowest and highest limit in milliwatts, read-only | read: a new limit must be between them |
+
+- **Four copies of the MIB:** the one that Netgear offers for the M4300, `fastpath_power_ethernet.my`
+  in the archive named below (revision of 2 March 2018, SHA-256 `52a76185…f6415f`); one of 2007 for
+  Smart switches (`Netgear-MIB` in `kcsinclair/mibs`); another of 2007 for *managed* ones (`BROADCOM/fastpath_power_ethernet.my`
+  there, `ng7000managedswitch 15`, last revision 17 August 2007, SHA-256 `b6169090…f15eac`); and one of 2015 for a switch by Quanta (`mibs/quanta` in
+  LibreNMS). No copy is known to be for the GSM7252PS or the S3300; by its age
+  and kind the second of 2007 is nearest to the GSM7252PS. All agree on the columns 1, 7 and 8, up to the
+  names in column 8. In column 6 only the one for Smart switches has no none(3).
+- **Columns 11 and 12 differ.** The one for Smart switches lacks them. In the other of 2007 they are settings:
+  11 is the power-up mode, ieee802dot3af(0), high-inrush(1), pre-802dot3at(2) and ieee802dot3at(3), and 12 the
+  classification, bypass(0) or standard(1). A highest limit that is missing or below 3000 is therefore
+  reported as a sign of such an older table, and no limit is sent. The limit type class or none and the detection type
+  are changed there too, as their columns are the same.
+- **The power mode is refused.** Column 7 does not say which of the modes a port has. The copy
+  for Quanta has a column 13 with the modes, disable(0), legacy(1), pre-dot3at(2), dot3at(3) and
+  upoe(4). The M4300's names it in its history and does not have it. In the older copy column 11 is such a
+  mode, but in the M4300's it is the lowest limit, so a number there would have to be told apart first.
+- **What our web pages lead one to expect** in columns 6, 1 and 8, if the firmware follows the MIB: on a
+  GSM7252PS 2, 15400 and 2; on the S3300 2, 30000 and 2; on the M4300-16X 1, 30000 and 2.
+- **Checked before anything is sent:** the port has the cells that are to change; every code that it shows in the
+  columns 6, 7 and 8 is in the MIB. For a limit that is to count, also: the highest limit, and the stored one unless it is 0,
+  are between 3 and 100 W when read as milliwatts, and the new limit is in the range that the port gives. So a table that is
+  missing, and limits in another unit, give an error, and nothing is sent. **Not recognised:** a table whose columns are
+  shifted or mean something else, if small numbers that would fit stand in them.
+- **One request for each setting,** sent once: limit, limit type, detection, priority. The limit
+  goes first, as it does not count before the type is user. A setting that the port has already is
+  not sent. After each the port is read until it shows the change, for up to 5 s; if it does not,
+  the rest is not sent.
+- **ASSUMED:** that a port takes and shows a limit while its type is class or none. If it does
+  not, the change stops there, and the port is as it was.
+- **`get_poe` over SNMP does not show these settings.** It is the default backend, and values
+  that nobody has compared with a page would stand there like measured ones. To add once there is a walk.
+- **To settle:** a walk of `.15` below the vendor root (`gngsw record` makes one) and the PoE page of the web
+  UI from the same moment, on each model, with the firmware. If they agree, `get_poe` can read the
+  columns. Then, on a port with a device that may lose power, one change of each setting with `--backend snmp`,
+  with the page before and after; if that works, SNMP need not be named any more (`poeTableByName` in
+  `snmp/poe_config.go`).
+
 ### Not known, on any model
 
 - **Whether a change interrupts the power of the port.** The library neither waits
@@ -694,8 +750,8 @@ manuals:
   list, and critical and high have the same codes in both. The S3300's web page has all
   four words, so 3 should be medium there. The GSM7252PS's has no medium, and the library
   refuses it.
-- **Whether an SNMP change without an answer was made.** By default the client
-  sends the request once more. Then the error says so.
+- **Whether an SNMP change without an answer was made.** The library reads the port to see, and
+  does not send the request again. If it cannot read it, the error says NOT KNOWN.
 
 To settle, on a port with a device that may lose power, noting the firmware:
 

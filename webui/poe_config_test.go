@@ -240,14 +240,14 @@ func TestSetPoEConfigRefusesBeforeItSends(t *testing.T) {
 		{"gsm7228ps", 1, poeConfigOf("", "", "", 2999, ""), model.ErrConfig, "outside 3000-30000"},
 		{"gsm7228ps", 1, poeConfigOf("", "", "", 30001, ""), model.ErrConfig, "outside 3000-30000"},
 		{"gsm7252ps", 10, poeConfigOf("", "", "", 18001, ""), model.ErrConfig, "outside 3000-18000"},
-		{"gsm7228ps", 1, poeConfigOf("", "", "class", 5000, ""), model.ErrConfig, "would have class"},
+		{"gsm7228ps", 1, poeConfigOf("", "", "class", 5000, ""), model.ErrConfig, `names the limit type "class"`},
 		{"m4300-16x", 1, poeConfigOf("", "", "", 5000, ""), model.ErrConfig, "would have class"},
 		{"m4300-16x", 1, poeConfigOf("", "", "user", 5005, ""), model.ErrConfig, "steps of 10 mW"},
 		{"m4300-16x", 99, poeConfigOf("low", "", "", 0, ""), model.ErrConfig, "port 99"},
 		{"gs305ep", 1, poeConfigOf("medium", "", "", 0, ""), model.ErrUnsupportedCapability, `"low", "high", "critical"`},
 		{"gs305ep", 1, poeConfigOf("", "", "", 5050, ""), model.ErrConfig, "steps of 100 mW"},
 		{"gs305ep", 1, poeConfigOf("", "", "", 30100, ""), model.ErrConfig, "outside 3000-30000"},
-		{"gs305ep", 1, poeConfigOf("", "", "none", 5000, ""), model.ErrConfig, "would have none"},
+		{"gs305ep", 1, poeConfigOf("", "", "none", 5000, ""), model.ErrConfig, `names the limit type "none"`},
 		{"gs305ep", 9, poeConfigOf("low", "", "", 0, ""), model.ErrConfig, "port 9"},
 		{"gs728tpp", 1, poeConfigOf("critical", "", "", 0, ""), model.ErrUnsupportedCapability, `"high", "medium", "low"`},
 		{"gs728tpp", 1, poeConfigOf("high", "802.3at", "", 0, ""), model.ErrUnsupportedCapability, "only the PoE priority"},
@@ -260,7 +260,7 @@ func TestSetPoEConfigRefusesBeforeItSends(t *testing.T) {
 		if !errors.Is(err, tc.kind) || !strings.Contains(err.Error(), tc.want) || len(sess.forms)+len(sess.bodies) != 0 {
 			t.Errorf("%s: %v after %d requests, want %q and none", what, err, len(sess.forms)+len(sess.bodies), tc.want)
 		}
-		if strings.Contains(tc.want, "outside 3000") && !errors.Is(err, model.ErrNothingChanged) {
+		if (strings.Contains(tc.want, "outside 3000") || strings.Contains(tc.want, "names the limit type")) && !errors.Is(err, model.ErrNothingChanged) {
 			t.Errorf("%s: %v does not say that nothing was changed", what, err)
 		}
 	}

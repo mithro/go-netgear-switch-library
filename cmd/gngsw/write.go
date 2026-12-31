@@ -38,7 +38,7 @@ type writeFlags struct {
 	force  bool
 	// refuses, if set, returns why the backend would refuse the arguments whatever the state
 	// of the switch, or nil. It is asked before anybody is.
-	refuses func(m *model.SwitchModel, backend model.Backend) error
+	refuses func(sw *netgearswitch.Switch, backend model.Backend) error
 }
 
 // addWriteFlags registers --dry-run/-y,--yes/--force on cmd's OWN (local,
@@ -99,7 +99,7 @@ func (cc *cmdContext) refused(sw *netgearswitch.Switch, wf *writeFlags) error {
 		err = capabilities.RequireSupported(sw.Model(), backend, op)
 	}
 	if err == nil && wf.refuses != nil {
-		err = wf.refuses(sw.Model(), backend)
+		err = wf.refuses(sw, backend)
 	}
 	if err != nil && wf.dryRun {
 		err = fmt.Errorf("DRY-RUN: this would be refused: %w", err)
@@ -327,8 +327,11 @@ func newSetPoEConfigCmd(cc *cmdContext) *cobra.Command {
 change. The words are those that "gngsw poe" shows; which of them a switch takes
 depends on the model, and an error lists them.
 
-Over SNMP, the default backend of the managed models, only the priority can be
-changed, and not on the GS728TPP. Add --backend http for the others, and for the
+Over SNMP, the default backend of the managed models, the priority can be changed, but
+not on the GS728TPP. The limit type, power limit and detection type can be too, one after
+the other, but only with --backend snmp: that follows the text of NETGEAR's MIB, and
+nobody has seen these columns on a switch. If the switch does not show them, nothing is
+sent. "gngsw poe" shows these three only with --backend http. The power mode cannot be changed over SNMP. Add --backend http for it, and for the
 GS728TPP and GS305EP. On the GS728TPP only the priority can be changed.
 
 The GSM7252PS and M4300-16X also take all but the priority medium with --backend ssh or
@@ -383,6 +386,7 @@ others, protected ones too. A protected port needs --force for every change.`,
 		if len(changes) == 0 {
 			return cc.usageError("name at least one setting: --priority, --power-mode, --limit-type, --limit-mw or --detection")
 		}
+		wf.refuses = func(sw *netgearswitch.Switch, _ model.Backend) error { return sw.CheckPoEConfig(c) }
 		description := fmt.Sprintf("set PoE of port %d: %s", port, strings.Join(changes, ", "))
 		return cc.runWrite(wf, description, "", func(ctx context.Context, sw *netgearswitch.Switch) error {
 			return sw.SetPoEConfig(ctx, port, c, netgearswitch.Write{Force: wf.force})
@@ -455,10 +459,10 @@ request could change those. SNMP and NSDP, the defaults, send the description al
 		if text != "" {
 			description = fmt.Sprintf("describe port %d as %s", port, pyRepr(text))
 		}
-		wf.refuses = func(m *model.SwitchModel, backend model.Backend) error {
+		wf.refuses = func(sw *netgearswitch.Switch, backend model.Backend) error {
 			switch backend {
 			case model.BackendHTTP:
-				spec, err := webui.HTTPSpec(m)
+				spec, err := webui.HTTPSpec(sw.Model())
 				if err != nil {
 					return err
 				}
@@ -538,11 +542,11 @@ is not low is refused, and the PoE priority is read back afterwards.`,
 			speed = netgearswitch.ForcedPortSpeed(rate, duplex == "full")
 			description = fmt.Sprintf("force port %d to %d Mbit/s %s-duplex", port, rate, duplex)
 		}
-		wf.refuses = func(m *model.SwitchModel, backend model.Backend) error {
+		wf.refuses = func(sw *netgearswitch.Switch, backend model.Backend) error {
 			if backend != model.BackendHTTP {
 				return nil
 			}
-			spec, err := webui.HTTPSpec(m)
+			spec, err := webui.HTTPSpec(sw.Model())
 			if err != nil {
 				return err
 			}
