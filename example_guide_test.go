@@ -520,8 +520,8 @@ func ExampleSwitch_SetHostname() {
 	// rack1
 }
 
-// Save the configuration, so that it survives a restart. Only the GSM7252PS and
-// S3300 support this.
+// Save the configuration, so that it survives a restart. The GSM7252PS and
+// S3300 do this over SNMP; for an M4300 name BackendSSH or BackendTelnet in Write.
 func ExampleSwitch_SaveConfig() {
 	m, err := netgearswitch.GetModel("gsm7228ps")
 	if err != nil {

@@ -236,13 +236,18 @@ func (s *Switch) ResolveBackend(requested ...model.Backend) (model.Backend, erro
 // the coalesced `override or s.backend` value BY THE TIME readVia/writeVia
 // call this, never the raw per-call argument alone).
 func (s *Switch) cannotServe(chosen model.Backend, requested *model.Backend, exc error) error {
-	if requested == nil {
-		var others []string
-		for _, b := range s.model.Backends {
-			if b != chosen {
-				others = append(others, string(b))
-			}
+	var others []string
+	for _, b := range s.model.Backends {
+		if b != chosen {
+			others = append(others, string(b))
 		}
+	}
+	return s.cannotServeBut(chosen, requested, exc, others)
+}
+
+// cannotServeBut is cannotServe with the backends to name.
+func (s *Switch) cannotServeBut(chosen model.Backend, requested *model.Backend, exc error, others []string) error {
+	if requested == nil {
 		sort.Strings(others)
 		hint := ""
 		if len(others) > 0 {

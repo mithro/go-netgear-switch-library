@@ -10,9 +10,9 @@ saved. Saving keeps everything that is in the running configuration, also what o
 
 | Model | How to save |
 |---|---|
-| GSM7252PS, S3300 | `save_config`, over SNMP. Both accepted this request from another program, but nobody has checked with a restart, or run this library's own on a real one |
+| GSM7252PS, S3300 | `save_config`, over SNMP. Both accepted this request from another program, but nobody has checked with a restart, or run this library's own on a real one. Over the command line too, as on the M4300s |
 | S3300 | besides, every login to its web UI saves, see [WEB-2](hardware-findings.md#web-2-2026-12-30-a-login-to-the-s3300s-web-ui-saves-the-configuration) |
-| M4300-24X, M4300-16X | not with this library: use the switch's own command line or web UI |
+| M4300-24X, M4300-16X | `save_config` over SSH or telnet, which has to be named: `--backend ssh`. Nobody has recorded what a switch answers, so it is reported as not confirmed, see [SAVE-2](hardware-findings.md#save-2-open-saving-the-configuration-with-write-memory) |
 | GS728TPP | not with this library. Whether a change needs saving is not known |
 | GS110EMX, GS305EP, GS105PE | no way to save is known here, nor whether a change needs it |
 | M7300, XS748T | not with this library. Nothing is known |
@@ -87,8 +87,9 @@ the MCP tools.
 
 ## m4300-24x
 
-- **Not saved until you save it, and not with this library.** `save_config` does not have this
-  model. Use the switch's own command line or web UI, or a restart undoes your change.
+- **Not saved until you save it,** with `save_config` over SSH or telnet, or a restart undoes
+  your change. "Not confirmed" is its normal end here, and saving again shows nothing more, see
+  [SAVE-2](hardware-findings.md#save-2-open-saving-the-configuration-with-write-memory).
 - **Over SNMP**, a port has one untagged VLAN: making it untagged in another replaces the first,
   and taking it out of its only one makes it untagged in VLAN 1. If it is tagged in VLAN 1,
   that is refused, with `Force` too.
@@ -116,11 +117,11 @@ the MCP tools.
 | web UI, SSH\*, telnet\* | `get_ssh_host_key_status` |
 | SNMP\* | `get_snmp_access`, `add_snmp_community`, `change_snmp_community`, `remove_snmp_community` |
 | web UI\*, SSH, telnet | `set_port_speed`, `set_flow_control` |
-| SSH\*, telnet\* | `set_service` |
+| SSH\*, telnet\* | `save_config`, `set_service` |
 | telnet\* | `generate_ssh_host_key`, `delete_ssh_host_key` |
 | SSH, telnet | `add_syslog_collector`, `upload_certificate_scp` |
 | refused, not checked: SNMP | `get_event_log` |
-| not available | `get_poe`, `get_poe_budget`, `nsdp_device`, `set_poe`, `set_poe_config`, `cycle_poe`, `clear_poe_fault`, `save_config`, `upload_certificate` |
+| not available | `get_poe`, `get_poe_budget`, `nsdp_device`, `set_poe`, `set_poe_config`, `cycle_poe`, `clear_poe_fault`, `upload_certificate` |
 
 <!-- end m4300-24x -->
 
@@ -139,8 +140,9 @@ the MCP tools.
 
 ## m4300-16x
 
-- **Not saved until you save it, and not with this library.** `save_config` does not have this
-  model. Use the switch's own command line or web UI, or a restart undoes your change.
+- **Not saved until you save it,** with `save_config` over SSH or telnet, or a restart undoes
+  your change. "Not confirmed" is its normal end here, and saving again shows nothing more, see
+  [SAVE-2](hardware-findings.md#save-2-open-saving-the-configuration-with-write-memory).
 - **Over SNMP**, a port has one untagged VLAN, as on the M4300-24X.
 - **Over SSH and telnet**, a change of PVID or VLAN membership puts the port in general mode,
   so a trunk needs `Force`, as on the M4300-24X.
@@ -166,13 +168,13 @@ the MCP tools.
 | SNMP\* | `get_snmp_access`, `add_snmp_community`, `change_snmp_community`, `remove_snmp_community` |
 | SNMP\*, web UI\* | `set_poe_config` |
 | web UI\*, SSH, telnet | `set_port_speed`, `set_flow_control` |
-| SSH\*, telnet\* | `set_service` |
+| SSH\*, telnet\* | `save_config`, `set_service` |
 | telnet\* | `generate_ssh_host_key`, `delete_ssh_host_key` |
 | SSH, telnet | `add_syslog_collector`, `upload_certificate_scp` |
 | refused, not checked: web UI, SSH, telnet | `get_poe_budget` |
 | refused, not checked: SNMP | `get_event_log` |
 | refused, not checked: SSH, telnet | `set_poe_config` |
-| not available | `nsdp_device`, `save_config`, `upload_certificate` |
+| not available | `nsdp_device`, `upload_certificate` |
 
 <!-- end m4300-16x -->
 
@@ -216,10 +218,11 @@ the MCP tools.
 | web UI, SSH, telnet | `get_users`, `get_services`, `set_mgmt_ip` |
 | web UI, SSH\*, telnet\* | `get_ssh_host_key_status` |
 | SNMP | `get_event_log` |
-| SNMP\* | `get_snmp_access`, `save_config`, `add_snmp_community`, `change_snmp_community`, `remove_snmp_community` |
+| SNMP\* | `get_snmp_access`, `add_snmp_community`, `change_snmp_community`, `remove_snmp_community` |
 | SNMP\*, web UI\* | `set_poe_config` |
 | web UI\*, SSH, telnet | `set_port_speed` |
 | SSH, telnet | `set_flow_control`, `add_syslog_collector`, `upload_certificate_scp` |
+| SNMP\*, SSH\*, telnet\* | `save_config` |
 | SSH\*, telnet\* | `set_service` |
 | telnet\* | `generate_ssh_host_key`, `delete_ssh_host_key` |
 | refused, not checked: SSH, telnet | `set_poe_config` |
@@ -277,10 +280,11 @@ This is the S3300-52X-PoE+. `s3300` is another name for the key.
 | SNMP, telnet | `get_sensors`, `get_hostname`, `set_port_description`, `set_pvid`, `create_vlan`, `delete_vlan`, `set_hostname`, `set_syslog_enabled`, `remove_syslog_collector` |
 | telnet | `get_users`, `get_services`, `add_syslog_collector` |
 | SNMP | `get_event_log` |
-| SNMP\* | `get_snmp_access`, `save_config`, `add_snmp_community`, `change_snmp_community`, `remove_snmp_community` |
+| SNMP\* | `get_snmp_access`, `add_snmp_community`, `change_snmp_community`, `remove_snmp_community` |
 | SNMP\*, web UI\* | `set_poe_config` |
 | web UI\*, telnet | `set_port_speed`, `set_flow_control` |
 | web UI, telnet | `set_mgmt_ip` |
+| SNMP\*, telnet\* | `save_config` |
 | web UI | `upload_certificate` |
 | refused, not checked: telnet | `set_poe_config` |
 | refused, not checked: web UI | `create_vlan`, `delete_vlan` |

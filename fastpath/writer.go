@@ -45,7 +45,7 @@ import (
 // wrapping [ErrCliCommandRejected], and a value that does not read back as
 // requested gives a [*model.WriteVerificationError]. In the second case the
 // command was accepted and may have had some effect. Nothing is saved to the
-// startup configuration.
+// startup configuration, except by [Writer.SaveConfig].
 type Writer struct {
 	session        Session
 	spec           *CliModelSpec

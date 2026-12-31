@@ -242,7 +242,7 @@ func TestSNMPCommunityTextsNameCommands(t *testing.T) {
 	}{
 		{2, "add --name-file - --access rw --allow-from 192.0.2.0/24 --yes", 1, `"gngsw snmp-community change 2 --inactive --access read-write --allow-from 192.0.2.0/24"; to remove it, use "gngsw snmp-community remove 2 --inactive"`},
 		{0, "change 2 --access ro --yes", 1, "say so with --inactive"},
-		{0, "change 2 --inactive --access rw --allow-from 192.0.2.0/24 --yes", 0, `"write memory" on the switch's own command line`},
+		{0, "change 2 --inactive --access rw --allow-from 192.0.2.0/24 --yes", 0, `"gngsw save-config" saves it, with the backend ssh or telnet`},
 		{3, "change 2 --access ro --yes", 1, `use "gngsw snmp-community change 2 --inactive --access read-only"`},
 		{0, "remove 1 --force --yes", 1, `Look with "gngsw snmp-access"`},
 	} {

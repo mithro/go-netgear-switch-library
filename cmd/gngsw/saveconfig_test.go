@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -71,7 +72,7 @@ func TestSaveConfigCommandUnconfirmed(t *testing.T) {
 	if err := json.Unmarshal([]byte(out), &got); err != nil {
 		t.Fatalf("%v: %q", err, out)
 	}
-	if code != 3 || got["confirmed"] != false || got["status_before"] != "SAVING_COMPLETE" || len(got) != 6 {
+	if code != 3 || got["confirmed"] != false || got["status_before"] != "SAVING_COMPLETE" || len(got) != 7 || !strings.Contains(fmt.Sprint(got["unconfirmed"]), "read complete before the request") {
 		t.Errorf("exit %d, %v; want exit 3 and not confirmed", code, got)
 	}
 	code, out, _ = run("", "--yes")
@@ -102,7 +103,49 @@ func TestSaveConfigCommandErrors(t *testing.T) {
 
 func TestSaveConfigCommandHelpExplainsExitCodes(t *testing.T) {
 	code, out, _ := runCLI([]string{"save-config", "--help"}, "", nil)
-	if code != 0 || !strings.Contains(out, "Exit codes:") || !strings.Contains(out, "\n  3  not confirmed") {
+	if code != 0 || !strings.Contains(out, "Exit codes:") || !strings.Contains(out, "\n  3  with a report on stdout: not confirmed") {
 		t.Errorf("exit %d, help:\n%s", code, out)
+	}
+}
+
+func TestUploadCertificateSCPHelpSaysWhatAnOpenSaveMeans(t *testing.T) {
+	code, out, _ := runCLI([]string{"upload-certificate-scp", "--help"}, "", nil)
+	if code != 0 || !strings.Contains(out, "Do not upload it again") || !strings.Contains(out, "write memory") {
+		t.Errorf("exit %d, help:\n%s", code, out)
+	}
+}
+
+func TestSaveConfigCommandOverTheCommandLine(t *testing.T) {
+	vsw := startVirtualSwitch(t, "m4300-24x")
+	m, err := netgearswitch.GetModel("m4300-24x")
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := func(backend netgearswitch.Backend, stdin string, args ...string) (int, string, string) {
+		sw, err := netgearswitch.New(m, vsw.Host, netgearswitch.WithCLIPassword("password"), netgearswitch.WithSSHPort(vsw.SSHPort), netgearswitch.WithBackend(backend))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return runCLI(append([]string{"save-config"}, args...), stdin, snmpSwitchFactory(sw))
+	}
+	code, out, errOut := run(netgearswitch.BackendSSH, "y\n")
+	if code != 3 || strings.Contains(errOut, "error:") || !strings.Contains(out, "the normal end on this model") || !strings.Contains(out, `the switch answered: "Configuration Saved!"`) || !strings.Contains(out, "NOT CONFIRMED") ||
+		!strings.Contains(errOut, "including unsaved changes made by others") {
+		t.Errorf("exit %d, stdout %q, stderr %q", code, out, errOut)
+	}
+	vsw.State.LockState()
+	vsw.State.SaveConfig.Logs = true
+	vsw.State.UnlockState()
+	if code, out, errOut = run(netgearswitch.BackendSSH, "", "--yes"); code != 0 || !strings.Contains(out, "\nCONFIRMED") {
+		t.Errorf("with a line in the log: exit %d, stdout %q, stderr %q", code, out, errOut)
+	}
+	if code, _, errOut = run(netgearswitch.BackendSNMP, "", "--yes"); code != 1 || !strings.Contains(errOut, "backend ssh or telnet") {
+		t.Errorf("SNMP: exit %d, stderr %q", code, errOut)
+	}
+	vsw.State.LockState()
+	vsw.State.SaveConfig.Refuse = true
+	vsw.State.UnlockState()
+	if code, out, errOut = run(netgearswitch.BackendSSH, "", "--yes"); code != 3 || out != "" || !strings.Contains(errOut, "error: ") || !strings.Contains(errOut, "NOT saved") {
+		t.Errorf("a failure: exit %d, stdout %q, stderr %q", code, out, errOut)
 	}
 }

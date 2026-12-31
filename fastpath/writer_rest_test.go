@@ -1219,7 +1219,7 @@ func (s *restSession) RunWriteMemory(_ context.Context, command string, prestuff
 	if s.runWriteMemFn != nil {
 		return s.runWriteMemFn(command, prestuff)
 	}
-	return "", nil
+	return "Configuration Saved!", nil
 }
 
 func (s *restSession) RunReload(_ context.Context, command string) error {
@@ -1561,6 +1561,7 @@ func TestDeployCertificateSCPSaysWhetherItWasSaved(t *testing.T) {
 		{ErrNotSent, not, unknown},
 		{fmt.Errorf("%w: %w", errCancelledFirst, context.Canceled), not, unknown},
 		{ErrCliTransport, unknown, not},
+		{ErrCliWrongAnswer, unknown, not},
 		{context.DeadlineExceeded, unknown, not},
 	} {
 		sess := newHTTPSSession()

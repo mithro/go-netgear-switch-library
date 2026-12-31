@@ -170,16 +170,18 @@
 // is lost when the switch restarts. On the S3300 that holds only until the next login to
 // its web UI, by anybody. A write over the web UI logs in first and is then made, so its
 // own login does not save it, but the next one does (inferred from what logins were seen
-// to do; whether the change itself saves is not known). [Switch.SaveConfig] saves, over
-// SNMP, on the GSM7252PS and S3300 only:
+// to do; whether the change itself saves is not known). [Switch.SaveConfig] saves all that
+// is running, over SNMP on the GSM7252PS and S3300, and over SSH or telnet on these and the
+// M4300s, where the backend has to be named:
 //
-//	saved, err := sw.SaveConfig(ctx, netgearswitch.Write{})
+//	ssh := netgearswitch.BackendSSH
+//	saved, err := sw.SaveConfig(ctx, netgearswitch.Write{Backend: &ssh})
 //	if err == nil && !saved.Confirmed {
 //		// the save may have run, but nothing showed it
 //	}
 //
 // [Switch.UploadCertificateSCP] also saves, as part of its work. On the other
-// models use the switch's own command line or web UI.
+// models use the switch's own web UI.
 //
 // A [Switch] cannot restart the switch. The Writer types of the fastpath and
 // webui packages have a Reboot method. Over SSH and telnet it returns nil once the

@@ -428,6 +428,32 @@ func (d *ShellDriver) CheckQuiet() error {
 	return nil
 }
 
+// Resync brings the session back in step after a "show" command whose answer had no clear
+// end. It drops what still comes, until nothing does for 0.2 s or for 2 s at most, sends
+// the command that turns paging off, once more, and looks for 0.2 s whether the switch is
+// quiet. On a quiet switch that is about 0.4 s and one answer.
+//
+// late is the text that was dropped. If it is not empty, the "show" command's answer was
+// not complete, even if that gave no error.
+//
+// If the last command was any other, nothing is sent and the error wraps [ErrNotSent]: the
+// switch could still be asking something, and take this for the answer. After any other
+// error the driver takes no more commands.
+func (d *ShellDriver) Resync(ctx context.Context) (late string, err error) {
+	if !strings.HasPrefix(d.last, "show ") && d.last != d.cfg.PagingOffCmd {
+		return "", fmt.Errorf("%w: the last command was not a \"show\" command, so the session cannot be brought back in step; open a new session", ErrNotSent)
+	}
+	d.waiting = true
+	if late, err = d.unread(ctx); err != nil {
+		return late, fmt.Errorf("%w: read failed: %w", ErrCliTransport, err)
+	}
+	d.waiting = false
+	if _, err := d.Run(ctx, d.cfg.PagingOffCmd); err != nil {
+		return late, err
+	}
+	return late, d.CheckQuiet()
+}
+
 // errUnclear is returned by readOn if it waited long enough after a text that is unclear.
 var errUnclear = errors.New("the text is unclear")
 

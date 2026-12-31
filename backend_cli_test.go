@@ -55,7 +55,7 @@ func (r *recordingCLISession) RunWriteMemory(_ context.Context, command string, 
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.calls = append(r.calls, command)
-	return "", r.runErr
+	return "Configuration Saved!", r.runErr
 }
 
 func (r *recordingCLISession) RunReload(_ context.Context, command string) error {

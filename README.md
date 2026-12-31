@@ -112,7 +112,8 @@ What has not:
 - This repository has no record of SSH, telnet, any write, or the web UI of any
   other model being used by this library on a real switch.
 - Saving the configuration was tried on a GSM7252PS and an S3300 with another
-  program, which they accepted. This library's own save has not been run on a
+  program, which they accepted. This library's own save, over SNMP or the command
+  line, has not been run on a
   real switch, and nobody has restarted one to check the result.
 - The PoE configuration and power budget are read as saved pages, command output
   and SNMP walks show them. These reads have not been run on a real switch.
