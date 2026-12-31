@@ -32,6 +32,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mithro/go-netgear-switch-library/internal/cli"
 	"github.com/mithro/go-netgear-switch-library/model"
 )
 
@@ -247,9 +248,12 @@ func (e *HTTPSOffError) Error() string {
 		e.Cause, serviceCmd(model.ServiceHTTPS, true), e.Restore)
 }
 
-// Unwrap returns Cause and Restore, so that errors.Is and errors.As look at
-// both.
-func (e *HTTPSOffError) Unwrap() []error { return []error{e.Cause, e.Restore} }
+// Unwrap returns what stands for Cause and Restore, so that errors.Is and errors.As look
+// at both. Neither is an [ErrNotSent] there, even if a command could not be sent: at least
+// the one that turns HTTPS off was.
+func (e *HTTPSOffError) Unwrap() []error {
+	return []error{cli.Without(e.Cause, ErrNotSent), cli.Without(e.Restore, ErrNotSent)}
+}
 
 // enableHTTPSTimeout limits EnableHTTPS. It is checked between commands, so a
 // command that the switch does not answer can take it past the limit.
