@@ -17,6 +17,7 @@ package virtual
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"reflect"
 	"sort"
@@ -1295,4 +1296,19 @@ func intSliceContains(s []int, v int) bool {
 		}
 	}
 	return false
+}
+
+// The switch listed 80, 443 and 60000 as its open TCP ports, and the last is telnet.
+func TestSeedGSM7228PSServices(t *testing.T) {
+	open := map[int]bool{}
+	for name, s := range SeedGSM7228PS().Services {
+		if s.Enabled {
+			open[*s.CLIPort] = true
+		} else if name != "ssh" {
+			t.Errorf("%s is off", name)
+		}
+	}
+	if want := map[int]bool{80: true, 443: true, 60000: true}; !maps.Equal(open, want) {
+		t.Errorf("open ports %v, want %v", open, want)
+	}
 }

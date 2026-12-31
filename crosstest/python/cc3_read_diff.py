@@ -175,15 +175,13 @@ _KNOWN_LLDP_PORT_ID_DIVERGENCE: dict[tuple[str, str], frozenset[int]] = {
 }
 
 # (model_key, backend) -> the get_mgmt_ip fields that Python's fake serves over
-# SNMP but the real switch does not (virtual/testdata/captures/*.json: the
-# M4300-16X reports no netmask or gateway, the GSM7252PS and S3300 no gateway).
+# SNMP but the real switch does not (virtual/testdata/captures/*.json). The
+# M4300-16X and S3300 are not here: the test compares the readers there instead.
 # Go's fake follows the captures; Python's (virtual/state.py, read-only from
 # this repository) does not. Every other field stays compared. Self-verifying:
 # process_triple fails if a listed field matches without the exclusion.
 _KNOWN_MGMT_IP_DIVERGENCE: dict[tuple[str, str], frozenset[str]] = {
-    ("m4300-16x", "snmp"): frozenset({"netmask", "gateway"}),
     ("gsm7252ps", "snmp"): frozenset({"gateway"}),
-    ("gsm7228ps", "snmp"): frozenset({"gateway"}),
 }
 
 # (model_key, backend) -> consumed_mw of get_poe_budget on Go's fake and on
@@ -434,9 +432,7 @@ def process_reference_unavailable_triple(
     Python reference to differential against for get_users/get_services over
     telnet on m4300-24x/gsm7252ps (test/crosslang/python_driver_test.go's
     referenceUnavailableInPythonFake documents exactly which four triples and
-    why only these two models: m4300-16x/gsm7228ps's Go seeds carry no Users
-    at all either, so their telnet/get_users trivially agrees with Python's
-    empty fallback and never needed this substitution).
+    why). It is used as well where Go's seed has a value that Python's lacks.
 
     Rather than DROP these triples (losing Python-lib<->Go-fake coverage for
     two real ops), this asks a different, still fully genuine question: does

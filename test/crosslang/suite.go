@@ -200,6 +200,12 @@ func runReadSuite(t *testing.T, provider Provider, modelKey string) {
 				}
 				return
 			}
+			if isPython && key == noCountersInPythonFake {
+				if stats, err := sw.GetStats(ctx); err != nil || len(stats) > 0 {
+					t.Errorf("%s: %v, %v, want no rows; if Python's fake has counters now, remove noCountersInPythonFake", key, stats, err)
+				}
+				return
+			}
 			if want, pending := pendingInPython[key]; pending {
 				if isPython {
 					if _, err := callGo(ctx, sw, tr.Op.Name, nil); err == nil || !strings.Contains(err.Error(), want.goError) {

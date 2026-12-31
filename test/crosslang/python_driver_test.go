@@ -156,15 +156,14 @@ func cc3ServedBackends(modelKey string, ep virtual.Endpoints) map[model.Backend]
 // four commands falls through to that function's final line-563 "Command
 // not found / Incomplete command. Use ? to list commands." -- so there is
 // genuinely no Python REFERENCE fake to differential against for
-// get_users/get_services over telnet on these two models specifically. Not
-// listed here despite also lacking a working Python reference: m4300-16x's
-// and gsm7228ps's telnet/get_users -- their own Go seeds carry NO Users at
-// all either (see opmap.go's own usersKnownEmpty), so their reading
-// trivially agrees with Python's "Command not found" -> empty fallback and
-// never surfaced a divergence needing this substitution. This repo's OWN
+// get_users/get_services over telnet. This repo's OWN
 // CLI fake (virtual/cliface_render.go) DOES implement all four commands --
 // if anything, this is the MORE complete fake of the two here, not a Go
 // fidelity bug.
+//
+// The other entries are values that only Go's seed has: the address of the
+// m4300-16x and DHCP on the gsm7228ps (both from the command line of the real
+// switches), and the invented counters of the gs728tpp.
 //
 // Every triple listed here still gets a genuine, non-hardcoded differential
 // (see buildCC3Payload/goLibraryReadJSON and cc3_read_diff.py's
@@ -189,6 +188,16 @@ var referenceUnavailableInPythonFake = map[string]bool{
 	"m4300-24x/telnet/get_services": true,
 	"gsm7252ps/telnet/get_users":    true,
 	"gsm7252ps/telnet/get_services": true,
+	"m4300-16x/telnet/get_users":    true,
+	"m4300-16x/telnet/get_services": true,
+	"m4300-16x/telnet/get_mgmt_ip":  true,
+	"m4300-16x/snmp/get_mgmt_ip":    true,
+	"gsm7228ps/telnet/get_users":    true,
+	"gsm7228ps/telnet/get_services": true,
+	"gsm7228ps/telnet/get_mgmt_ip":  true,
+	"gsm7228ps/snmp/get_mgmt_ip":    true,
+	"gsm7228ps/http/get_mgmt_ip":    true,
+	"gs728tpp/snmp/get_stats":       true,
 }
 
 // goLibraryReadJSON runs opName over sw (already pinned to backend) via
@@ -198,8 +207,7 @@ var referenceUnavailableInPythonFake = map[string]bool{
 // mirror models.SwitchUser/ServiceStatus's field names exactly (name,
 // access_mode, privileged, snmpv3_access/auth/encryption; name, enabled,
 // port) -- for referenceUnavailableInPythonFake's reader-parity check. Only
-// ever called for an op in that map, so the two cases below are the only
-// ones this ever needs.
+// ever called for an op in that map.
 func goLibraryReadJSON(ctx context.Context, sw *netgearswitch.Switch, backend model.Backend, opName string) ([]byte, error) {
 	switch opName {
 	case "get_users":
@@ -214,6 +222,31 @@ func goLibraryReadJSON(ctx context.Context, sw *netgearswitch.Switch, backend mo
 			return nil, err
 		}
 		return json.Marshal(v)
+	case "get_mgmt_ip":
+		v, err := sw.GetMgmtIP(ctx, netgearswitch.WithReadBackend(backend))
+		if err != nil {
+			return nil, err
+		}
+		return json.Marshal(v)
+	case "get_stats":
+		v, err := sw.GetStats(ctx, netgearswitch.WithReadBackend(backend))
+		if err != nil {
+			return nil, err
+		}
+		type row struct { // PortStats without the counters that only Go has, in Python's order
+			Port      int     `json:"port"`
+			RxBytes   *uint64 `json:"rx_bytes"`
+			TxBytes   *uint64 `json:"tx_bytes"`
+			RxPackets *uint64 `json:"rx_packets"`
+			TxPackets *uint64 `json:"tx_packets"`
+			RxErrors  *uint64 `json:"rx_errors"`
+			TxErrors  *uint64 `json:"tx_errors"`
+		}
+		var rows []row
+		for _, p := range v {
+			rows = append(rows, row{p.Port, p.RxBytes, p.TxBytes, p.RxPackets, p.TxPackets, p.RxErrors, p.TxErrors})
+		}
+		return json.Marshal(rows)
 	default:
 		return nil, fmt.Errorf("goLibraryReadJSON: no case for op %q -- referenceUnavailableInPythonFake needs a matching case added here", opName)
 	}
@@ -351,13 +384,12 @@ const wantCC3TripleCount = 193
 // Python's library reads the SAME thing from the Go fake as it does from its
 // own in-process Python reference fake for every one of them -- except the
 // four documented, self-verifying substitutions below, applied to exactly
-// eleven triples out of 193 (and the management addresses of
+// twenty-one triples out of 193 (and the management addresses of
 // _KNOWN_MGMT_IP_DIVERGENCE):
 //
-//   - referenceUnavailableInPythonFake (4 triples): the Python reference
-//     fake genuinely cannot serve get_users/get_services over telnet on
-//     m4300-24x/gsm7252ps at all (see that map's own doc comment for the
-//     virtual/faces/cli.py citation) -- these run a READER-PARITY check
+//   - referenceUnavailableInPythonFake (14 triples): the Python reference
+//     fake cannot serve get_users/get_services over telnet at all, or its seed
+//     lacks what Go's has (see that map's own doc comment) -- these run a READER-PARITY check
 //     (Go-lib(Go-fake) == Python-lib(Go-fake), both reading the SAME live
 //     fake instance) instead of dropping the coverage entirely.
 //   - _KNOWN_LLDP_PORT_ID_DIVERGENCE (1 triple, defined in
