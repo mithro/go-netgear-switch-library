@@ -817,7 +817,7 @@ func (w *Writer) RemoveSNMPCommunity(ctx context.Context, ref model.SNMPCommunit
 }
 
 // finishAccess lets a change that has begun go on when the caller gives up, since half
-// of one can leave a community out of service.
+// of one can leave a community out of service, or a port with half its settings.
 func (w *Writer) finishAccess(ctx context.Context) (context.Context, context.CancelFunc) {
 	return context.WithTimeout(context.WithoutCancel(ctx), w.accessTimeout)
 }

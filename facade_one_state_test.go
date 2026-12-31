@@ -565,7 +565,7 @@ var oneStateChanges = map[string]osChange{
 			if st.ModelKey == "gs728tpp" {
 				p.AutonegAdmin, p.SpeedAdmin, p.DuplexAdminMode = "2", "100", "3"
 			} else {
-				p.PhysicalMode = "100 Full"
+				p.PhysicalMode, p.KeptType = "100 Full", 16 // SNMP keeps it, and the others do not know it
 			}
 		},
 		steps: []osWrite{func(ctx context.Context, sw *netgearswitch.Switch, w netgearswitch.Write) error {

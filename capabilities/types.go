@@ -120,15 +120,14 @@ var WriteOperations = []Operation{
 	// tag 0xB000, CLI `description`, HTTP only the GoAhead dialect's
 	// interfaceDescription). Mirrors capabilities.py:193-210.
 	{Name: "set_port_description", Kind: OperationKindWrite, Summary: "Set or clear a port's description"},
-	// set_port_speed: CLI and HTTP only. SNMP/NSDP refuse by name (ifSpeed/
-	// ifHighSpeed report the negotiated rate, not a setting; NSDP's per-port
-	// speed byte is a link-state code). Mirrors capabilities.py:211-233.
+	// set_port_speed: not NSDP, whose per-port speed byte is a link-state code. Over
+	// SNMP the setting is in Netgear's port table, which Python does not use.
 	{Name: "set_port_speed", Kind: OperationKindWrite, Summary: "Force a port's speed/duplex, or restore auto-negotiation",
-		Backends: []model.Backend{model.BackendHTTP, model.BackendSSH, model.BackendTelnet, model.BackendConsole}},
-	// set_flow_control: CLI and HTTP. SNMP and NSDP refuse by name, and so do two web
-	// UIs. Python has the CLI only.
+		Backends: []model.Backend{model.BackendSNMP, model.BackendHTTP, model.BackendSSH, model.BackendTelnet, model.BackendConsole}},
+	// set_flow_control: NSDP refuses by name, and so do two web UIs. Python has the CLI
+	// only.
 	{Name: "set_flow_control", Kind: OperationKindWrite, Summary: "Turn IEEE 802.3x flow control on or off for a port",
-		Backends: []model.Backend{model.BackendHTTP, model.BackendSSH, model.BackendTelnet, model.BackendConsole}},
+		Backends: []model.Backend{model.BackendSNMP, model.BackendHTTP, model.BackendSSH, model.BackendTelnet, model.BackendConsole}},
 	{Name: "set_pvid", Kind: OperationKindWrite, Summary: "Set a port's PVID"},
 	{Name: "set_vlan_membership", Kind: OperationKindWrite, Summary: "Set a port tagged/untagged/excluded on a VLAN"},
 	{Name: "create_vlan", Kind: OperationKindWrite, Summary: "Create a VLAN"},

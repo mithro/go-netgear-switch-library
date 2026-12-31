@@ -69,14 +69,14 @@
 // These return an error wrapping [model.ErrUnsupportedCapability], never an
 // empty result:
 //
-//   - every model: GetUsers, GetServices, GetSSHHostKeyStatus, SetPortSpeed,
-//     SetFlowControl, SetService, GenerateSSHHostKey, DeleteSSHHostKey,
-//     AddSyslogCollector
+//   - every model: GetUsers, GetServices, GetSSHHostKeyStatus, SetService,
+//     GenerateSSHHostKey, DeleteSSHHostKey, AddSyslogCollector
 //   - models without PoE ports: GetPoE, GetPoEBudget and the PoE writes
 //   - gs728tpp: the vendor operations listed above, and CreateVlan, because its
 //     agent refuses to create a VLAN row
 //   - every model except gsm7252ps and gsm7228ps: GetEventLog, SaveConfig
 //   - m7300 and xs748t: GetSNMPAccess and the writes of communities
+//   - gs728tpp, m7300 and xs748t: SetPortSpeed and SetFlowControl
 //   - every model except m4300-24x: SetMgmtIP
 //
 // # Communities
