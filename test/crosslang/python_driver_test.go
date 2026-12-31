@@ -36,7 +36,7 @@ package crosslang
 // is still fully exercised for every FASTPATH model here -- only the
 // transport differs, and that is recorded, not hidden.
 //
-// Eleven of the 193 triples this suite compares are NOT a plain Go-fake-vs-
+// Eleven of the 196 triples this suite compares are NOT a plain Go-fake-vs-
 // Python-fake differential: TestPythonLibVsGoFake_AllBackends' own doc
 // comment, referenceUnavailableInPythonFake's doc comment, and
 // cc3_read_diff.py's _KNOWN_LLDP_PORT_ID_DIVERGENCE/
@@ -370,7 +370,7 @@ func buildCC3Payload(ctx context.Context, t *testing.T, modelKey string, m *mode
 // suite's coverage (a model losing a backend, a backend losing its triples)
 // would still show green per-model if every triple that DID run kept
 // passing, exactly the vacuity this number exists to catch.
-const wantCC3TripleCount = 193
+const wantCC3TripleCount = 196
 
 // TestPythonLibVsGoFake_AllBackends is CC3's own deliverable: for every
 // model in suite1Models, starts a real Go fake (virtual.GoFakeProvider,
@@ -379,7 +379,7 @@ const wantCC3TripleCount = 193
 // Python's library reads the SAME thing from the Go fake as it does from its
 // own in-process Python reference fake for every one of them -- except the
 // four documented, self-verifying substitutions below, applied to exactly
-// eighteen triples out of 193 (and the management addresses of
+// eighteen triples out of 196 (and the management addresses of
 // _KNOWN_MGMT_IP_DIVERGENCE and modes of _KNOWN_MGMT_MODE_DIVERGENCE):
 //
 //   - referenceUnavailableInPythonFake (11 triples): the Python reference
