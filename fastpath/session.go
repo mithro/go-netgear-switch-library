@@ -182,7 +182,8 @@ type Session interface {
 	RunSCPCopy(ctx context.Context, command, scpPassword string) (string, error)
 
 	// RunWriteMemory sends a command that asks for a (y/n) confirmation,
-	// normally "write memory", answers "y" and returns the transcript. With
+	// normally "write memory", answers "y" to the question whether to save, once, and
+	// returns the transcript. No error does not mean that the switch saved: read it. With
 	// prestuff the answer is sent together with the command, for firmware whose
 	// confirmation times out too quickly (gsm7252ps); without it, the answer
 	// follows once the prompt appears (M4300).
