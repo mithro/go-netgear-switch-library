@@ -37,6 +37,7 @@ func (s *Switch) confirmHostKey(ctx context.Context, want string) error {
 		case <-ctx.Done():
 		}
 	}()
+	end, _ := ctx.Deadline()
 	var wrong error
 	for {
 		got, err := s.GetSSHHostKey(ctx)
@@ -48,7 +49,9 @@ func (s *Switch) confirmHostKey(ctx context.Context, want string) error {
 				Msg:    fmt.Sprintf("%s, but %s presents another host key than %s, the new one; keep telnet on. If the switch's SSH server is not at that address, this says nothing about it", copied, got.Address, want),
 				Before: "not known", After: got.SHA256,
 			}
-		case wrong == nil || ctx.Err() == nil: // else the look before says more
+		case wrong == nil || ctx.Err() == nil && time.Until(end) > hostKeyPoll:
+			// Else the time ran out during this look, and the one before says more. The
+			// deadline of a connection can pass a moment before ctx ends.
 			wrong = fmt.Errorf("%s, but whether the switch uses it is NOT KNOWN; keep telnet on, and look with \"ssh-host-key\" for %s: %w", copied, want, err)
 		}
 		select {
