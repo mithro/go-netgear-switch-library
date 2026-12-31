@@ -159,6 +159,9 @@ type vlanTable map[string]string
 func vlanKey(vlan int) string { return fmt.Sprintf("VLAN %d", vlan) }
 
 func readXUIVlanState(page XuiListPage, layout xuiVlanLayout) (vlanTable, error) {
+	if len(page.Rows) == 0 {
+		return nil, errUnexpectedPage("%s: the page shows no VLANs, not even VLAN 1", page.Action)
+	}
 	out := vlanTable{}
 	for _, row := range page.Rows {
 		id, ok := row.Field(xuiVlanID)
