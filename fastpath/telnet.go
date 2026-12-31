@@ -524,10 +524,19 @@ func endedBy(ctx context.Context, err error) error {
 
 func init() {
 	cli.Dial = func(ctx context.Context, config any) (any, error) {
-		if telnet, ok := config.(TelnetConfig); ok {
-			return dialTelnet(ctx, telnet)
+		switch config := config.(type) {
+		case TelnetConfig:
+			return dialTelnet(ctx, config)
+		case SerialConfig:
+			return dialSerial(ctx, config)
 		}
 		return dialSSH(ctx, config.(SSHConfig))
+	}
+	cli.Newline = func(transport any) string {
+		if _, ok := transport.(*serialTransport); ok {
+			return "\r"
+		}
+		return "\r\n"
 	}
 }
 

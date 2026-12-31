@@ -33,13 +33,22 @@ import (
 // server.py's `sw = resolver(...); chosen = _as_backend(backend); return
 // _write(name, lambda: sw.method(..., backend=chosen))` shape exactly.
 func runWrite(ctx context.Context, env EnvFunc, sel selectorFields, backendName *string, opName string, action func(ctx context.Context, sw *netgearswitch.Switch, backend *model.Backend) error) (*mcp.CallToolResult, any, error) {
-	none := func(*netgearswitch.Switch, *model.Backend, error) []string { return nil }
-	return runWarnedWrite(ctx, env, sel, backendName, opName, none, action)
+	return runWarnedWrite(ctx, env, sel, backendName, opName, noWarnings, action)
 }
+
+func noWarnings(*netgearswitch.Switch, *model.Backend, error) []string { return nil }
 
 // runWarnedWrite is runWrite with the warnings of warn in the result, if there are any.
 // warn gets the error of action.
 func runWarnedWrite(ctx context.Context, env EnvFunc, sel selectorFields, backendName *string, opName string, warn func(sw *netgearswitch.Switch, backend *model.Backend, err error) []string, action func(ctx context.Context, sw *netgearswitch.Switch, backend *model.Backend) error) (*mcp.CallToolResult, any, error) {
+	return runWriteFor(ctx, env, sel, backendName, opName, warn, action, func(warnings []string) any {
+		return withWarnings(writeResult(opName, nil), warnings)
+	})
+}
+
+// runWriteFor is runWarnedWrite for a tool with a result of its own, which done makes if
+// action succeeds. It gets all the warnings: those of warn, then those about the console.
+func runWriteFor(ctx context.Context, env EnvFunc, sel selectorFields, backendName *string, opName string, warn func(sw *netgearswitch.Switch, backend *model.Backend, err error) []string, action func(ctx context.Context, sw *netgearswitch.Switch, backend *model.Backend) error, done func(warnings []string) any) (*mcp.CallToolResult, any, error) {
 	ctx, end, err := beginWrite(ctx, opName)
 	if err != nil {
 		return nil, nil, err
@@ -59,11 +68,33 @@ func runWarnedWrite(ctx context.Context, env EnvFunc, sel selectorFields, backen
 	if opErr != nil && ctx.Err() != nil {
 		opErr = safety.CancelledWrite(opErr)
 	}
-	result := writeResult(opName, opErr)
-	if warnings := warn(sw, backend, opErr); len(warnings) > 0 {
+	warnings := append(warn(sw, backend, opErr), endConsole(sw, backend)...)
+	if opErr != nil {
+		return jsonResult(withWarnings(writeResult(opName, opErr), warnings))
+	}
+	return jsonResult(done(warnings))
+}
+
+func withWarnings(result map[string]any, warnings []string) map[string]any {
+	if len(warnings) > 0 {
 		result["warnings"] = warnings
 	}
-	return jsonResult(result)
+	return result
+}
+
+// endConsole logs out of the console, if that is backend, and returns what the user should
+// know of it. Other sessions are left to closeSwitch, which only writes to the log.
+func endConsole(sw *netgearswitch.Switch, backend *model.Backend) (warnings []string) {
+	if backend == nil || *backend != netgearswitch.BackendConsole {
+		return nil
+	}
+	if warning := sw.LogoutWarning(); warning != "" {
+		warnings = append(warnings, warning)
+	}
+	if err := sw.Close(); err != nil {
+		warnings = append(warnings, err.Error())
+	}
+	return warnings
 }
 
 // runCertificateUpload is runWrite's twin for upload_certificate/
@@ -85,11 +116,11 @@ func runCertificateUpload(ctx context.Context, env EnvFunc, sel selectorFields, 
 	if opErr != nil && ctx.Err() != nil {
 		opErr = safety.CancelledWrite(opErr)
 	}
-	result := writeResult(opName, opErr)
-	if warnings, err := check(sw); err == nil && len(warnings) > 0 {
-		result["warnings"] = warnings
+	warnings, err := check(sw)
+	if err != nil {
+		warnings = nil
 	}
-	return jsonResult(result)
+	return jsonResult(withWarnings(writeResult(opName, opErr), warnings))
 }
 
 // registerWriteTools registers every write tool, in server.py's own
@@ -131,7 +162,7 @@ const (
 )
 
 // trunkDoc is protectedDoc for the two writes that can put a port in general mode.
-const trunkDoc = " A protected port needs force=true. So does a trunk port over ssh or telnet on the M4300s and " +
+const trunkDoc = " A protected port needs force=true. So does a trunk port over ssh, telnet or the console on the M4300s and " +
 	"S3300: there the write puts the port in switchport mode general, which can take it out of its other VLANs " +
 	"and cut off the network behind it. On the S3300 that means every port that is tagged in a VLAN. " +
 	"Not recognised, and so not refused: a trunk that carries only its native VLAN, and a member of a LAG. " +
@@ -470,7 +501,7 @@ func registerSetPoEConfig(s *mcp.Server, env EnvFunc) {
 		Description: "Change a port's PoE priority, power mode, limit type, power limit or detection type; the settings that " +
 			"are not named stay. The words are those of get_poe. Over snmp, the default of the managed models, only the " +
 			"priority can be changed, and not on the GS728TPP; use backend http for the rest. The GSM7252PS and M4300-16X take " +
-			"them over ssh and telnet too, one command per setting: if it stops half way, the error says how the port is now, " +
+			"them over ssh, telnet and the console too, one command per setting: if it stops half way, the error says how the port is now, " +
 			"so read that before calling again. Never tried on a real switch. " +
 			"Can be disruptive: a device on the port can lose its power, so read get_poe afterwards. A new limit below what the port " +
 			"delivers now, or a change to the mode 802.3af (Disable on the GSM7252PS) on a port that delivers more than 15.4 W, is refused " +
@@ -631,7 +662,7 @@ func registerSetService(s *mcp.Server, env EnvFunc) {
 	addTool(s, &mcp.Tool{
 		Name: name,
 		Description: "Turn http, https, ssh or telnet access to the switch on or off, and read it back. Needs backend " +
-			"\"ssh\" or \"telnet\"; GSM7252PS, M4300-24X and M4300-16X only. The commands come from NETGEAR's manuals and " +
+			"\"ssh\", \"telnet\" or \"console\"; GSM7252PS, M4300-24X and M4300-16X only. The commands come from NETGEAR's manuals and " +
 			"nobody has recorded them on a switch. Refused without force=true: turning off the service that the call " +
 			"itself goes over, and the last one that lets anybody in, as far as the switch says. The check and the command " +
 			"are two steps: do not turn off two services at the same time, since that can lock everybody out. The refusal says what would be lost; do not use force=true " +
@@ -641,16 +672,13 @@ func registerSetService(s *mcp.Server, env EnvFunc) {
 			"Nothing is saved: a restart of the switch brings the old state back, unless save_config is used. SNMP cannot be turned on or off.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in setServiceIn) (*mcp.CallToolResult, any, error) {
 		var result model.SetServiceResult
-		var done bool
-		res, out, err := runWrite(ctx, env, in.selectorFields, in.Backend, name, func(ctx context.Context, sw *netgearswitch.Switch, backend *model.Backend) (err error) {
+		return runWriteFor(ctx, env, in.selectorFields, in.Backend, name, noWarnings, func(ctx context.Context, sw *netgearswitch.Switch, backend *model.Backend) (err error) {
 			result, err = sw.SetService(ctx, model.Service(in.Service), in.Enabled, netgearswitch.Write{Force: in.Force, Backend: backend})
-			done = err == nil
 			return err
+		}, func(warnings []string) any {
+			result.Warnings = append(result.Warnings, warnings...)
+			return setServiceOutcome{OK: true, Op: name, SetServiceResult: result}
 		})
-		if !done {
-			return res, out, err
-		}
-		return jsonResult(setServiceOutcome{OK: true, Op: name, SetServiceResult: result})
 	})
 }
 
@@ -670,6 +698,8 @@ type saveConfigOutcome struct {
 	// Outcome tells a save that nothing showed from a failure, which has "error".
 	Outcome string `json:"outcome"`
 	fmtx.SaveConfigReport
+	// Warnings are about the console, see endConsole.
+	Warnings []string `json:"warnings,omitempty"`
 }
 
 func registerSaveConfig(s *mcp.Server, env EnvFunc) {
@@ -678,13 +708,13 @@ func registerSaveConfig(s *mcp.Server, env EnvFunc) {
 		Name: name,
 		Description: "Save the running configuration to non-volatile memory. Stores EVERYTHING currently running, including " +
 			"others' unsaved changes. Over SNMP on the GSM7252PS and S3300 (the SET was accepted on both on 2026-12-12, " +
-			"status 3, 2, 3); with backend ssh or telnet on these and the M4300s, which NEED the backend named " +
-			"(S3300: telnet only, and that it knows the command, write memory, is assumed). No one restarted a switch to see the saved configuration (write_verified stays " +
+			"status 3, 2, 3); with backend ssh, telnet or console on these and the M4300s, which NEED the backend named " +
+			"(S3300: no ssh, and that it knows the command, write memory, is assumed). No one restarted a switch to see the saved configuration (write_verified stays " +
 			"false). Returns what was observed: 'confirmed' (and 'ok') is true only when the SNMP status " +
 			"changed around the request and ended complete, or, over ssh or telnet, when the switch said that it saved " +
 			"and nothing that puts it in doubt, or said nothing at all, AND its log has a new line about it. " +
 			"'outcome' is 'confirmed' or 'not_confirmed'; a failure has 'error' and no 'outcome'. 'not_confirmed' is NOT a " +
-			"failure: the save may have run, and nothing showed that it did; 'unconfirmed' says why. Over ssh or telnet it is the normal end on " +
+			"failure: the save may have run, and nothing showed that it did; 'unconfirmed' says why. Over ssh, telnet or the console it is the normal end on " +
 			"the M4300s and the GSM7252PS: 'said' has the switch's answer, and saving again shows " +
 			"nothing more, so do not repeat it. Nor on the S3300 over telnet: it was seen to log only the saves of web " +
 			"logins, so saving again may show nothing more. BUT if there is 'also_said', the switch said something that puts " +
@@ -708,13 +738,13 @@ func registerSaveConfig(s *mcp.Server, env EnvFunc) {
 		result, err := sw.SaveConfig(ctx, netgearswitch.Write{Force: in.Force, Backend: backend})
 		if err != nil {
 			// If cancelled, err says whether a save was requested.
-			return jsonResult(writeResult(name, err))
+			return jsonResult(withWarnings(writeResult(name, err), endConsole(sw, backend)))
 		}
 		outcome := "not_confirmed"
 		if result.Confirmed {
 			outcome = "confirmed"
 		}
-		return jsonResult(saveConfigOutcome{OK: result.Confirmed, Op: name, Outcome: outcome, SaveConfigReport: fmtx.NewSaveConfigReport(result)})
+		return jsonResult(saveConfigOutcome{OK: result.Confirmed, Op: name, Outcome: outcome, SaveConfigReport: fmtx.NewSaveConfigReport(result), Warnings: endConsole(sw, backend)})
 	})
 }
 

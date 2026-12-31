@@ -271,8 +271,8 @@ manufactures fields no reader consumes.
   output is not in this repository.
 
 ## SAVE-2 (open): saving the configuration with `write memory`
-- **State:** `SaveConfig` sends it over SSH and telnet on the GSM7252PS, M4300-24X and
-  M4300-16X, and over telnet on the S3300. It was never run on a real switch, and nobody
+- **State:** `SaveConfig` sends it over SSH, telnet and the console on the GSM7252PS, M4300-24X and
+  M4300-16X, and over the last two on the S3300. It was never run on a real switch, and nobody
   has recorded an answer. The certificate deployment uses the same command.
 - **From the manuals:** NETGEAR's command line manuals for version 10.0 (GSM7252PS) and
   12.0 (M4300) have `write memory`: it does the same as `copy system:running-config
@@ -1300,6 +1300,35 @@ once.
 2. A `show` command longer than 80 characters, typed in a window of 80 columns and then in
    one of 500. Spaces between the words may make it long enough.
 3. Whether the switch asks for the size of the window over telnet (IAC DO 31).
+
+## CONSOLE-1 (open): the serial console
+- **State:** `--backend console` works against the fake switches. No console of a real switch
+  was ever recorded or used, by this library or the Python one.
+- **From NETGEAR's M4300 command line manual** (202-11585): Ctrl-U deletes to the beginning
+  of the line. `logout`, in the User and Privileged EXEC modes, "resets the current serial
+  connection", and says to save before that. The help text shown with it is "Exit this
+  session. Any unsaved changes are lost." `serial timeout` ends an idle session, after 5
+  minutes by default. `serial baudrate` has 1200 to 115200, with 9600 as the default.
+- **From NETGEAR's support page** (<https://kb.netgear.com/23561>): 115200 baud, 8N1, no flow
+  control; some older switches have 9600. It is printed next to the port. The two sources
+  differ about the default, so 115200 here is not certain.
+- **From excerpts in a web search, not read in full:** 9600 for the GSM7252PS; 115200 for the
+  S3300, whose port is for NETGEAR's support and needs a special adapter.
+- **ASSUMED:** that the console asks `User:` and `Password:` and has the prompts of telnet;
+  that the login works as there on the GSM7252PS and S3300, and Ctrl-U and `logout` too; that lines end with
+  CR alone; that log messages can come in between; what `logout` asks, if anything, about
+  unsaved changes; and that after it the console asks `User:` again.
+- **MEASURED of ser2net 4.6.4** (Debian, 2026-12-31), with a simulated switch: reads and a change
+  work through it, and a second client gets "Port already in use" and CR LF.
+- **NOT KNOWN:** whether "Any unsaved changes are lost" means what is running, or only what a
+  restart loses anyway. The library's `logout` comes after every use, so a change that is not
+  saved may depend on it. `gngsw` and the MCP server warn of it after each change. They do not log
+  in again to look: that would type into a shared console a second time, for some seconds, and
+  end with another logout.
+- **To record,** with `gngsw --backend console --console DEVICE record DIR`: the login and the logout. By
+  hand, on a spare switch: what `logout` prints after an unsaved change, and whether the
+  change is still running afterwards; a wrong password; Ctrl-U in half a line; Enter at
+  `Password:`; the console during a restart; and what it shows when the idle time is over.
 
 ## STATS-1 (open): what each backend counts on a port
 
