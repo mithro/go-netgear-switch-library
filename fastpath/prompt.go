@@ -386,13 +386,19 @@ var promptStartRE = regexp.MustCompile(`^[*!]? ?\(.+?\) ?(?:\([^()]*\) ?)*[#>]`)
 
 // promptBeforeLog says whether something that looks like a prompt came after from, with a
 // log line after it, on the same line or the next, and not the echo of command. Only the
-// end of the text is looked at, or a switch that keeps sending would make this slow.
+// end of the text is looked at, or a switch that keeps sending would make this slow. A
+// prompt that was seen once counts from then on, wherever it is.
 func promptBeforeLog(from int, command string) func(text string) bool {
 	const most = 2000
+	seen := false
 	return func(text string) bool {
+		if seen {
+			return true
+		}
 		for line := range strings.Lines(text[max(from, len(text)-most):]) {
 			line = plainLine(line)
 			if prompt := promptStartRE.FindString(line); prompt != "" && (command == "" || strings.TrimSpace(line[len(prompt):]) != command) {
+				seen = true
 				return true
 			}
 		}
