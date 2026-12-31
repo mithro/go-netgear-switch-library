@@ -88,8 +88,8 @@ func TestErrorsHideTheSessionInThePath(t *testing.T) {
 		return &http.Response{StatusCode: status, Header: h, Body: io.NopCloser(strings.NewReader("<statusCode>0</statusCode>"))}
 	}
 	for name, test := range map[string]struct {
-		login, wcd func() (*http.Response, error)
-		want       string
+		first, login, wcd func() (*http.Response, error)
+		want              string
 	}{
 		"redirect": {wcd: func() (*http.Response, error) {
 			return answer(http.StatusFound, "Location", "/"+session+"/x"), nil
@@ -101,6 +101,10 @@ func TestErrorsHideTheSessionInThePath(t *testing.T) {
 			return answer(http.StatusFound, "Location", "http://[/"+session), nil
 		}, want: "cannot be read"},
 		"no connection": {wcd: func() (*http.Response, error) { return nil, errors.New("broken") }, want: "broken"},
+		"no slash after the session": {first: func() (*http.Response, error) {
+			return answer(http.StatusFound, "Location", "/"+session), nil
+		}, want: `Location="/x"`},
+		"no address": {first: func() (*http.Response, error) { return answer(http.StatusOK), nil }, want: `Location=""`},
 		"redirect at login": {login: func() (*http.Response, error) {
 			return answer(http.StatusFound, "Location", "/"+session+"/x"), nil
 		}, want: "[hidden]/x"},
@@ -110,6 +114,8 @@ func TestErrorsHideTheSessionInThePath(t *testing.T) {
 				func(r *http.Request) (*http.Response, error) {
 					resp, err := answer(http.StatusFound, "Location", "/"+session+"/"), error(nil)
 					switch {
+					case !strings.Contains(r.URL.Path, session) && test.first != nil:
+						resp, err = test.first()
 					case strings.HasSuffix(r.URL.Path, "/wcd"):
 						resp, err = test.wcd()
 					case strings.HasSuffix(r.URL.Path, "/System.xml") && test.login != nil:

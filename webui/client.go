@@ -758,13 +758,16 @@ func cheetahCSRFToken(html string) (string, bool) {
 // login redirect's Location header, e.g. "/cs5f72b8e1/..." -> "cs5f72b8e1".
 var xmlAPISessionPathRE = regexp.MustCompile(`/([A-Za-z0-9]+)/`)
 
+var wordRE = regexp.MustCompile(`[\pL\pN]+`)
+
 // xmlAPISessionPath mirrors Python _xml_api_session_path (source lines
 // 109-119).
 func xmlAPISessionPath(spec *HTTPModelSpec, resp *http.Response) (string, error) {
 	location := resp.Header.Get("Location")
 	m := xmlAPISessionPathRE.FindStringSubmatch(location)
 	if m == nil {
-		return "", errHTTPAuth("%s login: GET %s gave no session-path redirect (Location=%q)", spec.ModelKey, spec.LoginPath, location)
+		// The session can be in it all the same, in another place.
+		return "", errHTTPAuth("%s login: GET %s gave no session-path redirect (Location=%q, with x for each word)", spec.ModelKey, spec.LoginPath, wordRE.ReplaceAllString(location, "x"))
 	}
 	return m[1], nil
 }
