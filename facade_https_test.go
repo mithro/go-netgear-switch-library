@@ -1,7 +1,10 @@
 package netgearswitch_test
 
 import (
+	"crypto/sha256"
 	"crypto/tls"
+	"encoding/hex"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"path/filepath"
@@ -62,6 +65,21 @@ func TestWebOverHTTPSOnRequest(t *testing.T) {
 		before := vsw.Received()
 		_, err := askedForHTTPS(t, key, vsw, netgearswitch.WithHTTPSCertificate(otherCertificate)).GetPorts(t.Context(), overHTTP())
 		wantMismatch(t, key, err, before, vsw.Received())
+	}
+}
+
+// A write goes over HTTPS too if nothing else has opened the web UI before it.
+func TestFirstWriteGoesOverHTTPS(t *testing.T) {
+	overWeb := netgearswitch.Write{Backend: model.Ptr(model.BackendHTTP), Force: true}
+	for _, key := range onRequest {
+		vsw := startVirtualSwitch(t, key) // with plain HTTP on
+		sw := askedForHTTPS(t, key, vsw, netgearswitch.WithHTTPSCertificate(otherCertificate))
+		before := vsw.Received()
+		wantMismatch(t, key, sw.SetPortEnabled(t.Context(), 3, false, overWeb), before, vsw.Received())
+		turn(vsw, "http", false)
+		if err := askedForHTTPS(t, key, vsw).SetPortEnabled(t.Context(), 3, false, overWeb); err != nil || vsw.State.Ports[3].Admin {
+			t.Errorf("%s: %v, port on: %v", key, err, vsw.State.Ports[3].Admin)
+		}
 	}
 }
 
@@ -180,15 +198,19 @@ func TestSetServiceKeepsTheWebUIInUse(t *testing.T) {
 			t.Errorf("%s: HTTPS off by force: %+v, %v", key, result, err)
 		}
 
-		// Over plain HTTP it is the other one, and only if the web UI is used at all.
+		// Over plain HTTP it is the other one, and only if that was asked for.
 		vsw = startVirtualSwitch(t, key)
 		plain := pinnedSwitch(t, key, vsw.Host, vsw.SSHPort, vsw.HTTPSPort, netgearswitch.WithHTTPS(false))
 		if _, err := plain.SetService(t.Context(), netgearswitch.ServiceHTTP, false, netgearswitch.Write{Backend: ssh}); !errors.Is(err, netgearswitch.ErrLockOut) {
 			t.Errorf("%s: HTTP off while it is used: %v", key, err)
 		}
-		idle := pinnedSwitch(t, key, vsw.Host, vsw.SSHPort, vsw.HTTPSPort)
-		if _, err := idle.SetService(t.Context(), netgearswitch.ServiceHTTP, false, netgearswitch.Write{Backend: ssh}); err != nil {
-			t.Errorf("%s: HTTP off while the web UI is not used: %v", key, err)
+		unasked := pinnedSwitch(t, key, vsw.Host, vsw.SSHPort, vsw.HTTPSPort, netgearswitch.WithBackend(model.BackendHTTP))
+		if _, err := unasked.GetPorts(t.Context()); err == nil { // the fake's web UI is on another port than 80
+			t.Errorf("%s: the web UI answered", key)
+		}
+		result, err = unasked.SetService(t.Context(), netgearswitch.ServiceHTTP, false, netgearswitch.Write{Backend: ssh})
+		if err != nil || strings.Contains(strings.Join(result.Warnings, "\n"), "the web UI is used") {
+			t.Errorf("%s: HTTP off without the option: %+v, %v", key, result, err)
 		}
 	}
 }
@@ -204,8 +226,14 @@ func TestS3300OverHTTPS(t *testing.T) {
 	certPEM, keyPEM := newKeyPair(t)
 	if err := sw.UploadCertificate(t.Context(), certPEM, keyPEM, false); !errors.Is(err, netgearswitch.ErrProtectedPort) || strings.Contains(err.Error(), "unencrypted") {
 		t.Errorf("without force: %v", err)
+	} else if !strings.Contains(err.Error(), "no certificate is pinned, so whatever answers") {
+		t.Errorf("without a pin: %v", err)
 	}
 	pinned := askedForHTTPS(t, "gsm7228ps", vsw, netgearswitch.WithHTTPSCertificate(certificateOf(t, sw)))
+	alsoNew := askedForHTTPS(t, "gsm7228ps", vsw, netgearswitch.WithHTTPSCertificate(certificateOf(t, sw), fingerprintOf(t, certPEM)))
+	if err := alsoNew.UploadCertificate(t.Context(), certPEM, keyPEM, false); !errors.Is(err, netgearswitch.ErrProtectedPort) || strings.Contains(err.Error(), "whatever answers") {
+		t.Errorf("without force, with a pin: %v", err)
+	}
 	before := vsw.Received()
 	if err := pinned.UploadCertificate(t.Context(), certPEM, keyPEM, true); !errors.Is(err, netgearswitch.ErrConfig) || vsw.Received() != before {
 		t.Errorf("a certificate that is not pinned: %v", err)
@@ -265,4 +293,14 @@ func TestRecordOverHTTPS(t *testing.T) {
 			t.Errorf("%s: %v, %+v\n%s", key, err, vsw.Received(), summary)
 		}
 	}
+}
+
+func fingerprintOf(t *testing.T, certPEM string) string {
+	t.Helper()
+	block, _ := pem.Decode([]byte(certPEM))
+	if block == nil {
+		t.Fatal("no certificate")
+	}
+	sum := sha256.Sum256(block.Bytes)
+	return hex.EncodeToString(sum[:])
 }
