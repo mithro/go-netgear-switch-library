@@ -55,7 +55,9 @@
 //     switch.
 //
 // The package documentation of capabilities has a table of what each model
-// supports over each protocol.
+// supports over each protocol. The file docs/models.md in the repository has a section
+// for each model, with what was measured and what to look out for:
+// https://github.com/mithro/go-netgear-switch-library/blob/main/docs/models.md
 //
 // # Backends
 //

@@ -74,6 +74,9 @@ and in another terminal:
 
 <!-- end models -->
 
+[docs/models.md](docs/models.md) has a section for each: what works over which protocol, what
+was measured, and what to look out for.
+
 **On the S3300, even a read over the web UI saves the configuration.** Every login to
 its web UI makes the switch save what is running, so unsaved changes become permanent and
 a restart no longer undoes them. SNMP, the default there, does not do that when reading,
@@ -127,9 +130,8 @@ What has not:
 
 ## Development
 
-`make fmt-check vet lint test` runs the checks, and `make crosslang` the tests
-against the Python library, after `make python-reference`. Run
-`go generate ./capabilities` after changing what a model supports.
+[docs/development.md](docs/development.md) has the rules, the checks, how to record a switch
+and how to add a model.
 
 ## License
 
