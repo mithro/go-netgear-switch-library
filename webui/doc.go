@@ -202,7 +202,8 @@
 // setting again before repeating the write.
 //
 // A VLAN ID outside 1 to 4094 gives an error wrapping [model.ErrHTTP], and
-// nothing is sent. So does creating VLAN 4094 on a gsm7252ps.
+// nothing is sent. So does creating VLAN 4094 on a gsm7252ps or
+// gsm7228ps.
 //
 // Pages are checked before they are used for a write. A port that is not on the
 // page gives an error wrapping [model.ErrConfig], and a page for another VLAN, or
@@ -211,9 +212,9 @@
 //
 // [Writer.SetPVID] is not supported on the four managed models, because the
 // request their pages send has not been captured. For the same reason
-// [Writer.CreateVlan] and [Writer.DeleteVlan] are supported on only one of the
-// four, the gsm7252ps. On the gs110emx they were never run on a real switch, and
-// this package does not hold them back; see [VLANWriteUnverified].
+// [Writer.CreateVlan] and [Writer.DeleteVlan] are not supported on the two M4300s. On
+// the gsm7228ps and gs110emx they were never run on a real switch, and this package
+// does not hold them back; see [VLANWriteUnverified].
 //
 // # Errors
 //

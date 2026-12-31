@@ -207,11 +207,18 @@ func httpHostOf(vsw *virtual.VirtualSwitch) string {
 	return vsw.Host + ":" + strconv.Itoa(vsw.HTTPPort)
 }
 
-// On the GS110EMX the web write was never tried on a real switch, so it is refused
-// before any request. Once that is done, VlanRowsVerified is all that it needs.
-func TestWebVLANOnGS110EMX(t *testing.T) {
+// On the GS110EMX and S3300 the web write was never tried on a real switch, so it is
+// refused before any request, also before the login, which on the S3300 would save the
+// configuration. Once that is done, VlanRowsVerified is all that it needs.
+func TestWebVLANNeverTried(t *testing.T) {
+	for key, instead := range map[string]string{"gs110emx": "Use NSDP", "gsm7228ps": "Use SNMP or the CLI"} {
+		t.Run(key, func(t *testing.T) { testWebVLANNeverTried(t, key, instead) })
+	}
+}
+
+func testWebVLANNeverTried(t *testing.T, key, instead string) {
 	ctx := context.Background()
-	m, err := model.GetModel("gs110emx")
+	m, err := model.GetModel(key)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -224,8 +231,8 @@ func TestWebVLANOnGS110EMX(t *testing.T) {
 	http := model.Ptr(model.BackendHTTP)
 	for _, force := range []bool{false, true} {
 		o := netgearswitch.Write{Backend: http, Force: force}
-		for op, err := range map[string]error{"create_vlan": sw.CreateVlan(ctx, 4007, "", o), "delete_vlan": sw.DeleteVlan(ctx, 121, o)} {
-			if !errors.Is(err, model.ErrUnsupportedCapability) || !strings.Contains(err.Error(), op+" was never run on a real switch") {
+		for op, err := range map[string]error{"create_vlan": sw.CreateVlan(ctx, 4007, "x", o), "delete_vlan": sw.DeleteVlan(ctx, 121, o)} {
+			if !errors.Is(err, model.ErrUnsupportedCapability) || !strings.Contains(err.Error(), op+" was never run on a real switch") || !strings.Contains(err.Error(), instead) {
 				t.Errorf("%s: %v", op, err)
 			}
 		}
@@ -238,7 +245,7 @@ func TestWebVLANOnGS110EMX(t *testing.T) {
 	spec.VlanRowsVerified = true
 	t.Cleanup(func() { spec.VlanRowsVerified = false })
 	o := netgearswitch.Write{Backend: http}
-	if err := sw.CreateVlan(ctx, 4007, "", o); err != nil || vsw.State.Vlans[4007] == nil {
+	if err := sw.CreateVlan(ctx, 4007, "x", o); err != nil || vsw.State.Vlans[4007] == nil {
 		t.Errorf("create: %v", err)
 	}
 	if err := sw.DeleteVlan(ctx, 4007, o); err != nil || vsw.State.Vlans[4007] != nil {

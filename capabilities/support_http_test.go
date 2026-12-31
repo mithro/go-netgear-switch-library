@@ -113,7 +113,7 @@ func TestHTTPSupportVLANWrites(t *testing.T) {
 		"gs105pe":   SupportSupported,
 		"gs728tpp":  SupportSupported,
 		"gs110emx":  SupportUnverified,
-		"gsm7228ps": SupportUnsupported,
+		"gsm7228ps": SupportUnverified,
 		"m4300-24x": SupportUnsupported,
 		"m4300-16x": SupportUnsupported,
 	} {

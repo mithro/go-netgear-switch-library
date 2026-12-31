@@ -36,7 +36,9 @@ func TestHostKeyCommands(t *testing.T) {
 		t.Errorf("SSH on: exit %d, %q", code, errOut)
 	}
 	set(virtual.ServiceSim{Present: "RSA"})
-	if code, out, errOut := run("", "delete-ssh-host-key", "rsa", "--dry-run"); code != 0 || !strings.HasPrefix(out, "DRY-RUN: would delete the SSH host key of type rsa on ") || keys() != "RSA" {
+	// The session of run counts as SSH, which cannot do this.
+	telnet := []string{"--host", vsw.Host, "--model", "m4300-24x", "--backend", "telnet"}
+	if code, out, errOut := runCLI(append(telnet, "delete-ssh-host-key", "rsa", "--dry-run"), "", atSwitch(vsw)); code != 0 || !strings.HasPrefix(out, "DRY-RUN: would delete the SSH host key of type rsa on ") || keys() != "RSA" {
 		t.Errorf("dry run: exit %d, %q, %q", code, out, errOut)
 	}
 	code, _, errOut := run("n\n", "delete-ssh-host-key", "rsa", "--force")

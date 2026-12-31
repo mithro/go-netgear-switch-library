@@ -318,7 +318,7 @@ func communityWords(text string) string {
 // runCommunityWrite asks, makes the change and prints its result.
 func (cc *cmdContext) runCommunityWrite(wf *writeFlags, nameFile, description, warning string,
 	change func(context.Context, *netgearswitch.Switch, model.SNMPCommunityName) (model.SNMPCommunityResult, error)) error {
-	sw, err := cc.getSwitch()
+	sw, err := cc.getSwitchToWrite(wf)
 	if err != nil {
 		return cc.libraryError(err)
 	}

@@ -1408,10 +1408,70 @@ func xuiButtons(htmlStr string) map[string]string {
 	return out
 }
 
+// xuiRowNameRE is the name of anything in a row: <unit>.<row0>.<count>.<cell>. The
+// checkbox has one too, as in "1.0.14.gecb302".
+var xuiRowNameRE = regexp.MustCompile(`^(\d+\.\d+\.(\d+)\.)`)
+
+// checkXUIRows compares rows with the names of the fields in block, the whole form.
+// Each name has the number of rows on the page in it, and each row a prefix of its own.
+// Both held on every page captured from the gsm7252ps, gsm7228ps and both M4300s, 32 with
+// 1 to 243 rows. They show a row that xuiRowRE did not find, or that was cut off.
+//
+// A page without any such name passes: an empty table looks like that. The number is that
+// of the rows shown, so a table that the switch itself splits over pages goes unnoticed.
+func checkXUIRows(page, block string, rows []XuiRow) error {
+	seen := map[string]bool{}
+	for _, row := range rows {
+		if seen[row.Prefix] {
+			return errUnexpectedPage("%s: two rows have the prefix %q", page, row.Prefix)
+		}
+		seen[row.Prefix] = true
+		for name := range row.Fields {
+			if m := xuiRowNameRE.FindStringSubmatch(name); m != nil && m[1] != row.Prefix {
+				return errUnexpectedPage("%s: the row %q also has the field %q of another", page, row.Prefix, name)
+			}
+		}
+	}
+	for _, re := range []*regexp.Regexp{inputRE, selectRE} {
+		for _, tag := range re.FindAllStringSubmatch(block, -1) {
+			name := tagAttrs(tag[1])["name"]
+			m := xuiRowNameRE.FindStringSubmatch(name)
+			if m == nil {
+				continue
+			}
+			if m[2] != strconv.Itoa(len(rows)) {
+				return errUnexpectedPage("%s: %d table rows could be read, but the name of the field %q says that there are %s", page, len(rows), name, m[2])
+			}
+			if !seen[m[1]] {
+				return errUnexpectedPage("%s: the field %q belongs to a table row that could not be read", page, name)
+			}
+		}
+	}
+	return nil
+}
+
+var inputOrSelectRE = regexp.MustCompile(`(?is)<(?:input|select)\b([^>]*)>`)
+
+// xuiRowPrefix returns the prefix of the first name on the page that is a field of the
+// row, or "" if the row has none.
+func xuiRowPrefix(block string, fields map[string]string) string {
+	for _, tag := range inputOrSelectRE.FindAllStringSubmatch(block, -1) {
+		name := tagAttrs(tag[1])["name"]
+		if _, ok := fields[name]; !ok {
+			continue // a checkbox, or disabled
+		}
+		if m := xuiRowFieldRE.FindStringSubmatch(name); m != nil {
+			return m[1]
+		}
+	}
+	return ""
+}
+
 // ParseXUIListPage parses a table page of a managed switch into a form that can
 // be posted back with [XuiRowApplyForm]. page is a name for use in error
 // messages and may be empty. A table without rows is not an error: the
-// m4300-24x has a PoE page with none.
+// m4300-24x has a PoE page with none. A page with another number of rows than its
+// field names say is one, wrapping [model.ErrHTTPUnexpectedPage].
 func ParseXUIListPage(htmlStr, page string) (XuiListPage, error) {
 	if page == "" {
 		page = "XUI list page"
@@ -1423,13 +1483,7 @@ func ParseXUIListPage(htmlStr, page string) (XuiListPage, error) {
 	rows := make([]XuiRow, 0)
 	for _, m := range xuiRowRE.FindAllStringSubmatch(block, -1) {
 		rowFields, checkboxes := xuiInputsWithCheckboxes(m[1])
-		prefix := ""
-		for name := range rowFields {
-			if pm := xuiRowFieldRE.FindStringSubmatch(name); pm != nil {
-				prefix = pm[1]
-				break
-			}
-		}
+		prefix := xuiRowPrefix(m[1], rowFields)
 		if prefix == "" {
 			continue // a spacer/label row, not a data row
 		}
@@ -1447,13 +1501,23 @@ func ParseXUIListPage(htmlStr, page string) (XuiListPage, error) {
 		}
 		rows = append(rows, XuiRow{Prefix: prefix, Checkbox: checkbox, Fields: fields})
 	}
+	if err := checkXUIRows(page, block, rows); err != nil {
+		return XuiListPage{}, err
+	}
 	formFields, _ := xuiInputsWithCheckboxes(xuiRowRE.ReplaceAllString(block, ""))
 	nav := make(map[string]string)
+	var navDisabled []string
 	for _, m := range xuiNavRowRE.FindAllStringSubmatch(block, -1) {
 		rowFields, _ := xuiInputsWithCheckboxes(m[1])
 		for n, v := range rowFields {
 			if xuiPageFieldRE.MatchString(n) {
 				nav[n] = unescapeHTML(v)
+			}
+		}
+		for _, input := range inputRE.FindAllStringSubmatch(m[1], -1) {
+			attrs := tagAttrs(input[1])
+			if _, disabled := attrs["disabled"]; disabled && xuiPageFieldRE.MatchString(attrs["name"]) {
+				navDisabled = append(navDisabled, attrs["name"])
 			}
 		}
 	}
@@ -1474,13 +1538,14 @@ func ParseXUIListPage(htmlStr, page string) (XuiListPage, error) {
 		}
 	}
 	return XuiListPage{
-		Action:   action,
-		Hidden:   hidden,
-		Buttons:  xuiButtons(block),
-		Rows:     rows,
-		Tokens:   tokens,
-		Nav:      nav,
-		Template: template,
+		Action:      action,
+		Hidden:      hidden,
+		Buttons:     xuiButtons(block),
+		Rows:        rows,
+		Tokens:      tokens,
+		Nav:         nav,
+		NavDisabled: navDisabled,
+		Template:    template,
 	}, nil
 }
 

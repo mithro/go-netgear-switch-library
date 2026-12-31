@@ -86,7 +86,7 @@ func newHostKeyCmd(cc *cmdContext, generate bool) *cobra.Command {
 		if err := t.Check(); err != nil {
 			return cc.usageError("%s", err)
 		}
-		sw, err := cc.getSwitch()
+		sw, err := cc.getSwitchToWrite(wf)
 		if err != nil {
 			return cc.libraryError(err)
 		}

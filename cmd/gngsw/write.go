@@ -21,6 +21,7 @@ import (
 	"syscall"
 
 	netgearswitch "github.com/mithro/go-netgear-switch-library"
+	"github.com/mithro/go-netgear-switch-library/capabilities"
 	"github.com/mithro/go-netgear-switch-library/cmd/internal/fmtx"
 	"github.com/mithro/go-netgear-switch-library/cmd/internal/safety"
 	"github.com/mithro/go-netgear-switch-library/fastpath"
@@ -44,10 +45,47 @@ type writeFlags struct {
 // captured by the command's RunE closure.
 func addWriteFlags(cmd *cobra.Command) *writeFlags {
 	wf := &writeFlags{}
-	cmd.Flags().BoolVar(&wf.dryRun, "dry-run", false, "print the operation that would be sent, then send nothing")
+	cmd.Flags().BoolVar(&wf.dryRun, "dry-run", false, "print the operation that would be sent, or why it would be refused, and send nothing")
 	cmd.Flags().BoolVarP(&wf.yes, "yes", "y", false, "skip the confirmation prompt")
 	cmd.Flags().BoolVar(&wf.force, "force", false, "override protected_ports and other force-gates")
 	return wf
+}
+
+// getSwitchToWrite is getSwitch for a write. A dry run of an operation that the backend
+// refuses on this model ends here, as the real run would.
+func (cc *cmdContext) getSwitchToWrite(wf *writeFlags) (*netgearswitch.Switch, error) {
+	sw, err := cc.getSwitch()
+	if err != nil {
+		return nil, err
+	}
+	if err := cc.refusedDryRun(sw, wf); err != nil {
+		cc.closeSwitch(sw)
+		return nil, err
+	}
+	return sw, nil
+}
+
+// refusedDryRun returns why the real run would be refused, if wf asks for a dry run and
+// package capabilities says that it would be. What depends on the state of the switch,
+// such as a VLAN that exists, is not looked at: a dry run sends nothing.
+func (cc *cmdContext) refusedDryRun(sw *netgearswitch.Switch, wf *writeFlags) error {
+	if !wf.dryRun {
+		return nil
+	}
+	op, backend := cc.operation, cc.uses
+	if op == "" {
+		op = operations[cc.command]
+	}
+	if backend == "" {
+		var err error
+		if backend, err = sw.ResolveBackend(); err != nil {
+			return err
+		}
+	}
+	if err := capabilities.RequireSupported(sw.Model(), backend, op); err != nil {
+		return fmt.Errorf("DRY-RUN: this would be refused: %w", err)
+	}
+	return nil
 }
 
 // runWrite is the shared body every disruptive write subcommand's RunE
@@ -63,7 +101,7 @@ func addWriteFlags(cmd *cobra.Command) *writeFlags {
 // main.py's do_write NEVER printing the exception itself -- that happens
 // only in main()'s own except block).
 func (cc *cmdContext) runWrite(wf *writeFlags, description, warning string, action func(ctx context.Context, sw *netgearswitch.Switch) error) error {
-	sw, err := cc.getSwitch()
+	sw, err := cc.getSwitchToWrite(wf)
 	if err != nil {
 		return cc.libraryError(err)
 	}
@@ -232,6 +270,10 @@ func newPoeCmd(cc *cmdContext) *cobra.Command {
 		}
 		action := args[1]
 		description := fmt.Sprintf("set PoE port %d -> %s", port, action)
+		cc.operation = map[string]string{"cycle": "cycle_poe", "clear-fault": "clear_poe_fault"}[action]
+		if cc.operation == "" {
+			cc.operation = "set_poe"
+		}
 		switch action {
 		case "on":
 			return cc.runWrite(wf, description, "", func(ctx context.Context, sw *netgearswitch.Switch) error {
@@ -551,7 +593,7 @@ SNMP cannot be turned on or off: no command for it is known.`,
 		if state != "on" && state != "off" {
 			return cc.usageError("invalid state %q: must be 'on' or 'off'", state)
 		}
-		sw, err := cc.getSwitch()
+		sw, err := cc.getSwitchToWrite(wf)
 		if err != nil {
 			return cc.libraryError(err)
 		}
@@ -659,7 +701,7 @@ already reported a failure; the message says whether a save was requested.`,
 	}
 	wf := addWriteFlags(cmd)
 	cmd.RunE = func(*cobra.Command, []string) error {
-		sw, err := cc.getSwitch()
+		sw, err := cc.getSwitchToWrite(wf)
 		if err != nil {
 			return cc.libraryError(err)
 		}
@@ -777,7 +819,7 @@ save its running configuration, so unsaved changes become permanent.`,
 		// not be masked by a file-not-found error that happened to run
 		// first only because of this file's own evaluation order.
 		cc.uses = netgearswitch.BackendHTTP
-		sw, err := cc.getSwitch()
+		sw, err := cc.getSwitchToWrite(wf)
 		if err != nil {
 			return cc.libraryError(err)
 		}
@@ -845,6 +887,9 @@ at the answer, or save with "write memory" on the switch's own command line.`,
 			return cc.libraryError(err)
 		}
 		defer cc.closeSwitch(sw)
+		if err := cc.refusedDryRun(sw, wf); err != nil {
+			return cc.libraryError(err)
+		}
 
 		scpPassword, err := cc.readSecret("--scp-password-file", scpPasswordFile)
 		if err != nil {
@@ -900,7 +945,7 @@ func (cc *cmdContext) runPortVlanWrite(wf *writeFlags, description string, actio
 // alone does not tell whether it applies. It is also printed if nothing is asked: in a
 // dry run, and with --yes.
 func (cc *cmdContext) runWarnedWrite(wf *writeFlags, description string, warn func(*netgearswitch.Switch) string, action func(ctx context.Context, sw *netgearswitch.Switch) error) error {
-	sw, err := cc.getSwitch()
+	sw, err := cc.getSwitchToWrite(wf)
 	if err != nil {
 		return cc.libraryError(err)
 	}

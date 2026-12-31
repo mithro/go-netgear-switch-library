@@ -157,8 +157,8 @@ func TestXEVlanPageAnswersTheLiveRunAsTheSwitchDid(t *testing.T) {
 	if len(rows) != 103 || !reflect.DeepEqual(rows[101:], captured) {
 		t.Errorf("%d rows after the create, the last being %q; want %q", len(rows), rows[max(0, len(rows)-2):], captured)
 	}
-	got, want := mustXUIPage(t, answer), mustXUIPage(t, live.Create.Reply)
-	got.Rows = got.Rows[101:]
+	whole := strings.Replace(live.Create.Reply, captured[0], strings.Join(rows[:101], "")+captured[0], 1)
+	got, want := mustXUIPage(t, answer), mustXUIPage(t, whole)
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("the answer parses as %+v, want %+v", got, want)
 	}

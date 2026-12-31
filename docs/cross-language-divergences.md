@@ -165,6 +165,21 @@ The crosslang test therefore uses the writers. Points 2 and 3 above hold here to
 5. **The refusal of the facade** names NSDP as the way to do it, and says that the
    page can erase every VLAN.
 
+## Creating and deleting VLANs on the S3300's web page (December 2026)
+
+Ported from Python's branch `s3300-http-vlan` (0222c93), which is not in its main branch. So
+the pinned Python calls both unsupported where Go says that they were never tried
+(`pendingVerdicts` in `capabilities/matrix_parity_test.go`), and has no page in its fake to
+compare with. The requests are those of the branch, and neither library's facade sends them.
+See VLAN-3 in `hardware-findings.md`. The points for the GSM7252PS above hold here too.
+
+1. **"Disable" for the reset and for "Make Static" is written by Go itself**, after it has
+   checked that the page shows it. Python sends back what the page shows, after the same check.
+2. **An empty name** is refused before the page is read, with an error wrapping `ErrHTTP`;
+   Python raises a plain `ValueError` afterwards.
+3. **The refusal of the facade** names SNMP and the command line as the way to do it, and says
+   that the page can erase every VLAN.
+
 ## Deleting a VLAN, every backend (December 2026)
 
 1. **Force is also needed if a protected port has the VLAN as its PVID**, member or
@@ -625,6 +640,13 @@ Go is right and Python main (`23af0e1`) wrong in each of these.
     A GS728TPP write that is refused is not counted. Putting a port's PoE back
     after a failed power cycle is not limited. Python logs in again each time,
     without a limit.
+15. **A table with fewer rows than it says is an error** (`checkXUIRows` in
+    `webui/parse_xe.go`), in the reads that a write makes, before and after it, on the
+    managed models: VLANs, PoE, port on or off, speed and flow control, syslog. Every
+    field name has the number of rows in it, and every captured page agrees with its
+    own. Python (`parse_xui_list_page`,
+    `parse.py:2481`) skips a row that it does not recognise, so a port or VLAN is
+    missing without a word, and a VLAN that exists can be created again.
 
 Known gaps, in both languages. Each needs a capture from a real switch:
 
@@ -711,6 +733,9 @@ Each is a bug Python main (`23af0e1`) still has.
 10. **`gngsw record`** (`record.go`, `internal/recording`) is in Go only: it records what
     nobody has seen of a switch, by reading only, see `recording.md`, also for what a web login may do. `capture` is as in
     Python, with a snapshot and an SNMP walk.
+11. **`--dry-run` of what the backend refuses on this model** is an error in Go with exit code
+    1 (`refusedDryRun` in `cmd/gngsw/write.go`): the support tables say so without asking the
+    switch. Python prints that it would do it.
 
 ## Speed and flow control of a port (December 2026)
 
