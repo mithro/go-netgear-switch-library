@@ -85,8 +85,8 @@ func scpCopyCmd(scpSource, remoteDir, filename, dest string) string {
 // The switch is not rebooted. After success HTTPS is on, and saved as on, even
 // if it was off before.
 //
-// If the first step fails, the error wraps [ErrNothingChanged]. If a later one
-// fails or ctx ends, HTTPS is turned on again if it was on, nothing is saved, and the
+// If the first step fails, or the command of the second could not be sent, the error wraps
+// [ErrNothingChanged]. If a later one fails or ctx ends, HTTPS is turned on again if it was on, nothing is saved, and the
 // error says which files were copied. Copied files are stored at once, so the
 // switch may use them all the same. If HTTPS could not be confirmed to be on
 // again, the error is a [*HTTPSOffError]; call [EnableHTTPS] on a new session. Once a file
@@ -122,12 +122,20 @@ func DeployCertificateSCP(
 	if err := checkLogin("SCP password", scpPassword); err != nil {
 		return err
 	}
+	var copied []string
+	var copyErr error
 	wasOn, _, err := httpsEnabled(ctx, session, m)
 	if err != nil {
 		return fmt.Errorf("%w, because whether HTTPS is on could not be read: %w", ErrNothingChanged, err)
 	}
-	copied, copyErr := copyCertificates(ctx, session, scpSource, scpPassword, remoteDir, base, chain)
-	if wasOn && !errors.Is(copyErr, ErrNothingChanged) || len(copied) > 0 { // something was sent
+	if _, err := switchService(ctx, session, model.ServiceHTTPS, false); notSent(err) {
+		return fmt.Errorf("%w, because HTTPS could not be turned off for the copy: %w", ErrNothingChanged, err)
+	} else if err != nil {
+		copyErr = err
+	} else {
+		copied, copyErr = copyCertificates(ctx, session, scpSource, scpPassword, remoteDir, base, chain)
+	}
+	if wasOn || len(copied) > 0 { // something was changed
 		copyErr = cli.Without(copyErr, ErrNotSent)
 	}
 	if copyErr != nil && !wasOn {
@@ -311,9 +319,6 @@ func httpsEnabled(ctx context.Context, session Session, m *model.SwitchModel) (o
 // copyCertificates turns HTTPS off and has the switch fetch the files. It
 // returns the destinations the switch reported as copied.
 func copyCertificates(ctx context.Context, session Session, scpSource, scpPassword, remoteDir, base string, chain bool) (copied []string, err error) {
-	if _, err := switchService(ctx, session, model.ServiceHTTPS, false); err != nil {
-		return nil, err
-	}
 	serverCmd := scpCopyCmd(scpSource, remoteDir, base+scpServerSuffix, scpServerDest)
 	if _, err := session.RunSCPCopy(ctx, serverCmd, scpPassword); err != nil {
 		return nil, err

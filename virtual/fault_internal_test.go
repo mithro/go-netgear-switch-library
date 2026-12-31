@@ -175,7 +175,7 @@ func TestCutWebAnswerWithoutABody(t *testing.T) {
 // A reboot over the web page ends all connections at once, though its own answer is lost or
 // late.
 func TestRebootWhoseWebAnswerIsHeldBack(t *testing.T) {
-	for _, fault := range []Fault{{Kind: LoseAnswer}, {Delay: time.Hour}} {
+	for _, fault := range []Fault{{Kind: LoseAnswer}, {Delay: time.Hour}, {}} {
 		vsw := startWithFault(t, "gs305ep", func(r Request) Fault {
 			if r.Write {
 				return fault
@@ -192,6 +192,16 @@ func TestRebootWhoseWebAnswerIsHeldBack(t *testing.T) {
 		vsw.State.UnlockState()
 		form := "hash=" + virtualHTTPCSRFHash
 		client := ask(t, vsw, fmt.Sprintf("POST "+webui.HTTPSpecs["gs305ep"].RebootPath+" HTTP/1.1\r\nHost: x\r\nCookie: SID="+cookie+"\r\nContent-Length: %d\r\n\r\n%s", len(form), form))
+		if fault == (Fault{}) { // not held back: the client gets it, and then its end too
+			answer, err := http.ReadResponse(bufio.NewReader(client), nil)
+			if err != nil {
+				t.Fatalf("no answer to a reboot that nothing goes wrong with: %v", err)
+			}
+			if _, err := io.Copy(io.Discard, answer.Body); err != nil || answer.StatusCode != http.StatusOK {
+				t.Errorf("%s, %v", answer.Status, err)
+			}
+			_ = answer.Body.Close()
+		}
 		for name, conn := range map[string]net.Conn{"the other": other, "the client's": client} {
 			if text, err := readsWithin(conn, 10*time.Second); errors.Is(err, os.ErrDeadlineExceeded) || text != "" {
 				t.Errorf("%+v: %s connection got %q, %v, want its end", fault, name, text, err)
