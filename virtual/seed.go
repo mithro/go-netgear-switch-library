@@ -1111,7 +1111,7 @@ func SeedM4300_16X() *State {
 	s.Services = map[string]ServiceSim{
 		"http":   {Enabled: true, Port: model.Ptr(80), CLIPort: model.Ptr(80)},
 		"https":  {Enabled: true, Port: model.Ptr(49152), CLIPort: model.Ptr(49152)},
-		"ssh":    {Enabled: true, Port: model.Ptr(22), CLIPort: model.Ptr(22), MaxSessions: model.Ptr(5)},
+		"ssh":    {Enabled: true, Port: model.Ptr(22), CLIPort: model.Ptr(22), MaxSessions: model.Ptr(5), Present: "Both"},
 		"telnet": {Enabled: true, CLIPort: model.Ptr(23)},
 	}
 

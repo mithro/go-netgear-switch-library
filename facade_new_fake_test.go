@@ -136,10 +136,14 @@ func newFakeSource(marks map[string]string) string {
 		model.BackendSNMP: "S", model.BackendNSDP: "N", model.BackendHTTP: "H", model.BackendSSH: "C", model.BackendTelnet: "T",
 	}
 	doc := newFakeIntro
+	width := 0
+	for _, op := range capabilities.ReadOperations {
+		width = max(width, len(op.Name)+2)
+	}
 	table := func(title string, models []*model.SwitchModel) {
 		doc += "\n" + title + ":\n\n"
 		row := func(name string, cell func(*model.SwitchModel) string) {
-			line := fmt.Sprintf("\t%-18s", name)
+			line := fmt.Sprintf("\t%-*s", width, name)
 			for _, m := range models {
 				line += fmt.Sprintf("%-11s", cell(m))
 			}
