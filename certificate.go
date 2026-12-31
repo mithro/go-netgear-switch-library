@@ -217,7 +217,7 @@ func (s *Switch) lookAfterCopy(ctx context.Context, err error, want *x509.Certif
 	case looked == nil:
 		return fmt.Errorf("%w. The switch presents the new certificate, so it IS IN USE. %s", err, next)
 	case errors.Is(looked, model.ErrCertificateNotInUse):
-		return fmt.Errorf("%w. The new certificate is not in use: %s. %s", err, looked.Error(), next)
+		return fmt.Errorf("%w. The new certificate is not in use: %s. Do not upload the same file again: it is on the switch. Find out first why the switch does not use it", err, looked.Error())
 	}
 	return fmt.Errorf("%w. Whether the new certificate is in use is NOT KNOWN: %s. %s", err, looked.Error(), next)
 }

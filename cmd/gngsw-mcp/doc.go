@@ -141,7 +141,8 @@
 // S3300 as far as is known; "said" has its answer. So on the others "outcome" is
 // normally "not_confirmed", which is no failure (that has "error"), and saving again shows
 // nothing more. On an S3300 it may show nothing more either, since only the saves of web
-// logins were seen in its log. "unconfirmed" says why. That the S3300 has the command is assumed. Nobody has yet restarted a switch to
+// logins were seen in its log. "unconfirmed" says why. With "also_said" the switch said something
+// that puts the save in doubt, so it may have failed. That the S3300 has the command is assumed. Nobody has yet restarted a switch to
 // check the saved configuration.
 //
 // # Stopping

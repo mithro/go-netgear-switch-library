@@ -74,13 +74,21 @@ func TestSaveConfigByWriteMemory(t *testing.T) {
 		"the log fails afterwards":    {logs(old, ErrCliTransport), savedAnswer, false, 1},
 		"dots before the answer":      {logs("", old), strings.Replace(savedAnswer, "Configuration S", ".....Configuration S", 1), true, 1},
 		"more after the answer":       {logs("", old), strings.Replace(savedAnswer, "Saved!", "Saved!\r\nFlash write failed on unit 2", 1), false, 0},
+		"dots after the answer":       {logs("", old), strings.Replace(savedAnswer, "Saved!", "Saved!\r\n.....", 1), true, 1},
+		"trouble before the answer":   {logs("", old), strings.Replace(savedAnswer, "Configuration S", "Flash write failed on unit 2\r\nConfiguration S", 1), false, 0},
+		"no space before the answer":  {logs("", old), strings.Replace(savedAnswer, "Configuration S", "Not enough space on unit 2\r\nConfiguration S", 1), false, 0},
+		"the file before the answer":  {logs("", old), strings.Replace(savedAnswer, "Configuration S", "Config file 'startup-config' created successfully\r\nConfiguration S", 1), true, 1},
 		"no answer, but the log says": {logs(old, old+second), "write memory\r\n(SW) #", true, 1},
 	} {
 		s := &saver{answer: tt.answer}
 		s.runFn = tt.run
 		got, err := save(t, "m4300-24x", s)
 		said := map[string]string{"dots before the answer": ".....Configuration Saved!", "no answer, but the log says": "",
-			"more after the answer": "Configuration Saved! Flash write failed on unit 2"}
+			"more after the answer":      "Configuration Saved! Flash write failed on unit 2",
+			"dots after the answer":      "Configuration Saved! .....",
+			"trouble before the answer":  "Flash write failed on unit 2 Configuration Saved!",
+			"no space before the answer": "Not enough space on unit 2 Configuration Saved!",
+			"the file before the answer": "Config file 'startup-config' created successfully Configuration Saved!"}
 		want, other := said[name]
 		if !other {
 			want = "Configuration Saved!"
@@ -88,8 +96,11 @@ func TestSaveConfigByWriteMemory(t *testing.T) {
 		if err != nil || got.Confirmed != tt.confirmed || (got.Unconfirmed == "") != got.Confirmed || got.Said != want || got.WriteVerified || got.ModelKey != "m4300-24x" {
 			t.Errorf("%s: %+v, %v", name, got, err)
 		}
-		if name == "more after the answer" && !strings.Contains(got.Unconfirmed, "Flash write failed on unit 2") {
+		if (name == "more after the answer" || name == "trouble before the answer") && !strings.Contains(got.Unconfirmed, "Flash write failed on unit 2") {
 			t.Errorf("%s: %q", name, got.Unconfirmed)
+		}
+		if doubt := name == "more after the answer" || name == "trouble before the answer"; (got.AlsoSaid == "Flash write failed on unit 2") != doubt || name != "no space before the answer" && (got.AlsoSaid == "") == doubt {
+			t.Errorf("%s: also said %q", name, got.AlsoSaid)
 		}
 		sent := append([]string{logBufferCmd, "write memory"}, slices.Repeat([]string{logBufferCmd}, tt.looks)...)
 		if !slices.Equal(s.calls, sent) {

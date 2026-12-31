@@ -27,6 +27,12 @@ import (
 var (
 	savedRE    = regexp.MustCompile(`(?im)^[. ]*configuration\s+saved(?:\s+successfully)?\s*[.!]?$`)
 	notSavedRE = regexp.MustCompile(`(?i)[^\r\n]*\bnot\s+saved\b[^\r\n]*`)
+
+	// troubleRE matches a line before "saved" that sounds like a failure. The words are
+	// ASSUMED. Other lines there, such as the one about the file, are expected.
+	troubleRE = regexp.MustCompile(`(?im)^.*\b(?:fail|error|unable|cannot|can't|could not|couldn't|not enough|insufficient|invalid|denied|timed out)[a-z]*\b.*$`)
+	// dotsRE matches a line of dots only, which shows progress.
+	dotsRE = regexp.MustCompile(`(?m)^[. ]+$`)
 )
 
 // saveConfirmRE matches the question of "write memory" that gets a "y", as a whole line.
@@ -60,7 +66,7 @@ type saveAnswer struct {
 	said   string // in lines, without the question; empty if it said nothing
 	failed string // the line that says that it was refused or not saved, or empty
 	saved  string // the line that says that it was saved, or empty
-	after  string // what else came after that line, which could be about a failure
+	other  string // what came after that line, or sounds like a failure before it
 	doubt  bool   // an error came before the question, which was answered all the same
 }
 
@@ -87,7 +93,8 @@ func judgeSave(text string) saveAnswer {
 	a := saveAnswer{said: lines(text)}
 	if at := savedRE.FindStringIndex(a.said); at != nil {
 		a.saved = strings.TrimLeft(a.said[at[0]:at[1]], ". \n")
-		a.after = lines(savedRE.ReplaceAllString(a.said[at[1]:], ""))
+		after := dotsRE.ReplaceAllString(savedRE.ReplaceAllString(a.said[at[1]:], ""), "")
+		a.other = lines(strings.Join(troubleRE.FindAllString(a.said[:at[0]], -1), "\n") + "\n" + after)
 	}
 	a.failed = strings.TrimSpace(cmp.Or(notSavedRE.FindString(a.said), rejectionRE.FindString(a.said)))
 	a.doubt = rejectionRE.MatchString(before)
@@ -128,13 +135,13 @@ func (a saveAnswer) problem() error {
 	}
 }
 
-// more says what else the switch said after "Configuration Saved!", if it did. This
+// more says what else the switch said besides "Configuration Saved!", if that matters. This
 // library does not know what that means, so it is no error, but the save is not confirmed.
 func (a saveAnswer) more() string {
-	if a.after == "" {
+	if a.other == "" {
 		return ""
 	}
-	return fmt.Sprintf("after %q the switch also said %q, which this library does not know", a.saved, cut(a.after, 300))
+	return fmt.Sprintf("besides %q the switch also said %q, which this library does not know", a.saved, cut(a.other, 300))
 }
 
 // shown is the answer on one line. If it is long it is cut, but the lines that counted are
@@ -184,7 +191,8 @@ const (
 // There is no error if the switch says "Configuration Saved!", which is then in Said. No
 // model's answer was recorded, so that is not taken for a proof: Confirmed is true only if
 // the switch's own log, read before and after, also has a new line that says that a
-// configuration was stored, and the switch said nothing else after "saved". Unconfirmed
+// configuration was stored, and the switch said nothing else after "saved", and nothing
+// that sounds like a failure before it; AlsoSaid has such text. Unconfirmed
 // says why not. Such a line was seen on an S3300 only, and there for the saves of a web
 // login. So on the other models a save that is not confirmed is the normal end, and saving
 // again shows nothing more; on an S3300 it may well show nothing more either. If the switch
@@ -233,7 +241,7 @@ func (w *Writer) SaveConfig(ctx context.Context, _ bool) (model.SaveConfigResult
 		return none, unknown(err)
 	}
 
-	result := model.SaveConfigResult{ModelKey: w.model.Key, Said: answer.shown(), Unconfirmed: cmp.Or(answer.more(), unusable)}
+	result := model.SaveConfigResult{ModelKey: w.model.Key, Said: answer.shown(), AlsoSaid: cut(answer.other, 300), Unconfirmed: cmp.Or(answer.more(), unusable)}
 	if result.Unconfirmed == "" {
 		result.Unconfirmed = w.newSavedLine(ctx, before)
 	}

@@ -82,6 +82,12 @@ func TestSaveConfigReportOverTheCommandLine(t *testing.T) {
 		if got, err := json.Marshal(r); err != nil || strings.ReplaceAll(string(got), `\u0027`, "'") != want {
 			t.Errorf("%s, %v", got, err)
 		}
+		doubt := r
+		doubt.AlsoSaid, doubt.Unconfirmed = "Flash write failed on unit 2", `the switch also said "Flash write failed on unit 2"`
+		if got := SaveConfigText(doubt); !strings.Contains(got, "NOT CONFIRMED: "+doubt.Unconfirmed) || !strings.Contains(got, "may have FAILED") ||
+			strings.Contains(got, "not a failure") || strings.Contains(got, "normal end") || strings.Contains(got, "nothing more") {
+			t.Errorf("in doubt: %s", got)
+		}
 		r.Confirmed, r.WriteVerified = true, true
 		if got := SaveConfigText(r); !strings.Contains(got, "\nCONFIRMED: the switch's log") || strings.Contains(got, "note:") || strings.Contains(got, "normal") {
 			t.Errorf("%s", got)

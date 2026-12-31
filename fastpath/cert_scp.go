@@ -98,7 +98,7 @@ func scpCopyCmd(scpSource, remoteDir, filename, dest string) string {
 //
 // If only saving the configuration at the end failed, or is not known to have worked, the
 // error is a [*OnlySaveFailedError]. So it is if the switch said something else after
-// "Configuration Saved!".
+// "Configuration Saved!", or something before it that sounds like a failure.
 //
 // There is no force parameter, no check of the certificate and none that it is in use.
 // Switch.UploadCertificateSCP of the root package has all three.

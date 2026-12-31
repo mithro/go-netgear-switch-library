@@ -681,15 +681,16 @@ check the saved configuration.
 
 Exit codes:
   0  the save is confirmed: the switch's save status changed around the
-     request and ended complete, or it said "Configuration Saved" and no more,
-     or nothing at all, and its log has a new line about a stored configuration
+     request and ended complete, or it said "Configuration Saved" and nothing
+     that puts it in doubt, or nothing at all, and its log has a new line about a stored configuration
      (also for --dry-run)
   1  error: the switch or backend cannot do this, the request failed, the
      status could not be read, or you answered no
   2  wrong usage
   3  with a report on stdout: not confirmed. The status read complete all along,
      or the switch said on its command line that it saved, and its log does not
-     show it or it said more after that. The save may have run, but nothing showed it.
+     show it. The save may have run, but nothing showed it. If the switch said something
+     that puts the save in doubt, the report quotes it: the save may have failed.
      With an error on stderr: the switch reported a failure, gave an unknown
      answer, did not finish in time, or was already saving
 

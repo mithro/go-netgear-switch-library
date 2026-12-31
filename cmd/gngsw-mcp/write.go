@@ -654,12 +654,13 @@ func registerSaveConfig(s *mcp.Server, env EnvFunc) {
 			"(S3300: no ssh, and that it knows the command, write memory, is assumed). No one restarted a switch to see the saved configuration (write_verified stays " +
 			"false). Returns what was observed: 'confirmed' (and 'ok') is true only when the SNMP status " +
 			"changed around the request and ended complete, or, over ssh or telnet, when the switch said that it saved " +
-			"and no more, or said nothing at all, AND its log has a new line about it. " +
+			"and nothing that puts it in doubt, or said nothing at all, AND its log has a new line about it. " +
 			"'outcome' is 'confirmed' or 'not_confirmed'; a failure has 'error' and no 'outcome'. 'not_confirmed' is NOT a " +
 			"failure: the save may have run, and nothing showed that it did; 'unconfirmed' says why. Over ssh or telnet it is the normal end on " +
 			"the M4300s and the GSM7252PS: 'said' has the switch's answer, and saving again shows " +
 			"nothing more, so do not repeat it. Nor on the S3300 over telnet: it was seen to log only the saves of web " +
-			"logins, so saving again may show nothing more. If an 'error' says NOT KNOWN, do not save again either: ask the user.",
+			"logins, so saving again may show nothing more. BUT if there is 'also_said', the switch said something that puts " +
+			"the save in doubt: it may have FAILED, so show that text to the user. If an 'error' says NOT KNOWN, do not save again either: ask the user.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in saveConfigIn) (*mcp.CallToolResult, any, error) {
 		ctx, end, err := beginWrite(ctx, name)
 		if err != nil {

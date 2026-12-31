@@ -63,7 +63,7 @@ func TestSaveDescriptions(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := map[string][]string{
-		"save_config":            {"said nothing at all, AND its log has a new line", "Nor on the S3300 over telnet"},
+		"save_config":            {"said nothing at all, AND its log has a new line", "Nor on the S3300 over telnet", "it may have FAILED, so show that text to the user"},
 		"upload_certificate_scp": {"do not upload it again", "whether the new certificate is in use"},
 	}
 	for _, tool := range tools.Tools {
@@ -99,13 +99,20 @@ func TestSaveConfigToolOverTheCommandLine(t *testing.T) {
 		vsw.State.SaveConfig.Logs = logs
 		vsw.State.UnlockState()
 		got := jsonObjectOf(t, callTool(t, session, "save_config", args))
-		if got["ok"] != logs || got["confirmed"] != logs || got["said"] != "Configuration Saved!" || got["status_before"] != nil ||
+		if got["ok"] != logs || got["confirmed"] != logs || got["said"] != "Configuration Saved!" || got["status_before"] != nil || got["also_said"] != nil ||
 			got["error"] != nil || got["outcome"] != map[bool]string{true: "confirmed", false: "not_confirmed"}[logs] || (got["unconfirmed"] == nil) != logs {
 			t.Errorf("with a line in the log %v: %v", logs, got)
 		}
 	}
+	const trouble = "Flash write failed on unit 2"
 	vsw.State.LockState()
-	vsw.State.SaveConfig.Refuse = true
+	vsw.State.SaveConfig.Answer = "Configuration Saved!\n" + trouble
+	vsw.State.UnlockState()
+	if got := jsonObjectOf(t, callTool(t, session, "save_config", args)); got["also_said"] != trouble || got["ok"] != false || got["outcome"] != "not_confirmed" {
+		t.Errorf("trouble after \"saved\": %v", got)
+	}
+	vsw.State.LockState()
+	vsw.State.SaveConfig.Answer, vsw.State.SaveConfig.Refuse = "", true
 	vsw.State.UnlockState()
 	if got := jsonObjectOf(t, callTool(t, session, "save_config", args)); got["outcome"] != nil || !strings.Contains(fmt.Sprint(got["error"]), "NOT saved") {
 		t.Errorf("a failure: %v", got)
