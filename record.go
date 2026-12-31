@@ -65,8 +65,8 @@ type RecordingPlan struct {
 	// Identities is what is read first, without a login: the HTTPS certificate and the
 	// SSH host key, and which of them are compared with a pinned one.
 	Identities []string
-	// Warnings are sentences about what is not protected, and what stays behind on the
-	// switch.
+	// Warnings are sentences about what is not protected, what stays behind on the
+	// switch, and what a web login may do to its saved configuration.
 	Warnings []string
 	// LeftOut has a line for each interface that is not used, with the reason.
 	LeftOut []string
@@ -132,6 +132,16 @@ var webUnencrypted = map[bool]string{
 	true:  "it sends a hash of the password unencrypted, from which a weak one can be guessed",
 }
 
+// webLoginSaves says what a web login does to the saved configuration. That the S3300-52X
+// saves was measured by the Python library's author on 2026-12-30, with firmware 6.6.4.26.
+// To be joined with the field for it in webui's HTTPModelSpec, once there is one.
+func (s *Switch) webLoginSaves() string {
+	if s.model.Key == "gsm7228ps" {
+		return "every web login makes this switch SAVE its running configuration (measured with firmware 6.6.4.26), so changes that nobody has saved become permanent"
+	}
+	return "it is not known whether a web login makes this switch save its running configuration, as the S3300 does; then changes that nobody has saved would become permanent"
+}
+
 func (s *Switch) webIsEncrypted() bool {
 	spec, err := webui.HTTPSpec(s.model)
 	return err == nil && spec.Secure
@@ -148,6 +158,7 @@ func (s *Switch) recordingWarnings(backend model.Backend) []string {
 	case model.BackendTelnet:
 		warnings = append(warnings, "telnet sends the password unencrypted")
 	case model.BackendHTTP:
+		warnings = append(warnings, s.webLoginSaves())
 		if !s.webIsEncrypted() {
 			warnings = append(warnings, "the web UI is used without HTTPS: "+webUnencrypted[s.model.HasBackend(model.BackendNSDP)])
 		}
@@ -229,6 +240,11 @@ func (s *Switch) recordingLines(backend model.Backend, plan recording.Plan) ([]s
 // files in directory, which it creates. It sends only what [Switch.PlanRecording]
 // lists: "show" commands, GETs of web pages, SNMP GET and GETNEXT, one NSDP read. A
 // guard at each connection refuses anything else.
+//
+// None of that sets anything, but a web login has a side effect on the S3300 (gsm7228ps):
+// the switch saves its running configuration, so unsaved changes become permanent.
+// Whether other models do so is not known. The web UI is used by default on the M4300-16X
+// only.
 //
 // It first reads the HTTPS certificate and the SSH host key. If one is pinned and another
 // comes, nothing else is sent, so no password or community either.
@@ -462,6 +478,7 @@ func (r *recordRun) pages(ctx context.Context, plan recording.Plan) error {
 	if err != nil {
 		return err
 	}
+	r.note("http: " + r.sw.webLoginSaves())
 	guard := recording.NewWeb(spec, plan.Pages, r.secrets)
 	options := []webui.ClientOption{webui.WithTransportAround(guard.Around)}
 	if r.sw.httpsCertificateList != nil {

@@ -175,6 +175,13 @@ func TestRecordEveryModel(t *testing.T) {
 				if files["SUMMARY.txt"] != summary || strings.Contains(summary, "NOT COMPLETE") {
 					t.Errorf("summary:\n%s", summary)
 				}
+				_, web := files["web.jsonl"]
+				if said := strings.Contains(summary, "- http: every web login makes this switch SAVE"); said != (web && m.Key == "gsm7228ps") {
+					t.Errorf("the summary says that the login saved: %v", said)
+				}
+				if said := strings.Contains(summary, "- http: it is not known whether a web login"); said != (web && m.Key != "gsm7228ps") {
+					t.Errorf("the summary says that nobody knows whether the login saved: %v", said)
+				}
 				got := vsw.Received()
 				if got.Passwords > 1 || got.UserNames > 1+1 { // reading the host key names a user, without a password
 					t.Errorf("more than one login: %+v", got)
@@ -385,6 +392,10 @@ func TestRecordAndPlainHTTP(t *testing.T) {
 			used := slices.ContainsFunc(plan.Interfaces, func(use netgearswitch.RecordingInterface) bool { return use.Backend == netgearswitch.BackendHTTP })
 			leftOut, warnings := strings.Join(plan.LeftOut, "\n"), strings.Join(plan.Warnings, "\n")
 			encrypted := m.Key == "m4300-16x"
+			if strings.Contains(warnings, "makes this switch SAVE its running configuration") != (used && m.Key == "gsm7228ps") ||
+				strings.Contains(warnings, "not known whether a web login makes this switch save") != (used && m.Key != "gsm7228ps") {
+				t.Errorf("%s, asked %v: warnings\n%s", m.Key, asked, warnings)
+			}
 			if used != (asked || encrypted) || strings.Contains(leftOut, "http: it sends") == used {
 				t.Errorf("%s, asked %v: used %v, left out %s", m.Key, asked, used, leftOut)
 			}

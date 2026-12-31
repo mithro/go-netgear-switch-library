@@ -107,6 +107,11 @@ func TestRecordPlanSaysWhatPinsDo(t *testing.T) {
 			[]string{"warning: an SSH host key is pinned for this switch, but the PASSWORD goes over the web UI, where no certificate is pinned"},
 			[]string{"is not checked"},
 		},
+		"a login that saves": {
+			[]string{"--model", "gsm7228ps", "--backend", "http"},
+			[]string{"warning: every web login makes this switch SAVE its running configuration"},
+			[]string{"nothing is changed", "changes nothing"},
+		},
 		"key and plain HTTP": {
 			[]string{"--model", "gsm7252ps", "--ssh-host-key-sha256", key, "--backend", "http"},
 			[]string{"but the PASSWORD goes over the web UI, which is not encrypted", "first read the SSH host key, without a login, and send"},

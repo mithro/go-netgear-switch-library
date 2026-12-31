@@ -18,9 +18,11 @@ func newRecordCmd(cc *cmdContext) *cobra.Command {
 	var options netgearswitch.RecordOptions
 	var dryRun, yes bool
 	cmd := &cobra.Command{
-		Use: "record DIRECTORY", Short: "record what nobody has seen of a switch yet, reading only", Args: cobra.ExactArgs(1),
+		Use: "record DIRECTORY", Short: "record what nobody has seen of a switch yet; sets nothing", Args: cobra.ExactArgs(1),
 		Long: `Records what a switch sends to "show" commands, for some web pages and SNMP tables,
-in new files in DIRECTORY, which must not exist yet. It changes nothing on the switch.
+in new files in DIRECTORY, which must not exist yet. It sends nothing that
+sets anything. But a web login makes an S3300 (gsm7228ps) save its running configuration,
+so unsaved changes become permanent. Whether other models do so is not known.
 
 --dry-run prints everything that would be sent. A backend that would send the
 password unencrypted is only used if it is named: --backend telnet, or --backend http on
@@ -104,7 +106,7 @@ func runRecord(cc *cmdContext, sw *netgearswitch.Switch, directory string, optio
 // writeRecordingPlan prints what a recording does, with every line that it sends if all.
 func writeRecordingPlan(w io.Writer, plan netgearswitch.RecordingPlan, all bool) error {
 	var text strings.Builder
-	fmt.Fprintf(&text, "%s at %s: %d requests, one after the other, nothing is changed\n", plan.Model, plan.Host, plan.Requests)
+	fmt.Fprintf(&text, "%s at %s: %d requests, one after the other, and none of them sets anything\n", plan.Model, plan.Host, plan.Requests)
 	for _, line := range plan.Identities {
 		fmt.Fprintf(&text, "first %s\n", line)
 	}

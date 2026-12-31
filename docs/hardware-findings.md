@@ -6,7 +6,9 @@ match the device and re-capture) before the completion audit. Per principle 4,
 resolution requires captured device output, not a guess.
 
 Most of what is asked for below under "To record" and only needs reading is recorded by
-`gngsw record`, see [recording.md](recording.md).
+`gngsw record`, see [recording.md](recording.md). "Reading only" has an exception over the
+web: every web login makes the S3300 save its running configuration, and whether other
+models do so is not known.
 
 ## Gate-2 (2026-08-20): live re-verification + fake-fidelity fixes
 

@@ -1,7 +1,8 @@
 # Recording a switch
 
-`gngsw record DIRECTORY` records what this repository has never seen of a switch. It only
-reads. **It has only been run against the simulated switches.** Nobody should run it on a
+`gngsw record DIRECTORY` records what this repository has never seen of a switch. It sends
+nothing that sets anything, but **a web login can make the switch save its configuration**,
+see below. **It has only been run against the simulated switches.** Nobody should run it on a
 real one without the owner's yes.
 
 ## How to do it
@@ -37,6 +38,14 @@ directory:
 | GSM7252PS, M4300-24X, M4300-16X, S3300 | `--backend telnet record DIR` | the password; only the S3300 needs this, the others have SSH |
 
 SNMP v2c always sends the community unencrypted.
+
+**A web login on the S3300 saves the running configuration.** This was measured on an
+S3300-52X with firmware 6.6.4.26 on 2026-12-30, for the Python library: every web login did
+it, also one that only read. Changes that nobody has saved become permanent, and a restart
+no longer brings the old configuration back. So look for unsaved changes first. Logins over
+telnet and reads over SNMP did not save. Whether a web login does this on the other models
+is not known, and the M4300-16X is the one where the web UI is used without `--backend`. To
+leave it out there, use `--backend snmp` and `--backend ssh`, each with its own directory.
 
 **Do not repeat recordings of web pages often.** For the GSM7252PS, S3300, both M4300 and
 GS728TPP no logout page is known. Each run leaves a web login open until the switch ends it,
@@ -93,7 +102,7 @@ What was read until then is written.
 
 `show` commands only show something according to NETGEAR's manuals. That a GET of these
 pages changes nothing is known for the captured ones and assumed for those marked as
-guessed.
+guessed. The login before them is another matter, see above.
 
 ## What is taken out
 
