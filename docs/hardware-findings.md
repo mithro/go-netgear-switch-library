@@ -41,13 +41,14 @@ Only what the sections below do not ask for already, and where to find the rest.
 | What | State | Section |
 |---|---|---|
 | VLANs on the GS110EMX's web page | refused | VLAN-2 |
+| creating and deleting VLANs on the S3300's web page | refused | VLAN-3 |
 | the PVID on the web pages of the S3300 and M4300-24X | refused | PVID-1 |
 | turning services on and off | enabled, with a caveat | SERVICES-1 |
 | creating and deleting SSH host keys | enabled, with a caveat | KEYS-1 |
 | changing SNMP communities | enabled, with a caveat | SNMP-1 |
 | the PoE configuration; on the GS728TPP one port with medium and one with high | enabled, with a caveat | POE-2 |
 
-The third to fifth can lock everybody out, so they need a spare switch with a serial console.
+The fourth to sixth can lock everybody out, so they need a spare switch with a serial console.
 
 ## Gate-2 (2026-08-20): live re-verification + fake-fidelity fixes
 
