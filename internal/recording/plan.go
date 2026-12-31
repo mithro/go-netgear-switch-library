@@ -117,7 +117,7 @@ func allowedOID(oid string) bool {
 // For returns the plan for m over backend. ports are for the commands that name one
 // port; none means port 1.
 func For(m *model.SwitchModel, backend model.Backend, ports []int) (Plan, error) {
-	if !m.HasBackend(backend) {
+	if !m.HasBackend(backend) && (backend != model.BackendConsole || !m.HasCommandLine()) {
 		return Plan{}, fmt.Errorf("model %q has no %s: %w", m.Key, backend, model.ErrUnsupportedCapability)
 	}
 	for _, port := range ports {
@@ -142,7 +142,7 @@ func For(m *model.SwitchModel, backend model.Backend, ports []int) (Plan, error)
 		return plan, nil
 	case model.BackendNSDP:
 		return Plan{Tags: slices.Clone(tags)}, nil
-	case model.BackendSSH, model.BackendTelnet:
+	case model.BackendSSH, model.BackendTelnet, model.BackendConsole:
 		commands, err := commandsFor(m, ports)
 		return Plan{Commands: commands}, err
 	case model.BackendHTTP:

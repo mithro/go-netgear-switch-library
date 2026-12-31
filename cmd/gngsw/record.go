@@ -25,12 +25,16 @@ sets anything. But a web login makes an S3300 (gsm7228ps) save its running confi
 so unsaved changes become permanent. Whether other models do so is not known, so the web
 UI is only used with --backend http.
 
+--backend console records the serial console, with the login and the logout, which nobody
+has recorded yet. Make sure first that nobody else needs it.
+
 --dry-run prints everything that would be sent. Telnet is only used with
 --backend telnet. It sends the password unencrypted, and so does the web UI of all models
 but the M4300-16X, unless --https is given where the model has it. The HTTPS certificate and the SSH host key are read first, and if one
 is not the pinned one, or a pinned one cannot be read, no password or community is sent. An SNMP request that
 gets no answer is sent once more; nothing else is repeated. If the switch asks about
-unsaved changes at the end, the program hangs up without an answer.
+unsaved changes at the end, the program hangs up without an answer. On a console, where
+that ends nothing, it answers no.
 
 The files are private until somebody has read all of them: only
 secrets that are known or look like one are taken out.`,

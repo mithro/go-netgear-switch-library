@@ -221,7 +221,7 @@ const (
 )
 
 // howToReport ends the errors about a prompt or echo that this package does not know.
-// "gngsw record" makes the recording over SSH and telnet, but not over a serial console.
+// "gngsw record" makes the recording.
 func howToReport(over model.Backend) string {
 	const where = "please report this to github.com/mithro/go-netgear-switch-library with "
 	switch over {
@@ -229,6 +229,8 @@ func howToReport(over model.Backend) string {
 		return where + `what "gngsw --backend ssh record DIRECTORY" writes, once you have read it for secrets (docs/recording.md)`
 	case model.BackendTelnet:
 		return where + `what "gngsw --backend telnet record DIRECTORY" writes, once you have read it for secrets (docs/recording.md); telnet sends the password unencrypted`
+	case model.BackendConsole:
+		return where + `what "gngsw --backend console --console DEVICE record DIRECTORY" writes, once you have read it for secrets (docs/recording.md)`
 	}
 	return where + `a copy of a session typed by hand, for example from the program "script": the login, enable, terminal length 0 and one show command, without the passwords`
 }

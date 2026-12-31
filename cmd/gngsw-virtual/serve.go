@@ -166,6 +166,7 @@ type serveConfig struct {
 	httpPassword string
 	port         int
 	httpPort     int
+	console      bool
 }
 
 // parseFlags registers and parses this binary's flag surface (this file's
@@ -186,6 +187,8 @@ func parseFlags(args []string, stderr io.Writer) (cfg serveConfig, code int, ok 
 	httpPassword := fs.String("http-password", "password", "HTTP/SSH/Telnet admin password the mock accepts")
 	port := fs.Int("port", 0, "pin the SNMP/NSDP UDP port (0 = ephemeral; single model only)")
 	httpPort := fs.Int("http-port", 0, "pin the HTTP TCP port (0 = ephemeral; single model only)")
+
+	console := fs.Bool("console", false, "give each model with a command line a serial console: a pseudo-terminal, on Linux, and a raw TCP port")
 
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -220,6 +223,7 @@ func parseFlags(args []string, stderr io.Writer) (cfg serveConfig, code int, ok 
 		httpPassword: *httpPassword,
 		port:         *port,
 		httpPort:     *httpPort,
+		console:      *console,
 	}, exitOK, true
 }
 
@@ -249,14 +253,18 @@ func allModelKeys() []string {
 func buildSwitches(cfg serveConfig, stderr io.Writer) (switches []*servedSwitch, code int, ok bool) {
 	switches = make([]*servedSwitch, 0, len(cfg.modelKeys))
 	for _, key := range cfg.modelKeys {
-		sw, err := virtual.NewVirtualSwitch(key,
+		options := []virtual.Option{
 			virtual.WithHost(cfg.host),
 			virtual.WithCommunity(cfg.community),
 			virtual.WithHTTPPassword(cfg.httpPassword),
 			virtual.WithCLIPassword(cfg.httpPassword),
 			virtual.WithPort(cfg.port),
 			virtual.WithHTTPPort(cfg.httpPort),
-		)
+		}
+		if cfg.console {
+			options = append(options, virtual.WithConsole())
+		}
+		sw, err := virtual.NewVirtualSwitch(key, options...)
 		if err != nil {
 			_, _ = fmt.Fprintf(stderr, "error: %s\n", err)
 			return nil, exitUsage, false
@@ -318,8 +326,11 @@ type announcement struct {
 	HTTPSPort  int    `json:"https_port,omitempty"`
 	SSHPort    int    `json:"ssh_port,omitempty"`
 	TelnetPort int    `json:"telnet_port,omitempty"`
-	Community  string `json:"community"`
-	Password   string `json:"password"`
+	// Only with -console.
+	Console     string `json:"console,omitempty"`
+	ConsolePort int    `json:"console_port,omitempty"`
+	Community   string `json:"community"`
+	Password    string `json:"password"`
 }
 
 // printAnnouncement writes s's single announcement JSON line to stdout.
@@ -341,8 +352,9 @@ func printAnnouncement(stdout io.Writer, s *servedSwitch, community, httpPasswor
 		HTTPSPort:  s.sw.HTTPSPort,
 		SSHPort:    s.sw.SSHPort,
 		TelnetPort: s.sw.TelnetPort,
-		Community:  community,
-		Password:   httpPassword,
+		Console:    s.sw.ConsolePath, ConsolePort: s.sw.ConsolePort,
+		Community: community,
+		Password:  httpPassword,
 	})
 	if err != nil {
 		return

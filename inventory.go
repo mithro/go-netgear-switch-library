@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"math"
 	"os"
 	"regexp"
 	"slices"
@@ -11,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/BurntSushi/toml"
+	"github.com/mithro/go-netgear-switch-library/fastpath"
 	"github.com/mithro/go-netgear-switch-library/internal/pin"
 	"github.com/mithro/go-netgear-switch-library/model"
 )
@@ -45,6 +47,11 @@ type SwitchConfig struct {
 	// HTTPSCertificateSHA256 are the fingerprints from https.certificate_sha256, or nil
 	// when not set. See [WithHTTPSCertificate].
 	HTTPSCertificateSHA256 []string
+	// ConsoleDevice is the serial console from console.device, or "" when not set. See
+	// [WithConsole].
+	ConsoleDevice string
+	// ConsoleBaud is the console's speed from console.baud, or 0 when not set.
+	ConsoleBaud int
 	// ProtectedPorts lists the ports from protected_ports, sorted and without
 	// duplicates.
 	ProtectedPorts []int
@@ -169,6 +176,9 @@ func switchFromTable(name string, table map[string]any) (cfg SwitchConfig, hasLi
 		NSDPInterface:          asStringPtr(nsdp["interface"]),
 		ProtectedPorts:         ports,
 	}
+	if err := cfg.readConsole(table); err != nil {
+		return SwitchConfig{}, false, fmt.Errorf("switch %q: %w", name, err)
+	}
 	if err := cfg.readPins(table); err != nil {
 		if errors.Is(err, model.ErrConfig) {
 			return SwitchConfig{}, false, fmt.Errorf("switch %q: %w", name, err)
@@ -176,6 +186,38 @@ func switchFromTable(name string, table map[string]any) (cfg SwitchConfig, hasLi
 		return SwitchConfig{}, false, fmt.Errorf("switch %q: %w: %w", name, err, model.ErrConfig)
 	}
 	return cfg, hasLiteral, nil
+}
+
+// readConsole reads console.device and console.baud. An unknown key there is an error: a
+// misspelt speed would only show as a console that cannot be read.
+func (c *SwitchConfig) readConsole(table map[string]any) error {
+	raw, present := table["console"]
+	if !present {
+		return nil
+	}
+	console, ok := raw.(map[string]any)
+	if !ok {
+		return fmt.Errorf("console must be a table with device and perhaps baud: %w", model.ErrConfig)
+	}
+	for _, key := range slices.Sorted(maps.Keys(console)) {
+		switch value := console[key].(type) {
+		case string:
+			if key == "device" {
+				c.ConsoleDevice = value
+				continue
+			}
+		case int64:
+			if key == "baud" && value > 0 && value <= math.MaxInt32 {
+				c.ConsoleBaud = int(value)
+				continue
+			}
+		}
+		return fmt.Errorf("console.%s: only device, a string, and baud, a number above 0, are known there: %w", key, model.ErrConfig)
+	}
+	if !c.Model.HasCommandLine() {
+		return fmt.Errorf("a console is given, but model %q has no command line: %w", c.Model.Key, model.ErrConfig)
+	}
+	return fastpath.CheckConsole(c.ConsoleDevice, c.ConsoleBaud)
 }
 
 const (

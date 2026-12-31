@@ -452,6 +452,9 @@ var (
 	// configuration command with an error message. See
 	// [fastpath.ErrCliCommandRejected].
 	ErrCliCommandRejected = fastpath.ErrCliCommandRejected
+	// ErrConsoleInUse means that another program has the serial console, or that somebody
+	// is logged in there. See [fastpath.ErrConsoleInUse].
+	ErrConsoleInUse = fastpath.ErrConsoleInUse
 	// ErrCliWrongAnswer means a command got what looks like the answer to another
 	// one. A list that was cut short between two rows is not noticed. It is an
 	// [ErrCliCommandRejected] too. The session is not used again, unless it was given

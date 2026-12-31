@@ -4,11 +4,9 @@ package virtual
 // console, where a reboot looks different because no connection closes.
 
 import (
-	"bufio"
 	"context"
 	"errors"
 	"io"
-	"strings"
 	"time"
 
 	"github.com/mithro/go-netgear-switch-library/fastpath"
@@ -122,77 +120,4 @@ func cliReload(ctx context.Context, write func(string) bool, in *cliInput, face 
 		_, _ = io.Copy(io.Discard, in.r) // until the client leaves
 	}
 	return true, nil
-}
-
-// ConsoleFace is the fake's serial console: the same command line as [SSHFace]
-// and [TelnetFace], on whatever stands in for the serial line, such as a
-// pseudo-terminal. It shows nothing until a key is pressed.
-//
-// ASSUMED: no console was captured. That it asks for the login as telnet does, and
-// asks again after a wrong password, are guesses.
-type ConsoleFace struct {
-	state    *State
-	spec     *fastpath.CliModelSpec
-	username string
-	password string
-
-	// Screen is what the first Enter shows instead of a login prompt or a command
-	// prompt: the question of a command that somebody left there. The console then
-	// says nothing more.
-	Screen string
-	// LoggedIn starts at a command prompt, where somebody left it.
-	LoggedIn bool
-	// Before are commands that were run before that, such as "configure terminal".
-	Before []string
-	// LFIsEnter makes an LF after a CR a second Enter.
-	LFIsEnter bool
-}
-
-// NewConsoleFace returns a console with nobody logged in.
-func NewConsoleFace(state *State, spec *fastpath.CliModelSpec, username, password string) *ConsoleFace {
-	return &ConsoleFace{state: state, spec: spec, username: username, password: password}
-}
-
-// Serve answers what comes over line until reading or writing it fails, or the
-// switch has been rebooted. Its error is that of the first login or of Before.
-func (f *ConsoleFace) Serve(ctx context.Context, line io.ReadWriter) error {
-	in := &cliInput{r: bufio.NewReader(line), lfIsEnter: f.LFIsEnter}
-	write := func(text string) bool {
-		_, err := io.WriteString(line, text)
-		return err == nil
-	}
-	if _, err := in.line(); err != nil {
-		return err
-	}
-	if f.Screen != "" {
-		write(f.Screen)
-		_, _ = io.Copy(io.Discard, in.r)
-		return nil
-	}
-	for loggedIn := f.LoggedIn; !loggedIn; {
-		write("\r\nUser:")
-		user, err := in.line()
-		if err != nil {
-			return err
-		}
-		write(user + "\r\nPassword:")
-		password, err := in.line()
-		if err != nil {
-			return err
-		}
-		write(strings.Repeat("*", len(password)) + "\r\n")
-		loggedIn = user == f.username && password == f.password
-	}
-	face := NewCliFace(f.state, f.spec)
-	for _, command := range f.Before {
-		if _, err := face.Run(ctx, command); err != nil {
-			return err
-		}
-	}
-	write("\r\n")
-	f.state.LockState()
-	modelKey := f.state.ModelKey
-	f.state.UnlockState()
-	cliServe(ctx, line, in, face, modelKey)
-	return nil
 }

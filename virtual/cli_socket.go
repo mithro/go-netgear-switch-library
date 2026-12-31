@@ -105,6 +105,9 @@ type ShellSim struct {
 	// PromptIsHostname makes it the host name, so that "hostname" changes the prompt at
 	// once. Not captured.
 	PromptIsHostname bool
+	// LogoutAsks makes "logout" ask whether to save, if anything is unsaved. The M4300's
+	// manual says that "quit" does. Not captured.
+	LogoutAsks bool
 	// PromptNameLength cuts a longer name. 0 does not. Not captured.
 	PromptNameLength int
 }
@@ -125,8 +128,9 @@ func cliListenerLoop(ctx context.Context, w io.Writer, r *bufio.Reader, face *Cl
 	cliServe(ctx, w, &cliInput{r: r}, face, modelKey)
 }
 
-// cliServe is cliListenerLoop on input whose last line may have ended with a CR.
-func cliServe(ctx context.Context, w io.Writer, in *cliInput, face *CliFace, modelKey string) {
+// cliServe is cliListenerLoop on input whose last line may have ended with a CR. It
+// reports whether "logout" ended the session.
+func cliServe(ctx context.Context, w io.Writer, in *cliInput, face *CliFace, modelKey string) (loggedOut bool) {
 	write := func(s string) bool {
 		_, err := io.WriteString(w, s)
 		return err == nil
@@ -135,18 +139,18 @@ func cliServe(ctx context.Context, w io.Writer, in *cliInput, face *CliFace, mod
 	shell := face.state.Shell
 	face.state.UnlockState()
 	if !write(shell.Banner + cliPrompt(face, modelKey)) {
-		return
+		return false
 	}
 	for {
 		if ctx.Err() != nil {
-			return
+			return false
 		}
 		command, err := in.line()
 		if command == "" && err != nil {
-			return // clean close or read error -- nothing more to serve
+			return false // clean close or read error -- nothing more to serve
 		}
 		if face.hungUp != nil && face.hungUp() {
-			return // since the last command
+			return false // since the last command
 		}
 		// Echo the command line back first -- a real terminal echoes typed
 		// input, and ShellDriver begins an answer there.
@@ -155,14 +159,17 @@ func cliServe(ctx context.Context, w io.Writer, in *cliInput, face *CliFace, mod
 			echo = ""
 		}
 		if !write(echo + "\r\n") {
-			return
+			return false
+		}
+		if command == "logout" && face.Mode() == "exec" {
+			return cliLogout(ctx, write, in, face) == nil
 		}
 		if command == "reload" && face.Mode() == "exec" {
 			if down, err := cliReload(ctx, write, in, face); err != nil || down {
-				return
+				return false
 			}
 			if !write(cliPrompt(face, modelKey)) {
-				return
+				return false
 			}
 			continue
 		}
@@ -174,14 +181,14 @@ func cliServe(ctx context.Context, w io.Writer, in *cliInput, face *CliFace, mod
 		}
 		output, runErr := run(ctx, command)
 		if runErr != nil {
-			return // ctx cancelled, or face itself became unusable
+			return false // ctx cancelled, or face itself became unusable
 		}
 		if face.hungUp != nil && face.hungUp() {
-			return
+			return false
 		}
 		if output != "" {
 			if !write(strings.ReplaceAll(output, "\n", "\r\n") + "\r\n") {
-				return
+				return false
 			}
 		}
 		prompt := cliPrompt(face, modelKey)
@@ -189,16 +196,35 @@ func cliServe(ctx context.Context, w io.Writer, in *cliInput, face *CliFace, mod
 			prompt += shell.LogAtLogin
 		}
 		if !write(prompt) {
-			return
+			return false
 		}
 		if err != nil {
 			// The line that just completed was also the last thing the
 			// connection ever sent (a partial final write with no trailing
 			// newline, immediately followed by close) -- handled it above,
 			// nothing more to read.
-			return
+			return false
 		}
 	}
+}
+
+// cliLogout ends the session, and first asks whether to save if the fake is set to.
+func cliLogout(ctx context.Context, write func(string) bool, in *cliInput, face *CliFace) error {
+	face.state.LockState()
+	asks := face.state.Shell.LogoutAsks && face.state.Unsaved()
+	face.state.UnlockState()
+	if !asks {
+		return nil
+	}
+	if !write("\r\n" + cliSaveQuestion) {
+		return io.ErrClosedPipe
+	}
+	key, err := in.key()
+	if err != nil || key != 'y' {
+		return err
+	}
+	_, err = face.RunWriteMemory(ctx, "write memory", false)
+	return err
 }
 
 // cliInput reads what a client types. A line ends with CR, LF or CR LF.
@@ -209,6 +235,9 @@ type cliInput struct {
 	// lfIsEnter makes the LF of a CR LF end another, empty line, as on a console
 	// that takes both keys for Enter (see ConsoleFace.LFIsEnter).
 	lfIsEnter bool
+	// keepsCtrlU makes Ctrl-U a character like any other (see ConsoleFace.KeepsCtrlU).
+	keepsCtrlU bool
+	typed      string // before anything was read
 }
 
 func (in *cliInput) key() (byte, error) {
@@ -221,7 +250,8 @@ func (in *cliInput) key() (byte, error) {
 }
 
 func (in *cliInput) line() (string, error) {
-	var line []byte
+	line := []byte(in.typed)
+	in.typed = ""
 	for {
 		b, err := in.key()
 		if err != nil {
@@ -230,6 +260,10 @@ func (in *cliInput) line() (string, error) {
 		if b == '\r' || b == '\n' {
 			in.skipLF = b == '\r' && !in.lfIsEnter
 			return string(line), nil
+		}
+		if b == 0x15 && !in.keepsCtrlU { // "Delete to beginning of line"
+			line = line[:0]
+			continue
 		}
 		line = append(line, b)
 	}

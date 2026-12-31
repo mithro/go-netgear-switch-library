@@ -625,9 +625,9 @@ func newSetServiceCmd(cc *cmdContext) *cobra.Command {
 	cmd := &cobra.Command{
 		Use: "set-service SERVICE on|off",
 		Short: "turn http, https, ssh or telnet access on or off " +
-			"(ssh or telnet backend; GSM7252PS and M4300 only; commands from NETGEAR's manuals, never recorded on a switch)",
+			"(ssh, telnet or console backend; GSM7252PS and M4300 only; commands from NETGEAR's manuals, never recorded on a switch)",
 		Long: `Turn http, https, ssh or telnet access to the switch on or off, and read the
-state back. It needs the ssh or telnet backend, and works on the
+state back. It needs the ssh, telnet or console backend, and works on the
 GSM7252PS, M4300-24X and M4300-16X.
 
 The commands come from NETGEAR's manuals: version 10.0 for the GSM7252PS, and
@@ -728,14 +728,14 @@ func newSaveConfigCmd(cc *cmdContext) *cobra.Command {
 	cmd := &cobra.Command{
 		Use: "save-config",
 		Short: "save the running configuration to non-volatile memory " +
-			"(SNMP on the GSM7252PS and S3300, --backend ssh or telnet on these and the M4300s; " +
+			"(SNMP on the GSM7252PS and S3300, --backend ssh, telnet or console on these and the M4300s; " +
 			"not yet checked by a restart)",
 		Long: `Save the running configuration to non-volatile memory. This saves everything
 that is running, including unsaved changes made by others.
 
-It goes over SNMP on the GSM7252PS and S3300. With --backend ssh or --backend
-telnet it uses "write memory" on the command line, on these and on the M4300s,
-which need the option. The S3300 has telnet only, and that it knows this command
+It goes over SNMP on the GSM7252PS and S3300. With --backend ssh, telnet or
+console it uses "write memory" on the command line, on these and on the M4300s,
+which need the option. The S3300 has no SSH, and that it knows this command
 is assumed: no manual describes its command line.
 
 Over the command line, "NOT CONFIRMED" and exit code 3 are the normal end on the
@@ -960,6 +960,9 @@ at the answer, or save with "write memory" on the switch's own command line.`,
 	wf := addWriteFlags(cmd)
 	cmd.RunE = func(_ *cobra.Command, _ []string) error {
 		cc.uses = netgearswitch.BackendSSH
+		if cc.flags.backend == string(netgearswitch.BackendConsole) {
+			cc.uses = netgearswitch.BackendConsole
+		}
 		// Resolve the switch FIRST, then read the local password file --
 		// see newUploadCertificateCmd's identical comment; mirrors
 		// main.py's _cmd_upload_certificate_scp exactly.
@@ -1009,7 +1012,7 @@ func (cc *cmdContext) warnAboutCertificate(warnings []string, err error) error {
 
 // --- pvid PORT VLAN ------------------------------------------------------
 
-const trunkHelp = `Over ssh and telnet on the M4300s and S3300, this puts the port in switchport
+const trunkHelp = `Over ssh, telnet and console on the M4300s and S3300, this puts the port in switchport
 mode general, which can take it out of its other VLANs. A trunk port, such as an
 uplink, is refused without --force; on the S3300, so is every port that is tagged
 in a VLAN. Not recognised, and so not refused: a trunk that carries only its native
@@ -1041,7 +1044,7 @@ func (cc *cmdContext) runWarnedWrite(wf *writeFlags, description string, warn fu
 // generalModeWarning returns "" if sw's backend leaves the port's mode alone.
 func generalModeWarning(sw *netgearswitch.Switch, force bool) string {
 	backend, err := sw.ResolveBackend()
-	if err != nil || (backend != model.BackendSSH && backend != model.BackendTelnet) {
+	if err != nil || backend != model.BackendSSH && backend != model.BackendTelnet && backend != model.BackendConsole {
 		return "" // the write itself reports err
 	}
 	spec, err := fastpath.CLISpec(sw.Model())

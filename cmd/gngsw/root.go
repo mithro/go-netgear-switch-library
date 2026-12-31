@@ -102,6 +102,9 @@ func newRootCmd(cc *cmdContext) *cobra.Command {
 		root.MarkFlagsMutuallyExclusive(flag, flag+"-file")
 	}
 	pf.Var(backendFlag{&cc.flags.backend}, "backend", "run the operation over EXACTLY this backend (snmp/nsdp/http/ssh/telnet/console) instead of the model's default; the operation fails if that backend cannot serve it -- it is never re-routed to another protocol")
+	pf.StringVar(&cc.flags.console, "console", "", "serial console for --backend console: a device such as /dev/ttyUSB0, or tcp://HOST:PORT for a raw TCP port of a console server, to which the password goes unencrypted; not while the switch starts, since the keys can stop the boot; after a change read the setting back, as the logout may undo it; overrides NGSW_CONSOLE and the inventory's console.device")
+	pf.IntVar(&cc.flags.consoleBaud, "console-baud", 0, "speed of the serial console (default 115200; some older switches have 9600); overrides NGSW_CONSOLE_BAUD and the inventory's console.baud")
+	pf.BoolVar(&cc.flags.consoleUseOpenSession, "console-use-open-session", false, "use the console also if somebody is logged in there, except in a configuration mode, and log that session out at the end")
 	pf.StringArrayVar(&cc.flags.sshHostKeys, "ssh-host-key-sha256", nil, "SHA-256 fingerprint of the SSH host key to expect at --host, as ssh-host-key shows it; can be given more than once; checked only by a command that uses SSH, see --backend, which then sends nothing if the key is another")
 	pf.Var(optionalBool{&cc.flags.https}, "https", "use the web UI over HTTPS, or with --https=false over plain HTTP, instead of the model's default; the other one is never tried instead. HTTPS can be asked for on the GSM7252PS, S3300 and M4300-24X, and the M4300-16X always uses it; overrides the inventory's https.use")
 	pf.Lookup("https").NoOptDefVal = "true"

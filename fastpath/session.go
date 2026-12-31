@@ -55,6 +55,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/mithro/go-netgear-switch-library/internal/cli"
 	"github.com/mithro/go-netgear-switch-library/internal/hidden"
 )
 
@@ -274,12 +275,7 @@ func NewShellDriver(transport Transport, cfg ShellDriverConfig) *ShellDriver {
 		cfg.PagingOffCmd = "terminal length 0"
 	}
 	if cfg.Newline == "" {
-		cfg.Newline = "\r\n"
-		if _, ok := transport.(*serialTransport); ok {
-			// Each command would get two prompts, and the second would pass for
-			// the answer to the next one.
-			cfg.Newline = "\r"
-		}
+		cfg.Newline = cli.Newline(transport)
 	}
 	return &ShellDriver{transport: transport, cfg: cfg, limits: chosenLimits}
 }
