@@ -40,7 +40,8 @@ goes away or becomes another. Those that no other section describes:
 7. **What the fakes start with**: Go's has users and services on the M4300-16X
    and S3300, the M4300-16X's address and the GS728TPP's counters over SNMP.
    Python's has none of them, so its web pages of the M4300-16X's users and
-   services fail. Which values are measured is in the comments of
+   services fail. Go's GSM7252PS, S3300 and M4300-24X have their address from DHCP, as
+   the recorded command lines show; Python's have it as static. Which values are measured is in the comments of
    `virtual/seed.go`; `virtual/answers.go` lists what is still empty.
 
 Not compared:

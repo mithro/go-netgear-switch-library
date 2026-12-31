@@ -320,8 +320,8 @@ func TestCliFaceReadRoundTripGSM7252PS(t *testing.T) {
 		if mgmt.Address == nil || *mgmt.Address != st.Mgmt.Address {
 			t.Errorf("MgmtIP Address = %v, want %s", mgmt.Address, st.Mgmt.Address)
 		}
-		if mgmt.Mode != model.IPModeStatic {
-			t.Errorf("MgmtIP Mode = %v, want static", mgmt.Mode)
+		if mgmt.Mode != model.IPModeDHCP {
+			t.Errorf("MgmtIP Mode = %v, want dhcp", mgmt.Mode)
 		}
 	})
 
@@ -394,8 +394,8 @@ func TestCliFaceReadRoundTripM430024X(t *testing.T) {
 		if err != nil {
 			t.Fatalf("GetMgmtIP: %v", err)
 		}
-		if mgmt.Mode != model.IPModeStatic {
-			t.Errorf("MgmtIP Mode = %v, want static (parsed via the M4300 \"Method\" label fallback)", mgmt.Mode)
+		if mgmt.Mode != model.IPModeDHCP {
+			t.Errorf("MgmtIP Mode = %v, want dhcp (parsed via the M4300 \"Method\" label fallback)", mgmt.Mode)
 		}
 		if mgmt.Address == nil || *mgmt.Address != "10.1.5.13" {
 			t.Errorf("MgmtIP Address = %v, want 10.1.5.13", mgmt.Address)
