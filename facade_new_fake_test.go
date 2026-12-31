@@ -29,7 +29,7 @@ var noSeedYet = func() map[string]string {
 	}
 	for _, key := range []string{"m7300", "xs748t"} {
 		for _, op := range strings.Fields("get_ports get_stats get_vlans get_pvids get_lldp get_macs get_sensors get_mgmt_ip get_hostname get_syslog") {
-			out[key+" snmp "+op] = "there is no seed, since no recording of this switch is known"
+			out[key+" snmp "+op] = "no recording of this switch is known, so its fake refuses to answer"
 		}
 	}
 	return out
@@ -46,18 +46,13 @@ func TestNewFakesAnswer(t *testing.T) {
 		for _, m := range model.Models() {
 			t.Run(m.Key, func(t *testing.T) {
 				t.Parallel()
-				vsw := startVirtualSwitch(t, m.Key)
-				seeded := len(vsw.State.Ports) > 0
-				clients := newOSClients(t, vsw, m)
+				clients := newOSClients(t, startVirtualSwitch(t, m.Key), m)
 				for _, op := range capabilities.ReadOperations {
 					for _, b := range capabilities.BackendsFor(m) {
 						if !capabilities.For(m, b, op).Supported() {
 							continue
 						}
 						mark, why := newFakeAnswer(t, clients[b], b, op)
-						if mark == "" && !seeded { // a default, such as remote logging off
-							mark, why = "0", "an answer without a seed"
-						}
 						mu.Lock()
 						key := m.Key + " " + string(b) + " " + op.Name
 						marks[key] = mark
@@ -133,10 +128,10 @@ package capabilities: S for SNMP, N for NSDP, H for the web UI, C for SSH and T 
 A dash is an operation that the backend does not support. Behind a letter,
 
   - 0 means that the answer is empty: no rows, no name, no address, no traffic
-    counters, or all services off; or that the model has no seed and this is a default
+    counters, or all services off
   - an exclamation mark means that there is an error instead
 
-A default of a model with a seed, such as remote logging off, counts as an answer. The
+A default, such as remote logging off, counts as an answer. The
 serial console is not covered; it has the same commands as SSH and telnet.
 
 The table has nothing on whether the values are measured; see the comment of each Seed

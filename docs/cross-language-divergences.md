@@ -43,6 +43,11 @@ goes away or becomes another. Those that no other section describes:
    services fail. Go's GSM7252PS, S3300 and M4300-24X have their address from DHCP, as
    the recorded command lines show; Python's have it as static. Which values are measured is in the comments of
    `virtual/seed.go`; `virtual/answers.go` lists what is still empty.
+8. **What the fakes refuse**: Go's hangs up on new clients once HTTP, SSH or telnet
+   has been turned off, and answers nothing over SNMP as an M7300 or XS748T, which
+   nobody has recorded. Python's goes on serving, and gives empty lists for those two.
+   Python would need both, and a count of web requests without a login, with which
+   Go's tests show that the client logs in first.
 
 Not compared:
 

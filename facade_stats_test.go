@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	netgearswitch "github.com/mithro/go-netgear-switch-library"
+	"github.com/mithro/go-netgear-switch-library/internal/startfake"
 	"github.com/mithro/go-netgear-switch-library/model"
 	"github.com/mithro/go-netgear-switch-library/virtual"
 )
@@ -51,6 +52,7 @@ func TestCountersOfEveryBackend(t *testing.T) {
 				vsw.State.Ports = map[int]*virtual.PortSim{osPort: {Name: "1/0/1", IfType: 6}}
 			}
 			setCounters(vsw.State.Ports[osPort], 0)
+			startfake.CheckLogins(t, vsw.State)
 			if err := vsw.Start(); err != nil {
 				t.Fatal(err)
 			}

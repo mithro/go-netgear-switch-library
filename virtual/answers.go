@@ -8,10 +8,10 @@
 // A dash is an operation that the backend does not support. Behind a letter,
 //
 //   - 0 means that the answer is empty: no rows, no name, no address, no traffic
-//     counters, or all services off; or that the model has no seed and this is a default
+//     counters, or all services off
 //   - an exclamation mark means that there is an error instead
 //
-// A default of a model with a seed, such as remote logging off, counts as an answer. The
+// A default, such as remote logging off, counts as an answer. The
 // serial console is not covered; it has the same commands as SSH and telnet.
 //
 // The table has nothing on whether the values are measured; see the comment of each Seed
@@ -43,21 +43,21 @@
 // Other models:
 //
 //	                         gs110emx   gs305ep    m7300      xs748t     gs728tpp   gs105pe
-//	get_ports                NH         NH         S0         S0         SH         NH
-//	get_stats                NH         NH         S0         S0         S-         NH
-//	get_vlans                NH         NH         S0         S0         SH         NH
-//	get_pvids                NH         NH         S0         S0         SH         NH
-//	get_lldp                 --         --         S0         S0         SH         --
-//	get_macs                 --         --         S0         S0         SH         --
+//	get_ports                NH         NH         S!         S!         SH         NH
+//	get_stats                NH         NH         S!         S!         S-         NH
+//	get_vlans                NH         NH         S!         S!         SH         NH
+//	get_pvids                NH         NH         S!         S!         SH         NH
+//	get_lldp                 --         --         S!         S!         SH         --
+//	get_macs                 --         --         S!         S!         SH         --
 //	get_poe                  --         -H         -          -          SH         --
 //	get_poe_budget           --         --         -          -          S-         --
 //	get_sensors              --         --         S!         S!         SH         --
-//	get_mgmt_ip              NH         N0-        S0         S0         SH         NH
-//	get_hostname             NH         N0-        S0         S0         SH         NH
+//	get_mgmt_ip              NH         N0-        S!         S!         SH         NH
+//	get_hostname             NH         N0-        S!         S!         SH         NH
 //	get_users                --         --         -          -          --         --
 //	get_services             --         --         -          -          --         --
 //	get_ssh_host_key_status  --         --         -          -          --         --
-//	get_syslog               --         --         S0         S0         --         --
+//	get_syslog               --         --         S!         S!         --         --
 //	get_event_log            --         --         -          -          --         --
 //	get_snmp_access          --         --         -          -          --         --
 //	nsdp_device              N-         N-         -          -          --         N-
@@ -66,6 +66,6 @@
 //
 //   - gs305ep over nsdp: all of its seed is invented, and has no address (get_mgmt_ip)
 //   - gs305ep over nsdp: all of its seed is invented, and has no name (get_hostname)
-//   - m7300 over snmp: there is no seed, since no recording of this switch is known (get_hostname, get_lldp, get_macs, get_mgmt_ip, get_ports, get_pvids, get_sensors, get_stats, get_syslog, get_vlans)
-//   - xs748t over snmp: there is no seed, since no recording of this switch is known (get_hostname, get_lldp, get_macs, get_mgmt_ip, get_ports, get_pvids, get_sensors, get_stats, get_syslog, get_vlans)
+//   - m7300 over snmp: no recording of this switch is known, so its fake refuses to answer (get_hostname, get_lldp, get_macs, get_mgmt_ip, get_ports, get_pvids, get_sensors, get_stats, get_syslog, get_vlans)
+//   - xs748t over snmp: no recording of this switch is known, so its fake refuses to answer (get_hostname, get_lldp, get_macs, get_mgmt_ip, get_ports, get_pvids, get_sensors, get_stats, get_syslog, get_vlans)
 package virtual

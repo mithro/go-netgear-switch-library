@@ -335,7 +335,7 @@ func webPort(spec *webui.HTTPModelSpec) int {
 func (f *fake) state(t *testing.T) string {
 	t.Helper()
 	if f.goState != nil {
-		return f.anonymous(canonicalGo(exportedFields(f.goState)))
+		return f.anonymous(canonicalGo(f.exportedFields()))
 	}
 	var raw json.RawMessage
 	f.worker.must(t, "state", map[string]any{"fake": f.id}, &raw)
@@ -353,14 +353,18 @@ func (f *fake) anonymous(text string) string {
 
 // exportedFields copies the exported fields of a state into a map: its private
 // ones are locks and callbacks.
-func exportedFields(s *virtual.State) map[string]any {
-	v := reflect.ValueOf(s).Elem()
+func (f *fake) exportedFields() map[string]any {
+	v := reflect.ValueOf(f.goState).Elem()
 	out := map[string]any{}
 	for i := range v.NumField() {
 		// PDUEgressWrites is the bookkeeping of the last SET, not state.
-		if f := v.Type().Field(i); f.IsExported() && f.Name != "PDUEgressWrites" {
-			out[f.Name] = v.Field(i).Interface()
+		if field := v.Type().Field(i); field.IsExported() && field.Name != "PDUEgressWrites" {
+			out[field.Name] = v.Field(i).Interface()
 		}
+	}
+	if f.backend == model.BackendHTTP && webui.HTTPSpecs[f.model.Key].LoginSavesConfig {
+		// What is saved then changes with each login, which says nothing of the write.
+		out["SaveConfig"] = f.goState.SaveConfig.Requests
 	}
 	return out
 }
