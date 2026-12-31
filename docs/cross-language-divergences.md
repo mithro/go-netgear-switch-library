@@ -42,6 +42,11 @@ goes away or becomes another. Those that no other section describes:
    Python's has none of them, so its web pages of the M4300-16X's users and
    services fail. Which values are measured is in the comments of
    `virtual/seed.go`; `virtual/answers.go` lists what is still empty.
+8. **What the fakes refuse**: Go's hangs up on new clients once HTTP, SSH or telnet
+   has been turned off, and answers nothing over SNMP as an M7300 or XS748T, which
+   nobody has recorded. Python's goes on serving, and gives empty lists for those two.
+   Python would need both, and a count of web requests without a login, with which
+   Go's tests show that the client logs in first.
 
 Not compared:
 

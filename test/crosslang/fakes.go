@@ -361,6 +361,9 @@ func exportedFields(s *virtual.State) map[string]any {
 			out[f.Name] = v.Field(i).Interface()
 		}
 	}
+	// What is saved also changes with a web login to an S3300, which says nothing of the
+	// write. So only requests to save count.
+	out["SaveConfig"] = s.SaveConfig.Requests
 	return out
 }
 

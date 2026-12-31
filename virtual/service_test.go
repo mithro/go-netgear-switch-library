@@ -124,6 +124,9 @@ func TestAModelThatNobodyRecordedRefusesToAnswer(t *testing.T) {
 			t.Errorf("%s refuses although a test filled it", key)
 		}
 	}
+	if BuildState("gs728tpp").serviceOff("https") {
+		t.Error("a service of which the model shows nothing counts as off")
+	}
 	if NewState("gsm7252ps").nothingKnown() {
 		t.Error("a blank gsm7252ps refuses, though its seed is known")
 	}
