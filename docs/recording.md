@@ -65,7 +65,9 @@ The names are the sections of [hardware-findings.md](hardware-findings.md).
   answers rests on assumptions about all of these. The library says that its terminal is
   500 columns wide. If a long command is drawn again all the same, the switch ignores that.
 - **SERVICES-1, PRESENTED-1, CERT-1:** the state of HTTP, HTTPS, SSH and telnet, the
-  web pages about them, the certificate and the SSH host key.
+  web pages about them, the certificate and the SSH host key. Over the web also the scripts
+  of the GSM7252PS, S3300 and M4300s, which decide what a form sends. They are NETGEAR's:
+  do not publish them.
 - **PORT-1, PORT-2, STATS-1:** port state, speed, duplex and counters over each interface.
 - **TRUNK-1:** the configuration of one port.
 - **LLDP-1:** neighbours over SNMP, with all columns, and one in detail.
@@ -83,7 +85,7 @@ value, or whether a saved configuration survives a restart.
   the pager, and commands that begin with `show`. Never a `?`.
   If the switch asks about unsaved changes at `exit`, the program hangs up without an
   answer.
-- Over HTTP: one login, one GET for each page in the list, and the logout where one is
+- Over HTTP: one login, one GET for each page or script in the list, and the logout where one is
   known.
 - Over SNMP: GET and GETNEXT. A request that gets no answer is sent once more; that is
   the only thing repeated. Over NSDP: one read.

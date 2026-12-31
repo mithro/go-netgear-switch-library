@@ -2,6 +2,8 @@ package recording
 
 import (
 	"errors"
+	"os"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -96,5 +98,39 @@ func TestS3300VLANPageIsNoGuess(t *testing.T) {
 	guess := slices.IndexFunc(pages, func(p Page) bool { return p.Guessed })
 	if at < 0 || guess < at {
 		t.Errorf("the page is number %d, the first guess %d: %v", at, guess, pages)
+	}
+}
+
+// Every script that a captured page about a service loads is in the plan, and not as a guess.
+func TestThePlanHasTheScriptsOfTheServicePages(t *testing.T) {
+	scriptRE := regexp.MustCompile(`(?i)<script[^>]* src="(/(?:v1/)?scripts/[^"]+)"`)
+	// Not needed for a form: a second copy of sprintf, the pages of a long table, the list
+	// of profiles. None is in the SHA-256 list of the Python project either.
+	unneeded := regexp.MustCompile(`/(sprintf|xui_jspagination|_xeobj_refresh_profiles)\.js$`)
+	for key, prefix := range map[string]string{"gsm7252ps": "gsm7252ps", "gsm7228ps": "gsm7228ps", "m4300-24x": "m4300_24x"} {
+		m, err := model.GetModel(key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		pages, err := pagesFor(m)
+		if err != nil {
+			t.Fatal(err)
+		}
+		found := 0
+		for _, name := range []string{"http_configuration", "https_configuration", "ssh_configuration", "telnet"} {
+			html, err := os.ReadFile("../../webui/testdata/http/" + prefix + "_" + name + ".html")
+			if err != nil {
+				continue // of the S3300 there is only one
+			}
+			for _, script := range scriptRE.FindAllStringSubmatch(string(html), -1) {
+				found++
+				if !unneeded.MatchString(script[1]) && !slices.Contains(pages, Page{Path: script[1]}) {
+					t.Errorf("%s: %s loads %s, which is not in the plan", key, name, script[1])
+				}
+			}
+		}
+		if found == 0 {
+			t.Errorf("%s: no captured page names a script", key)
+		}
 	}
 }

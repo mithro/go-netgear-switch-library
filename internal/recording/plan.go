@@ -189,6 +189,27 @@ func commandsFor(m *model.SwitchModel, ports []int) ([]string, error) {
 	return append(plan, exitCommand, exitCommand), nil // out of enable, out of the session
 }
 
+// The scripts of a managed switch's web UI decide what its forms send. With them and a saved
+// page a browser shows that without the switch, see SERVICES-1 in docs/hardware-findings.md.
+var (
+	// sharedScripts are on the GSM7252PS, S3300 and M4300-24X: the Python project has the
+	// SHA-256 of each, but for the last one of the M4300-24X, which its pages name.
+	sharedScripts = []string{
+		"xui_common", "xui_submit", "xui_shed", "xui_map", "xui_load", "xui_oem", "xui_oem_util", "_xeobj_enum",
+		"NetGearAppJS", "NetGearGlobalJS",
+	}
+	// helperScripts are named by the pages of the M4300s only.
+	helperScripts = []string{"_xeobj_jsvars", "_xeobj_validate", "_xeobj_buttonStyles", "xui_types", "xui_error", "xui_debug"}
+)
+
+func scripts(directory string, names ...string) []string {
+	paths := make([]string, len(names))
+	for i, name := range names {
+		paths[i] = directory + name + ".js"
+	}
+	return paths
+}
+
 func pagesFor(m *model.SwitchModel) ([]Page, error) {
 	spec, err := webui.HTTPSpec(m)
 	if err != nil {
@@ -208,17 +229,28 @@ func pagesFor(m *model.SwitchModel) ([]Page, error) {
 	if m.Key != "gs305ep" { // its reader never opens that page
 		add(false, spec.PvidPath)
 	}
-	// The addresses that were never seen come last: a strange answer ends the recording.
+	// The addresses that were never seen come after the others, since a strange answer ends
+	// the recording. The scripts come last, since they can be had without a login too.
 	switch m.Key {
 	case "gs110emx":
 		add(true, "/function.js")
+	case "gsm7252ps":
+		add(false, scripts("/scripts/_xe_", "httpConfiguration", "httpsConfiguration", "sshConfiguration", "telnet", "portsConfiguration")...)
+		add(false, scripts("/scripts/", sharedScripts...)...)
+		add(true, scripts("/scripts/", helperScripts...)...)
 	case "gsm7228ps":
 		add(false, spec.VlanRowsPath)
 		add(true, "/httpConfiguration.html", "/httpsConfiguration.html", "/sshConfiguration.html", "/telnet.html")
-	case "m4300-24x":
+		add(false, scripts("/scripts/_xe_", "portsConfiguration")...)
+		add(false, scripts("/scripts/", sharedScripts...)...)
+		add(true, scripts("/scripts/_xe_", "httpsConfiguration", "telnet")...)
+		add(true, scripts("/scripts/", helperScripts...)...)
+	case "m4300-24x", "m4300-16x":
 		add(true, "/v1/vlanConfiguration.html")
-	case "m4300-16x":
-		add(true, "/v1/vlanConfiguration.html", "/v1/poeConfiguration.html")
+		if m.PoEPortCount > 0 {
+			add(true, "/v1/poeConfiguration.html")
+		}
+		add(false, scripts("/v1/scripts/", slices.Concat(sharedScripts, helperScripts)...)...)
 	}
 	return pages, nil
 }
