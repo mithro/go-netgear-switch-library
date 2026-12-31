@@ -31,6 +31,14 @@ func TestPortsOfSSHAndTelnet(t *testing.T) {
 				t.Errorf("%s %s: exit %d, %q, %q", flag, command, code, out, errOut)
 			}
 		}
+		for _, command := range []string{"pvid 3 1", "vlan create 9 x", "port 3 down", "save-config", "hostname set x", "snmp-community remove 1", "delete-ssh-host-key rsa"} {
+			for _, last := range []string{" --dry-run", " --yes"} {
+				if code, out, errOut := run("--backend " + flag + " " + command + last); code != 1 || out != "" || !strings.Contains(errOut, "the port 1 in the host") ||
+					strings.HasPrefix(errOut, "error: DRY-RUN: this would be refused: ") != (last == " --dry-run") || strings.Count(errOut, "DRY-RUN") > 1 {
+					t.Errorf("%s %s%s: exit %d, %q, %q", flag, command, last, code, out, errOut)
+				}
+			}
+		}
 		if _, _, errOut := run("--backend http" + given + " hostname"); !strings.Contains(errOut, "note: --"+flag+"-port changes nothing here") {
 			t.Errorf("%s over http: %q", given, errOut)
 		}
@@ -50,16 +58,22 @@ func TestPortsOfSSHAndTelnet(t *testing.T) {
 	// The flag wins over the inventory.
 	inventory := filepath.Join(t.TempDir(), "switches.toml")
 	for _, tc := range []struct {
-		port  int
-		flags []string
-	}{{vsw.SSHPort, nil}, {1, []string{"--ssh-port", strconv.Itoa(vsw.SSHPort)}}} {
-		text := "[switches.a]\nmodel = \"gsm7252ps\"\nhost = \"127.0.0.1:1\"\nssh.port = " + strconv.Itoa(tc.port) + "\n"
+		backend string
+		port    int
+		flags   []string
+	}{
+		{"ssh", vsw.SSHPort, nil},
+		{"ssh", 1, []string{"--ssh-port", strconv.Itoa(vsw.SSHPort)}},
+		{"telnet", vsw.TelnetPort, nil},
+		{"telnet", 1, []string{"--telnet-port", strconv.Itoa(vsw.TelnetPort)}},
+	} {
+		text := "[switches.a]\nmodel = \"gsm7252ps\"\nhost = \"127.0.0.1:1\"\n" + tc.backend + ".port = " + strconv.Itoa(tc.port) + "\n"
 		if err := os.WriteFile(inventory, []byte(text), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		argv := append([]string{"--config", inventory, "--switch", "a", "--backend", "ssh", "--http-password-file", secret, "hostname"}, tc.flags...)
+		argv := append([]string{"--config", inventory, "--switch", "a", "--backend", tc.backend, "--http-password-file", secret, "hostname"}, tc.flags...)
 		if code, _, errOut := runCLI(argv, "", nil); code != 0 || errOut != "" {
-			t.Errorf("ssh.port = %d, %q: exit %d, %q", tc.port, tc.flags, code, errOut)
+			t.Errorf("%s.port = %d, %q: exit %d, %q", tc.backend, tc.port, tc.flags, code, errOut)
 		}
 	}
 }

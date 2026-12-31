@@ -76,6 +76,15 @@ func (cc *cmdContext) getSwitchToWrite(wf *writeFlags) (*netgearswitch.Switch, e
 // also why the real run would be, if package capabilities says that it would. What depends on the state of the switch,
 // such as a VLAN that exists, is not looked at: a dry run sends nothing.
 func (cc *cmdContext) refused(sw *netgearswitch.Switch, wf *writeFlags) error {
+	err := cc.whyRefused(sw, wf)
+	if err != nil && wf.dryRun {
+		err = fmt.Errorf("DRY-RUN: this would be refused: %w", err)
+	}
+	return err
+}
+
+// whyRefused is refused without the words for a dry run.
+func (cc *cmdContext) whyRefused(sw *netgearswitch.Switch, wf *writeFlags) error {
 	op, backend := cc.operation, cc.uses
 	if op == "" {
 		op = operations[cc.command]
@@ -89,9 +98,6 @@ func (cc *cmdContext) refused(sw *netgearswitch.Switch, wf *writeFlags) error {
 			return nil // a command that is not in operations; the library itself refuses
 		}
 		if err := sw.RequireNamedBackend(op); err != nil {
-			if wf.dryRun {
-				err = fmt.Errorf("DRY-RUN: this would be refused: %w", err)
-			}
 			return err
 		}
 	}
@@ -104,9 +110,6 @@ func (cc *cmdContext) refused(sw *netgearswitch.Switch, wf *writeFlags) error {
 	}
 	if err == nil && cc.uses != "" {
 		_, err = sw.ResolveBackend(cc.uses)
-	}
-	if err != nil && wf.dryRun {
-		err = fmt.Errorf("DRY-RUN: this would be refused: %w", err)
 	}
 	return err
 }
