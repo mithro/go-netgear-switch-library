@@ -79,10 +79,11 @@ func newUploadHostKeyCmd(cc *cmdContext) *cobra.Command {
 		upload := func(ctx context.Context, sw *netgearswitch.Switch, w netgearswitch.Write) (netgearswitch.SSHHostKeyResult, error) {
 			return sw.UploadSSHHostKeySCP(ctx, key, w)
 		}
-		if err := cc.refusedUnread(sw, func(ctx context.Context, sw *netgearswitch.Switch) error {
+		write := func(ctx context.Context, sw *netgearswitch.Switch) error {
 			_, err := upload(ctx, sw, netgearswitch.Write{Force: wf.force})
 			return err
-		}); err != nil {
+		}
+		if err := cc.refusedUnread(sw, write); err != nil {
 			return cc.libraryError(err)
 		}
 		pem, err := os.ReadFile(keyPath)
@@ -92,6 +93,9 @@ func newUploadHostKeyCmd(cc *cmdContext) *cobra.Command {
 		key = netgearswitch.SCPHostKey{Source: source, File: remoteFile, KeyPEM: string(pem)}
 		fingerprint, err := netgearswitch.CheckSSHHostKey(key)
 		if err != nil {
+			return cc.libraryError(err)
+		}
+		if err := refused(sw, write); err != nil { // before anybody is asked for the password
 			return cc.libraryError(err)
 		}
 		if key.Password, err = cc.readSecret("--scp-password-file", passwordFile); err != nil {

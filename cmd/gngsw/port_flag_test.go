@@ -90,6 +90,22 @@ func TestPortsOfSSHAndTelnet(t *testing.T) {
 		}
 	}
 
+	// Nor for a path or source that is refused.
+	for line, says := range map[string]string{
+		"upload-ssh-host-key-scp --remote-file k --scp-source a@b --key " + keyPEM:        "must be the absolute path",
+		"upload-ssh-host-key-scp --remote-file /k --scp-source a:sesam@b --key " + keyPEM: "must not contain a password",
+		"upload-certificate-scp --scp-source a@b --remote-dir staging":                    "must be an absolute path",
+	} {
+		for _, last := range []string{" --yes", " --yes --force", " --dry-run"} {
+			stdin := strings.NewReader("hunter2\n")
+			var out, errOut strings.Builder
+			code := Run(strings.Fields("--host 127.0.0.1 --model gsm7252ps --http-password-file "+secret+" --backend telnet "+line+" --scp-password-file -"+last), &App{Stdin: stdin, Stdout: &out, Stderr: &errOut})
+			if code != 1 || out.Len() != 0 || !strings.Contains(errOut.String(), says) || strings.Contains(errOut.String(), "sesam") || stdin.Len() != len("hunter2\n") {
+				t.Errorf("%s%s: exit %d, %q, %q, %d bytes left", line, last, code, out.String(), errOut.String(), stdin.Len())
+			}
+		}
+	}
+
 	// The flag wins over the inventory.
 	inventory := filepath.Join(t.TempDir(), "switches.toml")
 	for _, tc := range []struct {

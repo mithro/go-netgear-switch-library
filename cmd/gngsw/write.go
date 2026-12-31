@@ -936,23 +936,27 @@ at the answer, or save with "write memory" on the switch's own command line.`,
 		}
 		defer cc.closeSwitch(sw)
 		var scpPassword, certPEM string
-		upload := func(ctx context.Context, sw *netgearswitch.Switch) error {
+		uploadWith := func(ctx context.Context, sw *netgearswitch.Switch, force bool) error {
 			return sw.UploadCertificateSCP(ctx, netgearswitch.SCPCertificate{
 				Source: scpSource, Password: scpPassword, RemoteDir: remoteDir, Chain: chain, CertPEM: certPEM,
-			}, wf.force)
+			}, force)
 		}
+		upload := func(ctx context.Context, sw *netgearswitch.Switch) error { return uploadWith(ctx, sw, wf.force) }
 		if err := cc.refusedUnread(sw, upload); err != nil {
-			return cc.libraryError(err)
-		}
-
-		scpPassword, err = cc.readSecret("--scp-password-file", scpPasswordFile)
-		if err != nil {
 			return cc.libraryError(err)
 		}
 		if certPath != "" {
 			if certPEM, err = readTextFile(certPath); err != nil {
 				return cc.fail(safety.ExitError, "%s", err)
 			}
+		}
+		// Nobody is asked for the password of an upload that is refused anyway. That --force
+		// is missing is said after the file is read, as in Python.
+		if err := refused(sw, func(ctx context.Context, sw *netgearswitch.Switch) error { return uploadWith(ctx, sw, true) }); err != nil {
+			return cc.libraryError(err)
+		}
+		if scpPassword, err = cc.readSecret("--scp-password-file", scpPasswordFile); err != nil {
+			return cc.libraryError(err)
 		}
 		if err := cc.warnAboutCertificate(sw.CheckSCPCertificate(netgearswitch.SCPCertificate{CertPEM: certPEM})); err != nil {
 			return cc.libraryError(err)

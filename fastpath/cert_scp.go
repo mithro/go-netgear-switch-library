@@ -215,10 +215,14 @@ func checkSCPSource(source string) error {
 	return checkWord("SCP source", source)
 }
 
-// checkSCPDirectory checks the directory part, which may be empty.
+// checkSCPDirectory checks the directory part, which may be empty. One without the "/" would
+// end the name of the host, and that host would get the password.
 func checkSCPDirectory(dir string) error {
 	if dir == "" {
 		return nil
+	}
+	if dir[0] != '/' {
+		return errCliArgument("the SCP directory %q must be an absolute path; nothing was sent", dir)
 	}
 	return checkWord("SCP directory", dir)
 }
