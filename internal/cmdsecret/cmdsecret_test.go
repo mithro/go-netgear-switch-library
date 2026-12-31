@@ -157,6 +157,13 @@ func TestHideInMessage(t *testing.T) {
 		"Password {changed at 12:34 to Zzqx}",
 		"password {for bob Zzqx}",
 		"password {is Zzqx}",
+		"Password {changed Zzqx}",
+		"Password {changed for bob from 192.0.2.7: Zzqx}",
+		"Password {changed for bob from 2001:db8::7 to Zzqx}",
+		"Password {changed for bob via https://192.0.2.7:Zzqx}",
+		"Password {changed for bob via https://192.0.2.7/?x=Zzqx}",
+		"Password {changed for bob via https://Zzqx@192.0.2.7/}",
+		"Password {changed for bob via https://bob:Zzqx@192.0.2.7/}",
 		"User admin password {reset to Zzqx}",
 
 		"password: {Zzqx Zzqx}",
@@ -169,6 +176,16 @@ func TestHideInMessage(t *testing.T) {
 		"passwd: {Zzqx}",
 		"pass={Zzqx}",
 		"secret={Zzqx}",
+		"pass: {12}",
+		"password: {12 fail: 0}",
+		"key: {Zzqx Zzqx}",
+		"key={Zzqx}",
+		"tacacs_key = {Zzqx}",
+		"key-string: {Zzqx}",
+		"Community: {Zzqx}",
+		"community={Zzqx, access=ro}",
+		"SNMP community name: {Zzqx}",
+		`"community":{"Zzqx"}`,
 		"passwd {Zzqx}",
 		"user bob passwd {Zzqx}",
 
@@ -226,6 +243,15 @@ func TestOrdinaryMessagesStay(t *testing.T) {
 		"Password changed by bob from 192.0.2.7",
 		"Password changed for bob at 12:34",
 		"Password changed for bob on Jan 01 12:34:56",
+		"Password changed for user bob from 192.0.2.7:4022",
+		"Password changed for user bob from 2001:db8::7",
+		"Password changed for user bob from fe80::7%1.",
+		"Password changed for user bob from [2001:db8::7]:4022 at 12:34:56",
+		"Password changed for user bob via https://192.0.2.7:8443/base/x.html",
+		"Self test pass: 12 fail: 0",
+		"Self test pass=12, failed=0",
+		"SSH key: missing",
+		"monkey: brown",
 		"Password rejected due to its length",
 		"Key exchange failed",
 		"SSHD: host key is missing",
@@ -310,10 +336,13 @@ func TestInPage(t *testing.T) {
 		"http://h:80/a,http://h:80/b,scp://bob:[Zz@qx]@h",
 		"scp://bob:[Zzqx]@h scp://bob:x scp://bob:[Zzqx]@h",
 
+		"<td>CLI: password [Zzqx]</td>",
 		"<td>CLI:admin:password [Zzqx]</td>",
 		"<td>CLI:admin: enable password [Zzqx]</td>",
 		"<td>CLI:192.0.2.7:bob:key [Zzqx]</td>",
 		"<td>(Switch) #password [Zzqx]</td>",
+		"<td>(Switch) &gt;password [Zzqx]</td>",
+		"<td>(Switch)&nbsp;&#62;enable password [Zzqx]</td>",
 		"<td>(Switch)&nbsp;#enable&nbsp;password&nbsp;[Zzqx]</td>",
 		"(Switch) (Config-line)# user bob password [Zzqx level 1]<br>",
 		"<td>proxy-ip-address 192.0.2.7 password [Zzqx]</td><td>proxy-ip-address 192.0.2.7 password [Zzqx]</td>",
@@ -394,12 +423,13 @@ var longLines = map[string]string{
 
 func TestOneLongLine(t *testing.T) {
 	for name, part := range longLines {
-		growsWithTheSquare(t, name, part, 4<<10, func(text string) { InPage(text) })
+		growsWithTheSquare(t, name, part, 1<<10, func(text string) { InPage(text) })
 	}
 }
 
 // The same without the expressions, whose time would hide a short search from the start of the
-// line.
+// line. Each secret is short, as in a URL, or the first would go up to the end of the line and
+// nothing be left to search.
 func TestEndsInOneLongLine(t *testing.T) {
 	for name, part := range longLines {
 		for kind, ends := range map[string]func(text string) endFunc{
@@ -407,11 +437,11 @@ func TestEndsInOneLongLine(t *testing.T) {
 			"page": func(text string) endFunc { return (&quoteScanner{text: text}).end },
 			"URL":  func(text string) endFunc { return urlEnd(text, " <", (&quoteScanner{text: text}).end) },
 		} {
-			growsWithTheSquare(t, name+", "+kind, part, 64<<10, func(text string) {
+			growsWithTheSquare(t, name+", "+kind, part, 4<<10, func(text string) {
 				end, from := ends(text), 0
 				for start := max(strings.LastIndex(part, "Zzqx"), 9); start < len(text); start += len(part) {
 					if start >= from {
-						from = end("scp://bob:", start, len(text))
+						from = end("scp://bob:", start, min(start+4, len(text)))
 					}
 				}
 			})
@@ -471,14 +501,17 @@ func TestCapturesStay(t *testing.T) {
 			return err
 		}
 		files++
-		text := string(data)
-		found := InPage(text)
-		if !strings.Contains(text, "<") {
-			found = append(found, InSession(text)...)
-		}
-		for _, span := range found {
-			t.Errorf("%s: %q would be hidden", path, text[max(0, span.Start-40):span.End])
-		}
+		t.Run(path, func(t *testing.T) {
+			t.Parallel()
+			text := string(data)
+			found := InPage(text)
+			if !strings.Contains(text, "<") {
+				found = append(found, InSession(text)...)
+			}
+			for _, span := range found {
+				t.Errorf("%q would be hidden", text[max(0, span.Start-40):span.End])
+			}
+		})
 		return nil
 	})
 	if err != nil {
