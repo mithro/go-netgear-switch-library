@@ -334,7 +334,8 @@ func TestFacadeLosesTheCommandLineInAChange(t *testing.T) {
 		"out of service":  {"mode test-new", true, "cannot be used; to finish it, use change_snmp_community with position 3, inactive", 2, false},
 		"no way to look":  {"snmp-server community test-new", false, "NOT KNOWN", 1, false},
 		"the first table": {"show snmpcommunity", false, "nothing was copied or changed", 0, false},
-		"after an answer": {"snmp-server community test-new", true, "", 1, true},
+		"between the two": {"snmp-server community test-new", true, "which CAN BE USED", 1, true},
+		"after the visit": {"no snmp-server community mode test-new", true, "", 1, true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
