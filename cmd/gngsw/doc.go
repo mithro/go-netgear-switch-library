@@ -117,8 +117,8 @@
 //	poe PORT on|off|cycle|clear-fault     control PoE
 //	port PORT up|down                     enable or disable a port
 //	pvid PORT VLAN                        set a port's default VLAN
-//	save-config                           save the running configuration; on
-//	                                      the M4300s with --backend ssh or telnet
+//	save-config                           save the running configuration; the
+//	                                      M4300s need SSH or telnet for it
 //	set-poe-config PORT                   change a port's PoE settings;
 //	                                      --priority, --power-mode, --limit-type,
 //	                                      --limit-mw, --detection
