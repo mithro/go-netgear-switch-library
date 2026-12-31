@@ -440,10 +440,12 @@ func (l *lazyHTTPSession) PostXML(ctx context.Context, path, body string) (strin
 // not sent.
 // Without force it then always refuses, with an error wrapping [ErrProtectedPort]:
 // a bad certificate can lock everyone out of the web UI, and over plain HTTP the
-// private key crosses the network unencrypted. On the S3300 [WithHTTPS] avoids that.
+// private key crosses the network unencrypted. On the S3300 [WithHTTPS] avoids that. Add
+// [WithHTTPSCertificate], or whatever answers at the switch's address gets the key.
 //
 // NETGEAR's manuals for both models say that a certificate can be loaded only while
-// HTTPS is off. An S3300-52X said that it had taken one with HTTPS on (July 2026). This
+// HTTPS is off. By them an upload over HTTPS cannot work, but an S3300-52X said that it had
+// taken one with HTTPS on (July 2026). This
 // does not look whether it is on, nor turn it off or on. If the switch refuses, turn HTTPS
 // off, upload, take the error below that wraps [ErrCouldNotRead], turn HTTPS on and
 // compare [Switch.GetHTTPSCertificate].
@@ -481,7 +483,11 @@ func (s *Switch) UploadCertificate(ctx context.Context, certPEM, keyPEM string, 
 			return err
 		}
 		if !force {
-			if spec.Secure {
+			switch {
+			case spec.Secure && s.httpsCertificateList == nil:
+				return errNeedsForce("no certificate is pinned, so whatever answers at the switch's address gets the private key; " +
+					"pin the one it has now and the new one, with https.certificate_sha256 in the inventory, --https-certificate-sha256 or WithHTTPSCertificate")
+			case spec.Secure:
 				return errNeedsForce("a bad certificate can lock everyone out of the web UI, which is used over HTTPS here")
 			}
 			return errNeedsForce("this model's web UI is plain HTTP, so the private key crosses the network unencrypted")

@@ -53,9 +53,11 @@
 //
 // The web UI is used over plain HTTP except on the M4300-16X. On the GSM7252PS, S3300 and
 // M4300-24X the inventory's https.use = true asks for HTTPS, and the environment variable
-// NGSW_HTTPS (true or false) does so for every switch and wins; on a model that cannot do
-// what it says, each call is then an error. No tool argument changes it. Nobody has tried
-// HTTPS on these three.
+// NGSW_HTTPS (true or false) does so for every switch and wins. The web UI of a switch that
+// cannot do what it says is then refused, and the rest works. No tool argument changes it.
+// Nobody has tried HTTPS on these three. Without a pinned certificate, whatever answers at
+// the switch's address gets the password, and with upload_certificate the private key: set
+// https.certificate_sha256 in the inventory.
 //
 // If the inventory pins an SSH host key or an HTTPS certificate, a tool that goes over SSH
 // or a web UI used over HTTPS sends nothing to anything else. Over telnet, a web UI over

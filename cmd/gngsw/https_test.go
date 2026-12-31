@@ -56,3 +56,31 @@ func TestPrintedLinesAskForHTTPS(t *testing.T) {
 		t.Errorf("with the lines pasted: exit %d, %q", code, errOut)
 	}
 }
+
+// upload-certificate says who can get the private key: whoever listens over plain HTTP, and
+// over HTTPS without a pin whoever answers.
+func TestUploadCertificateSaysWhoGetsTheKey(t *testing.T) {
+	const listens, answers = "crosses the network unencrypted", "whatever answers at the switch's address gets the private key"
+	dir := t.TempDir()
+	certPEM, keyPEM := newKeyPair(t)
+	cert, key := filepath.Join(dir, "cert.pem"), filepath.Join(dir, "key.pem")
+	for path, text := range map[string]string{cert: certPEM, key: keyPEM} {
+		if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, tt := range []struct {
+		flags     []string
+		want, not string
+	}{
+		{nil, listens, answers},
+		{[]string{"--https"}, answers, listens},
+		{[]string{"--https", "--https-certificate-sha256", someCertificate}, "restarts its web server.", "gets the private key"},
+	} {
+		argv := append([]string{"--host", "192.0.2.1", "--model", "gsm7228ps"}, tt.flags...)
+		code, out, errOut := runCLI(append(argv, "upload-certificate", "--cert", cert, "--key", key, "--force"), "n\n", nil)
+		if said := out + errOut; code == 0 || !strings.Contains(said, tt.want) || strings.Contains(said, tt.not) {
+			t.Errorf("%v: exit %d, %q", tt.flags, code, said)
+		}
+	}
+}
