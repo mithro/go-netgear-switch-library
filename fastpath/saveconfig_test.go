@@ -185,6 +185,17 @@ func TestAnswersToWriteMemory(t *testing.T) {
 	}
 }
 
+// An error before the question counts too.
+func TestErrorBeforeTheQuestion(t *testing.T) {
+	const asked = "% Flash is nearly full\r\nAre you sure you want to save? (y/n) y\r\n"
+	if a := judgeSave(asked + "Configuration Saved!"); a.problem() == nil || a.refusal() != nil {
+		t.Errorf("then saved: %v, want that nobody knows", a.problem())
+	}
+	if a := judgeSave(asked); !refused(a.problem()) {
+		t.Errorf("then nothing: %v, want a refusal", a.problem())
+	}
+}
+
 // One question is answered, and only one about saving.
 func TestQuestionsOfWriteMemory(t *testing.T) {
 	const sure = "Are you sure you want to save? (y/n) "
