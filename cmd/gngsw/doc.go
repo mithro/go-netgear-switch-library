@@ -181,7 +181,7 @@
 //	            "snmp-community" where they could lock you out (see
 //	            below), "generate-ssh-host-key" on a stack, and the few
 //	            that always need it, such as "ip set"
-//	-y, --yes   do not ask
+//	-y, --yes   do not ask; warnings are printed all the same
 //
 // For upload-certificate-scp, put BASE-server.pem in the remote directory first,
 // and BASE-root.pem as well with --chain. BASE is the switch address with each

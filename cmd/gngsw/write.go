@@ -1037,19 +1037,14 @@ func (cc *cmdContext) runPortVlanWrite(wf *writeFlags, description string, actio
 }
 
 // runWarnedWrite is runWrite with a warning that depends on the switch, so the help
-// alone does not tell whether it applies. It is also printed if nothing is asked: in a
-// dry run, and with --yes.
+// alone does not tell whether it applies.
 func (cc *cmdContext) runWarnedWrite(wf *writeFlags, description string, warn func(*netgearswitch.Switch) string, action func(ctx context.Context, sw *netgearswitch.Switch) error) error {
 	sw, err := cc.getSwitchToWrite(wf)
 	if err != nil {
 		return cc.libraryError(err)
 	}
 	defer cc.closeSwitch(sw)
-	warning := warn(sw)
-	if (wf.dryRun || wf.yes) && warning != "" {
-		_, _ = fmt.Fprintln(cc.app.Stderr, warning)
-	}
-	return cc.runWriteWithSwitch(sw, wf, description, warning, action)
+	return cc.runWriteWithSwitch(sw, wf, description, warn(sw), action)
 }
 
 // generalModeWarning returns "" if sw's backend leaves the port's mode alone.

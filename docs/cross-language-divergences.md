@@ -967,7 +967,9 @@ Python main (`8128311`) does not have this.
      the GSM7252PS has none either.
    - `gngsw` warns of general mode on stderr before such a write, also with `--yes` and in
      a dry run. So it does before turning on a GS110EMX port over the web, which can set
-     its speed to auto. Python's CLI has neither warning.
+     its speed to auto. Python's CLI has neither warning. Where both have one, such as that
+     the private key crosses the network unencrypted, Python shows it only with the question
+     (`cli/safety.py` `do_write`), so not with `--yes` or in a dry run. Go always does.
 2. **The fake's `show vlan port all` has ingress filtering on for access and trunk
    ports**, as captured. Python's prints Disable for every port, so on its
    fake M4300s Go sees no trunk and does not refuse the write. Go's `show vlan`
