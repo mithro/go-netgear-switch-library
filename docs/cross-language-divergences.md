@@ -737,7 +737,7 @@ Each is a bug Python main (`23af0e1`) still has.
     1 (`refusedDryRun` in `cmd/gngsw/write.go`): the support tables say so without asking the
     switch. Python prints that it would do it.
 
-## Speed and flow control of a port (December 2026)
+## Speed, flow control and description of a port (December 2026)
 
 What each rests on is in PORT-2 in `hardware-findings.md`.
 
@@ -760,6 +760,12 @@ What each rests on is in PORT-2 in `hardware-findings.md`.
    real switch, and the capability table says so, for the GS728TPP too.
 7. **A member of a LAG** is refused without force, over the command line and the web UIs of
    the managed switches. Python does not look.
+8. **The description over the web** can be set on the S3300, GS110EMX and GS305EP too
+   (`SetPortDescription` in `webui/writer.go`). Python has it on the GS728TPP only. Go
+   refuses a text that is too long for the page or has a character that no capture shows. See
+   PORT-3 in `hardware-findings.md`.
+9. **A space in a form for the GS110EMX** is sent as `%20`, as from the page's script. Python
+   sends `+`. Neither was tried on a real switch.
 
 ## Pages that show another item (December 2026)
 

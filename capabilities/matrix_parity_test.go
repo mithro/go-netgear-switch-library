@@ -71,22 +71,25 @@ var pendingVerdicts = map[matrixKey]Support{
 	{"gsm7228ps", "http", "delete_vlan"}: SupportUnverified,
 }
 
-// onlyInGo are the writes that Go has and Python does not: "Speed and flow control of
-// a port" there. They have a caveat too.
+// onlyInGo are the writes that Go has and Python does not: "Speed, flow control and
+// description of a port" there. They have a caveat too.
 var onlyInGo = map[matrixKey]bool{
-	{"gs105pe", "http", "set_flow_control"}:   true,
-	{"gs105pe", "http", "set_port_speed"}:     true,
-	{"gs110emx", "http", "set_flow_control"}:  true,
-	{"gs110emx", "http", "set_port_speed"}:    true,
-	{"gs305ep", "http", "set_flow_control"}:   true,
-	{"gs305ep", "http", "set_port_speed"}:     true,
-	{"gsm7228ps", "http", "set_flow_control"}: true,
-	{"gsm7228ps", "http", "set_port_speed"}:   true,
-	{"gsm7252ps", "http", "set_port_speed"}:   true,
-	{"m4300-16x", "http", "set_flow_control"}: true,
-	{"m4300-16x", "http", "set_port_speed"}:   true,
-	{"m4300-24x", "http", "set_flow_control"}: true,
-	{"m4300-24x", "http", "set_port_speed"}:   true,
+	{"gs105pe", "http", "set_flow_control"}:       true,
+	{"gs105pe", "http", "set_port_speed"}:         true,
+	{"gs110emx", "http", "set_flow_control"}:      true,
+	{"gs110emx", "http", "set_port_description"}:  true,
+	{"gs305ep", "http", "set_port_description"}:   true,
+	{"gsm7228ps", "http", "set_port_description"}: true,
+	{"gs110emx", "http", "set_port_speed"}:        true,
+	{"gs305ep", "http", "set_flow_control"}:       true,
+	{"gs305ep", "http", "set_port_speed"}:         true,
+	{"gsm7228ps", "http", "set_flow_control"}:     true,
+	{"gsm7228ps", "http", "set_port_speed"}:       true,
+	{"gsm7252ps", "http", "set_port_speed"}:       true,
+	{"m4300-16x", "http", "set_flow_control"}:     true,
+	{"m4300-16x", "http", "set_port_speed"}:       true,
+	{"m4300-24x", "http", "set_flow_control"}:     true,
+	{"m4300-24x", "http", "set_port_speed"}:       true,
 }
 
 // caveatsOnlyInGo are where Go says more of what an answer rests on. Python has

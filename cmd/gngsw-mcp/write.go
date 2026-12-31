@@ -159,8 +159,11 @@ type setPortDescriptionIn struct {
 
 func registerSetPortDescription(s *mcp.Server, env EnvFunc) {
 	addTool(s, &mcp.Tool{
-		Name:        "set_port_description",
-		Description: "Set a port's description. Pass an empty string to clear it.",
+		Name: "set_port_description",
+		Description: "Set a port's description. Pass an empty string to clear it. The default backend sends the description alone. " +
+			"Over http, on the S3300 (up to 64 characters), GS110EMX (20) and GS305EP (16), the request carries the port's other settings too, " +
+			"was never tried on a real switch, and does not take & < > \" ' \\ and %. There a GS110EMX port with a fixed speed is refused, " +
+			"and a GS305EP port whose PoE priority is not low.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in setPortDescriptionIn) (*mcp.CallToolResult, any, error) {
 		return runWrite(ctx, env, in.selectorFields, in.Backend, "set_port_description", func(ctx context.Context, sw *netgearswitch.Switch, backend *model.Backend) error {
 			return sw.SetPortDescription(ctx, in.Port, in.Description, netgearswitch.Write{Force: in.Force, Backend: backend})

@@ -98,6 +98,11 @@ func httpSupport(m *model.SwitchModel, spec *webui.HTTPModelSpec, op Operation) 
 			return SupportUnsupported, reason
 		}
 	}
+	if op.Name == "set_port_description" {
+		if reason := webui.PortDescriptionRefusal(spec); reason != "" {
+			return SupportUnsupported, reason
+		}
+	}
 	if op.Name == "set_flow_control" {
 		if reason := webui.FlowControlRefusal(spec); reason != "" {
 			return SupportUnsupported, reason
@@ -191,27 +196,25 @@ func httpPathFor(spec *webui.HTTPModelSpec, op Operation) string {
 	}
 
 	simple := map[string]string{
-		"get_ports":           spec.DashboardPath,
-		"get_stats":           spec.StatsPath,
-		"get_poe":             spec.PoEStatusPath,
-		"get_pvids":           spec.PvidPath,
-		"get_vlans":           spec.VlanConfigPath,
-		"get_macs":            spec.MacTablePath,
-		"get_lldp":            spec.LLDPPath,
-		"get_syslog":          spec.SyslogPath,
-		"get_users":           spec.UsersPath,
-		"set_poe":             spec.PoEConfigPath,
-		"set_poe_config":      spec.PoEConfigPath,
-		"cycle_poe":           spec.PoEConfigPath,
-		"clear_poe_fault":     spec.PoEConfigPath,
-		"set_pvid":            spec.PvidPath,
-		"set_vlan_membership": spec.VlanMembershipPath,
-		"create_vlan":         cmp.Or(spec.VlanRowsPath, spec.VlanConfigPath),
-		"delete_vlan":         cmp.Or(spec.VlanRowsPath, spec.VlanConfigPath),
-		"set_port_enabled":    spec.PortConfigPath,
-		// Only the XML-API dialect has a grounded description write; every
-		// other dialect is handled by the branch above returning "" for it.
-		"set_port_description": "",
+		"get_ports":            spec.DashboardPath,
+		"get_stats":            spec.StatsPath,
+		"get_poe":              spec.PoEStatusPath,
+		"get_pvids":            spec.PvidPath,
+		"get_vlans":            spec.VlanConfigPath,
+		"get_macs":             spec.MacTablePath,
+		"get_lldp":             spec.LLDPPath,
+		"get_syslog":           spec.SyslogPath,
+		"get_users":            spec.UsersPath,
+		"set_poe":              spec.PoEConfigPath,
+		"set_poe_config":       spec.PoEConfigPath,
+		"cycle_poe":            spec.PoEConfigPath,
+		"clear_poe_fault":      spec.PoEConfigPath,
+		"set_pvid":             spec.PvidPath,
+		"set_vlan_membership":  spec.VlanMembershipPath,
+		"create_vlan":          cmp.Or(spec.VlanRowsPath, spec.VlanConfigPath),
+		"delete_vlan":          cmp.Or(spec.VlanRowsPath, spec.VlanConfigPath),
+		"set_port_enabled":     spec.PortConfigPath,
+		"set_port_description": spec.DashboardPath,
 		"set_port_speed":       spec.DashboardPath,
 		"set_flow_control":     spec.DashboardPath,
 		// The add is refused on every dialect -- the M4300 firmware rejects

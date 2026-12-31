@@ -407,7 +407,15 @@ func newDescribeCmd(cc *cmdContext) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "describe PORT DESCRIPTION",
 		Short: "set or clear a port's description (pass '' to clear)",
-		Args:  cobra.ExactArgs(2),
+		Long: `Set a port's description, or clear it with ''.
+
+"--backend http" does this on the S3300, GS110EMX, GS305EP and GS728TPP only. But for the
+GS728TPP it was never tried on a real switch: the S3300 takes up to 64 characters, the
+GS110EMX 20 and the GS305EP 16, without & < > " ' \ and %. The request carries the port's
+other settings too, as the page has them, and they are compared afterwards. A GS110EMX port
+with a fixed speed is refused, and a GS305EP port whose PoE priority is not low, because the
+request could change those. SNMP and NSDP, the defaults, send the description alone.`,
+		Args: cobra.ExactArgs(2),
 	}
 	wf := addWriteFlags(cmd)
 	cmd.RunE = func(_ *cobra.Command, args []string) error {

@@ -39,7 +39,7 @@ const snmpAccess = "none yet: Python has nothing for SNMP access"
 // leave it out, and TestWrites checks that Python refuses it still.
 func onlyGoWrites(m *model.SwitchModel, b model.Backend, op string) bool {
 	return b == model.BackendHTTP && m.Key != "gs728tpp" && supports(m, b, op) &&
-		(op == "set_port_speed" || op == "set_flow_control")
+		(op == "set_port_speed" || op == "set_flow_control" || op == "set_port_description")
 }
 
 // goOnlyReads are the read tools that only Go has. Those that use a backend are in the

@@ -991,7 +991,7 @@ func (c *HTTPClient) PostForm(ctx context.Context, path string, data map[string]
 	}
 	generation := c.sessionGeneration()
 	body := mergeTokenField(c.spec, c.getToken(), data)
-	status, text, err := c.postOnce(ctx, path, strings.NewReader(encodeForm(body)), "application/x-www-form-urlencoded")
+	status, text, err := c.postOnce(ctx, path, strings.NewReader(c.encodeBody(body)), "application/x-www-form-urlencoded")
 	if err != nil {
 		return "", c.postFailed(ctx, generation, err)
 	}
@@ -1302,6 +1302,15 @@ func readBody(resp *http.Response) (string, error) {
 		return "", err
 	}
 	return string(data), nil
+}
+
+// encodeBody encodes the form of a page. The port page of a gs110emx sends its form from a
+// script, which escapes a space as %20. That it takes a "+" for one is not known.
+func (c *HTTPClient) encodeBody(data map[string]string) string {
+	if isGS110EMXDialect(c.spec) {
+		return strings.ReplaceAll(encodeForm(data), "+", "%20") // a real + is %2B
+	}
+	return encodeForm(data)
 }
 
 // encodeForm form-urlencodes data, mirroring httpx's data=... kwarg.
