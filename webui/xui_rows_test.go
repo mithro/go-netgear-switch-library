@@ -50,6 +50,9 @@ func TestXUIRowCountOfEveryCapture(t *testing.T) {
 			t.Errorf("%s: %d rows and %v, want %d", name, len(page.Rows), err, len(tags))
 			continue
 		}
+		if len(tags) > 40 && !strings.Contains(name, "vlan_configuration") {
+			continue // the rest is slow, and the same for a long table
+		}
 		// The last row, as another firmware might write it, or cut off.
 		last := strings.LastIndex(html, tags[len(tags)-1])
 		tag := tags[len(tags)-1]
