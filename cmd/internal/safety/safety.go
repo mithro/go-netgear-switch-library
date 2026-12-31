@@ -51,10 +51,11 @@ func ExitCodeFor(err error) int {
 }
 
 // CancelledWrite adds to err, the error of a write whose context was cancelled,
-// that the change may have been made, unless err says so already or says that
-// nothing was changed.
+// that the change may have been made, unless err says so already, or says that
+// nothing was changed or what is set now.
 func CancelledWrite(err error) error {
-	if errors.Is(err, fastpath.ErrNothingChanged) || strings.Contains(err.Error(), "read the setting back") {
+	var stopped *fastpath.StoppedPartWayError
+	if errors.As(err, &stopped) || errors.Is(err, fastpath.ErrNothingChanged) || strings.Contains(err.Error(), "read the setting back") {
 		return err
 	}
 	return fmt.Errorf("the write was interrupted, but the change may have been made in part or in full; read the setting back: %w", err)

@@ -769,19 +769,31 @@ func checkAccepted(command, out string) error {
 // a refusal can be the late answer to the command before.
 func runChanges(ctx context.Context, sess Session, commands []string) error {
 	for _, command := range commands {
-		out, err := sess.Run(ctx, command)
-		if errors.Is(err, ErrCliWrongAnswer) {
-			return fmt.Errorf("%w; the change may have been made, so read the setting back", err)
+		if doubt, err := runChange(ctx, sess, command); err != nil && doubt != "" {
+			return fmt.Errorf("%w; %s, so read the setting back", err, doubt)
 		} else if err != nil {
 			return err
 		}
-		if err := checkAccepted(command, out); errors.Is(err, ErrCliWrongAnswer) {
-			return fmt.Errorf("%w; the change may have been made, so read the setting back", err)
-		} else if err != nil {
-			return fmt.Errorf("%w; if this answer came late, the change may have been made, so read the setting back", err)
-		}
 	}
 	return nil
+}
+
+// runChange sends one command that changes something. If it fails, doubt says why the
+// change may have been made all the same, unless err does.
+func runChange(ctx context.Context, sess Session, command string) (doubt string, err error) {
+	const doubtful = "the change may have been made"
+	out, err := sess.Run(ctx, command)
+	if errors.Is(err, ErrCliWrongAnswer) {
+		return doubtful, err
+	} else if err != nil {
+		return "", err
+	}
+	if err := checkAccepted(command, out); errors.Is(err, ErrCliWrongAnswer) {
+		return doubtful, err
+	} else if err != nil {
+		return "if this answer came late, " + doubtful, err
+	}
+	return "", nil
 }
 
 // inMode runs enter (a nested config-mode entry sequence, e.g.

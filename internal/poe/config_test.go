@@ -74,3 +74,39 @@ func TestCheckLimitNeedsTheMostThePortCanDeliver(t *testing.T) {
 		t.Errorf("no limit type: %v", err)
 	}
 }
+
+func TestCheckDraw(t *testing.T) {
+	limit := func(mw int) model.PoEConfig { return model.PoEConfig{PowerLimitMw: &mw} }
+	draws := func(mw int) model.PoEStatus { return configured(func(s *model.PoEStatus) { s.PowerMw = &mw }) }
+	byClass := draws(16000)
+	byClass.LimitType = model.Ptr(model.PoELimitTypeClass)
+	off := configured(func(s *model.PoEStatus) { s.PowerMw = nil })
+	disabled := draws(16000)
+	disabled.PowerMode = model.Ptr(model.PoEPowerMode("Disable"))
+	mode := func(m model.PoEPowerMode) model.PoEConfig { return model.PoEConfig{PowerMode: &m} }
+	for name, tc := range map[string]struct {
+		config model.PoEConfig
+		before model.PoEStatus
+		want   string // "" if it is allowed
+	}{
+		"lower":              {limit(4999), draws(5000), "delivers 5000 mW now, and the limit would be 4999 mW"},
+		"the same":           {limit(5000), draws(5000), ""},
+		"off":                {limit(3000), off, ""},
+		"limit unchanged":    {limit(15400), draws(16000), ""},
+		"type unchanged":     {model.PoEConfig{LimitType: model.Ptr(model.PoELimitTypeUser)}, draws(16000), ""},
+		"limit counts now":   {model.PoEConfig{LimitType: model.Ptr(model.PoELimitTypeUser), PowerLimitMw: model.Ptr(15400)}, byClass, "15400 mW"},
+		"mode unchanged":     {mode("Disable"), disabled, ""},
+		"stored limit":       {model.PoEConfig{LimitType: model.Ptr(model.PoELimitTypeUser)}, byClass, "16000 mW now, and the limit would be 15400 mW"},
+		"no limit":           {model.PoEConfig{LimitType: model.Ptr(model.PoELimitTypeNone)}, draws(16000), ""},
+		"802.3af":            {mode("802.3AF"), draws(15401), "15401 mW now, and the power mode 802.3AF allows at most 15400 mW"},
+		"Disable":            {mode("Disable"), draws(15401), "15400 mW"},
+		"enough for 802.3af": {mode(model.PoEPowerModeDot3AF), draws(15400), ""},
+		"802.3at":            {mode(model.PoEPowerModeDot3AT), draws(20000), ""},
+		"priority":           {model.PoEConfig{Priority: model.Ptr(model.PoEPriorityHigh)}, draws(20000), ""},
+	} {
+		err := poe.CheckDraw(tc.config, tc.before)
+		if tc.want == "" && err != nil || tc.want != "" && (!errors.Is(err, model.ErrProtectedPort) || !strings.Contains(err.Error(), tc.want)) {
+			t.Errorf("%s: %v, want %q", name, err, tc.want)
+		}
+	}
+}

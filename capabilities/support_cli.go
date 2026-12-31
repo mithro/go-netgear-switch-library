@@ -18,7 +18,6 @@ import (
 	"fmt"
 
 	"github.com/mithro/go-netgear-switch-library/fastpath"
-	"github.com/mithro/go-netgear-switch-library/internal/poe"
 	"github.com/mithro/go-netgear-switch-library/model"
 )
 
@@ -76,7 +75,12 @@ func cliSupport(m *model.SwitchModel, op Operation) (Support, string) {
 		return SupportSupported, ""
 	}
 	if op.Name == "set_poe_config" {
-		return SupportUnverified, poe.NoConfigByCLI(m)
+		if reason, unverified := fastpath.PoEConfigRefusal(m); unverified {
+			return SupportUnverified, reason
+		} else if reason != "" {
+			return SupportUnsupported, reason
+		}
+		return SupportSupported, ""
 	}
 	if op.Name == "get_macs" && !m.HasMACTable() {
 		// Same "currently unreachable" caveat as snmpSupport's identical

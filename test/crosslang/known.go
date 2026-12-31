@@ -35,11 +35,16 @@ var pendingWrites = map[string]string{
 
 const snmpAccess = "none yet: Python has nothing for SNMP access"
 
-// onlyGoWrites reports whether only Go has the write op on m over b. The other tests
-// leave it out, and TestWrites checks that Python refuses it still.
-func onlyGoWrites(m *model.SwitchModel, b model.Backend, op string) bool {
-	return (b == model.BackendHTTP || b == model.BackendSNMP) && m.Key != "gs728tpp" && supports(m, b, op) &&
-		(op == "set_port_speed" || op == "set_flow_control")
+// onlyGoHas reports whether only Go has op, which Python has elsewhere, on m over b. The
+// other tests leave it out, and TestWrites checks that Python refuses it still.
+func onlyGoHas(m *model.SwitchModel, b model.Backend, op string) bool {
+	switch op {
+	case "set_port_speed", "set_flow_control":
+		return (b == model.BackendHTTP || b == model.BackendSNMP) && m.Key != "gs728tpp" && supports(m, b, op)
+	case "get_poe_budget":
+		return m.Key == "m4300-16x" && (b == model.BackendSSH || b == model.BackendTelnet)
+	}
+	return false
 }
 
 // goOnlyReads are the read tools that only Go has. Those that use a backend are in the
@@ -439,6 +444,8 @@ var mcpToolDifferences = known(
 	difference{"clear_poe_fault", parts{"description": "8a0814bb"}, forceWhen},
 	difference{"create_vlan", parts{"description": "8e20e229"}, forceWhen},
 	difference{"cycle_poe", parts{"description": "81791295"}, forceWhen},
+	difference{"get_poe_budget", parts{"description": "7e11736c"},
+		"only Go reads the command line of the M4300-16X, where the unit is not known"},
 	difference{"get_ports", parts{"description": "93b2ab93"}, onUnknown},
 	difference{"get_lldp", parts{"description": "3be3c39c"},
 		"Go says what each backend tells of a neighbour, and that the neighbour chooses it"},

@@ -280,7 +280,7 @@ func newPoeBudgetCmd(cc *cmdContext) *cobra.Command {
 	return &cobra.Command{
 		Use: "poe-budget",
 		Short: "show how much PoE power the switch can supply and is supplying " +
-			"(the GS728TPP's unit is not confirmed)",
+			"(the unit of the GS728TPP, and of the M4300-16X's command line, is not confirmed)",
 		Args: cobra.NoArgs,
 		RunE: func(*cobra.Command, []string) error {
 			return runRead(cc, func(ctx context.Context, sw *netgearswitch.Switch) ([]netgearswitch.PoEBudget, error) {

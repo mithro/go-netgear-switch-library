@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"strings"
 	"testing"
@@ -25,6 +26,35 @@ func TestPoeBudgetCommand(t *testing.T) {
 	code, _, errOut := runCLI([]string{"--host", "192.0.2.1", "--model", "gs110emx", "poe-budget"}, "", nil)
 	if code == 0 || !strings.Contains(errOut, "has no PoE") {
 		t.Errorf("a model without PoE: exit %d, stderr %q", code, errOut)
+	}
+}
+
+// The command line of the M4300-16X gives numbers without a unit: the powers are then
+// null, and the unit is not confirmed.
+func TestPoeBudgetWithoutAUnit(t *testing.T) {
+	vsw := startVirtualSwitch(t, "m4300-16x")
+	m, err := netgearswitch.GetModel("m4300-16x")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ssh, err := netgearswitch.New(m, vsw.Host, netgearswitch.WithSSHPort(vsw.SSHPort), netgearswitch.WithBackend(netgearswitch.BackendSSH),
+		netgearswitch.WithCLIUsername("admin"), netgearswitch.WithCLIPassword("password"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	code, out, errOut := runCLI([]string{"--json", "poe-budget"}, "", snmpSwitchFactory(ssh))
+	var got []map[string]any
+	if err := json.Unmarshal([]byte(out), &got); code != 0 || err != nil || len(got) != 1 {
+		t.Fatalf("exit %d, %v, %q %q", code, err, out, errOut)
+	}
+	for field, want := range map[string]any{"nominal_mw": nil, "consumed_mw": nil, "power_unit_confirmed": false, "oper_status": "on"} {
+		if v, there := got[0][field]; !there || v != want {
+			t.Errorf("%s = %v, there: %t; want %v", field, v, there, want)
+		}
+	}
+	code, out, _ = runCLI([]string{"poe-budget"}, "", snmpSwitchFactory(ssh))
+	if code != 0 || !strings.Contains(out, "UNKNOWN UNIT") {
+		t.Errorf("as a table: exit %d, %q", code, out)
 	}
 }
 
@@ -83,5 +113,19 @@ func TestSetPoEConfigCommand(t *testing.T) {
 	want.Priority, want.DetectionType = "Critical", "802.3af 4point Only"
 	if code != 0 || config(3) != want {
 		t.Errorf("two over HTTP: exit %d, %q, %+v, want %+v", code, errOut, config(3), want)
+	}
+	ssh, err := netgearswitch.New(m, vsw.Host, netgearswitch.WithSSHPort(vsw.SSHPort), netgearswitch.WithBackend(netgearswitch.BackendSSH),
+		netgearswitch.WithCLIUsername("admin"), netgearswitch.WithCLIPassword("password"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	code, _, errOut = runCLI([]string{"set-poe-config", "3", "-y", "--priority", "medium"}, "", snmpSwitchFactory(ssh))
+	if code != safety.ExitError || config(3) != want || !strings.Contains(errOut, `only "low", "high", "critical"`) {
+		t.Errorf("medium over SSH: exit %d, %q", code, errOut)
+	}
+	code, _, errOut = runCLI([]string{"set-poe-config", "3", "-y", "--priority", "high", "--limit-mw", "8000"}, "", snmpSwitchFactory(ssh))
+	want.Priority, want.LimitMw = "High", 8000
+	if code != 0 || config(3) != want {
+		t.Errorf("over SSH: exit %d, %q, %+v, want %+v", code, errOut, config(3), want)
 	}
 }

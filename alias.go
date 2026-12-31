@@ -435,6 +435,7 @@ var (
 	ErrProtectedPort         = model.ErrProtectedPort
 	ErrLockOut               = model.ErrLockOut
 	ErrMoreAccess            = model.ErrMoreAccess
+	ErrNothingChanged        = model.ErrNothingChanged
 	ErrKnownUnimplemented    = model.ErrKnownUnimplemented
 	ErrCredential            = model.ErrCredential
 	ErrConfig                = model.ErrConfig
