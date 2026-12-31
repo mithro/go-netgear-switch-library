@@ -978,8 +978,26 @@ func generalModeWarning(sw *netgearswitch.Switch, force bool) string {
 	return fmt.Sprintf("WARNING: over %s this puts the port in switchport mode general, which can take it out of its other VLANs. %s", backend, trunk)
 }
 
+const webPVIDHelp = `Over http on the GSM7252PS, a member of a LAG is refused, also with --force. A trunk
+is not recognised there, and the port need not be in the VLAN: untagged traffic then
+goes to the new VLAN at once. List uplinks in protected_ports.`
+
+// webPVIDUnchecked reports whether sw's backend sets a PVID without a look at the port's
+// VLANs, on a page that does not show them. It is said before the change and after it.
+func webPVIDUnchecked(sw *netgearswitch.Switch) bool {
+	backend, err := sw.ResolveBackend()
+	return err == nil && backend == model.BackendHTTP && sw.Model().Key == "gsm7252ps"
+}
+
+func pvidWarning(sw *netgearswitch.Switch, force bool) string {
+	if webPVIDUnchecked(sw) {
+		return "WARNING: over http on the GSM7252PS a trunk is not recognised, and the port need not be in the VLAN: untagged traffic then goes to the new VLAN at once. List uplinks in protected_ports."
+	}
+	return generalModeWarning(sw, force)
+}
+
 func newPVIDCmd(cc *cmdContext) *cobra.Command {
-	cmd := &cobra.Command{Use: "pvid PORT VLAN", Short: "set a port's PVID", Long: "Set a port's PVID.\n\n" + trunkHelp + "\n\nOver http on the GSM7252PS, a member of a LAG is refused, also with --force.", Args: cobra.ExactArgs(2)}
+	cmd := &cobra.Command{Use: "pvid PORT VLAN", Short: "set a port's PVID", Long: "Set a port's PVID.\n\n" + trunkHelp + "\n\n" + webPVIDHelp, Args: cobra.ExactArgs(2)}
 	wf := addWriteFlags(cmd)
 	cmd.RunE = func(_ *cobra.Command, args []string) error {
 		port, err := parseIntArg(args[0], "port")
@@ -991,8 +1009,15 @@ func newPVIDCmd(cc *cmdContext) *cobra.Command {
 			return cc.usageError("%s", err)
 		}
 		description := fmt.Sprintf("set PVID port %d -> VLAN %d", port, vlan)
-		return cc.runPortVlanWrite(wf, description, func(ctx context.Context, sw *netgearswitch.Switch) error {
-			return sw.SetPVID(ctx, port, vlan, netgearswitch.Write{Force: wf.force})
+		warn := func(sw *netgearswitch.Switch) string { return pvidWarning(sw, wf.force) }
+		return cc.runWarnedWrite(wf, description, warn, func(ctx context.Context, sw *netgearswitch.Switch) error {
+			if err := sw.SetPVID(ctx, port, vlan, netgearswitch.Write{Force: wf.force}); err != nil {
+				return err
+			}
+			if webPVIDUnchecked(sw) {
+				_, _ = fmt.Fprintf(cc.app.Stderr, "NOTE: whether port %d is a trunk was not checked. Its untagged traffic now goes to VLAN %d.\n", port, vlan)
+			}
+			return nil
 		})
 	}
 	return cmd

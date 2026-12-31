@@ -180,7 +180,9 @@ func (s *Switch) SetFlowControl(ctx context.Context, port int, enabled bool, o W
 // SetPVID sets the default VLAN of a port. A protected port needs Force. Every
 // backend serves it, except the web UI of the M4300s and S3300: that of the S3300 and
 // M4300-24X was never tried on a real switch, and is refused before the login. The web
-// UI of the GSM7252PS refuses a port in a link aggregation group, also with Force. Over
+// UI of the GSM7252PS refuses a port in a link aggregation group, also with Force. It does
+// not recognise a trunk, and the port need not be in the VLAN: untagged traffic then goes
+// to the new VLAN at once. So list uplinks with [WithProtectedPorts]. Over
 // SSH and telnet on the M4300s and S3300 it also changes the port's switchport
 // mode, and a trunk port needs Force; see [Switch.SetVlanMembership]. What a PVID
 // set over SNMP does to a trunk port of an M4300 is not known. On the web UI of the

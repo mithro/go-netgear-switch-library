@@ -138,8 +138,10 @@ type setPVIDIn struct {
 
 func registerSetPVID(s *mcp.Server, env EnvFunc) {
 	addTool(s, &mcp.Tool{
-		Name:        "set_pvid",
-		Description: "Set a port's PVID (native VLAN). Disruptive." + trunkDoc + " Over http on the gsm7252ps, a member of a LAG is refused, also with force.",
+		Name: "set_pvid",
+		Description: "Set a port's PVID (native VLAN). Disruptive." + trunkDoc + " Over http on the gsm7252ps, a member of a LAG is refused, also with force. " +
+			"A trunk is not recognised there, and the port need not be in the VLAN: untagged traffic then goes to the new VLAN at once. " +
+			"List uplinks in protected_ports.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in setPVIDIn) (*mcp.CallToolResult, any, error) {
 		return runWrite(ctx, env, in.selectorFields, in.Backend, "set_pvid", func(ctx context.Context, sw *netgearswitch.Switch, backend *model.Backend) error {
 			return sw.SetPVID(ctx, in.Port, in.Vlan, netgearswitch.Write{Force: in.Force, Backend: backend})

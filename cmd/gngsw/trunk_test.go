@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -197,5 +198,59 @@ func TestPortSettingsWarnOfThePriority(t *testing.T) {
 				t.Errorf("the help of %s does not say %q:\n%s", command, want, help)
 			}
 		}
+	}
+}
+
+// Over http on the GSM7252PS nothing stops a change of an uplink but protected_ports.
+func TestPVIDOverHTTPSaysThatATrunkIsNotRecognised(t *testing.T) {
+	const warning = "WARNING: over http on the GSM7252PS a trunk is not recognised, and the port need not be in the VLAN"
+	const note = "NOTE: whether port 45 is a trunk was not checked. Its untagged traffic now goes to VLAN 99."
+	vsw := startVirtualSwitch(t, "gsm7252ps")
+	m, err := netgearswitch.GetModel("gsm7252ps")
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := func(backend netgearswitch.Backend, flag, answer string) (int, string) {
+		port := vsw.HTTPPort
+		if backend == netgearswitch.BackendSNMP {
+			port = vsw.SnmpPort
+		}
+		sw, err := netgearswitch.New(m, fmt.Sprintf("%s:%d", vsw.Host, port), netgearswitch.WithBackend(backend),
+			netgearswitch.WithHTTPPassword("password"), netgearswitch.WithSNMPCommunity("public"),
+			netgearswitch.WithSNMPWriteCommunityResolver(func() (*string, error) { return model.Ptr("public"), nil }))
+		if err != nil {
+			t.Fatal(err)
+		}
+		args := []string{"pvid", "45", "99"}
+		if flag != "" {
+			args = append(args, flag)
+		}
+		code, _, stderr := runCLI(args, answer, snmpSwitchFactory(sw))
+		return code, stderr
+	}
+	http, snmp := netgearswitch.BackendHTTP, netgearswitch.BackendSNMP
+	for _, tc := range []struct {
+		backend      netgearswitch.Backend
+		flag, answer string
+		code         int
+		warned, done int
+	}{
+		{http, "--dry-run", "", safety.ExitOK, 1, 0},
+		{http, "", "n\n", safety.ExitError, 1, 0},
+		{http, "", "y\n", safety.ExitOK, 1, 1},
+		{http, "--yes", "", safety.ExitOK, 1, 1},
+		{snmp, "--yes", "", safety.ExitOK, 0, 0},
+	} {
+		code, stderr := run(tc.backend, tc.flag, tc.answer)
+		if code != tc.code || strings.Count(stderr, warning) != tc.warned || strings.Count(stderr, note) != tc.done {
+			t.Errorf("%s %q %q = %d, stderr %q", tc.backend, tc.flag, tc.answer, code, stderr)
+		}
+		if before, _, asked := strings.Cut(stderr, "\nAbout to "); asked && !strings.Contains(before, warning) {
+			t.Errorf("the warning is not above the question: %q", stderr)
+		}
+	}
+	_, help, _ := runCLI([]string{"pvid", "--help"}, "", nil)
+	if text := strings.Join(strings.Fields(help), " "); !strings.Contains(text, "a member of a LAG is refused, also with --force. A trunk is not recognised there, and the port need not be in the VLAN: untagged traffic then goes to the new VLAN at once. List uplinks in protected_ports.") {
+		t.Errorf("the help does not say it:\n%s", help)
 	}
 }

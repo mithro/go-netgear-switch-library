@@ -240,6 +240,8 @@ the MCP tools.
 - **The PVID over the web UI** was changed on a real switch by the Python library, in 9 to
   12 s. A port in a LAG is refused there, see
   [PVID-1](hardware-findings.md#pvid-1-2026-12-30-setting-a-pvid-on-the-web-page-of-the-managed-models).
+  **A trunk is not recognised there,** and the port need not be in the VLAN: untagged traffic
+  then goes to the new VLAN at once. List uplinks in `protected_ports`.
 - **VLANs over the web UI** were created and deleted on a real switch. One change took 8 to
   18 s with 102 VLANs, see
   [VLAN-1](hardware-findings.md#vlan-1-2026-12-30-creating-and-deleting-vlans-on-the-gsm7252pss-web-page).

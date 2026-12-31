@@ -180,6 +180,30 @@ func TestSetPortSpeed2500(t *testing.T) {
 	}
 }
 
+// Over http on the GSM7252PS nothing stops a change of an uplink but protected_ports.
+func TestSetPVIDSaysWhatItDoesNotRecognise(t *testing.T) {
+	session := newTestSession(t, BuildServer(writeEnabledEnv(nil)))
+	tools, err := session.ListTools(context.Background(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tool := range tools.Tools {
+		if tool.Name != "set_pvid" {
+			continue
+		}
+		for _, want := range []string{
+			"Over http on the gsm7252ps, a member of a LAG is refused, also with force.",
+			"A trunk is not recognised there, and the port need not be in the VLAN: untagged traffic then goes to the new VLAN at once. List uplinks in protected_ports.",
+		} {
+			if !strings.Contains(tool.Description, want) {
+				t.Errorf("set_pvid does not say %q: %s", want, tool.Description)
+			}
+		}
+		return
+	}
+	t.Error("no set_pvid")
+}
+
 // The descriptions of the tools say what the request does besides.
 func TestPortSettingToolsSayWhatElseTheyDo(t *testing.T) {
 	session := newTestSession(t, BuildServer(writeEnabledEnv(nil)))
