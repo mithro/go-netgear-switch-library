@@ -440,6 +440,28 @@ func TestSetPortEnabledTool_AppliesAndRoundTrips(t *testing.T) {
 	}
 }
 
+// The command line of the M4300-16X gives numbers without a unit.
+func TestPoEBudgetToolWithoutAUnit(t *testing.T) {
+	vsw := startVirtualSwitch(t, "m4300-16x")
+	before := newSwitch
+	t.Cleanup(func() { newSwitch = before })
+	newSwitch = func(p resolve.Params, opts ...resolve.Option) (*netgearswitch.Switch, error) {
+		sw, err := before(p, opts...) // no argument can name the fake's port
+		if err == nil {
+			netgearswitch.WithSSHPort(vsw.SSHPort)(sw)
+			netgearswitch.WithCLIPassword("password")(sw)
+		}
+		return sw, err
+	}
+	session := newTestSession(t, BuildServer(writeEnabledEnv(nil)))
+	text := textOf(t, callTool(t, session, "get_poe_budget", map[string]any{"host": vsw.Host, "model": "m4300-16x", "backend": "ssh"}))
+	for _, want := range []string{`"nominal_mw":null`, `"consumed_mw":null`, `"power_unit_confirmed":false`, `"oper_status":"on"`} {
+		if !strings.Contains(strings.Join(strings.Fields(text), ""), want) {
+			t.Errorf("no %s in %s", want, text)
+		}
+	}
+}
+
 func TestSetPoEConfigTool(t *testing.T) {
 	vsw := startVirtualSwitch(t, "gs305ep")
 	session := newTestSession(t, BuildServer(writeEnabledEnv(nil)))
@@ -1112,7 +1134,7 @@ func TestToolDescriptionsMatchTheLibrary(t *testing.T) {
 		"cycle_poe":               protectedDoc,
 		"clear_poe_fault":         protectedDoc,
 		"set_poe":                 protectedOffDoc,
-		"set_poe_config":          protectedDoc,
+		"set_poe_config":          poeConfigDoc,
 		"set_port_enabled":        protectedOffDoc,
 		"set_mgmt_ip":             "Needs force=true.",
 		"upload_certificate":      "Needs force=true.",

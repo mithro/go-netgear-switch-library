@@ -166,19 +166,18 @@ the MCP tools.
 | Works over | Operations |
 |---|---|
 | SNMP, web UI, SSH, telnet | `get_ports`, `get_stats`, `get_vlans`, `get_pvids`, `get_lldp`, `get_macs`, `get_poe`, `get_sensors`, `get_mgmt_ip`, `get_syslog`, `set_port_enabled`, `set_poe`, `cycle_poe`, `clear_poe_fault`, `set_vlan_membership`, `remove_syslog_collector` |
-| SNMP | `get_poe_budget` |
+| SNMP, SSH\*, telnet\* | `get_poe_budget` |
 | SNMP, SSH, telnet | `get_hostname`, `set_port_description`, `set_pvid`, `create_vlan`, `delete_vlan`, `set_hostname`, `set_syslog_enabled` |
 | web UI, SSH, telnet | `get_users`, `get_services`, `set_mgmt_ip` |
 | web UI, SSH\*, telnet\* | `get_ssh_host_key_status` |
 | SNMP\* | `get_snmp_access`, `add_snmp_community`, `change_snmp_community`, `remove_snmp_community` |
-| SNMP\*, web UI\* | `set_poe_config` |
+| SNMP\*, web UI\*, SSH\*, telnet\* | `set_poe_config` |
 | SNMP\*, web UI\*, SSH, telnet | `set_port_speed`, `set_flow_control` |
 | SSH\*, telnet\* | `save_config`, `set_service` |
 | telnet\* | `generate_ssh_host_key`, `delete_ssh_host_key` |
 | SSH, telnet | `add_syslog_collector`, `upload_certificate_scp` |
-| refused, not checked: web UI, SSH, telnet | `get_poe_budget` |
+| refused, not checked: web UI | `get_poe_budget` |
 | refused, not checked: SNMP | `get_event_log` |
-| refused, not checked: SSH, telnet | `set_poe_config` |
 | not available | `nsdp_device`, `upload_certificate` |
 
 <!-- end m4300-16x -->
@@ -194,9 +193,13 @@ the MCP tools.
 - **PoE budget over SNMP** is in watts here, measured against the power of the ports.
 - **Management address over SNMP:** without netmask and gateway, compared with its command
   line.
+- **PoE over the command line** follows the manual: `show poe` gives powers without a unit
+  there, so the budget has none if the switch does the same, and changing the configuration
+  has [never been tried](hardware-findings.md#poe-2-2026-12-31-changing-the-poe-configuration).
 - **Not known:** what `show poe` prints, and its web page with the PoE budget; whether a web
   login saves the configuration.
-- **Recording still missing:** a command line session with `show poe` (`gngsw record DIR`); with
+- **Recording still missing:** a command line session with `show poe` and `show poe port
+  configuration all` (`gngsw record DIR`); with
   `--backend http`, the pages with the PoE budget and for creating VLANs, whose addresses are
   guesses.
 
@@ -224,14 +227,13 @@ the MCP tools.
 | web UI, SSH\*, telnet\* | `get_ssh_host_key_status` |
 | SNMP | `get_event_log` |
 | SNMP\* | `get_snmp_access`, `add_snmp_community`, `change_snmp_community`, `remove_snmp_community` |
-| SNMP\*, web UI\* | `set_poe_config` |
+| SNMP\*, web UI\*, SSH\*, telnet\* | `set_poe_config` |
 | SNMP\*, web UI\*, SSH, telnet | `set_port_speed` |
 | SNMP\*, SSH, telnet | `set_flow_control` |
 | SNMP\*, SSH\*, telnet\* | `save_config` |
 | SSH\*, telnet\* | `set_service` |
 | telnet\* | `generate_ssh_host_key`, `delete_ssh_host_key` |
 | SSH, telnet | `add_syslog_collector`, `upload_certificate_scp` |
-| refused, not checked: SSH, telnet | `set_poe_config` |
 | not available | `nsdp_device`, `upload_certificate` |
 
 <!-- end gsm7252ps -->
@@ -246,6 +248,8 @@ the MCP tools.
   with SHA-1. The M4300s are the same. The library offers both, but a current OpenSSH may
   refuse them.
 - **The PoE priority** has no "medium" here.
+- **Changing the PoE configuration over the command line** follows the manual, and has
+  [never been tried](hardware-findings.md#poe-2-2026-12-31-changing-the-poe-configuration).
 - **PoE budget over SNMP** is in milliwatts, measured on both switches.
 - **Saving over SNMP** was accepted from another program, see
   [SAVE-1](hardware-findings.md#save-1-2026-12-12-saving-the-configuration-over-snmp).

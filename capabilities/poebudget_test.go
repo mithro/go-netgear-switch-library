@@ -18,6 +18,8 @@ func TestPoEBudgetSupport(t *testing.T) {
 	}
 	supported := map[key]bool{
 		{"m4300-16x", model.BackendSNMP}:   true,
+		{"m4300-16x", model.BackendSSH}:    true,
+		{"m4300-16x", model.BackendTelnet}: true,
 		{"gs728tpp", model.BackendSNMP}:    true,
 		{"gsm7252ps", model.BackendSNMP}:   true,
 		{"gsm7252ps", model.BackendHTTP}:   true,
@@ -42,7 +44,8 @@ func TestPoEBudgetSupport(t *testing.T) {
 			if want == SupportUnverified && !strings.Contains(c.Reason, "needed: ") {
 				t.Errorf("%s over %s does not say what to capture: %s", m.Key, b, c.Reason)
 			}
-			if inferred := m.Key == "gs728tpp" && b == model.BackendSNMP; (c.Caveat != "") != inferred {
+			doubtful := m.Key == "gs728tpp" && b == model.BackendSNMP || m.Key == "m4300-16x" && (b == model.BackendSSH || b == model.BackendTelnet)
+			if (c.Caveat != "") != doubtful {
 				t.Errorf("%s over %s has the caveat %q", m.Key, b, c.Caveat)
 			}
 		}

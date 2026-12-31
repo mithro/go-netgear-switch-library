@@ -196,7 +196,7 @@ func pythonDialsSSH(m *model.SwitchModel, b model.Backend) bool {
 // for an operation that acts on PoE, has a port that powers something.
 func firstWith(m *model.SwitchModel, b model.Backend, op string) bool {
 	for _, first := range model.Models() {
-		if first.HasBackend(b) && supports(first, b, op) && !onlyGoWrites(first, b, op) && (!waitTools[op] || factsFor(first).powers) {
+		if first.HasBackend(b) && supports(first, b, op) && !onlyGoHas(first, b, op) && (!waitTools[op] || factsFor(first).powers) {
 			return first.Key == m.Key
 		}
 	}

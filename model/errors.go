@@ -14,8 +14,9 @@ var (
 	// backend may still support it.
 	ErrUnsupportedCapability = errors.New("unsupported capability")
 	// ErrProtectedPort means a write was refused because it affects a port
-	// configured as protected, would take a trunk port out of trunk mode, or is
-	// one of the operations that always needs force. Nothing was written.
+	// configured as protected, would take a trunk port out of trunk mode, could cut the
+	// power of a device, or is one of the operations that always needs force. Nothing was
+	// written.
 	ErrProtectedPort = errors.New("protected port")
 	// ErrLockOut means a write was refused because it could cut off access to the
 	// switch, and needs force: it turns off the service it uses itself, or the last
@@ -26,6 +27,9 @@ var (
 	// SNMP community than before, and the caller asked for that to need force, see
 	// [SNMPCommunitySettings]. Nothing was written. It also matches [ErrProtectedPort].
 	ErrMoreAccess error = moreAccessError{}
+	// ErrNothingChanged means that a write stopped before it sent the switch anything that
+	// changes it. Not every error of that kind wraps it.
+	ErrNothingChanged = errors.New("nothing was copied or changed")
 	// ErrKnownUnimplemented means the switch has the feature but this library
 	// does not implement it over the backend that was asked. An example is
 	// certificate upload over the web UI of an M4300, where the SCP upload is

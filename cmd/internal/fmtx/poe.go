@@ -30,7 +30,7 @@ func PoeTable(entries []model.PoEStatus) string {
 }
 
 // PoeBudgetTable returns the PoE power budget of each group as a table. A line
-// below it says so if the unit of the powers is inferred.
+// below it says so if the unit of the powers is inferred, or not known.
 func PoeBudgetTable(entries []model.PoEBudget) string {
 	rows := make([][]string, len(entries))
 	note := ""
@@ -42,7 +42,9 @@ func PoeBudgetTable(entries []model.PoEBudget) string {
 			intOrDash(e.ConsumedMw),
 			intOrDash(e.ThresholdPercent),
 		}
-		if !e.PowerUnitConfirmed {
+		if !e.PowerUnitConfirmed && e.NominalMw == nil && e.ConsumedMw == nil {
+			note = "\nUNKNOWN UNIT: this switch gives the powers as bare numbers, and nothing says in which unit, so they are left out."
+		} else if !e.PowerUnitConfirmed {
 			note = "\nUNCONFIRMED UNIT: this switch gives bare numbers. That they are watts is inferred, not measured."
 		}
 	}

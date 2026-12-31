@@ -154,6 +154,9 @@ func TestFacadeGetPoEBudget(t *testing.T) {
 			if m.Key == "gsm7228ps" && b == netgearswitch.BackendSNMP {
 				want.NominalMw = nil // its agent says 0
 			}
+			if m.Key == "m4300-16x" && b != netgearswitch.BackendSNMP {
+				want.NominalMw, want.ConsumedMw = nil, nil // numbers without a unit
+			}
 			got, err := facadeOver(t, vsw, m, b).GetPoEBudget(context.Background(), netgearswitch.WithReadBackend(b))
 			if err != nil {
 				t.Errorf("%s over %s: %v", m.Key, b, err)
@@ -190,6 +193,67 @@ func TestFacadeGetPoEBudgetRefusals(t *testing.T) {
 	}
 }
 
+// Every value of every setting, which both change alike: what one wrote the other reads,
+// and it can write that back.
+func TestFacadeSetPoEConfigAlikeOverTheWebAndTheCommandLine(t *testing.T) {
+	ctx := context.Background()
+	const port = 5
+	for key, off := range map[string]netgearswitch.PoEPowerMode{"gsm7252ps": "Disable", "m4300-16x": netgearswitch.PoEPowerModeDot3AF} {
+		m, err := netgearswitch.GetModel(key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		vsw := startVirtualSwitch(t, key)
+		web := facadeOver(t, vsw, m, netgearswitch.BackendHTTP)
+		read := func() netgearswitch.PoEStatus {
+			t.Helper()
+			ports, err := web.GetPoE(ctx, netgearswitch.WithReadBackend(netgearswitch.BackendHTTP))
+			if err != nil {
+				t.Fatal(err)
+			}
+			return ports[port-1]
+		}
+		var changes []netgearswitch.PoEConfig
+		for _, v := range []netgearswitch.PoEPriority{netgearswitch.PoEPriorityHigh, netgearswitch.PoEPriorityCritical, netgearswitch.PoEPriorityLow} {
+			changes = append(changes, netgearswitch.PoEConfig{Priority: &v})
+		}
+		for _, v := range []netgearswitch.PoEPowerMode{netgearswitch.PoEPowerModeLegacy, netgearswitch.PoEPowerModePreDot3AT, netgearswitch.PoEPowerModeDot3AT, off} {
+			changes = append(changes, netgearswitch.PoEConfig{PowerMode: &v})
+		}
+		changes = append(changes, netgearswitch.PoEConfig{LimitType: model.Ptr(netgearswitch.PoELimitTypeUser), PowerLimitMw: model.Ptr(7010)})
+		for _, v := range []netgearswitch.PoELimitType{netgearswitch.PoELimitTypeNone, netgearswitch.PoELimitTypeClass, netgearswitch.PoELimitTypeUser} {
+			changes = append(changes, netgearswitch.PoEConfig{LimitType: &v})
+		}
+		for _, v := range []netgearswitch.PoEDetectionType{netgearswitch.PoEDetectionTypeLegacyOnly, netgearswitch.PoEDetectionTypeDot3AF4PointLegacy, netgearswitch.PoEDetectionTypeDot3AF4Point} {
+			changes = append(changes, netgearswitch.PoEConfig{DetectionType: &v})
+		}
+		for _, line := range []*netgearswitch.Switch{cliFacadeOverSSH(t, vsw, m), cliFacadeOverTelnet(t, vsw, m)} {
+			before := read()
+			for _, change := range changes {
+				if err := line.SetPoEConfig(ctx, port, change, netgearswitch.Write{}); err != nil {
+					t.Fatalf("%s: %s: %v", key, poeWords(before), err)
+				}
+				overLine := read()
+				if poeWords(overLine) == poeWords(before) && change.PowerLimitMw == nil {
+					t.Errorf("%s: a change did nothing: %s", key, poeWords(overLine))
+				}
+				if err := web.SetPoEConfig(ctx, port, change, netgearswitch.Write{Backend: model.Ptr(netgearswitch.BackendHTTP)}); err != nil {
+					t.Fatalf("%s: over the web: %v", key, err)
+				}
+				if overWeb := read(); poeWords(overWeb) != poeWords(overLine) {
+					t.Errorf("%s: over the command line %s, over the web %s", key, poeWords(overLine), poeWords(overWeb))
+				}
+				before = overLine
+			}
+			back := netgearswitch.PoEConfig{Priority: before.Priority, PowerMode: before.PowerMode, LimitType: before.LimitType,
+				PowerLimitMw: before.PowerLimitMw, DetectionType: before.DetectionType}
+			if err := line.SetPoEConfig(ctx, port, back, netgearswitch.Write{}); err != nil || poeWords(read()) != poeWords(before) {
+				t.Errorf("%s: writing back what was read: %v", key, err)
+			}
+		}
+	}
+}
+
 // Where the default backend cannot change a setting, the error names the one that
 // can, and nothing is tried: there is no switch, and no password.
 func TestFacadeSetPoEConfigNamesTheBackend(t *testing.T) {
@@ -202,7 +266,6 @@ func TestFacadeSetPoEConfigNamesTheBackend(t *testing.T) {
 	}{
 		{"gs305ep", nil, priority},
 		{"gs728tpp", nil, priority},
-		{"gsm7252ps", model.Ptr(netgearswitch.BackendSSH), priority},
 		{"gsm7228ps", model.Ptr(netgearswitch.BackendTelnet), limit},
 	} {
 		m, err := netgearswitch.GetModel(tc.key)

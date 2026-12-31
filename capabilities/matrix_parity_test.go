@@ -77,8 +77,8 @@ var pendingVerdicts = map[matrixKey]Support{
 	{"xs748t", "snmp", "set_flow_control"}: SupportUnverified,
 }
 
-// onlyInGo are the writes that Go has and Python does not: "Speed and flow control of
-// a port" there. They have a caveat too.
+// onlyInGo are what Go has and Python does not: "Speed and flow control of a port" and
+// "PoE configuration and power budget" there. They have a caveat too.
 var onlyInGo = map[matrixKey]bool{
 	{"gs105pe", "http", "set_flow_control"}:   true,
 	{"gs105pe", "http", "set_port_speed"}:     true,
@@ -99,6 +99,8 @@ var onlyInGo = map[matrixKey]bool{
 	{"m4300-24x", "snmp", "set_port_speed"}:   true,
 	{"m4300-16x", "http", "set_flow_control"}: true,
 	{"m4300-16x", "http", "set_port_speed"}:   true,
+	{"m4300-16x", "ssh", "get_poe_budget"}:    true,
+	{"m4300-16x", "telnet", "get_poe_budget"}: true,
 	{"m4300-24x", "http", "set_flow_control"}: true,
 	{"m4300-24x", "http", "set_port_speed"}:   true,
 }

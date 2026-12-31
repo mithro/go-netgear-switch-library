@@ -146,21 +146,19 @@ func TestReaderGetPoEBudgetRefusesAStackShownInPart(t *testing.T) {
 }
 
 func TestReaderGetPoEBudgetRefusesBeforeAnyCommand(t *testing.T) {
-	for key, want := range map[string]string{"m4300-24x": "has no PoE", "m4300-16x": `needed: the output of "show poe"`} {
-		session := answeringSession(nil)
-		_, err := mustNewReader(t, session, mustGetModel(t, key)).GetPoEBudget(context.Background())
-		if !errors.Is(err, model.ErrUnsupportedCapability) || !strings.Contains(err.Error(), want) {
-			t.Errorf("%s: error = %v, want %q", key, err, want)
-		}
-		if cmds := session.commandsSnapshot(); len(cmds) != 0 {
-			t.Errorf("%s: sent %q", key, cmds)
-		}
+	session := answeringSession(nil)
+	_, err := mustNewReader(t, session, mustGetModel(t, "m4300-24x")).GetPoEBudget(context.Background())
+	if !errors.Is(err, model.ErrUnsupportedCapability) || !strings.Contains(err.Error(), "has no PoE") {
+		t.Errorf("error = %v, want that there is no PoE", err)
+	}
+	if cmds := session.commandsSnapshot(); len(cmds) != 0 {
+		t.Errorf("sent %q", cmds)
 	}
 }
 
 func TestParsePoEBudgetOfTwoUnits(t *testing.T) {
 	one := readCLIFixture(t, "gsm7252ps_show_poe.txt")
-	got, err := parsePoEBudget(one + "\n" + strings.Replace(one, " 1\n", " 2\n", 1))
+	got, err := parsePoEBudget(one+"\n"+strings.Replace(one, " 1\n", " 2\n", 1), false)
 	if err != nil || len(got) != 2 || got[0].Group != 1 || got[1].Group != 2 {
 		t.Errorf("got %+v, %v", got, err)
 	}
@@ -183,7 +181,7 @@ func TestParsePoEBudgetRefusesWhatItCannotMean(t *testing.T) {
 		"threshold text":     strings.Replace(good, ". 90", ". high", 1),
 		"nothing":            "",
 	} {
-		if got, err := parsePoEBudget(text); !errors.Is(err, ErrCliCommandRejected) {
+		if got, err := parsePoEBudget(text, false); !errors.Is(err, ErrCliCommandRejected) {
 			t.Errorf("%s: %+v, %v; want ErrCliCommandRejected", name, got, err)
 		}
 	}

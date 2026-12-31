@@ -40,9 +40,12 @@ func TestWriterRefusesNumbersOutOfRange(t *testing.T) {
 			"SetPortSpeed":       func(w *Writer, _ bool) error { return w.SetPortSpeed(ctx, port, model.AutoPortSpeed(), true) },
 			"SetFlowControl":     func(w *Writer, on bool) error { return w.SetFlowControl(ctx, port, on, true) },
 			"SetPoE":             func(w *Writer, on bool) error { return w.SetPoE(ctx, port, on, true) },
-			"SetPortEnabled":     func(w *Writer, on bool) error { return w.SetPortEnabled(ctx, port, on, true) },
-			"CyclePoE":           func(w *Writer, _ bool) error { return w.CyclePoE(ctx, port, PoeCycleTimeouts{}, true) },
-			"ClearPoEFault":      func(w *Writer, _ bool) error { return w.ClearPoEFault(ctx, port, PoeCycleTimeouts{}, true) },
+			"SetPoEConfig": func(w *Writer, _ bool) error {
+				return w.SetPoEConfig(ctx, port, model.PoEConfig{Priority: model.Ptr(model.PoEPriorityHigh)}, true)
+			},
+			"SetPortEnabled": func(w *Writer, on bool) error { return w.SetPortEnabled(ctx, port, on, true) },
+			"CyclePoE":       func(w *Writer, _ bool) error { return w.CyclePoE(ctx, port, PoeCycleTimeouts{}, true) },
+			"ClearPoEFault":  func(w *Writer, _ bool) error { return w.ClearPoEFault(ctx, port, PoeCycleTimeouts{}, true) },
 		} {
 			for _, on := range []bool{true, false} {
 				check(fmt.Sprintf("%s(port %d, %v)", name, port, on), "outside 1-52", func(w *Writer) error { return op(w, on) })

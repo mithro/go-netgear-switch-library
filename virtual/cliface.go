@@ -393,6 +393,9 @@ func (f *CliFace) interfaceCommand(c string, port int) (string, bool) {
 		f.applyPoeReset(port)
 		return cliAccepted, true
 	}
+	if strings.HasPrefix(c, "poe ") || c == "no poe high-power" {
+		return f.poeConfigCommand(c, port), true
+	}
 	if m := cliPoeRE.FindStringSubmatch(c); m != nil {
 		if !f.poeCapable() {
 			return cliInvalid, true
@@ -799,6 +802,8 @@ func (f *CliFace) run(command string) string {
 		return f.renderPoE()
 	case f.spec.PoeBudgetCmd:
 		return f.renderPoEBudget()
+	case f.spec.PoeConfigCmd:
+		return f.renderPoEConfig()
 	case f.spec.EnvironmentCmd:
 		return f.renderEnvironment()
 	case f.spec.NetworkCmd:

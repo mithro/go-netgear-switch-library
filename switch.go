@@ -808,9 +808,10 @@ func (s *Switch) GetPoE(ctx context.Context, opts ...ReadOption) ([]model.PoESta
 //
 // It is served where a capture shows the values: over SNMP by all the managed
 // models with PoE, and over the web UI and command line by the GSM7252PS and the
-// S3300. Otherwise the error wraps [ErrUnsupportedCapability] and says what is
-// missing. If PowerUnitConfirmed is false, as on the GS728TPP, the unit of the
-// powers is inferred.
+// S3300. The command line of the M4300-16X is read as its manual shows it. Otherwise
+// the error wraps [ErrUnsupportedCapability] and says what is missing. If
+// PowerUnitConfirmed is false, the unit of the powers is inferred, as on the GS728TPP,
+// or not known: then both are nil, as on the M4300-16X if it prints no unit.
 func (s *Switch) GetPoEBudget(ctx context.Context, opts ...ReadOption) ([]model.PoEBudget, error) {
 	o := resolveReadOptions(opts)
 	requested := o.backend
