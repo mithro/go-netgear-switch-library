@@ -13,6 +13,16 @@ import (
 // TestCallerTextCannotCarryACommand gives every write that takes text from the
 // caller the characters a shell acts on. Each must be refused with nothing at
 // all sent.
+func TestShellDriverBlamesNoArgument(t *testing.T) {
+	// Part of a command can be a name that the switch gave.
+	for _, command := range []string{"show a\nreload", "show ?", "show (x)#"} {
+		_, err := NewShellDriver(nil, ShellDriverConfig{}).Run(context.Background(), command)
+		if !errors.Is(err, ErrCliCommandRejected) || errors.Is(err, model.ErrConfig) {
+			t.Errorf("%q: %v, want ErrCliCommandRejected and not ErrConfig", command, err)
+		}
+	}
+}
+
 func TestCallerTextCannotCarryACommand(t *testing.T) {
 	ctx := context.Background()
 	anywhere := map[string]string{
