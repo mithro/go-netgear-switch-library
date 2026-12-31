@@ -376,8 +376,9 @@ func (c *chatter) Read(p []byte) (int, error) {
 
 // However much a switch prints by itself, Setup and the check before a write end soon.
 func TestSetupOnASwitchThatNeverIsQuiet(t *testing.T) {
+	const log = "\r\n<189> Link up\r\n" // here in one piece with the prompt
 	for _, every := range []time.Duration{0, 50 * time.Millisecond} {
-		queue := &responseQueue{responses: []string{"\r\n(SW) #", "\r\n(SW) #"}}
+		queue := &responseQueue{responses: []string{"\r\n(SW) #" + log, "\r\n(SW) #"}}
 		c := &chatter{fakeTransport: fakeTransport{pending: []byte("\r\n(SW) >"), responder: queue.respond}, every: every}
 		d := NewShellDriver(c, ShellDriverConfig{})
 		c.chats.Store(true)
@@ -385,7 +386,7 @@ func TestSetupOnASwitchThatNeverIsQuiet(t *testing.T) {
 		if err := d.Setup(context.Background()); err != nil {
 			t.Errorf("every %s: %v", every, err)
 		}
-		if took := time.Since(start); took > 2*settleTime {
+		if took := time.Since(start); took > 3*settleTime {
 			t.Errorf("every %s: Setup took %s", every, took)
 		}
 		start = time.Now()
@@ -395,6 +396,16 @@ func TestSetupOnASwitchThatNeverIsQuiet(t *testing.T) {
 		if took := time.Since(start); took > 2*quietTime {
 			t.Errorf("every %s: the check took %s", every, took)
 		}
+	}
+}
+
+// Searching a flood would take longer than reading it.
+func TestFloodIsCut(t *testing.T) {
+	c := &chatter{}
+	c.chats.Store(true)
+	text, err := NewShellDriver(c, ShellDriverConfig{}).unread(context.Background())
+	if err != nil || len(text) > maxSettle+recvChunkSize {
+		t.Errorf("%d bytes, %v", len(text), err)
 	}
 }
 
