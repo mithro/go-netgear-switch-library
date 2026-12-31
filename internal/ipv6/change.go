@@ -49,7 +49,7 @@ func (c Change) Check() (Change, error) {
 		switch {
 		case err != nil:
 			return wrong(err)
-		case a.Address == "::1" || c.PrefixLen == 0:
+		case c.PrefixLen == 0:
 			return wrong(fmt.Errorf("%s/%d is not an address for a switch", a.Address, c.PrefixLen))
 		}
 		c.Address = a.Address
@@ -58,7 +58,7 @@ func (c Change) Check() (Change, error) {
 		switch {
 		case err != nil:
 			return wrong(err)
-		case !ok || gateway == "::1":
+		case !ok:
 			return wrong(fmt.Errorf("%q is not the address of a router", c.Address))
 		}
 		c.Address = gateway

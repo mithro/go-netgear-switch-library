@@ -267,7 +267,7 @@ func pagesFor(m *model.SwitchModel) ([]Page, error) {
 			add(false, scripts("/v1/base/js/", "jquery-3.6.0.min", "jquery-ui-1.13.1.min")...)
 		}
 		add(true, services...)
-		add(true, "/v1/vlanConfiguration.html", "/v1/mgmtVlanIpv6Configuration.html")
+		add(true, "/v1/vlanConfiguration.html")
 		if m.PoEPortCount > 0 {
 			add(true, "/v1/poeConfiguration.html")
 		}

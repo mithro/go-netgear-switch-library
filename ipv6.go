@@ -30,7 +30,7 @@ type ipv6Writer interface {
 // and the console by the S3300, and over [BackendHTTP] by the GS728TPP. Name one of
 // them with [WithReadBackend], because SNMP is the default of all these models and does not
 // serve it. Otherwise the error wraps [ErrUnsupportedCapability] and says what is
-// missing.
+// missing, and which backends serve it if none was named.
 //
 // [Switch.SetIPv6Address] and the four methods after it change the settings.
 func (s *Switch) GetIPv6Config(ctx context.Context, opts ...ReadOption) (IPv6Config, error) {

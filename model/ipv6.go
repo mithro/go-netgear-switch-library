@@ -24,9 +24,11 @@ type IPv6Address struct {
 	// Origin is [IPv6FromDHCP], [IPv6FromAutoconfigured] or nil. Nil means that it is not
 	// known, not that somebody configured the address.
 	Origin *string `json:"origin"`
-	// OriginText is what the switch itself says about the origin, or nil if it says
-	// nothing: the word in brackets behind the address on the M4300 models, such as
-	// "DHCP", and a number on the GS728TPP. It is given for unknown words too.
+	// OriginText is what the switch itself says with the address, or nil if it says
+	// nothing: the word in brackets behind it on the M4300 models, such as "DHCP", and
+	// the number of the origin on the GS728TPP. It is given for unknown words too. A word in
+	// brackets can be a state of the address and no origin, such as "TENT" for one that is
+	// still being checked; only "DHCP" was seen.
 	OriginText *string `json:"origin_text"`
 }
 
@@ -36,6 +38,8 @@ type IPv6Config struct {
 	// Enabled is whether IPv6 is on.
 	Enabled *bool `json:"enabled"`
 	// Interface is the management interface in the switch's own words, "vlan 5" or "VLAN5".
+	// It is nil on the GSM7252PS and S3300: they have one management interface for IPv4 and
+	// IPv6 and give no name for it, only the "Management VLAN ID", which is not read here.
 	Interface *string `json:"interface"`
 	// Addresses are all unicast addresses, in the order of the switch.
 	Addresses []IPv6Address `json:"addresses"`

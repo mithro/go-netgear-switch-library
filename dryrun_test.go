@@ -271,6 +271,9 @@ func TestNoMethodConnectsInADryRun(t *testing.T) {
 	byName := map[string][]any{
 		"SetMgmtIP":             {"192.0.2.9", "255.255.255.0", "192.0.2.1", netgearswitch.Write{Force: true}},
 		"AddSyslogCollector":    {"192.0.2.9", 514, 6, netgearswitch.Write{}},
+		"SetIPv6Address":        {"2001:db8::7", 64, netgearswitch.Write{}},
+		"DeleteIPv6Address":     {"2001:db8::7", 64, netgearswitch.Write{}},
+		"SetIPv6Gateway":        {"fe80::1", netgearswitch.Write{}},
 		"RemoveSyslogCollector": {"192.0.2.9", netgearswitch.Write{}},
 		"UploadCertificate":     {certPEM, keyPEM, true},
 		"Record":                {directory, netgearswitch.RecordOptions{}},

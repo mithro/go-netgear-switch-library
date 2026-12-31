@@ -2,6 +2,7 @@ package webui
 
 import (
 	"context"
+	"strings"
 
 	"github.com/mithro/go-netgear-switch-library/internal/ipv6"
 	"github.com/mithro/go-netgear-switch-library/model"
@@ -31,8 +32,8 @@ func getIPv6Config(ctx context.Context, session Session, m *model.SwitchModel, s
 // the owner 2 or 5 in IPv4InterfaceList. The multicast groups among the addresses are
 // left out.
 //
-// Measured: status 1 is on, statelessAutoconfigEnable 1 is on, origin 5 is
-// autoconfigured. INFERRED: 2 is off, as for EUI64Enable in the page's script. Any other
+// Measured: status 1 is on, statelessAutoconfigEnable 1 is on. INFERRED: origin 5 is
+// autoconfigured, as linklayer(5) of RFC 4293 is, and 2 is off, as for EUI64Enable in the page's script. Any other
 // state is an error that quotes it.
 func ParseGoAheadIPv6(body string) (model.IPv6Config, error) {
 	none := model.IPv6Config{}
@@ -49,20 +50,45 @@ func ParseGoAheadIPv6(body string) (model.IPv6Config, error) {
 	managed := ""
 	for _, e := range sections["IPv4InterfaceList"].findAll("ifEntry") {
 		if owner := gtext(e, "owner"); owner == "2" || owner == "5" {
-			if managed != "" {
-				return none, errUnexpectedPage("IPConf: %s and %s both look like the management interface", managed, gtext(e, "interfaceName"))
+			name := gtext(e, "interfaceName")
+			switch managed {
+			case "":
+				managed = name
+			case name:
+				return none, errUnexpectedPage("IPConf: the management interface %s is listed twice", name)
+			default:
+				return none, errUnexpectedPage("IPConf: %q and %q both look like the management interface", managed, name)
 			}
-			managed = gtext(e, "interfaceName")
 		}
 	}
 	if managed == "" {
 		return none, errUnexpectedPage("IPConf: no interface has the owner 2 or 5, so the management interface is not known")
 	}
+	// is reports whether e is about the management interface.
+	is := func(e *xmlNode) (bool, error) {
+		name := gtext(e, "interfaceName")
+		switch {
+		case name == managed:
+			return true, nil
+		case name == "":
+			return false, errUnexpectedPage("IPConf: an entry about IPv6 does not name its interface")
+		case strings.EqualFold(name, managed):
+			return false, errUnexpectedPage("IPConf: the management interface is both %q and %q", managed, name)
+		}
+		return false, nil
+	}
 	out := model.IPv6Config{Interface: &managed, Addresses: []model.IPv6Address{}, Gateways: []string{}}
+	listed := false
 	for _, e := range sections["IPv6InterfaceList"].findAll("InterfaceEntry") {
-		if gtext(e, "interfaceName") != managed {
+		if ok, err := is(e); err != nil {
+			return none, err
+		} else if !ok {
 			continue
 		}
+		if listed {
+			return none, errUnexpectedPage("IPConf: IPv6InterfaceList has the management interface %s twice", managed)
+		}
+		listed = true
 		if out.Enabled, err = ipv6OnOff(e, "status"); err != nil {
 			return none, err
 		}
@@ -70,11 +96,16 @@ func ParseGoAheadIPv6(body string) (model.IPv6Config, error) {
 			return none, err
 		}
 	}
+	if !listed {
+		return none, errUnexpectedPage("IPConf: IPv6InterfaceList lacks the management interface %s", managed)
+	}
 	for _, e := range sections["IPv6AddressList"].findAll("IPv6addressEntry") {
-		text := gtext(e, "IPv6Address")
-		if gtext(e, "interfaceName") != managed {
+		if ok, err := is(e); err != nil {
+			return none, err
+		} else if !ok {
 			continue
 		}
+		text := gtext(e, "IPv6Address")
 		if a, err := ipv6.Parse(text); err == nil && a.IsMulticast() {
 			continue
 		}
@@ -91,7 +122,9 @@ func ParseGoAheadIPv6(body string) (model.IPv6Config, error) {
 		out.Addresses = append(out.Addresses, a)
 	}
 	for _, e := range sections["IPv6GatewayList"].findAll("GatewayEntry") {
-		if gtext(e, "interfaceName") != managed {
+		if ok, err := is(e); err != nil {
+			return none, err
+		} else if !ok {
 			continue
 		}
 		gateway, ok, err := ipv6.Gateway(gtext(e, "IPv6Address"))

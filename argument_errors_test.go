@@ -168,6 +168,8 @@ var noWrongArgument = map[string]string{
 	"generate_https_certificate": "has no argument",
 	"delete_https_certificate":   "has no argument",
 	"set_syslog_enabled":         "takes true or false",
+	"set_ipv6_enabled":           "takes true or false",
+	"delete_ipv6_gateway":        "has no argument",
 	"remove_syslog_collector":    "looks for the host in the switch's list",
 }
 

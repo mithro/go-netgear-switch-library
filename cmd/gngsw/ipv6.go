@@ -37,9 +37,16 @@ gateways, and whether DHCPv6 and autoconfiguration are on. "-" is what the switc
 show. SNMP, the default, does not serve this: use --backend ssh or telnet on the GSM7252PS
 and M4300s, telnet on the S3300 and http on the GS728TPP. "gngsw ip" has the IPv4 address.`,
 		RunE: func(*cobra.Command, []string) error {
-			return runRead(cc, func(ctx context.Context, sw *netgearswitch.Switch) (netgearswitch.IPv6Config, error) {
+			get := func(ctx context.Context, sw *netgearswitch.Switch) (netgearswitch.IPv6Config, error) {
 				return sw.GetIPv6Config(ctx)
-			}, fmtx.IPv6Text)
+			}
+			if err := cc.refusedFirst(func(ctx context.Context, sw *netgearswitch.Switch) error {
+				_, err := get(ctx, sw)
+				return err
+			}); err != nil {
+				return cc.libraryError(err)
+			}
+			return runRead(cc, get, fmtx.IPv6Text)
 		},
 	}
 	cmd.AddCommand(newIP6SetCmd(cc), newIP6AddressCmd(cc, true), newIP6AddressCmd(cc, false), newIP6GatewayCmd(cc), newIP6DelGatewayCmd(cc))
@@ -119,19 +126,19 @@ func newIP6DelGatewayCmd(cc *cmdContext) *cobra.Command {
 // runIP6Write asks, makes the change and shows what the switch has then.
 func (cc *cmdContext) runIP6Write(wf *writeFlags, description, warning string,
 	change func(context.Context, *netgearswitch.Switch, netgearswitch.Write) (model.IPv6ChangeResult, error)) error {
-	sw, err := cc.getSwitch()
-	if err != nil {
-		return cc.libraryError(err)
-	}
-	defer cc.closeSwitch(sw)
 	var result model.IPv6ChangeResult
 	run := func(ctx context.Context, sw *netgearswitch.Switch) (err error) {
 		result, err = change(ctx, sw, netgearswitch.Write{Force: wf.force})
 		return err
 	}
-	if err := refused(sw, run); err != nil {
+	if err := cc.refusedFirst(run); err != nil {
 		return cc.libraryError(err)
 	}
+	sw, err := cc.getSwitch()
+	if err != nil {
+		return cc.libraryError(err)
+	}
+	defer cc.closeSwitch(sw)
 	approved, code, err := safety.Approve(cc.streams(), safety.WriteRequest{
 		DryRun: wf.dryRun, AssumeYes: wf.yes, Host: sw.Host(), Description: description, Warning: warning,
 	})
