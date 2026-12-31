@@ -231,6 +231,9 @@ func TestQuestionsOfWriteMemory(t *testing.T) {
 				if !errors.Is(err, ErrCliWrongAnswer) || refused(err) || !strings.Contains(err.Error(), fmt.Sprintf("%q", c.left)) {
 					t.Errorf("%q, prestuff %v: %v, want the question", c.asked, prestuff, err)
 				}
+				if c.asked != sure && strings.Contains(err.Error(), "may have taken the") != prestuff {
+					t.Errorf("%q, prestuff %v: %v", c.asked, prestuff, err)
+				}
 				if _, err := d.Run(t.Context(), "show version"); !errors.Is(err, ErrNotSent) {
 					t.Errorf("%q: the next command: %v", c.asked, err)
 				}
@@ -287,5 +290,47 @@ func TestSaveConfigWithoutTheLog(t *testing.T) {
 	s.runFn = logs(ErrCliWrongAnswer)
 	if _, err := save(t, "gsm7228ps", s); !errors.Is(err, ErrNothingChanged) || len(s.calls) != 1 {
 		t.Errorf("%v, sent %q", err, s.calls)
+	}
+}
+
+// What follows a copy of the prompt is dropped, and the next command gets its own answer.
+func TestResync(t *testing.T) {
+	const part = "\r\nold\r\n(SW) #"
+	const rest = "\r\nmore of the log\r\n(SW) #"
+	for _, c := range []struct {
+		late  bool // the rest comes later
+		noisy bool // the switch goes on after the last prompt
+	}{{false, false}, {true, false}, {false, true}} {
+		var l *logging
+		l = newLogging(func(command string) string {
+			switch {
+			case command == logBufferCmd && c.late:
+				time.AfterFunc(20*time.Millisecond, func() { l.text <- rest })
+				return command + part
+			case command == logBufferCmd:
+				return command + part + rest
+			case command == "terminal length 0" && c.noisy:
+				time.AfterFunc(20*time.Millisecond, func() { l.text <- "more" })
+			}
+			return command + "\r\n(SW) #"
+		})
+		l.every = 0
+		d := logIn(l)
+		if _, err := d.Run(t.Context(), logBufferCmd); errors.Is(err, ErrCliWrongAnswer) == c.late {
+			t.Errorf("%+v: the log: %v", c, err)
+		}
+		late, err := d.Resync(t.Context())
+		if (err != nil) != c.noisy || strings.Contains(late, "more of the log") != c.late {
+			t.Errorf("%+v: %q, %v", c, late, err)
+		}
+		if _, err := d.Run(t.Context(), "show version"); (err != nil) != c.noisy {
+			t.Errorf("%+v: the next command: %v", c, err)
+		}
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+		if _, err := d.Resync(ctx); !errors.Is(err, context.Canceled) {
+			t.Errorf("%+v: after the end: %v", c, err)
+		}
+		_ = d.Close()
 	}
 }
