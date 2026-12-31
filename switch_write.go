@@ -426,7 +426,7 @@ func (s *Switch) SetHostname(ctx context.Context, name string, o Write) error {
 // service at the same time can close every way in without Force.
 //
 // The change is not saved: a restart brings the old state back. [Switch.SaveConfig]
-// saves it on the GSM7252PS.
+// saves it.
 func (s *Switch) SetService(ctx context.Context, service Service, on bool, o Write) (SetServiceResult, error) {
 	if err := service.CheckSwitchable(); err != nil {
 		return SetServiceResult{}, err

@@ -901,9 +901,9 @@ func (f *CliFace) RunSCPCopy(ctx context.Context, command, _ string) (string, er
 
 // RunWriteMemory executes a command that asks for confirmation. "write memory"
 // saves the configuration at once, see State.Unsaved, and sets Saved in
-// State.ScpCertDeploy; State.SaveConfig can make it fail. It refuses "reload", which is for RunReload. The last
-// argument, which says how the confirmation is sent, has no effect. It takes the
-// State lock.
+// State.ScpCertDeploy; State.SaveConfig can make it fail. It refuses "reload", which
+// is for RunReload. The last argument, which says how the confirmation is sent, has no
+// effect. It takes the State lock.
 func (f *CliFace) RunWriteMemory(ctx context.Context, command string, _ bool) (string, error) {
 	if err := ctx.Err(); err != nil {
 		return "", err
