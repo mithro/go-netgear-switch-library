@@ -23,9 +23,9 @@ var (
 	// on, takes away an SNMP community that this library uses or the last read-write one,
 	// deletes an SSH host key, deletes the HTTPS certificate while HTTPS is on, or
 	// generates either where that could replace one, make a pin wrong or disturb a stack.
-	// Nothing was written. It also matches [ErrProtectedPort]. Force does not always help: over SNMP, a change of the
-	// community that the connection itself uses is refused all the same, and so is any
-	// change if that one is not known. The text says so.
+	// Nothing was written. It also matches [ErrProtectedPort]. Force does not always help:
+	// over SNMP, a change of the community that the connection itself uses is refused all
+	// the same, and so is any change if that one is not known. The text says so.
 	ErrLockOut error = lockOutError{}
 	// ErrMoreAccess means a write was refused because it would give more access with an
 	// SNMP community than before, and the caller asked for that to need force, see

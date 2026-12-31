@@ -39,11 +39,12 @@ type Write struct {
 	// of a LAG (see [Switch.SetPortSpeed]), one that could cut the power of a device (see
 	// [Switch.SetPoEConfig]), one that could cut off access to the switch (see
 	// [Switch.SetService] and [Switch.RemoveSNMPCommunity]) or replace its host key or
-	// certificate (see [Switch.GenerateSSHHostKey] and [Switch.GenerateHTTPSCertificate]), or one of the few that always need it:
-	// [Switch.SetMgmtIP], [Switch.UploadCertificate], [Switch.DeleteSSHHostKey] and, over
-	// NSDP, [Switch.DeleteVlan]. [Switch.UploadCertificateSCP] needs it too, and has an
-	// argument for it. Over SNMP, a change of the community that the Switch writes with
-	// is refused with Force too.
+	// certificate (see [Switch.GenerateSSHHostKey] and [Switch.GenerateHTTPSCertificate]),
+	// or one of the few that always need it: [Switch.SetMgmtIP],
+	// [Switch.UploadCertificate], [Switch.DeleteSSHHostKey] and, over NSDP,
+	// [Switch.DeleteVlan]. [Switch.UploadCertificateSCP] needs it too, and has an argument
+	// for it. Over SNMP, a change of the community that the Switch writes with is refused
+	// with Force too.
 	Force bool
 	// Backend names the backend for this write; nil means the default. If it
 	// cannot serve the write, the error wraps [ErrUnsupportedCapability]; no

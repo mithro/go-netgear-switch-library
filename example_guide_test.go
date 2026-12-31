@@ -375,22 +375,26 @@ func ExampleSwitch_GenerateHTTPSCertificate() {
 	defer cancel()
 	made, err := sw.GenerateHTTPSCertificate(ctx, netgearswitch.Write{})
 	if errors.Is(err, netgearswitch.ErrLockOut) {
-		log.Fatal("not without somebody's consent: ", err)
+		log.Print("not without somebody's consent: ", err)
+		return
 	} else if err != nil {
-		log.Fatal(err) // if it says that the outcome is NOT KNOWN, do not just try again
+		log.Print(err) // if it says that the outcome is NOT KNOWN, do not just try again
+		return
 	}
 	turned, err := sw.SetService(ctx, netgearswitch.ServiceHTTPS, true, netgearswitch.Write{})
 	if err != nil {
-		log.Fatal(err)
+		log.Print(err)
+		return
 	}
 	for _, w := range slices.Concat(made.Warnings, turned.Warnings) {
-		fmt.Fprintln(os.Stderr, "warning:", w)
+		log.Print(w) // such as that it is not saved
 	}
 
 	// Over a network that you trust: this is what to pin.
 	certificate, err := sw.GetHTTPSCertificate(ctx)
 	if err != nil {
-		log.Fatal(err)
+		log.Print(err)
+		return
 	}
 	fmt.Println("HTTPS is on:", turned.After.Enabled)
 	fmt.Println("a fingerprint to pin:", certificate.SHA256 != "")
