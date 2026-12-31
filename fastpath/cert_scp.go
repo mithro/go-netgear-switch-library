@@ -316,7 +316,7 @@ func httpsEnabled(ctx context.Context, session Session, m *model.SwitchModel) (o
 	return serviceState(text, "HTTP Mode (Secure)")
 }
 
-// copyCertificates turns HTTPS off and has the switch fetch the files. It
+// copyCertificates has the switch fetch the files, for which HTTPS must be off. It
 // returns the destinations the switch reported as copied.
 func copyCertificates(ctx context.Context, session Session, scpSource, scpPassword, remoteDir, base string, chain bool) (copied []string, err error) {
 	serverCmd := scpCopyCmd(scpSource, remoteDir, base+scpServerSuffix, scpServerDest)

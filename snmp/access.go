@@ -428,7 +428,7 @@ func (w *Writer) communityStep(ctx context.Context, what string, c communityChan
 	list, err := w.communitiesAgain(ctx, c.before != nil && ownCommunity(*c.before))
 	if err != nil {
 		if sent == nil {
-			return nil, model.NotReadBack(what, fmt.Errorf("the outcome is NOT KNOWN. %s: %w", c.maybeLeft(), err))
+			return nil, model.NotReadBack(what, fmt.Errorf("what the switch has now is NOT KNOWN. %s: %w", c.maybeLeft(), err))
 		}
 		return nil, fmt.Errorf("%s: the list of communities cannot be read back, so the outcome is NOT KNOWN. %s: %w; the request itself: %w", what, c.maybeLeft(), err, sent)
 	}

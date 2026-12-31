@@ -447,6 +447,10 @@ func TestCancelledWrite(t *testing.T) {
 	if again := CancelledWrite(err); again.Error() != err.Error() {
 		t.Errorf("the advice is given twice: %v", again)
 	}
+	accepted := CancelledWrite(model.NotReadBack("VLAN 5", context.Canceled))
+	if !strings.Contains(accepted.Error(), "read the setting back: VLAN 5: the switch accepted") || strings.Contains(accepted.Error(), "may have been made") {
+		t.Errorf("CancelledWrite of an accepted change = %v", accepted)
+	}
 	unchanged := fmt.Errorf("%w: %w", fastpath.ErrNothingChanged, context.Canceled)
 	if stopped := (&fastpath.StoppedPartWayError{Err: context.Canceled}); CancelledWrite(stopped).Error() != stopped.Error() {
 		t.Errorf("CancelledWrite of an error that says what is set = %v", CancelledWrite(stopped))

@@ -177,7 +177,7 @@ func (o onSwitch[P]) unread(said string, last P, err error) error {
 	if said != "" {
 		return o.unknown(said, last, err)
 	}
-	return errNotReadBack(fmt.Sprintf("%q", o.command), fmt.Errorf("the outcome is NOT KNOWN; do not send it again: %w; %s", err, o.whatNow(last)))
+	return errNotReadBack(fmt.Sprintf("%q", o.command), fmt.Errorf("what the switch has now is NOT KNOWN; do not send it again: %w; %s", err, o.whatNow(last)))
 }
 
 const saveWarning = "whether the change outlasts a restart without saving the configuration is not known: the manuals do not say"

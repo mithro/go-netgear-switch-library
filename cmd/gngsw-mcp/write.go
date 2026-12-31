@@ -672,7 +672,7 @@ func registerSetService(s *mcp.Server, env EnvFunc) {
 			"itself goes over, and the last one that lets anybody in, as far as the switch says. The check and the command " +
 			"are two steps: do not turn off two services at the same time, since that can lock everybody out. The refusal says what would be lost; do not use force=true " +
 			"unless the user has agreed to that. With it the session may end before the state is read back, which is " +
-			"an error saying that the outcome is NOT KNOWN: do not repeat the call, use get_services over another backend. " +
+			"an error saying that something is NOT KNOWN: do not repeat the call, use get_services over another backend. " +
 			"Turning a service on creates no certificate or host keys. Pass the returned 'warnings' on to the user. " +
 			"Nothing is saved: a restart of the switch brings the old state back, unless save_config is used. SNMP cannot be turned on or off.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in setServiceIn) (*mcp.CallToolResult, any, error) {

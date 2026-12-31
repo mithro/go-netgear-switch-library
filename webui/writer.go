@@ -679,7 +679,11 @@ func (w *Writer) goaheadPoEWrite(ctx context.Context, port int, before, on bool)
 	}
 	after, err := w.poeAdmin(ctx, port)
 	if err != nil {
-		return errUnverified(fmt.Sprintf("PoE port %d", port), err)
+		state := "off"
+		if on {
+			state = "on"
+		}
+		return errUnverified(fmt.Sprintf("turning PoE of port %d %s", port, state), err)
 	}
 	if after != on {
 		return &model.WriteVerificationError{

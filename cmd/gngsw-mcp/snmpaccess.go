@@ -51,7 +51,7 @@ const communityDoc = " Call get_snmp_access just before, since the positions cha
 	"position now, nothing is sent. " +
 	"The change is not saved until save_config, on an M4300 with the backend ssh, telnet or console, and a restart should undo it until then. " +
 	"On the S3300 the next login to its web UI, by anybody, saves it too, also a read over http, and whether an SNMP write does is not known. Pass the returned 'warnings' " +
-	"on to the user. If an error says that something was left behind, or that the outcome is NOT KNOWN, tell the user, and do not repeat the call. " +
+	"on to the user. If an error says that something was left behind, or that something is NOT KNOWN, tell the user, and do not repeat the call. " +
 	"If the switch hides the names of communities over SNMP, most changes are refused; the backends ssh, telnet and console may be another way. With these the switch " +
 	"may log the command, with the name of the community, and send it to its syslog servers, and telnet sends it without encryption."
 

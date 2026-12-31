@@ -403,7 +403,7 @@ func (w *Writer) SetService(ctx context.Context, service model.Service, on bool,
 		after, err = w.reader.services(ctx)
 	}
 	if err != nil && said == "" { // it accepted the command
-		return none, errNotReadBack(fmt.Sprintf("%q", serviceCmd(service, on)), unknownServiceError{fmt.Sprintf("whether %s is %s is NOT KNOWN", service, onOff(on)), err})
+		return none, errNotReadBack(fmt.Sprintf("%q", serviceCmd(service, on)), unknownServiceError{fmt.Sprintf("whether %s is %s is NOT KNOWN", service, onOff(on)), "", err})
 	}
 	if err != nil {
 		return none, unknownService(service, on, said, err)
@@ -441,13 +441,14 @@ func unknownService(service model.Service, on bool, said string, err error) erro
 		answer = fmt.Sprintf(" and answered with %q", said)
 	}
 	return unknownServiceError{fmt.Sprintf("%q was sent%s, but the state could not be read back, so whether %s is %s is NOT KNOWN",
-		serviceCmd(service, on), answer, service, onOff(on)), err}
+		serviceCmd(service, on), answer, service, onOff(on)), said, err}
 }
 
 // unknownServiceError says that the state of a service is not known. A caller that finds it
-// out after all takes only err out of it.
+// out after all takes only said and err out of it.
 type unknownServiceError struct {
 	what string
+	said string // what the switch answered to the command
 	err  error
 }
 

@@ -102,6 +102,9 @@ func (w *Writer) UploadSSHHostKeySCP(ctx context.Context, key model.SCPHostKey, 
 			var unknown unknownServiceError
 			if errors.As(err, &unknown) { // putSSHBack finds out, so its text does not belong here
 				why, err = "it was not seen that SSH was off", unknown.err
+				if unknown.said != "" {
+					why = fmt.Sprintf("the switch answered %q when SSH was to be turned off, and %s", unknown.said, why)
+				}
 			}
 			return none, w.putSSHBack(ending, before, true, fmt.Errorf("no key was copied, because %s: %w", why, err))
 		}
@@ -134,7 +137,8 @@ func (w *Writer) UploadSSHHostKeySCP(ctx context.Context, key model.SCPHostKey, 
 	}
 	after, err := w.keysAfterCopy(ending)
 	if err != nil {
-		return none, errNotReadBack("the SSH host key", fmt.Errorf("%s; look with %s, and compare what %s shows with %s: %w", copied, lookAtKeys, lookAtKey, fingerprint, sinceChanged{err}))
+		// It said that it did, so also after a wrong answer now there is no doubt about that.
+		return none, model.NotReadBack("the SSH host key", fmt.Errorf("%s; look with %s, and compare what %s shows with %s: %w", copied, lookAtKeys, lookAtKey, fingerprint, sinceChanged{err}))
 	}
 	if after.Present != nil && !slices.Contains(after.Present, model.SSHKeyRSA) {
 		return none, &model.WriteVerificationError{

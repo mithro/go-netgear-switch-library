@@ -383,7 +383,7 @@ func (s cellSteps[T]) step(ctx context.Context, last T, vb SetVarbind, done func
 			had += ". When last read, after the request, it had " + s.describe(*seen)
 		}
 		if sent == nil {
-			return now, model.NotReadBack("a request for "+s.what, fmt.Errorf("the outcome is NOT KNOWN. %s. Read it before you try again: %w", had, err))
+			return now, model.NotReadBack("a request for "+s.what, fmt.Errorf("what the switch has now is NOT KNOWN. %s. Read it before you try again: %w", had, err))
 		}
 		return now, fmt.Errorf("%s: a request failed, but may have been carried out, and the settings cannot be read back, so the outcome is NOT KNOWN. %s. "+
 			"Read it before you try again: %w; the request itself: %w", s.what, had, err, sent)

@@ -26,7 +26,7 @@ type certificateOutcome struct {
 func registerCertificateTools(s *mcp.Server, env EnvFunc) {
 	const both = "Needs backend \"ssh\", \"telnet\", which sends the password unencrypted, or \"console\". GSM7252PS, M4300-24X and M4300-16X only. " +
 		"The command comes from NETGEAR's manuals and nobody has recorded it on a switch. Do not use force=true unless the user has agreed to what " +
-		"the refusal says. An error saying that the outcome is NOT KNOWN means: do not repeat the call, use get_https_certificate_status. " +
+		"the refusal says. An error saying that something is NOT KNOWN means: do not repeat the call, use get_https_certificate_status. " +
 		"Pass the returned 'warnings' on to the user."
 	register := func(name, description string, change func(*netgearswitch.Switch, context.Context, netgearswitch.Write) (netgearswitch.HTTPSCertificateResult, error)) {
 		addTool(s, &mcp.Tool{Name: name, Description: description + both},
