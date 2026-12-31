@@ -591,18 +591,8 @@ func TestSetPortEnabledIsUnsupportedOnGs305ep(t *testing.T) {
 	wantUnsupported(t, err, "SetPortEnabled")
 }
 
-// --- SetPortDescription / SetPortSpeed / SetFlowControl -- XML-API-only,
-// refused by name on every non-GoAhead dialect (gs305ep exercises that
-// refusal here; the GoAhead success/verify/forced-speed-refusal paths are
-// exercised end to end against the REAL gs728tpp virtual HTTP fake in
-// virtual/httpface_test.go, since a GoAhead XML round trip needs a stateful
-// wcd-serving fake this package's plusState does not model). ------------
-
-func TestSetPortDescriptionIsUnsupportedOnGs305ep(t *testing.T) {
-	w := mustNewWriter(t, newWriterFakeSession(true), "gs305ep")
-	err := w.SetPortDescription(context.Background(), 2, "uplink", false)
-	wantUnsupported(t, err, "SetPortDescription")
-}
+// --- SetPortDescription and SetPortSpeed of a protected port. The rest is in
+// port_description_test.go and port_settings_test.go. --------------------
 
 func TestSetPortDescriptionProtectedPortBlocksWithoutForce(t *testing.T) {
 	w := mustNewWriter(t, newWriterFakeSession(true), "gs305ep", webui.WithProtectedPorts(2))

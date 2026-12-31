@@ -5,6 +5,7 @@ package crosslang
 // pendingRead is a read that differs only because the pinned Python library
 // lacks a fix. goError and pythonError are what each side must report, so that
 // a crash or a failed login does not pass for the expected difference. With no
+// goError, this library reads Python's fake as it reads its own; with no
 // pythonError, Python's library reads this fake as it reads its own.
 type pendingRead struct {
 	pr          string // the Python pull request that has the fix
@@ -14,6 +15,8 @@ type pendingRead struct {
 
 const (
 	gs305epPages = "support for the GS305EP's captured pages (no pull request yet)"
+	webHostname  = "get_hostname over HTTP for the managed models (no pull request yet)"
+	noHostname   = "web UI does not expose a host name field"
 	noPortRow    = `expected <tr class="portID"> rows, found none`
 )
 
@@ -25,6 +28,11 @@ var pendingInPython = map[string]pendingRead{
 	"gs305ep/http/get_poe":   {pr: gs305epPages, goError: "getPoePortStatus.cgi: no port", pythonError: noPortRow},
 	"gs305ep/http/get_vlans": {pr: gs305epPages, goError: "GET /vlan.cgi returned HTTP 404", pythonError: "GET /8021qCf.cgi returned HTTP 404"},
 	"gs305ep/http/get_pvids": {pr: gs305epPages, goError: "GET /vlan.cgi returned HTTP 404", pythonError: noPortRow},
+
+	// Python's fakes of the last two leave the name out of the page.
+	"gsm7252ps/http/get_hostname": {pr: webHostname, pythonError: noHostname},
+	"gsm7228ps/http/get_hostname": {pr: webHostname, goError: "0 inputs with the name", pythonError: noHostname},
+	"m4300-24x/http/get_hostname": {pr: webHostname, goError: "0 inputs with the name", pythonError: noHostname},
 }
 
 // notInPythonFake are the reads whose command Python's fake does not have, with

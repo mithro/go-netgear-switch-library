@@ -181,16 +181,17 @@ the MCP tools.
 
 | Works over | Operations |
 |---|---|
-| SNMP, web UI, SSH, telnet | `get_ports`, `get_stats`, `get_vlans`, `get_pvids`, `get_lldp`, `get_macs`, `get_sensors`, `get_mgmt_ip`, `get_syslog`, `set_port_enabled`, `set_vlan_membership`, `set_mgmt_ip`, `remove_syslog_collector` |
-| SNMP, SSH, telnet | `get_hostname`, `set_port_description`, `set_pvid`, `create_vlan`, `delete_vlan`, `set_hostname`, `set_syslog_enabled` |
+| SNMP, web UI, SSH, telnet | `get_ports`, `get_stats`, `get_vlans`, `get_pvids`, `get_lldp`, `get_macs`, `get_sensors`, `get_mgmt_ip`, `get_hostname`, `get_syslog`, `set_port_enabled`, `set_vlan_membership`, `set_mgmt_ip`, `remove_syslog_collector` |
 | web UI, SSH, telnet | `get_users`, `get_services` |
 | web UI, SSH\*, telnet\* | `get_ssh_host_key_status` |
 | SNMP\* | `get_snmp_access`, `add_snmp_community`, `change_snmp_community`, `remove_snmp_community` |
+| SNMP, SSH, telnet | `set_port_description`, `set_pvid`, `create_vlan`, `delete_vlan`, `set_hostname`, `set_syslog_enabled` |
 | SNMP\*, web UI\*, SSH, telnet | `set_port_speed`, `set_flow_control` |
 | SSH\*, telnet\* | `save_config`, `set_service` |
 | telnet\* | `generate_ssh_host_key`, `delete_ssh_host_key` |
 | SSH, telnet | `add_syslog_collector`, `upload_certificate_scp` |
 | refused, not checked: SNMP | `get_event_log` |
+| refused, not checked: web UI | `set_pvid` |
 | not available | `get_poe`, `get_poe_budget`, `nsdp_device`, `set_poe`, `set_poe_config`, `cycle_poe`, `clear_poe_fault`, `upload_certificate` |
 
 <!-- end m4300-24x -->
@@ -202,6 +203,9 @@ the MCP tools.
   lists can be written only while no port of the whole switch is in access mode, and 21 of
   the 24 were. The standard list of untagged ports accepts a write and drops it.
 - **The web UI** answers 403 without a `Referer` header; the library sends one.
+- **The PVID over the web UI:** the library can write the page, but nobody has tried it on a real
+  switch, so it is refused. Use SNMP, SSH or telnet, see
+  [PVID-1](hardware-findings.md#pvid-1-2026-12-30-setting-a-pvid-on-the-web-page-of-the-managed-models).
 - **HTTPS certificate:** over SCP, not over the web UI.
 - **Not known:** whether a web login saves the configuration; its event
   log, which was never captured.
@@ -266,7 +270,7 @@ the MCP tools.
 - **Recording still missing:** a command line session with `show poe` and `show poe port
   configuration all` (`gngsw record DIR`); with
   `--backend http`, the pages with the PoE budget and for creating VLANs, whose addresses are
-  guesses.
+  guesses. Not recorded by it yet: the pages with the PVIDs and the system information.
 
 ## gsm7252ps
 
@@ -286,13 +290,13 @@ the MCP tools.
 
 | Works over | Operations |
 |---|---|
-| SNMP, web UI, SSH, telnet | `get_ports`, `get_stats`, `get_vlans`, `get_pvids`, `get_lldp`, `get_macs`, `get_poe`, `get_poe_budget`, `get_sensors`, `get_mgmt_ip`, `get_syslog`, `set_port_enabled`, `set_poe`, `cycle_poe`, `clear_poe_fault`, `set_vlan_membership`, `create_vlan`, `delete_vlan` |
-| SNMP, SSH, telnet | `get_hostname`, `set_port_description`, `set_pvid`, `set_hostname`, `set_syslog_enabled`, `remove_syslog_collector` |
+| SNMP, web UI, SSH, telnet | `get_ports`, `get_stats`, `get_vlans`, `get_pvids`, `get_lldp`, `get_macs`, `get_poe`, `get_poe_budget`, `get_sensors`, `get_mgmt_ip`, `get_hostname`, `get_syslog`, `set_port_enabled`, `set_poe`, `cycle_poe`, `clear_poe_fault`, `set_pvid`, `set_vlan_membership`, `create_vlan`, `delete_vlan` |
 | web UI, SSH, telnet | `get_users`, `get_services`, `set_mgmt_ip` |
 | web UI, SSH\*, telnet\* | `get_ssh_host_key_status` |
 | SNMP | `get_event_log` |
 | SNMP\* | `get_snmp_access`, `add_snmp_community`, `change_snmp_community`, `remove_snmp_community` |
 | SNMP\*, web UI\*, SSH\*, telnet\* | `set_poe_config` |
+| SNMP, SSH, telnet | `set_port_description`, `set_hostname`, `set_syslog_enabled`, `remove_syslog_collector` |
 | SNMP\*, web UI\*, SSH, telnet | `set_port_speed` |
 | SNMP\*, SSH, telnet | `set_flow_control` |
 | SNMP\*, SSH\*, telnet\* | `save_config` |
@@ -306,6 +310,12 @@ the MCP tools.
 - **Firmware seen:** 10.0.0.53, on two switches.
 - **VLAN membership over SNMP** is written to the standard port lists, both in one request.
   Measured. It has no rows in NETGEAR's own table.
+- **The PVID over the web UI** was changed on a real switch by the Python library, in 9 to
+  12 s. A port in a LAG is refused there, see
+  [PVID-1](hardware-findings.md#pvid-1-2026-12-30-setting-a-pvid-on-the-web-page-of-the-managed-models).
+  The port need not be in the VLAN: untagged traffic then goes to the new VLAN at once.
+- **No backend checks whether a port is a trunk** before it sets a PVID on this model, neither
+  SNMP nor the command line nor the web UI. List uplinks in `protected_ports`.
 - **VLANs over the web UI** were created and deleted on a real switch. One change took 8 to
   18 s with 102 VLANs, see
   [VLAN-1](hardware-findings.md#vlan-1-2026-12-30-creating-and-deleting-vlans-on-the-gsm7252pss-web-page).
@@ -351,18 +361,19 @@ This is the S3300-52X-PoE+. `s3300` is another name for the key.
 
 | Works over | Operations |
 |---|---|
-| SNMP, web UI, telnet | `get_ports`, `get_stats`, `get_vlans`, `get_pvids`, `get_lldp`, `get_macs`, `get_poe`, `get_poe_budget`, `get_mgmt_ip`, `get_syslog`, `set_port_enabled`, `set_poe`, `cycle_poe`, `clear_poe_fault`, `set_vlan_membership` |
-| SNMP, telnet | `get_sensors`, `get_hostname`, `set_port_description`, `set_pvid`, `create_vlan`, `delete_vlan`, `set_hostname`, `set_syslog_enabled`, `remove_syslog_collector` |
+| SNMP, web UI, telnet | `get_ports`, `get_stats`, `get_vlans`, `get_pvids`, `get_lldp`, `get_macs`, `get_poe`, `get_poe_budget`, `get_mgmt_ip`, `get_hostname`, `get_syslog`, `set_port_enabled`, `set_poe`, `cycle_poe`, `clear_poe_fault`, `set_vlan_membership` |
+| SNMP, telnet | `get_sensors`, `set_pvid`, `create_vlan`, `delete_vlan`, `set_hostname`, `set_syslog_enabled`, `remove_syslog_collector` |
 | telnet | `get_users`, `get_services`, `add_syslog_collector` |
 | SNMP | `get_event_log` |
 | SNMP\* | `get_snmp_access`, `add_snmp_community`, `change_snmp_community`, `remove_snmp_community` |
 | SNMP\*, web UI\* | `set_poe_config` |
+| SNMP, web UI\*, telnet | `set_port_description` |
 | SNMP\*, web UI\*, telnet | `set_port_speed`, `set_flow_control` |
 | web UI, telnet | `set_mgmt_ip` |
 | SNMP\*, telnet\* | `save_config` |
 | web UI | `upload_certificate` |
 | refused, not checked: telnet | `set_poe_config` |
-| refused, not checked: web UI | `create_vlan`, `delete_vlan` |
+| refused, not checked: web UI | `set_pvid`, `create_vlan`, `delete_vlan` |
 | not available | `get_ssh_host_key_status`, `nsdp_device`, `set_service`, `generate_ssh_host_key`, `delete_ssh_host_key`, `upload_certificate_scp` |
 
 <!-- end gsm7228ps -->
@@ -379,6 +390,7 @@ This is the S3300-52X-PoE+. `s3300` is another name for the key.
   command line and the web page say 390 W. The library then reports it as not known.
 - **Saving over SNMP** was accepted from another program, see
   [SAVE-1](hardware-findings.md#save-1-2026-12-12-saving-the-configuration-over-snmp).
+- **The PVID over the web UI** is refused, as on the M4300-24X. Use SNMP or telnet.
 - **Not known:** whether a write over SNMP or the web UI saves too; the commands that turn
   services on and off.
 - **Recording still missing:** a command line session with `show poe port configuration all`
@@ -414,8 +426,9 @@ This is the S3300-52X-PoE+. `s3300` is another name for the key.
 | Works over | Operations |
 |---|---|
 | NSDP, web UI | `get_ports`, `get_stats`, `get_vlans`, `get_pvids`, `get_mgmt_ip`, `get_hostname`, `set_pvid`, `set_vlan_membership`, `set_hostname` |
-| NSDP | `nsdp_device`, `set_port_description`, `create_vlan`, `delete_vlan`, `set_mgmt_ip` |
+| NSDP | `nsdp_device`, `create_vlan`, `delete_vlan`, `set_mgmt_ip` |
 | web UI | `set_port_enabled` |
+| NSDP, web UI\* | `set_port_description` |
 | web UI\* | `set_port_speed`, `set_flow_control` |
 | refused, not checked: web UI | `create_vlan`, `delete_vlan` |
 | not available | `get_lldp`, `get_macs`, `get_poe`, `get_poe_budget`, `get_sensors`, `get_users`, `get_services`, `get_ssh_host_key_status`, `get_syslog`, `get_event_log`, `get_snmp_access`, `set_poe`, `set_poe_config`, `cycle_poe`, `clear_poe_fault`, `save_config`, `set_service`, `add_snmp_community`, `change_snmp_community`, `remove_snmp_community`, `generate_ssh_host_key`, `delete_ssh_host_key`, `set_syslog_enabled`, `add_syslog_collector`, `remove_syslog_collector`, `upload_certificate`, `upload_certificate_scp` |
@@ -465,9 +478,9 @@ other projects.
 
 | Works over | Operations |
 |---|---|
-| NSDP, web UI\* | `get_ports`, `get_stats`, `get_vlans`, `get_pvids`, `set_pvid`, `set_vlan_membership`, `create_vlan`, `delete_vlan` |
+| NSDP, web UI\* | `get_ports`, `get_stats`, `get_vlans`, `get_pvids`, `set_port_description`, `set_pvid`, `set_vlan_membership`, `create_vlan`, `delete_vlan` |
 | web UI\* | `get_poe`, `set_poe`, `set_poe_config`, `cycle_poe`, `clear_poe_fault`, `set_port_speed`, `set_flow_control` |
-| NSDP | `get_mgmt_ip`, `get_hostname`, `nsdp_device`, `set_port_description`, `set_mgmt_ip`, `set_hostname` |
+| NSDP | `get_mgmt_ip`, `get_hostname`, `nsdp_device`, `set_mgmt_ip`, `set_hostname` |
 | refused, not checked: NSDP, web UI | `get_poe_budget` |
 | not available | `get_lldp`, `get_macs`, `get_sensors`, `get_users`, `get_services`, `get_ssh_host_key_status`, `get_syslog`, `get_event_log`, `get_snmp_access`, `set_port_enabled`, `save_config`, `set_service`, `add_snmp_community`, `change_snmp_community`, `remove_snmp_community`, `generate_ssh_host_key`, `delete_ssh_host_key`, `set_syslog_enabled`, `add_syslog_collector`, `remove_syslog_collector`, `upload_certificate`, `upload_certificate_scp` |
 

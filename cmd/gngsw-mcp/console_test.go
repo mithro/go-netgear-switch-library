@@ -13,6 +13,7 @@ import (
 	"time"
 
 	netgearswitch "github.com/mithro/go-netgear-switch-library"
+	"github.com/mithro/go-netgear-switch-library/model"
 	"github.com/mithro/go-netgear-switch-library/virtual"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -35,7 +36,7 @@ func TestConsoleOfTheInventoryOnly(t *testing.T) {
 		}
 	}
 	for tool, args := range map[string]map[string]any{
-		"set_port_description": {"port": 3, "description": "x"}, "set_service": {"service": "http", "enabled": false},
+		"set_port_description": {"port": 3, "description": "x"}, "set_pvid": {"port": 3, "vlan": 1}, "set_service": {"service": "http", "enabled": false},
 		"save_config": nil, "get_ports": nil,
 	} {
 		all := map[string]any{"switch": "with", "backend": "console"}
@@ -44,6 +45,25 @@ func TestConsoleOfTheInventoryOnly(t *testing.T) {
 		warned := strings.Contains(got, `"warnings"`) && strings.Contains(got, "Any unsaved changes are lost")
 		if strings.Contains(got, `"error"`) || warned != strings.HasPrefix(tool, "set_") {
 			t.Errorf("%s: %s", tool, got)
+		}
+	}
+	// A warning of the tool's own comes first, and also with an error.
+	backend := "console"
+	env := mapEnv(map[string]string{inventoryEnvVar: inventory, "PASSWORD": "password", writeEnvVar: "1"})
+	for _, port := range []int{3, 999} {
+		warn := func(_ *netgearswitch.Switch, _ *model.Backend, err error) []string {
+			return []string{fmt.Sprintf("its own, failed %v", err != nil)}
+		}
+		res, _, err := runWarnedWrite(t.Context(), env, selectorFields{Switch: "with"}, &backend, "set_port_description", warn, func(ctx context.Context, sw *netgearswitch.Switch, backend *model.Backend) error {
+			return errors.Join(sw.SetPortDescription(ctx, 3, "x", netgearswitch.Write{Backend: backend}), sw.SetPortDescription(ctx, port, "x", netgearswitch.Write{Backend: backend}))
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := jsonObjectOf(t, res)
+		warnings, _ := got["warnings"].([]any)
+		if len(warnings) != 2 || warnings[0] != fmt.Sprintf("its own, failed %v", port == 999) || !strings.Contains(fmt.Sprint(warnings[1]), "Any unsaved changes are lost") || (got["ok"] == true) != (port == 3) {
+			t.Errorf("port %d: %v", port, got)
 		}
 	}
 	before := vsw.Received().Passwords

@@ -81,7 +81,7 @@ func TestConsoleWrites(t *testing.T) {
 	vsw, device := startConsole(t, "m4300-24x")
 	flags := []string{"--model", "m4300-24x", "--http-password", "password", "--backend", "console", "--console", device}
 	code, _, errOut := runWithEnv(nil, append(flags, "pvid", "3", "1", "--yes")...)
-	if code != safety.ExitOK || !strings.Contains(errOut, "over console this puts the port in switchport mode general") {
+	if code != safety.ExitOK || !strings.Contains(errOut, "over console this puts the port in switchport mode general") || !strings.Contains(errOut, "Any unsaved changes are lost") {
 		t.Errorf("pvid: exit %d\n%s", code, errOut)
 	}
 	if code, out, errOut := runWithEnv(nil, append(flags, "describe", "3", "by console", "--yes")...); code != safety.ExitOK {

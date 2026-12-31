@@ -32,7 +32,7 @@ func registerHostKeyTools(s *mcp.Server, env EnvFunc) {
 		addTool(s, &mcp.Tool{Name: name, Description: description + both},
 			func(ctx context.Context, _ *mcp.CallToolRequest, in hostKeyIn) (*mcp.CallToolResult, any, error) {
 				var result model.SSHHostKeyResult
-				return runWriteFor(ctx, env, in.selectorFields, in.Backend, name, func(ctx context.Context, sw *netgearswitch.Switch, backend *model.Backend) (err error) {
+				return runWriteFor(ctx, env, in.selectorFields, in.Backend, name, noWarnings, func(ctx context.Context, sw *netgearswitch.Switch, backend *model.Backend) (err error) {
 					result, err = change(sw, ctx, model.SSHKeyType(in.Type), netgearswitch.Write{Force: in.Force, Backend: backend})
 					return err
 				}, func(warnings []string) any {

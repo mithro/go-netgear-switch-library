@@ -10,6 +10,46 @@ Most of what is asked for below under "To record" and only needs reading is reco
 web: every web login makes the S3300 save its running configuration, and whether other
 models do so is not known.
 
+## Wishes (2026-12-31): recordings and trials that would settle the most
+
+Only what the sections below do not ask for already, and where to find the rest.
+
+**`gngsw record` makes these now,** by reading only:
+
+- S3300: `show poe port configuration all`, with `--backend telnet`. With `--port N` also what
+  TRUNK-1 asks for.
+- S3300, with `--backend http`: the page of the HTTPS service, whose address is a guess.
+- M4300-24X and M4300-16X, with `--backend http`: the page that creates VLANs, and of the -16X
+  the page with the PoE budget. Both addresses are guesses.
+- GS110EMX, with `--backend http`: `/function.js` (PORT-2), and its port page with a link of
+  2.5 or 5 Gbit/s (PORT-1).
+
+**It does not make these yet:**
+
+- M4300-16X: `/v1/portPvidConfiguration.html`, `NetGearAppJS.js` and `NetGearGlobalJS.js`
+  (PVID-1), and its system information page, for the host name.
+- M4300s: the page Switching > Ports > Port Description, and Security > Access > SSH > Host Keys
+  Management (KEYS-1).
+- S3300: the page Security > Access > HTTPS > Certificate Management.
+- SNMP walks of the vendor's tables for SSH and HTTPS, `1.3.6.1.4.1.4526.10.11.1` and
+  `.11.2`, and `.10.1.2.18`; on the S3300 below `4526.11`. The MIB has them; searches on an S3300 and
+  an M4300-24X found no sign of them.
+- Everything about SNMP communities (SNMP-1), because it holds secrets.
+
+**A trial on a real switch is missing,** and until then:
+
+| What | State | Section |
+|---|---|---|
+| VLANs on the GS110EMX's web page | refused | VLAN-2 |
+| creating and deleting VLANs on the S3300's web page | refused | VLAN-3 |
+| the PVID on the web pages of the S3300 and M4300-24X | refused | PVID-1 |
+| turning services on and off | enabled, with a caveat | SERVICES-1 |
+| creating and deleting SSH host keys | enabled, with a caveat | KEYS-1 |
+| changing SNMP communities | enabled, with a caveat | SNMP-1 |
+| the PoE configuration; on the GS728TPP one port with medium and one with high | enabled, with a caveat | POE-2 |
+
+The fourth to sixth can lock everybody out, so they need a spare switch with a serial console.
+
 ## Gate-2 (2026-08-20): live re-verification + fake-fidelity fixes
 
 Three real switches were read live this session, over both SNMP and NSDP
@@ -901,6 +941,39 @@ refuses it, before the login; SNMP, the default, and telnet do the same job.
   Trying what the switch refuses is not needed: the library refuses those itself. Then set
   `VlanRowsVerified` in `webui/endpoints.go`, and the same in Python.
 
+## PVID-1 (2026-12-30): setting a PVID on the web page of the managed models
+
+Measured by the Python project (its #48, commit 917750d). This library sends the same
+request, but has not sent it to a real switch.
+
+- **The live run** was on a GSM7252PS (10.1.5.23, firmware 10.0.0.53). Port 1/0/45, without
+  link, description or LAG, went from PVID 1 to 4001 and back, twice. Each request was
+  answered after some 2 s, and one change took 9 to 12 s. The answer is the page again.
+  `webui/testdata/http/gsm7252ps_pvid_apply_replies.json` has the requests and what the
+  answers said. Only the Configured and the Current PVID of that port changed, both at
+  once. SNMP showed no change to other PVIDs, VLANs, port state, descriptions and PoE.
+- **A VLAN that the port is not in** is accepted there: VLAN 4001 had just been created
+  without ports. That the port then still was not in it is inferred.
+- **The pages and forms** of the GSM7252PS (10.1.5.22), S3300 (10.1.5.11, firmware 6.6.4.26) and
+  M4300-24X (10.1.5.13, firmware 12.0.13.8) are captures. The forms were sent by a browser with
+  the switches' own scripts (`fastpath_pvid_submitted_forms.json`). A few scripts were not
+  captured; that they change no field is assumed.
+- **Not known, GSM7252PS:** how it refuses; what it does with a port in a LAG, whose Current
+  PVID was 0 in the capture. The library refuses such a port. Whether a login or APPLY saves
+  the configuration.
+- **Not known, S3300 and M4300-24X:** all answers, since nothing was ever sent to them. Above all:
+  whether a port in access or trunk mode takes the change, as the command line drops it
+  without a word; whether a new PVID changes the VLANs of the port; what becomes of a VLAN
+  that the port is not in. The library refuses that VLAN, a port in a LAG, and without force
+  one with tagged VLANs.
+- **M4300-16X:** its page and scripts were never captured.
+- **To close it,** on one S3300 and one M4300-24X, with the owner's yes: take a port without
+  link that is in no LAG, in general mode and untagged in two VLANs. Note all PVIDs, VLANs and
+  the port's mode over SNMP. Change the PVID to the other VLAN and back with one
+  `webui.Writer`, since the root package refuses, and compare everything after each step. The
+  login on the S3300 saves the configuration, so look for unsaved changes first. Then set
+  `PvidRowsVerified` in `webui/endpoints.go`, in both libraries.
+
 ## PORT-1 (open): what each backend says about a port
 
 "Set" is what is configured, "now" what the link does. Every backend has link and
@@ -1141,7 +1214,7 @@ the Python project has a row of it.** Column 2 is read-only, the others are read
    of the port page into the request. The codes for Auto and Disable were taken from it
    on 2026-07-31, but not those for the fixed speeds, and the file was not kept; of a
    later fetch there is only the checksum. Also the port page with a description that has
-   a space, `&` or `%`, to see how it is written there.
+   `&` or `%`, to see how it is written there; for a space see PORT-3.
 3. SNMP walks for the set speed and flow control: `1.3.6.1.4.1.4526.10.1.2.13` on the
    GSM7252PS and an M4300, `1.3.6.1.4.1.4526.11.1.2.13` on the S3300, the LAGs in
    `.1.2.2.2` and `.1.2.2.3` under the same roots, and `1.3.6.1.2.1.26` (MAU) on every
@@ -1152,6 +1225,59 @@ the Python project has a row of it.** Column 2 is read-only, the others are read
 5. GS305EP: `dashboard.cgi`, and the script with `submitPortEdit()`, which says where the
    priority comes from. Then, on a port whose PoE priority is high, whether the request
    changes it.
+
+## PORT-3 (open): setting a port's description over the web
+
+| Model | Web page | Longest | |
+|---|---|---|---|
+| S3300 | `portsConfiguration.html`, column Description `1_2_2` | 64, from the manual | set, clear |
+| GS110EMX | `port_settings.html`, `PORT_DESCRIPTION` | 20, `maxlength` of the page's field | set, clear, if the port is set to auto or turned off |
+| GS305EP | `port_status.cgi`, `DESCRIPTION` | 16, `maxlength` on the page of a GS308EP | set, clear, if the PoE priority is low |
+| GS728TPP | its XML pages, `interfaceDescription` | not known | set, clear; the Python project ran it |
+| GS105PE | `status.cgi` | 16 | refused: V1.6.0.4 has no description, and with V1.6.0.17 no request that changes one is known |
+| GSM7252PS, M4300 | `portsConfiguration.html` | | refused: the captured pages have no such column |
+
+**On the first three this was not tried on a real switch.** SNMP and NSDP, the defaults, do
+the same with a request that has nothing but the description.
+
+- **The request carries the port's other settings on all three**, as the page has them. On
+  the S3300 it is the row with the admin mode, speed, flow control and frame size, on the
+  GS110EMX speed and flow control, on the GS305EP those and the rate limits and `priority=0`
+  (see PORT-2). They are sent as they were read, and compared afterwards. Between
+  the reading and the request, somebody else's change to the same port would be undone.
+- **What was run,** by the Python project, to turn a port off and on: on an S3300 the same
+  request (10.1.5.11 port 12, 2026-07-30), with an empty description in it, and on a
+  GS110EMX one **without** `PORT_DESCRIPTION` (10.1.5.26 port 7, 2026-07-31). So on the
+  GS110EMX the field itself is new. The page's form has it, Python's note on the page's script
+  names it, and py-netgear-plus sends it. ntgrrc sends the GS305EP's request to give a port its name.
+- **What that does not show:** both ports had no link and no description. So it says nothing
+  of what the request does to a link, or whether a description is stored or kept.
+- **Why it is not held back** all the same, as creating a VLAN on these pages is (VLAN-2,
+  VLAN-3): the request names one port, the pages have nothing that erases more, and the web
+  UI has to be named, since it is no model's default here.
+- **Whether the link drops** for a moment, because the speed is in the request too, is not
+  known. After the change, reads that get no connection are tried again for up to about 50 s.
+- **S3300:** the login before the change saves what was there before it, see WEB-2.
+  Whether the change itself is saved then is not known. The page's own script, which checks
+  the text, was never captured. The description column has names with `.`, `-` and `?`.
+- **A space on the GS110EMX:** two pages of a real one in py-netgear-plus
+  (`pages/GS110EMX/0` and `1`) have descriptions with spaces, "Ceiling Projector" and
+  "S. SHOP Uplink", with plain spaces in the HTML. A script turns them into `&nbsp;` in the
+  browser only. So a read shows the space, and a `+` in one would be a `+`. What the page's script
+  sends is noted in Python as URL-encoded, from which `%20` is inferred; the script was not
+  kept. The library sends `%20`, and `%2B` for a plus, in every form for this model: also
+  when it turns a described port on or off or changes its flow control, and for a space in
+  the switch's name (`set_hostname`). It sent `+` for a space until now. Whether the switch
+  takes that for a space is not known, nor was `%20` tried. py-netgear-plus gives its form
+  to an HTTP library as plain fields, which normally makes a space a `+`. It sends a
+  description only to keep the one that the port has.
+- **Characters:** printable ASCII without `& < > " ' \` and `%`. How the pages show those
+  was never captured, and a page that writes them plainly would break. Spaces at an end, or two
+  together, are refused too. The library refuses all this, and a longer text, before the login.
+- **To close it,** on a port that nothing uses: note all its settings over SNMP or NSDP, set
+  `a b` over the web, compare all of them and those of the other ports, watch whether the
+  link drops, and clear it. On the S3300 first do steps 1 to 5 of VLAN-3, since
+  the login saves.
 
 ## PROMPT-1 (open): the prompt and the echo of a command
 

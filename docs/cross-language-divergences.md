@@ -239,6 +239,15 @@ has what it rests on.
    M4300-24X. Python's fakes have them on auto. The crosslang
    tests give Python's fakes the same speeds (`FORCED_10G` in `worker.py`).
 
+## The host name on the web pages (December 2026)
+
+Go reads the host name from the system information page of the GSM7252PS, S3300 and
+M4300-24X (`ParseXUIHostname`; `onlyGoReads` in `capabilities/matrix_parity_test.go`). All
+three captured pages have it in the field `sysName`, and the captures are in both
+repositories. Python says that these pages do not have it. The page of the M4300-16X was
+never captured, so there Go says that it does not know. Go only reads the field: what the
+page's form does with it was never captured.
+
 ## Port counters (December 2026)
 
 **Python has to follow.** Two fields of `get_stats` changed their meaning in Go, and
@@ -558,11 +567,10 @@ Python main (`23af0e1`) still behaves the other way in each of these.
 
 Go is right and Python main (`23af0e1`) wrong in each of these.
 
-1. **PVID writes on the M4300s, GSM7252PS and GSM7228PS** are refused as
-   unsupported (`webui/writer.go` PVIDWriteRefusal). Python calls them supported,
-   but its writer needs a `hash` their page does not have, so it always fails.
-   The four rows are in `deliberateDifferences` in
-   `capabilities/matrix_parity_test.go`.
+1. **PVID writes on the M4300s, GSM7252PS and GSM7228PS:** Python calls them supported,
+   but its writer needs a `hash` their page does not have, so it always fails. Go writes
+   that of the GSM7252PS and refuses the others: see the next section. Those three rows are
+   in `deliberateDifferences` in `capabilities/matrix_parity_test.go`.
 2. **The M4300 service port `0/15/1`** is left out of the MAC table. Python
    reports it as port 1 (`parse_m4300_macs`).
 3. **Reboot on the GS110EMX** is refused as unsupported: the form of its restart
@@ -665,6 +673,25 @@ Known gaps, in both languages. Each needs a capture from a real switch:
   same answer from a GS305EP or GS105PE for the login page.
 - A refusal from the GS110EMX's port and name pages, and its reply to a rename.
 
+## The PVID on the web page of the managed models (December 2026)
+
+Ported from Python #48 (917750d), which is not in its main branch. The request and the
+verdicts are the same: the GSM7252PS is supported, the S3300 and M4300-24X were never tried
+and are refused before the login, the M4300-16X's page is not known. See PVID-1 in
+`hardware-findings.md`. Go is stricter in these points:
+
+1. **A port in a LAG** is refused, also with force. Python sends the change; nobody knows
+   what the switch does with it.
+2. **The Current PVID** of the GSM7252PS must follow. Python also accepts 0 there, which was
+   seen only on ports in a LAG.
+3. **Afterwards the whole page is compared,** also the other ports, but for the columns that
+   show what is in effect. Python looks at the row of the port.
+4. **S3300 and M4300-24X,** when written with the writer itself: a port with tagged VLANs needs
+   force, and a VLAN that the port is not in is refused. Python sends both.
+5. **On the GSM7252PS nothing checks whether the port is a trunk,** in either library. Go says
+   so: gngsw before and after the change, and the MCP tool in the `warnings` of its result, if
+   the change was sent.
+
 ## Command-line backend and gngsw (December 2026)
 
 Each is a bug Python main (`23af0e1`) still has.
@@ -742,7 +769,7 @@ Each is a bug Python main (`23af0e1`) still has.
     1 (`refusedDryRun` in `cmd/gngsw/write.go`): the support tables say so without asking the
     switch. Python prints that it would do it.
 
-## Speed and flow control of a port (December 2026)
+## Speed, flow control and description of a port (December 2026)
 
 What each rests on is in PORT-2 in `hardware-findings.md`.
 
@@ -771,6 +798,14 @@ What each rests on is in PORT-2 in `hardware-findings.md`.
    if SNMP is named, although it is the default backend. Without a name Go refuses, as Python
    does, and lists the backends that can be named. Go refuses a dry run too. Python refuses
    both over SNMP in any case, and gives null.
+9. **The description over the web** can be set on the S3300, GS110EMX and GS305EP too
+   (`SetPortDescription` in `webui/writer.go`). Python has it on the GS728TPP only. Go
+   refuses a text that is too long for the page or has a character that no capture shows. See
+   PORT-3 in `hardware-findings.md`.
+10. **A space in any form for the GS110EMX** is sent as `%20`, in a description and in the
+    switch's name (`set_hostname`) alike. Python sends `+` in the name. That the script of
+    the port page sends `%20` is inferred from Python's note that it URL-encodes the text, and
+    neither was tried on a real switch.
 
 ## Pages that show another item (December 2026)
 

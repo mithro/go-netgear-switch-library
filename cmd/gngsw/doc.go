@@ -185,7 +185,7 @@
 //
 // Protected ports come from the inventory, so with --host there are none.
 //
-// Over ssh and telnet on the M4300s and S3300, "pvid" and "vlan set" put the port
+// Over ssh, telnet and console on the M4300s and S3300, "pvid" and "vlan set" put the port
 // in switchport mode general, which can take it out of its other VLANs. A trunk
 // port, such as an uplink, is therefore refused without --force, protected or not.
 // On the S3300 that is every port that is tagged in a VLAN. A trunk that carries only

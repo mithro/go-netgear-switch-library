@@ -26,6 +26,7 @@ import (
 	"github.com/mithro/go-netgear-switch-library/cmd/internal/safety"
 	"github.com/mithro/go-netgear-switch-library/fastpath"
 	"github.com/mithro/go-netgear-switch-library/model"
+	"github.com/mithro/go-netgear-switch-library/webui"
 	"github.com/spf13/cobra"
 )
 
@@ -35,6 +36,9 @@ type writeFlags struct {
 	dryRun bool
 	yes    bool
 	force  bool
+	// refuses, if set, returns why the backend would refuse the arguments whatever the state
+	// of the switch, or nil. It is asked before anybody is.
+	refuses func(m *model.SwitchModel, backend model.Backend) error
 }
 
 // addWriteFlags registers --dry-run/-y,--yes/--force on cmd's OWN (local,
@@ -66,7 +70,8 @@ func (cc *cmdContext) getSwitchToWrite(wf *writeFlags) (*netgearswitch.Switch, e
 	return sw, nil
 }
 
-// refused returns why this change is refused because no backend is named, and for a dry run
+// refused returns why this change is refused because no backend is named, or because the
+// backend does not take its arguments, and for a dry run
 // also why the real run would be, if package capabilities says that it would. What depends on the state of the switch,
 // such as a VLAN that exists, is not looked at: a dry run sends nothing.
 func (cc *cmdContext) refused(sw *netgearswitch.Switch, wf *writeFlags) error {
@@ -89,13 +94,17 @@ func (cc *cmdContext) refused(sw *netgearswitch.Switch, wf *writeFlags) error {
 			return err
 		}
 	}
-	if !wf.dryRun {
-		return nil
+	var err error
+	if wf.dryRun {
+		err = capabilities.RequireSupported(sw.Model(), backend, op)
 	}
-	if err := capabilities.RequireSupported(sw.Model(), backend, op); err != nil {
-		return fmt.Errorf("DRY-RUN: this would be refused: %w", err)
+	if err == nil && wf.refuses != nil {
+		err = wf.refuses(sw.Model(), backend)
 	}
-	return nil
+	if err != nil && wf.dryRun {
+		err = fmt.Errorf("DRY-RUN: this would be refused: %w", err)
+	}
+	return err
 }
 
 // runWrite is the shared body every disruptive write subcommand's RunE
@@ -425,7 +434,15 @@ func newDescribeCmd(cc *cmdContext) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "describe PORT DESCRIPTION",
 		Short: "set or clear a port's description (pass '' to clear)",
-		Args:  cobra.ExactArgs(2),
+		Long: `Set a port's description, or clear it with ''.
+
+"--backend http" does this on the S3300, GS110EMX, GS305EP and GS728TPP only. But for the
+GS728TPP it was never tried on a real switch: the S3300 takes up to 64 characters, the
+GS110EMX 20 and the GS305EP 16, without & < > " ' \ and %. The request carries the port's
+other settings too, as the page has them, and they are compared afterwards. A GS110EMX port
+with a fixed speed is refused, and a GS305EP port whose PoE priority is not low, because the
+request could change those. SNMP and NSDP, the defaults, send the description alone.`,
+		Args: cobra.ExactArgs(2),
 	}
 	wf := addWriteFlags(cmd)
 	cmd.RunE = func(_ *cobra.Command, args []string) error {
@@ -437,6 +454,19 @@ func newDescribeCmd(cc *cmdContext) *cobra.Command {
 		description := fmt.Sprintf("clear the description on port %d", port)
 		if text != "" {
 			description = fmt.Sprintf("describe port %d as %s", port, pyRepr(text))
+		}
+		wf.refuses = func(m *model.SwitchModel, backend model.Backend) error {
+			switch backend {
+			case model.BackendHTTP:
+				spec, err := webui.HTTPSpec(m)
+				if err != nil {
+					return err
+				}
+				return webui.CheckPortDescription(spec, text)
+			case model.BackendSSH, model.BackendTelnet, model.BackendConsole:
+				return fastpath.CheckPortDescription(text)
+			}
+			return nil
 		}
 		return cc.runWrite(wf, description, "", func(ctx context.Context, sw *netgearswitch.Switch) error {
 			return sw.SetPortDescription(ctx, port, text, netgearswitch.Write{Force: wf.force})
@@ -507,6 +537,16 @@ is not low is refused, and the PoE priority is read back afterwards.`,
 			}
 			speed = netgearswitch.ForcedPortSpeed(rate, duplex == "full")
 			description = fmt.Sprintf("force port %d to %d Mbit/s %s-duplex", port, rate, duplex)
+		}
+		wf.refuses = func(m *model.SwitchModel, backend model.Backend) error {
+			if backend != model.BackendHTTP {
+				return nil
+			}
+			spec, err := webui.HTTPSpec(m)
+			if err != nil {
+				return err
+			}
+			return webui.CheckPortSpeed(spec, speed)
 		}
 		warn := func(sw *netgearswitch.Switch) string {
 			return fmt.Sprintf("WARNING: the link of port %d drops, and stays down if the other end does not match. "+
@@ -1019,8 +1059,21 @@ func generalModeWarning(sw *netgearswitch.Switch, force bool) string {
 	return fmt.Sprintf("WARNING: over %s this puts the port in switchport mode general, which can take it out of its other VLANs. %s", backend, trunk)
 }
 
+const webPVIDHelp = `No other backend checks whether the port is a trunk, and on the GSM7252PS none does.
+
+Over http on the GSM7252PS, a member of a LAG is refused, also with --force. The port
+need not be in the VLAN: untagged traffic then goes to the new VLAN at once. List
+uplinks in protected_ports.`
+
+func pvidWarning(sw *netgearswitch.Switch, force bool) string {
+	if safety.WebPVIDUnchecked(sw, nil) {
+		return "WARNING: over http on the GSM7252PS it is not checked whether the port is a trunk, nor is it over its other backends, and the port need not be in the VLAN: untagged traffic then goes to the new VLAN at once. List uplinks in protected_ports."
+	}
+	return generalModeWarning(sw, force)
+}
+
 func newPVIDCmd(cc *cmdContext) *cobra.Command {
-	cmd := &cobra.Command{Use: "pvid PORT VLAN", Short: "set a port's PVID", Long: "Set a port's PVID.\n\n" + trunkHelp, Args: cobra.ExactArgs(2)}
+	cmd := &cobra.Command{Use: "pvid PORT VLAN", Short: "set a port's PVID", Long: "Set a port's PVID.\n\n" + trunkHelp + "\n\n" + webPVIDHelp, Args: cobra.ExactArgs(2)}
 	wf := addWriteFlags(cmd)
 	cmd.RunE = func(_ *cobra.Command, args []string) error {
 		port, err := parseIntArg(args[0], "port")
@@ -1032,8 +1085,15 @@ func newPVIDCmd(cc *cmdContext) *cobra.Command {
 			return cc.usageError("%s", err)
 		}
 		description := fmt.Sprintf("set PVID port %d -> VLAN %d", port, vlan)
-		return cc.runPortVlanWrite(wf, description, func(ctx context.Context, sw *netgearswitch.Switch) error {
-			return sw.SetPVID(ctx, port, vlan, netgearswitch.Write{Force: wf.force})
+		warn := func(sw *netgearswitch.Switch) string { return pvidWarning(sw, wf.force) }
+		return cc.runWarnedWrite(wf, description, warn, func(ctx context.Context, sw *netgearswitch.Switch) error {
+			if err := sw.SetPVID(ctx, port, vlan, netgearswitch.Write{Force: wf.force}); err != nil {
+				return err
+			}
+			if safety.WebPVIDUnchecked(sw, nil) {
+				_, _ = fmt.Fprintf(cc.app.Stderr, "NOTE: %s\n", safety.TrunkNotChecked(port, vlan, nil))
+			}
+			return nil
 		})
 	}
 	return cmd

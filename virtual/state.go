@@ -92,6 +92,10 @@ type PortSim struct {
 	// for duplex and flow control. Measured 2026-08-03: a GS728TPP has them for
 	// all 28 ports and a GSM7252PS does not.
 	ServesEtherlike bool
+	// InLAG says that the port is a member of a link aggregation group: "PC Mbr" on the
+	// command line, "Trunk Member" on the web pages. The Plus switches and the GS728TPP
+	// do not show it here.
+	InLAG bool
 	// PhysicalMode is the configured speed and duplex, in the words of the
 	// command line's "Physical Mode" column. "" shows as "Auto". Speed is the
 	// negotiated speed.

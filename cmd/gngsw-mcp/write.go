@@ -33,14 +33,22 @@ import (
 // server.py's `sw = resolver(...); chosen = _as_backend(backend); return
 // _write(name, lambda: sw.method(..., backend=chosen))` shape exactly.
 func runWrite(ctx context.Context, env EnvFunc, sel selectorFields, backendName *string, opName string, action func(ctx context.Context, sw *netgearswitch.Switch, backend *model.Backend) error) (*mcp.CallToolResult, any, error) {
-	return runWriteFor(ctx, env, sel, backendName, opName, action, func(warnings []string) any {
+	return runWarnedWrite(ctx, env, sel, backendName, opName, noWarnings, action)
+}
+
+func noWarnings(*netgearswitch.Switch, *model.Backend, error) []string { return nil }
+
+// runWarnedWrite is runWrite with the warnings of warn in the result, if there are any.
+// warn gets the error of action.
+func runWarnedWrite(ctx context.Context, env EnvFunc, sel selectorFields, backendName *string, opName string, warn func(sw *netgearswitch.Switch, backend *model.Backend, err error) []string, action func(ctx context.Context, sw *netgearswitch.Switch, backend *model.Backend) error) (*mcp.CallToolResult, any, error) {
+	return runWriteFor(ctx, env, sel, backendName, opName, warn, action, func(warnings []string) any {
 		return withWarnings(writeResult(opName, nil), warnings)
 	})
 }
 
-// runWriteFor is runWrite for a tool with a result of its own, which done makes if action
-// succeeds, with the warnings about the console.
-func runWriteFor(ctx context.Context, env EnvFunc, sel selectorFields, backendName *string, opName string, action func(ctx context.Context, sw *netgearswitch.Switch, backend *model.Backend) error, done func(warnings []string) any) (*mcp.CallToolResult, any, error) {
+// runWriteFor is runWarnedWrite for a tool with a result of its own, which done makes if
+// action succeeds. It gets all the warnings: those of warn, then those about the console.
+func runWriteFor(ctx context.Context, env EnvFunc, sel selectorFields, backendName *string, opName string, warn func(sw *netgearswitch.Switch, backend *model.Backend, err error) []string, action func(ctx context.Context, sw *netgearswitch.Switch, backend *model.Backend) error, done func(warnings []string) any) (*mcp.CallToolResult, any, error) {
 	ctx, end, err := beginWrite(ctx, opName)
 	if err != nil {
 		return nil, nil, err
@@ -60,7 +68,7 @@ func runWriteFor(ctx context.Context, env EnvFunc, sel selectorFields, backendNa
 	if opErr != nil && ctx.Err() != nil {
 		opErr = safety.CancelledWrite(opErr)
 	}
-	warnings := endConsole(sw, backend)
+	warnings := append(warn(sw, backend, opErr), endConsole(sw, backend)...)
 	if opErr != nil {
 		return jsonResult(withWarnings(writeResult(opName, opErr), warnings))
 	}
@@ -108,11 +116,11 @@ func runCertificateUpload(ctx context.Context, env EnvFunc, sel selectorFields, 
 	if opErr != nil && ctx.Err() != nil {
 		opErr = safety.CancelledWrite(opErr)
 	}
-	result := writeResult(opName, opErr)
-	if warnings, err := check(sw); err == nil && len(warnings) > 0 {
-		result["warnings"] = warnings
+	warnings, err := check(sw)
+	if err != nil {
+		warnings = nil
 	}
-	return jsonResult(result)
+	return jsonResult(withWarnings(writeResult(opName, opErr), warnings))
 }
 
 // registerWriteTools registers every write tool, in server.py's own
@@ -173,10 +181,18 @@ type setPVIDIn struct {
 
 func registerSetPVID(s *mcp.Server, env EnvFunc) {
 	addTool(s, &mcp.Tool{
-		Name:        "set_pvid",
-		Description: "Set a port's PVID (native VLAN). Disruptive." + trunkDoc,
+		Name: "set_pvid",
+		Description: "Set a port's PVID (native VLAN). Disruptive." + trunkDoc + " No other backend checks whether the port is a trunk, and on the gsm7252ps none does. " +
+			"Over http on the gsm7252ps, a member of a LAG is refused, also with force, and the port need not be in the VLAN: untagged traffic then goes to the new VLAN at once. " +
+			"List uplinks in protected_ports, and pass any 'warnings' on to the user.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in setPVIDIn) (*mcp.CallToolResult, any, error) {
-		return runWrite(ctx, env, in.selectorFields, in.Backend, "set_pvid", func(ctx context.Context, sw *netgearswitch.Switch, backend *model.Backend) error {
+		warn := func(sw *netgearswitch.Switch, backend *model.Backend, err error) []string {
+			if warning := safety.TrunkNotChecked(in.Port, in.Vlan, err); warning != "" && safety.WebPVIDUnchecked(sw, backend) {
+				return []string{warning}
+			}
+			return nil
+		}
+		return runWarnedWrite(ctx, env, in.selectorFields, in.Backend, "set_pvid", warn, func(ctx context.Context, sw *netgearswitch.Switch, backend *model.Backend) error {
 			return sw.SetPVID(ctx, in.Port, in.Vlan, netgearswitch.Write{Force: in.Force, Backend: backend})
 		})
 	})
@@ -194,8 +210,11 @@ type setPortDescriptionIn struct {
 
 func registerSetPortDescription(s *mcp.Server, env EnvFunc) {
 	addTool(s, &mcp.Tool{
-		Name:        "set_port_description",
-		Description: "Set a port's description. Pass an empty string to clear it.",
+		Name: "set_port_description",
+		Description: "Set a port's description. Pass an empty string to clear it. The default backend sends the description alone. " +
+			"Over http, on the S3300 (up to 64 characters), GS110EMX (20) and GS305EP (16), the request carries the port's other settings too, " +
+			"was never tried on a real switch, and does not take & < > \" ' \\ and %. There a GS110EMX port with a fixed speed is refused, " +
+			"and a GS305EP port whose PoE priority is not low.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in setPortDescriptionIn) (*mcp.CallToolResult, any, error) {
 		return runWrite(ctx, env, in.selectorFields, in.Backend, "set_port_description", func(ctx context.Context, sw *netgearswitch.Switch, backend *model.Backend) error {
 			return sw.SetPortDescription(ctx, in.Port, in.Description, netgearswitch.Write{Force: in.Force, Backend: backend})
@@ -653,7 +672,7 @@ func registerSetService(s *mcp.Server, env EnvFunc) {
 			"Nothing is saved: a restart of the switch brings the old state back, unless save_config is used. SNMP cannot be turned on or off.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in setServiceIn) (*mcp.CallToolResult, any, error) {
 		var result model.SetServiceResult
-		return runWriteFor(ctx, env, in.selectorFields, in.Backend, name, func(ctx context.Context, sw *netgearswitch.Switch, backend *model.Backend) (err error) {
+		return runWriteFor(ctx, env, in.selectorFields, in.Backend, name, noWarnings, func(ctx context.Context, sw *netgearswitch.Switch, backend *model.Backend) (err error) {
 			result, err = sw.SetService(ctx, model.Service(in.Service), in.Enabled, netgearswitch.Write{Force: in.Force, Backend: backend})
 			return err
 		}, func(warnings []string) any {
