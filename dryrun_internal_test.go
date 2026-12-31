@@ -88,3 +88,18 @@ func TestADryRunLeavesRegisteredBackendsAlone(t *testing.T) {
 		}
 	}
 }
+
+// The NSDP client of a dry run is one that sends nothing, also if the caller gave none.
+func TestADryRunHasItsOwnNSDPClient(t *testing.T) {
+	sw := newTestSwitch(t, fakeModel("fake", model.BackendNSDP))
+	stopped := &trial{cancel: func() {}}
+	client, err := buildNSDPClient(sw.onTrial(stopped))
+	if got, ok := client.(trialNSDP); err != nil || !ok || got.trial != stopped {
+		t.Errorf("got a %T, %v", client, err)
+	}
+	if client, err := buildNSDPClient(sw); err != nil || client == nil {
+		t.Errorf("the change itself got a %T, %v", client, err)
+	} else if _, ok := client.(trialNSDP); ok {
+		t.Error("the change itself got the client of a dry run")
+	}
+}
