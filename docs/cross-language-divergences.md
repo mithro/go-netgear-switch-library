@@ -731,6 +731,9 @@ Each is a bug Python main (`23af0e1`) still has.
 10. **`gngsw record`** (`record.go`, `internal/recording`) is in Go only: it records what
     nobody has seen of a switch, by reading only, see `recording.md`, also for what a web login may do. `capture` is as in
     Python, with a snapshot and an SNMP walk.
+11. **`--dry-run` of what the backend refuses on this model** is an error in Go with exit code
+    1 (`refusedDryRun` in `cmd/gngsw/write.go`): the support tables say so without asking the
+    switch. Python prints that it would do it.
 
 ## Speed and flow control of a port (December 2026)
 

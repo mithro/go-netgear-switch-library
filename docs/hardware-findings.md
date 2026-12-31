@@ -753,9 +753,30 @@ refuses it, before the login; SNMP, the default, and telnet do the same job.
   [WEB-2](#web-2-2026-12-30-a-login-to-the-s3300s-web-ui-saves-the-configuration). So a
   restart brings back the VLANs from before the write only until somebody logs in again.
   Whether the write itself saves is not known.
-- **To close it,** with the owner's yes, since each login saves: note the VLANs and PVIDs over
-  SNMP. Create and delete a VLAN that nothing uses, compare everything over SNMP, and try the
-  refusals. Then set `VlanRowsVerified` in `webui/endpoints.go`, and the same in Python.
+- **What the writer sends** are the fields and values that the browser sent. Their order is
+  another, and it leaves out what the browser sends twice. That the switch takes that is
+  assumed too.
+- **To close it.** If a write goes wrong, **the next web login makes the damage permanent**,
+  whoever logs in, because it saves. So in this order:
+  1. Get the yes of the owner of that very switch.
+  2. Take a spare S3300, or a maintenance window with somebody on site and a serial console:
+     the management address may be lost with the VLANs.
+  3. Check that the firmware is 6.6.4.26. If not, capture the page first and compare it.
+  4. Stop everything else that logs in to the web UI, such as monitoring. Check for unsaved
+     changes, since the login saves them.
+  5. Copy the running and the saved configuration off the switch. Both hold secrets, so keep
+     them private. Note over SNMP the VLANs, their names and members, the PVIDs and the
+     management VLAN.
+  6. With one small program and **one** `webui.Writer` session, create a VLAN that does not
+     exist and give it no ports. The program must keep the session open and wait. The root
+     package and `gngsw` refuse, so they cannot do this.
+  7. Before any other web login, compare everything from step 5 over SNMP.
+  8. If anything else changed: no web login by anybody. Restart the switch without saving, or
+     restore the copy. A restart helps only if the write itself did not save, which is not known.
+  9. Only if nothing else changed, delete that VLAN in the same session and compare again.
+
+  Trying what the switch refuses is not needed: the library refuses those itself. Then set
+  `VlanRowsVerified` in `webui/endpoints.go`, and the same in Python.
 
 ## PORT-1 (open): what each backend says about a port
 
