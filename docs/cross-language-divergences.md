@@ -1098,7 +1098,9 @@ server. To have the same, Python would need:
 - to turn SSH off for the copy and on again, also after a refusal or Ctrl-C, but to leave it off if
   the outcome of the copy is not known;
 - a copy dialogue that does not take "Host key file transfer operation completed
-  successfully" for the question about the SCP server's key;
+  successfully" for the question about the SCP server's key. Python answers "yes" to every
+  "host key", in the copy of a certificate too, and twice if "continue connecting" and
+  "(yes/no" come in separate reads. Go answers the question only, and once;
 - to compare the key that the switch then presents.
 
 Neither library can log in with a key or store a user's key on a switch. No supported

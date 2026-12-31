@@ -76,14 +76,14 @@ const recvChunkSize = 4096
 // working certbot-hook FastpathScpUpdater._send_copy regexes per the pin's
 // own comment.
 var (
-	scpTOFURE = regexp.MustCompile(`(?i)host key|continue connecting|\(yes\s*/\s*no`)
-	// A copy of a host key speaks of its "Host key file" when it is done, so there only
-	// this counts. See RunSCPCopy.
-	scpTOFUQuestionRE = regexp.MustCompile(`(?i)\(yes\s*/\s*no`)
-	scpPasswordRE     = regexp.MustCompile(`[Pp]assword:`)
-	scpConfirmRE      = regexp.MustCompile(`\(y\s*/\s*n\)`)
-	scpSuccessRE      = regexp.MustCompile(`(?i)bytes transferred|completed successfully|operation completed`)
-	scpFailureRE      = regexp.MustCompile(`(?i)transfer failed|failed!|%\s*error|error during`)
+	// The question whether to trust the SCP server's key. Unlike Python's it leaves out a
+	// bare "host key", which messages that ask nothing have too: "Host key verification
+	// failed.", and an M4100's "Host key file transfer operation completed successfully."
+	scpTOFURE     = regexp.MustCompile(`(?i)\(yes\s*/\s*no|continue connecting[^\r\n]*[?:]`)
+	scpPasswordRE = regexp.MustCompile(`[Pp]assword:`)
+	scpConfirmRE  = regexp.MustCompile(`\(y\s*/\s*n\)`)
+	scpSuccessRE  = regexp.MustCompile(`(?i)bytes transferred|completed successfully|operation completed`)
+	scpFailureRE  = regexp.MustCompile(`(?i)transfer failed|failed!|%\s*error|error during`)
 )
 
 // rejectionRE matches a line with which a switch refused a command. Measured:
@@ -541,7 +541,9 @@ func (d *ShellDriver) run(ctx context.Context, command string) (string, error) {
 }
 
 // RunSCPCopy implements [Session]. The host key of the SCP server is always
-// accepted. Each read is bounded by the transport's timeout, so a transfer that
+// accepted, with one "yes"; a second such question is left open, and the copy fails.
+//
+// Each read is bounded by the transport's timeout, so a transfer that
 // prints nothing for longer than that fails. One that goes on printing may take 2 hours.
 // Once the switch has reported success or failure, its prompt must follow within 2
 // minutes. After each of these limits the error wraps [ErrCliTransport], and the file may
@@ -558,14 +560,8 @@ func (d *ShellDriver) RunSCPCopy(ctx context.Context, command, scpPassword strin
 	if err := checkLogin("SCP password", scpPassword); err != nil {
 		return "", err
 	}
-	unknownHost := scpTOFURE
-	if strings.HasSuffix(command, " "+scpHostKeyDest) {
-		// FROM A USER'S REPORT on an M4100: "Host key file transfer operation completed
-		// successfully." A "yes" to that would be taken for a command, and the success missed.
-		unknownHost = scpTOFUQuestionRE
-	}
 	// The echo of the command is searched for prompts too.
-	for _, prompt := range []*regexp.Regexp{unknownHost, scpPasswordRE, scpConfirmRE, scpSuccessRE, scpFailureRE} {
+	for _, prompt := range []*regexp.Regexp{scpTOFURE, scpPasswordRE, scpConfirmRE, scpSuccessRE, scpFailureRE} {
 		if prompt.MatchString(command) {
 			return "", errCliCommand("%q contains text that would be taken for the switch's own words; nothing was sent", HideSCPPassword(command))
 		}
@@ -579,6 +575,7 @@ func (d *ShellDriver) RunSCPCopy(ctx context.Context, command, scpPassword strin
 	var transcript strings.Builder
 	var buf strings.Builder
 	succeeded, failed, answered := false, false, false
+	trusted := false // the SCP server's key was accepted
 	chunk := make([]byte, recvChunkSize)
 	waiting, stop := d.limits.patient(ctx, d.limits.cancelCopy, d.limits.copying)
 	defer stop()
@@ -594,7 +591,10 @@ func (d *ShellDriver) RunSCPCopy(ctx context.Context, command, scpPassword strin
 		// After a failure keep reading, so that the prompt which follows is
 		// not left for the next command.
 		failed = failed || scpFailureRE.MatchString(text)
-		if !failed && unknownHost.MatchString(text) {
+		// Once only: the rest of the question may come in a later read, and a second "yes"
+		// would answer whatever comes next.
+		if !failed && !trusted && scpTOFURE.MatchString(text) {
+			trusted = true
 			if err := d.writeLine("yes"); err != nil {
 				return "", err
 			}

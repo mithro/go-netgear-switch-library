@@ -3,6 +3,7 @@ package fastpath
 import (
 	"context"
 	"errors"
+	"io"
 	"net"
 	"os"
 	"slices"
@@ -556,3 +557,85 @@ func TestUnknownPromptNamesTheInterface(t *testing.T) {
 		}
 	}
 }
+
+// The question about the SCP server's key gets one "yes", wherever the switch's output is
+// split, and other words about a host key get none.
+func TestSCPServerKeyIsAcceptedOnce(t *testing.T) {
+	const intro = "\r\nThe authenticity of host 'h' can't be established.\r\nRSA host key fingerprint is ab:cd.\r\n"
+	for _, dest := range []string{scpServerDest, scpHostKeyDest} {
+		command := "copy scp://u@h/f " + dest
+		typed := []string{command + "\r\n", "yes\r\n", "p\r\n", "y"}
+		for _, question := range []string{
+			"Are you sure you want to continue connecting (yes/no)? ",
+			"Are you sure you want to continue connecting (yes/no/[fingerprint])? ",
+			"Continue connecting? (yes/no) ",
+			"Continue connecting [yes/no]: ",
+		} {
+			says := []string{ // after each of typed
+				command + intro + question,
+				"yes\r\nWarning: host key of h added.\r\nRemote Password:",
+				"\r\nOverwrite? (y/n) ",
+				"y\r\nHost key file transfer operation completed successfully.\r\n\r\n(SW) #",
+			}
+			for i, text := range says {
+				for at := range text {
+					transport := &splitTransport{says: says, split: i, at: at}
+					_, err := NewShellDriver(transport, ShellDriverConfig{}).RunSCPCopy(context.Background(), command, "p")
+					if err != nil || !slices.Equal(transport.typed, typed) {
+						t.Errorf("%s, split before %q: typed %q, %v", dest, text[at:], transport.typed, err)
+					}
+				}
+			}
+		}
+		// OpenSSH's words for a changed key ask nothing.
+		d, transport := readyDriver(t, false, command+"\r\nRSA host key for h has changed.\r\nHost key verification failed.\r\n\r\n(SW) #")
+		if _, err := d.RunSCPCopy(context.Background(), command, "p"); !refused(err) || !strings.Contains(err.Error(), "Host key verification failed.") {
+			t.Errorf("%s, changed key: %v", dest, err)
+		}
+		if writes := transport.writesSnapshot(); writes[len(writes)-1] != command+"\r\n" {
+			t.Errorf("%s, changed key: typed %q", dest, writes)
+		}
+		// A second question is not answered, and the session takes no more commands.
+		again := &splitTransport{says: []string{command + "\r\nContinue connecting (yes/no)? ", "yes\r\nReally (yes/no)? "}}
+		d = NewShellDriver(again, ShellDriverConfig{})
+		if _, err := d.RunSCPCopy(context.Background(), command, "p"); !errors.Is(err, ErrCliTransport) {
+			t.Errorf("%s, asked twice: %v", dest, err)
+		}
+		if _, err := d.Run(context.Background(), "show version"); !errors.Is(err, ErrNotSent) || !slices.Equal(again.typed, typed[:2]) {
+			t.Errorf("%s, asked twice: typed %q, %v", dest, again.typed, err)
+		}
+	}
+}
+
+// splitTransport answers the nth write with says[n]. Each answer is one read, but
+// says[split] is two, the second from the byte at.
+type splitTransport struct {
+	says      []string
+	split, at int
+	typed     []string
+	reads     []string
+}
+
+func (s *splitTransport) Write(p []byte) (int, error) {
+	if n := len(s.typed); n < len(s.says) {
+		text := s.says[n]
+		if n == s.split && s.at > 0 {
+			s.reads = append(s.reads, text[:s.at])
+			text = text[s.at:]
+		}
+		s.reads = append(s.reads, text)
+	}
+	s.typed = append(s.typed, string(p))
+	return len(p), nil
+}
+
+func (s *splitTransport) Read(p []byte) (int, error) {
+	if len(s.reads) == 0 {
+		return 0, io.EOF
+	}
+	n := copy(p, s.reads[0])
+	s.reads = s.reads[1:]
+	return n, nil
+}
+
+func (s *splitTransport) Close() error { return nil }

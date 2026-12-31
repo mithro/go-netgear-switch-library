@@ -637,9 +637,10 @@ on a supported switch. What it rests on:
 - **Not over SSH,** unlike the certificate, because of the rule above. With SSH on it needs
   force, turns SSH off, copies, turns SSH on, and compares the key that is presented.
 - **No RSA1 or DSA key:** no current client uses either.
-- **The words of the success** begin with "Host key", which the copy of a certificate takes
-  for the question about the SCP server's key. So here only "(yes/no" counts as that. If a
-  switch asks in other words, the copy ends as NOT KNOWN after 20 seconds, with SSH off.
+- **The words of the success** begin with "Host key". So those two words do not count as the
+  question about the SCP server's key, here and in the copy of a certificate: only "(yes/no",
+  and "continue connecting" with a question mark or colon after it. It is answered once. If a
+  switch asks in other words, the copy ends as NOT KNOWN after 20 seconds, here with SSH off.
 - **NOT KNOWN:** all of the dialogue on the supported switches; whether a stack is at risk, as it is
   when keys are generated; whether the switch looks at the file before it replaces the old key; whether the
   key outlasts a restart without a save ("nvram:" suggests it); whether SCP works at all
