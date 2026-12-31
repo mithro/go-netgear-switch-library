@@ -196,10 +196,10 @@ func (s *Switch) nameABackend(operation string, chosen model.Backend) error {
 
 // CheckPoEConfig returns the error with which [Switch.SetPoEConfig] refuses the change c
 // whatever the state of the switch, or nil: because the backend cannot change the PoE
-// configuration of this model, because c cannot work on any (see [PoEConfig]), because SNMP does not take a setting or value of c, or
-// because c is sent over SNMP only if that is named, see [Switch.RequireNamedBackend]. The
-// backend is chosen as there. The switch is not contacted, and nil does not mean that the
-// other backends offer every value of c.
+// configuration of this model, because c cannot work on any (see [PoEConfig]), because
+// SNMP does not take a setting or value of c, or because c is sent over SNMP only if that
+// is named, see [Switch.RequireNamedBackend]. The backend is chosen as there. The switch
+// is not contacted, and nil does not mean that the other backends offer every value of c.
 func (s *Switch) CheckPoEConfig(c PoEConfig, requested ...model.Backend) error {
 	named := s.backend
 	if len(requested) > 0 {

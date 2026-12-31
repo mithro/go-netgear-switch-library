@@ -41,6 +41,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/mithro/go-netgear-switch-library/internal/mgmtip"
 	"github.com/mithro/go-netgear-switch-library/model"
 )
 
@@ -397,8 +398,8 @@ func mgmtIPMatches(cfg model.MgmtIPConfig, address, netmask, gateway string) boo
 // SetMgmtIP sets the switch's own address, netmask and gateway. It cannot turn
 // DHCP on or off. A wrong address can put the switch out of reach, so without
 // force it always returns an error wrapping [model.ErrProtectedPort]. An
-// address that is not a full IPv4 address gives an error wrapping
-// [model.ErrNSDP] and nothing is written.
+// address, netmask or gateway that cannot be one gives an error wrapping
+// [model.ErrConfig], and nothing is sent.
 //
 // The check afterwards uses the same client. If the switch answers only on its
 // new address, that read fails although the write worked. This write has not
@@ -406,6 +407,9 @@ func mgmtIPMatches(cfg model.MgmtIPConfig, address, netmask, gateway string) boo
 func (w *Writer) SetMgmtIP(ctx context.Context, address, netmask, gateway string, force bool) error {
 	if !force {
 		return fmt.Errorf("set_mgmt_ip can strand the switch; pass force=true to override: %w", model.ErrProtectedPort)
+	}
+	if err := mgmtip.Check(address, netmask, gateway); err != nil {
+		return err
 	}
 
 	before, err := w.reader.GetMgmtIP(ctx)

@@ -29,6 +29,7 @@ import (
 	"time"
 
 	netgearswitch "github.com/mithro/go-netgear-switch-library"
+	"github.com/mithro/go-netgear-switch-library/internal/startfake"
 	"github.com/mithro/go-netgear-switch-library/virtual"
 )
 
@@ -520,5 +521,91 @@ func TestFacadeWriteIntegration_WriteVerificationFailureOnAbsentInstancePort(t *
 	}
 	if !strings.Contains(verr.Error(), "did not read back as false") {
 		t.Errorf("WriteVerificationError.Error() = %q, want it to mention the requested state", verr.Error())
+	}
+}
+
+// The GS110EMX has its address on the web page of its name: nothing else changes.
+func TestSetMgmtIPOnTheGS110EMX(t *testing.T) {
+	for _, mode := range []string{"static", "dhcp"} {
+		vsw := startfake.New(t, "gs110emx")
+		vsw.State.Mgmt.Mode = mode
+		startfake.CheckLogins(t, vsw.State)
+		if err := vsw.Start(); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = vsw.Stop() })
+		m, err := netgearswitch.GetModel("gs110emx")
+		if err != nil {
+			t.Fatal(err)
+		}
+		vsw.State.LockState()
+		name := vsw.State.Hostname
+		vsw.State.UnlockState()
+		clients := newOSClients(t, vsw, m)
+		sw := clients[netgearswitch.BackendHTTP]
+		if err := sw.SetMgmtIP(t.Context(), "10.1.5.99", "255.255.0.0", "10.1.0.1", netgearswitch.Write{}); !errors.Is(err, netgearswitch.ErrProtectedPort) {
+			t.Errorf("without force: %v", err)
+		}
+		if err := sw.SetMgmtIP(t.Context(), "10.1.5.99", "255.255.0.0", "10.1.0.1", netgearswitch.Write{Force: true}); err != nil {
+			t.Fatal(err)
+		}
+		for backend, sw := range clients {
+			got, err := sw.GetMgmtIP(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if derefStr(got.Address) != "10.1.5.99" || derefStr(got.Netmask) != "255.255.0.0" || derefStr(got.Gateway) != "10.1.0.1" || got.Mode != netgearswitch.IPModeStatic {
+				t.Errorf("%s, was %s: %+v", backend, mode, got)
+			}
+			if got, err := sw.GetHostname(t.Context()); err != nil || got != name {
+				t.Errorf("%s: the name is %q, %v; want %q", backend, got, err, name)
+			}
+		}
+	}
+}
+
+// Every backend refuses what can never be a switch's address, and then changes nothing.
+func TestSetMgmtIPRefusesOnEveryBackend(t *testing.T) {
+	tried := map[netgearswitch.Backend]bool{}
+	for _, key := range []string{"gs110emx", "m4300-24x"} {
+		vsw := startfake.New(t, key)
+		startfake.CheckLogins(t, vsw.State)
+		if err := vsw.Start(); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = vsw.Stop() })
+		m, err := netgearswitch.GetModel(key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		vsw.State.LockState()
+		before := vsw.State.Mgmt
+		vsw.State.UnlockState()
+		for backend, sw := range newOSClients(t, vsw, m) {
+			tried[backend] = true
+			for _, bad := range [][3]string{
+				{"10.1.5", "255.255.255.0", "10.1.5.1"},
+				{"10.1.5.99", "1.2.3.4", "10.1.5.1"},
+				{"10.1.5.99", "255.255.255.0", "10.1.5.99"},
+				{"10.1.5.99", "255.255.255.0", ""},
+			} {
+				if err := sw.SetMgmtIP(t.Context(), bad[0], bad[1], bad[2], netgearswitch.Write{Force: true}); !errors.Is(err, netgearswitch.ErrConfig) {
+					t.Errorf("%s, %s, %q: %v", key, backend, bad, err)
+				}
+				if err := sw.SetMgmtIP(t.Context(), bad[0], bad[1], bad[2], netgearswitch.Write{}); !errors.Is(err, netgearswitch.ErrProtectedPort) {
+					t.Errorf("%s, %s, %q without force: %v", key, backend, bad, err)
+				}
+			}
+		}
+		vsw.State.LockState()
+		if vsw.State.Mgmt != before {
+			t.Errorf("%s has %+v, had %+v", key, vsw.State.Mgmt, before)
+		}
+		vsw.State.UnlockState()
+	}
+	for _, backend := range []netgearswitch.Backend{netgearswitch.BackendSNMP, netgearswitch.BackendNSDP, netgearswitch.BackendHTTP, netgearswitch.BackendSSH, netgearswitch.BackendTelnet} {
+		if !tried[backend] {
+			t.Errorf("%s was not tried", backend)
+		}
 	}
 }

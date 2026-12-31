@@ -16,3 +16,6 @@ var VlanListHas = vlanListHas
 func XuiPvidForm(spec *HTTPModelSpec, page XuiListPage, row XuiRow, vlan int) (map[string]string, error) {
 	return xuiPvidForm(page, xuiPvidLayouts[spec.ModelKey], row, vlan)
 }
+
+// PostBounced is a POST answered with the GS110EMX's login redirect.
+func PostBounced(path string) error { return &postBouncedError{path: path} }

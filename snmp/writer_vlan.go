@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/mithro/go-netgear-switch-library/internal/mgmtip"
 	"github.com/mithro/go-netgear-switch-library/model"
 )
 
@@ -390,8 +391,8 @@ func MgmtIPWriteRefusal(m *model.SwitchModel) (reason string, unverified bool) {
 	}
 }
 
-// SetMgmtIP sets the switch's own address, netmask and gateway. It cannot turn
-// DHCP on or off. It works only on the M4300-24X. Other models do not report
+// SetMgmtIP sets the switch's own address, netmask and gateway. It does not ask to
+// turn DHCP on or off; what a switch does with DHCP then is not known. It works only on the M4300-24X. Other models do not report
 // all three values over SNMP, or are not known to, so the write could not be
 // checked.
 //
@@ -399,7 +400,8 @@ func MgmtIPWriteRefusal(m *model.SwitchModel) (reason string, unverified bool) {
 // switch, and a wrong address can put the switch out of reach. Without force it
 // always returns an error wrapping [model.ErrProtectedPort]. With force, a
 // model that is not supported gives one wrapping
-// [model.ErrUnsupportedCapability], and nothing is sent.
+// [model.ErrUnsupportedCapability], and an address, netmask or gateway that cannot be one
+// gives one wrapping [model.ErrConfig]; nothing is sent.
 //
 // The check afterwards uses the same client. If the switch answers only on its
 // new address, that read fails although the write worked.
@@ -412,6 +414,9 @@ func (w *Writer) SetMgmtIP(ctx context.Context, address, netmask, gateway string
 	}
 	if reason, _ := MgmtIPWriteRefusal(w.model); reason != "" {
 		return fmt.Errorf("%s: %w", reason, model.ErrUnsupportedCapability)
+	}
+	if err := mgmtip.Check(address, netmask, gateway); err != nil {
+		return err
 	}
 	vo, err := GetVendorOids(w.model)
 	if err != nil {

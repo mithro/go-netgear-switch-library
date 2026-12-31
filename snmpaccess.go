@@ -52,9 +52,9 @@ func (s *Switch) requireSNMPAccess(requested *model.Backend) error {
 // GetSNMPAccess lists who may use SNMP: the communities, with their access, the
 // addresses that may use them and whether they are active, and the SNMPv3 users.
 //
-// The name of a community is its password. The result has it in
-// [SNMPCommunity.Name], which prints as "(hidden)" and which JSON leaves out; only its
-// Reveal method gives it away. Read the Warnings too.
+// The name of a community is its password. The result has it in the Name of each
+// [SNMPCommunity], which prints as "(hidden)" and which JSON leaves out; only its Reveal
+// method gives it away. Read the Warnings too.
 //
 // SNMP serves it on the GSM7252PS, S3300, M4300-24X and M4300-16X, and [BackendSSH],
 // [BackendTelnet] and [BackendConsole] on the same without the S3300. SNMP is the default,
@@ -90,12 +90,13 @@ func (s *Switch) GetSNMPAccess(ctx context.Context, opts ...ReadOption) (SNMPAcc
 // The name crosses the network without encryption, except over SSH. SNMP version 2c, which
 // uses it later, has none. No error contains it.
 //
-// It is served where [Switch.GetSNMPAccess] is, and nobody has tried it on a real
-// switch. See [snmp.Writer.AddSNMPCommunity] and [fastpath.Writer.AddSNMPCommunity] for the
-// steps and what a failed one leaves behind. On the command line fewer characters can be in a
-// name, a new community may be open to everybody between the first two commands, and by the manuals the switch
-// logs the command with the name. The change is not saved: [Switch.SaveConfig] does that, on the M4300s over
-// the command line, and until then a restart should undo it. On the S3300 the next login to the web
+// It is served where [Switch.GetSNMPAccess] is, and nobody has tried it on a real switch.
+// See [snmp.Writer.AddSNMPCommunity] and [fastpath.Writer.AddSNMPCommunity] for the steps
+// and what a failed one leaves behind. On the command line fewer characters can be in a
+// name, a new community may be open to everybody between the first two commands, and by
+// the manuals the switch logs the command with the name. The change is not saved:
+// [Switch.SaveConfig] does that, on the M4300s over the command line, and until then a
+// restart should undo it. On the S3300 the next login to the web
 // UI, by anybody, saves it too, and whether an SNMP write does is not known.
 func (s *Switch) AddSNMPCommunity(ctx context.Context, name SNMPCommunityName, settings SNMPCommunitySettings, o Write) (SNMPCommunityResult, error) {
 	return s.changeSNMPAccess(ctx, o, func(w snmpAccessWriter) (SNMPCommunityResult, error) {

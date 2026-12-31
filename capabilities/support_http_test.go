@@ -92,16 +92,17 @@ func TestHTTPSupportSensorsGate(t *testing.T) {
 	}
 }
 
-func TestHTTPSupportSetMgmtIPNeedsBothPageAndFields(t *testing.T) {
-	// gs110emx: verify set_mgmt_ip requires BOTH MgmtIPPath and MgmtIPFields.
-	m, spec := mustHTTPSpec(t, "gs110emx")
+func TestHTTPSupportSetMgmtIP(t *testing.T) {
 	op, err := OperationByName("set_mgmt_ip")
 	if err != nil {
 		t.Fatalf("OperationByName(set_mgmt_ip): %v", err)
 	}
-	support, _ := httpSupport(m, spec, op)
-	if support != SupportUnsupported {
-		t.Errorf("httpSupport(gs110emx, set_mgmt_ip) = %v, want SupportUnsupported (no XUI mgmt-IP write page)", support)
+	// The GS105PE has such a form too, and nothing is known of what it does.
+	for key, want := range map[string]Support{"gs110emx": SupportSupported, "m4300-24x": SupportSupported, "gs105pe": SupportUnsupported, "gs728tpp": SupportUnsupported} {
+		m, spec := mustHTTPSpec(t, key)
+		if support, reason := httpSupport(m, spec, op); support != want {
+			t.Errorf("%s: %v, %s; want %v", key, support, reason, want)
+		}
 	}
 }
 
