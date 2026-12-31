@@ -114,7 +114,9 @@
 // secret, and no tool adds a community, since the name would be in the call. Use
 // "gngsw snmp-access --show-names" and "gngsw snmp-community add" for these.
 // change_snmp_community and remove_snmp_community take the position. They need force
-// for what could end the access over SNMP. Nobody has tried the three on a real switch.
+// for what could end the access over SNMP, and to make a community read-write or open it
+// to every address. What they remove, this server cannot put back. Nobody has tried the
+// three on a real switch.
 //
 // save_config works on the GSM7252PS and S3300 only. Its "ok" is true only if the
 // switch was seen to save. Nobody has yet restarted a switch to check the saved

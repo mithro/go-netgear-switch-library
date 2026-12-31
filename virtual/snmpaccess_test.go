@@ -147,7 +147,7 @@ func TestSNMPAccessOnEveryModel(t *testing.T) {
 			if !f.unsaved() {
 				t.Error("the fake counts the new community as saved")
 			}
-			changed, err := f.writer.ChangeSNMPCommunity(ctx, model.SNMPCommunityRef{Position: 2},
+			changed, err := f.writer.ChangeSNMPCommunity(ctx, model.SNMPCommunityRef{Position: model.Ptr(2)},
 				model.SNMPCommunitySettings{AllowFrom: "192.0.2.9"}, false)
 			if err != nil || !changed.Changed || changed.Before.AllowFrom != "any" || changed.After.AllowFrom != "192.0.2.9" || changed.After.Access != model.SNMPReadWrite {
 				t.Fatalf("change: %v, %v", changed, err)
@@ -157,7 +157,7 @@ func TestSNMPAccessOnEveryModel(t *testing.T) {
 				model.SNMPCommunitySettings{AllowFrom: "192.0.2.9/32"}, false); err != nil || again.Changed || f.client.sets != sets {
 				t.Errorf("the same again: %v, %v", again, err)
 			}
-			removed, err := f.writer.RemoveSNMPCommunity(ctx, model.SNMPCommunityRef{Position: 2}, false)
+			removed, err := f.writer.RemoveSNMPCommunity(ctx, model.SNMPCommunityRef{Position: model.Ptr(2)}, false)
 			if err != nil || removed.After != nil || removed.Before.Position != 2 || removed.Before.NameLength != 8 || len(f.list()) != 2 {
 				t.Errorf("remove: %v, %v", removed, err)
 			}
@@ -185,11 +185,11 @@ func TestSNMPAccessWhereThereIsNone(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := w.RemoveSNMPCommunity(ctx, model.SNMPCommunityRef{Position: 1}, true); !errors.Is(err, model.ErrUnsupportedCapability) {
+	if _, err := w.RemoveSNMPCommunity(ctx, model.SNMPCommunityRef{Position: model.Ptr(1)}, true); !errors.Is(err, model.ErrUnsupportedCapability) {
 		t.Errorf("no table: %v", err)
 	}
 	f.change(func(st *State) { st.SNMPCommunities = append(st.SNMPCommunities, openTest(2, "test-ro", 7)) })
-	if _, err := f.writer.RemoveSNMPCommunity(ctx, model.SNMPCommunityRef{Position: 2}, true); !errors.Is(err, model.ErrSNMP) || f.client.sets != 0 {
+	if _, err := f.writer.RemoveSNMPCommunity(ctx, model.SNMPCommunityRef{Position: model.Ptr(2)}, true); !errors.Is(err, model.ErrSNMP) || f.client.sets != 0 {
 		t.Errorf("unknown access: %v", err)
 	}
 }
@@ -214,7 +214,9 @@ func TestSNMPCommunityRefusals(t *testing.T) {
 		return func(w *snmp.Writer) error { _, err := w.RemoveSNMPCommunity(ctx, ref, force); return err }
 	}
 	readOnly := model.SNMPCommunitySettings{Access: model.SNMPReadOnly}
-	at := func(position int) model.SNMPCommunityRef { return model.SNMPCommunityRef{Position: position} }
+	at := func(position int) model.SNMPCommunityRef {
+		return model.SNMPCommunityRef{Position: model.Ptr(position)}
+	}
 	ro, off := openTest(2, "test-ro", 1), testCommunity(3, "test-ro3", "0.0.0.0", "0.0.0.0", 1, 3)
 	full := []SNMPCommunitySim{ro, openTest(3, "test-ro3", 1), openTest(4, "test-ro4", 1), openTest(5, "test-ro5", 1), openTest(6, "test-ro6", 1)}
 	for _, tc := range []struct {
@@ -234,7 +236,7 @@ func TestSNMPCommunityRefusals(t *testing.T) {
 		{"add to a full list", full, add("test-new", model.SNMPReadOnly, "any"), model.ErrConfig, "manual allows 6"},
 		{"change nothing", []SNMPCommunitySim{ro}, change(at(2), model.SNMPCommunitySettings{}, true), model.ErrConfig, "nothing to change"},
 		{"change without a name", nil, change(model.SNMPCommunityRef{}, readOnly, true), model.ErrConfig, "by its position"},
-		{"change with both", nil, change(model.SNMPCommunityRef{Position: 1, Name: name("test-rw")}, readOnly, true), model.ErrConfig, "not by both"},
+		{"change with both", nil, change(model.SNMPCommunityRef{Position: model.Ptr(1), Name: name("test-rw")}, readOnly, true), model.ErrConfig, "not by both"},
 		{"change the own", []SNMPCommunitySim{openTest(2, "test-rw2", 2)}, change(at(1), readOnly, true), model.ErrLockOut, "force does not help"},
 		{"remove the own", []SNMPCommunitySim{openTest(2, "test-rw2", 2)}, remove(at(1), false), model.ErrLockOut, "this connection itself uses it. Nothing was sent"},
 		{"remove the own and last", []SNMPCommunitySim{ro}, remove(at(1), false), model.ErrLockOut, "it is the last one with write access"},
@@ -273,35 +275,186 @@ func TestSNMPCommunityLockOutThroughOthers(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		_, changeErr := w.ChangeSNMPCommunity(ctx, model.SNMPCommunityRef{Position: 2}, model.SNMPCommunitySettings{AllowFrom: "192.0.2.7"}, false)
-		_, removeErr := w.RemoveSNMPCommunity(ctx, model.SNMPCommunityRef{Position: 2}, false)
+		_, changeErr := w.ChangeSNMPCommunity(ctx, model.SNMPCommunityRef{Position: model.Ptr(2)}, model.SNMPCommunitySettings{AllowFrom: "192.0.2.7"}, false)
+		_, removeErr := w.RemoveSNMPCommunity(ctx, model.SNMPCommunityRef{Position: model.Ptr(2)}, false)
 		for _, err := range []error{changeErr, removeErr} {
 			if !errors.Is(err, model.ErrLockOut) || !strings.Contains(err.Error(), tc.wants) || f.client.sets != 0 {
 				t.Errorf("%s: %v", tc.name, err)
 			}
 		}
 	}
+	// The last read-write one. A community that is not active, or that nobody may be able
+	// to use, is not another one.
+	own, err := snmp.NewWriter(&spoiler{GoSNMPClient: f.dial("test-ro")}, f.modelInfo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for what, other := range map[string]SNMPCommunitySim{
+		"none": openTest(3, "test-r3", 1), "not active": testCommunity(3, "test-r3", "0.0.0.0", "0.0.0.0", 2, 2),
+		"nobody": testCommunity(3, "test-r3", "192.0.2.7", "255.0.0.0", 2, 1), "an empty mask": testCommunity(3, "test-r3", "192.0.2.7", "0.0.0.0", 2, 1),
+	} {
+		f.change(func(st *State) { st.SNMPCommunities = append(st.SNMPCommunities[:2:2], other) })
+		_, removeErr := own.RemoveSNMPCommunity(ctx, model.SNMPCommunityRef{Position: model.Ptr(1)}, false)
+		_, readOnlyErr := own.ChangeSNMPCommunity(ctx, model.SNMPCommunityRef{Position: model.Ptr(1)}, model.SNMPCommunitySettings{Access: model.SNMPReadOnly}, false)
+		_, addressErr := own.ChangeSNMPCommunity(ctx, model.SNMPCommunityRef{Position: model.Ptr(1)}, model.SNMPCommunitySettings{AllowFrom: "192.0.2.7"}, false)
+		for _, err := range []error{removeErr, readOnlyErr, addressErr} {
+			if !errors.Is(err, model.ErrLockOut) || !strings.Contains(err.Error(), "last one with write access") {
+				t.Errorf("weaken the last read-write one, other is %s: %v", what, err)
+			}
+		}
+	}
+	f.change(func(st *State) { st.SNMPCommunities = st.SNMPCommunities[:2] })
 	// A client that does not tell which community it uses.
 	w, err := snmp.NewWriter(struct{ snmp.WriteClient }{f.client}, f.modelInfo)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := w.RemoveSNMPCommunity(ctx, model.SNMPCommunityRef{Position: 2}, false); !errors.Is(err, model.ErrLockOut) || !strings.Contains(err.Error(), "not known whether this connection") {
+	if _, err := w.RemoveSNMPCommunity(ctx, model.SNMPCommunityRef{Position: model.Ptr(2)}, false); !errors.Is(err, model.ErrLockOut) || !strings.Contains(err.Error(), "not known whether this connection") {
 		t.Errorf("an unknown client: %v", err)
 	}
-	for _, s := range []model.SNMPCommunitySettings{{Access: model.SNMPReadOnly}, {AllowFrom: "192.0.2.7"}} {
-		if _, err := w.ChangeSNMPCommunity(ctx, model.SNMPCommunityRef{Position: 1}, s, false); !errors.Is(err, model.ErrLockOut) || !strings.Contains(err.Error(), "last one with write access") {
-			t.Errorf("weaken the last read-write one: %v", err)
+	for position := 1; position <= 2; position++ {
+		_, err := w.ChangeSNMPCommunity(ctx, model.SNMPCommunityRef{Position: &position}, model.SNMPCommunitySettings{AllowFrom: "192.0.2.7"}, true)
+		if !errors.Is(err, model.ErrLockOut) || !strings.Contains(err.Error(), "not known which community this connection itself uses") || f.client.sets != 0 {
+			t.Errorf("change position %d with an unknown client: %v", position, err)
 		}
 	}
-	if _, err := w.RemoveSNMPCommunity(ctx, model.SNMPCommunityRef{Position: 2}, true); err != nil || len(f.list()) != 1 {
+	if _, err := w.RemoveSNMPCommunity(ctx, model.SNMPCommunityRef{Position: model.Ptr(2)}, true); err != nil || len(f.list()) != 1 {
 		t.Errorf("with force: %v", err)
+	}
+}
+
+// On a switch that hides the names, a change could take the connection's own community
+// out of service for good.
+func TestSNMPCommunitiesWithHiddenNames(t *testing.T) {
+	ctx := context.Background()
+	for _, more := range [][]SNMPCommunitySim{nil, {openTest(2, "test-ro", 1)}} {
+		f := newAccessFake(t, "gsm7252ps", more...)
+		f.change(func(st *State) { st.HideCommunityNames = true })
+		reader, err := snmp.NewReader(f.client, f.modelInfo)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := reader.GetSNMPAccess(ctx)
+		if err != nil || got.Communities[0].ThisConnection != nil || !strings.Contains(strings.Join(got.Warnings, "\n"), "seems to hide the names") {
+			t.Errorf("list: %v, %v", got, err)
+		}
+		before := f.list()
+		_, changeErr := f.writer.ChangeSNMPCommunity(ctx, model.SNMPCommunityRef{Position: model.Ptr(1)}, model.SNMPCommunitySettings{AllowFrom: "192.0.2.0/24"}, true)
+		_, removeErr := f.writer.RemoveSNMPCommunity(ctx, model.SNMPCommunityRef{Position: model.Ptr(1)}, false)
+		_, addErr := f.writer.AddSNMPCommunity(ctx, model.NewSNMPCommunityName("test-new"), model.SNMPCommunitySettings{Access: model.SNMPReadOnly, AllowFrom: "any"}, true)
+		wants := []string{"not known which community this connection itself uses", "not known whether this connection itself uses it", "could not be found again"}
+		if more != nil {
+			wants[0], wants[1] = "there twice", "there twice"
+		}
+		for i, err := range []error{changeErr, removeErr, addErr} {
+			if err == nil || !strings.Contains(err.Error(), wants[i]) || !strings.Contains(err.Error(), "othing was sent") {
+				t.Errorf("%d communities: %v, want %q", len(before), err, wants[i])
+			}
+		}
+		if f.client.sets != 0 || !slices.Equal(f.list(), before) {
+			t.Errorf("%d requests were sent", f.client.sets)
+		}
+	}
+}
+
+// Without a client that tells which community it uses, only the length of the list shows
+// that a new one is there under another name.
+func TestAddedCommunityUnderAnotherName(t *testing.T) {
+	f := newAccessFake(t, "gsm7252ps")
+	f.change(func(st *State) { st.HideCommunityNames = true })
+	w, err := snmp.NewWriter(struct{ snmp.WriteClient }{f.client}, f.modelInfo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = w.AddSNMPCommunity(context.Background(), model.NewSNMPCommunityName("test-new"), model.SNMPCommunitySettings{Access: model.SNMPReadOnly, AllowFrom: "any"}, false)
+	if err == nil || !strings.Contains(err.Error(), "one community more than before") || len(f.list()) != 2 {
+		t.Errorf("%v, %v", err, f.list())
+	}
+}
+
+func TestSNMPCommunityRefusesToGiveMore(t *testing.T) {
+	ctx := context.Background()
+	narrow := testCommunity(2, "test-ro", "192.0.2.0", "255.255.255.0", 1, 1)
+	off := testCommunity(2, "test-ro", "0.0.0.0", "0.0.0.0", 2, 2)
+	rw := model.SNMPReadWrite
+	for _, tc := range []struct {
+		name string
+		c    SNMPCommunitySim
+		s    model.SNMPCommunitySettings
+		says string // "" if it is allowed
+	}{
+		{"read-write", narrow, model.SNMPCommunitySettings{Access: rw}, "would make it read-write"},
+		{"every address", narrow, model.SNMPCommunitySettings{AllowFrom: "any"}, "would open it to every address"},
+		{"both", narrow, model.SNMPCommunitySettings{Access: rw, AllowFrom: "any"}, "read-write and would open"},
+		{"turn it on", off, model.SNMPCommunitySettings{}, "read-write and would open"},
+		{"turn it on with less", off, model.SNMPCommunitySettings{Access: model.SNMPReadOnly, AllowFrom: "192.0.2.7"}, ""},
+		{"another address", narrow, model.SNMPCommunitySettings{AllowFrom: "192.0.2.7"}, ""},
+		{"it is so already", openTest(2, "test-ro", 2), model.SNMPCommunitySettings{Access: rw, AllowFrom: "192.0.2.7"}, ""},
+	} {
+		f := newAccessFake(t, "gsm7252ps", tc.c)
+		tc.s.RefuseMore = true
+		ref := model.SNMPCommunityRef{Position: model.Ptr(2), Inactive: true}
+		_, err := f.writer.ChangeSNMPCommunity(ctx, ref, tc.s, false)
+		if tc.says == "" {
+			if err != nil {
+				t.Errorf("%s: %v", tc.name, err)
+			}
+			continue
+		}
+		if !errors.Is(err, model.ErrMoreAccess) || !errors.Is(err, model.ErrProtectedPort) || !strings.Contains(err.Error(), tc.says) || f.client.sets != 0 {
+			t.Errorf("%s: %v", tc.name, err)
+		}
+		if _, err := f.writer.ChangeSNMPCommunity(ctx, ref, tc.s, true); err != nil {
+			t.Errorf("%s with force: %v", tc.name, err)
+		}
+	}
+}
+
+func TestSNMPCommunityAtPositionZero(t *testing.T) {
+	ctx := context.Background()
+	f := newAccessFake(t, "gsm7252ps", openTest(0, "test-ro", 1))
+	ref := model.SNMPCommunityRef{Position: model.Ptr(0)}
+	got, err := f.writer.ChangeSNMPCommunity(ctx, ref, model.SNMPCommunitySettings{AllowFrom: "192.0.2.7"}, false)
+	if err != nil || got.After.Position != 0 || got.After.AllowFrom != "192.0.2.7" {
+		t.Errorf("change: %v, %v", got, err)
+	}
+	if _, err := f.writer.RemoveSNMPCommunity(ctx, ref, false); err != nil || len(f.list()) != 1 {
+		t.Errorf("remove: %v", err)
+	}
+}
+
+func TestSNMPCommunityWithAnEmptyMask(t *testing.T) {
+	f := newAccessFake(t, "gsm7252ps", testCommunity(2, "test-r2", "192.0.2.7", "0.0.0.0", 2, 1), testCommunity(3, "test-r3", "192.0.2.7", "0.0.0.0", 1, 1))
+	reader, err := snmp.NewReader(f.client, f.modelInfo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := reader.GetSNMPAccess(context.Background())
+	if err != nil || got.Communities[1].AllowFrom != "192.0.2.7 mask 0.0.0.0" || len(got.Warnings) != 2 ||
+		!strings.Contains(got.Warnings[1], "position 2 is read-write and has an address with the mask 0.0.0.0") {
+		t.Errorf("%v, %v", got, err)
+	}
+}
+
+// The settings are looked at once more after the community was turned on.
+func TestSNMPCommunityThatTurnsOnWithOtherSettings(t *testing.T) {
+	f := newAccessFake(t, "gsm7252ps")
+	f.client.before = func(n int) (bool, error) {
+		if n == 3 {
+			f.change(func(st *State) { st.SNMPCommunities[1].Access = 2 })
+		}
+		return true, nil
+	}
+	_, err := f.writer.AddSNMPCommunity(context.Background(), model.NewSNMPCommunityName("test-new"), model.SNMPCommunitySettings{Access: model.SNMPReadOnly, AllowFrom: "192.0.2.7"}, false)
+	var verify *model.WriteVerificationError
+	if !errors.As(err, &verify) || !strings.Contains(err.Error(), "position 2 (read-write, from 192.0.2.7, active, name of 8 characters), which can be used") {
+		t.Errorf("%v", err)
 	}
 }
 
 func TestRemovingTheOwnCommunityIsNotKnown(t *testing.T) {
 	f := newAccessFake(t, "gsm7252ps", openTest(2, "test-ro", 1))
-	_, err := f.writer.RemoveSNMPCommunity(context.Background(), model.SNMPCommunityRef{Position: 1}, true)
+	_, err := f.writer.RemoveSNMPCommunity(context.Background(), model.SNMPCommunityRef{Position: model.Ptr(1)}, true)
 	if err == nil || !strings.Contains(err.Error(), "NOT KNOWN") || len(f.list()) != 1 {
 		t.Errorf("%v, %v", err, f.list())
 	}
@@ -317,10 +470,10 @@ func TestSNMPCommunityStepsThatFail(t *testing.T) {
 		return w.AddSNMPCommunity(ctx, model.NewSNMPCommunityName("test-new"), model.SNMPCommunitySettings{Access: model.SNMPReadOnly, AllowFrom: "192.0.2.7"}, false)
 	}
 	change := func(w *snmp.Writer) (model.SNMPCommunityResult, error) {
-		return w.ChangeSNMPCommunity(ctx, model.SNMPCommunityRef{Position: 2}, model.SNMPCommunitySettings{AllowFrom: "192.0.2.7"}, false)
+		return w.ChangeSNMPCommunity(ctx, model.SNMPCommunityRef{Position: model.Ptr(2)}, model.SNMPCommunitySettings{AllowFrom: "192.0.2.7"}, false)
 	}
 	remove := func(w *snmp.Writer) (model.SNMPCommunityResult, error) {
-		return w.RemoveSNMPCommunity(ctx, model.SNMPCommunityRef{Position: 2}, false)
+		return w.RemoveSNMPCommunity(ctx, model.SNMPCommunityRef{Position: model.Ptr(2)}, false)
 	}
 	for _, tc := range []struct {
 		name     string
@@ -331,7 +484,8 @@ func TestSNMPCommunityStepsThatFail(t *testing.T) {
 		statuses []int
 	}{
 		{"add, creating", add, 1, false, "Nothing was changed", []int{1, 1}},
-		{"add, settings", add, 2, false, "position 3 (read-only, from any, being configured, name of 8 characters), which cannot be used. To remove it, use remove_snmp_community with position 3 and inactive", []int{1, 1, 3}},
+		{"add, settings", add, 2, false, "position 3 (read-only, from any, being configured, name of 8 characters), which cannot be used; to finish it, use " +
+			`change_snmp_community with position 3, inactive, access "read-only", allow_from "192.0.2.7"; to remove it, use remove_snmp_community with position 3, inactive. Do not save`, []int{1, 1, 3}},
 		{"add, turning on", add, 3, false, "position 3 (read-only, from 192.0.2.7, being configured", []int{1, 1, 3}},
 		{"change, taking out", change, 1, false, "Nothing was changed", []int{1, 1}},
 		{"change, settings", change, 2, false, "position 2 (read-only, from any, being configured", []int{1, 3}},
@@ -382,7 +536,7 @@ func TestLeftoverCommunityCanBeFinishedOrRemoved(t *testing.T) {
 	ctx := context.Background()
 	left := testCommunity(2, "test-ro", "0.0.0.0", "0.0.0.0", 1, 3)
 	f := newAccessFake(t, "gsm7228ps", left)
-	ref := model.SNMPCommunityRef{Position: 2, Inactive: true}
+	ref := model.SNMPCommunityRef{Position: model.Ptr(2), Inactive: true}
 	got, err := f.writer.ChangeSNMPCommunity(ctx, ref, model.SNMPCommunitySettings{}, false)
 	if err != nil || !got.After.Active() || f.client.sets != 1 {
 		t.Errorf("finish: %v, %v", got, err)
@@ -416,7 +570,7 @@ func TestSNMPCommunityThatMoves(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		_, removeErr := w.RemoveSNMPCommunity(ctx, model.SNMPCommunityRef{Position: 2}, true)
+		_, removeErr := w.RemoveSNMPCommunity(ctx, model.SNMPCommunityRef{Position: model.Ptr(2)}, true)
 		if !errors.Is(removeErr, model.ErrSNMP) || !strings.Contains(removeErr.Error(), "nothing was sent") || f.client.sets != 0 {
 			t.Errorf("%s: %v", name, removeErr)
 		}
@@ -429,7 +583,7 @@ func TestCancelledCommunityChangeIsFinished(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	f := newAccessFake(t, "gsm7252ps", openTest(2, "test-ro", 1))
 	f.client.before = func(int) (bool, error) { cancel(); return true, nil }
-	got, err := f.writer.ChangeSNMPCommunity(ctx, model.SNMPCommunityRef{Position: 2}, model.SNMPCommunitySettings{AllowFrom: "192.0.2.7"}, false)
+	got, err := f.writer.ChangeSNMPCommunity(ctx, model.SNMPCommunityRef{Position: model.Ptr(2)}, model.SNMPCommunitySettings{AllowFrom: "192.0.2.7"}, false)
 	if err != nil || !got.After.Active() || got.After.AllowFrom != "192.0.2.7" {
 		t.Errorf("%v, %v", got, err)
 	}
@@ -456,7 +610,9 @@ func TestSnmpFaceObeysItsCommunities(t *testing.T) {
 		}
 	}
 	// The cells of a community in use are fixed, and a seventh does not fit.
+	f.State.LockState()
 	v := f.State.communityOids()
+	f.State.UnlockState()
 	for _, vb := range []snmp.SetVarbind{
 		{OID: v.CommunityTable + ".1.5.2", Value: 2, TypeLetter: "i"},
 		{OID: v.CommunityTable + ".1.6.9", Value: 1, TypeLetter: "i"},

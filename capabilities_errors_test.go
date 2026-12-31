@@ -124,7 +124,7 @@ func callOver(sw *netgearswitch.Switch, b model.Backend, method string) error {
 		case netgearswitch.SNMPCommunitySettings:
 			arg = netgearswitch.SNMPCommunitySettings{Access: model.SNMPReadOnly, AllowFrom: "192.0.2.7"}
 		case netgearswitch.SNMPCommunityRef:
-			arg = netgearswitch.SNMPCommunityRef{Position: 2}
+			arg = netgearswitch.SNMPCommunityRef{Position: model.Ptr(2)}
 		case int:
 			arg = 2
 		case bool:

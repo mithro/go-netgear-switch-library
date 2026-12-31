@@ -553,6 +553,9 @@ type State struct {
 	// with SNMP, and whether the table is served or not. If nil, SnmpFace makes one of
 	// the community that it was given, read-write and for every address.
 	SNMPCommunities []SNMPCommunitySim
+	// HideCommunityNames makes the table show "********" for every name. No capture has
+	// it; other switches hide secrets so.
+	HideCommunityNames bool
 	// SNMPv3Users are the rows of the standard user table. The fake has the table but
 	// does not speak SNMPv3.
 	SNMPv3Users []SNMPv3UserSim
@@ -829,6 +832,7 @@ func (s *State) Snapshot() *State {
 		Services:                  cloneServicesMap(s.Services),
 		Syslog:                    cloneSyslogSim(s.Syslog),
 		SNMPCommunities:           slices.Clone(s.SNMPCommunities),
+		HideCommunityNames:        s.HideCommunityNames,
 		SNMPv3Users:               slices.Clone(s.SNMPv3Users),
 		EventLog:                  s.EventLog.clone(),
 		SaveConfig:                s.SaveConfig,
@@ -892,6 +896,7 @@ func (s *State) Restore(snap *State) {
 	s.Services = snap.Services
 	s.Syslog = snap.Syslog
 	s.SNMPCommunities = snap.SNMPCommunities
+	s.HideCommunityNames = snap.HideCommunityNames
 	s.SNMPv3Users = snap.SNMPv3Users
 	s.EventLog = snap.EventLog
 	s.SaveConfig = snap.SaveConfig

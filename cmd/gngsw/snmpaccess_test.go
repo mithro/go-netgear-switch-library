@@ -3,14 +3,19 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	netgearswitch "github.com/mithro/go-netgear-switch-library"
 	"github.com/mithro/go-netgear-switch-library/cmd/internal/resolve"
+	"github.com/mithro/go-netgear-switch-library/snmp"
 	"github.com/mithro/go-netgear-switch-library/virtual"
 )
 
@@ -107,14 +112,23 @@ func TestSNMPCommunityCommands(t *testing.T) {
 		code int
 		says string
 	}{
-		{[]string{"remove", "1", "--yes"}, 4, "this connection itself uses it"},
+		{[]string{"remove", "1", "--yes"}, 4, "this connection itself uses it, and this program reads with it, and it is the last one with write access. Nothing was sent; pass --force"},
 		{[]string{"change", "1", "--access", "ro", "--yes", "--force"}, 4, "force does not help"},
 		{[]string{"remove", "7", "--yes"}, 1, "no SNMP community at position 7"},
 		{[]string{"remove", "test-ro", "--yes"}, 2, "its name goes in a file"},
 		{[]string{"remove", "--yes"}, 2, "either the position"},
 		{[]string{"remove", "1", "--name-file", file, "--yes"}, 2, "either the position"},
 		{[]string{"change", "1", "--yes"}, 2, "--access, --allow-from or both"},
-		{[]string{"change", "1", "--access", "all"}, 2, "unknown SNMP access"},
+		{[]string{"change", "1", "--access", "test-new"}, 2, "unknown SNMP access"},
+		{[]string{"change", "1", "--allow-from", "test-new"}, 2, "IPv4 address"},
+		{[]string{"add", "test-new"}, 2, "add takes no arguments; the name of a community goes in a file, see --name-file"},
+		{[]string{"test-new"}, 2, "needs add, change or remove; the name"},
+		{[]string{"change", "1", "test-new"}, 2, "only the position of the community; the name"},
+		{[]string{"remove", "1", "test-new"}, 2, "only the position of the community; the name"},
+		{[]string{"remove", "-1"}, 2, "shorthand"},
+		{[]string{"remove", "--", "-1"}, 2, "must be a number from snmp-access"},
+		{[]string{"remove", "0", "--yes"}, 1, "no SNMP community at position 0"},
+		{[]string{"remove", "1", "--yes", "--dry-run"}, 0, ""},
 		{[]string{"change", "1", "--allow-from", "192.0.2.1/24"}, 2, "outside its mask"},
 		{[]string{"add", "--name-file", file, "--access", "", "--allow-from", "any"}, 2, "must not be empty"},
 		{[]string{"add", "--name-file", file, "--access", "ro"}, 2, "allow-from"},
@@ -124,8 +138,116 @@ func TestSNMPCommunityCommands(t *testing.T) {
 			t.Errorf("%q: exit %d, %s", tc.args, code, errOut)
 		}
 	}
+	if code, _, errOut := run("", "snmp-access", "test-new"); code != 2 || !strings.Contains(errOut, "snmp-access takes no arguments") {
+		t.Errorf("a name for snmp-access: exit %d, %s", code, errOut)
+	}
+	// Giving access away is said before the question.
+	for args, says := range map[string]string{
+		"--access rw --allow-from any": "it will be read-write and open to every address, so anybody",
+		"--access rw":                  "it will be read-write. If it is open to every address",
+		"--allow-from any":             "it will be open to every address. If it is read-write",
+		"--inactive":                   "it will be turned on as it is",
+	} {
+		code, _, errOut := run("n\n", append([]string{"snmp-community", "change", "1"}, strings.Fields(args)...)...)
+		if code != 1 || !strings.Contains(errOut, "nobody can use the community for a moment") || !strings.Contains(errOut, says) {
+			t.Errorf("change %s: exit %d, %s", args, code, errOut)
+		}
+	}
+	if _, _, errOut := run("n\n", "snmp-community", "change", "1", "--access", "ro"); strings.Contains(errOut, "anybody") {
+		t.Errorf("change to read-only warns: %s", errOut)
+	}
 	if code, _, errOut := run("test-new-0123456789\n", append(add, "--name-file", "-", "--yes")...); code != 1 || !strings.Contains(errOut, "this one has 19") {
 		t.Errorf("a long name: exit %d, %s", code, errOut)
+	}
+}
+
+// failingWrites refuses one SET, by its number.
+type failingWrites struct {
+	*snmp.GoSNMPClient
+	fails, sets int
+}
+
+func (c *failingWrites) SetMany(ctx context.Context, vbs []snmp.SetVarbind) error {
+	if c.sets++; c.sets == c.fails {
+		return errors.New("refused")
+	}
+	return c.GoSNMPClient.SetMany(ctx, vbs)
+}
+
+// interruptedWrites sends this process an interrupt during the first SET.
+type interruptedWrites struct {
+	*snmp.GoSNMPClient
+	t    *testing.T
+	sets int
+}
+
+func (c *interruptedWrites) SetMany(ctx context.Context, vbs []snmp.SetVarbind) error {
+	if c.sets++; c.sets == 1 {
+		self, err := os.FindProcess(os.Getpid())
+		if err == nil {
+			err = self.Signal(os.Interrupt)
+		}
+		if err != nil {
+			c.t.Fatal(err)
+		}
+		time.Sleep(200 * time.Millisecond) // for the message
+	}
+	return c.GoSNMPClient.SetMany(ctx, vbs)
+}
+
+func TestInterruptedSNMPCommunityChange(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("a process cannot interrupt itself there")
+	}
+	vsw, _ := accessCLI(t)
+	client := &interruptedWrites{GoSNMPClient: snmp.NewGoSNMPClient(fmt.Sprintf("%s:%d", vsw.Host, vsw.SnmpPort), "public"), t: t}
+	code, out, errOut := runCLI([]string{"snmp-community", "change", "2", "--allow-from", "192.0.2.7", "--yes"}, "",
+		snmpSwitchFactory(snmpSwitch(t, vsw, "gsm7228ps", netgearswitch.WithSNMPWriteClient(client))))
+	if code != 1 || !strings.Contains(out, "now it is the community at position 2 (read-only, from 192.0.2.7, active") ||
+		!strings.Contains(errOut, "interrupt again to stop at once, which can leave the community out of service") ||
+		!strings.Contains(errOut, "had ended already") {
+		t.Errorf("exit %d, %s%s", code, out, errOut)
+	}
+}
+
+// The errors and warnings of the library name the commands of gngsw.
+func TestSNMPCommunityTextsNameCommands(t *testing.T) {
+	const model = "m4300-16x"
+	vsw := startVirtualSwitch(t, model)
+	run := func(fails int, args ...string) (int, string) {
+		client := &failingWrites{GoSNMPClient: snmp.NewGoSNMPClient(fmt.Sprintf("%s:%d", vsw.Host, vsw.SnmpPort), "public"), fails: fails}
+		code, out, errOut := runCLI(append([]string{"--verbose", "snmp-community"}, args...), "test-new\n",
+			snmpSwitchFactory(snmpSwitch(t, vsw, model, netgearswitch.WithSNMPWriteClient(client))))
+		for _, word := range []string{"_snmp_", "save_config", "force=true", "test-new"} {
+			if strings.Contains(out+errOut, word) {
+				t.Errorf("%q says %q: %s%s", args, word, out, errOut)
+			}
+		}
+		return code, out + errOut
+	}
+	for _, tc := range []struct {
+		fails int
+		args  string
+		code  int
+		says  string
+	}{
+		{2, "add --name-file - --access rw --allow-from 192.0.2.0/24 --yes", 1, `"gngsw snmp-community change 2 --inactive --access read-write --allow-from 192.0.2.0/24"; to remove it, use "gngsw snmp-community remove 2 --inactive"`},
+		{0, "change 2 --access ro --yes", 1, "say so with --inactive"},
+		{0, "change 2 --inactive --access rw --allow-from 192.0.2.0/24 --yes", 0, `"write memory" on the switch's own command line`},
+		{3, "change 2 --access ro --yes", 1, `use "gngsw snmp-community change 2 --inactive --access read-only"`},
+		{0, "remove 1 --force --yes", 1, `Look with "gngsw snmp-access"`},
+	} {
+		if code, all := run(tc.fails, strings.Fields(tc.args)...); code != tc.code || !strings.Contains(all, tc.says) {
+			t.Errorf("%s: exit %d, no %q in %s", tc.args, code, tc.says, all)
+		}
+	}
+	for text, want := range map[string]string{
+		"use change_snmp_community with position POSITION, inactive": `use "gngsw snmp-community change POSITION --inactive"`,
+		"save_config saves it": `"gngsw save-config" saves it`,
+	} {
+		if got := communityWords(text); got != want {
+			t.Errorf("%q, want %q", got, want)
+		}
 	}
 }
 

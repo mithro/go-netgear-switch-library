@@ -28,7 +28,20 @@ func TestSNMPAccessTools(t *testing.T) {
 	if len(list) != 2 || list[1].(map[string]any)["allow_from"] != "any" || len(got["warnings"].([]any)) != 1 {
 		t.Fatalf("get_snmp_access = %v", got)
 	}
-	got = call("change_snmp_community", map[string]any{"position": 2, "allow_from": "192.0.2.0/24", "access": "read-write"})
+	// Giving access away needs force.
+	for says, args := range map[string]map[string]any{
+		"would make it read-write": {"position": 2, "access": "read-write"},
+		"unknown SNMP access":      {"position": 2, "access": "test-ro"},
+		"IPv4 address":             {"position": 2, "allow_from": "test-ro"},
+		"must be a number":         {"position": "test-ro"},
+	} {
+		args["host"], args["model"] = fmt.Sprintf("%s:%d", vsw.Host, vsw.SnmpPort), "m4300-16x"
+		text := textOf(t, callTool(t, session, "change_snmp_community", args))
+		if !strings.Contains(text, says) || strings.Contains(text, "test-ro") {
+			t.Errorf("%v: %s, want %q", args, text, says)
+		}
+	}
+	got = call("change_snmp_community", map[string]any{"position": 2, "allow_from": "192.0.2.0/24", "access": "read-write", "force": true})
 	after, _ := got["after"].(map[string]any)
 	if got["ok"] != true || got["op"] != "change_snmp_community" || after["access"] != "read-write" || after["allow_from"] != "192.0.2.0/24" {
 		t.Errorf("change = %v", got)

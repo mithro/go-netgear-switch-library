@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"reflect"
 	"strings"
@@ -50,6 +51,15 @@ func hideSecrets(next mcp.MethodHandler) mcp.MethodHandler {
 			var res mcp.CallToolResult
 			res.SetError(fmt.Errorf("argument %q must be a string; what was given is not shown here, as it may hold a secret", name))
 			return &res, nil
+		}
+		if params.Name == "change_snmp_community" || params.Name == "remove_snmp_community" {
+			// The name of a community can be given by mistake where its position belongs.
+			position := bytes.TrimSpace(given["position"])
+			if len(position) > 0 && (position[0] < '0' || position[0] > '9') && position[0] != '-' {
+				var res mcp.CallToolResult
+				res.SetError(errors.New("argument \"position\" must be a number from get_snmp_access; what was given is not shown here, as it may be a secret"))
+				return &res, nil
+			}
 		}
 		return next(ctx, method, req)
 	}

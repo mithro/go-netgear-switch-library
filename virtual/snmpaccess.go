@@ -102,6 +102,9 @@ func (s *State) communityOids() *snmp.VendorOids {
 func (s *State) addAccessOIDs(out map[string]OIDEntry) {
 	if v := s.communityOids(); v != nil {
 		for _, c := range s.SNMPCommunities {
+			if s.HideCommunityNames {
+				c.Name = "********"
+			}
 			for column, cell := range []OIDEntry{
 				entry("INTEGER", strconv.Itoa(c.Index)), entry("OCTETSTR", c.Name), entry("IPADDR", c.Address),
 				entry("IPADDR", c.Mask), entry("INTEGER", strconv.Itoa(c.Access)), entry("INTEGER", strconv.Itoa(c.Status)),

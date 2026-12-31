@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 
 	netgearswitch "github.com/mithro/go-netgear-switch-library"
@@ -17,6 +18,12 @@ const accessHelp = `
 It works over SNMP on the GSM7252PS, S3300 and M4300s, and follows the text of
 NETGEAR's MIB. Nobody has tried it on a real switch.`
 
+const savingHelp = `
+The change is not saved until "gngsw save-config" (GSM7252PS and S3300) or, on the
+M4300s, "write memory" on the switch's own command line, so a restart should undo it
+until then.
+`
+
 func newSNMPAccessCmd(cc *cmdContext) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "snmp-access",
@@ -26,9 +33,10 @@ and their state, and the SNMPv3 users.
 
 The name of a community is its password, so only its length is shown. With
 --show-names the names are printed: mind who sees the terminal, and logs.
-"any address" means no restriction, which the switch keeps as 0.0.0.0.
+"any address" means no restriction, which the switch keeps as 0.0.0.0. "unknown"
+under "this connection" can mean that the switch does not show the names as they are.
 ` + accessHelp,
-		Args: cobra.NoArgs,
+		Args: noName("snmp-access takes no arguments", 0),
 	}
 	var showNames bool
 	cmd.Flags().BoolVar(&showNames, "show-names", false, "print the names of the communities, which are secrets")
@@ -48,7 +56,8 @@ The name of a community is its password, so only its length is shown. With
 
 func newSNMPCommunityCmd(cc *cmdContext) *cobra.Command {
 	cmd := &cobra.Command{
-		Use: "snmp-community", Short: "add, change or remove an SNMP community", Args: cobra.NoArgs,
+		Use: "snmp-community", Short: "add, change or remove an SNMP community",
+		Args: noName("snmp-community needs add, change or remove", 0),
 		RunE: func(*cobra.Command, []string) error {
 			return cc.usageError("snmp-community needs add, change or remove; snmp-access lists the communities")
 		},
@@ -56,6 +65,19 @@ func newSNMPCommunityCmd(cc *cmdContext) *cobra.Command {
 	cmd.AddCommand(newSNMPCommunityAddCmd(cc), newSNMPCommunityChangeCmd(cc), newSNMPCommunityRemoveCmd(cc))
 	return cmd
 }
+
+// noName is a check for commands where somebody can type the name of a community by
+// mistake. Cobra's own checks repeat an argument in the error.
+func noName(text string, most int) cobra.PositionalArgs {
+	return func(_ *cobra.Command, args []string) error {
+		if len(args) > most {
+			return errors.New(text + "; the name of a community goes in a file, see --name-file")
+		}
+		return nil
+	}
+}
+
+const changePositionText = "give only the position of the community"
 
 const (
 	accessFlagHelp    = "what the community may do: read-only (ro) or read-write (rw)"
@@ -73,12 +95,9 @@ from a file or standard input. It crosses the network without encryption.
 
 The switch makes a new community read-only, for every address and out of
 service, as its MIB says. It is turned on only when its settings were read back.
-If that fails, the error says what is left behind and how to remove it.
-
-The change is not saved until "save-config" (GSM7252PS and S3300), so a restart
-should undo it.
-` + accessHelp,
-		Args: cobra.NoArgs,
+If that fails, the error says what is left behind and how to finish or remove it.
+` + savingHelp + accessHelp,
+		Args: noName("add takes no arguments", 0),
 	}
 	var nameFile, access, allowFrom string
 	cmd.Flags().Var(fileFlag{&nameFile}, "name-file", nameFileFlagHelp)
@@ -97,12 +116,7 @@ should undo it.
 			return cc.usageError("--access and --allow-from must not be empty")
 		}
 		description := fmt.Sprintf("add an SNMP community (%s)", settingsText(settings))
-		warning := ""
-		if settings.Access == model.SNMPReadWrite && settings.AllowFrom == model.AnySNMPAddress {
-			warning = "WARNING: it will be read-write and open to every address, so anybody who can reach the switch " +
-				"and knows or guesses its name can change the switch."
-		}
-		return cc.runCommunityWrite(wf, nameFile, description, warning,
+		return cc.runCommunityWrite(wf, nameFile, description, openSettingsWarning(settings, false),
 			func(ctx context.Context, sw *netgearswitch.Switch, name model.SNMPCommunityName) (model.SNMPCommunityResult, error) {
 				return sw.AddSNMPCommunity(ctx, name, settings, netgearswitch.Write{Force: wf.force})
 			})
@@ -117,17 +131,16 @@ func newSNMPCommunityChangeCmd(cc *cmdContext) *cobra.Command {
 		Long: `Change the access of an SNMP community, who may use it, or both, and read it
 back. POSITION is the one that "snmp-access" shows;
 --name-file FILE can take its place. What is not given stays. For a moment, nobody
-can use the community.
+can use the community. If the switch stops answering in between, it can stay so; the
+error then says how to finish the change.
 
 The write community that this program itself uses is refused, with --force too,
-since nothing could turn it on again: use another one for that. The read community
-that it uses, and taking write access or addresses away from the last read-write
-one, need --force (exit code 4 without it).
-
-The change is not saved until "save-config" (GSM7252PS and S3300), so a restart
-should undo it.
-` + accessHelp,
-		Args: cobra.MaximumNArgs(1),
+since nothing could turn it on again: use another one for that. So is every change
+if it is not known which one that is, as on a switch that hides the names. The read
+community that it uses, and taking write access or addresses away from the last
+read-write one, need --force (exit code 4 without it).
+` + savingHelp + accessHelp,
+		Args: noName(changePositionText, 1),
 	}
 	var nameFile, access, allowFrom string
 	var inactive bool
@@ -141,7 +154,7 @@ should undo it.
 		if err != nil {
 			return cc.usageError("%s", err)
 		}
-		if settings == (model.SNMPCommunitySettings{}) && !inactive {
+		if settings.Empty() && !inactive {
 			return cc.usageError("give --access, --allow-from or both")
 		}
 		position, which, err := communityPosition(args, nameFile)
@@ -149,7 +162,7 @@ should undo it.
 			return cc.usageError("%s", err)
 		}
 		return cc.runCommunityWrite(wf, nameFile, fmt.Sprintf("change %s (%s)", which, settingsText(settings)),
-			"WARNING: nobody can use the community for a moment.",
+			strings.TrimSpace("WARNING: nobody can use the community for a moment.\n"+openSettingsWarning(settings, true)),
 			func(ctx context.Context, sw *netgearswitch.Switch, name model.SNMPCommunityName) (model.SNMPCommunityResult, error) {
 				ref := model.SNMPCommunityRef{Position: position, Name: name, Inactive: inactive}
 				return sw.ChangeSNMPCommunity(ctx, ref, settings, netgearswitch.Write{Force: wf.force})
@@ -168,11 +181,8 @@ func newSNMPCommunityRemoveCmd(cc *cmdContext) *cobra.Command {
 The communities that this program itself uses, and the last read-write one, need
 --force (exit code 4 without it). After the write community that it uses, the list
 cannot be read back, so the outcome is not known, which is an error.
-
-The change is not saved until "save-config" (GSM7252PS and S3300), so a restart
-should undo it.
-` + accessHelp,
-		Args: cobra.MaximumNArgs(1),
+` + savingHelp + accessHelp,
+		Args: noName(changePositionText, 1),
 	}
 	var nameFile string
 	var inactive bool
@@ -233,19 +243,62 @@ func settingsText(s model.SNMPCommunitySettings) string {
 	return strings.Join(parts, ", ")
 }
 
-// communityPosition returns the position, or 0 if the name comes from a file.
-func communityPosition(args []string, nameFile string) (position int, which string, err error) {
+// openSettingsWarning says before the question what the settings give away. In a change,
+// one that is missing is not known yet.
+func openSettingsWarning(s model.SNMPCommunitySettings, change bool) string {
+	const danger = "anybody who can reach the switch and knows or guesses its name can change the switch."
+	rw, open := s.Access == model.SNMPReadWrite, s.AllowFrom == model.AnySNMPAddress
+	switch {
+	case rw && open:
+		return "WARNING: it will be read-write and open to every address, so " + danger
+	case change && rw && s.AllowFrom == "":
+		return "WARNING: it will be read-write. If it is open to every address (see snmp-access), " + danger
+	case change && open && s.Access == "":
+		return "WARNING: it will be open to every address. If it is read-write (see snmp-access), " + danger
+	case change && s.Empty():
+		return "WARNING: it will be turned on as it is. If it is read-write and open to every address (see snmp-access), " + danger
+	}
+	return ""
+}
+
+// communityPosition returns the position, or nil if the name comes from a file.
+func communityPosition(args []string, nameFile string) (position *int, which string, err error) {
 	if (len(args) == 1) == (nameFile != "") {
-		return 0, "", errors.New("give either the position of the community or --name-file")
+		return nil, "", errors.New("give either the position of the community or --name-file")
 	}
 	if nameFile != "" {
-		return 0, "the SNMP community that --name-file names", nil
+		return nil, "the SNMP community that --name-file names", nil
 	}
 	// A name typed here by mistake must not be repeated.
-	if position, err = parseIntArg(args[0], "position"); err != nil || position < 1 {
-		return 0, "", errors.New("the position of the community must be a number from 1; its name goes in a file, see --name-file")
+	n, err := parseIntArg(args[0], "position")
+	if err != nil || n < 0 {
+		return nil, "", errors.New("the position of the community must be a number from snmp-access; its name goes in a file, see --name-file")
 	}
-	return position, fmt.Sprintf("the SNMP community at position %d", position), nil
+	return &n, fmt.Sprintf("the SNMP community at position %d", n), nil
+}
+
+// communityTool is how the library names the next step, as in
+// "change_snmp_community with position 3, inactive, access "read-only"".
+var communityTool = regexp.MustCompile(`(change|remove)_snmp_community with position (\d+|POSITION)(, inactive)?(?:, access "([a-z-]+)")?(?:, allow_from "([^" ]+)")?`)
+
+// communityWords turns the names of the library into those of the commands.
+func communityWords(text string) string {
+	text = communityTool.ReplaceAllStringFunc(text, func(found string) string {
+		m := communityTool.FindStringSubmatch(found)
+		command := "gngsw snmp-community " + m[1] + " " + m[2]
+		if m[3] != "" {
+			command += " --inactive"
+		}
+		if m[4] != "" {
+			command += " --access " + m[4]
+		}
+		if m[5] != "" {
+			command += " --allow-from " + m[5]
+		}
+		return `"` + command + `"`
+	})
+	return strings.NewReplacer("get_snmp_access", `"gngsw snmp-access"`, "save_config saves", `"gngsw save-config" saves`,
+		"force=true", "--force", "say so with inactive", "say so with --inactive").Replace(text)
 }
 
 // runCommunityWrite asks, makes the change and prints its result.
@@ -256,6 +309,7 @@ func (cc *cmdContext) runCommunityWrite(wf *writeFlags, nameFile, description, w
 		return cc.libraryError(err)
 	}
 	defer cc.closeSwitch(sw)
+	cc.words = communityWords
 	var name model.SNMPCommunityName
 	if nameFile != "" {
 		secret, err := cc.readSecret("--name-file", nameFile)
@@ -278,15 +332,19 @@ func (cc *cmdContext) runCommunityWrite(wf *writeFlags, nameFile, description, w
 		return nil
 	}
 	var result model.SNMPCommunityResult
-	interrupted, err := interruptible(cc.app.Stderr, func(ctx context.Context) (err error) {
+	const risk = ", which can leave the community out of service or unfinished"
+	interrupted, err := interruptibleRisk(cc.app.Stderr, risk, func(ctx context.Context) (err error) {
 		result, err = change(ctx, sw, name)
 		return err
 	})
 	if err != nil {
-		if interrupted {
-			err = safety.CancelledWrite(err)
+		if interrupted { // err says what happened, or that nothing was sent
+			err = fmt.Errorf("interrupted: %w", err)
 		}
 		return cc.libraryError(err)
+	}
+	for i := range result.Warnings {
+		result.Warnings[i] = communityWords(result.Warnings[i])
 	}
 	if err := fmtx.Emit(cc.app.Stdout, result, cc.flags.asJSON, fmtx.SNMPCommunityText); err != nil {
 		return cc.libraryError(err)

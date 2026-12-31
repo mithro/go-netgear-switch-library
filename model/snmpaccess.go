@@ -82,10 +82,11 @@ const (
 	SNMPReadWrite SNMPAccessMode = "read-write"
 )
 
-// Check returns an error wrapping [ErrConfig] unless m is one of the two modes.
+// Check returns an error wrapping [ErrConfig] unless m is one of the two modes. The
+// error does not repeat m, which can be the name of a community in the wrong place.
 func (m SNMPAccessMode) Check() error {
 	if m != SNMPReadOnly && m != SNMPReadWrite {
-		return fmt.Errorf("unknown SNMP access %q: it must be %s or %s: %w", string(m), SNMPReadOnly, SNMPReadWrite, ErrConfig)
+		return fmt.Errorf("unknown SNMP access: it must be %s or %s: %w", SNMPReadOnly, SNMPReadWrite, ErrConfig)
 	}
 	return nil
 }
@@ -110,7 +111,8 @@ type SNMPCommunity struct {
 	// Access is read-only or read-write.
 	Access SNMPAccessMode `json:"access"`
 	// AllowFrom says who may use it: [AnySNMPAddress], an address, a network such as
-	// "192.0.2.0/24", [NoSNMPAddress], or "ADDRESS mask MASK" for a mask with gaps.
+	// "192.0.2.0/24", [NoSNMPAddress], or "ADDRESS mask MASK" for a mask with gaps and
+	// for an address with the mask 0.0.0.0, see [SNMPCommunity.EmptyMask].
 	AllowFrom string `json:"allow_from"`
 	// Address and Mask are what AllowFrom comes from. A client may use the community if
 	// its address, masked with Mask, is Address.
@@ -122,7 +124,8 @@ type SNMPCommunity struct {
 	// NameLength is the length of the name in bytes.
 	NameLength int `json:"name_length"`
 	// ThisConnection says whether the connection that read the list uses this
-	// community. nil means that it is not known.
+	// community. nil means that it is not known, also because none in the list has the
+	// name of that community, as on a switch that shows "********" for every name.
 	ThisConnection *bool `json:"this_connection"`
 	// Name is hidden wherever it is printed, and JSON does not have it.
 	Name SNMPCommunityName `json:"-"`
@@ -145,6 +148,10 @@ func (c SNMPCommunity) Open() bool {
 	return c.Active() && c.Access == SNMPReadWrite && c.AllowFrom == AnySNMPAddress
 }
 
+// EmptyMask reports whether the community has an address with the mask 0.0.0.0. By
+// NETGEAR's MIB no client fits, but a switch may take it for every address.
+func (c SNMPCommunity) EmptyMask() bool { return c.Mask == "0.0.0.0" && c.Address != "0.0.0.0" }
+
 // SNMPv3User is one SNMPv3 user of the switch.
 type SNMPv3User struct {
 	// Name is the user's name, which is no secret.
@@ -164,8 +171,11 @@ type SNMPAccess struct {
 	// Communities are for SNMP versions 1 and 2c.
 	Communities []SNMPCommunity `json:"communities"`
 	// Users are the SNMPv3 users. nil means that the switch listed none, which can also
-	// mean that it does not tell.
+	// mean that it does not tell, or that it refused, see UsersRefused.
 	Users []SNMPv3User `json:"users"`
+	// UsersRefused is true if the switch refused to show the SNMPv3 users, so that they
+	// are not known.
+	UsersRefused bool `json:"users_refused"`
 	// Warnings are sentences for a person.
 	Warnings []string `json:"warnings"`
 }
@@ -177,12 +187,19 @@ type SNMPCommunitySettings struct {
 	// AllowFrom is [AnySNMPAddress] for no restriction, an IPv4 address, or a network such
 	// as "192.0.2.0/24". For a change, "" leaves it as it is.
 	AllowFrom string
+	// RefuseMore is for a change that a program makes for somebody else. Without force,
+	// it is then an error wrapping [ErrMoreAccess] to make a community read-write that
+	// was not, or to open one to every address, also by turning it on.
+	RefuseMore bool
 }
+
+// Empty reports whether s sets neither of the two.
+func (s SNMPCommunitySettings) Empty() bool { return s.Access == "" && s.AllowFrom == "" }
 
 // SNMPCommunityRef names a community to change or remove, by one of Position and Name.
 type SNMPCommunityRef struct {
-	// Position is the one that the list gave, or 0.
-	Position int
+	// Position is the one that the list gave, or nil. It can be 0.
+	Position *int
 	// Name is the community's name, instead of the position.
 	Name SNMPCommunityName
 	// Inactive must be set if the community is not active, such as one that a failed
@@ -205,7 +222,7 @@ type SNMPCommunityResult struct {
 
 // ParseSNMPAllowFrom turns what [SNMPCommunitySettings.AllowFrom] can hold into the
 // address and mask of the switch's table. Anything else is an error wrapping
-// [ErrConfig].
+// [ErrConfig], which does not repeat what is no address.
 func ParseSNMPAllowFrom(from string) (address, mask string, err error) {
 	if from == AnySNMPAddress {
 		return "0.0.0.0", "0.0.0.0", nil
@@ -216,7 +233,7 @@ func ParseSNMPAllowFrom(from string) (address, mask string, err error) {
 	}
 	prefix, err := netip.ParsePrefix(network)
 	if err != nil || !prefix.Addr().Is4() {
-		return "", "", fmt.Errorf("%q is not %q, an IPv4 address or a network such as 192.0.2.0/24: %w", from, AnySNMPAddress, ErrConfig)
+		return "", "", fmt.Errorf("who may use an SNMP community must be %q, an IPv4 address or a network such as 192.0.2.0/24: %w", AnySNMPAddress, ErrConfig)
 	}
 	if prefix != prefix.Masked() {
 		return "", "", fmt.Errorf("%q has address bits outside its mask, so no client would fit; the network is %s: %w", from, prefix.Masked(), ErrConfig)
@@ -241,6 +258,8 @@ func SNMPAllowFrom(address, mask string) (string, error) {
 	addressBits, maskBits := binary.BigEndian.Uint32(a4[:]), binary.BigEndian.Uint32(m4[:])
 	ones := bits.LeadingZeros32(^maskBits)
 	switch {
+	case maskBits == 0 && addressBits != 0:
+		return address + " mask " + mask, nil
 	case addressBits&^maskBits != 0:
 		return NoSNMPAddress, nil
 	case maskBits == 0:

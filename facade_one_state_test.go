@@ -686,7 +686,7 @@ var oneStateChanges = map[string]osChange{
 	"change_snmp_community": {
 		prepare: osCommunity,
 		steps: []osWrite{func(ctx context.Context, sw *netgearswitch.Switch, w netgearswitch.Write) error {
-			_, err := sw.ChangeSNMPCommunity(ctx, netgearswitch.SNMPCommunityRef{Position: 2},
+			_, err := sw.ChangeSNMPCommunity(ctx, netgearswitch.SNMPCommunityRef{Position: model.Ptr(2)},
 				netgearswitch.SNMPCommunitySettings{Access: netgearswitch.SNMPReadWrite, AllowFrom: "192.0.2.7"}, w)
 			return err
 		}},
@@ -699,7 +699,7 @@ var oneStateChanges = map[string]osChange{
 	"remove_snmp_community": {
 		prepare: osCommunity,
 		steps: []osWrite{func(ctx context.Context, sw *netgearswitch.Switch, w netgearswitch.Write) error {
-			_, err := sw.RemoveSNMPCommunity(ctx, netgearswitch.SNMPCommunityRef{Position: 2}, w)
+			_, err := sw.RemoveSNMPCommunity(ctx, netgearswitch.SNMPCommunityRef{Position: model.Ptr(2)}, w)
 			return err
 		}},
 		direct: []func(*virtual.State){func(st *virtual.State) { st.SNMPCommunities = st.SNMPCommunities[:1] }},

@@ -420,6 +420,7 @@ var (
 	ErrUnsupportedCapability = model.ErrUnsupportedCapability
 	ErrProtectedPort         = model.ErrProtectedPort
 	ErrLockOut               = model.ErrLockOut
+	ErrMoreAccess            = model.ErrMoreAccess
 	ErrKnownUnimplemented    = model.ErrKnownUnimplemented
 	ErrCredential            = model.ErrCredential
 	ErrConfig                = model.ErrConfig

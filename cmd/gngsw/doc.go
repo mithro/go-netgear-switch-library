@@ -170,8 +170,9 @@
 // and M4300s, and follow the text of NETGEAR's MIB; nobody has tried them on a real
 // switch. Without --force, change and remove refuse what could end the access over
 // SNMP: a community that gngsw itself uses, and the last read-write one. change never
-// takes the write community that it uses itself. If a step fails, the error says what
-// is left behind and how to remove it.
+// takes the write community that it uses itself, nor any other if the switch hides the
+// names, so that it is not known which one that is. If a step fails, the error says what
+// is or may be left behind and how to finish or remove it.
 //
 // Changes are lost when the switch restarts unless they are saved. save-config
 // does that on two models, and upload-certificate-scp as part of its work. Both
@@ -184,7 +185,8 @@
 // The first Ctrl-C or SIGTERM ends a write as soon as it is safe, which can take a
 // minute: over SNMP, and over the web UI of the GS728TPP, cycling PoE or clearing
 // a PoE fault first puts PoE back as it was, and upload-certificate-scp turns
-// HTTPS back on if it was on. The error says what is known about the change; read
+// HTTPS back on if it was on. The snmp-community commands finish what they began, and
+// stopping them at once can leave the community out of service. The error says what is known about the change; read
 // the setting back. The second signal stops the command at once.
 //
 // # Credentials

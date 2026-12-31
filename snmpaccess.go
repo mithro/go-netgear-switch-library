@@ -73,9 +73,13 @@ func (s *Switch) AddSNMPCommunity(ctx context.Context, name SNMPCommunityName, s
 // back. The community cannot be used for a moment meanwhile.
 //
 // The community that this Switch writes with is refused, with Force too, as nothing
-// could turn it on again: use another one for that. Without Force, an error wrapping
-// [ErrLockOut] refuses the community that this Switch reads with, and taking write access
-// or addresses away from the last read-write one.
+// could turn it on again: use another one for that. So is every change if it is not known
+// which one that is, as on a switch that hides the names. Without Force, an error
+// wrapping [ErrLockOut] refuses the community that this Switch reads with, and taking
+// write access or addresses away from the last read-write one.
+//
+// Two programs that change the list at the same time can lock each other out: the
+// switch has no lock for it.
 //
 // It is served where [Switch.GetSNMPAccess] is, and nobody has tried it on a real
 // switch. The change is not saved, as for [Switch.AddSNMPCommunity]. See
@@ -90,7 +94,8 @@ func (s *Switch) ChangeSNMPCommunity(ctx context.Context, ref SNMPCommunityRef, 
 //
 // Without Force, an error wrapping [ErrLockOut] refuses a community that this Switch
 // reads or writes with, and the last read-write one. After the one it writes with, the
-// list cannot be read back, and the error says that the outcome is NOT KNOWN.
+// list cannot be read back, and the error says that the outcome is NOT KNOWN. Two
+// programs at the same time can remove each other's community.
 //
 // It is served where [Switch.GetSNMPAccess] is, and nobody has tried it on a real
 // switch. The change is not saved, as for [Switch.AddSNMPCommunity]. See
@@ -122,10 +127,13 @@ func (s *Switch) changeSNMPAccess(ctx context.Context, o Write, change func(snmp
 }
 
 // readsWithCommunity reports whether sw reads with that community, or nil if it is
-// not known.
+// not known, also because it was given no community to read with.
 func (s *Switch) readsWithCommunity(name model.SNMPCommunityName) *bool {
 	if s.snmpClient == nil {
-		return model.Ptr(s.snmpCommunity != nil && *s.snmpCommunity == name.Reveal())
+		if s.snmpCommunity == nil {
+			return nil
+		}
+		return model.Ptr(*s.snmpCommunity == name.Reveal())
 	}
 	if user, ok := s.snmpClient.(snmp.CommunityUser); ok {
 		return model.Ptr(user.UsesCommunity(name))

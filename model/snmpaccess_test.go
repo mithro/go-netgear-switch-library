@@ -86,9 +86,16 @@ func TestParseSNMPAllowFrom(t *testing.T) {
 			t.Errorf("%q: %v, want an error", from, err)
 		}
 	}
+	// A name in the wrong place is not repeated.
+	_, _, err := ParseSNMPAllowFrom(secretName)
+	for _, err := range []error{err, SNMPAccessMode(secretName).Check()} {
+		if !errors.Is(err, ErrConfig) || strings.Contains(err.Error(), secretName) {
+			t.Errorf("%v, want an error without the name", err)
+		}
+	}
 	// What a switch can hold but this library does not write.
 	for _, tc := range [][3]string{
-		{"192.0.2.7", "0.0.0.0", "nobody"},
+		{"192.0.2.7", "0.0.0.0", "192.0.2.7 mask 0.0.0.0"},
 		{"192.0.2.7", "255.255.255.0", "nobody"},
 		{"192.0.2.1", "255.255.0.255", "nobody"},
 		{"192.0.0.1", "255.255.0.255", "192.0.0.1 mask 255.255.0.255"},

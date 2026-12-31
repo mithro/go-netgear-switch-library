@@ -1,6 +1,7 @@
 package snmp
 
 import (
+	"context"
 	"errors"
 	"slices"
 	"strings"
@@ -51,11 +52,90 @@ func TestParseCommunitiesRefusesWhatDoesNotFit(t *testing.T) {
 		"longer index":      func(r []Row) []Row { r[2].OID += ".1"; return r },
 		"another table":     func(r []Row) []Row { r[2].OID = "1.3.6.1.4.1.4526.10.1.2.6.4.1.3.3"; return r },
 		"not a number":      func(r []Row) []Row { r[2].OID = communityTable + ".1.x.3"; return r },
+		"text for access":   func(r []Row) []Row { r[4].Value = "test-ro"; return r },
+		"bytes for status":  func(r []Row) []Row { r[5].Value = []byte("test-ro"); return r },
+		"a name as index":   func(r []Row) []Row { r[1].OID = communityTable + ".1.2" + nameIndex; return r },
 	} {
 		_, err := ParseCommunities(change(communityRows()), communityTable)
-		if !errors.Is(err, model.ErrSNMP) || strings.Contains(err.Error(), "test-ro") {
+		if !errors.Is(err, model.ErrSNMP) {
 			t.Errorf("%s: %v", name, err)
 		}
+		withoutName(t, name, err)
+	}
+	// What is no name is said.
+	rows := communityRows()
+	rows[4].Value = int64(7)
+	if _, err := ParseCommunities(rows, communityTable); err == nil || !strings.Contains(err.Error(), "the access of position 3 is unknown: 7") {
+		t.Errorf("unknown access: %v", err)
+	}
+	rows[1].OID = communityTable + ".1.2" + nameIndex
+	if _, err := ParseCommunities(rows, communityTable); err == nil || !strings.Contains(err.Error(), "column 2 has an index of 8 parts") {
+		t.Errorf("a name as index: %v", err)
+	}
+}
+
+// nameIndex is test-ro as an index of a table: its length and its bytes.
+const nameIndex = ".7.116.101.115.116.45.114.111"
+
+func withoutName(t *testing.T, what string, err error) {
+	t.Helper()
+	for _, form := range []string{"test-ro", "116.101", "116 101", "746573"} {
+		if err != nil && strings.Contains(err.Error(), form) {
+			t.Errorf("%s: the error shows a name: %v", what, err)
+		}
+	}
+}
+
+// accessClient answers walks from memory.
+type accessClient struct {
+	Client
+	walks map[string][]Row
+	errs  map[string]error
+}
+
+func (c accessClient) Walk(_ context.Context, oid string) ([]Row, error) {
+	return c.walks[oid], c.errs[oid]
+}
+func (c accessClient) UsesCommunity(name model.SNMPCommunityName) bool {
+	return name.Reveal() == "test-ro"
+}
+
+func TestGetSNMPAccessWithRefusedUsers(t *testing.T) {
+	m, err := model.GetModel("gsm7252ps")
+	if err != nil {
+		t.Fatal(err)
+	}
+	read := func(table, users error) (model.SNMPAccess, error) {
+		r, err := NewReader(accessClient{
+			walks: map[string][]Row{communityTable: communityRows()},
+			errs:  map[string]error{communityTable: table, UsmUserAuthProtocol: users},
+		}, m)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r.GetSNMPAccess(t.Context())
+	}
+	got, err := read(nil, refusedError{errSNMP("no access")})
+	if err != nil || len(got.Communities) != 1 || got.Users != nil || !got.UsersRefused || len(got.Warnings) != 1 || !strings.Contains(got.Warnings[0], "refused to show the SNMPv3 users") {
+		t.Errorf("users refused: %+v, %v", got, err)
+	}
+	if got, err = read(nil, nil); err != nil || got.UsersRefused || len(got.Warnings) != 0 {
+		t.Errorf("no users: %+v, %v", got, err)
+	}
+	if _, err = read(nil, errSNMP("no answer")); !errors.Is(err, model.ErrSNMP) {
+		t.Errorf("another failure of the users: %v", err)
+	}
+	if _, err = read(refusedError{errSNMP("no access")}, nil); !errors.Is(err, model.ErrSNMP) {
+		t.Errorf("communities refused: %v", err)
+	}
+	// The client puts the OID of a bad row in its error.
+	_, err = read(errOID(communityTable+".1.2"+nameIndex, "OID not increasing"), nil)
+	if !errors.Is(err, model.ErrSNMP) {
+		t.Errorf("a bad row: %v", err)
+	}
+	withoutName(t, "a bad row", err)
+	if _, err = read(errSNMP("WALK %s on 192.0.2.1: no answer", communityTable), nil); err == nil || !strings.Contains(err.Error(), "no answer") {
+		t.Errorf("the client's own error: %v", err)
 	}
 }
 
