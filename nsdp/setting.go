@@ -13,7 +13,7 @@ var settings = map[string]string{
 	"gs110emx": "System > Management > Discovery and Management; from firmware 1.0.1.4 on it has NSDP Discovery and " +
 		"NSDP Management, and the second is off by default",
 	"gs105pe": `System > Management > Switch Management Mode; "Web browser only", the default from firmware 1.6.0.6 on, ` +
-		"stops the switch from being managed over NSDP",
+		"by NETGEAR's help text ends management with the Plus Utility",
 	"gs305ep": "SETTINGS > SWITCH DISCOVERY; whether NSDP is still there from firmware 1.0.1.4 on is not known",
 }
 

@@ -10,6 +10,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -141,7 +142,7 @@ func TestReplyMustComeFromTheSwitchsAddress(t *testing.T) {
 
 func TestWrongRepliesDoNotExtendTheTimeout(t *testing.T) {
 	f := startFakeSwitch(t, func(r Packet) [][]byte { return [][]byte{answerTo(t, r, "WRONG", func(p *Packet) { p.Sequence++ })} })
-	c := f.client(t, WithTimeout(300*time.Millisecond))
+	c := f.client(t, WithTimeout(300*time.Millisecond), WithSettingPlace("System > X"))
 	stop := make(chan struct{})
 	var flood sync.WaitGroup
 	flood.Add(1)
@@ -167,8 +168,8 @@ func TestWrongRepliesDoNotExtendTheTimeout(t *testing.T) {
 		t.Errorf("Read took %v, want its timeout of 300ms", took)
 	}
 	wantSubstr(t, err, "do not answer it")
-	if strings.Contains(err.Error(), "own network") {
-		t.Errorf("err = %v, want no hint about the network when something came back", err)
+	if strings.Contains(err.Error(), "own network") || strings.Contains(err.Error(), "turned off") {
+		t.Errorf("err = %v, want no hint when something came back", err)
 	}
 }
 
@@ -182,6 +183,25 @@ func TestNoAnswerSuggestsTheSwitchsOwnNetwork(t *testing.T) {
 	c = startFakeSwitch(t, silent).client(t, WithTimeout(50*time.Millisecond), WithSettingPlace("System > X"))
 	_, err = c.Read(context.Background(), []Tag{TagModel})
 	wantSubstr(t, err, "It may also be turned off on the switch: look in its web UI under System > X")
+}
+
+// A switch that has answered can be reached and has NSDP on, whatever is lost later.
+func TestNoHintOnceTheSwitchHasAnswered(t *testing.T) {
+	var asked atomic.Int32
+	c := startFakeSwitch(t, func(r Packet) [][]byte {
+		if asked.Add(1) > 1 {
+			return nil
+		}
+		return [][]byte{answerTo(t, r, "X", nil)}
+	}).client(t, WithTimeout(200*time.Millisecond), WithSettingPlace("System > X"))
+	if _, err := c.Read(context.Background(), []Tag{TagModel}); err != nil {
+		t.Fatal(err)
+	}
+	_, err := c.Read(context.Background(), []Tag{TagModel})
+	wantSubstr(t, err, "nothing came back at all")
+	if strings.Contains(err.Error(), "own network") || strings.Contains(err.Error(), "turned off") {
+		t.Errorf("err = %v, want no hint after an answer", err)
+	}
 }
 
 // Every model with NSDP has a place for its setting, and no other one.

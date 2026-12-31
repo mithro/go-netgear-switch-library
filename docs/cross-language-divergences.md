@@ -1403,5 +1403,5 @@ the same, Python would need:
 
 Neither library can read or change it; Python's
 [issue #25](https://github.com/mithro/python-netgear-switch-library/issues/25) asks for it. Go has the service name
-`nsdp`, whose error says where the web UI has the setting. So does Go's error when nothing at all comes back
-over NSDP; Python's says only that the request timed out. See NSDP-1 in `docs/hardware-findings.md`.
+`nsdp`, whose error says where the web UI has the setting. So does Go's error when a switch that has not
+answered before stays silent over NSDP; Python's says only that the request timed out. See NSDP-1 in `docs/hardware-findings.md`.

@@ -189,4 +189,3 @@ gs105pe
   /portPVID.cgi
   /function.js
 ? /plus_utility.cgi
-? /switch_discovery.cgi

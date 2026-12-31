@@ -1868,20 +1868,24 @@ This library speaks NSDP only with the first three models, and has no captures o
   of a GS105Ev2, and has a program that sends it, but reports no run of it. That a GS105PE has the page at
   this address is ASSUMED, and what it answers to the form is not known.
 - **What the setting does to NSDP is not known.** The help text in the GS305E's firmware says of "Web browser only"
-  that the switch can no longer be managed over NSDP but is still found. The GS105Ev2 project got no answer at
+  that the switch can no longer be managed with the Plus Utility, but that this program still finds it. That
+  this means NSDP is our reading: the text does not name it. The GS105Ev2 project got no answer at
   all from a switch with firmware 1.6.0.6, and supposes that this setting is why; it did not read the setting.
   So "off" may mean that only writes fail, or that nothing answers.
 - **Newer firmware may have no NSDP.** A GS105Ev2 has none from 1.6.0.15 on
-  ([release note](https://kb.netgear.com/000070626/GS105Ev2-Firmware-Version-1-6-0-24)); its page is
-  then `switch_discovery.cgi`, for UPnP. NETGEAR's notes for the GS105PE do not say so. For the GS305EP they say that
+  ([release note](https://kb.netgear.com/000070626/GS105Ev2-Firmware-Version-1-6-0-24)). According to the
+  GS105Ev2 project its page is then `switch_discovery.cgi`, for UPnP; NETGEAR does not say that. A GS105PE seems
+  to keep NSDP: its firmware 1.6.0.17 still answered in a simulator, as the Python project found, and NETGEAR's notes
+  for it say nothing of an end. For the GS305EP they say that
   the old Switch Discovery Tool, which used NSDP, no longer works from 1.0.1.4 on, and that UPnP is new
   ([release note](https://kb.netgear.com/000066309/GS305EP-Firmware-Version-1-0-1-4)).
-- **Two GS110EMX that do not answer** over NSDP, beside one that does with the same firmware, are in
-  [issue #21](https://github.com/mithro/python-netgear-switch-library/issues/21) of the Python library. Whether this
-  setting is the reason was not checked.
+- **Two GS110EMX did not answer** over NSDP on 2026-10-14, beside one that did with the same firmware
+  ([issue #21](https://github.com/mithro/python-netgear-switch-library/issues/21) of the Python library). On 2026-12-30 all
+  three answered reads (`nsdp/testdata/gs110emx_reply_headers.json`). Why they did not before, and whether this setting had
+  to do with it, is not known.
 - **To record,** reading only: on a GS105PE `gngsw --backend http record DIR`. On a GS110EMX and a GS305EP, log
-  in with a browser, open the page and save its source and address; best on a GS110EMX that answers over NSDP and on one that
-  does not.
+  in with a browser, open the page and save its source and address; on a GS110EMX note
+  also whether it answers over NSDP at that time.
 - **To settle,** on a spare switch, with the web UI open: turn the setting off by hand, save the source of the page
   again and what the browser sent, and see what NSDP then does: `gngsw --backend nsdp ports`, and `gngsw --backend nsdp
   hostname set` with the name that it has. Then turn it on again.
