@@ -265,19 +265,22 @@ func TestDoWriteAssumeYesSkipsPrompt(t *testing.T) {
 	}
 }
 
-func TestDoWriteWarningPrependedToPrompt(t *testing.T) {
-	streams, _, errBuf := newStreams("y\n")
-	if _, err := DoWrite(streams, WriteRequest{
-		Host:        "10.0.0.5",
-		Description: "reboot switch",
-		Warning:     "WARNING: this will drop all links.",
-		Action:      func() error { return nil },
-	}); err != nil {
-		t.Fatalf("DoWrite() error = %v, want nil", err)
-	}
-	want := "WARNING: this will drop all links.\nAbout to reboot switch on 10.0.0.5. [y/N]: "
-	if errBuf.String() != want {
-		t.Errorf("DoWrite() wrote %q to Err, want %q", errBuf.String(), want)
+func TestDoWriteWarnsWhetherItAsksOrNot(t *testing.T) {
+	const warning, question = "WARNING: this will drop all links.\n", "About to reboot switch on 10.0.0.5. [y/N]: "
+	for _, req := range []WriteRequest{{}, {AssumeYes: true}, {DryRun: true}} {
+		want := warning
+		if !req.AssumeYes && !req.DryRun {
+			want += question
+		}
+		streams, _, errBuf := newStreams("y\n")
+		req.Host, req.Description, req.Warning = "10.0.0.5", "reboot switch", "WARNING: this will drop all links."
+		req.Action = func() error { return nil }
+		if _, err := DoWrite(streams, req); err != nil {
+			t.Fatalf("DoWrite() error = %v, want nil", err)
+		}
+		if errBuf.String() != want {
+			t.Errorf("DoWrite(yes %v, dry %v) wrote %q to Err, want %q", req.AssumeYes, req.DryRun, errBuf.String(), want)
+		}
 	}
 }
 

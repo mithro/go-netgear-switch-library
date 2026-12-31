@@ -20,6 +20,7 @@ import (
 
 	"github.com/mithro/go-netgear-switch-library/capabilities"
 	"github.com/mithro/go-netgear-switch-library/fastpath"
+	"github.com/mithro/go-netgear-switch-library/internal/hostport"
 	"github.com/mithro/go-netgear-switch-library/internal/pin"
 	"github.com/mithro/go-netgear-switch-library/model"
 	"github.com/mithro/go-netgear-switch-library/nsdp"
@@ -194,12 +195,12 @@ type Switch struct {
 	cliUsername string
 
 	// sshPort / telnetPort override the CLI transport's TCP port when set
-	// (nil = SSH's default 22 / the model's CliModelSpec.TelnetPort). Set via
+	// (0 = SSH's default 22 / the model's CliModelSpec.TelnetPort). Set via
 	// WithSSHPort/WithTelnetPort -- needed to dial a fake's ephemeral loopback
 	// listener (the virtual SSH/telnet faces, Task 12) in tests and the
 	// cross-language suite.
-	sshPort    *int
-	telnetPort *int
+	sshPort    int
+	telnetPort int
 	// console is where the serial console is, from WithConsole; nil if that is not known.
 	console        *consolePort
 	useOpenConsole bool
@@ -365,11 +366,6 @@ func WithCLIUsername(username string) SwitchOption {
 // for telnet too.
 func WithSSHPassword(s string) SwitchOption { return WithCLIPassword(s) }
 
-// WithSSHPort sets the TCP port for SSH. The default is 22.
-func WithSSHPort(port int) SwitchOption {
-	return func(sw *Switch) { p := port; sw.sshPort = &p }
-}
-
 // WithHTTPSPort sets the TCP port on which [Switch.GetHTTPSCertificate] looks for
 // the switch's HTTPS server. The default is 443, and on the M4300-16X the port of
 // its web UI. The web UI backend connects there only if [WithHTTPS] asks for HTTPS.
@@ -414,12 +410,6 @@ func WithSSHHostKey(fingerprints ...string) SwitchOption {
 // [WithHTTPClient].
 func WithHTTPSCertificate(fingerprints ...string) SwitchOption {
 	return func(sw *Switch) { sw.httpsCertificates = &fingerprints }
-}
-
-// WithTelnetPort sets the TCP port for telnet. The default depends on the
-// model: 60000 on the S3300, 23 elsewhere.
-func WithTelnetPort(port int) SwitchOption {
-	return func(sw *Switch) { p := port; sw.telnetPort = &p }
 }
 
 type consolePort struct {
@@ -496,12 +486,14 @@ func sortedUniquePorts(ports []int) []int {
 // read.
 //
 // host is an address or name. For SNMP and the web UI it may carry a port, as
-// "192.0.2.10:8161", also with [WithHTTPS]; for SSH and telnet use [WithSSHPort] and
-// [WithTelnetPort].
-// Without one the web UI is reached on the model's own port, which is 49152 on
-// the M4300-16X.
+// "192.0.2.10:8161" or "[2001:db8::1]:8161", also with [WithHTTPS]. The same one is used
+// for whichever of the two a call goes over, so if they differ, use one Switch for each.
+// NSDP and the console ignore it. SSH and telnet are refused with one that is not their own,
+// unless [WithSSHPort] or [WithTelnetPort] says which they have.
+// Without a port the web UI is reached on the model's own, which is 49152 on the
+// M4300-16X.
 //
-// A nil m, or a host that contains "@", returns an error wrapping [ErrConfig].
+// A nil m, a port that is no number from 1 to 65535, or a host that contains "@", returns an error wrapping [ErrConfig].
 // An "@" usually means that a user name or password was put in front of the
 // host. The error does not show it. A pin that cannot be used is an error too, see
 // [WithSSHHostKey] and [WithHTTPSCertificate].
@@ -510,6 +502,9 @@ func New(m *model.SwitchModel, host string, opts ...SwitchOption) (*Switch, erro
 		return nil, fmt.Errorf("netgearswitch.New: model must not be nil: %w", model.ErrConfig)
 	}
 	if err := model.CheckHost(host); err != nil {
+		return nil, err
+	}
+	if _, _, err := hostport.Split(host); err != nil {
 		return nil, err
 	}
 
@@ -529,6 +524,9 @@ func New(m *model.SwitchModel, host string, opts ...SwitchOption) (*Switch, erro
 	}
 	for _, opt := range opts {
 		opt(sw)
+	}
+	if err := checkCLIPorts(sw.sshPort, sw.telnetPort); err != nil {
+		return nil, err
 	}
 	if sw.cliPassword == nil {
 		sw.cliPassword = sw.httpPassword
@@ -565,13 +563,14 @@ func New(m *model.SwitchModel, host string, opts ...SwitchOption) (*Switch, erro
 //   - web UI over HTTPS or not: [WithHTTPS]
 //   - pinned SSH host keys: [WithSSHHostKey]
 //   - pinned HTTPS certificates: [WithHTTPSCertificate]
+//   - ports of SSH and telnet: [WithSSHPort] and [WithTelnetPort]
 //   - console: [WithConsole]
 //
 // opts are applied afterwards and can replace any of these. SSH and telnet use
 // the web UI password too, unless opts has [WithCLIPassword]. The errors are
 // those of [New].
 func FromConfig(cfg SwitchConfig, opts ...SwitchOption) (*Switch, error) {
-	configOpts := make([]SwitchOption, 0, 9+len(opts))
+	configOpts := make([]SwitchOption, 0, 11+len(opts))
 
 	if cfg.SNMPCommunity != nil {
 		configOpts = append(configOpts, WithSNMPCommunity(*cfg.SNMPCommunity))
@@ -593,7 +592,7 @@ func FromConfig(cfg SwitchConfig, opts ...SwitchOption) (*Switch, error) {
 	configOpts = append(configOpts, WithHTTPPasswordResolver(func() (*string, error) {
 		return cfg.HTTPPassword(os.LookupEnv, nil)
 	}))
-	configOpts = append(configOpts, WithProtectedPorts(cfg.ProtectedPorts...))
+	configOpts = append(configOpts, WithProtectedPorts(cfg.ProtectedPorts...), WithSSHPort(cfg.SSHPort), WithTelnetPort(cfg.TelnetPort))
 	if cfg.HTTPS != nil {
 		configOpts = append(configOpts, WithHTTPS(*cfg.HTTPS))
 	}
@@ -877,7 +876,7 @@ func (s *Switch) GetPoEBudget(ctx context.Context, opts ...ReadOption) ([]model.
 	if requested == nil {
 		requested = s.backend
 	}
-	chosen, err := resolveBackend(s.model, requested, backendPreference)
+	chosen, err := s.resolve(requested)
 	if err != nil {
 		return nil, err
 	}
@@ -1099,7 +1098,7 @@ func (s *Switch) requireSNMP(requested *model.Backend, reason string) error {
 	if requested == nil {
 		requested = s.backend
 	}
-	chosen, err := resolveBackend(s.model, requested, backendPreference)
+	chosen, err := s.resolve(requested)
 	if err != nil {
 		return err
 	}

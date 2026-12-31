@@ -320,7 +320,7 @@ func (s *Switch) refuseUnverifiedWrite(backend *model.Backend, unverified func(*
 	if backend == nil {
 		backend = s.backend
 	}
-	chosen, err := resolveBackend(s.model, backend, backendPreference)
+	chosen, err := s.resolve(backend)
 	if err != nil || chosen != model.BackendHTTP {
 		return err
 	}
@@ -662,7 +662,7 @@ func (s *Switch) SaveConfig(ctx context.Context, o Write, opts ...SaveConfigOpti
 		return err
 	})
 	requested := cmp.Or(o.Backend, s.backend)
-	chosen, resolveErr := resolveBackend(s.model, requested, backendPreference)
+	chosen, resolveErr := s.resolve(requested)
 	if resolveErr != nil {
 		return result, err
 	}

@@ -25,7 +25,8 @@ type SwitchConfig struct {
 	Name string
 	// Model is the registry entry for the model key.
 	Model *model.SwitchModel
-	// Host is the address or host name.
+	// Host is the address or host name, with a port for SNMP and the web UI if they are not
+	// on the usual one. SSH and telnet then need SSHPort or TelnetPort. See [New].
 	Host string
 	// SNMPCommunity is the read community from snmp.community, used as written,
 	// or nil when not set.
@@ -47,6 +48,9 @@ type SwitchConfig struct {
 	// HTTPSCertificateSHA256 are the fingerprints from https.certificate_sha256, or nil
 	// when not set. See [WithHTTPSCertificate].
 	HTTPSCertificateSHA256 []string
+	// SSHPort and TelnetPort are ssh.port and telnet.port, or 0 when not set. See
+	// [WithSSHPort].
+	SSHPort, TelnetPort int
 	// ConsoleDevice is the serial console from console.device, or "" when not set. See
 	// [WithConsole].
 	ConsoleDevice string
@@ -179,6 +183,9 @@ func switchFromTable(name string, table map[string]any) (cfg SwitchConfig, hasLi
 	if err := cfg.readConsole(table); err != nil {
 		return SwitchConfig{}, false, fmt.Errorf("switch %q: %w", name, err)
 	}
+	if err := cfg.readCLIPorts(table); err != nil {
+		return SwitchConfig{}, false, fmt.Errorf("switch %q: %w", name, err)
+	}
 	if err := cfg.readPins(table); err != nil {
 		if errors.Is(err, model.ErrConfig) {
 			return SwitchConfig{}, false, fmt.Errorf("switch %q: %w", name, err)
@@ -220,10 +227,44 @@ func (c *SwitchConfig) readConsole(table map[string]any) error {
 	return fastpath.CheckConsole(c.ConsoleDevice, c.ConsoleBaud)
 }
 
+// readCLIPorts reads ssh.port and telnet.port. An unknown key beside telnet.port is an error,
+// as in the other tables of this library alone: Python does not know them.
+func (c *SwitchConfig) readCLIPorts(table map[string]any) error {
+	for _, of := range []struct {
+		name    string
+		backend model.Backend
+		to      *int
+	}{{"ssh", model.BackendSSH, &c.SSHPort}, {"telnet", model.BackendTelnet, &c.TelnetPort}} {
+		settings, ok := subtable(table, of.name)
+		if !ok {
+			return fmt.Errorf("%s must be a table: %w", of.name, model.ErrConfig)
+		}
+		for key := range settings {
+			if of.name == "telnet" && key != portField {
+				return fmt.Errorf("telnet.%s: only port is known there: %w", key, model.ErrConfig)
+			}
+		}
+		value, present := settings[portField]
+		if !present {
+			continue
+		}
+		port, ok := value.(int64)
+		if !ok || port < 1 || port > math.MaxUint16 {
+			return fmt.Errorf("%s.%s must be a number from 1 to 65535: %w", of.name, portField, model.ErrConfig)
+		}
+		if !c.Model.HasBackend(of.backend) {
+			return fmt.Errorf("%s.%s is given, but model %q has no %s: %w", of.name, portField, c.Model.Key, of.name, model.ErrConfig)
+		}
+		*of.to = int(port)
+	}
+	return nil
+}
+
 const (
 	hostKeyField     = "host_key_sha256"
 	certificateField = "certificate_sha256"
 	useField         = "use"
+	portField        = "port"
 )
 
 // checkPinPlaces refuses everything in an inventory that looks like a pin but would not be
@@ -285,7 +326,7 @@ func checkPinPlace(path toml.Key, value any) error {
 	last := path[len(path)-1]
 	home := strings.ToLower(strings.TrimSpace(last))
 	isHome := home == "ssh" || home == "https"
-	fields := map[string][]string{"ssh": {hostKeyField}, "https": {useField, certificateField}}
+	fields := map[string][]string{"ssh": {hostKeyField, portField}, "https": {useField, certificateField}}
 	if inSwitch && len(path) == 3 && isHome && home == last {
 		table, ok := value.(map[string]any)
 		if !ok {

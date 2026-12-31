@@ -27,7 +27,7 @@ func init() {
 }
 
 // buildNSDPClient returns sw's injected nsdp.Client as-is, or builds a
-// default one via nsdp.NewUDPClient(sw.host, nsdp.WithInterface(...)) --
+// default one via nsdp.NewUDPClient(host, nsdp.WithInterface(...)) --
 // mirroring Python's build_sync_nsdp_client(host, interface). Used by the
 // NSDP BackendBuilder/WriteBackendBuilder below AND Switch.NSDPDevice
 // (switch.go), which deliberately bypasses the reader cache the same way
@@ -54,7 +54,8 @@ func buildNSDPClient(sw *Switch) (nsdp.Client, error) {
 	if sw.nsdpInterface != nil {
 		opts = append(opts, nsdp.WithInterface(*sw.nsdpInterface))
 	}
-	return nsdp.NewUDPClient(sw.host, append(opts, sw.nsdpOptions...)...)
+	host, _ := splitHost(sw.host) // a port there is for SNMP and the web UI, see New
+	return nsdp.NewUDPClient(host, append(opts, sw.nsdpOptions...)...)
 }
 
 // buildNSDPReader is the BackendBuilder registered for model.BackendNSDP: it

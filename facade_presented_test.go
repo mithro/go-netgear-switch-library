@@ -96,16 +96,22 @@ func TestPresentedAddresses(t *testing.T) {
 		https, ssh  string
 	}{
 		{"gsm7252ps", "192.0.2.1", nil, "192.0.2.1:443", "192.0.2.1:22"},
-		{"gsm7252ps", "192.0.2.1:16161", nil, "192.0.2.1:443", "192.0.2.1:22"},
+		{"gsm7252ps", "192.0.2.1:16161", nil, "192.0.2.1:443", ""}, // SSH there needs a port of its own
 		{"m4300-24x", "[2001:db8::1]", nil, "[2001:db8::1]:443", "[2001:db8::1]:22"},
-		{"m4300-24x", "[2001:db8::1]:161", nil, "[2001:db8::1]:443", "[2001:db8::1]:22"},
+		{"m4300-24x", "[2001:db8::1]:161", nil, "[2001:db8::1]:443", ""},
 		{"m4300-16x", "switch.example", nil, "switch.example:49152", "switch.example:22"},
-		{"m4300-16x", "192.0.2.1:4443", nil, "192.0.2.1:4443", "192.0.2.1:22"},
+		{"m4300-16x", "192.0.2.1:4443", nil, "192.0.2.1:4443", ""},
 		{"m4300-16x", "192.0.2.1:4443", []netgearswitch.SwitchOption{netgearswitch.WithHTTPSPort(9443), netgearswitch.WithSSHPort(2222)}, "192.0.2.1:9443", "192.0.2.1:2222"},
 	} {
 		sw := newSwitchAt(t, tt.model, tt.host, tt.opts...)
 		_, https := sw.GetHTTPSCertificate(ctx)
 		_, ssh := sw.GetSSHHostKey(ctx)
+		if tt.ssh == "" {
+			if !errors.Is(ssh, netgearswitch.ErrConfig) {
+				t.Errorf("%s at %s: %v, want no guess at the port", tt.model, tt.host, ssh)
+			}
+			ssh, tt.ssh = https, tt.https
+		}
 		for want, err := range map[string]error{" " + tt.https: https, " " + tt.ssh: ssh} {
 			if !errors.Is(err, netgearswitch.ErrCouldNotRead) || !errors.Is(err, context.Canceled) || !regexp.MustCompile(regexp.QuoteMeta(want)+`\b`).MatchString(err.Error()) {
 				t.Errorf("%s at %s: %v, want %q in it", tt.model, tt.host, err, want)
