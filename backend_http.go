@@ -448,6 +448,9 @@ func (l *lazyHTTPSession) PostXML(ctx context.Context, path, body string) (strin
 // off, upload, take the error below that wraps [ErrCouldNotRead], turn HTTPS on and
 // compare [Switch.GetHTTPSCertificate].
 //
+// It logs in to the web UI whatever the backend of the Switch is. On the S3300 that makes
+// the switch save its running configuration, see [Switch.LoginWarning].
+//
 // Success means that the switch presents the new certificate, as
 // [Switch.GetHTTPSCertificate] shows it. An error wrapping [ErrCertificateNotInUse]
 // means that the switch accepted the upload but still presents another one after

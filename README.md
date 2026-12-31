@@ -74,6 +74,12 @@ and in another terminal:
 
 <!-- end models -->
 
+**On the S3300, even a read over the web UI saves the configuration.** Every login to
+its web UI makes the switch save what is running, so unsaved changes become permanent and
+a restart no longer undoes them. SNMP, the default there, does not do that when reading,
+nor does a telnet login. `gngsw` warns before such a login. Other models have not been
+checked; see WEB-2 in [docs/hardware-findings.md](docs/hardware-findings.md).
+
 The M4300-24X is registered with 28 ports, but the real switch reports 24, and
 that is how many a read returns.
 

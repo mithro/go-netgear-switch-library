@@ -221,6 +221,12 @@ type HTTPModelSpec struct {
 	// [HTTPClient.Logout] does nothing.
 	LogoutPath string
 
+	// LoginSavesConfig is true if every login makes the switch save its running
+	// configuration, so that even a read makes all unsaved changes permanent, whoever
+	// made them. False means only that nobody has seen it. Seen on the gsm7228ps, see
+	// WEB-2 in docs/hardware-findings.md.
+	LoginSavesConfig bool
+
 	// ReadsVerified says that this model's reads may be used. [NewReader]
 	// refuses a model where it is false. It is true for all eight models.
 	ReadsVerified bool
@@ -477,6 +483,10 @@ var gsm7228psSpec = HTTPModelSpec{
 	// SyslogPath: LIVE-FETCHED 2026-08-03 on 10.1.5.11 -- see
 	// fastpathSyslog's doc comment.
 	SyslogPath: fastpathSyslog,
+
+	// Measured by the Python project on 10.1.5.11, firmware 6.6.4.26, on 2026-12-30:
+	// four web logins, only to read, and four saves in the same second.
+	LoginSavesConfig: true,
 
 	ReadsVerified: true,
 	HTMLDialect:   HTMLDialectS3300,

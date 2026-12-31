@@ -25,10 +25,10 @@ var operations = map[string]string{
 	"gngsw syslog set": "set_syslog_enabled", "gngsw syslog add": "add_syslog_collector", "gngsw syslog remove": "remove_syslog_collector",
 }
 
-// remarkOnPins says on standard error what a pin does not protect in this command, and
-// which of the pins given as flags it does not check. Pins from the inventory are for all
+// remarkOnLogin says on standard error what the login of this command does to the switch,
+// what a pin does not protect in it, and which of the pins given as flags it does not check. Pins from the inventory are for all
 // commands, so the second is not said of them.
-func (cc *cmdContext) remarkOnPins(sw *netgearswitch.Switch) {
+func (cc *cmdContext) remarkOnLogin(sw *netgearswitch.Switch) {
 	backend := cc.uses
 	if backend == "" {
 		var err error
@@ -42,6 +42,9 @@ func (cc *cmdContext) remarkOnPins(sw *netgearswitch.Switch) {
 		}
 	}
 	if !cc.flags.noCredentials {
+		if warning := sw.LoginWarning(backend); warning != "" {
+			say(cc.app.Stderr, "warning: ", warning)
+		}
 		if warning := sw.PinWarning(backend); warning != "" {
 			say(cc.app.Stderr, "warning: ", warning)
 			return
