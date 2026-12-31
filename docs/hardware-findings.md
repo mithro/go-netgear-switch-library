@@ -21,13 +21,15 @@ Only what the sections below do not ask for already, and where to find the rest.
 - S3300, with `--backend http`: the page of the HTTPS service, whose address is a guess.
 - M4300-24X and M4300-16X, with `--backend http`: the page that creates VLANs, and of the -16X
   the page with the PoE budget. Both addresses are guesses.
+- M4300-16X, with `--backend http`: `/v1/portPvidConfiguration.html` with the scripts it needs
+  (PVID-1), and the system information page, for the host name.
+- GSM7252PS, S3300 and both M4300s, with `--backend http`: the pages of the four services
+  and the scripts that make their forms (SERVICES-1).
 - GS110EMX, with `--backend http`: `/function.js` (PORT-2), and its port page with a link of
   2.5 or 5 Gbit/s (PORT-1).
 
 **It does not make these yet:**
 
-- M4300-16X: `/v1/portPvidConfiguration.html`, `NetGearAppJS.js` and `NetGearGlobalJS.js`
-  (PVID-1), and its system information page, for the host name.
 - M4300s: the page Switching > Ports > Port Description, and Security > Access > SSH > Host Keys
   Management (KEYS-1).
 - S3300: the page Security > Access > HTTPS > Certificate Management.
@@ -397,6 +399,49 @@ manufactures fields no reader consumes.
   10. S3300: whether it has each command, and its three pages.
   11. SNMP: `show snmp-server` on an M4300, and whether SNMP stops once every community
       is deleted.
+
+**Over the web,** `SetService` does not exist: what the pages send is not known. The library
+reads the state there (`GetServices`), from pages captured on 2026-08-03:
+
+| Page | GSM7252PS | M4300-24X | M4300-16X | S3300 |
+|---|---|---|---|---|
+| `httpConfiguration.html` | captured; APPLY is `v_2_1_2` | captured, another kind of form: `httpAdmin` posted to `httpConfiguration_rw.html` | never captured | captured, has no switch for HTTP |
+| `httpsConfiguration.html` | captured; `v_2_1_2` | captured, `sslAdmin`, the same kind | never captured | seen, not kept |
+| `sshConfiguration.html` | captured; `v_2_6_2` | captured; `v_2_6_2` | never captured | not there (404) |
+| `telnet.html` | captured; `v_4_5_2` | captured; `v_4_5_2` | never captured | seen, not kept |
+
+- **Missing:** what APPLY sends, and what the switch answers. No form of this kind, without a
+  table, was ever recorded from any of these switches, `SetMgmtIP` included. Each page also
+  has the time limits, the number of sessions and the login lists, which a wrong request
+  would change too. On the M4300-24X's HTTP page both `httpAdmin` buttons are greyed out, so
+  a browser would not send them: perhaps HTTP cannot be turned off from HTTP.
+- **Step 1, reading only.** `gngsw --backend http record DIR` on each model fetches the four
+  pages and the scripts in one login. On the S3300 a web login saves the configuration, so
+  look for unsaved changes first and do it once. The scripts alone need no login: the Python
+  project got them with plain GETs on 2026-12-30. They are NETGEAR's, so keep them out of the
+  repository and note path, size, date and SHA-256, as `fastpath_vlan_scripts.json` does there.
+- **Step 2, without a switch.** Open a saved page with its scripts in a browser that cannot
+  reach the switch, as `tests/browser_vlan_forms.py` in the Python project does for VLANs:
+  choose Disable, press APPLY, and save every field that would be sent and the address. Then
+  the same with Enable, and with APPLY and nothing changed. This gives the request.
+- **Step 3, changes, on a spare switch** with a serial console logged in, and only with the
+  owner's yes. Save `show running-config`, note the firmware, and do not save the
+  configuration in between, so that a restart brings it all back (on the S3300 it does not,
+  since the web login saves). Have the browser's network log on ("Preserve log") and save it
+  as a HAR file: the form, the whole reply, its headers and the time it took. Take passwords
+  and cookies out. **Never turn off the service that the browser itself uses.** In this order,
+  each time off, read all four pages, on, read them again, and stop at the first surprise:
+  1. Telnet, from the web over HTTPS (or HTTP). In `telnet.html` that is "Telnet Server Admin
+     Mode" under the inbound sessions, not "Allow new telnet sessions" and not the outbound part.
+  2. SSH, with the serial console still logged in. Before, note "Keys Present".
+  3. HTTP, with the browser on HTTPS. Try first that a new login over HTTPS works.
+  4. HTTPS, with the browser on HTTP, and only after HTTP is on again and a login over it works.
+  5. Once more telnet to what it is already, and telnet off twice: what does the switch say?
+  6. A refused value: SSH on without host keys, on the spare switch only.
+- **To compare after each change:** every other field of the four pages, and `show ip http`,
+  `show telnetcon` and `show ip ssh` on the console. Then `show running-config` once more.
+- **To know as well:** whether APPLY saves the configuration by itself, and whether open
+  sessions go on.
 
 ## PRESENTED-1 (open): the HTTPS certificate and the SSH host key
 
