@@ -52,8 +52,8 @@ func TestSupportRowsOfOneBackend(t *testing.T) {
 	if _, err := fmtx.SupportRows("gs305ep", &console); !errors.Is(err, model.ErrUnsupportedCapability) || !strings.Contains(err.Error(), "does not have") {
 		t.Errorf("a backend that the model lacks: %v", err)
 	}
-	if _, err := fmtx.SupportRows("gsm7252ps", &console); err == nil || !strings.Contains(err.Error(), "ssh and telnet") {
-		t.Errorf("the console of a model with a command line: %v", err)
+	if rows, err := fmtx.SupportRows("gsm7252ps", &console); err != nil || len(rows) != len(capabilities.Operations) || rows[0].Backend != "console" {
+		t.Errorf("the console of a model with a command line: %d rows, %v", len(rows), err)
 	}
 	if _, err := fmtx.SupportRows("none", nil); !errors.Is(err, model.ErrUnknownModel) {
 		t.Errorf("an unknown model: %v", err)

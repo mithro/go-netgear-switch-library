@@ -169,6 +169,7 @@ func TestSetPoEConfigEveryValue(t *testing.T) {
 		"gs728tpp":  {poeConfigOf("high", "", "", 0, ""), poeConfigOf("medium", "", "", 0, ""), poeConfigOf("low", "", "", 0, "")},
 	} {
 		t.Run(key, func(t *testing.T) {
+			t.Parallel()
 			vsw, err := virtual.NewVirtualSwitch(key)
 			if err != nil {
 				t.Fatal(err)

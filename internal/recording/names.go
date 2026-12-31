@@ -167,7 +167,11 @@ func answersOf(events []Event) map[string]string {
 			answer += string(event.Data)
 			continue
 		}
-		if line, ok := strings.CutSuffix(string(event.Data), newline); ok {
+		line, ok := strings.CutSuffix(string(event.Data), "\r\n")
+		if !ok { // on a console
+			line, ok = strings.CutSuffix(string(event.Data), "\r")
+		}
+		if ok {
 			answers[command] = answer
 			command, answer = line, ""
 		}

@@ -489,12 +489,12 @@ func TestDeadSwitchAfterTheCheck(t *testing.T) {
 	}
 }
 
-// "gngsw record" has no serial console, and must be told which of the others to use.
+// "gngsw record" must be told which interface to use.
 func TestHowToReportNamesTheInterface(t *testing.T) {
 	const byHand = "typed by hand"
 	for over, want := range map[model.Backend]string{
 		model.BackendSSH: `"gngsw --backend ssh record DIRECTORY"`, model.BackendTelnet: `"gngsw --backend telnet record DIRECTORY"`,
-		model.BackendConsole: byHand, "": byHand,
+		model.BackendConsole: `"gngsw --backend console --console DEVICE record DIRECTORY"`, "": byHand,
 	} {
 		if got := howToReport(over); !strings.Contains(got, want) || strings.Contains(got, "unencrypted") != (over == model.BackendTelnet) {
 			t.Errorf("over %q: %s", over, got)

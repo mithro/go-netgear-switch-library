@@ -20,6 +20,9 @@
 //	--community TEXT             SNMP read community
 //	--community-file FILE        file with the SNMP read community
 //	--config FILE                inventory file
+//	--console DEVICE             serial console, or tcp://HOST:PORT; see below
+//	--console-baud N             its speed, if that is not 115200
+//	--console-use-open-session   use it also if somebody is logged in there
 //	--host ADDRESS               switch address, with --model
 //	--http-password TEXT         admin password: web UI, SSH, telnet and NSDP writes
 //	--http-password-file FILE    file with the admin password
@@ -95,7 +98,8 @@
 //
 // record is slow and careful: some web pages, "show" commands and SNMP tables, one
 // after the other, on every interface that the model has, except that telnet needs
-// --backend telnet, because it sends the password unencrypted. It prints what it will
+// --backend telnet, because it sends the password unencrypted, and the serial console
+// --backend console. It prints what it will
 // do and asks first; without a terminal it needs --yes. With --dry-run it prints
 // everything that it would send, sends nothing and needs no password. It logs in at most
 // once on each interface, and stops when a switch does not answer or asks something
@@ -120,13 +124,15 @@
 //	port PORT up|down                     enable or disable a port
 //	pvid PORT VLAN                        set a port's default VLAN
 //	save-config                           save the running configuration; the
-//	                                      M4300s need SSH or telnet for it
+//	                                      M4300s need SSH, telnet or
+//	                                      console for it
 //	set-poe-config PORT                   change a port's PoE settings;
 //	                                      --priority, --power-mode, --limit-type,
 //	                                      --limit-mw, --detection
 //	set-service SERVICE on|off            http, https, ssh or telnet access;
 //	                                      GSM7252PS and M4300 only, over
-//	                                      the ssh or telnet backend
+//	                                      the ssh, telnet or console
+//	                                      backend
 //	snmp-community add                    add an SNMP community; --name-file FILE,
 //	                                      --access read-only|read-write,
 //	                                      --allow-from any|ADDRESS|NETWORK
@@ -179,7 +185,7 @@
 //
 // Protected ports come from the inventory, so with --host there are none.
 //
-// Over ssh and telnet on the M4300s and S3300, "pvid" and "vlan set" put the port
+// Over ssh, telnet and console on the M4300s and S3300, "pvid" and "vlan set" put the port
 // in switchport mode general, which can take it out of its other VLANs. A trunk
 // port, such as an uplink, is therefore refused without --force, protected or not.
 // On the S3300 that is every port that is tagged in a VLAN. A trunk that carries only
@@ -250,7 +256,42 @@
 //
 //	gngsw --host 192.0.2.10 --model gsm7252ps --http-password-file - --backend http ports <pw.txt
 //
-// No model accepts --backend console.
+// # The serial console
+//
+// --backend console uses the command line on the switch's serial port, for every command
+// that works over SSH or telnet on the GSM7252PS, the M4300s and the S3300. The S3300's
+// port seems to be for NETGEAR's support only and to need a special adapter. The console
+// has to be asked for, and needs no --host:
+//
+//	gngsw --model m4300-24x --backend console --console /dev/ttyUSB0 --http-password-file pw.txt ports
+//
+// The console is that of --console, or the environment variable NGSW_CONSOLE, or
+// console.device of the inventory. It is an error if the last two name different ones, as
+// the wrong console is another switch, and nothing else notices that. The speed is
+// that of --console-baud, NGSW_CONSOLE_BAUD or console.baud, or 115200. The user name is
+// admin and the password that of the web UI.
+//
+// A port at another machine works if that has a console server which passes on every byte,
+// such as ser2net with "tcp", not "telnet": --console tcp://HOST:PORT. The password goes
+// there unencrypted. An SSH tunnel to such a port encrypts it: "ssh -L
+// 2001:localhost:2001 HOST" and --console tcp://localhost:2001.
+//
+// A console is shared, so gngsw is careful with it. It takes the port for itself, and
+// refuses one that another program has locked. It listens first, and types nothing while
+// something is printed, as during a start. But do not use it while the switch starts: a start
+// that prints nothing for a while cannot be told from a console that waits, and the keys can
+// then stop the automatic boot or choose from a boot menu. It deletes a line that somebody left half
+// typed. If somebody is logged in, it refuses, unless --console-use-open-session is given,
+// and always in a configuration mode. It types the password only at the password prompt
+// after its user name, and once. At the end it logs out, and warns if that did not work.
+// Ctrl-C does that too; a killed gngsw leaves the console logged in.
+//
+// NETGEAR's help for that logout says "Any unsaved changes are lost". Nobody has tried whether
+// it takes back what is running, so gngsw warns after each change over the console: read the
+// setting back with another command, then use save-config if it is to stay.
+//
+// No console of a switch was ever recorded: that it behaves as telnet does is assumed.
+// See "record".
 //
 // # Exit codes
 //

@@ -12,6 +12,7 @@ package capabilities
 
 import (
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -55,22 +56,22 @@ func TestForNoBackendReportedBeforeOperation(t *testing.T) {
 	}
 }
 
-func TestForConsoleIsNamedAsTransportNotMissingCLI(t *testing.T) {
-	m := mustModelSnmp(t, "gsm7252ps")
-	op, err := OperationByName("get_ports")
-	if err != nil {
-		t.Fatalf("OperationByName(get_ports): %v", err)
-	}
-	got := For(m, model.BackendConsole, op)
-	if got.Support != SupportNoBackend {
-		t.Errorf("For(gsm7252ps, CONSOLE, get_ports).Support = %v, want SupportNoBackend", got.Support)
-	}
-	if !strings.Contains(got.Reason, "serial transport") {
-		t.Errorf("For(gsm7252ps, CONSOLE, get_ports).Reason = %q, want it to mention 'serial transport'", got.Reason)
-	}
-	sshCap := For(m, model.BackendSSH, op)
-	if !sshCap.Supported() {
-		t.Errorf("For(gsm7252ps, SSH, get_ports) = %v, want Supported", sshCap.Support)
+// The console has what the other ways to the command line have, with a caveat, and no
+// table lists it.
+func TestForConsoleIsTheCommandLine(t *testing.T) {
+	for _, m := range model.Models() {
+		for _, op := range Operations {
+			got, telnet := For(m, model.BackendConsole, op), For(m, model.BackendTelnet, op)
+			if got.Support != telnet.Support {
+				t.Errorf("%s %s: %v over the console, %v over telnet", m.Key, op.Name, got.Support, telnet.Support)
+			}
+			if got.Supported() && !strings.Contains(got.Caveat, "no console of a switch was ever captured") {
+				t.Errorf("%s %s: caveat %q", m.Key, op.Name, got.Caveat)
+			}
+		}
+		if slices.Contains(BackendsFor(m), model.BackendConsole) {
+			t.Errorf("%s lists the console", m.Key)
+		}
 	}
 }
 

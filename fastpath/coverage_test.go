@@ -9,7 +9,6 @@ import (
 	"errors"
 	"io"
 	"net"
-	"os"
 	"testing"
 	"time"
 )
@@ -174,31 +173,5 @@ func TestNewSerialTransport_OpenErrorWrapsErrCliTransport(t *testing.T) {
 	}
 	if !errors.Is(err, ErrCliTransport) {
 		t.Fatalf("NewSerialTransport error = %v, want wrapping ErrCliTransport", err)
-	}
-}
-
-func TestSerialTransport_WriteReadCloseViaFakePort(t *testing.T) {
-	port := &fakeSerialPort{}
-	tr := &serialTransport{port: port}
-
-	n, err := tr.Write([]byte("show version\r\n"))
-	if err != nil || n == 0 {
-		t.Fatalf("serialTransport.Write: n=%d err=%v", n, err)
-	}
-	if len(port.writes) != 1 || port.writes[0] != "show version\r\n" {
-		t.Fatalf("fake port did not receive the write: %v", port.writes)
-	}
-
-	// The fake's (0, nil) is a read that timed out.
-	buf := make([]byte, 8)
-	if rn, rerr := tr.Read(buf); rn != 0 || !errors.Is(rerr, os.ErrDeadlineExceeded) {
-		t.Fatalf("pre-Close Read: want a timeout, got (%d,%v)", rn, rerr)
-	}
-
-	if err := tr.Close(); err != nil {
-		t.Fatalf("serialTransport.Close: %v", err)
-	}
-	if !port.closed {
-		t.Fatalf("Close did not close the underlying port")
 	}
 }

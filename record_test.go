@@ -31,6 +31,7 @@ import (
 	"time"
 
 	netgearswitch "github.com/mithro/go-netgear-switch-library"
+	"github.com/mithro/go-netgear-switch-library/internal/startfake"
 	"github.com/mithro/go-netgear-switch-library/snmp"
 	"github.com/mithro/go-netgear-switch-library/virtual"
 	"github.com/mithro/go-netgear-switch-library/webui"
@@ -53,37 +54,32 @@ func startForRecording(t *testing.T, key string) *virtual.VirtualSwitch {
 			t.Fatal(err)
 		}
 		_, text, _ := net.SplitHostPort(probe.Addr().String())
-		_ = probe.Close()
 		port, _ := strconv.Atoi(text)
-		var vsw *virtual.VirtualSwitch
 		webPort := port
 		if key == "m4300-16x" {
-			webPort = 0 // see withHTTPS
+			webPort = 0 // probe becomes the web UI, see withHTTPS
+		} else {
+			_ = probe.Close()
 		}
-		if vsw, err = virtual.NewVirtualSwitch(key, virtual.WithPort(port), virtual.WithHTTPPort(webPort), virtual.WithCommunity(recordCommunity),
-			virtual.WithHTTPPassword(recordPassword), virtual.WithCLIPassword(recordPassword)); err != nil {
-			t.Fatal(err)
-		}
+		vsw := startfake.New(t, key, virtual.WithPort(port), virtual.WithHTTPPort(webPort), virtual.WithCommunity(recordCommunity),
+			virtual.WithHTTPPassword(recordPassword), virtual.WithCLIPassword(recordPassword))
 		if err = vsw.Start(); err == nil {
 			t.Cleanup(func() { _ = vsw.Stop() })
 			if key == "m4300-16x" {
-				withHTTPS(t, vsw)
+				withHTTPS(t, vsw, probe)
 			}
 			return vsw
 		}
+		_ = probe.Close()
 	}
 	t.Fatal(err)
 	return nil
 }
 
-// withHTTPS serves the web UI of vsw over HTTPS too, on the number of its SNMP port. The
-// fake has it over HTTP only, but the client of this model uses nothing but HTTPS.
-func withHTTPS(t *testing.T, vsw *virtual.VirtualSwitch) {
+// withHTTPS serves the web UI of vsw over HTTPS too, on listener. The fake has it over
+// HTTP only, but the client of this model uses nothing but HTTPS.
+func withHTTPS(t *testing.T, vsw *virtual.VirtualSwitch, listener net.Listener) {
 	t.Helper()
-	listener, err := net.Listen("tcp", net.JoinHostPort(vsw.Host, strconv.Itoa(vsw.SnmpPort)))
-	if err != nil {
-		t.Fatal(err)
-	}
 	server := httptest.NewUnstartedServer(httputil.NewSingleHostReverseProxy(&url.URL{Scheme: "http", Host: net.JoinHostPort(vsw.Host, strconv.Itoa(vsw.HTTPPort))}))
 	_ = server.Listener.Close()
 	server.Listener = listener
@@ -301,6 +297,7 @@ func checkSent(t *testing.T, files map[string]string, use netgearswitch.Recordin
 
 // After a refused login the other interfaces are used, and nothing is tried twice.
 func TestRecordWithAWrongPassword(t *testing.T) {
+	t.Parallel()
 	vsw := startForRecording(t, "gsm7252ps")
 	sw := recordingSwitch(t, vsw, "gsm7252ps", netgearswitch.WithCLIPassword("wrong-one"))
 	directory := filepath.Join(t.TempDir(), "recording")
@@ -327,6 +324,7 @@ func TestRecordWithAWrongWebPassword(t *testing.T) {
 
 // A switch that does not answer is left alone.
 func TestRecordStopsAfterATimeout(t *testing.T) {
+	t.Parallel()
 	vsw := startForRecording(t, "m4300-16x")
 	sw := recordingSwitch(t, vsw, "m4300-16x", netgearswitch.WithSNMPCommunity("not-this-one")) // gets no answer
 	summary, err := sw.Record(t.Context(), filepath.Join(t.TempDir(), "recording"), quickRecording)
@@ -448,6 +446,7 @@ func TestRecordAndTheWeb(t *testing.T) {
 
 // With a wrong pin, for whichever interface, nothing secret leaves the program.
 func TestRecordComparesPinsFirst(t *testing.T) {
+	t.Parallel()
 	vsw := startForRecording(t, "m4300-16x")
 	webPort := netgearswitch.WithHTTPSPort(vsw.SnmpPort) // where withHTTPS has it
 	unpinned := recordingSwitch(t, vsw, "m4300-16x", webPort)
@@ -459,12 +458,7 @@ func TestRecordComparesPinsFirst(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	closed, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	nobody := closed.Addr().(*net.TCPAddr).Port
-	_ = closed.Close()
+	const nobody = 1 // no other test can be given this port
 	otherKey, otherCertificate := "SHA256:"+strings.Repeat("A", 43), strings.Repeat("ab", 32)
 	logins := vsw.Received().Passwords
 	for name, tt := range map[string]struct {
@@ -541,6 +535,7 @@ func TestRecordNeedsTheKeyOfAPinnedCertificate(t *testing.T) {
 // Port 443 says nothing on many networks. Without a pin and without a web login nothing depends
 // on it.
 func TestRecordWithoutTheCertificate(t *testing.T) {
+	t.Parallel()
 	silent, err := net.Listen("tcp", "127.0.0.1:0") // takes the connection and never speaks
 	if err != nil {
 		t.Fatal(err)
@@ -551,6 +546,36 @@ func TestRecordWithoutTheCertificate(t *testing.T) {
 	summary, err := recordingSwitch(t, vsw, "gsm7252ps", port).Record(t.Context(), filepath.Join(t.TempDir(), "recording"), quickRecording)
 	if err != nil || !strings.Contains(summary, "snmp: complete") || !strings.Contains(summary, "ssh: complete") {
 		t.Errorf("%v\n%s", err, summary)
+	}
+}
+
+// An interface that is to be used, and that does not even show its key in time, is a switch
+// in trouble: it gets no password and no community, also over the other interfaces.
+func TestRecordStopsIfTheKeyIsNotShownInTime(t *testing.T) {
+	t.Parallel()
+	silent, err := net.Listen("tcp", "127.0.0.1:0") // takes the connection and never speaks
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = silent.Close() }()
+	vsw := startForRecording(t, "gsm7252ps")
+	address, kinds := snmpRelay(t, vsw.SnmpPort)
+	m, err := netgearswitch.GetModel("gsm7252ps")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sw, err := netgearswitch.New(m, address, netgearswitch.WithSNMPCommunity(recordCommunity), netgearswitch.WithCLIPassword(recordPassword),
+		netgearswitch.WithSSHPort(silent.Addr().(*net.TCPAddr).Port), netgearswitch.WithHTTPSPort(vsw.HTTPSPort))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = sw.Close() }()
+	summary, err := sw.Record(t.Context(), filepath.Join(t.TempDir(), "recording"), quickRecording)
+	if err == nil || !strings.Contains(err.Error(), "the time ran out") || !strings.Contains(summary, "stopped before any password or community was sent") {
+		t.Errorf("%v\n%s", err, summary)
+	}
+	if got := vsw.Received(); len(kinds()) != 0 || got != (virtual.Received{}) {
+		t.Errorf("the switch got %v over SNMP and %+v", kinds(), got)
 	}
 }
 

@@ -34,7 +34,11 @@ func runRead[T any](cc *cmdContext, get func(ctx context.Context, sw *netgearswi
 	}
 	defer cc.closeSwitch(sw)
 
-	v, err := get(context.Background(), sw)
+	var v T
+	err = cc.reading(func(ctx context.Context) (err error) {
+		v, err = get(ctx, sw)
+		return err
+	})
 	if err != nil {
 		return cc.libraryError(err)
 	}
@@ -43,6 +47,16 @@ func runRead[T any](cc *cmdContext, get func(ctx context.Context, sw *netgearswi
 	}
 	cc.code = safety.ExitOK
 	return nil
+}
+
+// reading runs a read. On a console Ctrl-C must end it in good order, or the session there
+// stays open. Everywhere else it ends the program.
+func (cc *cmdContext) reading(read func(context.Context) error) error {
+	if cc.flags.backend != string(netgearswitch.BackendConsole) {
+		return read(context.Background())
+	}
+	_, err := interruptible(cc.app.Stderr, read)
+	return err
 }
 
 // newModelsCmd is `gngsw models`, mirroring main.py's _cmd_models: this is
@@ -305,7 +319,11 @@ func newEventsCmd(cc *cmdContext) *cobra.Command {
 // closeSwitch ends sw's sessions. A failure is a warning, not the command's
 // result: the operation itself has already succeeded or been reported.
 func (cc *cmdContext) closeSwitch(sw *netgearswitch.Switch) {
-	if err := sw.Close(); err != nil {
+	if warning := sw.LogoutWarning(); warning != "" {
+		defer say(cc.app.Stderr, "warning: ", warning)
+	}
+	// Ctrl-C must not cut the logout of a console short.
+	if err := cc.reading(func(context.Context) error { return sw.Close() }); err != nil {
 		say(cc.app.Stderr, "warning: ", err.Error())
 	}
 }

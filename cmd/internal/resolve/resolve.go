@@ -8,6 +8,7 @@ package resolve
 import (
 	"fmt"
 	"os"
+	"strconv"
 	"strings"
 
 	netgearswitch "github.com/mithro/go-netgear-switch-library"
@@ -50,6 +51,14 @@ type Params struct {
 	// NSDPInterface names the network interface for NSDP. It wins over the
 	// inventory's nsdp.interface.
 	NSDPInterface string
+	// Console is the serial console, a device or "tcp://HOST:PORT", for the backend
+	// "console" only. It wins over NGSW_CONSOLE and the inventory's console.device.
+	Console string
+	// ConsoleBaud is the speed of the console, or 0. It wins over NGSW_CONSOLE_BAUD and
+	// the inventory's console.baud.
+	ConsoleBaud int
+	// ConsoleUseOpenSession allows the use of a session that is logged in already.
+	ConsoleUseOpenSession bool
 	// HTTPPassword is the admin password for the web UI, SSH, telnet and NSDP
 	// writes. It wins over the inventory's http.password.
 	HTTPPassword string
@@ -125,6 +134,17 @@ func Resolve(p Params, opts ...Option) (*netgearswitch.Switch, error) {
 	if p.Host != "" && p.Model != "" {
 		return fromHostModel(p, o)
 	}
+	if p.Model != "" && p.Backend == string(model.BackendConsole) && !p.NeedsSNMP {
+		// A new switch has no address yet.
+		device, _, err := console(p, o.env, "", 0)
+		if err != nil {
+			return nil, err
+		}
+		if p.Host = device; device != "" {
+			return fromHostModel(p, o)
+		}
+		return nil, errNoConsole
+	}
 	return nil, fmt.Errorf("specify --switch <name> (with --config) or both --host and --model: %w", model.ErrConfig)
 }
 
@@ -193,6 +213,11 @@ func fromInventory(p Params, o options) (*netgearswitch.Switch, error) {
 	if backend != nil {
 		fcOpts = append(fcOpts, netgearswitch.WithBackend(*backend))
 	}
+	consoleOpts, err := consoleOptions(p, o.env, cfg.ConsoleDevice, cfg.ConsoleBaud)
+	if err != nil {
+		return nil, err
+	}
+	fcOpts = append(fcOpts, consoleOpts...)
 
 	return netgearswitch.FromConfig(cfg, fcOpts...)
 }
@@ -242,8 +267,69 @@ func fromHostModel(p Params, o options) (*netgearswitch.Switch, error) {
 	if backend != nil {
 		swOpts = append(swOpts, netgearswitch.WithBackend(*backend))
 	}
+	consoleOpts, err := consoleOptions(p, o.env, "", 0)
+	if err != nil {
+		return nil, err
+	}
+	swOpts = append(swOpts, consoleOpts...)
 
 	return netgearswitch.New(m, p.Host, swOpts...)
+}
+
+var errNoConsole = fmt.Errorf("the console backend needs --console DEVICE, NGSW_CONSOLE or console.device in the inventory: %w", model.ErrConfig)
+
+// consoleOptions are those for the backend "console". Any other one leaves what the
+// inventory says to FromConfig, and does not look at the environment.
+func consoleOptions(p Params, env func(string) (string, bool), device string, baud int) ([]netgearswitch.SwitchOption, error) {
+	if p.Backend != string(model.BackendConsole) {
+		if p.Console != "" || p.ConsoleBaud != 0 || p.ConsoleUseOpenSession {
+			return nil, fmt.Errorf("--console, --console-baud and --console-use-open-session are for --backend console: %w", model.ErrConfig)
+		}
+		return nil, nil
+	}
+	device, baud, err := console(p, env, device, baud)
+	if err != nil {
+		return nil, err
+	}
+	if device == "" {
+		return nil, errNoConsole
+	}
+	options := []netgearswitch.SwitchOption{netgearswitch.WithConsole(device, baud)}
+	if p.ConsoleUseOpenSession {
+		options = append(options, netgearswitch.WithOpenConsoleSession())
+	}
+	return options, nil
+}
+
+// console finds the console: the flag, NGSW_CONSOLE, or that of the inventory. The speed
+// comes from its flag, or from the same place as the console; the environment's also goes
+// with the flag for the console.
+//
+// The environment holds for every switch. If the inventory names another console for this
+// one, that is an error: the wrong one is another switch.
+func console(p Params, env func(string) (string, bool), device string, baud int) (string, int, error) {
+	fromEnv, _ := env("NGSW_CONSOLE")
+	envBaud := 0
+	if text, _ := env("NGSW_CONSOLE_BAUD"); text != "" {
+		var err error
+		if envBaud, err = strconv.Atoi(text); err != nil || envBaud <= 0 {
+			return "", 0, fmt.Errorf("NGSW_CONSOLE_BAUD is %q, not a speed: %w", text, model.ErrConfig)
+		}
+	}
+	switch {
+	case p.Console != "":
+		device, baud = p.Console, envBaud
+	case fromEnv != "" && device != "" && fromEnv != device:
+		return "", 0, fmt.Errorf("NGSW_CONSOLE is %q, but the inventory has the console %q for this switch; say which with --console: %w", fromEnv, device, model.ErrConfig)
+	case fromEnv != "":
+		if device = fromEnv; envBaud != 0 {
+			baud = envBaud
+		}
+	}
+	if p.ConsoleBaud != 0 {
+		baud = p.ConsoleBaud
+	}
+	return device, baud, nil
 }
 
 // usesSNMP reports whether operations on m will go over SNMP: it has SNMP, and

@@ -37,6 +37,9 @@
 //   - gs110emx, gs305ep, gs105pe: NsdpPort, HTTPPort
 //   - m7300, xs748t: SnmpPort
 //
+// [WithConsole] adds a serial console, in ConsolePath and ConsolePort, to the models with a
+// command line.
+//
 // SnmpPort and NsdpPort are UDP and the others are TCP. WithPort pins the UDP
 // port and WithHTTPPort the HTTP port. The HTTPS, SSH and Telnet ports cannot be
 // pinned.

@@ -23,6 +23,9 @@ func TestRefusedArgumentsAreNotAskedAbout(t *testing.T) {
 		{"m4300-24x", "ssh", []string{"describe", "2", "it's"}, "single quote"},
 		{"m4300-24x", "telnet", []string{"describe", "2", "a&b"}, ""},
 		{"gsm7228ps", "snmp", []string{"describe", "2", "a&b"}, ""},
+		{"m4300-24x", "console", []string{"describe", "2", "it's"}, "single quote"},
+		{"m4300-24x", "console", []string{"describe", "2", "a&b"}, ""},
+		{"m4300-24x", "console", []string{"speed", "2", "auto"}, ""},
 		{"gs110emx", "http", []string{"speed", "2", "100"}, "can only set auto"},
 		{"gs110emx", "http", []string{"speed", "2", "auto"}, ""},
 		{"gs105pe", "http", []string{"speed", "2", "1000"}, "not 1000M"},
@@ -30,6 +33,9 @@ func TestRefusedArgumentsAreNotAskedAbout(t *testing.T) {
 		{"gs728tpp", "http", []string{"speed", "2", "1000"}, ""},
 	} {
 		argv := append([]string{"--host", "127.0.0.1", "--model", tc.model, "--backend", tc.backend, "--community", "public"}, tc.args...)
+		if tc.backend == "console" { // which needs no --host
+			argv = append([]string{"--console", "tcp://127.0.0.1:1"}, argv[2:]...)
+		}
 		code, out, errOut := runCLI(append(argv[:len(argv):len(argv)], "--dry-run"), "", closedPorts(t))
 		if refused := strings.Contains(errOut, "DRY-RUN: this would be refused"); refused != (tc.want != "") || refused == (code == safety.ExitOK) || !strings.Contains(errOut, tc.want) {
 			t.Errorf("%s %s %q, dry run: exit %d, %q %q", tc.model, tc.backend, tc.args, code, out, errOut)

@@ -165,7 +165,7 @@ func main() {
 	// collector stops the program: https://go.dev/issue/81759. The runtime looks again
 	// when the next timer is due, so this limits it to about a tenth of a second.
 	// REMOVE THIS once go.mod asks for a Go with the fix: 1.28, or 1.26.13 or 1.27.6 if
-	// the fix is in them as planned. Then also the same in cmd/gngsw-virtual/main.go, and
+	// the fix is in them as planned. Then also the same in the other two commands, and
 	// what cmd/gngsw-mcp/doc.go and fastpath/serial.go say about issue 81759.
 	go func() {
 		for {

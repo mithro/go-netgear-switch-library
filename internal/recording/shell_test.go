@@ -227,7 +227,7 @@ func TestShellGuardByItself(t *testing.T) {
 		"two at once":             {"(SW) #", "show a\r\nshow b\r\n"},
 	} {
 		s := newScripted(tt.shown, usual)
-		g := &shellGuard{Transport: s, commands: []string{"show a", "show b"}, password: testSecret}
+		g := &shellGuard{Transport: s, commands: []string{"show a", "show b"}, password: testSecret, newline: "\r\n"}
 		for range len(tt.shown) {
 			if _, err := g.Read(make([]byte, 1)); err != nil {
 				t.Fatal(err)
