@@ -724,6 +724,10 @@ type State struct {
 	// Restore's own doc comment for the fix.
 	mu *sync.Mutex
 
+	// servedOff has the services that were off when their server started, and have not
+	// been on since. They answer all the same, see serveUntilOn.
+	servedOff map[string]bool
+
 	// generation goes up each time the lock is taken by anyone who might change
 	// a field, which is everyone but SnmpFace's reads. Counting locks rather
 	// than changes means that no write path, old or new, can forget to say that
@@ -792,7 +796,15 @@ func (s *State) LockState() {
 func (s *State) lockForSNMPRead() { s.mu.Lock() }
 
 // UnlockState releases the lock taken by LockState.
-func (s *State) UnlockState() { s.mu.Unlock() }
+func (s *State) UnlockState() {
+	// Here, so that no way of turning a service on is missed.
+	for service := range s.servedOff {
+		if s.Services[service].Enabled {
+			delete(s.servedOff, service)
+		}
+	}
+	s.mu.Unlock()
+}
 
 // SysinfoSensors returns the sensors for the web page: HTTPSensors, or Sensors
 // when that is nil. The slice is not a copy.
