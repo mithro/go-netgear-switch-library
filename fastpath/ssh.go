@@ -40,12 +40,10 @@
 //     paramiko's channel.settimeout(self._timeout) (ssh.py:105). x/crypto/ssh's
 //     Channel has no per-Read deadline of its own (it is an in-memory buffer
 //     fed by the Client's background packet-dispatch loop, not a direct
-//     socket proxy), so Read arms a deadline on the underlying net.Conn
-//     instead -- see sshTransport.Read's doc comment for the resulting
-//     failure mode and why it is still the desired recovery behavior.
-//   - PTY requested with paramiko's own get_pty() defaults (ssh.py:103,
-//     called with zero arguments: term "vt100", width 80, height 24) --
-//     mirrored by RequestPty("vt100", 24, 80, ssh.TerminalModes{}).
+//     socket proxy), so a goroutine reads it and Read waits for that with a
+//     timer. A deadline on the net.Conn would end the whole connection.
+//   - PTY requested as paramiko's get_pty() does (ssh.py:103: "vt100", 80 by
+//     24), but wider, see terminalWidth.
 //   - Shell mode, not exec (ssh.py:104, `channel.invoke_shell()`):
 //     Session.Shell(), matching FASTPATH needing one live interactive PTY
 //     channel for multiple commands.
@@ -64,6 +62,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"os"
 	"strconv"
 	"strings"
 	"sync"
@@ -127,6 +126,11 @@ type sshTransport struct {
 	closed      atomic.Bool
 	ended       chan struct{} // closed once the connection has ended
 	endErr      error         // why; read it after ended
+
+	output    chan []byte // from pump, closed at the end
+	outputErr error       // why; read it after output is closed
+	rest      []byte      // of the last one
+	done      chan struct{}
 }
 
 // NewSSHTransport connects to a switch over SSH, logs in with a password and
@@ -288,10 +292,8 @@ func newSSHShellTransport(client *ssh.Client, conn *watchedConn, readTimeout tim
 	if err != nil {
 		return nil, err
 	}
-	// paramiko's channel.get_pty() (ssh.py:103) is called with zero
-	// arguments, so paramiko's own defaults apply: term "vt100", width
-	// 80, height 24.
-	if err := session.RequestPty("vt100", 24, 80, ssh.TerminalModes{}); err != nil {
+	// The terminal of paramiko, which Python uses, but wider, see terminalWidth.
+	if err := session.RequestPty("vt100", terminalHeight, terminalWidth, ssh.TerminalModes{}); err != nil {
 		_ = session.Close()
 		return nil, err
 	}
@@ -325,7 +327,10 @@ func newSSHShellTransport(client *ssh.Client, conn *watchedConn, readTimeout tim
 		stdout:      stdout,
 		readTimeout: readTimeout,
 		ended:       make(chan struct{}),
+		output:      make(chan []byte),
+		done:        make(chan struct{}),
 	}
+	go t.pump()
 	go func() {
 		t.endErr = client.Wait()
 		close(t.ended)
@@ -333,50 +338,76 @@ func newSSHShellTransport(client *ssh.Client, conn *watchedConn, readTimeout tim
 	return t, nil
 }
 
-// Read implements Transport by reading from the shell channel's stdout, first
-// arming a deadline on the underlying net.Conn -- ssh.py:105's
-// `channel.settimeout(self._timeout)` -- so a switch that stops responding
-// mid-session cannot block a Read forever (session.go's ctx.Err() check in
-// ShellDriver only runs once up front, never during an in-flight Read, so this
-// is the only thing that can still unblock it).
+// Read implements Transport. It waits for at most readTimeout, as ssh.py:105's
+// `channel.settimeout(self._timeout)`, so that a switch that stops responding cannot block
+// it forever. Nothing is lost then: the connection stays, and the next Read goes on.
 //
-// Mechanism and consequence, since x/crypto/ssh's Channel is an in-memory
-// buffer fed by the Client's background packet-dispatch loop rather than a
-// direct socket proxy: the deadline fires in that loop, which then ends every
-// channel on this connection at once, and the whole ssh.Client is unusable
-// afterwards. The channel itself reports that as bare io.EOF, exactly like a
-// switch that hung up. RunReload must tell the two apart, so watchedConn keeps
-// the reason and Read returns it.
-//
-// A Read that completes before the deadline returns normally, and
-// SetReadDeadline is re-armed fresh (relative to "now") at the start of every
-// call, so steady traffic never trips it. It is cleared when Read returns, so an
-// idle session is not lost. io.EOF is returned only if the switch closed the shell
-// or the connection, or after Close. A connection that this side gave up because
-// of a protocol error, such as a bad MAC, ends the channel in the same way, so
-// Read asks the connection why it ended.
+// io.EOF is returned only if the switch closed the shell or the connection, or after
+// Close. A connection that this side gave up because of a protocol error, such as a bad
+// MAC, ends the channel in the same way, so Read asks the connection why it ended.
 func (t *sshTransport) Read(p []byte) (int, error) {
-	if t.readTimeout > 0 {
-		_ = t.conn.SetReadDeadline(time.Now().Add(t.readTimeout))
-		defer func() { _ = t.conn.SetReadDeadline(time.Time{}) }()
-	}
-	n, err := t.stdout.Read(p)
-	if errors.Is(err, io.EOF) && !t.closed.Load() {
-		if failed := t.hostKey.instead(nil); failed != nil {
-			return n, failed // remembered before x/crypto closed the connection
-		}
-		if cause := t.conn.lost(); cause != nil {
-			return n, cause
+	if len(t.rest) == 0 {
+		var late <-chan time.Time
+		if t.readTimeout > 0 {
+			timer := time.NewTimer(t.readTimeout)
+			defer timer.Stop()
+			late = timer.C
 		}
 		select {
-		case <-t.ended:
-			if !closedByPeer(t.endErr) {
-				return n, fmt.Errorf("the SSH connection failed: %w", t.endErr)
+		case more, ok := <-t.output:
+			if !ok {
+				return 0, t.endOfOutput()
 			}
-		case <-time.After(sshEndWait): // only the shell was closed
+			t.rest = more
+		case <-late:
+			return 0, fmt.Errorf("nothing received over SSH for %s: %w", t.readTimeout, os.ErrDeadlineExceeded)
 		}
 	}
-	return n, err
+	n := copy(p, t.rest)
+	t.rest = t.rest[n:]
+	return n, nil
+}
+
+// pump hands on what the shell prints, until it ends or this side closes it.
+func (t *sshTransport) pump() {
+	defer close(t.output)
+	for {
+		buf := make([]byte, recvChunkSize)
+		n, err := t.stdout.Read(buf)
+		if n > 0 {
+			select {
+			case t.output <- buf[:n]:
+			case <-t.done:
+				t.outputErr = io.EOF
+				return
+			}
+		}
+		if err != nil {
+			t.outputErr = err
+			return
+		}
+	}
+}
+
+// endOfOutput says why there is no more output.
+func (t *sshTransport) endOfOutput() error {
+	if !errors.Is(t.outputErr, io.EOF) || t.closed.Load() {
+		return t.outputErr
+	}
+	if failed := t.hostKey.instead(nil); failed != nil {
+		return failed // remembered before x/crypto closed the connection
+	}
+	if cause := t.conn.lost(); cause != nil {
+		return cause
+	}
+	select {
+	case <-t.ended:
+		if !closedByPeer(t.endErr) {
+			return fmt.Errorf("the SSH connection failed: %w", t.endErr)
+		}
+	case <-time.After(sshEndWait): // only the shell was closed
+	}
+	return io.EOF
 }
 
 // sshEndWait is how long Read waits for the reason after the shell has ended. A
@@ -432,7 +463,9 @@ func (t *sshTransport) Write(p []byte) (int, error) {
 // -- see the file-level doc comment for why this file returns real errors
 // instead of swallowing them.
 func (t *sshTransport) Close() error {
-	t.closed.Store(true)
+	if !t.closed.Swap(true) {
+		close(t.done)
+	}
 	sessErr := t.session.Close()
 	clientErr := t.client.Close()
 	return errors.Join(sessErr, clientErr)

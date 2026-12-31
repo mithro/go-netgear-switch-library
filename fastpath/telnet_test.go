@@ -2,6 +2,7 @@ package fastpath
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"errors"
 	"io"
@@ -353,5 +354,31 @@ func TestTelnetConnStripsSubnegotiationAndUnescapesIAC(t *testing.T) {
 	wantReply := []byte{tnIAC, tnDONT, 3}
 	if string(negotiationReply) != string(wantReply) {
 		t.Errorf("negotiation reply = % x, want %x (IAC DONT in reply to IAC WILL -- refuse)", negotiationReply, wantReply)
+	}
+}
+
+// A switch that asks for the size of the window hears of a wide one, once.
+func TestTelnetWindow(t *testing.T) {
+	server, client := net.Pipe()
+	defer func() { _, _ = server.Close(), client.Close() }()
+	go func() {
+		_, _ = server.Write([]byte{tnIAC, tnDONT, tnNAWS, tnIAC, tnDO, tnNAWS, tnIAC, tnDO, tnNAWS, tnIAC, tnDONT, tnNAWS, tnIAC, tnWILL, tnNAWS, 'x'})
+	}()
+	read := make(chan error, 1)
+	go func() {
+		_, err := newTelnetConn(client).Read(make([]byte, 1))
+		read <- err
+	}()
+	want := []byte{
+		255, 251, 31, 255, 250, 31, 1, 244, 0, 24, 255, 240, // will, 500 by 24
+		255, 252, 31, // no longer
+		255, 254, 31, // the switch has no window
+	}
+	got := make([]byte, len(want))
+	if _, err := io.ReadFull(server, got); err != nil || !bytes.Equal(got, want) {
+		t.Errorf("% d, %v, want % d", got, err, want)
+	}
+	if err := <-read; err != nil {
+		t.Error(err)
 	}
 }

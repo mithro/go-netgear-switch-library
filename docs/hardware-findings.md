@@ -907,6 +907,28 @@ speed. Every one but NSDP says whether a port is on. What a page does not say is
    priority comes from. Then, on a port whose PoE priority is high, whether the request
    changes it.
 
+## PROMPT-1 (open): the prompt and the echo of a command
+
+The library takes an answer only from the echo of its command to the switch's exact prompt.
+Of real switches only one whole prompt was captured, that of an S3300. The rest is assumed:
+how a switch echoes a command, and that it does so at all, what it prints before the prompt
+if there are unsaved changes, and where a log line lands.
+
+**The width of the terminal.** The library announces 500 columns: over SSH always, and over
+telnet if the switch asks with `DO NAWS`. Python asks for 80 over SSH. It is not known
+whether a switch looks at the width, or what it does with a command that reaches the last
+column: wrap it, or redraw the line.
+
+**To record**, with every byte that comes, control characters too (the program `script`
+keeps them). All of it is reading; do not type `?`, which some of our switches act on at
+once.
+
+1. The login, `enable`, `terminal length 0` and one short `show` command, over SSH and over
+   telnet.
+2. A `show` command longer than 80 characters, typed in a window of 80 columns and then in
+   one of 500. Spaces between the words may make it long enough.
+3. Whether the switch asks for the size of the window over telnet (IAC DO 31).
+
 ## STATS-1 (open): what each backend counts on a port
 
 What a backend does not show is null, never 0. "Captured" means that the text or column

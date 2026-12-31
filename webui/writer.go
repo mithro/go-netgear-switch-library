@@ -329,7 +329,8 @@ func sortedRowPorts(rows map[int]map[string]string) []int {
 // when the connection is lost after the request; the error then says that the
 // change was sent or accepted. No method sends a separate request to save the
 // running configuration. Where [HTTPModelSpec].LoginSavesConfig is true, the login before
-// a change saves what was there before it, and the next login saves the change.
+// a change saves what was there before it, and the next login saves the change. That is
+// inferred from logins that were watched; none was watched with a change after it.
 //
 // Methods with a force argument return an error wrapping
 // [model.ErrProtectedPort] for a port given to [WithProtectedPorts], unless

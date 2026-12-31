@@ -26,8 +26,8 @@ var operations = map[string]string{
 }
 
 // remarkOnLogin says on standard error what the login of this command does to the switch,
-// what a pin does not protect in it, and which of the pins given as flags it does not check. Pins from the inventory are for all
-// commands, so the second is not said of them.
+// what a pin does not protect in it, and which of the pins given as flags it does not
+// check. Pins from the inventory are for all commands, so the last is not said of them.
 func (cc *cmdContext) remarkOnLogin(sw *netgearswitch.Switch) {
 	backend := cc.uses
 	if backend == "" {

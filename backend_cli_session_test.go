@@ -884,3 +884,178 @@ func TestChangedHostKeyIsReportedAndNotTriedAgain(t *testing.T) {
 		}
 	}
 }
+
+// staleSession answers the check before a write with an error that says it is out of step.
+type staleSession struct {
+	fastpath.Session
+	stale, closed bool
+	sent          []string
+}
+
+func (s *staleSession) Run(ctx context.Context, command string) (string, error) {
+	s.sent = append(s.sent, command)
+	if s.stale {
+		return "", fmt.Errorf("%w: late", fastpath.ErrCliWrongAnswer)
+	}
+	return s.Session.Run(ctx, command)
+}
+
+func (s *staleSession) Close() error { s.closed = true; return nil }
+
+func TestSessionOutOfStepIsReplacedBeforeAWrite(t *testing.T) {
+	vsw, err := virtual.NewVirtualSwitch("gsm7252ps")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sw := newCLISwitch(t, "gsm7252ps", WithBackend(model.BackendSSH))
+	var opened []*staleSession
+	sw.openCLISession = func(context.Context, *Switch, cliTransportKind) (fastpath.Session, error) {
+		face, err := vsw.CliSession()
+		opened = append(opened, &staleSession{Session: face})
+		return opened[len(opened)-1], err
+	}
+	if _, err := sw.GetPorts(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	opened[0].stale = true
+	before := len(opened[0].sent)
+	if err := sw.CreateVlan(t.Context(), 3000, "new", Write{}); err != nil {
+		t.Errorf("CreateVlan: %v", err)
+	}
+	if len(opened) != 2 || !opened[0].closed || len(opened[0].sent) != before+1 {
+		t.Errorf("%d sessions, the first was sent %q", len(opened), opened[0].sent)
+	}
+}
+
+// Any device on a port can choose the name that "show lldp" shows. The list with a copy
+// of the prompt may be short or fail, but no other read may fail with it.
+func TestHostileNeighbourDoesNotBlockOtherReads(t *testing.T) {
+	vsw, err := virtual.NewVirtualSwitch("gsm7252ps")
+	if err != nil {
+		t.Fatal(err)
+	}
+	hostile := vsw.State.Lldp[0]
+	hostile.SysName = "x\n(gsm7252ps) #"
+	vsw.State.Lldp = append([]virtual.LldpSim{hostile}, vsw.State.Lldp...)
+	if err := vsw.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = vsw.Stop() })
+	m, err := model.GetModel("gsm7252ps")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sw, err := New(m, vsw.Host, WithSSHPort(vsw.SSHPort), WithCLIPassword("password"), WithBackend(model.BackendSSH))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = sw.Close() })
+	open, sessions := sw.openCLISession, 0
+	sw.openCLISession = func(ctx context.Context, sw *Switch, kind cliTransportKind) (fastpath.Session, error) {
+		sessions++
+		return open(ctx, sw, kind)
+	}
+	for range 3 {
+		if _, err := sw.GetLLDP(t.Context()); err != nil && !errors.Is(err, ErrCliWrongAnswer) {
+			t.Errorf("GetLLDP: %v", err)
+		}
+		if vlans, err := sw.GetVLANs(t.Context()); err != nil || len(vlans) == 0 {
+			t.Errorf("GetVLANs after it: %d, %v", len(vlans), err)
+		}
+	}
+	if sessions < 3 {
+		t.Errorf("%d sessions for three lists that cannot be trusted", sessions)
+	}
+}
+
+// What an old session has left over fails no read; the new session is not replaced again.
+func TestReadOnASessionOutOfStepIsRepeatedOnce(t *testing.T) {
+	vsw, err := virtual.NewVirtualSwitch("gsm7252ps")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, all := range []bool{false, true} {
+		sw := newCLISwitch(t, "gsm7252ps", WithBackend(model.BackendSSH))
+		var opened []*staleSession
+		sw.openCLISession = func(context.Context, *Switch, cliTransportKind) (fastpath.Session, error) {
+			face, err := vsw.CliSession()
+			opened = append(opened, &staleSession{Session: face, stale: all && len(opened) > 0})
+			return opened[len(opened)-1], err
+		}
+		if _, err := sw.GetPorts(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		opened[0].stale = true
+		if _, err := sw.GetPorts(t.Context()); errors.Is(err, ErrCliWrongAnswer) != all || len(opened) != 2 {
+			t.Errorf("every session %v: %v after %d sessions, want two", all, err, len(opened))
+		}
+	}
+}
+
+// turningSession gives a wrong answer to the command that starts with at.
+type turningSession struct {
+	fastpath.Session
+	at     string
+	noise  error // what CheckQuiet returns
+	sent   []string
+	closed bool
+}
+
+func (s *turningSession) Run(ctx context.Context, command string) (string, error) {
+	s.sent = append(s.sent, command)
+	out, err := s.Session.Run(ctx, command)
+	if s.at != "" && strings.HasPrefix(command, s.at) {
+		return "", fmt.Errorf("%w: late", fastpath.ErrCliWrongAnswer)
+	}
+	return out, err
+}
+func (s *turningSession) CheckQuiet() error { return s.noise }
+func (s *turningSession) Close() error      { s.closed = true; return nil }
+
+func switchWithTurningSessions(t *testing.T) (*Switch, *[]*turningSession) {
+	t.Helper()
+	vsw, err := virtual.NewVirtualSwitch("gsm7252ps")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sw := newCLISwitch(t, "gsm7252ps", WithBackend(model.BackendSSH))
+	opened := &[]*turningSession{}
+	sw.openCLISession = func(context.Context, *Switch, cliTransportKind) (fastpath.Session, error) {
+		face, err := vsw.CliSession()
+		*opened = append(*opened, &turningSession{Session: face})
+		return (*opened)[len(*opened)-1], err
+	}
+	if _, err := sw.GetPorts(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	return sw, opened
+}
+
+// An old session passes the check and goes wrong in the middle of the write.
+func TestWriteThatGoesWrongOnAnOldSessionIsNotRepeated(t *testing.T) {
+	sw, opened := switchWithTurningSessions(t)
+	(*opened)[0].at = "vlan 3000"
+	err := sw.CreateVlan(t.Context(), 3000, "new", Write{})
+	if !errors.Is(err, ErrCliWrongAnswer) || !strings.Contains(err.Error(), "the change may have been made") {
+		t.Errorf("CreateVlan: %v", err)
+	}
+	if len(*opened) != 1 || !(*opened)[0].closed {
+		t.Errorf("%d sessions, want one, closed", len(*opened))
+	}
+}
+
+// Text that comes unasked before a write costs only the session.
+func TestNoisySessionIsReplacedBeforeAWrite(t *testing.T) {
+	for _, noise := range []error{fastpath.ErrCliWrongAnswer, fastpath.ErrCliTransport} {
+		sw, opened := switchWithTurningSessions(t)
+		first := (*opened)[0]
+		first.noise = noise
+		before := len(first.sent)
+		if err := sw.CreateVlan(t.Context(), 3000, "new", Write{}); err != nil {
+			t.Errorf("%v: CreateVlan: %v", noise, err)
+		}
+		if len(*opened) != 2 || !first.closed || len(first.sent) != before+1 {
+			t.Errorf("%v: %d sessions, the first was sent %q", noise, len(*opened), first.sent[before:])
+		}
+	}
+}

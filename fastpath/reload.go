@@ -38,9 +38,16 @@ var questionEndRE = regexp.MustCompile(`(?i)(?:\?|[(\[]\s*y(?:es)?\s*/\s*n(?:o)?
 var controlRE = regexp.MustCompile(`\x1b\[[0-?]*[ -/]*[@-~]|[\x00-\x1f\x7f-\x{9f}]`)
 
 // pendingLine is the line the switch has not ended yet, where its cursor waits.
-func pendingLine(text string) string {
-	last := text[strings.LastIndexByte(text, '\n')+1:]
-	return strings.Join(strings.Fields(controlRE.ReplaceAllString(last, "")), " ")
+func pendingLine(text string) string { return plainLine(text[strings.LastIndexByte(text, '\n')+1:]) }
+
+// plainLine is line without control characters and with single spaces.
+func plainLine(line string) string {
+	return strings.Join(strings.Fields(controlRE.ReplaceAllStringFunc(line, func(c string) string {
+		if c == "\n" {
+			return " "
+		}
+		return ""
+	})), " ")
 }
 
 func isQuestion(line string) bool { return questionEndRE.MatchString(line) }
@@ -56,6 +63,16 @@ const wsaConnReset = syscall.Errno(10054)
 // isHangUp reports whether err means that the other end closed the connection.
 func isHangUp(err error) bool {
 	return errors.Is(err, io.EOF) || errors.Is(err, syscall.ECONNRESET) || errors.Is(err, wsaConnReset)
+}
+
+// quoteStart quotes the first line with text.
+func quoteStart(text string) string {
+	for line := range strings.Lines(text) {
+		if line = plainLine(line); line != "" {
+			return fmt.Sprintf("%.100q", line)
+		}
+	}
+	return "nothing"
 }
 
 // quoteEnd quotes the end of what a switch said.
@@ -123,7 +140,7 @@ func (d *ShellDriver) RunReload(ctx context.Context, command string) error {
 	}
 	chunk := make([]byte, recvChunkSize)
 	for range maxReads {
-		n, err := d.transport.Read(chunk)
+		n, err := d.read(chunk)
 		if n == 0 {
 			silent := err == nil || errors.Is(err, os.ErrDeadlineExceeded)
 			question := pendingLine(text)
@@ -144,14 +161,22 @@ func (d *ShellDriver) RunReload(ctx context.Context, command string) error {
 		received := decodeLatin1(chunk[:n])
 		transcript += received
 		text += received
-		if promptRE.MatchString(text) {
-			if confirmed {
-				return unknown(errors.New("a prompt, or text like one, came after the reboot was confirmed"))
-			}
+		if confirmed && promptLikeRE.MatchString(text) {
+			return unknown(errors.New("a prompt, or text like one, came after the reboot was confirmed"))
+		}
+		if _, done, err := d.shell.answer(transcript, command); err != nil && !confirmed {
+			return fmt.Errorf("%s: %w", notRebooted, err)
+		} else if done && !confirmed {
 			d.waiting = false
 			return errCliCommand("%s: it answered %q with %s and a new prompt", notRebooted, command, quoteEnd(strings.TrimSpace(cleanOutput(transcript, command))))
 		}
-		switch line := pendingLine(text); {
+		line := pendingLine(text)
+		if isQuestion(line) && !confirmed && d.shell.echoes {
+			if before, _, _ := typed(transcript, command); d.shell.isStale(before) {
+				return fmt.Errorf("%s: %w", notRebooted, errStale(command))
+			}
+		}
+		switch {
 		case isReloadQuestion(line) && !confirmed:
 			if err := answer(line, "y"); err != nil {
 				return err

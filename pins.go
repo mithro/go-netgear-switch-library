@@ -112,7 +112,7 @@ func (s *Switch) LoginWarning(backend model.Backend) string {
 		return ""
 	}
 	return "every login to this switch's web UI, also one only to read, makes the switch save its running configuration, " +
-		"so changes that were not saved become permanent, whoever made them"
+		"so changes that were not saved become permanent, whoever made them (measured with firmware 6.6.4.26)"
 }
 
 // CheckSCPCertificate makes the checks that [Switch.UploadCertificateSCP] makes of

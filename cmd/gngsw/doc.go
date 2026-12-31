@@ -168,8 +168,8 @@
 // not known.
 //
 // Changes are lost when the switch restarts unless they are saved. On the S3300 the next
-// login to the web UI saves them, whoever logs in; the login of the command that made a
-// change comes before it, and does not. save-config
+// login to the web UI saves them, whoever logs in; that of the command that made a change
+// comes before it, so it should not (inferred, not measured). save-config
 // does that on two models, and upload-certificate-scp as part of its work. Both
 // save everything that is running, including unsaved changes made by others.
 // save-config prints whether the switch was seen to save. Nobody has yet restarted
