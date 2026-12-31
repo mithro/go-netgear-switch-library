@@ -48,6 +48,7 @@ func consoleSwitch(t *testing.T, key, device string, options ...netgearswitch.Sw
 
 // The same commands work as over SSH and telnet, and the console is logged out afterwards.
 func TestConsoleOnEveryModelWithACommandLine(t *testing.T) {
+	t.Parallel()
 	for _, key := range consoleModels {
 		t.Run(key, func(t *testing.T) {
 			t.Parallel()
@@ -114,6 +115,7 @@ func TestConsoleIsNeverChosen(t *testing.T) {
 
 // Whoever is logged in stays so, unless their session may be used.
 func TestConsoleWhereSomebodyIsLoggedIn(t *testing.T) {
+	t.Parallel()
 	vsw := startWithConsole(t, "m4300-24x")
 	device := consolesOf(vsw)[0]
 	leave := func() { // log in, and go without logging out
@@ -159,6 +161,7 @@ func TestConsoleWhereSomebodyIsLoggedIn(t *testing.T) {
 }
 
 func TestConsoleRefusesAWrongPasswordOnce(t *testing.T) {
+	t.Parallel()
 	vsw := startWithConsole(t, "gsm7252ps")
 	sw := consoleSwitch(t, "gsm7252ps", consolesOf(vsw)[0], netgearswitch.WithCLIPassword("not-this-one"))
 	_, err := sw.GetPorts(t.Context())
@@ -178,6 +181,7 @@ func TestConsoleRefusesAWrongPasswordOnce(t *testing.T) {
 }
 
 func TestConsoleCancelled(t *testing.T) {
+	t.Parallel()
 	vsw := startWithConsole(t, "gsm7252ps")
 	device := consolesOf(vsw)[0]
 	for _, after := range []time.Duration{100 * time.Millisecond, 1400 * time.Millisecond, 2 * time.Second} {
@@ -223,6 +227,7 @@ func TestPinWarningOverAConsole(t *testing.T) {
 }
 
 func TestRecordOverAConsole(t *testing.T) {
+	t.Parallel()
 	for _, key := range consoleModels {
 		t.Run(key, func(t *testing.T) {
 			t.Parallel()
