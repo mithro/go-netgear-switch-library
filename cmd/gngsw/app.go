@@ -90,6 +90,10 @@ type globalFlags struct {
 	needsSNMP, noCredentials           bool // set by the command, not flags
 	sshHostKeys, httpsCertificates     []string
 
+	console               string
+	consoleBaud           int
+	consoleUseOpenSession bool
+
 	communityFile, writeCommunityFile, httpPasswordFile string
 }
 
@@ -108,6 +112,10 @@ func (f *globalFlags) params() resolve.Params {
 		NoCredentials:  f.noCredentials,
 		NSDPInterface:  f.nsdpInterface,
 		HTTPPassword:   f.httpPassword,
+		Console:        f.console,
+		ConsoleBaud:    f.consoleBaud,
+
+		ConsoleUseOpenSession: f.consoleUseOpenSession,
 
 		SSHHostKeySHA256: f.sshHostKeys, HTTPSCertificateSHA256: f.httpsCertificates,
 	}

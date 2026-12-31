@@ -510,3 +510,13 @@ func TestRunLeavesNoGoroutinesAfterCleanShutdown(t *testing.T) {
 		t.Errorf("goroutine count after run()+clean shutdown = %d, want <= %d (baseline)", after, before)
 	}
 }
+
+func TestRunWithConsoles(t *testing.T) {
+	stdout, stderr, stop, wait := startRun(t, []string{"-model", "gsm7252ps", "-model", "gs305ep", "-console"}, nil)
+	for _, a := range readAnnouncements(t, stdout, 2) {
+		if has := a.Model == "gsm7252ps"; (a.ConsolePort != 0) != has || (a.Console != "") != (has && runtime.GOOS == "linux") {
+			t.Errorf("%s: console %q and port %d", a.Model, a.Console, a.ConsolePort)
+		}
+	}
+	stopAndWait(t, stop, wait, exitOK, stderr)
+}

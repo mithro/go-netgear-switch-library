@@ -70,7 +70,7 @@ type selectorFields struct {
 // upload_certificate/upload_certificate_scp, which deliberately omit it (see
 // write.go's own doc comment on those two).
 type backendField struct {
-	Backend *string `json:"backend,omitempty" jsonschema:"pin the protocol used: snmp|nsdp|http|ssh|telnet|console; omit to use the model's default backend"`
+	Backend *string `json:"backend,omitempty" jsonschema:"pin the protocol used: snmp|nsdp|http|ssh|telnet|console; omit to use the model's default backend. console needs console.device in the server's own inventory"`
 }
 
 // backendDoc is appended to every one of the 15 generically-registered read
@@ -81,7 +81,7 @@ type backendField struct {
 // server.py's write tools are declared individually with a plain docstring,
 // never routed through the `_register_read`-equivalent helper that adds this
 // suffix.
-const backendDoc = " Optional 'backend' pins the protocol used: snmp|nsdp|http|ssh|telnet|console. Omit it to use the model's default backend. The chosen backend either serves the operation or the call fails -- it is NEVER quietly run over a different protocol."
+const backendDoc = " Optional 'backend' pins the protocol used: snmp|nsdp|http|ssh|telnet|console. Omit it to use the model's default backend. The chosen backend either serves the operation or the call fails -- it is NEVER quietly run over a different protocol. 'console' is the serial port, only for a switch whose entry in the server's own inventory ($NGSW_INVENTORY) has console.device. Somebody may be working there: use it only if the user asks for it."
 
 // backendNames maps every backend name this server accepts (case-
 // insensitively, see parseBackendName) to its model.Backend, mirroring
@@ -165,7 +165,14 @@ func resolveSwitch(env EnvFunc, sel selectorFields) (*netgearswitch.Switch, erro
 		NSDPInterface: sel.NSDPInterface,
 		HTTPPassword:  sel.HTTPPassword,
 	}
-	return newSwitch(p, resolve.WithEnv(env))
+	// Without a Params.Backend a console comes from the inventory only, and here only from
+	// the server's own: whoever runs the server says which port belongs to which switch, and
+	// not the environment or an AI model, which could type into any device or address.
+	sw, err := newSwitch(p, resolve.WithEnv(env))
+	if err == nil && sel.Config != "" {
+		netgearswitch.WithConsole("", 0)(sw) // none
+	}
+	return sw, err
 }
 
 // writesEnabled reports whether the write tools should be registered,

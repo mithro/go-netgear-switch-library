@@ -24,7 +24,7 @@ type hostKeyOutcome struct {
 
 // registerHostKeyTools registers generate_ssh_host_key and delete_ssh_host_key.
 func registerHostKeyTools(s *mcp.Server, env EnvFunc) {
-	const both = "Needs backend \"telnet\", which sends the password unencrypted, and SSH turned off (set_service); until SSH is on again the " +
+	const both = "Needs backend \"telnet\", which sends the password unencrypted, or \"console\", and SSH turned off (set_service); until SSH is on again the " +
 		"switch cannot be reached over it. GSM7252PS, M4300-24X and M4300-16X only. The command comes from NETGEAR's manuals and nobody has " +
 		"recorded it on a switch. Do not use force=true unless the user has agreed to what the refusal says. An error saying that the " +
 		"outcome is NOT KNOWN means: do not repeat the call, use get_ssh_host_key_status. Pass the returned 'warnings' on to the user."

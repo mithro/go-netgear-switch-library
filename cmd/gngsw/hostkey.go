@@ -16,9 +16,9 @@ import (
 // hostKeyHelp is the part of the help that both commands share.
 const hostKeyHelp = `
 
-It needs --backend telnet, and works on the GSM7252PS, M4300-24X and M4300-16X. SSH
+It needs --backend telnet or console, and works on the GSM7252PS, M4300-24X and M4300-16X. SSH
 must be off, which only NETGEAR's user manual for the M4300 says; turn it off with
-"--backend telnet set-service ssh off". Telnet sends the password unencrypted, and
+"set-service ssh off" over the same backend. Telnet sends the password unencrypted, and
 until SSH is on again the switch cannot be reached over it.
 
 The command comes from NETGEAR's manuals: version 10.0 for the GSM7252PS, and 12.0.15
@@ -53,7 +53,7 @@ func newHostKeyStatusCmd(cc *cmdContext) *cobra.Command {
 		Use: "ssh-host-key-status", Short: "show which types of SSH host key the switch has, and whether SSH is on", Args: cobra.NoArgs,
 		Long: "Show which types of SSH host key the switch has, whether SSH is on, and which key is being\n" +
 			"generated. The web pages do not say the last. It works on the GSM7252PS, M4300-24X and\n" +
-			"M4300-16X, over http, ssh and telnet. The switch does not show the size or fingerprint of\n" +
+			"M4300-16X, over http, ssh, telnet and console. The switch does not show the size or fingerprint of\n" +
 			"its keys: for those of the one it uses, see ssh-host-key.",
 		RunE: func(*cobra.Command, []string) error {
 			return runRead(cc, func(ctx context.Context, sw *netgearswitch.Switch) (netgearswitch.SSHHostKeyStatus, error) {
@@ -76,7 +76,7 @@ func newHostKeyCmd(cc *cmdContext, generate bool) *cobra.Command {
 
 	cmd := &cobra.Command{
 		Use:   verb + "-ssh-host-key rsa|dsa",
-		Short: verb + " an SSH host key of the switch (telnet backend; GSM7252PS and M4300 only; from NETGEAR's manuals, never recorded on a switch)",
+		Short: verb + " an SSH host key of the switch (telnet or console backend; GSM7252PS and M4300 only; from NETGEAR's manuals, never recorded on a switch)",
 		Long:  help + hostKeyHelp,
 		Args:  cobra.ExactArgs(1),
 	}

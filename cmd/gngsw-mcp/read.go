@@ -31,15 +31,23 @@ type readIn struct {
 func registerRead[T any](s *mcp.Server, env EnvFunc, name, description string, call func(ctx context.Context, sw *netgearswitch.Switch, opts ...netgearswitch.ReadOption) (T, error)) {
 	addTool(s, &mcp.Tool{Name: name, Description: description + backendDoc},
 		func(ctx context.Context, _ *mcp.CallToolRequest, in readIn) (*mcp.CallToolResult, any, error) {
+			backend, backendErr := parseBackendName(in.Backend)
+			if backend != nil && *backend == netgearswitch.BackendConsole {
+				// The server must not stop before the console is logged out.
+				console, end, err := beginWrite(ctx, consoleRead)
+				if err != nil {
+					return nil, nil, err
+				}
+				defer end()
+				ctx = console
+			}
 			sw, err := resolveSwitch(env, in.selectorFields)
 			if err != nil {
 				return nil, nil, err
 			}
 			defer closeSwitch(sw)
-
-			backend, err := parseBackendName(in.Backend)
-			if err != nil {
-				return nil, nil, err
+			if backendErr != nil {
+				return nil, nil, backendErr
 			}
 			v, opErr := call(ctx, sw, readOptsForBackend(backend)...)
 			return jsonResult(readResult(name, v, opErr))

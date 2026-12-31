@@ -62,6 +62,12 @@
 // upload_certificate always logs in there. The descriptions of the backend argument and of
 // upload_certificate say so. No tool uses the web UI of an S3300 otherwise.
 //
+// The backend "console" is the serial port of the switch. It works only for a switch
+// whose entry in NGSW_INVENTORY has console.device. No tool argument names a port, nor an
+// inventory with one, so that a model cannot type into any device or address. The console is
+// never a default, takes some seconds, and is refused while somebody is logged in there. A warning
+// in the server's log says if one may still be logged in after a call.
+//
 // Prefer the inventory: what a tool gets as an argument, such as community,
 // http_password, scp_password or key_pem, has been seen by the model that wrote the
 // call and by whatever keeps a record of it.
@@ -129,8 +135,8 @@
 // not supported.
 //
 // save_config saves everything that is running, also changes made by others. It works over
-// SNMP on the GSM7252PS and S3300, and with "backend" ssh or telnet on these and the M4300s
-// (S3300: telnet only). Its "ok" is true only if the
+// SNMP on the GSM7252PS and S3300, and with "backend" ssh, telnet or console on these and
+// the M4300s (S3300: no ssh). Its "ok" is true only if the
 // switch was seen to save, which over the command line only its log shows, and only on an
 // S3300 as far as is known; "said" has its answer. So on the others "outcome" is
 // normally "not_confirmed", which is no failure (that has "error"), and saving again shows

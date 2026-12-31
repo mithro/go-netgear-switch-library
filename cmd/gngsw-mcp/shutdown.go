@@ -42,8 +42,12 @@ type toldCancel struct {
 	c       chan struct{}
 }
 
+// consoleRead stands for a read over a serial console, which counts as a write here: if
+// the server ended in the middle of it, the console would stay logged in.
+const consoleRead = "a read over a console"
+
 // putsBack are the writes that undo their first half if they are cancelled.
-var putsBack = map[string]bool{"cycle_poe": true, "clear_poe_fault": true, "upload_certificate_scp": true}
+var putsBack = map[string]bool{consoleRead: true, "cycle_poe": true, "clear_poe_fault": true, "upload_certificate_scp": true}
 
 // newWriteTracker returns the limits in use.
 //

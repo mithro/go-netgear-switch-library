@@ -603,7 +603,7 @@ func registerSetService(s *mcp.Server, env EnvFunc) {
 	addTool(s, &mcp.Tool{
 		Name: name,
 		Description: "Turn http, https, ssh or telnet access to the switch on or off, and read it back. Needs backend " +
-			"\"ssh\" or \"telnet\"; GSM7252PS, M4300-24X and M4300-16X only. The commands come from NETGEAR's manuals and " +
+			"\"ssh\", \"telnet\" or \"console\"; GSM7252PS, M4300-24X and M4300-16X only. The commands come from NETGEAR's manuals and " +
 			"nobody has recorded them on a switch. Refused without force=true: turning off the service that the call " +
 			"itself goes over, and the last one that lets anybody in, as far as the switch says. The check and the command " +
 			"are two steps: do not turn off two services at the same time, since that can lock everybody out. The refusal says what would be lost; do not use force=true " +
@@ -650,8 +650,8 @@ func registerSaveConfig(s *mcp.Server, env EnvFunc) {
 		Name: name,
 		Description: "Save the running configuration to non-volatile memory. Stores EVERYTHING currently running, including " +
 			"others' unsaved changes. Over SNMP on the GSM7252PS and S3300 (the SET was accepted on both on 2026-12-12, " +
-			"status 3, 2, 3); with backend ssh or telnet on these and the M4300s, which NEED the backend named " +
-			"(S3300: telnet only, and that it knows the command, write memory, is assumed). No one restarted a switch to see the saved configuration (write_verified stays " +
+			"status 3, 2, 3); with backend ssh, telnet or console on these and the M4300s, which NEED the backend named " +
+			"(S3300: no ssh, and that it knows the command, write memory, is assumed). No one restarted a switch to see the saved configuration (write_verified stays " +
 			"false). Returns what was observed: 'confirmed' (and 'ok') is true only when the SNMP status " +
 			"changed around the request and ended complete, or, over ssh or telnet, when the switch said that it saved " +
 			"and no more, or said nothing at all, AND its log has a new line about it. " +
