@@ -11,6 +11,7 @@ import (
 	netgearswitch "github.com/mithro/go-netgear-switch-library"
 	"github.com/mithro/go-netgear-switch-library/capabilities"
 	"github.com/mithro/go-netgear-switch-library/fastpath"
+	"github.com/mithro/go-netgear-switch-library/internal/startfake"
 	"github.com/mithro/go-netgear-switch-library/model"
 	"github.com/mithro/go-netgear-switch-library/virtual"
 	"github.com/mithro/go-netgear-switch-library/webui"
@@ -25,14 +26,7 @@ func TestWebVLANOnGSM7252PS(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	vsw, err := virtual.NewVirtualSwitch(m.Key)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := vsw.Start(); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = vsw.Stop() })
+	vsw := startfake.Start(t, m.Key)
 	clients := newOSClients(t, vsw, m)
 	shown := func(want bool) {
 		t.Helper()
@@ -92,14 +86,7 @@ func TestDeleteVlanThatIsAProtectedPortsPVID(t *testing.T) {
 		if !m.Verified {
 			continue
 		}
-		vsw, err := virtual.NewVirtualSwitch(m.Key)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := vsw.Start(); err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { _ = vsw.Stop() })
+		vsw := startfake.Start(t, m.Key)
 		for b, sw := range newOSClients(t, vsw, m, netgearswitch.WithProtectedPorts(protected)) {
 			if !capabilities.For(m, b, deleteVlan).Supported() {
 				continue
@@ -131,14 +118,7 @@ func TestGetVLANIsOneOfGetVLANs(t *testing.T) {
 		if !m.Verified {
 			continue
 		}
-		vsw, err := virtual.NewVirtualSwitch(m.Key)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := vsw.Start(); err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { _ = vsw.Stop() })
+		vsw := startfake.Start(t, m.Key)
 		readers := map[string]interface {
 			GetVLANs(context.Context) ([]model.VLANInfo, error)
 			GetVLAN(context.Context, int) (*model.VLANInfo, error)
@@ -199,14 +179,7 @@ func TestDeleteVlanReadsLittleOverTheWeb(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	vsw, err := virtual.NewVirtualSwitch(m.Key)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := vsw.Start(); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = vsw.Stop() })
+	vsw := startfake.Start(t, m.Key)
 	for _, c := range []struct {
 		vlan  int
 		ports []int
@@ -242,14 +215,7 @@ func TestWebVLANOnGS110EMX(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	vsw, err := virtual.NewVirtualSwitch(m.Key)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := vsw.Start(); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = vsw.Stop() })
+	vsw := startfake.Start(t, m.Key)
 	session := &countedSession{Session: webui.NewHTTPClient(httpHostOf(vsw), "password", webui.HTTPSpecs[m.Key])}
 	sw, err := netgearswitch.New(m, vsw.Host, netgearswitch.WithHTTPClient(session), netgearswitch.WithProtectedPorts(10))
 	if err != nil {
@@ -292,14 +258,7 @@ func TestMissingVLANIsNoHintAboutThePage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	vsw, err := virtual.NewVirtualSwitch(m.Key)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := vsw.Start(); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = vsw.Stop() })
+	vsw := startfake.Start(t, m.Key)
 	sw, err := netgearswitch.New(m, httpHostOf(vsw), netgearswitch.WithHTTPPassword("password"), netgearswitch.WithBackend(model.BackendHTTP))
 	if err != nil {
 		t.Fatal(err)

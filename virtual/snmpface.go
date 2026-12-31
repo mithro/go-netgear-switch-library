@@ -189,6 +189,10 @@ func (f *SnmpFace) handle(req *gosnmp.SnmpPacket) *gosnmp.SnmpPacket {
 		PDUType:   gosnmp.GetResponse,
 		RequestID: req.RequestID,
 	}
+	if f.view.state.nothingKnown() {
+		resp.Variables, resp.Error, resp.ErrorIndex = echoRequest(req.Variables), gosnmp.GenErr, 1
+		return resp
+	}
 	switch req.PDUType {
 	case gosnmp.GetRequest:
 		resp.Variables = f.handleGet(req.Variables)

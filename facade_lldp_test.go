@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	netgearswitch "github.com/mithro/go-netgear-switch-library"
+	"github.com/mithro/go-netgear-switch-library/internal/startfake"
 	"github.com/mithro/go-netgear-switch-library/model"
 	"github.com/mithro/go-netgear-switch-library/virtual"
 )
@@ -80,6 +81,7 @@ func eachLLDPBackend(t *testing.T, neighbours []virtual.LldpSim, check func(*tes
 			vsw.State.Ports = map[int]*virtual.PortSim{osPort: {Name: "1/0/1", IfType: 6}}
 		}
 		vsw.State.Lldp = neighbours
+		startfake.CheckLogins(t, vsw.State)
 		if err := vsw.Start(); err != nil {
 			t.Fatal(err)
 		}
