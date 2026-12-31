@@ -1,0 +1,79 @@
+package main
+
+import (
+	"net"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+
+	"github.com/mithro/go-netgear-switch-library/internal/startfake"
+)
+
+func TestPortsOfSSHAndTelnet(t *testing.T) {
+	vsw := startfake.Start(t, "gsm7252ps")
+	secret := filepath.Join(t.TempDir(), "secret")
+	if err := os.WriteFile(secret, []byte("password\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	run := func(line string) (int, string, string) {
+		return runCLI(append([]string{"--host", net.JoinHostPort("127.0.0.1", "1"), "--model", "gsm7252ps", "--community", "public", "--http-password-file", secret},
+			strings.Fields(line)...), "", nil)
+	}
+	for flag, port := range map[string]int{"ssh": vsw.SSHPort, "telnet": vsw.TelnetPort} {
+		given := " --" + flag + "-port " + strconv.Itoa(port)
+		if code, _, errOut := run("--backend " + flag + given + " hostname"); code != 0 || errOut != "" {
+			t.Errorf("%s: exit %d, %q", given, code, errOut)
+		}
+		for _, command := range []string{"hostname", "pvid 3 1 --yes", "pvid 3 1 --dry-run"} {
+			if code, out, errOut := run("--backend " + flag + " " + command); code == 0 || out != "" || !strings.Contains(errOut, "--"+flag+"-port") {
+				t.Errorf("%s %s: exit %d, %q, %q", flag, command, code, out, errOut)
+			}
+		}
+		for _, command := range []string{"pvid 3 1", "vlan create 9 x", "port 3 down", "save-config", "hostname set x", "snmp-community remove 1", "delete-ssh-host-key rsa"} {
+			for _, last := range []string{" --dry-run", " --yes"} {
+				if code, out, errOut := run("--backend " + flag + " " + command + last); code != 1 || out != "" || !strings.Contains(errOut, "the port 1 in the host") ||
+					strings.HasPrefix(errOut, "error: DRY-RUN: this would be refused: ") != (last == " --dry-run") || strings.Count(errOut, "DRY-RUN") > 1 {
+					t.Errorf("%s %s%s: exit %d, %q, %q", flag, command, last, code, out, errOut)
+				}
+			}
+		}
+		if _, _, errOut := run("--backend http" + given + " hostname"); !strings.Contains(errOut, "note: --"+flag+"-port changes nothing here") {
+			t.Errorf("%s over http: %q", given, errOut)
+		}
+		for _, bad := range []string{"0", "65536", "x"} {
+			if code, _, errOut := run("--" + flag + "-port " + bad + " models"); code != 2 || !strings.Contains(errOut, "not a port from 1 to 65535") {
+				t.Errorf("%s %s: exit %d, %q", flag, bad, code, errOut)
+			}
+		}
+	}
+	scp := "upload-certificate-scp --force --scp-source a@b --scp-password-file " + secret
+	for _, line := range []string{"ssh-host-key", scp + " --yes", scp + " --dry-run"} {
+		if code, _, errOut := run(line); code == 0 || !strings.Contains(errOut, "--ssh-port") {
+			t.Errorf("%s: exit %d, %q", line, code, errOut)
+		}
+	}
+
+	// The flag wins over the inventory.
+	inventory := filepath.Join(t.TempDir(), "switches.toml")
+	for _, tc := range []struct {
+		backend string
+		port    int
+		flags   []string
+	}{
+		{"ssh", vsw.SSHPort, nil},
+		{"ssh", 1, []string{"--ssh-port", strconv.Itoa(vsw.SSHPort)}},
+		{"telnet", vsw.TelnetPort, nil},
+		{"telnet", 1, []string{"--telnet-port", strconv.Itoa(vsw.TelnetPort)}},
+	} {
+		text := "[switches.a]\nmodel = \"gsm7252ps\"\nhost = \"127.0.0.1:1\"\n" + tc.backend + ".port = " + strconv.Itoa(tc.port) + "\n"
+		if err := os.WriteFile(inventory, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		argv := append([]string{"--config", inventory, "--switch", "a", "--backend", tc.backend, "--http-password-file", secret, "hostname"}, tc.flags...)
+		if code, _, errOut := runCLI(argv, "", nil); code != 0 || errOut != "" {
+			t.Errorf("%s.port = %d, %q: exit %d, %q", tc.backend, tc.port, tc.flags, code, errOut)
+		}
+	}
+}

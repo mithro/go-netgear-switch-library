@@ -212,7 +212,7 @@ func (s *Switch) CheckPoEConfig(c PoEConfig, requested ...model.Backend) error {
 	if len(requested) > 0 {
 		named = &requested[0]
 	}
-	chosen, err := resolveBackend(s.model, named, backendPreference)
+	chosen, err := s.resolve(named)
 	if err != nil {
 		return err
 	}
@@ -271,7 +271,7 @@ func (s *Switch) writeVia(ctx context.Context, requested *model.Backend, fn func
 		effective = s.backend
 	}
 
-	chosen, err := resolveBackend(s.model, effective, backendPreference)
+	chosen, err := s.resolve(effective)
 	if err != nil {
 		return err
 	}

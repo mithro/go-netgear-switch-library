@@ -1,6 +1,8 @@
 package main
 
 import (
+	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -63,5 +65,36 @@ model = "gs305ep"
 	}
 	if !slices.Equal(entries, want) {
 		t.Errorf("entries = %v, want %v", entries, want)
+	}
+}
+
+// No tool takes a port for SSH or telnet, so the error has to say where one belongs.
+func TestAPortInTheHostIsNotForSSH(t *testing.T) {
+	session := newTestSession(t, BuildServer(mapEnv(map[string]string{writeEnvVar: "1"})))
+	const host = "192.0.2.1:2222"
+	for tool, more := range map[string]map[string]any{
+		"get_ports": {"backend": "ssh"}, "get_hostname": {"backend": "telnet"},
+		"set_hostname":           {"backend": "ssh", "name": "x"},
+		"upload_certificate_scp": {"scp_source": "a@192.0.2.9", "scp_password": "p", "remote_dir": "/x", "force": true},
+	} {
+		args := map[string]any{"host": host, "model": "gsm7252ps", "http_password": "p"}
+		maps.Copy(args, more)
+		if text := textOf(t, callTool(t, session, tool, args)); !strings.Contains(text, "the port 2222 in the host") || !strings.Contains(text, "in the inventory") {
+			t.Errorf("%s: %s", tool, text)
+		}
+	}
+	described := 0
+	for tool, def := range listToolDefs(t, session) {
+		text := fmt.Sprint(def.InputSchema)
+		if !strings.Contains(text, "SSH and telnet are refused with one") {
+			continue
+		}
+		described++
+		if !strings.Contains(text, "SSH and telnet are refused with one unless the inventory says their port") {
+			t.Errorf("%s does not say where their port belongs: %s", tool, text)
+		}
+	}
+	if described < 2 {
+		t.Errorf("%d tools say what a port in the host is for", described)
 	}
 }

@@ -258,7 +258,10 @@ func TestNewGoSNMPClient_HostPort(t *testing.T) {
 		{"bare IP", "10.1.5.20", "10.1.5.20", 161},
 		{"host with port", "switch.example.com:1161", "switch.example.com", 1161},
 		{"IP with port", "10.1.5.20:161", "10.1.5.20", 161},
-		{"non-numeric port falls back to default", "switch.example.com:snmp", "switch.example.com", 161},
+		{"IPv6", "2001:db8::1", "2001:db8::1", 161},
+		{"IPv6 in brackets", "[2001:db8::1]", "2001:db8::1", 161},
+		{"nothing after the colon", "192.0.2.1:", "192.0.2.1", 161},
+		{"IPv6 with port", "[2001:db8::1]:1161", "2001:db8::1", 1161},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -270,6 +273,16 @@ func TestNewGoSNMPClient_HostPort(t *testing.T) {
 				t.Errorf("port = %d, want %d", c.port, tt.wantPort)
 			}
 		})
+	}
+}
+
+// Another port than the one that was written would be a guess.
+func TestGoSNMPClient_RefusesAPortItCannotRead(t *testing.T) {
+	for _, port := range []string{"snmp", "0", "65536", "-1"} {
+		_, err := NewGoSNMPClient("192.0.2.1:"+port, "public").Get(context.Background(), []string{"1.3.6.1.2.1.1.1.0"})
+		if !errors.Is(err, model.ErrConfig) || !strings.Contains(err.Error(), "is not a port") {
+			t.Errorf("%q: %v, want ErrConfig", port, err)
+		}
 	}
 }
 

@@ -30,7 +30,7 @@ func (s *Switch) requireSNMPAccess(requested *model.Backend) error {
 	if requested == nil {
 		requested = s.backend
 	}
-	chosen, err := resolveBackend(s.model, requested, backendPreference)
+	chosen, err := s.resolve(requested)
 	if err != nil {
 		return err
 	}

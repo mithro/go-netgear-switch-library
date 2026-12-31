@@ -100,7 +100,8 @@ type WriteRequest struct {
 	// Description says what will be done, such as "set port 12 speed to 1000M
 	// full-duplex". It is printed, so it must not contain a secret.
 	Description string
-	// Warning, if not empty, is shown above the confirmation prompt.
+	// Warning, if not empty, is printed on Err before the prompt, and also if nothing is
+	// asked: with AssumeYes and in a dry run.
 	Warning string
 	// Action makes the change.
 	Action func() error
@@ -130,6 +131,11 @@ func DoWrite(streams Streams, req WriteRequest) (int, error) {
 // ahead. If it is false, code is the exit code: ExitOK for a dry run, ExitError
 // for a declined prompt. req.Action is not used.
 func Approve(streams Streams, req WriteRequest) (approved bool, code int, err error) {
+	if req.Warning != "" {
+		if _, err := fmt.Fprintln(streams.Err, req.Warning); err != nil {
+			return false, ExitError, err
+		}
+	}
 	if req.DryRun {
 		if _, err := fmt.Fprintf(streams.Out, "DRY-RUN: would %s on %s (nothing sent)\n", req.Description, req.Host); err != nil {
 			return false, ExitError, err
@@ -138,9 +144,6 @@ func Approve(streams Streams, req WriteRequest) (approved bool, code int, err er
 	}
 
 	prompt := fmt.Sprintf("About to %s on %s.", req.Description, req.Host)
-	if req.Warning != "" {
-		prompt = req.Warning + "\n" + prompt
-	}
 	ok, err := Confirm(streams, prompt, req.AssumeYes)
 	if err != nil {
 		return false, ExitError, err

@@ -63,6 +63,15 @@ func (cc *cmdContext) remarkOnLogin(sw *netgearswitch.Switch) {
 	if cc.flags.https != nil && backend != netgearswitch.BackendHTTP {
 		say(cc.app.Stderr, "note: ", fmt.Sprintf("--https changes nothing here: this command uses %s, not the web UI", backend))
 	}
+	for _, port := range []struct {
+		flag  string
+		given int
+		of    netgearswitch.Backend
+	}{{"--ssh-port", cc.flags.sshPort, netgearswitch.BackendSSH}, {"--telnet-port", cc.flags.telnetPort, netgearswitch.BackendTelnet}} {
+		if port.given != 0 && backend != port.of {
+			say(cc.app.Stderr, "note: ", fmt.Sprintf("%s changes nothing here: this command uses %s", port.flag, backend))
+		}
+	}
 	for _, pin := range []struct {
 		flag, what string
 		given      []string
