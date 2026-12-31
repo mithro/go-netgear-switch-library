@@ -18,6 +18,7 @@ package virtual
 
 import (
 	"bytes"
+	"context"
 	"encoding/binary"
 	"fmt"
 	"net"
@@ -59,7 +60,7 @@ type NsdpFace struct {
 
 	mu      sync.Mutex
 	conn    *net.UDPConn
-	stopped chan struct{} // closed by Stop
+	stop    context.CancelFunc
 	replies func(request, reply nsdp.Packet) []NsdpReply
 	wg      sync.WaitGroup
 
@@ -80,6 +81,8 @@ type NsdpFace struct {
 	authFailures int
 
 	boot int // the number of the boot that they belong to
+
+	fault Fault // of the request that handle has just answered
 }
 
 // nextSalt issues a fresh 4-byte AUTH_V2_SALT and stores it for the next v2
@@ -141,6 +144,8 @@ type NsdpReply struct {
 // with a changed Sequence, or with a reply it kept from an earlier request. The
 // request takes effect on the state in any case.
 //
+// It is not called for a request with which State.Fault makes something go wrong.
+//
 // fn is called from one goroutine at a time. nil, the default, sends the proper
 // reply.
 func (f *NsdpFace) SetReplies(fn func(request, reply nsdp.Packet) []NsdpReply) {
@@ -169,10 +174,11 @@ func (f *NsdpFace) Start() (port int, err error) {
 		return 0, fmt.Errorf("virtual: NsdpFace.Start: listen udp on %s: %w", f.host, err)
 	}
 	f.conn = conn
-	f.stopped = make(chan struct{})
+	ctx, stop := context.WithCancel(context.Background())
+	f.stop = stop
 
 	f.wg.Add(1)
-	go f.serve(conn, f.stopped)
+	go f.serve(ctx, conn)
 
 	udpAddr, ok := conn.LocalAddr().(*net.UDPAddr)
 	if !ok {
@@ -191,7 +197,7 @@ func (f *NsdpFace) Stop() error {
 	conn := f.conn
 	f.conn = nil
 	if conn != nil {
-		close(f.stopped)
+		f.stop()
 	}
 	f.mu.Unlock()
 
@@ -211,7 +217,7 @@ func (f *NsdpFace) Stop() error {
 // silently dropped -- no response at all, matching real hardware's
 // silent-drop behavior for anything it can't parse (D-NSDP §7.2). Exits
 // when conn is closed (Stop, or any other read error).
-func (f *NsdpFace) serve(conn *net.UDPConn, stopped <-chan struct{}) {
+func (f *NsdpFace) serve(ctx context.Context, conn *net.UDPConn) {
 	defer f.wg.Done()
 	buf := make([]byte, 65535)
 	for {
@@ -234,6 +240,18 @@ func (f *NsdpFace) serve(conn *net.UDPConn, stopped <-chan struct{}) {
 			continue // unrecognized op: no response, matching real hardware
 		}
 
+		if f.fault != (Fault{}) {
+			if !f.fault.wait(ctx) {
+				return
+			}
+			if out, err := resp.Encode(); err == nil {
+				if out = f.fault.packet(out); out != nil && f.state.bootNow() == boot {
+					_, _ = conn.WriteToUDP(out, raddr)
+				}
+			}
+			continue
+		}
+
 		f.mu.Lock()
 		replies := f.replies
 		f.mu.Unlock()
@@ -254,7 +272,7 @@ func (f *NsdpFace) serve(conn *net.UDPConn, stopped <-chan struct{}) {
 					if f.state.bootNow() == boot { // a restart loses it
 						sendNSDP(conn, raddr, r.Packet)
 					}
-				case <-stopped:
+				case <-ctx.Done():
 				}
 			}()
 		}
@@ -293,6 +311,18 @@ func (f *NsdpFace) handle(req nsdp.Packet) (*nsdp.Packet, error) {
 		f.saltMu.Unlock()
 	}
 
+	f.fault = Fault{}
+	if req.Op == nsdp.OpReadRequest || req.Op == nsdp.OpWriteRequest {
+		f.fault = f.state.faultFor(func() Request { return nsdpRequest(req) })
+	}
+	if !f.fault.acts() {
+		resp := &nsdp.Packet{Op: nsdp.OpReadResponse, ClientMAC: req.ClientMAC, ServerMAC: append([]byte(nil), f.state.NsdpMac[:]...), Sequence: req.Sequence}
+		if req.Op == nsdp.OpWriteRequest {
+			resp.Op = nsdp.OpWriteResponse
+		}
+		f.fault.refuseNSDP(req, resp)
+		return resp, nil
+	}
 	switch req.Op {
 	case nsdp.OpReadRequest:
 		resp := f.readResponse(req)

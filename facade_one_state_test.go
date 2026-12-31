@@ -1322,6 +1322,7 @@ func (r *osRunner) truth(fields []osField) (values []string, settings map[string
 // from the direct change.
 var osNotSettings = map[string]string{
 	"SaveConfig":        "how the fake saves, not what",
+	"Fault":             "what goes wrong, not a setting",
 	"PDUEgressWrites":   "notes for one SNMP request",
 	"CliStatusLagReads": "counts down with each read over the command line",
 }

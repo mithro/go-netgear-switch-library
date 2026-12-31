@@ -40,6 +40,7 @@ import (
 	gossh "golang.org/x/crypto/ssh"
 
 	"github.com/mithro/go-netgear-switch-library/fastpath"
+	"github.com/mithro/go-netgear-switch-library/model"
 )
 
 // sshLegacyKeyExchange duplicates fastpath's own unexported
@@ -212,6 +213,7 @@ func (f *SSHFace) Stop() error {
 // lifetime, never shrinking until Stop.
 func (f *SSHFace) trackConn(ctx gliderssh.Context, conn net.Conn) net.Conn {
 	ctx.SetValue(bootKey{}, bootOf(conn))
+	ctx.SetValue(connKey{}, conn)
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.conns == nil {
@@ -220,6 +222,9 @@ func (f *SSHFace) trackConn(ctx gliderssh.Context, conn net.Conn) net.Conn {
 	f.conns[conn] = struct{}{}
 	return &sshUntrackOnClose{Conn: conn, face: f}
 }
+
+// connKey is the context key of the connection that a session came over.
+type connKey struct{}
 
 // untrackConn removes conn from f.conns (a no-op if Stop already cleared it
 // to nil, or if conn was never tracked -- e.g. Stop's own force-close loop
@@ -273,6 +278,8 @@ func (f *SSHFace) handleSession(sess gliderssh.Session) {
 	defer f.wg.Done()
 	face := NewCliFace(f.state, f.spec)
 	face.boot, _ = sess.Context().Value(bootKey{}).(*boot)
+	conn, _ := sess.Context().Value(connKey{}).(net.Conn)
+	face.over, face.hangUp = model.BackendSSH, func() { _ = conn.Close() }
 	// CliFace.Close is a documented no-op (cliface.go); nothing to report.
 	defer func() { _ = face.Close() }()
 	// ModelKey is set once at construction and never changed afterward in

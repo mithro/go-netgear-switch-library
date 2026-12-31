@@ -218,6 +218,11 @@ type CliFace struct {
 	// Without them neither a restart nor turning off a service ends it.
 	boot    *boot
 	service string
+
+	// over is the interface that it serves, if it has a client of its own, and hangUp closes
+	// the connection. They are for State.Fault.
+	over   model.Backend
+	hangUp func()
 }
 
 // errSessionEnded is what a command gets if the switch had ended the session before.

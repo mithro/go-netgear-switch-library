@@ -148,8 +148,30 @@
 //
 // # Provoking refusals and failures
 //
-// There is no general way to inject an error, a delay or a lost packet. These
-// things make a request fail:
+// State.Fault is a function that is asked about every request, over any interface, and says
+// what goes wrong with it: the request or the answer is lost, the answer comes late or is
+// cut off, the connection is dropped before or after the switch has acted, or the switch
+// refuses. [State]'s Fault example does that to the second change. Nothing is random, and
+// without the function nothing changes.
+//
+// What is known of real switches, and what is invented:
+//
+//   - When a real switch loses an answer or drops a connection is not known, only that some
+//     do: a gs110emx and a gsm7252ps drop web connections now and then. What the client sees
+//     is that of any network. A delay over SNMP or NSDP holds up the requests after
+//     it, as if the switch served one at a time, which is assumed.
+//   - Refuse answers in a form that real switches use: an SNMP error status, a web page with
+//     an HTTP status, result 0x0300 (error 3, read-only) of NSDP as measured on a gs110emx,
+//     and "% Invalid input detected at '^' marker." of the command line. That a real switch
+//     would refuse this request, or with this number or text, is not said.
+//   - On a serial console no connection can be dropped. The login stays, as on the
+//     hardware; the fake hangs up the caller's TCP connection to the console, and over a
+//     pseudo-terminal it only stays silent.
+//   - The logins of SSH, telnet and the console are not requests; those of the web are, but
+//     do not count as a change. Of "logout" and "reload" only DropBefore and Refuse are
+//     put into practice: for the rest of a reload see State.Reload.
+//
+// These things make a request fail too:
 //
 //   - A wrong community, password or user name.
 //   - An NSDP write with a wrong password. Models with the older scheme answer

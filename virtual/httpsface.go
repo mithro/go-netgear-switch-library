@@ -1,6 +1,7 @@
 package virtual
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/tls"
@@ -48,6 +49,7 @@ type HTTPSFace struct {
 	port   int
 	srv    *http.Server
 	silent *silentConns
+	stop   context.CancelFunc // ends the context of every request
 	wg     sync.WaitGroup
 }
 
@@ -112,6 +114,7 @@ func (f *HTTPSFace) Start() (int, error) {
 		// HTTP/2 is off, as on a switch.
 		TLSNextProto: map[string]func(*http.Server, *tls.Conn, http.Handler){},
 	}
+	f.srv.BaseContext, f.stop = untilStopped()
 	f.wg.Go(func() {
 		_ = f.srv.ServeTLS(&serviceListener{Listener: ln, state: f.pages.state, service: "https"}, "", "")
 	})
@@ -121,6 +124,7 @@ func (f *HTTPSFace) Start() (int, error) {
 // Stop closes the port and waits up to 5 seconds for requests in progress. It ends
 // those that take longer and returns an error then.
 func (f *HTTPSFace) Stop() error {
+	f.stop()
 	err := f.silent.stop(f.srv, 5*time.Second)
 	f.wg.Wait()
 	if err != nil {

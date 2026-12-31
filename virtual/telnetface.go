@@ -39,6 +39,7 @@ import (
 	"sync"
 
 	"github.com/mithro/go-netgear-switch-library/fastpath"
+	"github.com/mithro/go-netgear-switch-library/model"
 )
 
 // --- server-side IAC handling (mirrors fastpath's unexported telnetConn) --
@@ -224,6 +225,7 @@ type TelnetFace struct {
 	mu       sync.Mutex // guards listener/conns (Start/Stop lifecycle only)
 	listener net.Listener
 	conns    map[net.Conn]struct{}
+	stop     context.CancelFunc
 	wg       sync.WaitGroup
 }
 
@@ -249,9 +251,11 @@ func (f *TelnetFace) Start() (port int, err error) {
 	}
 	f.listener = ln
 	f.conns = map[net.Conn]struct{}{}
+	ctx, stop := context.WithCancel(context.Background())
+	f.stop = stop
 
 	f.wg.Add(1)
-	go f.acceptLoop(untilTurnedOff(ln, f.state, "telnet"))
+	go f.acceptLoop(ctx, untilTurnedOff(ln, f.state, "telnet"))
 
 	tcpAddr, ok := ln.Addr().(*net.TCPAddr)
 	if !ok {
@@ -280,7 +284,7 @@ func (f *TelnetFace) Start() (port int, err error) {
 // "tracked" and "Stop already ran" are mutually exclusive with no gap
 // between them. false means abandon conn immediately, exactly like
 // SSHFace.trackConn returning nil for the same reason.
-func (f *TelnetFace) acceptLoop(ln net.Listener) {
+func (f *TelnetFace) acceptLoop(ctx context.Context, ln net.Listener) {
 	defer f.wg.Done()
 	for {
 		conn, err := ln.Accept()
@@ -299,7 +303,7 @@ func (f *TelnetFace) acceptLoop(ln net.Listener) {
 			defer f.wg.Done()
 			defer f.trackConn(conn, false)
 			defer func() { _ = conn.Close() }()
-			f.serveConn(conn)
+			f.serveConn(ctx, conn)
 		}()
 	}
 }
@@ -330,7 +334,7 @@ func (f *TelnetFace) trackConn(c net.Conn, add bool) bool {
 // a fresh *CliFace. A failed login simply returns (closing the connection
 // via acceptLoop's own defer); see the file-level doc comment for why no
 // retry/lockout is modeled.
-func (f *TelnetFace) serveConn(conn net.Conn) {
+func (f *TelnetFace) serveConn(ctx context.Context, conn net.Conn) {
 	tc := newTelnetServerConn(conn)
 	r := bufio.NewReader(tc)
 	if !f.login(tc, r) {
@@ -338,6 +342,7 @@ func (f *TelnetFace) serveConn(conn net.Conn) {
 	}
 	face := NewCliFace(f.state, f.spec)
 	face.boot, face.service = bootOf(conn), "telnet"
+	face.over, face.hangUp = model.BackendTelnet, func() { _ = conn.Close() }
 	// CliFace.Close is a documented no-op (cliface.go); nothing to report.
 	defer func() { _ = face.Close() }()
 	// ModelKey is set once at construction and never changed afterward in
@@ -352,7 +357,7 @@ func (f *TelnetFace) serveConn(conn net.Conn) {
 	f.state.LockState()
 	modelKey := f.state.ModelKey
 	f.state.UnlockState()
-	cliListenerLoop(context.Background(), tc, r, face, modelKey)
+	cliListenerLoop(ctx, tc, r, face, modelKey)
 }
 
 // login mirrors fastpath.telnetLogin's WIRE SHAPE from the other end: send
@@ -402,12 +407,14 @@ func (f *TelnetFace) Stop() error {
 	f.listener = nil
 	conns := f.conns
 	f.conns = nil
+	stop := f.stop
 	f.mu.Unlock()
 
 	if ln == nil {
 		return nil
 	}
 	var firstErr error
+	stop()
 	if err := ln.Close(); err != nil {
 		firstErr = err
 	}
