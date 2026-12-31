@@ -456,13 +456,17 @@ type ServiceSim struct {
 	MaxSessions *int
 	// Present is what the command line shows for HTTPS after "Certificate Present", or
 	// for SSH after "Keys Present". "" leaves the line out: both are from the manual
-	// of the M4300. Saved web pages show "Both" for the keys.
+	// of the M4300. Saved web pages show "Both" for the keys. For HTTPS nobody has recorded
+	// a word: the fake itself sets "Yes" or "No", and with "No" the HTTPS server has no
+	// certificate, so that no connection to it works.
 	Present string
 	// Generating is the type of SSH host key being made, "RSA" or "DSA", shown after "Key
 	// Generation In Progress" as long as GeneratingShows is above 0. Then it goes into
-	// Present. "" is shown as "None", and only if Present is not "".
+	// Present. "" is shown as "None", and only if Present is not "". For HTTPS it is "Yes"
+	// while a certificate is being made, shown after "Certificate Generation in Progress",
+	// and "" is shown as "No".
 	Generating string
-	// GeneratingShows is how many more times "show ip ssh" shows Generating.
+	// GeneratingShows is how many more times "show ip ssh", or "show ip http", shows Generating.
 	GeneratingShows int
 }
 
@@ -1274,7 +1278,21 @@ func cloneVlanMembershipPage(in *VlanMembershipPageSim) *VlanMembershipPageSim {
 // it on a switch. The caller holds the State lock.
 func (s *State) installCertificate(certPEM, keyPEM string) {
 	if pair, err := tls.X509KeyPair([]byte(certPEM), []byte(keyPEM)); err == nil {
-		s.webCertificate = &pair
+		s.presentCertificate(&pair)
+	}
+}
+
+// The words of the fake for a certificate, or for generating one. ASSUMED: the manuals give
+// none.
+const hasCertificate, noCertificate = "Yes", "No"
+
+// presentCertificate makes the HTTPS server present c, and the command line say that there
+// is a certificate, if it has the line. The caller holds the State lock.
+func (s *State) presentCertificate(c *tls.Certificate) {
+	s.webCertificate = c
+	if https := s.Services["https"]; https.Present != "" {
+		https.Present, https.Generating = hasCertificate, ""
+		s.Services["https"] = https
 	}
 }
 

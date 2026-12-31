@@ -87,15 +87,16 @@
 // Always available:
 //
 //	list_switches, get_support, identify, snapshot, get_device, get_event_log,
-//	get_hostname, get_https_certificate, get_lldp, get_macs, get_mgmt_ip,
-//	get_poe, get_poe_budget, get_ports, get_pvids, get_sensors, get_services,
+//	get_hostname, get_https_certificate, get_https_certificate_status, get_lldp,
+//	get_macs, get_mgmt_ip, get_poe, get_poe_budget, get_ports, get_pvids, get_sensors, get_services,
 //	get_snmp_access, get_ssh_host_key, get_ssh_host_key_status, get_stats, get_syslog,
 //	get_users, get_vlans
 //
 // Available only if NGSW_MCP_ALLOW_WRITES is 1, true, yes or on:
 //
 //	add_syslog_collector, change_snmp_community, clear_poe_fault, create_vlan, cycle_poe,
-//	delete_ssh_host_key, delete_vlan, generate_ssh_host_key, remove_snmp_community,
+//	delete_https_certificate, delete_ssh_host_key, delete_vlan, generate_https_certificate,
+//	generate_ssh_host_key, remove_snmp_community,
 //	remove_syslog_collector, save_config, set_flow_control, set_hostname,
 //	set_mgmt_ip, set_poe, set_poe_config, set_port_description, set_port_enabled,
 //	set_port_speed, set_pvid, set_service, set_syslog_enabled, set_vlan_membership,
@@ -144,6 +145,10 @@
 // generate_ssh_host_key and delete_ssh_host_key work over telnet or the console, with SSH
 // off. No tool takes a private key: loading one into the switch, and logging in with one,
 // are not supported.
+//
+// generate_https_certificate and delete_https_certificate work over ssh, telnet and the
+// console. The switch's own certificate is weak and ends after a year, so
+// upload_certificate_scp is better. Nobody has tried them on a real switch.
 //
 // save_config saves everything that is running, also changes made by others. It works
 // over SNMP on the GSM7252PS and S3300, and with "backend" ssh, telnet or console on

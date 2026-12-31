@@ -136,7 +136,7 @@ func isTerminal(w io.Writer) bool {
 var readCommands = []func(cc *cmdContext) *cobra.Command{
 	newPortsCmd, newStatsCmd, newVlansCmd, newPvidsCmd, newLLDPCmd, newMacsCmd,
 	newSensorsCmd, newPoeBudgetCmd, newUsersCmd, newServicesCmd, newEventsCmd, newSNMPAccessCmd, newShowCmd, newIdentifyCmd, newNSDPDeviceCmd,
-	newHTTPSCertificateCmd, newSSHHostKeyCmd, newHostKeyStatusCmd,
+	newHTTPSCertificateCmd, newSSHHostKeyCmd, newHostKeyStatusCmd, newCertificateStatusCmd,
 }
 
 func newPortsCmd(cc *cmdContext) *cobra.Command {

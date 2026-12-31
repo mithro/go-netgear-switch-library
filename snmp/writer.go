@@ -488,6 +488,16 @@ func (w *Writer) DeleteSSHHostKey(_ context.Context, _ model.SSHKeyType, _ bool)
 	return model.SSHHostKeyResult{}, fmt.Errorf("model %q: host keys are generated and deleted over telnet only: %w", w.model.Key, model.ErrUnsupportedCapability)
 }
 
+// GenerateHTTPSCertificate always returns an error wrapping [model.ErrUnsupportedCapability].
+func (w *Writer) GenerateHTTPSCertificate(_ context.Context, _ bool) (model.HTTPSCertificateResult, error) {
+	return model.HTTPSCertificateResult{}, fmt.Errorf("model %q: the certificate is generated and deleted over ssh and telnet only: %w", w.model.Key, model.ErrUnsupportedCapability)
+}
+
+// DeleteHTTPSCertificate always returns an error wrapping [model.ErrUnsupportedCapability].
+func (w *Writer) DeleteHTTPSCertificate(_ context.Context, _ bool) (model.HTTPSCertificateResult, error) {
+	return model.HTTPSCertificateResult{}, fmt.Errorf("model %q: the certificate is generated and deleted over ssh and telnet only: %w", w.model.Key, model.ErrUnsupportedCapability)
+}
+
 // SetPVID sets the VLAN given to untagged frames arriving on a port. It does
 // not change the port's membership of the VLAN. A protected port needs force.
 //

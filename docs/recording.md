@@ -123,8 +123,12 @@ guessed. The login before them is another matter, see above.
 ## What is taken out
 
 The passwords, communities and web sessions that the program knows are replaced in every
-usual spelling, and so is what looks like a password, community, private key or hash. If
-one of the known ones were still there, nothing would be written. MAC and IP addresses and
+usual spelling, and so is what looks like a password, community, private key or hash. In a
+command that has one, such as `username` or `snmptrap`, the rest of the line goes too, in a
+page up to the next tag or the end of the string. A page that shows `password X`, `key X`,
+`enable password X`, `user bob password X`, `password encrypted X` or `key encrypted X` keeps
+it, since a label can look the same, unless it stands after `CLI:` and a user, as in a log, or
+after a prompt such as `(Switch) #`. If one of the known ones were still there, nothing would be written. MAC and IP addresses and
 serial numbers stay.
 
 Scripts of the web UI are searched like pages, and there most of what is found is plain code, such

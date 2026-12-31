@@ -783,6 +783,35 @@ func (f *CliFace) hostKeyCommand(c string) (string, bool) {
 	return cliAccepted, true
 }
 
+// certificateCommand handles the commands that generate or delete the HTTPS certificate.
+//
+// FROM THE MANUALS (NETGEAR 202-11054-02 for the GSM7252PS, 202-11814-02 for the M4300s),
+// which also put them in configuration mode. ASSUMED: that they work with HTTPS on too, that
+// generating replaces a certificate without a question, that an accepted command prints
+// nothing, and that deleting a certificate that is not there is accepted.
+//
+// The HTTPS server presents the new certificate at once, and none after a deletion.
+func (f *CliFace) certificateCommand(c string) (string, bool) {
+	generate := c == "crypto certificate generate"
+	if !generate && c != "no crypto certificate generate" || f.state.ModelKey == "gsm7228ps" {
+		return "", false
+	}
+	if f.mode() != cliModeConfig {
+		return cliInvalid, true
+	}
+	https := f.state.Services["https"]
+	if generate {
+		if https.Present == "" {
+			https.Present = noCertificate
+		}
+		https.Generating = hasCertificate
+	} else {
+		https.Present = noCertificate
+	}
+	f.state.Services["https"] = https
+	return cliAccepted, true
+}
+
 // run is the actual per-command dispatcher Run/RunSCPCopy/RunWriteMemory
 // delegate to, mirroring Python VirtualCliFace.run.
 func (f *CliFace) run(command string) string {
@@ -794,6 +823,9 @@ func (f *CliFace) run(command string) string {
 		return out
 	}
 	if out, handled := f.hostKeyCommand(c); handled {
+		return out
+	}
+	if out, handled := f.certificateCommand(c); handled {
 		return out
 	}
 	if out, handled := f.communityCommand(c); handled {
@@ -932,7 +964,7 @@ func (f *CliFace) RunSCPCopy(ctx context.Context, command, _ string) (string, er
 		if file, ok := f.state.ScpFiles[source]; ok {
 			f.state.installCertificate(file, file)
 		} else if made, err := selfSigned("copied by SCP"); err == nil {
-			f.state.webCertificate = made
+			f.state.presentCertificate(made)
 		}
 	}
 	return fmt.Sprintf("Data transfer complete. bytes transferred to %s", dest), nil

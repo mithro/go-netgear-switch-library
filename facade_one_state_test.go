@@ -724,6 +724,24 @@ var oneStateChanges = map[string]osChange{
 		direct: []func(*virtual.State){osHostKeys("DSA")},
 		fields: []osField{osHostKeyTypes},
 	},
+	"generate_https_certificate": {
+		prepare: osCertificate("No"),
+		steps: []osWrite{func(ctx context.Context, sw *netgearswitch.Switch, w netgearswitch.Write) error {
+			_, err := sw.GenerateHTTPSCertificate(ctx, w)
+			return err
+		}},
+		direct: []func(*virtual.State){osCertificate("Yes")},
+		fields: []osField{osHasCertificate},
+	},
+	"delete_https_certificate": {
+		prepare: osCertificate("Yes"),
+		steps: []osWrite{func(ctx context.Context, sw *netgearswitch.Switch, w netgearswitch.Write) error {
+			_, err := sw.DeleteHTTPSCertificate(ctx, w)
+			return err
+		}},
+		direct: []func(*virtual.State){osCertificate("No")},
+		fields: []osField{osHasCertificate},
+	},
 	"set_syslog_enabled": {
 		prepare: func(st *virtual.State) { st.Syslog.AdminMode = 2 },
 		steps: []osWrite{func(ctx context.Context, sw *netgearswitch.Switch, w netgearswitch.Write) error {
@@ -804,6 +822,24 @@ var osHostKeyTypes = osField{name: "SSH on or off, and its host keys",
 	reads: map[string]osRead{"get_ssh_host_key_status": func(ctx context.Context, sw *netgearswitch.Switch) (*string, error) {
 		s, err := sw.GetSSHHostKeyStatus(ctx)
 		return model.Ptr(fmt.Sprint(s.SSHEnabled, s.Present)), err
+	}}}
+
+// osCertificate has all services on, with or without an HTTPS certificate.
+func osCertificate(present string) func(*virtual.State) {
+	return func(st *virtual.State) {
+		osServicesOn(st)
+		st.Services["https"] = virtual.ServiceSim{Enabled: true, Present: present}
+	}
+}
+
+var osHasCertificate = osField{name: "HTTPS certificate",
+	state: func(st *virtual.State) string { return fmt.Sprint(st.Services["https"].Present == "Yes") },
+	reads: map[string]osRead{"get_https_certificate_status": func(ctx context.Context, sw *netgearswitch.Switch) (*string, error) {
+		s, err := sw.GetHTTPSCertificateStatus(ctx)
+		if err != nil || s.Present == nil {
+			return nil, err
+		}
+		return model.Ptr(fmt.Sprint(*s.Present)), nil
 	}}}
 
 func osServiceField(name string) osField {

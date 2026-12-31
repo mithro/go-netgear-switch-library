@@ -25,7 +25,8 @@ const presentedDoc = " Nothing is checked and no login is made: compare the SHA-
 func registerPresentedTools(s *mcp.Server, env EnvFunc) {
 	registerPresented(s, env, "get_https_certificate",
 		"The certificate the switch's HTTPS server presents: names, dates, key size, fingerprint, and warnings about "+
-			"what is weak or expired.", (*netgearswitch.Switch).GetHTTPSCertificate)
+			"what is weak or expired. If it could not be read, get_https_certificate_status can tell on the GSM7252PS and M4300 whether there "+
+			"is one and whether HTTPS is on.", (*netgearswitch.Switch).GetHTTPSCertificate)
 	registerPresented(s, env, "get_ssh_host_key",
 		"The host key the switch's SSH server presents: type, size and fingerprint.",
 		(*netgearswitch.Switch).GetSSHHostKey)

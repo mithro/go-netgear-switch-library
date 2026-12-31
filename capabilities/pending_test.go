@@ -18,4 +18,8 @@ var pendingInPython = map[string]string{
 	"generate_ssh_host_key":   "none: Python does nothing with host keys",
 	"delete_ssh_host_key":     "none: Python does nothing with host keys",
 	"get_ssh_host_key_status": "none: Python does nothing with host keys",
+
+	"get_https_certificate_status": "none: Python only uploads certificates",
+	"generate_https_certificate":   "none: Python only uploads certificates",
+	"delete_https_certificate":     "none: Python only uploads certificates",
 }

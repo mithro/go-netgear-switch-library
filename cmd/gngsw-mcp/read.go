@@ -55,7 +55,7 @@ func registerRead[T any](s *mcp.Server, env EnvFunc, name, description string, c
 }
 
 // registerReadTools registers the read tools, in server.py's own registration order. It
-// has neither get_ssh_host_key_status nor get_snmp_access.
+// has none of get_ssh_host_key_status, get_https_certificate_status and get_snmp_access.
 func registerReadTools(s *mcp.Server, env EnvFunc) {
 	registerRead(s, env, "get_ports", "Per-port link status and speed. If admin_unknown is true, as it always is over NSDP, the switch did not say whether the port is turned on, and admin_enabled means nothing. admin_text is the switch's own word if it says more, such as D-Disable for a port that the switch turned off itself. flow_control and speed_config are settings; full_duplex and flow_control_active are what the link does. null means that the switch does not tell.",
 		func(ctx context.Context, sw *netgearswitch.Switch, opts ...netgearswitch.ReadOption) ([]netgearswitch.PortStatus, error) {
@@ -124,6 +124,13 @@ func registerReadTools(s *mcp.Server, env EnvFunc) {
 			"(null over http, which does not say). GSM7252PS, M4300-24X and M4300-16X only. It does not show size or fingerprint.",
 		func(ctx context.Context, sw *netgearswitch.Switch, opts ...netgearswitch.ReadOption) (netgearswitch.SSHHostKeyStatus, error) {
 			return sw.GetSSHHostKeyStatus(ctx, opts...)
+		})
+	registerRead(s, env, "get_https_certificate_status",
+		"Whether the switch has a certificate for its web server, whether it is generating one, and whether HTTPS is on. null means not known, "+
+			"never no: 'warnings' says why. Needs backend \"ssh\", \"telnet\" or \"console\"; GSM7252PS, M4300-24X and M4300-16X only. The certificate itself is "+
+			"shown by get_https_certificate.",
+		func(ctx context.Context, sw *netgearswitch.Switch, opts ...netgearswitch.ReadOption) (netgearswitch.HTTPSCertificateStatus, error) {
+			return sw.GetHTTPSCertificateStatus(ctx, opts...)
 		})
 	registerRead(s, env, "get_services",
 		"Which management services (http/https/telnet/ssh) are enabled, and on which port where the firmware reports one.",

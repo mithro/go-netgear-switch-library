@@ -227,6 +227,14 @@ func (f *fakeWriter) DeleteSSHHostKey(context.Context, model.SSHKeyType, bool) (
 	return model.SSHHostKeyResult{}, f.err
 }
 
+func (f *fakeWriter) GenerateHTTPSCertificate(context.Context, bool) (model.HTTPSCertificateResult, error) {
+	return model.HTTPSCertificateResult{}, f.err
+}
+
+func (f *fakeWriter) DeleteHTTPSCertificate(context.Context, bool) (model.HTTPSCertificateResult, error) {
+	return model.HTTPSCertificateResult{}, f.err
+}
+
 func (f *fakeWriter) SetSyslogEnabled(_ context.Context, enabled bool, force bool) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -853,6 +861,10 @@ func (f *fakeVLANReader) GetServices(context.Context) ([]model.ServiceStatus, er
 
 func (*fakeVLANReader) GetSSHHostKeyStatus(context.Context) (model.SSHHostKeyStatus, error) {
 	return model.SSHHostKeyStatus{}, nil
+}
+
+func (*fakeVLANReader) GetHTTPSCertificateStatus(context.Context) (model.HTTPSCertificateStatus, error) {
+	return model.HTTPSCertificateStatus{}, nil
 }
 func (f *fakeVLANReader) GetHostname(context.Context) (string, error) { panic("not used") }
 func (f *fakeVLANReader) GetSyslog(context.Context) (model.SyslogConfig, error) {

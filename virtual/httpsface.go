@@ -6,6 +6,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -73,10 +74,13 @@ func newHTTPSFace(pages *HTTPFace, versions tlsRange, given *tls.Certificate) *H
 
 func (f *HTTPSFace) certificate(*tls.ClientHelloInfo) (*tls.Certificate, error) {
 	f.pages.state.LockState()
-	uploaded := f.pages.state.webCertificate
+	uploaded, deleted := f.pages.state.webCertificate, f.pages.state.Services["https"].Present == noCertificate
 	f.pages.state.UnlockState()
 	if uploaded != nil {
 		return uploaded, nil
+	}
+	if deleted {
+		return nil, errors.New("virtual: the switch has no certificate")
 	}
 	if f.given != nil {
 		return f.given, nil

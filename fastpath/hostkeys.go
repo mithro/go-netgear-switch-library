@@ -5,12 +5,10 @@ package fastpath
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"slices"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/mithro/go-netgear-switch-library/model"
 )
@@ -19,16 +17,6 @@ const (
 	sshSessionsLabel = "SSH Sessions Currently Active"
 	generatingLabel  = "Key Generation In Progress"
 )
-
-// How long to wait for a new key, and between two looks. ASSUMED: nobody has recorded
-// how long a switch takes.
-const (
-	hostKeyWait     = 2 * time.Minute
-	hostKeyInterval = 2 * time.Second
-)
-
-// deletedKeyLooks is how often to look whether a deleted key is gone. ASSUMED as well.
-const deletedKeyLooks = 5
 
 // What a person types next. SNMP is the default backend of these models, so it is named.
 const (
@@ -94,18 +82,18 @@ func (r *Reader) hostKeys(ctx context.Context) (hostKeyPage, error) {
 	if page.SSHEnabled, _, err = serviceState(text, "Administrative Mode"); err != nil {
 		return none, err
 	}
-	present, said := sshField(text, hostKeysLabel)
+	present, said := serviceField(text, hostKeysLabel)
 	if !said {
 		return none, errCliCommand("the switch does not say whether it has SSH host keys: there is no %q in what %q shows", hostKeysLabel, r.spec.SSHServiceCmd)
 	}
 	if page.Present, err = readKeyTypes(hostKeysLabel, present); err != nil {
 		return none, err
 	}
-	generating, _ := sshField(text, generatingLabel)
+	generating, _ := serviceField(text, generatingLabel)
 	if page.Generating, err = readKeyTypes(generatingLabel, generating); err != nil {
 		return none, err
 	}
-	if open, _ := sshField(text, sshSessionsLabel); open != "" {
+	if open, _ := serviceField(text, sshSessionsLabel); open != "" {
 		n, err := strconv.Atoi(open)
 		if err != nil {
 			return none, errCliCommand("the switch says %q for %q, which is no number", truncateWords(open, 200), sshSessionsLabel)
@@ -115,9 +103,9 @@ func (r *Reader) hostKeys(ctx context.Context) (hostKeyPage, error) {
 	return page, nil
 }
 
-// sshField returns what "show ip ssh" says after label, and whether it has the label. The
+// serviceField returns what the page of a service says after label, and whether it has the label. The
 // manuals differ in the case of its letters.
-func sshField(text, label string) (value string, said bool) {
+func serviceField(text, label string) (value string, said bool) {
 	for l, v := range serviceFields(text) {
 		if strings.EqualFold(l, label) {
 			return strings.TrimSpace(v), true
@@ -203,26 +191,27 @@ func (w *Writer) sshOffRule() string {
 	return rule
 }
 
-// sendHostKeyCmd sends the command once, in configuration mode. sent is false if the
-// switch never got it.
-//
-// If no prompt comes after it, the switch may be waiting for the answer to a question.
-// [ShellDriver] then sends nothing more, not even the command that leaves the mode.
-func (w *Writer) sendHostKeyCmd(ctx context.Context, command string) (said string, sent bool, err error) {
-	if err := run(ctx, w.session, w.spec.ConfigureCmd); err != nil {
-		return "", false, err
+// hostKeyChange is the command that generates, or deletes, the key of type t.
+func (w *Writer) hostKeyChange(t model.SSHKeyType, generate bool) onSwitch[hostKeyPage] {
+	return onSwitch[hostKeyPage]{
+		w: w, command: hostKeyCmd(t, generate), read: w.reader.hostKeys,
+		there: func(p hostKeyPage) *bool {
+			if p.Present == nil {
+				return nil
+			}
+			return model.Ptr(slices.Contains(p.Present, t))
+		},
+		making: func(p hostKeyPage) *bool {
+			if p.Generating == nil {
+				return nil
+			}
+			return model.Ptr(len(p.Generating) > 0)
+		},
+		name: func(p hostKeyPage) string { return keyNames(p.Present) }, whatNow: whatNow,
+		it: "a key", all: "the keys", names: "names a host key of that type", missing: "names no host key of that type",
+		noWord: fmt.Errorf("the switch shows %q without a word, which may mean that it has no key now; "+
+			"if that stays so, make one with %s, which needs --force then", hostKeysLabel, makeRSAKey),
 	}
-	defer func() {
-		// After an answer no question is open, so a new session answers none.
-		if left := leaveMode(ctx, w.session, w.spec.ExitCmd, 1); left != nil && err == nil {
-			renewSession(w.session, left)
-		}
-	}()
-	said, err = w.session.Run(ctx, command)
-	if err != nil && !notSent(err) && CarriedBy(w.session) != model.BackendTelnet {
-		err = fmt.Errorf("%w. If the switch asked something, the question is still open on a serial console, where the next Enter could answer it", err)
-	}
-	return strings.TrimSpace(said), !notSent(err), err
 }
 
 // GenerateSSHHostKey makes the switch generate a host key of type t, and waits until
@@ -271,69 +260,24 @@ func (w *Writer) GenerateSSHHostKey(ctx context.Context, t model.SSHKeyType, for
 		risks = append(risks, "the switch does not say whether it has a host key, and a key of the same type would be REPLACED")
 	}
 	if len(units) > 1 {
-		risks = append(risks, fmt.Sprintf("this is a stack of %d units, and NETGEAR says that before the M4300 firmware 12.0.19.24 "+
-			"this could make a stack unstable and the switch unreachable", len(units)))
+		risks = append(risks, fmt.Sprintf(stackRisk, len(units)))
 	}
 	if !force && len(risks) > 0 {
 		return none, fmt.Errorf("generating a host key was refused: %s. Nothing was changed; pass force=true to do it anyway: %w", strings.Join(risks, "; "), model.ErrLockOut)
 	}
 
-	command := hostKeyCmd(t, true)
-	said, sent, err := w.sendHostKeyCmd(ctx, command)
-	if !sent {
-		return none, fmt.Errorf("%w: %w", ErrNothingChanged, err)
-	}
+	change := w.hostKeyChange(t, true)
+	said, err := change.send(ctx, before)
 	if err != nil {
-		return none, unknownHostKey(command, "", before, err)
+		return none, err
 	}
-	after, err := w.awaitHostKey(ctx, t, said, before)
+	after, err := change.awaitMade(ctx, said, before)
 	if err != nil {
 		return none, err
 	}
 	return model.SSHHostKeyResult{
 		Before: before.SSHHostKeyStatus, After: after.SSHHostKeyStatus, Changed: true, Warnings: append(w.changedWarnings(said, before, after), generatedWarnings(t, before)...),
 	}, nil
-}
-
-// refusalLooks is how often to look at the state before an answer that looks like a refusal
-// is taken for one: other switches also begin lines about progress with "%".
-const refusalLooks = 2
-
-// awaitHostKey reads the state until a key of type t is there and none is being made. Only
-// what looks like a refusal ends the wait early, if the state agrees: any other answer may
-// say that the work began.
-func (w *Writer) awaitHostKey(ctx context.Context, t model.SSHKeyType, said string, before hostKeyPage) (hostKeyPage, error) {
-	command, last := hostKeyCmd(t, true), before
-	deadline := w.clock().Add(hostKeyWait)
-	worked := false // whether a key was being made at any look: then nothing was refused
-	for look := 1; ; look++ {
-		page, err := w.reader.hostKeys(ctx)
-		if err != nil {
-			return page, unknownHostKey(command, said, last, err)
-		}
-		last = page
-		busy, there := len(page.Generating) > 0, slices.Contains(page.Present, t)
-		worked = worked || busy
-		late := !w.clock().Before(deadline)
-		switch {
-		case there && !busy:
-			return page, nil
-		case !worked && look >= refusalLooks && rejectionRE.MatchString(said):
-			return page, refusedHostKey(command, said, page)
-		case late && busy:
-			return page, unknownHostKey(command, said, page, fmt.Errorf("the switch was still generating a key after %s", hostKeyWait))
-		case late && (said != "" || page.Generating == nil || page.Present == nil):
-			return page, unknownHostKey(command, said, page, fmt.Errorf("after %s the switch names no host key of that type", hostKeyWait))
-		case late:
-			return page, &model.WriteVerificationError{
-				Msg:    fmt.Sprintf("%q was sent, but after %s the switch names no host key of that type; %s", command, hostKeyWait, whatNow(page)),
-				Before: keyNames(before.Present), After: keyNames(page.Present),
-			}
-		}
-		if err := w.sleep(ctx, hostKeyInterval); err != nil {
-			return page, unknownHostKey(command, said, page, err)
-		}
-	}
 }
 
 // DeleteSSHHostKey deletes the switch's host key of type t. If there is none, it sends
@@ -364,68 +308,18 @@ func (w *Writer) DeleteSSHHostKey(ctx context.Context, t model.SSHKeyType, force
 		return none, fmt.Errorf("deleting the host key was refused: it cannot be brought back, every known_hosts file and pin with it stops fitting, "+
 			"and without any key nobody can log in over SSH. Nothing was changed; pass force=true to do it anyway: %w", model.ErrLockOut)
 	}
-	command := hostKeyCmd(t, false)
-	said, sent, err := w.sendHostKeyCmd(ctx, command)
-	if !sent {
-		return none, fmt.Errorf("%w: %w", ErrNothingChanged, err)
-	}
+	change := w.hostKeyChange(t, false)
+	said, err := change.send(ctx, before)
 	if err != nil {
-		return none, unknownHostKey(command, "", before, err)
+		return none, err
 	}
-	after, err := w.awaitDeletion(ctx, t, said, before)
+	after, err := change.awaitDeleted(ctx, said, before)
 	if err != nil {
 		return none, err
 	}
 	return model.SSHHostKeyResult{
 		Before: before.SSHHostKeyStatus, After: after.SSHHostKeyStatus, Changed: true, Warnings: append(w.changedWarnings(said, before, after), saveWarning),
 	}, nil
-}
-
-// awaitDeletion reads the state until the switch names its keys and t is not one of them.
-// If it names nothing at all, that is no proof.
-func (w *Writer) awaitDeletion(ctx context.Context, t model.SSHKeyType, said string, before hostKeyPage) (hostKeyPage, error) {
-	command, last := hostKeyCmd(t, false), before
-	for look := 1; ; look++ {
-		page, err := w.reader.hostKeys(ctx)
-		if err != nil {
-			return page, unknownHostKey(command, said, last, err)
-		}
-		last = page
-		switch {
-		case page.Present != nil && !slices.Contains(page.Present, t):
-			return page, nil
-		case page.Present != nil && look >= refusalLooks && rejectionRE.MatchString(said):
-			return page, refusedHostKey(command, said, page)
-		case look < deletedKeyLooks:
-		case page.Present == nil:
-			return page, unknownHostKey(command, said, page, fmt.Errorf("the switch shows %q without a word, which may mean that it has no key now; "+
-				"if that stays so, make one with %s, which needs --force then", hostKeysLabel, makeRSAKey))
-		case said != "":
-			return page, unknownHostKey(command, said, page, errors.New("the switch still names a host key of that type"))
-		default:
-			return page, &model.WriteVerificationError{
-				Msg:    fmt.Sprintf("%q was sent, but the switch still names a host key of that type; %s", command, whatNow(page)),
-				Before: keyNames(before.Present), After: keyNames(page.Present),
-			}
-		}
-		if err := w.sleep(ctx, hostKeyInterval); err != nil {
-			return page, unknownHostKey(command, said, page, err)
-		}
-	}
-}
-
-// refusedHostKey is the error of a command that the switch refused.
-func refusedHostKey(command, said string, last hostKeyPage) error {
-	return errAnswer(said, "%q: %s; that looks like a refusal, but look at the keys before you send it again; %s", command, said, whatNow(last))
-}
-
-// unknownHostKey is the error of a command that was sent and whose effect was not seen.
-func unknownHostKey(command, said string, last hostKeyPage, err error) error {
-	answer := ""
-	if said != "" {
-		answer = fmt.Sprintf(" and answered with %q", said)
-	}
-	return fmt.Errorf("%q was sent%s, but the outcome is NOT KNOWN; do not send it again: %w; %s", command, answer, err, whatNow(last))
 }
 
 // whatNow says how the switch was when last read, and what to do, after a command that did
@@ -468,8 +362,6 @@ func (w *Writer) changedWarnings(said string, before, after hostKeyPage) []strin
 	}
 	return out
 }
-
-const saveWarning = "whether the change outlasts a restart without saving the configuration is not known: the manuals do not say"
 
 func generatedWarnings(t model.SSHKeyType, before hostKeyPage) []string {
 	out := []string{

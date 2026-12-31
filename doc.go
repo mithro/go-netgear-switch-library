@@ -180,6 +180,9 @@
 //   - [Switch.GenerateSSHHostKey] if the switch does not say whether it has a key, or if it
 //     is a stack of several switches. If that cannot be read it needs Force too, but the
 //     error wraps [ErrNothingChanged] alone.
+//   - [Switch.GenerateHTTPSCertificate] if there is a certificate or that is not known, if
+//     HTTPS is on, if one is pinned, and on a stack, as for the host key.
+//   - [Switch.DeleteHTTPSCertificate] always, since the certificate cannot be brought back.
 //   - The three calls below, if they could end the access to the switch.
 //
 // [Switch.SetService] needs Force to turn off the service it uses itself, or the last one
