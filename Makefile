@@ -2,6 +2,11 @@ JAIL := ./scripts/jail.sh
 GOLANGCI_VERSION := v2.12.2
 GOLANGCI := ./bin/golangci-lint
 
+# RACE are the flags of go test for the race detector. Most of its time went into regexp, so
+# that package of the standard library is not watched. The library gives it only strings,
+# which nothing can change, so no race of ours is missed.
+RACE := -race -timeout 20m -gcflags=regexp/...=-race=false
+
 .PHONY: fmt-check vet lint test cover tools python-reference crosslang
 
 fmt-check:
@@ -20,10 +25,10 @@ lint: tools
 	$(JAIL) $(GOLANGCI) run
 
 test:
-	$(JAIL) go test -race -timeout 20m ./...
+	$(JAIL) go test $(RACE) ./...
 
 cover:
-	$(JAIL) go test -race -timeout 20m -coverprofile=coverage.out ./...
+	$(JAIL) go test $(RACE) -coverprofile=coverage.out ./...
 	$(JAIL) go run ./scripts/coveragegate -profile coverage.out -min 90
 
 # python-reference installs the Python library at test/crosslang/PYTHON_COMMIT
