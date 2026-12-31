@@ -394,21 +394,23 @@ func TestSSHCloseEndsItsGoroutines(t *testing.T) {
 		stacks := make([]byte, 1<<20)
 		return strings.Count(string(stacks[:runtime.Stack(stacks, true)]), "(*sshTransport).pump(")
 	}
-	before := pumps()
+	wait := func(want int, what string) {
+		t.Helper()
+		for end := time.Now().Add(5 * time.Second); pumps() != want; time.Sleep(10 * time.Millisecond) {
+			if time.Now().After(end) {
+				t.Fatalf("%s: %d goroutines, want %d", what, pumps(), want)
+			}
+		}
+	}
+	wait(0, "after the earlier tests")
 	transport := sshShell(t, func(sess gliderssh.Session) {
 		_, _ = sess.Write([]byte("nobody reads this"))
 		<-sess.Context().Done()
 	})
 	time.Sleep(200 * time.Millisecond) // the text is there
-	if pumps() != before+1 {
-		t.Fatalf("%d goroutines, want one more than %d", pumps(), before)
-	}
+	wait(1, "while connected")
 	_ = transport.Close()
-	for end := time.Now().Add(5 * time.Second); pumps() > before; time.Sleep(10 * time.Millisecond) {
-		if time.Now().After(end) {
-			t.Fatal("the goroutine is still there")
-		}
-	}
+	wait(0, "after Close")
 }
 
 // No command of this package reaches the last column.
