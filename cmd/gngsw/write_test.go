@@ -304,7 +304,7 @@ func TestWrite_UploadCertificate_MissingFile_ExitsError(t *testing.T) {
 	// files are read, mirroring main.py) so this test genuinely reaches
 	// the file-read error path instead of short-circuiting on "no switch
 	// configured".
-	factory := dummySwitchFactory(t, "gsm7252ps")
+	factory := dummySwitchFactory(t, "gsm7228ps")
 	code, _, errOut := runCLI([]string{"upload-certificate", "--cert", "/no/such/cert.pem", "--key", "/no/such/key.pem"}, "", factory)
 	if code != safety.ExitError {
 		t.Fatalf("exit code = %d, want %d (stderr=%q)", code, safety.ExitError, errOut)

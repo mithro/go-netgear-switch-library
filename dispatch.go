@@ -118,6 +118,16 @@ var (
 // programs never call this. It affects every [Switch] that has not used b yet,
 // and is safe for concurrent use.
 func RegisterBackend(b model.Backend, build BackendBuilder) {
+	registerBackend(b, func(sw *Switch) (BackendReader, error) {
+		if sw.trial != nil { // nobody knows what build does
+			return nil, sw.trial.stop()
+		}
+		return build(sw)
+	})
+}
+
+// registerBackend is RegisterBackend for a build that keeps to what [Switch.DryRun] promises.
+func registerBackend(b model.Backend, build BackendBuilder) {
 	backendRegistryMu.Lock()
 	defer backendRegistryMu.Unlock()
 	backendRegistry[b] = build

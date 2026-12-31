@@ -113,6 +113,16 @@ var (
 // RegisterWriteBackend installs build as the writer for backend b, in place of
 // the one registered before. See [RegisterBackend].
 func RegisterWriteBackend(b model.Backend, build WriteBackendBuilder) {
+	registerWriteBackend(b, func(sw *Switch) (BackendWriter, error) {
+		if sw.trial != nil { // nobody knows what build does
+			return nil, sw.trial.stop()
+		}
+		return build(sw)
+	})
+}
+
+// registerWriteBackend is RegisterWriteBackend for a build that keeps to what [Switch.DryRun] promises.
+func registerWriteBackend(b model.Backend, build WriteBackendBuilder) {
 	writerRegistryMu.Lock()
 	defer writerRegistryMu.Unlock()
 	writerRegistry[b] = build

@@ -86,11 +86,19 @@ func newHostKeyCmd(cc *cmdContext, generate bool) *cobra.Command {
 		if err := t.Check(); err != nil {
 			return cc.usageError("%s", err)
 		}
-		sw, err := cc.getSwitchToWrite(wf)
+		sw, err := cc.getSwitch()
 		if err != nil {
 			return cc.libraryError(err)
 		}
 		defer cc.closeSwitch(sw)
+		var result model.SSHHostKeyResult
+		changeKey := func(ctx context.Context, sw *netgearswitch.Switch) (err error) {
+			result, err = change(sw, ctx, t, netgearswitch.Write{Force: wf.force})
+			return err
+		}
+		if err := refused(sw, changeKey); err != nil {
+			return cc.libraryError(err)
+		}
 		cc.warnOfTelnet(sw)
 		approved, code, err := safety.Approve(cc.streams(), safety.WriteRequest{
 			DryRun:      wf.dryRun,
@@ -106,11 +114,7 @@ func newHostKeyCmd(cc *cmdContext, generate bool) *cobra.Command {
 			cc.code = code
 			return nil
 		}
-		var result model.SSHHostKeyResult
-		interrupted, err := interruptible(cc.app.Stderr, func(ctx context.Context) (err error) {
-			result, err = change(sw, ctx, t, netgearswitch.Write{Force: wf.force})
-			return err
-		})
+		interrupted, err := interruptible(cc.app.Stderr, func(ctx context.Context) error { return changeKey(ctx, sw) })
 		if err != nil {
 			if interrupted {
 				err = safety.CancelledWrite(err)

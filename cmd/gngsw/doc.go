@@ -179,8 +179,11 @@
 //
 // Each of them asks before it changes anything, and takes these flags:
 //
-//	--dry-run   print what would be done and send nothing; if the backend
-//	            refuses the command on this model, say why and exit with 1
+//	--dry-run   print what would be done and send nothing. What gngsw would refuse
+//	            without asking the switch, such as VLAN 5000, a backend that cannot
+//	            do it or a protected port without --force, is refused with the same
+//	            exit code. The switch is not asked, so it can still refuse the rest,
+//	            and no password is looked up
 //	--force     allow a write that disturbs a protected port, "pvid" and
 //	            "vlan set" on a trunk port, "set-service" and
 //	            "snmp-community" where they could lock you out (see

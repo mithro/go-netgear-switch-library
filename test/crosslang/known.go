@@ -402,6 +402,7 @@ const (
 	mgmtIPUnverifiable = "Go refuses what the switch's agent would not report back; Python writes, then may fail to verify"
 
 	notOnThisBackend = "deliberate, see docs/cross-language-divergences.md: the backend cannot do it on this model, and only Go says so in a dry run"
+	onlyGoRefusesDry = "deliberate, see docs/cross-language-divergences.md: only Go refuses in a dry run what it would refuse without asking the switch"
 	checksFiles      = "Go checks a certificate and its key before it sends them"
 	looksAfterwards  = "Go looks at the certificate that the switch presents afterwards, and Python's fake has no HTTPS server"
 	warnsOfName      = "Go warns that the certificate does not name the switch"
@@ -548,14 +549,26 @@ var cliDifferences = known(
 // refusesDryRun is when Go refuses what Python does, or only says it would do.
 var refusesDryRun = parts{"stderr": "text | nothing", "stdout": "nothing | text", "exit": "1 | 0"}
 
+// refusesDryRunUnforced is refusesDryRun for want of --force.
+var refusesDryRunUnforced = parts{"stderr": "text | nothing", "stdout": "nothing | text", "exit": "4 | 0"}
+
 // cliArgumentDifferences are the command lines the CLIs take differently.
 var cliArgumentDifferences = known(
 	difference{"secret-in-file", parts{"stderr": "nothing | text", "exit": "0 | 2", "stdout": "text | nothing"},
 		"only Go has --community-file, --write-community-file and --http-password-file"},
-	difference{"dry-run/set_mgmt_ip/*", refusesDryRun, notOnThisBackend},
+	difference{"dry-run/set_mgmt_ip/[^n]*", refusesDryRun, notOnThisBackend},
+	difference{"dry-run/set_mgmt_ip/not-forced", refusesDryRunUnforced, onlyGoRefusesDry},
+	difference{"dry-run/set_mgmt_ip/no-gateway", refusesDryRun, notOnThisBackend},
+	difference{"dry-run/*/no-such-port", refusesDryRun, onlyGoRefusesDry},
+	difference{"dry-run/*/port-zero", refusesDryRun, onlyGoRefusesDry},
+	difference{"dry-run/*/vlan-0", refusesDryRun, onlyGoRefusesDry},
+	difference{"dry-run/*/vlan-4095", refusesDryRun, onlyGoRefusesDry},
+	difference{"dry-run/set_port_speed/1000*-full", refusesDryRun, onlyGoRefusesDry},
+	difference{"dry-run/set_port_speed/nonsense", refusesDryRun, onlyGoRefusesDry},
 	difference{"dry-run/add_syslog_collector/[^b]*", refusesDryRun, notOnThisBackend},
 	difference{"dry-run/add_syslog_collector/bad-port", refusesDryRun, notOnThisBackend},
 	difference{"dry-run/upload_certificate/*", refusesDryRun, notOnThisBackend},
+	difference{"protected-dry-run", refusesDryRunUnforced, onlyGoRefusesDry},
 	difference{"inventory-with-a-useless-pin", refusesDryRun,
 		"deliberate, see docs/cross-language-divergences.md: Python ignores the pinned key or certificate; Go refuses one that could never be checked"},
 	difference{"backend-upper-case", parts{"stderr": "nothing | text", "exit": "0 | 2", "stdout": "text | nothing"},

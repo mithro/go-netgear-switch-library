@@ -92,6 +92,8 @@ func (c *resolveOnce) resolve() (*string, error) {
 // end. NSDP requests wait for each other too, also those to different switches.
 // Use the web UI, and write over SNMP and NSDP, from one goroutine at a time.
 type Switch struct {
+	trial *trial // set only in the Switch that DryRun gives to a write
+
 	model *model.SwitchModel
 	host  string
 

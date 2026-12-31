@@ -15,6 +15,7 @@ import (
 
 	netgearswitch "github.com/mithro/go-netgear-switch-library"
 	"github.com/mithro/go-netgear-switch-library/cmd/internal/safety"
+	"github.com/mithro/go-netgear-switch-library/snmp"
 )
 
 const interruptEnv = "NGSW_TEST_INTERRUPT"
@@ -30,23 +31,38 @@ func TestInterruptedWriteProcess(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sw, err := netgearswitch.New(m, "192.0.2.1")
+	sw, err := netgearswitch.New(m, "192.0.2.1", netgearswitch.WithSNMPClient(interruptedSNMP{mode}), netgearswitch.WithBackend(netgearswitch.BackendSNMP))
 	if err != nil {
 		t.Fatal(err)
 	}
 	cc := &cmdContext{app: &App{Stdout: os.Stdout, Stderr: os.Stderr, Stdin: os.Stdin}, flags: &globalFlags{}}
-	_ = cc.runWriteWithSwitch(sw, &writeFlags{yes: true}, "cycle", "", func(ctx context.Context, _ *netgearswitch.Switch) error {
-		_, _ = os.Stderr.WriteString("writing\n")
-		<-ctx.Done()
-		switch mode {
-		case "stuck":
-			time.Sleep(time.Minute)
-		case "done":
+	_ = cc.runWriteWithSwitch(sw, &writeFlags{yes: true}, "cycle", "", func(ctx context.Context, sw *netgearswitch.Switch) error {
+		_, err := sw.GetPorts(ctx) // for a write that asks the switch once
+		if mode == "done" && err != nil && err.Error() == "done" {
 			return nil
 		}
-		return errors.New("the switch hung up")
+		return err
 	})
 	os.Exit(cc.code)
+}
+
+// interruptedSNMP answers only after the interrupt.
+type interruptedSNMP struct{ mode string }
+
+func (c interruptedSNMP) Get(ctx context.Context, _ []string) ([]snmp.Row, error) {
+	return c.Walk(ctx, "")
+}
+
+func (c interruptedSNMP) Walk(ctx context.Context, _ string) ([]snmp.Row, error) {
+	_, _ = os.Stderr.WriteString("writing\n")
+	<-ctx.Done()
+	switch c.mode {
+	case "stuck":
+		time.Sleep(time.Minute)
+	case "done":
+		return nil, errors.New("done")
+	}
+	return nil, errors.New("the switch hung up")
 }
 
 func TestInterruptedWrite(t *testing.T) {

@@ -84,7 +84,12 @@ func newRootCmd(cc *cmdContext) *cobra.Command {
 	}
 
 	root.SetFlagErrorFunc(flagError)
-	root.PersistentPreRun = func(cmd *cobra.Command, _ []string) { cc.command = cmd.CommandPath() }
+	root.PersistentPreRun = func(cmd *cobra.Command, _ []string) {
+		cc.command = cmd.CommandPath()
+		if dry := cmd.Flags().Lookup("dry-run"); dry != nil && cc.command != "gngsw record" {
+			cc.dryRun = dry.Value.String() == "true"
+		}
+	}
 
 	pf := root.PersistentFlags()
 	pf.StringVar(&cc.flags.config, "config", "", "TOML inventory file")

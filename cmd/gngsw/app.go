@@ -134,8 +134,8 @@ type cmdContext struct {
 	flags *globalFlags
 	code  int
 
+	dryRun       bool          // a write command with --dry-run
 	command      string        // as in "gngsw vlan set"
-	operation    string        // of a command that has several; see operations for the others
 	afterSecrets []afterSecret // words that no error may show
 
 	words func(string) string // set by a command that has its own words for those of the library
@@ -197,9 +197,19 @@ func say(w io.Writer, lead, text string) {
 // dump cobra's own usage text -- this package handles all its own error
 // reporting, see root.go's SilenceErrors/SilenceUsage).
 func (cc *cmdContext) fail(code int, format string, args ...any) error {
-	say(cc.app.Stderr, "error: ", cc.usageText(fmt.Sprintf(format, args...)))
+	cc.sayError(cc.usageText(fmt.Sprintf(format, args...)))
 	cc.code = code
 	return nil
+}
+
+// sayError prints why the command failed. All that can fail in a dry run would have stopped
+// the real run before it sent anything, and this one place says so.
+func (cc *cmdContext) sayError(text string) {
+	lead := "error: "
+	if cc.dryRun {
+		lead += "DRY-RUN: this would be refused: "
+	}
+	say(cc.app.Stderr, lead, text)
 }
 
 // usageError is fail(safety.ExitUsage, ...), mirroring main.py's several
@@ -222,7 +232,7 @@ func (cc *cmdContext) libraryError(err error) error {
 	if cc.flags.verbose {
 		cc.printVerboseChain(err)
 	}
-	say(cc.app.Stderr, "error: ", cc.errorText(cc.ownWords(err.Error())))
+	cc.sayError(cc.errorText(cc.ownWords(err.Error())))
 	cc.code = safety.ExitCodeFor(err)
 	if errors.Is(err, errStdinTwice) {
 		cc.code = safety.ExitUsage
