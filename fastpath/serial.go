@@ -320,7 +320,7 @@ func (t *serialTransport) quote(screen string) string {
 
 var (
 	telnetRE  = regexp.MustCompile("\u00ff[\u00fa-\u00fe]")
-	garbageRE = regexp.MustCompile("[^\\t\\r\\n\\x00\\x07\\x08\\x0f\\x1b -~]")
+	garbageRE = regexp.MustCompile(`[^\t\r\n\x00\x07\x08\x0f\x1b -~]`)
 )
 
 // hint says what may be wrong if the screen cannot be read.

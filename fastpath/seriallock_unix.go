@@ -21,8 +21,8 @@ var serialLockDir = "/var/lock"
 // all others away but root (TIOCEXCL, by go.bug.st/serial).
 func lockPort(device string) (release func(), err error) {
 	name := device
-	if real, err := filepath.EvalSymlinks(device); err == nil { // such as /dev/serial/by-id
-		name = real
+	if target, err := filepath.EvalSymlinks(device); err == nil { // such as /dev/serial/by-id
+		name = target
 	}
 	lock := filepath.Join(serialLockDir, "LCK.."+filepath.Base(name))
 	if text, err := os.ReadFile(lock); err == nil {
