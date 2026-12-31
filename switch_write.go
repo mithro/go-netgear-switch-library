@@ -104,7 +104,8 @@ func (s *Switch) SetPoE(ctx context.Context, port int, on bool, o Write) error {
 // A power limit counts only with the limit type [PoELimitTypeUser]. It must be at
 // least 3000 mW, no more than the port can deliver, and a number that the switch
 // can store: in steps of 10 mW over the web UI of the M4300-16X, and of 100 mW on the
-// GS305EP.
+// GS305EP. A limit that no port can have, and a word that no switch has, give an error
+// wrapping [ErrConfig] before anything is read.
 //
 // No such change was ever sent to a real switch by this library;
 // docs/hardware-findings.md says what each rests on. A change can cost a device
@@ -318,7 +319,7 @@ func (s *Switch) refuseUnverifiedWrite(backend *model.Backend, unverified func(*
 	if backend == nil {
 		backend = s.backend
 	}
-	chosen, err := resolveBackend(s.model, backend, backendPreference)
+	chosen, err := s.resolve(backend)
 	if err != nil || chosen != model.BackendHTTP {
 		return err
 	}
@@ -604,7 +605,7 @@ func (s *Switch) SaveConfig(ctx context.Context, o Write, opts ...SaveConfigOpti
 		return err
 	})
 	requested := cmp.Or(o.Backend, s.backend)
-	chosen, resolveErr := resolveBackend(s.model, requested, backendPreference)
+	chosen, resolveErr := s.resolve(requested)
 	if resolveErr != nil {
 		return result, err
 	}

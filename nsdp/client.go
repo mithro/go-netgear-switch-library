@@ -315,6 +315,9 @@ func (c *UDPClient) resolve(ctx context.Context) (netip.AddrPort, error) {
 	if c.ServerPort < 1 || c.ServerPort > 0xFFFF {
 		return netip.AddrPort{}, errNSDP("server port %d for %s is not between 1 and 65535", c.ServerPort, c.Host)
 	}
+	if ip, err := netip.ParseAddr(c.Host); err == nil && ip.Is6() && !ip.Is4In6() {
+		return netip.AddrPort{}, errNSDP("%s is an IPv6 address, and NSDP works over IPv4 only", c.Host)
+	}
 	ctx, cancel := context.WithTimeout(ctx, c.timeout())
 	defer cancel()
 	addrs, err := net.DefaultResolver.LookupNetIP(ctx, "ip4", c.Host)

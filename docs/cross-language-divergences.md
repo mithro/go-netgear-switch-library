@@ -615,7 +615,14 @@ Go is right and Python main (`23af0e1`) wrong in each of these.
 7. **A port in the switch's host** is used for the web UI (`backend_http.go`
    httpHost), and IPv6 addresses get their brackets. Python's `_http_host` always
    adds `:49152` on the M4300-16X, giving `host:8161:49152`, and adds no brackets.
-   A host no URL can be made from is a configuration error in Go.
+   A host no URL can be made from is a configuration error in Go. SNMP uses the port too,
+   as in Python with net-snmp; one that is no number from 1 to 65535 is an error,
+   whatever the backend. NSDP leaves it out. SSH and telnet are refused with one that is not
+   their own, as their usual port there can be another machine behind a port forwarding, and
+   it would get the password. `WithSSHPort`, `--ssh-port` and `ssh.port` in the inventory say
+   the port, and the same for telnet. A recording that names no backend leaves SSH out then and says so,
+   but if an SSH host key is pinned it is refused, over any network backend, as it could not check that key. Python looks up
+   a host of the name `host:8161`, and has no way to say the port of SSH or telnet.
 8. **Power cycling on the GS728TPP** (`webui/writer.go` goaheadPoERearm) puts the
    port's PoE back as it was when a step fails or the call is cancelled, and says
    how the port was left, as over SNMP. One step differs from SNMP: there Go waits
@@ -928,6 +935,21 @@ page (#42).
 2. **The command-line writer also refuses** a port outside 1 to the registry's port
    count, a syslog port outside 1-65535 and a forced speed below 1
    (`fastpath/writer.go`).
+3. **An argument that is refused before anything is sent matches `ErrConfig`** on every
+   backend, besides the kind it had (`model.ArgumentError`): ports, VLAN ids, names,
+   descriptions, speeds, syslog ports and severities. The texts are the same as before.
+   Python raises `SnmpError`, `NsdpError`, `HttpError`, `CliCommandError` or `ValueError`,
+   and `ConfigError` only for some. A refusal that depends on what the switch holds, such
+   as a VLAN that does not exist, is no `ErrConfig` in Go either. Nor is a value that other
+   switches have, such as the PoE priority medium on a GSM7252PS: `ErrUnsupportedCapability`.
+4. **A VLAN mode other than tagged, untagged and excluded is refused** (`VlanMode.Check`).
+   In Python `VlanMode` is an enum, so there is no such value. In Go it is a string, as are
+   the PoE priority, power mode, limit type and detection type. A word that no switch has
+   is refused there too, and so is a power limit outside 3000-100000 mW, before anything
+   is read.
+5. **A forced 1000 Mbit/s over the command line is an `ErrUnsupportedCapability`**, as it is
+   over SNMP and on the web pages that do not offer it. It still matches
+   `ErrCliCommandRejected`, which is what Python raises (`CliCommandError`).
 
 ## Trunk ports and general mode (December 2026)
 
@@ -980,7 +1002,9 @@ Python main (`8128311`) does not have this.
      the GSM7252PS has none either.
    - `gngsw` warns of general mode on stderr before such a write, also with `--yes` and in
      a dry run. So it does before turning on a GS110EMX port over the web, which can set
-     its speed to auto. Python's CLI has neither warning.
+     its speed to auto. Python's CLI has neither warning. Where both have one, such as that
+     the private key crosses the network unencrypted, Python shows it only with the question
+     (`cli/safety.py` `do_write`), so not with `--yes` or in a dry run. Go always does.
 2. **The fake's `show vlan port all` has ingress filtering on for access and trunk
    ports**, as captured. Python's prints Disable for every port, so on its
    fake M4300s Go sees no trunk and does not refuse the write. Go's `show vlan`

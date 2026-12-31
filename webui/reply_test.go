@@ -2,6 +2,7 @@ package webui_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -76,6 +77,70 @@ func TestQuotedAnswerHidesSecrets(t *testing.T) {
 
 // What the GS110EMX says to its user is quoted whole, but for the password, the
 // session, and the hash of the password that the login sends.
+// The GS728TPP has its session in the path of every address.
+func TestErrorsHideTheSessionInThePath(t *testing.T) {
+	const session = "cs5f72b8e1"
+	answer := func(status int, header ...string) *http.Response {
+		h := http.Header{}
+		for i := 0; i < len(header); i += 2 {
+			h.Set(header[i], header[i+1])
+		}
+		return &http.Response{StatusCode: status, Header: h, Body: io.NopCloser(strings.NewReader("<statusCode>0</statusCode>"))}
+	}
+	for name, test := range map[string]struct {
+		first, login, wcd func() (*http.Response, error)
+		want              string
+	}{
+		"redirect": {wcd: func() (*http.Response, error) {
+			return answer(http.StatusFound, "Location", "/"+session+"/x"), nil
+		}, want: "[hidden]/x"},
+		"redirect elsewhere": {wcd: func() (*http.Response, error) {
+			return answer(http.StatusFound, "Location", "http://192.0.2.2/"+session+"/x"), nil
+		}, want: "192.0.2.2/[hidden]/x"},
+		"unreadable redirect": {wcd: func() (*http.Response, error) {
+			return answer(http.StatusFound, "Location", "http://[/"+session), nil
+		}, want: "cannot be read"},
+		"no connection": {wcd: func() (*http.Response, error) { return nil, errors.New("broken") }, want: "broken"},
+		"no slash after the session": {first: func() (*http.Response, error) {
+			return answer(http.StatusFound, "Location", "/"+session), nil
+		}, want: `Location="/x"`},
+		"no address": {first: func() (*http.Response, error) { return answer(http.StatusOK), nil }, want: `Location=""`},
+		"redirect at login": {login: func() (*http.Response, error) {
+			return answer(http.StatusFound, "Location", "/"+session+"/x"), nil
+		}, want: "[hidden]/x"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := webui.NewHTTPClient("192.0.2.1", "p", webui.HTTPSpecs["gs728tpp"], webui.WithTransport(roundTripFunc(
+				func(r *http.Request) (*http.Response, error) {
+					resp, err := answer(http.StatusFound, "Location", "/"+session+"/"), error(nil)
+					switch {
+					case !strings.Contains(r.URL.Path, session) && test.first != nil:
+						resp, err = test.first()
+					case strings.HasSuffix(r.URL.Path, "/wcd"):
+						resp, err = test.wcd()
+					case strings.HasSuffix(r.URL.Path, "/System.xml") && test.login != nil:
+						resp, err = test.login()
+					case strings.HasSuffix(r.URL.Path, "/System.xml"):
+						resp = answer(http.StatusOK, "sessionID", "sid-999")
+					}
+					if resp != nil {
+						resp.Request = r
+					}
+					return resp, err
+				})))
+			_, err := c.PostXML(t.Context(), "wcd", "<x/>")
+			if err == nil || strings.Contains(err.Error(), session) || !strings.Contains(err.Error(), test.want) {
+				t.Errorf("PostXML = %v, want %q and not the session", err, test.want)
+			}
+			if name == "redirect elsewhere" {
+				if _, err := c.GetPage(t.Context(), "wcd"); err == nil || strings.Contains(err.Error(), session) || !strings.Contains(err.Error(), test.want) {
+					t.Errorf("GetPage = %v, want %q and not the session", err, test.want)
+				}
+			}
+		})
+	}
+}
+
 func TestRefusalsHideSecretsOnly(t *testing.T) {
 	const password, session = "hunter2<#>", "abcd1234"
 	said := "Wrong password: 2 tries left, 0123456789abcdef0 (hunter2<#> " + session + ")"

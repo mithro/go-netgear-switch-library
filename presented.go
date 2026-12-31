@@ -5,8 +5,8 @@ import (
 	"fmt"
 	"net"
 	"strconv"
-	"strings"
 
+	"github.com/mithro/go-netgear-switch-library/internal/hostport"
 	"github.com/mithro/go-netgear-switch-library/internal/presented"
 	"github.com/mithro/go-netgear-switch-library/model"
 )
@@ -53,7 +53,7 @@ func (s *Switch) GetHTTPSCertificate(ctx context.Context) (model.PresentedCertif
 // that is not a pinned one. A switch can have several keys. This is the one that the library's
 // SSH connections get, an RSA key if there is one.
 //
-// The port is 22, or the one from [WithSSHPort]. An error wrapping [ErrCouldNotRead]
+// The port is 22, or the one from [WithSSHPort], which is needed if the host has a port. An error wrapping [ErrCouldNotRead]
 // means that nothing is known, not that SSH is off or has no key. Models without
 // SSH return an error wrapping [ErrUnsupportedCapability].
 func (s *Switch) GetSSHHostKey(ctx context.Context) (model.PresentedHostKey, error) {
@@ -61,9 +61,9 @@ func (s *Switch) GetSSHHostKey(ctx context.Context) (model.PresentedHostKey, err
 		return model.PresentedHostKey{}, fmt.Errorf("model %q: no SSH server is known on this model, so there is no host key to read: %w",
 			s.model.Key, model.ErrUnsupportedCapability)
 	}
-	port := 22
-	if s.sshPort != nil {
-		port = *s.sshPort
+	port, err := s.cliPort(model.BackendSSH)
+	if err != nil {
+		return model.PresentedHostKey{}, err
 	}
 	name, _ := splitHost(s.host)
 	return presented.HostKey(ctx, net.JoinHostPort(name, strconv.Itoa(port)), s.sshHostKeyList)
@@ -100,14 +100,8 @@ func (s *Switch) httpsAddress() (string, error) {
 	return net.JoinHostPort(name, port), nil
 }
 
-// splitHost takes the port, if any, and the brackets of an IPv6 address off host.
+// splitHost takes a host apart that New has checked.
 func splitHost(host string) (name, port string) {
-	name, port, err := net.SplitHostPort(host)
-	if err == nil {
-		return name, port
-	}
-	if strings.HasPrefix(host, "[") && strings.HasSuffix(host, "]") {
-		return host[1 : len(host)-1], ""
-	}
-	return host, ""
+	name, port, _ = hostport.Split(host)
+	return name, port
 }

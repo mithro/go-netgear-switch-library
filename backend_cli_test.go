@@ -139,6 +139,51 @@ func TestCLISession_InjectedClientUsedAsIs(t *testing.T) {
 	}
 }
 
+// The port of a session that was given is not this library's business.
+func TestInjectedClientWithAPortInTheHost(t *testing.T) {
+	m, err := model.GetModel("gsm7252ps")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, backend := range []model.Backend{model.BackendSSH, model.BackendTelnet} {
+		fake := &recordingCLISession{}
+		sw, err := New(m, "192.0.2.1:2222", WithCLIClient(fake), WithBackend(backend))
+		if err != nil {
+			t.Fatal(err)
+		}
+		presentNewCertificates(sw)
+		_, err = sw.GetPorts(t.Context()) // the empty answer may be an error
+		if errors.Is(err, model.ErrConfig) || fake.commandCount() == 0 {
+			t.Errorf("a read over %s: %d commands, %v", backend, fake.commandCount(), err)
+		}
+		read := fake.commandCount()
+		err = sw.UploadCertificateSCP(t.Context(), stagedCertificate(false), true)
+		if errors.Is(err, model.ErrConfig) || fake.commandCount() == read {
+			t.Errorf("a certificate over SCP: %d commands, %v", fake.commandCount()-read, err)
+		}
+	}
+}
+
+// A port that was given counts, also if it is the usual one and the host has another.
+func TestUsualCLIPortGivenBesideAPortInTheHost(t *testing.T) {
+	m, err := model.GetModel("gsm7252ps")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sw, err := New(m, "192.0.2.1:2222", WithSSHPort(22), WithTelnetPort(23))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for backend, want := range map[model.Backend]int{model.BackendSSH: 22, model.BackendTelnet: 23} {
+		if port, err := sw.cliPort(backend); port != want || err != nil {
+			t.Errorf("%s: port %d, %v", backend, port, err)
+		}
+		if _, err := sw.ResolveBackend(backend); err != nil {
+			t.Errorf("%s: %v", backend, err)
+		}
+	}
+}
+
 func TestCLISession_DefaultBuiltAndCachedPerKind(t *testing.T) {
 	sw := newCLISwitch(t, "gsm7252ps", WithCLIPassword("x"))
 	ssh1, err := sw.cliSession(cliTransportSSH)

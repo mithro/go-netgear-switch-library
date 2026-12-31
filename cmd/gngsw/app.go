@@ -90,6 +90,7 @@ type globalFlags struct {
 	needsSNMP, noCredentials           bool // set by the command, not flags
 	sshHostKeys, httpsCertificates     []string
 	https                              *bool // nil if not given
+	sshPort, telnetPort                int   // 0 if not given
 
 	console               string
 	consoleBaud           int
@@ -119,6 +120,7 @@ func (f *globalFlags) params() resolve.Params {
 		ConsoleUseOpenSession: f.consoleUseOpenSession,
 
 		SSHHostKeySHA256: f.sshHostKeys, HTTPSCertificateSHA256: f.httpsCertificates, HTTPS: f.https,
+		SSHPort: f.sshPort, TelnetPort: f.telnetPort,
 	}
 }
 
@@ -245,8 +247,12 @@ func (cc *cmdContext) ownWords(text string) string {
 // a deliberate, documented deviation from Python's own output, not a
 // literal port -- there is no Go stdlib feature to port faithfully here.
 func (cc *cmdContext) printVerboseChain(err error) {
+	last := ""
 	for e := err; e != nil; e = errors.Unwrap(e) {
-		say(cc.app.Stderr, "  ", cc.errorText(cc.ownWords(e.Error())))
+		if text := e.Error(); text != last { // a layer can add a kind and no words
+			say(cc.app.Stderr, "  ", cc.errorText(cc.ownWords(text)))
+			last = text
+		}
 	}
 }
 
