@@ -639,3 +639,87 @@ func (s *splitTransport) Read(p []byte) (int, error) {
 }
 
 func (s *splitTransport) Close() error { return nil }
+
+// "Host key" in a line that ends as a question without "(yes/no" counts once nothing
+// follows, and never in a line that has ended, nor after the password.
+func TestSCPServerKeyInOtherWords(t *testing.T) {
+	for _, dest := range []string{scpServerDest, scpHostKeyDest} {
+		for line, asks := range map[string]bool{
+			"Host key not found. Accept it? ": true, "Unknown host key, accept:": true,
+			"Host key not found?\r\n": false, "Host key found": false, "Remote Password:": false,
+		} {
+			t.Run(dest+" "+line, func(t *testing.T) {
+				t.Parallel()
+				command := "copy scp://u@h/f " + dest
+				l := newLogging(func(typed string) string {
+					switch typed {
+					case command:
+						return command + "\r\n" + line
+					case "p":
+						return "\r\nHost key file:"
+					}
+					return ""
+				})
+				l.every = 0
+				d := logIn(l)
+				ctx, cancel := context.WithTimeout(t.Context(), 3*unclearTime/2)
+				defer cancel()
+				_, err := d.RunSCPCopy(ctx, command, "p")
+				if got := strings.HasSuffix(l.sent(), "|yes"); err == nil || got != asks {
+					t.Errorf("typed %q, %v", l.sent(), err)
+				}
+				_ = d.Close()
+			})
+		}
+	}
+}
+
+// A question that is left open is in the error of a real timeout, without the password.
+func TestSCPQuestionLeftOpen(t *testing.T) {
+	for name, tc := range map[string]struct {
+		after       string // the password
+		says, never string
+	}{
+		"other words": {"geheim2\r\nTrust geheim2 at this server? ", `Trust *** at this server?"`, "said nothing"},
+		"a second":    {"\r\nContinue connecting (yes/no)? ", `Continue connecting (yes/no)?"`, "said nothing"},
+		"nothing":     {"", "after this library's last answer the switch said nothing", "serial console"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			const command = "copy scp://u@h/f nvram:sshkey-rsa2"
+			cfg, _ := telnetServer(t, func(conn net.Conn) {
+				for _, text := range []string{"User:", "Password:", command + "\r\nContinue connecting (yes/no)? ", "yes\r\nRemote Password:", tc.after} {
+					_, _ = conn.Write([]byte(text))
+					time.Sleep(200 * time.Millisecond) // each comes after what is typed for the one before
+				}
+			})
+			cfg.Timeout = time.Second
+			transport, err := NewTelnetTransport(cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = transport.Close() }()
+			_, err = NewShellDriver(transport, ShellDriverConfig{}).RunSCPCopy(t.Context(), command, "geheim2")
+			if !errors.Is(err, os.ErrDeadlineExceeded) || !errors.Is(err, ErrCliTransport) || !strings.Contains(err.Error(), tc.says) ||
+				strings.Contains(err.Error(), tc.never) || strings.Contains(err.Error(), "geheim2") || strings.Contains(err.Error(), "serial console") == (name == "nothing") {
+				t.Errorf("%v", err)
+			}
+		})
+	}
+}
+
+// Only known words mean that nothing was copied.
+func TestSCPKnownRefusals(t *testing.T) {
+	const command = "copy scp://u@h/f nvram:sshkey-rsa2"
+	for said, known := range map[string]bool{
+		"Key file not valid!": true, "% Invalid input detected at '^' marker.": true, "Transfer failed": true,
+		"SSH key file received and stored.": false, "": false,
+	} {
+		d, _ := readyDriver(t, false, command+"\r\n"+said+"\r\n\r\n(SW) #")
+		_, err := d.RunSCPCopy(context.Background(), command, "p")
+		var refusal copyRefusedError
+		if !refused(err) || errors.As(err, &refusal) != known {
+			t.Errorf("%q: %v", said, err)
+		}
+	}
+}

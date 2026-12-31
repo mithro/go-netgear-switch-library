@@ -1,14 +1,20 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	netgearswitch "github.com/mithro/go-netgear-switch-library"
+	"github.com/mithro/go-netgear-switch-library/fastpath"
+	"github.com/mithro/go-netgear-switch-library/model"
 	"github.com/mithro/go-netgear-switch-library/virtual"
 )
 
@@ -103,5 +109,64 @@ func TestSSHKeygenMakesWhatTheHelpSays(t *testing.T) {
 	run("-p", "-m", "PEM", "-N", "", "-f", own)
 	if err := check(own); err != nil {
 		t.Error(err)
+	}
+}
+
+// interruptedCopy is a switch with SSH on. This process gets an interrupt during the copy.
+type interruptedCopy struct {
+	fastpath.Session // nil, for the methods that are not called
+	t                *testing.T
+	off              bool
+}
+
+func (s *interruptedCopy) CarriedBy() model.Backend { return model.BackendTelnet }
+
+func (s *interruptedCopy) Run(_ context.Context, command string) (string, error) {
+	switch command {
+	case "no ip ssh server enable", "ip ssh server enable":
+		s.off = command != "ip ssh server enable"
+	case "show ip ssh":
+		return "Administrative Mode: ... " + map[bool]string{true: "Disabled", false: "Enabled"}[s.off] + "\nKeys Present: ... RSA\nKey Generation In Progress: ... None", nil
+	case "show ip http":
+		return "HTTP Mode (Unsecure): ... Enabled\nHTTP Mode (Secure): ... Disabled", nil
+	case "show telnetcon":
+		return "Telnet Server Admin Mode.... Enable\nAllow New Telnet Sessions.... Yes", nil
+	}
+	return "", nil
+}
+
+func (s *interruptedCopy) RunSCPCopy(context.Context, string, string) (string, error) {
+	self, err := os.FindProcess(os.Getpid())
+	if err == nil {
+		err = self.Signal(os.Interrupt)
+	}
+	if err != nil {
+		s.t.Error(err)
+	}
+	time.Sleep(200 * time.Millisecond) // for the message
+	return "", fmt.Errorf("%w: Transfer failed", fastpath.ErrCliCommandRejected)
+}
+
+func (s *interruptedCopy) Close() error { return nil }
+
+func TestInterruptedCopySaysWhatASecondInterruptCosts(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("a process cannot interrupt itself there")
+	}
+	m, err := netgearswitch.GetModel("m4300-24x")
+	if err != nil {
+		t.Fatal(err)
+	}
+	session := &interruptedCopy{t: t}
+	sw, err := netgearswitch.New(m, "192.0.2.1", netgearswitch.WithCLIClient(session), netgearswitch.WithBackend(netgearswitch.BackendTelnet))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, keyPEM := newKeyPair(t)
+	code, _, errOut := runCLI([]string{
+		"upload-ssh-host-key-scp", "--scp-source", "a@b", "--scp-password-file", secretFile(t, "hunter2\n"), "--remote-file", "/k", "--key", secretFile(t, keyPEM), "--force", "--yes",
+	}, "", snmpSwitchFactory(sw))
+	if code != 1 || !strings.Contains(errOut, "interrupt again to stop at once, which can leave SSH off") || !strings.Contains(errOut, "SSH is on, as it was before") || session.off {
+		t.Errorf("exit %d, SSH off %v, %q", code, session.off, errOut)
 	}
 }

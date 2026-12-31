@@ -1109,9 +1109,13 @@ server. To have the same, Python would need:
 - a copy dialogue that does not take "Host key file transfer operation completed
   successfully" for the question about the SCP server's key. Python answers "yes" to every
   "host key", in the copy of a certificate too, and twice if "continue connecting" and
-  "(yes/no" come in separate reads. Go answers the question only, and once;
+  "(yes/no" come in separate reads. Go answers once, and "host key" counts only in a line
+  that ends in "?" or ":", without a line break, after which nothing comes for a second;
+- to say "not copied" only after known words of failure, to quote a question that it left open,
+  with the SCP password hidden, and to say "nothing was changed" only if SSH was seen to be on again;
 - to compare the key that the switch then presents, or, if the host has a port and that of SSH
-  is not given, to warn that whether the switch uses it is not known.
+  is not given, or only a console is given, to warn that whether the switch uses it is not
+  known, and to say so before asking the user.
 
 Neither library can log in with a key or store a user's key on a switch. No supported
 switch is known to accept one.

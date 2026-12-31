@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/mithro/go-netgear-switch-library/internal/cli"
 	"github.com/mithro/go-netgear-switch-library/internal/hostkey"
 	"github.com/mithro/go-netgear-switch-library/model"
 )
@@ -23,11 +24,19 @@ func CheckSSHHostKey(key SCPHostKey) (sha256 string, err error) {
 var hostKeyWait, hostKeyPoll = 15 * time.Second, time.Second
 
 // confirmHostKey waits until the switch's SSH server presents the key with the fingerprint
-// want. The key was copied, so this goes on for a while after ctx has ended.
+// want. The key was copied, so this goes on for a while after ctx has ended, but not once
+// [cli.Hurry] is closed, as an MCP server that has to stop needs its time for SSH.
 func (s *Switch) confirmHostKey(ctx context.Context, want string) error {
 	const copied = "the key was copied and SSH turned on again, so do not copy it again"
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), hostKeyWait)
 	defer cancel()
+	go func() {
+		select {
+		case <-cli.Hurry(ctx): // never, if it is nil
+			cancel()
+		case <-ctx.Done():
+		}
+	}()
 	var wrong error
 	for {
 		got, err := s.GetSSHHostKey(ctx)
@@ -36,7 +45,7 @@ func (s *Switch) confirmHostKey(ctx context.Context, want string) error {
 			return nil
 		case err == nil:
 			wrong = &model.WriteVerificationError{
-				Msg:    fmt.Sprintf("%s, but %s presents another host key; keep telnet on. If the switch's SSH server is not at that address, this says nothing about it", copied, got.Address),
+				Msg:    fmt.Sprintf("%s, but %s presents another host key than %s, the new one; keep telnet on. If the switch's SSH server is not at that address, this says nothing about it", copied, got.Address, want),
 				Before: "not known", After: got.SHA256,
 			}
 		case wrong == nil || ctx.Err() == nil: // else the look before says more

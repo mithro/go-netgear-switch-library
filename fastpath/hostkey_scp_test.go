@@ -9,9 +9,11 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"golang.org/x/crypto/ssh"
 
+	"github.com/mithro/go-netgear-switch-library/internal/cli"
 	"github.com/mithro/go-netgear-switch-library/model"
 )
 
@@ -25,6 +27,24 @@ type copySwitch struct {
 	stuck    bool  // SSH does not go on again
 	lost     bool  // the connection ends after the copy
 	renewed  int
+
+	breakAt  int  // the connection breaks at this command, counted from 1; 0 is never
+	done     bool // but the switch had carried that out
+	final    bool // and no new session comes
+	broken   bool
+	n        int
+	wordless bool // the page has neither sessions nor words for the keys
+}
+
+// breaks says whether the connection is broken, for a command that carry carries out.
+func (s *copySwitch) breaks(carry func()) bool {
+	if s.n++; s.n == s.breakAt {
+		s.broken = true
+		if s.done {
+			carry()
+		}
+	}
+	return s.broken
 }
 
 func (s *copySwitch) Run(ctx context.Context, command string) (string, error) {
@@ -34,9 +54,18 @@ func (s *copySwitch) Run(ctx context.Context, command string) (string, error) {
 	if s.lost && slices.Contains(s.calls, keyCopy) && s.renewed == 0 {
 		return "", ErrCliTransport
 	}
+	if s.breakAt > 0 && s.breaks(func() { s.switchSSH(command) }) {
+		return "", ErrCliTransport
+	}
 	s.calls = append(s.calls, command)
+	if s.then != nil {
+		defer s.then(command)
+	}
 	switch command {
 	case "show ip ssh":
+		if s.wordless {
+			return "Administrative Mode: ... " + map[bool]string{true: "Enabled", false: "Disabled"}[s.ssh] + "\nKeys Present: ...", nil
+		}
 		page := sshPage(map[bool]string{true: "Enabled", false: "Disabled"}[s.ssh], s.keys, "None")
 		return strings.Replace(page, ".. 0", fmt.Sprintf(".. %d", s.sessions), 1), nil
 	case "show ip http":
@@ -45,19 +74,31 @@ func (s *copySwitch) Run(ctx context.Context, command string) (string, error) {
 		return "Telnet Server Admin Mode.... Enable\nAllow New Telnet Sessions.... Yes", nil
 	case "show port all":
 		return s.ports, nil
+	}
+	s.switchSSH(command)
+	return "", nil
+}
+
+func (s *copySwitch) switchSSH(command string) {
+	switch command {
 	case "ip ssh server enable":
 		s.ssh = !s.stuck
 	case "no ip ssh server enable":
 		s.ssh = false
 	}
-	return "", nil
 }
 
-func (s *copySwitch) Renew(error) { s.renewed++ }
+func (s *copySwitch) Renew(error) {
+	s.renewed++
+	s.broken = s.broken && s.final
+}
 
 func (s *copySwitch) RunSCPCopy(ctx context.Context, command, _ string) (string, error) {
 	if err := ctx.Err(); err != nil {
 		return "", fmt.Errorf("%w: %w", errCancelledFirst, err)
+	}
+	if s.breakAt > 0 && s.breaks(func() { s.keys = "RSA" }) {
+		return "", ErrCliTransport
 	}
 	s.calls = append(s.calls, command)
 	if s.copied == nil {
@@ -133,12 +174,13 @@ func TestUploadHostKeyTurnsSSHOffAndOn(t *testing.T) {
 	}{
 		"connection lost after it": {copySwitch{lost: true}, all, "", true},
 		"works":                    {copySwitch{}, all, "", true},
-		"refused":                  {copySwitch{copied: fmt.Errorf("%w: not valid", ErrCliCommandRejected)}, all, "SSH is on, as it was before", true},
+		"refused":                  {copySwitch{copied: copyRefusedError{fmt.Errorf("%w: not valid", ErrCliCommandRejected)}}, all, "presumably has the host keys it had", true},
+		"other words":              {copySwitch{copied: fmt.Errorf("%w: stored", ErrCliCommandRejected)}, all, "whether it copied the key is NOT KNOWN", true},
 		"not sent":                 {copySwitch{copied: fmt.Errorf("%w: busy", ErrNotSent)}, all, "nothing was copied or changed", true},
 		"not known":                {copySwitch{copied: ErrCliTransport}, all[:2], "NOT KNOWN; do not send it again", false},
 		"out of step":              {copySwitch{copied: fmt.Errorf("%w: what", ErrCliWrongAnswer)}, all[:2], "NOT KNOWN", false},
 		"SSH stays off":            {copySwitch{stuck: true}, all, "do not copy it again, but SSH was turned off", false},
-		"open session":             {copySwitch{sessions: 1}, []string{all[0], all[2]}, "no key was copied: ", true},
+		"open session":             {copySwitch{sessions: 1}, []string{all[0], all[2]}, "no key was copied: 1 SSH sessions", true},
 	} {
 		s := tc.s
 		s.ssh, s.keys = true, "RSA"
@@ -153,7 +195,11 @@ func TestUploadHostKeyTurnsSSHOffAndOn(t *testing.T) {
 	// Ctrl-C during the copy must not leave SSH off.
 	ctx, cancel := context.WithCancel(t.Context())
 	s := copySwitch{ssh: true, keys: "RSA"}
-	s.then = func(string) { cancel() }
+	s.then = func(command string) {
+		if command == keyCopy {
+			cancel()
+		}
+	}
 	if _, err := keyWriter(t, &s, "gsm7252ps").UploadSSHHostKeySCP(ctx, key, true); err != nil || !s.ssh {
 		t.Errorf("cancelled: %v, SSH %v", err, s.ssh)
 	}
@@ -188,5 +234,99 @@ func TestUploadHostKeyChecksTheFile(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), says) || strings.Contains(err.Error(), "hunter2") || len(s.calls) > 0 {
 			t.Errorf("%q: %v, sent %q", says, err, s.calls)
 		}
+	}
+}
+
+// Wherever the connection breaks, SSH does not stay off without a word, and "nothing was
+// changed" is said only if SSH is on again.
+func TestUploadHostKeyWhereverTheConnectionBreaks(t *testing.T) {
+	key := uploadKey(t)
+	for _, final := range []bool{false, true} {
+		for _, done := range []bool{false, true} {
+			for _, copied := range []error{nil, fmt.Errorf("%w: busy", ErrNotSent), copyRefusedError{ErrCliCommandRejected}} {
+				broke := true
+				for at := 1; broke; at++ {
+					s := copySwitch{ssh: true, keys: "RSA", copied: copied, breakAt: at, done: done, final: final}
+					_, err := keyWriter(t, &s, "m4300-24x").UploadSSHHostKeySCP(t.Context(), key, true)
+					broke = s.n >= at
+					what := fmt.Sprintf("copy %v, break at %d, done %v, final %v: SSH %v, sent %q, %v", copied, at, done, final, s.ssh, s.sent(), err)
+					if err == nil {
+						if !s.ssh || copied != nil {
+							t.Error(what)
+						}
+						continue
+					}
+					unknown := strings.Contains(err.Error(), "the outcome of the copy is NOT KNOWN")
+					if nothing := errors.Is(err, ErrNothingChanged); nothing != strings.Contains(err.Error(), ErrNothingChanged.Error()) || nothing && (!s.ssh || slices.Contains(s.sent(), keyCopy) && !errors.Is(copied, ErrNotSent)) {
+						t.Error(what)
+					}
+					if !s.ssh && (!final && !unknown || !strings.Contains(err.Error(), turnSSHOn) || !strings.Contains(err.Error(), "a restart brings back the saved state")) {
+						t.Error(what)
+					}
+				}
+			}
+		}
+	}
+}
+
+// Ctrl-C at any command leaves SSH on.
+func TestUploadHostKeyCancelledAnywhere(t *testing.T) {
+	key := uploadKey(t)
+	for _, copied := range []error{nil, copyRefusedError{ErrCliCommandRejected}} {
+		for at, more := 1, true; more; at++ {
+			ctx, cancel := context.WithCancel(t.Context())
+			s := copySwitch{ssh: true, keys: "RSA", copied: copied}
+			n := 0
+			s.then = func(string) {
+				if n++; n == at {
+					cancel()
+				}
+			}
+			_, err := keyWriter(t, &s, "gsm7252ps").UploadSSHHostKeySCP(ctx, key, true)
+			if !s.ssh || errors.Is(err, ErrNothingChanged) && slices.Contains(s.sent(), keyCopy) {
+				t.Errorf("copy %v, cancelled at %d: SSH %v, %v", copied, at, s.ssh, err)
+			}
+			more = n >= at
+			cancel()
+		}
+	}
+}
+
+// What the switch does not say is in the warnings.
+func TestUploadHostKeyWarnsOfWhatIsNotKnown(t *testing.T) {
+	for wordless, want := range map[bool]int{true: 2, false: 0} {
+		s := copySwitch{keys: "None", wordless: wordless}
+		got, err := keyWriter(t, &s, "m4300-24x").UploadSSHHostKeySCP(t.Context(), uploadKey(t), true)
+		all := strings.Join(got.Warnings, "\n")
+		if n := strings.Count(all, "does not say whether SSH sessions were open") + strings.Count(all, "without a word, so it does not confirm"); err != nil || n != want {
+			t.Errorf("wordless %v: %v, %q", wordless, err, got.Warnings)
+		}
+	}
+}
+
+// Once a server has to stop, the end of an upload is limited, by less than the 75 s that
+// gngsw-mcp allows.
+func TestEndOfAnUploadInAHurry(t *testing.T) {
+	if longest := hurriedEnd + chosenLimits.cancelChange; longest >= 75*time.Second {
+		t.Errorf("it can take %s", longest)
+	}
+	usual := hurriedEnd
+	defer func() { hurriedEnd = usual }()
+	hurriedEnd = 50 * time.Millisecond
+	hurry := make(chan struct{})
+	ctx, cancel := context.WithCancel(cli.WithHurry(t.Context(), hurry))
+	cancel()
+	ending, stop := afterCopy(ctx)
+	defer stop()
+	select {
+	case <-ending.Done():
+		t.Error("it ended without a hurry")
+	case <-time.After(100 * time.Millisecond):
+	}
+	close(hurry)
+	select {
+	case <-ending.Done():
+	case <-time.After(5 * time.Second):
+		t.Error("it goes on")
 	}
 }

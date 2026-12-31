@@ -67,7 +67,9 @@ func TestPortsOfSSHAndTelnet(t *testing.T) {
 		}
 	}
 	for _, way := range []string{"--backend telnet --telnet-port " + strconv.Itoa(vsw.TelnetPort), "--backend console --console tcp://127.0.0.1:1"} {
-		if code, out, errOut := run(way + upload + secret + " --dry-run"); code != 0 || !strings.HasPrefix(out, "DRY-RUN: would copy the SSH host key") {
+		code, out, errOut := run(way + upload + secret + " --dry-run")
+		if code != 0 || !strings.HasPrefix(out, "DRY-RUN: would copy the SSH host key") ||
+			strings.Count(errOut, "WARNING: if SSH is on, the key that the switch presents after the copy will not be compared") != 1 {
 			t.Errorf("%s: exit %d, %q, %q", way, code, out, errOut)
 		}
 	}

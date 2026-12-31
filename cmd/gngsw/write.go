@@ -193,7 +193,7 @@ func interruptibleRisk(stderr io.Writer, risk string, write func(context.Context
 			// In "gngsw ... 2>&1 | tee log", Ctrl-C ends tee as well. The
 			// message below must not then kill this process.
 			signal.Ignore(syscall.SIGPIPE)
-			_, _ = fmt.Fprintln(stderr, "interrupted: finishing safely, which may take a minute, or some minutes for a certificate; interrupt again to stop at once"+risk)
+			_, _ = fmt.Fprintln(stderr, "interrupted: finishing safely, which may take a minute, or some minutes for a copy over SCP; interrupt again to stop at once"+risk)
 			cancel()
 		case <-ctx.Done():
 		}

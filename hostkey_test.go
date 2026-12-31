@@ -123,6 +123,24 @@ func TestUploadSSHHostKeySCPOverTheConsole(t *testing.T) {
 	if got, err := sw.UploadSSHHostKeySCP(t.Context(), key, netgearswitch.Write{}); err != nil || len(got.After.Present) != 1 {
 		t.Errorf("%+v, %v", got, err)
 	}
+
+	if warning := sw.HostKeyUploadWarning(); warning != "" {
+		t.Errorf("with an address: %s", warning)
+	}
+	_ = sw.Close() // it has one user at a time
+
+	// With only the console given, nothing is looked for under its name.
+	for _, device := range consolesOf(vsw) {
+		vsw.State.LockState()
+		vsw.State.Services["ssh"] = virtual.ServiceSim{Enabled: true, Present: "RSA"}
+		vsw.State.UnlockState()
+		sw := newSwitchAt(t, "gsm7252ps", device, netgearswitch.WithCLIPassword(recordPassword), netgearswitch.WithConsole(device, 0), netgearswitch.WithBackend(netgearswitch.BackendConsole))
+		got, err := sw.UploadSSHHostKeySCP(t.Context(), key, netgearswitch.Write{Force: true})
+		if err != nil || !got.After.SSHEnabled || !strings.Contains(strings.Join(got.Warnings, "\n"), "NOT KNOWN: only the switch's console is known") || !strings.Contains(sw.HostKeyUploadWarning(), "only the switch's console") {
+			t.Errorf("%s: %+v, %v", device, got, err)
+		}
+		_ = sw.Close()
+	}
 }
 
 // A pin needs force only if the new key is not among the pinned ones.
@@ -161,7 +179,7 @@ func TestUploadSSHHostKeySCPToAHostWithAPort(t *testing.T) {
 
 // What goes wrong is said, SSH is on again, and no secret is in the error.
 func TestUploadSSHHostKeySCPFails(t *testing.T) {
-	keyPEM, _ := newHostKey(t)
+	keyPEM, fingerprint := newHostKey(t)
 	otherPEM, _ := newHostKey(t)
 	for name, tc := range map[string]struct {
 		file, says string
@@ -179,6 +197,9 @@ func TestUploadSSHHostKeySCPFails(t *testing.T) {
 			var wrong *netgearswitch.WriteVerificationError
 			if err == nil || !strings.Contains(err.Error(), tc.says) || tc.is != nil && !errors.Is(err, tc.is) || tc.is == nil && !errors.As(err, &wrong) {
 				t.Errorf("%v", err)
+			}
+			if tc.is == nil && (!strings.Contains(err.Error(), fingerprint) || !strings.Contains(err.Error(), "in known_hosts")) {
+				t.Errorf("the new fingerprint or the warnings are not in %v", err)
 			}
 			if err != nil && (strings.Contains(err.Error(), "hunter2") || strings.Contains(err.Error(), "BEGIN")) {
 				t.Errorf("a secret in %v", err)

@@ -127,7 +127,11 @@ func changeOn[R any](cc *cmdContext, sw *netgearswitch.Switch, wf *writeFlags, d
 		return nil
 	}
 	var result R
-	interrupted, err := interruptible(cc.app.Stderr, func(ctx context.Context) (err error) {
+	risk := ""
+	if operations[cc.command] == "upload_ssh_host_key_scp" {
+		risk = ", which can leave SSH off"
+	}
+	interrupted, err := interruptibleRisk(cc.app.Stderr, risk, func(ctx context.Context) (err error) {
 		result, err = change(ctx, sw, netgearswitch.Write{Force: wf.force})
 		return err
 	})

@@ -549,9 +549,12 @@ func (s *Switch) DeleteSSHHostKey(ctx context.Context, t SSHKeyType, o Write) (S
 // If SSH is on again, it then looks for up to 15 s at the host key that the switch presents. A
 // [*WriteVerificationError] means that this is another one, and an error wrapping
 // [ErrCouldNotRead] that nothing more is known; in both the key was copied. An error that
-// says NOT KNOWN means that it may have been. If the host has a port and [WithSSHPort] gives
-// none for SSH, it does not look, and a warning in the result says so. After NOT KNOWN do
-// not send the key again: look with
+// says NOT KNOWN means that it may have been. It does not look, and a warning in the result
+// says so, if the host has a port and [WithSSHPort] gives none for SSH, or if only a console
+// is given; see [Switch.HostKeyUploadWarning]. After NOT KNOWN do not send the key again.
+// If the error says that SSH may be off, turn it on over telnet once the switch is done; until
+// then only a restart, or somebody with telnet or the console, brings SSH back. That it is
+// off is not saved, so [Switch.SaveConfig] would save it as off. Look with
 // [Switch.GetSSHHostKeyStatus] and [Switch.GetSSHHostKey]. The result has the new
 // fingerprint, for [WithSSHHostKey]. See [fastpath.Writer.UploadSSHHostKeySCP].
 func (s *Switch) UploadSSHHostKeySCP(ctx context.Context, key SCPHostKey, o Write) (SSHHostKeyResult, error) {
@@ -561,15 +564,38 @@ func (s *Switch) UploadSSHHostKeySCP(ctx context.Context, key SCPHostKey, o Writ
 	if err != nil || !result.After.SSHEnabled {
 		return result, err
 	}
-	if _, err := s.cliPort(BackendSSH); err != nil { // telnet or the console did the work
-		result.Warnings = append(result.Warnings, "SSH is on again, but whether the switch uses the new key is NOT KNOWN: the host has a port, and that of SSH was not given. "+
-			"Keep telnet on, and look with \"ssh-host-key\" and --ssh-port for "+result.SHA256)
+	if why := s.noSSHAddress(); why != "" { // telnet or the console did the work
+		result.Warnings = append(result.Warnings, fmt.Sprintf("SSH is on again, but whether the switch uses the new key is NOT KNOWN: %s. "+
+			"Keep telnet on, and look with \"ssh-host-key\", --host and --ssh-port for %s", why, result.SHA256))
 		return result, nil
 	}
 	if err := s.confirmHostKey(ctx, result.SHA256); err != nil {
-		return SSHHostKeyResult{}, err
+		return SSHHostKeyResult{}, fmt.Errorf("%w. Besides: %s", err, strings.Join(result.Warnings, "; "))
 	}
 	return result, nil
+}
+
+// HostKeyUploadWarning says, in words for people, why [Switch.UploadSSHHostKeySCP] would not
+// look whether the switch uses the new key if SSH is on: this Switch does not know where the
+// switch's SSH server is. It is "" if it does. It contacts no switch. The result of the
+// upload has such a warning as well; this one is for asking the user before.
+func (s *Switch) HostKeyUploadWarning() string {
+	why := s.noSSHAddress()
+	if why == "" {
+		return ""
+	}
+	return "if SSH is on, the key that the switch presents after the copy will not be compared with the new one: " + why
+}
+
+// noSSHAddress says why it is not known where the switch's SSH server is, or "".
+func (s *Switch) noSSHAddress() string {
+	if s.console != nil && s.host == s.console.device || strings.ContainsAny(s.host, "/\\") {
+		return "only the switch's console is known, not its address"
+	}
+	if _, err := s.cliPort(BackendSSH); err != nil {
+		return "the host has a port, and that of SSH was not given"
+	}
+	return ""
 }
 
 func (s *Switch) changeHostKey(ctx context.Context, t SSHKeyType, o Write,

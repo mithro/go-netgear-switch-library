@@ -637,10 +637,19 @@ on a supported switch. What it rests on:
 - **Not over SSH,** unlike the certificate, because of the rule above. With SSH on it needs
   force, turns SSH off, copies, turns SSH on, and compares the key that is presented.
 - **No RSA1 or DSA key:** no current client uses either.
-- **The words of the success** begin with "Host key". So those two words do not count as the
-  question about the SCP server's key, here and in the copy of a certificate: only "(yes/no",
-  and "continue connecting" with a question mark or colon after it. It is answered once. If a
-  switch asks in other words, the copy ends as NOT KNOWN after 20 seconds, here with SSH off.
+- **The words of the success** begin with "Host key". So those two words alone do not count as
+  the question about the SCP server's key, here and in the copy of a certificate. What counts is
+  "(yes/no", "continue connecting" with a question mark or colon after it, and a line about a
+  "host key" that ends in one of these, has no line break, and is followed by nothing for a
+  second. That last rule is ASSUMED, for a question in other words. It is answered once. If a
+  switch asks in still other words, the copy ends as NOT KNOWN after 20 seconds, here with SSH
+  off, and the error quotes the question.
+- **An answer in unknown words** can be a success that nobody has recorded, such as "SSH key
+  file received and stored.". So only known words of failure count as "not copied"; otherwise that
+  is NOT KNOWN. SSH goes on again after both, since the switch's prompt is back.
+- **SSH off is not saved.** If the copy ends as NOT KNOWN and SSH stays off, a restart should bring
+  back the saved state, and a save would make SSH off permanent. ASSUMED, as for every setting
+  that is not saved.
 - **NOT KNOWN:** all of the dialogue on the supported switches; whether a stack is at risk, as it is
   when keys are generated; whether the switch looks at the file before it replaces the old key; whether the
   key outlasts a restart without a save ("nvram:" suggests it); whether SCP works at all

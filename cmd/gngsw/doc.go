@@ -215,7 +215,8 @@
 //
 // upload-ssh-host-key-scp works over telnet and console only. It checks the key given with
 // --key, which is not sent, and prints its fingerprint. If SSH is on, it turns it off for the
-// copy and on again, and compares the key that the switch presents.
+// copy and on again, and compares the key that the switch presents, unless it does not know
+// where SSH is; then it says so before it asks. That SSH is off is never saved.
 //
 // Protected ports come from the inventory, so with --host there are none.
 //

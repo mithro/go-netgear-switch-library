@@ -54,9 +54,9 @@ func private(text string) (ssh.PublicKey, error) {
 	switch block.Type {
 	case "RSA PRIVATE KEY":
 	case "OPENSSH PRIVATE KEY":
-		return nil, errors.New(`it is in OpenSSH's own format, and the switch wants PEM; on a copy of the file, "ssh-keygen -p -m PEM -N '' -f FILE" converts it`)
+		return nil, errors.New(`it is in OpenSSH's own format, and NETGEAR's manual wants PEM; on a copy of the file, "ssh-keygen -p -m PEM -N '' -f FILE" converts it`)
 	case "PRIVATE KEY":
-		return nil, errors.New(`it is PEM of the kind PKCS#8 ("BEGIN PRIVATE KEY"), and only PKCS#1 ("BEGIN RSA PRIVATE KEY") is known to be right for these switches; for an RSA key, "openssl rsa -traditional -in FILE -out NEWFILE" converts it`)
+		return nil, errors.New(`it is PEM of the kind PKCS#8 ("BEGIN PRIVATE KEY"), and only PKCS#1 ("BEGIN RSA PRIVATE KEY") is copied: that the switch wants it is inferred from the guide of a related switch; for an RSA key, "openssl rsa -traditional -in FILE -out NEWFILE" converts it`)
 	case "ENCRYPTED PRIVATE KEY":
 		return nil, errors.New(passphrase)
 	case "EC PRIVATE KEY", "DSA PRIVATE KEY":
