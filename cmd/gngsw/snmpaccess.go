@@ -18,6 +18,12 @@ const accessHelp = `
 It works over SNMP on the GSM7252PS, S3300 and M4300s, and follows the text of
 NETGEAR's MIB. Nobody has tried it on a real switch.`
 
+const hiddenNamesHelp = `
+If the switch hides the names, most changes are refused. Its web UI and its own command
+line are other ways, which nobody has recorded for this; on the S3300 every login to the
+web UI saves the configuration.
+`
+
 const savingHelp = `
 The change is not saved until "gngsw save-config" (GSM7252PS and S3300) or, on the
 M4300s, "write memory" on the switch's own command line, so a restart should undo it
@@ -36,7 +42,7 @@ The name of a community is its password, so only its length is shown. With
 --show-names the names are printed: mind who sees the terminal, and logs.
 "any address" means no restriction, which the switch keeps as 0.0.0.0. "unknown"
 under "this connection" can mean that the switch does not show the names as they are.
-` + accessHelp,
+` + hiddenNamesHelp + accessHelp,
 		Args: noName("snmp-access takes no arguments", 0),
 	}
 	var showNames bool
@@ -140,7 +146,7 @@ since nothing could turn it on again: use another one for that. So is every chan
 if it is not known which one that is, as on a switch that hides the names. The read
 community that it uses, and taking write access or addresses away from the last
 read-write one, need --force (exit code 4 without it).
-` + savingHelp + accessHelp,
+` + hiddenNamesHelp + savingHelp + accessHelp,
 		Args: noName(changePositionText, 1),
 	}
 	var nameFile, access, allowFrom string
@@ -182,7 +188,7 @@ func newSNMPCommunityRemoveCmd(cc *cmdContext) *cobra.Command {
 The communities that this program itself uses, and the last read-write one, need
 --force (exit code 4 without it). After the write community that it uses, the list
 cannot be read back, so the outcome is not known, which is an error.
-` + savingHelp + accessHelp,
+` + hiddenNamesHelp + savingHelp + accessHelp,
 		Args: noName(changePositionText, 1),
 	}
 	var nameFile string
@@ -256,6 +262,10 @@ func openSettingsWarning(s model.SNMPCommunitySettings, change bool) string {
 		return "WARNING: it will be read-write. If it is open to every address (see snmp-access), " + danger
 	case change && open && s.Access == "":
 		return "WARNING: it will be open to every address. If it is read-write (see snmp-access), " + danger
+	case change && rw:
+		return "WARNING: it will be read-write from " + s.AllowFrom + ", so anybody there who knows or guesses its name can change the switch."
+	case change && s.AllowFrom != "" && s.Access == "":
+		return "WARNING: if it is read-write (see snmp-access), anybody at " + s.AllowFrom + " who knows or guesses its name can change the switch."
 	case change && s.Empty():
 		return "WARNING: it will be turned on as it is. If it is read-write and open to every address (see snmp-access), " + danger
 	}

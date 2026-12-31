@@ -144,10 +144,12 @@ func TestSNMPCommunityCommands(t *testing.T) {
 	}
 	// Giving access away is said before the question.
 	for args, says := range map[string]string{
-		"--access rw --allow-from any": "it will be read-write and open to every address, so anybody",
-		"--access rw":                  "it will be read-write. If it is open to every address",
-		"--allow-from any":             "it will be open to every address. If it is read-write",
-		"--inactive":                   "it will be turned on as it is",
+		"--access rw --allow-from any":          "it will be read-write and open to every address, so anybody",
+		"--access rw":                           "it will be read-write. If it is open to every address",
+		"--allow-from any":                      "it will be open to every address. If it is read-write",
+		"--inactive":                            "it will be turned on as it is",
+		"--allow-from 128.0.0.0/1":              "if it is read-write (see snmp-access), anybody at 128.0.0.0/1 who",
+		"--access rw --allow-from 192.0.2.0/24": "it will be read-write from 192.0.2.0/24, so anybody there",
 	} {
 		code, _, errOut := run("n\n", append([]string{"snmp-community", "change", "1"}, strings.Fields(args)...)...)
 		if code != 1 || !strings.Contains(errOut, "nobody can use the community for a moment") || !strings.Contains(errOut, says) {

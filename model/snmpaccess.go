@@ -189,7 +189,8 @@ type SNMPCommunitySettings struct {
 	AllowFrom string
 	// RefuseMore is for a change that a program makes for somebody else. Without force,
 	// it is then an error wrapping [ErrMoreAccess] to make a community read-write that
-	// was not, or to open one to every address, also by turning it on.
+	// was not, to let addresses use a read-write one that could not before, or to open
+	// one to every address, also by turning it on.
 	RefuseMore bool
 }
 

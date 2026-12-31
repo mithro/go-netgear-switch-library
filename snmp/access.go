@@ -2,8 +2,10 @@ package snmp
 
 import (
 	"context"
+	"encoding/binary"
 	"errors"
 	"fmt"
+	"net/netip"
 	"slices"
 	"strconv"
 	"strings"
@@ -296,7 +298,7 @@ func (r *Reader) GetSNMPAccess(ctx context.Context) (model.SNMPAccess, error) {
 		}
 	}
 	if _, tells := r.client.(CommunityUser); tells && !slices.ContainsFunc(list, ownCommunity) {
-		out.Warnings = append(out.Warnings, hiddenNamesWarning)
+		out.Warnings = append(out.Warnings, hiddenNames+". "+otherWay(r.model))
 	}
 	for _, c := range list {
 		out.Warnings = append(out.Warnings, openWarnings(c)...)
@@ -304,8 +306,17 @@ func (r *Reader) GetSNMPAccess(ctx context.Context) (model.SNMPAccess, error) {
 	return out, nil
 }
 
-const hiddenNamesWarning = "the list does not have the community that this connection itself uses, so the switch " +
+const hiddenNames = "the list does not have the community that this connection itself uses, so the switch " +
 	"seems to hide the names or some of the entries. It is not known which community is in use here"
+
+// otherWay says how to change the communities of model m if this library must refuse.
+func otherWay(m *model.SwitchModel) string {
+	text := "The switch's web UI and its own command line are other ways to change its communities; nobody has recorded either for this"
+	if webLoginSaves(m) {
+		text += ", and on this model every login to the web UI saves the configuration, with all unsaved changes"
+	}
+	return text
+}
 
 // openWarnings returns what a person should know about who can change the switch.
 func openWarnings(c model.SNMPCommunity) []string {
@@ -594,7 +605,7 @@ func (w *Writer) AddSNMPCommunity(ctx context.Context, name model.SNMPCommunityN
 		return none, fmt.Errorf("the switch has %d communities, and its manual allows %d; nothing was sent: %w", len(list), most, model.ErrConfig)
 	}
 	if _, tells := w.client.(CommunityUser); tells && !slices.ContainsFunc(list, ownCommunity) {
-		return none, fmt.Errorf("%s, and a new one could not be found again. Nothing was sent: %w", hiddenNamesWarning, model.ErrSNMP)
+		return none, fmt.Errorf("%s, and a new one could not be found again. %s. Nothing was sent: %w", hiddenNames, otherWay(w.model), model.ErrSNMP)
 	}
 	vendor, err := GetVendorOids(w.model)
 	if err != nil {
@@ -681,7 +692,7 @@ func (w *Writer) ChangeSNMPCommunity(ctx context.Context, ref model.SNMPCommunit
 			before, outage, model.ErrLockOut)
 	case own != 1:
 		return none, fmt.Errorf("it is not known which community this connection itself uses, so it may be %s. %s. The client does not tell, "+
-			"or the switch does not show the names as they are; force does not help. Nothing was sent: %w", before, outage, model.ErrLockOut)
+			"or the switch does not show the names as they are; force does not help. %s. Nothing was sent: %w", before, outage, otherWay(w.model), model.ErrLockOut)
 	}
 	if err := refuseMore(before, want, settings, force); err != nil {
 		return none, err
@@ -708,7 +719,28 @@ func (w *Writer) ChangeSNMPCommunity(ctx context.Context, ref model.SNMPCommunit
 	if err != nil {
 		return none, err
 	}
-	return w.accessResult(&before, after), nil
+	var more []string
+	if before.Active() && after.Access == model.SNMPReadWrite && !after.Open() && (before.Access != model.SNMPReadWrite || allowsMore(before, *after)) {
+		more = append(more, fmt.Sprintf("the community at position %d is read-write, and addresses can now change the switch with it that could not before", after.Position))
+	}
+	return w.accessResult(&before, after, more...), nil
+}
+
+// allowsMore reports whether an address can use b that cannot use a.
+func allowsMore(a, b model.SNMPCommunity) bool {
+	addressA, maskA := ipv4Bits(a.Address), ipv4Bits(a.Mask)
+	addressB, maskB := ipv4Bits(b.Address), ipv4Bits(b.Mask)
+	return maskB&maskA != maskA || addressB&maskA != addressA
+}
+
+// ipv4Bits returns the bits of an address that was checked before.
+func ipv4Bits(address string) uint32 {
+	a, err := netip.ParseAddr(address)
+	if err != nil || !a.Is4() {
+		return 0
+	}
+	b := a.As4()
+	return binary.BigEndian.Uint32(b[:])
 }
 
 // refuseMore refuses to give access away if the settings say so. A community that is not
@@ -723,6 +755,9 @@ func refuseMore(before, want model.SNMPCommunity, s model.SNMPCommunitySettings,
 	}
 	if want.AllowFrom == model.AnySNMPAddress && (!before.Active() || before.AllowFrom != model.AnySNMPAddress) {
 		why = append(why, "would open it to every address")
+	}
+	if before.Active() && before.Access == model.SNMPReadWrite && want.Access == model.SNMPReadWrite && want.AllowFrom != model.AnySNMPAddress && allowsMore(before, want) {
+		why = append(why, "would let addresses change the switch that could not before")
 	}
 	if len(why) == 0 {
 		return nil
@@ -785,7 +820,8 @@ func (w *Writer) chooseCommunity(ctx context.Context, ref model.SNMPCommunityRef
 	}
 	c = list[i]
 	if slices.ContainsFunc(list, func(other model.SNMPCommunity) bool { return other.Position != c.Position && other.Name.Is(c.Name) }) {
-		return nil, c, errAccess("the name of position %d is there twice, so the switch may not show the names as they are; nothing was sent", c.Position)
+		return nil, c, fmt.Errorf("the name of position %d is in the list twice, so the switch does not seem to show the names as they are, "+
+			"and it is not known which community is which. Force does not help. %s. Nothing was sent: %w", c.Position, otherWay(w.model), model.ErrSNMP)
 	}
 	if !c.Active() && !ref.Inactive {
 		return nil, c, fmt.Errorf("%s is not active, so it may not be the one that is meant; if it is, say so with inactive. Nothing was sent: %w", c, model.ErrConfig)
@@ -828,10 +864,12 @@ func (w *Writer) guardCommunity(list []model.SNMPCommunity, c model.SNMPCommunit
 		why = append(why, "this connection itself uses it")
 	}
 	if w.readsWith != nil {
-		if reads := w.readsWith(c.Name); reads == nil {
-			why = append(why, "it is not known whether this program reads with it")
-		} else if *reads {
+		reads := func(c model.SNMPCommunity) bool { r := w.readsWith(c.Name); return r != nil && *r }
+		switch {
+		case reads(c):
 			why = append(why, "this program reads with it")
+		case !slices.ContainsFunc(list, reads): // not told, or its name is hidden
+			why = append(why, "it is not known whether this program reads with it")
 		}
 	}
 	may := func(c model.SNMPCommunity) bool {

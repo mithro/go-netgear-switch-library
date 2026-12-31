@@ -22,9 +22,8 @@ var (
 	// one that is on, deletes an SSH host key, or generates one on a stack. Nothing was
 	// written. It also matches [ErrProtectedPort].
 	ErrLockOut error = lockOutError{}
-	// ErrMoreAccess means a write was refused because it would make an SNMP community
-	// read-write or open it to every address, and the caller asked for that to need
-	// force, see [SNMPCommunitySettings]. Nothing was written. It also matches
+	// ErrMoreAccess means a write was refused because it would give more access with an
+	// SNMP community than before, and the caller asked for that to need force, see [SNMPCommunitySettings]. Nothing was written. It also matches
 	// [ErrProtectedPort].
 	ErrMoreAccess error = moreAccessError{}
 	// ErrKnownUnimplemented means the switch has the feature but this library

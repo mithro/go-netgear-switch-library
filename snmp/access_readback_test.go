@@ -112,3 +112,44 @@ func TestSNMPCommunityReadBackThatFails(t *testing.T) {
 		}
 	}
 }
+
+// misfitClient answers with a list that does not fit the MIB once a SET went out.
+type misfitClient struct {
+	*lossyClient
+	misfits int
+}
+
+func (c *misfitClient) Walk(ctx context.Context, oid string) ([]snmp.Row, error) {
+	rows, err := c.GoSNMPClient.Walk(ctx, oid)
+	if c.sets > 0 && len(rows) > 0 {
+		c.misfits++
+		rows = rows[1:2] // a name without the rest of its entry
+	}
+	return rows, err
+}
+
+// Asking again does not help against an answer that does not fit the MIB.
+func TestSNMPCommunityReadBackThatDoesNotFit(t *testing.T) {
+	vsw, err := virtual.NewVirtualSwitch("gsm7252ps", virtual.WithCommunity("test-rw"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := vsw.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = vsw.Stop() })
+	m, err := model.GetModel("gsm7252ps")
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := &misfitClient{lossyClient: &lossyClient{GoSNMPClient: snmp.NewGoSNMPClient(fmt.Sprintf("%s:%d", vsw.Host, vsw.SnmpPort), "test-rw")}}
+	w, err := snmp.NewWriter(client, m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.SetAccessTimes(5*time.Second, 10*time.Millisecond)
+	_, err = w.AddSNMPCommunity(t.Context(), model.NewSNMPCommunityName("test-new"), model.SNMPCommunitySettings{Access: model.SNMPReadOnly, AllowFrom: "any"}, false)
+	if err == nil || !strings.Contains(err.Error(), "NOT KNOWN") || !strings.Contains(err.Error(), "does not fit NETGEAR's MIB") || client.misfits != 1 {
+		t.Errorf("%v after %d answers that do not fit, want one", err, client.misfits)
+	}
+}

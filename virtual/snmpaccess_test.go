@@ -244,7 +244,7 @@ func TestSNMPCommunityRefusals(t *testing.T) {
 		{"remove an unknown name", nil, remove(model.SNMPCommunityRef{Name: name("test-ro")}, true), model.ErrConfig, "with this name"},
 		{"remove an inactive one", []SNMPCommunitySim{off}, remove(at(3), true), model.ErrConfig, "is not active"},
 		{"change an inactive one", []SNMPCommunitySim{off}, change(at(3), readOnly, true), model.ErrConfig, "is not active"},
-		{"a name that is there twice", []SNMPCommunitySim{ro, openTest(3, "test-ro", 1)}, remove(at(3), true), model.ErrSNMP, "there twice"},
+		{"a name that is there twice", []SNMPCommunitySim{ro, openTest(3, "test-ro", 1)}, remove(at(3), true), model.ErrSNMP, "in the list twice"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newAccessFake(t, "m4300-24x", tc.more...)
@@ -335,7 +335,8 @@ func TestSNMPCommunitiesWithHiddenNames(t *testing.T) {
 			t.Fatal(err)
 		}
 		got, err := reader.GetSNMPAccess(ctx)
-		if err != nil || got.Communities[0].ThisConnection != nil || !strings.Contains(strings.Join(got.Warnings, "\n"), "seems to hide the names") {
+		if err != nil || got.Communities[0].ThisConnection != nil || !strings.Contains(strings.Join(got.Warnings, "\n"), "seems to hide the names") ||
+			!strings.Contains(strings.Join(got.Warnings, "\n"), "web UI and its own command line are other ways") {
 			t.Errorf("list: %v, %v", got, err)
 		}
 		before := f.list()
@@ -344,15 +345,66 @@ func TestSNMPCommunitiesWithHiddenNames(t *testing.T) {
 		_, addErr := f.writer.AddSNMPCommunity(ctx, model.NewSNMPCommunityName("test-new"), model.SNMPCommunitySettings{Access: model.SNMPReadOnly, AllowFrom: "any"}, true)
 		wants := []string{"not known which community this connection itself uses", "not known whether this connection itself uses it", "could not be found again"}
 		if more != nil {
-			wants[0], wants[1] = "there twice", "there twice"
+			wants[0], wants[1] = "in the list twice", "in the list twice"
 		}
 		for i, err := range []error{changeErr, removeErr, addErr} {
-			if err == nil || !strings.Contains(err.Error(), wants[i]) || !strings.Contains(err.Error(), "othing was sent") {
+			if err == nil || !strings.Contains(err.Error(), wants[i]) || !strings.Contains(err.Error(), "Nothing was sent") && i != 1 ||
+				(i != 1 || more != nil) && !strings.Contains(err.Error(), "web UI and its own command line are other ways") || strings.Contains(err.Error(), "does not fit") {
 				t.Errorf("%d communities: %v, want %q", len(before), err, wants[i])
 			}
 		}
 		if f.client.sets != 0 || !slices.Equal(f.list(), before) {
 			t.Errorf("%d requests were sent", f.client.sets)
+		}
+	}
+}
+
+// If only the write community shows its name, the one that the program reads with can be
+// any of the others.
+func TestSNMPCommunitiesWithSomeHiddenNames(t *testing.T) {
+	ctx := context.Background()
+	f := newAccessFake(t, "gsm7228ps", openTest(2, "test-ro", 1))
+	f.change(func(st *State) { st.HideCommunityNames, st.ShownCommunities = true, []int{1} })
+	w, err := snmp.NewWriter(f.client, f.modelInfo, snmp.WithReadCommunity(func(n model.SNMPCommunityName) *bool {
+		return model.Ptr(n.Reveal() == "test-ro")
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ref := model.SNMPCommunityRef{Position: model.Ptr(2)}
+	settings := model.SNMPCommunitySettings{AllowFrom: "192.0.2.7"}
+	_, changeErr := w.ChangeSNMPCommunity(ctx, ref, settings, false)
+	_, removeErr := w.RemoveSNMPCommunity(ctx, ref, false)
+	for _, err := range []error{changeErr, removeErr} {
+		if !errors.Is(err, model.ErrLockOut) || !strings.Contains(err.Error(), "not known whether this program reads with it") || f.client.sets != 0 {
+			t.Errorf("without force: %v", err)
+		}
+	}
+	if got, err := w.ChangeSNMPCommunity(ctx, ref, settings, true); err != nil || got.After.AllowFrom != "192.0.2.7" {
+		t.Errorf("with force: %v, %v", got, err)
+	}
+}
+
+// Two entries that look like the connection's own do not tell which one it is.
+func TestSNMPCommunityChangeWithTwoOfItsOwn(t *testing.T) {
+	f := newAccessFake(t, "gsm7228ps", openTest(2, "test-ro", 1), openTest(3, "test-rw", 2))
+	_, err := f.writer.ChangeSNMPCommunity(context.Background(), model.SNMPCommunityRef{Position: model.Ptr(2)}, model.SNMPCommunitySettings{AllowFrom: "192.0.2.7"}, true)
+	if !errors.Is(err, model.ErrLockOut) || !strings.Contains(err.Error(), "not known which community this connection itself uses") ||
+		!strings.Contains(err.Error(), "every login to the web UI saves the configuration") || f.client.sets != 0 {
+		t.Errorf("%v", err)
+	}
+}
+
+func TestWiderSNMPCommunityWarns(t *testing.T) {
+	ctx := context.Background()
+	f := newAccessFake(t, "gsm7252ps", testCommunity(2, "test-r2", "192.0.2.0", "255.255.255.0", 2, 1))
+	for _, tc := range []struct {
+		from  string
+		warns bool
+	}{{"128.0.0.0/1", true}, {"192.0.2.0/24", false}} {
+		got, err := f.writer.ChangeSNMPCommunity(ctx, model.SNMPCommunityRef{Position: model.Ptr(2)}, model.SNMPCommunitySettings{AllowFrom: tc.from}, false)
+		if err != nil || strings.Contains(strings.Join(got.Warnings, "\n"), "that could not before") != tc.warns {
+			t.Errorf("%s: %v, %v", tc.from, got, err)
 		}
 	}
 }
@@ -389,6 +441,11 @@ func TestSNMPCommunityRefusesToGiveMore(t *testing.T) {
 		{"turn it on", off, model.SNMPCommunitySettings{}, "read-write and would open"},
 		{"turn it on with less", off, model.SNMPCommunitySettings{Access: model.SNMPReadOnly, AllowFrom: "192.0.2.7"}, ""},
 		{"another address", narrow, model.SNMPCommunitySettings{AllowFrom: "192.0.2.7"}, ""},
+		{"half of all addresses", testCommunity(2, "test-ro", "192.0.2.0", "255.255.255.0", 2, 1), model.SNMPCommunitySettings{AllowFrom: "128.0.0.0/1"}, "would let addresses change the switch that could not"},
+		{"a little wider", testCommunity(2, "test-ro", "192.0.2.0", "255.255.255.0", 2, 1), model.SNMPCommunitySettings{AllowFrom: "192.0.2.0/23"}, "would let addresses change the switch that could not"},
+		{"another network", testCommunity(2, "test-ro", "192.0.2.0", "255.255.255.0", 2, 1), model.SNMPCommunitySettings{AllowFrom: "198.51.100.0/24"}, "would let addresses change the switch that could not"},
+		{"part of it", testCommunity(2, "test-ro", "192.0.2.0", "255.255.255.0", 2, 1), model.SNMPCommunitySettings{AllowFrom: "192.0.2.128/25"}, ""},
+		{"wider but read-only", narrow, model.SNMPCommunitySettings{AllowFrom: "128.0.0.0/1"}, ""},
 		{"it is so already", openTest(2, "test-ro", 2), model.SNMPCommunitySettings{Access: rw, AllowFrom: "192.0.2.7"}, ""},
 	} {
 		f := newAccessFake(t, "gsm7252ps", tc.c)

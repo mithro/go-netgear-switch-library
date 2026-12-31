@@ -562,6 +562,8 @@ type State struct {
 	// HideCommunityNames makes the table show "********" for every name. No capture has
 	// it; other switches hide secrets so.
 	HideCommunityNames bool
+	// ShownCommunities are the positions whose names HideCommunityNames leaves as they are.
+	ShownCommunities []int
 	// SNMPv3Users are the rows of the standard user table. The fake has the table but
 	// does not speak SNMPv3.
 	SNMPv3Users []SNMPv3UserSim
@@ -841,6 +843,7 @@ func (s *State) Snapshot() *State {
 		Syslog:                    cloneSyslogSim(s.Syslog),
 		SNMPCommunities:           slices.Clone(s.SNMPCommunities),
 		HideCommunityNames:        s.HideCommunityNames,
+		ShownCommunities:          slices.Clone(s.ShownCommunities),
 		SNMPv3Users:               slices.Clone(s.SNMPv3Users),
 		EventLog:                  s.EventLog.clone(),
 		SaveConfig:                s.SaveConfig,
@@ -905,6 +908,7 @@ func (s *State) Restore(snap *State) {
 	s.Syslog = snap.Syslog
 	s.SNMPCommunities = snap.SNMPCommunities
 	s.HideCommunityNames = snap.HideCommunityNames
+	s.ShownCommunities = snap.ShownCommunities
 	s.SNMPv3Users = snap.SNMPv3Users
 	s.EventLog = snap.EventLog
 	s.SaveConfig = snap.SaveConfig

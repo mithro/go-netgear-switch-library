@@ -1174,6 +1174,6 @@ the same, Python would need:
   change of the community that the write itself uses, or any change if it is not known
   which one that is;
 - over MCP, to ask for force before a community becomes read-write or open to every
-  address;
+  address, or more addresses can use a read-write one;
 - `ngsw capture` to leave out the communities and passwords, as described above for
   `gngsw capture`.

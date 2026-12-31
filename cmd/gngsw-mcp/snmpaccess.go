@@ -49,7 +49,8 @@ func runCommunityWrite(ctx context.Context, env EnvFunc, sel selectorFields, bac
 const communityDoc = " Call get_snmp_access just before, since positions can move, and compare 'before' in the answer with it. " +
 	"The change is not saved until save_config, or \"write memory\" on the command line of an M4300, and a restart should undo it until then. " +
 	"On the S3300 the next login to its web UI, by anybody, saves it too, also a read over http, and whether an SNMP write does is not known. Pass the returned 'warnings' " +
-	"on to the user. If an error says that something was left behind, or that the outcome is NOT KNOWN, tell the user, and do not repeat the call."
+	"on to the user. If an error says that something was left behind, or that the outcome is NOT KNOWN, tell the user, and do not repeat the call. " +
+	"If the switch hides the names of communities, most changes are refused. Its web UI and its own command line are other ways for the user, which nobody has recorded for this."
 
 type changeSNMPCommunityIn struct {
 	Position  int     `json:"position" jsonschema:"position of the community, from get_snmp_access"`
@@ -67,7 +68,7 @@ func registerChangeSNMPCommunity(s *mcp.Server, env EnvFunc) {
 		Name: name,
 		Description: "Change what an SNMP community may do, or from which addresses, and read it back. Nobody can use the " +
 			"community for a moment. The one that this server writes with is refused, with force=true too, and so is every change if it is not known which one that is. Refused without " +
-			"force=true: making a community read-write or opening it to every address, also by turning it on; the " +
+			"force=true: making a community read-write, letting addresses use a read-write one that could not before, or opening one to every address, also by turning it on; the " +
 			"one that this server reads with; and taking write access or addresses away from the last read-write one. Do not use force=true unless the user has agreed to that." + communityDoc + accessDoc,
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in changeSNMPCommunityIn) (*mcp.CallToolResult, any, error) {
 		return runCommunityWrite(ctx, env, in.selectorFields, in.Backend, name,
