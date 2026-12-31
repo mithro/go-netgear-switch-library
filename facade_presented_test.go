@@ -164,7 +164,8 @@ func httpFacadeAt(t *testing.T, m *netgearswitch.SwitchModel, vsw *virtual.Virtu
 	return sw
 }
 
-// Weak TLS and SSH settings are allowed in one package, and in the fakes.
+// Weak TLS and SSH settings are made in one package, and in the fakes. The login to a web UI
+// that has nothing newer takes them from there.
 func TestWeakSettingsAreInOnePlace(t *testing.T) {
 	weak := regexp.MustCompile(`VersionTLS1[01]\b|VersionSSL30|InsecureAlgorithms\(|Insecure(KeyExchange|Cipher|HMAC|KeyAlgo)|` +
 		`InsecureSkipVerify\s*[:=]+\s*true|M(in|ax)Version\s*[:=]+\s*[0-9]`)

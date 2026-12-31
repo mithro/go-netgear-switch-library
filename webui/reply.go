@@ -161,7 +161,7 @@ func characterPattern(r rune) string {
 func (c *HTTPClient) HideSecrets(text string, more ...string) string {
 	secrets := append([]string{c.password, c.getToken()}, more...)
 	for _, cookie := range c.client.Jar.Cookies(c.cookieURL()) {
-		if cookie.Name == c.spec.CookieName {
+		if cookie.Name == c.spec.CookieName || cookie.Name == c.spec.OtherCookieName {
 			secrets = append(secrets, cookie.Value)
 		}
 	}

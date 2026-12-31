@@ -351,9 +351,9 @@ func labeledCell(html, label string) (string, bool) {
 }
 
 var (
-	tagStartRE = regexp.MustCompile(`(?i)<input\s`)
-	tagAttributeRE  = regexp.MustCompile(`\s+([\w:-]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>]+)))?`)
-	wholeInputRE      = regexp.MustCompile(`(?i)^<input((?:` + tagAttributeRE.String() + `)*)\s*/?>`)
+	tagStartRE     = regexp.MustCompile(`(?i)<input\s`)
+	tagAttributeRE = regexp.MustCompile(`\s+([\w:-]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>]+)))?`)
+	wholeInputRE   = regexp.MustCompile(`(?i)^<input((?:` + tagAttributeRE.String() + `)*)\s*/?>`)
 )
 
 // namedInputValue returns the value of the page's first input called name. Unlike Python's

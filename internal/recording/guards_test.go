@@ -283,3 +283,26 @@ func TestShortSessionCookie(t *testing.T) {
 		t.Errorf("%q", got)
 	}
 }
+
+// Over HTTPS the session cookie can have a second name, and a short value is a secret too.
+func TestSecondCookieNameIsLearnt(t *testing.T) {
+	m, err := model.GetModel("m4300-24x")
+	if err != nil {
+		t.Fatal(err)
+	}
+	plain, err := webui.HTTPSpec(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec, err := plain.OverHTTPS()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{spec.CookieName, spec.OtherCookieName} {
+		secrets := &Secrets{}
+		NewWeb(spec, nil, secrets).learn(&http.Response{Header: http.Header{"Set-Cookie": {name + "=q7z"}}}, nil)
+		if got := cleanText(t, secrets, "a q7z b", knownOnly); got != "a [REMOVED] b" {
+			t.Errorf("%s: %q", name, got)
+		}
+	}
+}

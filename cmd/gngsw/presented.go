@@ -22,13 +22,13 @@ func newHTTPSCertificateCmd(cc *cmdContext) *cobra.Command {
 Up to TLS 1.2 it can also mean that the switch stopped directly after it sent the
 certificate.
 
-On the M4300-16X it ends with the lines for the inventory that make gngsw expect
+On the M4300-16X, or with HTTPS asked for, it ends with the lines for the inventory that make gngsw expect
 this certificate, unless one is pinned already.`,
 		RunE: func(*cobra.Command, []string) error {
 			return runPresented(cc, netgearswitch.BackendHTTP, (*netgearswitch.Switch).GetHTTPSCertificate, func(sw *netgearswitch.Switch, c netgearswitch.PresentedCertificate) string {
 				text := fmtx.CertificateText(c)
 				if c.KeyProven && canPin(sw, netgearswitch.WithHTTPSCertificate(c.SHA256)) {
-					text += cc.inventoryLines(sw.PinnedIdentities(netgearswitch.BackendHTTP), "https", "certificate_sha256", c.SHA256)
+					text += cc.inventoryLines(sw.PinnedIdentities(netgearswitch.BackendHTTP), "https", "certificate_sha256", c.SHA256, needsUse(sw))
 				}
 				return text
 			})
@@ -45,7 +45,7 @@ It ends with the lines for the inventory that make gngsw expect this key, unless
 is pinned already.`,
 		RunE: func(*cobra.Command, []string) error {
 			return runPresented(cc, netgearswitch.BackendSSH, (*netgearswitch.Switch).GetSSHHostKey, func(sw *netgearswitch.Switch, k netgearswitch.PresentedHostKey) string {
-				return fmtx.HostKeyText(k) + cc.inventoryLines(sw.PinnedIdentities(netgearswitch.BackendSSH), "ssh", "host_key_sha256", k.SHA256)
+				return fmtx.HostKeyText(k) + cc.inventoryLines(sw.PinnedIdentities(netgearswitch.BackendSSH), "ssh", "host_key_sha256", k.SHA256, false)
 			})
 		},
 	}
@@ -66,18 +66,30 @@ func runPresented[T any](cc *cmdContext, pins netgearswitch.Backend, get func(*n
 	}, func(v T) string { return text(of, v) })
 }
 
-// canPin reports whether pin, an option, can be used with the model of sw.
+// canPin reports whether pin, an option, can be used with the model of sw, and over HTTPS
+// if sw is.
 func canPin(sw *netgearswitch.Switch, pin netgearswitch.SwitchOption) bool {
-	_, err := netgearswitch.New(sw.Model(), sw.Host(), pin)
+	opts := []netgearswitch.SwitchOption{pin}
+	if sw.WebOverHTTPS() {
+		opts = append(opts, netgearswitch.WithHTTPS(true))
+	}
+	_, err := netgearswitch.New(sw.Model(), sw.Host(), opts...)
 	return err == nil
+}
+
+// needsUse reports whether sw uses HTTPS only because it was asked to, so that the inventory
+// has to ask too.
+func needsUse(sw *netgearswitch.Switch) bool {
+	_, err := netgearswitch.New(sw.Model(), sw.Host(), netgearswitch.WithHTTPS(false))
+	return sw.WebOverHTTPS() && err == nil
 }
 
 var bareKey = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
 
 // inventoryLines are what to add to the inventory to expect fingerprint from now on. The
 // table is written out, so that they can go at its end. If something is pinned already, a
-// second table would be an error in the inventory.
-func (cc *cmdContext) inventoryLines(pinned []string, table, key, fingerprint string) string {
+// second table would be an error in the inventory. use adds the line that asks for HTTPS.
+func (cc *cmdContext) inventoryLines(pinned []string, table, key, fingerprint string, use bool) string {
 	switch {
 	case slices.Contains(pinned, fingerprint):
 		return ""
@@ -95,8 +107,12 @@ func (cc *cmdContext) inventoryLines(pinned []string, table, key, fingerprint st
 	if !bareKey.MatchString(name) {
 		name = tomlString(name)
 	}
-	return fmt.Sprintf("\n\n# NOT VERIFIED: compare it with a value from elsewhere before you put this at the end of the inventory\n[switches.%s.%s]\n%s = %q",
-		name, table, key, fingerprint)
+	hint, first := "", ""
+	if use {
+		hint, first = ".\n# If it has this table already, only add the last line to that", "use = true\n"
+	}
+	return fmt.Sprintf("\n\n# NOT VERIFIED: compare it with a value from elsewhere before you put this at the end of the inventory%s\n[switches.%s.%s]\n%s%s = %q",
+		hint, name, table, first, key, fingerprint)
 }
 
 // tomlString quotes s for TOML, which does not know all escapes of Go, such as \v.

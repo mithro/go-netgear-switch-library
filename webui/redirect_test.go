@@ -100,31 +100,43 @@ func TestPostIsNeverRedirected(t *testing.T) {
 // come from a page behind a redirect, but the password goes out once, to the switch.
 func TestLoginRedirects(t *testing.T) {
 	const self, far = "http://switch.invalid", "http://other.invalid"
-	for _, key := range []string{"gsm7252ps", "m4300-24x", "gs305ep"} {
-		for _, c := range []struct {
-			status   int
-			to       string
-			atOnce   bool // the redirect itself has the cookie
-			requests int  // those that follow the login
-			ok       bool
-		}{
+	type answer struct {
+		status   int
+		to       string
+		atOnce   bool // the redirect itself has the cookie
+		requests int  // those that follow the login
+		ok       bool
+	}
+	mustAsk := []answer{ // for HTTPS
+		{302, "https://switch.invalid/next", false, 0, false},
+		{302, "/up", false, 1, false}, // which goes to https
+	}
+	cannotAsk := []answer{
+		{302, "https://switch.invalid/next", false, 1, true},
+		{302, "/up", false, 2, true},
+		{302, "https://other.invalid/next", false, 0, false},
+		{302, "https://switch.invalid/down", false, 1, false}, // which goes back to http
+		{307, "https://switch.invalid/next", false, 0, false},
+	}
+	for key, toHTTPS := range map[string][]answer{
+		"gsm7252ps": mustAsk, "m4300-24x": mustAsk, "gs305ep": cannotAsk,
+	} {
+		for _, c := range append([]answer{
 			{301, "/next", false, 1, true},
 			{302, "/next", false, 1, true},
 			{303, "/next", false, 1, true},
 			{302, self + ":80/next", false, 1, true},
-			{302, "https://switch.invalid/next", false, 1, true},
-			{302, "https://switch.invalid/down", false, 1, false}, // which goes back to http
 			{307, "/next", false, 0, false},
 			{308, "/next", false, 0, false},
 			{302, far + "/next", false, 0, false},
 			{302, self + ":81/next", false, 0, false},
 			{302, "/far", false, 1, false}, // which goes to another host
 			{302, "/loop", false, 9, false},
-			{302, "https://switch.invalid/port", false, 1, false}, // which goes to another port
+			{302, "/port", false, 1, false}, // which goes to another port
 			{307, "/next?Gambit=SECRET", false, 0, false},
 			{302, far + "/next", true, 0, true},
 			{307, "/next", true, 0, true},
-		} {
+		}, toHTTPS...) {
 			name := fmt.Sprintf("%s, %d to %q", key, c.status, c.to)
 			cookie := webui.HTTPSpecs[key].CookieName + "=abc; Path=/"
 			passwords, after := 0, []string{}
@@ -157,9 +169,11 @@ func TestLoginRedirects(t *testing.T) {
 				case "/far":
 					redirect(302, far+"/next")
 				case "/port":
-					redirect(302, "https://switch.invalid:444/next")
+					redirect(302, self+":444/next")
 				case "/down":
 					redirect(302, self+"/next")
+				case "/up":
+					redirect(302, "https://switch.invalid/next")
 				}
 				return resp, nil
 			})))
@@ -172,6 +186,9 @@ func TestLoginRedirects(t *testing.T) {
 			}
 			if !c.ok && c.to != "/loop" && !strings.Contains(err.Error(), "not followed") {
 				t.Errorf("%s: %v does not name the redirect", name, err)
+			}
+			if says := err != nil && strings.Contains(err.Error(), "HTTPS, that has to be asked for"); says != (key != "gs305ep" && (strings.HasPrefix(c.to, "https:") || c.to == "/up")) {
+				t.Errorf("%s: %v, and says how to ask for HTTPS: %v", name, err, says)
 			}
 			if err != nil && strings.Contains(err.Error(), "SECRET") {
 				t.Errorf("%s: the error shows the query: %v", name, err)
@@ -230,7 +247,8 @@ func TestReadIsRedirectedOnTheSwitchOnly(t *testing.T) {
 		ok bool
 	}{
 		{"/next", true},
-		{"https://switch.invalid/next", true},
+		{"https://switch.invalid/next", true}, // HTTPS cannot be asked for on this model
+		{"https://other.invalid/next", false},
 		{"http://other.invalid/next", false},
 		{"http://switch.invalid:81/next", false},
 		{"/loop", false},
@@ -467,6 +485,53 @@ func TestPostWhoseAnswerIsCutShort(t *testing.T) {
 	_, err := c.PostForm(context.Background(), "/x.html", nil)
 	if !errors.Is(err, io.ErrUnexpectedEOF) || !strings.Contains(err.Error(), "it is not known whether the request was applied") {
 		t.Errorf("err = %v", err)
+	}
+}
+
+// Whether a read follows a redirect to HTTPS on the same host depends on whether HTTPS can
+// be asked for on the model.
+func TestReadIsRedirectedToHTTPSOnlyWhereItCannotBeAskedFor(t *testing.T) {
+	for key, follows := range map[string]bool{
+		"gsm7252ps": false, "gsm7228ps": false, "m4300-24x": false,
+		"gs110emx": true, "gs305ep": true, "gs105pe": true,
+	} {
+		followed := false
+		client := webui.NewHTTPClient("switch.invalid", "password", webui.HTTPSpecs[key], webui.WithTransport(roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			resp := &http.Response{StatusCode: http.StatusFound, Header: http.Header{"Location": {"https://switch.invalid/next"}}, Request: r, Body: http.NoBody}
+			if r.URL.Scheme == "https" {
+				followed = true
+				resp.StatusCode = http.StatusNotFound
+			}
+			return resp, nil
+		})))
+		err := client.Login(context.Background()) // the first GET is redirected already
+		if followed != follows || err == nil || !follows && !strings.Contains(err.Error(), "HTTPS, that has to be asked for") {
+			t.Errorf("%s: followed %v, want %v: %v", key, followed, follows, err)
+		}
+	}
+}
+
+// The GS728TPP's login follows no redirect, but its reads do.
+func TestXMLReadIsRedirectedToHTTPS(t *testing.T) {
+	client := webui.NewHTTPClient("switch.invalid", "password", webui.HTTPSpecs["gs728tpp"], webui.WithTransport(roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		resp := &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Request: r}
+		body := "<page>"
+		switch {
+		case strings.Contains(r.URL.RawQuery, "action=login"):
+			resp.Header.Set("sessionID", "UserId=192.0.2.9&abc&")
+			body = "<statusCode>0</statusCode>"
+		case r.URL.Path == "/":
+			resp.StatusCode = http.StatusFound
+			resp.Header.Set("Location", "/cs5f72b8e1/")
+		case r.URL.Scheme == "http":
+			resp.StatusCode = http.StatusFound
+			resp.Header.Set("Location", "https://switch.invalid/next")
+		}
+		resp.Body = io.NopCloser(strings.NewReader(body))
+		return resp, nil
+	})))
+	if page, err := client.GetPage(context.Background(), "/x.html"); err != nil || page != "<page>" {
+		t.Errorf("%q, %v", page, err)
 	}
 }
 

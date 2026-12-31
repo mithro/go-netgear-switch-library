@@ -6,6 +6,7 @@ package webui_test
 // @ b26eb1f tests/test_http_users.py and tests/test_http_services.py.
 
 import (
+	"errors"
 	"strconv"
 	"strings"
 	"testing"
@@ -133,6 +134,26 @@ func intPtrString(p *int) string {
 		return "<nil>"
 	}
 	return strconv.Itoa(*p)
+}
+
+// Another word than the two that are known must not be reported as a service that is off.
+func TestParseServicePageRefusesAnUnknownWord(t *testing.T) {
+	for _, tt := range []struct{ fixture, service, old string }{
+		{"gsm7252ps_ssh_configuration.html", "ssh", `NAME=v_1_1_1 VALUE="Enable"`},
+		{"m4300_24x_telnet.html", "telnet", `NAME=v_2_5_1 VALUE="Enable"`},
+		{"m4300_24x_http_configuration.html", "http", `id="httpAdminEnable" value="Enable"`},
+	} {
+		html := readFixture(t, tt.fixture)
+		if !strings.Contains(html, tt.old) {
+			t.Fatalf("%s has no %s", tt.fixture, tt.old)
+		}
+		for _, word := range []string{"", "Local", "D-Disable"} {
+			page := strings.Replace(html, tt.old, strings.Replace(tt.old, `"Enable"`, `"`+word+`"`, 1), 1)
+			if _, err := webui.ParseServicePage(page, tt.service); !errors.Is(err, model.ErrHTTPUnexpectedPage) {
+				t.Errorf("%s with the word %q: %v", tt.service, word, err)
+			}
+		}
+	}
 }
 
 // TestParseServicePageTheLastCheckedRadioWins pins the plain-form radio

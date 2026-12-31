@@ -26,9 +26,10 @@
 //	--host ADDRESS               switch address, with --model
 //	--http-password TEXT         admin password: web UI, SSH, telnet and NSDP writes
 //	--http-password-file FILE    file with the admin password
+//	--https                      use the web UI over HTTPS, --https=false over plain HTTP
 //	--https-certificate-sha256 FINGERPRINT
-//	                             certificate to expect at --host, M4300-16X only;
-//	                             checked over the web UI
+//	                             certificate to expect at --host, on the M4300-16X or
+//	                             with --https; checked over the web UI
 //	--json                       print JSON
 //	--model KEY                  model key, with --host
 //	--nsdp-interface NAME        network interface for NSDP
@@ -44,6 +45,17 @@
 // --backend says otherwise, and SNMP checks neither. If a pin given as a flag is not
 // checked, a note says so. If the password of a switch with a pin goes over a connection
 // that checks nothing, there is a warning.
+//
+// The web UI is used over plain HTTP, which sends the password unencrypted, except on the
+// M4300-16X. On the GSM7252PS, S3300 and M4300-24X HTTPS can be asked for: with --https, or
+// else the environment variable NGSW_HTTPS (true or false), or else https.use = true in the
+// inventory. Neither is ever tried in place of the other. Nobody has tried this on a real
+// switch. It does not choose the web UI, which is what --backend http is for; a note says
+// so if --https changes nothing. Any certificate is accepted unless one is pinned: then
+// whatever answers at the address gets the password, and with upload-certificate the key.
+//
+// NGSW_HTTPS is for all switches. If one cannot do what it says, or has a pinned certificate
+// while it says false, only its web UI is refused, when a command first uses that.
 //
 // On the S3300 (gsm7228ps) every login to the web UI makes the switch save its running
 // configuration, so with --backend http even a read makes unsaved changes permanent,

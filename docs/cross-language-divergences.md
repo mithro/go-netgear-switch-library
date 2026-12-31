@@ -757,7 +757,8 @@ Each is a bug Python main (`23af0e1`) still has.
    and no capture shows what is printed then, so there only the refusals in
    `rejectionRE` are errors. A management service whose line is missing, or says
    neither on nor off, is an error too (`fastpath/parse.go` serviceState); Python
-   reports it as disabled (`protocols/cli/parse.py` parse_services).
+   reports it as disabled (`protocols/cli/parse.py` parse_services). The same goes for
+   another word on the web pages of the services (`protocols/http/parse.py`).
 7. **Power-cycling PoE on an empty port succeeds** (`fastpath/writer.go`
    CyclePoE): Go uses the rule the SNMP and HTTP backends already use in both
    libraries. Python's command-line backend waits for power that cannot come and
@@ -1069,6 +1070,17 @@ library has run them on a switch. To have the same, Python would need:
 
 Neither library can log in with a key or store a user's key on a switch. No supported
 switch is known to accept one.
+
+## The web UI over HTTPS on request (December 2026)
+
+Go can use the web UI of the GSM7252PS, S3300 and M4300-24X over HTTPS: `WithHTTPS`, `gngsw
+--https`, `NGSW_HTTPS`, `https.use` in the inventory. In Python each model has one fixed scheme,
+HTTPS on the M4300-16X only, as in Go without these. It IGNORES `https.use`: with the same
+inventory it sends the password over plain HTTP and says nothing.
+
+On these three models Go does not follow a redirect from HTTP to HTTPS on the same host, since
+that would be HTTPS that nobody asked for, without a check of the certificate. It is an error
+that says so. On the GS728TPP and the Plus models, where HTTPS cannot be asked for, Go follows it.
 
 ## Pinning the SSH host key and the HTTPS certificate (December 2026)
 
