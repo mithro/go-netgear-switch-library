@@ -672,9 +672,9 @@ Each is a bug Python main (`23af0e1`) still has.
    successful one, as in Python. The error names the files that were
    copied, and hides a password in the SCP source. Python stops with HTTPS off
    (`cli_write.py:107` deploy_certificate_scp). A copy also needs the switch's
-   success message, and a `write memory` that is rejected or answers "Configuration Not
-   Saved!" is an error; Python accepts a
-   bare prompt for both (`transport/cli/session.py` run_scp_copy,
+   success message, and `write memory` the answer "Configuration Saved!"; any other
+   is an error, and only a question about saving gets a "y". Python accepts a
+   bare prompt for both, and answers every question (`transport/cli/session.py` run_scp_copy,
    run_write_memory).
 5. **Text that could carry a second command is refused** (`fastpath/input.go`):
    control characters, `?`, anything outside printable ASCII, text that looks

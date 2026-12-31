@@ -36,7 +36,7 @@ func TestSaveConfigTool(t *testing.T) {
 	got = save(t, "gsm7252ps", func(c *virtual.SaveConfigSim) { c.InProcess = 0 }, nil)
 	want := map[string]any{
 		"ok": false, "op": "save_config", "model": "gsm7252ps", "status_before": "SAVING_COMPLETE",
-		"statuses_after": []any{"SAVING_COMPLETE"}, "in_process_seen": false, "confirmed": false, "write_verified": false,
+		"statuses_after": []any{"SAVING_COMPLETE"}, "in_process_seen": false, "confirmed": false, "write_verified": false, "outcome": "not_confirmed",
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("unconfirmed save = %v, want %v", got, want)
@@ -76,9 +76,16 @@ func TestSaveConfigToolOverTheCommandLine(t *testing.T) {
 		vsw.State.SaveConfig.Logs = logs
 		vsw.State.UnlockState()
 		got := jsonObjectOf(t, callTool(t, session, "save_config", args))
-		if got["ok"] != logs || got["confirmed"] != logs || got["said"] != "Configuration Saved!" || got["status_before"] != nil {
+		if got["ok"] != logs || got["confirmed"] != logs || got["said"] != "Configuration Saved!" || got["status_before"] != nil ||
+			got["error"] != nil || got["outcome"] != map[bool]string{true: "confirmed", false: "not_confirmed"}[logs] || (got["unconfirmed"] == nil) != logs {
 			t.Errorf("with a line in the log %v: %v", logs, got)
 		}
+	}
+	vsw.State.LockState()
+	vsw.State.SaveConfig.Refuse = true
+	vsw.State.UnlockState()
+	if got := jsonObjectOf(t, callTool(t, session, "save_config", args)); got["outcome"] != nil || !strings.Contains(fmt.Sprint(got["error"]), "NOT saved") {
+		t.Errorf("a failure: %v", got)
 	}
 	delete(args, "backend")
 	if got := jsonObjectOf(t, callTool(t, session, "save_config", args)); got["unsupported"] != true || !strings.Contains(fmt.Sprint(got["detail"]), "ssh or telnet") {

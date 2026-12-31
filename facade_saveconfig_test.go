@@ -71,8 +71,8 @@ func TestFacadeSaveConfigRefusesOtherBackends(t *testing.T) {
 
 	plus := startVirtualSwitch(t, "gs110emx")
 	_, err = nsdpFacadeFor(t, plus, "gs110emx", withNSDPPassword("unused")).SaveConfig(context.Background(), netgearswitch.Write{})
-	if !errors.Is(err, netgearswitch.ErrUnsupportedCapability) {
-		t.Errorf("gs110emx: error = %v, want a refusal", err)
+	if !errors.Is(err, netgearswitch.ErrUnsupportedCapability) || strings.Contains(err.Error(), "request another") {
+		t.Errorf("gs110emx: error = %v, want a refusal that names no other backend", err)
 	}
 }
 
@@ -115,7 +115,7 @@ func TestFacadeSaveConfigOverTheCommandLine(t *testing.T) {
 				t.Parallel()
 				vsw, sw := saveByCLI(t, key, nil)
 				got, err := sw.SaveConfig(t.Context(), netgearswitch.Write{Backend: &backend})
-				if err != nil || got.Said != "Configuration Saved!" || got.Confirmed != (key == "gsm7228ps") || got.WriteVerified {
+				if err != nil || got.Said != "Configuration Saved!" || got.Confirmed != (key == "gsm7228ps") || got.WriteVerified || (got.Unconfirmed == "") != got.Confirmed {
 					t.Errorf("%+v, %v", got, err)
 				}
 				if unsaved(vsw) || saveRequests(vsw) != 0 {
@@ -131,7 +131,7 @@ func TestFacadeSaveConfigNamesTheBackendsOfAnM4300(t *testing.T) {
 	for _, key := range []string{"m4300-24x", "m4300-16x"} {
 		vsw, sw := saveByCLI(t, key, nil)
 		_, err := sw.SaveConfig(t.Context(), netgearswitch.Write{})
-		if !errors.Is(err, netgearswitch.ErrUnsupportedCapability) || !strings.Contains(err.Error(), "ssh or telnet") || !unsaved(vsw) {
+		if !errors.Is(err, netgearswitch.ErrUnsupportedCapability) || !strings.HasSuffix(err.Error(), "; request another backend (ssh, telnet)") || !unsaved(vsw) {
 			t.Errorf("%s: %v", key, err)
 		}
 	}
@@ -149,6 +149,47 @@ func TestFacadeSaveConfigFailuresOverTheCommandLine(t *testing.T) {
 		_, sw = saveByCLI(t, key, func(c *virtual.SaveConfigSim) { c.Answer = "Something else" })
 		if _, err = sw.SaveConfig(t.Context(), netgearswitch.Write{Backend: &ssh}); !errors.As(err, &verify) || !strings.Contains(err.Error(), "NOT KNOWN") {
 			t.Errorf("%s: %v", key, err)
+		}
+	}
+}
+
+// A question about something else gets no answer, and the next call uses a new session.
+func TestFacadeSaveConfigLeavesAnotherQuestionOpen(t *testing.T) {
+	telnet := netgearswitch.BackendTelnet
+	vsw, sw := saveByCLI(t, "m4300-24x", func(c *virtual.SaveConfigSim) { c.Question = "Erase the backup configuration? (y/n) " })
+	_, err := sw.SaveConfig(t.Context(), netgearswitch.Write{Backend: &telnet})
+	if err == nil || !strings.Contains(err.Error(), "NOT KNOWN") || !strings.Contains(err.Error(), "Erase the backup configuration? (y/n)") || !unsaved(vsw) {
+		t.Errorf("%v, unsaved %v", err, unsaved(vsw))
+	}
+	vsw.State.LockState()
+	vsw.State.SaveConfig.Question = ""
+	vsw.State.UnlockState()
+	if _, err := sw.SaveConfig(t.Context(), netgearswitch.Write{Backend: &telnet}); err != nil || unsaved(vsw) {
+		t.Errorf("afterwards: %v", err)
+	}
+}
+
+// Others choose what is in the log. A copy of the prompt in it must not block every save,
+// nor confirm one.
+func TestFacadeSaveConfigWithThePromptInTheLog(t *testing.T) {
+	const line = "<14> Aug  3 02:21:02 sw UNITMGR[emWeb]: unitmgr.c(6932) 5 %% Configuration propagation successful for config type 0"
+	for _, key := range []string{"gsm7252ps", "gsm7228ps", "m4300-24x"} {
+		telnet := netgearswitch.BackendTelnet
+		vsw, sw := saveByCLI(t, key, nil)
+		ports, err := sw.GetPorts(t.Context(), netgearswitch.WithReadBackend(telnet))
+		if err != nil || len(ports) == 0 {
+			t.Fatal(err)
+		}
+		vsw.State.LockState()
+		prompt := "(" + key + ") #"
+		vsw.State.SaveConfig.Log = "a login by\n" + prompt + "\n" + line
+		vsw.State.UnlockState()
+		got, err := sw.SaveConfig(t.Context(), netgearswitch.Write{Backend: &telnet})
+		if err != nil || got.Confirmed || got.Unconfirmed == "" || strings.Contains(got.Unconfirmed, "no new line") || unsaved(vsw) {
+			t.Errorf("%s: %+v, %v", key, got, err)
+		}
+		if _, err := sw.GetPorts(t.Context(), netgearswitch.WithReadBackend(telnet)); err != nil {
+			t.Errorf("%s: a read afterwards: %v", key, err)
 		}
 	}
 }

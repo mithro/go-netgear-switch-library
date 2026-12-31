@@ -138,7 +138,10 @@ func DeployCertificateSCP(
 	if err := ctx.Err(); err != nil {
 		return fmt.Errorf("HTTPS is on; %s: %w", notSaved(copied), err)
 	}
-	_, err = session.RunWriteMemory(ctx, scpWriteMemoryCmd, profile.WritememStuff)
+	transcript, err := session.RunWriteMemory(ctx, scpWriteMemoryCmd, profile.WritememStuff)
+	if err == nil {
+		err = judgeSave(cleanOutput(transcript, scpWriteMemoryCmd)).problem()
+	}
 	switch {
 	case err == nil:
 		return nil

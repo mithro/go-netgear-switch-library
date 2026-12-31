@@ -69,6 +69,8 @@ func TestSaveConfigByWriteMemory(t *testing.T) {
 		"the old line has gone":       {logs(old, ""), savedAnswer, false, 3},
 		"another type":                {logs("", strings.Replace(old, "type 0", "type 1", 1)), savedAnswer, false, 3},
 		"no log":                      {logs(refused, old), savedAnswer, false, 0},
+		"the old number again":        {logs(old, strings.Replace(old, "02:21:02", "12:21:02", 1)), savedAnswer, false, 3},
+		"a line without a number":     {logs("", "Configuration propagation successful for config type 0"), savedAnswer, true, 1},
 		"the log fails afterwards":    {logs(old, ErrCliTransport), savedAnswer, false, 1},
 		"no answer, but the log says": {logs(old, old+second), "write memory\r\n(SW) #", true, 1},
 	} {
@@ -131,21 +133,159 @@ func TestSaveConfigByWriteMemoryFailures(t *testing.T) {
 	}
 }
 
-// The certificate deployment uses the same command, so it too must notice this.
-func TestWriteMemoryNoticesAFailedSave(t *testing.T) {
-	d := NewShellDriver(&pieces{"write memory\r\nConfig file 'startup-config' created successfully.\r\n\r\nConfiguration Not Saved!\r\n(SW) #"}, ShellDriverConfig{})
-	if _, err := d.RunWriteMemory(t.Context(), "write memory", true); !errors.Is(err, ErrCliCommandRejected) || !strings.Contains(err.Error(), "Configuration Not Saved!") {
-		t.Errorf("%v", err)
+// Only a line that begins with "Configuration Saved" is taken for a saved one, whatever the
+// log says. The certificate deployment judges the answer in the same way.
+func TestAnswersToWriteMemory(t *testing.T) {
+	const yes, no, unknown = "saved", "was NOT saved", "NOT KNOWN"
+	long := strings.Repeat("line of text\r\n", 60)
+	for answer, want := range map[string]string{
+		"Configuration Saved!":                               yes,
+		"CONFIGURATION  SAVED":                               yes,
+		"Configuration saved successfully.":                  yes,
+		"\a Configuration Saved!":                            yes,
+		long + "Configuration Saved!":                        yes,
+		"Configuration Not Saved!":                           no,
+		"configuration not saved":                            no,
+		"Configuration Not  Saved!":                          no,
+		long + "Configuration Not Saved!":                    no,
+		"% Invalid input":                                    no,
+		"Error: flash is full":                               no,
+		"Configuration could not be saved":                   unknown,
+		"No configuration saved":                             unknown,
+		"Configuration saved: none":                          unknown,
+		"Could not write the file":                           unknown,
+		"Error: clock not set\r\nConfiguration Saved!":       unknown,
+		"% Warning\r\nConfiguration Saved!":                  unknown,
+		"Configuration Saved!\r\nBackup not saved":           unknown,
+		"Config file 'startup-config' created successfully.": unknown,
+		"Config file 'startup-config' created successfully.\r\nConfiguration Not Saved!": no,
+	} {
+		for _, asked := range []string{"", "Are you sure you want to save? (y/n) y\r\n", "Are you sure you want to save? (y/n) y", "Not saved yet.\r\nSave? (Y/N) "} {
+			text := "write memory\r\n" + asked + answer + "\r\n(SW) #"
+			d, _ := readyDriver(t, false, text)
+			s := &saver{}
+			s.runFn = logs("", fmt.Sprintf(savedLine, 1))
+			s.answer, s.err = d.RunWriteMemory(t.Context(), "write memory", true)
+			got, err := save(t, "m4300-24x", s)
+			if (err == nil) != (want == yes) || got.Confirmed != (want == yes) || err != nil && !strings.Contains(err.Error(), want) {
+				t.Errorf("%q: %+v, %v, want %s", text, got, err, want)
+			}
+			if n := len([]rune(got.Said)); n > 303 {
+				t.Errorf("Said has %d characters", n)
+			}
+
+			sess := newHTTPSSession()
+			sess.runWriteMemFn = func(string, bool) (string, error) { return s.answer, s.err }
+			err = DeployCertificateSCP(t.Context(), sess, mustGetModel(t, "m4300-16x"), "user@host", "pw", "/staging", "cert", false)
+			certificate := map[string]string{no: "the running configuration was not saved", unknown: unknown}[want]
+			if (err == nil) != (want == yes) || err != nil && !strings.Contains(err.Error(), certificate) {
+				t.Errorf("%q: certificate: %v, want %s", text, err, want)
+			}
+		}
 	}
 }
 
-// pieces gives its text and then nothing.
-type pieces struct{ text string }
-
-func (p *pieces) Read(b []byte) (int, error) {
-	n := copy(b, p.text)
-	p.text = p.text[n:]
-	return n, nil
+// One question is answered, and only one about saving.
+func TestQuestionsOfWriteMemory(t *testing.T) {
+	const sure = "Are you sure you want to save? (y/n) "
+	for _, c := range []struct {
+		asked string // after the command, and after the "y"
+		then  string
+		left  string // the question that is left open, or empty
+	}{
+		{"This may take a while.\r\n" + sure, "y\r\nConfiguration Saved!\r\n(SW) #", ""},
+		{"The system has unsaved changes. Would you like to save them now? (Y/N)", "\r\nConfiguration Saved!\r\n(SW) #", ""},
+		{"Save the running configuration to flash? (y/n)", "\r\nConfiguration Saved!\r\n(SW) #", ""},
+		{"Erase the backup configuration? (y/n) ", "", "Erase the backup configuration? (y/n)"},
+		{"Save and erase the backup? (y/n) ", "", "Save and erase the backup? (y/n)"},
+		{"Erase the saved configuration? (y/n) ", "", "Erase the saved configuration? (y/n)"},
+		{"(y/n) ", "", "(y/n)"},
+		{sure, "y\r\nErase the backup configuration? (y/n) ", "Erase the backup configuration? (y/n)"},
+		{sure, "y\r\n" + sure, "Are you sure you want to save? (y/n)"},
+	} {
+		for _, prestuff := range []bool{false, true} {
+			for _, bytewise := range []bool{false, true} {
+				replies := []string{"write memory\r\n" + c.asked, c.then}
+				if prestuff {
+					replies = []string{replies[0] + c.then}
+				}
+				d, transport := readyDriver(t, bytewise, replies...)
+				before := len(transport.writesSnapshot())
+				_, err := d.RunWriteMemory(t.Context(), "write memory", prestuff)
+				typed := transport.writesSnapshot()[before:]
+				want := []string{"write memory\r\n"}
+				if prestuff {
+					want = []string{"write memory\ry\r"}
+				} else if c.then != "" {
+					want = append(want, "y")
+				}
+				if !slices.Equal(typed, want) {
+					t.Errorf("%q, prestuff %v: typed %q, want %q", c.asked, prestuff, typed, want)
+				}
+				if c.left == "" {
+					if err != nil {
+						t.Errorf("%q, prestuff %v: %v", c.asked, prestuff, err)
+					}
+					continue
+				}
+				if !errors.Is(err, ErrCliWrongAnswer) || refused(err) || !strings.Contains(err.Error(), fmt.Sprintf("%q", c.left)) {
+					t.Errorf("%q, prestuff %v: %v, want the question", c.asked, prestuff, err)
+				}
+				if _, err := d.Run(t.Context(), "show version"); !errors.Is(err, ErrNotSent) {
+					t.Errorf("%q: the next command: %v", c.asked, err)
+				}
+			}
+		}
+	}
 }
-func (p *pieces) Write(b []byte) (int, error) { return len(b), nil }
-func (p *pieces) Close() error                { return nil }
+
+// resyncer is a saver whose session can be brought back in step.
+type resyncer struct {
+	saver
+	late string
+	fail error
+}
+
+func (r *resyncer) Resync(context.Context) (string, error) {
+	r.calls = append(r.calls, "resync")
+	return r.late, r.fail
+}
+
+// A log that cannot be read does not stop the save, unless the session is lost.
+func TestSaveConfigWithoutTheLog(t *testing.T) {
+	for name, tt := range map[string]struct {
+		first any
+		late  string
+		fail  error
+		why   string // in Unconfirmed, or in the error if nothing was sent
+		sent  bool
+	}{
+		"no new line":          {"", "", nil, "no new line", true},
+		"refused":              {"% Invalid input detected at '^' marker.", "", nil, "could not be read", true},
+		"holds the prompt":     {ErrCliWrongAnswer, "", nil, "could not be told", true},
+		"goes on":              {"", fmt.Sprintf(savedLine, 1), nil, "went on", true},
+		"the session is lost":  {ErrCliWrongAnswer, "", ErrCliTransport, "nothing was copied or changed", false},
+		"the connection broke": {ErrCliTransport, "", nil, "nothing was copied or changed", false},
+	} {
+		s := &resyncer{late: tt.late, fail: tt.fail}
+		s.answer, s.runFn = savedAnswer, logs(tt.first, "")
+		if tt.first != "" || tt.late != "" { // then a line that would count, if it were looked at
+			s.runFn = logs(tt.first, fmt.Sprintf(savedLine, 1))
+		}
+		w, err := NewWriter(s, mustGetModel(t, "gsm7228ps"), WithClock(nil, func(context.Context, time.Duration) error { return nil }))
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := w.SaveConfig(t.Context(), false)
+		if slices.Contains(s.calls, "write memory") != tt.sent || got.Confirmed || (err == nil) != tt.sent ||
+			!strings.Contains(got.Unconfirmed+fmt.Sprint(err), tt.why) || errors.Is(err, ErrNothingChanged) == tt.sent {
+			t.Errorf("%s: %+v, %v, sent %q", name, got, err, s.calls)
+		}
+	}
+	// A session that cannot be brought back in step is not used any more.
+	s := &saver{answer: savedAnswer}
+	s.runFn = logs(ErrCliWrongAnswer)
+	if _, err := save(t, "gsm7228ps", s); !errors.Is(err, ErrNothingChanged) || len(s.calls) != 1 {
+		t.Errorf("%v, sent %q", err, s.calls)
+	}
+}

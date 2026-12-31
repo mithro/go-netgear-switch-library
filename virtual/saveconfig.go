@@ -48,6 +48,11 @@ type SaveConfigSim struct {
 	// Answer replaces what "write memory" answers once it has saved, "Configuration
 	// Saved!", which is ASSUMED.
 	Answer string
+	// Question replaces the question that "write memory" asks, which is ASSUMED.
+	Question string
+	// Log is more text in "show logging buffered", before the lines about saves. Others
+	// choose what is in a real log.
+	Log string
 	// Logs makes a save by a web login or "write memory" leave a line in "show logging
 	// buffered". Set on gsm7228ps, where that was seen for web logins; that "write memory"
 	// does the same is ASSUMED. What other models log is not known.
@@ -236,6 +241,9 @@ func (s *State) renderLogBuffer() string {
 		cliDotted("Buffered (In-Memory) Logging", "enabled"),
 		cliDotted("Buffered Logging Wrapping Behavior", "On"),
 		cliDotted("Buffered Log Count", strconv.Itoa(s.SaveConfig.logged)), "",
+	}
+	if s.SaveConfig.Log != "" {
+		lines = append(lines, s.SaveConfig.Log)
 	}
 	for i := range s.SaveConfig.logged {
 		lines = append(lines, fmt.Sprintf("<14> Aug  3 02:21:02 sw-netgear-s3300-1-1 UNITMGR[emWeb]: unitmgr.c(6932) %d "+

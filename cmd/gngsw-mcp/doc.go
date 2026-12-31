@@ -124,7 +124,9 @@
 // SNMP on the GSM7252PS and S3300, and with "backend" ssh or telnet on these and the M4300s
 // (S3300: telnet only). Its "ok" is true only if the
 // switch was seen to save, which over the command line only its log shows, and only on an
-// S3300 as far as is known; "said" has its answer. Nobody has yet restarted a switch to
+// S3300 as far as is known; "said" has its answer. So on the others "outcome" is
+// normally "not_confirmed", which is no failure (that has "error"), and saving again shows
+// nothing more. That the S3300 has the command is assumed. Nobody has yet restarted a switch to
 // check the saved configuration.
 //
 // # Stopping

@@ -617,7 +617,14 @@ that is running, including unsaved changes made by others.
 
 It goes over SNMP on the GSM7252PS and S3300. With --backend ssh or --backend
 telnet it uses "write memory" on the command line, on these and on the M4300s,
-which need the option (S3300: telnet only).
+which need the option. The S3300 has telnet only, and that it knows this command
+is assumed: no manual describes its command line.
+
+Over the command line, "NOT CONFIRMED" and exit code 3 are the normal end on the
+M4300s and the GSM7252PS: the switch says that it saved, and nothing else shows
+it, since only an S3300 is known to log a save. Saving again shows nothing more.
+A failure also exits with 3 or 1, but prints "error: ..." on stderr and nothing
+on stdout; after a save the report is on stdout.
 
 The GSM7252PS and S3300 accepted the SNMP request on 2026-12-12. What a switch
 answers to "write memory" was never recorded. Nobody has yet restarted a switch to
@@ -630,12 +637,11 @@ Exit codes:
   1  error: the switch or backend cannot do this, the request failed, the
      status could not be read, or you answered no
   2  wrong usage
-  3  not confirmed: the status read complete all along, or the switch said on
-     its command line that it saved but its log does not show it, so the save
-     may have run but nothing showed it (over the command line such a line was
-     seen on an S3300 only, so expect this on the others); or the switch
-     reported a failure, gave an unknown answer, did not finish in time, or was
-     already saving
+  3  with a report on stdout: not confirmed. The status read complete all along,
+     or the switch said on its command line that it saved and its log does not
+     show it. The save may have run, but nothing showed it.
+     With an error on stderr: the switch reported a failure, gave an unknown
+     answer, did not finish in time, or was already saving
 
 After exit code 3, or an error once the request was sent, the configuration may
 or may not have been saved. The command does not start a save while one is

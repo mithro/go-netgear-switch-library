@@ -102,7 +102,7 @@ func TestSaveConfigCommandErrors(t *testing.T) {
 
 func TestSaveConfigCommandHelpExplainsExitCodes(t *testing.T) {
 	code, out, _ := runCLI([]string{"save-config", "--help"}, "", nil)
-	if code != 0 || !strings.Contains(out, "Exit codes:") || !strings.Contains(out, "\n  3  not confirmed") {
+	if code != 0 || !strings.Contains(out, "Exit codes:") || !strings.Contains(out, "\n  3  with a report on stdout: not confirmed") {
 		t.Errorf("exit %d, help:\n%s", code, out)
 	}
 }
@@ -121,7 +121,7 @@ func TestSaveConfigCommandOverTheCommandLine(t *testing.T) {
 		return runCLI(append([]string{"save-config"}, args...), stdin, snmpSwitchFactory(sw))
 	}
 	code, out, errOut := run(netgearswitch.BackendSSH, "y\n")
-	if code != 3 || !strings.Contains(out, `the switch answered: "Configuration Saved!"`) || !strings.Contains(out, "NOT CONFIRMED") ||
+	if code != 3 || strings.Contains(errOut, "error:") || !strings.Contains(out, "the normal end on this model") || !strings.Contains(out, `the switch answered: "Configuration Saved!"`) || !strings.Contains(out, "NOT CONFIRMED") ||
 		!strings.Contains(errOut, "including unsaved changes made by others") {
 		t.Errorf("exit %d, stdout %q, stderr %q", code, out, errOut)
 	}
@@ -131,7 +131,13 @@ func TestSaveConfigCommandOverTheCommandLine(t *testing.T) {
 	if code, out, errOut = run(netgearswitch.BackendSSH, "", "--yes"); code != 0 || !strings.Contains(out, "\nCONFIRMED") {
 		t.Errorf("with a line in the log: exit %d, stdout %q, stderr %q", code, out, errOut)
 	}
-	if code, _, errOut = run(netgearswitch.BackendSNMP, "", "--yes"); code != 1 || !strings.Contains(errOut, "ssh or telnet") {
+	if code, _, errOut = run(netgearswitch.BackendSNMP, "", "--yes"); code != 1 || !strings.Contains(errOut, "backend ssh or telnet") {
 		t.Errorf("SNMP: exit %d, stderr %q", code, errOut)
+	}
+	vsw.State.LockState()
+	vsw.State.SaveConfig.Refuse = true
+	vsw.State.UnlockState()
+	if code, out, errOut = run(netgearswitch.BackendSSH, "", "--yes"); code != 3 || out != "" || !strings.Contains(errOut, "error: ") || !strings.Contains(errOut, "NOT saved") {
+		t.Errorf("a failure: exit %d, stdout %q, stderr %q", code, out, errOut)
 	}
 }

@@ -65,17 +65,23 @@ NOT CONFIRMED: the status read savingComplete before the request and at every po
 }
 
 func TestSaveConfigReportOverTheCommandLine(t *testing.T) {
-	r := NewSaveConfigReport(model.SaveConfigResult{ModelKey: "m4300-24x", Said: "Configuration Saved!"})
-	const text = "model m4300-24x\nthe switch answered: \"Configuration Saved!\"\nNOT CONFIRMED: "
-	if got := SaveConfigText(r); !strings.HasPrefix(got, text) || !strings.Contains(got, "\nnote: ") || strings.Contains(got, "SET") {
-		t.Errorf("%s", got)
-	}
-	const want = `{"model":"m4300-24x","said":"Configuration Saved!","in_process_seen":false,"confirmed":false,"write_verified":false}`
-	if got, err := json.Marshal(r); err != nil || string(got) != want {
-		t.Errorf("%s, %v", got, err)
-	}
-	r.Confirmed, r.WriteVerified = true, true
-	if got := SaveConfigText(r); !strings.Contains(got, "\nCONFIRMED: the switch's log") || strings.Contains(got, "note:") {
-		t.Errorf("%s", got)
+	const why = "the switch's log has no new line about a stored configuration"
+	for _, key := range []string{"m4300-24x", "gsm7252ps", "gsm7228ps"} {
+		r := NewSaveConfigReport(model.SaveConfigResult{ModelKey: key, Said: "Configuration Saved!", Unconfirmed: why})
+		got, start := SaveConfigText(r), "model "+key+"\nthe switch answered: \"Configuration Saved!\"\nNOT CONFIRMED: "
+		if !strings.HasPrefix(got, start) || !strings.Contains(got, why) || !strings.Contains(got, "\nnote: ") || strings.Contains(got, "SET") {
+			t.Errorf("%s", got)
+		}
+		if normal := strings.Contains(got, "the normal end on this model") && strings.Contains(got, "Saving again shows nothing more"); normal != (key != "gsm7228ps") {
+			t.Errorf("%s: says that this is normal: %v", key, normal)
+		}
+		want := `{"model":"` + key + `","said":"Configuration Saved!","in_process_seen":false,"confirmed":false,"unconfirmed":"` + why + `","write_verified":false}`
+		if got, err := json.Marshal(r); err != nil || strings.ReplaceAll(string(got), `\u0027`, "'") != want {
+			t.Errorf("%s, %v", got, err)
+		}
+		r.Confirmed, r.WriteVerified = true, true
+		if got := SaveConfigText(r); !strings.Contains(got, "\nCONFIRMED: the switch's log") || strings.Contains(got, "note:") || strings.Contains(got, "normal") {
+			t.Errorf("%s", got)
+		}
 	}
 }

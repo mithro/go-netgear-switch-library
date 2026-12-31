@@ -45,7 +45,6 @@
 package fastpath
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -619,13 +618,20 @@ func (d *ShellDriver) RunSCPCopy(ctx context.Context, command, scpPassword strin
 	return "", fmt.Errorf("%w: SCP copy did not complete: %q", ErrCliTransport, HideSCPPassword(command))
 }
 
-// RunWriteMemory implements [Session]. It returns an error wrapping
-// [ErrCliCommandRejected] if the switch prints a known error message or says that the
-// configuration was not saved, and one wrapping [ErrCliTransport] if the prompt does not
-// return. It waits as long as
-// [ShellDriver.Run], and 20 seconds after ctx has ended. If the switch asks "(y/n)" in
-// those, it still gets its "y", which saves: a question left open would take the next
-// command for its answer. If the wait is given up, the configuration may have been saved.
+// RunWriteMemory implements [Session]. It waits as long as [ShellDriver.Run], and 20
+// seconds after ctx has ended.
+//
+// It answers one question with "y", and only if it asks whether to save, also in those 20
+// seconds: a question left open would take the next command for its answer. No question of
+// a real switch was captured, so which ones count is ASSUMED. At any other, and at a second
+// one, it stops and leaves it open. The error then wraps [ErrCliWrongAnswer], and the
+// session takes no more commands. With prestuff the "y" goes along with the command, so it
+// answers whatever is asked first.
+//
+// If the switch only prints a known error message or says that the configuration was not
+// saved, the error wraps [ErrCliCommandRejected] and not [ErrCliWrongAnswer]. If the prompt
+// does not return, it wraps [ErrCliTransport], and the configuration may have been saved.
+// No error does not mean that it was: read the text.
 func (d *ShellDriver) RunWriteMemory(ctx context.Context, command string, prestuff bool) (string, error) {
 	if err := d.begin(ctx, command); err != nil {
 		return "", err
@@ -646,10 +652,27 @@ func (d *ShellDriver) RunWriteMemory(ctx context.Context, command string, prestu
 	var out string
 	waiting, stop := d.limits.patient(ctx, d.limits.cancelChange, d.limits.answer)
 	defer stop()
+	leftOpen := func(question, why string) error {
+		return errOutOfStep(command, fmt.Sprintf("the switch asked %q, %s. If the connection is a serial console, "+
+			"a question may still be open there, where the next Enter could answer it", question, why))
+	}
 	transcript, err := d.readOn(waiting, "", func(text string) (done bool, err error) {
-		if !prestuff && scpConfirmRE.MatchString(text[answeredAt:]) {
-			_, after, found := typed(text, command)
-			if (found || !d.shell.echoes) && scpConfirmRE.MatchString(text[max(after, answeredAt):]) {
+		_, after, found := typed(text, command)
+		for found || !d.shell.echoes {
+			after = max(after, answeredAt)
+			question, end, asked := firstQuestion(text[after:])
+			if !asked {
+				break
+			}
+			switch {
+			case answeredAt > 0:
+				return false, leftOpen(question, "after the first question was answered, and this library left that without an answer")
+			case !saveConfirmRE.MatchString(question) && prestuff:
+				return false, leftOpen(question, "which this library does not know, and may have taken the \"y\" sent with the command for the answer")
+			case !saveConfirmRE.MatchString(question):
+				return false, leftOpen(question, "which this library does not know and left without an answer")
+			}
+			if answeredAt = after + end; !prestuff {
 				answeredAt = len(text)
 				return false, d.write("y")
 			}
@@ -670,11 +693,11 @@ func (d *ShellDriver) RunWriteMemory(ctx context.Context, command string, prestu
 	case errors.Is(err, errCutOff):
 		return "", inDoubt(err, command)
 	case err != nil:
-		return "", fmt.Errorf("%w; write memory did not complete", err)
+		return "", fmt.Errorf("%w; write memory did not complete%s", err, lastWords(command, transcript))
 	}
 	d.waiting = false
-	if said := cmp.Or(rejectionRE.FindString(out), notSavedRE.FindString(out)); said != "" {
-		return "", fmt.Errorf("%w: %q: %s", ErrCliCommandRejected, command, strings.TrimSpace(said))
+	if err := judgeSave(out).refusal(); err != nil {
+		return "", err
 	}
 	return transcript, nil
 }

@@ -63,6 +63,9 @@ type SaveConfigResult struct {
 	// answer alone does not count. If false, the save may have run, but nothing
 	// observed shows it.
 	Confirmed bool `json:"confirmed"`
+	// Unconfirmed says why not, if Confirmed is false: that the log has no such line, or
+	// that it could not be read. Over SNMP it is empty.
+	Unconfirmed string `json:"unconfirmed,omitempty"`
 	// WriteVerified is false until this library's own save has been run on this
 	// model's hardware and the saved configuration compared. That is not the
 	// case for any model yet.

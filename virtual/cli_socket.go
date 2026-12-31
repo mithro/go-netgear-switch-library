@@ -29,6 +29,7 @@ package virtual
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"errors"
 	"io"
@@ -267,7 +268,7 @@ func cliConverse(ctx context.Context, write func(string) bool, in *cliInput, fac
 		if asLine {
 			answer = in.line
 		}
-		yes, err := ask("This operation may take a few minutes.\r\nAre you sure you want to save? (y/n) ", answer)
+		yes, err := ask(cmp.Or(face.saveQuestion(), "This operation may take a few minutes.\r\nAre you sure you want to save? (y/n) "), answer)
 		if err != nil || yes != "y" {
 			return "", err
 		}

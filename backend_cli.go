@@ -574,6 +574,18 @@ func (l *lazyCLISession) checkQuiet() error {
 	return nil
 }
 
+// Resync is [fastpath.ShellDriver.Resync], for a session that has it.
+func (l *lazyCLISession) Resync(ctx context.Context) (late string, err error) {
+	return l.do(ctx, "show ", func(s fastpath.Session) (string, error) {
+		if driver, ok := s.(interface {
+			Resync(ctx context.Context) (string, error)
+		}); ok {
+			return driver.Resync(ctx)
+		}
+		return "", nil
+	})
+}
+
 // drop closes the session. The next command opens another.
 func (l *lazyCLISession) drop() {
 	l.mu.Lock()

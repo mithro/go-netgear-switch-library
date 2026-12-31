@@ -428,6 +428,21 @@ func (d *ShellDriver) CheckQuiet() error {
 	return nil
 }
 
+// Resync brings the session back in step after an answer whose end could not be told: it
+// drops what still comes, which it returns, and runs the command that turns paging off. Use
+// it after a "show" command only. If it fails, the driver takes no more commands.
+func (d *ShellDriver) Resync(ctx context.Context) (late string, err error) {
+	d.waiting = true
+	if late, err = d.unread(ctx); err != nil {
+		return late, fmt.Errorf("%w: read failed: %w", ErrCliTransport, err)
+	}
+	d.waiting = false
+	if _, err := d.Run(ctx, d.cfg.PagingOffCmd); err != nil {
+		return late, err
+	}
+	return late, d.CheckQuiet()
+}
+
 // errUnclear is returned by readOn if it waited long enough after a text that is unclear.
 var errUnclear = errors.New("the text is unclear")
 

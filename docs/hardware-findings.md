@@ -246,7 +246,12 @@ manufactures fields no reader consumes.
   read as quoted by a search engine, since the pages refused to load): "Config file
   'startup-config' created successfully", then "Configuration Not Saved!", and the
   changes were gone after a restart. So the first line alone shows nothing.
-- **ASSUMED:** "Configuration Saved!" after a save that worked.
+- **ASSUMED:** "Configuration Saved!" after a save that worked. Only a line that begins with
+  that counts. Any other answer gives an error that says NOT KNOWN, whatever the log says;
+  so does the certificate deployment.
+- **ASSUMED:** the words of the question. The library answers "y" once, and only if the
+  question is whether to save, such as "Are you sure you want to save? (y/n)", which the fake
+  switches of this project and the Python one ask. It leaves any other open and quotes it.
 - **What confirms a save:** only a new "Configuration propagation successful for config
   type 0" in `show logging buffered`. It was seen on an S3300, for the saves of web logins
   (WEB-2). Whether `write memory` logs it, and whether other models do, is not known, so
@@ -258,7 +263,7 @@ manufactures fields no reader consumes.
   and Apply, and an auto save mode. The S3300 manual says that changes are saved by
   themselves. No capture that we have shows a page with a save form.
 - **To record** on a spare GSM7252PS, S3300 and M4300: a raw session with `write memory`,
-  with the end of `show logging buffered` before and after, and how long it takes. If the
+  with its question and answer, with the end of `show logging buffered` before and after, and how long it takes. If the
   switch says nothing for 20 seconds, the library stops waiting and says NOT KNOWN. Then
   restart the switch and check that a harmless change, such as a port's description, is
   still there.

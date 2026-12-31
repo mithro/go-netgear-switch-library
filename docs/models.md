@@ -84,7 +84,7 @@ the MCP tools.
 ## m4300-24x
 
 - **Not saved until you save it,** with `save_config` over SSH or telnet, or a restart undoes
-  your change. Expect it to say "not confirmed", see
+  your change. "Not confirmed" is its normal end here, and saving again shows nothing more, see
   [SAVE-2](hardware-findings.md#save-2-open-saving-the-configuration-with-write-memory).
 - **Over SNMP**, a port has one untagged VLAN: making it untagged in another replaces the first,
   and taking it out of its only one makes it untagged in VLAN 1. If it is tagged in VLAN 1,
@@ -136,7 +136,7 @@ the MCP tools.
 ## m4300-16x
 
 - **Not saved until you save it,** with `save_config` over SSH or telnet, or a restart undoes
-  your change. Expect it to say "not confirmed", see
+  your change. "Not confirmed" is its normal end here, and saving again shows nothing more, see
   [SAVE-2](hardware-findings.md#save-2-open-saving-the-configuration-with-write-memory).
 - **Over SNMP**, a port has one untagged VLAN, as on the M4300-24X.
 - **Over SSH and telnet**, a change of PVID or VLAN membership puts the port in general mode,

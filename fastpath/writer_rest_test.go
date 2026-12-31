@@ -1219,7 +1219,7 @@ func (s *restSession) RunWriteMemory(_ context.Context, command string, prestuff
 	if s.runWriteMemFn != nil {
 		return s.runWriteMemFn(command, prestuff)
 	}
-	return "", nil
+	return "Configuration Saved!", nil
 }
 
 func (s *restSession) RunReload(_ context.Context, command string) error {

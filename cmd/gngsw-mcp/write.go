@@ -637,6 +637,8 @@ type saveConfigIn struct {
 type saveConfigOutcome struct {
 	OK bool   `json:"ok"`
 	Op string `json:"op"`
+	// Outcome tells a save that nothing showed from a failure, which has "error".
+	Outcome string `json:"outcome"`
 	fmtx.SaveConfigReport
 }
 
@@ -647,11 +649,13 @@ func registerSaveConfig(s *mcp.Server, env EnvFunc) {
 		Description: "Save the running configuration to non-volatile memory. Stores EVERYTHING currently running, including " +
 			"others' unsaved changes. Over SNMP on the GSM7252PS and S3300 (the SET was accepted on both on 2026-12-12, " +
 			"status 3, 2, 3); with backend ssh or telnet on these and the M4300s, which NEED the backend named " +
-			"(S3300: telnet only). No one restarted a switch to see the saved configuration (write_verified stays " +
+			"(S3300: telnet only, and that it knows the command, write memory, is assumed). No one restarted a switch to see the saved configuration (write_verified stays " +
 			"false). Returns what was observed: 'confirmed' (and 'ok') is true only when the SNMP status " +
 			"changed around the request and ended complete, or when the switch's log has a new line about it. " +
-			"False without an 'error' means the save may have run; nothing showed that it did. That is normal on an " +
-			"M4300, where 'said' has the switch's answer. If an error says NOT KNOWN, do not just save again: ask the user.",
+			"'outcome' is 'confirmed' or 'not_confirmed'; a failure has 'error' and no 'outcome'. 'not_confirmed' is NOT a " +
+			"failure: the save may have run, and nothing showed that it did. Over ssh or telnet it is the normal end on " +
+			"the M4300s and the GSM7252PS: 'said' has the switch's answer, 'unconfirmed' says why, and saving again shows " +
+			"nothing more, so do not repeat it. If an 'error' says NOT KNOWN, do not save again either: ask the user.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in saveConfigIn) (*mcp.CallToolResult, any, error) {
 		ctx, end, err := beginWrite(ctx, name)
 		if err != nil {
@@ -673,7 +677,11 @@ func registerSaveConfig(s *mcp.Server, env EnvFunc) {
 			// If cancelled, err says whether a save was requested.
 			return jsonResult(writeResult(name, err))
 		}
-		return jsonResult(saveConfigOutcome{OK: result.Confirmed, Op: name, SaveConfigReport: fmtx.NewSaveConfigReport(result)})
+		outcome := "not_confirmed"
+		if result.Confirmed {
+			outcome = "confirmed"
+		}
+		return jsonResult(saveConfigOutcome{OK: result.Confirmed, Op: name, Outcome: outcome, SaveConfigReport: fmtx.NewSaveConfigReport(result)})
 	})
 }
 

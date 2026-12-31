@@ -899,6 +899,12 @@ func (f *CliFace) RunSCPCopy(ctx context.Context, command, _ string) (string, er
 	return fmt.Sprintf("Data transfer complete. bytes transferred to %s", dest), nil
 }
 
+func (f *CliFace) saveQuestion() string {
+	f.state.LockState()
+	defer f.state.UnlockState()
+	return f.state.SaveConfig.Question
+}
+
 // RunWriteMemory executes a command that asks for confirmation. "write memory"
 // saves the configuration at once, see State.Unsaved, and sets Saved in
 // State.ScpCertDeploy; State.SaveConfig can make it fail. It refuses "reload", which

@@ -140,7 +140,7 @@
 //   - State.SaveConfig.Refuse, which makes the switch refuse to save its
 //     configuration, and State.SaveConfig.StatusOnSave, which can make the save
 //     fail or never finish. Both also work on "write memory", and
-//     State.SaveConfig.Answer makes it answer something else.
+//     State.SaveConfig.Answer and Question make it answer and ask something else.
 //   - [HTTPFace.SimulateSessionExpiry] and
 //     [HTTPFace.SimulateGoAheadSessionExpiry], for a gs110emx or gs728tpp web
 //     session that ends between requests. They need an HTTPFace the test built

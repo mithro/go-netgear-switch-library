@@ -534,12 +534,15 @@ func WithSaveConfigTimeouts(t SaveConfigTimeouts) SaveConfigOption {
 //
 // Check Confirmed in the result. If it is false the save may have run, but nothing showed
 // it. Over SNMP an idle switch also reports that saving is complete. Over the command line
-// Said has the switch's answer, normally that the configuration was saved. That alone does
-// not count, since nobody has recorded what a real switch says: only a new line in the
-// switch's log does, which was seen on an S3300 alone. So expect false on the others. A
-// refused request, a failed save, an unknown answer and a timeout are errors; see
-// [snmp.Writer.SaveConfig] and [fastpath.Writer.SaveConfig]. The request is never made again
-// after an error that says NOT KNOWN.
+// the switch has said that the configuration was saved, see Said. That does not count,
+// since nobody has recorded a real switch's answer, and the words looked for are assumed.
+// Only a new line in the switch's log counts, which was seen on an S3300 alone; Unconfirmed
+// says what is missing. So on the M4300s, and on the GSM7252PS over the command line, false
+// is the normal end, and saving again shows nothing more. A refused request, a failed save,
+// an unknown answer and a timeout are errors; see [snmp.Writer.SaveConfig] and
+// [fastpath.Writer.SaveConfig]. After an error that says NOT KNOWN nothing is sent again.
+//
+// That the S3300 has the command, "write memory", is assumed too.
 //
 // This method has not been run on a real switch. The GSM7252PS and S3300 accepted the same
 // SNMP request from another program on 12 December 2026 and reported a save starting
@@ -551,17 +554,31 @@ func (s *Switch) SaveConfig(ctx context.Context, o Write, opts ...SaveConfigOpti
 		opt(&timeouts)
 	}
 	var result SaveConfigResult
+	var refusal error // the backend's own, without the names of others
 	err := s.writeVia(ctx, o.Backend, func(w BackendWriter) error {
 		var err error
-		result, err = w.SaveConfig(ctx, timeouts, o.Force)
+		if result, err = w.SaveConfig(ctx, timeouts, o.Force); errors.Is(err, ErrUnsupportedCapability) {
+			refusal = err
+		}
 		return err
 	})
+	requested := cmp.Or(o.Backend, s.backend)
+	chosen, resolveErr := resolveBackend(s.model, requested, backendPreference)
+	if resolveErr != nil {
+		return result, err
+	}
 	// A missing community does not matter to a model that cannot save over SNMP anyway.
-	if _, refusal := snmp.GetSaveConfigOids(s.model); refusal != nil && errors.Is(err, ErrCredential) {
-		requested := cmp.Or(o.Backend, s.backend)
-		if chosen, resolveErr := resolveBackend(s.model, requested, backendPreference); resolveErr == nil && chosen == BackendSNMP {
-			err = s.cannotServe(chosen, requested, refusal)
+	if _, noSNMP := snmp.GetSaveConfigOids(s.model); refusal == nil && chosen == BackendSNMP && errors.Is(err, ErrCredential) {
+		refusal = noSNMP
+	}
+	if refusal != nil {
+		var others []string // that can save
+		for _, b := range s.model.Backends {
+			if b != chosen && capabilities.RequireSupported(s.model, b, "save_config") == nil {
+				others = append(others, string(b))
+			}
 		}
+		err = s.cannotServeBut(chosen, requested, refusal, others)
 	}
 	return result, err
 }
