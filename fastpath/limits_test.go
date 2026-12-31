@@ -557,7 +557,7 @@ func TestLeavingAModeHasALimit(t *testing.T) {
 		}
 		return "", nil
 	}}
-	leaveMode(ctx, s, "exit", 2)
+	_ = leaveMode(ctx, s, "exit", 2)
 	if len(s.calls) != 2 {
 		t.Errorf("sent %q", s.calls)
 	}

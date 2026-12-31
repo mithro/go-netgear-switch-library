@@ -414,7 +414,11 @@ func (w *Writer) SetPoEConfig(ctx context.Context, port int, c model.PoEConfig, 
 // mode. sent has those that the switch may have carried out, so also one that failed.
 func (w *Writer) sendToPort(ctx context.Context, port int, commands []string) (sent []string, err error) {
 	entered := 0
-	defer func() { leaveMode(ctx, w.session, w.spec.ExitCmd, entered) }()
+	defer func() {
+		if left := leaveMode(ctx, w.session, w.spec.ExitCmd, entered); left != nil && err == nil {
+			renewSession(w.session, left) // all is set, and what follows only reads
+		}
+	}()
 	for _, command := range []string{w.spec.ConfigureCmd, w.spec.Interface(port)} {
 		if err := run(ctx, w.session, command); err != nil {
 			return nil, err
@@ -439,9 +443,7 @@ func (w *Writer) sendToPort(ctx context.Context, port int, commands []string) (s
 func (w *Writer) poeConfigCutShort(ctx context.Context, c model.PoEConfig, before model.PoEStatus, sent []string, all int, cause error) error {
 	// A session that failed is not opened again within an operation, as a new shell is in
 	// no configuration mode. What follows only reads, so it may be.
-	if s, ok := w.session.(interface{ Renew(cause error) }); ok {
-		s.Renew(cause)
-	}
+	renewSession(w.session, cause)
 	if ctx.Err() != nil {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(context.WithoutCancel(ctx), chosenLimits.cancelShow)

@@ -114,6 +114,11 @@ type CliModelSpec struct {
 	// Its output is known only from the manuals. It is empty on gsm7228ps, for which
 	// none was found, and on m4300-24x, which has no PoE. Python has no such field.
 	PoeConfigCmd string
+	// SNMPCommunityCmd lists the SNMP communities, with their names, which are secrets. Its
+	// output is known only from the manual of another maker's switch, see
+	// [Reader.GetSNMPAccess]. It is empty on gsm7228ps, for which no manual was found.
+	// Python has no such field.
+	SNMPCommunityCmd string
 	// EnvironmentCmd shows temperatures, fans and power supplies.
 	EnvironmentCmd string
 	// NetworkCmd shows the management address: "show ip management" on the
@@ -240,7 +245,7 @@ type CliModelSpec struct {
 	// mode. It is nil on gsm7252ps and gsm7228ps.
 	MgmtIPConfigCmds []string
 	// ServiceWriteSource is the NETGEAR manual that has the commands of
-	// [Writer.SetService] and [Writer.SetPoEConfig], with the firmware it is for and
+	// [Writer.SetService], [Writer.SetPoEConfig] and [Writer.AddSNMPCommunity], with the firmware it is for and
 	// that of the switch whose output was captured. None of these commands was
 	// recorded on a switch. It is empty where no manual was found, which is on
 	// gsm7228ps. Python has no such field.
@@ -632,8 +637,11 @@ var gsm7252psSpec = func() CliModelSpec {
 	s.ServiceWriteSource = "NETGEAR 202-11054-02 (November 2012) for version 10.0; the switch we know has 10.0.0.53"
 	s.PoeBudgetCmd = "show poe"
 	s.PoeConfigCmd = "show poe port configuration all"
+	s.SNMPCommunityCmd = snmpCommunityCmd
 	return s
 }()
+
+const snmpCommunityCmd = "show snmpcommunity"
 
 const m4300ServiceSource = "NETGEAR 202-11997-09 (March 2026) for version 12.0.15 and earlier; "
 
@@ -645,6 +653,7 @@ var m430024xSpec = func() CliModelSpec {
 	s := newCliModelSpec("m4300-24x", true, true)
 	s.ServiceWriteSource = m4300ServiceSource + "the switch we know has 12.0.13.8"
 	applyM4300Overrides(&s)
+	s.SNMPCommunityCmd = snmpCommunityCmd
 	s.FilteringShowsTrunk = true
 	return s
 }()
@@ -657,6 +666,7 @@ var m430016xSpec = func() CliModelSpec {
 	s.PoeBudgetCmd = "show poe"
 	s.PoeConfigCmd = "show poe port configuration all"
 	applyM4300Overrides(&s)
+	s.SNMPCommunityCmd = snmpCommunityCmd
 	s.FilteringShowsTrunk = true
 	return s
 }()

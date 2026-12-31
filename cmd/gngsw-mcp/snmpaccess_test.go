@@ -46,13 +46,39 @@ func TestSNMPAccessTools(t *testing.T) {
 	if got["ok"] != true || got["op"] != "change_snmp_community" || after["access"] != "read-write" || after["allow_from"] != "192.0.2.0/24" {
 		t.Errorf("change = %v", got)
 	}
-	if got = call("remove_snmp_community", map[string]any{"position": 1}); got["ok"] != nil || !strings.Contains(fmt.Sprint(got["error"]), "this connection itself uses it") {
+	// What the list had for it is checked, and no value of the client is repeated.
+	for says, args := range map[string]map[string]any{
+		"say what is at the position": {},
+		"not what was expected":       {"expect_access": "read-only"},
+		"Nothing was sent":            {"expect_access": "read-write", "expect_allow_from": "test-ro"},
+		"look again with":             {"expect_access": "read-write", "expect_name_length": 8},
+		`read-write or "not known"`:   {"expect_access": "rw"},
+		"SNMP access to expect":       {"expect_access": "test-ro"},
+		"cannot be empty":             {"expect_access": "", "expect_name_length": 7},
+		"leave out":                   {"expect_allow_from": "", "expect_name_length": 7},
+	} {
+		args["position"] = 2
+		if got = call("remove_snmp_community", args); got["ok"] != nil || !strings.Contains(fmt.Sprint(got["error"]), says) {
+			t.Errorf("%v: %v, want %q", args, got, says)
+		}
+		if says == "say what is at the position" {
+			continue // a change needs no expectation
+		}
+		args["access"] = "read-only"
+		if got = call("change_snmp_community", args); got["ok"] != nil || !strings.Contains(fmt.Sprint(got["error"]), says) {
+			t.Errorf("change %v: %v, want %q", args, got, says)
+		}
+	}
+	if got = call("change_snmp_community", map[string]any{"position": 2, "access": "read-only", "expect_allow_from": "any"}); got["ok"] != nil || !strings.Contains(fmt.Sprint(got["error"]), "not what was expected") {
+		t.Errorf("change = %v", got)
+	}
+	if got = call("remove_snmp_community", map[string]any{"position": 1, "expect_access": "read-write"}); got["ok"] != nil || !strings.Contains(fmt.Sprint(got["error"]), "this connection itself uses it") {
 		t.Errorf("remove the own = %v", got)
 	}
-	if got = call("remove_snmp_community", map[string]any{"position": 2}); got["ok"] != true || got["after"] != nil || got["changed"] != true {
+	if got = call("remove_snmp_community", map[string]any{"position": 2, "expect_access": "read-write", "expect_allow_from": "192.0.2.0/24", "expect_name_length": 7}); got["ok"] != true || got["after"] != nil || got["changed"] != true {
 		t.Errorf("remove = %v", got)
 	}
-	if got = call("remove_snmp_community", map[string]any{"position": 1, "backend": "http"}); got["unsupported"] != true {
+	if got = call("remove_snmp_community", map[string]any{"position": 1, "expect_access": "read-only", "backend": "http"}); got["unsupported"] != true {
 		t.Errorf("over http = %v", got)
 	}
 }
