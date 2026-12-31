@@ -890,7 +890,7 @@ func (c *HTTPClient) loginXMLAPI(ctx context.Context) error {
 	}
 	if resp2.StatusCode >= 300 {
 		return errHTTPAuth("web-UI login failed for %s -- the switch answered HTTP %d, a redirect to %q, which is not followed",
-			c.spec.ModelKey, resp2.StatusCode, c.loginRedirectTarget(resp2))
+			c.spec.ModelKey, resp2.StatusCode, hideSecrets(c.loginRedirectTarget(resp2), sessionPath)) // not in c yet
 	}
 
 	if !strings.Contains(text, "<statusCode>0</statusCode>") {
@@ -1002,7 +1002,7 @@ func (c *HTTPClient) PostForm(ctx context.Context, path string, data map[string]
 	}
 	generation := c.sessionGeneration()
 	body := mergeTokenField(c.spec, c.getToken(), data)
-	status, text, err := c.postOnce(ctx, path, strings.NewReader(c.encodeBody(body)), "application/x-www-form-urlencoded")
+	status, text, err := c.postOnce(ctx, path, path, strings.NewReader(c.encodeBody(body)), "application/x-www-form-urlencoded")
 	if err != nil {
 		return "", c.postFailed(ctx, generation, err)
 	}
@@ -1064,7 +1064,7 @@ func (c *HTTPClient) PostMultipart(ctx context.Context, path string, data map[st
 		return "", errHTTPCause(err, "POST %s: closing multipart writer", path)
 	}
 
-	status, text, err := c.postOnce(ctx, path, &buf, mw.FormDataContentType())
+	status, text, err := c.postOnce(ctx, path, path, &buf, mw.FormDataContentType())
 	if err != nil {
 		return "", c.postFailed(ctx, generation, err)
 	}
@@ -1090,7 +1090,7 @@ func (c *HTTPClient) PostXML(ctx context.Context, path string, body string) (str
 	}
 	generation := c.sessionGeneration()
 	reqPath := c.readURL(path)
-	status, text, err := c.postOnce(ctx, reqPath, strings.NewReader(body), "application/xml; charset=utf-8")
+	status, text, err := c.postOnce(ctx, reqPath, path, strings.NewReader(body), "application/xml; charset=utf-8")
 	if err != nil {
 		return "", c.postFailed(ctx, generation, err)
 	}
@@ -1423,9 +1423,10 @@ func (c *HTTPClient) getWithRetry(ctx context.Context, reqPath, displayPath stri
 
 // postOnce performs exactly one POST+body-read attempt, wrapping any
 // transport failure immediately -- POST is NEVER retried (dossier §6.4).
-// A redirect is an error too, a redirectedError.
-func (c *HTTPClient) postOnce(ctx context.Context, path string, body io.Reader, contentType string) (int, string, error) {
-	resp, err := c.doRequest(ctx, http.MethodPost, path, body, contentType)
+// A redirect is an error too, a redirectedError. Errors name path, since reqPath can have
+// the session in it.
+func (c *HTTPClient) postOnce(ctx context.Context, reqPath, path string, body io.Reader, contentType string) (int, string, error) {
+	resp, err := c.doRequest(ctx, http.MethodPost, reqPath, body, contentType)
 	if isBadLocation(err) {
 		return 0, "", &redirectedError{path: path}
 	}
