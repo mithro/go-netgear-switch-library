@@ -90,3 +90,45 @@ func TestCallOverlappingCloseOpensNoSession(t *testing.T) {
 		t.Errorf("command line: error = %v, want errRetiredSession", err)
 	}
 }
+
+// endedSession fails a command, and then closes with an error if it has one.
+type endedSession struct {
+	fastpath.Session
+	closed error
+}
+
+func (s endedSession) Run(context.Context, string) (string, error) {
+	return "", fmt.Errorf("%w: lost", fastpath.ErrCliTransport)
+}
+func (s endedSession) Close() error { return s.closed }
+
+// Only the last session on a console says whether it is still logged in there.
+func TestLogoutThatFailedIsKeptUntilOneWorks(t *testing.T) {
+	left := errors.New("still logged in")
+	for _, carrier := range []model.Backend{model.BackendConsole, model.BackendTelnet} {
+		for _, second := range []error{nil, left} {
+			sessions := []error{left, second}
+			l := newLazyCLISession(func(context.Context) (fastpath.Session, error) {
+				s := endedSession{closed: sessions[0]}
+				sessions = sessions[1:]
+				return s, nil
+			})
+			l.carrier = carrier
+			for n, want := range []error{left, second} {
+				l.begin()
+				if _, err := l.Run(t.Context(), "show vlan"); !errors.Is(err, fastpath.ErrCliTransport) {
+					t.Fatal(err)
+				}
+				if carrier != model.BackendConsole {
+					want = nil
+				}
+				if !errors.Is(l.leftOpen, want) {
+					t.Errorf("%s, session %d: %v, want %v", carrier, n, l.leftOpen, want)
+				}
+			}
+			if err := l.retire(); (err != nil) != (carrier == model.BackendConsole && second != nil) {
+				t.Errorf("%s: %v", carrier, err)
+			}
+		}
+	}
+}

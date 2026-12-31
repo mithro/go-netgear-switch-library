@@ -571,7 +571,8 @@ func (l *lazyCLISession) end() {
 	if l.session == nil {
 		return
 	}
-	// Over SSH and telnet the session is gone in any case.
+	// Over SSH and telnet the session is gone in any case. If this one is logged out, so is
+	// any before it, or this one would not have got in.
 	if err := l.session.Close(); l.carrier == model.BackendConsole {
 		l.leftOpen = err
 	}
@@ -609,7 +610,6 @@ func (l *lazyCLISession) resolve(ctx context.Context) (fastpath.Session, error) 
 		return nil, err
 	}
 	l.session, l.sent = s, true
-	l.leftOpen = nil // whatever was logged in there is not, or is ours again
 	return s, nil
 }
 
