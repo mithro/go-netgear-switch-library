@@ -276,6 +276,9 @@ func SeedGSM7252PS() *State {
 	mgmt := MgmtSim{Address: "10.1.5.22", Netmask: "255.255.255.0", Gateway: "10.1.5.1", Mode: "dhcp"}
 
 	s := NewState("gsm7252ps")
+	// The members were captured, on the command line and the web page. That they are in
+	// this LAG is from its speed.
+	s.LAGs = map[int][]int{418: {50, 51}}
 
 	s.Ports = withPacketKinds(withDefaultIfType(ports))
 
@@ -565,6 +568,10 @@ func SeedGSM7228PS() *State {
 	mgmt := MgmtSim{Address: "10.1.5.11", Netmask: "255.255.255.0", Gateway: "10.1.5.1", Mode: "dhcp"}
 
 	s := NewState("gsm7228ps")
+	s.LAGs = map[int][]int{}
+	for lag := 314; lag <= 339; lag++ { // the 26 interfaces above the ports in VLAN 1
+		s.LAGs[lag] = nil
+	}
 
 	s.Ports = withPacketKinds(withDefaultIfType(ports))
 
@@ -864,6 +871,9 @@ func SeedM4300_24X() *State {
 	mgmt := MgmtSim{Address: "10.1.5.13", Netmask: "255.255.255.0", Gateway: "10.1.5.1", Mode: "dhcp"}
 
 	s := NewState("m4300-24x")
+	// The members were captured, on the command line and the web page. That they are in
+	// this LAG is from its speed.
+	s.LAGs = map[int][]int{770: {21, 22, 23, 24}}
 
 	s.Ports = withPacketKinds(withDefaultIfType(ports))
 

@@ -62,13 +62,19 @@ var deliberateDifferences = map[matrixKey]Support{
 	{"m4300-24x", "http", "set_pvid"}: SupportUnsupported,
 }
 
-// pendingVerdicts are the operations that Python's table has as unsupported until a
-// branch of it is merged, with Go's value.
+// pendingVerdicts are the operations that Python's table has as unsupported, until a
+// branch of it is merged or for good, with Go's value.
 var pendingVerdicts = map[matrixKey]Support{
 	// Python's branch s3300-http-vlan (0222c93), not in its main branch, has the page
 	// and says "unverified" too.
 	{"gsm7228ps", "http", "create_vlan"}: SupportUnverified,
 	{"gsm7228ps", "http", "delete_vlan"}: SupportUnverified,
+
+	// Python sets neither over SNMP on any model.
+	{"m7300", "snmp", "set_port_speed"}:    SupportUnverified,
+	{"m7300", "snmp", "set_flow_control"}:  SupportUnverified,
+	{"xs748t", "snmp", "set_port_speed"}:   SupportUnverified,
+	{"xs748t", "snmp", "set_flow_control"}: SupportUnverified,
 }
 
 // onlyInGo are the writes that Go has and Python does not: "Speed and flow control of
@@ -83,6 +89,14 @@ var onlyInGo = map[matrixKey]bool{
 	{"gsm7228ps", "http", "set_flow_control"}: true,
 	{"gsm7228ps", "http", "set_port_speed"}:   true,
 	{"gsm7252ps", "http", "set_port_speed"}:   true,
+	{"gsm7228ps", "snmp", "set_flow_control"}: true,
+	{"gsm7228ps", "snmp", "set_port_speed"}:   true,
+	{"gsm7252ps", "snmp", "set_flow_control"}: true,
+	{"gsm7252ps", "snmp", "set_port_speed"}:   true,
+	{"m4300-16x", "snmp", "set_flow_control"}: true,
+	{"m4300-16x", "snmp", "set_port_speed"}:   true,
+	{"m4300-24x", "snmp", "set_flow_control"}: true,
+	{"m4300-24x", "snmp", "set_port_speed"}:   true,
 	{"m4300-16x", "http", "set_flow_control"}: true,
 	{"m4300-16x", "http", "set_port_speed"}:   true,
 	{"m4300-24x", "http", "set_flow_control"}: true,

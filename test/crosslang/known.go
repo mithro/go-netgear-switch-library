@@ -38,7 +38,7 @@ const snmpAccess = "none yet: Python has nothing for SNMP access"
 // onlyGoWrites reports whether only Go has the write op on m over b. The other tests
 // leave it out, and TestWrites checks that Python refuses it still.
 func onlyGoWrites(m *model.SwitchModel, b model.Backend, op string) bool {
-	return b == model.BackendHTTP && m.Key != "gs728tpp" && supports(m, b, op) &&
+	return (b == model.BackendHTTP || b == model.BackendSNMP) && m.Key != "gs728tpp" && supports(m, b, op) &&
 		(op == "set_port_speed" || op == "set_flow_control")
 }
 
@@ -510,8 +510,6 @@ var refusesDryRun = parts{"stderr": "text | nothing", "stdout": "nothing | text"
 var cliArgumentDifferences = known(
 	difference{"secret-in-file", parts{"stderr": "nothing | text", "exit": "0 | 2", "stdout": "text | nothing"},
 		"only Go has --community-file, --write-community-file and --http-password-file"},
-	difference{"dry-run/set_port_speed/*", refusesDryRun, notOnThisBackend},
-	difference{"dry-run/set_flow_control/*", refusesDryRun, notOnThisBackend},
 	difference{"dry-run/set_mgmt_ip/*", refusesDryRun, notOnThisBackend},
 	difference{"dry-run/add_syslog_collector/[^b]*", refusesDryRun, notOnThisBackend},
 	difference{"dry-run/add_syslog_collector/bad-port", refusesDryRun, notOnThisBackend},

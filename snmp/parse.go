@@ -238,7 +238,7 @@ func dot3Pause(mode int64) *bool {
 //   - FullDuplex, FlowControl and FlowControlActive are nil where the agent does
 //     not have the column, and FlowControlActive also without a link. The GS728TPP
 //     has all of them; the GSM7252PS has none.
-//   - SpeedConfig is always nil.
+//   - SpeedConfig is always nil. [Reader.GetPorts] adds it.
 //   - AdminUnknown is set for a port without an ifAdminStatus that is known. If no
 //     port has one, that is an error.
 //
