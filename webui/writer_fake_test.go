@@ -494,6 +494,7 @@ func TestWriteErrorsSayWhetherTheSwitchChanged(t *testing.T) {
 			unmeasured := key == "gs305ep" && op.name != "SetPoE" || key == "gs105pe" || op.name == "SetHostname" && key == "gs110emx"
 			for how, page := range map[string]string{"error": "", "garbage": garbage, "login page": loginPage(t, key)} {
 				t.Run(fmt.Sprintf("%s/%s/%s", key, op.name, how), func(t *testing.T) {
+					t.Parallel()
 					sawChange, sawApply := false, false
 					for n := 1; ; n++ {
 						st := newState(t, key)
@@ -580,6 +581,7 @@ func resets(key string) []writeOp {
 }
 
 func TestAResetAnsweredByTheLoginPageIsNotASuccess(t *testing.T) {
+	t.Parallel()
 	for _, key := range []string{"gs305ep", "gsm7252ps"} {
 		for _, op := range resets(key) {
 			pages := []string{loginPage(t, key)}
@@ -826,6 +828,7 @@ func TestGS110EMXPortWriteRequiresSuccess(t *testing.T) {
 // sent. What is written here is what a missing port reads as anyway, so
 // verification would not catch it.
 func TestWritesRefuseAPortTheSwitchLacks(t *testing.T) {
+	t.Parallel()
 	type write struct {
 		name string
 		run  func(ctx context.Context, w *webui.Writer, port int) error
