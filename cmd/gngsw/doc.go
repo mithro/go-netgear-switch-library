@@ -195,7 +195,9 @@
 // The first Ctrl-C or SIGTERM ends a write as soon as it is safe, which can take a
 // minute: over SNMP, and over the web UI of the GS728TPP, cycling PoE or clearing
 // a PoE fault first puts PoE back as it was, and upload-certificate-scp turns
-// HTTPS back on if it was on. The error says what is known about the change; read
+// HTTPS back on if it was on. For that it waits up to 2 minutes for the end of a copy
+// that the switch has begun, so it can take 4 minutes. The error says what is known
+// about the change; read
 // the setting back. The second signal stops the command at once.
 //
 // # Credentials

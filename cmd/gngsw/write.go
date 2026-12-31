@@ -124,7 +124,7 @@ func interruptible(stderr io.Writer, write func(context.Context) error) (interru
 			// In "gngsw ... 2>&1 | tee log", Ctrl-C ends tee as well. The
 			// message below must not then kill this process.
 			signal.Ignore(syscall.SIGPIPE)
-			_, _ = fmt.Fprintln(stderr, "interrupted: finishing safely, which may take a minute; interrupt again to stop at once")
+			_, _ = fmt.Fprintln(stderr, "interrupted: finishing safely, which may take a minute, or some minutes for a certificate; interrupt again to stop at once")
 			cancel()
 		case <-ctx.Done():
 		}

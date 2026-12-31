@@ -511,7 +511,7 @@ func (r *recordRun) shell(ctx context.Context, use RecordingInterface) error {
 	if use.Backend == model.BackendTelnet {
 		trace = stream.Add // with the login
 	}
-	transport, err := r.sw.dialCLI(use.Backend == model.BackendTelnet, r.cli, trace)
+	transport, err := r.sw.dialCLI(ctx, use.Backend == model.BackendTelnet, r.cli, trace)
 	if err != nil {
 		return fmt.Errorf("%w: %w", recording.ErrTrouble, err)
 	}
@@ -521,8 +521,9 @@ func (r *recordRun) shell(ctx context.Context, use RecordingInterface) error {
 	return recording.Shell(ctx, transport, use.plan.Commands, r.cli, stream, r.options.timing(), r.secrets)
 }
 
-// dialCLI connects and logs in over telnet or SSH. trace is for telnet only.
-func (s *Switch) dialCLI(telnet bool, password string, trace func(sent bool, data []byte)) (fastpath.Transport, error) {
+// dialCLI connects and logs in over telnet or SSH, unless ctx ends first. trace is for
+// telnet only.
+func (s *Switch) dialCLI(ctx context.Context, telnet bool, password string, trace func(sent bool, data []byte)) (fastpath.Transport, error) {
 	host, _ := splitHost(s.host) // a port there is for SNMP and the web UI
 	if telnet {
 		spec, err := fastpath.CLISpec(s.model)
@@ -533,7 +534,7 @@ func (s *Switch) dialCLI(telnet bool, password string, trace func(sent bool, dat
 		if s.telnetPort != nil {
 			port = *s.telnetPort
 		}
-		return fastpath.NewTelnetTransport(fastpath.TelnetConfig{
+		return dialTransport(ctx, fastpath.TelnetConfig{
 			Host: host, Port: port, Username: s.cliUsername, Password: password, Trace: trace,
 		})
 	}
@@ -544,5 +545,5 @@ func (s *Switch) dialCLI(telnet bool, password string, trace func(sent bool, dat
 	if s.sshHostKeyList != nil {
 		config.HostKeySHA256 = s.sshHostKeyList.Fingerprints()
 	}
-	return fastpath.NewSSHTransport(config)
+	return dialTransport(ctx, config)
 }
