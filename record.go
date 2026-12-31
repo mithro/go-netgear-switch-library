@@ -141,18 +141,16 @@ var webUnencrypted = map[bool]string{
 	true:  "it sends a hash of the password unencrypted, from which a weak one can be guessed",
 }
 
-// webLoginSaves says what a web login does to the saved configuration. That the S3300-52X
-// saves was measured by the Python library's author on 2026-12-30, with firmware 6.6.4.26.
-// To be joined with the field for it in webui's HTTPModelSpec, once there is one.
+// webLoginSaves says what a web login does to the saved configuration, or that nobody knows.
 func (s *Switch) webLoginSaves() string {
-	if s.model.Key == "gsm7228ps" {
-		return "every web login makes this switch SAVE its running configuration (measured with firmware 6.6.4.26), so changes that nobody has saved become permanent"
+	if warning := s.LoginWarning(model.BackendHTTP); warning != "" {
+		return warning
 	}
 	return "it is not known whether a web login makes this switch save its running configuration, as the S3300 does; then changes that nobody has saved would become permanent"
 }
 
 func (s *Switch) webLoginMay() string {
-	if s.model.Key == "gsm7228ps" {
+	if s.LoginWarning(model.BackendHTTP) != "" {
 		return "makes the switch"
 	}
 	return "may make the switch"

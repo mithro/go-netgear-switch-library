@@ -637,6 +637,42 @@ assumption for all but the login and PoE.
   VLAN mode, once with a VLAN named `a&b`, and once after NSDP gave a port a PVID of a
   VLAN that it is not in.
 
+## WEB-2 (2026-12-30): a login to the S3300's web UI saves the configuration
+
+Measured by the Python project (its commits 14b7de1 and 3a3803b, in
+`docs/models/gsm7228ps.rst`) on an S3300-52X, 10.1.5.11, firmware 6.6.4.26, from
+`show logging buffered` and `show startup-config` over telnet. This library has not
+logged in to the web UI of a real S3300.
+
+- **Seen:** four web logins, all only to read, and four saves, each in the same second:
+  "UNITMGR[emWeb] ... Configuration propagation successful for config type 0". The time
+  in the header of the saved configuration was that of the last web login.
+- **Did not save:** four telnet logins, and a walk over SNMP.
+- **So** even a read over the web UI makes every unsaved change permanent, whoever made
+  it, and a restart no longer undoes it. `upload_certificate` always logs in there. All
+  other operations use SNMP on this model unless the caller asks for the web UI.
+- **Inferred:** a write over the web UI logs in before it makes the change, so that login
+  saves what was there before, and the next one saves the change too. A client whose
+  session has ended logs in again, which is one more save.
+- **Not known:** whether Apply in the web UI saves, whether an SNMP write does, whether a
+  failed login does, and what other models and firmware versions do.
+- **In the code:** `LoginSavesConfig` in `webui.HTTPModelSpec`. `Switch.LoginWarning` has
+  the text, which `gngsw` prints before the login.
+
+**To find out for another model** with a command line, with `show` commands only:
+
+1. Make sure that nothing unsaved is on the switch that must not be saved, since the web
+   login may save it.
+2. Over SSH or telnet note the end of `show logging buffered` and the time in the header
+   of `show startup-config`. The rest of that output can hold secrets: do not keep it.
+3. Log in to the web UI once, change nothing, and note the time.
+4. Look at both again. A new "Configuration propagation successful" line or a new time
+   means that the login saved. Log in over telnet as well, and look once more, to tell
+   the two apart.
+
+Whether other models have the same line and header is not known. The Plus switches and
+the GS728TPP have no command line here, so this does not work for them.
+
 ## VLAN-1 (2026-12-30): creating and deleting VLANs on the GSM7252PS's web page
 
 Measured by the Python project (its #41). This library sends the same requests, but
@@ -872,6 +908,28 @@ speed. Every one but NSDP says whether a port is on. What a page does not say is
 5. GS305EP: `dashboard.cgi`, and the script with `submitPortEdit()`, which says where the
    priority comes from. Then, on a port whose PoE priority is high, whether the request
    changes it.
+
+## PROMPT-1 (open): the prompt and the echo of a command
+
+The library takes an answer only from the echo of its command to the switch's exact prompt.
+Of real switches only one whole prompt was captured, that of an S3300. The rest is assumed:
+how a switch echoes a command, and that it does so at all, what it prints before the prompt
+if there are unsaved changes, and where a log line lands.
+
+**The width of the terminal.** The library announces 500 columns: over SSH always, and over
+telnet if the switch asks with `DO NAWS`. Python asks for 80 over SSH. It is not known
+whether a switch looks at the width, or what it does with a command that reaches the last
+column: wrap it, or redraw the line.
+
+**To record**, with every byte that comes, control characters too (the program `script`
+keeps them). All of it is reading; do not type `?`, which some of our switches act on at
+once.
+
+1. The login, `enable`, `terminal length 0` and one short `show` command, over SSH and over
+   telnet.
+2. A `show` command longer than 80 characters, typed in a window of 80 columns and then in
+   one of 500. Spaces between the words may make it long enough.
+3. Whether the switch asks for the size of the window over telnet (IAC DO 31).
 
 ## STATS-1 (open): what each backend counts on a port
 

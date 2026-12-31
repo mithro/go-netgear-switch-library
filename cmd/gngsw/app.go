@@ -140,7 +140,7 @@ type cmdContext struct {
 func (cc *cmdContext) getSwitch() (*netgearswitch.Switch, error) {
 	sw, err := cc.resolveSwitch()
 	if err == nil {
-		cc.remarkOnPins(sw)
+		cc.remarkOnLogin(sw)
 	}
 	return sw, err
 }

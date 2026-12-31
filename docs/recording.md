@@ -62,7 +62,8 @@ The names are the sections of [hardware-findings.md](hardware-findings.md).
 - **The command line in general:** the login, the prompt, whether and how the switch
   repeats a command, one of more than 80 characters too, the line ends, the pager, and
   what `exit` does. No raw session was ever recorded, and the library's reading of
-  answers rests on assumptions about all of these.
+  answers rests on assumptions about all of these. The library says that its terminal is
+  500 columns wide. If a long command is drawn again all the same, the switch ignores that.
 - **SERVICES-1, PRESENTED-1, CERT-1:** the state of HTTP, HTTPS, SSH and telnet, the
   web pages about them, the certificate and the SSH host key.
 - **PORT-1, PORT-2, STATS-1:** port state, speed, duplex and counters over each interface.

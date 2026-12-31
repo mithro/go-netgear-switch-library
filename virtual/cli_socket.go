@@ -16,14 +16,10 @@ package virtual
 // against (dossier's own methodology: "start the SSH listener, connect with
 // the REAL fastpath SSH client ... and round-trip a real read op"):
 //
-//   - readUntil accumulates raw bytes until promptRE (or, right after
-//     "enable", passwordRE) matches the END of the accumulated buffer --
-//     see cliPrompt's own doc comment for the exact prompt shape chosen to
-//     satisfy promptRE.
-//   - cleanOutput strips the FIRST line if it contains the command text
-//     (a real terminal echoes what was typed) and every trailing
-//     prompt-matching line -- so this loop must echo the command line back
-//     before writing its output, exactly like a real interactive shell.
+//   - Setup learns the prompt, and an answer ends at that prompt as the whole
+//     last line (fastpath/prompt.go). See cliPrompt for its shape.
+//   - An answer starts at the echo of its command, if the switch echoes. A
+//     real terminal does, so this loop does too, unless ShellSim.NoEcho.
 //
 // Reused verbatim by both listeners (rather than each hand-rolling its own
 // copy) precisely because SSH and Telnet differ only in how their bytes
@@ -47,29 +43,73 @@ import (
 // `(<model>) (<Mode>)#` shape session.go's own comment documents
 // (`"(GSM7252PS) (Config)#"`) for every other mode. The exact mode-label
 // text is [NEW DESIGN] (no capture exists for any of these), but the SHAPE
-// is what fastpath.promptRE actually requires: a ")" immediately (optionally
-// through one more "(...)" group) before a trailing #/>, which every branch
-// below satisfies regardless of what came before it -- so a caller (real or
-// fake) never needs to parse the mode label itself, only recognize that the
-// buffer now ends in a prompt.
+// is what fastpath.promptRE requires: a line of its own with the name in
+// brackets, perhaps a mode in brackets, and # or >.
 func cliPrompt(face *CliFace, modelKey string) string {
+	face.state.LockState()
+	shell, hostname := face.state.Shell, face.state.Hostname
+	mark := shell.PromptMark
+	if mark != "" && shell.MarkOnlyUnsaved && !face.state.Unsaved() {
+		mark = ""
+	}
+	face.state.UnlockState()
+	name := modelKey
+	if shell.PromptName != "" {
+		name = shell.PromptName
+	}
+	if shell.PromptIsHostname {
+		name = hostname
+	}
+	if n := shell.PromptNameLength; n > 0 && len(name) > n {
+		name = name[:n]
+	}
+	return mark + cliPlainPrompt(face, name)
+}
+
+// cliPlainPrompt is the prompt without a mark.
+func cliPlainPrompt(face *CliFace, name string) string {
 	switch face.Mode() {
 	case cliModeConfig:
-		return "(" + modelKey + ") (Config)#"
+		return "(" + name + ") (Config)#"
 	case cliModeVlanDB:
-		return "(" + modelKey + ") (Vlan)#"
+		return "(" + name + ") (Vlan)#"
 	case cliModeInterface:
 		if iface, ok := face.InterfaceName(); ok {
-			return "(" + modelKey + ") (Interface " + iface + ")#"
+			return "(" + name + ") (Interface " + iface + ")#"
 		}
-		return "(" + modelKey + ") (Interface)#"
+		return "(" + name + ") (Interface)#"
 	default: // "exec"
-		return "(" + modelKey + ") >"
+		return "(" + name + ") >"
 	}
 }
 
+// ShellSim changes how the fake's command line looks to a client. The zero value echoes
+// each command and has the model key in the prompt.
+type ShellSim struct {
+	// Banner is printed after the login, before the first prompt.
+	Banner string
+	// NoEcho leaves out the echo. Whether real switches echo over telnet to a client that
+	// declines the offer was not captured.
+	NoEcho bool
+	// PromptName is the name in the prompt instead of the model key.
+	PromptName string
+	// PromptMark stands before the prompt, such as "*" or "!". Some FASTPATH firmware is
+	// said to mark unsaved changes so. Not captured.
+	PromptMark string
+	// MarkOnlyUnsaved leaves the mark out while there are no unsaved changes.
+	MarkOnlyUnsaved bool
+	// LogAtLogin is printed after the prompt that follows "enable", as a log line on a
+	// console can be. Not captured.
+	LogAtLogin string
+	// PromptIsHostname makes it the host name, so that "hostname" changes the prompt at
+	// once. Not captured.
+	PromptIsHostname bool
+	// PromptNameLength cuts a longer name. 0 does not. Not captured.
+	PromptNameLength int
+}
+
 // cliListenerLoop drives one already-authenticated CLI connection to
-// completion: writes the initial EXEC prompt (Setup's first readUntil
+// completion: writes the initial EXEC prompt (Setup's first readOn
 // expects a banner/prompt before anything is sent), then repeatedly reads
 // one command line from r, echoes it to w, dispatches it through face
 // (Run -- the same accept/reject convention every write op relies on, since
@@ -90,7 +130,10 @@ func cliServe(ctx context.Context, w io.Writer, in *cliInput, face *CliFace, mod
 		_, err := io.WriteString(w, s)
 		return err == nil
 	}
-	if !write(cliPrompt(face, modelKey)) {
+	face.state.LockState()
+	shell := face.state.Shell
+	face.state.UnlockState()
+	if !write(shell.Banner + cliPrompt(face, modelKey)) {
 		return
 	}
 	for {
@@ -105,10 +148,12 @@ func cliServe(ctx context.Context, w io.Writer, in *cliInput, face *CliFace, mod
 			return // since the last command
 		}
 		// Echo the command line back first -- a real terminal echoes typed
-		// input, and ShellDriver's cleanOutput (session.go) strips exactly
-		// this shape (a first line containing the command text) off the
-		// front of every response.
-		if !write(command + "\r\n") {
+		// input, and ShellDriver begins an answer there.
+		echo := command
+		if shell.NoEcho {
+			echo = ""
+		}
+		if !write(echo + "\r\n") {
 			return
 		}
 		if command == "reload" && face.Mode() == "exec" {
@@ -138,7 +183,11 @@ func cliServe(ctx context.Context, w io.Writer, in *cliInput, face *CliFace, mod
 				return
 			}
 		}
-		if !write(cliPrompt(face, modelKey)) {
+		prompt := cliPrompt(face, modelKey)
+		if command == "enable" {
+			prompt += shell.LogAtLogin
+		}
+		if !write(prompt) {
 			return
 		}
 		if err != nil {

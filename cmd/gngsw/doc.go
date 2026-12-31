@@ -42,6 +42,12 @@
 // checked, a note says so. If the password of a switch with a pin goes over a connection
 // that checks nothing, there is a warning.
 //
+// On the S3300 (gsm7228ps) every login to the web UI makes the switch save its running
+// configuration, so with --backend http even a read makes unsaved changes permanent,
+// whoever made them. upload-certificate always logs in there. Each such command prints a
+// warning first, on standard error. Without --backend http the other commands do not use
+// the web UI of an S3300.
+//
 // # Commands that read
 //
 //	capture OUTPUT     save a snapshot and an SNMP walk to a JSON file;
@@ -176,7 +182,9 @@
 // has recorded them on a switch. It prints what else the service needs and what is
 // not known.
 //
-// Changes are lost when the switch restarts unless they are saved. save-config
+// Changes are lost when the switch restarts unless they are saved. On the S3300 the next
+// login to the web UI saves them, whoever logs in; that of the command that made a change
+// comes before it, so it should not (inferred, not measured). save-config
 // does that on two models, and upload-certificate-scp as part of its work. Both
 // save everything that is running, including unsaved changes made by others.
 // save-config prints whether the switch was seen to save. Nobody has yet restarted

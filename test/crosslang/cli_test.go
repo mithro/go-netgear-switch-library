@@ -328,12 +328,23 @@ func TestCLI(t *testing.T) {
 // switch and backend make the write do more than its name says. Python's CLI has none.
 var goWarning = regexp.MustCompile(`\AWARNING: (over (ssh|telnet) this puts the port in switchport mode general, [^\n]*|unless the port is on already, this also sets its speed to auto\.|the link of port \d+ (drops,|may drop) [^\n]*)\n`)
 
-func withoutGoWarning(stderr string) string { return goWarning.ReplaceAllString(stderr, "") }
+// loginWarning is what gngsw prints before it logs in to a web UI where that saves the
+// configuration. Python says it only in its documentation.
+var loginWarning = regexp.MustCompile(`\Awarning: every login to this switch's web UI, [^\n]*\n`)
+
+func withoutGoWarning(stderr string) string {
+	return goWarning.ReplaceAllString(loginWarning.ReplaceAllString(stderr, ""), "")
+}
 
 func TestWithoutGoWarning(t *testing.T) {
 	const general = "WARNING: over ssh this puts the port in switchport mode general, which can take it out of its other VLANs.\n"
+	const login = "warning: every login to this switch's web UI, also one only to read, does something.\n"
 	for in, want := range map[string]string{
 		general:                    "",
+		login + "error: no\n":      "error: no\n",
+		login + general:            "",
+		login + login:              login,
+		"warning: another\n":       "warning: another\n",
 		general + "error: no\n":    "error: no\n",
 		general + general:          general,
 		"error: no\n" + general:    "error: no\n" + general,

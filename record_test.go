@@ -187,7 +187,7 @@ func TestRecordEveryModel(t *testing.T) {
 					t.Errorf("summary:\n%s", summary)
 				}
 				_, web := files["web.jsonl"]
-				if said := strings.Contains(summary, "- http: every web login makes this switch SAVE"); said != (web && m.Key == "gsm7228ps") {
+				if said := strings.Contains(summary, "- http: every login to this switch's web UI"); said != (web && m.Key == "gsm7228ps") {
 					t.Errorf("the summary says that the login saved: %v", said)
 				}
 				if said := strings.Contains(summary, "- http: it is not known whether a web login"); said != (web && m.Key != "gsm7228ps") {
@@ -409,7 +409,7 @@ func TestRecordAndTheWeb(t *testing.T) {
 			used := slices.ContainsFunc(plan.Interfaces, func(use netgearswitch.RecordingInterface) bool { return use.Backend == netgearswitch.BackendHTTP })
 			leftOut, warnings := strings.Join(plan.LeftOut, "\n"), strings.Join(plan.Warnings, "\n")
 			encrypted := m.Key == "m4300-16x"
-			if strings.Contains(warnings, "makes this switch SAVE its running configuration") != (used && m.Key == "gsm7228ps") ||
+			if strings.Contains(warnings, "makes the switch save its running configuration, so changes") != (used && m.Key == "gsm7228ps") ||
 				strings.Contains(warnings, "not known whether a web login makes this switch save") != (used && m.Key != "gsm7228ps") {
 				t.Errorf("%s, asked %v: warnings\n%s", m.Key, asked, warnings)
 			}

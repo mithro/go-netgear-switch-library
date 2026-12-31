@@ -74,6 +74,13 @@
 // [Matrix] answer such questions without contacting a switch, and
 // [Switch.ResolveBackend] says which backend a call would use.
 //
+// On the S3300 (gsm7228ps) every login to the web UI makes the switch save its running
+// configuration, also a login only to read. Unsaved changes then become permanent,
+// whoever made them, and a restart no longer undoes them. SNMP reads, the default there,
+// and telnet logins do not do that. Only [BackendHTTP] and [Switch.UploadCertificate] use
+// the web UI. Whether SNMP writes save, and what other models do, is not known.
+// [Switch.LoginWarning] has this as a text to show.
+//
 // What each backend needs:
 //
 //   - SNMP: [WithSNMPCommunity] to read, and [WithSNMPWriteCommunityResolver]
@@ -153,8 +160,11 @@
 // [ErrLockOut], which also matches [ErrProtectedPort].
 //
 // Writes change the running configuration. On a FASTPATH switch an unsaved change
-// is lost when the switch restarts. [Switch.SaveConfig] saves it, over SNMP, on
-// the GSM7252PS and S3300 only:
+// is lost when the switch restarts. On the S3300 that holds only until the next login to
+// its web UI, by anybody. A write over the web UI logs in first and is then made, so its
+// own login does not save it, but the next one does (inferred from what logins were seen
+// to do; whether the change itself saves is not known). [Switch.SaveConfig] saves, over
+// SNMP, on the GSM7252PS and S3300 only:
 //
 //	saved, err := sw.SaveConfig(ctx, netgearswitch.Write{})
 //	if err == nil && !saved.Confirmed {

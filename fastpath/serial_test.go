@@ -128,6 +128,7 @@ func TestSerialLoginTypesOnlyWhatIsAskedFor(t *testing.T) {
 		"question":             {"\r\nReset all settings? (y/n) ", "", "\r", `waiting for an answer to "Reset all settings? (y/n)"`},
 		"open question":        {"\r\nReset all settings?", "", "\r", "Reset all settings"},
 		"known question":       {"\r\n" + stack, "", "\r", "reload the stack"},
+		"like a prompt":        {"\r\n<189> neighbour x) #", "", "\r", "neighbour x"},
 		"boot":                 {"\r\nPress a key to stop the boot", "", "\r", "Press a key"},
 		"silence":              {"", "", "\r", `shows ""`},
 		"mail":                 {"\r\nUser: root logged in", "", "\r", "root logged in"},

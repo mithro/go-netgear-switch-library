@@ -109,7 +109,7 @@ func TestRecordPlanSaysWhatPinsDo(t *testing.T) {
 		},
 		"a login that saves": {
 			[]string{"--model", "gsm7228ps", "--backend", "http"},
-			[]string{"warning: every web login makes this switch SAVE its running configuration"},
+			[]string{"warning: every login to this switch's web UI"},
 			[]string{"nothing is changed", "changes nothing", "none of them sets anything"},
 		},
 		"key and plain HTTP": {
