@@ -69,19 +69,24 @@ type flMode struct {
 	kind virtual.FaultKind
 	// forGood makes the interface dead afterwards, so that nothing can be read back.
 	forGood bool
+	// read makes the interface lose this read, counted from 1, and every later one, if it is
+	// not 0. It is one of those before the first change.
+	read int
 }
 
 // unread is the mode in which the change is answered as always, and no later request that
 // only reads is.
 const unread = "unread"
 
-var flModes = []flMode{{"dropped", virtual.DropAfter, false}, {"lost", virtual.LoseAnswer, false}, {"dead", virtual.LoseAnswer, true}, {unread, virtual.NoFault, true}}
+var flModes = []flMode{{name: "dropped", kind: virtual.DropAfter}, {name: "lost", kind: virtual.LoseAnswer}, {name: "dead", kind: virtual.LoseAnswer, forGood: true},
+	{name: unread, forGood: true}}
 
 // flResult is what came of one write with one fault.
 type flResult struct {
 	err           error
 	fault         string   // the request it happened to, or "" if there were not so many
 	sent          []string // the requests for a change
+	reads         []string // the others, before the first of them
 	before, after map[string]string
 }
 
@@ -104,8 +109,14 @@ func flRun(t *testing.T, m *model.SwitchModel, b model.Backend, change osChange,
 		}
 		if r.Write {
 			out.sent = append(out.sent, r.Text)
+		} else if len(out.sent) == 0 {
+			out.reads = append(out.reads, r.Text)
 		}
 		switch {
+		case mode.read > 0:
+			if !r.Write && len(out.reads) >= mode.read {
+				return virtual.Fault{Kind: virtual.DropBefore}
+			}
 		case out.fault != "":
 			if mode.forGood && (mode.name != unread || !r.Write) {
 				return virtual.Fault{Kind: virtual.DropBefore}
@@ -218,7 +229,8 @@ func flAgain(b model.Backend, op string, mode flMode) int {
 // The switch carries out a request, and its answer is lost: every write over every backend
 // then says that this is not known, or finds by reading what the switch has now. It does
 // not say that nothing was changed, and does not make the change twice. If the change is
-// answered and only what is read afterwards is lost, it says that the switch accepted it.
+// answered and only what is read afterwards is lost, it says that the switch accepted it, and
+// if what is read before it is lost, it does not.
 func TestWritesWhoseAnswerIsLost(t *testing.T) {
 	certPEM, keyPEM := newKeyPair(t)
 	tried := func(b model.Backend, key, op string) bool {
@@ -280,10 +292,44 @@ func TestWritesWhoseAnswerIsLost(t *testing.T) {
 							flCheck(t, fmt.Sprintf("%s, change %d, %.80q", mode.name, nth, r.fault), r, good, flAgain(b, op.Name, mode))
 						}
 					}
+					if b == model.BackendConsole || b == model.BackendTelnet && !strings.Contains(op.Name, "ssh_host_key") {
+						return // the code is that of SSH
+					}
+					wait := 300 * time.Millisecond
+					if b == model.BackendSNMP || b == model.BackendNSDP {
+						wait = 50 * time.Millisecond // one that is too short loses an earlier read, no more
+					}
+					for _, read := range flFirstReads(good.reads) {
+						r := flRun(t, m, b, change, 0, flMode{read: read, forGood: true}, wait)
+						what := fmt.Sprintf("read %d lost, %.80q", read, good.reads[read-1])
+						switch {
+						case len(r.sent) > 0: // it can do without that one
+						case r.err == nil:
+							t.Errorf("%s: no error, though nothing was changed", what)
+						case errors.Is(r.err, model.ErrNotReadBack) || strings.Contains(r.err.Error(), "the switch accepted"):
+							t.Errorf("%s: nothing was sent, but the error says that the switch accepted it: %v", what, r.err)
+						}
+					}
 				})
 			}
 		}
 	}
+}
+
+// flSameRead matches what a later request of a table, or the next of many items, adds.
+var flSameRead = regexp.MustCompile(`^[. ][0-9.]+$`)
+
+// flFirstReads are the numbers, from 1, of the reads that begin another table or page.
+func flFirstReads(reads []string) []int {
+	var out []int
+	last := ""
+	for i, text := range reads {
+		if more, same := strings.CutPrefix(text, last); last == "" || !same || more != "" && !flSameRead.MatchString(more) {
+			last = text
+			out = append(out, i+1)
+		}
+	}
+	return out
 }
 
 // flCheckUnread is for a change that was answered, and could not be read back. last is
@@ -309,6 +355,9 @@ func flCheckUnread(t *testing.T, b model.Backend, op, what string, r, good flRes
 	case errors.Is(r.err, model.ErrNotReadBack):
 		if maps.Equal(r.before, r.after) && !maps.Equal(good.before, good.after) {
 			t.Errorf("%s: nothing was changed, but the error says that the switch accepted it: %v", what, r.err)
+		}
+		if strings.Contains(text, "may have done all, part or none") || strings.Contains(text, "may have been made") {
+			t.Errorf("%s: the error doubts what the switch accepted: %v", what, r.err)
 		}
 		if !strings.Contains(text, model.ErrNotReadBack.Error()) {
 			t.Errorf("%s: only errors.Is finds that the switch accepted it: %v", what, r.err)

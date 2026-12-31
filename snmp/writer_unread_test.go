@@ -1,6 +1,7 @@
 package snmp
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -13,9 +14,10 @@ import (
 // vlanTable is a switch with VLANs, whose answer to a change may be lost.
 type vlanTable struct {
 	names  map[int]string
-	sent   error // what a change gives
-	acts   bool  // whether the switch carries it out all the same
-	unread bool  // whether nothing can be read after it
+	sent   error  // what a change gives
+	acts   bool   // whether the switch carries it out all the same
+	unread bool   // whether nothing can be read after it
+	named  string // what a new VLAN is called then, or "" for lab
 	sets   int
 	reads  int // after the change
 }
@@ -47,7 +49,7 @@ func (s *vlanTable) SetMany(_ context.Context, vbs []SetVarbind) error {
 	if s.acts && len(vbs) == 1 {
 		delete(s.names, 5)
 	} else if s.acts {
-		s.names[5] = "lab"
+		s.names[5] = cmp.Or(s.named, "lab")
 	}
 	return s.sent
 }
@@ -65,12 +67,14 @@ func TestVlanWhoseAnswerIsLostIsLookedFor(t *testing.T) {
 	}{
 		"create, done":             {false, "", vlanTable{sent: lost, acts: true}, "", 1},
 		"create, not done":         {false, "", vlanTable{sent: lost}, "VLAN 5 was not there", 1},
-		"create, was there before": {false, "lab", vlanTable{sent: lost}, `VLAN 5 was there, with the name "lab"`, 1},
-		"create, another name":     {false, "x", vlanTable{sent: lost}, `VLAN 5 was there, with the name "x"`, 1},
+		"create, was there before": {false, "lab", vlanTable{sent: lost}, `VLAN 5 was there, as before, with the name "lab"`, 1},
+		"create, not renamed":      {false, "x", vlanTable{sent: lost}, `VLAN 5 was there, as before, with the name "x"`, 1},
+		"create, renamed":          {false, "x", vlanTable{sent: lost, acts: true}, "", 1},
+		"create, another name":     {false, "", vlanTable{sent: lost, acts: true, named: "y"}, `VLAN 5 was there, with the name "y"`, 1},
 		"create, unread":           {false, "", vlanTable{sent: lost, acts: true, unread: true}, "whether VLAN 5 is there now could not be read either", 1},
 		"create, refused":          {false, "", vlanTable{sent: refused}, "inconsistentValue", 0},
 		"delete, done":             {true, "lab", vlanTable{sent: lost, acts: true}, "", 1},
-		"delete, not done":         {true, "lab", vlanTable{sent: lost}, `VLAN 5 was there, with the name "lab"`, 1},
+		"delete, not done":         {true, "lab", vlanTable{sent: lost}, `VLAN 5 was there, as before, with the name "lab"`, 1},
 		"delete, unread":           {true, "lab", vlanTable{sent: lost, acts: true, unread: true}, "whether VLAN 5 is there now could not be read either", 1},
 		"delete, refused":          {true, "lab", vlanTable{sent: refused}, "inconsistentValue", 0},
 	} {
@@ -120,6 +124,73 @@ func TestAfterSteps(t *testing.T) {
 			if switchportColumns[strings.TrimSuffix(vb.OID, ".3")] == "" {
 				t.Errorf("%s has no name", vb.OID)
 			}
+		}
+	}
+}
+
+// failingClient fails the SET with the number set, or after a SET the walk of the table walk
+// with the number at, counted from 1, and later ones.
+type failingClient struct {
+	*scriptedWriteClient
+	set  int
+	walk string
+	at   int
+	seen int
+}
+
+func (c *failingClient) Set(ctx context.Context, vb SetVarbind) error {
+	return c.SetMany(ctx, []SetVarbind{vb})
+}
+
+func (c *failingClient) SetMany(ctx context.Context, vbs []SetVarbind) error {
+	_ = c.scriptedWriteClient.SetMany(ctx, vbs)
+	if len(c.calls) == c.set {
+		return errSNMP("no usable answer")
+	}
+	return nil
+}
+
+func (c *failingClient) Walk(ctx context.Context, base string) ([]Row, error) {
+	if len(c.calls) > 0 && base == c.walk {
+		if c.seen++; c.seen >= c.at {
+			return nil, errSNMP("no answer to the read")
+		}
+	}
+	return c.scriptedWriteClient.Walk(ctx, base)
+}
+
+// A membership is written in several requests on some models, and checked with two reads.
+func TestSetVlanMembershipThatStopsPartWay(t *testing.T) {
+	for name, tt := range map[string]struct {
+		model    string
+		client   failingClient
+		accepted string // the steps before the one that failed, or "" for none
+		unread   bool
+	}{
+		"bitmaps, first":       {"gsm7228ps", failingClient{set: 1}, "", false},
+		"bitmaps, second":      {"gsm7228ps", failingClient{set: 2}, "the list of its members", false},
+		"bitmaps, interfaces":  {"gsm7252ps", failingClient{walk: IfType, at: 2}, "", true}, // the first is for the VLANs,
+		"switchport, first":    {"m4300-24x", failingClient{set: 1}, "", false},
+		"switchport, second":   {"m4300-24x", failingClient{set: 2}, "the allowed VLANs", false},
+		"switchport, third":    {"m4300-24x", failingClient{set: 3}, "the allowed VLANs and the native VLAN", false},
+		"switchport, readback": {"m4300-24x", failingClient{walk: Dot1qVlanStaticName}, "", true},
+	} {
+		m, err := model.GetModel(tt.model)
+		if err != nil {
+			t.Fatal(err)
+		}
+		tt.client.scriptedWriteClient = newScriptedWriteClient(vlanTables(5, []int{1}, []int{1}), applyVlanBitmaps)
+		w, err := NewWriter(&tt.client, m)
+		if err != nil {
+			t.Fatal(err)
+		}
+		err = w.SetVlanMembership(t.Context(), 5, 3, model.VlanTagged, true)
+		if !errors.Is(err, model.ErrSNMP) || errors.Is(err, model.ErrNotReadBack) != tt.unread {
+			t.Errorf("%s: %v", name, err)
+			continue
+		}
+		if says := strings.Contains(err.Error(), "the switch accepted "+tt.accepted+", but the change stopped after that"); says != (tt.accepted != "") {
+			t.Errorf("%s: %v, want that %q was accepted", name, err, tt.accepted)
 		}
 	}
 }

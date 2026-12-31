@@ -37,7 +37,7 @@ type copySwitch struct {
 	broken  bool
 	n       int
 	// refuseOff is the answer to the command that turns SSH off, after which the connection
-	// breaks.
+	// breaks for good.
 	refuseOff string
 	wordless  bool // the page has neither sessions nor words for the keys
 }
@@ -82,7 +82,7 @@ func (s *copySwitch) Run(ctx context.Context, command string) (string, error) {
 		return s.ports, nil
 	}
 	if command == "no ip ssh server enable" && s.refuseOff != "" {
-		s.breakAt = s.n + 1
+		s.breakAt, s.final = s.n+1, true
 		return s.refuseOff, nil
 	}
 	s.switchSSH(command)
@@ -368,7 +368,7 @@ func TestUploadHostKeyQuotesTheRefusalToTurnSSHOff(t *testing.T) {
 	const refusal = "% Not while a session is open"
 	s := copySwitch{ssh: true, keys: "RSA", refuseOff: refusal}
 	_, err := keyWriter(t, &s, "m4300-24x").UploadSSHHostKeySCP(t.Context(), uploadKey(t), true)
-	if err == nil || !strings.Contains(err.Error(), refusal) || !strings.Contains(err.Error(), "SSH is on, as it was before") || errors.Is(err, model.ErrNotReadBack) || slices.Contains(s.sent(), keyCopy) {
+	if err == nil || !strings.Contains(err.Error(), refusal) || !strings.Contains(err.Error(), "could not be seen to be on again") || errors.Is(err, model.ErrNotReadBack) || slices.Contains(s.sent(), keyCopy) {
 		t.Errorf("%v, sent %q", err, s.sent())
 	}
 }

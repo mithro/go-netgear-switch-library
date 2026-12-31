@@ -16,13 +16,17 @@ import (
 // lossyClient loses the answers to walks once a SET with the number from went out.
 type lossyClient struct {
 	*snmp.GoSNMPClient
-	from, lost  int // lost is how many, or -1 for all
-	sets, walks int // walks counts those that were lost
+	from, lost  int  // lost is how many, or -1 for all
+	sets, walks int  // walks counts those that were lost
+	unanswered  bool // the answer to that SET is lost too
 }
 
 func (c *lossyClient) SetMany(ctx context.Context, vbs []snmp.SetVarbind) error {
 	c.sets++
-	return c.GoSNMPClient.SetMany(ctx, vbs)
+	if err := c.GoSNMPClient.SetMany(ctx, vbs); err != nil || !c.unanswered || c.sets != c.from {
+		return err
+	}
+	return fmt.Errorf("no answer to the SET: %w", model.ErrSNMP)
 }
 
 func (c *lossyClient) Walk(ctx context.Context, oid string) ([]snmp.Row, error) {
@@ -62,7 +66,7 @@ func TestSNMPCommunityReadBackThatFails(t *testing.T) {
 		{"change, turning on", change, 3, []string{"The community at position 2 may be OUT OF SERVICE"}},
 		{"remove", remove, 1, []string{"The community at position 2 may be gone or not"}},
 	} {
-		for _, lost := range []int{2, -1} {
+		for i, lost := range []int{2, -1, -1} {
 			key, later := "gsm7252ps", "Do not save the configuration before that:"
 			if tc.step == 2 {
 				key, later = "gsm7228ps", "do not log in to the web UI, which saves it"
@@ -76,7 +80,7 @@ func TestSNMPCommunityReadBackThatFails(t *testing.T) {
 			if err := vsw.Start(); err != nil {
 				t.Fatal(err)
 			}
-			client := &lossyClient{GoSNMPClient: snmp.NewGoSNMPClient(fmt.Sprintf("%s:%d", vsw.Host, vsw.SnmpPort), "test-rw"), from: tc.step, lost: lost}
+			client := &lossyClient{GoSNMPClient: snmp.NewGoSNMPClient(fmt.Sprintf("%s:%d", vsw.Host, vsw.SnmpPort), "test-rw"), from: tc.step, lost: lost, unanswered: i == 2}
 			m, err := model.GetModel(key)
 			if err != nil {
 				t.Fatal(err)
@@ -100,6 +104,9 @@ func TestSNMPCommunityReadBackThatFails(t *testing.T) {
 			if !errors.Is(err, model.ErrSNMP) || client.walks < 3 {
 				t.Errorf("%s: %v after %d lost answers", tc.name, err, client.walks)
 				continue
+			}
+			if errors.Is(err, model.ErrNotReadBack) == client.unanswered || strings.Contains(err.Error(), "no answer to the SET") != client.unanswered {
+				t.Errorf("%s, SET unanswered: %v: %v", tc.name, client.unanswered, err)
 			}
 			for _, want := range append(tc.says, "NOT KNOWN", "Look with get_snmp_access", later) {
 				if !strings.Contains(err.Error(), want) {
