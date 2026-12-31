@@ -672,28 +672,42 @@ func TestRecordChecksTheHostKeyAgain(t *testing.T) {
 	}
 }
 
-// What an error quotes from the switch can hold our password.
+// What an error quotes from the switch can hold our password. The web client hides it in the
+// address of a redirect, and the recorder in every error.
 func TestRecordErrorsHideThePassword(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		http.Redirect(w, r, "http://192.0.2.9/"+recordPassword+"/x.html", http.StatusFound)
-	}))
-	defer server.Close()
 	m, err := netgearswitch.GetModel("gsm7252ps")
 	if err != nil {
 		t.Fatal(err)
 	}
-	port := server.Listener.Addr().(*net.TCPAddr).Port
-	sw, err := netgearswitch.New(m, server.Listener.Addr().String(), netgearswitch.WithHTTPPassword(recordPassword), netgearswitch.WithHTTPSPort(port), netgearswitch.WithBackend(netgearswitch.BackendHTTP))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = sw.Close() }()
-	summary, err := sw.Record(t.Context(), filepath.Join(t.TempDir(), "recording"), quickRecording)
-	if err == nil || !strings.Contains(err.Error(), "[REMOVED]/x.html") || strings.Contains(err.Error()+summary, recordPassword) || !errors.Is(err, netgearswitch.ErrHTTP) {
-		t.Errorf("%v\n%s", err, summary)
-	}
-	if !strings.Contains(summary, "[REMOVED]/x.html") {
-		t.Errorf("the summary does not say why:\n%s", summary)
+	for want, answer := range map[string]http.HandlerFunc{
+		"[hidden]/x.html": func(w http.ResponseWriter, r *http.Request) {
+			http.Redirect(w, r, "http://192.0.2.9/"+recordPassword+"/x.html", http.StatusFound)
+		},
+		"[REMOVED]/x.html": func(w http.ResponseWriter, _ *http.Request) { // no HTTP, which net/http quotes
+			conn, _, err := http.NewResponseController(w).Hijack()
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			_, _ = conn.Write([]byte(recordPassword + "/x.html\r\n\r\n"))
+			_ = conn.Close()
+		},
+	} {
+		server := httptest.NewServer(answer)
+		defer server.Close()
+		port := server.Listener.Addr().(*net.TCPAddr).Port
+		sw, err := netgearswitch.New(m, server.Listener.Addr().String(), netgearswitch.WithHTTPPassword(recordPassword), netgearswitch.WithHTTPSPort(port), netgearswitch.WithBackend(netgearswitch.BackendHTTP))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = sw.Close() }()
+		summary, err := sw.Record(t.Context(), filepath.Join(t.TempDir(), "recording"), quickRecording)
+		if err == nil || !strings.Contains(err.Error(), want) || strings.Contains(err.Error()+summary, recordPassword) || !errors.Is(err, netgearswitch.ErrHTTP) {
+			t.Errorf("%v\n%s", err, summary)
+		}
+		if !strings.Contains(summary, want) {
+			t.Errorf("the summary does not say why:\n%s", summary)
+		}
 	}
 }
 

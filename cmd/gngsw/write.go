@@ -25,6 +25,7 @@ import (
 	"github.com/mithro/go-netgear-switch-library/cmd/internal/fmtx"
 	"github.com/mithro/go-netgear-switch-library/cmd/internal/safety"
 	"github.com/mithro/go-netgear-switch-library/fastpath"
+	"github.com/mithro/go-netgear-switch-library/internal/mgmtip"
 	"github.com/mithro/go-netgear-switch-library/model"
 	"github.com/mithro/go-netgear-switch-library/webui"
 	"github.com/spf13/cobra"
@@ -1232,7 +1233,26 @@ func newIPSetCmd(cc *cmdContext) *cobra.Command {
 		address, netmask, gateway := args[0], args[1], args[2]
 		description := fmt.Sprintf("set mgmt IP %s netmask %s gw %s", address, netmask, gateway)
 		warning := "WARNING: a wrong management-IP change can strand the switch."
-		return cc.runWrite(wf, description, warning, func(ctx context.Context, sw *netgearswitch.Switch) error {
+		wf.refuses = func(_ *netgearswitch.Switch, backend model.Backend) error {
+			switch backend {
+			case model.BackendHTTP:
+				description += " and turn DHCP off"
+				warning += " Over the web UI it also turns DHCP off."
+			case model.BackendNSDP: // leaves DHCP as it is
+			default:
+				warning += " What the switch does with DHCP then is not known."
+			}
+			if !wf.force && !wf.dryRun {
+				return nil // the library asks for force first
+			}
+			return mgmtip.Check(address, netmask, gateway)
+		}
+		sw, err := cc.getSwitchToWrite(wf)
+		if err != nil {
+			return cc.libraryError(err)
+		}
+		defer cc.closeSwitch(sw)
+		return cc.runWriteWithSwitch(sw, wf, description, warning, func(ctx context.Context, sw *netgearswitch.Switch) error {
 			return sw.SetMgmtIP(ctx, address, netmask, gateway, netgearswitch.Write{Force: wf.force})
 		})
 	}

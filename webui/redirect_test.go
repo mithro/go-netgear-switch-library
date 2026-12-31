@@ -534,3 +534,45 @@ func TestXMLReadIsRedirectedToHTTPS(t *testing.T) {
 		t.Errorf("%q, %v", page, err)
 	}
 }
+
+// A redirect to another address may be to the switch's new one, so the error names it. It
+// does not call it the switch's login page, whose path may be "/".
+func TestPostRedirectedToAnotherAddress(t *testing.T) {
+	var to string
+	client := func() *webui.HTTPClient {
+		return webui.NewHTTPClient("switch.invalid", "password", webui.HTTPSpecs["gs110emx"], webui.WithTransport(roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			resp := &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Request: r}
+			body := `<input id="rand" value="1">`
+			switch {
+			case r.URL.Path == "/x.html":
+				resp.StatusCode = http.StatusFound
+				resp.Header.Set("Location", to)
+			case r.Method == http.MethodPost:
+				body = `<input type="hidden" name="Gambit" value="SECRET">`
+			}
+			resp.Body = io.NopCloser(strings.NewReader(body))
+			return resp, nil
+		})))
+	}
+	for location, want := range map[string]string{
+		"http://10.1.5.99/?Gambit=SECRET":   `"http://10.1.5.99/", another address`,
+		"http://10.1.5.99/s/SECRET/x.html":  `"http://10.1.5.99/s/[hidden]/x.html", another address`,
+		"http://10.1.5.99/%53ECRET/x.html":  `"http://10.1.5.99/[hidden]/x.html", another address`,
+		"/s/SECRET/x.html":                  `"/s/[hidden]/x.html"`,
+		"/SECRET/login.html":                `"/[hidden]/login.html"`,
+		"http://10.1.5.99/SECRET/login.asp": `"http://10.1.5.99/[hidden]/login.asp", another address`,
+	} {
+		to = location
+		_, post := client().PostForm(context.Background(), "/x.html", nil)
+		_, get := client().GetPage(context.Background(), "/x.html")
+		if text := fmt.Sprint(post); !strings.Contains(text, want) || strings.Contains(want, "another") && strings.Contains(text, "login page") {
+			t.Errorf("POST to %s: %v", to, post)
+		}
+		if strings.Contains(want, "another") && !strings.Contains(fmt.Sprint(get), want) {
+			t.Errorf("GET to %s: %v", to, get)
+		}
+		if strings.Contains(fmt.Sprint(post, get), "SECRET") {
+			t.Errorf("to %s: %v; %v", to, post, get)
+		}
+	}
+}
