@@ -848,18 +848,27 @@ func (r *Reader) GetSensors(ctx context.Context) ([]model.Sensor, error) {
 	return parseSensors(r.spec, html)
 }
 
-// HasSysinfoHostname reports whether [Reader.GetHostname] works for the model
-// of spec: gs105pe, gs110emx and gs728tpp.
-func HasSysinfoHostname(spec *HTTPModelSpec) bool {
-	return spec.SysinfoPath != "" && (isGS110EMXDialect(spec) || isGS105PEDialect(spec) || isGoAheadDialect(spec))
+// HasSysinfoHostname reports whether [Reader.GetHostname] works for the model of spec.
+func HasSysinfoHostname(spec *HTTPModelSpec) bool { return HostnameReadRefusal(spec) == "" }
+
+// HostnameReadRefusal returns why the host name cannot be read from the web UI of the
+// model of spec, or "" if it can.
+func HostnameReadRefusal(spec *HTTPModelSpec) string {
+	switch {
+	case spec.ModelKey == "m4300-16x":
+		// The -24X's page has the field, but the two run other firmware.
+		return fmt.Sprintf("model %q: nobody has captured its system information page, so whether that shows the host name is not known. Use SNMP or the CLI", spec.ModelKey)
+	case spec.SysinfoPath == "" || spec.HTMLDialect == HTMLDialectStandard:
+		return fmt.Sprintf("model %q web UI does not expose a host name field", spec.ModelKey)
+	}
+	return ""
 }
 
-// GetHostname reads the host name. Supported by gs105pe, gs110emx and gs728tpp;
-// the managed models offer it over SNMP. An empty name means the switch has not
-// been named.
+// GetHostname reads the host name. Every model has it but the gs305ep and m4300-16x,
+// see [HostnameReadRefusal]. An empty name means the switch has not been named.
 func (r *Reader) GetHostname(ctx context.Context) (string, error) {
-	if !HasSysinfoHostname(r.spec) {
-		return "", unsupportedRead(r.model.Key, "a host name field")
+	if reason := HostnameReadRefusal(r.spec); reason != "" {
+		return "", fmt.Errorf("%s: %w", reason, model.ErrUnsupportedCapability)
 	}
 	page, err := r.session.GetPage(ctx, r.spec.SysinfoPath)
 	if err != nil {
@@ -867,6 +876,9 @@ func (r *Reader) GetHostname(ctx context.Context) (string, error) {
 	}
 	if isGoAheadDialect(r.spec) {
 		return ParseGoAheadHostname(page)
+	}
+	if isFastpathDialect(r.spec) {
+		return ParseXUIHostname(page)
 	}
 	info, err := parseSysInfoForModel(r.spec, page)
 	if err != nil {

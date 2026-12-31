@@ -1056,8 +1056,21 @@ func generalModeWarning(sw *netgearswitch.Switch, force bool) string {
 	return fmt.Sprintf("WARNING: over %s this puts the port in switchport mode general, which can take it out of its other VLANs. %s", backend, trunk)
 }
 
+const webPVIDHelp = `No other backend checks whether the port is a trunk, and on the GSM7252PS none does.
+
+Over http on the GSM7252PS, a member of a LAG is refused, also with --force. The port
+need not be in the VLAN: untagged traffic then goes to the new VLAN at once. List
+uplinks in protected_ports.`
+
+func pvidWarning(sw *netgearswitch.Switch, force bool) string {
+	if safety.WebPVIDUnchecked(sw, nil) {
+		return "WARNING: over http on the GSM7252PS it is not checked whether the port is a trunk, nor is it over its other backends, and the port need not be in the VLAN: untagged traffic then goes to the new VLAN at once. List uplinks in protected_ports."
+	}
+	return generalModeWarning(sw, force)
+}
+
 func newPVIDCmd(cc *cmdContext) *cobra.Command {
-	cmd := &cobra.Command{Use: "pvid PORT VLAN", Short: "set a port's PVID", Long: "Set a port's PVID.\n\n" + trunkHelp, Args: cobra.ExactArgs(2)}
+	cmd := &cobra.Command{Use: "pvid PORT VLAN", Short: "set a port's PVID", Long: "Set a port's PVID.\n\n" + trunkHelp + "\n\n" + webPVIDHelp, Args: cobra.ExactArgs(2)}
 	wf := addWriteFlags(cmd)
 	cmd.RunE = func(_ *cobra.Command, args []string) error {
 		port, err := parseIntArg(args[0], "port")
@@ -1069,8 +1082,15 @@ func newPVIDCmd(cc *cmdContext) *cobra.Command {
 			return cc.usageError("%s", err)
 		}
 		description := fmt.Sprintf("set PVID port %d -> VLAN %d", port, vlan)
-		return cc.runPortVlanWrite(wf, description, func(ctx context.Context, sw *netgearswitch.Switch) error {
-			return sw.SetPVID(ctx, port, vlan, netgearswitch.Write{Force: wf.force})
+		warn := func(sw *netgearswitch.Switch) string { return pvidWarning(sw, wf.force) }
+		return cc.runWarnedWrite(wf, description, warn, func(ctx context.Context, sw *netgearswitch.Switch) error {
+			if err := sw.SetPVID(ctx, port, vlan, netgearswitch.Write{Force: wf.force}); err != nil {
+				return err
+			}
+			if safety.WebPVIDUnchecked(sw, nil) {
+				_, _ = fmt.Fprintf(cc.app.Stderr, "NOTE: %s\n", safety.TrunkNotChecked(port, vlan, nil))
+			}
+			return nil
 		})
 	}
 	return cmd

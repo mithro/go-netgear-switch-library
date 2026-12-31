@@ -257,8 +257,8 @@ func (r *recorder) RoundTrip(req *http.Request) (*http.Response, error) {
 	return http.DefaultTransport.RoundTrip(req)
 }
 
-// Every form for a GS110EMX has %20 for a space, which any switch must understand; a "+"
-// need not be one.
+// Every form for a GS110EMX has %20 for a space, which a switch should understand; it is
+// untried, see PORT-3 in docs/hardware-findings.md.
 func TestGS110EMXSendsASpaceAsPercent20(t *testing.T) {
 	_, addr := startFace(t, "gs110emx", virtual.BuildState("gs110emx"))
 	r := &recorder{}
