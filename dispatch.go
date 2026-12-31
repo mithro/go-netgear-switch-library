@@ -189,9 +189,12 @@ func (s *Switch) readerFor(backend model.Backend) (BackendReader, error) {
 // (readerFor's "has no %s backend implementation yet" above, etc.), so these
 // two new messages follow suit rather than chasing Python's uppercase
 // Backend.name byte-for-byte.
+//
+// The console is no model's own backend, but every command line has one, so it can be
+// requested. It is never a default.
 func resolveBackend(m *model.SwitchModel, requested *model.Backend, preference []model.Backend) (model.Backend, error) {
 	if requested != nil {
-		if !m.HasBackend(*requested) {
+		if !m.HasBackend(*requested) && (*requested != model.BackendConsole || !m.HasCommandLine()) {
 			have := make([]string, 0, len(m.Backends))
 			for _, b := range m.Backends {
 				have = append(have, string(b))

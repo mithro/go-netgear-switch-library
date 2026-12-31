@@ -198,6 +198,9 @@ type Switch struct {
 	// cross-language suite.
 	sshPort    *int
 	telnetPort *int
+	// console is where the serial console is, from WithConsole; nil if that is not known.
+	console        *consolePort
+	useOpenConsole bool
 	// httpsPort is where GetHTTPSCertificate connects; nil means the model's own.
 	httpsPort *int
 
@@ -417,10 +420,38 @@ func WithTelnetPort(port int) SwitchOption {
 	return func(sw *Switch) { p := port; sw.telnetPort = &p }
 }
 
+type consolePort struct {
+	device string
+	baud   int
+}
+
+// WithConsole says where the switch's serial console is, for [BackendConsole]. device is
+// the path of a serial port, such as "/dev/ttyUSB0", or "tcp://HOST:PORT" for a raw TCP
+// port of a console server, to which the password goes unencrypted. baud 0 means 115200;
+// for a console server it must be 0. See [fastpath.SerialConfig].
+//
+// The console is used only if it is asked for, with [WithBackend] for instance. Nothing
+// checks that it is that of the switch at the host of this Switch. The user name and
+// password are those of SSH and telnet.
+//
+// The port stays taken and logged in until [Switch.Close], which logs out. An error
+// wrapping [ErrConsoleInUse] says that another program has it or somebody is logged in.
+//
+// [New] returns an error wrapping [ErrConfig] if device or baud cannot be used, or if the
+// model has no command line.
+func WithConsole(device string, baud int) SwitchOption {
+	return func(sw *Switch) { sw.console = &consolePort{device, baud} }
+}
+
+// WithOpenConsoleSession allows the use of a session that somebody left logged in on the
+// console, except in a configuration mode. [Switch.Close] then logs it out.
+func WithOpenConsoleSession() SwitchOption {
+	return func(sw *Switch) { sw.useOpenConsole = true }
+}
+
 // WithCLIClient makes every use of the command line go through session,
-// whichever of [BackendSSH] and [BackendTelnet] is asked for. Use it to work
-// over a serial console. The caller keeps ownership: [Switch.Close] does not
-// close it.
+// whichever of [BackendSSH], [BackendTelnet] and [BackendConsole] is asked for. The
+// caller keeps ownership: [Switch.Close] does not close it.
 //
 // A session that this library opened is replaced after an error wrapping
 // [ErrCliWrongAnswer] or [ErrCliTransport]. This one cannot be, so the caller has to
@@ -499,6 +530,14 @@ func New(m *model.SwitchModel, host string, opts ...SwitchOption) (*Switch, erro
 	if err := sw.readPins(); err != nil {
 		return nil, err
 	}
+	if sw.console != nil {
+		if !m.HasCommandLine() {
+			return nil, fmt.Errorf("a console is given, but model %q has no command line: %w", m.Key, model.ErrConfig)
+		}
+		if err := fastpath.CheckConsole(sw.console.device, sw.console.baud); err != nil {
+			return nil, err
+		}
+	}
 	return sw, nil
 }
 
@@ -513,6 +552,7 @@ func New(m *model.SwitchModel, host string, opts ...SwitchOption) (*Switch, erro
 //   - protected ports: [WithProtectedPorts]
 //   - pinned SSH host keys: [WithSSHHostKey]
 //   - pinned HTTPS certificates: [WithHTTPSCertificate]
+//   - console: [WithConsole]
 //
 // opts are applied afterwards and can replace any of these. SSH and telnet use
 // the web UI password too, unless opts has [WithCLIPassword]. The errors are
@@ -547,6 +587,9 @@ func FromConfig(cfg SwitchConfig, opts ...SwitchOption) (*Switch, error) {
 	if cfg.HTTPSCertificateSHA256 != nil {
 		configOpts = append(configOpts, WithHTTPSCertificate(cfg.HTTPSCertificateSHA256...))
 	}
+	if cfg.ConsoleDevice != "" {
+		configOpts = append(configOpts, WithConsole(cfg.ConsoleDevice, cfg.ConsoleBaud))
+	}
 	configOpts = append(configOpts, opts...)
 
 	return New(cfg.Model, cfg.Host, configOpts...)
@@ -569,7 +612,8 @@ var errRetiredSession = errors.New("the switch was closed during this call")
 // Logging out works on the Plus models. No logout page is known for the
 // GS728TPP and the managed models, so their web sessions stay open until the
 // switch drops them. An error means that a web session may still be open on the
-// switch, which allows only a few at a time.
+// switch, which allows only a few at a time, or that the console may still be logged in.
+// Logging out there takes up to 10 seconds.
 func (s *Switch) Close() error {
 	// Taken in the order the backend builders take them. The cached readers and
 	// writers hold the sessions about to be closed, so they go too.
@@ -599,9 +643,12 @@ func (s *Switch) Close() error {
 	// this (a real socket leak, transport dossier §0/§4.3); the Go port
 	// deliberately does NOT reproduce that bug. An INJECTED cliClient
 	// (WithCLIClient) is never closed here -- this Switch does not own it.
-	for _, c := range cliCaches {
+	for kind, c := range cliCaches {
 		if built := c.retire(); built != nil {
-			_ = built.Close()
+			// Over SSH and telnet the session is gone in any case.
+			if closed := built.Close(); kind == cliTransportConsole {
+				err = errors.Join(err, closed)
+			}
 		}
 	}
 	return err

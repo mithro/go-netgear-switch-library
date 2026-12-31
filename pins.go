@@ -3,6 +3,7 @@ package netgearswitch
 import (
 	"crypto/x509"
 	"fmt"
+	"strings"
 
 	"github.com/mithro/go-netgear-switch-library/internal/pin"
 	"github.com/mithro/go-netgear-switch-library/internal/presented"
@@ -88,6 +89,8 @@ func (s *Switch) PinWarning(backend model.Backend) string {
 	switch {
 	case backend == model.BackendTelnet:
 		over = "telnet, which is not encrypted and checks nothing"
+	case backend == model.BackendConsole && s.remoteConsole():
+		over = "TCP to a console server, which is not encrypted and checks nothing"
 	case backend == model.BackendSSH && s.sshHostKeyList == nil:
 		over = "SSH, where no host key is pinned"
 	case backend == model.BackendHTTP && s.httpsCertificateList == nil:
@@ -99,6 +102,10 @@ func (s *Switch) PinWarning(backend model.Backend) string {
 		return ""
 	}
 	return fmt.Sprintf("%s is pinned for this switch, but the PASSWORD goes over %s; anything that answers at its address gets it", pinned, over)
+}
+
+func (s *Switch) remoteConsole() bool {
+	return s.console != nil && strings.HasPrefix(s.console.device, "tcp://")
 }
 
 // LoginWarning says what a login over backend itself does to this switch, in words for

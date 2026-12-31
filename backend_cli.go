@@ -8,8 +8,8 @@
 // read-only from here). Any discrepancy is a bug in this file. See the
 // transport+fake dossier §4 for the facade semantics this implements.
 //
-// CLI is served over TWO transport backends -- model.BackendSSH and
-// model.BackendTelnet -- so both are registered here, each pointing at a
+// CLI is served over three transport backends -- model.BackendSSH, model.BackendTelnet
+// and model.BackendConsole -- so all are registered here, each pointing at a
 // builder that knows its own cliTransportKind. Session construction (the
 // actual SSH/telnet dial + login + enable/disable-paging Setup, all blocking
 // I/O) is DEFERRED past the BackendBuilder via lazyCLISession (mirroring
@@ -49,8 +49,10 @@ import (
 func init() {
 	RegisterBackend(model.BackendSSH, buildCLIReaderSSH)
 	RegisterBackend(model.BackendTelnet, buildCLIReaderTelnet)
+	RegisterBackend(model.BackendConsole, func(sw *Switch) (BackendReader, error) { return buildCLIReader(sw, cliTransportConsole) })
 	RegisterWriteBackend(model.BackendSSH, buildCLIWriterSSH)
 	RegisterWriteBackend(model.BackendTelnet, buildCLIWriterTelnet)
+	RegisterWriteBackend(model.BackendConsole, func(sw *Switch) (BackendWriter, error) { return buildCLIWriter(sw, cliTransportConsole) })
 }
 
 // cliTransportKind selects which byte transport a CLI session dials. A Switch
@@ -62,19 +64,22 @@ type cliTransportKind int
 const (
 	cliTransportSSH cliTransportKind = iota
 	cliTransportTelnet
+	cliTransportConsole
 )
 
-func (k cliTransportKind) String() string {
-	if k == cliTransportTelnet {
-		return "telnet"
-	}
-	return "ssh"
+var cliTransports = map[model.Backend]cliTransportKind{
+	model.BackendSSH: cliTransportSSH, model.BackendTelnet: cliTransportTelnet, model.BackendConsole: cliTransportConsole,
 }
+
+func (k cliTransportKind) String() string { return string(k.backend()) }
 
 // backend is the model.Backend that names this transport.
 func (k cliTransportKind) backend() model.Backend {
-	if k == cliTransportTelnet {
+	switch k {
+	case cliTransportTelnet:
 		return model.BackendTelnet
+	case cliTransportConsole:
+		return model.BackendConsole
 	}
 	return model.BackendSSH
 }
@@ -205,6 +210,9 @@ func (s *Switch) cliSession(kind cliTransportKind) (fastpath.Session, error) {
 	if s.cliClient != nil {
 		return s.cliClient, nil
 	}
+	if kind == cliTransportConsole && (s.console == nil || s.console.device == "") {
+		return nil, fmt.Errorf("no serial console is given for %q, so none was used: %w", s.host, model.ErrConfig)
+	}
 	s.cliSessionMu.Lock()
 	defer s.cliSessionMu.Unlock()
 	if s.cliSessionCache == nil {
@@ -242,7 +250,7 @@ func (s *Switch) cliSession(kind cliTransportKind) (fastpath.Session, error) {
 // that Close cut short. That one never gets another session: nothing could
 // close it.
 func (s *Switch) runCLI(ctx context.Context, backend model.Backend, write bool, op func() error) error {
-	if backend != model.BackendSSH && backend != model.BackendTelnet {
+	if _, ok := cliTransports[backend]; !ok {
 		return op()
 	}
 	select {
@@ -325,10 +333,7 @@ func cancelledWrite(err error) error {
 func (s *Switch) ownCLISession(backend model.Backend) *lazyCLISession {
 	s.cliSessionMu.Lock()
 	defer s.cliSessionMu.Unlock()
-	if backend == model.BackendTelnet {
-		return s.cliSessionCache[cliTransportTelnet]
-	}
-	return s.cliSessionCache[cliTransportSSH]
+	return s.cliSessionCache[cliTransports[backend]]
 }
 
 // buildDefaultCLISession resolves sw's OWN cliPassword cell, dials the
@@ -385,6 +390,8 @@ func buildDefaultCLISession(ctx context.Context, sw *Switch, kind cliTransportKi
 			Username: sw.cliUsername,
 			Password: required,
 		})
+	case cliTransportConsole:
+		transport, err = dialTransport(ctx, sw.consoleConfig(required))
 	default:
 		return nil, fmt.Errorf("unknown CLI transport kind %d", int(kind))
 	}
@@ -398,13 +405,24 @@ func buildDefaultCLISession(ctx context.Context, sw *Switch, kind cliTransportKi
 		EnablePassword: required,
 	})
 	if err := driver.Setup(ctx); err != nil {
-		_ = transport.Close()
+		closed := transport.Close()
+		if kind == cliTransportConsole { // it may still be logged in
+			err = errors.Join(err, closed)
+		}
 		return nil, err
 	}
 	return driver, nil
 }
 
-// dialTransport connects with config, a [fastpath.SSHConfig] or [fastpath.TelnetConfig].
+func (s *Switch) consoleConfig(password string) fastpath.SerialConfig {
+	return fastpath.SerialConfig{
+		Device: s.console.device, Baud: s.console.baud, UseOpenSession: s.useOpenConsole,
+		Username: s.cliUsername, Password: password,
+	}
+}
+
+// dialTransport connects with config, a [fastpath.SSHConfig], [fastpath.TelnetConfig] or
+// [fastpath.SerialConfig].
 // It ends with ctx, unlike the constructors for users.
 func dialTransport(ctx context.Context, config any) (fastpath.Transport, error) {
 	transport, err := cli.Dial(ctx, config)
@@ -682,6 +700,8 @@ func defaultCLITransportKind(m *model.SwitchModel) cliTransportKind {
 // [ErrUnsupportedCapability]; for the S3300 and GS728TPP see
 // [Switch.UploadCertificate].
 //
+// It goes over SSH, or over the console with [WithBackend] and [BackendConsole].
+//
 // The files must already be on the server, in from.RemoteDir: BASE-server.pem, and
 // BASE-root.pem as well with from.Chain. BASE is the host this Switch was created
 // with, with every "." replaced by "-".
@@ -734,6 +754,12 @@ func (s *Switch) UploadCertificateSCP(ctx context.Context, from SCPCertificate, 
 		return errNeedsForce("this one also turns HTTPS off for the copy and saves the whole running configuration")
 	}
 	kind := defaultCLITransportKind(s.model)
+	if s.backend != nil && *s.backend == model.BackendConsole {
+		if strings.ContainsAny(s.host, "/\\") {
+			return fmt.Errorf("the names of the files start with the host of the switch, so give that and not only its console: %w", model.ErrConfig)
+		}
+		kind = cliTransportConsole
+	}
 	session, err := s.cliSession(kind)
 	if err != nil {
 		return err

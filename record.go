@@ -87,17 +87,17 @@ func (s *Switch) PlanRecording(options RecordOptions) (RecordingPlan, error) {
 	for _, backend := range []model.Backend{model.BackendNSDP, model.BackendSNMP, model.BackendHTTP, model.BackendSSH, model.BackendTelnet, model.BackendConsole} {
 		switch {
 		case s.backend != nil && *s.backend != backend:
-			if s.model.HasBackend(backend) {
+			if s.model.HasBackend(backend) || backend == model.BackendConsole && s.console != nil {
 				plan.LeftOut = append(plan.LeftOut, fmt.Sprintf("%s: only %s was asked for", backend, *s.backend))
 			}
+			continue
+		case s.backend == nil && backend == model.BackendConsole && s.console != nil:
+			plan.LeftOut = append(plan.LeftOut, "console: somebody may be using it, so it has to be asked for by name")
 			continue
 		case s.backend == nil && !s.model.HasBackend(backend):
 			continue
 		case s.backend == nil && backend == model.BackendTelnet:
 			plan.LeftOut = append(plan.LeftOut, "telnet: it sends the password unencrypted, so it has to be asked for by name")
-			continue
-		case s.backend == nil && backend == model.BackendConsole:
-			plan.LeftOut = append(plan.LeftOut, "console: not recorded")
 			continue
 		case s.backend == nil && backend == model.BackendHTTP:
 			why := "a web login " + s.webLoginMay() + " save its running configuration"
@@ -106,6 +106,9 @@ func (s *Switch) PlanRecording(options RecordOptions) (RecordingPlan, error) {
 			}
 			plan.LeftOut = append(plan.LeftOut, "http: "+why+", so it has to be asked for by name")
 			continue
+		}
+		if backend == model.BackendConsole && s.console == nil {
+			return RecordingPlan{}, fmt.Errorf("no serial console is given for %q: %w", s.host, model.ErrConfig)
 		}
 		list, err := recording.For(s.model, backend, options.Ports)
 		if err != nil {
@@ -122,7 +125,7 @@ func (s *Switch) PlanRecording(options RecordOptions) (RecordingPlan, error) {
 		plan.Warnings = append(plan.Warnings, s.recordingWarnings(backend)...)
 		plan.Requests += list.Requests()
 		pause := options.timing().Pause
-		if backend == model.BackendSSH || backend == model.BackendTelnet {
+		if _, ok := cliTransports[backend]; ok {
 			pause += recordQuiet
 		}
 		plan.Pauses += time.Duration(list.Requests()) * pause
@@ -171,6 +174,11 @@ func (s *Switch) recordingWarnings(backend model.Backend) []string {
 		warnings = append(warnings, "SNMP v2c sends the community unencrypted, as with every other command")
 	case model.BackendTelnet:
 		warnings = append(warnings, "telnet sends the password unencrypted")
+	case model.BackendConsole:
+		warnings = append(warnings, "nothing checks that this console is that of the switch at "+s.host)
+		if s.remoteConsole() {
+			warnings = append(warnings, "the password goes to the console server unencrypted")
+		}
 	case model.BackendHTTP:
 		warnings = append(warnings, s.webLoginSaves())
 		if !s.webIsEncrypted() {
@@ -202,6 +210,9 @@ func (i identity) line() string {
 // identities are those to read: on every interface that could be used, or only on the one
 // asked for, and wherever one is pinned.
 func (s *Switch) identities(plan RecordingPlan) []identity {
+	if s.backend != nil && *s.backend == model.BackendConsole {
+		return nil // nothing goes over the network, and what is there says nothing about the console
+	}
 	used := func(backend model.Backend) bool {
 		return slices.ContainsFunc(plan.Interfaces, func(use RecordingInterface) bool { return use.Backend == backend })
 	}
@@ -248,6 +259,11 @@ func (s *Switch) recordingLines(backend model.Backend, plan recording.Plan) ([]s
 		return append([]string{"log in, once"}, append(lines, hangUp)...), nil
 	case model.BackendTelnet:
 		return append([]string{"log in, once, with the password unencrypted"}, append(lines, hangUp)...), nil
+	case model.BackendConsole:
+		return append([]string{
+			"open " + s.console.device + " for this program alone, listen for a second, and type nothing while something is printed",
+			"press Ctrl-U, which deletes a line that is half typed, and Enter; log in, once",
+		}, append(lines, `log out with "logout", unless that has happened already, and answer "n" if the switch asks to save`)...), nil
 	default:
 		return lines, nil
 	}
@@ -275,6 +291,9 @@ func (s *Switch) recordingLines(backend model.Backend, plan recording.Plan) ([]s
 // written. A secret that the program does not know may stay, so a person must read the
 // files before they are published. The text returned is the summary, which is also in
 // the directory. Every password that is needed is looked up before anything is sent.
+//
+// A console is only used with [WithBackend] too, and the recording then has its login and
+// logout as well.
 //
 // Close any other use of the switch first. Injected clients such as [WithSNMPClient]
 // are refused, since nothing would guard them.
@@ -365,7 +384,7 @@ func (r *recordRun) credentials(plan RecordingPlan) error {
 			r.web, err = requireHTTPPassword(r.sw.host, value)
 			return err
 		}},
-		{"admin password", r.sw.cliPassword, need[model.BackendSSH] || need[model.BackendTelnet], func(value *string) (err error) {
+		{"admin password", r.sw.cliPassword, need[model.BackendSSH] || need[model.BackendTelnet] || need[model.BackendConsole], func(value *string) (err error) {
 			r.cli, err = requireCLIPassword(r.sw.host, value)
 			return err
 		}},
@@ -508,10 +527,10 @@ func (r *recordRun) shell(ctx context.Context, use RecordingInterface) error {
 	stream := &recording.Stream{}
 	r.out.Sessions = append(r.out.Sessions, recording.Session{Over: use.Backend, Stream: stream})
 	var trace func(bool, []byte)
-	if use.Backend == model.BackendTelnet {
+	if use.Backend != model.BackendSSH {
 		trace = stream.Add // with the login
 	}
-	transport, err := r.sw.dialCLI(ctx, use.Backend == model.BackendTelnet, r.cli, trace)
+	transport, err := r.sw.dialCLI(ctx, use.Backend, r.cli, trace)
 	if err != nil {
 		return fmt.Errorf("%w: %w", recording.ErrTrouble, err)
 	}
@@ -521,11 +540,15 @@ func (r *recordRun) shell(ctx context.Context, use RecordingInterface) error {
 	return recording.Shell(ctx, transport, use.plan.Commands, r.cli, stream, r.options.timing(), r.secrets)
 }
 
-// dialCLI connects and logs in over telnet or SSH, unless ctx ends first. trace is for
-// telnet only.
-func (s *Switch) dialCLI(ctx context.Context, telnet bool, password string, trace func(sent bool, data []byte)) (fastpath.Transport, error) {
+// dialCLI connects and logs in over backend, unless ctx ends first. trace is not for SSH.
+func (s *Switch) dialCLI(ctx context.Context, backend model.Backend, password string, trace func(sent bool, data []byte)) (fastpath.Transport, error) {
 	host, _ := splitHost(s.host) // a port there is for SNMP and the web UI
-	if telnet {
+	if backend == model.BackendConsole {
+		config := s.consoleConfig(password)
+		config.Trace = trace
+		return dialTransport(ctx, config)
+	}
+	if backend == model.BackendTelnet {
 		spec, err := fastpath.CLISpec(s.model)
 		if err != nil {
 			return nil, err

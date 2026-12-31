@@ -77,17 +77,6 @@ func sortedBackendNames(backends []model.Backend) string {
 	return strings.Join(names, ", ")
 }
 
-// cliBackendsOf returns the names of the backends of m that are its command line.
-func cliBackendsOf(m *model.SwitchModel) []string {
-	var names []string
-	for _, b := range []model.Backend{model.BackendSSH, model.BackendTelnet} {
-		if m.HasBackend(b) {
-			names = append(names, string(b))
-		}
-	}
-	return names
-}
-
 // why returns the reason in err without the "unsupported capability" that it wraps:
 // the verdict says that already.
 func why(err error) string {
@@ -97,17 +86,12 @@ func why(err error) string {
 // For returns the verdict on one operation of m over backend. It cannot fail; a
 // backend that m does not have gives [SupportNoBackend].
 func For(m *model.SwitchModel, backend model.Backend, op Operation) Capability {
-	if !m.HasBackend(backend) {
+	// The console is no model's own backend: it is another way to the command line.
+	onConsole := backend == model.BackendConsole
+	if !m.HasBackend(backend) && (!onConsole || !m.HasCommandLine()) {
 		reason := fmt.Sprintf("model %q has no %s backend (it has: %s)", m.Key, backend, sortedBackendNames(m.Backends))
-		if backend == model.BackendConsole {
-			// CONSOLE is never a member of any model's Backends (it is a
-			// transport for the CLI backend, not a network backend) -- say
-			// so explicitly, rather than implying the CLI is absent on a
-			// model whose SSH/Telnet works fine.
+		if onConsole {
 			reason = fmt.Sprintf("the console is a serial transport of the command line, which model %q does not have", m.Key)
-			if cli := cliBackendsOf(m); len(cli) > 0 {
-				reason = "the console is a serial transport of the command line, with the same operations as " + strings.Join(cli, " and ")
-			}
 		}
 		return Capability{ModelKey: m.Key, Backend: backend, Operation: op, Support: SupportNoBackend, Reason: reason}
 	}
@@ -118,7 +102,11 @@ func For(m *model.SwitchModel, backend model.Backend, op Operation) Capability {
 	}
 
 	if op.Name == "get_poe_budget" {
-		return poeBudget(m, backend, op)
+		out := poeBudget(m, backend, op)
+		if out.Supported() && onConsole {
+			out.Caveat = strings.TrimSuffix(consoleCaveat+"; "+out.Caveat, "; ")
+		}
+		return out
 	}
 	if poeOps[op.Name] && m.PoEPortCount == 0 {
 		support, reason := noPSE(m)
@@ -144,7 +132,7 @@ func For(m *model.SwitchModel, backend model.Backend, op Operation) Capability {
 		} else {
 			support, reason = httpSupport(m, spec, op)
 		}
-	default: // SSH, Telnet -- Console is always caught by the NO_BACKEND check above
+	default: // SSH, telnet, console
 		support, reason = cliSupport(m, op)
 	}
 	out := Capability{ModelKey: m.Key, Backend: backend, Operation: op, Support: support, Reason: reason}
@@ -174,11 +162,16 @@ func For(m *model.SwitchModel, backend model.Backend, op Operation) Capability {
 			out.Caveat = saveByCLICaveat(m)
 		}
 	}
+	if out.Supported() && onConsole {
+		out.Caveat = strings.TrimSuffix(consoleCaveat+"; "+out.Caveat, "; ")
+	}
 	if out.Supported() && !m.Verified {
 		out.Caveat = dataSheetCaveat
 	}
 	return out
 }
+
+const consoleCaveat = "no console of a switch was ever captured: that it logs in and answers as over telnet is assumed"
 
 // ForKey is [For] with the model and operation given by name. An unknown model
 // returns an error wrapping model.ErrUnknownModel, and an unknown operation one
@@ -197,7 +190,8 @@ func ForKey(modelKey string, backend model.Backend, opName string) (Capability, 
 
 // Matrix returns the verdict for each combination of model, backend and
 // operation. Nil modelKeys means every model and nil operations every
-// operation. Only backends that a model has are included. An unknown model
+// operation. Only backends that a model has are included, so not the console, which has
+// the operations of the command line. An unknown model
 // returns an error wrapping model.ErrUnknownModel.
 func Matrix(modelKeys []string, operations []Operation) ([]Capability, error) {
 	keys := modelKeys
