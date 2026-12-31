@@ -443,9 +443,10 @@ func (l *lazyHTTPSession) PostXML(ctx context.Context, path, body string) (strin
 // over plain HTTP, so the private key crosses the network unencrypted.
 //
 // NETGEAR's manuals for both models say that a certificate can be loaded only while
-// HTTPS is off. This does not look whether it is, nor turn it off or on. So the usual
-// way is to turn HTTPS off, upload, take the error below that wraps [ErrCouldNotRead],
-// turn HTTPS on and compare [Switch.GetHTTPSCertificate].
+// HTTPS is off. An S3300-52X took one with HTTPS on all the same (July 2026). This does
+// not look whether it is on, nor turn it off or on. If the switch refuses, turn HTTPS
+// off, upload, take the error below that wraps [ErrCouldNotRead], turn HTTPS on and
+// compare [Switch.GetHTTPSCertificate].
 //
 // Success means that the switch presents the new certificate, as
 // [Switch.GetHTTPSCertificate] shows it. An error wrapping [ErrCertificateNotInUse]

@@ -343,6 +343,9 @@ new certificate takes to appear.
 
 - NETGEAR's manuals for the S3300 and GS728TPP say that a certificate can be loaded only
   while HTTPS is off. The library does not check that; the documentation says so.
+- The Python project's log says that an S3300-52X took a certificate from its library in
+  July 2026 with HTTPS on, and that the answer said "completed successfully". So the
+  fakes take one with HTTPS on too. For the GS728TPP there is only the manual.
 - NETGEAR's notes for the GS728TPPv2 firmware 6.0.10.23 say that it fixes failing
   certificate uploads. The switch that was looked at has 6.0.1.30.
 
