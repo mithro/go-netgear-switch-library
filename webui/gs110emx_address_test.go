@@ -38,6 +38,8 @@ func TestGS110EMXSetMgmtIP(t *testing.T) {
 		"the session is gone": {func(s *gs110emxSysinfoFakeSession) { s.postErr = fmt.Errorf("not applied: %w", model.ErrHTTPAuth) }, 1, model.ErrHTTPAuth,
 			"not applied", "may have moved"},
 		"refused": {func(s *gs110emxSysinfoFakeSession) { s.honourWrites, s.errMsg = false, "Bad address" }, 1, model.ErrHTTP, "it said: \"Bad address\"", ""},
+		"the login page": {func(s *gs110emxSysinfoFakeSession) { s.reply = readFixture(t, "gs110emx_login.html") }, 1, model.ErrHTTPAuth,
+			"it is not known whether the change was applied", ""},
 		"nothing happens": {func(s *gs110emxSysinfoFakeSession) { s.honourWrites = false }, 1, new(model.WriteVerificationError),
 			"did not read back", ""},
 		"the name changes too": {func(s *gs110emxSysinfoFakeSession) {

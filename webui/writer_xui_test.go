@@ -1130,6 +1130,7 @@ type gs110emxSysinfoFakeSession struct {
 	postErr, afterErr error  // the POST's error, though it is carried out, and that of each read after it
 	after             func(*gs110emxSysinfoFakeSession)
 	errMsg            string // the POST's reply has it
+	reply             string // if set, the whole reply
 }
 
 func newGS110EMXSysinfoFakeSession() *gs110emxSysinfoFakeSession {
@@ -1191,6 +1192,9 @@ func (s *gs110emxSysinfoFakeSession) PostForm(_ context.Context, path string, da
 	}
 	if s.postErr != nil {
 		return "", s.postErr
+	}
+	if s.reply != "" {
+		return s.reply, nil
 	}
 	if s.errMsg != "" {
 		return s.render() + `<input type="hidden" name="errMsg" id="errMsg" value="` + s.errMsg + `">`, nil
