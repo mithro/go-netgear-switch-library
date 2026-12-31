@@ -570,6 +570,7 @@ func TestSCPServerKeyIsAcceptedOnce(t *testing.T) {
 			"Are you sure you want to continue connecting (yes/no/[fingerprint])? ",
 			"Continue connecting? (yes/no) ",
 			"Continue connecting [yes/no]: ",
+			"Continue connecting? ",
 		} {
 			says := []string{ // after each of typed
 				command + intro + question,
@@ -594,6 +595,13 @@ func TestSCPServerKeyIsAcceptedOnce(t *testing.T) {
 		}
 		if writes := transport.writesSnapshot(); writes[len(writes)-1] != command+"\r\n" {
 			t.Errorf("%s, changed key: typed %q", dest, writes)
+		}
+		// Nothing is answered after a failure.
+		for _, question := range []string{"Continue connecting (yes/no)? ", "Remote Password:", "Try again? (y/n) "} {
+			fails := &splitTransport{says: []string{command + "\r\nTransfer failed\r\n" + question}}
+			if _, err := NewShellDriver(fails, ShellDriverConfig{}).RunSCPCopy(context.Background(), command, "p"); err == nil || !slices.Equal(fails.typed, typed[:1]) {
+				t.Errorf("%s, %q after a failure: typed %q, %v", dest, question, fails.typed, err)
+			}
 		}
 		// A second question is not answered, and the session takes no more commands.
 		again := &splitTransport{says: []string{command + "\r\nContinue connecting (yes/no)? ", "yes\r\nReally (yes/no)? "}}
