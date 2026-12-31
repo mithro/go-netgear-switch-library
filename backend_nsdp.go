@@ -54,7 +54,7 @@ func buildNSDPClient(sw *Switch) (nsdp.Client, error) {
 	if sw.nsdpInterface != nil {
 		opts = append(opts, nsdp.WithInterface(*sw.nsdpInterface))
 	}
-	return nsdp.NewUDPClient(sw.host, opts...)
+	return nsdp.NewUDPClient(sw.host, append(opts, sw.nsdpOptions...)...)
 }
 
 // buildNSDPReader is the BackendBuilder registered for model.BackendNSDP: it

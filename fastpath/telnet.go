@@ -101,6 +101,9 @@ type TelnetConfig struct {
 	// Timeout limits the TCP connection attempt, each read during login and
 	// each later read. Zero or negative means 20 seconds.
 	Timeout time.Duration
+	// Trace is called with every byte sent and received, the password and the telnet
+	// commands included. It must not keep data. Nil means that nobody listens.
+	Trace func(sent bool, data []byte)
 }
 
 // --- RFC 854 IAC command bytes -- the minimal set telnetConn needs to
@@ -320,6 +323,28 @@ func (t *telnetConn) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
+// tracedConn shows trace what goes over a connection.
+type tracedConn struct {
+	net.Conn
+	trace func(sent bool, data []byte)
+}
+
+func (c *tracedConn) Read(p []byte) (int, error) {
+	n, err := c.Conn.Read(p)
+	if n > 0 {
+		c.trace(false, p[:n])
+	}
+	return n, err
+}
+
+func (c *tracedConn) Write(p []byte) (int, error) {
+	n, err := c.Conn.Write(p)
+	if n > 0 {
+		c.trace(true, p[:n])
+	}
+	return n, err
+}
+
 // telnetTransport adapts telnetConn to the Transport interface, arming a
 // per-Read deadline on the underlying net.Conn before every call -- see the
 // file-level doc comment and ssh.go's sshTransport.Read for the rationale
@@ -444,6 +469,9 @@ func NewTelnetTransport(cfg TelnetConfig) (Transport, error) {
 		return nil, fmt.Errorf("%w: telnet connect/login failed: %w", ErrCliTransport, err)
 	}
 
+	if cfg.Trace != nil {
+		conn = &tracedConn{Conn: conn, trace: cfg.Trace}
+	}
 	t := &telnetTransport{tc: newTelnetConn(conn), conn: conn, readTimeout: timeout}
 	if err := telnetLogin(t, cfg.Username, cfg.Password); err != nil {
 		_ = conn.Close()
