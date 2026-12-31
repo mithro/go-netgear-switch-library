@@ -9,6 +9,8 @@ import (
 	"strings"
 
 	"github.com/google/jsonschema-go/jsonschema"
+	"github.com/mithro/go-netgear-switch-library/model"
+	"github.com/mithro/go-netgear-switch-library/webui"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -21,9 +23,25 @@ func addTool[In any](s *mcp.Server, tool *mcp.Tool, handler mcp.ToolHandlerFor[I
 	if err != nil {
 		panic(fmt.Sprintf("tool %s: %s", tool.Name, err)) // as mcp.AddTool does for a bad schema
 	}
+	if _, ok := reflect.TypeFor[In]().FieldByName("backendField"); ok {
+		schema.Properties["backend"].Description += ". " + webLoginNote
+	}
 	tool.InputSchema = schema
 	mcp.AddTool(s, tool, handler)
 }
+
+// webLoginNote tells a client before its call what a web login does to some models. A
+// result could tell it only afterwards.
+var webLoginNote = func() string {
+	var names []string
+	for _, m := range model.Models() {
+		if spec, err := webui.HTTPSpec(m); err == nil && spec.LoginSavesConfig {
+			names = append(names, m.DisplayName)
+		}
+	}
+	return "WARNING: every login to the web UI (http) of a " + strings.Join(names, " or ") + ", also one only to read, makes the switch save " +
+		"its running configuration, so changes that were not saved become permanent, whoever made them"
+}()
 
 // secretArguments are the arguments of any tool whose value must not be repeated. The
 // file for cert_pem can hold the key too, and scp_source a password, "user:password@host".

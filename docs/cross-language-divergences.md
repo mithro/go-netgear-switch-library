@@ -62,6 +62,9 @@ Not compared:
   or GS105PE to HTTP for PoE, which neither has, and that of a GS305EP or GS105PE to
   HTTP for turning a port on or off, which neither library can do there. Go names
   another backend only where that one works (`TestReasonsPointToWhatWorks`);
+- the warning that `gngsw` prints on standard error before it logs in to the web UI of an
+  S3300, which saves the configuration (WEB-2 in `docs/hardware-findings.md`). Python has
+  this in its documentation, and its CLI prints nothing;
 - what a client does about lost packets, slow answers, cancelling and dropped
   connections, which each library's own tests cover;
 - `cycle_poe` and `clear_poe_fault` through the CLIs and MCP servers on more than

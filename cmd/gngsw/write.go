@@ -730,7 +730,10 @@ off; this command does not look whether it is. Afterwards it compares the
 certificate that the switch presents, for up to 15 s, and fails if that is another
 one or could not be read. While HTTPS is off that failure is EXPECTED: if it says
 that the switch accepted the certificate, turn HTTPS on and compare what
-"gngsw https-certificate" shows. It always needs --force.`,
+"gngsw https-certificate" shows. It always needs --force.
+
+It logs in to the web UI whatever --backend says. On the S3300 that makes the switch
+save its running configuration, so unsaved changes become permanent.`,
 		Args: cobra.NoArgs,
 	}
 	var certPath, keyPath string
@@ -747,6 +750,7 @@ that the switch accepted the certificate, turn HTTPS on and compare what
 		// report as SUCH even when the cert/key paths are also wrong,
 		// not be masked by a file-not-found error that happened to run
 		// first only because of this file's own evaluation order.
+		cc.uses = netgearswitch.BackendHTTP
 		sw, err := cc.getSwitch()
 		if err != nil {
 			return cc.libraryError(err)
@@ -824,7 +828,7 @@ needs --force.`,
 		if err := cc.warnAboutCertificate(sw.CheckSCPCertificate(netgearswitch.SCPCertificate{CertPEM: certPEM})); err != nil {
 			return cc.libraryError(err)
 		}
-		cc.remarkOnPins(sw) // only now, since nothing is sent if the check fails
+		cc.remarkOnLogin(sw) // only now, since nothing is sent if the check fails
 		from := strings.TrimPrefix(fastpath.HideSCPPassword("scp://"+scpSource), "scp://") + remoteDir
 		description := "deploy SSL certificate over SCP from " + from
 		warning := "WARNING: this replaces the switch's running HTTPS certificate (disables + re-enables the secure web server); stage the PEM on the SCP source first."
