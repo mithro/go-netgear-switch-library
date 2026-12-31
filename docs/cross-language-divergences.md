@@ -547,11 +547,10 @@ Python main (`23af0e1`) still behaves the other way in each of these.
 
 Go is right and Python main (`23af0e1`) wrong in each of these.
 
-1. **PVID writes on the M4300s, GSM7252PS and GSM7228PS** are refused as
-   unsupported (`webui/writer.go` PVIDWriteRefusal). Python calls them supported,
-   but its writer needs a `hash` their page does not have, so it always fails.
-   The four rows are in `deliberateDifferences` in
-   `capabilities/matrix_parity_test.go`.
+1. **PVID writes on the M4300s, GSM7252PS and GSM7228PS:** Python calls them supported,
+   but its writer needs a `hash` their page does not have, so it always fails. Go writes
+   that of the GSM7252PS and refuses the others: see the next section. Those three rows are
+   in `deliberateDifferences` in `capabilities/matrix_parity_test.go`.
 2. **The M4300 service port `0/15/1`** is left out of the MAC table. Python
    reports it as port 1 (`parse_m4300_macs`).
 3. **Reboot on the GS110EMX** is refused as unsupported: the form of its restart
@@ -646,6 +645,22 @@ Known gaps, in both languages. Each needs a capture from a real switch:
   py-netgear-plus sends a script that opens `/login.cgi`. Both libraries take the
   same answer from a GS305EP or GS105PE for the login page.
 - A refusal from the GS110EMX's port and name pages, and its reply to a rename.
+
+## The PVID on the web page of the managed models (December 2026)
+
+Ported from Python #48 (917750d), which is not in its main branch. The request and the
+verdicts are the same: the GSM7252PS is supported, the S3300 and M4300-24X were never tried
+and are refused before the login, the M4300-16X's page is not known. See PVID-1 in
+`hardware-findings.md`. Go is stricter in these points:
+
+1. **A port in a LAG** is refused, also with force. Python sends the change; nobody knows
+   what the switch does with it.
+2. **The Current PVID** of the GSM7252PS must follow. Python also accepts 0 there, which was
+   seen only on ports in a LAG.
+3. **Afterwards the whole page is compared,** also the other ports, but for the columns that
+   show what is in effect. Python looks at the row of the port.
+4. **S3300 and M4300-24X,** when written with the writer itself: a port with tagged VLANs needs
+   force, and a VLAN that the port is not in is refused. Python sends both.
 
 ## Command-line backend and gngsw (December 2026)
 

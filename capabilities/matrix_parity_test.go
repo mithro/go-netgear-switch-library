@@ -55,11 +55,10 @@ var deliberateDifferences = map[matrixKey]Support{
 
 	// Python's writer (http_write.py:972) scrapes a CSRF hash that
 	// *_portPvidConfiguration.html in webui/testdata/http does not carry, so it
-	// always fails: "HTTP writes" there, and webui.PVIDWriteRefusal.
-	{"gsm7228ps", "http", "set_pvid"}: SupportUnsupported,
-	{"gsm7252ps", "http", "set_pvid"}: SupportUnsupported,
+	// always fails: "HTTP writes" there. Its #48, not merged, has the verdicts of Go.
+	{"gsm7228ps", "http", "set_pvid"}: SupportUnverified,
 	{"m4300-16x", "http", "set_pvid"}: SupportUnsupported,
-	{"m4300-24x", "http", "set_pvid"}: SupportUnsupported,
+	{"m4300-24x", "http", "set_pvid"}: SupportUnverified,
 }
 
 // onlyGoReads are the reads that Go has and Python does not, from pages that Python has

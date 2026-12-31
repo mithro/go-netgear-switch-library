@@ -47,7 +47,7 @@
 //	set_port_description    S-CT       S-CT       S-CT       S-T
 //	set_port_speed          -H*CT      -H*CT      -H*CT      -H*T
 //	set_flow_control        -H*CT      -H*CT      --CT       -H*T
-//	set_pvid                S-CT       S-CT       S-CT       S-T
+//	set_pvid                S?CT       S-CT       SHCT       S?T
 //	set_vlan_membership     SHCT       SHCT       SHCT       SHT
 //	create_vlan             S-CT       S-CT       SHCT       S-T
 //	delete_vlan             S-CT       S-CT       SHCT       S-T
@@ -124,7 +124,7 @@
 // work or cannot be checked:
 //
 //   - set_mgmt_ip over snmp: gsm7228ps, gsm7252ps, m4300-16x, m7300, xs748t
-//   - set_pvid over http: gsm7228ps, gsm7252ps, m4300-16x, m4300-24x
+//   - set_pvid over http: gsm7228ps, m4300-16x, m4300-24x
 //
 // It does not have these:
 //

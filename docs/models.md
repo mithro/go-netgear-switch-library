@@ -120,6 +120,7 @@ the MCP tools.
 | telnet\* | `generate_ssh_host_key`, `delete_ssh_host_key` |
 | SSH, telnet | `add_syslog_collector`, `upload_certificate_scp` |
 | refused, not checked: SNMP | `get_event_log` |
+| refused, not checked: web UI | `set_pvid` |
 | not available | `get_poe`, `get_poe_budget`, `nsdp_device`, `set_poe`, `set_poe_config`, `cycle_poe`, `clear_poe_fault`, `save_config`, `upload_certificate` |
 
 <!-- end m4300-24x -->
@@ -131,6 +132,9 @@ the MCP tools.
   lists can be written only while no port of the whole switch is in access mode, and 21 of
   the 24 were. The standard list of untagged ports accepts a write and drops it.
 - **The web UI** answers 403 without a `Referer` header; the library sends one.
+- **The PVID over the web UI:** the library can write the page, but nobody has tried it on a real
+  switch, so it is refused. Use SNMP, SSH or telnet, see
+  [PVID-1](hardware-findings.md#pvid-1-2026-12-30-setting-a-pvid-on-the-web-page-of-the-managed-models).
 - **HTTPS certificate:** over SCP, not over the web UI.
 - **Not known:** whether a web login saves the configuration; its event
   log, which was never captured.
@@ -191,7 +195,7 @@ the MCP tools.
   login saves the configuration.
 - **Recording still missing:** a command line session with `show poe` (`gngsw record DIR`); with
   `--backend http`, the pages with the PoE budget and for creating VLANs, whose addresses are
-  guesses.
+  guesses. Not recorded by it yet: the pages with the PVIDs and the system information.
 
 ## gsm7252ps
 
@@ -211,13 +215,13 @@ the MCP tools.
 
 | Works over | Operations |
 |---|---|
-| SNMP, web UI, SSH, telnet | `get_ports`, `get_stats`, `get_vlans`, `get_pvids`, `get_lldp`, `get_macs`, `get_poe`, `get_poe_budget`, `get_sensors`, `get_mgmt_ip`, `get_hostname`, `get_syslog`, `set_port_enabled`, `set_poe`, `cycle_poe`, `clear_poe_fault`, `set_vlan_membership`, `create_vlan`, `delete_vlan` |
+| SNMP, web UI, SSH, telnet | `get_ports`, `get_stats`, `get_vlans`, `get_pvids`, `get_lldp`, `get_macs`, `get_poe`, `get_poe_budget`, `get_sensors`, `get_mgmt_ip`, `get_hostname`, `get_syslog`, `set_port_enabled`, `set_poe`, `cycle_poe`, `clear_poe_fault`, `set_pvid`, `set_vlan_membership`, `create_vlan`, `delete_vlan` |
 | web UI, SSH, telnet | `get_users`, `get_services`, `set_mgmt_ip` |
 | web UI, SSH\*, telnet\* | `get_ssh_host_key_status` |
 | SNMP | `get_event_log` |
 | SNMP\* | `get_snmp_access`, `save_config`, `add_snmp_community`, `change_snmp_community`, `remove_snmp_community` |
 | SNMP\*, web UI\* | `set_poe_config` |
-| SNMP, SSH, telnet | `set_port_description`, `set_pvid`, `set_hostname`, `set_syslog_enabled`, `remove_syslog_collector` |
+| SNMP, SSH, telnet | `set_port_description`, `set_hostname`, `set_syslog_enabled`, `remove_syslog_collector` |
 | web UI\*, SSH, telnet | `set_port_speed` |
 | SSH, telnet | `set_flow_control`, `add_syslog_collector`, `upload_certificate_scp` |
 | SSH\*, telnet\* | `set_service` |
@@ -230,6 +234,9 @@ the MCP tools.
 - **Firmware seen:** 10.0.0.53, on two switches.
 - **VLAN membership over SNMP** is written to the standard port lists, both in one request.
   Measured. It has no rows in NETGEAR's own table.
+- **The PVID over the web UI** was changed on a real switch, in 9 to 12 s. A port in a LAG is
+  refused there, see
+  [PVID-1](hardware-findings.md#pvid-1-2026-12-30-setting-a-pvid-on-the-web-page-of-the-managed-models).
 - **VLANs over the web UI** were created and deleted on a real switch. One change took 8 to
   18 s with 102 VLANs, see
   [VLAN-1](hardware-findings.md#vlan-1-2026-12-30-creating-and-deleting-vlans-on-the-gsm7252pss-web-page).
@@ -283,6 +290,7 @@ This is the S3300-52X-PoE+. `s3300` is another name for the key.
 | web UI, telnet | `set_mgmt_ip` |
 | web UI | `upload_certificate` |
 | refused, not checked: telnet | `set_poe_config` |
+| refused, not checked: web UI | `set_pvid` |
 | not available | `get_ssh_host_key_status`, `nsdp_device`, `set_service`, `generate_ssh_host_key`, `delete_ssh_host_key`, `upload_certificate_scp` |
 
 <!-- end gsm7228ps -->
@@ -299,6 +307,7 @@ This is the S3300-52X-PoE+. `s3300` is another name for the key.
   command line and the web page say 390 W. The library then reports it as not known.
 - **Saving over SNMP** was accepted from another program, see
   [SAVE-1](hardware-findings.md#save-1-2026-12-12-saving-the-configuration-over-snmp).
+- **The PVID over the web UI** is refused, as on the M4300-24X. Use SNMP or telnet.
 - **Not known:** whether a write over SNMP or the web UI saves too; the commands that turn
   services on and off.
 - **Recording still missing:** a command line session with `show poe port configuration all`

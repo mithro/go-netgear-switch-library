@@ -909,7 +909,7 @@ func generalModeWarning(sw *netgearswitch.Switch, force bool) string {
 }
 
 func newPVIDCmd(cc *cmdContext) *cobra.Command {
-	cmd := &cobra.Command{Use: "pvid PORT VLAN", Short: "set a port's PVID", Long: "Set a port's PVID.\n\n" + trunkHelp, Args: cobra.ExactArgs(2)}
+	cmd := &cobra.Command{Use: "pvid PORT VLAN", Short: "set a port's PVID", Long: "Set a port's PVID.\n\n" + trunkHelp + "\n\nOver http on the GSM7252PS, a member of a LAG is refused, also with --force.", Args: cobra.ExactArgs(2)}
 	wf := addWriteFlags(cmd)
 	cmd.RunE = func(_ *cobra.Command, args []string) error {
 		port, err := parseIntArg(args[0], "port")

@@ -215,6 +215,10 @@ type HTTPModelSpec struct {
 	VlanMembershipPath string
 	// PvidPath is the PVID page.
 	PvidPath string
+	// PvidRowsVerified says that a PVID was set on a real switch through PvidPath, where
+	// that is a table with a checkbox for each port, as on the managed models. While it is
+	// false the root package refuses it. [Writer] does not check it.
+	PvidRowsVerified bool
 	// RebootPath is the page that reboots the switch.
 	RebootPath string
 	// LogoutPath is the page that ends the session. If empty,
@@ -689,6 +693,8 @@ var gsm7252psSpec = HTTPModelSpec{
 	VlanMembershipPath:     fastpathVlanMembership,
 	VlanMembershipPostPath: fastpathVlanMembershipRW,
 	PvidPath:               "/portPvidConfiguration.html",
+	// Written on 10.1.5.23 on 2026-12-30, see fastpath_pvid.go.
+	PvidRowsVerified: true,
 	// reboot_path / logout_path: never captured -- stay "".
 
 	// UsersPath/*ServicePath: LIVE-FETCHED 2026-08-03 on 10.1.5.22 -- see

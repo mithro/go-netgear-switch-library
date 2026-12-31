@@ -209,11 +209,14 @@
 // with a state this package does not know, one wrapping
 // [model.ErrHTTPUnexpectedPage]. Nothing is changed in these cases.
 //
-// [Writer.SetPVID] is not supported on the four managed models, because the
-// request their pages send has not been captured. For the same reason
-// [Writer.CreateVlan] and [Writer.DeleteVlan] are supported on only one of the
-// four, the gsm7252ps. On the gs110emx they were never run on a real switch, and
-// this package does not hold them back; see [VLANWriteUnverified].
+// [Writer.SetPVID] is not supported on the m4300-16x, because the request that its page
+// sends has not been captured. On the gsm7228ps and m4300-24x it was never run on a real
+// switch, and this package does not hold it back; see [PVIDWriteUnverified].
+//
+// [Writer.CreateVlan] and [Writer.DeleteVlan] are supported on only one of the four
+// managed models, the gsm7252ps, for the same reason. On the gs110emx they were never
+// run on a real switch, and this package does not hold them back; see
+// [VLANWriteUnverified].
 //
 // # Errors
 //

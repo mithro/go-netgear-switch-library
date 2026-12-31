@@ -97,6 +97,9 @@ func httpSupport(m *model.SwitchModel, spec *webui.HTTPModelSpec, op Operation) 
 		if reason := webui.PVIDWriteRefusal(spec); reason != "" {
 			return SupportUnsupported, reason
 		}
+		if reason := webui.PVIDWriteUnverified(spec); reason != "" {
+			return SupportUnverified, reason
+		}
 	}
 	if op.Name == "get_hostname" {
 		if reason := webui.HostnameReadRefusal(spec); reason != "" {

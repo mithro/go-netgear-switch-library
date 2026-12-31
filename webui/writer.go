@@ -867,8 +867,7 @@ func addToError(err error, note string) error {
 // ""): refusing against a list this backend cannot read would be worse
 // than the risk it prevents.
 //
-// The page is read with the same per-dialect parser GetVLANs uses. The FASTPATH
-// models have no case here: they never reach it (see PVIDWriteRefusal).
+// The page is read with the same per-dialect parser GetVLANs uses.
 func (w *Writer) requireVlanExists(ctx context.Context, vlan int) error {
 	if w.spec.VlanConfigPath == "" {
 		return nil
@@ -887,6 +886,14 @@ func (w *Writer) requireVlanExists(ctx context.Context, vlan int) error {
 		for id := range names {
 			known = append(known, id)
 		}
+	case isFastpathDialect(w.spec):
+		vlans, err := parseVlans(w.spec, page)
+		if err != nil {
+			return err
+		}
+		for _, v := range vlans {
+			known = append(known, v.VlanID)
+		}
 	default:
 		known, err = parseVlanIDs(w.spec, page)
 		if err != nil {
@@ -902,46 +909,19 @@ func (w *Writer) requireVlanExists(ctx context.Context, vlan int) error {
 	return &vlanError{errUnexpectedPage("VLAN %d does not exist (known: %v)", vlan, known)}
 }
 
-// pvidWriteMissing is what is still needed before SetPVID can be written for
-// each FASTPATH model. The port PVID page has an Apply button, so this is a
-// missing implementation, not a limit of the switch. The page is the XUI grid
-// SetPortEnabled drives, but the captures do not settle what Apply sends:
-//
-//   - The gsm7252ps and gsm7228ps keep the page's metadata, including which
-//     cells Apply leaves out, in a script nobody has captured. A cell that
-//     should have been left out made the gsm7252ps refuse PoE writes.
-//   - The gsm7228ps and M4300 rows also carry VLAN Member, VLAN Tag and a hidden
-//     write-only VlanMemberTag. The M4300 page hands the first two to a script
-//     function, disableFieldDependingOnContent, that is not captured. Sending
-//     them back wrongly could change the port's VLANs, which reading the PVID
-//     back would not show.
-var pvidWriteMissing = map[string]string{
-	"gsm7252ps": "/scripts/_xe_portPvidConfiguration.js",
-	"gsm7228ps": "/scripts/_xe_portPvidConfiguration.js and /scripts/NetGearGlobalJS.js",
-	"m4300-24x": "/scripts/NetGearGlobalJS.js",
-	"m4300-16x": "its own /v1/portPvidConfiguration.html and /scripts/NetGearGlobalJS.js",
-}
-
-// PVIDWriteRefusal says why [Writer.SetPVID] is not possible for the model of
-// spec, or returns "" if it is. It gives a reason for the four managed models.
-// Package capabilities reports the same text.
-func PVIDWriteRefusal(spec *HTTPModelSpec) string {
-	missing, ok := pvidWriteMissing[spec.ModelKey]
-	if !ok {
-		return ""
-	}
-	return fmt.Sprintf("model %q: HTTP set_pvid is not implemented. The switch's web UI offers it, but no capture establishes the request it sends; still needed: %s. Use SNMP or the CLI",
-		spec.ModelKey, missing)
-}
-
 // SetPVID sets the PVID of port. The VLAN must exist; if not, the error wraps
 // [model.ErrHTTPUnexpectedPage] and nothing is changed. The gs110emx refuses a
 // VLAN that the port is not a member of.
 //
-// It works on the Plus models and the gs728tpp. On the four managed models it
-// returns an error wrapping [model.ErrUnsupportedCapability] before sending
-// anything; [PVIDWriteRefusal] gives the reason. Use SNMP or the command line
-// there.
+// On the managed models only the port's row is sent, and afterwards every setting on the
+// page is compared. A port in a LAG is refused there with an error wrapping
+// [model.ErrUnsupportedCapability], since nobody knows what becomes of it. The gsm7252ps
+// was measured: it took 9 to 12 seconds, and a VLAN that the port is not in is accepted.
+//
+// On the gsm7228ps and m4300-24x this was NEVER RUN ON A REAL SWITCH, and is not held back
+// here; see [PVIDWriteUnverified]. There a port with tagged VLANs, which may be a trunk,
+// needs force, and a VLAN that the port is not in gives an error wrapping
+// [model.ErrConfig]. The m4300-16x is refused, see [PVIDWriteRefusal].
 func (w *Writer) SetPVID(ctx context.Context, port, vlan int, force bool) error {
 	if reason := PVIDWriteRefusal(w.spec); reason != "" {
 		return fmt.Errorf("%s: %w", reason, model.ErrUnsupportedCapability)
@@ -964,6 +944,9 @@ func (w *Writer) SetPVID(ctx context.Context, port, vlan int, force bool) error 
 	}
 	if isGoAheadDialect(w.spec) {
 		return w.setGoAheadPVID(ctx, path, port, vlan)
+	}
+	if isFastpathDialect(w.spec) {
+		return w.setXUIPVID(ctx, path, port, vlan, force)
 	}
 	if isGS110EMXDialect(w.spec) {
 		return w.setGS110EMXPVID(ctx, path, port, vlan)

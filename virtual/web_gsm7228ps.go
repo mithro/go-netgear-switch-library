@@ -12,7 +12,7 @@ package virtual
 // The S3300 Smart-Managed-Pro web UI shares the sibling gsm7252ps Cheetah XE
 // cell grid for ports/stats/PVIDs/VLANs/PoE/LLDP, so those pages are
 // rendered by the exact gsm7252ps renderers (RenderXEPortStatistics,
-// RenderXEPvids, RenderXELLDP -- called directly by httpface.go, no wrapper
+// RenderFastpathPvids, RenderXELLDP -- called directly by httpface.go, no wrapper
 // needed here) -- the reader keys off the ifindex/port columns, which are
 // identical. Only three pages differ and are rendered here, matching the
 // real captures in webui/testdata/http/gsm7228ps_*.html and the

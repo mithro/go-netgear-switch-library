@@ -138,6 +138,7 @@ type xePortColumn struct {
 func renderXEPorts(state *State, errMsg string, iface func(int) string, checkbox, path string, more []xePortColumn) string {
 	header := []xeHeaderCol{
 		{"1_2_1", "Port"},
+		{"1_2_4", "Port Type"},
 		{"1_2_6", "Admin <br/> Mode"},
 		{"1_2_9", "Physical Status"},
 		{"1_2_10", "Link Status"},
@@ -152,6 +153,7 @@ func renderXEPorts(state *State, errMsg string, iface func(int) string, checkbox
 		sim := state.Ports[port]
 		inst := fastpathInstance(index, len(ports))
 		cells := xeCell(inst, "1_2_1", iface(port))
+		cells += xeCell(inst, "1_2_4", fastpathPortType(sim))
 		cells += xeCell(inst, "1_2_6", enableDisable(sim.Admin))
 		cells += xeCell(inst, "1_2_9", xePhysicalStatus(sim))
 		cells += xeCell(inst, "1_2_10", linkUpDown(sim.Link))
@@ -164,6 +166,15 @@ func renderXEPorts(state *State, errMsg string, iface func(int) string, checkbox
 	return fastpathPage(path, fastpathNavRows()+"<table>\n"+body+"</table>\n",
 		[]fastpathButton{{XID: "2_1_1", Label: "CANCEL"}, {XID: "2_1_2", Label: "APPLY"}},
 		errMsg, "NetGear - Port Configuration")
+}
+
+// fastpathPortType is the Port Type of the managed models. For a port in a LAG it was
+// captured from the GSM7252PS and M4300-24X.
+func fastpathPortType(sim *PortSim) string {
+	if sim.InLAG {
+		return "Trunk Member"
+	}
+	return "Normal"
 }
 
 func enableDisable(admin bool) string {
@@ -224,33 +235,6 @@ func RenderXEPortStatistics(state *State) string {
 		for _, col := range columns {
 			body += xeCell(inst, col.XID, strconv.FormatUint(col.value(state.Ports[port]), 10))
 		}
-	}
-	return xePage(body)
-}
-
-// RenderXEPvids returns the PVID page, with the configured and the current PVID
-// of each port.
-func RenderXEPvids(state *State) string {
-	body := xeHeader([]xeHeaderCol{
-		{"1_2_1", "Interface"},
-		{"1_2_4", "Configured <br/> PVID"},
-		{"1_2_9", "Current <br/> PVID"},
-	})
-	physical := map[int]bool{}
-	for _, p := range xePhysicalPorts(state) {
-		physical[p] = true
-	}
-	var rows []int
-	for _, p := range sortedIntKeys(state.Pvids) {
-		if physical[p] {
-			rows = append(rows, p)
-		}
-	}
-	for row, port := range rows {
-		inst := fastpathInstance(row, len(rows))
-		body += xeCell(inst, "1_2_1", xeIface(port))
-		body += xeCell(inst, "1_2_4", strconv.Itoa(state.Pvids[port]))
-		body += xeCell(inst, "1_2_9", strconv.Itoa(state.Pvids[port]))
 	}
 	return xePage(body)
 }

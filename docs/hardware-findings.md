@@ -724,6 +724,39 @@ root package refuses it; NSDP, the default, does the same job.
   `docs/superpowers/specs/2026-12-30-gs110emx-http-vlan-rows.md` has the steps, with
   the recovery. Then set `VlanRowsVerified` in `webui/endpoints.go`, in both libraries.
 
+## PVID-1 (2026-12-30): setting a PVID on the web page of the managed models
+
+Measured by the Python project (its #48, commit 917750d). This library sends the same
+request, but has not sent it to a real switch.
+
+- **The live run** was on a GSM7252PS (10.1.5.23, firmware 10.0.0.53). Port 1/0/45, without
+  link, description or LAG, went from PVID 1 to 4001 and back, twice. Each request was
+  answered after some 2 s, and one change took 9 to 12 s. The answer is the page again.
+  `webui/testdata/http/gsm7252ps_pvid_apply_replies.json` has the requests and what the
+  answers said. Only the Configured and the Current PVID of that port changed, both at
+  once. SNMP showed no change to other PVIDs, VLANs, port state, descriptions and PoE.
+- **A VLAN that the port is not in** is accepted there: VLAN 4001 had just been created
+  without ports. That the port then still was not in it is inferred.
+- **The pages and forms** of the GSM7252PS (10.1.5.22), S3300 (10.1.5.11, firmware 6.6.4.26) and
+  M4300-24X (10.1.5.13, firmware 12.0.13.8) are captures. The forms were sent by a browser with
+  the switches' own scripts (`fastpath_pvid_submitted_forms.json`). A few scripts were not
+  captured; that they change no field is assumed.
+- **Not known, GSM7252PS:** how it refuses; what it does with a port in a LAG, whose Current
+  PVID was 0 in the capture. The library refuses such a port. Whether a login or APPLY saves
+  the configuration.
+- **Not known, S3300 and M4300-24X:** all answers, since nothing was ever sent to them. Above all:
+  whether a port in access or trunk mode takes the change, as the command line drops it
+  without a word; whether a new PVID changes the VLANs of the port; what becomes of a VLAN
+  that the port is not in. The library refuses that VLAN, a port in a LAG, and without force
+  one with tagged VLANs.
+- **M4300-16X:** its page and scripts were never captured.
+- **To close it,** on one S3300 and one M4300-24X, with the owner's yes: take a port without
+  link that is in no LAG, in general mode and untagged in two VLANs. Note all PVIDs, VLANs and
+  the port's mode over SNMP. Change the PVID to the other VLAN and back with one
+  `webui.Writer`, since the root package refuses, and compare everything after each step. The
+  login on the S3300 saves the configuration, so look for unsaved changes first. Then set
+  `PvidRowsVerified` in `webui/endpoints.go`, in both libraries.
+
 ## PORT-1 (open): what each backend says about a port
 
 "Set" is what is configured, "now" what the link does. Every backend has link and

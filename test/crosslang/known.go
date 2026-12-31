@@ -351,8 +351,9 @@ var writeDifferences = known(
 	difference{"gs110emx/http/set_pvid/*port*", byLibrary(config, "ValueError"), bothRefuse},
 	difference{"gs110emx/http/set_vlan_membership/*port*", byLibrary(config, "ValueError"), bothRefuse},
 
-	// Go refuses every web PVID on these four before it asks for a page.
-	difference{"gsm72*/http/set_pvid/existing-vlan", byLibrary(unsupported, unexpected), noWebPVID},
+	// Go refuses the web PVID on the others before it asks for a page. PENDING: Python's
+	// #48 brings its page to Python's fake and library.
+	difference{"gsm7228ps/http/set_pvid/existing-vlan", byLibrary(unsupported, unexpected), noWebPVID},
 	difference{"m4300*/http/set_pvid/existing-vlan", byLibrary(unsupported, unexpected), noWebPVID},
 )
 
@@ -384,7 +385,7 @@ const (
 	noWebPort        = "Go refuses the port before it sends the write"
 	bothRefuse       = "both refuse the port, and Python with a plain ValueError"
 	bothRefuseVLAN   = "both refuse what the page does not take, and Python with a plain ValueError"
-	noWebPVID        = "Go says that the web page is not understood (PVIDWriteRefusal in webui/writer.go); Python fails for want of a hidden field"
+	noWebPVID        = "Go says that the page was never written on a real switch, or not captured (webui/fastpath_pvid.go); Python fails for want of a hidden field"
 
 	sdkWrites         = "it is what the SDK writes by itself"
 	forceWhen         = "Python says that force is always needed, which it is not in either library"
