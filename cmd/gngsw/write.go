@@ -51,27 +51,25 @@ func addWriteFlags(cmd *cobra.Command) *writeFlags {
 	return wf
 }
 
-// getSwitchToWrite is getSwitch for a write. A dry run of an operation that the backend
-// refuses on this model ends here, as the real run would.
+// getSwitchToWrite is getSwitch for a write. A change that needs a named backend and has
+// none ends here, before anybody is asked to agree to it. So does a dry run of an operation
+// that the backend refuses on this model, as the real run would.
 func (cc *cmdContext) getSwitchToWrite(wf *writeFlags) (*netgearswitch.Switch, error) {
 	sw, err := cc.getSwitch()
 	if err != nil {
 		return nil, err
 	}
-	if err := cc.refusedDryRun(sw, wf); err != nil {
+	if err := cc.refused(sw, wf); err != nil {
 		cc.closeSwitch(sw)
 		return nil, err
 	}
 	return sw, nil
 }
 
-// refusedDryRun returns why the real run would be refused, if wf asks for a dry run and
-// package capabilities says that it would be. What depends on the state of the switch,
+// refused returns why this change is refused because no backend is named, and for a dry run
+// also why the real run would be, if package capabilities says that it would. What depends on the state of the switch,
 // such as a VLAN that exists, is not looked at: a dry run sends nothing.
-func (cc *cmdContext) refusedDryRun(sw *netgearswitch.Switch, wf *writeFlags) error {
-	if !wf.dryRun {
-		return nil
-	}
+func (cc *cmdContext) refused(sw *netgearswitch.Switch, wf *writeFlags) error {
 	op, backend := cc.operation, cc.uses
 	if op == "" {
 		op = operations[cc.command]
@@ -81,9 +79,18 @@ func (cc *cmdContext) refusedDryRun(sw *netgearswitch.Switch, wf *writeFlags) er
 		if backend, err = sw.ResolveBackend(); err != nil {
 			return err
 		}
-		if err := sw.RequireNamedBackend(op); err != nil {
-			return fmt.Errorf("DRY-RUN: this would be refused: %w", err)
+		if op == "" && !wf.dryRun {
+			return nil // a command that is not in operations; the library itself refuses
 		}
+		if err := sw.RequireNamedBackend(op); err != nil {
+			if wf.dryRun {
+				err = fmt.Errorf("DRY-RUN: this would be refused: %w", err)
+			}
+			return err
+		}
+	}
+	if !wf.dryRun {
+		return nil
 	}
 	if err := capabilities.RequireSupported(sw.Model(), backend, op); err != nil {
 		return fmt.Errorf("DRY-RUN: this would be refused: %w", err)
@@ -723,6 +730,13 @@ already reported a failure; the message says whether a save was requested.`,
 			return cc.libraryError(err)
 		}
 		defer cc.closeSwitch(sw)
+		backend, err := sw.ResolveBackend()
+		if err != nil {
+			return cc.libraryError(err)
+		}
+		if err := capabilities.RequireSupported(sw.Model(), backend, "save_config"); err != nil {
+			return cc.libraryError(err) // before the question; the M4300s refuse it over SNMP, their default
+		}
 		approved, code, err := safety.Approve(cc.streams(), safety.WriteRequest{
 			DryRun:      wf.dryRun,
 			AssumeYes:   wf.yes,
@@ -904,7 +918,7 @@ at the answer, or save with "write memory" on the switch's own command line.`,
 			return cc.libraryError(err)
 		}
 		defer cc.closeSwitch(sw)
-		if err := cc.refusedDryRun(sw, wf); err != nil {
+		if err := cc.refused(sw, wf); err != nil {
 			return cc.libraryError(err)
 		}
 

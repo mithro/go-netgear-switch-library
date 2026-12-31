@@ -104,9 +104,10 @@ func TestSpeedAndFlowControlNeedANamedBackend(t *testing.T) {
 		}
 		argv := append(strings.Fields(line), "--host", fmt.Sprintf("%s:%d", vsw.Host, vsw.SnmpPort), "--model", "gsm7252ps",
 			"--community", "public", "--write-community", "public", "--ssh-host-key-sha256", "SHA256:"+strings.Repeat("A", 43))
-		for _, last := range []string{"--dry-run", "-y"} {
-			code, out, errOut := runCLI(append(argv[:len(argv):len(argv)], last), "", nil)
+		for _, last := range []string{"--dry-run", "-y", "--force"} { // the last would ask
+			code, out, errOut := runCLI(append(argv[:len(argv):len(argv)], last), "y\n", nil)
 			if code != safety.ExitError || out != "" || !strings.Contains(errOut, "snmp, ssh, telnet)") || changed() || strings.Contains(errOut, "note: ") ||
+				strings.Contains(errOut, "[y/N]") || strings.Contains(errOut, "WARNING") ||
 				strings.Contains(errOut, "DRY-RUN: this would be refused") != (last == "--dry-run") {
 				t.Errorf("%s %s: exit %d, %q, %q", line, last, code, out, errOut)
 			}

@@ -65,8 +65,8 @@ func TestWriteTool_AppliesAndRoundTrips(t *testing.T) {
 	}
 }
 
-// TestWriteTool_UnsupportedOpReportsHonestly proves set_flow_control (FASTPATH
-// CLI only) run over gsm7228ps's default SNMP backend reports the
+// TestWriteTool_UnsupportedOpReportsHonestly proves that set_flow_control
+// without a named backend, which is refused on the gsm7228ps, reports the
 // structured {"unsupported": true, ...} shape rather than silently
 // succeeding or crashing.
 func TestWriteTool_UnsupportedOpReportsHonestly(t *testing.T) {

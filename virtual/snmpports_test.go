@@ -17,12 +17,13 @@ import (
 // number from 1, and says whether it goes out and whether its answer comes back.
 type portClient struct {
 	*snmp.GoSNMPClient
-	sets     []string
-	before   func(n int) (send, answer bool)
-	pauses   int
-	loseFrom int           // the SET from which on loseRead counts
-	wait     time.Duration // how long a pause really takes
-	loseRead int           // the number of reads to lose once a SET went out, or -1 for all
+	sets           []string
+	before         func(n int) (send, answer bool)
+	pauses         int
+	failAfterPause bool          // no read is answered after the first pause
+	loseFrom       int           // the SET from which on loseRead counts
+	wait           time.Duration // how long a pause really takes
+	loseRead       int           // the number of reads to lose once a SET went out, or -1 for all
 }
 
 func (c *portClient) SetOnce(ctx context.Context, vb snmp.SetVarbind) error {
@@ -52,6 +53,9 @@ func (c *portClient) Walk(ctx context.Context, oid string) ([]snmp.Row, error) {
 // pause is the time between two reads. After ten the time for the change is over.
 func (c *portClient) pause(ctx context.Context) error {
 	time.Sleep(c.wait)
+	if c.failAfterPause {
+		c.loseRead = -1
+	}
 	if c.pauses++; c.pauses > 10 {
 		return context.DeadlineExceeded
 	}
@@ -469,6 +473,23 @@ func TestSNMPPortSpeedNotKnownAtTheSecondStep(t *testing.T) {
 	for _, want := range []string{"NOT KNOWN", "left the port with auto-negotiation on, and 100BASE-TX full duplex kept", "Before that it had auto-negotiation on, and 1000BASE-T"} {
 		if !strings.Contains(fmt.Sprint(err), want) {
 			t.Errorf("error %v\nwants %q", err, want)
+		}
+	}
+}
+
+// If reads succeed first and then fail, the error says what the last good one showed.
+func TestSNMPPortSpeedLastRead(t *testing.T) {
+	const kept = "auto-negotiation on, and 100BASE-TX full duplex kept"
+	for step, want := range map[int]string{
+		1: "When last read, after the request, it had auto-negotiation on, and 1000BASE-T",
+		2: "When last read, after the request, it had " + kept,
+	} {
+		f := newPortFake(t, "gsm7252ps", func(st *State) { st.Ports[3].PhysicalMode = "" })
+		f.client.before = func(n int) (bool, bool) { return n != step, true } // accepted, and nothing happens
+		f.client.failAfterPause = true
+		err := f.writer.SetPortSpeed(t.Context(), 3, model.ForcedPortSpeed(100, true), false)
+		if !strings.Contains(fmt.Sprint(err), "NOT KNOWN") || !strings.Contains(fmt.Sprint(err), want) || len(f.client.sets) != step {
+			t.Errorf("step %d: %v, sent %v", step, err, f.client.sets)
 		}
 	}
 }

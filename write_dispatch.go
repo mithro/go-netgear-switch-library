@@ -157,9 +157,13 @@ func (s *Switch) writerFor(backend model.Backend) (BackendWriter, error) {
 //
 // A few changes that nobody has tried on a real switch are not sent over the default
 // backend; the Caveat of [For] says so. The error wraps [ErrUnsupportedCapability] and lists
-// the backends that can be named. nil does not mean that the backend can make the change:
+// the backends that can be named. For a name that is no operation it wraps
+// [capabilities.ErrUnknownOperation], whatever the backend. nil does not mean that the backend can make the change:
 // [For] tells.
 func (s *Switch) RequireNamedBackend(operation string, requested ...model.Backend) error {
+	if _, err := capabilities.OperationByName(operation); err != nil {
+		return err
+	}
 	if len(requested) > 0 || s.backend != nil {
 		return nil
 	}

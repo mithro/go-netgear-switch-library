@@ -68,6 +68,24 @@ func TestPortSettingsOverTheDefaultBackendAreRefused(t *testing.T) {
 	}
 }
 
+func TestRequireNamedBackendOfNoOperation(t *testing.T) {
+	m, err := netgearswitch.GetModel("gsm7252ps")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, opts := range [][]netgearswitch.SwitchOption{nil, {netgearswitch.WithBackend(netgearswitch.BackendSSH)}} {
+		sw, err := netgearswitch.New(m, "192.0.2.1", opts...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, requested := range [][]netgearswitch.Backend{nil, {netgearswitch.BackendSNMP}} {
+			if err := sw.RequireNamedBackend("set_prot_speed", requested...); !errors.Is(err, capabilities.ErrUnknownOperation) {
+				t.Errorf("%d options, %v requested: %v", len(opts), requested, err)
+			}
+		}
+	}
+}
+
 // Which values the flow control of these two has is not known, and what that means differs.
 func TestCaveatsOfFlowControlOverSNMP(t *testing.T) {
 	for key, want := range map[string]string{"gsm7252ps": "turning flow control off is refused", "gsm7228ps": "sets asymmetric and reads back as off"} {

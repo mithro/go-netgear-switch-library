@@ -356,8 +356,10 @@ func (w *Writer) portStep(ctx context.Context, port int, what string, before, la
 	sent := set(ctx, vb)
 	now, err := w.portSettingsAgain(ctx, port)
 	var waited time.Duration
+	var seen *portSettings // what was read before a read that failed
 	for err == nil && !done(now) && waited < portSettle && !errors.Is(sent, errRefused) && w.sleep(ctx, w.accessPause) == nil {
 		waited += w.accessPause
+		seen = model.Ptr(now)
 		now, err = w.portSettingsAgain(ctx, port)
 	}
 	if err != nil {
@@ -369,6 +371,9 @@ func (w *Writer) portStep(ctx context.Context, port int, what string, before, la
 		had := "The port had " + before.describe(w.model)
 		if last != before {
 			had = fmt.Sprintf("The request before it was carried out and left the port with %s. Before that it had %s", last.describe(w.model), before.describe(w.model))
+		}
+		if seen != nil {
+			had += ". When last read, after the request, it had " + seen.describe(w.model)
 		}
 		return now, fmt.Errorf("%s: %s, and the settings cannot be read back, so the outcome is NOT KNOWN. %s. "+
 			"Read it before you try again: %w", what, answer, had, err)
