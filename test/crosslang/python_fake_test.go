@@ -26,7 +26,6 @@ import (
 	"context"
 	"testing"
 
-	"github.com/mithro/go-netgear-switch-library/capabilities"
 	"github.com/mithro/go-netgear-switch-library/model"
 )
 
@@ -128,7 +127,7 @@ func TestPythonFakeProvider_ExactBoundBackends(t *testing.T) {
 				}
 			}
 			served := servedBackends(modelKey, ep)
-			trips, err := triples(modelKey, capabilities.ReadOperations, served)
+			trips, err := triples(modelKey, sharedReads(), served)
 			if err != nil {
 				t.Fatalf("triples(%q): %v", modelKey, err)
 			}

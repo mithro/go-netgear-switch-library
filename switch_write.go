@@ -450,6 +450,62 @@ func (s *Switch) SetService(ctx context.Context, service Service, on bool, o Wri
 	return result, err
 }
 
+// GenerateSSHHostKey makes the switch generate an SSH host key of type t, "rsa" or "dsa",
+// and waits, for 2 minutes at most, until the switch names it. Read the Warnings of the
+// result: they say what to do next and what is not known.
+//
+// Only telnet serves it, on the GSM7252PS, M4300-24X and M4300-16X, so name it in Backend.
+// SSH must be off, see [Switch.SetService], which is why SSH cannot serve it. Telnet sends
+// the password unencrypted, and until SSH is on again the switch cannot be reached over it.
+//
+// The command comes from NETGEAR's manuals and nobody has recorded it on a switch. That
+// SSH must be off is from the user manual of the M4300 alone.
+//
+// It does not replace a key: with one of that type the error wraps
+// [fastpath.ErrNothingChanged]. Call [Switch.DeleteSSHHostKey] first; between the two the
+// switch has no such key. It needs Force only if the switch does not say whether it has a
+// key, since one could be replaced, if it is a stack of several units, or if that cannot be
+// read, see [fastpath.Writer.GenerateSSHHostKey].
+//
+// The new key is another identity: everybody's known_hosts and the fingerprints of
+// [WithSSHHostKey] no longer fit. Nothing the switch says shows the new fingerprint, so
+// compare what [Switch.GetSSHHostKey] shows over a network you trust.
+func (s *Switch) GenerateSSHHostKey(ctx context.Context, t SSHKeyType, o Write) (SSHHostKeyResult, error) {
+	return s.changeHostKey(ctx, t, o, BackendWriter.GenerateSSHHostKey)
+}
+
+// DeleteSSHHostKey deletes the switch's SSH host key of type t. If there is none, nothing
+// is sent, nor if the switch does not say whether there is one. It always needs Force: the key cannot be brought back, and without any key
+// nobody can log in over SSH. The rest of what [Switch.GenerateSSHHostKey] says about
+// backends, SSH and the source of the command holds here too.
+func (s *Switch) DeleteSSHHostKey(ctx context.Context, t SSHKeyType, o Write) (SSHHostKeyResult, error) {
+	return s.changeHostKey(ctx, t, o, BackendWriter.DeleteSSHHostKey)
+}
+
+func (s *Switch) changeHostKey(ctx context.Context, t SSHKeyType, o Write,
+	change func(BackendWriter, context.Context, SSHKeyType, bool) (SSHHostKeyResult, error),
+) (SSHHostKeyResult, error) {
+	if err := t.Check(); err != nil {
+		return SSHHostKeyResult{}, err
+	}
+	var result SSHHostKeyResult
+	err := s.writeVia(ctx, o.Backend, func(w BackendWriter) error {
+		var err error
+		result, err = change(w, ctx, t, o.Force)
+		return err
+	})
+	if errors.Is(err, ErrUnsupportedCapability) || errors.Is(err, ErrCredential) { // as in SetService
+		if why := fastpath.CheckHostKeyWrites(s.model); why != nil {
+			return result, why
+		}
+		if o.Backend == nil && s.backend == nil {
+			return result, fmt.Errorf("model %q: only telnet serves SSH host keys, since SSH must be off; request backend telnet: %w",
+				s.model.Key, ErrUnsupportedCapability)
+		}
+	}
+	return result, err
+}
+
 // SaveConfigOption configures one [Switch.SaveConfig] call.
 type SaveConfigOption func(*snmp.SaveConfigTimeouts)
 

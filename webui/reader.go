@@ -990,6 +990,20 @@ func (r *Reader) GetServices(ctx context.Context) ([]model.ServiceStatus, error)
 	return out, nil
 }
 
+// GetSSHHostKeyStatus reads which SSH host keys the switch has. Supported by gsm7252ps
+// and the M4300 models. The page does not say if one is being generated.
+func (r *Reader) GetSSHHostKeyStatus(ctx context.Context) (model.SSHHostKeyStatus, error) {
+	path, err := requirePath(r.model.Key, r.spec.SSHServicePath, "SSH configuration")
+	if err != nil {
+		return model.SSHHostKeyStatus{}, err
+	}
+	html, err := r.session.GetPage(ctx, path)
+	if err != nil {
+		return model.SSHHostKeyStatus{}, err
+	}
+	return ParseSSHHostKeyStatus(html)
+}
+
 // GetSyslog reads the remote logging settings and collectors. Supported by the
 // four managed models.
 func (r *Reader) GetSyslog(ctx context.Context) (model.SyslogConfig, error) {

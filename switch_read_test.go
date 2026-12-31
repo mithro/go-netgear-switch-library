@@ -119,6 +119,10 @@ func (s *stubReader) GetServices(context.Context) ([]model.ServiceStatus, error)
 	}
 	return s.services, nil
 }
+
+func (*stubReader) GetSSHHostKeyStatus(context.Context) (model.SSHHostKeyStatus, error) {
+	return model.SSHHostKeyStatus{}, nil
+}
 func (s *stubReader) GetHostname(context.Context) (string, error) {
 	if s.hostnameErr != nil {
 		return "", s.hostnameErr

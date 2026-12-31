@@ -24,6 +24,9 @@ var pendingWrites = map[string]string{
 	"save_config":    "#35",
 	"set_poe_config": "no pull request yet",
 	"set_service":    "none: Python deliberately has no service writes",
+
+	"generate_ssh_host_key": "none: Python does nothing with host keys",
+	"delete_ssh_host_key":   "none: Python does nothing with host keys",
 }
 
 // onlyGoWrites reports whether only Go has the write op on m over b. The other tests
@@ -33,13 +36,21 @@ func onlyGoWrites(m *model.SwitchModel, b model.Backend, op string) bool {
 		(op == "set_port_speed" || op == "set_flow_control")
 }
 
-// goOnlyReads are the read tools that only Go has. They use no backend, so the
-// capability table, which the read tests go through, does not have them. Once
-// Python has one, TestMCPTools fails until the entry is removed.
+// goOnlyReads are the read tools that only Go has. Those that use a backend are in the
+// capability table too, and sharedReads leaves them out. Once Python has one,
+// TestMCPTools fails until the entry is removed.
 var goOnlyReads = map[string]string{
-	"get_https_certificate": "none: Python does not look at certificates",
-	"get_ssh_host_key":      "none: Python does not show host keys",
-	"get_support":           "none: Python keeps the reasons in its library",
+	"get_https_certificate":   "none: Python does not look at certificates",
+	"get_ssh_host_key":        "none: Python does not show host keys",
+	"get_ssh_host_key_status": "none: Python does nothing with host keys",
+	"get_support":             "none: Python keeps the reasons in its library",
+}
+
+// sharedReads are the read operations that both libraries have.
+func sharedReads() []capabilities.Operation {
+	return slices.DeleteFunc(slices.Clone(capabilities.ReadOperations), func(op capabilities.Operation) bool {
+		return goOnlyReads[op.Name] != ""
+	})
 }
 
 // sharedWrites are the write operations that both libraries have.

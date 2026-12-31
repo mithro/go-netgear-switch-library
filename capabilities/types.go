@@ -85,6 +85,10 @@ var ReadOperations = []Operation{
 	// unlocated rather than absent. Mirrors capabilities.py:146-161.
 	{Name: "get_services", Kind: OperationKindRead, Summary: "Which management services (http/https/telnet/ssh) are enabled",
 		Backends: []model.Backend{model.BackendHTTP, model.BackendSSH, model.BackendTelnet, model.BackendConsole}},
+	// get_ssh_host_key_status: as get_services. NETGEAR's MIB has objects for it, but no
+	// capture shows a switch with them. Python has no such operation.
+	{Name: "get_ssh_host_key_status", Kind: OperationKindRead, Summary: "Which types of SSH host key the switch has",
+		Backends: []model.Backend{model.BackendHTTP, model.BackendSSH, model.BackendTelnet, model.BackendConsole}},
 	// get_syslog: SNMP, HTTP and the CLI all read this and agree field-for-
 	// field on live hardware; NSDP genuinely has no logging tag (an
 	// exhaustive tag sweep of a live GS110EMX found none). Mirrors
@@ -143,6 +147,12 @@ var WriteOperations = []Operation{
 	// operation.
 	{Name: "set_service", Kind: OperationKindWrite, Summary: "Turn HTTP, HTTPS, SSH or telnet access on or off",
 		Backends: cliBackends},
+	// generate_ssh_host_key, delete_ssh_host_key: from NETGEAR's manuals, like
+	// set_service. Not over SSH, because it must be off. Python has neither.
+	{Name: "generate_ssh_host_key", Kind: OperationKindWrite, Summary: "Generate an SSH host key",
+		Backends: []model.Backend{model.BackendTelnet, model.BackendConsole}},
+	{Name: "delete_ssh_host_key", Kind: OperationKindWrite, Summary: "Delete an SSH host key",
+		Backends: []model.Backend{model.BackendTelnet, model.BackendConsole}},
 	// set_syslog_enabled: SNMP and the CLI only, deliberately narrow -- adding
 	// or removing a COLLECTOR is a separate op that needs a row-status write,
 	// not offered here on the strength of the toggle alone. Mirrors

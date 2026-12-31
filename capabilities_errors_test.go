@@ -119,6 +119,8 @@ func callOver(sw *netgearswitch.Switch, b model.Backend, method string) error {
 			arg = model.VlanTagged
 		case netgearswitch.Service:
 			arg = netgearswitch.ServiceHTTP
+		case netgearswitch.SSHKeyType:
+			arg = netgearswitch.SSHKeyRSA
 		case int:
 			arg = 2
 		case bool:

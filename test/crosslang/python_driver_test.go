@@ -55,7 +55,6 @@ import (
 	"time"
 
 	netgearswitch "github.com/mithro/go-netgear-switch-library"
-	"github.com/mithro/go-netgear-switch-library/capabilities"
 	"github.com/mithro/go-netgear-switch-library/model"
 	"github.com/mithro/go-netgear-switch-library/virtual"
 )
@@ -416,7 +415,7 @@ func TestPythonLibVsGoFake_AllBackends(t *testing.T) {
 			}
 
 			served := cc3ServedBackends(modelKey, ep)
-			trips, err := triples(modelKey, capabilities.ReadOperations, served)
+			trips, err := triples(modelKey, sharedReads(), served)
 			if err != nil {
 				t.Fatalf("triples(%q): %v", modelKey, err)
 			}
