@@ -22,7 +22,6 @@
 package fastpath
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -33,6 +32,7 @@ import (
 	"time"
 
 	"github.com/mithro/go-netgear-switch-library/internal/adminmode"
+	"github.com/mithro/go-netgear-switch-library/internal/mgmtip"
 	"github.com/mithro/go-netgear-switch-library/model"
 	"github.com/mithro/go-netgear-switch-library/snmp"
 )
@@ -1275,9 +1275,9 @@ func (w *Writer) RemoveSyslogCollector(ctx context.Context, host string, _ bool)
 
 // SetMgmtIP sets the switch's management address, netmask and gateway, and
 // checks all three. Without force it always refuses, with an error wrapping
-// [model.ErrProtectedPort], whatever ports are protected. All three must be
-// IPv4 addresses in dotted form; otherwise the error wraps
-// [ErrCliCommandRejected] and nothing is sent.
+// [model.ErrProtectedPort], whatever ports are protected. An address,
+// netmask or gateway that cannot be one gives an error wrapping
+// [model.ErrConfig], and nothing is sent.
 //
 // A session that runs over the old address is likely to break when the address
 // changes. The method then returns an error although the change was made;
@@ -1288,7 +1288,7 @@ func (w *Writer) SetMgmtIP(ctx context.Context, address, netmask, gateway string
 	if !force {
 		return fmt.Errorf("set_mgmt_ip can strand the switch (and drops the CLI session it is issued over); pass force=true to proceed: %w", model.ErrProtectedPort)
 	}
-	if err := cmp.Or(checkIPv4("address", address), checkIPv4("netmask", netmask), checkIPv4("gateway", gateway)); err != nil {
+	if err := mgmtip.Check(address, netmask, gateway); err != nil {
 		return err
 	}
 	execCmds, configCmds := w.spec.MgmtIP(address, netmask, gateway)

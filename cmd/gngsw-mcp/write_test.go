@@ -1155,7 +1155,7 @@ func TestToolDescriptionsMatchTheLibrary(t *testing.T) {
 		"set_poe":                 protectedOffDoc,
 		"set_poe_config":          poeConfigDoc,
 		"set_port_enabled":        protectedOffDoc,
-		"set_mgmt_ip":             "Needs force=true.",
+		"set_mgmt_ip":             "Over HTTP the same request also turns DHCP off; NSDP leaves DHCP as it is. Needs force=true.",
 		"upload_certificate":      "Needs force=true.",
 		"upload_certificate_scp":  "Needs force=true.",
 	} {

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -429,6 +430,36 @@ func TestWrite_UploadCertificate_EmptyKey(t *testing.T) {
 					t.Errorf("%s with one file for both: exit %d, %q, %q", modelKey, code, out, errOut)
 				}
 			}
+		}
+	}
+}
+
+// The web UI's form has DHCP in it, so the user is told before agreeing. What can never be
+// an address is refused in a dry run too, whatever the backend.
+func TestWrite_IPSet_SaysWhatItDoes(t *testing.T) {
+	vsw := startVirtualSwitch(t, "gs110emx")
+	good := []string{"ip", "set", "10.1.5.99", "255.255.255.0", "10.1.5.1"}
+	for _, backend := range []string{"http", "nsdp"} {
+		run := func(argv ...string) (int, string, string) {
+			return runCLI(append([]string{"--host", fmt.Sprintf("%s:%d", vsw.Host, vsw.HTTPPort), "--model", "gs110emx", "--backend", backend, "--http-password", "password"}, argv...), "n\n", nil)
+		}
+		web := backend == "http"
+		code, out, errOut := run(append(slices.Clone(good), "--dry-run")...)
+		if code != safety.ExitOK || strings.Contains(out, "gw 10.1.5.1 and turn DHCP off") != web {
+			t.Errorf("%s, dry run: %d, %q, %q", backend, code, out, errOut)
+		}
+		_, out, errOut = run(append(slices.Clone(good), "--force")...)
+		if all := out + errOut; !strings.Contains(all, "can strand the switch") || strings.Contains(all, "Over the web UI it also turns DHCP off.") != web {
+			t.Errorf("%s, asked: %q", backend, all)
+		}
+		for _, last := range []string{"--dry-run", "--force"} {
+			code, out, errOut = run("ip", "set", "10.1.5", "1.2.3.4", "10.1.5.1", last)
+			if code == safety.ExitOK || !strings.Contains(errOut, `"10.1.5" is not an IPv4 address`) || strings.Contains(out+errOut, "About to") {
+				t.Errorf("%s %s, bad address: %d, %q, %q", backend, last, code, out, errOut)
+			}
+		}
+		if code, _, errOut = run("ip", "set", "10.1.5", "1.2.3.4", "10.1.5.1", "-y"); code != safety.ExitProtected {
+			t.Errorf("%s, without force: %d, %q", backend, code, errOut)
 		}
 	}
 }

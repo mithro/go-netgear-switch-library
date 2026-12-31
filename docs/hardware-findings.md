@@ -1591,11 +1591,17 @@ request of its own; neither was ever tried on a real switch.
 - **Not known:** what the switch answers when the address changes, and whether before or after it moves; whether it
   applies the change at once, and keeps it after a restart; what its error for a bad value looks like; whether the
   session goes on at the new address. The place of the session at the old one may stay taken
-  until it runs out.
+  until it runs out. Also not known: whether it takes the gateway 0.0.0.0, for none, which the library lets
+  through; and whether it escapes a quote in the name, which is on the same page. The library refuses the change
+  if it cannot tell where the name ends.
 - **What the library does:** it sends the request once, and reads the page at the old address. If nothing answers there,
   or another switch does, the error says that the outcome is not known and where to look. It does not log in at
-  the new address. An address that cannot be a switch's is refused before the login; that the gateway is in the
-  same network is not checked. If the switch has these values already and no DHCP, nothing is sent.
+  the new address. An address, netmask or gateway that can never be one is refused before the login, as on every
+  backend (`internal/mgmtip`); that the gateway is in the same network is not checked. If the switch has these
+  values already and no DHCP, nothing is sent.
+- **The session token can reach another device.** It is in the address of the page that is read afterwards, without
+  encryption. If the switch has moved and another device has its old address, that device gets the token,
+  which may still be valid on the switch at the new one.
 - **In the fake** the address changes only in the pages: it goes on answering where it was.
 - **To settle,** on a spare switch, with a computer in both networks and its button for a factory reset in reach: note
   `gngsw ip` over NSDP and HTTP; `gngsw --backend http ip set` with another address of the same network, and

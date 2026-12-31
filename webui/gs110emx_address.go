@@ -2,39 +2,12 @@ package webui
 
 import (
 	"context"
-	"encoding/binary"
 	"errors"
 	"fmt"
-	"net/netip"
 
+	"github.com/mithro/go-netgear-switch-library/internal/mgmtip"
 	"github.com/mithro/go-netgear-switch-library/model"
 )
-
-// checkMgmtIP returns an error unless the three can be a switch's static address. The page
-// of the gs110emx checks characters alone. Whether the gateway is in the switch's network
-// is left to the caller: a wrong one does not stop access from the same network.
-func checkMgmtIP(address, netmask, gateway string) error {
-	parsed := map[string]netip.Addr{}
-	for _, v := range []struct{ what, text string }{{"address", address}, {"netmask", netmask}, {"gateway", gateway}} {
-		ip, err := netip.ParseAddr(v.text)
-		if err != nil || !ip.Is4() {
-			return fmt.Errorf("the %s %q is not an IPv4 address in dotted form: %w", v.what, v.text, model.ErrConfig)
-		}
-		parsed[v.what] = ip
-	}
-	bits := func(what string) uint32 { b := parsed[what].As4(); return binary.BigEndian.Uint32(b[:]) }
-	mask, host := bits("netmask"), ^bits("netmask")
-	if mask == 0 || host&(host+1) != 0 {
-		return fmt.Errorf("%s is not a netmask: %w", netmask, model.ErrConfig)
-	}
-	ip := parsed["address"]
-	// A mask of 31 or 32 bits leaves no address for the network itself.
-	reserved := host > 1 && (bits("address")&host == 0 || bits("address")&host == host)
-	if ip.IsUnspecified() || ip.IsLoopback() || ip.IsMulticast() || ip.As4()[0] == 0 || ip.As4()[0] >= 240 || reserved {
-		return fmt.Errorf("a switch cannot have the address %s with the netmask %s: %w", address, netmask, model.ErrConfig)
-	}
-	return nil
-}
 
 // setGS110EMXMgmtIP sets the management address on the system information page. It is the
 // request with which [Writer.SetHostname] was run on a real switch, with other values in
@@ -47,7 +20,7 @@ func (w *Writer) setGS110EMXMgmtIP(ctx context.Context, address, netmask, gatewa
 	if !force {
 		return fmt.Errorf("set_mgmt_ip moves the address this session is using and can leave the switch unreachable; pass force=true: %w", model.ErrProtectedPort)
 	}
-	if err := checkMgmtIP(address, netmask, gateway); err != nil {
+	if err := mgmtip.Check(address, netmask, gateway); err != nil {
 		return err
 	}
 	page, err := w.session.GetPage(ctx, path)
@@ -65,21 +38,23 @@ func (w *Writer) setGS110EMXMgmtIP(ctx context.Context, address, netmask, gatewa
 	}
 
 	what := fmt.Sprintf("management IP -> %s/%s via %s", address, netmask, gateway)
-	unknown := func(err error) error {
-		if address != before.IPAddress {
-			err = fmt.Errorf("the switch may have moved from %s to %s, so look for it there first: %w", before.IPAddress, address, err)
+	whereTo := func(err error) error {
+		if address == before.IPAddress {
+			return err
 		}
-		return errSentUnverified(what, err)
+		return fmt.Errorf("the switch may have moved from %s to %s, so look for it there first: %w", before.IPAddress, address, err)
 	}
+	unknown := func(err error) error { return errSentUnverified(what, whereTo(err)) }
 	reply, err := w.session.PostForm(ctx, path, GS110EMXSwitchInfoForm(before.SwitchName, emxDHCPOff, address, netmask, gateway))
 	var notSent *notSentError
+	var bounced *postBouncedError
 	switch {
-	case errors.As(err, &notSent) || errors.Is(err, model.ErrHTTPAuth): // which says what became of the request
+	case errors.As(err, &notSent) || errors.As(err, &bounced): // the switch did not act on it
 		return fmt.Errorf("%s: %w", what, err)
 	case err != nil: // as a switch that has moved may well do
 		return unknown(err)
 	case isLoginPage(w.spec, reply):
-		return errLoginReply(what)
+		return whereTo(errLoginReply(what))
 	}
 	if msg := w.gs110emxRefusal(reply); msg != "" {
 		return errHTTP("switch refused %s; it said: %s", what, msg)

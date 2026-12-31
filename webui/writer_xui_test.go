@@ -335,7 +335,7 @@ func TestFastpathSetMgmtIPSurfacesRefusal(t *testing.T) {
 	sess.honourWrites = false
 	sess.errFlag = true
 	w := mustNewWriter(t, sess, "gsm7252ps")
-	err := w.SetMgmtIP(context.Background(), "10.9.9.999", "255.255.0.0", "10.9.0.1", true)
+	err := w.SetMgmtIP(context.Background(), "10.9.9.99", "255.255.0.0", "10.9.0.1", true)
 	fastpathErrContains(t, err, "switch refused")
 }
 
@@ -1131,6 +1131,7 @@ type gs110emxSysinfoFakeSession struct {
 	after             func(*gs110emxSysinfoFakeSession)
 	errMsg            string // the POST's reply has it
 	reply             string // if set, the whole reply
+	afterPage         string // if set, the page after the POST
 }
 
 func newGS110EMXSysinfoFakeSession() *gs110emxSysinfoFakeSession {
@@ -1151,7 +1152,7 @@ func (s *gs110emxSysinfoFakeSession) render() string {
 			`<td>Serial Number</td><td>53H60253A0032</td>`+
 			`<td>MAC Address</td><td>`+cmp.Or(s.mac, "bc:a5:11:b8:ec:f1")+`</td>`+
 			`<td>Firmware Version</td><td>1.0.1.4</td>`+
-			`<input name="switch_name" value="%s">`+
+			`<input name="switch_name" value="%s" size="25">`+
 			`<tr data-select-value="%s">`+
 			`<input name="IP_ADDRESS" value="%s">`+
 			`<input name="SUBNET_MASK" value="%s">`+
@@ -1168,6 +1169,9 @@ func (s *gs110emxSysinfoFakeSession) GetPage(_ context.Context, path string) (st
 	}
 	if len(s.posts) > 0 && s.afterErr != nil {
 		return "", s.afterErr
+	}
+	if len(s.posts) > 0 && s.afterPage != "" {
+		return s.afterPage, nil
 	}
 	return s.render(), nil
 }

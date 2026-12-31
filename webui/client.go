@@ -1450,6 +1450,7 @@ type redirectedError struct {
 	status int    // 0 if net/http could not read the address, as it then hides the answer
 	to     string // without the query, which can hold a session token
 	login  bool   // to is the login page: the session is gone
+	other  bool   // to is on another host, scheme or port, and names it
 }
 
 func redirected(spec *HTTPModelSpec, path string, resp *http.Response) *redirectedError {
@@ -1457,6 +1458,9 @@ func redirected(spec *HTTPModelSpec, path string, resp *http.Response) *redirect
 	if to, err := resp.Location(); err == nil {
 		e.to = to.Path
 		e.login = leadsToLogin(spec, to)
+		if resp.Request != nil && !sameSwitch(resp.Request.URL, to) {
+			e.to, e.other = withoutQuery(to), true
+		}
 	}
 	return e
 }
@@ -1466,7 +1470,9 @@ func (e *redirectedError) Error() string {
 		return fmt.Sprintf("POST %s: the request was sent, but %s; it is not known whether the request was applied, and it was NOT re-sent: %s", e.path, errBadLocation, e.Unwrap())
 	}
 	to := "to no address"
-	if e.login {
+	if e.other { // perhaps the switch's new one
+		to = fmt.Sprintf("to %q, another address", e.to)
+	} else if e.login {
 		to = fmt.Sprintf("to its login page %q, so the session is gone", e.to)
 	} else if e.to != "" {
 		to = fmt.Sprintf("to %q", e.to)

@@ -648,8 +648,12 @@ func (s *Switch) RemoveSyslogCollector(ctx context.Context, host string, o Write
 // SetMgmtIP sets the switch's own address, netmask and gateway, each in dotted
 // form. It always needs Force, since a mistake can put the switch out of reach;
 // otherwise the error wraps [ErrProtectedPort].
+// What can never be a switch's address, netmask or gateway is refused with an error
+// wrapping [ErrConfig], and nothing is sent; the gateway 0.0.0.0, for none, is not.
 // It then reads the address back over the same connection, so a successful move
 // to another address can also end in an error.
+//
+// The web UI turns DHCP off with the same request. NSDP leaves DHCP as it is.
 //
 // NSDP and the command line serve it, and so does the web UI of the M4300s,
 // GSM7252PS, S3300 and GS110EMX, which was never tried on a real switch. SNMP serves

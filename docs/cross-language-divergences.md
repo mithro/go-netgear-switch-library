@@ -665,7 +665,15 @@ Go is right and Python main (`23af0e1`) wrong in each of these.
 16. **The management address of the GS110EMX** can be set over HTTP (`setGS110EMXMgmtIP` in
     `webui/gs110emx_address.go`; MGMT-1 in docs/hardware-findings.md). Python refuses it for want of a
     form of the managed models, though it sends the same form for the name (`_set_gs110emx_hostname`).
-    Go also refuses, before the login, what cannot be an address, and sends nothing if the switch has the values.
+    Go sends nothing if the switch has the values.
+17. **What can never be a switch's address, netmask or gateway** is refused with `ErrConfig` before anything is sent,
+    on every backend and in a dry run of gngsw (`internal/mgmtip`): `10.1.5`, the mask 1.2.3.4, the gateway 224.0.0.1,
+    the switch's own new address as the gateway, or an empty one. The gateway 0.0.0.0 and one in another network pass.
+    Python sends most of them, and over NSDP raises an `OSError` for text that is no address.
+18. **A value on the GS110EMX's and GS105PE's system page ends at the quote that began it** (`namedInputValue` in
+    `webui/parse_gs110emx.go`). Python's `_named_input_value` ends it at the first quote of either kind, so it reads
+    `value="tim's switch"` as `tim`. If the value has the quote that began it, not escaped, its end is not known, and Go
+    gives an error. Whether a switch escapes them was never seen.
 
 Known gaps, in both languages. Each needs a capture from a real switch:
 

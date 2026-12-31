@@ -60,6 +60,7 @@ import (
 	"time"
 
 	"github.com/mithro/go-netgear-switch-library/internal/adminmode"
+	"github.com/mithro/go-netgear-switch-library/internal/mgmtip"
 	"github.com/mithro/go-netgear-switch-library/model"
 )
 
@@ -2354,9 +2355,9 @@ func (w *Writer) setGS110EMXHostname(ctx context.Context, name string) error {
 // change worked. It has not been tested on a real switch, only against the fake
 // one.
 //
-// On the gs110emx an address, netmask or gateway that cannot be one gives an error
-// wrapping [model.ErrConfig], and nothing is sent, nor if the switch has all three already
-// and no DHCP. DHCP is turned off with the same request.
+// DHCP is turned off with the same request. An address, netmask or gateway that cannot be
+// one gives an error wrapping [model.ErrConfig], and nothing is sent. Nor is it on the
+// gs110emx if the switch has all three already and no DHCP.
 func (w *Writer) SetMgmtIP(ctx context.Context, address, netmask, gateway string, force bool) error {
 	if w.spec.HTMLDialect == HTMLDialectGS110EMX {
 		return w.setGS110EMXMgmtIP(ctx, address, netmask, gateway, force)
@@ -2367,6 +2368,9 @@ func (w *Writer) SetMgmtIP(ctx context.Context, address, netmask, gateway string
 	}
 	if !force {
 		return fmt.Errorf("set_mgmt_ip moves the address this session is using and can leave the switch unreachable; pass force=true: %w", model.ErrProtectedPort)
+	}
+	if err := mgmtip.Check(address, netmask, gateway); err != nil {
+		return err
 	}
 	html, err := w.session.GetPage(ctx, path)
 	if err != nil {

@@ -469,3 +469,25 @@ func TestPostWhoseAnswerIsCutShort(t *testing.T) {
 		t.Errorf("err = %v", err)
 	}
 }
+
+// A redirect to another address may be to the switch's new one, so the error names it. It
+// does not call it the switch's login page, whose path may be "/".
+func TestPostRedirectedToAnotherAddress(t *testing.T) {
+	c := webui.NewHTTPClient("switch.invalid", "password", webui.HTTPSpecs["gs110emx"], webui.WithTransport(roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		resp := &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Request: r}
+		body := `<input id="rand" value="1">`
+		switch {
+		case r.URL.Path == "/x.html":
+			resp.StatusCode = http.StatusFound
+			resp.Header.Set("Location", "http://10.1.5.99/?Gambit=SECRET")
+		case r.Method == http.MethodPost:
+			body = `<input type="hidden" name="Gambit" value="SECRET">`
+		}
+		resp.Body = io.NopCloser(strings.NewReader(body))
+		return resp, nil
+	})))
+	_, err := c.PostForm(context.Background(), "/x.html", nil)
+	if text := fmt.Sprint(err); !strings.Contains(text, `a redirect to "http://10.1.5.99/", another address; it is not known`) || strings.Contains(text, "login page") || strings.Contains(text, "SECRET") {
+		t.Error(err)
+	}
+}

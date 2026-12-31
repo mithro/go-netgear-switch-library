@@ -210,7 +210,7 @@ func ParseGS105PEStats(html string) ([]model.PortStats, error) {
 var gs105peDHCPSelectRE = regexp.MustCompile(`(?s)<select[^>]*id="dhcpMode".*?<option value="1"[^>]*selected`)
 
 // ParseGS105PESysInfo parses the gs105pe system page (switch_info.cgi). The
-// error names every field that is missing. A missing host name is not an error;
+// error names every field that is missing or cannot be read. A missing host name is not an error;
 // SwitchName is then empty.
 func ParseGS105PESysInfo(html string) (HTTPSysInfo, error) {
 	productName, okProduct := labeledCell(html, "Product Name")
@@ -220,6 +220,7 @@ func ParseGS105PESysInfo(html string) (HTTPSysInfo, error) {
 	ipAddress, okIP := namedInputValue(html, "ip_address")
 	subnetMask, okMask := namedInputValue(html, "subnet_mask")
 	gatewayAddress, okGateway := namedInputValue(html, "gateway_address")
+	switchName, okName := namedInputValue(html, "switch_name")
 
 	var missing []string
 	for _, f := range []struct {
@@ -233,19 +234,19 @@ func ParseGS105PESysInfo(html string) (HTTPSysInfo, error) {
 		{"ip_address", okIP},
 		{"subnet_mask", okMask},
 		{"gateway_address", okGateway},
+		{"switch_name", okName || !namesInput(html, "switch_name")},
 	} {
 		if !f.ok {
 			missing = append(missing, f.name)
 		}
 	}
 	if len(missing) > 0 {
-		return HTTPSysInfo{}, errUnexpectedPage("switch_info.cgi: missing expected field(s): %s", strings.Join(missing, ", "))
+		return HTTPSysInfo{}, errUnexpectedPage("switch_info.cgi: missing or unreadable field(s): %s", strings.Join(missing, ", "))
 	}
 	ipMode := model.IPModeStatic
 	if gs105peDHCPSelectRE.MatchString(html) {
 		ipMode = model.IPModeDHCP
 	}
-	switchName, _ := namedInputValue(html, "switch_name")
 	return HTTPSysInfo{
 		ProductName:     productName,
 		SwitchName:      switchName,
