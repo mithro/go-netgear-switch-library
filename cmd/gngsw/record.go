@@ -27,7 +27,7 @@ UI is only used with --backend http.
 
 --dry-run prints everything that would be sent. Telnet is only used with
 --backend telnet. It sends the password unencrypted, and so does the web UI of all models
-but the M4300-16X. The HTTPS certificate and the SSH host key are read first, and if one
+but the M4300-16X, unless --https is given where the model has it. The HTTPS certificate and the SSH host key are read first, and if one
 is not the pinned one, or a pinned one cannot be read, no password or community is sent. An SNMP request that
 gets no answer is sent once more; nothing else is repeated. If the switch asks about
 unsaved changes at the end, the program hangs up without an answer.

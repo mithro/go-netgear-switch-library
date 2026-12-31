@@ -462,7 +462,8 @@ func sortedUniquePorts(ports []int) []int {
 // read.
 //
 // host is an address or name. For SNMP and the web UI it may carry a port, as
-// "192.0.2.10:8161", also with [WithHTTPS]; for SSH and telnet use [WithSSHPort] and [WithTelnetPort].
+// "192.0.2.10:8161", also with [WithHTTPS]; for SSH and telnet use [WithSSHPort] and
+// [WithTelnetPort].
 // Without one the web UI is reached on the model's own port, which is 49152 on
 // the M4300-16X.
 //
