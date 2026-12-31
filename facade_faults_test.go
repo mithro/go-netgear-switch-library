@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"slices"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -147,6 +148,12 @@ func flChange(op, certPEM, keyPEM string) osChange {
 		change.steps = []osWrite{func(c C, s *S, w W) error { _, err := s.SaveConfig(c, w); return err }}
 	case "upload_certificate":
 		change.steps = []osWrite{func(c C, s *S, w W) error { return s.UploadCertificate(c, certPEM, keyPEM, w.Force) }}
+	case "upload_ssh_host_key_scp": // with SSH on, so that it has to be turned off and on
+		key := change.prepare
+		change.prepare = func(st *virtual.State) {
+			key(st)
+			st.Services["ssh"] = virtual.ServiceSim{Enabled: true, Present: "DSA"}
+		}
 	case "upload_certificate_scp":
 		change.steps = []osWrite{func(c C, s *S, w W) error {
 			return s.UploadCertificateSCP(c, netgearswitch.SCPCertificate{Source: "user@host", Password: "x", RemoteDir: "/x"}, w.Force)
@@ -161,29 +168,35 @@ var flModels = map[model.Backend][]string{
 	model.BackendNSDP:    {"gs105pe", "gs110emx"},
 	model.BackendHTTP:    {"gsm7252ps", "gs728tpp", "gs110emx", "gs305ep", "gs105pe"},
 	model.BackendSSH:     {"m4300-24x"},
-	model.BackendTelnet:  {"gsm7228ps"},
+	model.BackendTelnet:  {"m4300-24x"},
 	model.BackendConsole: {"gsm7252ps"},
 }
 
-// Every write was tried once in every mode on every model and backend, on 2027-01-01. That
-// takes too long for each run of the tests.
+// Every write was tried once in every mode on every model and backend, on 2027-01-01
+// (upload_ssh_host_key_scp later that day). That takes too long for each run of the tests.
 //
 // flOnConsole are the writes that each run tries there. The console differs from telnet only
 // in how it is reached. flReadForAMinute are those that over SNMP look for a minute for what
 // the switch has now, whatever ctx says.
-var flOnConsole = []string{"set_port_enabled", "set_poe_config", "add_snmp_community", "generate_ssh_host_key", "save_config", "upload_certificate_scp"}
+var flOnConsole = []string{"set_port_enabled", "set_poe_config", "add_snmp_community", "generate_ssh_host_key", "save_config", "upload_certificate_scp", "upload_ssh_host_key_scp"}
 var flReadForAMinute = []string{"add_snmp_community", "change_snmp_community", "remove_snmp_community", "set_port_speed", "set_flow_control", "set_poe_config"}
 
 // flHonest matches what the errors of the library say when a change may have been made, or
 // what it found when it looked.
-var flHonest = regexp.MustCompile(`(?i)not known|unknown|could not be (verified|confirmed)|cannot be read back|may have (been|done)|part or none of it|` +
+var flHonest = regexp.MustCompile(`(?i)not known|unknown|could not be (verified|confirmed|seen to be on again)|cannot be read back|may have (been|done)|part or none of it|` +
 	`this step is not complete\. The switch now has|(the PoE configuration of port .*|the community at position .*|new certificate, so it) is|is set now|can(not)? be used|not in the list any more|HTTPS was turned on at the second attempt`)
 
 // flFalse matches what may not be said of a request that the switch has carried out.
 var flFalse = regexp.MustCompile(`(?i)nothing (was|has been|is) (changed|sent|done)|was not (sent|changed|applied)|did not do it`)
 
+// flOff matches what must be said if a service was left off that was on before.
+var flOff = map[string]*regexp.Regexp{
+	"ssh":   regexp.MustCompile(`SSH (was|is|may be) [^.]*(could not be seen to be on again|off)`),
+	"https": regexp.MustCompile(`HTTPS service (is on is UNKNOWN|was left OFF)`),
+}
+
 // flAgain are the changes that may come twice: SNMP requests, since each sets a value that
-// does not depend on the one before, and turning PoE on again, on the GS728TPP's page.
+// does not depend on the one before, and turning on again what was turned off for the change: PoE on the GS728TPP's page, or HTTPS.
 func flAgain(b model.Backend, op string) bool {
 	return b == model.BackendSNMP || b == model.BackendHTTP && (op == "cycle_poe" || op == "clear_poe_fault") || op == "upload_certificate_scp"
 }
@@ -200,7 +213,8 @@ func TestWritesWhoseAnswerIsLost(t *testing.T) {
 				t.Fatal(err)
 			}
 			for _, op := range capabilities.WriteOperations {
-				if !capabilities.For(m, b, op).Supported() || b == model.BackendConsole && !slices.Contains(flOnConsole, op.Name) {
+				if !capabilities.For(m, b, op).Supported() || b == model.BackendConsole && !slices.Contains(flOnConsole, op.Name) ||
+					b == model.BackendTelnet && op.Name == "upload_certificate_scp" { // it goes over SSH then too
 					continue
 				}
 				change := flChange(op.Name, certPEM, keyPEM)
@@ -246,6 +260,15 @@ func flCheck(t *testing.T, what string, r, good flResult, again bool) {
 		return
 	}
 	text := r.err.Error()
+	for _, service := range []string{"ssh", "https"} {
+		on := "Services[" + service + "].Enabled"
+		if r.before[on] != "" && r.after[on] == "" && good.after[on] != "" && !flOff[service].MatchString(text) {
+			t.Errorf("%s: %s was left off, and the error does not say so: %v", what, service, r.err)
+		}
+	}
+	if strings.Contains(text, "as it was before") && maps.Equal(r.before, r.after) {
+		return // it was put back, so it may say that nothing was changed
+	}
 	if said := flFalse.FindString(text); said != "" || errors.Is(r.err, model.ErrNothingChanged) || errors.Is(r.err, fastpath.ErrNotSent) {
 		t.Errorf("%s: the switch did it, but the error says %q: %v", what, said, r.err)
 	}
