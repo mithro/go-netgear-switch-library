@@ -42,6 +42,7 @@ import (
 	"github.com/mithro/go-netgear-switch-library/fastpath"
 	"github.com/mithro/go-netgear-switch-library/internal/poe"
 	"github.com/mithro/go-netgear-switch-library/model"
+	"github.com/mithro/go-netgear-switch-library/snmp"
 )
 
 func init() {
@@ -176,7 +177,7 @@ func buildCLIWriter(sw *Switch, kind cliTransportKind) (BackendWriter, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &cliWriterAdapter{Writer: writer, noSaveConfig: noSaveConfig{sw.model.Key}, noPoEConfig: noPoEConfig{poe.NoConfigByCLI(sw.model)}}, nil
+	return &cliWriterAdapter{Writer: writer, noPoEConfig: noPoEConfig{poe.NoConfigByCLI(sw.model)}}, nil
 }
 
 // requireCLIPassword rejects a nil (unresolved/unconfigured) CLI login
@@ -409,7 +410,6 @@ func buildDefaultCLISession(ctx context.Context, sw *Switch, kind cliTransportKi
 // (fastpath/writer.go) -- and are promoted verbatim from the embedded Writer.
 type cliWriterAdapter struct {
 	*fastpath.Writer
-	noSaveConfig
 	noPoEConfig
 }
 
@@ -424,6 +424,11 @@ func (a *cliWriterAdapter) CreateVlan(ctx context.Context, vlanID int, name stri
 // DeleteVlan delegates to the embedded Writer's DeleteVLAN.
 func (a *cliWriterAdapter) DeleteVlan(ctx context.Context, vlanID int, force bool) error {
 	return a.DeleteVLAN(ctx, vlanID, force)
+}
+
+// SaveConfig delegates to the embedded Writer's SaveConfig, which has fixed waits.
+func (a *cliWriterAdapter) SaveConfig(ctx context.Context, _ snmp.SaveConfigTimeouts, force bool) (model.SaveConfigResult, error) {
+	return a.Writer.SaveConfig(ctx, force)
 }
 
 // SetVlanMembership delegates to the embedded Writer's SetVLANMembership.

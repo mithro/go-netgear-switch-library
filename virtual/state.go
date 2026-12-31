@@ -557,7 +557,7 @@ type State struct {
 	// EventLog is the switch's event log and uptime. nil means neither is
 	// served over SNMP. Only the gsm7252ps and gsm7228ps seeds have one.
 	EventLog *EventLogSim
-	// SaveConfig is what the switch does when asked over SNMP to save its
+	// SaveConfig is what the switch does when asked to save its
 	// configuration. See also Unsaved. Only gsm7252ps and gsm7228ps use it.
 	SaveConfig SaveConfigSim
 

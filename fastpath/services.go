@@ -472,7 +472,7 @@ func (w *Writer) serviceWarnings(service model.Service, on bool, before, after s
 			out = append(out, fmt.Sprintf("%s also changed, from %s to %s", other, onOff(was), onOff(is)))
 		}
 	}
-	return append(out, "the change is not saved, so a restart of the switch brings the old state back")
+	return append(out, "the change is not saved, so a restart of the switch brings the old state back; save_config saves all that is running")
 }
 
 // needs says what service cannot work without, and what the switch says about it.

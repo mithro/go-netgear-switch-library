@@ -65,7 +65,8 @@ func GetSaveConfigOids(m *model.SwitchModel) (SaveConfigOids, error) {
 	}
 	sort.Strings(known)
 	return SaveConfigOids{}, fmt.Errorf("model %q: saving the running configuration over SNMP is only supported on %s "+
-		"(the models whose agent was read answering the save objects); no other model's agent has been checked: %w",
+		"(the models whose agent was read answering the save objects); no other model's agent has been checked. "+
+		"A FASTPATH switch can save over its command line instead, backend ssh or telnet: %w",
 		m.Key, strings.Join(known, ", "), model.ErrUnsupportedCapability)
 }
 

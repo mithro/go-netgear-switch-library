@@ -6,6 +6,7 @@ package virtual
 import (
 	"bufio"
 	"context"
+	"errors"
 	"io"
 	"strings"
 	"time"
@@ -91,7 +92,7 @@ func cliReload(ctx context.Context, write func(string) bool, in *cliInput, face 
 			return false, err
 		}
 		if key == "y" {
-			if _, err := face.RunWriteMemory(ctx, "write memory", false); err != nil {
+			if _, err := face.RunWriteMemory(ctx, "write memory", false); err != nil && !errors.Is(err, fastpath.ErrCliCommandRejected) {
 				return false, err
 			}
 		}

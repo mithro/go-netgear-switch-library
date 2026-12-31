@@ -1561,6 +1561,7 @@ func TestDeployCertificateSCPSaysWhetherItWasSaved(t *testing.T) {
 		{ErrNotSent, not, unknown},
 		{fmt.Errorf("%w: %w", errCancelledFirst, context.Canceled), not, unknown},
 		{ErrCliTransport, unknown, not},
+		{ErrCliWrongAnswer, unknown, not},
 		{context.DeadlineExceeded, unknown, not},
 	} {
 		sess := newHTTPSSession()

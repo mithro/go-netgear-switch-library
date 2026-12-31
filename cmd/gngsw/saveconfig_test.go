@@ -106,3 +106,32 @@ func TestSaveConfigCommandHelpExplainsExitCodes(t *testing.T) {
 		t.Errorf("exit %d, help:\n%s", code, out)
 	}
 }
+
+func TestSaveConfigCommandOverTheCommandLine(t *testing.T) {
+	vsw := startVirtualSwitch(t, "m4300-24x")
+	m, err := netgearswitch.GetModel("m4300-24x")
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := func(backend netgearswitch.Backend, stdin string, args ...string) (int, string, string) {
+		sw, err := netgearswitch.New(m, vsw.Host, netgearswitch.WithCLIPassword("password"), netgearswitch.WithSSHPort(vsw.SSHPort), netgearswitch.WithBackend(backend))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return runCLI(append([]string{"save-config"}, args...), stdin, snmpSwitchFactory(sw))
+	}
+	code, out, errOut := run(netgearswitch.BackendSSH, "y\n")
+	if code != 3 || !strings.Contains(out, `the switch answered: "Configuration Saved!"`) || !strings.Contains(out, "NOT CONFIRMED") ||
+		!strings.Contains(errOut, "including unsaved changes made by others") {
+		t.Errorf("exit %d, stdout %q, stderr %q", code, out, errOut)
+	}
+	vsw.State.LockState()
+	vsw.State.SaveConfig.Logs = true
+	vsw.State.UnlockState()
+	if code, out, errOut = run(netgearswitch.BackendSSH, "", "--yes"); code != 0 || !strings.Contains(out, "\nCONFIRMED") {
+		t.Errorf("with a line in the log: exit %d, stdout %q, stderr %q", code, out, errOut)
+	}
+	if code, _, errOut = run(netgearswitch.BackendSNMP, "", "--yes"); code != 1 || !strings.Contains(errOut, "ssh or telnet") {
+		t.Errorf("SNMP: exit %d, stderr %q", code, errOut)
+	}
+}

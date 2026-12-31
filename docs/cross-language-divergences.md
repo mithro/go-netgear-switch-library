@@ -52,7 +52,8 @@ Not compared:
 - Go's descriptions of single MCP arguments, which Python's server does not have,
   and the `structuredContent` that Python's SDK sends beside the text;
 - Python's asynchronous API: the tests drive the synchronous one;
-- `save_config` and `set_poe_config`, until Python has them, `set_service`, which
+- `save_config` and `set_poe_config`, until Python has them (its #35 has the first over
+  SNMP only, not over the command line), `set_service`, which
   Python leaves out on purpose, and `generate_ssh_host_key` and `delete_ssh_host_key`
   (all in `pendingWrites`), and the serial console, see "Reboots and the serial console";
 - `get_ssh_host_key_status`, which only Go has (`goOnlyReads`);
@@ -658,7 +659,8 @@ Each is a bug Python main (`23af0e1`) still has.
    successful one, as in Python. The error names the files that were
    copied, and hides a password in the SCP source. Python stops with HTTPS off
    (`cli_write.py:107` deploy_certificate_scp). A copy also needs the switch's
-   success message, and a rejected `write memory` is an error; Python accepts a
+   success message, and a `write memory` that is rejected or answers "Configuration Not
+   Saved!" is an error; Python accepts a
    bare prompt for both (`transport/cli/session.py` run_scp_copy,
    run_write_memory).
 5. **Text that could carry a second command is refused** (`fastpath/input.go`):

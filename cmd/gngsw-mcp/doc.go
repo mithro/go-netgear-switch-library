@@ -120,9 +120,12 @@
 // tool takes a private key: loading one into the switch, and logging in with one, are
 // not supported.
 //
-// save_config works on the GSM7252PS and S3300 only. Its "ok" is true only if the
-// switch was seen to save. Nobody has yet restarted a switch to check the saved
-// configuration.
+// save_config saves everything that is running, also changes made by others. It works over
+// SNMP on the GSM7252PS and S3300, and with "backend" ssh or telnet on these and the M4300s
+// (S3300: telnet only). Its "ok" is true only if the
+// switch was seen to save, which over the command line only its log shows, and only on an
+// S3300 as far as is known; "said" has its answer. Nobody has yet restarted a switch to
+// check the saved configuration.
 //
 // # Stopping
 //

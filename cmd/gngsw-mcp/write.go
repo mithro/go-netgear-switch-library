@@ -608,7 +608,7 @@ func registerSetService(s *mcp.Server, env EnvFunc) {
 			"unless the user has agreed to that. With it the session may end before the state is read back, which is " +
 			"an error saying that the outcome is NOT KNOWN: do not repeat the call, use get_services over another backend. " +
 			"Turning a service on creates no certificate or host keys. Pass the returned 'warnings' on to the user. " +
-			"Nothing is saved: a restart of the switch brings the old state back. SNMP cannot be turned on or off.",
+			"Nothing is saved: a restart of the switch brings the old state back, unless save_config is used. SNMP cannot be turned on or off.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in setServiceIn) (*mcp.CallToolResult, any, error) {
 		var result model.SetServiceResult
 		var done bool
@@ -644,12 +644,14 @@ func registerSaveConfig(s *mcp.Server, env EnvFunc) {
 	const name = "save_config"
 	addTool(s, &mcp.Tool{
 		Name: name,
-		Description: "Save the running configuration to non-volatile memory. SNMP only, on the GSM7252PS and S3300 " +
-			"only; the SET was accepted on both on 2026-12-12 (status 3, 2, 3) but no one restarted a switch to see " +
-			"the saved configuration (write_verified stays false). Stores EVERYTHING currently running, including " +
-			"others' unsaved changes. Returns what was observed: 'confirmed' (and 'ok') is true only when the status " +
-			"changed around the request and ended complete. False without an 'error' means the save may have run; " +
-			"nothing showed that it did.",
+		Description: "Save the running configuration to non-volatile memory. Stores EVERYTHING currently running, including " +
+			"others' unsaved changes. Over SNMP on the GSM7252PS and S3300 (the SET was accepted on both on 2026-12-12, " +
+			"status 3, 2, 3); with backend ssh or telnet on these and the M4300s, which NEED the backend named " +
+			"(S3300: telnet only). No one restarted a switch to see the saved configuration (write_verified stays " +
+			"false). Returns what was observed: 'confirmed' (and 'ok') is true only when the SNMP status " +
+			"changed around the request and ended complete, or when the switch's log has a new line about it. " +
+			"False without an 'error' means the save may have run; nothing showed that it did. That is normal on an " +
+			"M4300, where 'said' has the switch's answer. If an error says NOT KNOWN, do not just save again: ask the user.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in saveConfigIn) (*mcp.CallToolResult, any, error) {
 		ctx, end, err := beginWrite(ctx, name)
 		if err != nil {

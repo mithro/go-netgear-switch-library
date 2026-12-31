@@ -1,6 +1,7 @@
 package fmtx
 
 import (
+	"fmt"
 	"strings"
 
 	"github.com/mithro/go-netgear-switch-library/model"
@@ -12,10 +13,12 @@ type SaveConfigReport struct {
 	// Model is the registry key.
 	Model string `json:"model"`
 	// StatusBefore is the status just before the request.
-	StatusBefore string `json:"status_before"`
+	StatusBefore string `json:"status_before,omitempty"`
 	// StatusesAfter lists the statuses seen after it, in order, without
 	// repeats.
-	StatusesAfter []string `json:"statuses_after"`
+	StatusesAfter []string `json:"statuses_after,omitempty"`
+	// Said is what the switch answered over the command line, which has no status.
+	Said string `json:"said,omitempty"`
 	// InProcessSeen reports whether the switch was seen saving.
 	InProcessSeen bool `json:"in_process_seen"`
 	// Confirmed reports whether the status showed that this save ran.
@@ -30,10 +33,15 @@ func NewSaveConfigReport(r model.SaveConfigResult) SaveConfigReport {
 	for i, s := range r.StatusesAfter {
 		after[i] = s.String()
 	}
+	before := ""
+	if r.StatusBefore != 0 {
+		before = r.StatusBefore.String()
+	}
 	return SaveConfigReport{
 		Model:         r.ModelKey,
-		StatusBefore:  r.StatusBefore.String(),
+		StatusBefore:  before,
 		StatusesAfter: after,
+		Said:          r.Said,
 		InProcessSeen: r.InProcessSeen(),
 		Confirmed:     r.Confirmed,
 		WriteVerified: r.WriteVerified,
@@ -43,6 +51,9 @@ func NewSaveConfigReport(r model.SaveConfigResult) SaveConfigReport {
 // SaveConfigText returns r as text for people, with an explanation if the save
 // was not confirmed.
 func SaveConfigText(r SaveConfigReport) string {
+	if r.StatusBefore == "" {
+		return saveByCLIText(r)
+	}
 	lines := []string{
 		"model " + r.Model,
 		"status before the request:  " + r.StatusBefore,
@@ -58,6 +69,21 @@ func SaveConfigText(r SaveConfigReport) string {
 	if !r.WriteVerified {
 		lines = append(lines, "note: the SET was accepted on this model's hardware on 2026-12-12 (status 3, 2, 3), "+
 			"but this write is not verified: no one compared the startup configuration or restarted a switch")
+	}
+	return strings.Join(lines, "\n")
+}
+
+// saveByCLIText is SaveConfigText for a save over the command line.
+func saveByCLIText(r SaveConfigReport) string {
+	lines := []string{"model " + r.Model, fmt.Sprintf("the switch answered: %q", r.Said)}
+	if r.Confirmed {
+		lines = append(lines, "CONFIRMED: the switch's log has a new line that says that it stored a configuration")
+	} else {
+		lines = append(lines, "NOT CONFIRMED: apart from that answer nothing shows the save. The switch's log has no new line about it, "+
+			"or could not be read; such a line was seen on an S3300 only")
+	}
+	if !r.WriteVerified {
+		lines = append(lines, "note: this write is not verified: no one compared the startup configuration or restarted a switch")
 	}
 	return strings.Join(lines, "\n")
 }

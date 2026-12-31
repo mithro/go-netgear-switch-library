@@ -6,7 +6,7 @@ package capabilities
 // TestGoMatrixMatchesPinnedPythonMatrix once the fixture contains it, and must
 // then be removed so that its rows are compared.
 var pendingInPython = map[string]string{
-	"save_config":    "#35",
+	"save_config":    "#35, over SNMP only",
 	"set_poe_config": "no pull request yet",
 	"set_service":    "none: Python deliberately has no service writes",
 

@@ -3,10 +3,12 @@ package main
 import (
 	"fmt"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
 	netgearswitch "github.com/mithro/go-netgear-switch-library"
+	"github.com/mithro/go-netgear-switch-library/cmd/internal/resolve"
 	"github.com/mithro/go-netgear-switch-library/virtual"
 )
 
@@ -51,5 +53,35 @@ func TestSaveConfigTool(t *testing.T) {
 		if got["unsupported"] != true || got["op"] != "save_config" || got["detail"] == nil {
 			t.Errorf("%s = %v, want unsupported", name, got)
 		}
+	}
+}
+
+// Over the command line the switch's answer is shown, and only its log makes it ok.
+func TestSaveConfigToolOverTheCommandLine(t *testing.T) {
+	vsw := startVirtualSwitch(t, "m4300-24x")
+	before := newSwitch
+	t.Cleanup(func() { newSwitch = before })
+	newSwitch = func(p resolve.Params, opts ...resolve.Option) (*netgearswitch.Switch, error) {
+		sw, err := before(p, opts...) // no argument can name the fake's port
+		if err == nil {
+			netgearswitch.WithSSHPort(vsw.SSHPort)(sw)
+			netgearswitch.WithCLIPassword("password")(sw)
+		}
+		return sw, err
+	}
+	session := newTestSession(t, BuildServer(writeEnabledEnv(nil)))
+	args := map[string]any{"host": vsw.Host, "model": "m4300-24x", "community": "public", "backend": "ssh"}
+	for _, logs := range []bool{false, true} {
+		vsw.State.LockState()
+		vsw.State.SaveConfig.Logs = logs
+		vsw.State.UnlockState()
+		got := jsonObjectOf(t, callTool(t, session, "save_config", args))
+		if got["ok"] != logs || got["confirmed"] != logs || got["said"] != "Configuration Saved!" || got["status_before"] != nil {
+			t.Errorf("with a line in the log %v: %v", logs, got)
+		}
+	}
+	delete(args, "backend")
+	if got := jsonObjectOf(t, callTool(t, session, "save_config", args)); got["unsupported"] != true || !strings.Contains(fmt.Sprint(got["detail"]), "ssh or telnet") {
+		t.Errorf("without a backend: %v", got)
 	}
 }

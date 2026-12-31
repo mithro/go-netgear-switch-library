@@ -45,6 +45,7 @@
 package fastpath
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -584,7 +585,8 @@ func (d *ShellDriver) RunSCPCopy(ctx context.Context, command, scpPassword strin
 }
 
 // RunWriteMemory implements [Session]. It returns an error wrapping
-// [ErrCliCommandRejected] if the switch prints a known error message, and one
+// [ErrCliCommandRejected] if the switch prints a known error message or says that the
+// configuration was not saved, and one
 // wrapping [ErrCliTransport] if the prompt does not return.
 func (d *ShellDriver) RunWriteMemory(ctx context.Context, command string, prestuff bool) (string, error) {
 	if err := d.begin(ctx, command); err != nil {
@@ -629,7 +631,7 @@ func (d *ShellDriver) RunWriteMemory(ctx context.Context, command string, prestu
 		return "", fmt.Errorf("%w; write memory did not complete", err)
 	}
 	d.waiting = false
-	if said := rejectionRE.FindString(out); said != "" {
+	if said := cmp.Or(rejectionRE.FindString(out), notSavedRE.FindString(out)); said != "" {
 		return "", fmt.Errorf("%w: %q: %s", ErrCliCommandRejected, command, strings.TrimSpace(said))
 	}
 	return transcript, nil

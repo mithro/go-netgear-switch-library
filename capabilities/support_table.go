@@ -52,7 +52,7 @@
 //	delete_vlan             S-CT       S-CT       SHCT       S-T
 //	set_mgmt_ip             SHCT       -HCT       -HCT       -HT
 //	set_hostname            S-CT       S-CT       S-CT       S-T
-//	save_config             ----       ----       S*---      S*--
+//	save_config             --C*T*     --C*T*     S*-C*T*    S*-T*
 //	set_service             --C*T*     --C*T*     --C*T*     ---
 //	generate_ssh_host_key   ---T*      ---T*      ---T*      ---
 //	delete_ssh_host_key     ---T*      ---T*      ---T*      ---

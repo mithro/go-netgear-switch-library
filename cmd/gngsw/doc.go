@@ -117,8 +117,8 @@
 //	poe PORT on|off|cycle|clear-fault     control PoE
 //	port PORT up|down                     enable or disable a port
 //	pvid PORT VLAN                        set a port's default VLAN
-//	save-config                           save the running configuration over
-//	                                      SNMP; GSM7252PS and S3300 only
+//	save-config                           save the running configuration; on
+//	                                      the M4300s with --backend ssh or telnet
 //	set-poe-config PORT                   change a port's PoE settings;
 //	                                      --priority, --power-mode, --limit-type,
 //	                                      --limit-mw, --detection
@@ -185,8 +185,9 @@
 // Changes are lost when the switch restarts unless they are saved. On the S3300 the next
 // login to the web UI saves them, whoever logs in; that of the command that made a change
 // comes before it, so it should not (inferred, not measured). save-config
-// does that on two models, and upload-certificate-scp as part of its work. Both
-// save everything that is running, including unsaved changes made by others.
+// does that, on the M4300s only with --backend ssh or telnet, and upload-certificate-scp as
+// part of its work. Both save everything that is running, including unsaved changes made
+// by others.
 // save-config prints whether the switch was seen to save. Nobody has yet restarted
 // a switch to check the saved configuration.
 //

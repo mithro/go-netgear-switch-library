@@ -1,6 +1,8 @@
 package fmtx
 
 import (
+	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/mithro/go-netgear-switch-library/model"
@@ -59,5 +61,21 @@ NOT CONFIRMED: the status read savingComplete before the request and at every po
 				t.Errorf("JSON (%v):\n%s\nwant:\n%s", err, got, tt.json)
 			}
 		})
+	}
+}
+
+func TestSaveConfigReportOverTheCommandLine(t *testing.T) {
+	r := NewSaveConfigReport(model.SaveConfigResult{ModelKey: "m4300-24x", Said: "Configuration Saved!"})
+	const text = "model m4300-24x\nthe switch answered: \"Configuration Saved!\"\nNOT CONFIRMED: "
+	if got := SaveConfigText(r); !strings.HasPrefix(got, text) || !strings.Contains(got, "\nnote: ") || strings.Contains(got, "SET") {
+		t.Errorf("%s", got)
+	}
+	const want = `{"model":"m4300-24x","said":"Configuration Saved!","in_process_seen":false,"confirmed":false,"write_verified":false}`
+	if got, err := json.Marshal(r); err != nil || string(got) != want {
+		t.Errorf("%s, %v", got, err)
+	}
+	r.Confirmed, r.WriteVerified = true, true
+	if got := SaveConfigText(r); !strings.Contains(got, "\nCONFIRMED: the switch's log") || strings.Contains(got, "note:") {
+		t.Errorf("%s", got)
 	}
 }

@@ -32,7 +32,7 @@
 // model and backend. It does not mean that it has been run on a real switch.
 // The other verdicts come with a reason. They say what this library does, and
 // not always what the switch could do: "save_config", for example, is implemented
-// only over SNMP on two models.
+// over SNMP on two models only.
 //
 // The tables at the end of this documentation show every verdict.
 package capabilities

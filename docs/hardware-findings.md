@@ -230,6 +230,39 @@ manufactures fields no reader consumes.
 - **Source:** the comments in `snmp/saveconfig.go`, which give the OIDs. The raw
   output is not in this repository.
 
+## SAVE-2 (open): saving the configuration with `write memory`
+- **State:** `SaveConfig` sends it over SSH and telnet on the GSM7252PS, M4300-24X and
+  M4300-16X, and over telnet on the S3300. It was never run on a real switch, and nobody
+  has recorded an answer. The certificate deployment uses the same command.
+- **From the manuals:** NETGEAR's command line manuals for version 10.0 (GSM7252PS) and
+  12.0 (M4300) have `write memory`: it does the same as `copy system:running-config
+  nvram:startup-config`. The second says that it asks first, unless `confirm` follows. For
+  the S3300 no such manual was found, so there the command itself is ASSUMED.
+- **From a program used on real switches:** how the question is answered, on all but the
+  S3300: the "y" goes with the command on the GSM7252PS, and after the question on the others.
+- **REPORTED** by owners of an M4100 in NETGEAR's forum
+  ([1](https://community.netgear.com/discussions/business-managed-switches/m4100-will-not-write-to-memory/1656851),
+  [2](https://community.netgear.com/discussions/business-managed-switches/m4100-12gf-firmware/1285609),
+  read as quoted by a search engine, since the pages refused to load): "Config file
+  'startup-config' created successfully", then "Configuration Not Saved!", and the
+  changes were gone after a restart. So the first line alone shows nothing.
+- **ASSUMED:** "Configuration Saved!" after a save that worked.
+- **What confirms a save:** only a new "Configuration propagation successful for config
+  type 0" in `show logging buffered`. It was seen on an S3300, for the saves of web logins
+  (WEB-2). Whether `write memory` logs it, and whether other models do, is not known, so
+  on those a save is reported as not confirmed.
+- **Looked at and not used:** the header of `show startup-config` has a time, but the rest
+  of that output can hold passwords, and a GSM7252PS has no such command. `dir` lists files
+  with a time, but the example in the M4300 manual does not show the saved configuration.
+- **Over the web:** the M4300 user manual has *Maintenance > Save Config*, with a check box
+  and Apply, and an auto save mode. The S3300 manual says that changes are saved by
+  themselves. No capture that we have shows a page with a save form.
+- **To record** on a spare GSM7252PS, S3300 and M4300: a raw session with `write memory`,
+  with the end of `show logging buffered` before and after, and how long it takes. If the
+  switch says nothing for 20 seconds, the library stops waiting and says NOT KNOWN. Then
+  restart the switch and check that a harmless change, such as a port's description, is
+  still there.
+
 ## TRUNK-1 (open): a port's switchport mode over the command line
 - **Why it matters:** a PVID or VLAN membership write over SSH or telnet puts a port
   in general mode, which can cut off the network behind a trunk. The library refuses

@@ -809,6 +809,8 @@ func (f *CliFace) run(command string) string {
 		return f.renderLoggingHosts()
 	case f.spec.LoggingCmd:
 		return f.renderLogging()
+	case "show logging buffered":
+		return f.state.renderLogBuffer()
 	case f.spec.UsersCmd:
 		return f.renderUsers()
 	case f.spec.HTTPServiceCmd:
@@ -899,7 +901,7 @@ func (f *CliFace) RunSCPCopy(ctx context.Context, command, _ string) (string, er
 
 // RunWriteMemory executes a command that asks for confirmation. "write memory"
 // saves the configuration at once, see State.Unsaved, and sets Saved in
-// State.ScpCertDeploy. It refuses "reload", which is for RunReload. The last
+// State.ScpCertDeploy; State.SaveConfig can make it fail. It refuses "reload", which is for RunReload. The last
 // argument, which says how the confirmation is sent, has no effect. It takes the
 // State lock.
 func (f *CliFace) RunWriteMemory(ctx context.Context, command string, _ bool) (string, error) {
@@ -914,9 +916,12 @@ func (f *CliFace) RunWriteMemory(ctx context.Context, command string, _ bool) (s
 	}
 	d := f.deploy()
 	d.Commands = append(d.Commands, c)
+	answer, worked := f.state.savedByCLI()
+	if !worked {
+		return "", fmt.Errorf("%w: %s", fastpath.ErrCliCommandRejected, answer)
+	}
 	d.Saved = true
-	f.state.saveNow()
-	return "", nil
+	return answer, nil
 }
 
 // RunReload holds the dialogue that the SSH and telnet faces hold, see ReloadSim,
