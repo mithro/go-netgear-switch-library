@@ -536,11 +536,11 @@ type State struct {
 	// Mgmt is the management address.
 	Mgmt MgmtSim
 
-	// Users is the login accounts. Only the gsm7252ps and m4300-24x seeds have
-	// any.
+	// Users is the login accounts. The seeds of the four models with a command line
+	// have them.
 	Users []UserSim
 	// Services holds the management services under the keys "http", "https",
-	// "ssh" and "telnet". Only the gsm7252ps and m4300-24x seeds have any; the
+	// "ssh" and "telnet". The seeds of the four models with a command line have them; the
 	// web page of a service that is not here answers 404.
 	Services map[string]ServiceSim
 

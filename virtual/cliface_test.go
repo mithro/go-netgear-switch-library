@@ -1051,10 +1051,12 @@ func TestCliFaceModeStackExitEnd(t *testing.T) {
 
 // --- SCP stand-in + write-memory/reload ---------------------------------
 
-// The m4300-16x and gsm7228ps seeds have no services to change.
+// A State that a test made can have no services to change.
 func TestCliFaceHTTPSCommandsWithoutSeededServices(t *testing.T) {
 	for key, seed := range map[string]func() *State{"m4300-16x": SeedM4300_16X, "gsm7228ps": SeedGSM7228PS} {
-		face, _ := newTestCliFace(t, key, seed())
+		state := seed()
+		state.Services = map[string]ServiceSim{}
+		face, _ := newTestCliFace(t, key, state)
 		for _, step := range [][2]string{{"ip http secure-server", "Enabled"}, {"no ip http secure-server", "Disabled"}} {
 			if _, err := face.Run(context.Background(), step[0]); err != nil {
 				t.Fatal(err)
