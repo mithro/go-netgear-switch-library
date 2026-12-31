@@ -38,8 +38,7 @@ var tlsVersions = map[string]tlsRange{
 }
 
 // HTTPSFace is the HTTPS server of a switch. It serves the pages of an HTTPFace over
-// TLS. While https is off in State.Services it hangs up on whoever connects; a switch
-// would refuse the connection, which a fake cannot do without giving up its port.
+// TLS. While https is off in State.Services it hangs up on whoever connects.
 type HTTPSFace struct {
 	pages    *HTTPFace
 	versions tlsRange
@@ -108,7 +107,9 @@ func (f *HTTPSFace) Start() (int, error) {
 		// HTTP/2 is off, as on a switch.
 		TLSNextProto: map[string]func(*http.Server, *tls.Conn, http.Handler){},
 	}
-	f.wg.Go(func() { _ = f.srv.ServeTLS(httpsListener{ln, f.pages.state}, "", "") })
+	f.wg.Go(func() {
+		_ = f.srv.ServeTLS(&serviceListener{Listener: ln, state: f.pages.state, service: "https"}, "", "")
+	})
 	return ln.Addr().(*net.TCPAddr).Port, nil
 }
 
@@ -122,29 +123,6 @@ func (f *HTTPSFace) Stop() error {
 	}
 	f.wg.Wait()
 	return err
-}
-
-// httpsListener hangs up on clients while HTTPS is off.
-type httpsListener struct {
-	net.Listener
-	state *State
-}
-
-func (l httpsListener) Accept() (net.Conn, error) {
-	for {
-		conn, err := l.Listener.Accept()
-		if err != nil {
-			return nil, err
-		}
-		l.state.LockState()
-		https, known := l.state.Services["https"]
-		l.state.UnlockState()
-		if known && !https.Enabled {
-			_ = conn.Close()
-			continue
-		}
-		return conn, nil
-	}
 }
 
 // selfSigned makes a certificate like the one that NETGEAR's manuals say a switch

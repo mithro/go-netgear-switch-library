@@ -238,7 +238,7 @@ func TestShellDriverReadUntilNoPromptChannelClosed(t *testing.T) {
 }
 
 // alwaysJunkTransport never emits a prompt and never closes -- every Read
-// returns 1 fresh byte, forever, forcing readUntil to exhaust maxReads.
+// returns 1 fresh byte, forever.
 type alwaysJunkTransport struct{ writes int }
 
 func (t *alwaysJunkTransport) Write(p []byte) (int, error) { t.writes++; return len(p), nil }
@@ -248,11 +248,12 @@ func (t *alwaysJunkTransport) Read(p []byte) (int, error) {
 }
 func (t *alwaysJunkTransport) Close() error { return nil }
 
-func TestShellDriverReadUntilExhaustsMaxReads(t *testing.T) {
+func TestShellDriverReadUntilTooMuchCame(t *testing.T) {
 	d := NewShellDriver(&alwaysJunkTransport{}, ShellDriverConfig{})
+	d.limits.bytes = 1000
 	_, err := d.Run(context.Background(), "cmd")
 	if err == nil {
-		t.Fatal("Run() error = nil, want error (maxReads exhausted)")
+		t.Fatal("Run() error = nil, want error (too many bytes)")
 	}
 	if !errors.Is(err, ErrCliTransport) {
 		t.Errorf("Run() error = %v, want wrapping ErrCliTransport", err)

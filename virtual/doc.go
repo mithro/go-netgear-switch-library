@@ -64,8 +64,9 @@
 // also one copied over SCP, see State.ScpFiles. One that does not fit its key is
 // accepted and then not used. Both are assumed. NETGEAR's manuals say that the
 // gsm7228ps and gs728tpp take a certificate only while HTTPS is off; the fakes take
-// it always. The versions of TLS are those of the model as far as known; see
-// WithTLSVersions. SSL 3, which gsm7252ps also has, is missing.
+// it always, as a real gsm7228ps said that it had with HTTPS on. The versions of TLS are
+// those of the model as far as known; see WithTLSVersions. SSL 3, which gsm7252ps also
+// has, is missing.
 //
 // # Credentials
 //
@@ -81,8 +82,18 @@
 //
 // Only gs110emx and gs728tpp check on later requests that the client has logged
 // in. The other models check the password at login but serve pages, and accept
-// forms, without one. The fake is not a security boundary; keep it on the
-// loopback address.
+// forms, without one, because nobody has recorded what the switch answers then.
+// [Received] counts such requests, so that a test can show that a client makes none. Each
+// login gets a cookie of its own, and one from another fake counts as none. The fake
+// is not a security boundary; keep it on the loopback address.
+//
+// # Turning services off
+//
+// While http, https, ssh or telnet is off in State.Services, the fake hangs up on new
+// clients. A switch would refuse the connection. Open telnet sessions end, as NETGEAR's
+// manuals say, and what is open over the others goes on, which is assumed. Any of them but
+// https that is off when the fake starts is served until it has been on, since the seed
+// of the gsm7252ps has telnet off.
 //
 // # Reading and changing state
 //
@@ -104,7 +115,8 @@
 // is a data race, and SNMP may not show it.
 //
 // [State.Unsaved] says whether the configuration has changed, over any
-// protocol, since it was last saved.
+// protocol, since it was last saved. Each login to the web UI of a gsm7228ps saves it, as
+// on the real switch.
 //
 // # Provoking refusals and failures
 //
@@ -151,7 +163,8 @@
 //     the QoS, mirroring, IGMP, broadcast and loop values are invented.
 //   - gs305ep: invented values, except for the PoE configuration. They say nothing
 //     about a real gs305ep. Its web pages have the shape of captured ones.
-//   - m7300, xs748t: no seed. The switch starts blank, with no ports.
+//   - m7300, xs748t: no seed, since no recording of either is known. The fake answers
+//     every SNMP request with genErr until a test has filled State.Ports.
 //
 // Each Seed function's comment says which of its values were not measured. "What a new
 // fake answers" below lists the reads for which a seed has nothing.
@@ -166,11 +179,11 @@
 // gs305ep or gs105pe, only adds to State.Reboots, and "reload" ends the session.
 // No switch's words for either were captured: see ReloadSim, which can also make
 // the fake refuse, ask something else, stay up or answer slowly. ConsoleFace is
-// the command line on a serial console. An SCP copy command is refused while HTTPS is on; otherwise it is recorded in
-// State.ScpCertDeploy and nothing is fetched. A configuration save over SNMP
-// takes about as long as on the real switch. It matters only to State.Unsaved:
-// nothing brings the saved configuration back. The idle timeout of web sessions
-// is not modelled.
+// the command line on a serial console. An SCP copy command is refused while HTTPS is on;
+// otherwise it is recorded in State.ScpCertDeploy and nothing is fetched. A
+// configuration save over SNMP takes about as long as on the real switch. It matters
+// only to State.Unsaved: nothing brings the saved configuration back. The idle timeout
+// of web sessions is not modelled.
 //
 // # Concurrency
 //

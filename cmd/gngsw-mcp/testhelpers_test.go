@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mithro/go-netgear-switch-library/internal/startfake"
 	"github.com/mithro/go-netgear-switch-library/virtual"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -126,17 +127,5 @@ func toolNames(t *testing.T, srv *mcp.Server) []string {
 // module's own internal test helpers of the same name/shape).
 func startVirtualSwitch(t *testing.T, modelKey string, opts ...virtual.Option) *virtual.VirtualSwitch {
 	t.Helper()
-	sw, err := virtual.NewVirtualSwitch(modelKey, opts...)
-	if err != nil {
-		t.Fatalf("virtual.NewVirtualSwitch(%q) error = %v", modelKey, err)
-	}
-	if err := sw.Start(); err != nil {
-		t.Fatalf("VirtualSwitch.Start() error = %v", err)
-	}
-	t.Cleanup(func() {
-		if err := sw.Stop(); err != nil {
-			t.Errorf("VirtualSwitch.Stop() error = %v", err)
-		}
-	})
-	return sw
+	return startfake.Start(t, modelKey, opts...)
 }

@@ -124,7 +124,7 @@ func interruptible(stderr io.Writer, write func(context.Context) error) (interru
 			// In "gngsw ... 2>&1 | tee log", Ctrl-C ends tee as well. The
 			// message below must not then kill this process.
 			signal.Ignore(syscall.SIGPIPE)
-			_, _ = fmt.Fprintln(stderr, "interrupted: finishing safely, which may take a minute; interrupt again to stop at once")
+			_, _ = fmt.Fprintln(stderr, "interrupted: finishing safely, which may take a minute, or some minutes for a certificate; interrupt again to stop at once")
 			cancel()
 		case <-ctx.Done():
 		}
@@ -736,11 +736,13 @@ in the file given as --cert, after the switch's own: any that are only in the fi
 given as --key are not sent, with a warning.
 
 NETGEAR's manuals say that these switches take a certificate only while HTTPS is
-off; this command does not look whether it is. Afterwards it compares the
-certificate that the switch presents, for up to 15 s, and fails if that is another
-one or could not be read. While HTTPS is off that failure is EXPECTED: if it says
-that the switch accepted the certificate, turn HTTPS on and compare what
-"gngsw https-certificate" shows. It always needs --force.
+off, but an S3300 with HTTPS on said that it had taken one. This command does not look
+whether HTTPS is on. If the switch refuses, turn HTTPS off and upload again.
+
+Afterwards the command compares the certificate that the switch presents, for up to
+15 s, and fails if that is another one or could not be read. While HTTPS is off that
+failure is EXPECTED: if it says that the switch accepted the certificate, turn HTTPS on
+and compare what "gngsw https-certificate" shows. It always needs --force.
 
 It logs in to the web UI whatever --backend says. On the S3300 that makes the switch
 save its running configuration, so unsaved changes become permanent.`,

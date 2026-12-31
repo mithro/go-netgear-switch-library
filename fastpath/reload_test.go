@@ -230,9 +230,9 @@ func TestAQuestionAskedAgainIsNotAnsweredAgain(t *testing.T) {
 }
 
 func TestReloadGivesUpOnASwitchThatKeepsSending(t *testing.T) {
-	reads := make([]any, maxReads)
+	reads := make([]any, maxReloadText/recvChunkSize+1)
 	for i := range reads {
-		reads[i] = "still working\r\n"
+		reads[i] = strings.Repeat("still working...\r\n", recvChunkSize)[:recvChunkSize]
 	}
 	_, err := reload(reads...)
 	wantUnknown(t, err, "kept sending")

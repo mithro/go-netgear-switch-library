@@ -20,6 +20,7 @@ import (
 
 	"github.com/mithro/go-netgear-switch-library/fastpath"
 	"github.com/mithro/go-netgear-switch-library/internal/presented"
+	"github.com/mithro/go-netgear-switch-library/internal/startfake"
 	"github.com/mithro/go-netgear-switch-library/model"
 	"github.com/mithro/go-netgear-switch-library/virtual"
 	"github.com/mithro/go-netgear-switch-library/webui"
@@ -383,14 +384,7 @@ func TestSCPCertificateHidesThePassword(t *testing.T) {
 
 func startFake(t *testing.T, modelKey string) (*virtual.VirtualSwitch, *Switch) {
 	t.Helper()
-	vsw, err := virtual.NewVirtualSwitch(modelKey)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := vsw.Start(); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = vsw.Stop() })
+	vsw := startfake.Start(t, modelKey)
 	m, err := model.GetModel(modelKey)
 	if err != nil {
 		t.Fatal(err)

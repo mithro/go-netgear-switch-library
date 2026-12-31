@@ -1609,9 +1609,16 @@ func SeedGS105PE() *State {
 	return s
 }
 
+// nothingKnown reports whether s is of a model without a seed, and no test has given it
+// ports. An empty list would then say that the switch has none, which nobody knows.
+func (s *State) nothingKnown() bool {
+	return (s.ModelKey == "m7300" || s.ModelKey == "xs748t") && len(s.Ports) == 0
+}
+
 // BuildState returns the seed for modelKey, or NewState(modelKey) when there is
-// none, as for m7300 and xs748t. It does not check that the key is registered;
-// NewVirtualSwitch does. Every call returns a new State.
+// none, as for m7300 and xs748t: no recording of either is known, so their fakes
+// answer every SNMP request with genErr until State.Ports is filled. It does not check
+// that the key is registered; NewVirtualSwitch does. Every call returns a new State.
 func BuildState(modelKey string) *State {
 	switch modelKey {
 	case "gsm7252ps":

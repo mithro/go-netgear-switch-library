@@ -48,9 +48,9 @@ type SaveConfigSim struct {
 	// Answer replaces what "write memory" answers once it has saved, "Configuration
 	// Saved!", which is ASSUMED.
 	Answer string
-	// Logs makes a save by "write memory" leave a line in "show logging buffered". Set on
-	// gsm7228ps, where that was seen for the saves of web logins; that "write memory" does
-	// the same is ASSUMED. What other models log is not known.
+	// Logs makes a save by a web login or "write memory" leave a line in "show logging
+	// buffered". Set on gsm7228ps, where that was seen for web logins; that "write memory"
+	// does the same is ASSUMED. What other models log is not known.
 	Logs bool
 	// InProcessDelay is the time from the SET to the first 2.
 	InProcessDelay time.Duration
@@ -211,16 +211,21 @@ func (s *State) saveNow() {
 	s.SaveConfig.saved, s.SaveConfig.pending = running, running
 }
 
+// saveAndLog is saveNow for a save that a switch may note in its log.
+func (s *State) saveAndLog() {
+	s.saveNow()
+	if s.SaveConfig.Logs {
+		s.SaveConfig.logged++
+	}
+}
+
 // savedByCLI is what "write memory" does and answers. worked is false if nothing was saved.
 func (s *State) savedByCLI() (answer string, worked bool) {
 	c := &s.SaveConfig
 	if c.Refuse || c.StatusOnSave == model.SaveFailed {
 		return "Config file 'startup-config' created successfully.\n\nConfiguration Not Saved!", false
 	}
-	s.saveNow()
-	if c.Logs {
-		c.logged++
-	}
+	s.saveAndLog()
 	return cmp.Or(c.Answer, "Configuration Saved!"), true
 }
 

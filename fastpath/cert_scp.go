@@ -85,10 +85,16 @@ func scpCopyCmd(scpSource, remoteDir, filename, dest string) string {
 // if it was off before.
 //
 // If the first step fails, the error wraps [ErrNothingChanged]. If a later one
-// fails or ctx ends, HTTPS is put back as it was, nothing is saved, and the
+// fails or ctx ends, HTTPS is turned on again if it was on, nothing is saved, and the
 // error says which files were copied. Copied files are stored at once, so the
 // switch may use them all the same. If HTTPS could not be confirmed to be on
 // again, the error is a [*HTTPSOffError]; call [EnableHTTPS] on a new session.
+//
+// If HTTPS was on, that error is certain when the wait for a copy is given up, because the
+// session then takes no more commands. That happens if the switch prints nothing for 20 seconds, if
+// the connection breaks, and if ctx ends and the copy needs more than 2 minutes after
+// that. The switch may still be copying then. Nobody has tried whether it turns HTTPS on
+// meanwhile, nor what becomes of the copy.
 //
 // There is no force parameter, no check of the certificate and none that it is in use.
 // Switch.UploadCertificateSCP of the root package has all three.
@@ -212,7 +218,7 @@ const enableHTTPSTimeout = 30 * time.Second
 
 // EnableHTTPS turns the HTTPS service of m on and checks that it is. Use it
 // after a [*HTTPSOffError]. It goes ahead even if ctx has been cancelled, for
-// up to 30 seconds and the command in progress. If HTTPS does not read back as
+// up to 30 seconds and 20 more for the command in progress. If HTTPS does not read back as
 // on, the error is a [*model.WriteVerificationError].
 func EnableHTTPS(ctx context.Context, session Session, m *model.SwitchModel) error {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), enableHTTPSTimeout)

@@ -58,14 +58,15 @@
 //   - Read arms a per-call deadline on the underlying net.Conn before every
 //     Transport.Read, exactly like ssh.go's sshTransport.Read (see that
 //     file's doc comment for the failure-mode rationale) -- session.go's
-//     10,000-iteration readOn loop has no wall-clock bound of its own,
-//     so a wedged/never-responding switch must be caught here.
+//     readOn waits up to half an hour for a switch that sends something, so
+//     a wedged/never-responding one must be caught here.
 
 package fastpath
 
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -75,6 +76,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/mithro/go-netgear-switch-library/internal/cli"
 	"github.com/mithro/go-netgear-switch-library/internal/hidden"
 	"github.com/mithro/go-netgear-switch-library/model"
 )
@@ -99,7 +101,8 @@ type TelnetConfig struct {
 	// Password is the login password.
 	Password string
 	// Timeout limits the TCP connection attempt, each read during login and
-	// each later read. Zero or negative means 20 seconds.
+	// each later read. Zero or negative means 20 seconds. The login ends after 2
+	// minutes in any case, also if the switch keeps sending.
 	Timeout time.Duration
 	// Trace is called with every byte sent and received, the password and the telnet
 	// commands included. It must not keep data. Nil means that nobody listens.
@@ -397,38 +400,45 @@ func (t *telnetTransport) Close() error {
 // literal substring search (telnet.py:50-53) -- NOT promptRE/passwordRE,
 // which are ShellDriver's own concern and never applied during login. A
 // wedged/never-responding server surfaces here as t.Read's own deadline
-// error, bounding this loop exactly like readOn in session.go bounds
-// ShellDriver's post-login reads.
-func telnetReadUntil(t *telnetTransport, needle string) (string, error) {
-	var buf strings.Builder
+// error, and one that keeps sending something else ends with ctx.
+func telnetReadUntil(ctx context.Context, t *telnetTransport, needle string) error {
+	seen := "" // only what may be the start of needle is kept
 	chunk := make([]byte, 256)
-	for {
+	for ctx.Err() == nil {
 		n, err := t.Read(chunk)
 		if n > 0 {
-			buf.Write(chunk[:n])
-			if strings.Contains(buf.String(), needle) {
-				return buf.String(), nil
+			seen += string(chunk[:n])
+			if strings.Contains(seen, needle) {
+				return nil
 			}
+			seen = seen[max(0, len(seen)-len(needle)):]
 		}
 		if err != nil {
-			return "", err
+			return err
 		}
 	}
+	return fmt.Errorf("the switch did not ask %q in time", needle)
 }
 
 // telnetLogin mirrors Python `_login` (telnet.py:50-55) exactly: wait for
 // the literal "User:", write username+"\r\n"; wait for the literal
 // "Password:", write password+"\r\n". No confirmation read after the
 // password write -- the caller's ShellDriver.Setup performs the first real
-// readOn against whatever comes back next.
-func telnetLogin(t *telnetTransport, username, password string) error {
-	if _, err := telnetReadUntil(t, "User:"); err != nil {
+// readOn against whatever comes back next. Nothing is sent once ctx has ended.
+func telnetLogin(ctx context.Context, t *telnetTransport, username, password string) error {
+	if err := telnetReadUntil(ctx, t, "User:"); err != nil {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
 		return err
 	}
 	if _, err := t.Write([]byte(username + "\r\n")); err != nil {
 		return err
 	}
-	if _, err := telnetReadUntil(t, "Password:"); err != nil {
+	if err := telnetReadUntil(ctx, t, "Password:"); err != nil {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
 		return err
 	}
 	if _, err := t.Write([]byte(password + "\r\n")); err != nil {
@@ -448,6 +458,11 @@ func telnetLogin(t *telnetTransport, username, password string) error {
 // once the password is sent, without waiting for the switch to accept it, so a
 // wrong password shows up as an error from [ShellDriver.Setup].
 func NewTelnetTransport(cfg TelnetConfig) (Transport, error) {
+	return dialTelnet(context.Background(), cfg)
+}
+
+// dialTelnet is NewTelnetTransport, but gives up when ctx ends.
+func dialTelnet(ctx context.Context, cfg TelnetConfig) (Transport, error) {
 	if err := model.CheckHost(cfg.Host); err != nil {
 		return nil, err
 	}
@@ -464,20 +479,56 @@ func NewTelnetTransport(cfg TelnetConfig) (Transport, error) {
 	}
 
 	addr := net.JoinHostPort(cfg.Host, strconv.Itoa(port))
-	conn, err := net.DialTimeout("tcp", addr, timeout)
+	conn, err := (&net.Dialer{Timeout: timeout}).DialContext(ctx, "tcp", addr)
 	if err != nil {
-		return nil, fmt.Errorf("%w: telnet connect/login failed: %w", ErrCliTransport, err)
+		return nil, fmt.Errorf("%w: telnet connect/login failed: %w", ErrCliTransport, endedBy(ctx, err))
 	}
 
 	if cfg.Trace != nil {
 		conn = &tracedConn{Conn: conn, trace: cfg.Trace}
 	}
 	t := &telnetTransport{tc: newTelnetConn(conn), conn: conn, readTimeout: timeout}
-	if err := telnetLogin(t, cfg.Username, cfg.Password); err != nil {
+	login, cancel := context.WithTimeoutCause(ctx, chosenLimits.login, fmt.Errorf("it had not finished after %s", chosenLimits.login))
+	defer cancel()
+	finished := closeAtEnd(login, conn)
+	err = telnetLogin(login, t, cfg.Username, cfg.Password)
+	if finished() != nil {
+		err = fmt.Errorf("the login was cut short: %w", context.Cause(login))
+	}
+	if err != nil {
 		_ = conn.Close()
-		return nil, fmt.Errorf("%w: telnet connect/login failed: %w", ErrCliTransport, err)
+		return nil, fmt.Errorf("%w: telnet connect/login failed: %w", ErrCliTransport, endedBy(ctx, err))
 	}
 	return t, nil
+}
+
+// closeAtEnd closes conn when ctx ends, which ends whatever waits for it. finished stops
+// that, and returns the error of ctx if it was too late.
+func closeAtEnd(ctx context.Context, conn io.Closer) (finished func() error) {
+	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
+	return func() error {
+		if stop() {
+			return nil
+		}
+		return ctx.Err()
+	}
+}
+
+// endedBy adds to err, the error of a login, that ctx had ended, if it had.
+func endedBy(ctx context.Context, err error) error {
+	if ctx.Err() == nil || errors.Is(err, ctx.Err()) {
+		return err
+	}
+	return fmt.Errorf("%w: %w", ctx.Err(), err)
+}
+
+func init() {
+	cli.Dial = func(ctx context.Context, config any) (any, error) {
+		if telnet, ok := config.(TelnetConfig); ok {
+			return dialTelnet(ctx, telnet)
+		}
+		return dialSSH(ctx, config.(SSHConfig))
+	}
 }
 
 // String hides the password from fmt, which does not call it for a value in an

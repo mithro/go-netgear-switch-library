@@ -54,6 +54,7 @@ package virtual
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"encoding/xml"
 	"fmt"
 	"io"
@@ -102,7 +103,8 @@ const (
 //
 // Paths the model's spec does not name answer 404. Models whose spec sets
 // NeedsReferer answer 403 to a request without a matching Referer header. Only
-// gs110emx and gs728tpp require a login before serving pages.
+// gs110emx and gs728tpp require a login before serving pages; see
+// [Received].WithoutLogin for the others.
 type HTTPFace struct {
 	state    *State
 	spec     *webui.HTTPModelSpec
@@ -111,7 +113,10 @@ type HTTPFace struct {
 	password string
 	rand     string
 
-	cookie      string // "<CookieName>=virtualsid"
+	// cookies are the values that logins have handed out, on the models with a login
+	// cookie. State's lock guards them. None ends: how long a switch keeps a session
+	// nobody has recorded.
+	cookies     []string
 	sessionPath string
 
 	// Token-session (GS110EMX) logins currently held, all guarded by State's
@@ -151,7 +156,6 @@ func NewHTTPFace(state *State, spec *webui.HTTPModelSpec, password, host string)
 		host:        host,
 		password:    password,
 		rand:        virtualHTTPRand,
-		cookie:      spec.CookieName + "=virtualsid",
 		sessionPath: virtualHTTPSessionPath,
 		known:       knownHTTPPaths(spec),
 	}
@@ -183,9 +187,10 @@ func (f *HTTPFace) Start() (port int, err error) {
 	f.srv = srv
 
 	f.wg.Add(1)
+	served := untilTurnedOff(ln, f.state, "http")
 	go func() {
 		defer f.wg.Done()
-		_ = srv.Serve(ln) // returns http.ErrServerClosed on a clean Shutdown
+		_ = srv.Serve(served) // returns http.ErrServerClosed on a clean Shutdown
 	}()
 
 	tcpAddr, ok := ln.Addr().(*net.TCPAddr)
@@ -322,6 +327,27 @@ func (f *HTTPFace) serveHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// newCookie returns the cookie value of a new login, another one each time, as a switch
+// has it.
+func (f *HTTPFace) newCookie() string {
+	value := rand.Text()
+	f.cookies = append(f.cookies, value)
+	return value
+}
+
+// loggedIn reports whether r has the cookie of a login to this face.
+func (f *HTTPFace) loggedIn(r *http.Request) bool {
+	return slices.ContainsFunc(r.CookiesNamed(f.spec.CookieName), func(c *http.Cookie) bool { return slices.Contains(f.cookies, c.Value) })
+}
+
+// countWithoutLogin counts r if its model has a login cookie and r is without one. It is
+// answered even so: no recording shows what such a switch answers then.
+func (f *HTTPFace) countWithoutLogin(r *http.Request) {
+	if f.spec.CookieName != "" && !f.loggedIn(r) {
+		f.state.received.withoutLogin.Add(1)
+	}
+}
+
 // refererOK mirrors Python Handler._referer_ok (dossier §3.4): checked at
 // the very top of BOTH GET and POST, before EVERYTHING else (dialect
 // dispatch, login-path handling, known-paths gating).
@@ -339,11 +365,11 @@ func (f *HTTPFace) refererOK(r *http.Request, isPost bool) bool {
 }
 
 // send mirrors Python Handler._send: always Content-Type text/html, an
-// explicit Content-Length, and Set-Cookie only when withCookie.
+// explicit Content-Length, and the Set-Cookie of a new login only when withCookie.
 func (f *HTTPFace) send(w http.ResponseWriter, text string, status int, withCookie bool) {
 	data := []byte(text)
 	if withCookie {
-		w.Header().Set("Set-Cookie", f.cookie+"; path=/")
+		w.Header().Set("Set-Cookie", f.spec.CookieName+"="+f.newCookie()+"; path=/")
 	}
 	w.Header().Set("Content-Type", "text/html")
 	w.Header().Set("Content-Length", strconv.Itoa(len(data)))
@@ -369,6 +395,7 @@ func (f *HTTPFace) handleGet(w http.ResponseWriter, r *http.Request) {
 		f.send(w, notFoundBody, http.StatusNotFound, false)
 		return
 	}
+	f.countWithoutLogin(r)
 	if field := f.spec.SessionTokenField; field != "" {
 		token := r.URL.Query().Get(field)
 		if path == f.spec.LogoutPath {
@@ -416,6 +443,7 @@ func (f *HTTPFace) handlePost(w http.ResponseWriter, r *http.Request) {
 	// routing precedence note: the CODE, not the dossier prose summary, is
 	// authoritative for this ordering).
 	if path == f.spec.CertUploadPath && strings.HasPrefix(contentType, "multipart/form-data") {
+		f.countWithoutLogin(r)
 		status, page := f.handleCertUpload(contentType, raw)
 		f.send(w, page, status, false)
 		return
@@ -428,6 +456,9 @@ func (f *HTTPFace) handlePost(w http.ResponseWriter, r *http.Request) {
 	}
 	if path == loginPostPath {
 		ok := f.loginResponse(form) == "OK"
+		if ok && f.spec.LoginSavesConfig {
+			f.state.saveAndLog()
+		}
 		if f.spec.SessionTokenField != "" {
 			f.send(w, f.tokenLogin(ok), http.StatusOK, false)
 			return
@@ -444,6 +475,7 @@ func (f *HTTPFace) handlePost(w http.ResponseWriter, r *http.Request) {
 		f.send(w, notFoundBody, http.StatusNotFound, false)
 		return
 	}
+	f.countWithoutLogin(r)
 	if field := f.spec.SessionTokenField; field != "" && !f.tokenLive(form[field]) {
 		f.send(w, RenderGS110EMXSessionLost(), http.StatusOK, false)
 		return
@@ -645,7 +677,7 @@ func (f *HTTPFace) goaheadGet(w http.ResponseWriter, r *http.Request) {
 		data := []byte(body)
 		w.Header().Set("Content-Type", "text/xml")
 		if ok {
-			w.Header().Set("sessionID", "virtualsid")
+			w.Header().Set("sessionID", f.newCookie())
 		}
 		w.Header().Set("Content-Length", strconv.Itoa(len(data)))
 		w.WriteHeader(http.StatusOK)
@@ -663,7 +695,7 @@ func (f *HTTPFace) goaheadGet(w http.ResponseWriter, r *http.Request) {
 		// UnauthenticatedResponse). A session that expires MID-RUN (armed via
 		// SimulateGoAheadSessionExpiry) answers the same way even with an
 		// otherwise-valid cookie.
-		if !strings.Contains(r.Header.Get("Cookie"), "sessionID=virtualsid") || f.consumeGoAheadSessionExpiry() {
+		if !f.loggedIn(r) || f.consumeGoAheadSessionExpiry() {
 			f.send(w, UnauthenticatedResponse(), http.StatusOK, false)
 			return
 		}
@@ -691,7 +723,7 @@ func (f *HTTPFace) goaheadPost(w http.ResponseWriter, r *http.Request) {
 	// NEVER a redirect. A session that expires MID-RUN (armed via
 	// SimulateGoAheadSessionExpiry) answers the same way even with an
 	// otherwise-valid cookie; the write is never applied in that case.
-	if !strings.Contains(r.Header.Get("Cookie"), "sessionID=virtualsid") || f.consumeGoAheadSessionExpiry() {
+	if !f.loggedIn(r) || f.consumeGoAheadSessionExpiry() {
 		f.send(w, UnauthenticatedResponse(), http.StatusOK, false)
 		return
 	}
