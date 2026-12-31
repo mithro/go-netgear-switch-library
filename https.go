@@ -84,18 +84,17 @@ func (s *Switch) webHost(spec *webui.HTTPModelSpec) string {
 }
 
 // webInUse says why this Switch needs service, HTTP or HTTPS, for its web UI, or returns "".
-// It does if it was told to use it, or has used it.
+// It does only if WithHTTPS chose between the two.
 func (s *Switch) webInUse(service model.Service) string {
-	uses := model.ServiceHTTP
-	if s.WebOverHTTPS() {
-		uses = model.ServiceHTTPS
-	}
-	s.httpSessionMu.Lock()
-	opened := s.httpSessionCache != nil
-	s.httpSessionMu.Unlock()
-	told := s.https != nil || s.backend != nil && *s.backend == model.BackendHTTP
-	if service != uses || s.httpClient != nil || !told && !opened {
+	if s.https == nil || s.httpClient != nil {
 		return ""
 	}
-	return fmt.Sprintf("the web UI is used over %s here, and nothing else is tried instead", service)
+	uses := model.ServiceHTTP
+	if *s.https {
+		uses = model.ServiceHTTPS
+	}
+	if service != uses {
+		return ""
+	}
+	return fmt.Sprintf("the web UI is used over %s here, as WithHTTPS, --https, NGSW_HTTPS or the inventory's https.use says, and nothing else is tried instead", service)
 }
