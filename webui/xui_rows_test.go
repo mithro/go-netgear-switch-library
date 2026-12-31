@@ -87,9 +87,14 @@ func TestXUIRowsThatDoNotBelongTogether(t *testing.T) {
 		t.Errorf("a row twice: %v", err)
 	}
 	end := strings.LastIndex(html, "</FORM>")
-	stray := html[:end] + "<INPUT TYPE=hidden NAME=1.14.14.v_2_1_1 VALUE=7>" + html[end:]
-	if _, err := webui.ParseXUIListPage(stray, ""); !errors.Is(err, model.ErrHTTPUnexpectedPage) || !strings.Contains(err.Error(), "could not be read") {
-		t.Errorf("a field in no row: %v", err)
+	for _, field := range []string{
+		"<INPUT TYPE=hidden NAME=1.14.14.v_2_1_1 VALUE=7>",
+		"<SELECT NAME=1.14.14.v_2_1_1><OPTION VALUE=7 SELECTED>7</SELECT>",
+	} {
+		stray := html[:end] + field + html[end:]
+		if _, err := webui.ParseXUIListPage(stray, ""); !errors.Is(err, model.ErrHTTPUnexpectedPage) || !strings.Contains(err.Error(), "could not be read") {
+			t.Errorf("%s in no row: %v", field, err)
+		}
 	}
 	for old, damaged := range map[string]string{
 		"NAME=1.6.14.v_2_1_2":  "NAME=1.5.14.v_2_1_2",
@@ -99,7 +104,7 @@ func TestXUIRowsThatDoNotBelongTogether(t *testing.T) {
 		if strings.Count(html, old) != 1 {
 			t.Fatalf("%q is on the page %d times", old, strings.Count(html, old))
 		}
-		if _, err := webui.ParseXUIListPage(strings.Replace(html, old, damaged, 1), ""); !errors.Is(err, model.ErrHTTPUnexpectedPage) {
+		if _, err := webui.ParseXUIListPage(strings.Replace(html, old, damaged, 1), ""); !errors.Is(err, model.ErrHTTPUnexpectedPage) || !strings.Contains(err.Error(), "of another") {
 			t.Errorf("%s: %v", damaged, err)
 		}
 	}

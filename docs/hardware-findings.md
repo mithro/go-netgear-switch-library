@@ -761,19 +761,37 @@ refuses it, before the login; SNMP, the default, and telnet do the same job.
   1. Get the yes of the owner of that very switch.
   2. Take a spare S3300, or a maintenance window with somebody on site and a serial console:
      the management address may be lost with the VLANs.
-  3. Check that the firmware is 6.6.4.26. If not, capture the page first and compare it.
-  4. Stop everything else that logs in to the web UI, such as monitoring. Check for unsaved
-     changes, since the login saves them.
+  3. Read the firmware over SNMP or telnet, not over the web UI. Is it 6.6.4.26?
+  4. Stop everything else that logs in to the web UI: monitoring, `gngsw --backend http`,
+     `gngsw record` and certificate renewals. Then look for unsaved changes. The owner
+     decides whether they are saved or dropped, before the first web login, which would
+     save them.
   5. Copy the running and the saved configuration off the switch. Both hold secrets, so keep
      them private. Note over SNMP the VLANs, their names and members, the PVIDs and the
-     management VLAN.
-  6. With one small program and **one** `webui.Writer` session, create a VLAN that does not
-     exist and give it no ports. The program must keep the session open and wait. The root
-     package and `gngsw` refuse, so they cannot do this.
-  7. Before any other web login, compare everything from step 5 over SNMP.
-  8. If anything else changed: no web login by anybody. Restart the switch without saving, or
-     restore the copy. A restart helps only if the write itself did not save, which is not known.
-  9. Only if nothing else changed, delete that VLAN in the same session and compare again.
+     management VLAN. Over telnet note the end of `show logging buffered` and the time in
+     the header of `show startup-config`, as in WEB-2.
+  6. With another firmware, capture the page now and compare it with ours. That is a web
+     login. If the page differs, stop.
+  7. Use one small program and **one** `webui.Writer` session; the root package and `gngsw`
+     refuse, so they cannot do this. The program logs in with a read and waits while you note
+     the log and the time once more. Then it creates a VLAN that does not exist, gives it no
+     ports, keeps the session open and waits. After an error, a timeout or a crash
+     do not repeat it, make no other call with that writer, and do not log in again: a client
+     that lost its session logs in by itself on the next call, and that saves. Go on with
+     step 8.
+  8. Before any other web login, look over telnet whether **the write itself saved**: a new
+     line at the end of `show logging buffered`, or a new time in the header of
+     `show startup-config`, since you noted them in step 7. This decides whether a
+     restart can help in step 9. Then compare everything from step 5, the VLANs and the rest
+     over SNMP and the running configuration with its copy.
+  9. If anything but the new VLAN changed: no web login by anybody. If the write did not
+     save, restart the switch, which interrupts all its traffic, and answer no if it asks
+     whether to save. If it did save, a restart does not help, and what is left is to restore
+     the copy, which nobody has tried.
+  10. Only if nothing else changed, delete that VLAN in the same session, and do step 8 again.
+      If the session is gone, or step 7 ended in an error, delete it over SNMP or telnet instead.
+  11. At the end the saved configuration must not contain the test VLAN. If it does, save once
+      more after the delete, with the owner's yes, and look again.
 
   Trying what the switch refuses is not needed: the library refuses those itself. Then set
   `VlanRowsVerified` in `webui/endpoints.go`, and the same in Python.

@@ -641,9 +641,10 @@ Go is right and Python main (`23af0e1`) wrong in each of these.
     after a failed power cycle is not limited. Python logs in again each time,
     without a limit.
 15. **A table with fewer rows than it says is an error** (`checkXUIRows` in
-    `webui/parse_xe.go`), on the pages of the managed models that are also written:
-    ports, PoE, PVIDs, syslog and VLANs. Every field name has the number of rows in
-    it, and every captured page agrees with its own. Python (`parse_xui_list_page`,
+    `webui/parse_xe.go`), in the reads that a write makes, before and after it, on the
+    managed models: VLANs, PoE, port on or off, speed and flow control, syslog. Every
+    field name has the number of rows in it, and every captured page agrees with its
+    own. Python (`parse_xui_list_page`,
     `parse.py:2481`) skips a row that it does not recognise, so a port or VLAN is
     missing without a word, and a VLAN that exists can be created again.
 
