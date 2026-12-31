@@ -21,7 +21,6 @@ import (
 
 	"github.com/mithro/go-netgear-switch-library/fastpath"
 	"github.com/mithro/go-netgear-switch-library/model"
-	"github.com/mithro/go-netgear-switch-library/snmp"
 	"github.com/mithro/go-netgear-switch-library/webui"
 )
 
@@ -152,7 +151,7 @@ func For(m *model.SwitchModel, backend model.Backend, op Operation) Capability {
 		out.Caveat = snmpPortSettingCaveat(m, op)
 	}
 	if out.Supported() && accessOps[op.Name] {
-		out.Caveat = snmp.AccessCaveat
+		out.Caveat = accessCaveat(m, backend)
 	}
 	if out.Supported() && op.Name == "set_service" {
 		if spec, err := fastpath.CLISpec(m); err == nil {

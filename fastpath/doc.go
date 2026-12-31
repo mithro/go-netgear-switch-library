@@ -185,9 +185,19 @@
 // Text from the caller is checked before anything is sent, since this command
 // line has no known way to escape it. VLAN names, host names, syslog collectors
 // and the parts of an SCP source must be one word of printable ASCII, without
-// quotes or "?". A port description may also contain spaces and double quotes. The
+// quotes or "?". The name of an SNMP community can have only letters, digits, ".", "-" and
+// "_". A port description may also contain spaces and double quotes. The
 // methods of [CliModelSpec] only build commands and check nothing, but
 // [ShellDriver] refuses a command with a line break or "?" in it.
+//
+// # SNMP communities
+//
+// [Reader.GetSNMPAccess] lists the communities, and AddSNMPCommunity, ChangeSNMPCommunity and
+// RemoveSNMPCommunity of [Writer] change them, on gsm7252ps, m4300-24x and m4300-16x. The
+// names are secrets. No error of these four contains one, and they say when they leave out an
+// answer for that. But the names cross the network, unencrypted over telnet, and by the
+// manuals the switch logs every command by default. The commands and the table are from
+// manuals, and nobody has tried them on a switch.
 //
 // # Rebooting
 //
@@ -226,8 +236,8 @@
 //     was sent may have been carried out, unless the error also wraps [ErrNotSent].
 //   - [ErrCliCommandRejected]: the switch refused a command, or this package did before
 //     sending it. With [ErrCliWrongAnswer] the answer was not a known one.
-//   - [ErrNothingChanged]: an operation on a certificate, host key, service or PoE
-//     configuration stopped before it sent anything that changes the switch.
+//   - [ErrNothingChanged]: an operation on a certificate, host key, service, PoE
+//     configuration or SNMP community stopped before it sent anything that changes the switch.
 //   - [StoppedPartWayError], by [errors.As]: a change of several commands did not get
 //     through all of them, and the error says what is set now.
 //   - [model.WriteVerificationError], by [errors.As]: the change does not read back.
@@ -238,7 +248,8 @@
 // # Not supported
 //
 //   - The switch's own event log: [Reader.GetEventLog] always returns an error.
-//   - PoE operations on m4300-24x, which has no PoE ports, and SetPoEConfig on
-//     gsm7228ps, for which no manual was found.
+//   - PoE operations on m4300-24x, which has no PoE ports.
+//   - SetPoEConfig and the operations on SNMP communities on gsm7228ps, for which no manual
+//     was found.
 //   - Clearing the host name ("no hostname").
 package fastpath

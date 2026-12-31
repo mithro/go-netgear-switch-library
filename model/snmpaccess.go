@@ -105,8 +105,9 @@ const (
 
 // SNMPCommunity is one entry of the switch's list of communities.
 type SNMPCommunity struct {
-	// Position is the number of the entry in the switch's table. It can belong to
-	// another community later.
+	// Position is the number of the entry in the switch's table, or on the command line,
+	// which shows no numbers, its place in the list, from 1. So it can differ between SNMP
+	// and the command line, and it can belong to another community later.
 	Position int `json:"position"`
 	// Access is read-only or read-write.
 	Access SNMPAccessMode `json:"access"`
@@ -124,7 +125,8 @@ type SNMPCommunity struct {
 	// NameLength is the length of the name in bytes.
 	NameLength int `json:"name_length"`
 	// ThisConnection says whether the connection that read the list uses this
-	// community. nil means that it is not known, also because none in the list has the
+	// community. It is false on the command line, which uses none. nil means that it is not
+	// known, also because none in the list has the
 	// name of that community, as on a switch that shows "********" for every name.
 	ThisConnection *bool `json:"this_connection"`
 	// Name is hidden wherever it is printed, and JSON does not have it.
@@ -171,11 +173,15 @@ type SNMPAccess struct {
 	// Communities are for SNMP versions 1 and 2c.
 	Communities []SNMPCommunity `json:"communities"`
 	// Users are the SNMPv3 users. nil means that the switch listed none, which can also
-	// mean that it does not tell, or that it refused, see UsersRefused.
+	// mean that it does not tell, or that they are not known, see UsersRefused and
+	// UsersNotRead.
 	Users []SNMPv3User `json:"users"`
 	// UsersRefused is true if the switch refused to show the SNMPv3 users, so that they
 	// are not known.
 	UsersRefused bool `json:"users_refused"`
+	// UsersNotRead is true if the backend does not read the SNMPv3 users, so that they are
+	// not known. That is so on the command line.
+	UsersNotRead bool `json:"users_not_read"`
 	// Warnings are sentences for a person.
 	Warnings []string `json:"warnings"`
 }

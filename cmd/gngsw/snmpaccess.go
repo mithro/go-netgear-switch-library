@@ -15,18 +15,33 @@ import (
 )
 
 const accessHelp = `
-It works over SNMP on the GSM7252PS, S3300 and M4300s, and follows the text of
-NETGEAR's MIB. Nobody has tried it on a real switch.`
+It works over SNMP on the GSM7252PS, S3300 and M4300s, and with --backend ssh,
+telnet or console on the GSM7252PS and M4300s, also where SNMP does not work yet.
+Over SNMP it follows the text of NETGEAR's MIB, and else its manuals and a sample of
+another maker's switch. Nobody has tried any of it on a real switch.`
 
 const hiddenNamesHelp = `
-If the switch hides the names, most changes are refused. Its web UI and its own command
-line are other ways, which nobody has recorded for this; on the S3300 every login to the
-web UI saves the configuration.
+If the switch hides the names over SNMP, most changes are refused; try --backend ssh,
+telnet or console. On the S3300 its web UI is another way, which nobody has recorded for
+this; every login there saves the configuration.
 `
+
+const cliNamesHelp = `
+With --backend ssh, telnet or console the name can have only letters, digits, ".", "-"
+and "_", and not be the start of "ipaddr", "ipmask", "mode", "ro" or "rw". A new
+community can be open to everybody until its settings are made. By its manual the
+switch logs every command by default, so the name can get into its log and to its
+syslog servers.
+`
+
+// cliNamesWarning comes before the question, for a change on the switch's command line.
+const cliNamesWarning = "WARNING: the switch may log the command, with the name of the community, and send it to its syslog servers."
+
+const telnetNamesWarning = "WARNING: telnet sends the names of all communities without encryption."
 
 const savingHelp = `
 The change is not saved until "gngsw save-config", on the M4300s with
---backend ssh or telnet, so a restart should undo it
+--backend ssh, telnet or console, so a restart should undo it
 until then. On the S3300 the next login to its web UI, by anybody, saves it too, and
 whether an SNMP write does is not known.
 `
@@ -42,6 +57,10 @@ The name of a community is its password, so only its length is shown. With
 --show-names the names are printed: mind who sees the terminal, and logs.
 "any address" means no restriction, which the switch keeps as 0.0.0.0. "unknown"
 under "this connection" can mean that the switch does not show the names as they are.
+
+On the command line of the switch the position is the place in the list, which can
+differ from SNMP, so give the same --backend for a change. The SNMPv3 users are not
+read there. Telnet sends the names of all communities without encryption.
 ` + hiddenNamesHelp + accessHelp,
 		Args: noName("snmp-access takes no arguments", 0),
 	}
@@ -98,19 +117,20 @@ func newSNMPCommunityAddCmd(cc *cmdContext) *cobra.Command {
 		Use:   "add",
 		Short: "add an SNMP community, whose name comes from a file or standard input",
 		Long: `Add an SNMP community and read it back. Its name, of up to 16 characters, comes
-from a file or standard input. It crosses the network without encryption.
+from a file or standard input. It crosses the network without encryption, except
+over SSH.
 
 The switch makes a new community read-only, for every address and out of
 service, as its MIB says. It is turned on only when its settings were read back.
 If that fails, the error says what is left behind and how to finish or remove it.
-` + savingHelp + accessHelp,
+` + cliNamesHelp + savingHelp + accessHelp,
 		Args: noName("add takes no arguments", 0),
 	}
 	var nameFile, access, allowFrom string
 	cmd.Flags().Var(fileFlag{&nameFile}, "name-file", nameFileFlagHelp)
-	cmd.Flags().StringVar(&access, "access", "", accessFlagHelp)
+	cmd.Flags().StringVar(&access, "access", string(model.SNMPReadOnly), accessFlagHelp)
 	cmd.Flags().StringVar(&allowFrom, "allow-from", "", allowFromFlagHelp)
-	for _, flag := range []string{"name-file", "access", "allow-from"} {
+	for _, flag := range []string{"name-file", "allow-from"} {
 		_ = cmd.MarkFlagRequired(flag)
 	}
 	wf := addWriteFlags(cmd)
@@ -141,12 +161,13 @@ back. POSITION is the one that "snmp-access" shows;
 can use the community. If the switch stops answering in between, it can stay so; the
 error then says how to finish the change.
 
-The write community that this program itself uses is refused, with --force too,
-since nothing could turn it on again: use another one for that. So is every change
-if it is not known which one that is, as on a switch that hides the names. The read
-community that it uses, and taking write access or addresses away from the last
-read-write one, need --force (exit code 4 without it).
-` + hiddenNamesHelp + savingHelp + accessHelp,
+Over SNMP the write community that this program itself uses is refused, with --force
+too, since nothing could turn it on again: use another one for that, or --backend ssh,
+telnet or console, where it needs --force. So is every change over SNMP if it is not
+known which one that is, as on a switch that hides the names. The read community that
+it uses, and taking write access or addresses away from the last read-write one, need
+--force (exit code 4 without it).
+` + cliNamesHelp + hiddenNamesHelp + savingHelp + accessHelp,
 		Args: noName(changePositionText, 1),
 	}
 	var nameFile, access, allowFrom string
@@ -186,9 +207,9 @@ func newSNMPCommunityRemoveCmd(cc *cmdContext) *cobra.Command {
 "snmp-access" shows; --name-file FILE can take its place.
 
 The communities that this program itself uses, and the last read-write one, need
---force (exit code 4 without it). After the write community that it uses, the list
-cannot be read back, so the outcome is not known, which is an error.
-` + hiddenNamesHelp + savingHelp + accessHelp,
+--force (exit code 4 without it). Over SNMP, after the write community that it uses,
+the list cannot be read back, so the outcome is not known, which is an error.
+` + cliNamesHelp + hiddenNamesHelp + savingHelp + accessHelp,
 		Args: noName(changePositionText, 1),
 	}
 	var nameFile string
@@ -293,13 +314,17 @@ func communityPosition(args []string, nameFile string) (position *int, which str
 
 // communityTool is how the library names the next step, as in
 // "change_snmp_community with position 3, inactive, access "read-only"".
-var communityTool = regexp.MustCompile(`(change|remove)_snmp_community with position (\d+|POSITION)(, inactive)?(?:, access "([a-z-]+)")?(?:, allow_from "([^" ]+)")?`)
+var communityTool = regexp.MustCompile(`(change|remove)_snmp_community with position (\d+|POSITION)(, inactive)?(?:, access "([a-z-]+)")?(?:, allow_from "([^" ]+)")?(?:, backend "([a-z]+)")?`)
 
 // communityWords turns the names of the library into those of the commands.
 func communityWords(text string) string {
 	text = communityTool.ReplaceAllStringFunc(text, func(found string) string {
 		m := communityTool.FindStringSubmatch(found)
-		command := "gngsw snmp-community " + m[1] + " " + m[2]
+		command := "gngsw "
+		if m[6] != "" {
+			command += "--backend " + m[6] + " "
+		}
+		command += "snmp-community " + m[1] + " " + m[2]
 		if m[3] != "" {
 			command += " --inactive"
 		}
@@ -334,6 +359,12 @@ func (cc *cmdContext) runCommunityWrite(wf *writeFlags, nameFile, description, w
 		if err := name.Check(); err != nil {
 			return cc.libraryError(err)
 		}
+	}
+	switch backend, _ := sw.ResolveBackend(); backend { // the change itself reports an error
+	case netgearswitch.BackendTelnet:
+		warning = strings.TrimSpace(warning + "\n" + telnetNamesWarning + "\n" + cliNamesWarning)
+	case netgearswitch.BackendSSH, netgearswitch.BackendConsole:
+		warning = strings.TrimSpace(warning + "\n" + cliNamesWarning)
 	}
 	approved, code, err := safety.Approve(cc.streams(), safety.WriteRequest{
 		DryRun: wf.dryRun, AssumeYes: wf.yes, Host: sw.Host(), Description: description, Warning: warning,

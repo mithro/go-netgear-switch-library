@@ -63,6 +63,8 @@ type Writer struct {
 	// a poll.
 	clock func() time.Time
 	sleep func(ctx context.Context, d time.Duration) error
+
+	usesCommunity func(name model.SNMPCommunityName) *bool // see WithSNMPCommunityUse
 }
 
 // PoeCycleTimeouts holds the deadlines of the PoE operations. It is the same

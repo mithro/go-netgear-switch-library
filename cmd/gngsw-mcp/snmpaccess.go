@@ -11,15 +11,17 @@ import (
 // There is no tool that shows the names of communities, nor one that adds a community:
 // the client's model would see the name, and with it anybody who keeps its records.
 
-const accessDoc = " Works over SNMP on the GSM7252PS, S3300 and M4300s, follows the text of NETGEAR's MIB, and nobody " +
+const accessDoc = " Works over SNMP on the GSM7252PS, S3300 and M4300s, and with backend ssh, telnet or console on the GSM7252PS and M4300s, also where SNMP " +
+	"does not work yet. Over SNMP it follows the text of NETGEAR's MIB, and else its manuals and a sample of another maker's switch. Nobody " +
 	"has tried it on a real switch."
 
 func registerGetSNMPAccess(s *mcp.Server, env EnvFunc) {
 	registerRead(s, env, "get_snmp_access",
 		"Who may use SNMP: the communities with their position, access, the addresses that may use them (allow_from; "+
-			"\"any\" means no restriction) and their state, and the SNMPv3 users (null if the switch listed none, or refused to show them, then users_refused is true). The name of a "+
+			"\"any\" means no restriction) and their state, and the SNMPv3 users (null if the switch listed none, refused to show them, then users_refused is true, or the backend does not read them, then users_not_read is true). The name of a "+
 			"community is a secret, so only its length is given. this_connection says whether this server reads with "+
-			"it, or null if that is not known. Pass the 'warnings' on to the user."+accessDoc,
+			"it over SNMP, or null if that is not known; it is false on the command line. Positions there can differ from SNMP, so name the same "+
+			"backend for a change. Telnet sends the names without encryption. Pass the 'warnings' on to the user."+accessDoc,
 		func(ctx context.Context, sw *netgearswitch.Switch, opts ...netgearswitch.ReadOption) (netgearswitch.SNMPAccess, error) {
 			return sw.GetSNMPAccess(ctx, opts...)
 		})
@@ -34,23 +36,21 @@ type snmpCommunityOutcome struct {
 func runCommunityWrite(ctx context.Context, env EnvFunc, sel selectorFields, backendName *string, op string,
 	change func(ctx context.Context, sw *netgearswitch.Switch, backend *model.Backend) (model.SNMPCommunityResult, error)) (*mcp.CallToolResult, any, error) {
 	var result model.SNMPCommunityResult
-	var done bool
-	res, out, err := runWrite(ctx, env, sel, backendName, op, func(ctx context.Context, sw *netgearswitch.Switch, backend *model.Backend) (err error) {
+	return runWriteFor(ctx, env, sel, backendName, op, noWarnings, func(ctx context.Context, sw *netgearswitch.Switch, backend *model.Backend) (err error) {
 		result, err = change(ctx, sw, backend)
-		done = err == nil
 		return err
+	}, func(warnings []string) any {
+		result.Warnings = append(result.Warnings, warnings...)
+		return snmpCommunityOutcome{OK: true, Op: op, SNMPCommunityResult: result}
 	})
-	if !done {
-		return res, out, err
-	}
-	return jsonResult(snmpCommunityOutcome{OK: true, Op: op, SNMPCommunityResult: result})
 }
 
 const communityDoc = " Call get_snmp_access just before, since positions can move, and compare 'before' in the answer with it. " +
 	"The change is not saved until save_config, on an M4300 with the backend ssh, telnet or console, and a restart should undo it until then. " +
 	"On the S3300 the next login to its web UI, by anybody, saves it too, also a read over http, and whether an SNMP write does is not known. Pass the returned 'warnings' " +
 	"on to the user. If an error says that something was left behind, or that the outcome is NOT KNOWN, tell the user, and do not repeat the call. " +
-	"If the switch hides the names of communities, most changes are refused. Its web UI and its own command line are other ways for the user, which nobody has recorded for this."
+	"If the switch hides the names of communities over SNMP, most changes are refused; the backends ssh, telnet and console may be another way. With these the switch " +
+	"may log the command, with the name of the community, and send it to its syslog servers, and telnet sends it without encryption."
 
 type changeSNMPCommunityIn struct {
 	Position  int     `json:"position" jsonschema:"position of the community, from get_snmp_access"`
@@ -67,7 +67,7 @@ func registerChangeSNMPCommunity(s *mcp.Server, env EnvFunc) {
 	addTool(s, &mcp.Tool{
 		Name: name,
 		Description: "Change what an SNMP community may do, or from which addresses, and read it back. Nobody can use the " +
-			"community for a moment. The one that this server writes with is refused, with force=true too, and so is every change if it is not known which one that is. Refused without " +
+			"community for a moment. Over SNMP the one that this server writes with is refused, with force=true too, and so is every change if it is not known which one that is; on the command line it needs force=true. Refused without " +
 			"force=true: making a community read-write, letting addresses use a read-write one that could not before, or opening one to every address, also by turning it on; the " +
 			"one that this server reads with; and taking write access or addresses away from the last read-write one. Do not use force=true unless the user has agreed to that." + communityDoc + accessDoc,
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in changeSNMPCommunityIn) (*mcp.CallToolResult, any, error) {
@@ -100,7 +100,7 @@ func registerRemoveSNMPCommunity(s *mcp.Server, env EnvFunc) {
 		Name: name,
 		Description: "Remove an SNMP community and read the list back. This server cannot put it back: it can neither add a " +
 			"community nor tell its name, so ask the user first. Refused without force=true: one that this server itself " +
-			"uses, and the last read-write one; do not use force=true unless the user has agreed to that. After the one that " +
+			"uses, and the last read-write one; do not use force=true unless the user has agreed to that. Over SNMP, after the one that " +
 			"this server writes with, the outcome is NOT KNOWN, which is an error." + communityDoc + accessDoc,
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in removeSNMPCommunityIn) (*mcp.CallToolResult, any, error) {
 		return runCommunityWrite(ctx, env, in.selectorFields, in.Backend, name,

@@ -178,7 +178,8 @@ func buildCLIWriter(sw *Switch, kind cliTransportKind) (BackendWriter, error) {
 	if err != nil {
 		return nil, err
 	}
-	writer, err := fastpath.NewWriter(session, sw.model, fastpath.WithProtectedPorts(sw.protectedPorts...))
+	writer, err := fastpath.NewWriter(session, sw.model, fastpath.WithProtectedPorts(sw.protectedPorts...),
+		fastpath.WithSNMPCommunityUse(sw.usesCommunity))
 	if err != nil {
 		return nil, err
 	}

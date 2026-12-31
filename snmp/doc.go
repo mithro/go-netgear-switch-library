@@ -84,6 +84,7 @@
 // [Reader.GetSNMPAccess] and the Writer's AddSNMPCommunity, ChangeSNMPCommunity and
 // RemoveSNMPCommunity follow the text of NETGEAR's MIB; nobody has used that table on a
 // real switch. The names of communities are secrets, and no error contains one.
+// Package fastpath has the same operations for the command line.
 //
 // # Writes
 //

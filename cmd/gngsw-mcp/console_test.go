@@ -23,6 +23,9 @@ import (
 // Only the inventory names a console: neither an argument nor the environment does.
 func TestConsoleOfTheInventoryOnly(t *testing.T) {
 	vsw := startVirtualSwitch(t, "gsm7252ps", virtual.WithConsole())
+	vsw.State.LockState()
+	vsw.State.SNMPCommunities = append(vsw.State.SNMPCommunities, virtual.SNMPCommunitySim{Index: 2, Name: "test-ro", Address: "0.0.0.0", Mask: "0.0.0.0", Access: 1, Status: 1})
+	vsw.State.UnlockState()
 	device := fmt.Sprintf("tcp://127.0.0.1:%d", vsw.ConsolePort)
 	inventory := filepath.Join(t.TempDir(), "switches.toml")
 	const entry = "[switches.%s]\nmodel = \"gsm7252ps\"\nhost = \"192.0.2.1\"\nhttp.password = \"${PASSWORD}\"\n"
@@ -39,13 +42,14 @@ func TestConsoleOfTheInventoryOnly(t *testing.T) {
 	}
 	for tool, args := range map[string]map[string]any{
 		"set_port_description": {"port": 3, "description": "x"}, "set_pvid": {"port": 3, "vlan": 1}, "set_service": {"service": "http", "enabled": false},
-		"save_config": nil, "get_ports": nil,
+		"change_snmp_community": {"position": 1, "access": "read-only", "force": true}, "remove_snmp_community": {"position": 2, "force": true},
+		"get_snmp_access": nil, "save_config": nil, "get_ports": nil,
 	} {
 		all := map[string]any{"switch": "with", "backend": "console"}
 		maps.Copy(all, args)
 		got := textOf(t, callTool(t, session, tool, all))
 		warned := strings.Contains(got, `"warnings"`) && strings.Contains(got, "Any unsaved changes are lost")
-		if strings.Contains(got, `"error"`) || warned != strings.HasPrefix(tool, "set_") {
+		if strings.Contains(got, `"error"`) || warned != (strings.HasPrefix(tool, "set_") || strings.HasSuffix(tool, "_community")) {
 			t.Errorf("%s: %s", tool, got)
 		}
 	}

@@ -759,6 +759,9 @@ func run(ctx context.Context, sess Session, command string) error {
 // wraps [ErrCliWrongAnswer].
 func checkAccepted(command, out string) error {
 	if trimmed := strings.TrimSpace(out); trimmed != "" {
+		if mayNameCommunity(trimmed) {
+			return errAnswer(trimmed, "%q: %s", command, notQuoted)
+		}
 		return errAnswer(trimmed, "%q: %s", command, trimmed)
 	}
 	return nil

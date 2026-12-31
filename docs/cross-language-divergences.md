@@ -1249,9 +1249,10 @@ status".
 ## SNMP access (December 2026)
 
 Go has `get_snmp_access`, `add_snmp_community`, `change_snmp_community` and
-`remove_snmp_community` over SNMP, for the GSM7252PS, S3300 and both M4300s. Python has
-nothing for it. They follow the text of NETGEAR's MIB, and neither library has used the
-table on a switch, see SNMP-1 in [hardware-findings.md](hardware-findings.md). To have
+`remove_snmp_community` over SNMP, for the GSM7252PS, S3300 and both M4300s, and on the
+command line of the same without the S3300. Python has
+nothing for it. They follow the text of NETGEAR's MIB and manuals, and neither library has used
+them on a switch, see SNMP-1 in [hardware-findings.md](hardware-findings.md). To have
 the same, Python would need:
 
 - names of communities that show nowhere unless asked for: not in tables, JSON, MCP
@@ -1267,5 +1268,8 @@ the same, Python would need:
   which one that is;
 - over MCP, to ask for force before a community becomes read-write or open to every
   address, or more addresses can use a read-write one;
+- on the command line, errors that repeat neither the command nor the answer, a check of the
+  characters and words that a name may have there, and warnings that the switch may log the
+  command and that telnet does not encrypt it;
 - `ngsw capture` to leave out the communities and passwords, as described above for
   `gngsw capture`.
