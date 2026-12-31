@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/mithro/go-netgear-switch-library/model"
+	"github.com/mithro/go-netgear-switch-library/snmp"
 )
 
 var (
@@ -127,5 +128,24 @@ func TestPortSettingsOverTheWebAreUntried(t *testing.T) {
 	}
 	if seen < 12 {
 		t.Errorf("only %d found", seen)
+	}
+}
+
+// Nor was one over SNMP, where the table itself was never seen.
+func TestPortSettingsOverSNMPAreUntried(t *testing.T) {
+	for key, want := range map[string]Support{
+		"gsm7252ps": SupportSupported, "gsm7228ps": SupportSupported, "m4300-24x": SupportSupported, "m4300-16x": SupportSupported,
+		"gs728tpp": SupportUnsupported, "m7300": SupportUnverified, "xs748t": SupportUnverified,
+	} {
+		m, err := model.GetModel(key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, name := range []string{"set_port_speed", "set_flow_control"} {
+			c := For(m, model.BackendSNMP, byName[name])
+			if c.Support != want || c.Supported() != strings.Contains(c.Caveat, snmp.PortSettingsCaveat) || c.Supported() == (c.Reason != "") {
+				t.Errorf("%s/%s: %+v, want %s", key, name, c, want)
+			}
+		}
 	}
 }

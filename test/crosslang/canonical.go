@@ -73,6 +73,10 @@ var jsonLineOnlyInGo = func() *regexp.Regexp {
 // readOnlyByGo are the fields of a port that Go reads over a backend and Python gives
 // as null, by model and backend.
 var readOnlyByGo = map[string][]string{
+	"gsm7252ps/snmp": {"speed_config", "flow_control"},
+	"gsm7228ps/snmp": {"speed_config", "flow_control"},
+	"m4300-24x/snmp": {"speed_config", "flow_control"},
+	"m4300-16x/snmp": {"speed_config", "flow_control"},
 	"gsm7252ps/http": {"full_duplex", "speed_config"},
 	"gsm7228ps/http": {"full_duplex", "speed_config", "flow_control", "description"},
 	"m4300-24x/http": {"full_duplex", "speed_config", "flow_control"},

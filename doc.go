@@ -72,7 +72,9 @@
 // If that backend cannot do the operation, the error wraps
 // [ErrUnsupportedCapability], even if another one could. This happens with
 // default backends too: [Switch.GetUsers] on an M4300 needs [BackendHTTP],
-// [BackendSSH] or [BackendTelnet], as SNMP does not serve it. [For] and
+// [BackendSSH] or [BackendTelnet], as SNMP does not serve it. A few changes are
+// refused over the default backend because nobody has tried them on a switch, and go
+// over it if it is named: see [Switch.RequireNamedBackend]. [For] and
 // [Matrix] answer such questions without contacting a switch, and
 // [Switch.ResolveBackend] says which backend a call would use.
 //

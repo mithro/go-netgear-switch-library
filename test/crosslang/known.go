@@ -40,7 +40,7 @@ const snmpAccess = "none yet: Python has nothing for SNMP access"
 func onlyGoHas(m *model.SwitchModel, b model.Backend, op string) bool {
 	switch op {
 	case "set_port_speed", "set_flow_control":
-		return b == model.BackendHTTP && m.Key != "gs728tpp" && supports(m, b, op)
+		return (b == model.BackendHTTP || b == model.BackendSNMP) && m.Key != "gs728tpp" && supports(m, b, op)
 	case "get_poe_budget":
 		return m.Key == "m4300-16x" && (b == model.BackendSSH || b == model.BackendTelnet)
 	}
@@ -517,8 +517,6 @@ var refusesDryRun = parts{"stderr": "text | nothing", "stdout": "nothing | text"
 var cliArgumentDifferences = known(
 	difference{"secret-in-file", parts{"stderr": "nothing | text", "exit": "0 | 2", "stdout": "text | nothing"},
 		"only Go has --community-file, --write-community-file and --http-password-file"},
-	difference{"dry-run/set_port_speed/*", refusesDryRun, notOnThisBackend},
-	difference{"dry-run/set_flow_control/*", refusesDryRun, notOnThisBackend},
 	difference{"dry-run/set_mgmt_ip/*", refusesDryRun, notOnThisBackend},
 	difference{"dry-run/add_syslog_collector/[^b]*", refusesDryRun, notOnThisBackend},
 	difference{"dry-run/add_syslog_collector/bad-port", refusesDryRun, notOnThisBackend},
