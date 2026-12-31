@@ -388,11 +388,18 @@ func (r *Reader) services(ctx context.Context) (serviceStates, error) {
 		model.ServiceTelnet: readEntries(model.ServiceTelnet, telnetText),
 		model.ServiceSSH:    readEntries(model.ServiceSSH, sshText),
 	}}
-	if word, _ := sshField(sshText, generatingLabel); word != "" {
+	if word, _ := serviceField(sshText, generatingLabel); word != "" {
 		if types, known := model.ParseSSHKeyTypes(word); !known {
 			states.oddGenerating = truncateWords(word, 200)
 		} else if len(types) > 0 {
 			states.generating = keyNames(types)
+		}
+	}
+	if word, _ := serviceField(httpText, makingCertificateLabel); word != "" {
+		if making := certificateWord(word); making == nil {
+			states.oddCertificate = truncateWords(word, 200)
+		} else {
+			states.makingCertificate = *making
 		}
 	}
 	states.letIn(model.Service(CarriedBy(r.session)))

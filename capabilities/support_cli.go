@@ -42,6 +42,8 @@ func cliWritesSupported(m *model.SwitchModel) bool {
 	return ok && spec.WritesVerified
 }
 
+var certificateOps = map[string]bool{"get_https_certificate_status": true, "generate_https_certificate": true, "delete_https_certificate": true}
+
 var hostKeyOps = map[string]bool{"get_ssh_host_key_status": true, "generate_ssh_host_key": true, "delete_ssh_host_key": true}
 
 // cliSupport derives the CLI-backend verdict for (m, op).
@@ -70,6 +72,12 @@ func cliSupport(m *model.SwitchModel, op Operation) (Support, string) {
 	}
 	if hostKeyOps[op.Name] {
 		if err := fastpath.CheckHostKeyWrites(m); err != nil {
+			return SupportUnsupported, why(err)
+		}
+		return SupportSupported, ""
+	}
+	if certificateOps[op.Name] {
+		if err := fastpath.CheckCertificateWrites(m); err != nil {
 			return SupportUnsupported, why(err)
 		}
 		return SupportSupported, ""

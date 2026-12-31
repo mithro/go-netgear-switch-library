@@ -1,0 +1,60 @@
+package virtual
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/mithro/go-netgear-switch-library/fastpath"
+	"github.com/mithro/go-netgear-switch-library/model"
+)
+
+// The certificate takes some looks to be made, and the HTTPS server follows.
+func TestCertificateCommands(t *testing.T) {
+	vsw, err := NewVirtualSwitch("m4300-24x")
+	if err != nil {
+		t.Fatal(err)
+	}
+	state := vsw.State
+	m, err := model.GetModel("m4300-24x")
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec, err := fastpath.CLISpec(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	face := NewCliFace(state, spec)
+	server := newHTTPSFace(&HTTPFace{state: state, host: "192.0.2.1"}, tlsRange{}, nil)
+	first, err := server.certificate(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out := face.run("crypto certificate generate"); !strings.Contains(out, "%") {
+		t.Errorf("outside of configuration mode: %q", out)
+	}
+	face.run("configure")
+	face.run("no crypto certificate generate")
+	if _, err := server.certificate(nil); err == nil {
+		t.Error("a certificate is presented after it was deleted")
+	}
+	https := state.Services["https"]
+	https.GeneratingShows = 1
+	state.Services["https"] = https
+	if out := face.run("crypto certificate generate"); out != cliAccepted {
+		t.Errorf("generate: %q", out)
+	}
+	for _, want := range [][2]string{{"No", "Yes"}, {"Yes", "No"}, {"Yes", "No"}} {
+		out := face.run("show ip http")
+		for i, label := range []string{"Certificate Present", "Certificate Generation in Progress"} {
+			line := out[strings.Index(out, label):]
+			line, _, _ = strings.Cut(line, "\n")
+			if !strings.HasSuffix(line, " "+want[i]) {
+				t.Errorf("%q, want %q", line, want[i])
+			}
+		}
+	}
+	second, err := server.certificate(nil)
+	if err != nil || second == first {
+		t.Errorf("presents %p after %p, %v", second, first, err)
+	}
+}

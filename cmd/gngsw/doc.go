@@ -96,6 +96,7 @@
 //	show               ports, VLANs, PoE and more in one snapshot
 //	snmp-access        who may use SNMP: communities, without their names, and
 //	                   SNMPv3 users; --show-names prints the names
+//	https-certificate-status  whether the switch has an HTTPS certificate
 //	ssh-host-key       the host key the switch presents over SSH
 //	ssh-host-key-status  which types of SSH host key the switch has
 //	stats              port counters
@@ -130,10 +131,14 @@
 //
 //	clear-poe-fault PORT                  restart PoE on a port in fault
 //	cycle-poe PORT                        turn PoE off and on
+//	delete-https-certificate              delete the switch's HTTPS certificate
 //	delete-ssh-host-key rsa|dsa           delete the switch's SSH host key; always
 //	                                      needs --force
 //	describe PORT DESCRIPTION             set a port's description; '' clears it
 //	flow-control PORT on|off              802.3x flow control
+//	generate-https-certificate            make the switch generate an HTTPS
+//	                                      certificate; upload-certificate-scp
+//	                                      with one of your own is better
 //	generate-ssh-host-key rsa|dsa         make the switch generate an SSH host key
 //	hostname set NAME                     set the host name
 //	ip set ADDRESS NETMASK GATEWAY        set the management address

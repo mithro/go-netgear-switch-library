@@ -89,6 +89,10 @@ var ReadOperations = []Operation{
 	// capture shows a switch with them. Python has no such operation.
 	{Name: "get_ssh_host_key_status", Kind: OperationKindRead, Summary: "Which types of SSH host key the switch has",
 		Backends: []model.Backend{model.BackendHTTP, model.BackendSSH, model.BackendTelnet, model.BackendConsole}},
+	// get_https_certificate_status: the command line only. NETGEAR's manual shows a web page
+	// for it, which was never captured. Python has no such operation.
+	{Name: "get_https_certificate_status", Kind: OperationKindRead, Summary: "Whether the switch has an HTTPS certificate",
+		Backends: cliBackends},
 	// get_syslog: SNMP, HTTP and the CLI all read this and agree field-for-
 	// field on live hardware; NSDP genuinely has no logging tag (an
 	// exhaustive tag sweep of a live GS110EMX found none). Mirrors
@@ -163,6 +167,11 @@ var WriteOperations = []Operation{
 		Backends: []model.Backend{model.BackendTelnet, model.BackendConsole}},
 	{Name: "delete_ssh_host_key", Kind: OperationKindWrite, Summary: "Delete an SSH host key",
 		Backends: []model.Backend{model.BackendTelnet, model.BackendConsole}},
+	// generate_https_certificate, delete_https_certificate: likewise, but also over SSH.
+	{Name: "generate_https_certificate", Kind: OperationKindWrite, Summary: "Generate the switch's own HTTPS certificate",
+		Backends: cliBackends},
+	{Name: "delete_https_certificate", Kind: OperationKindWrite, Summary: "Delete the HTTPS certificate",
+		Backends: cliBackends},
 	// set_syslog_enabled: SNMP and the CLI only, deliberately narrow -- adding
 	// or removing a COLLECTOR is a separate op that needs a row-status write,
 	// not offered here on the strength of the toggle alone. Mirrors

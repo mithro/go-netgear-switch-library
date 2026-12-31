@@ -79,7 +79,8 @@ const (
 	hostKeysLabel     = "Keys Present"
 )
 
-// The words after the labels that are not counts. The manual has "yes" and "no" for
+// The words after the labels that are not counts, but for the certificate, see
+// certificateWord. The manual has "yes" and "no" for
 // telnet. For the host keys, saved web pages show "Both", and the page of the
 // M4300-24X also knows "RSA", "DSA" and "None". ASSUMED: that the command line uses
 // the same words, and all others. "DSA" is a no, since nobody can log in: see entry.
@@ -109,18 +110,20 @@ func (e entry) String() string {
 // readEntries returns the entryLines of service that text has.
 func readEntries(service model.Service, text string) []entry {
 	var out []entry
-	fields := serviceFields(text)
 	for _, line := range entryLines[service] {
-		word, there := fields[line.label]
-		said := strings.TrimSpace(word)
+		said, there := serviceField(text, line.label)
 		if said == "" && (!there || line.label != hostKeysLabel) {
 			continue
 		}
 		e := entry{label: line.label, said: truncateWords(said, 200)}
-		if line.count {
+		switch {
+		case line.count:
 			n, err := strconv.Atoi(said)
 			e.closed, e.unclear = err == nil && n == 0, err != nil || n < 0
-		} else {
+		case line.label == certificateLabel:
+			has := certificateWord(said)
+			e.closed, e.unclear = isFalse(has), has == nil
+		default:
 			word := strings.ToLower(said)
 			e.closed = slices.Contains(noWords, word)
 			e.unclear = !e.closed && !slices.Contains(yesWords, word)
@@ -140,6 +143,10 @@ type serviceStates struct {
 	// or the switch does not say. oddGenerating is what it says if that is another word,
 	// such as "No": no switch's word for it was recorded.
 	generating, oddGenerating string
+	// makingCertificate is whether the switch is making an HTTPS certificate, and
+	// oddCertificate what it says instead of a word that is known.
+	makingCertificate bool
+	oddCertificate    string
 }
 
 // letIn notes that this session goes over service. Over SSH that shows that the switch
@@ -341,6 +348,9 @@ func (s serviceStates) offAfter(service model.Service) string {
 // the session, the error says that the outcome is NOT KNOWN. An error wrapping
 // [ErrNothingChanged] came before the command.
 //
+// While the switch generates an SSH host key, SSH is not turned on, nor HTTPS while it
+// generates a certificate: the error wraps [ErrNothingChanged].
+//
 // Turning a service on does not create a certificate or host keys, nor change who
 // may log in; the result's warnings say what to check. The change is not saved, so a
 // restart brings the old state back.
@@ -371,6 +381,11 @@ func (w *Writer) SetService(ctx context.Context, service model.Service, on bool,
 			ErrNothingChanged, before.generating, lookAtKeys)
 	}
 
+	if on && service == model.ServiceHTTPS && before.makingCertificate {
+		return none, fmt.Errorf("%w: the switch is generating an HTTPS certificate, and the manuals do not say what becomes of that if HTTPS is turned on; look with %s",
+			ErrNothingChanged, w.next("https-certificate-status"))
+	}
+
 	if err := ctx.Err(); err != nil {
 		return none, fmt.Errorf("%w: %w", ErrNothingChanged, err)
 	}
@@ -391,12 +406,16 @@ func (w *Writer) SetService(ctx context.Context, service model.Service, on bool,
 		return none, unknownService(service, on, said, err)
 	}
 	is := after.of(service)
+	hint := ""
+	if e, known := after.line(service, certificateLabel); on && !is.Enabled && known && e.closed {
+		hint = fmt.Sprintf("; the switch says that %s, and %s. %s", e, needsCertificate, getACertificate)
+	}
 	if said != "" {
-		return none, errAnswer(said, "%q: %s; %s now reads as %s", serviceCmd(service, on), said, service, onOff(is.Enabled))
+		return none, errAnswer(said, "%q: %s; %s now reads as %s%s", serviceCmd(service, on), said, service, onOff(is.Enabled), hint)
 	}
 	if is.Enabled != on {
 		return none, &model.WriteVerificationError{
-			Msg: fmt.Sprintf("%s did not read back as %s", service, onOff(on)), Before: onOff(was.Enabled), After: onOff(is.Enabled),
+			Msg: fmt.Sprintf("%s did not read back as %s%s", service, onOff(on), hint), Before: onOff(was.Enabled), After: onOff(is.Enabled),
 		}
 	}
 	return model.SetServiceResult{
@@ -430,6 +449,10 @@ func (w *Writer) serviceWarnings(service model.Service, on bool, before, after s
 		switch service {
 		case model.ServiceHTTPS:
 			out = append(out, after.needs(service, "a certificate", certificateLabel))
+			if before.oddCertificate != "" {
+				out = append(out, fmt.Sprintf("the switch said %q for %q, which this library does not know; if it was generating a certificate, HTTPS should have stayed off until that was done",
+					before.oddCertificate, makingCertificateLabel))
+			}
 		case model.ServiceSSH:
 			out = append(out, after.needs(service, "host keys", hostKeysLabel))
 			if before.oddGenerating != "" {
@@ -483,12 +506,17 @@ func (w *Writer) serviceWarnings(service model.Service, on bool, before, after s
 	return append(out, "the change is not saved, so a restart of the switch brings the old state back; save_config saves all that is running")
 }
 
+const getACertificate = "Upload one (\"upload-certificate-scp\"), or have the switch generate one (\"generate-https-certificate\")"
+
 // needs says what service cannot work without, and what the switch says about it.
 func (s serviceStates) needs(service model.Service, what, label string) string {
 	if e, known := s.line(service, label); known {
 		text := fmt.Sprintf("%s needs %s; the switch says that %s", serviceTitle(service), what, e)
 		if (e.closed || e.said == "") && service == model.ServiceSSH {
 			text += ". To make one, turn SSH off again and generate it over telnet (" + makeRSAKey + ")"
+		}
+		if e.closed && service == model.ServiceHTTPS {
+			text += ". " + getACertificate
 		}
 		return text
 	}

@@ -11,6 +11,8 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+
+	"github.com/mithro/go-netgear-switch-library/internal/cmdsecret"
 )
 
 // Secrets finds passwords and the like in what a switch sent, and replaces them. With
@@ -174,6 +176,14 @@ func patternSpans(text string, patterns []pattern) []span {
 	return spans
 }
 
+func commandSpans(secrets []cmdsecret.Span) []span {
+	spans := make([]span, len(secrets))
+	for i, found := range secrets {
+		spans[i] = span{start: found.Start, end: found.End, label: "secret in a command"}
+	}
+	return spans
+}
+
 // inputSpans finds the values of inputs for a password or token.
 func inputSpans(text string) []span {
 	var spans []span
@@ -218,9 +228,10 @@ func (s *Secrets) clean(chunks [][]byte, what kind) ([][]byte, error) {
 	switch what {
 	case knownOnly:
 	case terminalText:
-		spans = append(spans, patternSpans(whole, textPatterns)...)
+		spans = append(append(spans, patternSpans(whole, textPatterns)...), commandSpans(cmdsecret.InSession(whole))...)
 	case webText:
 		spans = append(append(spans, patternSpans(whole, webPatterns)...), inputSpans(whole)...)
+		spans = append(spans, commandSpans(cmdsecret.InPage(whole))...)
 	}
 	spans = merge(append(spans, s.nameSpans(whole)...))
 

@@ -123,6 +123,10 @@ func (s *stubReader) GetServices(context.Context) ([]model.ServiceStatus, error)
 func (*stubReader) GetSSHHostKeyStatus(context.Context) (model.SSHHostKeyStatus, error) {
 	return model.SSHHostKeyStatus{}, nil
 }
+
+func (*stubReader) GetHTTPSCertificateStatus(context.Context) (model.HTTPSCertificateStatus, error) {
+	return model.HTTPSCertificateStatus{}, nil
+}
 func (s *stubReader) GetHostname(context.Context) (string, error) {
 	if s.hostnameErr != nil {
 		return "", s.hostnameErr

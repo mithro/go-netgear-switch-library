@@ -161,6 +161,9 @@ func For(m *model.SwitchModel, backend model.Backend, op Operation) Capability {
 	if out.Supported() && hostKeyOps[op.Name] && backend != model.BackendHTTP {
 		out.Caveat = hostKeyCaveat(m, op)
 	}
+	if out.Supported() && certificateOps[op.Name] {
+		out.Caveat = certificateCaveat(m, op)
+	}
 	if out.Supported() && op.Name == "save_config" {
 		out.Caveat = saveConfigCaveat
 		if backend != model.BackendSNMP {

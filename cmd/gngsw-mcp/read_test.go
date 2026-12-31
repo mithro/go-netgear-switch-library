@@ -58,6 +58,9 @@ var readToolCases = []readToolCase{
 	{"get_users", func(ctx context.Context, sw *netgearswitch.Switch) (any, error) { return sw.GetUsers(ctx) }},
 	{"get_services", func(ctx context.Context, sw *netgearswitch.Switch) (any, error) { return sw.GetServices(ctx) }},
 	{"get_ssh_host_key_status", func(ctx context.Context, sw *netgearswitch.Switch) (any, error) { return sw.GetSSHHostKeyStatus(ctx) }},
+	{"get_https_certificate_status", func(ctx context.Context, sw *netgearswitch.Switch) (any, error) {
+		return sw.GetHTTPSCertificateStatus(ctx)
+	}},
 	{"get_syslog", func(ctx context.Context, sw *netgearswitch.Switch) (any, error) { return sw.GetSyslog(ctx) }},
 	{"snapshot", func(ctx context.Context, sw *netgearswitch.Switch) (any, error) { return sw.Snapshot(ctx) }},
 }

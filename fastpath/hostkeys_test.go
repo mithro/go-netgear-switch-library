@@ -15,7 +15,7 @@ import (
 const rsaMade, rsaGone = "crypto key generate rsa", "no crypto key generate rsa"
 
 // keySwitch is a command line that shows page, or pages one after the other, for
-// "show ip ssh". The last one stays.
+// "show ip ssh" or "show ip http". The last one stays.
 type keySwitch struct {
 	scriptedSession
 	carrier     model.Backend
@@ -41,7 +41,7 @@ func (s *keySwitch) Run(ctx context.Context, command string) (string, error) {
 	changed := len(s.changes()) > 0
 	s.calls = append(s.calls, command)
 	switch {
-	case command == "show ip ssh":
+	case command == "show ip ssh", command == "show ip http":
 		if changed && s.broken != nil {
 			if s.brokenAfter--; s.brokenAfter < 0 {
 				return "", s.broken

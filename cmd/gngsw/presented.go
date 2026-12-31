@@ -18,7 +18,8 @@ func newHTTPSCertificateCmd(cc *cmdContext) *cobra.Command {
 		Use: "https-certificate", Short: "show the certificate the switch presents over HTTPS, without logging in", Args: cobra.NoArgs,
 		Long: `Shows the certificate the switch presents over HTTPS, without logging in.
 
-"could not be read" does not mean that there is no certificate or that HTTPS is off.
+"could not be read" does not mean that there is no certificate or that HTTPS is off:
+"--backend ssh https-certificate-status" can tell on the GSM7252PS and M4300.
 Up to TLS 1.2 it can also mean that the switch stopped directly after it sent the
 certificate.
 
