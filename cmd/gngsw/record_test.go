@@ -99,18 +99,18 @@ func TestRecordPlanSaysWhatPinsDo(t *testing.T) {
 	}{
 		"both pinned": {
 			[]string{"--model", "m4300-16x", "--ssh-host-key-sha256", key, "--https-certificate-sha256", certificate},
-			[]string{"first read the HTTPS certificate, without a login, and send nothing else if", "first read the SSH host key, without a login, and send nothing else if", "over http"},
+			[]string{"first read the HTTPS certificate, without a login, and send nothing else if", "first read the SSH host key, without a login, and send nothing else if", "requests, one after the other; none of them sets anything\n"},
 			[]string{"is not checked", "PASSWORD"},
 		},
 		"only the key": {
-			[]string{"--model", "m4300-16x", "--ssh-host-key-sha256", key},
+			[]string{"--model", "m4300-16x", "--ssh-host-key-sha256", key, "--backend", "http"},
 			[]string{"warning: an SSH host key is pinned for this switch, but the PASSWORD goes over the web UI, where no certificate is pinned"},
 			[]string{"is not checked"},
 		},
 		"a login that saves": {
 			[]string{"--model", "gsm7228ps", "--backend", "http"},
 			[]string{"warning: every web login makes this switch SAVE its running configuration"},
-			[]string{"nothing is changed", "changes nothing"},
+			[]string{"nothing is changed", "changes nothing", "none of them sets anything"},
 		},
 		"key and plain HTTP": {
 			[]string{"--model", "gsm7252ps", "--ssh-host-key-sha256", key, "--backend", "http"},

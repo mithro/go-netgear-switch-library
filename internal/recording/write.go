@@ -243,11 +243,18 @@ func nsdpText(reply *nsdp.Packet, secrets *Secrets) ([]byte, error) {
 	}
 	var lines []any
 	for _, entry := range reply.TLVs {
-		cleaned, err := secrets.clean([][]byte{entry.Value}, knownOnly)
+		cleaned, err := secrets.clean([][]byte{entry.Value}, terminalText)
 		if err != nil {
 			return nil, err
 		}
-		lines = append(lines, map[string]string{"tag": fmt.Sprintf("%04x", uint16(entry.Tag)), "hex": hex.EncodeToString(cleaned[0])})
+		line := map[string]string{"tag": fmt.Sprintf("%04x", uint16(entry.Tag)), "hex": hex.EncodeToString(cleaned[0])}
+		switch {
+		case entry.Tag == nsdp.TagHostname:
+			line["text"] = latin1(cleaned[0])
+		case entry.Tag == nsdp.TagPortName && len(cleaned[0]) > 1:
+			line["text"] = latin1(cleaned[0][1:]) // after the number of the port
+		}
+		lines = append(lines, line)
 	}
 	return encode(lines...)
 }

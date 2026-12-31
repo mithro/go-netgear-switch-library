@@ -109,7 +109,7 @@ type pattern struct {
 	re    *regexp.Regexp
 }
 
-const secretWord = `(?:pass(?:word|wd|phrase)?|pwd|secret|community|encrypted|(?:auth|priv|encrypt|shared|radius|tacacs)[a-z]*[-_ ]?key|key-string)`
+const secretWord = `(?:pass(?:word|wort|wd|phrase)?|pwd|secret|community|encrypted|(?:auth|priv|encrypt|shared|radius|tacacs)[a-z]*[-_ ]?key|key-string)`
 
 var commonPatterns = []pattern{
 	{"private key", regexp.MustCompile(`(?s)-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|\z)`)},
@@ -117,8 +117,14 @@ var commonPatterns = []pattern{
 	{"32 or more hex digits, maybe a hash or key", regexp.MustCompile(`\b[0-9A-Fa-f]{32,}\b`)},
 }
 
+const (
+	between     = `(?:[ \t]*(?:[:=]|\.{2,})[ \t]*|[ \t]+)`
+	secretValue = `("[^"\r\n]+"|'[^'\r\n]+'|[^\s:=.]\S*)`
+)
+
 var textPatterns = append([]pattern{
-	{"value after a word like password", regexp.MustCompile(`(?i)\b` + secretWord + `\b(?:[ \t]*(?:[:=]|\.{2,})[ \t]*|[ \t]+)(?:(?:[0-9]|encrypted)[ \t]+)?([^\s:=.]\S*)`)},
+	{"value after a word like password", regexp.MustCompile(`(?i)\b(?:` + secretWord + `|psk|pin)\b` + between + `(?:(?:name|is|r[ow]|[0-9]|encrypted)` + between + `)*` + secretValue)},
+	{"key of a numbered type", regexp.MustCompile(`(?i)\bkey[ \t]+[0-9][ \t]+` + secretValue)},
 }, commonPatterns...)
 
 var webPatterns = append([]pattern{

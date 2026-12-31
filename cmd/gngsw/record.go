@@ -22,12 +22,13 @@ func newRecordCmd(cc *cmdContext) *cobra.Command {
 		Long: `Records what a switch sends to "show" commands, for some web pages and SNMP tables,
 in new files in DIRECTORY, which must not exist yet. It sends nothing that
 sets anything. But a web login makes an S3300 (gsm7228ps) save its running configuration,
-so unsaved changes become permanent. Whether other models do so is not known.
+so unsaved changes become permanent. Whether other models do so is not known, so the web
+UI is only used with --backend http.
 
---dry-run prints everything that would be sent. A backend that would send the
-password unencrypted is only used if it is named: --backend telnet, or --backend http on
-all models but the M4300-16X. The HTTPS certificate and the SSH host key are read first,
-and if one is not the pinned one, no password or community is sent. An SNMP request that
+--dry-run prints everything that would be sent. Telnet is only used with
+--backend telnet. It sends the password unencrypted, and so does the web UI of all models
+but the M4300-16X. The HTTPS certificate and the SSH host key are read first, and if one
+is not the pinned one, or a pinned one cannot be read, no password or community is sent. An SNMP request that
 gets no answer is sent once more; nothing else is repeated. If the switch asks about
 unsaved changes at the end, the program hangs up without an answer.
 
@@ -106,7 +107,7 @@ func runRecord(cc *cmdContext, sw *netgearswitch.Switch, directory string, optio
 // writeRecordingPlan prints what a recording does, with every line that it sends if all.
 func writeRecordingPlan(w io.Writer, plan netgearswitch.RecordingPlan, all bool) error {
 	var text strings.Builder
-	fmt.Fprintf(&text, "%s at %s: %d requests, one after the other, and none of them sets anything\n", plan.Model, plan.Host, plan.Requests)
+	fmt.Fprintf(&text, "%s at %s: %d requests, one after the other; %s\n", plan.Model, plan.Host, plan.Requests, plan.Effect)
 	for _, line := range plan.Identities {
 		fmt.Fprintf(&text, "first %s\n", line)
 	}

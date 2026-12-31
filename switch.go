@@ -117,6 +117,7 @@ type Switch struct {
 	// nsdpInterface, if set, names the network interface NSDP UDP broadcast
 	// discovery should bind to; stored for slice 05.
 	nsdpInterface *string
+	nsdpOptions   []nsdp.Option // for tests, which cannot have the fixed ports
 
 	// nsdpClient, if non-nil, is used as-is by BOTH the NSDP BackendBuilder
 	// and BackendWriter (backend_nsdp.go's buildNSDPClient) instead of

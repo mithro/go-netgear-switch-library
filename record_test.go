@@ -3,12 +3,17 @@ package netgearswitch_test
 import (
 	"bytes"
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
 	"crypto/sha256"
 	"crypto/tls"
+	"crypto/x509"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"maps"
+	"math/big"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -29,6 +34,7 @@ import (
 	"github.com/mithro/go-netgear-switch-library/snmp"
 	"github.com/mithro/go-netgear-switch-library/virtual"
 	"github.com/mithro/go-netgear-switch-library/webui"
+	"golang.org/x/crypto/ssh"
 )
 
 const (
@@ -138,8 +144,6 @@ func TestRecordEveryModel(t *testing.T) {
 	for _, m := range netgearswitch.Models() {
 		backends := []netgearswitch.Backend{""}
 		switch {
-		case m.HasBackend(netgearswitch.BackendNSDP): // its client has a fixed port
-			backends = []netgearswitch.Backend{netgearswitch.BackendHTTP}
 		case m.HasBackend(netgearswitch.BackendTelnet):
 			backends = append(backends, netgearswitch.BackendTelnet, netgearswitch.BackendHTTP)
 		case m.HasBackend(netgearswitch.BackendHTTP):
@@ -154,6 +158,13 @@ func TestRecordEveryModel(t *testing.T) {
 					options = append(options, netgearswitch.WithBackend(backend))
 				}
 				sw := recordingSwitch(t, vsw, m.Key, options...)
+				if m.HasBackend(netgearswitch.BackendNSDP) && backend == "" {
+					var err error
+					if sw, err = netgearswitch.New(m, vsw.Host); err != nil { // NSDP takes no port in the host
+						t.Fatal(err)
+					}
+					sw.SetNSDPPorts(0, vsw.NsdpPort)
+				}
 				plan, err := sw.PlanRecording(quickRecording)
 				if err != nil {
 					t.Fatal(err)
@@ -223,6 +234,11 @@ func checkSent(t *testing.T, files map[string]string, use netgearswitch.Recordin
 	}
 	var sent, want []string
 	switch use.Backend {
+	case netgearswitch.BackendNSDP:
+		if n := strings.Count(files["nsdp.json"], "\n"); n < 10 {
+			t.Errorf("%d entries over NSDP:\n%s", n, files["nsdp.json"])
+		}
+		return
 	case netgearswitch.BackendSNMP:
 		decode("snmp.jsonl", func(line map[string]any) {
 			if table, ok := line["table"].(string); ok {
@@ -290,9 +306,9 @@ func TestRecordWithAWrongPassword(t *testing.T) {
 
 func TestRecordWithAWrongWebPassword(t *testing.T) {
 	vsw := startForRecording(t, "m4300-16x")
-	sw := recordingSwitch(t, vsw, "m4300-16x", netgearswitch.WithHTTPPassword("wrong-one"))
+	sw := recordingSwitch(t, vsw, "m4300-16x", netgearswitch.WithBackend(netgearswitch.BackendHTTP), netgearswitch.WithHTTPPassword("wrong-one"))
 	summary, err := sw.Record(t.Context(), filepath.Join(t.TempDir(), "recording"), quickRecording)
-	if err == nil || !strings.Contains(summary, "http: NOT COMPLETE") || !strings.Contains(summary, "ssh: complete") {
+	if err == nil || !strings.Contains(summary, "http: NOT COMPLETE") || vsw.Received().Passwords > 1 {
 		t.Errorf("%v\n%s", err, summary)
 	}
 }
@@ -302,7 +318,7 @@ func TestRecordStopsAfterATimeout(t *testing.T) {
 	vsw := startForRecording(t, "m4300-16x")
 	sw := recordingSwitch(t, vsw, "m4300-16x", netgearswitch.WithSNMPCommunity("not-this-one")) // gets no answer
 	summary, err := sw.Record(t.Context(), filepath.Join(t.TempDir(), "recording"), quickRecording)
-	if err == nil || !strings.Contains(summary, "http: not tried") || !strings.Contains(summary, "ssh: not tried") {
+	if err == nil || !strings.Contains(summary, "ssh: not tried") {
 		t.Errorf("%v\n%s", err, summary)
 	}
 	if got := vsw.Received(); got.Passwords != 0 {
@@ -373,8 +389,9 @@ func TestRecordLeavesTelnetOut(t *testing.T) {
 	}
 }
 
-// The web password goes unencrypted on every model but one, so there it has to be asked for.
-func TestRecordAndPlainHTTP(t *testing.T) {
+// A web login may save the configuration, and sends the password unencrypted on every model
+// but one, so it has to be asked for.
+func TestRecordAndTheWeb(t *testing.T) {
 	for _, m := range netgearswitch.Models() {
 		if !m.HasBackend(netgearswitch.BackendHTTP) {
 			continue
@@ -396,8 +413,18 @@ func TestRecordAndPlainHTTP(t *testing.T) {
 				strings.Contains(warnings, "not known whether a web login makes this switch save") != (used && m.Key != "gsm7228ps") {
 				t.Errorf("%s, asked %v: warnings\n%s", m.Key, asked, warnings)
 			}
-			if used != (asked || encrypted) || strings.Contains(leftOut, "http: it sends") == used {
+			if used != asked || strings.Contains(leftOut, "http: a web login") == used {
 				t.Errorf("%s, asked %v: used %v, left out %s", m.Key, asked, used, leftOut)
+			}
+			effect := "none of them sets anything"
+			switch {
+			case used && m.Key == "gsm7228ps":
+				effect = "the web login makes the switch SAVE its running configuration"
+			case used:
+				effect = "the web login may make the switch SAVE its running configuration"
+			}
+			if plan.Effect != effect {
+				t.Errorf("%s, asked %v: %s", m.Key, asked, plan.Effect)
 			}
 			if strings.Contains(warnings, "without HTTPS") != (used && !encrypted) || strings.Contains(warnings, "a hash of the password") != (used && plus) ||
 				strings.Contains(warnings, "no logout page") != (used && !plus) {
@@ -439,7 +466,7 @@ func TestRecordComparesPinsFirst(t *testing.T) {
 		"other key, SNMP only":         {otherKey, certificate.SHA256, []netgearswitch.SwitchOption{netgearswitch.WithBackend(netgearswitch.BackendSNMP)}, netgearswitch.ErrIdentityMismatch, false},
 		"other certificate, SNMP only": {key.SHA256, otherCertificate, []netgearswitch.SwitchOption{netgearswitch.WithBackend(netgearswitch.BackendSNMP)}, netgearswitch.ErrIdentityMismatch, false},
 		"no SSH server":                {key.SHA256, certificate.SHA256, []netgearswitch.SwitchOption{netgearswitch.WithSSHPort(nobody)}, netgearswitch.ErrCouldNotRead, false},
-		"no SSH server, SNMP only":     {key.SHA256, certificate.SHA256, []netgearswitch.SwitchOption{netgearswitch.WithSSHPort(nobody), netgearswitch.WithBackend(netgearswitch.BackendSNMP)}, nil, true},
+		"no SSH server, SNMP only":     {key.SHA256, certificate.SHA256, []netgearswitch.SwitchOption{netgearswitch.WithSSHPort(nobody), netgearswitch.WithBackend(netgearswitch.BackendSNMP)}, netgearswitch.ErrCouldNotRead, false},
 		"both right, SNMP only":        {key.SHA256, certificate.SHA256, []netgearswitch.SwitchOption{netgearswitch.WithBackend(netgearswitch.BackendSNMP)}, nil, true},
 	} {
 		address, kinds := snmpRelay(t, vsw.SnmpPort)
@@ -469,7 +496,7 @@ func TestRecordComparesPinsFirst(t *testing.T) {
 	}
 
 	sw := recordingSwitch(t, vsw, "m4300-16x", webPort, netgearswitch.WithSSHHostKey(key.SHA256), netgearswitch.WithHTTPSCertificate(certificate.SHA256))
-	if summary, err := sw.Record(t.Context(), filepath.Join(t.TempDir(), "recording"), quickRecording); err != nil {
+	if summary, err := sw.Record(t.Context(), filepath.Join(t.TempDir(), "recording"), quickRecording); err != nil || strings.Contains(summary, "NOT COMPLETE") {
 		t.Errorf("both right: %v\n%s", err, summary)
 	}
 }
@@ -496,6 +523,115 @@ func TestRecordNeedsTheKeyOfAPinnedCertificate(t *testing.T) {
 	summary, err := sw.Record(t.Context(), filepath.Join(t.TempDir(), "recording"), quickRecording)
 	if err == nil || !strings.Contains(err.Error(), "nothing shows that its sender has the key") || len(kinds()) != 0 || vsw.Received().Passwords != 0 {
 		t.Errorf("%v\n%s", err, summary)
+	}
+}
+
+// Port 443 says nothing on many networks. Without a pin and without a web login nothing depends
+// on it.
+func TestRecordWithoutTheCertificate(t *testing.T) {
+	silent, err := net.Listen("tcp", "127.0.0.1:0") // takes the connection and never speaks
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = silent.Close() }()
+	vsw := startForRecording(t, "gsm7252ps")
+	port := netgearswitch.WithHTTPSPort(silent.Addr().(*net.TCPAddr).Port)
+	summary, err := recordingSwitch(t, vsw, "gsm7252ps", port).Record(t.Context(), filepath.Join(t.TempDir(), "recording"), quickRecording)
+	if err != nil || !strings.Contains(summary, "snmp: complete") || !strings.Contains(summary, "ssh: complete") {
+		t.Errorf("%v\n%s", err, summary)
+	}
+}
+
+// The server shows the pinned certificate first and another one afterwards. The connection
+// with the password must notice.
+func TestRecordChecksTheCertificateAgain(t *testing.T) {
+	certificates := []tls.Certificate{newCertificate(t), newCertificate(t)}
+	var connections, requests atomic.Int32
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { requests.Add(1) }))
+	server.TLS = &tls.Config{MinVersion: tls.VersionTLS12, GetConfigForClient: func(*tls.ClientHelloInfo) (*tls.Config, error) {
+		return &tls.Config{MinVersion: tls.VersionTLS12, Certificates: []tls.Certificate{certificates[min(int(connections.Add(1))-1, 1)]}}, nil
+	}}
+	server.StartTLS()
+	defer server.Close()
+	m, err := netgearswitch.GetModel("m4300-16x")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256(certificates[0].Certificate[0])
+	sw, err := netgearswitch.New(m, server.Listener.Addr().String(), netgearswitch.WithHTTPPassword(recordPassword),
+		netgearswitch.WithHTTPSCertificate(hex.EncodeToString(sum[:])), netgearswitch.WithBackend(netgearswitch.BackendHTTP))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = sw.Close() }()
+	summary, err := sw.Record(t.Context(), filepath.Join(t.TempDir(), "recording"), quickRecording)
+	if !errors.Is(err, netgearswitch.ErrIdentityMismatch) || connections.Load() < 2 || requests.Load() != 0 {
+		t.Errorf("%d connections, %d requests, %v\n%s", connections.Load(), requests.Load(), err, summary)
+	}
+}
+
+func newCertificate(t *testing.T) tls.Certificate {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	template := &x509.Certificate{SerialNumber: big.NewInt(1), NotAfter: time.Now().Add(time.Hour)}
+	raw, err := x509.CreateCertificate(rand.Reader, template, template, key.Public(), key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return tls.Certificate{Certificate: [][]byte{raw}, PrivateKey: key}
+}
+
+// The same for the host key.
+func TestRecordChecksTheHostKeyAgain(t *testing.T) {
+	var signers []ssh.Signer
+	for range 2 {
+		key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+		if err != nil {
+			t.Fatal(err)
+		}
+		signer, err := ssh.NewSignerFromKey(key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		signers = append(signers, signer)
+	}
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = listener.Close() }()
+	var connections, passwords atomic.Int32
+	go func() {
+		for {
+			conn, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			config := &ssh.ServerConfig{PasswordCallback: func(ssh.ConnMetadata, []byte) (*ssh.Permissions, error) {
+				passwords.Add(1)
+				return nil, errors.New("no")
+			}}
+			config.AddHostKey(signers[min(int(connections.Add(1))-1, 1)])
+			_, _, _, _ = ssh.NewServerConn(conn, config)
+			_ = conn.Close()
+		}
+	}()
+	m, err := netgearswitch.GetModel("gsm7252ps")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sw, err := netgearswitch.New(m, "127.0.0.1", netgearswitch.WithCLIPassword(recordPassword), netgearswitch.WithSSHPort(listener.Addr().(*net.TCPAddr).Port),
+		netgearswitch.WithSSHHostKey(ssh.FingerprintSHA256(signers[0].PublicKey())), netgearswitch.WithBackend(netgearswitch.BackendSSH))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = sw.Close() }()
+	summary, err := sw.Record(t.Context(), filepath.Join(t.TempDir(), "recording"), quickRecording)
+	if !errors.Is(err, netgearswitch.ErrIdentityMismatch) || connections.Load() != 2 || passwords.Load() != 0 {
+		t.Errorf("%d connections, %d passwords, %v\n%s", connections.Load(), passwords.Load(), err, summary)
 	}
 }
 

@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/mithro/go-netgear-switch-library/model"
+	"github.com/mithro/go-netgear-switch-library/nsdp"
 	"github.com/mithro/go-netgear-switch-library/snmp"
 )
 
@@ -75,6 +76,14 @@ func TestPatterns(t *testing.T) {
 		"snmp-server community qqzz rw":               "qqzz",
 		"Shared Secret....... s3kr1t":                 "s3kr1t",
 		"users snmpv3 encryption x\nauth-key 9f8e7d":  "9f8e7d",
+		"password is s3kr1t":                          "s3kr1t",
+		"snmp-server community ro s3kr1t":             "s3kr1t",
+		"Community Name........ s3kr1t":               "s3kr1t",
+		`key 7 "s3 kr1t"`:                             "kr1t",
+		`password "two words"`:                        "words",
+		"wpa psk s3kr1t":                              "s3kr1t",
+		"door PIN: 4711":                              "4711",
+		"WLAN Passwort: s3kr1t":                       "s3kr1t",
 		"hash $1$abcd$efgh.ijk end":                   "$1$abcd$efgh.ijk",
 		"key 00112233445566778899aabbccddeeff end":    "00112233445566778899aabbccddeeff",
 		"-----BEGIN RSA PRIVATE KEY-----\nAAAA\nBBBB": "BBBB",
@@ -96,7 +105,7 @@ func TestPatterns(t *testing.T) {
 			t.Errorf("%q: %q", text, got)
 		}
 	}
-	for _, text := range []string{"VLAN 1 default", "Password:", "1/0/1 28:c6:8e:00:00:01", "<td>PoE</td>"} {
+	for _, text := range []string{"VLAN 1 default", "Password:", "1/0/1 28:c6:8e:00:00:01", "<td>PoE</td>", "keyboard 7 x", "Pinning 12", "SSH key present"} {
 		if got := cleanText(t, s, text, terminalText); got != text {
 			t.Errorf("%q became %q", text, got)
 		}
@@ -276,6 +285,35 @@ func TestSummaryShowsNoSecret(t *testing.T) {
 		}
 		if !hide && !strings.Contains(summary, `"wifi password: [REMOVED]"`) {
 			t.Errorf("the name is not listed:\n%s", summary)
+		}
+	}
+}
+
+// The names in an NSDP reply are cleaned like those over SNMP, in the hex too.
+func TestNSDPNames(t *testing.T) {
+	r := smallRecording(t)
+	r.NSDP = &nsdp.Packet{}
+	r.NSDP.AddTLV(nsdp.TagHostname, []byte("wifi password: hunter2abc"))
+	r.NSDP.AddTLV(nsdp.TagPortName, []byte("\x03password hunter3abc"))
+	r.NSDP.AddTLV(nsdp.TagPortName, []byte("\x04Alice"))
+	directory := t.TempDir()
+	summary, err := r.Write(context.Background(), directory, &Secrets{}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(filepath.Join(directory, "nsdp.json")) //nolint:gosec // our own
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(data)
+	for _, secret := range []string{"hunter2abc", "hunter3abc"} {
+		if strings.Contains(text+summary, secret) || strings.Contains(text, hex.EncodeToString([]byte(secret))) {
+			t.Errorf("%s is still there:\n%s", secret, text)
+		}
+	}
+	for _, want := range []string{`"text":"wifi password: [REMOVED]"`, `"text":"password [REMOVED]"`, `"text":"Alice"`, `"hex":"04416c696365"`} {
+		if !strings.Contains(text, want) {
+			t.Errorf("no %s in\n%s", want, text)
 		}
 	}
 }

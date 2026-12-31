@@ -22,17 +22,17 @@ real one without the owner's yes.
 
 | Switch | Command | Pauses | What it gives |
 |---|---|---|---|
-| M4300-16X | `record DIR` | 1 min | SNMP, web pages over HTTPS, SSH session |
-| GSM7252PS, M4300-24X | `record DIR` | 1 min | SNMP, SSH session |
+| GSM7252PS, M4300-24X, M4300-16X | `record DIR` | 1 min | SNMP, SSH session |
 | S3300 (gsm7228ps) | `record DIR` | 15 s | SNMP |
 | GS728TPP, M7300, XS748T | `record DIR` | 15 s | SNMP; nothing of the last two was ever seen |
 | GS110EMX, GS305EP, GS105PE | `record DIR` | 1 s | NSDP |
 
-The rest sends the password **unencrypted**, so it has to be asked for, each time with a new
-directory:
+The rest has to be asked for, each time with a new directory. A web login may make the
+switch save its configuration, and most of these send the password **unencrypted**:
 
 | Switch | Command | What goes unencrypted |
 |---|---|---|
+| M4300-16X | `--backend http record DIR` | nothing, this one uses HTTPS |
 | GSM7252PS, M4300-24X, S3300, GS728TPP | `--backend http record DIR` | the password |
 | GS110EMX, GS305EP, GS105PE | `--backend http record DIR` | a hash of it, from which a weak one can be guessed |
 | GSM7252PS, M4300-24X, M4300-16X, S3300 | `--backend telnet record DIR` | the password; only the S3300 needs this, the others have SSH |
@@ -44,8 +44,7 @@ S3300-52X with firmware 6.6.4.26 on 2026-12-30, for the Python library: every we
 it, also one that only read. Changes that nobody has saved become permanent, and a restart
 no longer brings the old configuration back. So look for unsaved changes first. Logins over
 telnet and reads over SNMP did not save. Whether a web login does this on the other models
-is not known, and the M4300-16X is the one where the web UI is used without `--backend`. To
-leave it out there, use `--backend snmp` and `--backend ssh`, each with its own directory.
+is not known, so the web UI is never used without `--backend http`.
 
 **Do not repeat recordings of web pages often.** For the GSM7252PS, S3300, both M4300 and
 GS728TPP no logout page is known. Each run leaves a web login open until the switch ends it,
@@ -89,8 +88,8 @@ value, or whether a saved configuration survives a restart.
   the only thing repeated. Over NSDP: one read.
 - Before all that: a connection for the HTTPS certificate and one for the SSH host key,
   without a login. If one is pinned and another comes, the run ends there, before any
-  password or community is sent. So it does if none comes, unless `--backend` names an
-  interface that does not depend on it.
+  password or community is sent. So it does if a pinned one cannot be read. To record all
+  the same, take the pin out for that run.
 - A redirect after the login is recorded but not followed. How a real switch answers a web
   login was never seen.
 
@@ -110,6 +109,9 @@ The passwords, communities and web sessions that the program knows are replaced 
 usual spelling, and so is what looks like a password, community, private key or hash. If
 one of the known ones were still there, nothing would be written. MAC and IP addresses and
 serial numbers stay.
+
+A weak password makes a recording hard to use: if it is `admin`, for example, every "admin"
+in it is replaced, the user name too.
 
 **The gap:** a secret that the program does not know, in a place where it does not expect
 one, stays in. That is why somebody has to read the files. Only the owner can read them on

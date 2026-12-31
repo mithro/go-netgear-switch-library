@@ -229,6 +229,8 @@ func TestWebGuardAroundThePages(t *testing.T) {
 		{"a page of the plan at the login", "gsm7252ps", webLogin, []string{"GET /page.html"}, 0},
 		{"any page at the login", "gsm7252ps", webLogin, []string{"GET /sysInfo.html"}, 0},
 		{"login page with a query", "gsm7252ps", webLogin, []string{"GET /base/cheetah_login.html?x=1"}, 0},
+		{"login with a query", "gsm7252ps", webLogin, []string{"POST /base/cheetah_login.html?x=1"}, 0},
+		{"login", "gsm7252ps", webLogin, []string{"POST /base/cheetah_login.html"}, 1},
 		{"GS728TPP", "gs728tpp", webLogin, []string{"GET /", login}, 2},
 		{"GS728TPP twice", "gs728tpp", webLogin, []string{"GET /", login, login}, 2},
 		{"GS728TPP, another action", "gs728tpp", webLogin, []string{"GET /cs1/System.xml?action=reboot"}, 0},
