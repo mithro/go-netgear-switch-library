@@ -475,8 +475,12 @@ func TestSerialWritesNothingAtALoginPrompt(t *testing.T) {
 	}
 	typed := c.keys()
 	c.print("\r\nSession timed out\r\n\r\nUser:")
-	if _, err := tr.Read(make([]byte, 100)); err != nil {
-		t.Fatal(err)
+	for shown, buf := "", make([]byte, 100); !strings.HasSuffix(shown, "User:"); {
+		n, err := tr.Read(buf)
+		if err != nil {
+			t.Fatal(err)
+		}
+		shown += string(buf[:n])
 	}
 	if _, err := tr.Write([]byte("show vlan\r")); err == nil || !strings.Contains(err.Error(), "ended the session") || c.keys() != typed {
 		t.Errorf("Write = %v, typed %q", err, strings.TrimPrefix(c.keys(), typed))

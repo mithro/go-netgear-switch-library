@@ -1,10 +1,10 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -63,12 +63,17 @@ func TestStoppingServerLogsOutOfTheConsole(t *testing.T) {
 	ctx, stop := context.WithCancel(t.Context())
 	client, server := mcp.NewInMemoryTransports()
 	served := make(chan error, 1)
-	go func() { served <- serveStdio(ctx, server, tracker, env, io.Discard) }()
+	var said bytes.Buffer // read after served
+	go func() { served <- serveStdio(ctx, server, tracker, env, &said) }()
 	session, err := mcp.NewClient(&mcp.Implementation{Name: "test"}, nil).Connect(t.Context(), client, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	go func() { _, _ = session.CallTool(t.Context(), &mcp.CallToolParams{Name: "get_ports", Arguments: args}) }()
+	complete := make(chan bool, 1)
+	go func() {
+		res, err := session.CallTool(t.Context(), &mcp.CallToolParams{Name: "get_ports", Arguments: args})
+		complete <- err == nil && !res.IsError
+	}()
 	for deadline := time.Now().Add(30 * time.Second); vsw.Received().Passwords == 0; time.Sleep(5 * time.Millisecond) {
 		if time.Now().After(deadline) {
 			t.Fatal("no login")
@@ -77,6 +82,12 @@ func TestStoppingServerLogsOutOfTheConsole(t *testing.T) {
 	stop()
 	if err := <-served; err != nil && !errors.Is(err, context.Canceled) {
 		t.Error(err)
+	}
+	if !strings.Contains(said.String(), "finishing 1 write(s)") {
+		t.Errorf("the server did not wait for the read: %q", said.String())
+	}
+	if <-complete {
+		t.Error("the server waited for the whole read")
 	}
 	if res := callTool(t, newTestSession(t, BuildServer(env)), "get_vlans", args); res.IsError {
 		t.Errorf("the console was left so: %s", textOf(t, res))
