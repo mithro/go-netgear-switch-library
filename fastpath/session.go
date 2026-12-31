@@ -388,7 +388,7 @@ func (d *ShellDriver) Setup(ctx context.Context) error {
 		if d.cfg.EnablePassword != "" {
 			all = strings.ReplaceAll(all, decodeLatin1([]byte(d.cfg.EnablePassword)), "***")
 		}
-		return fmt.Errorf("%w; the command prompt could not be told from other text; since the login the switch sent %s; if the login was right, %s", err, quoteEnd(all), howToReport)
+		return fmt.Errorf("%w; the command prompt could not be told from other text; since the login the switch sent %s; if the login was right, %s", err, quoteEnd(all), howToReport(d.CarriedBy()))
 	}
 	return nil
 }
@@ -481,7 +481,7 @@ func (d *ShellDriver) Run(ctx context.Context, command string) (string, error) {
 		d.earlier = append(d.earlier, command)
 	}
 	if errors.Is(err, errUnclear) {
-		if out, err = d.shell.judge(raw, command, earlier); err == nil {
+		if out, err = d.shell.judge(raw, command, earlier, d.CarriedBy()); err == nil {
 			d.waiting = false
 		}
 		return out, err
@@ -660,7 +660,7 @@ func (d *ShellDriver) RunWriteMemory(ctx context.Context, command string, prestu
 		return done, err
 	}, func(text string) bool { return d.shell.isUnclear(text, command) })
 	if errors.Is(err, errUnclear) {
-		_, err = d.shell.judge(transcript, command, nil)
+		_, err = d.shell.judge(transcript, command, nil, d.CarriedBy())
 	}
 	switch {
 	case errors.Is(err, ErrCliWrongAnswer) || errors.Is(err, ErrNotSent):

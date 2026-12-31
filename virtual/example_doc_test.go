@@ -11,6 +11,55 @@ import (
 	"github.com/mithro/go-netgear-switch-library/virtual"
 )
 
+// freePorts is the code under test in the example below.
+func freePorts(ctx context.Context, sw *netgearswitch.Switch) ([]int, error) {
+	ports, err := sw.GetPorts(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var free []int
+	for _, p := range ports {
+		if !p.LinkUp {
+			free = append(free, p.Port)
+		}
+	}
+	return free, nil
+}
+
+// Testing your own code, here freePorts, which takes a [netgearswitch.Switch]. In a test,
+// call t.Fatal in place of panic, and t.Cleanup in place of defer.
+func ExampleVirtualSwitch() {
+	vsw, err := virtual.NewVirtualSwitch("gs110emx")
+	if err != nil {
+		panic(err)
+	}
+	for number, port := range vsw.State.Ports {
+		port.Link = number > 2 // so ports 1 and 2 are free
+	}
+	if err := vsw.Start(); err != nil {
+		panic(err)
+	}
+	defer func() { _ = vsw.Stop() }()
+
+	m, err := netgearswitch.GetModel("gs110emx")
+	if err != nil {
+		panic(err)
+	}
+	sw, err := netgearswitch.New(m, fmt.Sprintf("%s:%d", vsw.Host, vsw.HTTPPort),
+		netgearswitch.WithHTTPPassword("password"), // of every fake
+		netgearswitch.WithBackend(netgearswitch.BackendHTTP))
+	if err != nil {
+		panic(err)
+	}
+	defer func() { _ = sw.Close() }()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	fmt.Println(freePorts(ctx, sw))
+	// Output:
+	// [1 2] <nil>
+}
+
 // Set up the device a test needs by editing State before Start. No lock is
 // needed until the switch is running.
 func ExampleVirtualSwitch_state() {

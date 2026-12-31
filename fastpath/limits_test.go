@@ -247,7 +247,7 @@ func TestSetupEnds(t *testing.T) {
 			if !errors.Is(err, ErrCliTransport) || !errors.Is(err, errCutOff) || errors.Is(err, context.Canceled) != cancelled {
 				t.Errorf("%s, cancelled %v: %v", name, cancelled, err)
 			}
-			if asks := strings.Contains(err.Error(), howToReport); asks == cancelled {
+			if asks := strings.Contains(err.Error(), howToReport("")); asks == cancelled {
 				t.Errorf("%s, cancelled %v: %v", name, cancelled, err)
 			}
 			_ = d.Close()
