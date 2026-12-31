@@ -120,8 +120,10 @@
 //
 // It does not have these:
 //
-//   - set_flow_control over http: gs105pe, gs110emx, gs305ep, gsm7228ps, m4300-16x, m4300-24x
-//   - set_port_speed over http: gs105pe, gs110emx, gs305ep, gsm7228ps, gsm7252ps, m4300-16x, m4300-24x
+//   - set_flow_control over http:
+//     gs105pe, gs110emx, gs305ep, gsm7228ps, m4300-16x, m4300-24x
+//   - set_port_speed over http:
+//     gs105pe, gs110emx, gs305ep, gsm7228ps, gsm7252ps, m4300-16x, m4300-24x
 //
 // Nor does it have these operations at all:
 //

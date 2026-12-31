@@ -29,11 +29,11 @@ func modelsPageOf(t *testing.T, page string) string {
 	return replaceBetween(t, page, "contents", contents.String())
 }
 
-// modelSection returns the heading of m, what the code knows of it, and its operations.
+// modelSection returns what the code knows of m, and its operations.
 func modelSection(t *testing.T, m *model.SwitchModel) string {
 	t.Helper()
 	var b strings.Builder
-	fmt.Fprintf(&b, "## %s\n\n| %s | |\n|---|---|\n", m.Key, m.DisplayName)
+	fmt.Fprintf(&b, "| %s | |\n|---|---|\n", m.DisplayName)
 	row := func(name, value string) { fmt.Fprintf(&b, "| %s | %s |\n", name, value) }
 	row("Product line", map[model.SwitchClass]string{
 		model.ClassFullyManaged: "Fully Managed", model.ClassSmartManagedPro: "Smart Managed Pro", model.ClassPlus: "Plus",
@@ -131,5 +131,5 @@ func operationRows(m *model.SwitchModel) []operationRow {
 			none = append(none, "`"+op.Name+"`")
 		}
 	}
-	return append(append(served, unverified...), operationRow{"nothing", none})
+	return append(append(served, unverified...), operationRow{"not available", none})
 }

@@ -120,7 +120,18 @@ func pythonDifferences(t *testing.T) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	list := func(lines []string) string { return "\n  - " + strings.Join(lines, "\n  - ") + "\n" }
+	list := func(lines []string) string {
+		var b strings.Builder
+		for _, line := range lines {
+			b.WriteString("\n  - ")
+			if head, models, ok := strings.Cut(line, ": "); ok && len(line) > 85 {
+				b.WriteString(head + ":\n    " + models)
+				continue
+			}
+			b.WriteString(line)
+		}
+		return b.String() + "\n"
+	}
 	return "# Compared with the Python library\n\n" +
 		"The Python library at commit\n" + strings.TrimSpace(string(commit)) + "\nhas the same verdicts, except for the following.\n\n" +
 		"It calls these writes supported. This library refuses them, because they cannot\nwork or cannot be checked:\n" +
