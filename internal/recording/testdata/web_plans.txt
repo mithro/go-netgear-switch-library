@@ -38,7 +38,6 @@ m4300-24x
   /v1/base/js/jquery-1.12.4.min.js
   /v1/base/js/jquery-ui-1.10.3.custom.js
 ? /v1/vlanConfiguration.html
-? /v1/mgmtVlanIpv6Configuration.html
 m4300-16x
   /v1/portsConfiguration.html
   /v1/portStatistics.html
@@ -77,7 +76,6 @@ m4300-16x
 ? /v1/sshConfiguration.html
 ? /v1/telnet.html
 ? /v1/vlanConfiguration.html
-? /v1/mgmtVlanIpv6Configuration.html
 ? /v1/poeConfiguration.html
 ? /v1/scripts/NetGearAppJS.js
 ? /v1/scripts/NetGearGlobalJS.js

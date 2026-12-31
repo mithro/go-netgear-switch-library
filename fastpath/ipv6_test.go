@@ -44,6 +44,7 @@ func TestGetIPv6ConfigCaptures(t *testing.T) {
 // not about IPv6.
 func TestGetIPv6ConfigOtherAnswers(t *testing.T) {
 	gsm, m43 := readCLIFixture(t, "gsm7252ps_show_network.txt"), readCLIFixture(t, "m4300_16x_show_ip_management.txt")
+	m24 := readCLIFixture(t, "m4300_24x_show_ip_management.txt")
 	for name, tc := range map[string]struct{ model, old, new, want string }{
 		"off":                  {"gsm7252ps", "IPv6 Administrative Mode....................... Enabled", "IPv6 Administrative Mode.... Disabled", `"enabled":false`},
 		"no DHCPv6":            {"gsm7252ps", "Configured IPv6 Protocol....................... DHCP", "Configured IPv6 Protocol... None", `"dhcp":false`},
@@ -57,9 +58,10 @@ func TestGetIPv6ConfigOtherAnswers(t *testing.T) {
 		"no word":              {"m4300-16x", " [DHCP]", "", `"address":"2404:e80:a137:105::20","prefix_len":64,"scope":"global","origin":null,"origin_text":null`},
 		"M4300 gateways":       {"m4300-16x", "IPv6 Default Gateway...........................", "IPv6 Default Gateway........................... FE80::1\n                                                2001:DB8::1", `"gateways":["fe80::1","2001:db8::1"]`},
 		"after an empty line":  {"m4300-16x", "IPv6 Default Gateway...........................", "IPv6 Default Gateway... FE80::1\n\n(Switch) #", `"gateways":["fe80::1"]`},
+		"no full stop":         {"m4300-24x", "not Configured.", "not Configured", `"enabled":false`},
 		"M4300 no gateway":     {"m4300-16x", "IPv6 Default Gateway...........................", "IPv6 Default Gateway... ::", `"gateways":[]`},
 	} {
-		text := map[string]string{"gsm7252ps": gsm, "m4300-16x": m43}[tc.model]
+		text := map[string]string{"gsm7252ps": gsm, "m4300-16x": m43, "m4300-24x": m24}[tc.model]
 		if !strings.Contains(text, tc.old) {
 			t.Fatalf("%s: the capture has no %q", name, tc.old)
 		}
@@ -68,14 +70,26 @@ func TestGetIPv6ConfigOtherAnswers(t *testing.T) {
 		}
 	}
 	for name, tc := range map[string]struct{ old, new, want string }{
-		"mode":       {"IPv6 Enable Mode............................... Enabled", "IPv6 Enable Mode... Perhaps", "Perhaps"},
-		"DHCPv6":     {"Address DHCP Mode.............................. Enabled", "Address DHCP Mode... Relay", "Relay"},
-		"address":    {"fe80::8e3b:adff:fe69:1c3b/64", "fe80::8e3b:adff:fe69:1c3g/64", "1c3g"},
-		"IPv4":       {"fe80::8e3b:adff:fe69:1c3b/64", "10.1.5.20/24", "10.1.5.20"},
-		"prefix":     {"::20/64", "::20/129", "129"},
-		"no prefix":  {"::20/64", "::20", "::20 [DHCP]"},
-		"more words": {"[DHCP]", "[DHCP] soon", "soon"},
-		"gateway":    {"IPv6 Default Gateway...........................", "IPv6 Default Gateway... 10.1.5.1", "10.1.5.1"},
+		"mode":           {"IPv6 Enable Mode............................... Enabled", "IPv6 Enable Mode... Perhaps", "Perhaps"},
+		"DHCPv6":         {"Address DHCP Mode.............................. Enabled", "Address DHCP Mode... Relay", "Relay"},
+		"address":        {"fe80::8e3b:adff:fe69:1c3b/64", "fe80::8e3b:adff:fe69:1c3g/64", "1c3g"},
+		"IPv4":           {"fe80::8e3b:adff:fe69:1c3b/64", "10.1.5.20/24", "10.1.5.20"},
+		"prefix":         {"::20/64", "::20/129", "129"},
+		"no prefix":      {"::20/64", "::20", "::20 [DHCP]"},
+		"label":          {"IPv6 Prefix is ................................", "IPv6 Global Address............................", "unknown label"},
+		"router":         {"IPv6 Default Gateway...........................", "IPv6 Router.................................... fe80::1", "unknown label"},
+		"DHCPv6 label":   {"Address DHCP Mode..............................", "DHCPv6 Mode....................................", "unknown label"},
+		"one dot":        {"IPv6 Default Gateway...........................", "IPv6 Default Router: fe80::1", "IPv6 Default Router: fe80::1"},
+		"IPv4 label":     {"IP Address..................................... 10.1.5.20", "IP Address..................................... 2001:db8::1", "another label"},
+		"no value":       {" fe80::8e3b:adff:fe69:1c3b/64", "", "unknown"},
+		"empty line":     {"fe80::8e3b:adff:fe69:1c3b/64\n", "fe80::8e3b:adff:fe69:1c3b/64\n\n", "2404:e80:a137:105::20/64 [DHCP]"},
+		"under next hop": {"IPv6 Next Hop Interface........................", "IPv6 Next Hop Interface........................\n   fe80::1", "no label"},
+		"empty word":     {"[DHCP]", "[]", "[]"},
+		"blank word":     {"[DHCP]", "[ ]", "[ ]"},
+		"loopback":       {"::20/64", "::20/64\n    ::1/128", "::1"},
+		"off and on":     {"IPv6 Interface Status/Operational Mode......... Up", "IPv6 Management Interface is not Configured.", "all the same"},
+		"more words":     {"[DHCP]", "[DHCP] soon", "soon"},
+		"gateway":        {"IPv6 Default Gateway...........................", "IPv6 Default Gateway... 10.1.5.1", "10.1.5.1"},
 	} {
 		if !strings.Contains(m43, tc.old) {
 			t.Fatalf("%s: the capture has no %q", name, tc.old)

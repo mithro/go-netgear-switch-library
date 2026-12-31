@@ -36,3 +36,17 @@ func TestFacadeIPv6Refusals(t *testing.T) {
 		}
 	}
 }
+
+// If no backend was named, the refusal names those that do it, and no other.
+func TestFacadeIPv6RefusalNamesWhatWorks(t *testing.T) {
+	for key, want := range map[string]string{"gsm7252ps": "(ssh, telnet)", "m4300-24x": "(ssh, telnet)", "m4300-16x": "(ssh, telnet)", "gsm7228ps": "(telnet)", "gs728tpp": "(http)", "gs110emx": ""} {
+		sw, err := netgearswitch.New(mustModel(t, key), "192.0.2.1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = sw.GetIPv6Config(t.Context())
+		if !errors.Is(err, netgearswitch.ErrUnsupportedCapability) || strings.Contains(err.Error(), "request another backend") != (want != "") || !strings.HasSuffix(err.Error(), want) {
+			t.Errorf("%s: %v, want %q", key, err, want)
+		}
+	}
+}

@@ -172,3 +172,25 @@ func TestWebPlans(t *testing.T) {
 		t.Errorf("the plans changed. If that is meant, change testdata/web_plans.txt too:\n%s", got.String())
 	}
 }
+
+// Without these two nobody can tell which addresses a switch has over SNMP (IPV6-1).
+func TestPlansHaveTheIPv6Tables(t *testing.T) {
+	for _, m := range model.Models() {
+		if !m.HasBackend(model.BackendSNMP) {
+			continue
+		}
+		plan, err := For(m, model.BackendSNMP, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := []string{"1.3.6.1.2.1.4.34.1"}
+		if m.SNMPVendorBase != "" {
+			want = append(want, m.SNMPVendorBase+".1.2.3")
+		}
+		for _, oid := range want {
+			if !slices.Contains(plan.Tables, oid) {
+				t.Errorf("%s: the plan lacks %s", m.Key, oid)
+			}
+		}
+	}
+}

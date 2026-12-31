@@ -1851,13 +1851,15 @@ request of its own; neither was ever tried on a real switch.
   calls this off. INFERRED: the manual says that a switch has no such interface by default.
 - **GS728TPP**, its web page `IPConf_master.xml` (firmware 6.0.1.30, Python's issue #28): state,
   autoconfiguration, addresses with an `origin`, and an empty list of gateways. Only the link-local
-  address was there, with origin 5. The library calls 5 "autoconfigured", as that issue does; in the
-  standard IP-MIB 5 is linklayer, so on another address it could mean something else. That project
+  address was there, with origin 5. The library calls 5 "autoconfigured", as that issue does. In the
+  standard IP-MIB 5 is `linklayer`, "an address created by IPv6 stateless auto-configuration" (RFC
+  4293). INFERRED: that the switch uses these numbers. That project
   later set a gateway, which read back with `type` 1, though it had been sent as `addrType` 2.
 - **GSM7252PS**, the web: `sysInfo.html` has the addresses, with a link to `/ipv6Configuration.html`.
 
 **Read, but never seen:** the word for off (`Disabled`, `None`, and 2 on the GS728TPP), other words in
-brackets than `DHCP`, and several gateways on an M4300. An unknown state is an error that quotes it;
+brackets than `DHCP`, and several gateways on an M4300. An unknown state is an error that quotes it,
+and so are an unknown label with IPv6 in it and an address without a label that is known;
 an unknown word in brackets or an unknown origin is shown as it is, since the address is right all the same.
 
 **Not read, and why:**
@@ -1882,8 +1884,8 @@ an unknown word in brackets or an unknown origin is shown as it is, since the ad
 **Recordings needed,** by reading only. `gngsw record` makes the first three now:
 
 1. Over SNMP, all models: the two tables above.
-2. With `--backend http`: `/ipv6Configuration.html` of the GSM7252PS and S3300 (guessed there) and
-   `/v1/mgmtVlanIpv6Configuration.html` of the M4300s (guessed).
+2. With `--backend http`: `/ipv6Configuration.html` of the GSM7252PS and S3300 (guessed there).
+   Nothing captured names such a page of the M4300s.
 3. With `--backend http`, the GS728TPP: the page now that it has a static address and a gateway,
    for their `origin` and `type`.
 4. By hand, an M4300 with an address of its own and one from autoconfiguration: `show ip management`.

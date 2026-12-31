@@ -25,7 +25,7 @@ func Address(address, prefixLen string) (model.IPv6Address, error) {
 	if err != nil {
 		return model.IPv6Address{}, err
 	}
-	if a.IsMulticast() || a.IsUnspecified() {
+	if a.IsMulticast() || a.IsUnspecified() || a.IsLoopback() {
 		return model.IPv6Address{}, fmt.Errorf("%q is not an address of a switch", address)
 	}
 	n, err := strconv.Atoi(prefixLen)
@@ -52,7 +52,7 @@ func Gateway(text string) (string, bool, error) {
 	if a.IsUnspecified() {
 		return "", false, nil
 	}
-	if a.IsMulticast() {
+	if a.IsMulticast() || a.IsLoopback() {
 		return "", false, fmt.Errorf("%q is not the address of a router", text)
 	}
 	return a.String(), true, nil

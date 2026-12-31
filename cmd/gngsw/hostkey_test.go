@@ -5,10 +5,14 @@ import (
 	"strings"
 	"testing"
 
+	"bytes"
+	"errors"
 	netgearswitch "github.com/mithro/go-netgear-switch-library"
 	"github.com/mithro/go-netgear-switch-library/cmd/internal/fmtx"
 	"github.com/mithro/go-netgear-switch-library/cmd/internal/resolve"
+	"github.com/mithro/go-netgear-switch-library/cmd/internal/safety"
 	"github.com/mithro/go-netgear-switch-library/virtual"
+	"path/filepath"
 )
 
 func TestHostKeyCommands(t *testing.T) {
@@ -122,5 +126,22 @@ func TestIP6(t *testing.T) {
 	code, out, _ := runCLI([]string{"ip6", "--json"}, "", at)
 	if err := json.Unmarshal([]byte(out), &got); err != nil || code != 0 || got.Enabled == nil || *got.Enabled || !strings.Contains(out, `"addresses": []`) {
 		t.Errorf("ip6 --json: exit %d, %q, %v", code, out, err)
+	}
+}
+
+// SNMP never serves it, so nobody is asked for a community, and none is read, before that is said.
+func TestIP6RefusesBeforeItAsks(t *testing.T) {
+	for _, more := range [][]string{nil, {"--community-file", filepath.Join(t.TempDir(), "none")}} {
+		var out, errOut bytes.Buffer
+		code := Run(append([]string{"--host", "192.0.2.1", "--model", "gsm7252ps", "ip6"}, more...), &App{
+			Stdout: &out, Stderr: &errOut, Stdin: strings.NewReader(""), Env: func(string) (string, bool) { return "", false },
+			Prompt: func(label string) (string, error) {
+				t.Errorf("asked for %q", label)
+				return "", errors.New("nobody answers")
+			},
+		})
+		if code != safety.ExitError || out.Len() > 0 || !strings.Contains(errOut.String(), "request another backend (ssh, telnet)") {
+			t.Errorf("exit %d, %q, %q", code, out.String(), errOut.String())
+		}
 	}
 }

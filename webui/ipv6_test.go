@@ -54,15 +54,23 @@ func TestParseGoAheadIPv6(t *testing.T) {
 		}
 	}
 	for name, tc := range map[string]struct{ old, new, want string }{
-		"unknown state":      {"<status>1</status><MTU>", "<status>7</status><MTU>", `status is "7"`},
-		"unknown autoconfig": {"<statelessAutoconfigEnable>1", "<statelessAutoconfigEnable>on", `"on"`},
-		"bad address":        {"fe80::b239", "zz80::b239", `"zz80::b239:56ff:fe77:5429"`},
-		"bad prefix":         {"<prefixLength>64", "<prefixLength>129", `"129"`},
-		"bad gateway":        {"</IPv6GatewayList>", gateway("VLAN5", "10.2.5.1") + "</IPv6GatewayList>", `"10.2.5.1"`},
-		"no owner":           {"<owner>2<", "<owner>1<", "owner 2 or 5"},
-		"two owners":         {"</IPv4InterfaceList>", "<ifEntry><interfaceName>VLAN9</interfaceName><owner>5</owner></ifEntry></IPv4InterfaceList>", "VLAN5 and VLAN9"},
-		"no address list":    {"IPv6AddressList type", "Other type", "not valid XML"},
-		"no gateway list":    {"<IPv6GatewayList type=\"section\">\n</IPv6GatewayList>", "", "no <IPv6GatewayList>"},
+		"unknown state":       {"<status>1</status><MTU>", "<status>7</status><MTU>", `status is "7"`},
+		"unknown autoconfig":  {"<statelessAutoconfigEnable>1", "<statelessAutoconfigEnable>on", `"on"`},
+		"bad address":         {"fe80::b239", "zz80::b239", `"zz80::b239:56ff:fe77:5429"`},
+		"bad prefix":          {"<prefixLength>64", "<prefixLength>129", `"129"`},
+		"bad gateway":         {"</IPv6GatewayList>", gateway("VLAN5", "10.2.5.1") + "</IPv6GatewayList>", `"10.2.5.1"`},
+		"no owner":            {"<owner>2<", "<owner>1<", "owner 2 or 5"},
+		"two owners":          {"</IPv4InterfaceList>", "<ifEntry><interfaceName>VLAN9</interfaceName><owner>5</owner></ifEntry></IPv4InterfaceList>", "\"VLAN5\" and \"VLAN9\""},
+		"owner twice":         {"</IPv4InterfaceList>", "<ifEntry><interfaceName>VLAN5</interfaceName><owner>5</owner></ifEntry></IPv4InterfaceList>", "VLAN5 is listed twice"},
+		"not listed":          {"<interfaceName>VLAN5</interfaceName>\n    <DADAttemptsNo>", "<interfaceName>VLAN9</interfaceName>\n    <DADAttemptsNo>", "lacks the management interface VLAN5"},
+		"other case":          {"<interfaceName>VLAN5</interfaceName>\n    <DADAttemptsNo>", "<interfaceName>vlan5</interfaceName>\n    <DADAttemptsNo>", `"VLAN5" and "vlan5"`},
+		"listed twice":        {"</IPv6InterfaceList>", "<InterfaceEntry><interfaceName>VLAN5</interfaceName><status>2</status></InterfaceEntry></IPv6InterfaceList>", "VLAN5 twice"},
+		"address, other case": {"</IPv6AddressList>", entry("Vlan5", "2001:db8::1", "") + "</IPv6AddressList>", `"Vlan5"`},
+		"address of nobody":   {"</IPv6AddressList>", entry("", "2001:db8::1", "") + "</IPv6AddressList>", "does not name its interface"},
+		"gateway of nobody":   {"</IPv6GatewayList>", gateway("", "fe80::1") + "</IPv6GatewayList>", "does not name its interface"},
+		"loopback":            {"</IPv6AddressList>", entry("VLAN5", "::1", "") + "</IPv6AddressList>", `"::1"`},
+		"no address list":     {"IPv6AddressList type", "Other type", "not valid XML"},
+		"no gateway list":     {"<IPv6GatewayList type=\"section\">\n</IPv6GatewayList>", "", "no <IPv6GatewayList>"},
 	} {
 		if !strings.Contains(page, tc.old) {
 			t.Fatalf("%s: the fixture has no %q", name, tc.old)

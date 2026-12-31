@@ -28,6 +28,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/mithro/go-netgear-switch-library/capabilities"
 	"github.com/mithro/go-netgear-switch-library/model"
 )
 
@@ -274,6 +275,34 @@ func (s *Switch) cannotServeBut(chosen model.Backend, requested *model.Backend, 
 	}
 	return fmt.Errorf("model %q: the requested backend %s cannot serve this operation: %w",
 		s.model.Key, chosen, exc)
+}
+
+// servedBy are the backends of the model that serve operation, without except.
+func (s *Switch) servedBy(operation string, except model.Backend) []string {
+	var out []string
+	for _, b := range s.model.Backends {
+		if b != except && capabilities.RequireSupported(s.model, b, operation) == nil {
+			out = append(out, string(b))
+		}
+	}
+	return out
+}
+
+// requireServed refuses operation, by the capability table, before a password is asked
+// for. If no backend was named, the error names those that serve it.
+func (s *Switch) requireServed(operation string, requested *model.Backend) error {
+	if requested == nil {
+		requested = s.backend
+	}
+	chosen, err := s.resolve(requested)
+	if err != nil {
+		return err
+	}
+	c, err := capabilities.ForKey(s.model.Key, chosen, operation)
+	if err != nil || c.Supported() {
+		return err
+	}
+	return s.cannotServeBut(chosen, requested, fmt.Errorf("%s: %w", c.Reason, model.ErrUnsupportedCapability), s.servedBy(operation, chosen))
 }
 
 // readVia is the read-side single-backend dispatch, mirroring Python's
