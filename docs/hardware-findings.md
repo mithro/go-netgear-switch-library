@@ -1032,7 +1032,9 @@ The Plus switches have no list of neighbours.
   - that these firmwares have the table, and show it to every community;
   - that nobody can use a community in the status config, which the text says only of
     "not in service". Taking a community that is in use out of service was never seen;
-  - that a restart undoes a change that was not saved;
+  - that a restart undoes a change that was not saved. On the S3300 it does so only until
+    the next login to the web UI, by anybody, which saves the configuration. Whether an
+    SNMP write makes it save is not known;
   - that the names in the table are the real ones. If the connection's own community is
     not in the list, every change is refused and it is not known which one is in use;
   - what an address with the mask 0.0.0.0 means. By the MIB no client fits, but it is

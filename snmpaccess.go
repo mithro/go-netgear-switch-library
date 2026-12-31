@@ -62,7 +62,8 @@ func (s *Switch) GetSNMPAccess(ctx context.Context, opts ...ReadOption) (SNMPAcc
 // It is served where [Switch.GetSNMPAccess] is, and nobody has tried it on a real
 // switch. See [snmp.Writer.AddSNMPCommunity] for the steps and what a failed one leaves
 // behind. The change is not saved: [Switch.SaveConfig] does that on the GSM7252PS and
-// S3300, and until then a restart should undo it.
+// S3300, and until then a restart should undo it. On the S3300 the next login to the web
+// UI, by anybody, saves it too, and whether an SNMP write does is not known.
 func (s *Switch) AddSNMPCommunity(ctx context.Context, name SNMPCommunityName, settings SNMPCommunitySettings, o Write) (SNMPCommunityResult, error) {
 	return s.changeSNMPAccess(ctx, o, func(w snmpAccessWriter) (SNMPCommunityResult, error) {
 		return w.AddSNMPCommunity(ctx, name, settings, o.Force)

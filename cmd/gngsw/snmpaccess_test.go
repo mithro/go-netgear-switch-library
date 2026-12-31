@@ -89,7 +89,8 @@ func TestSNMPCommunityCommands(t *testing.T) {
 		t.Errorf("declined: exit %d, %s", code, errOut)
 	}
 	code, out, errOut = run("test-new\ny\n", append(add, "--name-file", "-")...)
-	if code != 0 || !strings.HasPrefix(out, "ok: added the community at position 3 (read-write, from any, active, name of 8 characters)\nwarning: ") || !strings.Contains(out, "not saved") || count() != 3 {
+	if code != 0 || !strings.HasPrefix(out, "ok: added the community at position 3 (read-write, from any, active, name of 8 characters)\nwarning: ") || !strings.Contains(out, "\"gngsw save-config\" saves it") ||
+		!strings.Contains(out, "the next login to its web UI, by anybody, saves it too") || count() != 3 {
 		t.Errorf("add: exit %d, %s%s", code, out, errOut)
 	}
 	code, out, errOut = run("", "snmp-community", "change", "3", "--access", "ro", "--allow-from", "192.0.2.7", "--yes")

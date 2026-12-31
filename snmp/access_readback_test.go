@@ -63,7 +63,11 @@ func TestSNMPCommunityReadBackThatFails(t *testing.T) {
 		{"remove", remove, 1, []string{"The community at position 2 may be gone or not"}},
 	} {
 		for _, lost := range []int{2, -1} {
-			vsw, err := virtual.NewVirtualSwitch("gsm7252ps", virtual.WithCommunity("test-rw"))
+			key, later := "gsm7252ps", "Do not save the configuration before that:"
+			if tc.step == 2 {
+				key, later = "gsm7228ps", "do not log in to the web UI, which saves it"
+			}
+			vsw, err := virtual.NewVirtualSwitch(key, virtual.WithCommunity("test-rw"))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -73,7 +77,7 @@ func TestSNMPCommunityReadBackThatFails(t *testing.T) {
 				t.Fatal(err)
 			}
 			client := &lossyClient{GoSNMPClient: snmp.NewGoSNMPClient(fmt.Sprintf("%s:%d", vsw.Host, vsw.SnmpPort), "test-rw"), from: tc.step, lost: lost}
-			m, err := model.GetModel("gsm7252ps")
+			m, err := model.GetModel(key)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -97,7 +101,7 @@ func TestSNMPCommunityReadBackThatFails(t *testing.T) {
 				t.Errorf("%s: %v after %d lost answers", tc.name, err, client.walks)
 				continue
 			}
-			for _, want := range append(tc.says, "NOT KNOWN", "Look with get_snmp_access", "Do not save the configuration before that") {
+			for _, want := range append(tc.says, "NOT KNOWN", "Look with get_snmp_access", later) {
 				if !strings.Contains(err.Error(), want) {
 					t.Errorf("%s: no %q in %v", tc.name, want, err)
 				}

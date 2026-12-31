@@ -326,8 +326,16 @@ func unsavedWarning(m *model.SwitchModel) string {
 	if _, err := GetSaveConfigOids(m); err != nil {
 		how = "This library cannot save on this model over SNMP; \"write memory\" on the switch's own command line does"
 	}
-	return "the change is not saved. " + how + ". Until it is saved, a restart of the switch should undo it, which nobody has tried"
+	text := "the change is not saved. " + how + ". Until it is saved, a restart of the switch should undo it, which nobody has tried"
+	if webLoginSaves(m) {
+		text += ". On this model the next login to its web UI, by anybody, saves it too, and whether an SNMP write does is not known"
+	}
+	return text
 }
+
+// webLoginSaves reports whether a login to the web UI makes the switch save its
+// configuration, as was seen on the S3300.
+func webLoginSaves(m *model.SwitchModel) bool { return m.Key == "gsm7228ps" }
 
 const (
 	untriedAccessWarning   = "these requests follow the text of NETGEAR's MIB, and nobody has tried them on a real switch"
@@ -374,6 +382,7 @@ type communityChange struct {
 	listed   int                  // how many there were
 	settings model.SNMPCommunitySettings
 	removal  bool
+	webSaves bool // a login to the web UI saves the configuration
 }
 
 // communityTool names the operation that a person can use next, in the words of the MCP
@@ -397,19 +406,24 @@ func communityTool(op string, position int, inactive bool, s model.SNMPCommunity
 	return text
 }
 
-const saveLater = "Do not save the configuration before that"
+func (c communityChange) saveLater() string {
+	if c.webSaves {
+		return "Do not save the configuration before that, and do not log in to the web UI, which saves it"
+	}
+	return "Do not save the configuration before that"
+}
 
 func (c communityChange) finishOrRemove(position int) string {
 	return fmt.Sprintf("to finish it, use %s; to remove it, use %s. %s",
 		communityTool("change_snmp_community", position, true, c.settings),
-		communityTool("remove_snmp_community", position, true, model.SNMPCommunitySettings{}), saveLater)
+		communityTool("remove_snmp_community", position, true, model.SNMPCommunitySettings{}), c.saveLater())
 }
 
 // maybeLeft says what a write can have left behind if nothing is known, and what to do.
 func (c communityChange) maybeLeft() string {
 	switch {
 	case c.removal:
-		return fmt.Sprintf("The community at position %d may be gone or not. Look with get_snmp_access. %s", c.position, saveLater)
+		return fmt.Sprintf("The community at position %d may be gone or not. Look with get_snmp_access. %s", c.position, c.saveLater())
 	case c.position < 0:
 		return "A community with this name may exist, unfinished, which cannot be used. Look with get_snmp_access; " + c.finishOrRemove(-1)
 	case c.before == nil:
@@ -443,6 +457,7 @@ func (c communityChange) left(now *model.SNMPCommunity, listed int) string {
 // says how the community was left.
 func (w *Writer) communityStep(ctx context.Context, what string, c communityChange,
 	vbs []SetVarbind, done func(now *model.SNMPCommunity) bool) (*model.SNMPCommunity, error) {
+	c.webSaves = webLoginSaves(w.model)
 	sent := w.client.SetMany(ctx, vbs)
 	list, err := w.communitiesAgain(ctx, c.before != nil && ownCommunity(*c.before))
 	if err != nil {

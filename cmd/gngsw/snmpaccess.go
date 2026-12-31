@@ -21,7 +21,8 @@ NETGEAR's MIB. Nobody has tried it on a real switch.`
 const savingHelp = `
 The change is not saved until "gngsw save-config" (GSM7252PS and S3300) or, on the
 M4300s, "write memory" on the switch's own command line, so a restart should undo it
-until then.
+until then. On the S3300 the next login to its web UI, by anybody, saves it too, and
+whether an SNMP write does is not known.
 `
 
 func newSNMPAccessCmd(cc *cmdContext) *cobra.Command {
