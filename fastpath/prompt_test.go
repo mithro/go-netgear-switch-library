@@ -357,3 +357,108 @@ func TestCopyOfADialogueDoesNotPassTheCheck(t *testing.T) {
 		}
 	}
 }
+
+// chatter is a switch without an echo that prints a log line all the time.
+type chatter struct {
+	fakeTransport
+	every time.Duration
+	chats atomic.Bool
+}
+
+func (c *chatter) Read(p []byte) (int, error) {
+	n, err := c.fakeTransport.Read(p)
+	if n == 0 && c.chats.Load() {
+		time.Sleep(c.every)
+		return copy(p, "\r\n<189> Link up\r\n"), nil
+	}
+	return n, err
+}
+
+// However much a switch prints by itself, Setup and the check before a write end soon.
+func TestSetupOnASwitchThatNeverIsQuiet(t *testing.T) {
+	for _, every := range []time.Duration{0, 50 * time.Millisecond} {
+		queue := &responseQueue{responses: []string{"\r\n(SW) #", "\r\n(SW) #"}}
+		c := &chatter{fakeTransport: fakeTransport{pending: []byte("\r\n(SW) >"), responder: queue.respond}, every: every}
+		d := NewShellDriver(c, ShellDriverConfig{})
+		c.chats.Store(true)
+		start := time.Now()
+		if err := d.Setup(context.Background()); err != nil {
+			t.Errorf("every %s: %v", every, err)
+		}
+		if took := time.Since(start); took > 2*settleTime {
+			t.Errorf("every %s: Setup took %s", every, took)
+		}
+		start = time.Now()
+		if err := d.CheckQuiet(); !errors.Is(err, ErrCliWrongAnswer) {
+			t.Errorf("every %s: %v", every, err)
+		}
+		if took := time.Since(start); took > 2*quietTime {
+			t.Errorf("every %s: the check took %s", every, took)
+		}
+	}
+}
+
+func TestSetupEndsWithItsContext(t *testing.T) {
+	queue := &responseQueue{responses: []string{"\r\n(SW) #", "\r\n(SW) #"}}
+	c := &chatter{fakeTransport: fakeTransport{pending: []byte("\r\n(SW) >"), responder: queue.respond}, every: 50 * time.Millisecond}
+	c.chats.Store(true)
+	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	if err := NewShellDriver(c, ShellDriverConfig{}).Setup(ctx); !errors.Is(err, context.DeadlineExceeded) || time.Since(start) > settleTime/2 {
+		t.Errorf("after %s: %v", time.Since(start), err)
+	}
+}
+
+// With an echo there is nothing to wait for at the end of Setup.
+func TestSetupDoesNotWaitAfterAnEcho(t *testing.T) {
+	slow := &slowTransport{came: make(chan string, 9), limit: 10 * time.Second}
+	for _, text := range []string{"(SW) >", "enable\r\n(SW) #", "terminal length 0\r\n(SW) #"} {
+		slow.came <- text
+	}
+	d := NewShellDriver(slow, ShellDriverConfig{})
+	if err := d.Setup(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if d.pending != nil || slow.reads.Load() != 3 {
+		t.Errorf("%d reads, one still waiting: %v", slow.reads.Load(), d.pending != nil)
+	}
+}
+
+// readySlow is a session on slow that has learned its prompt.
+func readySlow(slow *slowTransport) *ShellDriver {
+	d := NewShellDriver(slow, ShellDriverConfig{})
+	d.shell = shell{echoes: true}
+	d.shell.learn("(SW)")
+	return d
+}
+
+// A read that was left over long ago and has timed out says nothing about now.
+func TestCheckQuietAfterAnOldTimeout(t *testing.T) {
+	slow := &slowTransport{came: make(chan string), limit: quietTime + 50*time.Millisecond}
+	d := readySlow(slow)
+	if err := d.CheckQuiet(); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(150 * time.Millisecond) // that read is over
+	go func() {
+		time.Sleep(quietTime / 4)
+		slow.came <- "late"
+	}()
+	if err := d.CheckQuiet(); !errors.Is(err, ErrCliWrongAnswer) {
+		t.Errorf("%v, want the text that came during the check", err)
+	}
+}
+
+// A switch that is dead after the check costs one time-out, not two.
+func TestDeadSwitchAfterTheCheck(t *testing.T) {
+	slow := &slowTransport{came: make(chan string), limit: 3 * time.Second}
+	d := readySlow(slow)
+	if err := d.CheckQuiet(); err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	if _, err := d.Run(context.Background(), "show x"); !errors.Is(err, os.ErrDeadlineExceeded) || time.Since(start) > slow.limit*3/2 {
+		t.Errorf("after %s: %v", time.Since(start), err)
+	}
+}

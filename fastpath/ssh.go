@@ -42,9 +42,8 @@
 //     fed by the Client's background packet-dispatch loop, not a direct
 //     socket proxy), so a goroutine reads it and Read waits for that with a
 //     timer. A deadline on the net.Conn would end the whole connection.
-//   - PTY requested with paramiko's own get_pty() defaults (ssh.py:103,
-//     called with zero arguments: term "vt100", width 80, height 24) --
-//     mirrored by RequestPty("vt100", 24, 80, ssh.TerminalModes{}).
+//   - PTY requested as paramiko's get_pty() does (ssh.py:103: "vt100", 80 by
+//     24), but wider, see terminalWidth.
 //   - Shell mode, not exec (ssh.py:104, `channel.invoke_shell()`):
 //     Session.Shell(), matching FASTPATH needing one live interactive PTY
 //     channel for multiple commands.
@@ -293,10 +292,8 @@ func newSSHShellTransport(client *ssh.Client, conn *watchedConn, readTimeout tim
 	if err != nil {
 		return nil, err
 	}
-	// paramiko's channel.get_pty() (ssh.py:103) is called with zero
-	// arguments, so paramiko's own defaults apply: term "vt100", width
-	// 80, height 24.
-	if err := session.RequestPty("vt100", 24, 80, ssh.TerminalModes{}); err != nil {
+	// The terminal of paramiko, which Python uses, but wider, see terminalWidth.
+	if err := session.RequestPty("vt100", terminalHeight, terminalWidth, ssh.TerminalModes{}); err != nil {
 		_ = session.Close()
 		return nil, err
 	}

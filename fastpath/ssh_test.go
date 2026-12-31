@@ -8,6 +8,7 @@ import (
 	"errors"
 	"io"
 	"net"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -353,5 +354,71 @@ func TestSSHHandshakeTimesOut(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("NewSSHTransport is still waiting for the handshake")
+	}
+}
+
+// sshShell connects to a server that runs handler.
+func sshShell(t *testing.T, handler gliderssh.Handler) Transport {
+	t.Helper()
+	host, port := newLegacySSHTestServerWithHandler(t, "admin", "s3cret", handler)
+	transport, err := NewSSHTransport(SSHConfig{Host: host, Port: port, Username: "admin", Password: "s3cret", Timeout: 10 * time.Second})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = transport.Close() })
+	return transport
+}
+
+func TestSSHReadWithASmallBuffer(t *testing.T) {
+	const text = "all of this comes in one piece"
+	transport := sshShell(t, func(sess gliderssh.Session) {
+		_, _ = sess.Write([]byte(text))
+		<-sess.Context().Done()
+	})
+	got := ""
+	for buf := make([]byte, 4); len(got) < len(text); {
+		n, err := transport.Read(buf)
+		if err != nil {
+			t.Fatalf("after %q: %v", got, err)
+		}
+		got += string(buf[:n])
+	}
+	if got != text {
+		t.Errorf("%q", got)
+	}
+}
+
+// Close must also end the goroutine that has text which nobody reads.
+func TestSSHCloseEndsItsGoroutines(t *testing.T) {
+	pumps := func() int {
+		stacks := make([]byte, 1<<20)
+		return strings.Count(string(stacks[:runtime.Stack(stacks, true)]), "(*sshTransport).pump(")
+	}
+	before := pumps()
+	transport := sshShell(t, func(sess gliderssh.Session) {
+		_, _ = sess.Write([]byte("nobody reads this"))
+		<-sess.Context().Done()
+	})
+	time.Sleep(200 * time.Millisecond) // the text is there
+	if pumps() != before+1 {
+		t.Fatalf("%d goroutines, want one more than %d", pumps(), before)
+	}
+	_ = transport.Close()
+	for end := time.Now().Add(5 * time.Second); pumps() > before; time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatal("the goroutine is still there")
+		}
+	}
+}
+
+// No command of this package reaches the last column.
+func TestSSHTerminalIsWide(t *testing.T) {
+	size := make(chan gliderssh.Window, 1)
+	sshShell(t, func(sess gliderssh.Session) {
+		pty, _, _ := sess.Pty()
+		size <- pty.Window
+	})
+	if got := <-size; got.Width != 500 || got.Height != 24 {
+		t.Errorf("%+v", got)
 	}
 }

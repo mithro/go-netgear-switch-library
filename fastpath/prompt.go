@@ -15,6 +15,7 @@
 package fastpath
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -211,6 +212,8 @@ func errOutOfStep(command, why string) error {
 // chosen, not measured.
 const (
 	quietTime   = 200 * time.Millisecond
+	settleTime  = 2 * time.Second // for settle, however much comes
+	maxSettle   = 64 << 10        // bytes
 	unclearTime = time.Second
 )
 
@@ -221,6 +224,7 @@ const howToReport = "please report this to github.com/mithro/go-netgear-switch-l
 type received struct {
 	data []byte
 	err  error
+	took time.Duration
 }
 
 // startRead makes sure that a read of the transport is under way. It may outlast the
@@ -233,8 +237,9 @@ func (d *ShellDriver) startRead() {
 	d.pending = pending
 	go func() {
 		buf := make([]byte, recvChunkSize)
+		start := time.Now()
 		n, err := d.transport.Read(buf)
-		pending <- received{buf[:n], err}
+		pending <- received{buf[:n], err, time.Since(start)}
 	}()
 }
 
@@ -246,7 +251,11 @@ func (d *ShellDriver) read(p []byte) (int, error) {
 		if len(got.data) > 0 || !errors.Is(got.err, os.ErrDeadlineExceeded) {
 			return copy(p, got.data), got.err // both have recvChunkSize
 		}
-		// That time began before this command, so it says nothing.
+		// That time began before this command. It counts only if nearly all of it has
+		// passed since then.
+		if time.Since(d.asked) >= got.took*9/10 {
+			return 0, got.err
+		}
 	}
 	return d.transport.Read(p)
 }
@@ -254,26 +263,35 @@ func (d *ShellDriver) read(p []byte) (int, error) {
 // readWithin is read, but gives up after limit, and then silent is true. So it is if the
 // transport says that nothing more is coming.
 func (d *ShellDriver) readWithin(p []byte, limit time.Duration) (n int, silent bool, err error) {
-	d.startRead()
 	timer := time.NewTimer(limit)
 	defer timer.Stop()
-	select {
-	case got := <-d.pending:
-		d.pending = nil
-		if len(got.data) == 0 && (got.err == nil || errors.Is(got.err, io.EOF) || errors.Is(got.err, os.ErrDeadlineExceeded)) {
+	for {
+		d.startRead()
+		select {
+		case got := <-d.pending:
+			d.pending = nil
+			switch {
+			case len(got.data) == 0 && errors.Is(got.err, os.ErrDeadlineExceeded):
+				continue // that time began earlier, and says nothing about this one
+			case len(got.data) == 0 && (got.err == nil || errors.Is(got.err, io.EOF)):
+				return 0, true, nil
+			}
+			return copy(p, got.data), false, got.err
+		case <-timer.C:
 			return 0, true, nil
 		}
-		return copy(p, got.data), false, got.err
-	case <-timer.C:
-		return 0, true, nil
 	}
 }
 
-// unread returns what still comes until nothing does for quietTime.
-func (d *ShellDriver) unread() (string, error) {
+// unread returns what still comes until nothing does for quietTime, or until settleTime
+// is over or ctx ends. A flood ends it too: searching all of that would take long.
+func (d *ShellDriver) unread(ctx context.Context) (string, error) {
 	var all strings.Builder
 	chunk := make([]byte, recvChunkSize)
-	for range maxReads {
+	for end := time.Now().Add(settleTime); time.Now().Before(end) && all.Len() < maxSettle; {
+		if err := ctx.Err(); err != nil {
+			return all.String(), err
+		}
 		n, silent, err := d.readWithin(chunk, quietTime)
 		all.WriteString(decodeLatin1(chunk[:n]))
 		if silent || err != nil {
@@ -285,39 +303,48 @@ func (d *ShellDriver) unread() (string, error) {
 
 // CheckQuiet returns an error wrapping [ErrCliWrongAnswer] if the switch still sends
 // something although the last command has its answer. The session is then out of step, or
-// something else writes to it, and the driver takes no more commands. It takes 0.2 s.
+// something else writes to it, and the driver takes no more commands. It takes 0.2 s at
+// most.
 //
 // A text that others chose can hold copies of the prompt and of whole commands with their
 // answers. Use this before a command that changes something, so that such a copy cannot
 // answer for it.
 func (d *ShellDriver) CheckQuiet() error {
-	text, err := d.unread()
+	chunk := make([]byte, recvChunkSize)
+	n, _, err := d.readWithin(chunk, quietTime)
+	if n > 0 {
+		d.waiting = true
+		return fmt.Errorf("%w: nothing was asked, but the switch sent %s", ErrCliWrongAnswer, quoteStart(decodeLatin1(chunk[:n])))
+	}
 	if err != nil {
 		d.waiting = true
 		return fmt.Errorf("%w: read failed: %w", ErrCliTransport, err)
 	}
-	if text != "" {
-		d.waiting = true
-		return fmt.Errorf("%w: nothing was asked, but the switch sent %s", ErrCliWrongAnswer, quoteStart(text))
-	}
 	return nil
 }
 
-// errUnclear is returned by readOn if nothing more came after a text that is unclear.
-var errUnclear = errors.New("nothing more came")
+// errUnclear is returned by readOn if it waited long enough after a text that is unclear.
+var errUnclear = errors.New("the text is unclear")
 
 // readOn reads until done accepts what came so far, beginning with text. It returns an
 // error wrapping [ErrCliTransport] if the stream ends first, with the text so far. If
 // unclear, which may be nil, is true for the text and nothing more comes for
-// unclearTime, it returns errUnclear.
+// unclearTime, it returns errUnclear. So it does if it has waited like this for
+// settleTime, although more did come.
 func (d *ShellDriver) readOn(text string, done func(text string) (bool, error), unclear func(text string) bool) (string, error) {
 	var all strings.Builder
 	all.WriteString(text)
 	chunk := make([]byte, recvChunkSize)
+	var since time.Time // the first wait
 	for range maxReads {
 		var n int
 		var err error
 		if unclear != nil && unclear(text) {
+			if since.IsZero() {
+				since = time.Now()
+			} else if time.Since(since) > settleTime {
+				return text, errUnclear
+			}
 			var silent bool
 			if n, silent, err = d.readWithin(chunk, unclearTime); silent {
 				return text, errUnclear
@@ -419,10 +446,11 @@ func (d *ShellDriver) learnPrompt(all, last string) bool {
 	return true
 }
 
-// settle ends Setup: it reads what else comes, and learns again if that was the end of
-// the answer. A log line does no harm.
-func (d *ShellDriver) settle(all string, from int) (string, error) {
-	more, err := d.unread()
+// settle ends Setup if the switch does not echo: a banner with prompts can then have ended
+// it early. It reads what else comes, and learns again if that was the end of the answer.
+// A log line does no harm.
+func (d *ShellDriver) settle(ctx context.Context, all string, from int) (string, error) {
+	more, err := d.unread(ctx)
 	if err != nil {
 		return all, fmt.Errorf("%w: read failed: %w", ErrCliTransport, err)
 	}

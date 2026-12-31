@@ -53,6 +53,7 @@ import (
 	"slices"
 	"strings"
 	"sync/atomic"
+	"time"
 
 	"github.com/mithro/go-netgear-switch-library/internal/hidden"
 )
@@ -254,6 +255,7 @@ type ShellDriver struct {
 	waiting bool
 	shell   shell
 	earlier []string      // the commands that Run has sent
+	asked   time.Time     // when something was last sent
 	pending chan received // a read of the transport that is under way, see startRead
 	// closed is set by Close, which may come while a command is running. What
 	// Read then returns is no sign of what the switch did.
@@ -296,6 +298,7 @@ func (d *ShellDriver) writeLine(text string) error {
 
 // write sends text as it is.
 func (d *ShellDriver) write(text string) error {
+	d.asked = time.Now()
 	if _, err := d.transport.Write([]byte(text)); err != nil {
 		return fmt.Errorf("%w: %w", ErrNotSent, err)
 	}
@@ -366,15 +369,16 @@ func lastWords(command, text string) string {
 // It returns an error wrapping [ErrCliTransport] if a prompt does not arrive,
 // which is also how a wrong telnet or console password shows up. It does not
 // detect a refused enable password when the switch returns to its unprivileged
-// prompt. ctx is checked only on entry. Setup does not close the transport on
+// prompt. ctx is checked on entry, and while Setup looks whether
+// more comes, for at most two seconds, on a switch without an echo. Setup does not close the transport on
 // failure.
 func (d *ShellDriver) Setup(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
 	all, from, err := d.setup()
-	if err == nil {
-		all, err = d.settle(all, from)
+	if err == nil && !d.shell.echoes {
+		all, err = d.settle(ctx, all, from)
 	}
 	if err != nil {
 		if d.cfg.EnablePassword != "" {

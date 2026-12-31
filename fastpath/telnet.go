@@ -26,7 +26,8 @@
 //     timeout=...)` produces, so this file HAND-ROLLS the ~100 lines of IAC
 //     handling instead (telnetConn below), refusing every DO/WILL it is
 //     sent and never emitting an unsolicited negotiation of its own --
-//     exactly telnetlib's default.
+//     exactly telnetlib's default. The one exception is NAWS: a switch that
+//     asks for the size of the window is told, see terminalWidth.
 //
 // Fidelity notes (Python -> Go):
 //
@@ -114,6 +115,18 @@ const (
 	tnWILL = 251
 	tnSB   = 250
 	tnSE   = 240
+
+	tnNAWS = 31 // RFC 1073, the size of the window
+)
+
+// terminalWidth and terminalHeight are the window that a switch is told of, over SSH, and
+// over telnet if it asks. The width is more than any command of this package, so that a
+// switch has no reason to wrap or redraw one while it echoes it. ASSUMED: nobody has seen
+// what a switch does at column 80, nor whether it looks at the width at all. Neither byte
+// of either number is 255, which telnet would have to double.
+const (
+	terminalWidth  = 500
+	terminalHeight = 24
 )
 
 // telnetConn wraps a net.Conn, stripping IAC (RFC 854) command/negotiation/
@@ -128,6 +141,7 @@ const (
 type telnetConn struct {
 	conn net.Conn
 	r    *bufio.Reader
+	naws bool // the switch was told the size of the window
 }
 
 func newTelnetConn(conn net.Conn) *telnetConn {
@@ -207,6 +221,9 @@ func (t *telnetConn) handleIAC() (literal bool, err error) {
 		if err != nil {
 			return false, err
 		}
+		if opt == tnNAWS && (cmd == tnDO || cmd == tnDONT) {
+			return false, t.window(cmd == tnDO)
+		}
 		return false, t.refuse(cmd, opt)
 	case tnSB:
 		return false, t.skipSubnegotiation()
@@ -215,6 +232,24 @@ func (t *telnetConn) handleIAC() (literal bool, err error) {
 		// no reply -- telnetlib's default handling likewise ignores them.
 		return false, nil
 	}
+}
+
+// window answers a switch that asks for the size of the window, or no longer wants it. To
+// answer only a change is what keeps two sides from answering each other for ever.
+func (t *telnetConn) window(wanted bool) error {
+	if wanted == t.naws {
+		return nil
+	}
+	t.naws = wanted
+	reply := []byte{tnIAC, tnWONT, tnNAWS}
+	if wanted {
+		reply = []byte{
+			tnIAC, tnWILL, tnNAWS,
+			tnIAC, tnSB, tnNAWS, terminalWidth >> 8, terminalWidth & 0xff, 0, terminalHeight, tnIAC, tnSE,
+		}
+	}
+	_, err := t.conn.Write(reply)
+	return err
 }
 
 // refuse mirrors telnetlib's default (no custom option_negotiation_callback
@@ -378,7 +413,8 @@ func telnetLogin(t *telnetTransport, username, password string) error {
 
 // NewTelnetTransport connects to a switch over telnet, waits for its "User:"
 // and "Password:" prompts and answers them. Pass the result to
-// [NewShellDriver]. All telnet options the switch proposes are refused.
+// [NewShellDriver]. Telnet options that the switch proposes
+// are refused, except that it is told the size of the window if it asks.
 //
 // A host containing "@" gives an error wrapping [model.ErrConfig], and a user
 // name or password containing a control character one wrapping

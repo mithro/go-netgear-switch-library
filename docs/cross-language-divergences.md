@@ -779,8 +779,11 @@ the error says that its outcome is not known.
 
 If the echo of a `show` command is not recognised, but its answer ends in the exact prompt
 and nothing more comes for a second, Go takes it, unless there is another prompt in it or
-the echo of an earlier command. A long command could be drawn again at column 80. A write
-fails then, with an unknown outcome.
+the echo of an earlier command. A write fails
+then, with an unknown outcome. That could happen to a long command, if a switch draws it
+again at column 80. To give it no reason to, Go tells the switch over SSH that the terminal
+is 500 columns wide, and over telnet if the switch asks (NAWS). Python says 80 over SSH and
+refuses the question over telnet. Whether any switch looks at the width is not known.
 
 Measured: the whole prompt of the S3300, that it is not cut at 25 characters, and that
 the command stands right after it. Not captured: the echo itself on any model, how a long
