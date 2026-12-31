@@ -1,6 +1,7 @@
 package fastpath
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -8,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/google/go-cmp/cmp"
+	gocmp "github.com/google/go-cmp/cmp"
 
 	"github.com/mithro/go-netgear-switch-library/model"
 )
@@ -113,7 +114,10 @@ func TestParsePoEConfigRefusesWhatTheSampleDoesNotHave(t *testing.T) {
 // poeSwitch is a switch with two PoE ports that takes the commands of the manual.
 type poeSwitch struct {
 	fakeCliSession
-	config map[string]string // of port 2, by column
+	config map[string]string   // of port 2, by column
+	draws  int                 // mW, of port 2
+	table  func(string) string // changes what the table of the configuration shows
+	most   string              // that port 2 can deliver, 18000 if empty
 	// after is called for each command that changes something, and may answer instead.
 	after func(command string) (answer string, err error, done bool)
 }
@@ -134,11 +138,16 @@ func newPoESwitch() *poeSwitch {
 			return "", nil
 		case "show poe port configuration all":
 			c := s.config
-			return strings.Replace(sampleConfig100, "1/0/2 Enable      Low    15.400 User Defined     Disable          Auto",
-				fmt.Sprintf("1/0/2 Enable %s %s %s   %s   %s", c["priority"], c["limit"], c["type"], c["mode"], c["detection"]), 1), nil
+			text := strings.Replace(sampleConfig100, "1/0/2 Enable      Low    15.400 User Defined     Disable          Auto",
+				fmt.Sprintf("1/0/2 Enable %s %s %s   %s   %s", c["priority"], c["limit"], c["type"], c["mode"], c["detection"]), 1)
+			if s.table != nil {
+				text = s.table(text)
+			}
+			return text, nil
 		case "show poe port info all":
 			return "Intf     Max Power (mW)  Class  Power (mW)  Status\n-------  --------------  -----  ----------  ---------\n" +
-				"1/0/1    32000           2      3000        Searching\n1/0/2    18000           2      0           Searching\n", nil
+				fmt.Sprintf("1/0/1    32000           2      3000        Searching\n1/0/2    %-8s        2      %-5d       Searching\n",
+					cmp.Or(s.most, "18000"), s.draws), nil
 		}
 		set := func() {
 			word := command[strings.LastIndex(command, " ")+1:]
@@ -225,7 +234,7 @@ func TestSetPoEConfigCommands(t *testing.T) {
 		if err := mustNewWriter(t, s, mustGetModel(t, tc.key)).SetPoEConfig(context.Background(), 2, tc.change, false); err != nil {
 			t.Errorf("%s %q: %v", tc.key, tc.want, err)
 		}
-		if diff := cmp.Diff(tc.want, s.changes()); diff != "" {
+		if diff := gocmp.Diff(tc.want, s.changes()); diff != "" {
 			t.Errorf("%s (-want +got):\n%s", tc.key, diff)
 		}
 		all := s.commandsSnapshot()
@@ -258,7 +267,8 @@ func TestSetPoEConfigRefusesBeforeAnyChange(t *testing.T) {
 		"protected":           {"m4300-16x", 1, high, nil, model.ErrProtectedPort, "protected"},
 		"no PoE port":         {"m4300-16x", 9, high, nil, ErrNothingChanged, "port 9 is not in the table"},
 		"over the maximum":    {"m4300-16x", 2, poeChange("", "", "", 18001, ""), nil, model.ErrConfig, "3000-18000"},
-		"under the minimum":   {"m4300-16x", 2, poeChange("", "", "", 2999, ""), nil, model.ErrConfig, "3000-18000"},
+		"under the minimum":   {"m4300-16x", 2, poeChange("", "", "", 2999, ""), nil, ErrNothingChanged, "3000-18000"},
+		"stored over maximum": {"m4300-16x", 2, high, func(s *poeSwitch) { s.config["limit"] = "18.100" }, ErrNothingChanged, "18100 mW, since the heading says (W), and that is outside 3000-18000 mW"},
 		"limit without user":  {"m4300-16x", 2, poeChange("", "", "class", 7000, ""), nil, model.ErrConfig, "counts only"},
 		"unknown word":        {"m4300-16x", 2, high, func(s *poeSwitch) { s.config["mode"] = "802.3at" }, ErrNothingChanged, `"802.3at"`},
 		"no limit to go with": {"m4300-16x", 2, poeChange("", "", "user", 0, ""), func(s *poeSwitch) { s.config["type"], s.config["limit"] = "None", "N/A" }, model.ErrConfig, "name a limit too"},
@@ -339,7 +349,11 @@ func TestSetPoEConfigStoppedInTheMiddle(t *testing.T) {
 				t.Errorf("%s: %v, want %q", name, err, want)
 			}
 		}
-		if diff := cmp.Diff(tc.sent, s.changes()); diff != "" {
+		var stopped *StoppedPartWayError
+		if known := name != "session lost" && name != "first not sent"; errors.As(err, &stopped) != known || strings.Contains(err.Error(), "read the setting back") {
+			t.Errorf("%s: %T, %v; the port was read: %t", name, err, err, known)
+		}
+		if diff := gocmp.Diff(tc.sent, s.changes()); diff != "" {
 			t.Errorf("%s (-want +got):\n%s", name, diff)
 		}
 	}
@@ -384,7 +398,7 @@ func TestPoEBudgetOfTheM4300sManual(t *testing.T) {
 		got, err := mustNewReader(t, session, mustGetModel(t, "m4300-16x")).GetPoEBudget(context.Background())
 		if err != nil {
 			t.Errorf("%s: %v", tc.name, err)
-		} else if diff := cmp.Diff([]model.PoEBudget{tc.want}, got); diff != "" {
+		} else if diff := gocmp.Diff([]model.PoEBudget{tc.want}, got); diff != "" {
 			t.Errorf("%s (-want +got):\n%s", tc.name, diff)
 		}
 	}
@@ -398,6 +412,108 @@ func TestPoEBudgetOfTheM4300sManual(t *testing.T) {
 	for _, power := range []string{"N/A", "-7", "7 BTU"} {
 		if got, err := parsePoEBudget(strings.Replace(sampleBudget120, " 7\n", " "+power+"\n", 1), true); err == nil {
 			t.Errorf("%q: %+v", power, got)
+		}
+	}
+}
+
+// A heading with the wrong unit makes each limit a thousand times too big or too small.
+func TestSetPoEConfigNoticesAWrongUnit(t *testing.T) {
+	milliwattsUnderW := func(text string) string { return strings.ReplaceAll(text, "15.400", "15400") }
+	wattsUnderMilliwatts := func(text string) string { return strings.Replace(text, "(W)", "(mW)", 1) }
+	limit, user, priority := poeChange("", "", "", 7000, ""), poeChange("", "", "user", 0, ""), poeChange("high", "", "", 0, "")
+	set := func(limitType, limit string) func(*poeSwitch) {
+		return func(s *poeSwitch) { s.config["type"], s.config["limit"] = limitType, limit }
+	}
+	for name, tc := range map[string]struct {
+		table  func(string) string
+		prep   func(*poeSwitch)
+		change model.PoEConfig
+		want   string // "" if the change is made
+	}{
+		"mW under (W), limit":        {milliwattsUnderW, nil, limit, `port 2: the row "1/0/2 Enable Low 15400 User Defined   Disable   Auto" would be a limit of 15400000 mW`},
+		"mW under (W), type":         {milliwattsUnderW, nil, user, "15400000 mW"},
+		"mW under (W), priority":     {milliwattsUnderW, nil, priority, "15400000 mW"},
+		"W under (mW), limit":        {wattsUnderMilliwatts, nil, limit, "a limit of 15 mW, since the heading says (mW), and that is outside 3000-18000 mW"},
+		"W under (mW), type":         {wattsUnderMilliwatts, nil, user, "15 mW"},
+		"by class, mW under (W)":     {milliwattsUnderW, set("Class Based", "15.400"), user, "15400000 mW"},
+		"by class, W under (mW)":     {wattsUnderMilliwatts, set("Class Based", "15.400"), limitAsUser(7000), "15 mW"},
+		"another port, mW under (W)": {milliwattsUnderW, set("Class Based", "N/A"), limitAsUser(7000), "port 1: the row"},
+		"another port, W under (mW)": {wattsUnderMilliwatts, set("None", "0"), limitAsUser(7000), "port 1: the row"},
+		"by class, priority":         {milliwattsUnderW, set("Class Based", "15.400"), priority, ""}, // no limit counts
+		"maximum in W":               {nil, func(s *poeSwitch) { s.most = "18" }, limit, "18 mW as the most"},
+		"maximum in uW":              {nil, func(s *poeSwitch) { s.most = "18000000" }, limit, "18000000 mW as the most"},
+		"both in W under (mW)":       {wattsUnderMilliwatts, func(s *poeSwitch) { s.most = "18" }, limit, "18 mW as the most"},
+		"right":                      {nil, nil, limit, ""},
+	} {
+		s := newPoESwitch()
+		if s.table = tc.table; tc.prep != nil {
+			tc.prep(s)
+		}
+		err := mustNewWriter(t, s, mustGetModel(t, "m4300-16x")).SetPoEConfig(context.Background(), 2, tc.change, false)
+		if tc.want == "" {
+			if err != nil {
+				t.Errorf("%s: %v", name, err)
+			}
+			continue
+		}
+		if !errors.Is(err, ErrNothingChanged) || !strings.Contains(err.Error(), tc.want) || len(s.changes()) != 0 {
+			t.Errorf("%s: %v, sent %q; want %q", name, err, s.changes(), tc.want)
+		}
+	}
+}
+
+func limitAsUser(mw int) model.PoEConfig { return poeChange("", "", "user", mw, "") }
+
+// A word of another port says how the table would show the change.
+func TestSetPoEConfigLooksAtTheWordsOfAllPorts(t *testing.T) {
+	const other = "1/0/1 Enable      Low    15.400 User Defined     Disable          Auto"
+	for name, tc := range map[string]struct {
+		cell, shown string
+		change      model.PoEConfig
+		want        string
+	}{
+		"priority written":   {"Low", "Urgent", poeChange("high", "", "", 0, ""), `port 1: the switch shows the priority "Urgent"`},
+		"mode written":       {"Disable", "802.3at", poeChange("", "802.3at", "", 0, ""), `port 1: the switch shows the power mode "802.3at"`},
+		"type written":       {"User Defined", "User", poeChange("", "", "class", 0, ""), `port 1: the switch shows the limit type "User"`},
+		"limit written":      {"User Defined", "User", poeChange("", "", "", 7000, ""), `the limit type "User"`},
+		"detection written":  {"Auto", "4-point", poeChange("", "", "", 0, "legacy only"), `port 1: the switch shows the detection type "4-point"`},
+		"no seven cells":     {"Disable", "", poeChange("high", "", "", 0, ""), "port 1: the row"},
+		"mode not written":   {"Disable", "802.3at", poeChange("high", "", "", 0, ""), ""},
+		"others not written": {"Low", "Urgent", poeChange("", "802.3at", "", 0, "legacy only"), ""},
+	} {
+		s := newPoESwitch()
+		s.table = func(text string) string {
+			return strings.Replace(text, other, strings.Replace(other, tc.cell, tc.shown, 1), 1)
+		}
+		err := mustNewWriter(t, s, mustGetModel(t, "m4300-16x")).SetPoEConfig(context.Background(), 2, tc.change, false)
+		if tc.want == "" && err != nil || tc.want != "" && (!errors.Is(err, ErrNothingChanged) || !strings.Contains(err.Error(), tc.want) || len(s.changes()) != 0) {
+			t.Errorf("%s: %v, sent %q; want %q", name, err, s.changes(), tc.want)
+		}
+	}
+}
+
+func TestSetPoEConfigBelowWhatThePortDelivers(t *testing.T) {
+	for name, tc := range map[string]struct {
+		change model.PoEConfig
+		draws  int
+		want   string
+	}{
+		"limit":              {poeChange("", "", "", 7000, ""), 7001, "delivers 7001 mW now, and the limit would be 7000 mW"},
+		"limit of that":      {poeChange("", "", "", 7000, ""), 7000, ""},
+		"no high power":      {poeChange("", "802.3af", "", 0, ""), 15401, "delivers 15401 mW now, and the power mode 802.3af allows at most 15400 mW"},
+		"enough for 802.3af": {poeChange("", "802.3af", "", 0, ""), 15400, ""},
+	} {
+		for _, force := range []bool{false, true} {
+			s := newPoESwitch()
+			s.draws, s.config["limit"] = tc.draws, "18.000"
+			err := mustNewWriter(t, s, mustGetModel(t, "m4300-16x")).SetPoEConfig(context.Background(), 2, tc.change, force)
+			if tc.want == "" || force {
+				if err != nil {
+					t.Errorf("%s, force %t: %v", name, force, err)
+				}
+			} else if !errors.Is(err, model.ErrProtectedPort) || !strings.Contains(err.Error(), tc.want) || len(s.changes()) != 0 {
+				t.Errorf("%s: %v, sent %q; want %q", name, err, s.changes(), tc.want)
+			}
 		}
 	}
 }

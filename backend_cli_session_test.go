@@ -173,6 +173,7 @@ type mortalSession struct {
 	closed    bool
 	sent      []string
 	during    func(command string) // called while a command runs
+	revives   bool                 // only the command dieOn fails
 	reloadErr error
 	why       error // beside ErrCliTransport, when it dies
 }
@@ -199,7 +200,7 @@ func (m *mortalSession) Run(ctx context.Context, command string) (string, error)
 		m.during(command)
 	}
 	if m.dead || command == m.dieOn {
-		m.dead = true
+		m.dead = !m.revives
 		if m.why != nil {
 			return "", fmt.Errorf("%w: %w", fastpath.ErrCliTransport, m.why)
 		}
@@ -1232,6 +1233,39 @@ func TestSetPoEConfig_ReadsInANewSessionWhatIsSet(t *testing.T) {
 	}
 	if len(*opened) != 2 || !onlyShows((*opened)[1].sent) {
 		t.Errorf("session lost: %d sessions", len(*opened))
+	}
+	if strings.Contains(err.Error(), "read the setting back") {
+		t.Errorf("session lost: %v, although that was done", err)
+	}
+
+	// Cancelled half way: it is read back as well, also over a session of the caller's.
+	for _, injected := range []bool{false, true} {
+		sw, opened := switchWithMortalSessions(t)
+		if injected {
+			session, err := sw.openCLISession(ctx, sw, cliTransportSSH)
+			if err != nil {
+				t.Fatal(err)
+			}
+			sw = newCLISwitch(t, "gsm7252ps", WithBackend(model.BackendSSH), WithCLIClient(session))
+		} else if _, err := sw.GetPorts(ctx); err != nil {
+			t.Fatal(err)
+		}
+		cancelled, cancel := context.WithCancel(ctx)
+		(*opened)[0].during = func(command string) {
+			if command == priority {
+				cancel()
+				(*opened)[0].dead = !injected
+			}
+		}
+		if injected {
+			(*opened)[0].dieOn = priority
+			(*opened)[0].revives = true
+		}
+		err := sw.SetPoEConfig(cancelled, 3, change, Write{})
+		cancel()
+		if err == nil || !strings.Contains(err.Error(), "now has: ") || strings.Contains(err.Error(), "read the setting back") {
+			t.Errorf("cancelled, injected %t: %v", injected, err)
+		}
 	}
 
 	// No second session: nothing is known.

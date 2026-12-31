@@ -28,7 +28,10 @@ const goaheadPoELimitReason = "its page takes a power limit of 0 to 30000 withou
 // 100 mW on the gs305ep and of 10 mW on the m4300-16x, and needs the limit type
 // user. A value that the switch does not offer gives an error wrapping
 // [model.ErrUnsupportedCapability], and one that makes no sense [model.ErrConfig];
-// nothing is sent then. A protected port needs force for every change.
+// nothing is sent then. A protected port needs force for every change. On the three
+// managed models so does a limit below what the port delivers now, and the mode 802.3af
+// ("Disable" on the gsm7252ps) if that is more than 15.4 W. The page of the gs305ep with
+// the settings does not show the power, so there nothing warns.
 //
 // The request is sent once. Afterwards the port must have the new settings and the
 // others as before, or the error is a [model.WriteVerificationError]. Whether the
@@ -68,7 +71,7 @@ func (w *Writer) SetPoEConfig(ctx context.Context, port int, c model.PoEConfig, 
 	if isGoAheadDialect(w.spec) {
 		err = w.goaheadWrite(ctx, poePriorityBody(portInterfaceName(port), goaheadPriority), fmt.Sprintf("the PoE priority of port %d", port))
 	} else {
-		err = w.applyXUIPoEConfig(ctx, path, html, c, before)
+		err = w.applyXUIPoEConfig(ctx, path, html, c, before, force)
 	}
 	if err != nil {
 		return err
@@ -113,7 +116,7 @@ func goaheadPoEConfig(m *model.SwitchModel, c model.PoEConfig) (string, error) {
 	return poe.Code("priority", *c.Priority, goaheadPoEPriority)
 }
 
-func (w *Writer) applyXUIPoEConfig(ctx context.Context, path, html string, c model.PoEConfig, before model.PoEStatus) error {
+func (w *Writer) applyXUIPoEConfig(ctx context.Context, path, html string, c model.PoEConfig, before model.PoEStatus, force bool) error {
 	page := xePoEPages[w.spec.ModelKey] // which poeRows has found
 	labels := page.allLabels(html)
 	watts := strings.HasSuffix(page.headings[xePoeLimit], "(W)")
@@ -123,6 +126,11 @@ func (w *Writer) applyXUIPoEConfig(ctx context.Context, path, html string, c mod
 	}
 	if err := poe.CheckLimit(c, before, step); err != nil {
 		return err
+	}
+	if !force {
+		if err := poe.CheckDraw(c, before); err != nil {
+			return err
+		}
 	}
 	cells := map[string]string{}
 	if err := errors.Join(

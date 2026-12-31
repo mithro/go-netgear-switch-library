@@ -575,9 +575,19 @@ Refused, with the reason in the capability table:
 
 ### The command line
 One command for each setting, in the configuration of the port, and `show poe port
-configuration all` before and after. The manuals are 202-11054-02 for version 10.0
-(GSM7252PS) and 202-11997-09 for 12.0.15 and earlier (M4300); our switches have 10.0.0.53
-and 12.0.19.15.
+configuration all` before and after. Our switches have 10.0.0.53 and 12.0.19.15. The
+manuals:
+
+- **GSM7252PS:** "ProSafe Managed Switch Command Line Interface (CLI) User Manual", 10.0,
+  November 2012, 202-11054-02. Its cover names the GSM7252PS. Page 519 to 522: the
+  commands; 521: `user-defined [<3000 - 32000>]`; 526: the samples of `show poe` and `show
+  poe port configuration all`; 527: that of `show poe port info all`. Downloaded on
+  2026-12-30 from
+  `https://www.downloads.netgear.com/files/GDC/M5300/M5300_CLI_Manual_v10.pdf`, which may
+  refuse a download (403). SHA-256 of the file:
+  `1aab75049237d614f1249784110f2d92b71ac832af17d4782d5982545aead36f`.
+- **M4300:** 202-11997-09 (March 2026), for 12.0.15 and earlier, page 1095 to 1104. There
+  the range is 3000 to 30000, and the number has to be given.
 
 | Setting | Command | Library's word |
 |---|---|---|
@@ -596,9 +606,20 @@ and 12.0.19.15.
   `Crit` or `Class Based`; the format of `poe priority` on the M4300, whose manual has only
   `no poe priority`; that a port takes no limit above what `show poe port info all` calls
   its maximum.
-- **What happens if the table has another word, column or unit:** an error that quotes it.
-  If it is in the port's row before the change, nothing is changed. If only the new value
-  has such a word, the change was sent, and the error says that it could not be read back.
+- **What happens if the table has another word or column:** an error that quotes the word.
+  Before the change the library looks at all words in the row of the port, and at those of
+  the other ports in the columns that it is to change; nothing is changed then. If only the
+  new value has such a word, the change was sent, and the error says that it could not be
+  read back.
+- **A wrong unit in the heading** makes a limit a thousand times too big or small. So before
+  any change, the limit of a port with the type user has to lie between 3000 mW and the
+  port's maximum, or nothing is changed. Before a change of the limit, that of any
+  port has to be 0 or between 3 and 100 W, and before all changes so has the maximum. All
+  limits on our saved web pages do: 15.4 W on a GSM7252PS, and 30 W on the other two.
+- **A change that takes power away** needs force: a limit below what the port delivers now,
+  or `no poe high-power` above 15.4 W, the most of 802.3af. The web UI of the three managed
+  switches is treated alike. The page of the GS305EP with the settings does not show
+  the power, so it is not checked there.
 - **If a command fails,** the rest are not sent, and none is sent again. What was set stays.
   The library reads the port once more and says how it is, or that this is not known.
 - **To settle:** `show poe port configuration all` after each value of each setting, on both

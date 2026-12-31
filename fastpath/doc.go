@@ -228,6 +228,8 @@
 //     sending it. With [ErrCliWrongAnswer] the answer was not a known one.
 //   - [ErrNothingChanged]: an operation on a certificate, host key, service or PoE
 //     configuration stopped before it sent anything that changes the switch.
+//   - [StoppedPartWayError], by [errors.As]: a change of several commands did not get
+//     through all of them, and the error says what is set now.
 //   - [model.WriteVerificationError], by [errors.As]: the change does not read back.
 //   - [model.ErrProtectedPort], [model.ErrLockOut]: refused without force.
 //   - [model.ErrUnsupportedCapability]: this model or command line does not have it.

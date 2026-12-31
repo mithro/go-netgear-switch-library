@@ -14,6 +14,14 @@ import (
 	"github.com/mithro/go-netgear-switch-library/model"
 )
 
+// The settings, as the errors name them.
+const (
+	settingPriority  = "priority"
+	settingMode      = "power mode"
+	settingLimitType = "limit type"
+	settingDetection = "detection type"
+)
+
 // poeWord is one value of a setting: what it means, the command that sets it, and the
 // words with which "show poe port configuration all" may show it.
 //
@@ -82,7 +90,7 @@ func poeCommand[T ~string](m *model.SwitchModel, setting string, want *T, words 
 		has = append(has, fmt.Sprintf("%q", w.means))
 	}
 	hint := ""
-	if m.Key == "m4300-16x" && setting == "priority" && strings.EqualFold(string(*want), string(model.PoEPriorityMedium)) {
+	if m.Key == "m4300-16x" && setting == settingPriority && strings.EqualFold(string(*want), string(model.PoEPriorityMedium)) {
 		hint = "; use the SNMP or HTTP backend"
 	}
 	return "", fmt.Errorf("model %q: the manual's commands have no PoE %s %q, only %s%s: %w",
@@ -135,60 +143,174 @@ func hasPoEConfigTable(text string) bool {
 	return unit != ""
 }
 
-// parsePoEConfig returns the configuration of port from "show poe port configuration
-// all". The rows of the other ports are not read, but none may have the same number.
-func parsePoEConfig(m *model.SwitchModel, text string, port int) (model.PoEStatus, error) {
-	s := model.PoEStatus{Port: port, Detect: model.PoEDetectUnknown}
-	unit, rows := poeConfigUnit(text)
+// poeConfigRow is a row of the table: the number of its port, and its seven cells after
+// the whole line, or nil if it does not have seven.
+type poeConfigRow struct {
+	port  int
+	line  string
+	cells []string
+}
+
+// parsePoEConfigRows returns the unit of the limits and the rows of the ports.
+func parsePoEConfigRows(text string) (unit string, out []poeConfigRow, err error) {
+	unit, lines := poeConfigUnit(text)
 	if unit == "" {
-		return s, errCliCommand("the table of the PoE configuration does not have the columns of the manual's sample")
+		return "", nil, errCliCommand("the table of the PoE configuration does not have the columns of the manual's sample")
 	}
-	var row string
-	for _, line := range rows {
-		cells := strings.Fields(line)
-		if len(cells) == 0 {
+	for _, line := range lines {
+		name, _, _ := strings.Cut(strings.TrimSpace(line), " ")
+		if name == "" {
 			break
 		}
-		if number, ok := physPort(cells[0]); !ok || number != port {
-			continue
+		if port, ok := physPort(name); ok {
+			out = append(out, poeConfigRow{port, strings.TrimSpace(line), poeConfigRowRE.FindStringSubmatch(line)})
 		}
-		if row != "" {
-			return s, errCliCommand("PoE port %d occurs more than once in the table of the PoE configuration", port)
-		}
-		row = line
 	}
-	if row == "" {
-		return s, errCliCommand("port %d is not in the table of the PoE configuration, so it is no PoE port", port)
+	return unit, out, nil
+}
+
+func (r poeConfigRow) check() error {
+	if r.cells == nil {
+		return errCliCommand("PoE port %d: the row %q does not have the seven cells of the manual's sample", r.port, r.line)
 	}
-	cells := poeConfigRowRE.FindStringSubmatch(row)
-	if cells == nil {
-		return s, errCliCommand("PoE port %d: the row %q does not have the seven cells of the manual's sample", port, strings.TrimSpace(row))
+	return nil
+}
+
+// limit is the limit in mW, whatever the type.
+func (r poeConfigRow) limit(unit string) (*int, error) { return poe.Milliwatts(r.cells[4], unit) }
+
+// status is what the row says of the port.
+func (r poeConfigRow) status(m *model.SwitchModel, unit string) (model.PoEStatus, error) {
+	s := model.PoEStatus{Port: r.port, Detect: model.PoEDetectUnknown}
+	if err := r.check(); err != nil {
+		return s, err
 	}
-	switch admin := cells[2]; {
+	switch admin := r.cells[2]; {
 	case strings.EqualFold(admin, "Enable"):
 		s.AdminEnabled = true
 	case !strings.EqualFold(admin, "Disable"):
-		return s, errCliCommand("PoE port %d: the admin mode is %q, not Enable or Disable", port, admin)
+		return s, errCliCommand("PoE port %d: the admin mode is %q, not Enable or Disable", r.port, admin)
 	}
-	var err error
-	if s.Priority, err = readPoEWord(port, "priority", cells[3], poePriorityWords); err != nil {
-		return s, err
-	}
-	if s.LimitType, err = readPoEWord(port, "limit type", cells[5], poeLimitTypeWords); err != nil {
-		return s, err
-	}
-	if s.PowerMode, err = readPoEWord(port, "power mode", cells[6], poeModeWords(m)); err != nil {
-		return s, err
-	}
-	if s.DetectionType, err = readPoEWord(port, "detection type", cells[7], poeDetectionWords); err != nil {
+	if err := r.words(m, &s, func(string) bool { return true }); err != nil {
 		return s, err
 	}
 	// Only the user's limit counts; what a switch shows with another type is not known.
-	s.PowerLimitMw, err = poe.Milliwatts(cells[4], unit)
+	var err error
+	s.PowerLimitMw, err = r.limit(unit)
 	if err != nil && *s.LimitType == model.PoELimitTypeUser {
-		return s, errCliCommand("PoE port %d: the power limit: %v", port, err)
+		return s, errCliCommand("PoE port %d: the power limit: %v", r.port, err)
 	}
 	return s, nil
+}
+
+// words puts into s what the cells of the wanted settings mean.
+func (r poeConfigRow) words(m *model.SwitchModel, s *model.PoEStatus, wanted func(setting string) bool) error {
+	var err error
+	if wanted(settingPriority) {
+		if s.Priority, err = readPoEWord(r.port, settingPriority, r.cells[3], poePriorityWords); err != nil {
+			return err
+		}
+	}
+	if wanted(settingLimitType) {
+		if s.LimitType, err = readPoEWord(r.port, settingLimitType, r.cells[5], poeLimitTypeWords); err != nil {
+			return err
+		}
+	}
+	if wanted(settingMode) {
+		if s.PowerMode, err = readPoEWord(r.port, settingMode, r.cells[6], poeModeWords(m)); err != nil {
+			return err
+		}
+	}
+	if wanted(settingDetection) {
+		if s.DetectionType, err = readPoEWord(r.port, settingDetection, r.cells[7], poeDetectionWords); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// poeRowOfPort returns the one row of port.
+func poeRowOfPort(rows []poeConfigRow, port int) (poeConfigRow, error) {
+	i := slices.IndexFunc(rows, func(r poeConfigRow) bool { return r.port == port })
+	if i < 0 {
+		return poeConfigRow{}, errCliCommand("port %d is not in the table of the PoE configuration, so it is no PoE port", port)
+	}
+	if slices.ContainsFunc(rows[i+1:], func(r poeConfigRow) bool { return r.port == port }) {
+		return poeConfigRow{}, errCliCommand("PoE port %d occurs more than once in the table of the PoE configuration", port)
+	}
+	return rows[i], nil
+}
+
+// parsePoEConfig returns the configuration of port from "show poe port configuration
+// all". Of the other rows it reads only the port.
+func parsePoEConfig(m *model.SwitchModel, text string, port int) (model.PoEStatus, error) {
+	s := model.PoEStatus{Port: port, Detect: model.PoEDetectUnknown}
+	unit, rows, err := parsePoEConfigRows(text)
+	if err != nil {
+		return s, err
+	}
+	row, err := poeRowOfPort(rows, port)
+	if err != nil {
+		return s, err
+	}
+	return row.status(m, unit)
+}
+
+// mostPortMw is more than any PoE port delivers: IEEE 802.3bt ends at 99.9 W.
+const mostPortMw = 100_000
+
+// checkPoEConfigTable looks, before the change c of a port, for signs that the switch does
+// not print the table as the manual does. The change could then not be checked, or would
+// send a stored limit that was read in the wrong unit. before is what both tables say of
+// the port.
+func checkPoEConfigTable(m *model.SwitchModel, text string, before model.PoEStatus, c model.PoEConfig) error {
+	unit, rows, err := parsePoEConfigRows(text)
+	if err != nil {
+		return err
+	}
+	if most := before.MaxPowerMw; most != nil && (*most < poe.MinLimitMw || *most > mostPortMw) {
+		return errCliCommand("PoE port %d: %d mW as the most that it can deliver cannot be right, so the unit of the port table is in doubt", before.Port, *most)
+	}
+	changesLimit := c.PowerLimitMw != nil || c.LimitType != nil && strings.EqualFold(string(*c.LimitType), string(model.PoELimitTypeUser))
+	written := map[string]bool{
+		settingPriority: c.Priority != nil, settingMode: c.PowerMode != nil, settingDetection: c.DetectionType != nil,
+		settingLimitType: c.LimitType != nil || c.PowerLimitMw != nil,
+	}
+	row, err := poeRowOfPort(rows, before.Port)
+	if err != nil {
+		return err
+	}
+	for _, r := range append([]poeConfigRow{row}, rows...) { // the own row first, for the error
+		own := r.port == before.Port
+		if !own { // all the words of the own row are known already
+			err := r.check()
+			if err == nil {
+				var s model.PoEStatus
+				err = r.words(m, &s, func(setting string) bool { return written[setting] })
+			}
+			if err != nil {
+				return fmt.Errorf("%w. So it is not known how the table would show the change of port %d", err, before.Port)
+			}
+		}
+		limit, err := r.limit(unit)
+		if err != nil || limit == nil {
+			continue // status refuses that where it counts
+		}
+		lowest, most := poe.MinLimitMw, mostPortMw
+		switch {
+		case own && *before.LimitType == model.PoELimitTypeUser:
+			if before.MaxPowerMw != nil {
+				most = *before.MaxPowerMw
+			}
+		case !changesLimit || *limit == 0: // it does not count, and 0 can stand for none
+			continue
+		}
+		if *limit < lowest || *limit > most {
+			return errCliCommand("PoE port %d: the row %q would be a limit of %d mW, since the heading says (%s), and that is outside %d-%d mW. "+
+				"So the unit is in doubt", r.port, r.line, *limit, unit, lowest, most)
+		}
+	}
+	return nil
 }
 
 // PoEConfigRefusal returns why the command line of m cannot change the PoE configuration
@@ -216,19 +338,22 @@ func PoEConfigRefusal(m *model.SwitchModel) (reason string, unverified bool) {
 //
 // None of this was ever tried on a real switch, nor was the table recorded with which it
 // is checked, "show poe port configuration all". Both are from NETGEAR's manuals, for
-// version 10.0 and for 12.0.15 and earlier, and so are the words. If the table shows a
-// setting of this port in another way, the error quotes it. That is most likely found
-// before the change, and then nothing is changed.
+// version 10.0 and for 12.0.15 and earlier, and so are the words. So nothing is changed if
+// the table has another word in the row of the port, or for any port in a column that c
+// changes, or if a limit in it shows that the unit in its heading is wrong. A word that
+// only the new value has is found after the change; the error quotes it.
 //
 // A power limit is 3000 mW to the most that the port can deliver, and needs the limit
 // type user. If c changes the type to user and names no limit, the one that the table
-// shows is sent along. A protected port needs force for every change.
+// shows is sent along. A protected port needs force for every change. So does, on any port,
+// a limit below what the port delivers now, and "no high-power" (802.3af) if that is more
+// than 15.4 W, since the device could lose its power.
 //
 // There is one command for each setting: power mode, limit type with the limit, detection
 // type, priority. Each is sent once. If one is refused, or its answer is lost, the rest are
 // not sent, and what was set stays. The port is then read once more, for at most 2 seconds
-// if ctx has ended, and the error says how it is now, or that this is NOT KNOWN. An error
-// wrapping [ErrNothingChanged] came before the first of them.
+// if ctx has ended. If that works, the error is a [*StoppedPartWayError] and says how it is
+// now. Else that is NOT KNOWN. An error wrapping [ErrNothingChanged] came before the first of them.
 //
 // After a change the port must have the new settings and the others as before, or the
 // error is a [*model.WriteVerificationError]. Whether the switch takes the power off the
@@ -240,24 +365,26 @@ func (w *Writer) SetPoEConfig(ctx context.Context, port int, c model.PoEConfig, 
 	if err := poe.CheckChange(c); err != nil {
 		return err
 	}
-	mode, modeErr := poeCommand(w.model, "power mode", c.PowerMode, poeModeWords(w.model))
-	limit, limitErr := poeCommand(w.model, "limit type", c.LimitType, poeLimitTypeWords)
-	detection, detectionErr := poeCommand(w.model, "detection type", c.DetectionType, poeDetectionWords)
-	priority, priorityErr := poeCommand(w.model, "priority", c.Priority, poePriorityWords)
+	mode, modeErr := poeCommand(w.model, settingMode, c.PowerMode, poeModeWords(w.model))
+	limit, limitErr := poeCommand(w.model, settingLimitType, c.LimitType, poeLimitTypeWords)
+	detection, detectionErr := poeCommand(w.model, settingDetection, c.DetectionType, poeDetectionWords)
+	priority, priorityErr := poeCommand(w.model, settingPriority, c.Priority, poePriorityWords)
 	if err := errors.Join(modeErr, limitErr, detectionErr, priorityErr); err != nil {
 		return err
 	}
 	if err := w.guard(port, force); err != nil {
 		return err
 	}
-	before, err := w.poeConfig(ctx, port)
+	before, err := w.poeConfigBefore(ctx, port, c)
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrNothingChanged, err)
 	}
-	if c.PowerLimitMw != nil || limit == poeLimitUserCmd {
-		if before.MaxPowerMw, err = w.poeMaxPower(ctx, port); err != nil {
-			return fmt.Errorf("%w: %w", ErrNothingChanged, err)
+	if !force {
+		if err := poe.CheckDraw(c, before); err != nil {
+			return err
 		}
+	}
+	if c.PowerLimitMw != nil || limit == poeLimitUserCmd {
 		if err := poe.CheckLimit(c, before, 1); err != nil {
 			return err
 		}
@@ -295,7 +422,7 @@ func (w *Writer) sendToPort(ctx context.Context, port int, commands []string) (s
 		entered++
 	}
 	for _, command := range commands {
-		err := runChanges(ctx, w.session, []string{command})
+		_, err := runChange(ctx, w.session, command) // what is in doubt is read back
 		if notSent(err) {
 			return sent, err
 		}
@@ -327,9 +454,9 @@ func (w *Writer) poeConfigCutShort(ctx context.Context, c model.PoEConfig, befor
 	case err != nil: // not wrapped: it may say that nothing was sent, which is true of the reading only
 		return fmt.Errorf("%s. What is set now is NOT KNOWN, since it could not be read back (%s); read it another way: %w", what, err.Error(), cause)
 	case poe.Verify(c, before, after) == nil:
-		return fmt.Errorf("%s. All that was asked for is set now, although: %w", what, cause)
+		return &StoppedPartWayError{fmt.Errorf("%s. All that was asked for is set now, although: %w", what, cause)}
 	}
-	return fmt.Errorf("%s. The port now has: %s; it had: %s: %w", what, poe.ConfigText(after), poe.ConfigText(before), cause)
+	return &StoppedPartWayError{fmt.Errorf("%s. The port now has: %s; it had: %s: %w", what, poe.ConfigText(after), poe.ConfigText(before), cause)}
 }
 
 // poeConfig reads the configuration of port.
@@ -341,20 +468,32 @@ func (w *Writer) poeConfig(ctx context.Context, port int) (model.PoEStatus, erro
 	return parsePoEConfig(w.model, text, port)
 }
 
-// poeMaxPower returns the most that port can deliver.
-func (w *Writer) poeMaxPower(ctx context.Context, port int) (*int, error) {
+// poeConfigBefore reads the configuration of port, the most it can deliver and what it
+// delivers now, and checks both tables before the change c.
+func (w *Writer) poeConfigBefore(ctx context.Context, port int, c model.PoEConfig) (model.PoEStatus, error) {
+	text, err := w.reader.show(ctx, w.spec.PoeConfigCmd, hasPoEConfigTable)
+	if err != nil {
+		return model.PoEStatus{}, err
+	}
+	before, err := parsePoEConfig(w.model, text, port)
+	if err != nil {
+		return before, err
+	}
 	rows, err := w.reader.poeRows(ctx)
 	if err != nil {
-		return nil, err
+		return before, err
 	}
-	for _, row := range rows {
-		if row.Port == port {
-			s, err := row.State()
-			if err != nil {
-				return nil, err
-			}
-			return s.MaxPowerMw, row.Others(&s)
-		}
+	i := slices.IndexFunc(rows, func(r poe.Row) bool { return r.Port == port })
+	if i < 0 {
+		return before, errCliCommand("%q does not list port %d", w.spec.PoeCmd, port)
 	}
-	return nil, errCliCommand("%q does not list port %d", w.spec.PoeCmd, port)
+	now, err := rows[i].State()
+	if err != nil {
+		return before, err
+	}
+	if err := rows[i].Others(&now); err != nil {
+		return before, err
+	}
+	before.PowerMw, before.MaxPowerMw = now.PowerMw, now.MaxPowerMw
+	return before, checkPoEConfigTable(w.model, text, before, c)
 }

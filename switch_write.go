@@ -103,8 +103,12 @@ func (s *Switch) SetPoE(ctx context.Context, port int, on bool, o Write) error {
 // the device does not suit. A port with a higher priority also goes before the
 // others when power runs short, and a protected port may then lose its power. Whether
 // a switch takes the power off the port for a moment, to apply a change, is not
-// known. So look at [Switch.GetPoE] some seconds later. A protected port needs
-// Force for every change.
+// known. So look at [Switch.GetPoE] some seconds later.
+//
+// A protected port needs Force for every change. Any port does for a limit below what
+// it delivers now, and for the mode 802.3af ("Disable" on the GSM7252PS) if it delivers
+// more than 15.4 W. The error then wraps [ErrProtectedPort]. On the GS305EP this is not
+// checked, since its page with the settings does not show the power.
 func (s *Switch) SetPoEConfig(ctx context.Context, port int, c PoEConfig, o Write) error {
 	requested := o.Backend
 	if requested == nil {

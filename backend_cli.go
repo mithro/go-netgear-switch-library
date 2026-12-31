@@ -257,7 +257,7 @@ func (s *Switch) runCLI(ctx context.Context, backend model.Backend, write bool, 
 	session := s.ownCLISession(backend)
 	if session == nil { // injected, so whether anything was sent is not known
 		err := op()
-		if write && err != nil && ctx.Err() != nil && !errors.Is(err, fastpath.ErrNothingChanged) {
+		if write && err != nil && ctx.Err() != nil && !errors.Is(err, fastpath.ErrNothingChanged) && !saysWhatIsSet(err) {
 			return cancelledWrite(err)
 		}
 		return err
@@ -298,7 +298,7 @@ func (s *Switch) runCLI(ctx context.Context, backend model.Backend, write bool, 
 	switch {
 	case err == nil:
 		return nil
-	case write && errors.Is(err, fastpath.ErrNothingChanged):
+	case write && (errors.Is(err, fastpath.ErrNothingChanged) || saysWhatIsSet(err)):
 		return err
 	case write && !session.wrote() && (ctx.Err() != nil || lost != nil):
 		return fmt.Errorf("%w: %w", fastpath.ErrNothingChanged, err)
@@ -312,6 +312,12 @@ func (s *Switch) runCLI(ctx context.Context, backend model.Backend, write bool, 
 		return run()
 	}
 	return err
+}
+
+// saysWhatIsSet reports whether a failed write read the setting back itself.
+func saysWhatIsSet(err error) bool {
+	var stopped *fastpath.StoppedPartWayError
+	return errors.As(err, &stopped)
 }
 
 // cancelledWrite is the error of a write that was cancelled once under way.
