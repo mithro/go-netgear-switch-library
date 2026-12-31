@@ -921,17 +921,15 @@ func TestWriterAddSyslogCollectorVerificationFailureRaises(t *testing.T) {
 // (model.SyslogSeverityWord), with no command sent.
 func TestWriterAddSyslogCollectorInvalidSeverityPropagatesBeforeAnyWrite(t *testing.T) {
 	m := mustGetModel(t, "gsm7252ps")
-	enabled := "Syslog Logging                      : enabled\n" +
-		"Logging Client Local Port           : 514"
-	sess := newQueuedSession(ok(enabled), ok(emptySyslogHosts))
+	sess := newQueuedSession()
 	w := mustNewWriter(t, sess, m)
 
 	err := w.AddSyslogCollector(context.Background(), "10.1.5.9", 514, 8, false)
-	if err == nil {
-		t.Fatal("AddSyslogCollector(severity=8): want error, got nil")
+	if !errors.Is(err, model.ErrConfig) {
+		t.Fatalf("AddSyslogCollector(severity=8) = %v, want ErrConfig", err)
 	}
-	if len(sess.calls) != 2 {
-		t.Fatalf("commands = %v, want exactly the 2 before-read commands -- no write for an invalid severity", sess.calls)
+	if len(sess.calls) != 0 {
+		t.Fatalf("commands = %v, want none for an invalid severity", sess.calls)
 	}
 }
 

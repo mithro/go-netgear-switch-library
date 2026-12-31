@@ -105,7 +105,8 @@ func (s *Switch) SetPoE(ctx context.Context, port int, on bool, o Write) error {
 // A power limit counts only with the limit type [PoELimitTypeUser]. It must be at
 // least 3000 mW, no more than the port can deliver, and a number that the switch
 // can store: in steps of 10 mW over the web UI of the M4300-16X, and of 100 mW on the
-// GS305EP.
+// GS305EP. A limit that no port can have, and a word that no switch has, give an error
+// wrapping [ErrConfig] before anything is read.
 //
 // No such change was ever sent to a real switch by this library;
 // docs/hardware-findings.md says what each rests on. A change can cost a device

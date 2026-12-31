@@ -80,9 +80,9 @@ func sharedWrites() []capabilities.Operation {
 	})
 }
 
-// plainErrors are the errors that wrap none of the library's own kinds, by some
-// of their text. Python raises ValueError for the same arguments. goError calls
-// any other such error "unclassified", which agrees with nothing.
+// plainErrors are errors that match ErrConfig at most, by some of their text.
+// Python raises ValueError for the same arguments. goError calls any other error
+// without a kind "unclassified", which agrees with nothing.
 var plainErrors = []string{
 	"hostname must not be empty",
 	"is outside the standard range 0-7",
@@ -218,6 +218,8 @@ var writeDifferences = known(
 	difference{"*/nsdp/create_vlan/vlan-4095", byLibrary(nsdpError, ok).onlyPython(), checkedFirst},
 	difference{"*/ssh/create_vlan/vlan-*", byLibrary(cliRejected, ok).onlyPython(), checkedFirst},
 	difference{"*/telnet/create_vlan/vlan-*", byLibrary(cliRejected, ok).onlyPython(), checkedFirst},
+	difference{"*/ssh/set_port_speed/1000-full", byLibrary(unsupported, cliRejected), sameKind},
+	difference{"*/telnet/set_port_speed/1000-full", byLibrary(unsupported, cliRejected), sameKind},
 	difference{"*/ssh/add_syslog_collector/bad-port", byLibrary(cliRejected, ok).onlyPython(), checkedFirst},
 	difference{"*/telnet/add_syslog_collector/bad-port", byLibrary(cliRejected, ok).onlyPython(), checkedFirst},
 	difference{"gs[17]*/http/create_vlan/vlan-*", byLibrary("HttpError", ok).onlyPython(), checkedFirst},
@@ -394,6 +396,7 @@ const (
 	accessRefusedOnWeb = "the switch refuses a port in access mode on this page, which was measured on this model; all its ports are in access or trunk mode"
 	generalLists       = "in general mode a port has the VLANs of its general-mode lists, which was measured over SNMP; Python's command line leaves it those that it had"
 	trunkNeedsForce    = "Go refuses a trunk port without force, because it would leave trunk mode; Python's fake shows ingress filtering off on every port, so Go does not see a trunk there"
+	sameKind           = "Go gives the kind that SNMP and the web pages give"
 	checkedFirst       = "Go refuses the number before it sends anything"
 	checkedText        = "Go refuses the text before it sends anything"
 	checkedAddress     = "Go refuses on every backend, before it sends anything, what can never be a switch's address, netmask or gateway"

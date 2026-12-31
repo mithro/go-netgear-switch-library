@@ -149,6 +149,14 @@ func CheckPortDescription(spec *HTTPModelSpec, text string) error {
 // CheckPortSpeed returns the error that [Writer.SetPortSpeed] would give for speed without
 // asking the switch, or nil.
 func CheckPortSpeed(spec *HTTPModelSpec, speed model.PortSpeed) error {
+	err := checkOfferedSpeed(spec, speed)
+	if err != nil && speed.Check() != nil {
+		return model.ArgumentError(err)
+	}
+	return err
+}
+
+func checkOfferedSpeed(spec *HTTPModelSpec, speed model.PortSpeed) error {
 	if !isGoAheadDialect(spec) {
 		if reason := webSpeedRefusal(spec, speed); reason != "" {
 			return fmt.Errorf("%s: %w", reason, model.ErrUnsupportedCapability)

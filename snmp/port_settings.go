@@ -480,7 +480,11 @@ func (w *Writer) SetPortSpeed(ctx context.Context, port int, speed model.PortSpe
 	if !speed.Autonegotiate {
 		var refusal string
 		if fixedType, refusal = fixedTypeFor(w.model, speed); refusal != "" {
-			return fmt.Errorf("%s: %w", refusal, model.ErrUnsupportedCapability)
+			err := fmt.Errorf("%s: %w", refusal, model.ErrUnsupportedCapability)
+			if speed.Check() != nil {
+				err = model.ArgumentError(err)
+			}
+			return err
 		}
 	}
 	before, err := w.portToSet(ctx, port, force)

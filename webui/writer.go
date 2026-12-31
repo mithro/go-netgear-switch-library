@@ -1075,6 +1075,9 @@ func (w *Writer) setGoAheadPVID(ctx context.Context, path string, port, vlan int
 // an error wrapping [model.ErrConfig], because the switch would silently ignore it.
 // See [Writer.CreateVlan] for what else is refused there.
 func (w *Writer) SetVlanMembership(ctx context.Context, vlanID, port int, mode model.VlanMode, force bool) error {
+	if err := mode.Check(); err != nil {
+		return err
+	}
 	if err := model.CheckVLANID(vlanID, model.ErrHTTP); err != nil {
 		return err
 	}
@@ -2292,10 +2295,10 @@ func (w *Writer) setGS110EMXHostname(ctx context.Context, name string) error {
 	// gets a reason rather than a silently blanked field (that validator
 	// sets the box to "" and pops an alert on failure).
 	if name == "" || len(name) > emxNameMax || !isASCIIPrintable(name) {
-		return fmt.Errorf(
+		return model.ArgumentError(fmt.Errorf(
 			"GS110EMX host name %q is not acceptable to this page: it takes 1-%d printable ASCII characters: %w",
 			name, emxNameMax, model.ErrUnsupportedCapability,
-		)
+		))
 	}
 	path, err := requirePath(w.model.Key, w.spec.SysinfoPath, "the system-information page")
 	if err != nil {

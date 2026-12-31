@@ -116,9 +116,6 @@ func poeCodesFor(m *model.SwitchModel, c model.PoEConfig) (poeCodes, error) {
 		}
 	}
 	if c.PowerLimitMw != nil {
-		if *c.PowerLimitMw < poe.MinLimitMw || *c.PowerLimitMw > poe.MostPortMw {
-			return want, fmt.Errorf("a power limit of %d mW is outside %d-%d mW: %w", *c.PowerLimitMw, poe.MinLimitMw, poe.MostPortMw, model.ErrConfig)
-		}
 		want.limit = int64(*c.PowerLimitMw)
 	}
 	return want, nil

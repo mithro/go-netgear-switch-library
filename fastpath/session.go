@@ -315,7 +315,7 @@ func (d *ShellDriver) begin(ctx context.Context, command string) error {
 	if err := ctx.Err(); err != nil {
 		return fmt.Errorf("%w: %w", errCancelledFirst, err)
 	}
-	if err := checkText("command", command); err != nil {
+	if err := checkCommand("command", command); err != nil {
 		return err
 	}
 	if d.waiting {

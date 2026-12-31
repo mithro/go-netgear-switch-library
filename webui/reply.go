@@ -159,7 +159,7 @@ func characterPattern(r rune) string {
 // JavaScript. It is for showing what a switch answered. Two forms are not found: one
 // that is encoded twice, and any but the plain one of a secret over 1 KB.
 func (c *HTTPClient) HideSecrets(text string, more ...string) string {
-	secrets := append([]string{c.password, c.getToken()}, more...)
+	secrets := append([]string{c.password, c.getToken(), c.getSessionPath()}, more...)
 	for _, cookie := range c.client.Jar.Cookies(c.cookieURL()) {
 		if cookie.Name == c.spec.CookieName || cookie.Name == c.spec.OtherCookieName {
 			secrets = append(secrets, cookie.Value)

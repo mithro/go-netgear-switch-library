@@ -98,7 +98,8 @@ func TestSetPoEConfigCommand(t *testing.T) {
 		{"3 --limit-mw 2000", named, safety.ExitError, "outside 3000-"},
 		{"3 --limit-mw 7000 --dry-run", named, safety.ExitOK, "DRY-RUN"},
 		{"3 --limit-mw 3000 -y", named, safety.ExitProtected, "delivers"},
-		{"3 --priority= -y", overSNMP, safety.ExitError, `priority "" is not one`},
+		{"3 --priority= -y", overSNMP, safety.ExitError, `unknown PoE priority ""`},
+		{"3 --limit-type dot3af", named, safety.ExitError, `unknown PoE limit type "dot3af"`}, // and no question
 		{"2 --priority high -y", overSNMP, safety.ExitProtected, "protected"},
 	} {
 		code, out, errOut := runCLI(append([]string{"set-poe-config"}, strings.Fields(tc.args)...), "", tc.sw)
