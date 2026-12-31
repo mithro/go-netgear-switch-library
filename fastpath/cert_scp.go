@@ -207,8 +207,12 @@ func copiedFiles(copied []string) string {
 	return strings.Join(copied, " and ") + " was copied, so the switch may now use it for HTTPS"
 }
 
-// checkSCPSource checks the user@host part of the copy command.
+// checkSCPSource checks the user@host part of the copy command. A "/" ends the host of a URL,
+// so with one before the "@" what comes before it would be the host, and get the password.
 func checkSCPSource(source string) error {
+	if at := strings.LastIndex(source, "@"); at >= 0 && strings.Contains(source[:at], "/") {
+		return errCliArgument(`the SCP source must be user@host, without scp:// and with no "/" before the "@"; nothing was sent`)
+	}
 	if source != "" {
 		source = "scp://" + source // so that a password in it is not shown
 	}

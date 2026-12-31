@@ -760,7 +760,8 @@ Each is a bug Python main (`23af0e1`) still has.
    control characters, `?`, anything outside printable ASCII, text that looks
    like a prompt, quotes, and spaces where one word is expected. Passwords may
    not contain a control character. The directory of an SCP copy has to begin with "/":
-   without it `scp://user@hostdir/…` names another host, which would get the password. Python formats the text straight into the
+   without it `scp://user@hostdir/…` names another host, which would get the password. For the same reason its source has no "/"
+   before the "@", as in `scp://user@host` or `DOMAIN/user@host`. Python formats the text straight into the
    command (`cli_write.py`), so a
    line break in a VLAN name runs whatever follows it.
 6. **A refused read is an error** (`fastpath/reader.go` show): Python parses

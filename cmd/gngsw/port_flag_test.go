@@ -94,6 +94,9 @@ func TestPortsOfSSHAndTelnet(t *testing.T) {
 	for line, says := range map[string]string{
 		"upload-ssh-host-key-scp --remote-file k --scp-source a@b --key " + keyPEM:        "must be the absolute path",
 		"upload-ssh-host-key-scp --remote-file /k --scp-source a:sesam@b --key " + keyPEM: "must not contain a password",
+		"upload-ssh-host-key-scp --remote-file /k --scp-source scp://a@b --key " + keyPEM: "without scp://",
+		"upload-certificate-scp --scp-source scp://a@b --remote-dir /d":                   "without scp://",
+		"upload-certificate-scp --scp-source D/a:sesam@b --remote-dir /d":                 `no "/" before the "@"`,
 		"upload-certificate-scp --scp-source a@b --remote-dir staging":                    "must be an absolute path",
 	} {
 		for _, last := range []string{" --yes", " --yes --force", " --dry-run"} {
