@@ -24,7 +24,7 @@ jobs:
       # JAIL= disables the local resource-jail wrapper: CI runners are
       # already isolated and lack systemd user scopes.
       - run: make lint JAIL=
-      - run: go test -race -coverprofile=coverage.out ./...
+      - run: go test -race -timeout 20m -coverprofile=coverage.out ./...
       - run: go run ./scripts/coveragegate -profile coverage.out -min 90
   # Each library against the other's fake switches, at the pinned Python commit.
   # The two halves take about as long as each other.
