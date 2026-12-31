@@ -171,7 +171,7 @@ func (w *Writer) refuseLAGPort(ctx context.Context, port int) error {
 	case !ok:
 		return errUnexpectedPage("%s: port %d has no Port Type, so it could be in a LAG", w.spec.DashboardPath, port)
 	case kind != "Normal":
-		return fmt.Errorf("port %d has the type %q, so it is probably in a LAG, and what this web UI does with the PVID of such a port is not known. Use SNMP or the CLI: %w",
+		return fmt.Errorf("port %d has the type %q, so it may be in a LAG, and what this web UI does with the PVID of such a port is not known. Use SNMP or the CLI: %w",
 			port, kind, model.ErrUnsupportedCapability)
 	}
 	return nil

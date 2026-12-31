@@ -914,9 +914,11 @@ func (w *Writer) requireVlanExists(ctx context.Context, vlan int) error {
 // VLAN that the port is not a member of.
 //
 // On the managed models only the port's row is sent, and afterwards every setting on the
-// page is compared. A port in a LAG is refused there with an error wrapping
-// [model.ErrUnsupportedCapability], since nobody knows what becomes of it. The gsm7252ps
-// was measured: it took 9 to 12 seconds, and a VLAN that the port is not in is accepted.
+// page is compared, so a change by someone else at that moment is an error too. A port in
+// a LAG is refused there with an error wrapping [model.ErrUnsupportedCapability], since
+// nobody knows what becomes of it. The Python project ran the same request on a gsm7252ps
+// (10.1.5.23, firmware 10.0.0.53, 2026-12-30). There a change took 9 to 12 seconds, and a
+// VLAN that the port is not in was accepted.
 //
 // On the gsm7228ps and m4300-24x this was NEVER RUN ON A REAL SWITCH, and is not held back
 // here; see [PVIDWriteUnverified]. There a port with tagged VLANs, which may be a trunk,

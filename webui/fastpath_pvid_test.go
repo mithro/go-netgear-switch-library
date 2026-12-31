@@ -159,8 +159,10 @@ func TestSetPVIDRefusals(t *testing.T) {
 		"M4300 not a member":      {key: "m4300-24x", vlan: 90, force: true, want: model.ErrConfig, text: "port 9 is not in VLAN 90"},
 		"S3300 tagged, no force":  {key: "gsm7228ps", change: tagPort(5), want: model.ErrProtectedPort, text: "may be a trunk"},
 		"M4300 tagged, no force":  {key: "m4300-24x", change: tagPort(9), want: model.ErrProtectedPort, text: "may be a trunk"},
+		"only one tagged list":    {key: "m4300-24x", change: edits(`v_1_2_42 VALUE="None"`, `v_1_2_42 VALUE="99"`), want: model.ErrProtectedPort, text: "(99)"},
 		"M4300 allows more VLANs": {key: "m4300-24x", change: edits(`v_1_2_12 VALUE="None"`, `v_1_2_12 VALUE="2-4093"`), want: model.ErrProtectedPort, text: "2-4093"},
 		"a list that is too long": {key: "gsm7228ps", force: true, change: edits(`v_1_2_41 VALUE="1,5,21"`, `v_1_2_41 VALUE="Exceeded data limit to display"`), want: model.ErrHTTPUnexpectedPage, text: "Exceeded"},
+		"no port type":            {key: "gsm7252ps", change: portsPage(`v_1_2_4 `, `v_1_2_44 `), want: model.ErrHTTPUnexpectedPage, text: "no Port Type"},
 		"page for another":        {key: "gsm7252ps", change: edits(`VALUE="portPvidConfiguration.html"`, `VALUE="vlanConfiguration.html"`), want: model.ErrHTTPUnexpectedPage, text: "not for itself"},
 		"other button":            {key: "gsm7252ps", change: edits(`VALUE="APPLY"`, `VALUE="RESET"`), want: model.ErrHTTPUnexpectedPage, text: "RESET"},
 		"no page field":           {key: "gsm7252ps", change: edits(`NAME=v_1_3_1 `, `NAME=v_1_3_9 `), want: model.ErrHTTPUnexpectedPage, text: "page-level fields"},
@@ -209,6 +211,14 @@ func tagPort(port int) func(*virtual.State, *xeVlanWire) {
 func edits(old, replacement string) func(*virtual.State, *xeVlanWire) {
 	return func(_ *virtual.State, wire *xeVlanWire) {
 		wire.edit = func(_, html string) string { return strings.ReplaceAll(html, old, replacement) }
+	}
+}
+
+// portsPage is edits for the page that shows which ports are in a LAG.
+func portsPage(old, replacement string) func(*virtual.State, *xeVlanWire) {
+	return func(st *virtual.State, wire *xeVlanWire) {
+		wire.path = webui.HTTPSpecs["gsm7252ps"].DashboardPath
+		edits(old, replacement)(st, wire)
 	}
 }
 

@@ -234,8 +234,8 @@ the MCP tools.
 - **Firmware seen:** 10.0.0.53, on two switches.
 - **VLAN membership over SNMP** is written to the standard port lists, both in one request.
   Measured. It has no rows in NETGEAR's own table.
-- **The PVID over the web UI** was changed on a real switch, in 9 to 12 s. A port in a LAG is
-  refused there, see
+- **The PVID over the web UI** was changed on a real switch by the Python library, in 9 to
+  12 s. A port in a LAG is refused there, see
   [PVID-1](hardware-findings.md#pvid-1-2026-12-30-setting-a-pvid-on-the-web-page-of-the-managed-models).
 - **VLANs over the web UI** were created and deleted on a real switch. One change took 8 to
   18 s with 102 VLANs, see
