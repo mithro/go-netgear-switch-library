@@ -382,6 +382,7 @@ const (
 	dhcpStays          = "Go's seed has DHCP, as recorded, and Python's has a static address. On both fakes a write over SNMP leaves that as it is; what a switch does is not known"
 	mgmtIPUnverifiable = "Go refuses what the switch's agent would not report back; Python writes, then may fail to verify"
 
+	notOnThisBackend = "deliberate, see docs/cross-language-divergences.md: the backend cannot do it on this model, and only Go says so in a dry run"
 	checksFiles      = "Go checks a certificate and its key before it sends them"
 	looksAfterwards  = "Go looks at the certificate that the switch presents afterwards, and Python's fake has no HTTPS server"
 	warnsOfName      = "Go warns that the certificate does not name the switch"
@@ -525,10 +526,12 @@ var refusesDryRun = parts{"stderr": "text | nothing", "stdout": "nothing | text"
 var cliArgumentDifferences = known(
 	difference{"secret-in-file", parts{"stderr": "nothing | text", "exit": "0 | 2", "stdout": "text | nothing"},
 		"only Go has --community-file, --write-community-file and --http-password-file"},
-	difference{"dry-run/upload_certificate/forced", parts{"stderr": "text | nothing"}, warnsOfName},
-	difference{"dry-run/upload_certificate/not-forced", parts{"stderr": "text | nothing"}, warnsOfName},
-	difference{"dry-run/upload_certificate/bad-key", refusesDryRun, checksFiles},
-	difference{"dry-run/upload_certificate/bad-cert", refusesDryRun, checksFiles},
+	difference{"dry-run/set_port_speed/*", refusesDryRun, notOnThisBackend},
+	difference{"dry-run/set_flow_control/*", refusesDryRun, notOnThisBackend},
+	difference{"dry-run/set_mgmt_ip/*", refusesDryRun, notOnThisBackend},
+	difference{"dry-run/add_syslog_collector/[^b]*", refusesDryRun, notOnThisBackend},
+	difference{"dry-run/add_syslog_collector/bad-port", refusesDryRun, notOnThisBackend},
+	difference{"dry-run/upload_certificate/*", refusesDryRun, notOnThisBackend},
 	difference{"inventory-with-a-useless-pin", refusesDryRun,
 		"deliberate, see docs/cross-language-divergences.md: Python ignores the pinned key or certificate; Go refuses one that could never be checked"},
 	difference{"backend-upper-case", parts{"stderr": "nothing | text", "exit": "0 | 2", "stdout": "text | nothing"},

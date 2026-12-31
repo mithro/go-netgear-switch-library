@@ -142,6 +142,10 @@ type XuiListPage struct {
 	// what part of the list the form is about. The gsm7252ps refuses a PoE
 	// change that leaves them out.
 	Nav map[string]string
+	// NavDisabled names the fields there that the page shows as disabled, in page
+	// order. A browser sends one only if a button's script enables it, so they are not
+	// in Nav.
+	NavDisabled []string
 	// Template holds the blank row that the page uses to add an entry, keyed by
 	// full field name ("v_g_..."). It is empty on most pages, and is never sent
 	// when changing an existing row.

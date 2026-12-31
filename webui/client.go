@@ -75,8 +75,8 @@ const httpClientTimeout = 15 * time.Second
 
 // vlanRowsTimeout is the limit for a request to VlanRowsPath. Reading, writing and
 // reading back that page took a GSM7252PS with 102 VLANs up to 17.3 s in all. How long
-// a GS110EMX takes was not measured; there only the write gets this limit, because
-// the page is also what an ordinary read of the VLANs asks for.
+// an S3300 or a GS110EMX takes was not measured. On the latter only the write gets this
+// limit, because the page is also what an ordinary read of the VLANs asks for.
 const vlanRowsTimeout = 60 * time.Second
 
 // droppedConnectionRetries is client.py's _DROPPED_CONNECTION_RETRIES: up to

@@ -147,4 +147,11 @@
 // cancelled, and gets the 75 seconds if it has something to put back. If the client
 // cancels a request, its write is cancelled at once, and also gets time to clean up; a
 // certificate copy may then go on for 2 minutes before HTTPS is turned on again.
+//
+// # An error in Go 1.26 and 1.27
+//
+// Programs built with Go 1.26 or 1.27 can stand still for a minute or two, seldom
+// (https://go.dev/issue/81759). This server keeps a timer running that limits it to about
+// a tenth of a second. That was tested on Linux; by the issue's comments it should help on
+// other systems too.
 package main

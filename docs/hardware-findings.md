@@ -731,11 +731,9 @@ has not sent them to a real switch.
 - **Not measured:** how the switch refuses, a blank name, deleting a VLAN that has
   ports, deleting VLAN 1, and which VLAN goes if the table changes between the read
   and the delete (the request names both the row and the number).
-- **Other models.** The gsm7228ps and both M4300s have such a page too, and the library
-  refuses it there. The Python project captured that of the gsm7228ps, with its forms, on
-  2026-12-30 (branch `s3300-http-vlan`, commit 0222c93, not in its main branch); nothing was
-  created with it. That of the M4300s was never saved. It would take the HTML of the page
-  while logged in, and from the M4300-16X two scripts.
+- **Other models.** For the S3300 see [VLAN-3](#vlan-3-open-creating-and-deleting-vlans-on-the-s3300s-web-page).
+  Both M4300s have such a page too, and the library refuses it there: it was never saved.
+  It would take the HTML of the page while logged in, and from the M4300-16X two scripts.
 
 ## VLAN-2 (open): creating and deleting VLANs on the GS110EMX's web page
 
@@ -762,6 +760,81 @@ root package refuses it; NSDP, the default, does the same job.
   VLAN that nothing uses, compare everything over NSDP, and try the refusals. Python's
   `docs/superpowers/specs/2026-12-30-gs110emx-http-vlan-rows.md` has the steps, with
   the recovery. Then set `VlanRowsVerified` in `webui/endpoints.go`, in both libraries.
+
+## VLAN-3 (open): creating and deleting VLANs on the S3300's web page
+
+**Nothing here was sent to a real switch**, by this library or by Python. The root package
+refuses it, before the login; SNMP, the default, and telnet do the same job.
+
+- **Known, from captures** of the Python project (branch `s3300-http-vlan`, commit 0222c93,
+  not in its main branch), all of 2026-12-30: the page of 10.1.5.11, firmware 6.6.4.26, with
+  53 VLANs (`webui/testdata/http/gsm7228ps_vlan_configuration_live.html`), and the forms that
+  it sends when its buttons are pressed in a browser with the switch's own scripts
+  (`gsm7228ps_vlan_submitted_forms.json`).
+- **Assumed about those forms:** nine more scripts and the frame around the page were never
+  captured, and one script is the M4300-24X's. Stand-ins took their place. That the real
+  ones change no field is assumed.
+- **The danger:** the page's Reset Configuration erases every VLAN. The form that creates a
+  VLAN carries it, as `v_1_1_1=Disable`; with the box ticked the browser sent `Enable`, and
+  `v_6_1_5` in place of `v_6_1_4`. The writer always sends `Disable`, never `v_6_1_5`, and
+  nothing at all, for a delete too, if the page shows anything but `Disable`.
+- **Other than on the GSM7252PS:** a create also has `v_g_2_1_6=Disable` ("Make Static"), a
+  delete the VLAN's number once more in `v_2_2_1` ("Last VLAN To Delete"), and neither has
+  the settings for internal VLANs. For an empty name the page makes one up, `VLAN4007`; the
+  writer refuses an empty name and says so.
+- **By the page itself:** numbers 1 to 4093, and names of up to 32 letters, digits, dashes,
+  spaces and underscores. VLAN 1 has the type Default and 4089 Auto-Video; the writer
+  deletes only Static ones.
+- **Assumed:** every reply; that a new VLAN is Static and has no ports; that an existing
+  number and VLAN 1 are refused. Not known either: what becomes of the ports of a deleted
+  VLAN, how long a write takes, and which VLAN goes if the table changes just before.
+- **Saving:** the login before the write saves what was there before it, see
+  [WEB-2](#web-2-2026-12-30-a-login-to-the-s3300s-web-ui-saves-the-configuration). So a
+  restart brings back the VLANs from before the write only until somebody logs in again.
+  Whether the write itself saves is not known.
+- **What the writer sends** are the fields and values that the browser sent. Their order is
+  another, and it leaves out what the browser sends twice. That the switch takes that is
+  assumed too.
+- **To close it.** If a write goes wrong, **the next web login makes the damage permanent**,
+  whoever logs in, because it saves. So in this order:
+  1. Get the yes of the owner of that very switch.
+  2. Take a spare S3300, or a maintenance window with somebody on site and a serial console:
+     the management address may be lost with the VLANs.
+  3. Read the firmware over SNMP or telnet, not over the web UI. Is it 6.6.4.26?
+  4. Stop everything else that logs in to the web UI: monitoring, `gngsw --backend http`,
+     `gngsw record` and certificate renewals. Then look for unsaved changes. The owner
+     decides whether they are saved or dropped, before the first web login, which would
+     save them.
+  5. Copy the running and the saved configuration off the switch. Both hold secrets, so keep
+     them private. Note over SNMP the VLANs, their names and members, the PVIDs and the
+     management VLAN. Over telnet note the end of `show logging buffered` and the time in
+     the header of `show startup-config`, as in WEB-2.
+  6. With another firmware, capture the page now and compare it with ours. That is a web
+     login. If the page differs, stop.
+  7. Use one small program and **one** `webui.Writer` session; the root package and `gngsw`
+     refuse, so they cannot do this. The program logs in with a read and waits while you note
+     the log and the time once more. Then it creates a VLAN that does not exist, gives it no
+     ports, keeps the session open and waits. After an error, a timeout or a crash
+     do not repeat it, make no other call with that writer, and do not log in again: a client
+     that lost its session logs in by itself on the next call, and that saves. Go on with
+     step 8.
+  8. Before any other web login, look over telnet whether **the write itself saved**: a new
+     "Configuration propagation successful" line in `show logging buffered` (other new lines
+     do not count), or a new time in the header of
+     `show startup-config`, since you noted them in step 7. This decides whether a
+     restart can help in step 9. Then compare everything from step 5, the VLANs and the rest
+     over SNMP and the running configuration with its copy.
+  9. If anything but the new VLAN changed: no web login by anybody. If the write did not
+     save, restart the switch, which interrupts all its traffic, and answer no if it asks
+     whether to save. If it did save, a restart does not help, and what is left is to restore
+     the copy, which nobody has tried.
+  10. Only if nothing else changed, delete that VLAN in the same session, and do step 8 again.
+      If the session is gone, or step 7 ended in an error, delete it over SNMP or telnet instead.
+  11. At the end the saved configuration must not contain the test VLAN. If it does, save once
+      more after the delete, with the owner's yes, and look again.
+
+  Trying what the switch refuses is not needed: the library refuses those itself. Then set
+  `VlanRowsVerified` in `webui/endpoints.go`, and the same in Python.
 
 ## PVID-1 (2026-12-30): setting a PVID on the web page of the managed models
 

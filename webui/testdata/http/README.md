@@ -31,3 +31,9 @@ Two are from Python PR #48 (917750d), read on 31 December 2026:
 `fastpath_pvid_submitted_forms.json`, what the APPLY of three captured PVID pages sends in
 a browser, and `gsm7252ps_pvid_apply_replies.json`, four requests to a real GSM7252PS with
 what its answers said. The answers themselves are pages of the switch and are not kept.
+
+Two are from Python's branch `s3300-http-vlan`, commit 0222c93, which is not in its main
+branch. `gsm7228ps_vlan_configuration_live.html` is the S3300's page for creating and deleting
+VLANs, read from 10.1.5.11 (firmware 6.6.4.26) on 30 December 2026.
+`gsm7228ps_vlan_submitted_forms.json` has what that page sent in a browser on the same day,
+with a local web server in place of the switch. No form was sent to a switch.

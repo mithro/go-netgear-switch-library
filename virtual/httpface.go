@@ -1494,6 +1494,9 @@ func (f *HTTPFace) renderFastpathXUIPage(path string, form map[string]string) (s
 		pagePath = orig
 	}
 	if pagePath == f.spec.VlanRowsPath && f.spec.VlanRowsPath != "" {
+		if f.spec.HTMLDialect == webui.HTMLDialectS3300 {
+			return AnswerS3300VlanConfig(f.state, pagePath, form), true
+		}
 		return AnswerXEVlanConfig(f.state, pagePath, form), true
 	}
 	if path == f.spec.PvidPath+"/a1" {

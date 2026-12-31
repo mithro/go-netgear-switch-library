@@ -1307,7 +1307,7 @@ func (w *Writer) readFastpathMembership(ctx context.Context, vlan int, getPath, 
 }
 
 // CreateVlan creates a VLAN without ports. Supported by gs305ep, gs105pe, gs728tpp,
-// gsm7252ps and gs110emx; for the others [VLANWriteRefusal] gives the reason. The
+// gsm7252ps, gsm7228ps and gs110emx; for the others [VLANWriteRefusal] gives the reason. The
 // gs105pe and gs110emx have no field for name and ignore it.
 //
 // On the gs305ep the name must have 1 to 14 printable ASCII characters, without
@@ -1329,6 +1329,12 @@ func (w *Writer) readFastpathMembership(ctx context.Context, vlan int, getPath, 
 // project confirmed creating and deleting a VLAN there (10.1.5.23, firmware
 // 10.0.0.53, 2026-12-30). One write took 8 to 18 seconds. Afterwards every VLAN on
 // the page is compared, so a change by someone else at that moment is an error too.
+//
+// The gsm7228ps has almost the same page and the same rules, but does not take an empty
+// name. On it this was NEVER RUN ON A REAL SWITCH either, and is not held back here. Its
+// request has to carry the page's Reset Configuration, which erases every VLAN when it
+// is on. The writer sends it as off, and sends nothing if the page shows anything else.
+// The login that comes before saves the switch's running configuration.
 func (w *Writer) CreateVlan(ctx context.Context, vlanID int, name string) error {
 	if err := model.CheckVLANID(vlanID, model.ErrHTTP); err != nil {
 		return err
@@ -1385,13 +1391,15 @@ func (w *Writer) CreateVlan(ctx context.Context, vlanID int, name string) error 
 // effect, and protected ports in the VLAN are not checked. What becomes of ports
 // that have the VLAN as their PVID is not known: no capture shows it. The gs305ep
 // refuses that, VLAN 1 and the voice VLAN with an error wrapping [model.ErrConfig]. On the
-// gs305ep, gs105pe and gsm7252ps, deleting a VLAN that does not exist returns an
+// gs305ep, gs105pe, gsm7252ps and gsm7228ps, deleting a VLAN that does not exist returns an
 // error wrapping [model.ErrHTTPUnexpectedPage].
 //
 // The gsm7252ps deletes only VLANs of type Static, so not VLAN 1. Its request names
 // the VLAN by its place in the table as well as by its number. If the table changes
 // just before, another VLAN may be deleted; the error then names it. Deleting a VLAN
-// that has ports was not tried on a real switch.
+// that has ports was not tried on a real switch. The gsm7228ps does the same, and its
+// Auto-Video VLAN 4089 is not of type Static either; there no delete was ever run on a
+// real switch. The login that comes before saves the switch's running configuration.
 //
 // The gs110emx does not delete VLAN 1, nor a VLAN that is a port's PVID. As with
 // [Writer.CreateVlan], this was never run on a real switch, and the request also

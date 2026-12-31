@@ -160,6 +160,18 @@ func main() {
 		fmt.Fprintf(os.Stderr, "gngsw-mcp: %s\n", err)
 		os.Exit(2)
 	}
+	// Go 1.26 and 1.27 can stand still for a minute or two if a goroutine enters a system
+	// call and stays there, as the one that reads standard input does, just as the garbage
+	// collector stops the program: https://go.dev/issue/81759. The runtime looks again
+	// when the next timer is due, so this limits it to about a tenth of a second.
+	// REMOVE THIS once go.mod asks for a Go with the fix: 1.28, or 1.26.13 or 1.27.6 if
+	// the fix is in them as planned. Then also the same in cmd/gngsw-virtual/main.go, and
+	// what cmd/gngsw-mcp/doc.go and fastpath/serial.go say about issue 81759.
+	go func() {
+		for {
+			time.Sleep(100 * time.Millisecond)
+		}
+	}()
 	ctx, stop := context.WithCancel(context.Background())
 	signals := make(chan os.Signal, 1)
 	signal.Notify(signals, os.Interrupt, syscall.SIGTERM)
