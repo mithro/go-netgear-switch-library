@@ -160,6 +160,7 @@ func (s *State) runningConfig() string {
 		Admin, FlowControl                                  bool
 		Mode                                                int
 		Description                                         string
+		KeptType                                            int
 		Speed, AutonegAdmin, SpeedAdmin, GoAheadDuplexAdmin string
 	}
 	ports := map[int]portConfig{}
@@ -168,7 +169,7 @@ func (s *State) runningConfig() string {
 		if p.Description != nil {
 			description = *p.Description
 		}
-		ports[port] = portConfig{p.Admin, p.FlowControl, s.switchportMode(port), description,
+		ports[port] = portConfig{p.Admin, p.FlowControl, s.switchportMode(port), description, p.portType(),
 			p.physicalMode(), p.autonegAdmin(), p.speedAdmin(), p.duplexAdminMode()}
 	}
 	poe := map[int]bool{}
@@ -210,7 +211,7 @@ func (s *State) runningConfig() string {
 	text, err := json.Marshal([]any{
 		ports, poe, poeConfig, vlans, s.Pvids, s.Hostname, s.Mgmt, syslog, s.Users, s.Services,
 		s.SwitchportAccessVlan, s.SwitchportNativeVlan, allowed,
-		generalLists(s.SwitchportGeneralUntagged), generalLists(s.SwitchportGeneralTagged), s.accessConfig(),
+		generalLists(s.SwitchportGeneralUntagged), generalLists(s.SwitchportGeneralTagged), s.accessConfig(), s.Dot1qVLANsOff,
 	})
 	if err != nil {
 		panic(fmt.Errorf("virtual: the configuration does not encode: %w", err)) // only a bug can do this

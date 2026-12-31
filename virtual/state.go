@@ -931,6 +931,8 @@ func (s *State) Snapshot() *State {
 		Reboots:                   s.Reboots,
 		Restart:                   s.Restart,
 		Reload:                    s.Reload,
+		Shell:                     s.Shell,
+		Dot1qVLANsOff:             s.Dot1qVLANsOff,
 		mu:                        s.mu, // same lock object, not a fresh one -- see Restore's own note.
 		boot:                      s.boot,
 	}
@@ -999,7 +1001,8 @@ func (s *State) Restore(snap *State) {
 	s.SwitchportGeneralTagged = snap.SwitchportGeneralTagged
 	s.PDUEgressWrites = snap.PDUEgressWrites
 	s.Reboots, s.Restart = snap.Reboots, snap.Restart
-	s.Reload = snap.Reload
+	s.Reload, s.Shell = snap.Reload, snap.Shell
+	s.Dot1qVLANsOff = snap.Dot1qVLANsOff
 	// mu: deliberately not assigned -- see the doc comment above.
 }
 

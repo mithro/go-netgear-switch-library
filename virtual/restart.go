@@ -123,7 +123,7 @@ func (s *State) copyConfig(from *State) {
 			now.Link = p.Link
 		}
 		now.Admin, now.FlowControl, now.Description = p.Admin, p.FlowControl, p.Description
-		now.PhysicalMode, now.AutonegAdmin = p.PhysicalMode, p.AutonegAdmin
+		now.PhysicalMode, now.KeptType, now.AutonegAdmin = p.PhysicalMode, p.KeptType, p.AutonegAdmin
 		now.SpeedAdmin, now.DuplexAdminMode = p.SpeedAdmin, p.DuplexAdminMode
 	}
 	for port, p := range clonePoeMap(from.Poe) {
@@ -145,7 +145,7 @@ func (s *State) copyConfig(from *State) {
 	}
 	s.PoeConfig = config
 
-	s.Vlans, s.Pvids = cloneVlansMap(from.Vlans), cloneIntIntMap(from.Pvids)
+	s.Vlans, s.Pvids, s.Dot1qVLANsOff = cloneVlansMap(from.Vlans), cloneIntIntMap(from.Pvids), from.Dot1qVLANsOff
 	s.SwitchportMode = cloneIntIntMap(from.SwitchportMode)
 	s.SwitchportAccessVlan = cloneIntIntMap(from.SwitchportAccessVlan)
 	s.SwitchportNativeVlan = cloneIntIntMap(from.SwitchportNativeVlan)
