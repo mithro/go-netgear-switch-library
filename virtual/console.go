@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/mithro/go-netgear-switch-library/fastpath"
+	"github.com/mithro/go-netgear-switch-library/model"
 )
 
 // ConsoleFace is the fake's serial console: the same command line as [SSHFace]
@@ -81,7 +82,7 @@ func (f *ConsoleFace) Serve(ctx context.Context, line io.ReadWriter) error {
 func (f *ConsoleFace) serveAsLeft(ctx context.Context, line io.ReadWriter, in *cliInput) error {
 	write := func(text string) { _, _ = io.WriteString(line, text) }
 	write(f.Prints)
-	face := f.session(in)
+	face := f.session(in, line)
 	for _, command := range f.Before {
 		if _, err := face.Run(ctx, command); err != nil {
 			return err
@@ -144,7 +145,7 @@ func (f *ConsoleFace) serveLogins(ctx context.Context, line io.ReadWriter, in *c
 			f.state.received.passwords.Add(1)
 			write(strings.Repeat("*", len(password)) + "\r\n")
 			if user == f.username && password == f.password {
-				face = f.session(in)
+				face = f.session(in, line)
 			}
 		}
 		write("\r\n")
@@ -159,9 +160,12 @@ func (f *ConsoleFace) serveLogins(ctx context.Context, line io.ReadWriter, in *c
 }
 
 // session is a new one of the boot that in belongs to.
-func (f *ConsoleFace) session(in *cliInput) *CliFace {
+func (f *ConsoleFace) session(in *cliInput, line io.ReadWriter) *CliFace {
 	face := NewCliFace(f.state, f.spec)
-	face.boot = in.serial.boot
+	face.boot, face.over = in.serial.boot, model.BackendConsole
+	if l, ok := line.(*sharedLine); ok {
+		face.hangUp = l.hangUp
+	}
 	return face
 }
 
@@ -171,13 +175,15 @@ type consoleServer struct {
 	path     string
 	port     int
 	close    []io.Closer
+	stop     context.CancelFunc
 	finished sync.WaitGroup
 }
 
 func startConsoles(face func() *ConsoleFace, host string) (*consoleServer, error) {
-	c := &consoleServer{}
+	ctx, stop := context.WithCancel(context.Background())
+	c := &consoleServer{stop: stop}
 	serve := func(line io.ReadWriter) {
-		c.finished.Go(func() { _ = face().Serve(context.Background(), line) })
+		c.finished.Go(func() { _ = face().Serve(ctx, line) })
 	}
 	if runtime.GOOS == "linux" {
 		master, held, path, err := openPTY()
@@ -209,6 +215,7 @@ func startConsoles(face func() *ConsoleFace, host string) (*consoleServer, error
 
 // Stop ends the clients too.
 func (c *consoleServer) Stop() error {
+	c.stop()
 	var errs []error
 	for _, closer := range c.close {
 		errs = append(errs, closer.Close())
@@ -271,6 +278,15 @@ func (l *sharedLine) Write(p []byte) (int, error) {
 		_, _ = client.Write(p)
 	}
 	return len(p), nil
+}
+
+// hangUp closes the connection of the client, as a console server can. The session goes on.
+func (l *sharedLine) hangUp() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.client != nil {
+		_ = l.client.Close()
+	}
 }
 
 func (l *sharedLine) Close() error {

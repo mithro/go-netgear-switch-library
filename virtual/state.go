@@ -737,6 +737,17 @@ type State struct {
 	Reboots int
 	// Restart is what such a reboot does. The zero value only counts it.
 	Restart RestartSim
+
+	// Fault, if not nil, is asked about every request over a socket or the console before
+	// the switch acts on it, and says what goes wrong with it. See "Provoking refusals and
+	// failures" in the package documentation.
+	//
+	// It is called with the lock held, so one call at a time: it may count and look at the
+	// State, but must not lock it, or everything hangs, Stop too. Two States with a Fault are
+	// never equal to reflect.DeepEqual. Hold the lock too to set it, or to read what it counts,
+	// while the switch is running. It is not asked while the switch restarts, nor about an
+	// SNMP request whose community the switch does not know.
+	Fault func(Request) Fault
 	// Reload is how the command line answers "reload". The zero value is a
 	// switch that asks and reboots.
 	Reload ReloadSim
@@ -939,6 +950,7 @@ func (s *State) Snapshot() *State {
 		PDUEgressWrites:           cloneIntBoolMap(s.PDUEgressWrites),
 		Reboots:                   s.Reboots,
 		Restart:                   s.Restart,
+		Fault:                     s.Fault,
 		Reload:                    s.Reload,
 		Shell:                     s.Shell,
 		Dot1qVLANsOff:             s.Dot1qVLANsOff,
@@ -1010,7 +1022,7 @@ func (s *State) Restore(snap *State) {
 	s.SwitchportGeneralUntagged = snap.SwitchportGeneralUntagged
 	s.SwitchportGeneralTagged = snap.SwitchportGeneralTagged
 	s.PDUEgressWrites = snap.PDUEgressWrites
-	s.Reboots, s.Restart = snap.Reboots, snap.Restart
+	s.Reboots, s.Restart, s.Fault = snap.Reboots, snap.Restart, snap.Fault
 	s.Reload, s.Shell = snap.Reload, snap.Shell
 	s.Dot1qVLANsOff = snap.Dot1qVLANsOff
 	// mu: deliberately not assigned -- see the doc comment above.

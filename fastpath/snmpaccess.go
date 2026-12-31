@@ -430,10 +430,10 @@ func (w *Writer) communityStep(ctx context.Context, what string, c *communityCha
 		return nil, nil, &StoppedPartWayError{fmt.Errorf("%s: whether the switch did it, and whether the community can be used, is NOT KNOWN: the list has %q for its access "+
 			"and status, which this program does not know. The switch now has %s. %s: %w", what, unknown[now.Position], now, c.byHand(now), cause)}
 	case cause != nil && done(now):
-		return nil, nil, &StoppedPartWayError{fmt.Errorf("%s: this step is done, but the change stopped there because of an answer that was not expected. %s: %w",
+		return nil, nil, &StoppedPartWayError{fmt.Errorf("%s: this step is done, but the change stopped there because the answer was not as expected or did not come. %s: %w",
 			what, c.left(now, list), cause)}
 	case cause != nil:
-		return nil, nil, &StoppedPartWayError{fmt.Errorf("%s: the switch did not do it. %s: %w", what, c.left(now, list), cause)}
+		return nil, nil, &StoppedPartWayError{fmt.Errorf("%s: this step is not complete. %s: %w", what, c.left(now, list), cause)}
 	case !done(now):
 		verify := &model.WriteVerificationError{Msg: fmt.Sprintf("%s: the switch took the command, but did not do it. %s", what, c.left(now, list))}
 		if c.before != nil {

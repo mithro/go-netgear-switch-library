@@ -824,7 +824,9 @@ func (s *Switch) UploadCertificateSCP(ctx context.Context, from SCPCertificate, 
 			}
 			own.renew()
 		}
-		cause := fmt.Errorf("%w (the first attempt to turn HTTPS on failed: %w)", off.Cause, off.Restore)
+		// Not an ErrNotSent, although the session may have refused the last commands: the
+		// one that turns HTTPS off was sent.
+		cause := cli.Without(fmt.Errorf("%w (the first attempt to turn HTTPS on failed: %w)", off.Cause, off.Restore), fastpath.ErrNotSent)
 		if err := fastpath.EnableHTTPS(ctx, session, s.model); err != nil {
 			return &fastpath.HTTPSOffError{Cause: cause, Restore: err}
 		}

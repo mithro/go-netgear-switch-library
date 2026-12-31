@@ -1565,7 +1565,11 @@ func TestDeployCertificateSCPSaysWhetherItWasSaved(t *testing.T) {
 		sess := newHTTPSSession()
 		sess.runWriteMemFn = func(string, bool) (string, error) { return "", tt.err }
 		err := DeployCertificateSCP(context.Background(), sess, mustGetModel(t, "m4300-16x"), "user@host", "pw", "/staging", "cert", false)
-		if !errors.Is(err, tt.err) || !strings.Contains(err.Error(), tt.want) || strings.Contains(err.Error(), tt.never) {
+		wraps := tt.err
+		if errors.Is(wraps, ErrNotSent) {
+			wraps = ErrCliTransport // the files were sent
+		}
+		if !errors.Is(err, wraps) || errors.Is(err, ErrNotSent) || !strings.Contains(err.Error(), tt.want) || strings.Contains(err.Error(), tt.never) {
 			t.Errorf("save fails with %v: DeployCertificateSCP = %v, want %q", tt.err, err, tt.want)
 		}
 	}
@@ -1584,5 +1588,57 @@ func TestSetMgmtIP_ALateAnswerIsNotARefusal(t *testing.T) {
 		if errors.Is(err, ErrCliWrongAnswer) != wrong || !errors.Is(err, ErrCliCommandRejected) || !strings.Contains(err.Error(), "read the setting back") {
 			t.Errorf("answered %q: %v", answer, err)
 		}
+	}
+}
+
+// ErrNotSent says that the switch did nothing, so no error has it once HTTPS was turned off
+// or a file copied, whatever could not be sent afterwards.
+func TestDeployCertificateSCPIsNotUnsentOnceSomethingWas(t *testing.T) {
+	lost := fmt.Errorf("%w: busy", ErrNotSent)
+	for name, tt := range map[string]struct {
+		on             bool // HTTPS, before
+		failing, again string
+		unsent         bool
+		says           string
+	}{
+		"first copy, HTTPS on":   {true, scpServerDest, "", false, "HTTPS was turned back on"},
+		"first copy, HTTPS off":  {false, scpServerDest, "", true, "HTTPS was off before this and still is"},
+		"second copy, HTTPS on":  {true, scpRootDest, "", false, "HTTPS was turned back on"},
+		"second copy, HTTPS off": {false, scpRootDest, "", false, "sslpem-server was copied"},
+		"turning on":             {true, "", "ip http secure-server", false, "UNKNOWN"},
+		"copy and turning on":    {true, scpServerDest, "ip http secure-server", false, "UNKNOWN"},
+		"save":                   {true, "", "write memory", false, "was not saved"},
+	} {
+		sess := newHTTPSSession()
+		if !tt.on {
+			_, _ = sess.runFn("no ip http secure-server")
+		}
+		answer := sess.runFn
+		sess.runFn = func(command string) (string, error) {
+			if command == tt.again {
+				return "", lost
+			}
+			return answer(command)
+		}
+		sess.runSCPCopyFn = func(command, _ string) (string, error) {
+			if tt.failing != "" && strings.HasSuffix(command, tt.failing) {
+				return "", lost
+			}
+			return "", nil
+		}
+		sess.runWriteMemFn = func(string, bool) (string, error) {
+			if tt.again == "write memory" {
+				return "", lost
+			}
+			return "Configuration Saved!", nil
+		}
+		err := DeployCertificateSCP(t.Context(), sess, mustGetModel(t, "m4300-16x"), "user@host", "pw", "/staging", "cert", true)
+		if !errors.Is(err, ErrCliTransport) || errors.Is(err, ErrNotSent) != tt.unsent || !strings.Contains(err.Error(), tt.says) {
+			t.Errorf("%s: %v; wraps ErrNotSent: %v", name, err, errors.Is(err, ErrNotSent))
+		}
+	}
+	off := &HTTPSOffError{Cause: context.Canceled, Restore: fmt.Errorf("%w; %w", lost, model.ErrSNMP)}
+	if errors.Is(off, ErrNotSent) || !errors.Is(off, context.Canceled) || !errors.Is(off, ErrCliTransport) || !errors.Is(off, model.ErrSNMP) {
+		t.Errorf("HTTPSOffError does not stand for its Cause and Restore without ErrNotSent")
 	}
 }

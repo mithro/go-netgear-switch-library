@@ -18,6 +18,13 @@ type silentConns struct {
 	conns    map[net.Conn]struct{}
 }
 
+// untilStopped returns the context of every request of a server, which ends when the server
+// is about to stop, so that no answer that is being held back delays that.
+func untilStopped() (base func(net.Listener) context.Context, stop context.CancelFunc) {
+	ctx, stop := context.WithCancel(context.Background())
+	return func(net.Listener) context.Context { return ctx }, stop
+}
+
 // watch is for [http.Server.ConnState].
 func (s *silentConns) watch(conn net.Conn, state http.ConnState) {
 	s.mu.Lock()

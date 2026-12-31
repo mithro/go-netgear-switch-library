@@ -129,7 +129,7 @@ func (w *Writer) UploadSSHHostKeySCP(ctx context.Context, key model.SCPHostKey, 
 	}
 	after, err := w.keysAfterCopy(ending)
 	if err != nil {
-		return none, fmt.Errorf("%s, but the state of the host keys could not be read afterwards: %w; look with %s, and compare what %s shows with %s", copied, err, lookAtKeys, lookAtKey, fingerprint)
+		return none, fmt.Errorf("%s, but the state of the host keys could not be read afterwards: %w; look with %s, and compare what %s shows with %s", copied, sinceChanged{err}, lookAtKeys, lookAtKey, fingerprint)
 	}
 	if after.Present != nil && !slices.Contains(after.Present, model.SSHKeyRSA) {
 		return none, &model.WriteVerificationError{
@@ -200,7 +200,7 @@ func lookAfterCopy(fingerprint string) string {
 }
 
 // sinceChanged is an error that wraps [ErrNothingChanged], from a step that comes after a
-// change. It neither wraps that nor says it, but all else.
+// change. It neither wraps that nor says it, nor does it wrap [ErrNotSent], but all else.
 type sinceChanged struct{ err error }
 
 func (e sinceChanged) Error() string {
@@ -209,7 +209,7 @@ func (e sinceChanged) Error() string {
 }
 
 func (e sinceChanged) Is(target error) bool {
-	return target != ErrNothingChanged && errors.Is(e.err, target)
+	return target != ErrNothingChanged && target != ErrNotSent && errors.Is(e.err, target)
 }
 
 func (e sinceChanged) As(target any) bool { return errors.As(e.err, target) }
@@ -247,6 +247,7 @@ func afterCopy(ctx context.Context) (context.Context, context.CancelFunc) {
 func (w *Writer) putSSHBack(ctx context.Context, before hostKeyPage, nothing bool, cause error) error {
 	now := "is off"
 	if before.SSHEnabled {
+		cause = cli.Without(cause, ErrNotSent) // turning SSH off was sent
 		if err := w.sshOnAgain(ctx); err != nil {
 			return fmt.Errorf("%w; SSH was to be off for the copy and could not be seen to be on again: %w; keep telnet on, and turn SSH on with %s. %s", cause, err, turnSSHOn, sshNotSaved)
 		}

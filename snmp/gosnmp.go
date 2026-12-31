@@ -366,7 +366,7 @@ func (c *GoSNMPClient) Set(ctx context.Context, vb SetVarbind) error {
 //
 // A request without an answer is sent again, by default once, if ctx leaves time for
 // it; see [WithRetries]. So the switch may get it more than once. If no answer comes,
-// it is not known whether the values were set.
+// or one is refused after it was sent again, it is not known whether the values were set.
 func (c *GoSNMPClient) SetMany(ctx context.Context, vbs []SetVarbind) error {
 	return c.setMany(ctx, vbs, c.retries)
 }
@@ -396,6 +396,8 @@ func (c *GoSNMPClient) setMany(ctx context.Context, vbs []SetVarbind, retries in
 	}
 	g := c.session(ctx)
 	g.Retries = retries
+	again := false
+	g.OnRetry = func(*gosnmp.GoSNMP) { again = true }
 	if err := g.Connect(); err != nil {
 		return fmt.Errorf("connect to %s for SET %v: %w: %w", c.target(), oidsOf(vbs), err, model.ErrSNMP)
 	}
@@ -411,8 +413,14 @@ func (c *GoSNMPClient) setMany(ctx context.Context, vbs []SetVarbind, retries in
 		if idx := int(pkt.ErrorIndex); idx >= 1 && idx <= len(vbs) {
 			failingOID = vbs[idx-1].OID
 		}
-		return refusedError{errSNMP("SET %v on %s: agent rejected %s with error-status %s",
-			oidsOf(vbs), c.target(), failingOID, pkt.Error)}
+		refused := errSNMP("SET %v on %s: agent rejected %s with error-status %s",
+			oidsOf(vbs), c.target(), failingOID, pkt.Error)
+		// This may be the answer to either: a late one to the first, or one to the second that
+		// the first is the reason for, as a row that it removed cannot be removed again.
+		if again {
+			return fmt.Errorf("%w; the request was sent more than once, since no answer came in time; one was refused, and it is not known whether the switch applied another", refused)
+		}
+		return refusedError{refused}
 	}
 	return nil
 }

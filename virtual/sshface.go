@@ -40,6 +40,7 @@ import (
 	gossh "golang.org/x/crypto/ssh"
 
 	"github.com/mithro/go-netgear-switch-library/fastpath"
+	"github.com/mithro/go-netgear-switch-library/model"
 )
 
 // sshLegacyKeyExchange duplicates fastpath's own unexported
@@ -216,6 +217,7 @@ func (f *SSHFace) Stop() error {
 // It is also where the server takes up a host key that was copied to the switch.
 func (f *SSHFace) trackConn(ctx gliderssh.Context, conn net.Conn) net.Conn {
 	ctx.SetValue(bootKey{}, bootOf(conn))
+	ctx.SetValue(connKey{}, conn)
 	signer := f.presentedKey()
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -226,6 +228,9 @@ func (f *SSHFace) trackConn(ctx gliderssh.Context, conn net.Conn) net.Conn {
 	f.srv.AddHostKey(signer) // in place of the one before, as it has the same type
 	return &sshUntrackOnClose{Conn: conn, face: f}
 }
+
+// connKey is the context key of the connection that a session came over.
+type connKey struct{}
 
 // presentedKey is the host key that was copied to the switch, or that of Start.
 func (f *SSHFace) presentedKey() gossh.Signer {
@@ -290,10 +295,18 @@ func (c *sshUntrackOnClose) Close() error {
 // contract as strong as HTTPFace's Go-native one, not merely as strong as
 // gliderlabs' own (weaker) default.
 func (f *SSHFace) handleSession(sess gliderssh.Session) {
+	f.mu.Lock()
+	if f.conns == nil { // Stop is waiting already, or has done so
+		f.mu.Unlock()
+		return
+	}
 	f.wg.Add(1)
+	f.mu.Unlock()
 	defer f.wg.Done()
 	face := NewCliFace(f.state, f.spec)
 	face.boot, _ = sess.Context().Value(bootKey{}).(*boot)
+	conn, _ := sess.Context().Value(connKey{}).(net.Conn)
+	face.over, face.hangUp = model.BackendSSH, func() { _ = conn.Close() }
 	// CliFace.Close is a documented no-op (cliface.go); nothing to report.
 	defer func() { _ = face.Close() }()
 	// ModelKey is set once at construction and never changed afterward in

@@ -166,6 +166,14 @@ func cliServe(ctx context.Context, w io.Writer, in *cliInput, face *CliFace, mod
 		if !write(echo + "\r\n") {
 			return false
 		}
+		fault := face.fault(command)
+		if !fault.acts() {
+			refusal := cmp.Or(fault.Text, cliInvalid)
+			if !face.reply(ctx, write, fault, strings.ReplaceAll(refusal, "\n", "\r\n")+"\r\n", cliPrompt(face, modelKey)) {
+				return false
+			}
+			continue
+		}
 		if command == "logout" && face.Mode() == "exec" {
 			return cliLogout(ctx, write, in, face) == nil
 		}
@@ -173,7 +181,7 @@ func cliServe(ctx context.Context, w io.Writer, in *cliInput, face *CliFace, mod
 			if down, err := cliReload(ctx, write, in, face); err != nil || down {
 				return false
 			}
-			if !write(cliPrompt(face, modelKey)) {
+			if !face.reply(ctx, write, fault, "", cliPrompt(face, modelKey)) {
 				return false
 			}
 			continue
@@ -192,15 +200,13 @@ func cliServe(ctx context.Context, w io.Writer, in *cliInput, face *CliFace, mod
 			return false
 		}
 		if output != "" {
-			if !write(strings.ReplaceAll(output, "\n", "\r\n") + "\r\n") {
-				return false
-			}
+			output = strings.ReplaceAll(output, "\n", "\r\n") + "\r\n"
 		}
 		prompt := cliPrompt(face, modelKey)
 		if command == "enable" {
 			prompt += shell.LogAtLogin
 		}
-		if !write(prompt) {
+		if !face.reply(ctx, write, fault, output, prompt) {
 			return false
 		}
 		if err != nil {

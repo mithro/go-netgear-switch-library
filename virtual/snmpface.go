@@ -24,6 +24,8 @@ package virtual
 // varbind is rejected).
 
 import (
+	"cmp"
+	"context"
 	"errors"
 	"fmt"
 	"net"
@@ -52,7 +54,10 @@ type SnmpFace struct {
 
 	mu   sync.Mutex
 	conn *net.UDPConn
+	stop context.CancelFunc
 	wg   sync.WaitGroup
+
+	faultBoot *boot // of the last request with a Fault; only serve uses it
 }
 
 // NewSnmpFace returns an SnmpFace serving view on host, normally "127.0.0.1".
@@ -103,9 +108,11 @@ func (f *SnmpFace) Start() (port int, err error) {
 		return 0, fmt.Errorf("virtual: SnmpFace.Start: listen udp on %s: %w", f.host, err)
 	}
 	f.conn = conn
+	ctx, stop := context.WithCancel(context.Background())
+	f.stop = stop
 
 	f.wg.Add(1)
-	go f.serve(conn)
+	go f.serve(ctx, conn)
 
 	udpAddr, ok := conn.LocalAddr().(*net.UDPAddr)
 	if !ok {
@@ -120,13 +127,14 @@ func (f *SnmpFace) Start() (port int, err error) {
 // if the face is not running.
 func (f *SnmpFace) Stop() error {
 	f.mu.Lock()
-	conn := f.conn
+	conn, stop := f.conn, f.stop
 	f.conn = nil
 	f.mu.Unlock()
 
 	if conn == nil {
 		return nil
 	}
+	stop()
 	err := conn.Close()
 	f.wg.Wait()
 	if err != nil {
@@ -141,7 +149,7 @@ func (f *SnmpFace) Stop() error {
 // all, matching a real agent's VACM reject behaviour (D-VIRT §3.6) and the
 // mock's deliberately v2c-only scope. Exits when conn is closed (Stop, or
 // any other read error).
-func (f *SnmpFace) serve(conn *net.UDPConn) {
+func (f *SnmpFace) serve(ctx context.Context, conn *net.UDPConn) {
 	defer f.wg.Done()
 	buf := make([]byte, 65535)
 	for {
@@ -158,7 +166,7 @@ func (f *SnmpFace) serve(conn *net.UDPConn) {
 		if reqPkt.Version != gosnmp.Version2c {
 			continue // v1/v3: drop (this mock is v2c-only)
 		}
-		resp := f.handle(reqPkt, raddr.AddrPort().Addr())
+		resp, fault := f.handle(reqPkt, raddr.AddrPort().Addr())
 		if resp == nil {
 			continue // wrong community or unsupported PDU type: drop
 		}
@@ -166,7 +174,17 @@ func (f *SnmpFace) serve(conn *net.UDPConn) {
 		if err != nil {
 			continue
 		}
-		_, _ = conn.WriteToUDP(out, raddr)
+		if fault != (Fault{}) {
+			if !fault.wait(ctx) {
+				return
+			}
+			if f.view.state.bootNow() != f.faultBoot { // a restart loses it
+				continue
+			}
+		}
+		if out = fault.packet(out); out != nil {
+			_, _ = conn.WriteToUDP(out, raddr)
+		}
 	}
 }
 
@@ -187,7 +205,7 @@ func (f *SnmpFace) serve(conn *net.UDPConn) {
 // behave the same way. handleGet/handleGetNext/handleGetBulk/handleSet
 // themselves must NEVER lock again (this mutex is not reentrant); this is
 // their one and only caller.
-func (f *SnmpFace) handle(req *gosnmp.SnmpPacket, from netip.Addr) *gosnmp.SnmpPacket {
+func (f *SnmpFace) handle(req *gosnmp.SnmpPacket, from netip.Addr) (*gosnmp.SnmpPacket, Fault) {
 	if req.PDUType == gosnmp.SetRequest {
 		f.view.LockState()
 	} else {
@@ -195,13 +213,13 @@ func (f *SnmpFace) handle(req *gosnmp.SnmpPacket, from netip.Addr) *gosnmp.SnmpP
 	}
 	defer f.view.UnlockState()
 	if f.view.state.down() {
-		return nil
+		return nil, Fault{}
 	}
 
 	f.ensureCommunities()
 	read, write := f.view.state.communityAllows(req.Community, from)
 	if !read {
-		return nil
+		return nil, Fault{}
 	}
 	resp := &gosnmp.SnmpPacket{
 		Version:   gosnmp.Version2c,
@@ -209,9 +227,20 @@ func (f *SnmpFace) handle(req *gosnmp.SnmpPacket, from netip.Addr) *gosnmp.SnmpP
 		PDUType:   gosnmp.GetResponse,
 		RequestID: req.RequestID,
 	}
+	fault := f.view.state.faultFor(func() Request { return snmpRequest(req) })
+	if fault != (Fault{}) {
+		f.faultBoot = f.view.state.currentBoot()
+	}
+	if fault.Kind == Refuse {
+		resp.Variables, resp.Error, resp.ErrorIndex = echoRequest(req.Variables), gosnmp.SNMPError(cmp.Or(fault.Code, int(gosnmp.GenErr))), 1 //nolint:gosec // a test's own number
+		return resp, fault
+	}
+	if !fault.acts() {
+		return resp, fault
+	}
 	if f.view.state.nothingKnown() {
 		resp.Variables, resp.Error, resp.ErrorIndex = echoRequest(req.Variables), gosnmp.GenErr, 1
-		return resp
+		return resp, fault
 	}
 	switch req.PDUType {
 	case gosnmp.GetRequest:
@@ -230,9 +259,9 @@ func (f *SnmpFace) handle(req *gosnmp.SnmpPacket, from netip.Addr) *gosnmp.SnmpP
 		resp.Error = errStatus
 		resp.ErrorIndex = errIdx
 	default:
-		return nil
+		return nil, Fault{}
 	}
-	return resp
+	return resp, fault
 }
 
 // handleGet answers a GET: exact-match lookup per requested OID. Every

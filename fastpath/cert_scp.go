@@ -32,6 +32,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mithro/go-netgear-switch-library/internal/cli"
 	"github.com/mithro/go-netgear-switch-library/model"
 )
 
@@ -88,7 +89,8 @@ func scpCopyCmd(scpSource, remoteDir, filename, dest string) string {
 // fails or ctx ends, HTTPS is turned on again if it was on, nothing is saved, and the
 // error says which files were copied. Copied files are stored at once, so the
 // switch may use them all the same. If HTTPS could not be confirmed to be on
-// again, the error is a [*HTTPSOffError]; call [EnableHTTPS] on a new session.
+// again, the error is a [*HTTPSOffError]; call [EnableHTTPS] on a new session. Once a file
+// was copied or HTTPS turned off, no error wraps [ErrNotSent].
 //
 // If HTTPS was on, that error is certain when the wait for a copy is given up, because the
 // session then takes no more commands. That happens if the switch prints nothing for 20 seconds, if
@@ -125,6 +127,9 @@ func DeployCertificateSCP(
 		return fmt.Errorf("%w, because whether HTTPS is on could not be read: %w", ErrNothingChanged, err)
 	}
 	copied, copyErr := copyCertificates(ctx, session, scpSource, scpPassword, remoteDir, base, chain)
+	if wasOn && !errors.Is(copyErr, ErrNothingChanged) || len(copied) > 0 { // something was sent
+		copyErr = cli.Without(copyErr, ErrNotSent)
+	}
 	if copyErr != nil && !wasOn {
 		return fmt.Errorf("%w; %s; HTTPS was off before this and still is", copyErr, notSaved(copied))
 	}
@@ -153,7 +158,7 @@ func DeployCertificateSCP(
 	case err == nil:
 		return nil
 	case refused(err), notSent(err):
-		return &OnlySaveFailedError{fmt.Errorf("HTTPS is on; %s: %w", notSaved(copied), err)}
+		return &OnlySaveFailedError{fmt.Errorf("HTTPS is on; %s: %w", notSaved(copied), cli.Without(err, ErrNotSent))}
 	}
 	return &OnlySaveFailedError{fmt.Errorf("HTTPS is on; %s; whether the running configuration was saved is NOT KNOWN: %w", copiedFiles(copied), err)}
 }
@@ -255,9 +260,12 @@ func (e *HTTPSOffError) Error() string {
 		e.Cause, serviceCmd(model.ServiceHTTPS, true), e.Restore)
 }
 
-// Unwrap returns Cause and Restore, so that errors.Is and errors.As look at
-// both.
-func (e *HTTPSOffError) Unwrap() []error { return []error{e.Cause, e.Restore} }
+// Unwrap returns what stands for Cause and Restore, so that errors.Is and errors.As look
+// at both. Neither is an [ErrNotSent] there, even if a command could not be sent: at least
+// the one that turns HTTPS off was.
+func (e *HTTPSOffError) Unwrap() []error {
+	return []error{cli.Without(e.Cause, ErrNotSent), cli.Without(e.Restore, ErrNotSent)}
+}
 
 // enableHTTPSTimeout limits EnableHTTPS. It is checked between commands, so a
 // command that the switch does not answer can take it past the limit.

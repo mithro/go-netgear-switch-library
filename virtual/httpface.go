@@ -134,6 +134,7 @@ type HTTPFace struct {
 	mu       sync.Mutex // guards srv/listener (Start/Stop lifecycle only)
 	srv      *http.Server
 	silent   *silentConns
+	stop     context.CancelFunc // ends the context of every request
 	listener net.Listener
 	wg       sync.WaitGroup
 
@@ -189,6 +190,7 @@ func (f *HTTPFace) Start() (port int, err error) {
 	}
 	f.silent = &silentConns{}
 	srv := &http.Server{Handler: http.HandlerFunc(f.serveHTTP), ConnState: f.silent.watch, ConnContext: withBoot}
+	srv.BaseContext, f.stop = untilStopped()
 	f.listener = ln
 	f.srv = srv
 
@@ -213,7 +215,7 @@ func (f *HTTPFace) Start() (port int, err error) {
 // It does nothing if the face is not running.
 func (f *HTTPFace) Stop() error {
 	f.mu.Lock()
-	srv, silent := f.srv, f.silent
+	srv, silent, stop := f.srv, f.silent, f.stop
 	f.srv = nil
 	f.listener = nil
 	f.mu.Unlock()
@@ -221,6 +223,7 @@ func (f *HTTPFace) Stop() error {
 	if srv == nil {
 		return nil
 	}
+	stop()
 	err := silent.stop(srv, 5*time.Second)
 	f.wg.Wait()
 	if err != nil {
@@ -320,12 +323,18 @@ func knownHTTPPaths(spec *webui.HTTPModelSpec) map[string]bool {
 func (f *HTTPFace) serveHTTP(w http.ResponseWriter, r *http.Request) {
 	f.state.received.webRequests.Add(1)
 	f.state.LockState()
-	defer f.state.UnlockState()
+	unlock := f.state.UnlockState
+	defer func() { unlock() }()
 	accepted, _ := r.Context().Value(bootKey{}).(*boot)
 	if f.state.down() || accepted != nil && accepted != f.state.currentBoot() {
 		panic(http.ErrAbortHandler) // which closes the connection
 	}
 	f.endOldSessions()
+	if f.state.Fault != nil {
+		unlock = func() {}
+		f.serveFaulty(w, r)
+		return
+	}
 	defer func() {
 		if f.hangUp != nil {
 			_ = http.NewResponseController(w).Flush() // the answer to the reboot
@@ -333,7 +342,11 @@ func (f *HTTPFace) serveHTTP(w http.ResponseWriter, r *http.Request) {
 			f.hangUp = nil
 		}
 	}()
+	f.answer(w, r)
+}
 
+// answer answers r. Hold the State lock.
+func (f *HTTPFace) answer(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 	case http.MethodGet:
 		f.handleGet(w, r)
