@@ -76,8 +76,11 @@ type HTTPSysInfo struct {
 	// ProductName is the product name shown by the switch.
 	ProductName string
 	// SwitchName is the host name. It is empty on a switch that has not been
-	// named.
+	// named, and if NameUnreadable is set.
 	SwitchName string
+	// NameUnreadable is set if the page has a host name but does not show where it ends,
+	// as with a quote in it that is not escaped. The other fields are right even so.
+	NameUnreadable bool
 	// SerialNumber is the serial number.
 	SerialNumber string
 	// MacAddress is the base MAC address in the letter case of the page.
