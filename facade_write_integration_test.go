@@ -153,7 +153,7 @@ func TestFacadeWriteIntegration_SetPVIDVisibleInGetPVIDs(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), facadeTestTimeout)
 	defer cancel()
 
-	const port, vlan = 6, 41
+	const port, vlan = 45, 41
 
 	if err := sw.SetPVID(ctx, port, vlan, netgearswitch.Write{}); err != nil {
 		t.Fatalf("SetPVID() error = %v", err)

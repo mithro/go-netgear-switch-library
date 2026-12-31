@@ -139,14 +139,21 @@ func (r *Reader) GetStats(ctx context.Context) ([]model.PortStats, error) {
 // GetVLANs reads the VLANs with their member, tagged and untagged ports. Only
 // physical ports are listed. See [ParseVlans].
 func (r *Reader) GetVLANs(ctx context.Context) ([]model.VLANInfo, error) {
+	vlans, _, err := r.vlansAndTables(ctx)
+	return vlans, err
+}
+
+// vlansAndTables is GetVLANs, with the walks that it read.
+func (r *Reader) vlansAndTables(ctx context.Context) ([]model.VLANInfo, [][]Row, error) {
 	cols, err := walkAll(ctx, r.client,
 		Dot1qVlanStaticName, Dot1qVlanStaticEgress, Dot1qVlanStaticUntagged,
 		IfType, Dot1qVlanCurrentEgress, Dot1qVlanCurrentUntagged,
 	)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return ParseVlans(cols[0], cols[1], cols[2], cols[3], cols[4], cols[5])
+	vlans, err := ParseVlans(cols[0], cols[1], cols[2], cols[3], cols[4], cols[5])
+	return vlans, cols, err
 }
 
 // GetPVIDs reads the VLAN given to untagged frames on each physical port.

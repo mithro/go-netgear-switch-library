@@ -764,6 +764,12 @@ func (r *Reader) ReadFastpathMembership(ctx context.Context, vlan int) (Fastpath
 // re-GET the base page for each of the (up to) 14 VLANs these switches
 // carry.
 func (r *Reader) fastpathMembership(ctx context.Context, vlans []model.VLANInfo) (map[int]FastpathMembership, error) {
+	return r.fastpathMembershipUntil(ctx, vlans, func(FastpathMembership) bool { return false })
+}
+
+// fastpathMembershipUntil is fastpathMembership, but stops after the first page that is
+// enough.
+func (r *Reader) fastpathMembershipUntil(ctx context.Context, vlans []model.VLANInfo, enough func(FastpathMembership) bool) (map[int]FastpathMembership, error) {
 	getPath, postPath, err := fastpathMembershipPaths(r.spec, r.model.Key)
 	if err != nil {
 		return nil, err
@@ -780,6 +786,9 @@ func (r *Reader) fastpathMembership(ctx context.Context, vlans []model.VLANInfo)
 	for _, v := range vlans {
 		if base.VlanID != nil && *base.VlanID == v.VlanID {
 			pages[v.VlanID] = base
+			if enough(base) {
+				break
+			}
 			continue
 		}
 		body := FastpathMembershipForm(base, v.VlanID, nil, false)
@@ -796,6 +805,9 @@ func (r *Reader) fastpathMembership(ctx context.Context, vlans []model.VLANInfo)
 			return nil, err
 		}
 		pages[v.VlanID] = checked
+		if enough(checked) {
+			break
+		}
 	}
 	return pages, nil
 }

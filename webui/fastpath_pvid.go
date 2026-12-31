@@ -28,6 +28,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/mithro/go-netgear-switch-library/internal/trunk"
 	"github.com/mithro/go-netgear-switch-library/model"
 )
 
@@ -135,6 +136,10 @@ func (w *Writer) setXUIPVID(ctx context.Context, path string, port, vlan int, fo
 		if err := checkXUIPvidLists(row, port, vlan, force); err != nil {
 			return err
 		}
+	} else if has, _ := row.Field(xuiPvidConfigured); !force && has != strconv.Itoa(vlan) {
+		if err := w.refuseTaggedPort(ctx, port, has); err != nil {
+			return err
+		}
 	}
 	form, err := xuiPvidForm(page, layout, row, vlan)
 	if err != nil {
@@ -175,6 +180,47 @@ func (w *Writer) refuseLAGPort(ctx context.Context, port int) error {
 			port, kind, model.ErrUnsupportedCapability)
 	}
 	return nil
+}
+
+// refuseTaggedPort returns an error if port is tagged in a VLAN, on a model whose PVID page
+// does not say so. The list of VLANs names the ports of each, in the captures of a
+// gsm7252ps all but those in a LAG, which refuseLAGPort has refused. So only the VLANs of
+// the port are asked for, one request each, up to the first in which it is tagged. pvid is
+// its PVID, in which it is most likely untagged, so that comes last.
+func (w *Writer) refuseTaggedPort(ctx context.Context, port int, pvid string) error {
+	html, err := w.session.GetPage(ctx, w.spec.VlanConfigPath)
+	if err != nil {
+		return err
+	}
+	vlans, err := parseVlans(w.spec, html)
+	if err != nil {
+		return err
+	}
+	vlans = slices.DeleteFunc(vlans, func(v model.VLANInfo) bool { return !slices.Contains(v.MemberPorts, port) })
+	if len(vlans) == 0 {
+		return nil
+	}
+	if i := slices.IndexFunc(vlans, func(v model.VLANInfo) bool { return strconv.Itoa(v.VlanID) == pvid }); i >= 0 {
+		vlans = append(slices.Delete(slices.Clone(vlans), i, i+1), vlans[i])
+	}
+	reader, err := NewReader(w.session, w.model)
+	if err != nil {
+		return err
+	}
+	tagged := func(page FastpathMembership) bool { return slices.Contains(page.TaggedPorts, port) }
+	pages, err := reader.fastpathMembershipUntil(ctx, vlans, tagged)
+	if err != nil {
+		return err
+	}
+	for vlan, page := range pages {
+		switch {
+		case tagged(page):
+			return trunk.Refusal(port, []int{vlan}, len(pages) < len(vlans))
+		case !slices.Contains(page.UntaggedPorts, port):
+			err = trunk.Unknown(port, errUnexpectedPage("the list of VLANs has the port in VLAN %d, and the page of that VLAN does not", vlan))
+		}
+	}
+	return err
 }
 
 // xuiPvidPage reads the page, for a write or to check one, and refuses it unless it is

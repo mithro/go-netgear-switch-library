@@ -80,9 +80,14 @@ type facts struct {
 	// memberPort is a port in memberVLAN that is no trunk, or 0.
 	memberPort, memberVLAN int
 	trunkPort              int // or 0
-	freeVLAN               int
-	collector              string // configured already
-	cert, key              string
+	// pvidPort is vlanPort, or, if that is tagged in a VLAN, one that is not. It stays on
+	// the GS305EP, whose web UI takes only a VLAN that the port is in.
+	pvidPort   int
+	taggedPort int // trunkPort, or, if there is none, a port that is tagged in a VLAN
+	// and does not have vlan as its PVID, or 0
+	freeVLAN  int
+	collector string // configured already
+	cert, key string
 }
 
 func factsFor(m *model.SwitchModel) facts {
@@ -100,6 +105,20 @@ func factsFor(m *model.SwitchModel) facts {
 			f.trunkPort = p
 		} else if trunk(f.port) && st.Pvids[p] == 1 {
 			f.vlanPort = p
+		}
+	}
+	tagged := func(p int) bool {
+		for _, vlan := range st.Vlans {
+			if vlan.Member[p] && !vlan.Untagged[p] {
+				return true
+			}
+		}
+		return false
+	}
+	f.pvidPort, f.taggedPort = f.vlanPort, f.trunkPort
+	for p := m.PortCount; p > 0; p-- {
+		if m.Key != "gs305ep" && tagged(f.vlanPort) && !tagged(p) {
+			f.pvidPort = p
 		}
 	}
 	for _, id := range slices.Sorted(maps.Keys(st.Vlans)) {
@@ -124,6 +143,11 @@ func factsFor(m *model.SwitchModel) facts {
 	}
 	if f.vlan == 0 {
 		f.vlan = 2
+	}
+	for p := m.PortCount; p > 0 && f.trunkPort == 0; p-- {
+		if tagged(p) && st.Pvids[p] != f.vlan {
+			f.taggedPort = p
+		}
 	}
 	f.collector = st.Syslog.Collectors[0].Host
 	f.cert, f.key = testCertificate()
@@ -218,15 +242,15 @@ var writeOps = map[string]writeOp{
 		)
 	}},
 	"set_pvid": {[]string{"get_pvids", "get_vlans"}, func(f facts) []writeCase {
-		cases := perPort(f.vlanPort, f.noPort, arguments{"vlan": f.vlan},
+		cases := perPort(f.pvidPort, f.noPort, arguments{"vlan": f.vlan},
 			writeCase{name: "existing-vlan", args: arguments{"vlan": f.vlan}},
 			writeCase{name: "vlan-1", args: arguments{"vlan": 1}},
 			writeCase{name: "no-such-vlan", args: arguments{"vlan": f.freeVLAN}},
 			writeCase{name: "vlan-0", args: arguments{"vlan": 0}},
 			writeCase{name: "vlan-4095", args: arguments{"vlan": 4095}},
 		)
-		if f.trunkPort != 0 {
-			cases = append(cases, writeCase{name: "trunk", args: arguments{"port": f.trunkPort, "vlan": f.vlan}})
+		if f.taggedPort != 0 {
+			cases = append(cases, writeCase{name: "trunk", args: arguments{"port": f.taggedPort, "vlan": f.vlan}})
 		}
 		return cases
 	}},

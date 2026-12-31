@@ -683,9 +683,11 @@ and are refused before the login, the M4300-16X's page is not known. See PVID-1 
    show what is in effect. Python looks at the row of the port.
 4. **S3300 and M4300-24X,** when written with the writer itself: a port with tagged VLANs needs
    force, and a VLAN that the port is not in is refused. Python sends both.
-5. **On the GSM7252PS nothing checks whether the port is a trunk,** in either library. Go says
-   so: gngsw before and after the change, and the MCP tool in the `warnings` of its result, if
-   the change was sent.
+5. **On the GSM7252PS a port that is tagged in any VLAN needs force,** see "Trunk ports and
+   general mode". Go reads the list of VLANs, which names their ports, and then only the
+   membership pages of the port's own VLANs, until one has it tagged. That is 2 or 3 requests
+   more for an access port, however many VLANs the switch has; the time was not measured.
+   Python does not check.
 
 ## Command-line backend and gngsw (December 2026)
 
@@ -941,12 +943,11 @@ Python main (`8128311`) does not have this.
    - Not refused: a port without tagged VLANs, which is an access port or a trunk that
      carries only its native VLAN, though it can leave its VLAN for VLAN 1 as well;
      and members of a LAG, which are not recognised.
-   - The other backends are not guarded. A membership write over SNMP on the M4300s
-     changes the mode too, but keeps the port's other tagged VLANs and checks every
-     VLAN. A PVID write over SNMP sends no mode and reads back only the PVID; what an
-     M4300 does with it on a trunk is unknown. SNMP on the S3300 and the web pages
-     write one VLAN's members and send no mode. NSDP models have no such modes, and
-     the GSM7252PS has none either.
+   - Membership writes over the other backends are not guarded. Over SNMP on the M4300s
+     such a write changes the mode too, but keeps the port's other tagged VLANs and checks
+     every VLAN. SNMP on the S3300 and the web pages write one VLAN's members and send no
+     mode. NSDP models have no such modes, and the GSM7252PS has none either. For PVID
+     writes see point 3.
    - `gngsw` warns of general mode on stderr before such a write, also with `--yes` and in
      a dry run. So it does before turning on a GS110EMX port over the web, which can set
      its speed to auto. Python's CLI has neither warning.
@@ -955,6 +956,20 @@ Python main (`8128311`) does not have this.
    fake M4300s Go sees no trunk and does not refuse the write. Go's `show vlan`
    starts with the captured "Maximum VLAN Entries" and "VLAN Entries Currently in
    Use" lines on those models; Python's has only the table.
+3. **Over SNMP and NSDP, and on the GSM7252PS's web page, a PVID write needs force on a port
+   that is tagged in any VLAN,** unless it has that PVID already. Python writes it. No mode
+   changes there, but the untagged traffic of an uplink goes to another VLAN.
+   - Every such port is refused, also one in general mode, which the command line of the M4300s
+     lets pass. In the captures that is 40 of the 52 ports of the GSM7252PS, 4 of 52 on the
+     S3300, 3 of 28 on the M4300-24X and 8 of 16 on the M4300-16X, and in the seed of the
+     GS728TPP 26 of 28.
+   - The VLAN tables are read for this write anyway, so it takes no further request over SNMP
+     and NSDP. If one of them has no row for a VLAN, so that the port could be tagged there, the
+     write is refused too, with `ErrSNMP`. Every capture has all rows. VLANs that only the
+     current table has, such as VLAN 1 of the GS728TPP, count.
+   - What an M4300 does with a PVID over SNMP on a trunk, with force, is not known.
+   - Not guarded: the GSM7252PS over SSH and telnet, and the web UIs of the GS728TPP, GS110EMX,
+     GS305EP and GS105PE.
 
 ## Saving the configuration (December 2026)
 

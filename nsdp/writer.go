@@ -41,6 +41,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/mithro/go-netgear-switch-library/internal/trunk"
 	"github.com/mithro/go-netgear-switch-library/model"
 )
 
@@ -191,6 +192,9 @@ func pvidLookup(m map[int]int, port int) any {
 // If the VLAN does not exist it returns an error wrapping [model.ErrNSDP] and
 // writes nothing.
 //
+// A port that is tagged in some VLAN may be a trunk, such as an uplink, and needs force too,
+// unless it has the PVID already. The VLANs are read anyway.
+//
 // The Python project confirmed this write on a GS110EMX (firmware 1.0.2.8),
 // which refuses a VLAN that the port is not a member of.
 func (w *Writer) SetPVID(ctx context.Context, port, vlan int, force bool) error {
@@ -203,11 +207,11 @@ func (w *Writer) SetPVID(ctx context.Context, port, vlan int, force bool) error 
 	if err := w.guard(port, force); err != nil {
 		return err
 	}
-	targetVlan, err := w.vlan(ctx, vlan)
+	vlans, err := w.reader.GetVLANs(ctx)
 	if err != nil {
 		return err
 	}
-	if targetVlan == nil {
+	if !slices.ContainsFunc(vlans, func(v model.VLANInfo) bool { return v.VlanID == vlan }) {
 		return errNSDP("VLAN %d does not exist", vlan)
 	}
 	beforePairs, err := w.reader.GetPVIDs(ctx)
@@ -215,6 +219,17 @@ func (w *Writer) SetPVID(ctx context.Context, port, vlan int, force bool) error 
 		return err
 	}
 	before := pvidMap(beforePairs)
+	if !force && !slices.Contains(beforePairs, model.Pvid{Port: port, Vlan: vlan}) {
+		var tagged []int
+		for _, v := range vlans {
+			if slices.Contains(v.TaggedPorts, port) {
+				tagged = append(tagged, v.VlanID)
+			}
+		}
+		if len(tagged) > 0 {
+			return trunk.Refusal(port, tagged, false)
+		}
+	}
 
 	tlv, err := PvidTLV(port, vlan)
 	if err != nil {

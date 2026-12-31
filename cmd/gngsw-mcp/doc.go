@@ -89,7 +89,8 @@
 // force argument overrides them. set_pvid and set_vlan_membership also need it for
 // a trunk port over ssh and telnet on the M4300s and S3300, since they can take the
 // port out of its other VLANs there; their descriptions say which trunks are
-// recognised. The server does not ask for confirmation. That
+// recognised. Over SNMP and NSDP, and over HTTP on the GSM7252PS, set_pvid needs it for a
+// port that is tagged in any VLAN. The server does not ask for confirmation. That
 // is up to the client.
 //
 // An SSH host key or HTTPS certificate that the inventory pins is checked before the

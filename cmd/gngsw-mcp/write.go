@@ -33,13 +33,6 @@ import (
 // server.py's `sw = resolver(...); chosen = _as_backend(backend); return
 // _write(name, lambda: sw.method(..., backend=chosen))` shape exactly.
 func runWrite(ctx context.Context, env EnvFunc, sel selectorFields, backendName *string, opName string, action func(ctx context.Context, sw *netgearswitch.Switch, backend *model.Backend) error) (*mcp.CallToolResult, any, error) {
-	none := func(*netgearswitch.Switch, *model.Backend, error) []string { return nil }
-	return runWarnedWrite(ctx, env, sel, backendName, opName, none, action)
-}
-
-// runWarnedWrite is runWrite with the warnings of warn in the result, if there are any.
-// warn gets the error of action.
-func runWarnedWrite(ctx context.Context, env EnvFunc, sel selectorFields, backendName *string, opName string, warn func(sw *netgearswitch.Switch, backend *model.Backend, err error) []string, action func(ctx context.Context, sw *netgearswitch.Switch, backend *model.Backend) error) (*mcp.CallToolResult, any, error) {
 	ctx, end, err := beginWrite(ctx, opName)
 	if err != nil {
 		return nil, nil, err
@@ -59,11 +52,7 @@ func runWarnedWrite(ctx context.Context, env EnvFunc, sel selectorFields, backen
 	if opErr != nil && ctx.Err() != nil {
 		opErr = safety.CancelledWrite(opErr)
 	}
-	result := writeResult(opName, opErr)
-	if warnings := warn(sw, backend, opErr); len(warnings) > 0 {
-		result["warnings"] = warnings
-	}
-	return jsonResult(result)
+	return jsonResult(writeResult(opName, opErr))
 }
 
 // runCertificateUpload is runWrite's twin for upload_certificate/
@@ -151,17 +140,12 @@ type setPVIDIn struct {
 func registerSetPVID(s *mcp.Server, env EnvFunc) {
 	addTool(s, &mcp.Tool{
 		Name: "set_pvid",
-		Description: "Set a port's PVID (native VLAN). Disruptive." + trunkDoc + " No other backend checks whether the port is a trunk, and on the gsm7252ps none does. " +
-			"Over http on the gsm7252ps, a member of a LAG is refused, also with force, and the port need not be in the VLAN: untagged traffic then goes to the new VLAN at once. " +
-			"List uplinks in protected_ports, and pass any 'warnings' on to the user.",
+		Description: "Set a port's PVID (native VLAN). Disruptive." + trunkDoc + " Over snmp and nsdp, and over http on the gsm7252ps, a port that is tagged in any VLAN needs force=true too, " +
+			"unless it has this PVID already: it may be an uplink, whose untagged traffic would go to another VLAN. " +
+			"Not checked are the gsm7252ps over ssh and telnet, and http on the gs728tpp, gs110emx, gs305ep and gs105pe: list uplinks in protected_ports. " +
+			"Over http on the gsm7252ps, a member of a LAG is refused, also with force, and the port need not be in the VLAN: untagged traffic then goes to the new VLAN at once.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in setPVIDIn) (*mcp.CallToolResult, any, error) {
-		warn := func(sw *netgearswitch.Switch, backend *model.Backend, err error) []string {
-			if warning := safety.TrunkNotChecked(in.Port, in.Vlan, err); warning != "" && safety.WebPVIDUnchecked(sw, backend) {
-				return []string{warning}
-			}
-			return nil
-		}
-		return runWarnedWrite(ctx, env, in.selectorFields, in.Backend, "set_pvid", warn, func(ctx context.Context, sw *netgearswitch.Switch, backend *model.Backend) error {
+		return runWrite(ctx, env, in.selectorFields, in.Backend, "set_pvid", func(ctx context.Context, sw *netgearswitch.Switch, backend *model.Backend) error {
 			return sw.SetPVID(ctx, in.Port, in.Vlan, netgearswitch.Write{Force: in.Force, Backend: backend})
 		})
 	})

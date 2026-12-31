@@ -9,11 +9,13 @@ package snmp
 import (
 	"context"
 	"fmt"
+	"maps"
 	"slices"
 	"sort"
 	"strconv"
 	"strings"
 
+	"github.com/mithro/go-netgear-switch-library/internal/trunk"
 	"github.com/mithro/go-netgear-switch-library/model"
 )
 
@@ -40,6 +42,70 @@ func (w *Writer) vlan(ctx context.Context, vlanID int) (*model.VLANInfo, error) 
 		}
 	}
 	return nil, nil
+}
+
+// refuseTagged returns an error if port is tagged in a VLAN, or if tables, which are those
+// of [Reader.vlansAndTables], leave that open. [ParseVlans] takes a missing row for no
+// ports, which could hide a trunk here.
+func refuseTagged(port int, tables [][]Row) error {
+	names, err := IndexStrColumn(tables[0], Dot1qVlanStaticName)
+	if err != nil {
+		return err
+	}
+	egress, err := vlanBitmapMap(tables[1], Dot1qVlanStaticEgress)
+	if err != nil {
+		return err
+	}
+	untagged, err := vlanBitmapMap(tables[2], Dot1qVlanStaticUntagged)
+	if err != nil {
+		return err
+	}
+	currentEgress, err := currentVlanBitmapMap(tables[4], Dot1qVlanCurrentEgress)
+	if err != nil {
+		return err
+	}
+	currentUntagged, err := currentVlanBitmapMap(tables[5], Dot1qVlanCurrentUntagged)
+	if err != nil {
+		return err
+	}
+	var tagged []int
+	look := func(vlan int, ports, untagged map[int][]byte) error {
+		members, ok := ports[vlan]
+		if !ok {
+			return trunk.Unknown(port, errSNMP("the switch lists no ports of VLAN %d", vlan))
+		}
+		if !slices.Contains(DecodePortBitmap(members), port) {
+			return nil
+		}
+		without, ok := untagged[vlan]
+		if !ok {
+			return trunk.Unknown(port, errSNMP("the switch lists no untagged ports of VLAN %d", vlan))
+		}
+		if !slices.Contains(DecodePortBitmap(without), port) {
+			tagged = append(tagged, vlan)
+		}
+		return nil
+	}
+	static := maps.Clone(names)
+	for vlan := range egress {
+		static[vlan] = ""
+	}
+	for vlan := range static {
+		if err := look(vlan, egress, untagged); err != nil {
+			return err
+		}
+	}
+	for vlan := range currentEgress {
+		if _, ok := static[vlan]; !ok { // as VLAN 1 of the GS728TPP
+			if err := look(vlan, currentEgress, currentUntagged); err != nil {
+				return err
+			}
+		}
+	}
+	if len(tagged) > 0 {
+		return trunk.Refusal(port, tagged, false)
+	}
+	return nil
 }
 
 // rawBitmap returns vlanID's RAW device octets for the baseOID column

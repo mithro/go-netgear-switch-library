@@ -495,6 +495,10 @@ func (w *Writer) DeleteSSHHostKey(_ context.Context, _ model.SSHKeyType, _ bool)
 // writes nothing. The switch does not check this itself: a GS728TPP (10.2.5.10,
 // firmware 6.0.1.30, 2026-08-03) accepted a PVID with no VLAN behind it.
 //
+// A port that is tagged in some VLAN may be a trunk, such as an uplink, and needs force too,
+// unless it has the PVID already. So does a port if the VLAN tables leave that open. This
+// takes no further request, since the VLANs are read anyway.
+//
 // Only the PVID is read back. What an M4300 does with it on an access or trunk
 // port, where the mode decides the PVID, is not known.
 func (w *Writer) SetPVID(ctx context.Context, port, vlan int, force bool) error {
@@ -507,16 +511,21 @@ func (w *Writer) SetPVID(ctx context.Context, port, vlan int, force bool) error 
 	if err := w.guard(port, force); err != nil {
 		return err
 	}
-	targetVlan, err := w.vlan(ctx, vlan)
+	vlans, tables, err := w.reader.vlansAndTables(ctx)
 	if err != nil {
 		return err
 	}
-	if targetVlan == nil {
+	if !slices.ContainsFunc(vlans, func(v model.VLANInfo) bool { return v.VlanID == vlan }) {
 		return errSNMP("VLAN %d does not exist", vlan)
 	}
 	before, err := w.reader.GetPVIDs(ctx)
 	if err != nil {
 		return err
+	}
+	if !force && !slices.Contains(before, model.Pvid{Port: port, Vlan: vlan}) {
+		if err := refuseTagged(port, tables); err != nil {
+			return err
+		}
 	}
 	vb, err := NewSetVarbind(fmt.Sprintf("%s.%d", Dot1qPvid, port), vlan, "u")
 	if err != nil {

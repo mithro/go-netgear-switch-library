@@ -329,17 +329,14 @@ func TestCLI(t *testing.T) {
 
 // goWarning is the line that gngsw prints above a write, with --yes too, if this
 // switch and backend make the write do more than its name says. Python's CLI has none.
-var goWarning = regexp.MustCompile(`\AWARNING: (over (ssh|telnet) this puts the port in switchport mode general, [^\n]*|unless the port is on already, this also sets its speed to auto\.|the link of port \d+ (drops,|may drop) [^\n]*|over http on the GSM7252PS it is not checked whether the port is a trunk, [^\n]*)\n`)
-
-// trunkNote is what gngsw says after a change of a PVID over http on the GSM7252PS.
-var trunkNote = regexp.MustCompile(`(?m)^NOTE: whether port \d+ is a trunk was not checked\. [^\n]*\n`)
+var goWarning = regexp.MustCompile(`\AWARNING: (over (ssh|telnet) this puts the port in switchport mode general, [^\n]*|unless the port is on already, this also sets its speed to auto\.|the link of port \d+ (drops,|may drop) [^\n]*)\n`)
 
 // loginWarning is what gngsw prints before it logs in to a web UI where that saves the
 // configuration. Python says it only in its documentation.
 var loginWarning = regexp.MustCompile(`\Awarning: every login to this switch's web UI, [^\n]*\n`)
 
 func withoutGoWarning(stderr string) string {
-	return trunkNote.ReplaceAllString(goWarning.ReplaceAllString(loginWarning.ReplaceAllString(stderr, ""), ""), "")
+	return goWarning.ReplaceAllString(loginWarning.ReplaceAllString(stderr, ""), "")
 }
 
 func TestWithoutGoWarning(t *testing.T) {
@@ -355,9 +352,8 @@ func TestWithoutGoWarning(t *testing.T) {
 		general + general:          general,
 		"error: no\n" + general:    "error: no\n" + general,
 		"WARNING: something new\n": "WARNING: something new\n",
-		"WARNING: over http on the GSM7252PS it is not checked whether the port is a trunk, so.\nNOTE: whether port 2 is a trunk was not checked. So.\nerror: no\n": "error: no\n",
-		"WARNING: the link of port 2 may drop for a moment.\nerror: no\n":                                                                                           "error: no\n",
-		"WARNING: the link of port 2 may drop for a moment. The request also sends the priority 0.\nerror: no\n":                                                    "error: no\n",
+		"WARNING: the link of port 2 may drop for a moment.\nerror: no\n":                                        "error: no\n",
+		"WARNING: the link of port 2 may drop for a moment. The request also sends the priority 0.\nerror: no\n": "error: no\n",
 	} {
 		if got := withoutGoWarning(in); got != want {
 			t.Errorf("%q becomes %q, want %q", in, got, want)

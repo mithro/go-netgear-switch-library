@@ -195,10 +195,17 @@ func (s *Switch) SetFlowControl(ctx context.Context, port int, enabled bool, o W
 // port need not be in the VLAN there: untagged traffic then goes to the new VLAN at once.
 //
 // Over SSH and telnet on the M4300s and S3300 it also changes the port's switchport
-// mode, and a trunk port needs Force; see [Switch.SetVlanMembership]. Otherwise nothing
-// checks whether the port is a trunk, so list uplinks with [WithProtectedPorts]. What a PVID
+// mode, and a trunk port needs Force; see [Switch.SetVlanMembership]. What a PVID
 // set over SNMP does to a trunk port of an M4300 is not known. On the web UI of the
 // GS305EP the port must be in the VLAN already.
+//
+// Over SNMP and NSDP, and on the web UI of the GSM7252PS, a port that is tagged in any VLAN
+// is refused with [ErrProtectedPort] unless Force is set or it has this PVID already: it may
+// be an uplink, whose untagged traffic would go to another VLAN. That refuses other ports
+// too, such as one with a computer and a tagged VLAN for a telephone. If the switch does not
+// say whether the port is tagged somewhere, it is refused as well, with another error.
+// Nothing checks this on the GSM7252PS over SSH and telnet and on the web UIs of the
+// GS728TPP, GS110EMX, GS305EP and GS105PE, so list uplinks with [WithProtectedPorts].
 func (s *Switch) SetPVID(ctx context.Context, port, vlan int, o Write) error {
 	if err := s.refuseUnverifiedWrite(o.Backend, webui.PVIDWriteUnverified); err != nil {
 		return err
@@ -224,7 +231,8 @@ func (s *Switch) SetPVID(ctx context.Context, port, vlan int, o Write) error {
 // told apart, so is every port that is tagged in a VLAN. A trunk that carries only
 // its native VLAN, and a member of a link aggregation group, are not recognised and
 // not refused. [fastpath.Writer.SetVLANMembership] has the details. SNMP, the
-// default, does not have this effect and does not refuse a trunk.
+// default, does not have this effect and does not refuse a trunk here, only in
+// [Switch.SetPVID].
 //
 // Over NSDP, a VLAN that does not exist is created. The web UI of the GS305EP does
 // not remove a port from the VLAN that is its PVID.

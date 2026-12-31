@@ -351,7 +351,8 @@ func ExampleWithSSHHostKey() {
 }
 
 // Moving a port to a new VLAN: create the VLAN, make the port an untagged member,
-// set the port's default VLAN, and take the port out of its other VLANs.
+// set the port's default VLAN, and take the port out of its other VLANs. This port is
+// tagged in some of those, so it could be an uplink, and its default VLAN needs Force.
 func ExampleSwitch_SetVlanMembership() {
 	vsw, m := startVirtual("gsm7252ps")
 	defer vsw.Stop() //nolint:errcheck // nothing to do about it
@@ -367,7 +368,7 @@ func ExampleSwitch_SetVlanMembership() {
 	if err := sw.SetVlanMembership(ctx, vlan, port, netgearswitch.VlanUntagged, netgearswitch.Write{}); err != nil {
 		log.Fatal(err)
 	}
-	if err := sw.SetPVID(ctx, port, vlan, netgearswitch.Write{}); err != nil {
+	if err := sw.SetPVID(ctx, port, vlan, netgearswitch.Write{Force: true}); err != nil {
 		log.Fatal(err)
 	}
 	vlans, err := sw.GetVLANs(ctx)

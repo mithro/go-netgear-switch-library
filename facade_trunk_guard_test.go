@@ -154,3 +154,63 @@ func TestTrunkPortNeedsNoForceOverSNMP(t *testing.T) {
 		t.Errorf("port 1 is %+v, want %+v", after, before)
 	}
 }
+
+// Over SNMP, NSDP and the web page of the GSM7252PS, exactly the ports that are tagged in a
+// VLAN need Force for another PVID, on every port of every fake that has VLANs.
+func TestPVIDOfATaggedPortNeedsForce(t *testing.T) {
+	refused := map[string]int{}
+	for _, m := range model.Models() {
+		for _, b := range m.Backends {
+			if b != model.BackendSNMP && b != model.BackendNSDP && (b != model.BackendHTTP || m.Key != "gsm7252ps") {
+				continue
+			}
+			name := m.Key + "/" + string(b)
+			t.Run(name, func(t *testing.T) {
+				ctx := context.Background()
+				vsw := startVirtualSwitch(t, m.Key)
+				sw := newOSClients(t, vsw, m)[b]
+				for port := 1; port <= m.PortCount; port++ {
+					before := portVlansOf(vsw, port)
+					tagged, vlan := len(before.tagged) > 0, 0
+					vsw.State.LockState()
+					for vid, sim := range vsw.State.Vlans {
+						if vid != before.pvid {
+							vlan = max(vlan, vid)
+						}
+						tagged = tagged || sim.ConfiguredOnly[port] && !sim.Untagged[port] // in a LAG
+					}
+					vsw.State.UnlockState()
+					if before.pvid == 0 || vlan == 0 || b == model.BackendHTTP && (port == 50 || port == 51) {
+						continue // no PVID, no other VLAN, or in a LAG, which is always refused there
+					}
+					err := sw.SetPVID(ctx, port, vlan, netgearswitch.Write{})
+					after := portVlansOf(vsw, port)
+					if !tagged {
+						if err != nil || after.pvid != vlan {
+							t.Errorf("port %d, %+v: %v, PVID %d", port, before, err, after.pvid)
+						}
+						continue
+					}
+					refused[name]++
+					if !errors.Is(err, netgearswitch.ErrProtectedPort) || !strings.Contains(err.Error(), "may be a trunk") || !reflect.DeepEqual(after, before) {
+						t.Errorf("port %d, %+v: %v, now %+v", port, before, err, after)
+					}
+					if refused[name] > 1 {
+						continue
+					}
+					if err := sw.SetPVID(ctx, port, before.pvid, netgearswitch.Write{}); err != nil {
+						t.Errorf("port %d, with the PVID it has: %v", port, err)
+					}
+					if err := sw.SetPVID(ctx, port, vlan, netgearswitch.Write{Force: true}); err != nil || portVlansOf(vsw, port).pvid != vlan {
+						t.Errorf("port %d with Force: %v", port, err)
+					}
+				}
+			})
+		}
+	}
+	// The numbers in docs/cross-language-divergences.md, less two ports in a LAG over http.
+	want := map[string]int{"gsm7252ps/snmp": 40, "gsm7252ps/http": 38, "gsm7228ps/snmp": 4, "m4300-24x/snmp": 3, "m4300-16x/snmp": 8, "gs728tpp/snmp": 26, "gs110emx/nsdp": 2, "gs305ep/nsdp": 2, "gs105pe/nsdp": 1}
+	if !reflect.DeepEqual(refused, want) {
+		t.Errorf("refused %v, want %v", refused, want)
+	}
+}

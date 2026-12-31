@@ -346,6 +346,57 @@ func TestSetPVIDSetsGauge32AndVerifies(t *testing.T) {
 	}
 }
 
+// Without force, only a port that is surely tagged nowhere gets another PVID.
+func TestSetPVIDOfWhatMayBeATrunk(t *testing.T) {
+	static := func(vid int, member, untagged []int) map[string][]Row { return vlanTables(vid, member, untagged) }
+	current := func(vid int, member, untagged []int) map[string][]Row {
+		return map[string][]Row{
+			Dot1qVlanCurrentEgress:   {NewBytesRow(fmt.Sprintf("%s.0.%d", Dot1qVlanCurrentEgress, vid), EncodePortBitmap(member, 8))},
+			Dot1qVlanCurrentUntagged: {NewBytesRow(fmt.Sprintf("%s.0.%d", Dot1qVlanCurrentUntagged, vid), EncodePortBitmap(untagged, 8))},
+		}
+	}
+	without := func(tables map[string][]Row, column string) map[string][]Row {
+		tables = mergeTables(tables)
+		delete(tables, column)
+		return tables
+	}
+	for name, tc := range map[string]struct {
+		tables map[string][]Row
+		vlan   int
+		want   error
+		text   string
+	}{
+		"untagged":             {static(90, []int{10}, []int{10}), 90, nil, ""},
+		"other port tagged":    {static(90, []int{9, 10, 11}, []int{10}), 90, nil, ""},
+		"not a member":         {static(90, []int{9, 11}, nil), 90, nil, ""},
+		"tagged":               {static(90, []int{10}, nil), 90, model.ErrProtectedPort, "(tagged in VLAN 90)"},
+		"tagged, the PVID":     {mergeTables(static(1, []int{10}, nil), nil), 1, nil, ""},
+		"only current, tagged": {mergeTables(static(90, nil, nil), current(1, []int{10}, nil)), 90, model.ErrProtectedPort, "(tagged in VLAN 1)"},
+		"only current":         {mergeTables(static(90, nil, nil), current(1, []int{10}, []int{10})), 90, nil, ""},
+		"static wins":          {mergeTables(static(90, []int{10}, []int{10}), current(90, []int{10}, nil)), 90, nil, ""},
+		"no egress row":        {without(static(90, []int{10}, nil), Dot1qVlanStaticEgress), 90, model.ErrSNMP, "cannot tell whether port 10 is a trunk"},
+		"no untagged row":      {without(static(90, []int{10}, nil), Dot1qVlanStaticUntagged), 90, model.ErrSNMP, "lists no untagged ports of VLAN 90"},
+		"nor for this port":    {without(static(90, []int{9}, nil), Dot1qVlanStaticUntagged), 90, nil, ""},
+		"no current untagged":  {without(mergeTables(static(90, nil, nil), current(1, []int{10}, nil)), Dot1qVlanCurrentUntagged), 90, model.ErrSNMP, "lists no untagged ports of VLAN 1"},
+	} {
+		for _, force := range []bool{false, true} {
+			client := newFakeWriteClient(mergeTables(pvidTables(10, 1), tc.tables), true)
+			w, err := NewWriter(client, mustModel(t, "gsm7252ps"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := tc.want
+			if force {
+				want = nil
+			}
+			err = w.SetPVID(context.Background(), 10, tc.vlan, force)
+			if !errors.Is(err, want) || want != nil && !strings.Contains(err.Error(), tc.text) || (len(client.sets) == 0) != (want != nil) {
+				t.Errorf("%s, force %t: %v, %d writes; want %v with %q", name, force, err, len(client.sets), want, tc.text)
+			}
+		}
+	}
+}
+
 func TestSetPVIDVerificationFailureRaises(t *testing.T) {
 	client := newFakeWriteClient(mergeTables(pvidTables(10, 1), vlanTables(90, nil, nil)), false) // device ignores the write
 	w, err := NewWriter(client, mustModel(t, "gsm7252ps"))

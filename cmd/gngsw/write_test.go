@@ -278,11 +278,11 @@ func TestWrite_PVID(t *testing.T) {
 	vsw := startVirtualSwitch(t, "gsm7252ps")
 	sw := snmpSwitch(t, vsw, "gsm7252ps")
 
-	code, out, errOut := runCLI([]string{"pvid", "3", "20", "-y"}, "", snmpSwitchFactory(sw))
+	code, out, errOut := runCLI([]string{"pvid", "2", "20", "-y"}, "", snmpSwitchFactory(sw))
 	if code != safety.ExitOK {
 		t.Fatalf("exit code = %d, want 0 (stderr=%q)", code, errOut)
 	}
-	if !strings.Contains(out, "ok: set PVID port 3 -> VLAN 20") {
+	if !strings.Contains(out, "ok: set PVID port 2 -> VLAN 20") {
 		t.Errorf("stdout = %q", out)
 	}
 }

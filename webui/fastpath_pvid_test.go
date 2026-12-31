@@ -162,6 +162,8 @@ func TestSetPVIDRefusals(t *testing.T) {
 		"only one tagged list":    {key: "m4300-24x", change: edits(`v_1_2_42 VALUE="None"`, `v_1_2_42 VALUE="99"`), want: model.ErrProtectedPort, text: "(99)"},
 		"M4300 allows more VLANs": {key: "m4300-24x", change: edits(`v_1_2_12 VALUE="None"`, `v_1_2_12 VALUE="2-4093"`), want: model.ErrProtectedPort, text: "2-4093"},
 		"a list that is too long": {key: "gsm7228ps", force: true, change: edits(`v_1_2_41 VALUE="1,5,21"`, `v_1_2_41 VALUE="Exceeded data limit to display"`), want: model.ErrHTTPUnexpectedPage, text: "Exceeded"},
+		"tagged, no force":        {key: "gsm7252ps", change: tagPort(45), want: model.ErrProtectedPort, text: "(tagged in VLAN 99)"},
+		"a page without the port": {key: "gsm7252ps", change: membershipPage(`1/0/45`, `1/0/44`), want: model.ErrHTTPUnexpectedPage, text: "cannot tell whether port 45 is a trunk"},
 		"no port type":            {key: "gsm7252ps", change: portsPage(`v_1_2_4 `, `v_1_2_44 `), want: model.ErrHTTPUnexpectedPage, text: "no Port Type"},
 		"page for another":        {key: "gsm7252ps", change: edits(`VALUE="portPvidConfiguration.html"`, `VALUE="vlanConfiguration.html"`), want: model.ErrHTTPUnexpectedPage, text: "not for itself"},
 		"form for another page":   {key: "gsm7252ps", change: edits(`/portPvidConfiguration.html/a1`, `/vlanConfiguration.html/a1`), want: model.ErrHTTPUnexpectedPage, text: "not for itself"},
@@ -193,7 +195,8 @@ func TestSetPVIDRefusals(t *testing.T) {
 			if !errors.Is(err, tt.want) || !strings.Contains(err.Error(), tt.text) {
 				t.Errorf("err = %v, want %v with %q", err, tt.want, tt.text)
 			}
-			if slices.Contains(wire.log, "POST") || !maps.Equal(st.Pvids, want) {
+			asks := wire.path == webui.HTTPSpecs["gsm7252ps"].VlanMembershipPostPath // which only selects a VLAN
+			if !asks && slices.Contains(wire.log, "POST") || !maps.Equal(st.Pvids, want) {
 				t.Errorf("something was sent: %v", wire.log)
 			}
 		})
@@ -228,14 +231,75 @@ func portsPage(old, replacement string) func(*virtual.State, *xeVlanWire) {
 	}
 }
 
+// membershipPage is edits for the page of a VLAN's ports.
+func membershipPage(old, replacement string) func(*virtual.State, *xeVlanWire) {
+	return func(st *virtual.State, wire *xeVlanWire) {
+		wire.path = webui.HTTPSpecs["gsm7252ps"].VlanMembershipPostPath
+		edits(old, replacement)(st, wire)
+	}
+}
+
 // With force, a port with tagged VLANs is written.
 func TestSetPVIDOfATaggedPortWithForce(t *testing.T) {
-	for _, key := range []string{"gsm7228ps", "m4300-24x"} {
+	for _, key := range []string{"gsm7252ps", "gsm7228ps", "m4300-24x"} {
 		st, w, _ := pvidWriter(t, key)
 		at := pvidPorts[key]
 		tagPort(at.port)(st, nil)
 		if err := w.SetPVID(context.Background(), at.port, at.vlan, true); err != nil || st.Pvids[at.port] != at.vlan {
 			t.Errorf("%s: PVID %d, %v", key, st.Pvids[at.port], err)
+		}
+	}
+}
+
+// With 102 VLANs, as on the switch of the live run, only the port's own are asked for: the
+// list, the page as it opens, which shows VLAN 1, and one request for each other VLAN up to
+// the first in which the port is tagged.
+func TestSetPVIDAsksOnlyForTheVLANsOfThePort(t *testing.T) {
+	const port = 45
+	for name, tc := range map[string]struct {
+		untagged, tagged []int
+		pvid, more       int
+		want             error
+	}{
+		"in no VLAN":              {nil, nil, 1, 1, nil},
+		"access port in VLAN 1":   {[]int{1}, nil, 1, 2, nil},
+		"access port in VLAN 5":   {[]int{5}, nil, 5, 3, nil},
+		"untagged in three":       {[]int{1, 5, 20}, nil, 5, 4, nil},
+		"trunk with many VLANs":   {[]int{1}, []int{5, 20, 90, 99, 3001, 3002, 3003, 3050}, 1, 3, model.ErrProtectedPort},
+		"trunk, PVID not VLAN 1":  {[]int{1}, []int{90, 99}, 5, 3, model.ErrProtectedPort},
+		"tagged after untagged":   {[]int{1, 5, 20}, []int{90}, 1, 5, model.ErrProtectedPort},
+		"tagged in the PVID only": {[]int{1, 5}, []int{20}, 20, 4, model.ErrProtectedPort},
+	} {
+		requests := map[bool][]string{}
+		for _, force := range []bool{false, true} {
+			st, w, wire := pvidWriter(t, "gsm7252ps")
+			for vid := 3001; len(st.Vlans) < 102; vid++ {
+				st.Vlans[vid] = &virtual.VlanSim{Member: map[int]bool{}, Untagged: map[int]bool{}}
+			}
+			for _, vlan := range st.Vlans {
+				delete(vlan.Member, port)
+			}
+			for _, vid := range tc.untagged {
+				st.Vlans[vid].Member[port], st.Vlans[vid].Untagged[port] = true, true
+			}
+			for _, vid := range tc.tagged {
+				st.Vlans[vid].Member[port] = true
+				delete(st.Vlans[vid].Untagged, port)
+			}
+			st.Pvids[port] = tc.pvid
+			wire.path = "" // every request
+			err := w.SetPVID(context.Background(), port, 141, force)
+			if force && err != nil || !force && !errors.Is(err, tc.want) {
+				t.Errorf("%s, force %t: %v, want %v", name, force, err, tc.want)
+			}
+			requests[force] = wire.log
+		}
+		more := len(requests[false]) - len(requests[true])
+		if tc.want != nil {
+			more += 2 // the write and the reading back, which a refusal leaves out
+		}
+		if more != tc.more {
+			t.Errorf("%s: the check took %d requests, want %d: %v, with force %v", name, more, tc.more, requests[false], requests[true])
 		}
 	}
 }

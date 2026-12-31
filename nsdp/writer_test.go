@@ -240,6 +240,25 @@ func TestWriter_SetPVIDWritesAndVerifies(t *testing.T) {
 	}
 }
 
+// A port that is tagged in a VLAN needs force, unless it has the PVID already.
+func TestWriter_SetPVIDOfWhatMayBeATrunk(t *testing.T) {
+	for _, tc := range []struct {
+		port, vlan int
+		force      bool
+		want       error
+	}{
+		{1, 90, false, model.ErrProtectedPort}, {1, 90, true, nil}, {1, 5, false, nil}, {2, 90, false, nil},
+	} {
+		client := newFakeNsdpWriteClient(true)
+		client.vlans[5] = &vlanSets{members: map[int]bool{1: true}, tagged: map[int]bool{1: true}}
+		client.pvids[1] = 5
+		err := newTestWriter(t, client).SetPVID(context.Background(), tc.port, tc.vlan, tc.force)
+		if !errors.Is(err, tc.want) || (len(client.writes) == 0) != (tc.want != nil) {
+			t.Errorf("%+v: %v, writes %v", tc, err, client.writes)
+		}
+	}
+}
+
 // --- test_set_pvid_verification_failure_raises ---
 
 func TestWriter_SetPVIDVerificationFailureRaises(t *testing.T) {

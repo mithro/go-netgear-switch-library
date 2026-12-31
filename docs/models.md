@@ -27,7 +27,10 @@ as part of its work.
   uplink: `WithProtectedPorts`, or `protected_ports` in the inventory.
 - Over SSH and telnet on the M4300s and S3300, the PVID or VLAN membership of a trunk, because
   it can take the port out of its other VLANs. Not every trunk is recognised. SNMP, the default,
-  leaves the port's other tagged VLANs alone, so a trunk needs no `Force` there.
+  leaves the port's other tagged VLANs alone, so changing the VLAN membership of a trunk needs no
+  `Force` there.
+- Over SNMP and NSDP, and on the web UI of the GSM7252PS, the PVID of a port that is tagged in any
+  VLAN: it may be an uplink. On the GSM7252PS and GS728TPP that can be most of the ports.
 - Always: the management address, uploading a certificate, deleting an SSH host key, and
   deleting a VLAN over NSDP. Each can cut you off, or cannot be undone.
 - Turning off the service that the call itself uses, or the last one that lets anybody in, and
@@ -249,8 +252,8 @@ the MCP tools.
   12 s. A port in a LAG is refused there, see
   [PVID-1](hardware-findings.md#pvid-1-2026-12-30-setting-a-pvid-on-the-web-page-of-the-managed-models).
   The port need not be in the VLAN: untagged traffic then goes to the new VLAN at once.
-- **No backend checks whether a port is a trunk** before it sets a PVID on this model, neither
-  SNMP nor the command line nor the web UI. List uplinks in `protected_ports`.
+- **SSH and telnet do not check whether a port is a trunk** before they set a PVID on this
+  model. List uplinks in `protected_ports`.
 - **VLANs over the web UI** were created and deleted on a real switch. One change took 8 to
   18 s with 102 VLANs, see
   [VLAN-1](hardware-findings.md#vlan-1-2026-12-30-creating-and-deleting-vlans-on-the-gsm7252pss-web-page).

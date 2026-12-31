@@ -158,7 +158,7 @@
 //	--dry-run   print what would be done and send nothing; if the backend
 //	            refuses the command on this model, say why and exit with 1
 //	--force     allow a write that disturbs a protected port, "pvid" and
-//	            "vlan set" on a trunk port, "set-service" and
+//	            "vlan set" on what may be a trunk port, "set-service" and
 //	            "snmp-community" where they could lock you out (see
 //	            below), "generate-ssh-host-key" on a stack, and the few
 //	            that always need it, such as "ip set"
@@ -185,6 +185,9 @@
 // On the S3300 that is every port that is tagged in a VLAN. A trunk that carries only
 // its native VLAN, and a member of a LAG, are not recognised and not refused.
 // A dry run contacts no switch, so it only prints a warning about this.
+//
+// Over SNMP and NSDP, and over http on the GSM7252PS, "pvid" is refused without --force
+// for a port that is tagged in any VLAN, unless it has that PVID already.
 //
 // set-service refuses without --force to turn off the service it goes over itself,
 // and the last one that lets anybody in, as far as the switch says. The check and the
