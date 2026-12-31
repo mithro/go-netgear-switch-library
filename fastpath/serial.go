@@ -284,6 +284,10 @@ func (t *serialTransport) Close() error {
 // answer that is still on its way reaches whoever opens the line next. No switch's
 // console was captured. That it asks for the login as telnet does is assumed, and
 // the tests use a simulated switch on a pseudo-terminal.
+//
+// A read waits in a system call. A program built with Go 1.26 or 1.27 can then, seldom,
+// stand still for a minute or two (https://go.dev/issue/81759, which also has a way
+// around it). This package does nothing against that.
 func NewSerialTransport(cfg SerialConfig) (Transport, error) {
 	if err := errors.Join(checkLogin("user name", cfg.Username), checkLogin("password", cfg.Password)); err != nil {
 		return nil, err
