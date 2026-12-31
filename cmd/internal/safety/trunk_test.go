@@ -16,6 +16,7 @@ func TestTrunkNotChecked(t *testing.T) {
 	}{
 		{nil, "Its untagged traffic now goes to VLAN 99."},
 		{fmt.Errorf("http: %w", &model.WriteVerificationError{Msg: "no"}), "If the change was made, its untagged traffic"},
+		{model.NotReadBack("PVID", errors.New("no answer")), "If the change was made, its untagged traffic"},
 		{errors.New("PVID: the change was sent, but the reply was not recognised"), "If the change was made, its untagged traffic"},
 		{errors.New("VLAN 99 does not exist"), ""},
 		{model.ErrProtectedPort, ""},

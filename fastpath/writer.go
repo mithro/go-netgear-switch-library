@@ -32,6 +32,7 @@ import (
 	"time"
 
 	"github.com/mithro/go-netgear-switch-library/internal/adminmode"
+	"github.com/mithro/go-netgear-switch-library/internal/cli"
 	"github.com/mithro/go-netgear-switch-library/internal/mgmtip"
 	"github.com/mithro/go-netgear-switch-library/model"
 	"github.com/mithro/go-netgear-switch-library/snmp"
@@ -212,9 +213,9 @@ func errAnswer(text, format string, a ...any) error {
 
 // errNotReadBack is the error of a write that was sent, when reading the setting
 // back failed with err. Without it an [ErrCliCommandRejected] from that read would
-// look like a write that was refused.
+// look like a write that was refused, and an [ErrNotSent] like one that was not made.
 func errNotReadBack(what string, err error) error {
-	return fmt.Errorf("the change to %s was sent, but could not be read back: %w", what, err)
+	return cli.Without(model.NotReadBack(what, err), ErrNotSent)
 }
 
 // guard is the single protected-port gate several write ops call: it

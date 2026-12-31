@@ -355,7 +355,7 @@ func TestGS110EMXAppliedButUnverified(t *testing.T) {
 					return resp, err
 				}))))
 				err := tt.set(w)
-				if !errors.Is(err, model.ErrHTTPAuth) || !strings.Contains(err.Error(), "accepted the change, but it could not be verified") || strings.Contains(err.Error(), "NOT applied") {
+				if !errors.Is(err, model.ErrHTTPAuth) || !strings.Contains(err.Error(), "accepted the change, but it could not be read back") || strings.Contains(err.Error(), "NOT applied") {
 					t.Errorf("error = %v", err)
 				}
 				if !tt.got(st) {

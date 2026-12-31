@@ -71,7 +71,11 @@ type flMode struct {
 	forGood bool
 }
 
-var flModes = []flMode{{"dropped", virtual.DropAfter, false}, {"lost", virtual.LoseAnswer, false}, {"dead", virtual.LoseAnswer, true}}
+// unread is the mode in which the change is answered as always, and no later request that
+// only reads is.
+const unread = "unread"
+
+var flModes = []flMode{{"dropped", virtual.DropAfter, false}, {"lost", virtual.LoseAnswer, false}, {"dead", virtual.LoseAnswer, true}, {unread, virtual.NoFault, true}}
 
 // flResult is what came of one write with one fault.
 type flResult struct {
@@ -103,7 +107,7 @@ func flRun(t *testing.T, m *model.SwitchModel, b model.Backend, change osChange,
 		}
 		switch {
 		case out.fault != "":
-			if mode.forGood {
+			if mode.forGood && (mode.name != unread || !r.Write) {
 				return virtual.Fault{Kind: virtual.DropBefore}
 			}
 		case r.Write && len(out.sent) == nth:
@@ -184,7 +188,7 @@ var flReadForAMinute = []string{"add_snmp_community", "change_snmp_community", "
 
 // flHonest matches what the errors of the library say when a change may have been made, or
 // what it found when it looked.
-var flHonest = regexp.MustCompile(`(?i)not known|unknown|could not be (verified|confirmed|seen to be on again)|cannot be read back|may have (been|done)|part or none of it|` +
+var flHonest = regexp.MustCompile(`(?i)not known|unknown|could not be (verified|confirmed|seen to be on again)|cannot be read back|may have (been|done)|accepted .* made in part|part or none of it|` +
 	`this step is not complete\. The switch now has|(the PoE configuration of port .*|the community at position .*|new certificate, so it) is|is set now|can(not)? be used|not in the list any more|HTTPS was turned on at the second attempt`)
 
 // flFalse matches what may not be said of a request that the switch has carried out.
@@ -213,7 +217,8 @@ func flAgain(b model.Backend, op string, mode flMode) int {
 
 // The switch carries out a request, and its answer is lost: every write over every backend
 // then says that this is not known, or finds by reading what the switch has now. It does
-// not say that nothing was changed, and does not make the change twice.
+// not say that nothing was changed, and does not make the change twice. If the change is
+// answered and only what is read afterwards is lost, it says that the switch accepted it.
 func TestWritesWhoseAnswerIsLost(t *testing.T) {
 	certPEM, keyPEM := newKeyPair(t)
 	tried := func(b model.Backend, key, op string) bool {
@@ -268,12 +273,54 @@ func TestWritesWhoseAnswerIsLost(t *testing.T) {
 							if r.fault == "" { // the machine may be slow
 								r = flRun(t, m, b, change, nth, mode, 5*time.Second)
 							}
+							if mode.name == unread {
+								flCheckUnread(t, b, op.Name, fmt.Sprintf("answered, change %d, %.80q", nth, r.fault), r, good, nth == len(good.sent))
+								continue
+							}
 							flCheck(t, fmt.Sprintf("%s, change %d, %.80q", mode.name, nth, r.fault), r, good, flAgain(b, op.Name, mode))
 						}
 					}
 				})
 			}
 		}
+	}
+}
+
+// flCheckUnread is for a change that was answered, and could not be read back. last is
+// whether it was the last one of the write.
+func flCheckUnread(t *testing.T, b model.Backend, op, what string, r, good flResult, last bool) {
+	t.Helper()
+	complete := maps.Equal(r.after, good.after)
+	switch {
+	case r.fault == "":
+		t.Errorf("%s: this change was not reached: %v", what, r.err)
+		return
+	case r.err == nil: // some are not read back, as their comments say
+		if !complete {
+			t.Errorf("%s: no error, but the change is not complete", what)
+		}
+		return
+	}
+	text := r.err.Error()
+	if said := flFalse.FindString(text); said != "" || errors.Is(r.err, model.ErrNothingChanged) || errors.Is(r.err, fastpath.ErrNotSent) {
+		t.Errorf("%s: the switch did it, but the error says %q: %v", what, said, r.err)
+	}
+	switch {
+	case errors.Is(r.err, model.ErrNotReadBack):
+		if maps.Equal(r.before, r.after) && !maps.Equal(good.before, good.after) {
+			t.Errorf("%s: nothing was changed, but the error says that the switch accepted it: %v", what, r.err)
+		}
+		if !strings.Contains(text, model.ErrNotReadBack.Error()) {
+			t.Errorf("%s: only errors.Is finds that the switch accepted it: %v", what, r.err)
+		}
+	case b == model.BackendHTTP && strings.Contains(text, "the change was sent, but it is not known whether it was applied"):
+		// No answer that says so is known of these pages.
+	case op == "upload_ssh_host_key_scp" || op == "upload_certificate_scp": // they name each step
+		if !flHonest.MatchString(text) {
+			t.Errorf("%s: the error does not say what is not known: %v", what, r.err)
+		}
+	case last || complete:
+		t.Errorf("%s: the error does not say that the switch accepted it: %v", what, r.err)
 	}
 }
 

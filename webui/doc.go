@@ -209,7 +209,8 @@
 // an error wrapping [model.ErrHTTP] with the switch's own message.
 //
 // If a change was sent but cannot be read back, the error says whether the switch
-// accepted it. An accepted change has probably been made. In both cases read the
+// accepted it, and then wraps [model.ErrNotReadBack]. An accepted change has probably been
+// made. In both cases read the
 // setting again before repeating the write.
 //
 // A VLAN ID outside 1 to 4094 gives an error wrapping [model.ErrHTTP], and

@@ -380,7 +380,7 @@ func TestSetPoEConfigReadsBack(t *testing.T) {
 	odd := newPoESwitch()
 	odd.after = func(string) (string, error, bool) { odd.config["priority"] = "Urgent"; return "", nil, true }
 	err = mustNewWriter(t, odd, mustGetModel(t, "gsm7252ps")).SetPoEConfig(context.Background(), 2, poeChange("critical", "", "", 0, ""), false)
-	if !errors.Is(err, ErrCliCommandRejected) || !strings.Contains(err.Error(), "was sent, but could not be read back") || !strings.Contains(err.Error(), `"Urgent"`) {
+	if !errors.Is(err, ErrCliCommandRejected) || !strings.Contains(err.Error(), model.ErrNotReadBack.Error()) || !strings.Contains(err.Error(), `"Urgent"`) {
 		t.Errorf("unknown word: %v", err)
 	}
 }

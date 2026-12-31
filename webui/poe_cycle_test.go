@@ -417,7 +417,7 @@ func TestPoECycleRestoresAPortThatWentOffAgain(t *testing.T) {
 	if !errors.Is(err, errInjected) || !strings.Contains(err.Error(), "is on, as before this call") || !sess.admin || sess.posts != 3 {
 		t.Errorf("err = %v, on=%v after %d writes, want the port on after 3", err, sess.admin, sess.posts)
 	}
-	if err != nil && strings.Contains(err.Error(), "could not be verified") {
+	if err != nil && strings.Contains(err.Error(), "could not be read back") {
 		t.Errorf("err = %v, but PoE had been read back as on", err)
 	}
 }

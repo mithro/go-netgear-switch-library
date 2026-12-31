@@ -566,6 +566,18 @@ Python main (`23af0e1`) still behaves the other way in each of these.
    not. In Go those 10 s are also shared by all requests in line; in Python each
    waits anew when its turn comes.
 
+## Writes that cannot be read back (January 2027)
+
+1. **If a switch accepted a change and only reading it back fails,** the error of every
+   backend says so and wraps `ErrNotReadBack`. Python raises the bare error of the read over
+   SNMP, NSDP and the command line. The class of the error is the same, so gngsw ends with 1 in both.
+   For the web pages see point 5 of the next section.
+2. **After a lost answer to creating or deleting a VLAN over SNMP** the VLANs are read once. If
+   the change is there it is no error, else the error says what was read. Python raises the
+   error of the request.
+3. **A VLAN membership that takes several SNMP requests** and stops between them: the error names
+   those that were accepted. Python's does not.
+
 ## HTTP writes (December 2026)
 
 Go is right and Python main (`23af0e1`) wrong in each of these.
@@ -585,7 +597,7 @@ Go is right and Python main (`23af0e1`) wrong in each of these.
    GS105PE, whose fakes both store it. Where Python
    does refuse, it says unsupported or unexpected page instead.
 5. **Errors after a write** say what is known of it: that the switch accepted the
-   change but it could not be verified (`errUnverified`), or, where nobody has
+   change but it could not be read back (`errUnverified`), or, where nobody has
    recorded what a good reply looks like, only that it was sent
    (`errSentUnverified`: the Plus models, but for the GS305EP's PoE, and the
    GS110EMX's name). Python says

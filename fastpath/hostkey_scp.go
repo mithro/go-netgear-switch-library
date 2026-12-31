@@ -98,7 +98,12 @@ func (w *Writer) UploadSSHHostKeySCP(ctx context.Context, key model.SCPHostKey, 
 		if _, err := w.SetService(ctx, model.ServiceSSH, false, true); errors.Is(err, ErrNothingChanged) {
 			return none, err
 		} else if err != nil {
-			return none, w.putSSHBack(ending, before, true, fmt.Errorf("no key was copied, because SSH could not be turned off: %w", err))
+			why := "SSH could not be turned off"
+			var unknown unknownServiceError
+			if errors.As(err, &unknown) { // putSSHBack finds out, so its text does not belong here
+				why, err = "it was not seen that SSH was off", unknown.err
+			}
+			return none, w.putSSHBack(ending, before, true, fmt.Errorf("no key was copied, because %s: %w", why, err))
 		}
 		if ready, err = w.readyForHostKeys(ctx); err != nil {
 			return none, w.putSSHBack(ending, before, true, fmt.Errorf("no key was copied: %w", sinceChanged{err}))
@@ -129,7 +134,7 @@ func (w *Writer) UploadSSHHostKeySCP(ctx context.Context, key model.SCPHostKey, 
 	}
 	after, err := w.keysAfterCopy(ending)
 	if err != nil {
-		return none, fmt.Errorf("%s, but the state of the host keys could not be read afterwards: %w; look with %s, and compare what %s shows with %s", copied, sinceChanged{err}, lookAtKeys, lookAtKey, fingerprint)
+		return none, errNotReadBack("the SSH host key", fmt.Errorf("%s; look with %s, and compare what %s shows with %s: %w", copied, lookAtKeys, lookAtKey, fingerprint, sinceChanged{err}))
 	}
 	if after.Present != nil && !slices.Contains(after.Present, model.SSHKeyRSA) {
 		return none, &model.WriteVerificationError{

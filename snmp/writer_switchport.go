@@ -21,6 +21,7 @@ import (
 	"fmt"
 	"slices"
 	"sort"
+	"strings"
 
 	"github.com/mithro/go-netgear-switch-library/model"
 )
@@ -375,6 +376,14 @@ func switchportDivergence(plan *SwitchportPlan, vlanID, port int, after []model.
 	return ""
 }
 
+// switchportColumns names what a [SwitchportPlan] writes.
+var switchportColumns = map[string]string{
+	FastpathSwitchportAllowedVlans: "the allowed VLANs",
+	FastpathSwitchportNativeVlan:   "the native VLAN",
+	FastpathSwitchportAccessVlan:   "the access VLAN",
+	FastpathSwitchportMode:         "the mode",
+}
+
 // switchportVlanBitmap returns a switchport VLAN-list column's octets for
 // port, or an all-zero SwitchportVlanBitmapBytes-byte map if the device
 // reports nothing, mirroring Python SnmpWriter._switchport_vlan_bitmap
@@ -437,17 +446,19 @@ func (w *Writer) setVlanSwitchport(ctx context.Context, vlanID, port int, mode m
 	if err != nil {
 		return err
 	}
+	var done []string
 	for _, vb := range plan.Varbinds {
 		// One PDU per varbind, DATA columns before the MODE selector -- see
 		// PlanSwitchportMembership's own doc comment. Verified live in this
 		// order.
 		if err := w.client.Set(ctx, vb); err != nil {
-			return err
+			return afterSteps(fmt.Sprintf("VLAN %d of port %d", vlanID, port), done, err)
 		}
+		done = append(done, switchportColumns[strings.TrimSuffix(vb.OID, fmt.Sprintf(".%d", port))])
 	}
 	after, err := w.reader.GetVLANs(ctx)
 	if err != nil {
-		return err
+		return model.NotReadBack(fmt.Sprintf("VLAN %d of port %d", vlanID, port), err)
 	}
 	if problem := switchportDivergence(plan, vlanID, port, after); problem != "" {
 		var afterVlan *model.VLANInfo

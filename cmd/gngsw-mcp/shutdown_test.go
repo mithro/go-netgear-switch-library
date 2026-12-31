@@ -838,7 +838,7 @@ func TestInterruptedSaveConfigSaysItWasRequested(t *testing.T) {
 	waitFor(t, "the write to be cancelled", writes.cancelIt)
 	close(open)
 	got := waitFor(t, "the result", result)
-	if !strings.Contains(got, "the save request WAS sent") || strings.Contains(got, "setting back") {
+	if !strings.Contains(got, "the switch accepted the change, but it could not be read back: the status of the save") || strings.Contains(got, "setting back") {
 		t.Errorf("result = %q, want SaveConfig's own words", got)
 	}
 	_ = waitFor(t, "the server", done)

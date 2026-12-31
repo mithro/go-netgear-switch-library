@@ -94,7 +94,8 @@
 //
 // Every write reads the switch back afterwards. If the new state is not there,
 // it returns a [*model.WriteVerificationError] holding the state before and
-// after. A write that disrupts a port listed in [WithProtectedPorts] is refused
+// after. If the switch accepted the write and reading back failed, the error wraps
+// [model.ErrNotReadBack]. A write that disrupts a port listed in [WithProtectedPorts] is refused
 // with [model.ErrProtectedPort] unless force is true. [Writer.SetMgmtIP] always
 // needs force, and uses OIDs that have not been confirmed on a real switch.
 //

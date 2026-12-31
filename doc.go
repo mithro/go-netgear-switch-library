@@ -146,7 +146,8 @@
 // the new one. PoE cycling is not checked over the web UI of models other than the
 // GS728TPP.
 //
-// Any other error after a write was sent, such as a lost connection or a
+// If the switch accepted a change and only reading it back failed, the error wraps
+// [ErrNotReadBack]. The change has probably been made. Any other error after a write was sent, such as a lost connection or a
 // cancelled context, can mean that the change was made all the same. Read the
 // setting back before trying again. Over SNMP and the web UI of the GS728TPP, an
 // interrupted [Switch.CyclePoE] first tries to put PoE back as it was.
@@ -290,6 +291,8 @@
 //		// not the pinned host key or certificate; do not just try again
 //	case errors.As(err, &mismatch):
 //		// sent, but reads back differently
+//	case errors.Is(err, netgearswitch.ErrNotReadBack):
+//		// accepted, but nothing could be read afterwards; read it before you try again
 //	}
 //
 // Every method that talks to a switch can return an error that wraps

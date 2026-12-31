@@ -34,6 +34,10 @@ var (
 	// ErrNothingChanged means that a write stopped before it sent the switch anything that
 	// changes it. Not every error of that kind wraps it.
 	ErrNothingChanged = errors.New("nothing was copied or changed")
+	// ErrNotReadBack means that the switch accepted a change, and that reading it back then
+	// failed, so it is not known to be there. The error of the read is wrapped too. Read the
+	// setting again before you repeat the change. See [NotReadBack].
+	ErrNotReadBack = errors.New("the switch accepted the change, but it could not be read back")
 	// ErrKnownUnimplemented means the switch has the feature but this library
 	// does not implement it over the backend that was asked. An example is
 	// certificate upload over the web UI of an M4300, where the SCP upload is
@@ -125,6 +129,36 @@ func shown(state any) any {
 	}
 	return state
 }
+
+// notReadBackError is a change that was accepted, and the error err of reading it back.
+type notReadBackError struct {
+	what string
+	err  error
+}
+
+func (e notReadBackError) Error() string {
+	return fmt.Sprintf("%s: %v: %v", e.what, ErrNotReadBack, e.err)
+}
+
+// Is does not find in err what would say that nothing was changed: that is true of the
+// read only.
+func (e notReadBackError) Is(target error) bool {
+	switch target {
+	case ErrNotReadBack:
+		return true
+	case ErrNothingChanged, ErrUnsupportedCapability, ErrProtectedPort, ErrLockOut, ErrMoreAccess, ErrConfig:
+		return false
+	}
+	return errors.Is(e.err, target)
+}
+
+func (e notReadBackError) As(target any) bool { return errors.As(e.err, target) }
+
+// NotReadBack returns the error of a change to what, such as "the PVID of port 3", that the
+// switch accepted, if reading it back failed with err. It matches [ErrNotReadBack] and what
+// err matched, except for what says that nothing was changed. The packages of this library
+// use it for every such change.
+func NotReadBack(what string, err error) error { return notReadBackError{what, err} }
 
 // argumentError is an error that also matches ErrConfig, without words of its own.
 type argumentError struct{ err error }

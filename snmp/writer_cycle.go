@@ -128,11 +128,11 @@ func (w *Writer) poeRearm(
 	for {
 		status, err := w.poeStatus(ctx, port)
 		if err != nil {
-			return err
+			return model.NotReadBack(fmt.Sprintf("PoE of port %d", port), err)
 		}
 		portStatus, err := w.portStatus(ctx, port)
 		if err != nil {
-			return err
+			return model.NotReadBack(fmt.Sprintf("PoE of port %d", port), err)
 		}
 		up := portStatus != nil && portStatus.LinkUp
 		if poeIsOff(status, up) {
@@ -164,7 +164,7 @@ func (w *Writer) poeRearm(
 	for {
 		status, err := w.poeStatus(ctx, port)
 		if err != nil {
-			return err
+			return model.NotReadBack(fmt.Sprintf("PoE of port %d", port), err)
 		}
 		if onRecovered(before, status) {
 			return nil

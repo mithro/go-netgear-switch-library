@@ -188,7 +188,7 @@ func (w *Writer) gs110emxMembership(ctx context.Context, path string, vlan int) 
 // errUnverified is a failure to read back a change the switch accepted. what
 // names the page or the setting.
 func errUnverified(what string, err error) error {
-	return fmt.Errorf("%s: the switch accepted the change, but it could not be verified: %w", what, err)
+	return model.NotReadBack(what, err)
 }
 
 // checkGS110EMXPageReply returns an error unless reply is a page that could say

@@ -21,7 +21,8 @@ const (
 	// ExitOK means success, including a dry run that refuses nothing.
 	ExitOK = 0
 	// ExitError means any failure without a code of its own, and also that the
-	// user declined.
+	// user declined. A change that wraps model.ErrNotReadBack is one: nothing was read,
+	// so nothing read back differently.
 	ExitError = 1
 	// ExitUsage means the command line was wrong. [ExitCodeFor] never returns
 	// it.

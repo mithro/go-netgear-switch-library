@@ -328,7 +328,7 @@ func TestSNMPPortSpeedHalfDone(t *testing.T) {
 		"the first does nothing":             {silent(1), 0, 1, "", []string{"a request was accepted, but the switch did not show the change within 5s", "The port is as it was"}, true},
 		"the second does nothing":            {silent(2), 0, 2, "", []string{"a request was accepted, but the switch did not show the change within 5s", stored}, true},
 		"the link takes time to come back":   {nil, 5, 2, "100 Full", nil, false},
-		"it never comes back":                {nil, -1, 1, "", []string{"the switch accepted a request", "NOT KNOWN", "The port had " + asBefore}, false},
+		"it never comes back":                {nil, -1, 1, "", []string{"the switch accepted the change", "NOT KNOWN", "The port had " + asBefore}, false},
 		"it never comes back, and no answer": {lost(1, true), -1, 1, "", []string{"may have been carried out", "NOT KNOWN", "the request itself"}, false},
 	} {
 		t.Run(name, func(t *testing.T) {

@@ -449,6 +449,7 @@ var (
 	ErrLockOut               = model.ErrLockOut
 	ErrMoreAccess            = model.ErrMoreAccess
 	ErrNothingChanged        = model.ErrNothingChanged
+	ErrNotReadBack           = model.ErrNotReadBack
 	ErrKnownUnimplemented    = model.ErrKnownUnimplemented
 	ErrCredential            = model.ErrCredential
 	ErrConfig                = model.ErrConfig

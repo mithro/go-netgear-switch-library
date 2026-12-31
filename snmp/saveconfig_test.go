@@ -320,7 +320,7 @@ func TestSaveConfigUnreadableStatus(t *testing.T) {
 			if _, err := s.run("gsm7252ps", scriptTimeouts); !errors.Is(err, model.ErrSNMP) {
 				t.Errorf("before the request: error = %v, want ErrSNMP", err)
 			} else {
-				checkText(t, err, []string{"no save request was sent"}, []string{"WAS sent"})
+				checkText(t, err, []string{"no save request was sent"}, []string{"accepted"})
 			}
 			if len(s.sets) != 0 {
 				t.Errorf("sent %v with an unreadable status", s.sets)
@@ -331,7 +331,7 @@ func TestSaveConfigUnreadableStatus(t *testing.T) {
 			if !errors.Is(err, model.ErrSNMP) {
 				t.Fatalf("after the request: error = %v, want ErrSNMP", err)
 			}
-			checkText(t, err, []string{"WAS sent", "unknown"}, nil)
+			checkText(t, err, []string{model.ErrNotReadBack.Error(), "NOT KNOWN"}, nil)
 		})
 	}
 }
@@ -345,7 +345,7 @@ func TestSaveConfigCancelledWhileWaitingSaysTheRequestWasSent(t *testing.T) {
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("error = %v, want context.Canceled", err)
 	}
-	checkText(t, err, []string{"WAS sent", "unknown"}, nil)
+	checkText(t, err, []string{model.ErrNotReadBack.Error(), "NOT KNOWN"}, nil)
 }
 
 func TestSaveConfigRefusesOtherModelsBeforeAnyIO(t *testing.T) {

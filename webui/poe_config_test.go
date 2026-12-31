@@ -127,7 +127,7 @@ func TestSetPoEConfigOfTheGS728TPP(t *testing.T) {
 		"no change":    {page, ok, "the priority is low, not high"},
 		"PoE off too":  {strings.Replace(strings.Replace(page, "<powerPriority>3<", "<powerPriority>1<", 1), "<adminEnable>1<", "<adminEnable>2<", 1), ok, "changed too, from true to false"},
 		"refused":      {page, "<ResponseData><statusCode>3</statusCode></ResponseData>", "3"},
-		"another page": {"<html></html>", ok, "could not be verified"},
+		"another page": {"<html></html>", ok, "could not be read back"},
 	} {
 		sess := &changeSession{page: page, after: tc.after, reply: tc.reply}
 		err := mustNewWriter(t, sess, "gs728tpp").SetPoEConfig(context.Background(), 1, poeConfigOf("high", "", "", 0, ""), false)
@@ -363,7 +363,7 @@ func TestSetPoEConfigReadsAllBack(t *testing.T) {
 		{"no change", "gsm7228ps", managed, managed, managed, "the priority is low, not high"},
 		{"mode too", "gsm7228ps", managed, strings.Replace(high(managed), row+`6 VALUE="802.3at"`, row+`6 VALUE="Legacy"`, 1), managed, "the power mode changed too, from 802.3at to legacy"},
 		{"limit too", "gsm7228ps", managed, strings.Replace(high(managed), row+`8 VALUE="30000"`, row+`8 VALUE="15400"`, 1), managed, "the power limit in mW changed too"},
-		{"another page after", "gsm7228ps", managed, "<html></html>", managed, "could not be verified"},
+		{"another page after", "gsm7228ps", managed, "<html></html>", managed, "could not be read back"},
 	} {
 		sess := &changeSession{page: tc.page, after: tc.after, reply: tc.reply}
 		err := mustNewWriter(t, sess, tc.key).SetPoEConfig(context.Background(), 1, poeConfigOf("high", "", "", 0, ""), false)

@@ -250,6 +250,8 @@
 //   - [StoppedPartWayError], by [errors.As]: a change of several commands did not get
 //     through all of them, and the error says what is set now.
 //   - [model.WriteVerificationError], by [errors.As]: the change does not read back.
+//   - [model.ErrNotReadBack]: the switch took the change without a word, but reading it back
+//     failed.
 //   - [model.ErrProtectedPort], [model.ErrLockOut]: refused without force.
 //   - [model.ErrUnsupportedCapability]: this model or command line does not have it.
 //   - [model.ErrIdentityMismatch]: not the pinned host key.

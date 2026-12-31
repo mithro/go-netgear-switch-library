@@ -312,7 +312,7 @@ func TestXEVlanWritesAreReadBack(t *testing.T) {
 		{name: "allocation base", old: `v_4_1_1 VALUE="4093"`, new: `v_4_1_1 VALUE="1"`, want: "v_4_1_1", requests: 3},
 		{name: "allocation policy", old: `VALUE="Descending"`, new: `VALUE="Ascending"`, want: "v_4_2_1", requests: 3},
 		{name: "another VLAN is gone", after: func(st *virtual.State) { delete(st.Vlans, 121) }, want: "this was applied, but something else changed too, and the VLAN table did not read back as expected: VLAN 121 (before", requests: 3},
-		{name: "not the page", old: `ACTION="/vlanConfiguration.html/a1"`, new: "", want: "the switch accepted the change, but it could not be verified", is: model.ErrHTTPUnexpectedPage, requests: 3},
+		{name: "not the page", old: `ACTION="/vlanConfiguration.html/a1"`, new: "", want: "the switch accepted the change, but it could not be read back", is: model.ErrHTTPUnexpectedPage, requests: 3},
 	} {
 		for op, write := range xeVlanWrites {
 			st, w, wire := xeVlanWriter(t)

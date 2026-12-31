@@ -76,8 +76,9 @@ func unsupportedWrite(msg string) error {
 // A supported method reads the state, writes, and reads the state again. If the
 // change is not there it returns a [*model.WriteVerificationError] with both
 // states. A refusal by the switch, such as a wrong password, gives an error
-// wrapping [model.ErrNSDP]; see [CheckResult]. If a request fails after the
-// write was sent, the change may have been made.
+// wrapping [model.ErrNSDP]; see [CheckResult]. If no answer to the write comes, the change
+// may have been made. If the switch accepted it and reading back failed, the error wraps
+// [model.ErrNotReadBack] too.
 //
 // Operations NSDP does not have return an error wrapping
 // [model.ErrUnsupportedCapability] and send nothing. A Writer does not lock the
@@ -227,7 +228,7 @@ func (w *Writer) SetPVID(ctx context.Context, port, vlan int, force bool) error 
 
 	afterPairs, err := w.reader.GetPVIDs(ctx)
 	if err != nil {
-		return err
+		return model.NotReadBack(fmt.Sprintf("the PVID of port %d", port), err)
 	}
 	after := pvidMap(afterPairs)
 
@@ -266,7 +267,7 @@ func (w *Writer) SetHostname(ctx context.Context, name string, _ bool) error {
 	}
 	after, err := w.reader.GetHostname(ctx)
 	if err != nil {
-		return err
+		return model.NotReadBack("the host name", err)
 	}
 	if after != name {
 		return &model.WriteVerificationError{
@@ -374,7 +375,7 @@ func (w *Writer) SetVlanMembership(ctx context.Context, vlanID, port int, mode m
 
 	after, err := w.vlan(ctx, vlanID)
 	if err != nil {
-		return err
+		return model.NotReadBack(fmt.Sprintf("VLAN %d of port %d", vlanID, port), err)
 	}
 	if !membershipOK(after, port, mode) {
 		return &model.WriteVerificationError{
@@ -438,7 +439,7 @@ func (w *Writer) SetMgmtIP(ctx context.Context, address, netmask, gateway string
 
 	after, err := w.reader.GetMgmtIP(ctx)
 	if err != nil {
-		return err
+		return model.NotReadBack("the management address", err)
 	}
 	if !mgmtIPMatches(after, address, netmask, gateway) {
 		return &model.WriteVerificationError{
@@ -512,7 +513,7 @@ func (w *Writer) SetPortDescription(ctx context.Context, port int, description s
 
 	afterStatuses, err := w.reader.GetPorts(ctx)
 	if err != nil {
-		return err
+		return model.NotReadBack(fmt.Sprintf("the description of port %d", port), err)
 	}
 	after := descriptionMap(afterStatuses)
 
@@ -661,7 +662,7 @@ func (w *Writer) CreateVlan(ctx context.Context, vlanID int, name string) error 
 	}
 	after, err := w.reader.GetVLANs(ctx)
 	if err != nil {
-		return err
+		return model.NotReadBack(fmt.Sprintf("VLAN %d", vlanID), err)
 	}
 	if !slices.ContainsFunc(after, func(v model.VLANInfo) bool { return v.VlanID == vlanID }) {
 		return &model.WriteVerificationError{
@@ -700,7 +701,7 @@ func (w *Writer) DeleteVlan(ctx context.Context, vlanID int, force bool) error {
 	}
 	after, err := w.reader.GetVLANs(ctx)
 	if err != nil {
-		return err
+		return model.NotReadBack(fmt.Sprintf("VLAN %d", vlanID), err)
 	}
 	if slices.ContainsFunc(after, func(v model.VLANInfo) bool { return v.VlanID == vlanID }) {
 		return &model.WriteVerificationError{

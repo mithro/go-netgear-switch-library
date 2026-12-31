@@ -36,8 +36,8 @@ func poeAdminOID(port int) string {
 // Unless its comment says otherwise, a method reads the state, writes, and
 // reads the state again. If the change is not there it returns a
 // [*model.WriteVerificationError] with both states. A failed request gives an
-// error wrapping [model.ErrSNMP]; if that happens after the write was sent, the
-// change may have been made.
+// error wrapping [model.ErrSNMP]; if that was the write, the change may have been made. If
+// the switch accepted the write and reading back failed, it wraps [model.ErrNotReadBack] too.
 //
 // Changes that would disrupt a port given to [WithProtectedPorts] return an
 // error wrapping [model.ErrProtectedPort] unless force is true. Operations the
@@ -188,7 +188,7 @@ func (w *Writer) SetPoE(ctx context.Context, port int, on bool, force bool) erro
 	}
 	after, err := w.poeStatus(ctx, port)
 	if err != nil {
-		return err
+		return model.NotReadBack(fmt.Sprintf("PoE of port %d", port), err)
 	}
 	if after == nil || after.AdminEnabled != on {
 		return &model.WriteVerificationError{
@@ -228,7 +228,7 @@ func (w *Writer) SetPortEnabled(ctx context.Context, port int, enabled bool, for
 	}
 	after, err := w.portStatus(ctx, port)
 	if err != nil {
-		return err
+		return model.NotReadBack(fmt.Sprintf("the admin state of port %d", port), err)
 	}
 	if !adminmode.Confirms(after, enabled) {
 		return &model.WriteVerificationError{
@@ -265,7 +265,7 @@ func (w *Writer) SetPortDescription(ctx context.Context, port int, description s
 	}
 	after, err := w.portStatus(ctx, port)
 	if err != nil {
-		return err
+		return model.NotReadBack(fmt.Sprintf("the description of port %d", port), err)
 	}
 	var want *string
 	if description != "" {
@@ -327,7 +327,7 @@ func (w *Writer) SetHostname(ctx context.Context, name string, _ bool) error {
 	}
 	after, err := w.reader.GetHostname(ctx)
 	if err != nil {
-		return err
+		return model.NotReadBack("the host name", err)
 	}
 	if after != name {
 		return &model.WriteVerificationError{
@@ -374,7 +374,7 @@ func (w *Writer) SetSyslogEnabled(ctx context.Context, enabled bool, _ bool) err
 	}
 	after, err := w.reader.GetSyslog(ctx)
 	if err != nil {
-		return err
+		return model.NotReadBack("the syslog settings", err)
 	}
 	if after.Enabled != enabled {
 		return &model.WriteVerificationError{
@@ -455,7 +455,7 @@ func (w *Writer) RemoveSyslogCollector(ctx context.Context, host string, _ bool)
 	}
 	after, err := w.reader.GetSyslog(ctx)
 	if err != nil {
-		return err
+		return model.NotReadBack("the syslog settings", err)
 	}
 	for _, s := range after.Servers {
 		if s.Host == host {
@@ -542,7 +542,7 @@ func (w *Writer) SetPVID(ctx context.Context, port, vlan int, force bool) error 
 	}
 	after, err := w.reader.GetPVIDs(ctx)
 	if err != nil {
-		return err
+		return model.NotReadBack(fmt.Sprintf("the PVID of port %d", port), err)
 	}
 	found := false
 	for _, p := range after {
