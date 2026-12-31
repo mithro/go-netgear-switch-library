@@ -2,9 +2,11 @@ package virtual
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/mithro/go-netgear-switch-library/model"
@@ -18,10 +20,11 @@ var observedSaveTime = map[string]time.Duration{
 	"gsm7228ps": 440 * time.Millisecond,
 }
 
-// SaveConfigSim is how the fake saves its configuration when asked over SNMP.
-// Only gsm7252ps and gsm7228ps answer for it.
+// SaveConfigSim is how the fake saves its configuration when asked over SNMP, which only
+// gsm7252ps and gsm7228ps answer, or by "write memory" on the command line, which saves at
+// once.
 //
-// By default a save goes as it did on both real switches: the status reads 3
+// Over SNMP, by default a save goes as it did on both real switches: the status reads 3
 // (complete) until InProcessDelay has passed, then 2 (in process) for
 // InProcess, then 3 again. Only then does the running configuration count as
 // saved. What a real switch does with its configuration was not observed.
@@ -38,8 +41,22 @@ type SaveConfigSim struct {
 	// observed save. Any other value takes effect at once: a failed save, one
 	// that never finishes, or a request the agent took and ignored.
 	StatusOnSave model.SaveConfigStatus
-	// Refuse answers the SET with commitFailed.
+	// Refuse answers the SET with commitFailed. With Refuse, or with StatusOnSave set to
+	// SaveFailed, "write memory" answers that it did not save, in the words that owners of
+	// an M4100 reported.
 	Refuse bool
+	// Answer replaces what "write memory" answers once it has saved, "Configuration
+	// Saved!", which is ASSUMED.
+	Answer string
+	// Question replaces the question that "write memory" asks, which is ASSUMED.
+	Question string
+	// Log is more text in "show logging buffered", before the lines about saves. Others
+	// choose what is in a real log.
+	Log string
+	// Logs makes a save by a web login or "write memory" leave a line in "show logging
+	// buffered". Set on gsm7228ps, where that was seen for web logins; that "write memory"
+	// does the same is ASSUMED. What other models log is not known.
+	Logs bool
 	// InProcessDelay is the time from the SET to the first 2.
 	InProcessDelay time.Duration
 	// InProcess is how long the status reads 2. Zero completes the save at the
@@ -50,6 +67,8 @@ type SaveConfigSim struct {
 
 	// saved is the configuration that was last saved, as runningConfig gave it.
 	saved string
+	// logged counts the lines in the log.
+	logged int
 	// Requests counts the accepted enable(1) requests.
 	Requests int
 
@@ -66,6 +85,7 @@ func newSaveConfigSim(modelKey string) SaveConfigSim {
 		StatusOnSave:   model.SaveComplete,
 		InProcessDelay: 130 * time.Millisecond,
 		InProcess:      observedSaveTime[modelKey],
+		Logs:           modelKey == "gsm7228ps",
 	}
 }
 
@@ -194,6 +214,42 @@ func (s *State) Unsaved() bool {
 func (s *State) saveNow() {
 	running := s.runningConfig()
 	s.SaveConfig.saved, s.SaveConfig.pending = running, running
+}
+
+// saveAndLog is saveNow for a save that a switch may note in its log.
+func (s *State) saveAndLog() {
+	s.saveNow()
+	if s.SaveConfig.Logs {
+		s.SaveConfig.logged++
+	}
+}
+
+// savedByCLI is what "write memory" does and answers. worked is false if nothing was saved.
+func (s *State) savedByCLI() (answer string, worked bool) {
+	c := &s.SaveConfig
+	if c.Refuse || c.StatusOnSave == model.SaveFailed {
+		return "Config file 'startup-config' created successfully.\n\nConfiguration Not Saved!", false
+	}
+	s.saveAndLog()
+	return cmp.Or(c.Answer, "Configuration Saved!"), true
+}
+
+// renderLogBuffer is "show logging buffered". The labels are from NETGEAR's manuals and
+// the line is that of a real S3300, with another number each time.
+func (s *State) renderLogBuffer() string {
+	lines := []string{
+		cliDotted("Buffered (In-Memory) Logging", "enabled"),
+		cliDotted("Buffered Logging Wrapping Behavior", "On"),
+		cliDotted("Buffered Log Count", strconv.Itoa(s.SaveConfig.logged)), "",
+	}
+	if s.SaveConfig.Log != "" {
+		lines = append(lines, s.SaveConfig.Log)
+	}
+	for i := range s.SaveConfig.logged {
+		lines = append(lines, fmt.Sprintf("<14> Aug  3 02:21:02 sw-netgear-s3300-1-1 UNITMGR[emWeb]: unitmgr.c(6932) %d "+
+			"%%%% Configuration propagation successful for config type 0", 106831+i))
+	}
+	return strings.Join(lines, "\n")
 }
 
 // saveOids returns the model's save OIDs, or nil if its agent has none.

@@ -15,6 +15,7 @@
 package netgearswitch
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -430,7 +431,7 @@ func (s *Switch) SetHostname(ctx context.Context, name string, o Write) error {
 // service at the same time can close every way in without Force.
 //
 // The change is not saved: a restart brings the old state back. [Switch.SaveConfig]
-// saves it on the GSM7252PS.
+// saves it.
 func (s *Switch) SetService(ctx context.Context, service Service, on bool, o Write) (SetServiceResult, error) {
 	if err := service.CheckSwitchable(); err != nil {
 		return SetServiceResult{}, err
@@ -518,8 +519,8 @@ func (s *Switch) changeHostKey(ctx context.Context, t SSHKeyType, o Write,
 // SaveConfigOption configures one [Switch.SaveConfig] call.
 type SaveConfigOption func(*snmp.SaveConfigTimeouts)
 
-// WithSaveConfigTimeouts sets how long to wait for the save. The default is
-// [DefaultSaveConfigTimeouts].
+// WithSaveConfigTimeouts sets how long to wait for the save over SNMP. The default is
+// [DefaultSaveConfigTimeouts]. It has no effect over SSH and telnet.
 func WithSaveConfigTimeouts(t SaveConfigTimeouts) SaveConfigOption {
 	return func(st *snmp.SaveConfigTimeouts) { *st = t }
 }
@@ -529,17 +530,29 @@ func WithSaveConfigTimeouts(t SaveConfigTimeouts) SaveConfigOption {
 // made by others, so call it once your own changes have read back as you want
 // them. It never needs Force.
 //
-// Only SNMP serves it, and only on the GSM7252PS and S3300. Everything else
-// returns an error wrapping [ErrUnsupportedCapability]. That is as far as this
-// library goes, not a limit of the switches.
+// SNMP serves it on the GSM7252PS and S3300, where it is the default. SSH and telnet
+// serve it on these, the M4300-24X and the M4300-16X; the S3300 has no SSH here. On the
+// M4300s o.Backend or [WithBackend] has to name one of the two, and the error without it
+// says so. Everything else returns an error wrapping [ErrUnsupportedCapability]. That is
+// as far as this library goes, not a limit of the switches.
 //
-// Check Confirmed in the result. An idle switch also reports that saving is
-// complete, so if Confirmed is false the save may have run, but nothing showed
-// it. A refused request, a failed save and a timeout are errors; see
-// [snmp.Writer.SaveConfig].
+// Check Confirmed in the result. If it is false the save may have run, but nothing showed
+// it. Over SNMP an idle switch also reports that saving is complete. Over the command line
+// the switch has said that the configuration was saved, see Said. That does not count,
+// since nobody has recorded a real switch's answer, and the words looked for are assumed.
+// Only a new line in the switch's log counts, which was seen on an S3300 alone; Unconfirmed
+// says what is missing. If the switch said something else after "saved", or something
+// before it that sounds like a failure, that is in AlsoSaid: read it, since the save may
+// have failed, and the log does not count either. Otherwise on the M4300s, and on the GSM7252PS over the command line, false
+// is the normal end, and saving again shows nothing more. On the S3300 the line was seen for
+// web logins only, so there too saving again may show nothing more. A refused request, a failed save,
+// an unknown answer and a timeout are errors; see [snmp.Writer.SaveConfig] and
+// [fastpath.Writer.SaveConfig]. After an error that says NOT KNOWN nothing is sent again.
 //
-// This method has not been run on a real switch. Both models accepted the same
-// request from another program on 12 December 2026 and reported a save starting
+// That the S3300 has the command, "write memory", is assumed too.
+//
+// This method has not been run on a real switch. The GSM7252PS and S3300 accepted the same
+// SNMP request from another program on 12 December 2026 and reported a save starting
 // and completing. Nobody has restarted a switch to see whether the
 // configuration was kept.
 func (s *Switch) SaveConfig(ctx context.Context, o Write, opts ...SaveConfigOption) (SaveConfigResult, error) {
@@ -548,11 +561,32 @@ func (s *Switch) SaveConfig(ctx context.Context, o Write, opts ...SaveConfigOpti
 		opt(&timeouts)
 	}
 	var result SaveConfigResult
+	var refusal error // the backend's own, without the names of others
 	err := s.writeVia(ctx, o.Backend, func(w BackendWriter) error {
 		var err error
-		result, err = w.SaveConfig(ctx, timeouts, o.Force)
+		if result, err = w.SaveConfig(ctx, timeouts, o.Force); errors.Is(err, ErrUnsupportedCapability) {
+			refusal = err
+		}
 		return err
 	})
+	requested := cmp.Or(o.Backend, s.backend)
+	chosen, resolveErr := resolveBackend(s.model, requested, backendPreference)
+	if resolveErr != nil {
+		return result, err
+	}
+	// A missing community does not matter to a model that cannot save over SNMP anyway.
+	if _, noSNMP := snmp.GetSaveConfigOids(s.model); refusal == nil && chosen == BackendSNMP && errors.Is(err, ErrCredential) {
+		refusal = noSNMP
+	}
+	if refusal != nil {
+		var others []string // that can save
+		for _, b := range s.model.Backends {
+			if b != chosen && capabilities.RequireSupported(s.model, b, "save_config") == nil {
+				others = append(others, string(b))
+			}
+		}
+		err = s.cannotServeBut(chosen, requested, refusal, others)
+	}
 	return result, err
 }
 

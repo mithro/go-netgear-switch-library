@@ -115,7 +115,7 @@ func TestBackendRestrictedOperations(t *testing.T) {
 		"set_port_speed":          {model.BackendSNMP: true, model.BackendHTTP: true, model.BackendSSH: true, model.BackendTelnet: true, model.BackendConsole: true},
 		"set_flow_control":        {model.BackendSNMP: true, model.BackendHTTP: true, model.BackendSSH: true, model.BackendTelnet: true, model.BackendConsole: true},
 		"set_hostname":            {model.BackendSNMP: true, model.BackendNSDP: true, model.BackendHTTP: true, model.BackendSSH: true, model.BackendTelnet: true, model.BackendConsole: true},
-		"save_config":             {model.BackendSNMP: true},
+		"save_config":             {model.BackendSNMP: true, model.BackendSSH: true, model.BackendTelnet: true, model.BackendConsole: true},
 		"get_snmp_access":         {model.BackendSNMP: true},
 		"add_snmp_community":      {model.BackendSNMP: true},
 		"change_snmp_community":   {model.BackendSNMP: true},

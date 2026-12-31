@@ -173,6 +173,9 @@ func For(m *model.SwitchModel, backend model.Backend, op Operation) Capability {
 	}
 	if out.Supported() && op.Name == "save_config" {
 		out.Caveat = saveConfigCaveat
+		if backend != model.BackendSNMP {
+			out.Caveat = saveByCLICaveat(m)
+		}
 	}
 	if out.Supported() && !m.Verified {
 		out.Caveat = dataSheetCaveat

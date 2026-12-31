@@ -138,13 +138,13 @@ var WriteOperations = []Operation{
 	// writable against real hardware. Mirrors capabilities.py:250-299.
 	{Name: "set_hostname", Kind: OperationKindWrite, Summary: "Set the switch's host name",
 		Backends: []model.Backend{model.BackendSNMP, model.BackendNSDP, model.BackendHTTP, model.BackendSSH, model.BackendTelnet, model.BackendConsole}},
-	// save_config: SNMP only, on the GSM7252PS and S3300 only. That is the scope
-	// of the implementation, not a finding about the hardware: the FASTPATH CLI
-	// has "write memory", HTTP and NSDP were not looked at, and nobody has read
-	// the save objects on the other SNMP models. Not verified on hardware; see
-	// snmp.SaveConfigOids.
+	// save_config: "write memory" on the command line, and SNMP on the GSM7252PS and
+	// S3300 only. That is the scope of the implementation, not a finding about the
+	// hardware: no web page for it was captured, NSDP was not looked at, and nobody
+	// has read the save objects on the other SNMP models. Not verified on hardware;
+	// see snmp.SaveConfigOids and fastpath.Writer.SaveConfig.
 	{Name: "save_config", Kind: OperationKindWrite, Summary: "Save the running configuration to non-volatile memory",
-		Backends: []model.Backend{model.BackendSNMP}},
+		Backends: append([]model.Backend{model.BackendSNMP}, cliBackends...)},
 	// set_service: the CLI only. The commands come from NETGEAR's manuals and were
 	// never recorded on a switch, which the caveat says. Python has no such
 	// operation.

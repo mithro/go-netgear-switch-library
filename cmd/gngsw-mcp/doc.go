@@ -128,9 +128,16 @@
 // tool takes a private key: loading one into the switch, and logging in with one, are
 // not supported.
 //
-// save_config works on the GSM7252PS and S3300 only. Its "ok" is true only if the
-// switch was seen to save. Nobody has yet restarted a switch to check the saved
-// configuration.
+// save_config saves everything that is running, also changes made by others. It works over
+// SNMP on the GSM7252PS and S3300, and with "backend" ssh or telnet on these and the M4300s
+// (S3300: telnet only). Its "ok" is true only if the
+// switch was seen to save, which over the command line only its log shows, and only on an
+// S3300 as far as is known; "said" has its answer. So on the others "outcome" is
+// normally "not_confirmed", which is no failure (that has "error"), and saving again shows
+// nothing more. On an S3300 it may show nothing more either, since only the saves of web
+// logins were seen in its log. "unconfirmed" says why. With "also_said" the switch said something
+// that puts the save in doubt, so it may have failed. That the S3300 has the command is assumed. Nobody has yet restarted a switch to
+// check the saved configuration.
 //
 // # Stopping
 //

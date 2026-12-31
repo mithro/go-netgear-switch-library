@@ -58,7 +58,7 @@ Not compared:
   and the `structuredContent` that Python's SDK sends beside the text;
 - Python's asynchronous API: the tests drive the synchronous one;
 - `save_config`, `set_poe_config` and the writes of SNMP communities, until Python has
-  them, `set_service`, which Python leaves out on purpose, and `generate_ssh_host_key`
+  them (its #35 has the first over SNMP only, not over the command line), `set_service`, which Python leaves out on purpose, and `generate_ssh_host_key`
   and `delete_ssh_host_key` (all in `pendingWrites`), and the serial console, see "Reboots
   and the serial console";
 - `get_snmp_access`, until Python has it, and `get_ssh_host_key_status`, which only Go has
@@ -695,8 +695,9 @@ Each is a bug Python main (`23af0e1`) still has.
    successful one, as in Python. The error names the files that were
    copied, and hides a password in the SCP source. Python stops with HTTPS off
    (`cli_write.py:107` deploy_certificate_scp). A copy also needs the switch's
-   success message, and a rejected `write memory` is an error; Python accepts a
-   bare prompt for both (`transport/cli/session.py` run_scp_copy,
+   success message, and `write memory` the answer "Configuration Saved!"; any other
+   is an error, and only a question about saving gets a "y". Python accepts a
+   bare prompt for both, and answers every question (`transport/cli/session.py` run_scp_copy,
    run_write_memory).
 5. **Text that could carry a second command is refused** (`fastpath/input.go`):
    control characters, `?`, anything outside printable ASCII, text that looks

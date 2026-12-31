@@ -29,6 +29,7 @@ package virtual
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"errors"
 	"io"
@@ -234,13 +235,15 @@ func (in *cliInput) line() (string, error) {
 	}
 }
 
-// cliDialogue reports whether command asks questions before it does anything:
-// the two of a certificate copy, on the models that take one.
+// cliDialogue reports whether command asks questions before it does anything: a save, and
+// a certificate copy on the models that take one. That gsm7228ps has "write memory" is
+// ASSUMED: no manual describes its command line.
 func cliDialogue(face *CliFace, command string) bool {
-	if _, ok := fastpath.ScpCertProfiles[face.spec.ModelKey]; !ok || face.Mode() != "exec" {
+	if face.Mode() != "exec" {
 		return false
 	}
-	return command == "write memory" || strings.HasPrefix(command, "copy scp://")
+	_, copies := fastpath.ScpCertProfiles[face.spec.ModelKey]
+	return command == "write memory" || copies && strings.HasPrefix(command, "copy scp://")
 }
 
 // cliConverse asks those questions and then runs command.
@@ -251,7 +254,8 @@ func cliDialogue(face *CliFace, command string) bool {
 // model with ScpCertProfile.WritememStuff takes the answer to "write memory" as
 // a line, and the others as one key, follows from what that program sends.
 func cliConverse(ctx context.Context, write func(string) bool, in *cliInput, face *CliFace, command string) (string, error) {
-	profile := fastpath.ScpCertProfiles[face.spec.ModelKey]
+	profile := fastpath.ScpCertProfiles[face.spec.ModelKey] // nil on gsm7228ps
+	asLine := profile != nil && profile.WritememStuff
 	ask := func(question string, answer func() (string, error)) (string, error) {
 		if !write(question) {
 			return "", io.ErrClosedPipe
@@ -261,17 +265,18 @@ func cliConverse(ctx context.Context, write func(string) bool, in *cliInput, fac
 	key := func() (string, error) { b, err := in.key(); return string(b), err }
 	if command == "write memory" {
 		answer := key
-		if profile.WritememStuff {
+		if asLine {
 			answer = in.line
 		}
-		yes, err := ask("This operation may take a few minutes.\r\nAre you sure you want to save? (y/n) ", answer)
+		yes, err := ask(cmp.Or(face.saveQuestion(), "This operation may take a few minutes.\r\nAre you sure you want to save? (y/n) "), answer)
 		if err != nil || yes != "y" {
 			return "", err
 		}
-		if _, err := face.RunWriteMemory(ctx, command, profile.WritememStuff); err != nil {
-			return "", err
+		said, err := face.RunWriteMemory(ctx, command, asLine)
+		if errors.Is(err, fastpath.ErrCliCommandRejected) {
+			said, err = strings.TrimPrefix(err.Error(), fastpath.ErrCliCommandRejected.Error()+": "), nil
 		}
-		return "\nConfiguration Saved!", nil
+		return "\n" + said, err
 	}
 	if face.httpsOn() {
 		return cliHTTPSMustBeOff, nil

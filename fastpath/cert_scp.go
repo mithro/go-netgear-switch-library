@@ -96,6 +96,10 @@ func scpCopyCmd(scpSource, remoteDir, filename, dest string) string {
 // that. The switch may still be copying then. Nobody has tried whether it turns HTTPS on
 // meanwhile, nor what becomes of the copy.
 //
+// If only saving the configuration at the end failed, or is not known to have worked, the
+// error is a [*OnlySaveFailedError]. So it is if the switch said something else after
+// "Configuration Saved!", or something before it that sounds like a failure.
+//
 // There is no force parameter, no check of the certificate and none that it is in use.
 // Switch.UploadCertificateSCP of the root package has all three.
 //
@@ -138,15 +142,35 @@ func DeployCertificateSCP(
 	if err := ctx.Err(); err != nil {
 		return fmt.Errorf("HTTPS is on; %s: %w", notSaved(copied), err)
 	}
-	_, err = session.RunWriteMemory(ctx, scpWriteMemoryCmd, profile.WritememStuff)
+	transcript, err := session.RunWriteMemory(ctx, scpWriteMemoryCmd, profile.WritememStuff)
+	if err == nil {
+		answer := judgeSave(cleanOutput(transcript, scpWriteMemoryCmd))
+		if err = answer.problem(); err == nil && answer.more() != "" { // nil would hide that text
+			err = &model.WriteVerificationError{Msg: answer.more(), After: "not known"}
+		}
+	}
 	switch {
 	case err == nil:
 		return nil
-	case errors.Is(err, ErrCliCommandRejected), notSent(err):
-		return fmt.Errorf("HTTPS is on; %s: %w", notSaved(copied), err)
+	case refused(err), notSent(err):
+		return &OnlySaveFailedError{fmt.Errorf("HTTPS is on; %s: %w", notSaved(copied), err)}
 	}
-	return fmt.Errorf("HTTPS is on; %s; whether the running configuration was saved is NOT KNOWN: %w", copiedFiles(copied), err)
+	return &OnlySaveFailedError{fmt.Errorf("HTTPS is on; %s; whether the running configuration was saved is NOT KNOWN: %w", copiedFiles(copied), err)}
 }
+
+// OnlySaveFailedError is returned by [DeployCertificateSCP] if the switch has the files and
+// HTTPS is on, but the running configuration was not saved, or whether it was is not
+// known. Err says which. There is no need to copy the files again.
+type OnlySaveFailedError struct {
+	// Err says what happened, and which files were copied.
+	Err error
+}
+
+// Error is that of Err.
+func (e *OnlySaveFailedError) Error() string { return e.Err.Error() }
+
+// Unwrap returns Err.
+func (e *OnlySaveFailedError) Unwrap() error { return e.Err }
 
 // ErrNothingChanged is wrapped by the error of [DeployCertificateSCP],
 // [Writer.SetService], [Writer.GenerateSSHHostKey] or [Writer.DeleteSSHHostKey] if it

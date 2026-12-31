@@ -25,6 +25,16 @@ const (
 const saveConfigCaveat = "a real switch of this model accepted the request from another program; this library's own save " +
 	"was never run on one, and nobody has checked what was saved"
 
+// saveByCLICaveat is SAVE-2 in docs/hardware-findings.md.
+func saveByCLICaveat(m *model.SwitchModel) string {
+	if m.Key == "gsm7228ps" {
+		return "no manual describes the command line of this model, so that it has \"write memory\" is assumed; " +
+			"the save counts as confirmed only if the switch's log shows it, and nobody has checked what was saved"
+	}
+	return "\"write memory\" is from a manual, and the switch's answer was never recorded; the save counts as confirmed only if " +
+		"the switch's log shows it, which was seen on an S3300 only, and nobody has checked what was saved"
+}
+
 // dataSheetCaveat is for the models that are not [model.SwitchModel.Verified].
 const dataSheetCaveat = "this model is registered from data sheets: nothing was ever captured from one, " +
 	"and this library has never been used on one"

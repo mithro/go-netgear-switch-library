@@ -331,11 +331,11 @@ func openWarnings(c model.SNMPCommunity) []string {
 	return nil
 }
 
-// unsavedWarning says how to save on model m. save_config serves only two of them.
+// unsavedWarning says how to save on model m. Over SNMP only two of them can.
 func unsavedWarning(m *model.SwitchModel) string {
 	how := "save_config saves it"
 	if _, err := GetSaveConfigOids(m); err != nil {
-		how = "This library cannot save on this model over SNMP; \"write memory\" on the switch's own command line does"
+		how = "save_config saves it, with the backend ssh or telnet"
 	}
 	text := "the change is not saved. " + how + ". Until it is saved, a restart of the switch should undo it, which nobody has tried"
 	if webLoginSaves(m) {
