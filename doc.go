@@ -103,9 +103,12 @@
 // encrypted, and nothing can be pinned there. Use this library on a management network
 // you trust.
 //
-// For a serial console, open a session with package fastpath, pass it to
-// [WithCLIClient], and name [BackendSSH], or [BackendTelnet] on the S3300.
-// [BackendConsole] itself is not accepted by any model.
+// [BackendConsole] is the command line on the switch's serial port. Say where that is
+// with [WithConsole], and name the backend; it is never a default, and no model lists it.
+// It has the operations of SSH and telnet, and what is said of those two holds for it
+// too. Call [Switch.Close] at the end, which logs out, and look at its error. What the logout
+// may do to unsaved changes is in [Switch.LogoutWarning]. No switch's
+// console was ever captured, so that it behaves as telnet does is assumed.
 //
 // # Reading
 //
@@ -225,6 +228,10 @@
 // looks like a pin by its name or value, or is a table called ssh or https. Write the
 // two lines as above, before any header such as [switches.rack1.http]: a dotted key
 // after that would belong to the http table.
+//
+// console.device is the serial console, such as "/dev/ttyUSB0" or "tcp://HOST:PORT", and
+// console.baud its speed, if that is not 115200. See [WithConsole]. It is used only if
+// [BackendConsole] is asked for.
 //
 // The web UI password is also used for NSDP writes, SSH and telnet. If SSH and
 // telnet have their own, pass [WithCLIPassword] to [FromConfig].

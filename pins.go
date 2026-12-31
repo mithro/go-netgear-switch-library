@@ -3,6 +3,7 @@ package netgearswitch
 import (
 	"crypto/x509"
 	"fmt"
+	"strings"
 
 	"github.com/mithro/go-netgear-switch-library/internal/pin"
 	"github.com/mithro/go-netgear-switch-library/internal/presented"
@@ -88,6 +89,8 @@ func (s *Switch) PinWarning(backend model.Backend) string {
 	switch {
 	case backend == model.BackendTelnet:
 		over = "telnet, which is not encrypted and checks nothing"
+	case backend == model.BackendConsole && s.remoteConsole():
+		over = "TCP to a console server, which is not encrypted and checks nothing"
 	case backend == model.BackendSSH && s.sshHostKeyList == nil:
 		over = "SSH, where no host key is pinned"
 	case backend == model.BackendHTTP && s.httpsCertificateList == nil:
@@ -99,6 +102,10 @@ func (s *Switch) PinWarning(backend model.Backend) string {
 		return ""
 	}
 	return fmt.Sprintf("%s is pinned for this switch, but the PASSWORD goes over %s; anything that answers at its address gets it", pinned, over)
+}
+
+func (s *Switch) remoteConsole() bool {
+	return s.console != nil && strings.HasPrefix(s.console.device, "tcp://")
 }
 
 // LoginWarning says what a login over backend itself does to this switch, in words for
@@ -113,6 +120,21 @@ func (s *Switch) LoginWarning(backend model.Backend) string {
 	}
 	return "every login to this switch's web UI, also one only to read, makes the switch save its running configuration, " +
 		"so changes that were not saved become permanent, whoever made them (measured with firmware 6.6.4.26)"
+}
+
+// LogoutWarning says what the logout by [Switch.Close] may do to changes made over the
+// console, in words for people. It is empty if none was sent, or [Switch.SaveConfig]
+// went over the console after them and the switch said that it saved, and nothing that puts
+// that in doubt. Ask before Close. Nothing in this library shows it by itself.
+//
+// NETGEAR's help for the command that logs out says "Any unsaved changes are lost". Whether
+// that means what is running was never tried.
+func (s *Switch) LogoutWarning() string {
+	if l := s.ownCLISession(model.BackendConsole); l == nil || !l.unsavedChanges() {
+		return ""
+	}
+	return "the console is logged out after this, and NETGEAR's help says of that: \"Any unsaved changes are lost\". " +
+		"Nobody has tried whether that takes back what was just changed. Read the setting back with another command, and save the configuration if it is to stay"
 }
 
 // CheckSCPCertificate makes the checks that [Switch.UploadCertificateSCP] makes of

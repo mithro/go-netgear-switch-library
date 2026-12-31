@@ -103,7 +103,7 @@ rest is assumed (`fastpath/reload.go`).
    question itself: it presses Enter, types nothing else and quotes it. Python does
    the same with a new transport.
 4. **The console's line must be quiet for 0.3 s** before Go takes it for a prompt
-   (`fastpath/serial.go` serialSettle). Python waits the whole read timeout each
+   (`fastpath/serial.go` serialSettle), and before it types anything it listens for 1 s. Python waits the whole read timeout each
    time, because pyserial's read does.
 5. **After the "y" to the reload question** Go never says that the switch did not
    reboot, whatever it prints: boot text can look like a prompt, as "(Unit 1 -
@@ -117,6 +117,11 @@ rest is assumed (`fastpath/reload.go`).
    would get two prompts, and Python would take the second for the answer to the
    next one. Go also types nothing at "Enter new password:", which
    Python takes for the login's password prompt.
+
+7. **Go only:** the console as a backend of the facade, `gngsw` and `gngsw-mcp`. Python has
+   the transport alone (`ConsoleCliTransport`), which a program has to put together itself. Go also locks
+   the port, refuses a console where somebody is logged in unless told otherwise, deletes a
+   half typed line, logs out at the end, and reaches a raw TCP port.
 
 The serial console is not compared, since the two would need a fake that serves
 both on a pseudo-terminal. Each library tests its own login and reload there.

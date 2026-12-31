@@ -325,7 +325,11 @@ func newCaptureCmd(cc *cmdContext) *cobra.Command {
 		if !snapshotOnly {
 			walk = defaultRawWalk
 		}
-		record, err := runCapture(context.Background(), sw, outPath, snapshotOnly, walk, nil)
+		var record *captureRecord
+		err = cc.reading(func(ctx context.Context) (err error) {
+			record, err = runCapture(ctx, sw, outPath, snapshotOnly, walk, nil)
+			return err
+		})
 		if err != nil {
 			return cc.libraryError(err)
 		}

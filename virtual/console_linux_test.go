@@ -3,14 +3,13 @@ package virtual
 import (
 	"context"
 	"errors"
-	"fmt"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
 	"testing"
 	"time"
-	"unsafe"
 
 	"github.com/mithro/go-netgear-switch-library/fastpath"
 	"github.com/mithro/go-netgear-switch-library/model"
@@ -41,23 +40,7 @@ func (l *recordedLine) keys() string {
 // and returns the path of its other end.
 func startConsole(t *testing.T, face *ConsoleFace) (path string, line *recordedLine) {
 	t.Helper()
-	// Non-blocking, so that closing it ends a read.
-	fd, err := syscall.Open("/dev/ptmx", syscall.O_RDWR|syscall.O_NOCTTY|syscall.O_NONBLOCK|syscall.O_CLOEXEC, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	master := os.NewFile(uintptr(fd), "/dev/ptmx")
-	ioctl := func(request uintptr, arg *int32) {
-		if _, _, errno := syscall.Syscall(syscall.SYS_IOCTL, uintptr(fd), request, uintptr(unsafe.Pointer(arg))); errno != 0 { //nolint:gosec // the ioctl takes a pointer
-			t.Fatal(errno)
-		}
-	}
-	var unlock, number int32
-	ioctl(syscall.TIOCSPTLCK, &unlock)
-	ioctl(syscall.TIOCGPTN, &number)
-	path = fmt.Sprintf("/dev/pts/%d", number)
-	// Held open, so that the line outlives the client's end of it.
-	held, err := os.OpenFile(path, os.O_RDWR|syscall.O_NOCTTY, 0)
+	master, held, path, err := openPTY()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -93,30 +76,43 @@ func TestRebootOverAConsoleIsUnknownAtBest(t *testing.T) {
 }
 
 func TestConsoleLogin(t *testing.T) {
-	const wrong = "not-this-one"
+	const (
+		wrong   = "not-this-one"
+		enter   = "\x15\r"
+		login   = "admin\rs3cret\r"
+		session = "enable\rterminal length 0\rshow version\rlogout\r"
+	)
 	for name, tt := range map[string]struct {
 		prepare  func(*ConsoleFace)
 		password string
-		keys     string // what is typed first, or all of it if the login fails
+		useOpen  bool
+		keys     string // all that is typed
 		says     string
 	}{
-		"nobody logged in":   {func(*ConsoleFace) {}, "s3cret", "\radmin\rs3cret\renable\rterminal length 0\rshow version\r", ""},
-		"LF is Enter too":    {func(f *ConsoleFace) { f.LFIsEnter = true }, "s3cret", "\radmin\rs3cret\renable\rterminal length 0\rshow version\r", ""},
-		"already logged in":  {func(f *ConsoleFace) { f.LoggedIn = true }, "s3cret", "\r\renable\rterminal length 0\rshow version\r", ""},
-		"configuration mode": {func(f *ConsoleFace) { f.LoggedIn, f.Before = true, []string{"configure terminal"} }, "s3cret", "\r\renable\rterminal length 0\rshow version\r", ""},
-		"a question":         {func(f *ConsoleFace) { f.Screen = "\r\nErase everything? (y/n) " }, "s3cret", "\r", "Erase everything? (y/n)"},
-		"booting":            {func(f *ConsoleFace) { f.Screen = "\r\nLoading" }, "s3cret", "\r", "Loading"},
-		"wrong password":     {func(*ConsoleFace) {}, wrong, "\radmin\r" + wrong + "\r", "nothing received"},
+		"nobody logged in":   {func(*ConsoleFace) {}, "s3cret", false, enter + login + session, ""},
+		"LF is Enter too":    {func(f *ConsoleFace) { f.LFIsEnter = true }, "s3cret", false, enter + login + session, ""},
+		"a boot has ended":   {func(f *ConsoleFace) { f.Prints = "Loading\r\nStarted\r\n" }, "s3cret", false, enter + login + session, ""},
+		"a log line":         {func(f *ConsoleFace) { f.LogAfterLogin = "<189> link up\r\n" }, "s3cret", false, enter + "\r" + login + session, ""},
+		"a name left there":  {func(f *ConsoleFace) { f.NamedAlready = true }, "s3cret", false, enter + login + session, ""},
+		"half a line":        {func(f *ConsoleFace) { f.LoggedIn, f.HalfTyped = true, "hostname other" }, "s3cret", true, enter + session, ""},
+		"no Ctrl-U":          {func(f *ConsoleFace) { f.LoggedIn, f.HalfTyped, f.KeepsCtrlU = true, "configure", true }, "s3cret", true, enter + session, ""},
+		"already logged in":  {func(f *ConsoleFace) { f.LoggedIn = true }, "s3cret", false, enter, "somebody is logged in"},
+		"that is allowed":    {func(f *ConsoleFace) { f.LoggedIn = true }, "s3cret", true, enter + session, ""},
+		"configuration mode": {func(f *ConsoleFace) { f.LoggedIn, f.Before = true, []string{"configure terminal"} }, "s3cret", true, enter, "in a configuration mode"},
+		"a question":         {func(f *ConsoleFace) { f.Screen = "\r\nErase everything? (y/n) " }, "s3cret", true, enter, "Erase everything? (y/n)"},
+		"booting":            {func(f *ConsoleFace) { f.Prints = "\r\nLoading" }, "s3cret", true, "", "Loading"},
+		"wrong password":     {func(*ConsoleFace) {}, wrong, false, enter + "admin\r" + wrong + "\r", "refused the user name or the password"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			face := NewConsoleFace(SeedM4300_24X(), fastpath.CLISpecs["m4300-24x"], "admin", "s3cret")
+			st := SeedM4300_24X()
+			host := st.Hostname
+			face := NewConsoleFace(st, fastpath.CLISpecs["m4300-24x"], "admin", "s3cret")
 			tt.prepare(face)
 			path, line := startConsole(t, face)
-			tr, err := fastpath.NewSerialTransport(fastpath.SerialConfig{Device: path, Username: "admin", Password: tt.password, Timeout: 2 * time.Second})
+			tr, err := fastpath.NewSerialTransport(fastpath.SerialConfig{Device: path, Username: "admin", Password: tt.password, UseOpenSession: tt.useOpen, Timeout: 2 * time.Second})
 			if err == nil {
 				d := fastpath.NewShellDriver(tr, fastpath.ShellDriverConfig{})
-				defer func() { _ = d.Close() }()
 				if err = d.Setup(context.Background()); err == nil {
 					var out string
 					out, err = d.Run(context.Background(), "show version")
@@ -124,21 +120,96 @@ func TestConsoleLogin(t *testing.T) {
 						t.Errorf("show version = %q", out)
 					}
 				}
-			}
-			if tt.says == "" {
-				if err != nil || !strings.HasPrefix(line.keys(), tt.keys) {
-					t.Errorf("err = %v; typed %q, want it to start with %q", err, line.keys(), tt.keys)
+				if closed := d.Close(); closed != nil {
+					t.Errorf("Close = %v", closed)
 				}
-				return
 			}
-			if !errors.Is(err, fastpath.ErrCliTransport) || !strings.Contains(err.Error(), tt.says) || strings.Contains(err.Error(), tt.password) {
+			if tt.says == "" && err != nil {
+				t.Errorf("err = %v", err)
+			}
+			if tt.says != "" && (!errors.Is(err, fastpath.ErrCliTransport) || !strings.Contains(err.Error(), tt.says) || strings.Contains(err.Error(), tt.password)) {
 				t.Errorf("err = %v, want ErrCliTransport with %q and no password", err, tt.says)
 			}
 			if line.keys() != tt.keys {
 				t.Errorf("typed %q, want %q", line.keys(), tt.keys)
 			}
+			st.LockState()
+			defer st.UnlockState()
+			if st.Hostname != host {
+				t.Errorf("what somebody had left half typed was run: %q", st.Hostname)
+			}
 		})
 	}
+}
+
+func consoleConfig(device string) fastpath.SerialConfig {
+	return fastpath.SerialConfig{Device: device, Username: "admin", Password: "password", Timeout: 5 * time.Second}
+}
+
+// Both consoles of a started switch, each used twice, by one program at a time.
+func TestConsoleOfAVirtualSwitch(t *testing.T) {
+	vsw, err := NewVirtualSwitch("gsm7252ps", WithConsole())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := vsw.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := vsw.Stop(); err != nil || vsw.ConsolePath != "" || vsw.ConsolePort != 0 {
+			t.Errorf("Stop = %v, console %q and %d", err, vsw.ConsolePath, vsw.ConsolePort)
+		}
+	}()
+	vsw.State.LockState()
+	vsw.State.Shell.LogoutAsks = true
+	vsw.State.Hostname = "unsaved"
+	vsw.State.UnlockState()
+	for _, device := range []string{vsw.ConsolePath, "tcp://127.0.0.1:" + strconv.Itoa(vsw.ConsolePort)} {
+		for range 2 {
+			tr, err := fastpath.NewSerialTransport(consoleConfig(device))
+			if err != nil {
+				t.Fatalf("%s: %v", device, err)
+			}
+			if _, err := fastpath.NewSerialTransport(consoleConfig(device)); err == nil || !strings.Contains(err.Error(), "in use") {
+				t.Errorf("%s: a second program got %v", device, err)
+			}
+			if err := tr.Close(); err != nil {
+				t.Errorf("%s: %v", device, err)
+			}
+		}
+	}
+	vsw.State.LockState()
+	defer vsw.State.UnlockState()
+	if !vsw.State.Unsaved() {
+		t.Error("the logout saved the configuration")
+	}
+}
+
+func TestConsoleThatAnotherProgramHas(t *testing.T) {
+	_, held, path, err := openPTY()
+	if err != nil {
+		t.Fatal(err)
+	}
+	refused := func(what string) {
+		t.Helper()
+		if _, err := fastpath.NewSerialTransport(consoleConfig(path)); !errors.Is(err, fastpath.ErrConsoleInUse) || !errors.Is(err, fastpath.ErrCliTransport) {
+			t.Errorf("%s: %v, want ErrConsoleInUse", what, err)
+		}
+	}
+	if err := syscall.Flock(int(held.Fd()), syscall.LOCK_EX); err != nil {
+		t.Fatal(err)
+	}
+	refused("locked")
+	if err := syscall.Flock(int(held.Fd()), syscall.LOCK_UN); err != nil {
+		t.Fatal(err)
+	}
+	if os.Getuid() == 0 {
+		t.Skip("TIOCEXCL does not keep root away")
+	}
+	if _, _, errno := syscall.Syscall(syscall.SYS_IOCTL, held.Fd(), syscall.TIOCEXCL, 0); errno != 0 {
+		t.Fatal(errno)
+	}
+	refused("exclusive")
 }
 
 func TestNamesThatAreNotASCIIOverAConsole(t *testing.T) {

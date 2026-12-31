@@ -24,7 +24,7 @@ type hostKeyOutcome struct {
 
 // registerHostKeyTools registers generate_ssh_host_key and delete_ssh_host_key.
 func registerHostKeyTools(s *mcp.Server, env EnvFunc) {
-	const both = "Needs backend \"telnet\", which sends the password unencrypted, and SSH turned off (set_service); until SSH is on again the " +
+	const both = "Needs backend \"telnet\", which sends the password unencrypted, or \"console\", and SSH turned off (set_service); until SSH is on again the " +
 		"switch cannot be reached over it. GSM7252PS, M4300-24X and M4300-16X only. The command comes from NETGEAR's manuals and nobody has " +
 		"recorded it on a switch. Do not use force=true unless the user has agreed to what the refusal says. An error saying that the " +
 		"outcome is NOT KNOWN means: do not repeat the call, use get_ssh_host_key_status. Pass the returned 'warnings' on to the user."
@@ -32,16 +32,13 @@ func registerHostKeyTools(s *mcp.Server, env EnvFunc) {
 		addTool(s, &mcp.Tool{Name: name, Description: description + both},
 			func(ctx context.Context, _ *mcp.CallToolRequest, in hostKeyIn) (*mcp.CallToolResult, any, error) {
 				var result model.SSHHostKeyResult
-				var done bool
-				res, out, err := runWrite(ctx, env, in.selectorFields, in.Backend, name, func(ctx context.Context, sw *netgearswitch.Switch, backend *model.Backend) (err error) {
+				return runWriteFor(ctx, env, in.selectorFields, in.Backend, name, noWarnings, func(ctx context.Context, sw *netgearswitch.Switch, backend *model.Backend) (err error) {
 					result, err = change(sw, ctx, model.SSHKeyType(in.Type), netgearswitch.Write{Force: in.Force, Backend: backend})
-					done = err == nil
 					return err
+				}, func(warnings []string) any {
+					result.Warnings = append(result.Warnings, warnings...)
+					return hostKeyOutcome{OK: true, Op: name, SSHHostKeyResult: result}
 				})
-				if !done {
-					return res, out, err
-				}
-				return jsonResult(hostKeyOutcome{OK: true, Op: name, SSHHostKeyResult: result})
 			})
 	}
 	register("generate_ssh_host_key", "Make the switch generate an SSH host key, and wait up to 2 minutes until it names it. It does not replace a key "+

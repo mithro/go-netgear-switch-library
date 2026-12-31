@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/mithro/go-netgear-switch-library/fastpath"
+	"github.com/mithro/go-netgear-switch-library/internal/cli"
 )
 
 // Event is one piece of a session, as it went over the connection.
@@ -41,7 +42,6 @@ func (s *Stream) Events() []Event {
 }
 
 const (
-	newline    = "\r\n"
 	quietTime  = 500 * time.Millisecond // a prompt followed by so much silence is the end
 	silentTime = 30 * time.Second
 	maxOutput  = 16 << 20 // of one session
@@ -83,6 +83,7 @@ type shellGuard struct {
 	fastpath.Transport
 	commands []string
 	password string
+	newline  string
 	stream   *Stream // nil if the transport records by itself
 
 	mu           sync.Mutex
@@ -110,7 +111,7 @@ func cutTail(text string) string { return text[max(0, len(text)-maxTail):] }
 func (g *shellGuard) Write(p []byte) (int, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	line, isLine := strings.CutSuffix(string(p), newline)
+	line, isLine := strings.CutSuffix(string(p), g.newline)
 	at := lastLine(g.tail)
 	switch {
 	case g.stopped:
@@ -163,11 +164,12 @@ func Wait(ctx context.Context, d time.Duration) error {
 	}
 }
 
-// Shell runs commands on transport, which is logged in, and hangs up. stream gets the
+// Shell runs commands on transport, which is logged in, and hangs up, or logs out on a
+// console. stream gets the
 // bytes; it is nil if the transport records them by itself.
-func Shell(ctx context.Context, transport fastpath.Transport, commands []string, password string, stream *Stream, timing Timing, secrets *Secrets) error {
+func Shell(ctx context.Context, transport fastpath.Transport, commands []string, password string, stream *Stream, timing Timing, secrets *Secrets) (err error) {
 	d := &dialogue{
-		guard: &shellGuard{Transport: transport, commands: commands, password: password, stream: stream},
+		guard: &shellGuard{Transport: transport, commands: commands, password: password, newline: cli.Newline(transport), stream: stream},
 		data:  make(chan []byte), failed: make(chan error, 1), done: make(chan struct{}),
 		quiet: quietTime, silent: silentTime, secrets: secrets,
 	}
@@ -181,7 +183,10 @@ func Shell(ctx context.Context, transport fastpath.Transport, commands []string,
 	defer func() {
 		d.guard.stop()
 		close(d.done)
-		_ = transport.Close() // the switch may have hung up first
+		closed := transport.Close()                   // the switch may have hung up first
+		if closed != nil && d.guard.newline == "\r" { // a console
+			err = errors.Join(err, fmt.Errorf("%w: %w", ErrTrouble, closed)) // it cannot
+		}
 	}()
 
 	if _, err := d.wait(ctx, false); err != nil {
@@ -191,7 +196,7 @@ func Shell(ctx context.Context, transport fastpath.Transport, commands []string,
 		if err := Wait(ctx, timing.Pause); err != nil {
 			return err
 		}
-		if err := d.send(command + newline); err != nil {
+		if err := d.send(command + d.guard.newline); err != nil {
 			return err
 		}
 		ended, err := d.wait(ctx, command == exitCommand)
@@ -283,7 +288,7 @@ func (d *dialogue) wait(ctx context.Context, leaving bool) (ended bool, err erro
 		case moreRE.MatchString(line):
 			answer = " "
 		case d.guard.wantsPassword(line):
-			answer = d.guard.password + newline
+			answer = d.guard.password + d.guard.newline
 		case d.name == "" && (loginRE.MatchString(line) || passwordRE.MatchString(line)):
 			return false, fmt.Errorf("%w: %w and asks again", ErrTrouble, ErrLoginRefused)
 		case prompt != nil || questionRE.MatchString(line) || passwordRE.MatchString(line) || loginRE.MatchString(line):

@@ -71,6 +71,12 @@ type VirtualSwitch struct { //nolint:revive // name is mandated by D-VIRT §5/Ta
 	// TelnetPort is the TCP port of the Telnet command line, or 0 when the
 	// switch is not running or has none.
 	TelnetPort int
+	// ConsolePath is a pseudo-terminal that stands in for the serial port. It is "" when
+	// the switch is not running or has none; see [WithConsole].
+	ConsolePath string
+	// ConsolePort is the TCP port of a console server with one more console. It is 0 when
+	// the switch is not running or has none.
+	ConsolePort int
 
 	modelKey     string
 	modelInfo    *model.SwitchModel
@@ -99,6 +105,8 @@ type VirtualSwitch struct { //nolint:revive // name is mandated by D-VIRT §5/Ta
 	httpsFace  *HTTPSFace
 	sshFace    *SSHFace
 	telnetFace *TelnetFace
+	hasConsole bool // from WithConsole
+	consoles   *consoleServer
 }
 
 // Option configures a VirtualSwitch in NewVirtualSwitch.
@@ -130,6 +138,17 @@ func WithCLIUsername(username string) Option {
 // WithCLIPassword sets the SSH and Telnet password. The default is "password".
 func WithCLIPassword(password string) Option {
 	return func(v *VirtualSwitch) { v.cliPassword = password }
+}
+
+// WithConsole gives the switch a serial console, if the model has a command line: on
+// Linux a pseudo-terminal, and everywhere a TCP port that passes on every byte, for one
+// client at a time. A session there stays open when the client leaves without "logout". The
+// user name and password are those of SSH and Telnet. See [ConsoleFace].
+//
+// A program that is killed while it has the pseudo-terminal for itself (TIOCEXCL) leaves it
+// so; only a real port gets free then.
+func WithConsole() Option {
+	return func(v *VirtualSwitch) { v.hasConsole = true }
 }
 
 // WithPort sets the UDP port for SNMP or NSDP, whichever the model speaks; no
@@ -165,13 +184,13 @@ func WithSSHHostKey(key crypto.Signer) Option {
 	return func(v *VirtualSwitch) { v.sshHostKey = key }
 }
 
-// Received counts what clients have sent to the SSH, telnet and web servers of one
+// Received counts what clients have sent to the SSH, telnet, console and web servers of one
 // State, right or wrong. A test can show with it that a client which does not
 // trust the switch sends it nothing.
 type Received struct {
-	// UserNames counts user names over SSH and telnet. SSH sends it with every attempt.
+	// UserNames counts user names over SSH, telnet and the console. SSH sends it with every attempt.
 	UserNames int
-	// Passwords counts passwords over SSH and telnet.
+	// Passwords counts passwords over the same three.
 	Passwords int
 	// WebRequests counts requests to the web UI, over HTTP or HTTPS.
 	WebRequests int
@@ -230,7 +249,7 @@ func NewVirtualSwitch(modelKey string, opts ...Option) (*VirtualSwitch, error) {
 // Stop first.
 func (v *VirtualSwitch) Start() error {
 	v.mu.Lock()
-	if v.snmpFace != nil || v.nsdpFace != nil || v.httpFace != nil || v.sshFace != nil || v.telnetFace != nil {
+	if v.snmpFace != nil || v.nsdpFace != nil || v.httpFace != nil || v.sshFace != nil || v.telnetFace != nil || v.consoles != nil {
 		v.mu.Unlock()
 		return errors.New("virtual: VirtualSwitch.Start: already started")
 	}
@@ -336,6 +355,20 @@ func (v *VirtualSwitch) Start() error {
 		v.telnetFace = face
 	}
 
+	if v.hasConsole && v.modelInfo.HasCommandLine() {
+		spec, err := fastpath.CLISpec(v.modelInfo)
+		if err != nil {
+			return fail(err)
+		}
+		consoles, err := startConsoles(func() *ConsoleFace {
+			return NewConsoleFace(v.State, spec, v.cliUsername, v.cliPassword)
+		}, v.Host)
+		if err != nil {
+			return fail(err)
+		}
+		v.ConsolePath, v.ConsolePort, v.consoles = consoles.path, consoles.port, consoles
+	}
+
 	if v.snmpFace == nil && v.nsdpFace == nil && v.httpFace == nil && v.sshFace == nil && v.telnetFace == nil {
 		v.mu.Unlock()
 		return fmt.Errorf("model %q has no protocol face this package can bind (no SNMP/NSDP/HTTP/SSH/Telnet backend): %w",
@@ -379,8 +412,16 @@ func (v *VirtualSwitch) detachLocked() func() error {
 	telnetFace := v.telnetFace
 	v.telnetFace = nil
 	v.TelnetPort = 0
+	consoles := v.consoles
+	v.consoles = nil
+	v.ConsolePath, v.ConsolePort = "", 0
 	return func() error {
 		var firstErr error
+		if consoles != nil {
+			if err := consoles.Stop(); err != nil {
+				firstErr = fmt.Errorf("virtual: VirtualSwitch.Stop: %w", err)
+			}
+		}
 		if snmpFace != nil {
 			if err := snmpFace.Stop(); err != nil {
 				firstErr = fmt.Errorf("virtual: VirtualSwitch.Stop: %w", err)

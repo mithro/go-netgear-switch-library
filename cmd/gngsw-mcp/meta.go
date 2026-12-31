@@ -83,7 +83,7 @@ func registerMetaTools(s *mcp.Server, env EnvFunc) {
 // supportIn is get_support's input.
 type supportIn struct {
 	Model   string  `json:"model"             jsonschema:"switch model key"`
-	Backend *string `json:"backend,omitempty" jsonschema:"only this backend: snmp, nsdp, http, ssh or telnet"`
+	Backend *string `json:"backend,omitempty" jsonschema:"only this backend: snmp, nsdp, http, ssh, telnet or console"`
 }
 
 // identifyIn is identify's input: an inventory switch name, or host and model.
