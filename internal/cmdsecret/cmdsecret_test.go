@@ -161,6 +161,8 @@ func TestHideInMessage(t *testing.T) {
 		"Password {changed for bob from 2001:db8::7 to Zzqx}",
 		"Password {changed for bob via https://192.0.2.7:Zzqx}",
 		"Password {changed for bob via https://192.0.2.7/?x=Zzqx}",
+		"Password {changed for bob via https://Zzqx@192.0.2.7/}",
+		"Password {changed for bob via https://bob:Zzqx@192.0.2.7/}",
 		"User admin password {reset to Zzqx}",
 
 		"password: {Zzqx Zzqx}",
