@@ -26,3 +26,9 @@ Four more are from Python PRs #39 and #44. They were read on 30 December 2026:
 `{gsm7252ps,gsm7228ps}_poeConfiguration.html`, the PoE power budget, and
 `{gsm7252ps,gsm7228ps}_xe_poeInterfaceConfiguration.js`, the script that holds
 the labels of the PoE page (`/scripts/_xe_poeInterfaceConfiguration.js`).
+
+Two are from Python's branch `s3300-http-vlan`, commit 0222c93, which is not in its main
+branch. `gsm7228ps_vlan_configuration_live.html` is the S3300's page for creating and deleting
+VLANs, read from 10.1.5.11 (firmware 6.6.4.26) on 30 December 2026.
+`gsm7228ps_vlan_submitted_forms.json` has what that page sent in a browser on the same day,
+with a local web server in place of the switch. No form was sent to a switch.

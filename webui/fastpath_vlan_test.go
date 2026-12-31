@@ -96,11 +96,16 @@ func (w *xeVlanWire) RoundTrip(r *http.Request) (*http.Response, error) {
 
 func xeVlanWriter(t *testing.T) (*virtual.State, *webui.Writer, *xeVlanWire) {
 	t.Helper()
-	st := virtual.SeedGSM7252PS()
-	_, addr := startFace(t, "gsm7252ps", st)
+	return vlanPageWriter(t, "gsm7252ps", virtual.SeedGSM7252PS())
+}
+
+// vlanPageWriter is a writer for a fake of a model with the page xeVlanPath.
+func vlanPageWriter(t *testing.T, key string, st *virtual.State) (*virtual.State, *webui.Writer, *xeVlanWire) {
+	t.Helper()
+	_, addr := startFace(t, key, st)
 	wire := &xeVlanWire{path: xeVlanPath, left: map[string]time.Duration{}}
-	client := webui.NewHTTPClient(addr, "password", webui.HTTPSpecs["gsm7252ps"], webui.WithTransport(wire))
-	m, err := model.GetModel("gsm7252ps")
+	client := webui.NewHTTPClient(addr, "password", webui.HTTPSpecs[key], webui.WithTransport(wire))
+	m, err := model.GetModel(key)
 	if err != nil {
 		t.Fatal(err)
 	}

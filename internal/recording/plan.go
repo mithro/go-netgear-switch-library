@@ -212,7 +212,8 @@ func pagesFor(m *model.SwitchModel) ([]Page, error) {
 	case "gs110emx":
 		add(true, "/function.js")
 	case "gsm7228ps":
-		add(true, "/vlanConfiguration.html", "/httpConfiguration.html", "/httpsConfiguration.html", "/sshConfiguration.html", "/telnet.html")
+		add(false, spec.VlanRowsPath)
+		add(true, "/httpConfiguration.html", "/httpsConfiguration.html", "/sshConfiguration.html", "/telnet.html")
 	case "m4300-24x":
 		add(true, "/v1/vlanConfiguration.html")
 	case "m4300-16x":

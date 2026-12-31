@@ -62,6 +62,15 @@ var deliberateDifferences = map[matrixKey]Support{
 	{"m4300-24x", "http", "set_pvid"}: SupportUnsupported,
 }
 
+// pendingVerdicts are the operations that Python's table has as unsupported until a
+// branch of it is merged, with Go's value.
+var pendingVerdicts = map[matrixKey]Support{
+	// Python's branch s3300-http-vlan (0222c93), not in its main branch, has the page
+	// and says "unverified" too.
+	{"gsm7228ps", "http", "create_vlan"}: SupportUnverified,
+	{"gsm7228ps", "http", "delete_vlan"}: SupportUnverified,
+}
+
 // onlyInGo are the writes that Go has and Python does not: "Speed and flow control of
 // a port" there. They have a caveat too.
 var onlyInGo = map[matrixKey]bool{
@@ -154,6 +163,12 @@ func TestGoMatrixMatchesPinnedPythonMatrix(t *testing.T) {
 			}
 			want.Support, want.ReasonNonEmpty = string(goSupport), true
 		}
+		if goSupport, ok := pendingVerdicts[k]; ok {
+			if want.Support != string(SupportUnsupported) {
+				t.Errorf("%v: Python no longer says unsupported, so remove it from pendingVerdicts", k)
+			}
+			want.Support = string(goSupport)
+		}
 		if onlyInGo[k] {
 			if want.Support == string(SupportSupported) {
 				t.Errorf("%v: Python supports it too, so remove it from onlyInGo", k)
@@ -182,6 +197,11 @@ func TestGoMatrixMatchesPinnedPythonMatrix(t *testing.T) {
 	for k := range deliberateDifferences {
 		if !seen[k] {
 			t.Errorf("deliberateDifferences has %v, which matches no row", k)
+		}
+	}
+	for k := range pendingVerdicts {
+		if !seen[k] {
+			t.Errorf("pendingVerdicts has %v, which matches no row", k)
 		}
 	}
 	for k := range onlyInGo {

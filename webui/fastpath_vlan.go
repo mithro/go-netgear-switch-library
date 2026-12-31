@@ -1,10 +1,11 @@
 package webui
 
-// fastpath_vlan.go: creating and deleting VLANs on the gsm7252ps's VLAN
-// Configuration page, /vlanConfiguration.html. Ported from Python #41
-// (http_write.py and protocols/http/forms.py at d4e885d).
+// fastpath_vlan.go: creating and deleting VLANs on the VLAN Configuration page,
+// /vlanConfiguration.html, of the gsm7252ps and gsm7228ps (S3300). Ported from Python
+// #41 (http_write.py and protocols/http/forms.py at d4e885d) and, for the gsm7228ps,
+// from its branch s3300-http-vlan (0222c93), which is not in its main branch.
 //
-// MEASURED by the Python project:
+// MEASURED by the Python project on the gsm7252ps:
 //   - the page, on 10.1.5.22 (2026-08-02);
 //   - the forms it sends, by pressing its buttons in a browser with the switch's
 //     own scripts (gsm7252ps_vlan_submitted_forms.json). A browser also repeats
@@ -15,6 +16,18 @@ package webui
 //
 // NOT measured: how the switch refuses, a blank name, deleting a VLAN that has
 // ports, and a table that changes between the read and the write.
+//
+// On the gsm7228ps NO WRITE WAS EVER SENT TO A REAL SWITCH, so the root package
+// refuses it ([VLANWriteUnverified]). The Python project captured there, on
+// 10.1.5.11 (firmware 6.6.4.26) on 2026-12-30:
+//   - the page, with 53 VLANs (gsm7228ps_vlan_configuration_live.html);
+//   - the forms it sends, by pressing its buttons in a browser with the switch's own
+//     scripts (gsm7228ps_vlan_submitted_forms.json). Nine more scripts and the outer
+//     frame were never captured, and one script is the M4300-24X's. That the real
+//     ones change no field is ASSUMED.
+//
+// ASSUMED there too: every answer to a form, and that a new VLAN is Static and has no
+// ports, as on the gsm7252ps.
 
 import (
 	"context"
@@ -41,8 +54,16 @@ const (
 	xuiVlanApply = "v_6_1_4"
 
 	// xuiVlanReset is the page's "Reset Configuration", which erases every VLAN
-	// on the switch. No request may contain it.
+	// on the switch. The gsm7252ps's page never sends it with a VLAN. The
+	// gsm7228ps's ADD does, and there it must be xuiVlanOff: the control is a checkbox
+	// that gives "Enable" if ticked and "Disable" if not. Recorded both ways.
 	xuiVlanReset = "v_1_1_1"
+	xuiVlanOff   = "Disable"
+	// xuiVlanResetApply is the APPLY that the gsm7228ps's page sends in place of
+	// xuiVlanApply when the reset is ticked. No request may contain it.
+	xuiVlanResetApply = "v_6_1_5"
+	// xuiVlanResetKey is where vlanTable has the reset, on the gsm7228ps.
+	xuiVlanResetKey = "Reset Configuration"
 
 	// The page's own limits, from its messages.
 	xuiVlanMax = 4093
@@ -52,25 +73,45 @@ var (
 	xuiVlanNameRE = regexp.MustCompile(`^[A-Za-z0-9 _-]{0,32}$`)
 	// xuiVlanNeverSent are the cells that the page disables on every submit.
 	xuiVlanNeverSent = []string{"v_2_1_5", "v_2_1_6"}
-	// xuiVlanSettings are the internal VLAN allocation settings. A browser sends
-	// them back unchanged.
-	xuiVlanSettings = []string{"v_4_1_1", "v_4_2_1"}
-	xuiVlanLabels   = map[string]string{xuiVlanAdd: "ADD", xuiVlanDelete: "DELETE", xuiVlanApply: "APPLY"}
+	xuiVlanLabels    = map[string]string{xuiVlanAdd: "ADD", xuiVlanDelete: "DELETE", xuiVlanApply: "APPLY"}
 )
 
+// xuiVlanLayout is how the page of one model differs in what its buttons send.
+type xuiVlanLayout struct {
+	// settings are settings of the whole page. Both buttons send them back unchanged.
+	settings []string
+	// addOff are the fields that ADD sends as "Disable". Nothing is sent, by either
+	// button, if the page shows the reset as anything else.
+	addOff []string
+	// deleteID is where DELETE repeats the number of the VLAN, of the last one if it is
+	// to delete several. The page has the field disabled until then.
+	deleteID string
+	// fillsName says that the page never sends an empty name: it makes one up.
+	fillsName bool
+}
+
+// xuiVlanLayouts has every model whose VlanRowsPath is such a page.
+var xuiVlanLayouts = map[string]xuiVlanLayout{
+	// The internal VLAN allocation base and policy.
+	"gsm7252ps": {settings: []string{"v_4_1_1", "v_4_2_1"}},
+	"gsm7228ps": {
+		addOff:    []string{xuiVlanReset, "v_g_2_1_6"}, // the second is "Make Static"
+		deleteID:  "v_2_2_1",                           // "Last VLAN To Delete"
+		fillsName: true,
+	},
+}
+
+func (l xuiVlanLayout) addSendsReset() bool { return slices.Contains(l.addOff, xuiVlanReset) }
+
 // vlanWriteMissing is what is still needed to write the VLANs of a managed model
-// other than the gsm7252ps. Its web UI has a VLAN Configuration page too.
-//
-//   - gsm7228ps: its scripts are captured and differ from the gsm7252ps's. ADD
-//     disables nothing, so the page's own values decide what is sent, and DELETE
-//     fills in a "Last VLAN To Delete" field.
-//   - M4300: the -24X's scripts are captured, but the pages carry cell metadata
-//     of their own.
+// other than the gsm7252ps and gsm7228ps: the M4300s. Their web UI has a VLAN
+// Configuration page too. The -24X's scripts are captured, but the pages carry cell
+// metadata of their own, and those of the gsm7252ps and gsm7228ps differ too, so
+// neither says what an M4300 sends.
 //
 // Python's tests/fixtures/http/fastpath_vlan_scripts.json lists those scripts by
 // SHA-256. They are NETGEAR's and in neither repository.
 var vlanWriteMissing = map[string]string{
-	"gsm7228ps": "the served HTML of /vlanConfiguration.html",
 	"m4300-24x": "the served HTML of its VLAN Configuration page",
 	"m4300-16x": "the served HTML of its VLAN Configuration page, and its NetGearAppJS.js and NetGearGlobalJS.js",
 }
@@ -82,8 +123,12 @@ func VLANWriteUnverified(spec *HTTPModelSpec, op string) string {
 	if spec.VlanRowsPath == "" || spec.VlanRowsVerified {
 		return ""
 	}
-	return fmt.Sprintf("model %q: HTTP %s was never run on a real switch, and the web page it uses can also erase every VLAN. Use NSDP",
-		spec.ModelKey, op)
+	instead := "SNMP or the CLI"
+	if isGS110EMXDialect(spec) {
+		instead = "NSDP"
+	}
+	return fmt.Sprintf("model %q: HTTP %s was never run on a real switch, and the web page it uses can also erase every VLAN. Use %s",
+		spec.ModelKey, op, instead)
 }
 
 // VLANWriteRefusal says why op, "create_vlan" or "delete_vlan", is not possible
@@ -113,7 +158,7 @@ type vlanTable map[string]string
 
 func vlanKey(vlan int) string { return fmt.Sprintf("VLAN %d", vlan) }
 
-func readXUIVlanState(page XuiListPage) (vlanTable, error) {
+func readXUIVlanState(page XuiListPage, layout xuiVlanLayout) (vlanTable, error) {
 	out := vlanTable{}
 	for _, row := range page.Rows {
 		id, ok := row.Field(xuiVlanID)
@@ -128,7 +173,7 @@ func readXUIVlanState(page XuiListPage) (vlanTable, error) {
 		}
 		out[key] = xuiVlanValue(name, kind)
 	}
-	for _, name := range xuiVlanSettings {
+	for _, name := range layout.settings {
 		value, ok := page.Nav[name]
 		if !ok {
 			return nil, errUnexpectedPage("%s: the page does not show its setting %s", page.Action, name)
@@ -142,17 +187,37 @@ func xuiVlanValue(name, kind string) string { return fmt.Sprintf("%q %s", name, 
 
 // checkXUIVlanForm returns body if it holds exactly want and the fields that
 // every form of the page has. So whatever a malformed page put in a row, no other
-// field is sent: above all not the reset, and no cell of another row.
-func checkXUIVlanForm(page XuiListPage, body map[string]string, want ...string) (map[string]string, error) {
+// field is sent: above all not the reset, unless it is in off, and no cell of another
+// row. The fields in off are wanted too, and each must be "Disable".
+func checkXUIVlanForm(page XuiListPage, layout xuiVlanLayout, body map[string]string, off []string, want ...string) (map[string]string, error) {
 	want = append(want, xuiVlanApply, "submit_flag", "submit_target", "err_flag", "err_msg", "clazz_information")
-	want = append(want, xuiVlanSettings...)
+	want = append(want, layout.settings...)
+	want = append(want, off...)
 	want = slices.AppendSeq(want, maps.Keys(page.Tokens))
 	slices.Sort(want)
 	got := slices.Sorted(maps.Keys(body))
-	if _, reset := body[xuiVlanReset]; reset || !slices.Equal(got, want) {
+	_, reset := body[xuiVlanReset]
+	_, resetApply := body[xuiVlanResetApply]
+	if reset && !slices.Contains(off, xuiVlanReset) || resetApply || !slices.Equal(got, want) {
 		return nil, errUnexpectedPage("page %q: refusing to send a VLAN write with the fields %v, not %v", page.Action, got, want)
 	}
+	for _, name := range off {
+		if body[name] != xuiVlanOff {
+			return nil, errUnexpectedPage("page %q: refusing to send a VLAN write with %s=%q, not %q", page.Action, name, body[name], xuiVlanOff)
+		}
+	}
 	return body, nil
+}
+
+// refuseXUIVlanReset returns an error if the page of a model whose ADD sends the reset
+// shows it as anything but "Disable". The writes send their own "Disable" and never
+// what the page shows, but the switch would then be in a state that nobody has seen.
+func refuseXUIVlanReset(page XuiListPage, layout xuiVlanLayout, state vlanTable) error {
+	if shown := state[xuiVlanResetKey]; layout.addSendsReset() && shown != xuiVlanOff {
+		return errUnexpectedPage("page %q shows Reset Configuration as %q, not %q; refusing to send a VLAN write, since it could erase every VLAN",
+			page.Action, shown, xuiVlanOff)
+	}
+	return nil
 }
 
 // xuiVlanPageWithoutReset returns page without the reset control. It refuses a
@@ -162,7 +227,7 @@ func checkXUIVlanForm(page XuiListPage, body map[string]string, want ...string) 
 //
 // The fields and buttons come after the table, so a page that was cut off inside
 // the table is refused too.
-func xuiVlanPageWithoutReset(page XuiListPage, path string) (XuiListPage, error) {
+func xuiVlanPageWithoutReset(page XuiListPage, layout xuiVlanLayout, path string) (XuiListPage, error) {
 	// The captured page posts to its own path and "/a1".
 	target := strings.TrimPrefix(path, "/")
 	if page.Action != path+"/a1" || page.Hidden["submit_target"] != target {
@@ -171,14 +236,18 @@ func xuiVlanPageWithoutReset(page XuiListPage, path string) (XuiListPage, error)
 	}
 	nav := maps.Clone(page.Nav)
 	delete(nav, xuiVlanReset)
-	if len(page.Nav) != len(xuiVlanSettings)+1 || len(nav) != len(xuiVlanSettings) {
+	if len(page.Nav) != len(layout.settings)+1 || len(nav) != len(layout.settings) {
 		return page, errUnexpectedPage("page %q shows the page-level fields %v, not the ones captured; refusing to build a VLAN write from it",
 			page.Action, slices.Sorted(maps.Keys(page.Nav)))
 	}
-	for _, name := range xuiVlanSettings {
+	for _, name := range layout.settings {
 		if _, ok := nav[name]; !ok {
 			return page, errUnexpectedPage("page %q does not show %s; refusing to build a VLAN write from it", page.Action, name)
 		}
+	}
+	if layout.deleteID != "" && !slices.Equal(page.NavDisabled, []string{layout.deleteID}) {
+		return page, errUnexpectedPage("page %q has the disabled page-level fields %v, not [%s]; refusing to build a VLAN write from it",
+			page.Action, page.NavDisabled, layout.deleteID)
 	}
 	for name, label := range xuiVlanLabels {
 		if page.Buttons[name] != label {
@@ -192,7 +261,7 @@ func xuiVlanPageWithoutReset(page XuiListPage, path string) (XuiListPage, error)
 
 // xuiVlanAddForm returns the request of the ADD button. The new VLAN goes in the
 // page's blank row, whose type cell a browser leaves out.
-func xuiVlanAddForm(page XuiListPage, vlan int, name string) (map[string]string, error) {
+func xuiVlanAddForm(page XuiListPage, layout xuiVlanLayout, vlan int, name string) (map[string]string, error) {
 	status := page.Template["v_g_2_1_4"]
 	if status != "Add" {
 		return nil, errUnexpectedPage("page %q: the status cell of the blank row is %q, not \"Add\"; refusing to build a VLAN create from it", page.Action, status)
@@ -206,13 +275,20 @@ func xuiVlanAddForm(page XuiListPage, vlan int, name string) (map[string]string,
 		"submit_flag": XUIOperationSubmit, "err_flag": "0", "err_msg": "",
 		xuiVlanAdd: page.Buttons[xuiVlanAdd], xuiVlanApply: page.Buttons[xuiVlanApply],
 	})
-	return checkXUIVlanForm(page, body, "v_g_2_1_1", "v_g_2_1_2", "v_g_2_1_4", xuiVlanAdd)
+	for _, name := range layout.addOff {
+		if shown := page.Template[name]; name != xuiVlanReset && shown != xuiVlanOff {
+			return nil, errUnexpectedPage("page %q: the cell %s of the blank row is %q, not %q; refusing to build a VLAN create from it",
+				page.Action, name, shown, xuiVlanOff)
+		}
+		body[name] = xuiVlanOff
+	}
+	return checkXUIVlanForm(page, layout, body, layout.addOff, "v_g_2_1_1", "v_g_2_1_2", "v_g_2_1_4", xuiVlanAdd)
 }
 
 // xuiVlanDeleteForm returns the request of the DELETE button with only row
 // selected. It is right for a row of type Static; for others the page sends
 // different cells.
-func xuiVlanDeleteForm(page XuiListPage, row XuiRow) (map[string]string, error) {
+func xuiVlanDeleteForm(page XuiListPage, layout xuiVlanLayout, row XuiRow) (map[string]string, error) {
 	if row.Checkbox == nil {
 		return nil, errUnexpectedPage("page %q: row %q has no usable checkbox, so it cannot be selected; refusing to send a DELETE that selects nothing", page.Action, row.Prefix)
 	}
@@ -221,13 +297,29 @@ func xuiVlanDeleteForm(page XuiListPage, row XuiRow) (map[string]string, error) 
 		return nil, errUnexpectedPage("%v", err)
 	}
 	body[xuiVlanApply] = page.Buttons[xuiVlanApply]
-	return checkXUIVlanForm(page, body, *row.Checkbox, xuiVlanDelete,
-		row.Prefix+xuiVlanID, row.Prefix+xuiVlanName, row.Prefix+xuiVlanType, row.Prefix+xuiVlanStatus)
+	want := []string{
+		*row.Checkbox, xuiVlanDelete,
+		row.Prefix + xuiVlanID, row.Prefix + xuiVlanName, row.Prefix + xuiVlanType, row.Prefix + xuiVlanStatus,
+	}
+	if layout.deleteID != "" {
+		body[layout.deleteID], _ = row.Field(xuiVlanID)
+		want = append(want, layout.deleteID)
+	}
+	return checkXUIVlanForm(page, layout, body, nil, want...)
+}
+
+// xuiVlanLayout returns what the page of this model sends.
+func (w *Writer) xuiVlanLayout() (xuiVlanLayout, error) {
+	layout, ok := xuiVlanLayouts[w.spec.ModelKey]
+	if !ok {
+		return layout, fmt.Errorf("model %q: what its VLAN Configuration page sends is not known: %w", w.spec.ModelKey, model.ErrUnsupportedCapability)
+	}
+	return layout, nil
 }
 
 // xuiVlanPage reads the page, for a write or to check one, and refuses it if any
 // part is missing.
-func (w *Writer) xuiVlanPage(ctx context.Context) (XuiListPage, vlanTable, error) {
+func (w *Writer) xuiVlanPage(ctx context.Context, layout xuiVlanLayout) (XuiListPage, vlanTable, error) {
 	html, err := w.session.GetPage(ctx, w.spec.VlanRowsPath)
 	if err != nil {
 		return XuiListPage{}, nil, err
@@ -236,10 +328,14 @@ func (w *Writer) xuiVlanPage(ctx context.Context) (XuiListPage, vlanTable, error
 	if err != nil {
 		return XuiListPage{}, nil, err
 	}
-	if page, err = xuiVlanPageWithoutReset(page, w.spec.VlanRowsPath); err != nil {
+	shown := page.Nav[xuiVlanReset]
+	if page, err = xuiVlanPageWithoutReset(page, layout, w.spec.VlanRowsPath); err != nil {
 		return XuiListPage{}, nil, err
 	}
-	state, err := readXUIVlanState(page)
+	state, err := readXUIVlanState(page, layout)
+	if err == nil && layout.addSendsReset() {
+		state[xuiVlanResetKey] = shown
+	}
 	return page, state, err
 }
 
@@ -252,20 +348,30 @@ func (w *Writer) xuiCreateVlan(ctx context.Context, vlan int, name string) error
 	if !xuiVlanNameRE.MatchString(name) {
 		return errHTTP("VLAN name %q: this web UI takes up to 32 letters, digits, dashes, spaces and underscores", name)
 	}
-	page, before, err := w.xuiVlanPage(ctx)
+	layout, err := w.xuiVlanLayout()
 	if err != nil {
+		return err
+	}
+	if name == "" && layout.fillsName {
+		return errHTTP("VLAN %d: this web UI makes no VLAN without a name. Its page fills in VLAN%04d; give that name to get the same", vlan, vlan)
+	}
+	page, before, err := w.xuiVlanPage(ctx, layout)
+	if err != nil {
+		return err
+	}
+	if err := refuseXUIVlanReset(page, layout, before); err != nil {
 		return err
 	}
 	if _, exists := before[vlanKey(vlan)]; exists {
 		return &vlanError{errUnexpectedPage("VLAN %d already exists", vlan)}
 	}
-	form, err := xuiVlanAddForm(page, vlan, name)
+	form, err := xuiVlanAddForm(page, layout, vlan, name)
 	if err != nil {
 		return err
 	}
 	want := maps.Clone(before)
 	want[vlanKey(vlan)] = xuiVlanValue(name, "Static")
-	return w.applyXUIVlan(ctx, page.Action, form, fmt.Sprintf("create VLAN %d", vlan), vlan, before, want)
+	return w.applyXUIVlan(ctx, layout, page.Action, form, fmt.Sprintf("create VLAN %d", vlan), vlan, before, want)
 }
 
 // xuiDeleteVlan deletes a VLAN with the page's DELETE button.
@@ -276,8 +382,15 @@ func (w *Writer) xuiCreateVlan(ctx context.Context, vlan int, name string) error
 // known. The page is read immediately before the write to keep that time short,
 // and the read-back reports a VLAN that went instead.
 func (w *Writer) xuiDeleteVlan(ctx context.Context, vlan int) error {
-	page, before, err := w.xuiVlanPage(ctx)
+	layout, err := w.xuiVlanLayout()
 	if err != nil {
+		return err
+	}
+	page, before, err := w.xuiVlanPage(ctx, layout)
+	if err != nil {
+		return err
+	}
+	if err := refuseXUIVlanReset(page, layout, before); err != nil {
 		return err
 	}
 	row, ok := page.RowFor(xuiVlanID, strconv.Itoa(vlan))
@@ -287,13 +400,13 @@ func (w *Writer) xuiDeleteVlan(ctx context.Context, vlan int) error {
 	if kind, _ := row.Field(xuiVlanType); kind != "Static" {
 		return fmt.Errorf("VLAN %d has type %q; only the request that deletes a \"Static\" VLAN is established for this web UI: %w", vlan, kind, model.ErrUnsupportedCapability)
 	}
-	form, err := xuiVlanDeleteForm(page, row)
+	form, err := xuiVlanDeleteForm(page, layout, row)
 	if err != nil {
 		return err
 	}
 	want := maps.Clone(before)
 	delete(want, vlanKey(vlan))
-	return w.applyXUIVlan(ctx, page.Action, form, fmt.Sprintf("delete VLAN %d", vlan), vlan, before, want)
+	return w.applyXUIVlan(ctx, layout, page.Action, form, fmt.Sprintf("delete VLAN %d", vlan), vlan, before, want)
 }
 
 // applyXUIVlan sends form and reads the whole page back. Everything on it must be
@@ -305,7 +418,7 @@ func (w *Writer) xuiDeleteVlan(ctx context.Context, vlan int) error {
 // Unlike apply, it also reads back after a reply without an err_flag. The switch
 // gave such a reply, "/index.html ", to a form that it ignored, and the table
 // tells more than the reply.
-func (w *Writer) applyXUIVlan(ctx context.Context, action string, form map[string]string, what string, vlan int, before, want vlanTable) error {
+func (w *Writer) applyXUIVlan(ctx context.Context, layout xuiVlanLayout, action string, form map[string]string, what string, vlan int, before, want vlanTable) error {
 	reply, err := w.session.PostForm(ctx, action, form)
 	if err != nil {
 		return errWrite(what, err)
@@ -320,7 +433,7 @@ func (w *Writer) applyXUIVlan(ctx context.Context, action string, form map[strin
 	} else if msg, refused := ParseFastpathErr(reply); refused {
 		return fmt.Errorf("switch refused %s: %s: %w", what, msg, model.ErrHTTP)
 	}
-	_, after, err := w.xuiVlanPage(ctx)
+	_, after, err := w.xuiVlanPage(ctx, layout)
 	if err != nil {
 		return unverified(what, err)
 	}

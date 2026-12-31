@@ -163,6 +163,21 @@ The crosslang test therefore uses the writers. Points 2 and 3 above hold here to
 5. **The refusal of the facade** names NSDP as the way to do it, and says that the
    page can erase every VLAN.
 
+## Creating and deleting VLANs on the S3300's web page (December 2026)
+
+Ported from Python's branch `s3300-http-vlan` (0222c93), which is not in its main branch. So
+the pinned Python calls both unsupported where Go says that they were never tried
+(`pendingVerdicts` in `capabilities/matrix_parity_test.go`), and has no page in its fake to
+compare with. The requests are those of the branch, and neither library's facade sends them.
+See VLAN-3 in `hardware-findings.md`. The points for the GSM7252PS above hold here too.
+
+1. **"Disable" for the reset and for "Make Static" is written by Go itself**, after it has
+   checked that the page shows it. Python sends back what the page shows, after the same check.
+2. **An empty name** is refused before the page is read, with an error wrapping `ErrHTTP`;
+   Python raises a plain `ValueError` afterwards.
+3. **The refusal of the facade** names SNMP and the command line as the way to do it, and says
+   that the page can erase every VLAN.
+
 ## Deleting a VLAN, every backend (December 2026)
 
 1. **Force is also needed if a protected port has the VLAN as its PVID**, member or

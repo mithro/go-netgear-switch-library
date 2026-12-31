@@ -1449,11 +1449,18 @@ func ParseXUIListPage(htmlStr, page string) (XuiListPage, error) {
 	}
 	formFields, _ := xuiInputsWithCheckboxes(xuiRowRE.ReplaceAllString(block, ""))
 	nav := make(map[string]string)
+	var navDisabled []string
 	for _, m := range xuiNavRowRE.FindAllStringSubmatch(block, -1) {
 		rowFields, _ := xuiInputsWithCheckboxes(m[1])
 		for n, v := range rowFields {
 			if xuiPageFieldRE.MatchString(n) {
 				nav[n] = unescapeHTML(v)
+			}
+		}
+		for _, input := range inputRE.FindAllStringSubmatch(m[1], -1) {
+			attrs := tagAttrs(input[1])
+			if _, disabled := attrs["disabled"]; disabled && xuiPageFieldRE.MatchString(attrs["name"]) {
+				navDisabled = append(navDisabled, attrs["name"])
 			}
 		}
 	}
@@ -1474,13 +1481,14 @@ func ParseXUIListPage(htmlStr, page string) (XuiListPage, error) {
 		}
 	}
 	return XuiListPage{
-		Action:   action,
-		Hidden:   hidden,
-		Buttons:  xuiButtons(block),
-		Rows:     rows,
-		Tokens:   tokens,
-		Nav:      nav,
-		Template: template,
+		Action:      action,
+		Hidden:      hidden,
+		Buttons:     xuiButtons(block),
+		Rows:        rows,
+		Tokens:      tokens,
+		Nav:         nav,
+		NavDisabled: navDisabled,
+		Template:    template,
 	}, nil
 }
 

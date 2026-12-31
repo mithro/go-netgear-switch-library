@@ -692,11 +692,9 @@ has not sent them to a real switch.
 - **Not measured:** how the switch refuses, a blank name, deleting a VLAN that has
   ports, deleting VLAN 1, and which VLAN goes if the table changes between the read
   and the delete (the request names both the row and the number).
-- **Other models.** The gsm7228ps and both M4300s have such a page too, and the library
-  refuses it there. The Python project captured that of the gsm7228ps, with its forms, on
-  2026-12-30 (branch `s3300-http-vlan`, commit 0222c93, not in its main branch); nothing was
-  created with it. That of the M4300s was never saved. It would take the HTML of the page
-  while logged in, and from the M4300-16X two scripts.
+- **Other models.** For the S3300 see [VLAN-3](#vlan-3-open-creating-and-deleting-vlans-on-the-s3300s-web-page).
+  Both M4300s have such a page too, and the library refuses it there: it was never saved.
+  It would take the HTML of the page while logged in, and from the M4300-16X two scripts.
 
 ## VLAN-2 (open): creating and deleting VLANs on the GS110EMX's web page
 
@@ -723,6 +721,41 @@ root package refuses it; NSDP, the default, does the same job.
   VLAN that nothing uses, compare everything over NSDP, and try the refusals. Python's
   `docs/superpowers/specs/2026-12-30-gs110emx-http-vlan-rows.md` has the steps, with
   the recovery. Then set `VlanRowsVerified` in `webui/endpoints.go`, in both libraries.
+
+## VLAN-3 (open): creating and deleting VLANs on the S3300's web page
+
+**Nothing here was sent to a real switch**, by this library or by Python. The root package
+refuses it, before the login; SNMP, the default, and telnet do the same job.
+
+- **Known, from captures** of the Python project (branch `s3300-http-vlan`, commit 0222c93,
+  not in its main branch), all of 2026-12-30: the page of 10.1.5.11, firmware 6.6.4.26, with
+  53 VLANs (`webui/testdata/http/gsm7228ps_vlan_configuration_live.html`), and the forms that
+  it sends when its buttons are pressed in a browser with the switch's own scripts
+  (`gsm7228ps_vlan_submitted_forms.json`).
+- **Assumed about those forms:** nine more scripts and the frame around the page were never
+  captured, and one script is the M4300-24X's. Stand-ins took their place. That the real
+  ones change no field is assumed.
+- **The danger:** the page's Reset Configuration erases every VLAN. The form that creates a
+  VLAN carries it, as `v_1_1_1=Disable`; with the box ticked the browser sent `Enable`, and
+  `v_6_1_5` in place of `v_6_1_4`. The writer always sends `Disable`, never `v_6_1_5`, and
+  nothing at all, for a delete too, if the page shows anything but `Disable`.
+- **Other than on the GSM7252PS:** a create also has `v_g_2_1_6=Disable` ("Make Static"), a
+  delete the VLAN's number once more in `v_2_2_1` ("Last VLAN To Delete"), and neither has
+  the settings for internal VLANs. For an empty name the page makes one up, `VLAN4007`; the
+  writer refuses an empty name and says so.
+- **By the page itself:** numbers 1 to 4093, and names of up to 32 letters, digits, dashes,
+  spaces and underscores. VLAN 1 has the type Default and 4089 Auto-Video; the writer
+  deletes only Static ones.
+- **Assumed:** every reply; that a new VLAN is Static and has no ports; that an existing
+  number and VLAN 1 are refused. Not known either: what becomes of the ports of a deleted
+  VLAN, how long a write takes, and which VLAN goes if the table changes just before.
+- **Saving:** the login before the write saves what was there before it, see
+  [WEB-2](#web-2-2026-12-30-a-login-to-the-s3300s-web-ui-saves-the-configuration). So a
+  restart brings back the VLANs from before the write only until somebody logs in again.
+  Whether the write itself saves is not known.
+- **To close it,** with the owner's yes, since each login saves: note the VLANs and PVIDs over
+  SNMP. Create and delete a VLAN that nothing uses, compare everything over SNMP, and try the
+  refusals. Then set `VlanRowsVerified` in `webui/endpoints.go`, and the same in Python.
 
 ## PORT-1 (open): what each backend says about a port
 
