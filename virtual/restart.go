@@ -228,7 +228,6 @@ func (l *bootLine) Read(p []byte) (int, error) {
 		l.kept = l.kept[n:]
 		return n, nil
 	}
-	l.kept = nil
 	for {
 		n, err := l.Reader.Read(p)
 		l.state.lockForSNMPRead()
