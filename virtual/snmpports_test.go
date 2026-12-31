@@ -18,16 +18,18 @@ import (
 type portClient struct {
 	*snmp.GoSNMPClient
 	sets           []string
+	vbs            []snmp.SetVarbind
 	before         func(n int) (send, answer bool)
 	pauses         int
 	failAfterPause bool          // no read is answered after the first pause
 	loseFrom       int           // the SET from which on loseRead counts
 	wait           time.Duration // how long a pause really takes
+	hidePort3      int           // the number of reads without rows of port 3 once a SET went out, or -1 for all
 	loseRead       int           // the number of reads to lose once a SET went out, or -1 for all
 }
 
 func (c *portClient) SetOnce(ctx context.Context, vb snmp.SetVarbind) error {
-	c.sets = append(c.sets, fmt.Sprintf("%s=%v", vb.OID[strings.LastIndex(vb.OID, ".13.1.")+6:], vb.Value))
+	c.sets, c.vbs = append(c.sets, fmt.Sprintf("%s=%v", vb.OID[strings.LastIndex(vb.OID, ".13.1.")+6:], vb.Value)), append(c.vbs, vb)
 	send, answer := true, true
 	if c.before != nil {
 		send, answer = c.before(len(c.sets))
@@ -47,7 +49,17 @@ func (c *portClient) Walk(ctx context.Context, oid string) ([]snmp.Row, error) {
 		c.loseRead--
 		return nil, fmt.Errorf("no answer: %w", model.ErrSNMP)
 	}
-	return c.GoSNMPClient.Walk(ctx, oid)
+	rows, err := c.GoSNMPClient.Walk(ctx, oid)
+	if len(c.sets) > 0 && c.hidePort3 != 0 {
+		c.hidePort3--
+		rows = slices.DeleteFunc(rows, func(row snmp.Row) bool { return strings.HasSuffix(row.OID, ".3") })
+	}
+	return rows, err
+}
+
+// WalkBulk is what the PoE operations use.
+func (c *portClient) WalkBulk(ctx context.Context, oid string, _ uint32) ([]snmp.Row, error) {
+	return c.Walk(ctx, oid)
 }
 
 // pause is the time between two reads. After ten the time for the change is over.

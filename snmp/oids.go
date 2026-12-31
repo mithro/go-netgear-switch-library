@@ -307,6 +307,20 @@ type VendorOids struct {
 	Base string
 	// PoEPowerMw is the column of power delivered per port, in milliwatts.
 	PoEPowerMw string
+	// The next six are other columns of the same table (agentPethPsePortTable), from the
+	// text of NETGEAR-POWER-ETHERNET-MIB. Nobody has read them on a switch.
+
+	// PoELimit is the column of set power limits, in milliwatts.
+	PoELimit string
+	// PoELimitType is the column that says where the limit comes from.
+	PoELimitType string
+	// PoEHighPower is the column that says whether the port may deliver high power.
+	PoEHighPower string
+	// PoEDetection is the column of detection types.
+	PoEDetection string
+	// PoELimitMin and PoELimitMax are the columns of the lowest and highest limit that a
+	// port takes, in milliwatts.
+	PoELimitMin, PoELimitMax string
 	// BoxFan is the column of fan speeds, in RPM.
 	BoxFan string
 	// BoxPSUPower is the column of power supply readings, in watts.
@@ -387,6 +401,12 @@ func vendorOidsFor(base string) VendorOids {
 	return VendorOids{
 		Base:                       base,
 		PoEPowerMw:                 base + ".15.1.1.1.2",
+		PoELimit:                   base + ".15.1.1.1.1",
+		PoELimitType:               base + ".15.1.1.1.6",
+		PoEHighPower:               base + ".15.1.1.1.7",
+		PoEDetection:               base + ".15.1.1.1.8",
+		PoELimitMin:                base + ".15.1.1.1.11",
+		PoELimitMax:                base + ".15.1.1.1.12",
 		BoxFan:                     base + ".43.1.6.1.4",
 		BoxPSUPower:                base + ".43.1.8.1.5",
 		BoxTemp:                    base + ".43.1.15.1.3",

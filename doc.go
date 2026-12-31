@@ -96,12 +96,15 @@
 //     if theirs is different. [WithCLIUsername] if the login is not "admin".
 //
 // Web UI certificates and SSH host keys are not checked unless you say which ones to
-// expect, with [WithHTTPSCertificate], for the M4300-16X, and [WithSSHHostKey]. Any
+// expect, with [WithHTTPSCertificate], for a web UI over HTTPS, and [WithSSHHostKey]. Any
 // other then gives an error wrapping [ErrIdentityMismatch] before a user name or
 // password is sent. Read the present ones with [Switch.GetHTTPSCertificate] and
 // [Switch.GetSSHHostKey]; neither logs in. SNMPv2c, NSDP, HTTP and telnet are not
 // encrypted, and nothing can be pinned there. Use this library on a management network
 // you trust.
+//
+// The web UI is used over plain HTTP, except on the M4300-16X. [WithHTTPS] asks for HTTPS
+// on the GSM7252PS, S3300 and M4300-24X, where nobody has tried it on a real switch.
 //
 // [BackendConsole] is the command line on the switch's serial port. Say where that is
 // with [WithConsole], and name the backend; it is never a default, and no model lists it.
@@ -124,7 +127,8 @@
 // and [Switch.GetPoEBudget] the power that the whole switch can supply and is
 // supplying. How much of the configuration is reported depends on the model and
 // the backend: see [PoEStatus]. [Switch.SetPoEConfig]
-// changes it, over the web UI or the command line; SNMP has only the priority.
+// changes it, over the web UI or the command line. SNMP has all but the power mode. Of
+// all that, only the priority's code for low was seen on a switch.
 //
 // # Writing
 //
@@ -208,6 +212,7 @@
 //	snmp.write_community = "${SWITCH_WRITE_COMMUNITY}"
 //	http.password = "!pass show switches/rack1"
 //	ssh.host_key_sha256 = "SHA256:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU"
+//	https.use = true
 //
 //	[switches.desk]
 //	model = "gs110emx"
@@ -221,13 +226,15 @@
 // either written out literally must be readable by its owner only, which cannot be
 // checked on Windows. snmp.community is always taken as written.
 //
+// https.use = true asks for the web UI over HTTPS, see [WithHTTPS].
+//
 // ssh.host_key_sha256 is the host key to expect, see [WithSSHHostKey], and
 // https.certificate_sha256 the certificate, see [WithHTTPSCertificate]. Each is one
 // fingerprint or a list. One that can never be checked, such as a certificate for a
 // model whose web UI is not used over HTTPS, is an error when the file is loaded, and so
 // is any other key in the tables ssh and https, and anything elsewhere in the file that
 // looks like a pin by its name or value, or is a table called ssh or https. Write the
-// two lines as above, before any header such as [switches.rack1.http]: a dotted key
+// lines as above, before any header such as [switches.rack1.http]: a dotted key
 // after that would belong to the http table.
 //
 // console.device is the serial console, such as "/dev/ttyUSB0" or "tcp://HOST:PORT", and

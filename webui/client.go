@@ -66,6 +66,7 @@ import (
 	"time"
 
 	"github.com/mithro/go-netgear-switch-library/internal/pin"
+	"github.com/mithro/go-netgear-switch-library/internal/presented"
 	"github.com/mithro/go-netgear-switch-library/model"
 )
 
@@ -228,6 +229,9 @@ func NewHTTPClient(host, password string, spec *HTTPModelSpec, opts ...ClientOpt
 	unusable := checkWebHost(host)
 	tlsConfig := &tls.Config{
 		InsecureSkipVerify: !cfg.verifyTLS, //nolint:gosec // switch web UIs use self-signed certs; matches Python's verify=False default.
+	}
+	if spec.OldTLS {
+		presented.AllowOldTLS(tlsConfig)
 	}
 	if cfg.pinned != nil {
 		want, err := pinnedCertificates(*cfg.pinned, spec, cfg.transport)
@@ -566,6 +570,9 @@ func (c *HTTPClient) loginLocked(ctx context.Context) error {
 		login = c.loginXMLAPI
 	}
 	if err := login(ctx); err != nil {
+		if c.spec.HTTPSOnRequest && !errors.Is(err, model.ErrIdentityMismatch) {
+			err = fmt.Errorf("%w (%s)", err, c.spec.untriedHTTPS())
+		}
 		return &loginError{err}
 	}
 	return nil
@@ -610,6 +617,7 @@ func (c *HTTPClient) loginStandard(ctx context.Context) error {
 		// Success is judged by this cookie, so an old one must not be left to
 		// make a refused login look accepted.
 		c.deleteCookie(c.spec.CookieName)
+		c.deleteCookie(c.spec.OtherCookieName)
 	}
 	resp, err := c.doRequest(ctx, http.MethodGet, c.spec.LoginPath, nil, "")
 	if err != nil {
@@ -648,7 +656,7 @@ func (c *HTTPClient) loginStandard(ctx context.Context) error {
 	}
 	redirect := "" // a cookie that came with it counts even so
 	if resp2.StatusCode >= 300 {
-		redirect = fmt.Sprintf("; the switch answered HTTP %d, a redirect to %q, which is not followed", resp2.StatusCode, loginRedirectTarget(resp2))
+		redirect = fmt.Sprintf("; the switch answered HTTP %d, a redirect to %q, which is not followed%s", resp2.StatusCode, loginRedirectTarget(resp2), askForHTTPS(c.spec, loginRedirectTarget(resp2)))
 	}
 
 	if c.spec.SessionTokenField != "" {
@@ -668,7 +676,7 @@ func (c *HTTPClient) loginStandard(ctx context.Context) error {
 		return nil
 	}
 
-	if !c.hasCookie(c.spec.CookieName) {
+	if !c.hasCookie(c.spec.CookieName) && !c.hasCookie(c.spec.OtherCookieName) {
 		return errHTTPAuth("web-UI login failed for %s -- no %s cookie (check password, or switch may be locked out)%s",
 			c.spec.ModelKey, c.spec.CookieName, redirect)
 	}
@@ -965,11 +973,14 @@ func (c *HTTPClient) getPageOnce(ctx context.Context, path string) (string, erro
 		_ = c.requestDone(ctx, generation, sessionUnknown)
 		return "", err
 	}
-	lost := isLoginPage(c.spec, text)
-	if err := c.requestDone(ctx, generation, endOf(lost || redirectsToLogin(text) || xmlAPISessionLost(c.spec, text), status)); err != nil {
+	lost, checked := isLoginPage(c.spec, text), path
+	if isScript(path, text) {
+		lost, checked = false, "" // it may well contain the HTML of a password field
+	}
+	if err := c.requestDone(ctx, generation, endOf(lost || checked != "" && redirectsToLogin(text) || xmlAPISessionLost(c.spec, text), status)); err != nil {
 		return "", fmt.Errorf("GET %s: %w", path, err)
 	}
-	if err := validateResponse(status, text, fmt.Sprintf("GET %s", path), path); err != nil {
+	if err := validateResponse(status, text, fmt.Sprintf("GET %s", path), checked); err != nil {
 		return "", err
 	}
 	if lost {
@@ -1186,8 +1197,8 @@ func (c *HTTPClient) doRequest(ctx context.Context, method, path string, body io
 		switch {
 		case method == http.MethodPost:
 			return http.ErrUseLastResponse
-		case !sameSwitch(via[len(via)-1].URL, next.URL):
-			return &elsewhereError{to: withoutQuery(next.URL), login: leadsToLogin(c.spec, next.URL)}
+		case !sameSwitch(c.spec, via[len(via)-1].URL, next.URL):
+			return &elsewhereError{to: withoutQuery(next.URL), hint: askForHTTPS(c.spec, withoutQuery(next.URL)), login: leadsToLogin(c.spec, next.URL)}
 		case len(via) >= 10: // as net/http does by itself
 			return errors.New("stopped after 10 redirects")
 		}
@@ -1216,7 +1227,7 @@ func (c *HTTPClient) postLogin(ctx context.Context, path string, form io.Reader)
 	}
 	client := *c.client
 	client.CheckRedirect = func(next *http.Request, via []*http.Request) error {
-		if next.Method != http.MethodGet || !sameSwitch(via[len(via)-1].URL, next.URL) {
+		if next.Method != http.MethodGet || !sameSwitch(c.spec, via[len(via)-1].URL, next.URL) {
 			return http.ErrUseLastResponse
 		}
 		if len(via) >= 10 { // as net/http does by itself
@@ -1227,9 +1238,10 @@ func (c *HTTPClient) postLogin(ctx context.Context, path string, form io.Reader)
 	return client.Do(req) //nolint:bodyclose // caller closes resp.Body.
 }
 
-// sameSwitch reports whether a redirect stays on the same host and scheme, or goes from
-// http to https on the same host.
-func sameSwitch(from, to *url.URL) bool {
+// sameSwitch reports whether a redirect stays on the same host, port and scheme. One from
+// http to https on the same host counts too, but not on a model where HTTPS can be asked
+// for: there the caller says which of the two is used. The others have no other way to it.
+func sameSwitch(spec *HTTPModelSpec, from, to *url.URL) bool {
 	if !strings.EqualFold(from.Hostname(), to.Hostname()) {
 		return false
 	}
@@ -1239,7 +1251,8 @@ func sameSwitch(from, to *url.URL) bool {
 		}
 		return u.Port()
 	}
-	return from.Scheme == to.Scheme && port(from) == port(to) || from.Scheme == "http" && to.Scheme == "https"
+	return from.Scheme == to.Scheme && port(from) == port(to) ||
+		from.Scheme == "http" && to.Scheme == "https" && !spec.asksForHTTPS()
 }
 
 // loginRedirectTarget is where resp redirects to, without the query.
@@ -1265,11 +1278,20 @@ func leadsToLogin(spec *HTTPModelSpec, u *url.URL) bool {
 // which was not followed.
 type elsewhereError struct {
 	to    string // without the query
+	hint  string // from askForHTTPS
 	login bool   // to is the login page
 }
 
 func (e *elsewhereError) Error() string {
-	return fmt.Sprintf("the switch answered with a redirect to %q, another address, which is not followed", e.to)
+	return fmt.Sprintf("the switch answered with a redirect to %q, another address, which is not followed%s", e.to, e.hint)
+}
+
+// askForHTTPS is what an error about a redirect to that address adds.
+func askForHTTPS(spec *HTTPModelSpec, to string) string {
+	if !strings.HasPrefix(to, "https:") || !spec.asksForHTTPS() {
+		return ""
+	}
+	return "; if the switch wants HTTPS, that has to be asked for"
 }
 
 // doRequestNoRedirect sends a GET that does NOT follow redirects, for the
@@ -1542,6 +1564,12 @@ func errPostLoginPage(path string, stopped error) error {
 		err = fmt.Errorf("%w; %w", err, stopped)
 	}
 	return &unknownOutcomeError{err}
+}
+
+// isScript reports whether text is the script at path, and not a page sent in its place.
+func isScript(path, text string) bool {
+	path, _, _ = strings.Cut(path, "?")
+	return strings.HasSuffix(path, ".js") && !strings.HasPrefix(strings.TrimLeft(text, "\ufeff \t\r\n"), "<")
 }
 
 // redirectsToLogin reports whether a page that was read says that it leads to the

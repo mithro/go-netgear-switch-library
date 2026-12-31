@@ -242,7 +242,7 @@ func (w *Web) RoundTrip(req *http.Request) (*http.Response, error) {
 // learn makes the secrets of the session known.
 func (w *Web) learn(resp *http.Response, body []byte) {
 	for _, cookie := range resp.Cookies() {
-		if cookie.Name == w.spec.CookieName || len(cookie.Value) >= 8 {
+		if cookie.Name == w.spec.CookieName || cookie.Name == w.spec.OtherCookieName || len(cookie.Value) >= 8 {
 			w.secrets.Add("web session", cookie.Value)
 		}
 	}

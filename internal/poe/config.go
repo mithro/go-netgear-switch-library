@@ -16,13 +16,26 @@ import (
 // MinLimitMw is the lowest power limit that the web pages and the manuals allow.
 const MinLimitMw = 3000
 
+// MostPortMw is more than any PoE port delivers: IEEE 802.3bt ends at 99.9 W. A limit above
+// it is in another unit.
+const MostPortMw = 100_000
+
 // dot3AFMw is the most that a port delivers under IEEE 802.3af, at its own end of the cable.
 const dot3AFMw = 15400
 
-// CheckChange returns an error if c changes nothing.
+// CheckChange returns an error if c changes nothing, or names a power limit together with a
+// limit type with which it does not count.
 func CheckChange(c model.PoEConfig) error {
 	if c == (model.PoEConfig{}) {
 		return fmt.Errorf("the change of the PoE configuration names no setting: %w", model.ErrConfig)
+	}
+	if c.PowerLimitMw != nil && c.LimitType != nil {
+		for _, other := range []model.PoELimitType{model.PoELimitTypeClass, model.PoELimitTypeNone} {
+			if strings.EqualFold(string(*c.LimitType), string(other)) {
+				return fmt.Errorf("%w: a power limit counts only with the limit type %q, and the change names the limit type %q: %w",
+					model.ErrNothingChanged, model.PoELimitTypeUser, other, model.ErrConfig)
+			}
+		}
 	}
 	return nil
 }

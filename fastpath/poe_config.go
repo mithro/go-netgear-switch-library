@@ -256,9 +256,6 @@ func parsePoEConfig(m *model.SwitchModel, text string, port int) (model.PoEStatu
 	return row.status(m, unit)
 }
 
-// mostPortMw is more than any PoE port delivers: IEEE 802.3bt ends at 99.9 W.
-const mostPortMw = 100_000
-
 // checkPoEConfigTable looks, before the change c of a port, for signs that the switch does
 // not print the table as the manual does. The change could then not be checked, or would
 // send a stored limit that was read in the wrong unit. before is what both tables say of
@@ -269,7 +266,7 @@ func checkPoEConfigTable(m *model.SwitchModel, text string, before model.PoEStat
 		return err
 	}
 	changesLimit := c.PowerLimitMw != nil || c.LimitType != nil && strings.EqualFold(string(*c.LimitType), string(model.PoELimitTypeUser))
-	if most := before.MaxPowerMw; changesLimit && most != nil && (*most < poe.MinLimitMw || *most > mostPortMw) {
+	if most := before.MaxPowerMw; changesLimit && most != nil && (*most < poe.MinLimitMw || *most > poe.MostPortMw) {
 		return errCliCommand("PoE port %d: %d mW as the most that it can deliver cannot be right, so the unit of the port table is in doubt; "+
 			"use the HTTP backend", before.Port, *most)
 	}
@@ -303,9 +300,9 @@ func checkPoEConfigTable(m *model.SwitchModel, text string, before model.PoEStat
 		case *limit == 0 && (!counts || c.PowerLimitMw != nil): // 0 can stand for none, and says nothing of the unit
 		case *limit == 0:
 			return errCliCommand("PoE port %d: the row %q has the limit 0 with the type user, so name a limit too, or use the HTTP backend", r.port, r.line)
-		case *limit < poe.MinLimitMw || *limit > mostPortMw:
+		case *limit < poe.MinLimitMw || *limit > poe.MostPortMw:
 			return errCliCommand("PoE port %d: the row %q would be a limit of %d mW, since the heading says (%s), and that is outside %d-%d mW. "+
-				"So the unit is in doubt; use the HTTP backend", r.port, r.line, *limit, unit, poe.MinLimitMw, mostPortMw)
+				"So the unit is in doubt; use the HTTP backend", r.port, r.line, *limit, unit, poe.MinLimitMw, poe.MostPortMw)
 		}
 	}
 	return nil

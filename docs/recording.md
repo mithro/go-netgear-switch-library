@@ -32,7 +32,8 @@ switch save its configuration, and most of these send the password **unencrypted
 
 | Switch | Command | What goes unencrypted |
 |---|---|---|
-| M4300-16X | `--backend http record DIR` | nothing, this one uses HTTPS |
+| M4300-16X | `--backend http record DIR` | nothing, this one uses HTTPS. But without a pinned certificate whatever answers gets the password |
+| GSM7252PS, M4300-24X, S3300 | `--backend http --https record DIR` | nothing, if the switch has HTTPS on, and the same without a pin; never tried, and wanted for HTTPS-1 |
 | GSM7252PS, M4300-24X, S3300, GS728TPP | `--backend http record DIR` | the password |
 | GS110EMX, GS305EP, GS105PE | `--backend http record DIR` | a hash of it, from which a weak one can be guessed |
 | GSM7252PS, M4300-24X, M4300-16X, S3300 | `--backend telnet record DIR` | the password; only the S3300 needs this, the others have SSH |
@@ -72,7 +73,9 @@ The names are the sections of [hardware-findings.md](hardware-findings.md).
   500 columns wide. If a long command is drawn again all the same, the switch ignores that.
 - **CONSOLE-1:** the login and logout on the serial console, only if that is recorded.
 - **SERVICES-1, PRESENTED-1, CERT-1:** the state of HTTP, HTTPS, SSH and telnet, the
-  web pages about them, the certificate and the SSH host key.
+  web pages about them, the certificate and the SSH host key. Over the web also the scripts
+  of the GSM7252PS, S3300 and M4300s, which decide what a form sends. They are NETGEAR's:
+  do not publish them.
 - **PORT-1, PORT-2, STATS-1:** port state, speed, duplex and counters over each interface.
 - **TRUNK-1:** the configuration of one port.
 - **LLDP-1:** neighbours over SNMP, with all columns, and one in detail.
@@ -92,7 +95,7 @@ value, or whether a saved configuration survives a restart.
   answer.
 - Over a serial console the same, and before that Ctrl-U, Enter, the user name and the
   password. At the end `logout`, and `n` if the switch asks whether to save.
-- Over HTTP: one login, one GET for each page in the list, and the logout where one is
+- Over HTTP: one login, one GET for each page or script in the list, and the logout where one is
   known.
 - Over SNMP: GET and GETNEXT. A request that gets no answer is sent once more; that is
   the only thing repeated. Over NSDP: one read.
@@ -123,6 +126,12 @@ The passwords, communities and web sessions that the program knows are replaced 
 usual spelling, and so is what looks like a password, community, private key or hash. If
 one of the known ones were still there, nothing would be written. MAC and IP addresses and
 serial numbers stay.
+
+Scripts of the web UI are searched like pages, and there most of what is found is plain code, such
+as `var passwordField = "pwd"`. `SUMMARY.txt` counts it as "value in a script". So a script in the
+recording can differ from the switch's; `web.jsonl` has the size and SHA-256 of what the switch
+sent. They are missing if one of the known passwords or communities was in the script, because
+they would help to guess it.
 
 A weak password makes a recording hard to use: if it is `admin`, for example, every "admin"
 in it is replaced, the user name too.

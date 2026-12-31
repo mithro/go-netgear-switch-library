@@ -51,6 +51,7 @@ type Writer struct {
 	spec           *CliModelSpec
 	model          *model.SwitchModel
 	protectedPorts map[int]bool
+	serviceUse     func(model.Service) string // from WithServiceUse, or nil
 	reader         *Reader
 
 	// clock/sleep are the injectable time seam SetPoE/CyclePoE/
@@ -116,7 +117,8 @@ func WithClock(now func() time.Time, sleep func(ctx context.Context, d time.Dura
 	}
 }
 
-// WriterOption configures a [Writer]; see [WithProtectedPorts] and [WithClock].
+// WriterOption configures a [Writer]; see [WithProtectedPorts],
+// [WithServiceUse] and [WithClock].
 type WriterOption func(*Writer)
 
 // WithProtectedPorts names ports that disruptive writes must not touch unless
@@ -127,6 +129,13 @@ func WithProtectedPorts(ports ...int) WriterOption {
 			w.protectedPorts[p] = true
 		}
 	}
+}
+
+// WithServiceUse makes use say why the caller needs HTTP or HTTPS, or return "" if it does
+// not. [Writer.SetService] then does not turn that one off without force. For SSH and
+// telnet the Writer knows it itself.
+func WithServiceUse(use func(model.Service) string) WriterOption {
+	return func(w *Writer) { w.serviceUse = use }
 }
 
 // NewWriter returns a Writer for a switch of model m. It sends nothing. A model

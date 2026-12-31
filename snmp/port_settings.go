@@ -343,24 +343,35 @@ type onceSetter interface {
 	SetOnce(ctx context.Context, vb SetVarbind) error
 }
 
-// portStep writes one cell of a port and reads the port back. It is done when done says so
+// cellSteps makes a change of cells of type T one request at a time, and reads the port
+// back after each.
+type cellSteps[T comparable] struct {
+	w        *Writer
+	what     string                               // the change, for the errors
+	read     func(ctx context.Context) (T, error) // reads the port
+	describe func(T) string                       // names every setting, to say how a port was left
+	before   T                                    // what the port had before the change
+}
+
+// step writes one cell of a port and reads the port back. It is done when done says so
 // of what is read: a request that failed can have been carried out all the same, and is
 // not sent again. If it is not done, the port is read again for [portSettle], unless the
-// switch refused, and then the error says how the port was left. before is what the port had
-// before the change, and last what it had before this step.
-func (w *Writer) portStep(ctx context.Context, port int, what string, before, last portSettings, vb SetVarbind, done func(portSettings) bool) (portSettings, error) {
+// switch refused, and then the error says how the port was left. last is what the port had
+// before this step.
+func (s cellSteps[T]) step(ctx context.Context, last T, vb SetVarbind, done func(T) bool) (T, error) {
+	w, before := s.w, s.before
 	set := w.client.Set
 	if once, ok := w.client.(onceSetter); ok {
 		set = once.SetOnce
 	}
 	sent := set(ctx, vb)
-	now, err := w.portSettingsAgain(ctx, port)
+	now, err := s.readAgain(ctx)
 	var waited time.Duration
-	var seen *portSettings // what was read before a read that failed
+	var seen *T // what was read before a read that failed
 	for err == nil && !done(now) && waited < portSettle && !errors.Is(sent, errRefused) && w.sleep(ctx, w.accessPause) == nil {
 		waited += w.accessPause
 		seen = model.Ptr(now)
-		now, err = w.portSettingsAgain(ctx, port)
+		now, err = s.readAgain(ctx)
 	}
 	if err != nil {
 		answer := "the switch accepted a request"
@@ -368,53 +379,62 @@ func (w *Writer) portStep(ctx context.Context, port int, what string, before, la
 			answer = "a request failed, but may have been carried out"
 			err = fmt.Errorf("%w; the request itself: %w", err, sent)
 		}
-		had := "The port had " + before.describe(w.model)
+		had := "The port had " + s.describe(before)
 		if last != before {
-			had = fmt.Sprintf("The request before it was carried out and left the port with %s. Before that it had %s", last.describe(w.model), before.describe(w.model))
+			had = fmt.Sprintf("The request before it was carried out and left the port with %s. Before that it had %s", s.describe(last), s.describe(before))
 		}
 		if seen != nil {
-			had += ". When last read, after the request, it had " + seen.describe(w.model)
+			had += ". When last read, after the request, it had " + s.describe(*seen)
 		}
 		return now, fmt.Errorf("%s: %s, and the settings cannot be read back, so the outcome is NOT KNOWN. %s. "+
-			"Read it before you try again: %w", what, answer, had, err)
+			"Read it before you try again: %w", s.what, answer, had, err)
 	}
 	if done(now) {
 		return now, nil
 	}
-	left := "The port is as it was: " + now.describe(w.model)
+	left := "The port is as it was: " + s.describe(now)
 	if now != before {
-		left = fmt.Sprintf("The port now has %s. It had %s", now.describe(w.model), before.describe(w.model))
+		left = fmt.Sprintf("The port now has %s. It had %s", s.describe(now), s.describe(before))
 	}
 	shown := "the switch does not show the change"
 	if waited > 0 {
 		shown = fmt.Sprintf("the switch did not show the change within %s", formatSeconds(waited))
 	}
 	if sent != nil {
-		return now, fmt.Errorf("%s: a request failed, and %s. %s: %w", what, shown, left, sent)
+		return now, fmt.Errorf("%s: a request failed, and %s. %s: %w", s.what, shown, left, sent)
 	}
-	return now, w.portMismatch(fmt.Sprintf("%s: a request was accepted, but %s. %s", what, shown, left), before, now)
+	return now, s.mismatch(fmt.Sprintf("a request was accepted, but %s. %s", shown, left), now)
 }
 
-func (w *Writer) portMismatch(msg string, before, now portSettings) error {
-	return &model.WriteVerificationError{Msg: msg, Before: before.describe(w.model), After: now.describe(w.model)}
+func (s cellSteps[T]) mismatch(problem string, now T) error {
+	return &model.WriteVerificationError{Msg: s.what + ": " + problem, Before: s.describe(s.before), After: s.describe(now)}
 }
 
-// portSettingsAgain reads a port after a request. The link that drops may be the one to
-// the switch, so a read without an answer is tried again while there is time.
-func (w *Writer) portSettingsAgain(ctx context.Context, port int) (portSettings, error) {
+// readAgain reads a port after a request. The link that drops may be the one to
+// the switch, so a read without an answer, or without the port, is tried again while there
+// is time.
+func (s cellSteps[T]) readAgain(ctx context.Context) (T, error) {
 	for {
-		settings, err := w.reader.readPortSettings(ctx)
-		if err == nil {
-			now, ok := settings[port]
-			if !ok {
-				err = errSNMP("the port table has no port %d any more", port)
-			}
+		now, err := s.read(ctx)
+		if err == nil || errors.As(err, new(misfitError)) || s.w.sleep(ctx, s.w.accessPause) != nil {
 			return now, err
 		}
-		if errors.As(err, new(misfitError)) || w.sleep(ctx, w.accessPause) != nil {
+	}
+}
+
+// portSteps is the change what of the speed or flow control of port, which had before.
+func (w *Writer) portSteps(port int, what string, before portSettings) cellSteps[portSettings] {
+	return cellSteps[portSettings]{w, what, func(ctx context.Context) (portSettings, error) {
+		settings, err := w.reader.readPortSettings(ctx)
+		if err != nil {
 			return portSettings{}, err
 		}
-	}
+		now, ok := settings[port]
+		if !ok {
+			return now, errSNMP("the port table has no port %d any more", port)
+		}
+		return now, nil
+	}, func(p portSettings) string { return p.describe(w.model) }, before}
 }
 
 func portCell(column string, port int, value any, letter string) SetVarbind {
@@ -482,17 +502,18 @@ func (w *Writer) SetPortSpeed(ctx context.Context, port int, speed model.PortSpe
 
 	vendor, _ := GetVendorOids(w.model)
 	what := fmt.Sprintf("port %d speed -> %s", port, speed)
+	steps := w.portSteps(port, what, before)
 	now := before
 	// Neither step is made if the port plainly has the fixed speed.
 	if fixedType != "" && now.fixedType != fixedType {
-		now, err = w.portStep(ctx, port, what, before, now, portCell(vendor.PortDefaultType, port, fixedType, "o"),
+		now, err = steps.step(ctx, now, portCell(vendor.PortDefaultType, port, fixedType, "o"),
 			func(p portSettings) bool { return p.fixedType == fixedType })
 		if err != nil {
 			return err
 		}
 	}
 	if want := map[bool]int64{true: autoNegOn, false: autoNegOff}[speed.Autonegotiate]; speed.Autonegotiate || now.autoNeg != want {
-		now, err = w.portStep(ctx, port, what, before, now, portCell(vendor.PortAutoNeg, port, want, "i"),
+		now, err = steps.step(ctx, now, portCell(vendor.PortAutoNeg, port, want, "i"),
 			func(p portSettings) bool {
 				return p.autoNeg == want && (speed.Autonegotiate || p.fixedType == fixedType)
 			})
@@ -501,7 +522,7 @@ func (w *Writer) SetPortSpeed(ctx context.Context, port int, speed model.PortSpe
 		}
 	}
 	if now.flow != before.flow {
-		return w.portMismatch(what+" was made, but the port's flow control changed too", before, now)
+		return steps.mismatch("it was made, but the port's flow control changed too", now)
 	}
 	return nil
 }
@@ -549,13 +570,14 @@ func (w *Writer) SetFlowControl(ctx context.Context, port int, enabled bool, for
 		want = flowSymmetric
 	}
 	what := fmt.Sprintf("port %d flow control -> %v", port, enabled)
-	now, err := w.portStep(ctx, port, what, before, before, portCell(vendor.PortFlowControl, port, want, "i"),
+	steps := w.portSteps(port, what, before)
+	now, err := steps.step(ctx, before, portCell(vendor.PortFlowControl, port, want, "i"),
 		func(p portSettings) bool { return p.flow == want })
 	if err != nil {
 		return err
 	}
 	if now.autoNeg != before.autoNeg || now.fixedType != before.fixedType {
-		return w.portMismatch(what+" was made, but the port's speed setting changed too", before, now)
+		return steps.mismatch("it was made, but the port's speed setting changed too", now)
 	}
 	return nil
 }
