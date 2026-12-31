@@ -3,6 +3,9 @@ package netgearswitch_test
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"crypto/tls"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"maps"
@@ -457,6 +460,31 @@ func TestRecordComparesPinsFirst(t *testing.T) {
 	sw := recordingSwitch(t, vsw, "m4300-16x", webPort, netgearswitch.WithSSHHostKey(key.SHA256), netgearswitch.WithHTTPSCertificate(certificate.SHA256))
 	if summary, err := sw.Record(t.Context(), filepath.Join(t.TempDir(), "recording"), quickRecording); err != nil {
 		t.Errorf("both right: %v\n%s", err, summary)
+	}
+}
+
+// Anybody can send a copy of a certificate. Without the proof of its key it is not the pinned one.
+func TestRecordNeedsTheKeyOfAPinnedCertificate(t *testing.T) {
+	vsw := startForRecording(t, "m4300-16x")
+	server := httptest.NewUnstartedServer(http.NotFoundHandler())
+	server.TLS = &tls.Config{MinVersion: tls.VersionTLS12, MaxVersion: tls.VersionTLS12, ClientAuth: tls.RequireAnyClientCert} // ends before the proof
+	server.StartTLS()
+	defer server.Close()
+	sum := sha256.Sum256(server.Certificate().Raw)
+	address, kinds := snmpRelay(t, vsw.SnmpPort)
+	m, err := netgearswitch.GetModel("m4300-16x")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sw, err := netgearswitch.New(m, address, netgearswitch.WithSNMPCommunity(recordCommunity), netgearswitch.WithHTTPPassword(recordPassword), netgearswitch.WithCLIPassword(recordPassword),
+		netgearswitch.WithSSHPort(vsw.SSHPort), netgearswitch.WithHTTPSPort(server.Listener.Addr().(*net.TCPAddr).Port), netgearswitch.WithHTTPSCertificate(hex.EncodeToString(sum[:])))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = sw.Close() }()
+	summary, err := sw.Record(t.Context(), filepath.Join(t.TempDir(), "recording"), quickRecording)
+	if err == nil || !strings.Contains(err.Error(), "nothing shows that its sender has the key") || len(kinds()) != 0 || vsw.Received().Passwords != 0 {
+		t.Errorf("%v\n%s", err, summary)
 	}
 }
 

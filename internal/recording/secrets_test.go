@@ -297,6 +297,9 @@ func TestNamesInTheCertificate(t *testing.T) {
 				t.Errorf("hide %v: %s there: %v", hide, name, !hide)
 			}
 		}
+		if strings.Contains(summary, `"US"`) || strings.Contains(summary, `"NETGEAR"`) {
+			t.Errorf("listed as a name that somebody chose:\n%s", summary)
+		}
 		for _, kept := range []string{"C=US", "NETGEAR", "192.0.2.7", "AA:BB"} {
 			if !strings.Contains(text, kept) {
 				t.Errorf("hide %v: %s is gone", hide, kept)
