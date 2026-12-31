@@ -3,6 +3,8 @@
 package cmdsecret
 
 import (
+	"net/netip"
+	"net/url"
 	"regexp"
 	"slices"
 	"strings"
@@ -60,11 +62,11 @@ var lineCommands = []string{
 }
 
 // pageCommands are those of lineCommands that a page can only mean as a command: after "CLI:"
-// and maybe a user, as in a log, or after a prompt such as "(Switch) #". After "#" alone they
+// and maybe a user, as in a log, or after a prompt such as "(Switch) #" or "(Switch) &gt;". After "#" alone they
 // could be a style sheet, as after ":not(.x) #".
 var pageCommands = []string{
 	`\bCLI:(?:[^\r\n<>"']{0,80}:)?` + pageSpace + alone,
-	`(?:^|[^\w-])\([^()\r\n<>"']{1,80}\)` + pageSpace + `#` + pageSpace + alone,
+	`(?:^|[^\w-])\([^()\r\n<>"']{1,80}\)` + pageSpace + `(?:#|&gt;|&#62;)` + pageSpace + alone,
 }
 
 const (
@@ -91,7 +93,14 @@ var sentences = []string{
 // after the colon ends them: "Password:" alone is what a login asks.
 var values = []string{
 	`(?:password|passwd|passphrase|pwd|secret|\bpass)["']?[ \t]*[:=][ \t]*`,
+	`(?:\b|_)(?:key(?:-?string)?|community(?: (?:name|string))?)["']?[ \t]*[:=][ \t]*`,
 }
+
+// A test says "pass: 12 fail: 0".
+var (
+	passRE  = regexp.MustCompile(`(?i)^pass[ \t]*[:=]`)
+	countRE = regexp.MustCompile(`(?i)^[0-9]+[ \t,;/]+fail(?:ed|ures?)?[ \t]*[:=][ \t]*[0-9]+\b`)
+)
 
 // plainWords is what a message says of a password. A password that is such a word stays too.
 var plainWords = regexp.MustCompile(`(?i)^(?:` +
@@ -106,14 +115,34 @@ var plainWords = regexp.MustCompile(`(?i)^(?:` +
 const outcome = `(?:change )?(?:changed|expired|failed|mismatch|incorrect|invalid|rejected|accepted|updated|reset|deleted|generated|missing|exchange)`
 
 // Such words are not plain if a password can follow, as in "changed from X to Y", "changed
-// with X" or "updated for bob: X". A time has a colon as well, and "due to" gives a reason.
+// with X" or "updated for bob: X". A time or an address has a colon as well, and "due to"
+// gives a reason.
 var (
 	nameRE   = regexp.MustCompile(`(?i)\b(?:to|with)\b|[:=]`)
-	noNameRE = regexp.MustCompile(`(?i)\bdue to\b|\b[0-9]{1,2}:[0-9]{2}:[0-9]{2}\b|\bat [0-9]{1,2}:[0-9]{2}\b`)
+	noNameRE = regexp.MustCompile(`(?i)\bdue to\b|\b[0-9]{1,2}:[0-9]{2}:[0-9]{2}\b|\bat [0-9]{1,2}:[0-9]{2}(?::[0-9]{2})?\b`)
 )
 
 func isPlain(text string) bool {
-	return plainWords.MatchString(text) && !nameRE.MatchString(noNameRE.ReplaceAllString(text, ""))
+	if !plainWords.MatchString(text) {
+		return false
+	}
+	words := slices.DeleteFunc(strings.Fields(text), isAddress)
+	return !nameRE.MatchString(noNameRE.ReplaceAllString(strings.Join(words, " "), ""))
+}
+
+// isAddress is whether word is an IP address, maybe with a port, or the URL of a web page
+// without anything in it that can be a secret.
+func isAddress(word string) bool {
+	word = strings.Trim(word, ".,;()")
+	if _, err := netip.ParseAddrPort(word); err == nil {
+		return true
+	}
+	if _, err := netip.ParseAddr(strings.Trim(word, "[]")); err == nil {
+		return true
+	}
+	page, err := url.Parse(word)
+	return err == nil && (page.Scheme == "http" || page.Scheme == "https") && page.Host != "" &&
+		page.User == nil && !strings.ContainsAny(word, "?#=")
 }
 
 // urlPassword is SCHEME://USER:PASSWORD@HOST, as copy may take it. The manuals have the user
@@ -340,11 +369,12 @@ func isLetter(c byte) bool { return c|0x20 >= 'a' && c|0x20 <= 'z' }
 // unlessPlain is toLineEnd for sentences.
 func unlessPlain(text string) func() endFunc {
 	return func() endFunc {
-		return func(_ string, start, limit int) int {
-			if end := min(lineEnd(text, start), limit); !isPlain(text[start:end]) {
-				return end
+		return func(command string, start, limit int) int {
+			end := min(lineEnd(text, start), limit)
+			if isPlain(text[start:end]) || passRE.MatchString(command) && countRE.MatchString(text[start:end]) {
+				return start
 			}
-			return start
+			return end
 		}
 	}
 }
