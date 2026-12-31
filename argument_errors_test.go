@@ -74,6 +74,15 @@ func wrongArguments() []wrongArgument {
 	for _, speed := range []netgearswitch.PortSpeed{{}, netgearswitch.ForcedPortSpeed(0, true)} {
 		add("set_port_speed", speed.String(), func(c C, s *S, w W) error { return s.SetPortSpeed(c, 1, speed, w) })
 	}
+	for what, change := range map[string]netgearswitch.PoEConfig{
+		"priority":       {Priority: model.Ptr(netgearswitch.PoEPriority("urgent"))},
+		"power mode":     {PowerMode: model.Ptr(netgearswitch.PoEPowerMode("802.3xx"))},
+		"limit type":     {LimitType: model.Ptr(netgearswitch.PoELimitType("dot3af"))},
+		"detection type": {DetectionType: model.Ptr(netgearswitch.PoEDetectionType(""))},
+		"power limit":    {PowerLimitMw: model.Ptr(-5)},
+	} {
+		add("set_poe_config", what, func(c C, s *S, w W) error { return s.SetPoEConfig(c, 1, change, w) })
+	}
 	add("set_poe_config", "nothing", func(c C, s *S, w W) error { return s.SetPoEConfig(c, 1, netgearswitch.PoEConfig{}, w) })
 	add("set_mgmt_ip", "netmask", func(c C, s *S, w W) error { return s.SetMgmtIP(c, "192.0.2.9", "255.0.255.0", "192.0.2.1", w) })
 	add("set_service", "name", func(c C, s *S, w W) error {
@@ -127,6 +136,11 @@ func wrongArguments() []wrongArgument {
 	return out
 }
 
+var backendKinds = map[model.Backend]error{
+	model.BackendSNMP: model.ErrSNMP, model.BackendNSDP: model.ErrNSDP, model.BackendHTTP: model.ErrHTTP,
+	model.BackendSSH: fastpath.ErrCliCommandRejected, model.BackendTelnet: fastpath.ErrCliCommandRejected, model.BackendConsole: fastpath.ErrCliCommandRejected,
+}
+
 // noWrongArgument are the writes that wrongArguments leaves out.
 var noWrongArgument = map[string]string{
 	"save_config":             "has no argument",
@@ -134,13 +148,46 @@ var noWrongArgument = map[string]string{
 	"remove_syslog_collector": "looks for the host in the switch's list",
 }
 
+// textsSent has the texts of wrongArguments that are sent, or for which the switch is read
+// first, by backend or model and by operation. Every other one must be refused, so a check
+// that is gone fails the test. SNMP, NSDP and the page of the GS728TPP carry any text; the
+// command line leaves the length to the switch.
+// TestCallerTextCannotCarryACommand in package fastpath tries more texts there.
+var textsSent = func() map[string][]string {
+	anyText := []string{`""`, `"two\nlines"`, `"a\"quote"`, `"a'quote"`, `"(name) #"`, `"what?"`, `"é"`, long}
+	noQuotes := []string{`""`, `"(name) #"`, `"what?"`}
+	return map[string][]string{
+		"snmp/create_vlan": anyText, "snmp/set_hostname": anyText, "snmp/set_port_description": anyText,
+		"snmp/add_snmp_community": {"name"}, // refused after reading
+		"nsdp/create_vlan":        anyText, "nsdp/set_hostname": anyText[1:], "nsdp/set_port_description": anyText,
+
+		"cli/create_vlan": {long}, "cli/set_hostname": {long}, "cli/add_syslog_collector": {long},
+		"cli/set_port_description": {`""`, `"a\"quote"`, long},
+
+		"gs728tpp/create_vlan": anyText, "gs728tpp/set_hostname": anyText, "gs728tpp/set_port_description": anyText,
+		"gs105pe/create_vlan": anyText, "gs305ep/create_vlan": anyText, "gsm7252ps/create_vlan": {`""`},
+		"gs110emx/set_hostname":         {`"a\"quote"`, `"a'quote"`, `"(name) #"`, `"what?"`},
+		"gs110emx/set_port_description": noQuotes, "gs305ep/set_port_description": noQuotes, "gsm7228ps/set_port_description": noQuotes,
+	}
+}()
+
+const long = `"xxxxxxxxxxxx"` // the start of the text with 300
+
+func textIsSent(m *model.SwitchModel, backend model.Backend, a wrongArgument) bool {
+	from := string(backend)
+	switch backend {
+	case model.BackendHTTP:
+		from = m.Key
+	case model.BackendSSH, model.BackendTelnet, model.BackendConsole:
+		from = "cli"
+	}
+	text, isText := strings.CutPrefix(a.what, "text ")
+	return isText && slices.Contains(textsSent[from+"/"+a.op], text)
+}
+
 // An argument that is refused before anything is sent is an ErrConfig, on every model and
 // backend, and matches the error of the protocol too where it always did.
 func TestWrongArgumentsAreConfigErrors(t *testing.T) {
-	kinds := map[model.Backend]error{
-		model.BackendSNMP: model.ErrSNMP, model.BackendNSDP: model.ErrNSDP,
-		model.BackendSSH: fastpath.ErrCliCommandRejected, model.BackendTelnet: fastpath.ErrCliCommandRejected, model.BackendConsole: fastpath.ErrCliCommandRejected,
-	}
 	arguments := wrongArguments()
 	for _, op := range capabilities.WriteOperations {
 		listed := slices.ContainsFunc(arguments, func(a wrongArgument) bool { return a.op == op.Name })
@@ -181,8 +228,8 @@ func TestWrongArgumentsAreConfigErrors(t *testing.T) {
 						continue
 					}
 					if c.sent != 0 {
-						// Texts that this backend takes, and ports on the web pages, which list them.
-						if !strings.HasPrefix(a.what, "text ") && (backend != model.BackendHTTP || !strings.HasPrefix(a.what, "port ")) {
+						// The web pages list the ports, see TestWrongPortsOnTheWebPages.
+						if !textIsSent(m, backend, a) && (backend != model.BackendHTTP || !strings.HasPrefix(a.what, "port ")) {
 							t.Errorf("%s: %d requests, then %v", what, c.sent, err)
 						}
 						continue
@@ -191,7 +238,7 @@ func TestWrongArgumentsAreConfigErrors(t *testing.T) {
 						t.Errorf("%s: %v, want ErrConfig", what, err)
 					}
 					number := strings.HasPrefix(a.what, "VLAN ") || strings.HasPrefix(a.what, "port ")
-					if kind := kinds[backend]; number && kind != nil && !errors.Is(err, kind) {
+					if kind := backendKinds[backend]; number && backend != model.BackendHTTP && !errors.Is(err, kind) {
 						t.Errorf("%s: %v, want %v too", what, err, kind)
 					}
 					refused[a.op] = true
@@ -217,14 +264,14 @@ func TestOtherWrongArgumentsAreConfigErrors(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cli, err := netgearswitch.New(m, "127.0.0.1", netgearswitch.WithBackend(model.BackendSSH), netgearswitch.WithCLIClient(countCLI{&counter{}}))
-	if err != nil {
-		t.Fatal(err)
-	}
 	for what, err := range map[string]error{
-		"forced 1000 Mbit/s":  cli.SetPortSpeed(t.Context(), 1, netgearswitch.ForcedPortSpeed(1000, true), netgearswitch.Write{}),
 		"VLANDestroyTLV":      second(nsdp.VLANDestroyTLV(65536)),
 		"PortNameTLV":         second(nsdp.PortNameTLV(256, "x")),
+		"PvidTLV port":        second(nsdp.PvidTLV(256, 1)),
+		"PvidTLV VLAN":        second(nsdp.PvidTLV(1, 65536)),
+		"VlanMembersTLV":      second(nsdp.VlanMembersTLV(65536, nil, nil, 8)),
+		"IPv4TLV":             second(nsdp.IPv4TLV(nsdp.TagIPAddress, "here")),
+		"IPv4TLV with IPv6":   second(nsdp.IPv4TLV(nsdp.TagIPAddress, "2001:db8::1")),
 		"HostnameTLV":         second(nsdp.HostnameTLV("é")),
 		"SyslogSeverityLabel": second(model.SyslogSeverityLabel(8)),
 		"SyslogSeverityWord":  second(model.SyslogSeverityWord(8)),
@@ -240,6 +287,47 @@ func TestOtherWrongArgumentsAreConfigErrors(t *testing.T) {
 	}
 	if err := sw.CreateVlan(t.Context(), 4094, "x", netgearswitch.Write{}); !errors.Is(err, model.ErrConfig) || !errors.Is(err, model.ErrHTTP) || c.sent != 0 {
 		t.Errorf("VLAN 4094 on the web page: %d requests, %v", c.sent, err)
+	}
+}
+
+// What the switch lacks, has already or refuses is no wrong argument.
+func TestRefusalsThatAreNoConfigErrors(t *testing.T) {
+	ctx, force := t.Context(), netgearswitch.Write{Force: true}
+	for _, key := range []string{"gsm7252ps", "m4300-16x", "gs110emx", "gs728tpp"} {
+		m, err := model.GetModel(key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for backend, sw := range newOSClients(t, startVirtualSwitch(t, key), m) {
+			check := func(what string, err, kind error) {
+				t.Helper()
+				if err == nil || errors.Is(err, model.ErrConfig) || !errors.Is(err, kind) {
+					t.Errorf("%s over %s, %s: %v, want %v and not ErrConfig", key, backend, what, err, kind)
+				}
+			}
+			if support, _ := capabilities.ForKey(key, backend, "set_pvid"); support.Supported() {
+				check("a VLAN that does not exist", sw.SetPVID(ctx, 1, 999, force), backendKinds[backend])
+			}
+			if key != "gs728tpp" { // its page offers 1000
+				if support, _ := capabilities.ForKey(key, backend, "set_port_speed"); support.Supported() {
+					check("forced 1000 Mbit/s", sw.SetPortSpeed(ctx, 1, netgearswitch.ForcedPortSpeed(1000, true), force), model.ErrUnsupportedCapability)
+				}
+			}
+			if key == "gsm7252ps" {
+				medium := netgearswitch.PoEConfig{Priority: model.Ptr(netgearswitch.PoEPriorityMedium)}
+				check("the priority medium", sw.SetPoEConfig(ctx, 2, medium, force), model.ErrUnsupportedCapability)
+			}
+			if m.HasCommandLine() && (backend == model.BackendSSH || backend == model.BackendTelnet) {
+				host := map[model.Backend]string{model.BackendSSH: "192.0.2.77", model.BackendTelnet: "192.0.2.78"}[backend]
+				if err := sw.AddSyslogCollector(ctx, host, 514, 6, force); err != nil {
+					t.Fatal(err)
+				}
+				check("a collector that is there", sw.AddSyslogCollector(ctx, host, 514, 6, force), fastpath.ErrCliCommandRejected)
+				if key == "gsm7252ps" {
+					check("a speed that the switch refuses", sw.SetPortSpeed(ctx, 1, netgearswitch.ForcedPortSpeed(2500, true), force), fastpath.ErrCliCommandRejected)
+				}
+			}
+		}
 	}
 }
 

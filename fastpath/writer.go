@@ -753,7 +753,8 @@ func (w *Writer) portToChange(ctx context.Context, port int, force bool) (*model
 //
 // Build speed with [model.AutoPortSpeed] or [model.ForcedPortSpeed]. The zero
 // PortSpeed, and a forced speed without a rate or duplex, are refused with an
-// error wrapping [ErrCliCommandRejected]. So is a forced 1000 Mbit/s:
+// error wrapping [ErrCliCommandRejected] and [model.ErrConfig]. A forced 1000 Mbit/s
+// is refused with [ErrCliCommandRejected] and [model.ErrUnsupportedCapability]:
 // 1000BASE-T requires auto-negotiation, and the switch rejects the command
 // (measured on a GSM7252PS). Nothing is sent in these cases. Other rates are
 // sent as given, since what a port accepts depends on its hardware; the
@@ -769,11 +770,11 @@ func (w *Writer) SetPortSpeed(ctx context.Context, port int, speed model.PortSpe
 		return errCliArgument("a forced speed must be positive, got %d Mbit/s", *speed.SpeedMbps)
 	}
 	if !speed.Autonegotiate && *speed.SpeedMbps == 1000 {
-		return errCliArgument(
-			"1000 Mbit/s cannot be FORCED on this firmware -- 1000BASE-T " +
-				"requires auto-negotiation, so the CLI offers 1000 only as an " +
+		return fmt.Errorf("%w: %w", errCliCommand(
+			"1000 Mbit/s cannot be FORCED on this firmware -- 1000BASE-T "+
+				"requires auto-negotiation, so the CLI offers 1000 only as an "+
 				"advertised rate. Use model.AutoPortSpeed() instead.",
-		)
+		), model.ErrUnsupportedCapability)
 	}
 	was, err := w.portToChange(ctx, port, force)
 	if err != nil {
