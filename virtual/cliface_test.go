@@ -1062,7 +1062,7 @@ func TestCliFaceHTTPSCommandsWithoutSeededServices(t *testing.T) {
 				t.Fatal(err)
 			}
 			shown, err := face.Run(context.Background(), "show ip http")
-			if err != nil || !strings.Contains(shown, "HTTP Mode (Secure)............................ "+step[1]) {
+			if err != nil || !strings.Contains(shown, "HTTP Mode (Secure)............................. "+step[1]) {
 				t.Errorf("%s: show ip http after %q = %q, %v; want HTTPS %s", key, step[0], shown, err, step[1])
 			}
 		}
@@ -1143,7 +1143,7 @@ func TestCliFaceRunSCPCopyAndRunWriteMemory(t *testing.T) {
 			t.Fatal(err)
 		}
 		shown, err := face.Run(ctx, "show ip http")
-		if err != nil || !strings.Contains(shown, "HTTP Mode (Secure)............................ "+want) {
+		if err != nil || !strings.Contains(shown, "HTTP Mode (Secure)............................. "+want) {
 			t.Errorf("show ip http after %q = %q, %v; want HTTPS %s", command, shown, err, want)
 		}
 	}

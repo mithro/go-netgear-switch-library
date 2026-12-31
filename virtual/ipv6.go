@@ -25,8 +25,8 @@ func cliEnabled(on bool) string {
 func (f *CliFace) renderNetworkIPv6() []string {
 	m := f.state.MgmtIPv6
 	var lines []string
-	add := func(label, value string) { // cliDotted has one dot fewer than the captures
-		lines = append(lines, strings.TrimRight(label+strings.Repeat(".", 47-len(label))+" "+value, " "))
+	add := func(label, value string) { // the captures have no space at the end
+		lines = append(lines, strings.TrimRight(cliDotted(label, value), " "))
 	}
 	if f.usesIPManagementDialect() {
 		if m.Interface == "" {
