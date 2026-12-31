@@ -18,7 +18,8 @@ Only what the sections below do not ask for already, and where to find the rest.
 
 - S3300: `show poe port configuration all`, with `--backend telnet`. With `--port N` also what
   TRUNK-1 asks for.
-- S3300, with `--backend http`: the page of the HTTPS service, whose address is a guess.
+- S3300, with `--backend http`: the pages of HTTPS and telnet. The Python project has seen both,
+  but not kept them.
 - M4300-24X and M4300-16X, with `--backend http`: the page that creates VLANs, and of the -16X
   the page with the PoE budget. Both addresses are guesses.
 - M4300-16X, with `--backend http`: `/v1/portPvidConfiguration.html` with the scripts it needs
@@ -413,21 +414,43 @@ reads the state there (`GetServices`), from pages captured on 2026-08-03:
 - **Missing:** what APPLY sends, and what the switch answers. No form of this kind, without a
   table, was ever recorded from any of these switches, `SetMgmtIP` included. Each page also
   has the time limits, the number of sessions and the login lists, which a wrong request
-  would change too. On the M4300-24X's HTTP page both `httpAdmin` buttons are greyed out, so
-  a browser would not send them: perhaps HTTP cannot be turned off from HTTP.
+  would change too. On the M4300-24X both buttons of the switch are greyed out, `httpAdmin` on the
+  HTTP page and `sslAdmin` on the HTTPS page. As long as they are, a browser sends neither. But
+  `http_init_controls()` and `https_init_controls()` run when the page opens and may enable
+  them. Step 2 shows it.
 - **Step 1, reading only.** `gngsw --backend http record DIR` on each model fetches the four
-  pages and the scripts in one login. On the S3300 a web login saves the configuration, so
-  look for unsaved changes first and do it once. The scripts alone need no login: the Python
-  project got them with plain GETs on 2026-12-30. They are NETGEAR's, so keep them out of the
-  repository and note path, size, date and SHA-256, as `fastpath_vlan_scripts.json` does there.
-- **Step 2, without a switch.** Open a saved page with its scripts in a browser that cannot
-  reach the switch, as `tests/browser_vlan_forms.py` in the Python project does for VLANs:
-  choose Disable, press APPLY, and save every field that would be sent and the address. Then
-  the same with Enable, and with APPLY and nothing changed. This gives the request.
+  pages (on the S3300 three, as it has none for SSH) and the scripts in one login. On the S3300 a
+  web login saves the configuration, so look for unsaved changes first and do it once. The scripts
+  alone need no login: the Python project got them with plain GETs on 2026-12-30. They are
+  NETGEAR's, so keep them out of the repository and note path, size, date and SHA-256, as
+  `fastpath_vlan_scripts.json` does there.
+
+  `web.jsonl` has size and SHA-256 of each script as the switch sent it. The file beside it can
+  differ: what looks like a secret is replaced, and in a script that is mostly plain code, such as
+  `var passwordField = "pwd"`. `SUMMARY.txt` counts these as "value in a script". A script that was
+  changed may behave differently in step 2, so compare the SHA-256 of each file with the recorded
+  one, and get those that differ with a plain GET.
+- **Step 2, without a switch.** Open a saved page with its scripts in a browser, choose Disable,
+  press APPLY, and save every field that would be sent and the address. Then the same with Enable,
+  and with APPLY and nothing changed. This gives the request. **The browser must not reach the
+  switch,** or this is step 3. All of these, as `tests/browser_vlan_forms.py` in the Python
+  project does it for VLANs:
+  - Open the page as a file from the disk, not from the switch's address, with the scripts put
+    into it, so that nothing is loaded.
+  - Unplug the network, or give the browser a proxy that does not exist
+    (`--proxy-server=127.0.0.1:9`), and a new, empty profile without the switch's cookies.
+  - Before the page's scripts run, replace `HTMLFormElement.prototype.submit` by a function that
+    only notes the fields, and stop every `submit` event with `preventDefault()`.
+
+  A script that could not be had needs a stand-in, as `STUBS` in that file. `range_type.js` does,
+  whose address is not known, and on the GSM7252PS and S3300 perhaps the helpers, whose
+  addresses are guesses. Say with the result which were replaced.
 - **Step 3, changes, on a spare switch** with a serial console logged in, and only with the
-  owner's yes. Save `show running-config`, note the firmware, and do not save the
-  configuration in between, so that a restart brings it all back (on the S3300 it does not,
-  since the web login saves). Have the browser's network log on ("Preserve log") and save it
+  owner's yes. Save `show running-config` and note the firmware. Do not save the
+  configuration in between, but **do not rely on a restart to bring it all back**: whether APPLY
+  saves is not known, nor whether a web login does (on the S3300 it does). Have the way back ready
+  before you begin: the console commands above that turn each service on, or a saved
+  configuration that you know how to load. Have the browser's network log on ("Preserve log") and save it
   as a HAR file: the form, the whole reply, its headers and the time it took. Take passwords
   and cookies out. **Never turn off the service that the browser itself uses.** In this order,
   each time off, read all four pages, on, read them again, and stop at the first surprise:

@@ -269,8 +269,8 @@ the MCP tools.
   login saves the configuration.
 - **Recording still missing:** a command line session with `show poe` and `show poe port
   configuration all` (`gngsw record DIR`); with
-  `--backend http`, the pages with the PoE budget and for creating VLANs, whose addresses are
-  guesses. Not recorded by it yet: the pages with the PVIDs and the system information.
+  `--backend http`, the pages for the services, with the PoE budget and for creating VLANs, whose
+  addresses are guesses, and those with the PVIDs and the system information.
 
 ## gsm7252ps
 
@@ -395,7 +395,7 @@ This is the S3300-52X-PoE+. `s3300` is another name for the key.
   services on and off.
 - **Recording still missing:** a command line session with `show poe port configuration all`
   (`gngsw --backend telnet record DIR`; the password goes unencrypted); with `--backend http`,
-  the pages for the services, whose addresses are guesses. That one saves the configuration.
+  the pages for HTTPS and telnet. That one saves the configuration.
 - **VLANs over the web UI** can be read and changed, but not created or deleted. The page for it
   was captured and the library can write it, but nobody has tried that on a real switch, and
   a mistake on it could erase all VLANs. Use SNMP or telnet, see
