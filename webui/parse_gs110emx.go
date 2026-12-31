@@ -365,10 +365,6 @@ func namedInputValue(html, name string) (value string, ok bool) {
 	for _, at := range tagStartRE.FindAllStringIndex(html, -1) {
 		tag := wholeInputRE.FindStringSubmatch(html[at[0]:])
 		if tag == nil {
-			broken, _, _ := strings.Cut(html[at[1]:], "<")
-			if namesInput(broken, name) {
-				return "", false
-			}
 			continue
 		}
 		attributes := map[string]string{}
