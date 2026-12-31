@@ -19,6 +19,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -554,6 +555,19 @@ type State struct {
 	// with vendor OIDs, which leaves out gs728tpp.
 	Syslog SyslogSim
 
+	// SNMPCommunities are the communities that the switch answers to, on every model
+	// with SNMP, and whether the table is served or not. If nil, SnmpFace makes one of
+	// the community that it was given, read-write and for every address.
+	SNMPCommunities []SNMPCommunitySim
+	// HideCommunityNames makes the table show "********" for every name. No capture has
+	// it; other switches hide secrets so.
+	HideCommunityNames bool
+	// ShownCommunities are the positions whose names HideCommunityNames leaves as they are.
+	ShownCommunities []int
+	// SNMPv3Users are the rows of the standard user table. The fake has the table but
+	// does not speak SNMPv3.
+	SNMPv3Users []SNMPv3UserSim
+
 	// EventLog is the switch's event log and uptime. nil means neither is
 	// served over SNMP. Only the gsm7252ps and gsm7228ps seeds have one.
 	EventLog *EventLogSim
@@ -839,6 +853,10 @@ func (s *State) Snapshot() *State {
 		Users:                     cloneUsersSlice(s.Users),
 		Services:                  cloneServicesMap(s.Services),
 		Syslog:                    cloneSyslogSim(s.Syslog),
+		SNMPCommunities:           slices.Clone(s.SNMPCommunities),
+		HideCommunityNames:        s.HideCommunityNames,
+		ShownCommunities:          slices.Clone(s.ShownCommunities),
+		SNMPv3Users:               slices.Clone(s.SNMPv3Users),
 		EventLog:                  s.EventLog.clone(),
 		SaveConfig:                s.SaveConfig,
 		ModelName:                 s.ModelName,
@@ -900,6 +918,10 @@ func (s *State) Restore(snap *State) {
 	s.Users = snap.Users
 	s.Services = snap.Services
 	s.Syslog = snap.Syslog
+	s.SNMPCommunities = snap.SNMPCommunities
+	s.HideCommunityNames = snap.HideCommunityNames
+	s.ShownCommunities = snap.ShownCommunities
+	s.SNMPv3Users = snap.SNMPv3Users
 	s.EventLog = snap.EventLog
 	s.SaveConfig = snap.SaveConfig
 	s.ModelName = snap.ModelName
@@ -1426,6 +1448,10 @@ func (s *State) ApplyWrite(oid string, value any) {
 		return
 	}
 
+	if s.applyCommunityWrite(oid, value) {
+		return
+	}
+
 	// 1. ifAdminStatus.<port>
 	if port, ok := columnTail(snmp.IfAdminStatus, oid); ok {
 		if p, exists := s.Ports[port]; exists {
@@ -1772,6 +1798,9 @@ func (s *State) IsWritableOID(oid string) bool {
 
 	// Exactly the save trigger. Its destructive neighbours are not writable.
 	if save := s.saveOids(); save != nil && oid == save.Save {
+		return true
+	}
+	if s.isWritableCommunityOID(oid) {
 		return true
 	}
 	if _, ok := columnTail(snmp.IfAdminStatus, oid); ok {

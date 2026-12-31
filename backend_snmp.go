@@ -140,7 +140,8 @@ func buildSNMPWriter(sw *Switch) (BackendWriter, error) {
 	if err != nil {
 		return nil, err
 	}
-	writer, err := snmp.NewWriter(client, sw.model, snmp.WithProtectedPorts(sw.protectedPorts...))
+	writer, err := snmp.NewWriter(client, sw.model, snmp.WithProtectedPorts(sw.protectedPorts...),
+		snmp.WithReadCommunity(sw.readsWithCommunity))
 	if err != nil {
 		return nil, err
 	}

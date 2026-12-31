@@ -106,6 +106,8 @@ func newFakeAnswer(t *testing.T, sw *netgearswitch.Switch, b model.Backend, op c
 		empty = !slices.ContainsFunc(v, func(s netgearswitch.ServiceStatus) bool { return s.Enabled })
 	case netgearswitch.MgmtIPConfig:
 		empty = v.Address == nil || *v.Address == "0.0.0.0"
+	case netgearswitch.SNMPAccess:
+		empty = len(v.Communities) == 0
 	case []netgearswitch.PortStats: // error counters alone are no traffic
 		empty = !slices.ContainsFunc(v, func(s netgearswitch.PortStats) bool { return s.RxBytes != nil || s.RxPackets != nil })
 	default:

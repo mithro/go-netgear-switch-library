@@ -1041,3 +1041,63 @@ The Plus switches have no list of neighbours.
 2. `show lldp remote-device detail <port>` on one of each.
 3. A neighbour whose chassis or port ID is not a MAC address, with its row over SNMP, on
    the web page and on the command line.
+
+## SNMP-1 (open): SNMP communities and SNMPv3 users
+
+- **State:** `GetSNMPAccess`, `AddSNMPCommunity`, `ChangeSNMPCommunity` and
+  `RemoveSNMPCommunity` were written from NETGEAR's MIB. Nobody has read or changed the
+  table on a switch, so the fake follows the same text.
+- **Measured:** an S3300 answers the standard tables of SNMPv3 users and groups, with
+  one user. Its table of login accounts has the columns that the MIB gives. `show users`
+  of a GSM7252PS and an M4300-24X has columns for SNMPv3 access, authentication and
+  encryption.
+- **From the MIB:** NETGEAR-SWITCHING-MIB (GSM7252PS, M4300) and
+  NETGEAR-SMART-SWITCHING-MIB (S3300), read in the copies at
+  <https://github.com/librenms/librenms/tree/master/mibs/netgear>. They are proprietary,
+  so they are not copied here. The objects are below `agentSnmpConfigGroup`,
+  `1.2.6` under the vendor root:
+
+  | Object | What the text says |
+  |---|---|
+  | `agentSnmpCommunityCreate` | writing a name creates an entry: read-only, address and mask 0.0.0.0, status config |
+  | `agentSnmpCommunityName` | 1 to 16 characters, upper and lower case differ, unique; a duplicate is ignored |
+  | `agentSnmpCommunityIPAddress`, `agentSnmpCommunityIPMask` | a client may use it if its address, masked, is the address; 0.0.0.0 with 0.0.0.0 is everybody |
+  | `agentSnmpCommunityAccessMode` | 1 read-only, 2 read-write |
+  | `agentSnmpCommunityStatus` | 1 active, 2 not in service, 3 config, which it must have to be configured, 4 destroy |
+
+- **From manuals:** the M4300 manual (202-11997-09,
+  <https://www.downloads.netgear.com/files/GDC/M4300/M4300-M4300-96X_CLI_EN.pdf>) allows
+  six communities and gives `show snmpcommunity` columns but no sample. It writes the
+  commands as `snmp-server community ipaddr ADDRESS NAME` and so on, and
+  <https://kb.netgear.com/21913/> has another form for the same models, with everything on
+  one line. The GS728TPP manual has a web page, System > SNMP > SNMP V1/V2, with at most
+  five entries
+  (<https://www.downloads.netgear.com/files/GDC/GS728TP/GS752TP_GS728TP_GS728TPP_SWA_07Feb2013.pdf>).
+  So neither the command line nor the web pages are used until recorded.
+- **Assumed:**
+  - that these firmwares have the table, and show it to every community;
+  - that nobody can use a community in the status config, which the text says only of
+    "not in service". Taking a community that is in use out of service was never seen;
+  - that a restart undoes a change that was not saved. On the S3300 it does so only until
+    the next login to the web UI, by anybody, which saves the configuration. Whether an
+    SNMP write makes it save is not known;
+  - that the names in the table are the real ones. If the connection's own community is
+    not in the list, every change is refused and it is not known which one is in use;
+  - what an address with the mask 0.0.0.0 means. By the MIB no client fits, but it is
+    shown as it is, with a warning if it is read-write;
+  - in the fake: `noAccess` for a SET with a read-only community, `inconsistentValue`
+    for a cell of a community that is not in config and for a seventh one, the lowest free
+    number for a new one.
+- **Recordings needed.** All of them hold secrets: the names of communities are in
+  them. Replace each one by a made-up name such as `test-ro` of the same length **before
+  the recording is saved**, and never commit an original.
+  1. On a spare switch only, and only with Tim's yes: what status config does to a
+     community that is in use, and whether active brings it back. Use a second read-write
+     community, and have the serial console at hand.
+  2. On the same: adding a community over SNMP, with the table read after each step.
+  3. Reading only, on each model: a walk of the table (columns 1 to 6), and of
+     `usmUserTable` and `vacmSecurityToGroupTable`. Do the names show as they are, and
+     does an entry have position 0?
+  4. `show` commands only, on each model with a command line: `show snmpcommunity`,
+     `show snmp-server`, `show snmptrap`, `show trapflags`, `show users`.
+  5. The web pages below System > SNMP, opened but not submitted.

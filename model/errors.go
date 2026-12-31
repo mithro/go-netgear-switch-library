@@ -22,6 +22,10 @@ var (
 	// one that is on, deletes an SSH host key, or generates one on a stack. Nothing was
 	// written. It also matches [ErrProtectedPort].
 	ErrLockOut error = lockOutError{}
+	// ErrMoreAccess means a write was refused because it would give more access with an
+	// SNMP community than before, and the caller asked for that to need force, see
+	// [SNMPCommunitySettings]. Nothing was written. It also matches [ErrProtectedPort].
+	ErrMoreAccess error = moreAccessError{}
 	// ErrKnownUnimplemented means the switch has the feature but this library
 	// does not implement it over the backend that was asked. An example is
 	// certificate upload over the web UI of an M4300, where the SCP upload is
@@ -62,6 +66,11 @@ type lockOutError struct{}
 
 func (lockOutError) Error() string { return "could lock you out" }
 func (lockOutError) Unwrap() error { return ErrProtectedPort }
+
+type moreAccessError struct{}
+
+func (moreAccessError) Error() string { return "gives more access" }
+func (moreAccessError) Unwrap() error { return ErrProtectedPort }
 
 // Specific web UI failures. Both also match [ErrHTTP].
 var (

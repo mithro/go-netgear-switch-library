@@ -161,6 +161,11 @@
 // last one that lets anybody in, as far as the switch says. The error wraps
 // [ErrLockOut], which also matches [ErrProtectedPort].
 //
+// [Switch.ChangeSNMPCommunity] and [Switch.RemoveSNMPCommunity] need Force, with the
+// same error, for the community that the Switch reads with and for the last read-write
+// one. The community that it writes with can only be removed. If it is not known which one
+// that is, as on a switch that hides the names, every change is refused.
+//
 // Writes change the running configuration. On a FASTPATH switch an unsaved change
 // is lost when the switch restarts. On the S3300 that holds only until the next login to
 // its web UI, by anybody. A write over the web UI logs in first and is then made, so its
