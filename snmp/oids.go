@@ -83,7 +83,23 @@ const (
 	// writable.
 	IfAlias = "1.3.6.1.2.1.31.1.1.1.18"
 
-	// EtherLike-MIB (RFC 3635) duplex and flow control. Not every agent has
+	// EtherLike-MIB (RFC 3635) counters of errors and collisions, in dot3StatsTable, whose
+	// index is the ifIndex. That a GSM7252PS (2026-08-03) and an M4300 (2026-08-02) have such
+	// counters in it was measured; the values were not saved.
+
+	// Dot3StatsAlignmentErrors is dot3StatsAlignmentErrors.
+	Dot3StatsAlignmentErrors = "1.3.6.1.2.1.10.7.2.1.2"
+	// Dot3StatsFCSErrors is dot3StatsFCSErrors, without frames that are too long or too
+	// short.
+	Dot3StatsFCSErrors = "1.3.6.1.2.1.10.7.2.1.3"
+	// Dot3StatsSingleCollision is dot3StatsSingleCollisionFrames: frames sent after one
+	// collision.
+	Dot3StatsSingleCollision = "1.3.6.1.2.1.10.7.2.1.4"
+	// Dot3StatsMultipleCollision is dot3StatsMultipleCollisionFrames: frames sent after
+	// more than one.
+	Dot3StatsMultipleCollision = "1.3.6.1.2.1.10.7.2.1.5"
+
+	// EtherLike-MIB duplex and flow control. Not every agent has
 	// these columns. Measured 2026-08-03: a GS728TPP has them for all its
 	// interfaces; a GSM7252PS has neither, only counters.
 
