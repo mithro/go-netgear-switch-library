@@ -391,8 +391,8 @@ func MgmtIPWriteRefusal(m *model.SwitchModel) (reason string, unverified bool) {
 	}
 }
 
-// SetMgmtIP sets the switch's own address, netmask and gateway. It cannot turn
-// DHCP on or off. It works only on the M4300-24X. Other models do not report
+// SetMgmtIP sets the switch's own address, netmask and gateway. It does not ask to
+// turn DHCP on or off; what a switch does with DHCP then is not known. It works only on the M4300-24X. Other models do not report
 // all three values over SNMP, or are not known to, so the write could not be
 // checked.
 //

@@ -1286,7 +1286,7 @@ func (w *Writer) RemoveSyslogCollector(ctx context.Context, host string, _ bool)
 // checks all three. Without force it always refuses, with an error wrapping
 // [model.ErrProtectedPort], whatever ports are protected. An address,
 // netmask or gateway that cannot be one gives an error wrapping
-// [model.ErrConfig], and nothing is sent.
+// [model.ErrConfig], and nothing is sent. What a switch does with DHCP then is not known.
 //
 // A session that runs over the old address is likely to break when the address
 // changes. The method then returns an error although the change was made;

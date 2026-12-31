@@ -439,6 +439,11 @@ func TestWrite_UploadCertificate_EmptyKey(t *testing.T) {
 func TestWrite_IPSet_SaysWhatItDoes(t *testing.T) {
 	vsw := startVirtualSwitch(t, "gs110emx")
 	good := []string{"ip", "set", "10.1.5.99", "255.255.255.0", "10.1.5.1"}
+	const unknown = "What the switch does with DHCP then is not known."
+	managed := startVirtualSwitch(t, "m4300-24x")
+	if _, out, errOut := runCLI(append(slices.Clone(good), "--force"), "n\n", snmpSwitchFactory(snmpSwitch(t, managed, "m4300-24x"))); !strings.Contains(out+errOut, unknown) {
+		t.Errorf("snmp, asked: %q, %q", out, errOut)
+	}
 	for _, backend := range []string{"http", "nsdp"} {
 		run := func(argv ...string) (int, string, string) {
 			return runCLI(append([]string{"--host", fmt.Sprintf("%s:%d", vsw.Host, vsw.HTTPPort), "--model", "gs110emx", "--backend", backend, "--http-password", "password"}, argv...), "n\n", nil)
@@ -449,7 +454,7 @@ func TestWrite_IPSet_SaysWhatItDoes(t *testing.T) {
 			t.Errorf("%s, dry run: %d, %q, %q", backend, code, out, errOut)
 		}
 		_, out, errOut = run(append(slices.Clone(good), "--force")...)
-		if all := out + errOut; !strings.Contains(all, "can strand the switch") || strings.Contains(all, "Over the web UI it also turns DHCP off.") != web {
+		if all := out + errOut; !strings.Contains(all, "can strand the switch") || strings.Contains(all, "Over the web UI it also turns DHCP off.") != web || strings.Contains(all, unknown) {
 			t.Errorf("%s, asked: %q", backend, all)
 		}
 		for _, last := range []string{"--dry-run", "--force"} {

@@ -2337,11 +2337,15 @@ func (w *Writer) setGS110EMXHostname(ctx context.Context, name string) error {
 			After:  [4]string{string(after.IPMode), after.IPAddress, after.SubnetMask, after.GatewayAddress},
 		}
 	}
-	if after.SwitchName != name {
+	shown, err := after.hostname()
+	if err != nil {
+		return errSentUnverified("hostname", err)
+	}
+	if shown != name {
 		return &model.WriteVerificationError{
 			Msg:    fmt.Sprintf("hostname did not read back as %q", name),
 			Before: before.SwitchName,
-			After:  after.SwitchName,
+			After:  shown,
 		}
 	}
 	return nil

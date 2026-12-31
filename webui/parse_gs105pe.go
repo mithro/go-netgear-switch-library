@@ -210,8 +210,8 @@ func ParseGS105PEStats(html string) ([]model.PortStats, error) {
 var gs105peDHCPSelectRE = regexp.MustCompile(`(?s)<select[^>]*id="dhcpMode".*?<option value="1"[^>]*selected`)
 
 // ParseGS105PESysInfo parses the gs105pe system page (switch_info.cgi). The
-// error names every field that is missing or cannot be read. A missing host name is not an error;
-// SwitchName is then empty.
+// error names every field that is missing or cannot be read. A host name that is missing or
+// cannot be read is not an error: see [HTTPSysInfo].
 func ParseGS105PESysInfo(html string) (HTTPSysInfo, error) {
 	productName, okProduct := labeledCell(html, "Product Name")
 	serialNumber, okSerial := labeledCell(html, "Serial Number")
@@ -234,7 +234,6 @@ func ParseGS105PESysInfo(html string) (HTTPSysInfo, error) {
 		{"ip_address", okIP},
 		{"subnet_mask", okMask},
 		{"gateway_address", okGateway},
-		{"switch_name", okName || !namesInput(html, "switch_name")},
 	} {
 		if !f.ok {
 			missing = append(missing, f.name)
@@ -250,6 +249,7 @@ func ParseGS105PESysInfo(html string) (HTTPSysInfo, error) {
 	return HTTPSysInfo{
 		ProductName:     productName,
 		SwitchName:      switchName,
+		NameUnreadable:  !okName && namesInput(html, "switch_name"),
 		SerialNumber:    serialNumber,
 		MacAddress:      macAddress,
 		FirmwareVersion: firmwareVersion,

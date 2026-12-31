@@ -376,9 +376,11 @@ func namedInputValue(html, name string) (value string, ok bool) {
 			attributes[key] = unescapeHTML(a[2] + a[3] + a[4])
 		}
 		if attributes["name"] == name {
+			if _, twice := attributes[""]; twice {
+				return "", false
+			}
 			value, ok = attributes["value"]
-			_, twice := attributes[""]
-			return value, ok && !twice
+			return value, ok
 		}
 	}
 	return "", false
@@ -390,12 +392,21 @@ func namesInput(html, name string) bool {
 	return regexp.MustCompile(`(?i)\bname\s*=\s*["']?` + regexp.QuoteMeta(name) + `\b`).MatchString(html)
 }
 
+// hostname returns the host name, or an error if the page has one that cannot be read.
+func (i HTTPSysInfo) hostname() (string, error) {
+	if i.NameUnreadable {
+		return "", errUnexpectedPage("the switch name on the system page cannot be read, as with a quote in it that is not escaped")
+	}
+	return i.SwitchName, nil
+}
+
 // dhcpSelectValueRE mirrors Python parse.parse_sysinfo's inline
 // `<tr data-select-value="(\d+)">` scrape wrapping the DHCP-mode <select>.
 var dhcpSelectValueRE = regexp.MustCompile(`<tr data-select-value="(\d+)"`)
 
 // ParseSysInfo parses the gs110emx system page (sysInfo.html). The error names
-// every field that is missing.
+// every field that is missing or cannot be read. An unreadable host name alone is not an
+// error: see [HTTPSysInfo].
 func ParseSysInfo(html string) (HTTPSysInfo, error) {
 	productName, okProduct := labeledCell(html, "Product Name")
 	serialNumber, okSerial := labeledCell(html, "Serial Number")
@@ -415,7 +426,7 @@ func ParseSysInfo(html string) (HTTPSysInfo, error) {
 		{"Serial Number", okSerial},
 		{"MAC Address", okMAC},
 		{"Firmware Version", okFirmware},
-		{"switch_name", okSwitchName},
+		{"switch_name", okSwitchName || namesInput(html, "switch_name")},
 		{"IP_ADDRESS", okIP},
 		{"SUBNET_MASK", okMask},
 		{"GATEWAY_ADDRESS", okGateway},
@@ -446,6 +457,7 @@ func ParseSysInfo(html string) (HTTPSysInfo, error) {
 	return HTTPSysInfo{
 		ProductName:     productName,
 		SwitchName:      switchName,
+		NameUnreadable:  !okSwitchName,
 		SerialNumber:    serialNumber,
 		MacAddress:      macAddress,
 		FirmwareVersion: firmwareVersion,

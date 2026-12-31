@@ -42,7 +42,7 @@ func TestGS110EMXSetMgmtIP(t *testing.T) {
 		"another device has the old address": {func(s *gs110emxSysinfoFakeSession) { s.afterPage = "<html>a router</html>" }, 1, model.ErrHTTPUnexpectedPage,
 			"it is not known whether it was applied, because it could not be read back: the switch may have moved from 10.1.5.25 to 10.1.5.99", ""},
 		"a name with an apostrophe": {func(s *gs110emxSysinfoFakeSession) { s.switchName = "tim's switch" }, 1, nil, "", ""},
-		"a name with a quote":       {func(s *gs110emxSysinfoFakeSession) { s.switchName = `tim"s switch` }, 0, model.ErrHTTPUnexpectedPage, "unreadable field(s): switch_name", ""},
+		"a name with a quote":       {func(s *gs110emxSysinfoFakeSession) { s.switchName = `tim"s switch` }, 0, model.ErrHTTPUnexpectedPage, "nothing was sent: the switch name on the system page cannot be read", ""},
 		"refused":                   {func(s *gs110emxSysinfoFakeSession) { s.honourWrites, s.errMsg = false, "Bad address" }, 1, model.ErrHTTP, "it said: \"Bad address\"", ""},
 		"the login page": {func(s *gs110emxSysinfoFakeSession) { s.reply = readFixture(t, "gs110emx_login.html") }, 1, model.ErrHTTPAuth,
 			"the switch may have moved from 10.1.5.25 to 10.1.5.99, so look for it there first: management IP -> 10.1.5.99/255.255.255.0 via 10.1.5.1: the change was sent, but the switch answered with its login page", ""},
@@ -126,16 +126,30 @@ func TestNamesWithQuotes(t *testing.T) {
 		sess := newGS110EMXSysinfoFakeSession()
 		sess.switchName = shown
 		info, err := webui.ParseSysInfo(sess.render())
-		if info.SwitchName != want || (err != nil) != unreadable {
+		if info.SwitchName != want || err != nil || info.NameUnreadable != unreadable {
 			t.Errorf("GS110EMX %s: %q, %v", shown, info.SwitchName, err)
 		}
-		if err := mustNewWriter(t, sess, "gs110emx").SetHostname(ctx, "new", false); (err != nil) != unreadable || unreadable && len(sess.posts) != 0 {
+		if err := mustNewWriter(t, sess, "gs110emx").SetHostname(ctx, "new", false); err != nil || len(sess.posts) != 1 {
 			t.Errorf("GS110EMX %s: SetHostname: %v after %d requests", shown, err, len(sess.posts))
 		}
 		page := strings.Replace(readFixture(t, "gs105pe_switch_info.html"), "poe-micro3", shown, 1)
 		info, err = webui.ParseGS105PESysInfo(page)
-		if info.SwitchName != want || (err != nil) != unreadable {
+		if info.SwitchName != want || err != nil || info.NameUnreadable != unreadable {
 			t.Errorf("GS105PE %s: %q, %v", shown, info.SwitchName, err)
+		}
+		// Only what needs the name fails.
+		sess.switchName = shown
+		for key, page := range map[string]string{"gs110emx": sess.render(), "gs105pe": page} {
+			r, err := webui.NewReader(newXUIFakeSession(map[string]string{webui.MgmtIPPath(webui.HTTPSpecs[key]): page}), mustGetModel(t, key))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if name, err := r.GetHostname(ctx); name != want || errors.Is(err, model.ErrHTTPUnexpectedPage) != unreadable || !unreadable && err != nil {
+				t.Errorf("%s %s: GetHostname: %q, %v", key, shown, name, err)
+			}
+			if ip, err := r.GetMgmtIP(ctx); err != nil || ip.Address == nil || *ip.Address == "" {
+				t.Errorf("%s %s: GetMgmtIP: %+v, %v", key, shown, ip, err)
+			}
 		}
 	}
 	sess := newGS110EMXSysinfoFakeSession()

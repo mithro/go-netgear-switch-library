@@ -1234,9 +1234,13 @@ func newIPSetCmd(cc *cmdContext) *cobra.Command {
 		description := fmt.Sprintf("set mgmt IP %s netmask %s gw %s", address, netmask, gateway)
 		warning := "WARNING: a wrong management-IP change can strand the switch."
 		wf.refuses = func(_ *netgearswitch.Switch, backend model.Backend) error {
-			if backend == model.BackendHTTP {
+			switch backend {
+			case model.BackendHTTP:
 				description += " and turn DHCP off"
 				warning += " Over the web UI it also turns DHCP off."
+			case model.BackendNSDP: // leaves DHCP as it is
+			default:
+				warning += " What the switch does with DHCP then is not known."
 			}
 			if !wf.force && !wf.dryRun {
 				return nil // the library asks for force first

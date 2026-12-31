@@ -656,7 +656,7 @@ func (c *HTTPClient) loginStandard(ctx context.Context) error {
 	}
 	redirect := "" // a cookie that came with it counts even so
 	if resp2.StatusCode >= 300 {
-		redirect = fmt.Sprintf("; the switch answered HTTP %d, a redirect to %q, which is not followed%s", resp2.StatusCode, loginRedirectTarget(resp2), askForHTTPS(c.spec, loginRedirectTarget(resp2)))
+		redirect = fmt.Sprintf("; the switch answered HTTP %d, a redirect to %q, which is not followed%s", resp2.StatusCode, c.loginRedirectTarget(resp2), askForHTTPS(c.spec, c.loginRedirectTarget(resp2)))
 	}
 
 	if c.spec.SessionTokenField != "" {
@@ -890,7 +890,7 @@ func (c *HTTPClient) loginXMLAPI(ctx context.Context) error {
 	}
 	if resp2.StatusCode >= 300 {
 		return errHTTPAuth("web-UI login failed for %s -- the switch answered HTTP %d, a redirect to %q, which is not followed",
-			c.spec.ModelKey, resp2.StatusCode, loginRedirectTarget(resp2))
+			c.spec.ModelKey, resp2.StatusCode, c.loginRedirectTarget(resp2))
 	}
 
 	if !strings.Contains(text, "<statusCode>0</statusCode>") {
@@ -1198,7 +1198,7 @@ func (c *HTTPClient) doRequest(ctx context.Context, method, path string, body io
 		case method == http.MethodPost:
 			return http.ErrUseLastResponse
 		case !sameSwitch(c.spec, via[len(via)-1].URL, next.URL):
-			return &elsewhereError{to: withoutQuery(next.URL), hint: askForHTTPS(c.spec, withoutQuery(next.URL)), login: leadsToLogin(c.spec, next.URL)}
+			return &elsewhereError{to: c.withoutSecrets(next.URL), hint: askForHTTPS(c.spec, c.withoutSecrets(next.URL)), login: leadsToLogin(c.spec, next.URL)}
 		case len(via) >= 10: // as net/http does by itself
 			return errors.New("stopped after 10 redirects")
 		}
@@ -1256,17 +1256,18 @@ func sameSwitch(spec *HTTPModelSpec, from, to *url.URL) bool {
 }
 
 // loginRedirectTarget is where resp redirects to, without the query.
-func loginRedirectTarget(resp *http.Response) string {
+func (c *HTTPClient) loginRedirectTarget(resp *http.Response) string {
 	to, err := resp.Location()
 	if err != nil {
 		return ""
 	}
-	return withoutQuery(to)
+	return c.withoutSecrets(to)
 }
 
-// withoutQuery is u without what can hold a secret: a user, a password or a query.
-func withoutQuery(u *url.URL) string {
-	return u.Scheme + "://" + u.Host + u.Path
+// withoutSecrets is u for an error: without a user, a password and the query, and with
+// what the client knows to be a secret hidden in the rest.
+func (c *HTTPClient) withoutSecrets(u *url.URL) string {
+	return c.HideSecrets(u.Scheme + "://" + u.Host + u.Path)
 }
 
 // leadsToLogin reports whether u is the login page, on whichever host.
@@ -1277,7 +1278,7 @@ func leadsToLogin(spec *HTTPModelSpec, u *url.URL) bool {
 // elsewhereError is a GET answered with a redirect to another host, scheme or port,
 // which was not followed.
 type elsewhereError struct {
-	to    string // without the query
+	to    string // from withoutSecrets
 	hint  string // from askForHTTPS
 	login bool   // to is the login page
 }
@@ -1437,7 +1438,7 @@ func (c *HTTPClient) postOnce(ctx context.Context, path string, body io.Reader, 
 		return 0, "", postTransportErr(path, err)
 	}
 	if resp.StatusCode >= 300 && resp.StatusCode < 400 {
-		return 0, "", redirected(c.spec, path, resp)
+		return 0, "", c.redirected(path, resp)
 	}
 	return resp.StatusCode, text, nil
 }
@@ -1470,19 +1471,20 @@ func (c *HTTPClient) postFailed(ctx context.Context, generation int, err error) 
 type redirectedError struct {
 	path   string
 	status int    // 0 if net/http could not read the address, as it then hides the answer
-	to     string // without the query, which can hold a session token
+	to     string // without the query, and with secrets hidden
 	login  bool   // to is the login page: the session is gone
 	other  bool   // to is on another host, scheme or port, and names it
 	hint   string // see askForHTTPS
 }
 
-func redirected(spec *HTTPModelSpec, path string, resp *http.Response) *redirectedError {
+func (c *HTTPClient) redirected(path string, resp *http.Response) *redirectedError {
 	e := &redirectedError{path: path, status: resp.StatusCode}
 	if to, err := resp.Location(); err == nil {
-		e.to = to.Path
-		e.login = leadsToLogin(spec, to)
-		if resp.Request != nil && !sameSwitch(spec, resp.Request.URL, to) {
-			e.to, e.other, e.hint = withoutQuery(to), true, askForHTTPS(spec, withoutQuery(to))
+		e.to = c.HideSecrets(to.Path)
+		e.login = leadsToLogin(c.spec, to)
+		if resp.Request != nil && !sameSwitch(c.spec, resp.Request.URL, to) {
+			e.to, e.other = c.withoutSecrets(to), true
+			e.hint = askForHTTPS(c.spec, e.to)
 		}
 	}
 	return e

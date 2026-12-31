@@ -31,6 +31,10 @@ func (w *Writer) setGS110EMXMgmtIP(ctx context.Context, address, netmask, gatewa
 	if err != nil {
 		return err
 	}
+	name, err := before.hostname() // it is sent back
+	if err != nil {
+		return fmt.Errorf("nothing was sent: %w", err)
+	}
 	want := before
 	want.IPMode, want.IPAddress, want.SubnetMask, want.GatewayAddress = model.IPModeStatic, address, netmask, gateway
 	if before == want {
@@ -45,7 +49,7 @@ func (w *Writer) setGS110EMXMgmtIP(ctx context.Context, address, netmask, gatewa
 		return fmt.Errorf("the switch may have moved from %s to %s, so look for it there first: %w", before.IPAddress, address, err)
 	}
 	unknown := func(err error) error { return errSentUnverified(what, whereTo(err)) }
-	reply, err := w.session.PostForm(ctx, path, GS110EMXSwitchInfoForm(before.SwitchName, emxDHCPOff, address, netmask, gateway))
+	reply, err := w.session.PostForm(ctx, path, GS110EMXSwitchInfoForm(name, emxDHCPOff, address, netmask, gateway))
 	var notSent *notSentError
 	var bounced *postBouncedError
 	switch {

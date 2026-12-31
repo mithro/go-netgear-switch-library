@@ -669,11 +669,14 @@ Go is right and Python main (`23af0e1`) wrong in each of these.
 17. **What can never be a switch's address, netmask or gateway** is refused with `ErrConfig` before anything is sent,
     on every backend and in a dry run of gngsw (`internal/mgmtip`): `10.1.5`, the mask 1.2.3.4, the gateway 224.0.0.1,
     the switch's own new address as the gateway, or an empty one. The gateway 0.0.0.0 and one in another network pass.
+    So the address 0.0.0.0 is refused too: `0.0.0.0 0.0.0.0 0.0.0.0` over the command line (`network parms`), which
+    went out before and which a GSM7252PS or S3300 perhaps takes to clear its address; nobody has tried it.
     Python sends most of them, and over NSDP raises an `OSError` for text that is no address.
 18. **A value on the GS110EMX's and GS105PE's system page ends at the quote that began it** (`namedInputValue` in
     `webui/parse_gs110emx.go`). Python's `_named_input_value` ends it at the first quote of either kind, so it reads
-    `value="tim's switch"` as `tim`. If the value has the quote that began it, not escaped, its end is not known, and Go
-    gives an error. Whether a switch escapes them was never seen.
+    `value="tim's switch"` as `tim`. If the value has the quote that began it, not escaped, its end is not known. Go
+    then gives an error where the name is needed: to read it, and to set the GS110EMX's address, which sends it back.
+    Whether a switch escapes them was never seen.
 
 Known gaps, in both languages. Each needs a capture from a real switch:
 

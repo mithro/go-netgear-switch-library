@@ -655,6 +655,7 @@ func (s *Switch) RemoveSyslogCollector(ctx context.Context, host string, o Write
 // to another address can also end in an error.
 //
 // The web UI turns DHCP off with the same request. NSDP leaves DHCP as it is.
+// It is not known what a switch does with DHCP over the command line or SNMP.
 //
 // NSDP and the command line serve it, and so does the web UI of the M4300s,
 // GSM7252PS, S3300 and GS110EMX, which was never tried on a real switch. SNMP serves
