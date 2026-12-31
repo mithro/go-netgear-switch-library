@@ -127,7 +127,7 @@ func DoWrite(streams Streams, req WriteRequest) (int, error) {
 }
 
 // NotAsked follows the line of a dry run, on Err.
-const NotAsked = "note: the switch was not asked, so it may still refuse this, for example for a port or VLAN that it lacks; nor was it looked at whether a password is missing or wrong"
+const NotAsked = "note: the switch was not asked, so the change may still fail, for example for a port or VLAN that the switch lacks or a missing password"
 
 // Approve is DoWrite without the action and its "ok: ..." line, for a command
 // that reports its own outcome. approved is true only if the write should go

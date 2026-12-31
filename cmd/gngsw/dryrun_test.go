@@ -1,6 +1,8 @@
 package main
 
 import (
+	"bytes"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -200,6 +202,47 @@ func TestDryRunRefusesWrongArguments(t *testing.T) {
 	for op, lines := range wrong {
 		if len(lines) > 0 && refused[op] == 0 {
 			t.Errorf("%s: nothing was refused", op)
+		}
+	}
+}
+
+// A dry run needs none of the switch's secrets, so it neither asks for one nor reads the
+// files and variables that have them.
+func TestDryRunNeedsNoSecret(t *testing.T) {
+	none := filepath.Join(t.TempDir(), "none")
+	inventory := filepath.Join(t.TempDir(), "inventory.toml")
+	if err := os.WriteFile(inventory, []byte("[switches.a]\nmodel = \"gsm7252ps\"\nhost = \"192.0.2.1\"\nsnmp.write_community = \"env:NGSW_TEST_SECRET\"\nhttp.password = \"env:NGSW_TEST_SECRET\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, from := range [][]string{
+		{"--host", "192.0.2.1", "--model", "gsm7252ps"},
+		{"--host", "192.0.2.1", "--model", "gsm7252ps", "--community-file", none, "--write-community-file", none, "--http-password-file", none},
+		{"--config", inventory, "--switch", "a"},
+	} {
+		for _, backend := range []string{"", "snmp", "http", "ssh"} {
+			for line, want := range map[string]int{"port 2 up": safety.ExitOK, "port 0 up": safety.ExitError} {
+				argv := append(append([]string{}, from...), strings.Fields(line+" --dry-run")...)
+				if backend != "" {
+					argv = append(argv, "--backend", backend)
+				}
+				var out, errOut bytes.Buffer
+				code := Run(argv, &App{
+					Stdout: &out, Stderr: &errOut, Stdin: strings.NewReader(""),
+					Env: func(name string) (string, bool) {
+						if name == "NGSW_TEST_SECRET" {
+							t.Errorf("%q: the secret was looked up", argv)
+						}
+						return "", false
+					},
+					Prompt: func(label string) (string, error) {
+						t.Errorf("%q: asked for %q", argv, label)
+						return "", errors.New("nobody answers")
+					},
+				})
+				if code != want {
+					t.Errorf("%q: exit %d, %s%s", argv, code, out.String(), errOut.String())
+				}
+			}
 		}
 	}
 }

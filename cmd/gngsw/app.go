@@ -160,10 +160,13 @@ func (cc *cmdContext) getSwitch() (*netgearswitch.Switch, error) {
 }
 
 func (cc *cmdContext) resolveSwitch() (*netgearswitch.Switch, error) {
-	if err := cc.readSecrets(); err != nil {
-		return nil, err
+	if !cc.dryRun { // which uses none, so it does not ask for a community either
+		if err := cc.readSecrets(); err != nil {
+			return nil, err
+		}
 	}
 	p := cc.flags.params()
+	p.NoCredentials = p.NoCredentials || cc.dryRun
 	if cc.app.SwitchFactory != nil {
 		return cc.app.SwitchFactory(p)
 	}
