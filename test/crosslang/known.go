@@ -514,7 +514,8 @@ var mcpArgumentDifferences = known(
 // operation fails. Where the libraries differ in a write, by writeDifferences,
 // so must these, and need no entry.
 var cliDifferences = known(
-	difference{"*/http/set_mgmt_ip/forced", parts{"stdout": "text | text"}, webTurnsDHCPOff},
+	difference{"gsm72*/http/set_mgmt_ip/forced", parts{"stdout": "text | text"}, webTurnsDHCPOff},
+	difference{"m4300*/http/set_mgmt_ip/forced", parts{"stdout": "text | text"}, webTurnsDHCPOff},
 	difference{"m7300/snmp/sensors*", parts{success: noVendorWalk}, noSensors},
 	difference{"xs748t/snmp/sensors*", parts{success: noVendorWalk}, noSensors},
 	difference{"m4300-24x/http/set_vlan_membership/tagged", parts{success: "switch refused VLAN 4 port 7"}, accessRefusedOnWeb},
