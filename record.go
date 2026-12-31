@@ -139,7 +139,11 @@ func (s *Switch) PlanRecording(options RecordOptions) (RecordingPlan, error) {
 		}
 		plan.Pauses += time.Duration(list.Requests()) * pause
 	}
-	for _, identity := range s.identities(plan) {
+	identities, err := s.identities(plan)
+	if err != nil {
+		return RecordingPlan{}, err
+	}
+	for _, identity := range identities {
 		plan.Identities = append(plan.Identities, identity.line())
 		plan.Requests++
 		plan.Pauses += options.timing().Pause
@@ -216,10 +220,11 @@ func (i identity) line() string {
 }
 
 // identities are those to read: on every interface that could be used, or only on the one
-// asked for, and wherever one is pinned.
-func (s *Switch) identities(plan RecordingPlan) []identity {
+// asked for, and wherever one is pinned. A pinned SSH host key that cannot be read, since the
+// port of SSH is not known, is an error.
+func (s *Switch) identities(plan RecordingPlan) ([]identity, error) {
 	if s.backend != nil && *s.backend == model.BackendConsole {
-		return nil // nothing goes over the network, and what is there says nothing about the console
+		return nil, nil // nothing goes over the network, and what is there says nothing about the console
 	}
 	used := func(backend model.Backend) bool {
 		return slices.ContainsFunc(plan.Interfaces, func(use RecordingInterface) bool { return use.Backend == backend })
@@ -237,13 +242,17 @@ func (s *Switch) identities(plan RecordingPlan) []identity {
 		}})
 	}
 	keys := s.PinnedIdentities(model.BackendSSH)
-	if _, err := s.cliPort(model.BackendSSH); err == nil && s.model.HasBackend(model.BackendSSH) && (wanted(model.BackendSSH) || keys != nil) {
+	_, err := s.cliPort(model.BackendSSH)
+	if err != nil && keys != nil {
+		return nil, fmt.Errorf("an SSH host key is pinned, and a recording checks it first, over any backend: %w", err)
+	}
+	if err == nil && s.model.HasBackend(model.BackendSSH) && (wanted(model.BackendSSH) || keys != nil) {
 		list = append(list, identity{"ssh_host_key", "SSH host key", keys, used(model.BackendSSH), func(ctx context.Context) (any, string, error) {
 			value, err := s.GetSSHHostKey(ctx)
 			return value, value.SHA256, err
 		}})
 	}
-	return list
+	return list, nil
 }
 
 const hangUp = "hang up, without an answer if the switch asks about unsaved changes"
@@ -480,7 +489,11 @@ func (r *recordRun) use(ctx context.Context, use RecordingInterface) (err error)
 // identities records what the switch presents, and compares it with the pinned ones, before
 // anything secret is sent.
 func (r *recordRun) identities(ctx context.Context, plan RecordingPlan) error {
-	for _, id := range r.sw.identities(plan) {
+	list, err := r.sw.identities(plan)
+	if err != nil {
+		return err
+	}
+	for _, id := range list {
 		value, sha256, err := id.get(ctx)
 		switch {
 		case err != nil && id.pinned != nil:

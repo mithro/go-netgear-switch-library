@@ -620,7 +620,8 @@ Go is right and Python main (`23af0e1`) wrong in each of these.
    whatever the backend. NSDP leaves it out. SSH and telnet are refused with one that is not
    their own, as their usual port there can be another machine behind a port forwarding, and
    it would get the password. `WithSSHPort`, `--ssh-port` and `ssh.port` in the inventory say
-   the port, and the same for telnet. A recording that names no backend leaves SSH out then and says so. Python looks up
+   the port, and the same for telnet. A recording that names no backend leaves SSH out then and says so,
+   but if an SSH host key is pinned it is refused, over any network backend, as it could not check that key. Python looks up
    a host of the name `host:8161`, and has no way to say the port of SSH or telnet.
 8. **Power cycling on the GS728TPP** (`webui/writer.go` goaheadPoERearm) puts the
    port's PoE back as it was when a step fails or the call is cancelled, and says

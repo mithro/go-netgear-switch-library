@@ -157,6 +157,61 @@ func TestPortInTheHostIsNotForTheCommandLine(t *testing.T) {
 			t.Errorf("%s over %s: %v", host, backend, err)
 		}
 	}
+	// The usual port of one is not that of the other, nor that of another model.
+	for _, tc := range []struct {
+		model, host string
+		backend     model.Backend
+	}{{"gsm7252ps", "192.0.2.1:23", ssh}, {"gsm7252ps", "192.0.2.1:22", telnet}, {"gsm7228ps", "192.0.2.1:23", telnet}} {
+		if _, err := newSwitchAt(t, tc.model, tc.host).ResolveBackend(tc.backend); !errors.Is(err, netgearswitch.ErrConfig) {
+			t.Errorf("%s at %s over %s: %v", tc.model, tc.host, tc.backend, err)
+		}
+	}
+	if _, err := newSwitchAt(t, "gsm7228ps", "192.0.2.1:60000").ResolveBackend(telnet); err != nil {
+		t.Errorf("an S3300 with its own port: %v", err)
+	}
+}
+
+// A recording checks a pinned SSH host key before it sends a password over any backend. If
+// the port of SSH is not known it cannot, so it sends nothing.
+func TestRecordNeedsThePortOfAPinnedSSHHostKey(t *testing.T) {
+	vsw := startForRecording(t, "gsm7252ps")
+	snmp, datagrams := snmpRelay(t, vsw.SnmpPort)
+	web := net.JoinHostPort(vsw.Host, strconv.Itoa(vsw.HTTPPort))
+	before := vsw.Received()
+	pinned := netgearswitch.WithSSHHostKey("SHA256:" + strings.Repeat("A", 43))
+	for name, tc := range map[string]struct {
+		host    string
+		options []netgearswitch.SwitchOption
+	}{
+		"no backend named": {snmp, nil},
+		"http":             {web, []netgearswitch.SwitchOption{netgearswitch.WithBackend(model.BackendHTTP)}},
+		"snmp":             {snmp, []netgearswitch.SwitchOption{netgearswitch.WithBackend(model.BackendSNMP)}},
+		"telnet":           {web, []netgearswitch.SwitchOption{netgearswitch.WithBackend(model.BackendTelnet)}},
+	} {
+		sw := newSwitchAt(t, "gsm7252ps", tc.host, append(tc.options, pinned,
+			netgearswitch.WithTelnetPort(vsw.TelnetPort), netgearswitch.WithSNMPCommunity(recordCommunity))...)
+		_, planErr := sw.PlanRecording(quickRecording)
+		directory := filepath.Join(t.TempDir(), "recording")
+		_, err := sw.Record(t.Context(), directory, quickRecording)
+		for _, err := range []error{planErr, err} {
+			if !errors.Is(err, netgearswitch.ErrConfig) || !strings.Contains(err.Error(), "an SSH host key is pinned") || !strings.Contains(err.Error(), "--ssh-port") {
+				t.Errorf("%s: %v", name, err)
+			}
+		}
+		if _, err := os.Stat(directory); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("%s: a directory was made: %v", name, err)
+		}
+	}
+	if after := vsw.Received(); after != before || len(datagrams()) != 0 {
+		t.Errorf("the switch got %+v and SNMP %v, before %+v", after, datagrams(), before)
+	}
+
+	// A console is not reached over the network, and the key says nothing about it.
+	console := newSwitchAt(t, "gsm7252ps", net.JoinHostPort(vsw.Host, unusedPort), pinned, netgearswitch.WithBackend(model.BackendConsole),
+		netgearswitch.WithConsole("tcp://192.0.2.7:4001", 0))
+	if plan, err := console.PlanRecording(quickRecording); err != nil || len(plan.Identities) != 0 {
+		t.Errorf("over the console: %q, %v", plan.Identities, err)
+	}
 }
 
 // A port that is none is the same error whatever the backend.
