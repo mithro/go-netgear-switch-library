@@ -175,16 +175,20 @@ _KNOWN_LLDP_PORT_ID_DIVERGENCE: dict[tuple[str, str], frozenset[int]] = {
 }
 
 # (model_key, backend) -> the get_mgmt_ip fields that Python's fake serves over
-# SNMP but the real switch does not (virtual/testdata/captures/*.json: the
-# M4300-16X reports no netmask or gateway, the GSM7252PS and S3300 no gateway).
+# SNMP but the real switch does not (virtual/testdata/captures/*.json). The
+# M4300-16X is not here: the test compares the readers there instead.
 # Go's fake follows the captures; Python's (virtual/state.py, read-only from
 # this repository) does not. Every other field stays compared. Self-verifying:
 # process_triple fails if a listed field matches without the exclusion.
 _KNOWN_MGMT_IP_DIVERGENCE: dict[tuple[str, str], frozenset[str]] = {
-    ("m4300-16x", "snmp"): frozenset({"netmask", "gateway"}),
     ("gsm7252ps", "snmp"): frozenset({"gateway"}),
     ("gsm7228ps", "snmp"): frozenset({"gateway"}),
 }
+
+# The models whose recorded command line says DHCP (fastpath/testdata/cli), as Go's fake
+# does, and Python's says static. Only `mode` is left out of get_mgmt_ip, over every
+# backend. Self-verifying: process_triple fails if either fake gives anything else.
+_KNOWN_MGMT_MODE_DIVERGENCE = frozenset({"m4300-24x", "gsm7252ps", "gsm7228ps"})
 
 # (model_key, backend) -> consumed_mw of get_poe_budget on Go's fake and on
 # Python's. The draw changed from one capture to the next. Python's fake keeps the
@@ -433,10 +437,7 @@ def process_reference_unavailable_triple(
     "Command not found / Incomplete command..." -- so there is genuinely no
     Python reference to differential against for get_users/get_services over
     telnet on m4300-24x/gsm7252ps (test/crosslang/python_driver_test.go's
-    referenceUnavailableInPythonFake documents exactly which four triples and
-    why only these two models: m4300-16x/gsm7228ps's Go seeds carry no Users
-    at all either, so their telnet/get_users trivially agrees with Python's
-    empty fallback and never needed this substitution).
+    referenceUnavailableInPythonFake documents which triples and why). It is used as well where Go's seed has a value that Python's lacks.
 
     Rather than DROP these triples (losing Python-lib<->Go-fake coverage for
     two real ops), this asks a different, still fully genuine question: does
@@ -535,7 +536,8 @@ def process_triple(go_sw: Any, ref_sw: Any, backend_str: str, op_name: str, mode
     documented, narrowly-scoped rows in _KNOWN_LLDP_PORT_ID_DIVERGENCE.
     get_stats additionally strips rx_packets/tx_packets (every row) for the (model_key, backend) pairs in
     _KNOWN_STATS_PACKETS_DIVERGENCE. get_mgmt_ip over SNMP strips the fields in
-    _KNOWN_MGMT_IP_DIVERGENCE, and get_poe_budget strips consumed_mw for the pairs
+    _KNOWN_MGMT_IP_DIVERGENCE, and over every backend mode for the models in
+    _KNOWN_MGMT_MODE_DIVERGENCE, and get_poe_budget strips consumed_mw for the pairs
     in _KNOWN_POE_CONSUMED_DIVERGENCE. get_vlans drops two ports from Python's rows
     for the pairs in _KNOWN_LAG_MEMBER_DIVERGENCE. nsdp_device strips flow_control for
     the models in _KNOWN_FLOW_CONTROL_DIVERGENCE, and get_ports over the command line
@@ -679,6 +681,14 @@ def process_triple(go_sw: Any, ref_sw: Any, backend_str: str, op_name: str, mode
                     f"STALE EXCLUSION: ({model_key!r}, {backend_str!r}) {field} is listed in "
                     "_KNOWN_MGMT_IP_DIVERGENCE, but Python reports none either -- remove it"
                 )
+
+    if op_name == "get_mgmt_ip" and model_key in _KNOWN_MGMT_MODE_DIVERGENCE:
+        modes = (go_norm.pop("mode"), py_norm.pop("mode"))
+        if modes != ("dhcp", "static"):
+            mgmt_stale_errors.append(
+                f"the modes are {modes}, not dhcp on Go's fake and static on Python's as in "
+                "_KNOWN_MGMT_MODE_DIVERGENCE -- change or remove the entry"
+            )
 
     # Compared by repr, not `==`: a Sensor.value of float('nan') (this repo's
     # own honest encoding for an inventory-only sensor reading with no
