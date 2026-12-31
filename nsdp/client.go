@@ -218,7 +218,8 @@ type UDPClient struct {
 	authScheme     string
 	resolvedScheme string
 
-	portWait time.Duration // the constant, but for tests
+	settingPlace string        // see [WithSettingPlace]
+	portWait     time.Duration // the constant, but for tests
 }
 
 // Option configures a [UDPClient] in [NewUDPClient].
@@ -248,6 +249,10 @@ func WithInterface(iface string) Option { return func(c *UDPClient) { c.Interfac
 // WithClientMAC sets the 6-byte sender address put in each request. It takes
 // precedence over the address of the interface.
 func WithClientMAC(mac []byte) Option { return func(c *UDPClient) { c.ClientMAC = mac } }
+
+// WithSettingPlace sets where in the switch's web UI its setting for NSDP is, for the error
+// when nothing at all comes back; see [SettingPlace].
+func WithSettingPlace(place string) Option { return func(c *UDPClient) { c.settingPlace = place } }
 
 // WithAuthScheme sets how the password is sent: "v1", "v2" or "auto". The
 // default is "auto", which asks the switch before the first write and remembers
@@ -408,6 +413,9 @@ func (c *UDPClient) ask(ctx context.Context, p *port, req Packet, address netip.
 				hint := ""
 				if m.ignored == 0 {
 					hint = ". NSDP usually works only from the switch's own network, not through a router or VPN"
+					if c.settingPlace != "" {
+						hint += ". It may also be turned off on the switch: look in its web UI under " + c.settingPlace
+					}
 				}
 				if ended != nil {
 					err = ended

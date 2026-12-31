@@ -176,6 +176,21 @@ func TestNoAnswerSuggestsTheSwitchsOwnNetwork(t *testing.T) {
 	c := startFakeSwitch(t, silent).client(t, WithTimeout(50*time.Millisecond))
 	_, err := c.Read(context.Background(), []Tag{TagModel})
 	wantSubstr(t, err, "nothing came back at all. NSDP usually works only from the switch's own network")
+	if strings.Contains(err.Error(), "turned off") {
+		t.Errorf("err = %v, but no place of the setting was given", err)
+	}
+	c = startFakeSwitch(t, silent).client(t, WithTimeout(50*time.Millisecond), WithSettingPlace("System > X"))
+	_, err = c.Read(context.Background(), []Tag{TagModel})
+	wantSubstr(t, err, "It may also be turned off on the switch: look in its web UI under System > X")
+}
+
+// Every model with NSDP has a place for its setting, and no other one.
+func TestSettingPlaces(t *testing.T) {
+	for _, m := range model.Models() {
+		if (SettingPlace(m) != "") != m.HasBackend(model.BackendNSDP) {
+			t.Errorf("%s: %q", m.Key, SettingPlace(m))
+		}
+	}
 }
 
 // Or a late reply to the old client would answer the new one.

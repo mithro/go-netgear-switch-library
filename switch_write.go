@@ -26,6 +26,7 @@ import (
 	"github.com/mithro/go-netgear-switch-library/capabilities"
 	"github.com/mithro/go-netgear-switch-library/fastpath"
 	"github.com/mithro/go-netgear-switch-library/model"
+	"github.com/mithro/go-netgear-switch-library/nsdp"
 	"github.com/mithro/go-netgear-switch-library/snmp"
 	"github.com/mithro/go-netgear-switch-library/webui"
 )
@@ -446,7 +447,8 @@ func (s *Switch) SetHostname(ctx context.Context, name string, o Write) error {
 //
 // Only the command line serves it, on the GSM7252PS, M4300-24X and M4300-16X, so name
 // SSH, telnet or the console in Backend. [ServiceSNMP], and the S3300, return an error
-// wrapping [ErrUnsupportedCapability].
+// wrapping [ErrUnsupportedCapability]. So does [ServiceNSDP]; its error says where the web UI
+// of the model has the setting, if that is known.
 //
 // The commands come from NETGEAR's manuals and nobody has recorded them on a
 // switch. The one for the M4300s is for firmware 12.0.15 and earlier, and our
@@ -467,6 +469,9 @@ func (s *Switch) SetHostname(ctx context.Context, name string, o Write) error {
 // The change is not saved: a restart brings the old state back. [Switch.SaveConfig]
 // saves it.
 func (s *Switch) SetService(ctx context.Context, service Service, on bool, o Write) (SetServiceResult, error) {
+	if service == ServiceNSDP {
+		return SetServiceResult{}, nsdp.CheckSetting(s.model)
+	}
 	if err := service.CheckSwitchable(); err != nil {
 		return SetServiceResult{}, err
 	}

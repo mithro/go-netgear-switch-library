@@ -157,7 +157,7 @@ func TestDryRunRefusesWrongArguments(t *testing.T) {
 		"set_syslog_enabled":         {{"syslog", "set", "x"}},
 		"add_syslog_collector":       {{"syslog", "add", "192.0.2.3", "--port", "0"}, {"syslog", "add", "192.0.2.3", "--severity", "9"}, {"syslog", "add", "nowhere at all"}},
 		"remove_syslog_collector":    nil, // looks in the switch's list
-		"set_service":                {{"set-service", "snmp", "off"}, {"set-service", "x", "off"}, {"set-service", "ssh", "x"}},
+		"set_service":                {{"set-service", "snmp", "off"}, {"set-service", "nsdp", "off"}, {"set-service", "x", "off"}, {"set-service", "ssh", "x"}},
 		"save_config":                nil, // it has none
 		"generate_https_certificate": nil,
 		"delete_https_certificate":   nil,

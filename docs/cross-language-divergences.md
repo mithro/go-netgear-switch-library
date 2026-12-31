@@ -1398,3 +1398,10 @@ the same, Python would need:
   are in which of NETGEAR's manuals. The switch's own log and its syslog servers still have them;
 - `ngsw capture` to leave out the communities and passwords, as described above for
   `gngsw capture`.
+
+## Whether NSDP is on (January 2027)
+
+Neither library can read or change it; Python's
+[issue #25](https://github.com/mithro/python-netgear-switch-library/issues/25) asks for it. Go has the service name
+`nsdp`, whose error says where the web UI has the setting. So does Go's error when nothing at all comes back
+over NSDP; Python's says only that the request timed out. See NSDP-1 in `docs/hardware-findings.md`.

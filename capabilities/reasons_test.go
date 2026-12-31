@@ -150,3 +150,17 @@ func TestPortSettingsOverSNMPAreUntried(t *testing.T) {
 		}
 	}
 }
+
+// The reasons for the services say why NSDP is none of them, on the models that have it.
+func TestServiceReasonsNameTheSettingForNSDP(t *testing.T) {
+	for _, m := range model.Models() {
+		for _, b := range m.Backends {
+			for _, name := range []string{"get_services", "set_service"} {
+				c := For(m, b, byName[name])
+				if want := m.HasBackend(model.BackendNSDP); strings.Contains(c.Reason, "whether NSDP is on") != want {
+					t.Errorf("%s/%s/%s: %q", m.Key, b, name, c.Reason)
+				}
+			}
+		}
+	}
+}

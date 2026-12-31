@@ -110,6 +110,20 @@ func TestSetService_Unsupported(t *testing.T) {
 	}
 }
 
+// Asking for NSDP says where a person finds the setting, on each model that has it, and is
+// refused before anything is sent.
+func TestSetService_NSDPSaysWhereTheSettingIs(t *testing.T) {
+	for _, m := range model.Models() {
+		sw := newCLISwitch(t, m.Key)
+		for _, on := range []bool{false, true} {
+			_, err := sw.SetService(t.Context(), ServiceNSDP, on, Write{Force: true})
+			if !errors.Is(err, ErrUnsupportedCapability) || strings.Contains(err.Error(), "web UI under") != m.HasBackend(BackendNSDP) {
+				t.Errorf("%s: %v", m.Key, err)
+			}
+		}
+	}
+}
+
 func TestSetService_NamesABackendThatWorks(t *testing.T) {
 	for key, want := range map[string]string{
 		"gsm7252ps": "request backend ssh or telnet",
