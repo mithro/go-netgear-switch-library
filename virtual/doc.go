@@ -1,7 +1,8 @@
-// Package virtual is a fake NETGEAR switch for tests. It holds the state of one
-// switch in memory and serves it over real sockets on the loopback address,
-// speaking the same SNMP, NSDP, HTTP, SSH and Telnet as the hardware does, so
-// the clients in this module can be tested without a switch.
+// Package virtual is a fake NETGEAR switch for tests. It holds the state of one switch in
+// memory and serves it over real sockets on the loopback address, speaking the same SNMP,
+// NSDP, HTTP, HTTPS, SSH and telnet as the hardware does, and on request a serial
+// console, see [WithConsole], so the clients in this module can be tested without a
+// switch.
 //
 // # Starting and stopping
 //

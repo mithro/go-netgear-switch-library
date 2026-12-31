@@ -607,11 +607,12 @@ func (t *serialTransport) logout() error {
 // gives an error wrapping [model.ErrCredential], a Device or Baud that cannot be one
 // wrapping [model.ErrConfig]; other errors wrap [ErrCliTransport].
 //
-// Closing the transport leaves a configuration mode, sends "logout" and waits up to
-// 10 seconds for the login prompt. It answers "n" if the switch asks to save. If that fails
-// the error says that the console may still be logged in. After a confirmed reboot nothing
-// is sent, and the error says so, unless the switch asks for a login by then. A program that is killed leaves the console logged in; the M4300 ends that
-// after 5 minutes unless set otherwise, by its manual.
+// Closing the transport leaves a configuration mode, sends "logout" and waits up to 10
+// seconds for the login prompt. It answers "n" if the switch asks to save. If that fails
+// the error says that the console may still be logged in. After a confirmed reboot
+// nothing is sent, and the error says so, unless the switch asks for a login by then. A
+// program that is killed leaves the console logged in; the M4300 ends that after 5
+// minutes unless set otherwise, by its manual.
 //
 // No switch's console was captured. That it asks for the login as telnet does is assumed,
 // and so is that "logout" keeps unsaved changes: they are part of the running
