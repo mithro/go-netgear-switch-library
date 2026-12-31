@@ -9,9 +9,12 @@ package webui_test
 
 import (
 	"context"
+	"errors"
+	"strings"
 	"testing"
 
 	"github.com/mithro/go-netgear-switch-library/model"
+	"github.com/mithro/go-netgear-switch-library/webui"
 )
 
 func TestReaderGetUsersGSM7252PS(t *testing.T) {
@@ -137,4 +140,41 @@ func TestReaderGetServicesUnsupportedOnGSM7228PS(t *testing.T) {
 	r := mustNewReader(t, newFakeSession(map[string]any{}), "gsm7228ps")
 	_, err := r.GetServices(context.Background())
 	wantUnsupported(t, err, "GetServices")
+}
+
+func TestReaderGetSSHHostKeyStatus(t *testing.T) {
+	const path = "/sshConfiguration.html"
+	for key, fixture := range map[string]string{"m4300-24x": "m4300_24x_ssh_configuration.html", "gsm7252ps": "gsm7252ps_ssh_configuration.html"} {
+		page := readFixture(t, fixture)
+		at := path
+		if key != "gsm7252ps" {
+			at = "/v1" + path
+		}
+		got, err := mustNewReader(t, newFakeSession(map[string]any{at: page}), key).GetSSHHostKeyStatus(context.Background())
+		if err != nil || !got.SSHEnabled || len(got.Present) != 2 || got.Generating != nil {
+			t.Errorf("%s: %+v, %v", key, got, err)
+		}
+	}
+	_, err := mustNewReader(t, newFakeSession(nil), "gsm7228ps").GetSSHHostKeyStatus(context.Background())
+	wantUnsupported(t, err, "GetSSHHostKeyStatus")
+
+	page := readFixture(t, "gsm7252ps_ssh_configuration.html")
+	for _, tc := range []struct{ old, new, says string }{
+		{"1_7_1", "1_7_9", "no field"},
+		{"Both", "Ed25519", `"Ed25519"`},
+	} {
+		if !strings.Contains(page, tc.old) {
+			t.Fatalf("the page has no %q", tc.old)
+		}
+		got, err := webui.ParseSSHHostKeyStatus(strings.ReplaceAll(page, tc.old, tc.new))
+		if !errors.Is(err, model.ErrHTTPUnexpectedPage) || !strings.Contains(err.Error(), tc.says) || got.Present != nil {
+			t.Errorf("%s: %+v, %v", tc.new, got, err)
+		}
+	}
+	if got, err := webui.ParseSSHHostKeyStatus(strings.ReplaceAll(page, "Both", "")); err != nil || got.Present != nil || !got.SSHEnabled {
+		t.Errorf("without a word: %+v, %v, want keys that are not known", got, err)
+	}
+	if _, err := webui.ParseSSHHostKeyStatus("<html></html>"); err == nil {
+		t.Error("an empty page is no error")
+	}
 }

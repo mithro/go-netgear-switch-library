@@ -84,8 +84,14 @@
 // exchange and an ssh-rsa (SHA-1) host key. NewSSHTransport therefore offers
 // those two first, followed by the algorithms golang.org/x/crypto/ssh considers
 // secure. As the client's order decides in SSH, a switch that supports both old
-// and new algorithms ends up with the SHA-1 ones. Authentication is by password
-// only; keys, agents and keyboard-interactive are not supported.
+// and new algorithms ends up with the SHA-1 ones. A DSA host key is not accepted.
+//
+// Authentication is by password only. No supported switch is known to let a user log in
+// with a key, so keys and agents are not supported: see KEYS-1 in
+// docs/hardware-findings.md, also for how to see which login methods a switch offers.
+//
+// [Writer.GenerateSSHHostKey] and [Writer.DeleteSSHHostKey] change the switch's own host
+// keys, over telnet or a console, and [Reader.GetSSHHostKeyStatus] says which there are.
 //
 // # Enable password
 //

@@ -527,7 +527,8 @@ With --force the switch may end the session before the state is read back. The
 outcome is then not known, which is an error (exit code 1); read it back with
 "services" over another backend.
 
-Turning a service on creates no certificate or host keys and changes no user.
+Turning a service on creates no certificate or host keys (for those, see
+generate-ssh-host-key) and changes no user.
 Nothing is saved, so a restart of the switch brings the old state back.
 
 SNMP cannot be turned on or off: no command for it is known.`,

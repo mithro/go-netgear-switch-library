@@ -142,8 +142,9 @@ func DeployCertificateSCP(
 	return fmt.Errorf("HTTPS is on; %s; whether the running configuration was saved is NOT KNOWN: %w", copiedFiles(copied), err)
 }
 
-// ErrNothingChanged is wrapped by the error of [DeployCertificateSCP] or
-// [Writer.SetService] if it stopped before it sent the switch anything that changes it.
+// ErrNothingChanged is wrapped by the error of [DeployCertificateSCP],
+// [Writer.SetService], [Writer.GenerateSSHHostKey] or [Writer.DeleteSSHHostKey] if it
+// stopped before it sent the switch anything that changes it.
 var ErrNothingChanged = errors.New("nothing was copied or changed")
 
 // notSaved says what a deployment that stopped before "write memory" leaves on

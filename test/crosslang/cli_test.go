@@ -18,7 +18,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mithro/go-netgear-switch-library/capabilities"
 	"github.com/mithro/go-netgear-switch-library/model"
 )
 
@@ -293,7 +292,7 @@ func TestCLI(t *testing.T) {
 				cliDifferences.check(t, name, found, inherited)
 			})
 		}
-		for _, op := range capabilities.ReadOperations {
+		for _, op := range sharedReads() {
 			command, ok := cliReads[op.Name]
 			if !ok {
 				t.Errorf("cliReads has no command for %s", op.Name)
