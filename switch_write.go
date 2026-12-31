@@ -477,10 +477,12 @@ func (s *Switch) GenerateSSHHostKey(ctx context.Context, t SSHKeyType, o Write) 
 
 // DeleteSSHHostKey deletes the switch's SSH host key of type t. If there is none, nothing
 // is sent. If the switch does not say whether there is one, nothing is sent either, and
-// the error wraps [fastpath.ErrNothingChanged]. It always needs Force, and otherwise the
-// error wraps [ErrLockOut]: the key cannot be brought back, and without any key nobody
-// can log in over SSH. The rest of what [Switch.GenerateSSHHostKey] says about
-// backends, SSH and the source of the command holds here too.
+// the error wraps [fastpath.ErrNothingChanged]. To delete a key always needs Force:
+// it cannot be brought back, and without any key nobody can log in over SSH. The error
+// without Force wraps [ErrLockOut], but comes last: what is refused in any case, such as
+// SSH being on, is refused first with an error of its own. The rest of what
+// [Switch.GenerateSSHHostKey] says about backends, SSH and the source of the command holds
+// here too.
 func (s *Switch) DeleteSSHHostKey(ctx context.Context, t SSHKeyType, o Write) (SSHHostKeyResult, error) {
 	return s.changeHostKey(ctx, t, o, BackendWriter.DeleteSSHHostKey)
 }

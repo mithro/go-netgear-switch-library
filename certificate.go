@@ -43,8 +43,9 @@ func CheckCertificate(certPEM, host string) (warnings []string, err error) {
 // CheckCertificateAndKey makes the checks that [Switch.UploadCertificate] makes before it
 // sends anything: those of [CheckCertificate], that keyPEM has the private key of the
 // certificate, not encrypted, and on the GS728TPP that it is an RSA key. If one fails,
-// the error wraps [ErrConfig]. It contacts no switch. The warnings are those of CheckCertificate for the host of this Switch, and one
-// for certificates that are only in keyPEM, as they are not sent.
+// the error wraps [ErrConfig]. It contacts no switch. The warnings are those of
+// CheckCertificate for the host of this Switch, and one for certificates that are only in
+// keyPEM, as they are not sent.
 func (s *Switch) CheckCertificateAndKey(certPEM, keyPEM string) (warnings []string, err error) {
 	cert, err := s.checkPair(certPEM, keyPEM, time.Now())
 	if err != nil {
