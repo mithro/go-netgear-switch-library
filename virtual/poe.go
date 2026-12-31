@@ -13,7 +13,7 @@ import (
 // PoeConfigSim is the configuration of one PoE port, in the words that the web
 // page of the switch carries. An empty text is a value the switch does not
 // report. The web pages change all but the class and what the port can deliver, on
-// the gs728tpp only the priority, and SNMP the priority. The command line of the
+// the gs728tpp only the priority, and SNMP all but the power mode too. The command line of the
 // gsm7252ps and m4300-16x changes the same as their web pages.
 type PoeConfigSim struct {
 	// HighPower says whether the port supports high power.
@@ -169,7 +169,65 @@ func (s *State) setPoEPriorityCode(port, code int) bool {
 	return false
 }
 
-// addPoEOIDs adds the PoE tables of RFC 3621 and the vendor power column.
+// The codes of NETGEAR's PoE table (agentPethPsePortTable), by the words of the web page.
+//
+// ASSUMED, from the text of the MIB alone: everything about these columns. Only the power
+// that a port delivers was read on a switch. So nobody knows whether they are there, what
+// they give, whether a port takes a limit while its type is another than user, as here, and
+// which error a switch gives for a value that it does not take.
+var (
+	snmpPoELimitType = map[string]int{"Dot3AF": 1, "User": 2, "None": 3}
+	snmpPoEDetection = map[string]int{"Legacy Only": 1, "802.3af 4point Only": 2, "802.3af 4point and Legacy": 3}
+)
+
+// poeTableCell returns the port and the column of a cell of that table that can be written,
+// or 0. High power can be too, says the MIB, but not here, as the library leaves it alone.
+func (s *State) poeTableCell(oid string) (port int, column string) {
+	v := resolveVendorOids(s.mustModel())
+	if v == nil || s.NoPoETable {
+		return 0, ""
+	}
+	for _, column := range []string{v.PoELimit, v.PoELimitType, v.PoEDetection} {
+		if port, ok := columnTail(column+".1", oid); ok {
+			if _, configured := s.PoeConfig[port]; configured {
+				return port, column
+			}
+		}
+	}
+	return 0, ""
+}
+
+// applyPoETableWrite carries out a SET to the table, and reports whether oid was in it.
+func (s *State) applyPoETableWrite(oid string, value any) bool {
+	port, column := s.poeTableCell(oid)
+	if port == 0 {
+		return false
+	}
+	c, number := s.PoeConfig[port], mustInt(oid, value)
+	word := func(codes map[string]int) string {
+		for word, code := range codes {
+			if code == number {
+				return word
+			}
+		}
+		panic(fmt.Errorf("virtual: PoE port %d does not take %d for %s: %w", port, number, column, errInconsistentValue))
+	}
+	switch v := resolveVendorOids(s.mustModel()); column {
+	case v.PoELimit:
+		if number < 3000 || number > c.MaxPowerMw {
+			panic(fmt.Errorf("virtual: PoE port %d does not take a limit of %d mW: %w", port, number, errInconsistentValue))
+		}
+		c.LimitMw = number
+	case v.PoELimitType:
+		c.LimitType = word(snmpPoELimitType)
+	case v.PoEDetection:
+		c.DetectionType = word(snmpPoEDetection)
+	}
+	s.PoeConfig[port] = c
+	return true
+}
+
+// addPoEOIDs adds the PoE tables of RFC 3621 and NETGEAR's table beside it.
 func (s *State) addPoEOIDs(out map[string]OIDEntry, v *snmp.VendorOids) {
 	priorityCode := goAheadPoEPriorityCode
 	if v != nil {
@@ -189,6 +247,22 @@ func (s *State) addPoEOIDs(out map[string]OIDEntry, v *snmp.VendorOids) {
 		// The power is a vendor column, which gs728tpp does not have.
 		if v != nil {
 			out[fmt.Sprintf("%s.1.%d", v.PoEPowerMw, port)] = entry("Gauge32", strconv.Itoa(p.deliveredMw()))
+		}
+		if v != nil && configured && !s.NoPoETable {
+			highPower := 1
+			if config.PowerMode == "Disable" {
+				highPower = 2
+			}
+			for column, cell := range map[string]OIDEntry{
+				v.PoELimit:     entry("Gauge32", strconv.Itoa(config.LimitMw)),
+				v.PoELimitType: entry("INTEGER", strconv.Itoa(snmpPoELimitType[config.LimitType])),
+				v.PoEHighPower: entry("INTEGER", strconv.Itoa(highPower)),
+				v.PoEDetection: entry("INTEGER", strconv.Itoa(snmpPoEDetection[config.DetectionType])),
+				v.PoELimitMin:  entry("Gauge32", "3000"),
+				v.PoELimitMax:  entry("Gauge32", strconv.Itoa(config.MaxPowerMw)),
+			} {
+				out[fmt.Sprintf("%s.1.%d", column, port)] = cell
+			}
 		}
 	}
 

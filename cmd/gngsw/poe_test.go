@@ -65,6 +65,7 @@ func TestSetPoEConfigCommand(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	named := snmpSwitchFactory(snmpSwitch(t, vsw, "gsm7252ps", netgearswitch.WithBackend(netgearswitch.BackendSNMP)))
 	web, err := netgearswitch.New(m, fmt.Sprintf("%s:%d", vsw.Host, vsw.HTTPPort),
 		netgearswitch.WithHTTPPassword("password"), netgearswitch.WithBackend(netgearswitch.BackendHTTP))
 	if err != nil {
@@ -86,7 +87,14 @@ func TestSetPoEConfigCommand(t *testing.T) {
 		{"x --priority high", overSNMP, safety.ExitUsage, "port"},
 		{"3 --limit-mw much", overSNMP, safety.ExitUsage, "limit-mw"},
 		{"3 --priority high --dry-run", overSNMP, safety.ExitOK, "DRY-RUN"},
-		{"3 --limit-mw 7000 -y", overSNMP, safety.ExitError, "use the HTTP backend"},
+		{"3 --limit-mw 7000 -y", overSNMP, safety.ExitError, "not sent over the default backend snmp unless you name it"},
+		{"3 --limit-mw 7000", overSNMP, safety.ExitError, "not sent over the default backend snmp unless you name it"}, // and no question
+		{"3 --limit-mw 7000 --dry-run", overSNMP, safety.ExitError, "DRY-RUN: this would be refused"},
+		{"3 --power-mode legacy", overSNMP, safety.ExitError, "use the HTTP backend"},
+		{"3 --power-mode legacy --dry-run", named, safety.ExitError, "DRY-RUN: this would be refused"},
+		{"3 --limit-mw 2000", named, safety.ExitError, "outside 3000-"},
+		{"3 --limit-mw 7000 --dry-run", named, safety.ExitOK, "DRY-RUN"},
+		{"3 --limit-mw 3000 -y", named, safety.ExitProtected, "delivers"},
 		{"3 --priority= -y", overSNMP, safety.ExitError, `priority "" is not one`},
 		{"2 --priority high -y", overSNMP, safety.ExitProtected, "protected"},
 	} {
@@ -102,10 +110,14 @@ func TestSetPoEConfigCommand(t *testing.T) {
 	if code != 0 || config(3).Priority != "High" || !strings.Contains(out, "ok: set PoE of port 3: priority high") {
 		t.Errorf("over SNMP: exit %d, %q %q, %+v", code, out, errOut, config(3))
 	}
+	code, out, errOut = runCLI([]string{"set-poe-config", "3", "--limit-mw", "9000", "--detection", "legacy only", "-y"}, "", named)
+	if got := config(3); code != 0 || got.LimitMw != 9000 || got.DetectionType != "Legacy Only" {
+		t.Errorf("the limit over SNMP: exit %d, %q %q, %+v", code, out, errOut, got)
+	}
 	code, _, errOut = runCLI([]string{"set-poe-config", "3", "-y", "--power-mode", "802.3at", "--limit-type", "user",
-		"--limit-mw", "7000", "--detection", "legacy only"}, "", snmpSwitchFactory(web))
+		"--limit-mw", "7000", "--detection", "802.3af 4point and legacy"}, "", snmpSwitchFactory(web))
 	want := before
-	want.Priority, want.PowerMode, want.LimitType, want.LimitMw, want.DetectionType = "High", "802.3at", "User", 7000, "Legacy Only"
+	want.Priority, want.PowerMode, want.LimitType, want.LimitMw, want.DetectionType = "High", "802.3at", "User", 7000, "802.3af 4point and Legacy"
 	if code != 0 || config(3) != want {
 		t.Errorf("over HTTP: exit %d, %q, %+v, want %+v", code, errOut, config(3), want)
 	}

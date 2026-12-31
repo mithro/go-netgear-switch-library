@@ -139,7 +139,9 @@ func poeConfigCaveat(m *model.SwitchModel, backend model.Backend) string {
 		return "the commands, and the table that shows whether they worked, come from a manual and were never recorded on a switch: " +
 			source + "; its sample of the table has only some of the words, and any other than those of the commands is an error" + untried
 	case backend == model.BackendSNMP:
-		return "changes the priority alone; its codes are from Netgear's MIB, and only the one for low was seen on a switch" + untried
+		return "changes the priority, whose codes are from Netgear's MIB, and only the one for low was seen on a switch; " +
+			"changes the power limit, limit type and detection type only if SNMP is named, although it is the default backend: they " +
+			snmp.PoETableCaveat + "; not the power mode, which the MIB that NETGEAR offers does not have" + untried
 	case m.Key == "gs728tpp":
 		return "changes the priority alone; its codes are the page's own, and it is assumed that a request may leave out " +
 			"the other settings, as the one that switches PoE may" + untried

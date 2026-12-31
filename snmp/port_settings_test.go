@@ -114,7 +114,7 @@ func TestPortSettingsThatDoNotFit(t *testing.T) {
 		if _, err := w.reader.GetPorts(t.Context()); !errors.Is(err, model.ErrSNMP) {
 			t.Errorf("%s: %v", column, err)
 		}
-		if _, err := w.portSettingsAgain(t.Context(), 5); !errors.As(err, new(misfitError)) {
+		if _, err := w.portSteps(5, "", portSettings{}).readAgain(t.Context()); !errors.As(err, new(misfitError)) {
 			t.Errorf("%s: %v", column, err)
 		}
 	}

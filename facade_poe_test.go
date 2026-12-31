@@ -290,9 +290,60 @@ func TestFacadeSetPoEConfigNamesTheBackend(t *testing.T) {
 	if err := protected.SetPoEConfig(context.Background(), 1, priority, netgearswitch.Write{Force: true}); err != nil {
 		t.Errorf("a protected port with force: %v", err)
 	}
-	err := writableFacadeFor(t, vsw, "m4300-16x").SetPoEConfig(context.Background(), 1, limit, netgearswitch.Write{})
-	if !errors.Is(err, netgearswitch.ErrUnsupportedCapability) || !strings.Contains(err.Error(), "use the HTTP backend") {
-		t.Errorf("limit over SNMP: %v", err)
+}
+
+// Nobody has tried a change of the limit or detection type over SNMP, the default backend of
+// these models. So it is sent only if SNMP is named, and then the web UI reads what it wrote.
+func TestFacadeSetPoEConfigOverSNMP(t *testing.T) {
+	ctx, overSNMP := context.Background(), netgearswitch.BackendSNMP
+	limit := netgearswitch.PoEConfig{LimitType: model.Ptr(netgearswitch.PoELimitTypeUser), PowerLimitMw: model.Ptr(7010),
+		DetectionType: model.Ptr(netgearswitch.PoEDetectionTypeLegacyOnly)}
+	mode := netgearswitch.PoEConfig{PowerMode: model.Ptr(netgearswitch.PoEPowerModeLegacy)}
+	for key, can := range map[string]string{"gsm7252ps": "http, snmp, ssh, telnet", "gsm7228ps": "http, snmp", "m4300-16x": "http, snmp, ssh, telnet"} {
+		m, err := netgearswitch.GetModel(key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		vsw := startVirtualSwitch(t, key)
+		web := facadeOver(t, vsw, m, netgearswitch.BackendHTTP)
+		read := func() netgearswitch.PoEStatus {
+			t.Helper()
+			ports, err := web.GetPoE(ctx, netgearswitch.WithReadBackend(netgearswitch.BackendHTTP))
+			if err != nil {
+				t.Fatal(err)
+			}
+			return ports[4]
+		}
+		plain, pinned := writableFacadeFor(t, vsw, key), writableFacadeFor(t, vsw, key, netgearswitch.WithBackend(overSNMP))
+		before := poeWords(read())
+		err = plain.SetPoEConfig(ctx, 5, limit, netgearswitch.Write{Force: true})
+		if !errors.Is(err, netgearswitch.ErrUnsupportedCapability) || !strings.Contains(err.Error(), "nobody has tried") ||
+			!strings.HasSuffix(err.Error(), "; request a backend ("+can+")") || poeWords(read()) != before {
+			t.Errorf("%s without a backend: %v", key, err)
+		}
+		if plain.CheckPoEConfig(limit) == nil || plain.CheckPoEConfig(limit, overSNMP) != nil || pinned.CheckPoEConfig(limit) != nil ||
+			plain.CheckPoEConfig(netgearswitch.PoEConfig{Priority: model.Ptr(netgearswitch.PoEPriorityHigh)}) != nil {
+			t.Errorf("CheckPoEConfig on %s", key)
+		}
+		for name, sw := range map[string]*netgearswitch.Switch{"default": plain, "pinned": pinned} {
+			err := sw.SetPoEConfig(ctx, 5, mode, netgearswitch.Write{Force: true})
+			if !errors.Is(err, netgearswitch.ErrUnsupportedCapability) || !strings.Contains(err.Error(), "use the HTTP backend") || strings.Contains(err.Error(), "nobody has tried") {
+				t.Errorf("%s, the power mode, %s: %v", key, name, err)
+			}
+		}
+		if err := plain.SetPoEConfig(ctx, 5, limit, netgearswitch.Write{Force: true, Backend: &overSNMP}); err != nil {
+			t.Errorf("%s with SNMP in the call: %v", key, err)
+		}
+		if p := read(); *p.PowerLimitMw != 7010 || *p.LimitType != netgearswitch.PoELimitTypeUser || *p.DetectionType != netgearswitch.PoEDetectionTypeLegacyOnly {
+			t.Errorf("%s: over the web it is %s", key, poeWords(p))
+		}
+		if err := pinned.SetPoEConfig(ctx, 5, netgearswitch.PoEConfig{LimitType: model.Ptr(netgearswitch.PoELimitTypeClass)}, netgearswitch.Write{}); err != nil ||
+			*read().LimitType != netgearswitch.PoELimitTypeClass {
+			t.Errorf("%s with WithBackend: %v", key, err)
+		}
+		if able, err := netgearswitch.ForKey(key, overSNMP, "set_poe_config"); err != nil || !strings.Contains(able.Caveat, "only if SNMP is named") {
+			t.Errorf("%s: %q, %v", key, able.Caveat, err)
+		}
 	}
 }
 

@@ -35,6 +35,9 @@ type writeFlags struct {
 	dryRun bool
 	yes    bool
 	force  bool
+	// check, if set, returns why the library would refuse the arguments whatever the state
+	// of the switch, or nil. It is asked before anybody is.
+	check func(sw *netgearswitch.Switch) error
 }
 
 // addWriteFlags registers --dry-run/-y,--yes/--force on cmd's OWN (local,
@@ -66,7 +69,8 @@ func (cc *cmdContext) getSwitchToWrite(wf *writeFlags) (*netgearswitch.Switch, e
 	return sw, nil
 }
 
-// refused returns why this change is refused because no backend is named, and for a dry run
+// refused returns why this change is refused because no backend is named, or because of its
+// arguments, and for a dry run
 // also why the real run would be, if package capabilities says that it would. What depends on the state of the switch,
 // such as a VLAN that exists, is not looked at: a dry run sends nothing.
 func (cc *cmdContext) refused(sw *netgearswitch.Switch, wf *writeFlags) error {
@@ -83,6 +87,14 @@ func (cc *cmdContext) refused(sw *netgearswitch.Switch, wf *writeFlags) error {
 			return nil // a command that is not in operations; the library itself refuses
 		}
 		if err := sw.RequireNamedBackend(op); err != nil {
+			if wf.dryRun {
+				err = fmt.Errorf("DRY-RUN: this would be refused: %w", err)
+			}
+			return err
+		}
+	}
+	if wf.check != nil {
+		if err := wf.check(sw); err != nil {
 			if wf.dryRun {
 				err = fmt.Errorf("DRY-RUN: this would be refused: %w", err)
 			}
@@ -318,8 +330,11 @@ func newSetPoEConfigCmd(cc *cmdContext) *cobra.Command {
 change. The words are those that "gngsw poe" shows; which of them a switch takes
 depends on the model, and an error lists them.
 
-Over SNMP, the default backend of the managed models, only the priority can be
-changed, and not on the GS728TPP. Add --backend http for the others, and for the
+Over SNMP, the default backend of the managed models, the priority can be changed, but
+not on the GS728TPP. The limit type, power limit and detection type can be too, one after
+the other, but only with --backend snmp: that follows the text of NETGEAR's MIB, and
+nobody has seen these columns on a switch. If the switch does not show them, nothing is
+sent. The power mode cannot be changed over SNMP. Add --backend http for it, and for the
 GS728TPP and GS305EP. On the GS728TPP only the priority can be changed.
 
 The GSM7252PS and M4300-16X also take all but the priority medium with --backend ssh or
@@ -374,6 +389,7 @@ others, protected ones too. A protected port needs --force for every change.`,
 		if len(changes) == 0 {
 			return cc.usageError("name at least one setting: --priority, --power-mode, --limit-type, --limit-mw or --detection")
 		}
+		wf.check = func(sw *netgearswitch.Switch) error { return sw.CheckPoEConfig(c) }
 		description := fmt.Sprintf("set PoE of port %d: %s", port, strings.Join(changes, ", "))
 		return cc.runWrite(wf, description, "", func(ctx context.Context, sw *netgearswitch.Switch) error {
 			return sw.SetPoEConfig(ctx, port, c, netgearswitch.Write{Force: wf.force})

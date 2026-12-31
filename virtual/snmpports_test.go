@@ -18,6 +18,7 @@ import (
 type portClient struct {
 	*snmp.GoSNMPClient
 	sets           []string
+	vbs            []snmp.SetVarbind
 	before         func(n int) (send, answer bool)
 	pauses         int
 	failAfterPause bool          // no read is answered after the first pause
@@ -27,7 +28,7 @@ type portClient struct {
 }
 
 func (c *portClient) SetOnce(ctx context.Context, vb snmp.SetVarbind) error {
-	c.sets = append(c.sets, fmt.Sprintf("%s=%v", vb.OID[strings.LastIndex(vb.OID, ".13.1.")+6:], vb.Value))
+	c.sets, c.vbs = append(c.sets, fmt.Sprintf("%s=%v", vb.OID[strings.LastIndex(vb.OID, ".13.1.")+6:], vb.Value)), append(c.vbs, vb)
 	send, answer := true, true
 	if c.before != nil {
 		send, answer = c.before(len(c.sets))
@@ -48,6 +49,11 @@ func (c *portClient) Walk(ctx context.Context, oid string) ([]snmp.Row, error) {
 		return nil, fmt.Errorf("no answer: %w", model.ErrSNMP)
 	}
 	return c.GoSNMPClient.Walk(ctx, oid)
+}
+
+// WalkBulk is what the PoE operations use.
+func (c *portClient) WalkBulk(ctx context.Context, oid string, _ uint32) ([]snmp.Row, error) {
+	return c.Walk(ctx, oid)
 }
 
 // pause is the time between two reads. After ten the time for the change is over.

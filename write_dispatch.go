@@ -174,15 +174,59 @@ func (s *Switch) RequireNamedBackend(operation string, requested ...model.Backen
 	if !capabilities.NeedsNamedBackend(s.model, chosen, operation) {
 		return nil
 	}
+	return s.nameABackend(operation, chosen)
+}
+
+// nameABackend is the error for a change that needs a named backend and has none. operation
+// can have more words after the name.
+func (s *Switch) nameABackend(operation string, chosen model.Backend) error {
 	var can []string
+	name, _, _ := strings.Cut(operation, " ")
 	for _, b := range s.model.Backends {
-		if capabilities.RequireSupported(s.model, b, operation) == nil {
+		if capabilities.RequireSupported(s.model, b, name) == nil {
 			can = append(can, string(b))
 		}
 	}
 	sort.Strings(can)
 	return fmt.Errorf("model %q: %s is not sent over the default backend %s unless you name it, since nobody has tried that on a real switch: %w; request a backend (%s)",
 		s.model.Key, operation, chosen, model.ErrUnsupportedCapability, strings.Join(can, ", "))
+}
+
+// CheckPoEConfig returns the error with which [Switch.SetPoEConfig] refuses the change c
+// whatever the state of the switch, or nil: because the backend cannot change the PoE
+// configuration of this model, because SNMP does not take a setting or value of c, or
+// because c is sent over SNMP only if that is named, see [Switch.RequireNamedBackend]. The
+// backend is chosen as there. The switch is not contacted, and nil does not mean that the
+// other backends offer every value of c.
+func (s *Switch) CheckPoEConfig(c PoEConfig, requested ...model.Backend) error {
+	named := s.backend
+	if len(requested) > 0 {
+		named = &requested[0]
+	}
+	chosen, err := resolveBackend(s.model, named, backendPreference)
+	if err != nil {
+		return err
+	}
+	able, err := capabilities.ForKey(s.model.Key, chosen, "set_poe_config")
+	if err != nil {
+		return err
+	}
+	if !able.Supported() {
+		return s.cannotServe(chosen, named, fmt.Errorf("%s: %w", able.Reason, model.ErrUnsupportedCapability))
+	}
+	if chosen != model.BackendSNMP {
+		return nil
+	}
+	if err := snmp.CheckPoEConfig(s.model, c); err != nil {
+		if errors.Is(err, model.ErrUnsupportedCapability) {
+			return s.cannotServe(chosen, named, err)
+		}
+		return err
+	}
+	if named == nil && snmp.PoEConfigNeedsName(s.model, c) {
+		return s.nameABackend("set_poe_config for more than the priority", chosen)
+	}
+	return nil
 }
 
 // writeNamedVia is writeVia for an operation that may need a named backend.

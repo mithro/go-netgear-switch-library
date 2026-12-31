@@ -87,10 +87,13 @@ func (s *Switch) SetPoE(ctx context.Context, port int, on bool, o Write) error {
 // M4300-16X changes all of them too, except to the priority medium. Its commands are
 // known only from manuals, and it needs one for each setting, so a change can stop half
 // way; the error then says how the port is now. SNMP, the default backend of the managed
-// models, changes the priority of the first three alone. For everything else the
-// error wraps [ErrUnsupportedCapability] and names the backend to use, if there is
-// one; no other backend is tried. It does so too for a value that the switch does
-// not offer, such as the priority medium on a GSM7252PS.
+// models, changes the priority of the first three. There it also changes the limit type,
+// power limit and detection type, one request each, but only if SNMP is named, in o or with
+// [WithBackend]: that follows the text of NETGEAR's MIB, and nobody has read those columns
+// on a switch. For the power mode, for the other models and for a value that the switch does
+// not offer, such as the priority medium on a GSM7252PS, the error wraps
+// [ErrUnsupportedCapability], and names the backend to use, if there is one; no other
+// backend is tried. [Switch.CheckPoEConfig] tells beforehand.
 //
 // A power limit counts only with the limit type [PoELimitTypeUser]. It must be at
 // least 3000 mW, no more than the port can deliver, and a number that the switch
@@ -110,21 +113,13 @@ func (s *Switch) SetPoE(ctx context.Context, port int, on bool, o Write) error {
 // if it delivers more than 15.4 W. The error then wraps [ErrProtectedPort]. On the GS305EP this is not
 // checked, since its page with the settings does not show the power.
 func (s *Switch) SetPoEConfig(ctx context.Context, port int, c PoEConfig, o Write) error {
-	requested := o.Backend
-	if requested == nil {
-		requested = s.backend
-	}
-	chosen, err := resolveBackend(s.model, requested, backendPreference)
-	if err != nil {
-		return err
+	var requested []model.Backend
+	if o.Backend != nil {
+		requested = append(requested, *o.Backend)
 	}
 	// Refuse before a password is asked for.
-	able, err := capabilities.ForKey(s.model.Key, chosen, "set_poe_config")
-	if err != nil {
+	if err := s.CheckPoEConfig(c, requested...); err != nil {
 		return err
-	}
-	if !able.Supported() {
-		return s.cannotServe(chosen, requested, fmt.Errorf("%s: %w", able.Reason, model.ErrUnsupportedCapability))
 	}
 	return s.writeVia(ctx, o.Backend, func(w BackendWriter) error {
 		return w.SetPoEConfig(ctx, port, c, o.Force)

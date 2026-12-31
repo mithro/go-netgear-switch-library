@@ -1144,7 +1144,8 @@ compare both reads through the libraries, the CLIs and the MCP servers.
    the command line, a CLI command
    `set-poe-config` with `--priority`, `--power-mode`, `--limit-type`, `--limit-mw`
    and `--detection`, an MCP tool with the library's argument names, and the operation
-   in its capability table with the same refusals and caveats. Its fake must keep the
+   in its capability table with the same refusals and caveats. Over SNMP more than the priority
+   is sent only if the backend is named, and the power mode is refused. Its fake must keep the
    columns that a row of the PoE page carries, which it now ignores, and the priority
    column over SNMP. Its GS305EP page is invented and has to be replaced first.
 

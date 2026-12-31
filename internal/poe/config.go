@@ -16,6 +16,10 @@ import (
 // MinLimitMw is the lowest power limit that the web pages and the manuals allow.
 const MinLimitMw = 3000
 
+// MostPortMw is more than any PoE port delivers: IEEE 802.3bt ends at 99.9 W. A limit above
+// it is in another unit.
+const MostPortMw = 100_000
+
 // dot3AFMw is the most that a port delivers under IEEE 802.3af, at its own end of the cable.
 const dot3AFMw = 15400
 
