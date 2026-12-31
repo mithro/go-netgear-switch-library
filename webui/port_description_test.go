@@ -126,6 +126,10 @@ func TestPortDescriptionThatWouldChangeMore(t *testing.T) {
 		{"a port that is not there", "gsm7228ps", &changeSession{page: readFixture(t, "gsm7228ps_portsConfiguration.html")}, 53, model.ErrConfig},
 		{"a PoE priority", "gs305ep", &changeSession{page: gs308epPage(t), poe: critical}, 1, model.ErrConfig},
 		{"a port that is not there", "gs110emx", &changeSession{page: forced}, 11, model.ErrConfig},
+		{"a column with another title", "gsm7228ps", &changeSession{page: strings.Replace(readFixture(t, "gsm7228ps_portsConfiguration.html"), "> Description <", "> Media Type <", 1)}, 2, model.ErrHTTPUnexpectedPage},
+		{"a column without a title", "gsm7228ps", &changeSession{page: strings.Replace(readFixture(t, "gsm7228ps_portsConfiguration.html"), "> Description <", "> <", 1)}, 2, model.ErrHTTPUnexpectedPage},
+		{"another speed code", "gs305ep", gs305epSession(t, strings.Replace(gs308epPage(t), `class="Speed" value="1"`, `class="Speed" value="7"`, 1), ""), 1, model.ErrHTTPUnexpectedPage},
+		{"another flow control code", "gs305ep", gs305epSession(t, strings.Replace(gs308epPage(t), `class="flowCtr" value="2"`, `class="flowCtr" value="1"`, 1), ""), 1, model.ErrHTTPUnexpectedPage},
 		{"a page without the column", "gsm7228ps", &changeSession{page: strings.ReplaceAll(readFixture(t, "gsm7228ps_portsConfiguration.html"), "v_1_2_2 ", "v_1_2_99 ")}, 2, model.ErrHTTP},
 	} {
 		err := portSettingsWriter(t, tc.key, tc.s).SetPortDescription(context.Background(), tc.port, "x", false)
@@ -158,6 +162,26 @@ func TestPortDescriptionNoticesOtherChanges(t *testing.T) {
 	} {
 		s := &changeSession{page: page, after: tc.after, reply: page}
 		err := portSettingsWriter(t, "gsm7228ps", s).SetPortDescription(context.Background(), 2, "north/wall", false)
+		if tc.want == "" && err != nil || tc.want != "" && !strings.Contains(fmt.Sprint(err), tc.want) || len(s.forms) != 1 {
+			t.Errorf("%v after %d requests, want %q", err, len(s.forms), tc.want)
+		}
+	}
+}
+
+// The speed and the admin mode are each compared. On the GS110EMX one word has both, so
+// here only one of the two changes.
+func TestPortDescriptionComparesSpeedAndAdminMode(t *testing.T) {
+	described := func(page string) string {
+		head, row, _ := strings.Cut(page, `name="PORT_NO" value="3"`)
+		return head + `name="PORT_NO" value="3"` + strings.Replace(row, `sel="input"></td>`, `sel="input">x</td>`, 1)
+	}
+	for _, tc := range []struct{ page, after, want string }{
+		{emxPort(t, 3, "Auto", "1"), emxPort(t, 3, "Auto", "1"), ""},
+		{emxPort(t, 3, "Auto", "1"), emxPort(t, 3, "100M Full", "5"), "speed setting changed too"},
+		{emxPort(t, 3, "Disable", "6"), emxPort(t, 3, "Maybe", "9"), "admin mode changed too"},
+	} {
+		s := &changeSession{page: tc.page, after: described(tc.after), reply: "SUCCESS"}
+		err := portSettingsWriter(t, "gs110emx", s).SetPortDescription(context.Background(), 3, "x", false)
 		if tc.want == "" && err != nil || tc.want != "" && !strings.Contains(fmt.Sprint(err), tc.want) || len(s.forms) != 1 {
 			t.Errorf("%v after %d requests, want %q", err, len(s.forms), tc.want)
 		}
@@ -233,8 +257,9 @@ func (r *recorder) RoundTrip(req *http.Request) (*http.Response, error) {
 	return http.DefaultTransport.RoundTrip(req)
 }
 
-// The GS110EMX's script escapes a space as %20.
-func TestGS110EMXSendsASpaceAsItsScriptDoes(t *testing.T) {
+// Every form for a GS110EMX has %20 for a space, which any switch must understand; a "+"
+// need not be one.
+func TestGS110EMXSendsASpaceAsPercent20(t *testing.T) {
 	_, addr := startFace(t, "gs110emx", virtual.BuildState("gs110emx"))
 	r := &recorder{}
 	c := webui.NewHTTPClient(addr, "password", webui.HTTPSpecs["gs110emx"], webui.WithTransport(r))
@@ -242,6 +267,20 @@ func TestGS110EMXSendsASpaceAsItsScriptDoes(t *testing.T) {
 		t.Fatal(err)
 	}
 	if last := r.bodies[len(r.bodies)-1]; !strings.Contains(last, "PORT_DESCRIPTION=a%20%2B%20b&") {
+		t.Errorf("sent %q", last)
+	}
+	m, err := model.GetModel("gs110emx")
+	if err != nil {
+		t.Fatal(err)
+	}
+	w, err := webui.NewWriter(c, m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := w.SetHostname(context.Background(), "a b", false); err != nil {
+		t.Fatal(err)
+	}
+	if last := r.bodies[len(r.bodies)-1]; !strings.Contains(last, "switch_name=a%20b") {
 		t.Errorf("sent %q", last)
 	}
 }

@@ -628,6 +628,15 @@ func strPtrEqual(a, b *string) bool {
 	return a == nil || *a == *b
 }
 
+// CheckPortDescription returns the error that [Writer.SetPortDescription] would give for
+// text without asking the switch, or nil.
+func CheckPortDescription(text string) error {
+	if strings.Contains(text, "'") {
+		return errCliCommand("description %q contains a single quote, which would end the text early; nothing was sent", text)
+	}
+	return checkText("description", text)
+}
+
 // SetPortDescription labels port, or removes the label if description is empty,
 // and checks it. A protected port needs force. The text may contain spaces, but
 // no single quote, no "?" and only printable ASCII. Otherwise the error wraps
@@ -636,10 +645,7 @@ func (w *Writer) SetPortDescription(ctx context.Context, port int, description s
 	if err := w.guard(port, force); err != nil {
 		return err
 	}
-	if strings.Contains(description, "'") {
-		return errCliCommand("description %q contains a single quote, which would end the text early; nothing was sent", description)
-	}
-	if err := checkText("description", description); err != nil {
+	if err := CheckPortDescription(description); err != nil {
 		return err
 	}
 	before, err := w.described(ctx, port)

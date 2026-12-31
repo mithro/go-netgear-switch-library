@@ -1172,10 +1172,16 @@ the same with a request that has nothing but the description.
   GS110EMX speed and flow control, on the GS305EP those and the rate limits and `priority=0`
   (see PORT-2). They are sent as they were read, and compared afterwards. Between
   the reading and the request, somebody else's change to the same port would be undone.
-- **Why it is not held back,** as creating a VLAN on these pages is (VLAN-2, VLAN-3): the
-  Python project ran the same request on an S3300 and a GS110EMX, to turn a port on or off
-  (2026-07-30), and ntgrrc sends the GS305EP's to give a port its name. Only the
-  text is new, the request names one port, and the pages have nothing that erases more.
+- **What was run,** by the Python project, to turn a port off and on: on an S3300 the same
+  request (10.1.5.11 port 12, 2026-07-30), with an empty description in it, and on a
+  GS110EMX one **without** `PORT_DESCRIPTION` (10.1.5.26 port 7, 2026-07-31). So on the
+  GS110EMX the field itself is new. The page's form has it, Python's note on the page's script
+  names it, and py-netgear-plus sends it. ntgrrc sends the GS305EP's request to give a port its name.
+- **What that does not show:** both ports had no link and no description. So it says nothing
+  of what the request does to a link, or whether a description is stored or kept.
+- **Why it is not held back** all the same, as creating a VLAN on these pages is (VLAN-2,
+  VLAN-3): the request names one port, the pages have nothing that erases more, and the web
+  UI has to be named, since it is no model's default here.
 - **Whether the link drops** for a moment, because the speed is in the request too, is not
   known. After the change, reads that get no connection are tried again for up to about 50 s.
 - **S3300:** the login before the change saves what was there before it, see WEB-2.
@@ -1185,9 +1191,11 @@ the same with a request that has nothing but the description.
   (`pages/GS110EMX/0` and `1`) have descriptions with spaces, "Ceiling Projector" and
   "S. SHOP Uplink", with plain spaces in the HTML. A script turns them into `&nbsp;` in the
   browser only. So a read shows the space, and a `+` in one would be a `+`. What the page's script
-  sends was noted as URL-encoded, which for a script is `%20`. The library sends
-  `%20` too, and `%2B` for a plus. It sent `+` for a space until now, also when turning a
-  described port on or off, or changing its flow control. Whether the switch takes that for a space is not known.
+  sends is noted in Python as URL-encoded, from which `%20` is inferred; the script was not
+  kept. The library sends `%20`, and `%2B` for a plus, in every form for this model: also
+  when it turns a described port on or off or changes its flow control, and for a space in
+  the switch's name (`set_hostname`). It sent `+` for a space until now. Whether the switch
+  takes that for a space is not known.
 - **Characters:** printable ASCII without `& < > " ' \` and `%`. How the pages show those
   was never captured, and a page that writes them plainly would break. Spaces at an end, or two
   together, are refused too. The library refuses all this, and a longer text, before the login.

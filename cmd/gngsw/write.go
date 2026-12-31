@@ -26,6 +26,7 @@ import (
 	"github.com/mithro/go-netgear-switch-library/cmd/internal/safety"
 	"github.com/mithro/go-netgear-switch-library/fastpath"
 	"github.com/mithro/go-netgear-switch-library/model"
+	"github.com/mithro/go-netgear-switch-library/webui"
 	"github.com/spf13/cobra"
 )
 
@@ -35,6 +36,9 @@ type writeFlags struct {
 	dryRun bool
 	yes    bool
 	force  bool
+	// refuses, if set, returns why the backend would refuse the arguments whatever the state
+	// of the switch, or nil. It is asked before anybody is.
+	refuses func(m *model.SwitchModel, backend model.Backend) error
 }
 
 // addWriteFlags registers --dry-run/-y,--yes/--force on cmd's OWN (local,
@@ -66,7 +70,8 @@ func (cc *cmdContext) getSwitchToWrite(wf *writeFlags) (*netgearswitch.Switch, e
 	return sw, nil
 }
 
-// refused returns why this change is refused because no backend is named, and for a dry run
+// refused returns why this change is refused because no backend is named, or because the
+// backend does not take its arguments, and for a dry run
 // also why the real run would be, if package capabilities says that it would. What depends on the state of the switch,
 // such as a VLAN that exists, is not looked at: a dry run sends nothing.
 func (cc *cmdContext) refused(sw *netgearswitch.Switch, wf *writeFlags) error {
@@ -89,13 +94,17 @@ func (cc *cmdContext) refused(sw *netgearswitch.Switch, wf *writeFlags) error {
 			return err
 		}
 	}
-	if !wf.dryRun {
-		return nil
+	var err error
+	if wf.dryRun {
+		err = capabilities.RequireSupported(sw.Model(), backend, op)
 	}
-	if err := capabilities.RequireSupported(sw.Model(), backend, op); err != nil {
-		return fmt.Errorf("DRY-RUN: this would be refused: %w", err)
+	if err == nil && wf.refuses != nil {
+		err = wf.refuses(sw.Model(), backend)
 	}
-	return nil
+	if err != nil && wf.dryRun {
+		err = fmt.Errorf("DRY-RUN: this would be refused: %w", err)
+	}
+	return err
 }
 
 // runWrite is the shared body every disruptive write subcommand's RunE
@@ -446,6 +455,19 @@ request could change those. SNMP and NSDP, the defaults, send the description al
 		if text != "" {
 			description = fmt.Sprintf("describe port %d as %s", port, pyRepr(text))
 		}
+		wf.refuses = func(m *model.SwitchModel, backend model.Backend) error {
+			switch backend {
+			case model.BackendHTTP:
+				spec, err := webui.HTTPSpec(m)
+				if err != nil {
+					return err
+				}
+				return webui.CheckPortDescription(spec, text)
+			case model.BackendSSH, model.BackendTelnet, model.BackendConsole:
+				return fastpath.CheckPortDescription(text)
+			}
+			return nil
+		}
 		return cc.runWrite(wf, description, "", func(ctx context.Context, sw *netgearswitch.Switch) error {
 			return sw.SetPortDescription(ctx, port, text, netgearswitch.Write{Force: wf.force})
 		})
@@ -515,6 +537,16 @@ is not low is refused, and the PoE priority is read back afterwards.`,
 			}
 			speed = netgearswitch.ForcedPortSpeed(rate, duplex == "full")
 			description = fmt.Sprintf("force port %d to %d Mbit/s %s-duplex", port, rate, duplex)
+		}
+		wf.refuses = func(m *model.SwitchModel, backend model.Backend) error {
+			if backend != model.BackendHTTP {
+				return nil
+			}
+			spec, err := webui.HTTPSpec(m)
+			if err != nil {
+				return err
+			}
+			return webui.CheckPortSpeed(spec, speed)
 		}
 		warn := func(sw *netgearswitch.Switch) string {
 			return fmt.Sprintf("WARNING: the link of port %d drops, and stays down if the other end does not match. "+

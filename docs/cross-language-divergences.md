@@ -770,8 +770,10 @@ What each rests on is in PORT-2 in `hardware-findings.md`.
    (`SetPortDescription` in `webui/writer.go`). Python has it on the GS728TPP only. Go
    refuses a text that is too long for the page or has a character that no capture shows. See
    PORT-3 in `hardware-findings.md`.
-10. **A space in a form for the GS110EMX** is sent as `%20`, as from the page's script. Python
-    sends `+`. Neither was tried on a real switch.
+10. **A space in any form for the GS110EMX** is sent as `%20`, in a description and in the
+    switch's name (`set_hostname`) alike. Python sends `+` in the name. That the script of
+    the port page sends `%20` is inferred from Python's note that it URL-encodes the text, and
+    neither was tried on a real switch.
 
 ## Pages that show another item (December 2026)
 

@@ -152,8 +152,12 @@ func (s *Switch) SetPortEnabled(ctx context.Context, port int, enabled bool, o W
 }
 
 // SetPortDescription sets the text label of a port; "" clears it. A protected
-// port needs Force. SNMP, NSDP and the command line serve it, and so does the
-// web UI of the GS728TPP.
+// port needs Force. SNMP, NSDP and the command line serve it, and so do the web UIs of
+// the GS728TPP, S3300, GS110EMX and GS305EP. The last three take printable ASCII without
+// & < > " ' \ and %, and up to 64, 20 and 16 characters. Their request carries the port's
+// other settings too, so a GS110EMX port with a fixed speed is refused, and a GS305EP port
+// whose PoE priority is not low. That was never tried on a real switch: see
+// webui.Writer.SetPortDescription.
 func (s *Switch) SetPortDescription(ctx context.Context, port int, description string, o Write) error {
 	return s.writeVia(ctx, o.Backend, func(w BackendWriter) error {
 		return w.SetPortDescription(ctx, port, description, o.Force)

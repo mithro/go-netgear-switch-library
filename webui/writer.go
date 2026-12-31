@@ -1898,16 +1898,13 @@ func (w *Writer) goaheadPortRow(ctx context.Context, path string, port int) (*mo
 // that has one is refused with an error wrapping [model.ErrUnsupportedCapability]. A
 // gs305ep port whose PoE priority is not low is refused as by [Writer.SetPortSpeed].
 func (w *Writer) SetPortDescription(ctx context.Context, port int, description string, force bool) error {
-	if reason := PortDescriptionRefusal(w.spec); reason != "" {
-		return fmt.Errorf("%s: %w", reason, model.ErrUnsupportedCapability)
+	if err := CheckPortDescription(w.spec, description); err != nil {
+		return err
 	}
 	if err := w.guard(port, force); err != nil {
 		return err
 	}
 	if !isGoAheadDialect(w.spec) {
-		if err := checkWebDescription(w.spec, description); err != nil {
-			return err
-		}
 		return w.changePort(ctx, port, portChange{description: &description}, force)
 	}
 	path, err := requirePath(w.model.Key, w.spec.DashboardPath, "the ports page")
@@ -1994,21 +1991,11 @@ func (w *Writer) SetPortSpeed(ctx context.Context, port int, speed model.PortSpe
 	if err := w.guard(port, force); err != nil {
 		return err
 	}
-	if !isGoAheadDialect(w.spec) {
-		if reason := webSpeedRefusal(w.spec, speed); reason != "" {
-			return fmt.Errorf("%s: %w", reason, model.ErrUnsupportedCapability)
-		}
-		return w.changePort(ctx, port, portChange{speed: &speed}, force)
+	if err := CheckPortSpeed(w.spec, speed); err != nil {
+		return err
 	}
-	if !speed.Autonegotiate {
-		mbps := 0
-		if speed.SpeedMbps != nil {
-			mbps = *speed.SpeedMbps
-		}
-		full := speed.FullDuplex != nil && *speed.FullDuplex
-		if !isGoAheadForcedSpeed(mbps, full) {
-			return fmt.Errorf("model %q: this web UI offers no %s choice (its Speed control lists 10/100 half or full, 1000 full, and Auto): %w", w.model.Key, speed, model.ErrUnsupportedCapability)
-		}
+	if !isGoAheadDialect(w.spec) {
+		return w.changePort(ctx, port, portChange{speed: &speed}, force)
 	}
 	path, err := requirePath(w.model.Key, w.spec.DashboardPath, "the ports page")
 	if err != nil {

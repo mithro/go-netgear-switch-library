@@ -134,6 +134,33 @@ func PortDescriptionRefusal(spec *HTTPModelSpec) string {
 	return fmt.Sprintf("model %q: this web UI's ports page has no description. Use SNMP or the CLI", spec.ModelKey)
 }
 
+// CheckPortDescription returns the error that [Writer.SetPortDescription] would give for
+// text without asking the switch, or nil.
+func CheckPortDescription(spec *HTTPModelSpec, text string) error {
+	if reason := PortDescriptionRefusal(spec); reason != "" {
+		return fmt.Errorf("%s: %w", reason, model.ErrUnsupportedCapability)
+	}
+	if isGoAheadDialect(spec) {
+		return nil
+	}
+	return checkWebDescription(spec, text)
+}
+
+// CheckPortSpeed returns the error that [Writer.SetPortSpeed] would give for speed without
+// asking the switch, or nil.
+func CheckPortSpeed(spec *HTTPModelSpec, speed model.PortSpeed) error {
+	if !isGoAheadDialect(spec) {
+		if reason := webSpeedRefusal(spec, speed); reason != "" {
+			return fmt.Errorf("%s: %w", reason, model.ErrUnsupportedCapability)
+		}
+		return nil
+	}
+	if speed.Autonegotiate || speed.SpeedMbps != nil && speed.FullDuplex != nil && isGoAheadForcedSpeed(*speed.SpeedMbps, *speed.FullDuplex) {
+		return nil
+	}
+	return fmt.Errorf("model %q: this web UI offers no %s choice (its Speed control lists 10/100 half or full, 1000 full, and Auto): %w", spec.ModelKey, speed, model.ErrUnsupportedCapability)
+}
+
 // checkWebDescription refuses a text that could come out as another. How the pages write
 // the characters that mean something in HTML or in a form was never captured.
 func checkWebDescription(spec *HTTPModelSpec, text string) error {
@@ -379,6 +406,12 @@ func (w *Writer) addManagedRow(page *portPage, html string, change portChange) e
 	kind, _ := row.Field(managedPortType)
 	page.inLAG = strings.EqualFold(strings.TrimSpace(kind), "Trunk Member") // as captured
 	page.others = map[string]string{}
+	if change.description != nil {
+		column := webDescriptions[w.spec.HTMLDialect].column
+		if title := columnHead(html, column); title != "Description" {
+			return errUnexpectedPage("%s: column %s is called %q, not Description, so the description cannot be set there; nothing was changed", w.spec.DashboardPath, column, title)
+		}
+	}
 	changes := w.managedChanges(change)
 	for name, value := range row.Fields {
 		column := strings.TrimPrefix(name, row.Prefix)
@@ -397,11 +430,20 @@ func (w *Writer) addManagedRow(page *portPage, html string, change portChange) e
 // GSM7252PS makes the head in a script, so there it is the column alone.
 func columnTitle(html, column string) string {
 	id := strings.TrimPrefix(column, "v_")
-	head := regexp.MustCompile(`\bid=` + regexp.QuoteMeta(id) + `>\s*([^<]*[^<\s])`).FindStringSubmatch(html)
-	if head == nil {
+	head := columnHead(html, column)
+	if head == "" {
 		return "column " + id
 	}
-	return fmt.Sprintf("%s (column %s)", head[1], id)
+	return fmt.Sprintf("%s (column %s)", head, id)
+}
+
+// columnHead is what the head of the table calls a column, or "".
+func columnHead(html, column string) string {
+	head := regexp.MustCompile(`\bid=` + regexp.QuoteMeta(strings.TrimPrefix(column, "v_")) + `>\s*([^<]*[^<\s])`).FindStringSubmatch(html)
+	if head == nil {
+		return ""
+	}
+	return head[1]
 }
 
 // managedChanges are the columns that a change sets, with their values.
