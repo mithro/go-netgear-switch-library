@@ -250,6 +250,13 @@
 // waits 10 s and is retried once, an NSDP request waits 2 s, a web UI request
 // 15 s and a command 20 s. One read can take many requests.
 //
+// Those 20 s are for a switch that says nothing. One that keeps sending gets up to half
+// an hour for a command, since a long table can take that on a slow console. A command
+// that is waiting when the context ends may go on for up to 2 s if it reads and 20 s if
+// it writes, so that the write can clean up. Leaving a configuration mode may take 20 s
+// more. A certificate copy may go on for 2 minutes, and turning HTTPS on again after it
+// for up to 100 s. Connecting and logging in end with the context.
+//
 // NSDP requests of one program wait for each other, also those to different
 // switches, so silent switches add up: ten of them hold up a request
 // behind them for 20 s. A deadline that is right for one switch can then be too

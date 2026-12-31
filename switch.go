@@ -561,7 +561,10 @@ var errRetiredSession = errors.New("the switch was closed during this call")
 // are left alone. Calling it on a Switch that was never used is fine.
 //
 // The Switch can be used again afterwards: the next call opens new sessions, so
-// Close must then be called again. A call that overlaps Close may fail.
+// Close must then be called again. A call that overlaps Close may fail. If one is just
+// logging in to the command line, Close waits for that: seconds as a rule, and less than
+// 5 minutes if the switch keeps sending something but never a prompt. The end of that
+// call's context ends the login at once.
 //
 // Logging out works on the Plus models. No logout page is known for the
 // GS728TPP and the managed models, so their web sessions stay open until the

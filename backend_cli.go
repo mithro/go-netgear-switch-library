@@ -40,6 +40,7 @@ import (
 	"sync"
 
 	"github.com/mithro/go-netgear-switch-library/fastpath"
+	"github.com/mithro/go-netgear-switch-library/internal/cli"
 	"github.com/mithro/go-netgear-switch-library/internal/poe"
 	"github.com/mithro/go-netgear-switch-library/model"
 )
@@ -225,7 +226,8 @@ func (s *Switch) cliSession(kind cliTransportKind) (fastpath.Session, error) {
 // must not overlap. On another backend op just runs. Waiting ends with ctx.
 //
 // A session this Switch opened may have died since it was last used. A read is
-// then done once more on a new one, unless its host key changed. A write is not:
+// then done once more on a new one, unless its host key changed, ctx has ended or a
+// limit was reached. A write is not:
 // the switch may have acted on the command that failed. So a write first checks an
 // old session with the command that ended its login, and that nothing more comes after
 // the answer, and replaces it before sending anything.
@@ -288,6 +290,8 @@ func (s *Switch) runCLI(ctx context.Context, backend model.Backend, write bool, 
 	}
 	err := run()
 	sent, replaceable, lost := session.outcome()
+	// What reached its limit once would most likely do so again, half an hour later.
+	replaceable = replaceable && !errors.Is(err, cli.ErrCutOff)
 	if !write && replaceable && errors.Is(err, fastpath.ErrCliWrongAnswer) && ctx.Err() == nil {
 		return run()
 	}
@@ -296,7 +300,7 @@ func (s *Switch) runCLI(ctx context.Context, backend model.Backend, write bool, 
 		return nil
 	case write && errors.Is(err, fastpath.ErrNothingChanged):
 		return err
-	case write && sent && !session.wrote() && (ctx.Err() != nil || lost != nil):
+	case write && !session.wrote() && (ctx.Err() != nil || lost != nil):
 		return fmt.Errorf("%w: %w", fastpath.ErrNothingChanged, err)
 	case write && sent && ctx.Err() != nil:
 		return cancelledWrite(err)
@@ -304,7 +308,7 @@ func (s *Switch) runCLI(ctx context.Context, backend model.Backend, write bool, 
 		return err
 	case write:
 		return fmt.Errorf("the command-line session failed during this write, so the switch may have done all, part or none of it; read the setting back before trying again: %w", err)
-	case replaceable && !errors.Is(err, model.ErrIdentityMismatch):
+	case replaceable && ctx.Err() == nil && !errors.Is(err, model.ErrIdentityMismatch):
 		return run()
 	}
 	return err
@@ -361,7 +365,7 @@ func buildDefaultCLISession(ctx context.Context, sw *Switch, kind cliTransportKi
 		if sw.sshPort != nil {
 			port = *sw.sshPort
 		}
-		transport, err = fastpath.NewSSHTransport(fastpath.SSHConfig{
+		transport, err = dialTransport(ctx, fastpath.SSHConfig{
 			Host:     sw.host,
 			Port:     port,
 			Username: sw.cliUsername,
@@ -374,7 +378,7 @@ func buildDefaultCLISession(ctx context.Context, sw *Switch, kind cliTransportKi
 		if sw.telnetPort != nil {
 			port = *sw.telnetPort
 		}
-		transport, err = fastpath.NewTelnetTransport(fastpath.TelnetConfig{
+		transport, err = dialTransport(ctx, fastpath.TelnetConfig{
 			Host:     sw.host,
 			Port:     port,
 			Username: sw.cliUsername,
@@ -397,6 +401,16 @@ func buildDefaultCLISession(ctx context.Context, sw *Switch, kind cliTransportKi
 		return nil, err
 	}
 	return driver, nil
+}
+
+// dialTransport connects with config, a [fastpath.SSHConfig] or [fastpath.TelnetConfig].
+// It ends with ctx, unlike the constructors for users.
+func dialTransport(ctx context.Context, config any) (fastpath.Transport, error) {
+	transport, err := cli.Dial(ctx, config)
+	if err != nil {
+		return nil, err
+	}
+	return transport.(fastpath.Transport), nil
 }
 
 // cliWriterAdapter wraps *fastpath.Writer to satisfy BackendWriter: it adds
@@ -468,6 +482,13 @@ func (l *lazyCLISession) begin() bool {
 	return l.reused
 }
 
+// renew lets the current operation go on with a new session, after it lost its own.
+func (l *lazyCLISession) renew() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.lost = nil
+}
+
 // outcome reports whether the current operation used the session, whether a new
 // one may serve it (that session was older than the operation, and Close has not
 // ended this holder), and why it lost the session, if it did.
@@ -526,6 +547,9 @@ func (l *lazyCLISession) resolve(ctx context.Context) (fastpath.Session, error) 
 	if l.session != nil {
 		l.sent = true
 		return l.session, nil
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, fmt.Errorf("%w: %w", fastpath.ErrNotSent, err)
 	}
 	s, err := l.build(ctx)
 	if err != nil {
@@ -650,9 +674,15 @@ func defaultCLITransportKind(m *model.SwitchModel) cliTransportKind {
 // again and saves the running configuration, including any other unsaved
 // change. HTTPS is then on, and saved as on, even if it was off before.
 //
-// If a copy fails, HTTPS is put back as it was. If that fails too, the error is
-// a [*fastpath.HTTPSOffError], and someone may have to run "ip http
-// secure-server" on the switch.
+// If a copy fails, HTTPS is put back as it was, over a new connection if need be. If that
+// fails too, the error is a [*fastpath.HTTPSOffError], and someone may have to run "ip
+// http secure-server" on the switch.
+//
+// If ctx ends during a copy, the copy may go on for up to 2 minutes, as HTTPS can be
+// turned on safely only after it. If it needs longer, or prints nothing for 20 seconds,
+// HTTPS is turned on over a new connection, perhaps while the switch still
+// copies. Nobody has tried what a switch does then. Turning HTTPS on takes up to 50
+// seconds for each of two attempts.
 //
 // Afterwards it looks at what the switch presents for up to 15 s, also if the
 // connection broke off on the way and from.CertPEM is given. An error wrapping
@@ -702,13 +732,13 @@ func (s *Switch) UploadCertificateSCP(ctx context.Context, from SCPCertificate, 
 		if !errors.As(err, &off) {
 			return err
 		}
-		// The session may be what failed, and begin lets a new one replace it.
+		// The session may be what failed, and renew lets a new one replace it.
 		// Turning HTTPS on twice does no harm.
 		if own := s.ownCLISession(kind.backend()); own != nil {
 			if errors.Is(err, fastpath.ErrCliWrongAnswer) {
 				_ = own.Close()
 			}
-			own.begin()
+			own.renew()
 		}
 		cause := fmt.Errorf("%w (the first attempt to turn HTTPS on failed: %w)", off.Cause, off.Restore)
 		if err := fastpath.EnableHTTPS(ctx, session, s.model); err != nil {

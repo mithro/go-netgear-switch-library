@@ -129,11 +129,14 @@
 // On SIGINT or SIGTERM a write that is running may go on for up to 80 seconds. One
 // that puts something back when it is cut short, which are cycle_poe,
 // clear_poe_fault and upload_certificate_scp, is cancelled after 10 seconds, and
-// gets up to 75 seconds more to put PoE or HTTPS back on. All of this ends within
+// gets up to 75 seconds more to put PoE or HTTPS back on. A certificate copy that is
+// still under way 20 seconds into those is given up, and HTTPS turned on over a new
+// connection, perhaps while the switch still copies. All of this ends within
 // the 90 seconds that systemd waits by default. New writes are refused meanwhile. A
 // second signal stops the server at once.
 //
 // When the client hangs up, a write may go on for up to 3 minutes. It is then
 // cancelled, and gets the 75 seconds if it has something to put back. If the client
-// cancels a request, its write is cancelled at once, and also gets time to clean up.
+// cancels a request, its write is cancelled at once, and also gets time to clean up; a
+// certificate copy may then go on for 2 minutes before HTTPS is turned on again.
 package main

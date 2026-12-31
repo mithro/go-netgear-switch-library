@@ -16,6 +16,7 @@ import (
 	"time"
 
 	netgearswitch "github.com/mithro/go-netgear-switch-library"
+	"github.com/mithro/go-netgear-switch-library/internal/cli"
 	"github.com/mithro/go-netgear-switch-library/virtual"
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -422,6 +423,7 @@ func TestShutdownGivesUpOnAStuckWrite(t *testing.T) {
 		t.Errorf("drain = %v, want an error", err)
 	}
 	waitFor(t, "the write to be cancelled", ctx.Done())
+	waitFor(t, "a certificate copy to be told to hurry", cli.Hurry(ctx))
 	if !strings.Contains(stderr.String(), "finishing 1 write") {
 		t.Errorf("stderr %q", stderr.String())
 	}
