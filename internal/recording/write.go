@@ -269,7 +269,9 @@ type webLine struct {
 	File    string   `json:"file,omitempty"`
 	Failed  string   `json:"failed,omitempty"`
 	// Bytes and SHA256 are those of a script as the switch sent it. What looks like a
-	// secret is replaced in the file, also where it is only code.
+	// secret is replaced in the file, also where it is only code. They are left out if a
+	// known secret was in the script, since the rest of it is public: whoever has the
+	// checksum could try passwords until it fits.
 	Bytes  int    `json:"original_bytes,omitempty"`
 	SHA256 string `json:"original_sha256,omitempty"`
 }
@@ -313,7 +315,7 @@ func webFiles(exchanges []Exchange, secrets *Secrets) ([]file, error) {
 		if parts[2] != "" {
 			line.Headers = strings.Split(parts[2], "\n")
 		}
-		if exchange.isScript() {
+		if exchange.isScript() && len(secrets.knownSpans(latin1(exchange.Body))) == 0 {
 			sum := sha256.Sum256(exchange.Body)
 			line.Bytes, line.SHA256 = len(exchange.Body), hex.EncodeToString(sum[:])
 		}

@@ -43,6 +43,27 @@ func TestScriptsKeepTheirSHA256(t *testing.T) {
 	}
 }
 
+// Whoever has the file and the checksum of the original could try passwords until it fits.
+func TestNoChecksumOfAScriptWithAKnownSecret(t *testing.T) {
+	const script = `var user = "s3kr1t-word";`
+	secrets := &Secrets{}
+	secrets.Add("password", "s3kr1t-word")
+	files, err := webFiles([]Exchange{
+		{Method: "GET", Path: "/scripts/a.js", Status: http.StatusOK, Body: []byte(script)},
+		{Method: "GET", Path: "/scripts/b.js", Status: http.StatusOK, Body: []byte("var b;")},
+	}, secrets)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(string(files[0].data), "\n")
+	if strings.Contains(lines[0], "original_") || !strings.Contains(lines[0], "a.js") || !strings.Contains(lines[1], "original_sha256") {
+		t.Errorf("web.jsonl:\n%s", files[0].data)
+	}
+	if strings.Contains(string(files[1].data), "s3kr1t-word") {
+		t.Errorf("the file has %q", files[1].data)
+	}
+}
+
 func sumOf(text string) []byte {
 	sum := sha256.Sum256([]byte(text))
 	return sum[:]

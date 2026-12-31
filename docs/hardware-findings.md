@@ -429,7 +429,7 @@ reads the state there (`GetServices`), from pages captured on 2026-08-03:
   differ: what looks like a secret is replaced, and in a script that is mostly plain code, such as
   `var passwordField = "pwd"`. `SUMMARY.txt` counts these as "value in a script". A script that was
   changed may behave differently in step 2, so compare the SHA-256 of each file with the recorded
-  one, and get those that differ with a plain GET.
+  one, and get those that differ, or have none, with a plain GET.
 - **Step 2, without a switch.** Open a saved page with its scripts in a browser, choose Disable,
   press APPLY, and save every field that would be sent and the address. Then the same with Enable,
   and with APPLY and nothing changed. This gives the request. **The browser must not reach the

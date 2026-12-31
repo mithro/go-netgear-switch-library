@@ -129,7 +129,8 @@ serial numbers stay.
 Scripts of the web UI are searched like pages, and there most of what is found is plain code, such
 as `var passwordField = "pwd"`. `SUMMARY.txt` counts it as "value in a script". So a script in the
 recording can differ from the switch's; `web.jsonl` has the size and SHA-256 of what the switch
-sent.
+sent. They are missing if one of the known passwords or communities was in the script, because
+they would help to guess it.
 
 A weak password makes a recording hard to use: if it is `admin`, for example, every "admin"
 in it is replaced, the user name too.
