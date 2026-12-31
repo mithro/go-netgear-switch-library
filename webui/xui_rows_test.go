@@ -79,6 +79,15 @@ func TestXUIRowCountOfEveryCapture(t *testing.T) {
 // A field of another row, or with another count than the rest, does not fit either.
 func TestXUIRowsThatDoNotBelongTogether(t *testing.T) {
 	html := readFixture(t, "gsm7252ps_vlan_configuration_live.html")
+	twice := strings.ReplaceAll(html, "1.6.14.", "1.5.14.") // so 14 rows, and none is 1.6.14
+	if _, err := webui.ParseXUIListPage(twice, ""); !errors.Is(err, model.ErrHTTPUnexpectedPage) || !strings.Contains(err.Error(), "two rows") {
+		t.Errorf("a row twice: %v", err)
+	}
+	end := strings.LastIndex(html, "</FORM>")
+	stray := html[:end] + "<INPUT TYPE=hidden NAME=1.14.14.v_2_1_1 VALUE=7>" + html[end:]
+	if _, err := webui.ParseXUIListPage(stray, ""); !errors.Is(err, model.ErrHTTPUnexpectedPage) || !strings.Contains(err.Error(), "could not be read") {
+		t.Errorf("a field in no row: %v", err)
+	}
 	for old, damaged := range map[string]string{
 		"NAME=1.6.14.v_2_1_2":  "NAME=1.5.14.v_2_1_2",
 		"NAME=1.6.14.v_2_1_3":  "NAME=1.6.15.v_2_1_3",
@@ -118,6 +127,7 @@ func TestXUIVlanRowNotRecognised(t *testing.T) {
 				return html[:row] + tag.ReplaceAllString(html[row:at], `<TR id=$2 p="$1">`) + html[at:]
 			},
 			"other order of all": func(html string) string { return tag.ReplaceAllString(html, `<TR id=$2 p="$1">`) },
+			"no rows":            func(html string) string { return regexp.MustCompile(`(?s)<TR p=.*?</TR>`).ReplaceAllString(html, "") },
 			"names without count": func(html string) string {
 				return regexp.MustCompile(`NAME=1\.(\d+)\.\d+\.`).ReplaceAllString(html, "NAME=")
 			},
