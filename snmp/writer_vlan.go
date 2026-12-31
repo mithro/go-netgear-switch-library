@@ -277,7 +277,7 @@ func (w *Writer) lookForVlan(ctx context.Context, vlanID int, sent error, done f
 	now, err := w.vlan(ctx, vlanID)
 	switch {
 	case err != nil:
-		return fmt.Errorf("%w; whether VLAN %d is there now could not be read either: %v", sent, vlanID, err)
+		return fmt.Errorf("%w; whether VLAN %d is there now could not be read either: %w", sent, vlanID, err)
 	case done(now):
 		return nil
 	case now == nil:

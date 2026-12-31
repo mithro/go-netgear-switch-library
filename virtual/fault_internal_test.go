@@ -8,6 +8,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"strings"
 	"testing"
@@ -212,6 +213,37 @@ func TestRebootWhoseWebAnswerIsHeldBack(t *testing.T) {
 			t.Errorf("%d reboots", vsw.State.Reboots)
 		}
 		vsw.State.UnlockState()
+	}
+}
+
+// writeSpy notes whether its boot had ended when the first byte of the answer came.
+type writeSpy struct {
+	*httptest.ResponseRecorder
+	boot  *boot
+	early bool
+}
+
+func (w *writeSpy) Write(b []byte) (int, error) {
+	w.early = w.early || w.boot.ended.Err() != nil
+	return w.ResponseRecorder.Write(b)
+}
+
+// Over a real connection the client gets the answer now and then even if the connections
+// are closed first, so this looks at the order itself.
+func TestRebootAnswersBeforeItHangsUp(t *testing.T) {
+	st := NewState("gs305ep")
+	st.Restart.Restarts = true
+	st.Fault = func(Request) Fault { return Fault{} }
+	face := NewHTTPFace(st, webui.HTTPSpecs["gs305ep"], "password", "127.0.0.1")
+	st.LockState()
+	cookie, now := face.newCookie(), st.currentBoot()
+	st.UnlockState()
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, webui.HTTPSpecs["gs305ep"].RebootPath, strings.NewReader("hash="+virtualHTTPCSRFHash))
+	r.Header.Set("Cookie", "SID="+cookie)
+	w := &writeSpy{ResponseRecorder: httptest.NewRecorder(), boot: now}
+	face.serveHTTP(w, r)
+	if w.early || w.Body.Len() == 0 || now.ended.Err() == nil {
+		t.Errorf("closed before the answer: %v, %d bytes of it, closed after it: %v", w.early, w.Body.Len(), now.ended.Err() != nil)
 	}
 }
 

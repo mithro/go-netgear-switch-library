@@ -344,6 +344,9 @@ func flCheck(t *testing.T, what string, r, good flResult, again int) {
 		return
 	}
 	text := r.err.Error()
+	if errors.Is(r.err, model.ErrNotReadBack) && !strings.Contains(text, "to read it, which changes nothing") {
+		t.Errorf("%s: no answer came, but the error says that the switch accepted it: %v", what, r.err)
+	}
 	for _, service := range []string{"ssh", "https"} {
 		on := "Services[" + service + "].Enabled"
 		if r.before[on] != "" && r.after[on] == "" && good.after[on] != "" && !flOff[service].MatchString(text) {
