@@ -291,7 +291,7 @@ func TestCaptureLeavesOutSecrets(t *testing.T) {
 	}
 	for oid, leftOut := range map[string]bool{
 		base + ".1.2.9.1.12.0": true, base + ".1.2.9.2.12.0": true, base + ".1.2.9.3.1.0": false,
-		base + ".1.2.1.7.2.1.3.1": true, base + ".1.2.1.3.2.1.2.1": false, base + ".1.2.28.8.1.2.1": true,
+		base + ".1.2.1.7.2.1.3.1": true, base + ".1.2.1.3.2.1.2.1": true, base + ".1.2.28.8.1.2.1": true,
 		base + ".8.1.0": true, base + ".14.1.4.1.0": false, base + ".14.1.6.9.1.6.1.4.10.0.0.1": true, base + ".14.1.6.2.0": false, base + "0.8.1.0": false, base + ".15.1.1.1.2.1.1": false, base + ".43.1.8.1.5.0": false,
 		"1.3.6.1.2.1.16.9.1.1.4.1": true, "1.3.6.1.2.1.16.19.13.1.2.1": true, "1.3.6.1.2.1.16.9.1.1.2.1": false,
 	} {

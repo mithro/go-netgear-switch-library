@@ -59,8 +59,8 @@ func TestServeHTTP(t *testing.T) {
 		}
 		t.Cleanup(func() { _ = session.Close() })
 		tools, err := session.ListTools(ctx, nil)
-		if err != nil || len(tools.Tools) != 23 {
-			t.Fatalf("client %d: %d tools, %v; want 23", i, len(tools.Tools), err)
+		if err != nil || len(tools.Tools) != 24 {
+			t.Fatalf("client %d: %d tools, %v; want 24", i, len(tools.Tools), err)
 		}
 	}
 	cancel()

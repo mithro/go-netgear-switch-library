@@ -136,7 +136,9 @@ func errOID(oid string, format string, a ...any) error {
 // "no access" or "authorization error".
 var errRefused = errors.New("refused by the agent")
 
-// refusedError adds errRefused to an error and leaves its text alone.
+// refusedError makes an error count as errRefused and leaves its text alone.
 type refusedError struct{ error }
 
-func (e refusedError) Unwrap() []error { return []error{e.error, errRefused} }
+func (e refusedError) Is(target error) bool { return target == errRefused }
+
+func (e refusedError) Unwrap() error { return e.error }

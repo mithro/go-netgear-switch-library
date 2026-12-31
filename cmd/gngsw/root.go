@@ -119,6 +119,7 @@ func newRootCmd(cc *cmdContext) *cobra.Command {
 	root.AddCommand(newSpeedCmd(cc))
 	root.AddCommand(newFlowControlCmd(cc))
 	root.AddCommand(newSetServiceCmd(cc))
+	root.AddCommand(newSNMPCommunityCmd(cc))
 	root.AddCommand(newHostKeyCmd(cc, true))
 	root.AddCommand(newHostKeyCmd(cc, false))
 	root.AddCommand(newSaveConfigCmd(cc))

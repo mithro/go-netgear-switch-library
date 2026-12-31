@@ -104,8 +104,9 @@ type VirtualSwitch struct { //nolint:revive // name is mandated by D-VIRT §5/Ta
 // Option configures a VirtualSwitch in NewVirtualSwitch.
 type Option func(*VirtualSwitch)
 
-// WithCommunity sets the SNMP community for reads and writes. The default is
-// "public".
+// WithCommunity sets the one SNMP community that a new switch has, for reads and
+// writes from every address. The default is "public". State.SNMPCommunities can have
+// more.
 func WithCommunity(community string) Option {
 	return func(v *VirtualSwitch) { v.community = community }
 }
@@ -210,10 +211,13 @@ func NewVirtualSwitch(modelKey string, opts ...Option) (*VirtualSwitch, error) {
 		modelKey:     modelKey,
 		modelInfo:    m,
 	}
-	v.State.saveNow() // it starts from its saved configuration
 	for _, opt := range opts {
 		opt(v)
 	}
+	if v.modelInfo.HasBackend(model.BackendSNMP) {
+		v.State.SNMPCommunities = openCommunity(v.community)
+	}
+	v.State.saveNow() // it starts from its saved configuration
 	return v, nil
 }
 

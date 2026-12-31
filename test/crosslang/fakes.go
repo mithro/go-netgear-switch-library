@@ -109,6 +109,7 @@ func (f *fake) renew(t *testing.T) bool {
 // seem to leave another state than one that does not.
 func seedState(modelKey string) *virtual.State {
 	st := virtual.BuildState(modelKey)
+	st.SNMPCommunities = []virtual.SNMPCommunitySim{{Index: 1, Name: fakeCommunity, Address: "0.0.0.0", Mask: "0.0.0.0", Access: 2, Status: 1}}
 	if len(st.Syslog.Collectors) == 0 {
 		st.Syslog.Collectors = []virtual.SyslogCollectorSim{{Host: "192.0.2.200", Port: 514, Severity: 6, Status: 1, Index: 1}}
 	}

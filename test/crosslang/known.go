@@ -25,9 +25,15 @@ var pendingWrites = map[string]string{
 	"set_poe_config": "no pull request yet",
 	"set_service":    "none: Python deliberately has no service writes",
 
+	"add_snmp_community":    snmpAccess,
+	"change_snmp_community": snmpAccess,
+	"remove_snmp_community": snmpAccess,
+
 	"generate_ssh_host_key": "none: Python does nothing with host keys",
 	"delete_ssh_host_key":   "none: Python does nothing with host keys",
 }
+
+const snmpAccess = "none yet: Python has nothing for SNMP access"
 
 // onlyGoWrites reports whether only Go has the write op on m over b. The other tests
 // leave it out, and TestWrites checks that Python refuses it still.
@@ -43,6 +49,7 @@ var goOnlyReads = map[string]string{
 	"get_https_certificate":   "none: Python does not look at certificates",
 	"get_ssh_host_key":        "none: Python does not show host keys",
 	"get_ssh_host_key_status": "none: Python does nothing with host keys",
+	"get_snmp_access":         snmpAccess,
 	"get_support":             "none: Python keeps the reasons in its library",
 }
 

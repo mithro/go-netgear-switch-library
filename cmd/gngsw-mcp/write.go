@@ -101,6 +101,8 @@ func registerWriteTools(s *mcp.Server, env EnvFunc) {
 	registerCyclePoE(s, env)
 	registerClearPoEFault(s, env)
 	registerSetService(s, env)
+	registerChangeSNMPCommunity(s, env)
+	registerRemoveSNMPCommunity(s, env)
 	registerHostKeyTools(s, env)
 	registerSaveConfig(s, env)
 	registerSetMgmtIP(s, env)

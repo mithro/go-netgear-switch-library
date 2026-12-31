@@ -112,6 +112,11 @@ func (cc *cmdContext) runWriteWithSwitch(sw *netgearswitch.Switch, wf *writeFlag
 // over HTTP on the GS728TPP, it puts a port's PoE back. The second signal kills
 // the process, as it would without this. The error is write's own.
 func interruptible(stderr io.Writer, write func(context.Context) error) (interrupted bool, err error) {
+	return interruptibleRisk(stderr, "", write)
+}
+
+// interruptibleRisk is interruptible that says what stopping at once can do.
+func interruptibleRisk(stderr io.Writer, risk string, write func(context.Context) error) (interrupted bool, err error) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	signals := make(chan os.Signal, 1)
@@ -124,7 +129,7 @@ func interruptible(stderr io.Writer, write func(context.Context) error) (interru
 			// In "gngsw ... 2>&1 | tee log", Ctrl-C ends tee as well. The
 			// message below must not then kill this process.
 			signal.Ignore(syscall.SIGPIPE)
-			_, _ = fmt.Fprintln(stderr, "interrupted: finishing safely, which may take a minute, or some minutes for a certificate; interrupt again to stop at once")
+			_, _ = fmt.Fprintln(stderr, "interrupted: finishing safely, which may take a minute, or some minutes for a certificate; interrupt again to stop at once"+risk)
 			cancel()
 		case <-ctx.Done():
 		}
