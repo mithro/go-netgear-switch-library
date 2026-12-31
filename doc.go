@@ -246,7 +246,9 @@
 // Those 20 s are for a switch that says nothing. One that keeps sending gets up to half
 // an hour for a command, since a long table can take that on a slow console. A command
 // that is waiting when the context ends may go on for up to 2 s if it reads and 20 s if
-// it writes, so that the write can clean up.
+// it writes, so that the write can clean up. Leaving a configuration mode may take 20 s
+// more. A certificate copy may go on for 2 minutes, and turning HTTPS on again after it
+// for up to 100 s. Connecting and logging in end with the context.
 //
 // NSDP requests of one program wait for each other, also those to different
 // switches, so silent switches add up: ten of them hold up a request

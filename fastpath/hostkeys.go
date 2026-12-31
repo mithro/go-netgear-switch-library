@@ -212,7 +212,7 @@ func (w *Writer) sendHostKeyCmd(ctx context.Context, command string) (said strin
 	if err := run(ctx, w.session, w.spec.ConfigureCmd); err != nil {
 		return "", false, err
 	}
-	defer leaveMode(ctx, w.session, w.spec.ExitCmd)
+	defer leaveMode(ctx, w.session, w.spec.ExitCmd, 1)
 	said, err = w.session.Run(ctx, command)
 	if err != nil && !notSent(err) && CarriedBy(w.session) != model.BackendTelnet {
 		err = fmt.Errorf("%w. If the switch asked something, the question is still open on a serial console, where the next Enter could answer it", err)

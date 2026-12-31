@@ -18,6 +18,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/mithro/go-netgear-switch-library/internal/cli"
 	"io"
 	"os"
 	"regexp"
@@ -261,38 +262,56 @@ type limits struct {
 	// good, and a certificate deployment for instance can turn HTTPS on again. The second
 	// is as long as the transports wait for a switch that says nothing.
 	cancelShow, cancelChange time.Duration
+	// cancelCopy is the same for a file copy. HTTPS is off meanwhile, and only a session
+	// whose copy has ended can turn it on again.
+	cancelCopy time.Duration
 	// bytes is as much as Python reads: 10,000 times 4096.
 	bytes int
 }
 
 var chosenLimits = limits{
 	answer: 30 * time.Minute, login: 2 * time.Minute, copying: 2 * time.Hour, reload: 5 * time.Minute,
-	cancelShow: 2 * time.Second, cancelChange: 20 * time.Second,
+	cancelShow: 2 * time.Second, cancelChange: 20 * time.Second, cancelCopy: 2 * time.Minute,
 	bytes: 10_000 * recvChunkSize,
 }
 
+// changesNothing reports whether command is a "show" command, the one that turns paging
+// off, or "exit". Nothing is lost if the wait for one of them is cut off.
+func (d *ShellDriver) changesNothing(command string) bool {
+	return strings.HasPrefix(command, "show ") || command == d.cfg.PagingOffCmd || command == "exit"
+}
+
 // grace is how long command may go on after its context has ended.
-func (l limits) grace(command string) time.Duration {
-	if strings.HasPrefix(command, "show ") {
-		return l.cancelShow
+func (d *ShellDriver) grace(command string) time.Duration {
+	if d.changesNothing(command) {
+		return d.limits.cancelShow
 	}
-	return l.cancelChange
+	return d.limits.cancelChange
 }
 
 // errCutOff is wrapped by the error of a wait that this package ended itself.
-var errCutOff = errors.New("stopped waiting for the switch")
+var errCutOff = cli.ErrCutOff
 
 // patient returns a context that ends grace after ctx does, and after limit in any case.
-// Its cause says which. Call stop when the wait is over.
-func patient(ctx context.Context, grace, limit time.Duration) (waiting context.Context, stop func()) {
+// Its cause says which. Once [cli.Hurry] of ctx is closed, no more than cancelChange is
+// left of grace. Call stop when the wait is over.
+func (l limits) patient(ctx context.Context, grace, limit time.Duration) (waiting context.Context, stop func()) {
 	waiting, end := context.WithCancelCause(context.WithoutCancel(ctx))
 	timer := time.AfterFunc(limit, func() { end(fmt.Errorf("it still had not finished after %s", limit)) })
 	unhook := context.AfterFunc(ctx, func() {
 		if grace > 0 {
-			select {
-			case <-time.After(grace):
-			case <-waiting.Done():
-				return
+			over, hurry, hurried := time.After(grace), cli.Hurry(ctx), (<-chan time.Time)(nil)
+			for waits := true; waits; {
+				select {
+				case <-over:
+					waits = false
+				case <-hurried:
+					waits = false
+				case <-hurry:
+					hurry, hurried = nil, time.After(l.cancelChange)
+				case <-waiting.Done():
+					return
+				}
 			}
 		}
 		end(ctx.Err())
@@ -439,7 +458,7 @@ func (d *ShellDriver) readOn(ctx context.Context, text string, done func(text st
 		}
 		return text, fmt.Errorf("%w: no CLI prompt seen before end of stream", ErrCliTransport)
 	}
-	return text, fmt.Errorf("%w: no CLI prompt in %d bytes, so the wait was ended", ErrCliTransport, all.Len())
+	return text, fmt.Errorf("%w: %w after %d bytes without a CLI prompt", ErrCliTransport, errCutOff, all.Len())
 }
 
 // readPrompt reads until something that looks like a prompt comes after from, or the

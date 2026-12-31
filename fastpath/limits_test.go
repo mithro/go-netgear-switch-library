@@ -2,6 +2,8 @@ package fastpath
 
 import (
 	"context"
+	"crypto/ed25519"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"io"
@@ -11,6 +13,9 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/mithro/go-netgear-switch-library/internal/cli"
+	gossh "golang.org/x/crypto/ssh"
 )
 
 // logging is a switch that prints a log line every few milliseconds, whatever else it
@@ -68,7 +73,7 @@ func logIn(l *logging) *ShellDriver {
 	d.shell = shell{echoes: true}
 	d.shell.learn("(SW)")
 	const long = time.Minute
-	d.limits = limits{answer: long, login: long, copying: long, reload: long, cancelShow: 20 * time.Millisecond, cancelChange: 60 * time.Millisecond, bytes: 1 << 20}
+	d.limits = limits{answer: long, login: long, copying: long, reload: long, cancelShow: 20 * time.Millisecond, cancelChange: 60 * time.Millisecond, cancelCopy: 60 * time.Millisecond, bytes: 1 << 20}
 	return d
 }
 
@@ -155,7 +160,7 @@ func TestAnswerSoonAfterTheContextEnded(t *testing.T) {
 		})
 		l.every = 0
 		d := logIn(l)
-		d.limits.cancelShow, d.limits.cancelChange = 3*time.Second, 3*time.Second
+		d.limits.cancelShow, d.limits.cancelChange, d.limits.cancelCopy = 3*time.Second, 3*time.Second, 3*time.Second
 		if err := within(t, name, func() error { return wait(ctx, d) }); err != nil {
 			t.Errorf("%s: %v", name, err)
 		}
@@ -250,26 +255,263 @@ func TestSetupEnds(t *testing.T) {
 	}
 }
 
-// A telnet server that never asks for the user must not hold up the login for ever.
-func TestTelnetLoginHasALimit(t *testing.T) {
-	server, client := net.Pipe()
-	defer func() { _, _ = server.Close(), client.Close() }()
+// telnetServer serves one connection and tells what it was sent.
+func telnetServer(t *testing.T, serve func(net.Conn)) (cfg TelnetConfig, received func() string) {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	all := make(chan string, 1)
 	go func() {
-		for {
-			if _, err := server.Write([]byte("<189> Link up\r\n")); err != nil {
-				return
+		conn, err := ln.Accept()
+		if err != nil {
+			all <- ""
+			return
+		}
+		defer func() { _ = conn.Close() }()
+		go serve(conn)
+		text, _ := io.ReadAll(conn)
+		all <- string(text)
+	}()
+	return TelnetConfig{Host: "127.0.0.1", Port: ln.Addr().(*net.TCPAddr).Port, Username: "admin", Password: "geheim"},
+		func() string { _ = ln.Close(); return <-all }
+}
+
+// logTo prints log lines until the connection ends.
+func logTo(conn net.Conn) {
+	for {
+		if _, err := conn.Write([]byte("<189> Link up\r\n")); err != nil {
+			return
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
+// A telnet server that never asks for the user holds up the login neither beyond its limit
+// nor once the context has ended.
+func TestTelnetLoginHasALimit(t *testing.T) {
+	usual := chosenLimits.login
+	defer func() { chosenLimits.login = usual }()
+	for _, cancelled := range []bool{true, false} {
+		cfg, received := telnetServer(t, logTo)
+		ctx, cancel := context.WithCancel(t.Context())
+		chosenLimits.login = time.Minute
+		if cancelled {
+			time.AfterFunc(50*time.Millisecond, cancel)
+		} else {
+			chosenLimits.login = 50 * time.Millisecond
+		}
+		err := within(t, "telnet", func() error { _, err := dialTelnet(ctx, cfg); return err })
+		if !errors.Is(err, ErrCliTransport) || !strings.Contains(err.Error(), "cut short") || errors.Is(err, context.Canceled) != cancelled {
+			t.Errorf("cancelled %v: %v", cancelled, err)
+		}
+		if got := received(); got != "" {
+			t.Errorf("sent %q", got)
+		}
+		cancel()
+	}
+
+	chosenLimits.login = usual
+	cfg, received := telnetServer(t, func(conn net.Conn) {
+		for _, part := range []string{"Us", "er:", "Pass", "word:"} {
+			_, _ = conn.Write([]byte(part))
+			time.Sleep(20 * time.Millisecond)
+		}
+	})
+	tr, err := NewTelnetTransport(cfg)
+	if err != nil {
+		t.Fatalf("in pieces: %v", err)
+	}
+	_ = tr.Close()
+	if got := received(); got != "admin\r\ngeheim\r\n" {
+		t.Errorf("sent %q", got)
+	}
+}
+
+// endsWhen writes to a connection as usual, but ends a context first when told so.
+type endsWhen struct {
+	net.Conn
+	read func() // called after each read
+}
+
+func (c endsWhen) Read(p []byte) (int, error) {
+	n, err := c.Conn.Read(p)
+	c.read()
+	return n, err
+}
+
+// A question that came at the moment the context ended is not answered.
+func TestTelnetLoginSendsNothingAfterTheEnd(t *testing.T) {
+	for i, want := range []string{"", "admin\r\n"} { // the question at which the context ends
+		server, client := net.Pipe()
+		sent := make(chan string, 1)
+		go func() {
+			_, _ = server.Write([]byte("User:"))
+			_ = server.SetReadDeadline(time.Now().Add(200 * time.Millisecond))
+			buf := make([]byte, 100)
+			n, _ := server.Read(buf)
+			if n > 0 {
+				_, _ = server.Write([]byte("Password:"))
+				more, _ := server.Read(buf[n:])
+				n += more
 			}
+			sent <- string(buf[:n])
+		}()
+		ctx, cancel := context.WithCancel(t.Context())
+		reads := 0
+		conn := endsWhen{client, func() {
+			if reads == i {
+				cancel()
+			}
+			reads++
+		}}
+		err := telnetLogin(ctx, &telnetTransport{tc: newTelnetConn(conn), conn: conn}, "admin", "geheim")
+		if got := <-sent; !errors.Is(err, context.Canceled) || got != want {
+			t.Errorf("question %d: %v, sent %q", i, err, got)
+		}
+		_, _ = server.Close(), client.Close()
+	}
+}
+
+// An SSH server that says nothing, or whose key exchange the context does not outlive, gets
+// no password and holds up nobody.
+func TestSSHLoginEndsWithTheContext(t *testing.T) {
+	cfg, _ := telnetServer(t, func(net.Conn) {})
+	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	defer cancel()
+	err := within(t, "silent", func() error {
+		_, err := dialSSH(ctx, SSHConfig{Host: cfg.Host, Port: cfg.Port, Username: "admin", Password: "geheim"})
+		return err
+	})
+	if !errors.Is(err, ErrCliTransport) || !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("silent: %v", err)
+	}
+
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = ln.Close() }()
+	_, private, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hostKey, err := gossh.NewSignerFromKey(private)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel = context.WithCancel(t.Context())
+	defer cancel()
+	config := &gossh.ServerConfig{
+		BannerCallback: func(gossh.ConnMetadata) string { cancel(); return "" },
+		PasswordCallback: func(gossh.ConnMetadata, []byte) (*gossh.Permissions, error) {
+			t.Error("the password was sent after the end")
+			return nil, nil
+		},
+	}
+	config.AddHostKey(hostKey)
+	served := make(chan struct{})
+	go func() {
+		defer close(served)
+		if conn, err := ln.Accept(); err == nil {
+			_, _, _, _ = gossh.NewServerConn(conn, config)
+			_ = conn.Close()
 		}
 	}()
-	tr := &telnetTransport{tc: newTelnetConn(client), conn: client, readTimeout: time.Second}
-	err := within(t, "telnet", func() error { return telnetReadUntil(tr, "User:", time.Now().Add(50*time.Millisecond)) })
-	if err == nil || !strings.Contains(err.Error(), "did not ask") {
+	err = within(t, "after the key exchange", func() error {
+		_, err := dialSSH(ctx, SSHConfig{Host: "127.0.0.1", Port: ln.Addr().(*net.TCPAddr).Port, Username: "admin", Password: "geheim"})
+		return err
+	})
+	if !errors.Is(err, context.Canceled) {
+		t.Errorf("after the key exchange: %v", err)
+	}
+	<-served
+}
+
+// How long a command may go on depends on what it does.
+func TestGraceOfEachCommand(t *testing.T) {
+	const short, long, copying = 1, 2, 3
+	const at = 40 * time.Millisecond // when the answer comes
+	for _, c := range []struct {
+		what  string
+		grace int
+		run   func(context.Context, *ShellDriver) error
+	}{
+		{"show", short, waits["show"]},
+		{"exit", short, func(ctx context.Context, d *ShellDriver) error { _, err := d.Run(ctx, "exit"); return err }},
+		{"paging", short, func(ctx context.Context, d *ShellDriver) error { _, err := d.Run(ctx, "terminal length 0"); return err }},
+		{"change", long, waits["change"]},
+		{"write memory", long, waits["write memory"]},
+		{"copy", copying, waits["copy"]},
+	} {
+		for grace := short; grace <= copying; grace++ { // the only one that is long enough
+			ctx, cancel := context.WithCancel(t.Context())
+			var l *logging
+			l = newLogging(func(command string) string {
+				cancel()
+				time.AfterFunc(at, func() { l.text <- command + "\r\nbytes transferred\r\n(SW) #" })
+				return ""
+			})
+			l.every = 0
+			d := logIn(l)
+			d.limits.cancelShow, d.limits.cancelChange, d.limits.cancelCopy = time.Millisecond, time.Millisecond, time.Millisecond
+			*map[int]*time.Duration{short: &d.limits.cancelShow, long: &d.limits.cancelChange, copying: &d.limits.cancelCopy}[grace] = time.Minute
+			err := within(t, c.what, func() error { return c.run(ctx, d) })
+			if (err == nil) != (grace == c.grace) {
+				t.Errorf("%s with grace %d: %v", c.what, grace, err)
+			}
+			_ = d.Close()
+		}
+	}
+}
+
+// A program that has to stop does not leave the copy its 2 minutes.
+func TestHurryCutsACopyShort(t *testing.T) {
+	for _, first := range []bool{true, false} { // before the context ends, or after
+		l := newLogging(func(command string) string { return command + "\r\n" })
+		d := logIn(l)
+		d.limits.cancelCopy = time.Minute
+		hurry := make(chan struct{})
+		ctx, cancel := context.WithCancel(cli.WithHurry(t.Context(), hurry))
+		if first {
+			close(hurry)
+			time.AfterFunc(20*time.Millisecond, cancel)
+		} else {
+			cancelled := time.AfterFunc(20*time.Millisecond, cancel)
+			defer cancelled.Stop()
+			time.AfterFunc(50*time.Millisecond, func() { close(hurry) })
+		}
+		if err := within(t, "copy", func() error { return waits["copy"](ctx, d) }); !errors.Is(err, context.Canceled) || !errors.Is(err, errCutOff) {
+			t.Errorf("first %v: %v", first, err)
+		}
+		_ = d.Close()
+	}
+}
+
+func TestCopyThatPrintsTooMuch(t *testing.T) {
+	d := logIn(newLogging(func(command string) string { return command + "\r\n" }))
+	d.limits.bytes = 500
+	err := within(t, "copy", func() error { return waits["copy"](t.Context(), d) })
+	if !errors.Is(err, errCutOff) || !strings.Contains(err.Error(), "carried out is not known") || !strings.Contains(err.Error(), "bytes") {
 		t.Errorf("%v", err)
 	}
-	go func() { _, _ = server.Write([]byte("Us")); _, _ = server.Write([]byte("er:")) }()
-	if err := telnetReadUntil(tr, "User:", time.Now().Add(5*time.Second)); err != nil {
-		t.Errorf("in two pieces: %v", err)
+	_ = d.Close()
+}
+
+// A reload that is cut off at a question which may not be complete yet did not happen.
+func TestReloadCutOffAtAQuestion(t *testing.T) {
+	l := newLogging(func(command string) string { return command + "\r\nReally do it?" })
+	l.every = 0
+	d := logIn(l)
+	ctx, cancel := context.WithCancel(t.Context())
+	time.AfterFunc(50*time.Millisecond, cancel)
+	err := within(t, "reload", func() error { return waits["reload"](ctx, d) })
+	if err == nil || !strings.Contains(err.Error(), "not rebooted") || !strings.Contains(err.Error(), "Really do it?") || l.sent() != "reload" {
+		t.Errorf("%v, sent %q", err, l.sent())
 	}
+	_ = d.Close()
 }
 
 // The read that a cancelled command leaves behind ends with the session.
@@ -310,13 +552,13 @@ func TestLeavingAModeHasALimit(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	s := &scriptedSession{runFn: func(ctx context.Context, _ string) (string, error) {
-		if end, limited := ctx.Deadline(); ctx.Err() != nil || !limited || time.Until(end) > chosenLimits.cancelChange {
+		if end, limited := ctx.Deadline(); ctx.Err() != nil || !limited || time.Until(end) > chosenLimits.cancelChange-chosenLimits.cancelShow {
 			t.Errorf("err %v, deadline %v", ctx.Err(), end)
 		}
 		return "", nil
 	}}
-	leaveMode(ctx, s, "exit")
-	if len(s.calls) != 1 {
+	leaveMode(ctx, s, "exit", 2)
+	if len(s.calls) != 2 {
 		t.Errorf("sent %q", s.calls)
 	}
 }

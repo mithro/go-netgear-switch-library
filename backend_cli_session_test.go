@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/mithro/go-netgear-switch-library/fastpath"
+	"github.com/mithro/go-netgear-switch-library/internal/cli"
 	"github.com/mithro/go-netgear-switch-library/model"
 	"github.com/mithro/go-netgear-switch-library/virtual"
 )
@@ -172,6 +173,7 @@ type mortalSession struct {
 	sent      []string
 	during    func(command string) // called while a command runs
 	reloadErr error
+	why       error // beside ErrCliTransport, when it dies
 }
 
 func (m *mortalSession) RunReload(_ context.Context, command string) error {
@@ -197,6 +199,9 @@ func (m *mortalSession) Run(ctx context.Context, command string) (string, error)
 	}
 	if m.dead || command == m.dieOn {
 		m.dead = true
+		if m.why != nil {
+			return "", fmt.Errorf("%w: %w", fastpath.ErrCliTransport, m.why)
+		}
 		return "", fmt.Errorf("%w: gone", fastpath.ErrCliTransport)
 	}
 	return m.Session.Run(ctx, command)
@@ -1075,5 +1080,131 @@ func TestCancelledReadIsNotRepeated(t *testing.T) {
 	}
 	if _, err := sw.GetPorts(t.Context()); err != nil || len(*opened) != 2 {
 		t.Errorf("the next read: %v, with %d sessions", err, len(*opened))
+	}
+}
+
+// A read that ran into a limit would do so again, half an hour later.
+func TestReadIsNotRepeatedAfterALimit(t *testing.T) {
+	sw, opened := switchWithMortalSessions(t)
+	if _, err := sw.GetPorts(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	(*opened)[0].dead, (*opened)[0].why = true, cli.ErrCutOff
+	if _, err := sw.GetPorts(t.Context()); !errors.Is(err, cli.ErrCutOff) || len(*opened) != 1 {
+		t.Errorf("%v, with %d sessions", err, len(*opened))
+	}
+}
+
+// A write whose context ends while its old session is tried, or while it logs in, says
+// that nothing was changed, and opens nothing more.
+func TestCancelledWriteBeforeItBegan(t *testing.T) {
+	for _, old := range []bool{true, false} {
+		sw, opened := switchWithMortalSessions(t)
+		ctx, cancel := context.WithCancel(t.Context())
+		open, dials := sw.openCLISession, 0
+		sw.openCLISession = func(ctx context.Context, sw *Switch, kind cliTransportKind) (fastpath.Session, error) {
+			if dials++; !old {
+				cancel()
+				return nil, fmt.Errorf("%w: %w", fastpath.ErrCliTransport, ctx.Err())
+			}
+			return open(ctx, sw, kind)
+		}
+		if old {
+			if _, err := sw.GetPorts(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			(*opened)[0].dead = true
+			(*opened)[0].during = func(string) { cancel() }
+		}
+		err := sw.CreateVlan(ctx, 3001, "late", Write{})
+		if !errors.Is(err, context.Canceled) || !errors.Is(err, fastpath.ErrNothingChanged) || dials != 1 {
+			t.Errorf("old %v: %v, with %d logins", old, err, dials)
+		}
+		if old && (!(*opened)[0].closed || (*opened)[0].sent[len((*opened)[0].sent)-1] != "terminal length 0") {
+			t.Errorf("sent %q, closed %v", (*opened)[0].sent, (*opened)[0].closed)
+		}
+		// Even without that first look no password goes out for it.
+		session := sw.ownCLISession(model.BackendSSH)
+		session.begin()
+		if _, err := session.resolve(ctx); !errors.Is(err, context.Canceled) || !errors.Is(err, fastpath.ErrNotSent) || dials != 1 {
+			t.Errorf("old %v: resolve = %v, with %d logins", old, err, dials)
+		}
+		cancel()
+	}
+}
+
+// HTTPS was turned off, so that a second login fails does not mean that nothing changed.
+func TestUploadCertificateSCP_CancelledAndNoSecondLogin(t *testing.T) {
+	sw, opened := switchWithMortalSessions(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	open := sw.openCLISession
+	sw.openCLISession = func(ctx context.Context, sw *Switch, kind cliTransportKind) (fastpath.Session, error) {
+		if len(*opened) == 1 {
+			return nil, fmt.Errorf("%w: refused", fastpath.ErrCliTransport)
+		}
+		s, err := open(ctx, sw, kind)
+		(*opened)[0].dieOnCopy = true
+		(*opened)[0].during = func(command string) {
+			if strings.HasPrefix(command, "copy ") {
+				cancel()
+			}
+		}
+		return s, err
+	}
+	err := sw.UploadCertificateSCP(ctx, stagedCertificate(false), true)
+	var off *fastpath.HTTPSOffError
+	if !errors.As(err, &off) || errors.Is(err, fastpath.ErrNothingChanged) || !strings.Contains(err.Error(), "refused") {
+		t.Errorf("%v, want that HTTPS may be off", err)
+	}
+}
+
+// Connecting and logging in end with the context, over both transports.
+func TestLoginEndsWithTheContext(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = ln.Close() }()
+	var silent atomic.Bool
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go func() { // ends when the client hangs up
+				defer func() { _ = conn.Close() }()
+				if silent.Load() { // an SSH client gives up on much text by itself
+					_, _ = io.Copy(io.Discard, conn)
+					return
+				}
+				for {
+					if _, err := io.WriteString(conn, "<189> Link up\r\n"); err != nil {
+						return
+					}
+					time.Sleep(time.Millisecond)
+				}
+			}()
+		}
+	}()
+	port := ln.Addr().(*net.TCPAddr).Port
+	m, err := model.GetModel("gsm7252ps")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sw, err := New(m, "127.0.0.1", WithHTTPPassword("geheim"), WithTelnetPort(port), WithSSHPort(port))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, kind := range []cliTransportKind{cliTransportTelnet, cliTransportSSH} {
+		silent.Store(kind == cliTransportSSH)
+		ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+		start := time.Now()
+		_, err := buildDefaultCLISession(ctx, sw, kind)
+		if took := time.Since(start); !errors.Is(err, context.DeadlineExceeded) || !errors.Is(err, fastpath.ErrCliTransport) || took > 5*time.Second {
+			t.Errorf("%s: %v after %s", kind, err, took)
+		}
+		cancel()
 	}
 }

@@ -144,7 +144,7 @@ func (d *ShellDriver) RunReload(ctx context.Context, command string) error {
 		return nil
 	}
 	chunk := make([]byte, recvChunkSize)
-	waiting, stop := patient(ctx, d.limits.cancelChange, d.limits.reload)
+	waiting, stop := d.limits.patient(ctx, d.limits.cancelChange, d.limits.reload)
 	defer stop()
 	for len(transcript) <= min(maxReloadText, d.limits.bytes) {
 		n, err := d.read(waiting, chunk)

@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/mithro/go-netgear-switch-library/internal/cli"
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -50,7 +51,9 @@ var putsBack = map[string]bool{"cycle_poe": true, "clear_poe_fault": true, "uplo
 // restore and calls together stay below that. Putting a port's PoE back, over SNMP
 // or a GS728TPP's web UI, is the longest repair, at up to 60 s, and the request
 // under way may have to end first. So a PoE cycle gets only 10 s, and is then cut
-// short with the power back on. Any other write has
+// short with the power back on. A certificate copy may go on for 2 minutes when its client
+// cancels it, but once cancel is closed for 20 s only (see [cli.WithHurry]): turning
+// HTTPS on over a new connection takes up to 50 s. Any other write has
 // nothing to put back, so cancelling it early gains nothing, and it gets nearly all
 // of the time: a VLAN on the GSM7252PS's web page took up to 18 s.
 //
@@ -125,7 +128,7 @@ func beginWrite(ctx context.Context, op string) (writeCtx context.Context, end f
 	w.wg.Add(1)
 	told := &toldCancel{session: call.session, c: make(chan struct{}, 1)}
 	w.told[told] = struct{}{}
-	writeCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	writeCtx, cancel := context.WithCancel(cli.WithHurry(context.WithoutCancel(ctx), w.cancel))
 	stop := w.cancelIt
 	if putsBack[op] {
 		stop = w.cancel

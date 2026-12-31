@@ -375,7 +375,7 @@ func (d *ShellDriver) Setup(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	waiting, done := patient(ctx, 0, d.limits.login)
+	waiting, done := d.limits.patient(ctx, 0, d.limits.login)
 	defer done()
 	all, from, err := d.setup(waiting)
 	if err == nil && !d.shell.echoes {
@@ -407,6 +407,9 @@ func (d *ShellDriver) setup(ctx context.Context) (all string, from int, err erro
 		return all, from, err
 	}
 	if passwordRE.MatchString(all[from:]) {
+		if ctx.Err() != nil {
+			return all, from, fmt.Errorf("%w: %w", ErrCliTransport, cutOff(ctx))
+		}
 		// enable asked for a password; reuse the login password by default.
 		if err := checkLogin("enable password", d.cfg.EnablePassword); err != nil {
 			return all, from, err
@@ -436,8 +439,8 @@ func (d *ShellDriver) setup(ctx context.Context) (all string, from int, err erro
 }
 
 // Run implements [Session]. If ctx has ended already, nothing is sent. If it ends while
-// the switch answers, Run still waits a little, 2 seconds for a "show" command and 20 for
-// any other, because a session that got its answer can go on, for instance to leave a
+// the switch answers, Run still waits a little, 20 seconds, or 2 for "show" commands,
+// "exit" and the one that turns paging off, because a session that got its answer can go on, for instance to leave a
 // configuration mode. After that, or if the answer has not ended after 30 minutes, the
 // error wraps [ErrCliTransport], and also the error of ctx if that was the reason. The
 // session takes no more commands then, and the command may have been carried out. A
@@ -463,7 +466,7 @@ func (d *ShellDriver) Run(ctx context.Context, command string) (string, error) {
 	if err := d.writeLine(command); err != nil {
 		return "", err
 	}
-	waiting, stop := patient(ctx, d.limits.grace(command), d.limits.answer)
+	waiting, stop := d.limits.patient(ctx, d.grace(command), d.limits.answer)
 	defer stop()
 	var out string
 	raw, err := d.readOn(waiting, "", func(text string) (done bool, err error) {
@@ -490,7 +493,7 @@ func (d *ShellDriver) Run(ctx context.Context, command string) (string, error) {
 		if _, _, found := typed(raw, command); d.shell.echoes && !found {
 			err = fmt.Errorf("%w; the switch repeated earlier commands before it answered, but in place of this one came %s", err, quoteStart(raw))
 		}
-		if !strings.HasPrefix(command, "show ") {
+		if !d.changesNothing(command) {
 			err = inDoubt(err, command)
 		}
 		return "", fmt.Errorf("%w%s", err, lastWords(command, raw))
@@ -505,8 +508,12 @@ func (d *ShellDriver) Run(ctx context.Context, command string) (string, error) {
 // accepted. Each read is bounded by the transport's timeout, so a transfer that
 // prints nothing for longer than that fails. One that goes on printing may take 2 hours.
 // Once the switch has reported success or failure, its prompt must follow within 2
-// minutes. If ctx ends, the copy may go on for 20 seconds. After each of these limits the
-// error wraps [ErrCliTransport], and the file may have been copied.
+// minutes. After each of these limits the error wraps [ErrCliTransport], and the file may
+// have been copied.
+//
+// If ctx ends, the copy may go on for up to 2 minutes, until its prompt comes. The
+// switch's questions are still answered in that time, also with the password, because one
+// that is left open would take the next command for its answer.
 //
 // If the prompt returns without a success message, the error wraps
 // [ErrCliCommandRejected] and quotes the switch. If the session ends first, it
@@ -531,8 +538,8 @@ func (d *ShellDriver) RunSCPCopy(ctx context.Context, command, scpPassword strin
 	var buf strings.Builder
 	succeeded, failed, answered := false, false, false
 	chunk := make([]byte, recvChunkSize)
-	waiting, stop := patient(ctx, d.limits.cancelChange, d.limits.copying)
-	defer func() { stop() }()
+	waiting, stop := d.limits.patient(ctx, d.limits.cancelCopy, d.limits.copying)
+	defer stop()
 	reported := false // success or failure
 	for transcript.Len() <= d.limits.bytes {
 		n, err := d.read(waiting, chunk)
@@ -575,8 +582,9 @@ func (d *ShellDriver) RunSCPCopy(ctx context.Context, command, scpPassword strin
 		}
 		if (succeeded || failed) && !reported { // only the prompt is missing
 			reported = true
-			stop()
-			waiting, stop = patient(ctx, d.limits.cancelChange, d.limits.login)
+			var end context.CancelFunc
+			waiting, end = context.WithTimeoutCause(waiting, d.limits.login, fmt.Errorf("no prompt came within %s of the result", d.limits.login))
+			defer end()
 		}
 		if d.shell.atPrompt(text) {
 			// This command is long, and how a switch repeats it was not captured, so
@@ -604,14 +612,18 @@ func (d *ShellDriver) RunSCPCopy(ctx context.Context, command, scpPassword strin
 	if succeeded && !failed {
 		return transcript.String(), nil
 	}
+	if transcript.Len() > d.limits.bytes {
+		return "", inDoubt(fmt.Errorf("%w: %w after %d bytes", ErrCliTransport, errCutOff, transcript.Len()), command)
+	}
 	return "", fmt.Errorf("%w: SCP copy did not complete: %q", ErrCliTransport, HideSCPPassword(command))
 }
 
 // RunWriteMemory implements [Session]. It returns an error wrapping
 // [ErrCliCommandRejected] if the switch prints a known error message, and one
 // wrapping [ErrCliTransport] if the prompt does not return. It waits as long as
-// [ShellDriver.Run], and 20 seconds after ctx has ended. If it gives up, the
-// configuration may have been saved.
+// [ShellDriver.Run], and 20 seconds after ctx has ended. If the switch asks "(y/n)" in
+// those, it still gets its "y", which saves: a question left open would take the next
+// command for its answer. If the wait is given up, the configuration may have been saved.
 func (d *ShellDriver) RunWriteMemory(ctx context.Context, command string, prestuff bool) (string, error) {
 	if err := d.begin(ctx, command); err != nil {
 		return "", err
@@ -630,7 +642,7 @@ func (d *ShellDriver) RunWriteMemory(ctx context.Context, command string, prestu
 	}
 	answeredAt := 0 // where the text after the "y" starts
 	var out string
-	waiting, stop := patient(ctx, d.limits.cancelChange, d.limits.answer)
+	waiting, stop := d.limits.patient(ctx, d.limits.cancelChange, d.limits.answer)
 	defer stop()
 	transcript, err := d.readOn(waiting, "", func(text string) (done bool, err error) {
 		if !prestuff && scpConfirmRE.MatchString(text[answeredAt:]) {
@@ -763,9 +775,7 @@ func runChanges(ctx context.Context, sess Session, commands []string) error {
 func inMode(ctx context.Context, sess Session, enter, body []string, exitCmd string) error {
 	entered := 0
 	defer func() {
-		for i := 0; i < entered; i++ {
-			leaveMode(ctx, sess, exitCmd)
-		}
+		leaveMode(ctx, sess, exitCmd, entered)
 	}()
 	for _, cmd := range enter {
 		if err := run(ctx, sess, cmd); err != nil {
@@ -776,12 +786,15 @@ func inMode(ctx context.Context, sess Session, enter, body []string, exitCmd str
 	return runChanges(ctx, sess, body)
 }
 
-// leaveMode sends exitCmd even if ctx has ended, or the next command would run in that
-// mode. What comes of it is not reported, so as not to hide a real failure.
-func leaveMode(ctx context.Context, sess Session, exitCmd string) {
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), chosenLimits.cancelChange)
+// leaveMode sends exitCmd once for each level, even if ctx has ended, or the next command
+// would run in that mode. It takes cancelChange at most, with the grace of the last one.
+// What comes of it is not reported, so as not to hide a real failure.
+func leaveMode(ctx context.Context, sess Session, exitCmd string, levels int) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), chosenLimits.cancelChange-chosenLimits.cancelShow)
 	defer cancel()
-	_, _ = sess.Run(ctx, exitCmd)
+	for range levels {
+		_, _ = sess.Run(ctx, exitCmd)
+	}
 }
 
 // String hides the password from fmt, which does not call it for a value in an

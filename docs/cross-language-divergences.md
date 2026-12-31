@@ -651,8 +651,9 @@ Each is a bug Python main (`23af0e1`) still has.
    A wait for an answer ends in Go after half an hour, a file copy after two hours, the
    login after two minutes and a reload after five (`fastpath/prompt.go` limits), also if
    the switch keeps sending, for instance log lines. When the caller's context ends, a
-   "show" command gets 2 seconds more and any other 20, so that a session whose answer
-   came can still clean up. Python counts 10,000 reads instead (`_MAX_READS`), which
+   "show" command gets 2 seconds more, a file copy 2 minutes and any other command 20
+   seconds, so that a session whose answer came can still clean up. Connecting and logging
+   in end at once. Python counts 10,000 reads instead (`_MAX_READS`), which
    can take hours if log lines come one by one, and can also cut off a long table that
    comes in small pieces. All these times are chosen, not measured.
    A call that Close cuts short fails and opens no other session. A write
