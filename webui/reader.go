@@ -884,7 +884,7 @@ func (r *Reader) GetHostname(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return info.SwitchName, nil
+	return info.hostname()
 }
 
 // GetMgmtIP reads the management address of the switch. All models except the

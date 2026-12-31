@@ -350,16 +350,54 @@ func labeledCell(html, label string) (string, bool) {
 	return strings.TrimSpace(m[1]), true
 }
 
-// namedInputValue mirrors Python parse._named_input_value: sysInfo.html's
-// `<input name="NAME" ... value="...">` fields. Shared the same way as
-// labeledCell.
-func namedInputValue(html, name string) (string, bool) {
-	re := regexp.MustCompile(`name=["']` + regexp.QuoteMeta(name) + `["'][^>]*value=["']([^"']*)["']`)
-	m := re.FindStringSubmatch(html)
-	if m == nil {
-		return "", false
+var (
+	tagStartRE     = regexp.MustCompile(`(?i)<input\s`)
+	tagAttributeRE = regexp.MustCompile(`\s+([\w:-]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>]+)))?`)
+	wholeInputRE   = regexp.MustCompile(`(?i)^<input((?:` + tagAttributeRE.String() + `)*)\s*/?>`)
+)
+
+// namedInputValue returns the value of the page's first input called name. Unlike Python's
+// parse._named_input_value it ends the value at the quote that began it, so that "tim's
+// switch" is not read as "tim". ok is false too if the tag is not well formed, as with a
+// quote in the value that the page did not escape: where the value ends is not known then.
+// Shared the same way as labeledCell.
+func namedInputValue(html, name string) (value string, ok bool) {
+	for _, at := range tagStartRE.FindAllStringIndex(html, -1) {
+		tag := wholeInputRE.FindStringSubmatch(html[at[0]:])
+		if tag == nil {
+			continue
+		}
+		attributes := map[string]string{}
+		for _, a := range tagAttributeRE.FindAllStringSubmatch(tag[1], -1) {
+			key := strings.ToLower(a[1])
+			if _, twice := attributes[key]; twice {
+				key = "" // no attribute's name
+			}
+			attributes[key] = unescapeHTML(a[2] + a[3] + a[4])
+		}
+		if attributes["name"] == name {
+			if _, twice := attributes[""]; twice {
+				return "", false
+			}
+			value, ok = attributes["value"]
+			return value, ok
+		}
 	}
-	return unescapeHTML(m[1]), true
+	return "", false
+}
+
+// namesInput reports whether html has an attribute that names an input name, however the
+// rest of its tag looks.
+func namesInput(html, name string) bool {
+	return regexp.MustCompile(`(?i)\bname\s*=\s*["']?` + regexp.QuoteMeta(name) + `\b`).MatchString(html)
+}
+
+// hostname returns the host name, or an error if the page has one that cannot be read.
+func (i HTTPSysInfo) hostname() (string, error) {
+	if i.NameUnreadable {
+		return "", errUnexpectedPage("the switch name on the system page cannot be read, as with a quote in it that is not escaped")
+	}
+	return i.SwitchName, nil
 }
 
 // dhcpSelectValueRE mirrors Python parse.parse_sysinfo's inline
@@ -367,7 +405,8 @@ func namedInputValue(html, name string) (string, bool) {
 var dhcpSelectValueRE = regexp.MustCompile(`<tr data-select-value="(\d+)"`)
 
 // ParseSysInfo parses the gs110emx system page (sysInfo.html). The error names
-// every field that is missing.
+// every field that is missing or cannot be read. An unreadable host name alone is not an
+// error: see [HTTPSysInfo].
 func ParseSysInfo(html string) (HTTPSysInfo, error) {
 	productName, okProduct := labeledCell(html, "Product Name")
 	serialNumber, okSerial := labeledCell(html, "Serial Number")
@@ -387,7 +426,7 @@ func ParseSysInfo(html string) (HTTPSysInfo, error) {
 		{"Serial Number", okSerial},
 		{"MAC Address", okMAC},
 		{"Firmware Version", okFirmware},
-		{"switch_name", okSwitchName},
+		{"switch_name", okSwitchName || namesInput(html, "switch_name")},
 		{"IP_ADDRESS", okIP},
 		{"SUBNET_MASK", okMask},
 		{"GATEWAY_ADDRESS", okGateway},
@@ -401,7 +440,7 @@ func ParseSysInfo(html string) (HTTPSysInfo, error) {
 		missing = append(missing, "DHCP data-select-value")
 	}
 	if len(missing) > 0 {
-		return HTTPSysInfo{}, errUnexpectedPage("sysInfo.html: missing expected field(s): %s", strings.Join(missing, ", "))
+		return HTTPSysInfo{}, errUnexpectedPage("sysInfo.html: missing or unreadable field(s): %s", strings.Join(missing, ", "))
 	}
 	// The capture, a static switch, has 0, and the page's select offers 1 for
 	// Enable and 2 for Disable. SetHostname sends the mode back, so a value
@@ -418,6 +457,7 @@ func ParseSysInfo(html string) (HTTPSysInfo, error) {
 	return HTTPSysInfo{
 		ProductName:     productName,
 		SwitchName:      switchName,
+		NameUnreadable:  !okSwitchName,
 		SerialNumber:    serialNumber,
 		MacAddress:      macAddress,
 		FirmwareVersion: firmwareVersion,

@@ -60,6 +60,7 @@ import (
 	"time"
 
 	"github.com/mithro/go-netgear-switch-library/internal/adminmode"
+	"github.com/mithro/go-netgear-switch-library/internal/mgmtip"
 	"github.com/mithro/go-netgear-switch-library/model"
 )
 
@@ -2346,30 +2347,44 @@ func (w *Writer) setGS110EMXHostname(ctx context.Context, name string) error {
 			After:  [4]string{string(after.IPMode), after.IPAddress, after.SubnetMask, after.GatewayAddress},
 		}
 	}
-	if after.SwitchName != name {
+	shown, err := after.hostname()
+	if err != nil {
+		return errSentUnverified("hostname", err)
+	}
+	if shown != name {
 		return &model.WriteVerificationError{
 			Msg:    fmt.Sprintf("hostname did not read back as %q", name),
 			Before: before.SwitchName,
-			After:  after.SwitchName,
+			After:  shown,
 		}
 	}
 	return nil
 }
 
 // SetMgmtIP gives the switch a static management address. Supported by the four
-// managed models. Without force the error wraps [model.ErrProtectedPort].
+// managed models and the gs110emx. Without force the error wraps [model.ErrProtectedPort].
 //
 // The change moves the address that the session itself uses. The method then
 // reads the page back from the old address, so an error can mean that the
 // change worked. It has not been tested on a real switch, only against the fake
 // one.
+//
+// DHCP is turned off with the same request. An address, netmask or gateway that cannot be
+// one gives an error wrapping [model.ErrConfig], and nothing is sent. Nor is it on the
+// gs110emx if the switch has all three already and no DHCP.
 func (w *Writer) SetMgmtIP(ctx context.Context, address, netmask, gateway string, force bool) error {
+	if w.spec.HTMLDialect == HTMLDialectGS110EMX {
+		return w.setGS110EMXMgmtIP(ctx, address, netmask, gateway, force)
+	}
 	path, fields, err := requireXUIMgmtFields(w.spec)
 	if err != nil {
 		return err
 	}
 	if !force {
 		return fmt.Errorf("set_mgmt_ip moves the address this session is using and can leave the switch unreachable; pass force=true: %w", model.ErrProtectedPort)
+	}
+	if err := mgmtip.Check(address, netmask, gateway); err != nil {
+		return err
 	}
 	html, err := w.session.GetPage(ctx, path)
 	if err != nil {

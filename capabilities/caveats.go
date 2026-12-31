@@ -42,6 +42,10 @@ const dataSheetCaveat = "this model is registered from data sheets: nothing was 
 // webCaveats are what a supported web operation rests on where that is not this
 // project's own capture, by model and operation.
 var webCaveats = map[string]map[string]string{
+	"gs110emx": {
+		"set_mgmt_ip": "it is the request that sets the host name, which was run on a real switch, with another address in it; never tried on one, " +
+			"and since the switch then moves, the change can end in an error although it worked",
+	},
 	"gs305ep": {
 		"get_poe":             gs305epPoECaveat,
 		"set_poe":             gs305epPoECaveat,

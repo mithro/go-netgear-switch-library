@@ -17,6 +17,7 @@ package webui_test
 // exactly what a real firmware round trip would show.
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -334,7 +335,7 @@ func TestFastpathSetMgmtIPSurfacesRefusal(t *testing.T) {
 	sess.honourWrites = false
 	sess.errFlag = true
 	w := mustNewWriter(t, sess, "gsm7252ps")
-	err := w.SetMgmtIP(context.Background(), "10.9.9.999", "255.255.0.0", "10.9.0.1", true)
+	err := w.SetMgmtIP(context.Background(), "10.9.9.99", "255.255.0.0", "10.9.0.1", true)
 	fastpathErrContains(t, err, "switch refused")
 }
 
@@ -1083,16 +1084,16 @@ func TestGS110EMXRejectsAPortItDoesNotRender(t *testing.T) {
 	}
 }
 
-func TestGS110EMXPoEAndMgmtIPWriteStayHonest(t *testing.T) {
-	// This model genuinely has no PoE (its own JS lists 39 pages, none a PoE
-	// page) and its mgmt-IP page is a Plus-class sysInfo form, not a
-	// FASTPATH XUI one, so set_mgmt_ip is not yet implemented for it.
+func TestPlusPoEAndMgmtIPWriteStayHonest(t *testing.T) {
+	// The GS110EMX has no PoE: its own JS lists 39 pages, none a PoE page. The
+	// GS105PE has a form with its address, and nobody has seen what it does.
 	w := mustNewWriter(t, newGS110EMXFakeSession(), "gs110emx")
 	err := w.ClearPoEFault(context.Background(), 1, false)
 	wantUnsupported(t, err, "ClearPoEFault on gs110emx")
 
+	w = mustNewWriter(t, newGS110EMXFakeSession(), "gs105pe")
 	err = w.SetMgmtIP(context.Background(), "10.9.9.9", "255.255.255.0", "10.9.9.1", true)
-	wantUnsupported(t, err, "SetMgmtIP on gs110emx")
+	wantUnsupported(t, err, "SetMgmtIP on gs105pe")
 	if !strings.Contains(err.Error(), "management-IP form") {
 		t.Errorf("error = %q, want it to contain \"management-IP form\"", err.Error())
 	}
@@ -1124,6 +1125,13 @@ type gs110emxSysinfoFakeSession struct {
 	// itself DID apply correctly.
 	mutateAddressOnWrite bool
 	posts                []postRecord
+
+	mac               string // if set, another than the captured one
+	postErr, afterErr error  // the POST's error, though it is carried out, and that of each read after it
+	after             func(*gs110emxSysinfoFakeSession)
+	errMsg            string // the POST's reply has it
+	reply             string // if set, the whole reply
+	afterPage         string // if set, the page after the POST
 }
 
 func newGS110EMXSysinfoFakeSession() *gs110emxSysinfoFakeSession {
@@ -1142,9 +1150,9 @@ func (s *gs110emxSysinfoFakeSession) render() string {
 	return fmt.Sprintf(
 		`<td>Product Name</td><td>GS110EMX</td>`+
 			`<td>Serial Number</td><td>53H60253A0032</td>`+
-			`<td>MAC Address</td><td>bc:a5:11:b8:ec:f1</td>`+
+			`<td>MAC Address</td><td>`+cmp.Or(s.mac, "bc:a5:11:b8:ec:f1")+`</td>`+
 			`<td>Firmware Version</td><td>1.0.1.4</td>`+
-			`<input name="switch_name" value="%s">`+
+			`<input name="switch_name" value="%s" size="25">`+
 			`<tr data-select-value="%s">`+
 			`<input name="IP_ADDRESS" value="%s">`+
 			`<input name="SUBNET_MASK" value="%s">`+
@@ -1158,6 +1166,12 @@ func (s *gs110emxSysinfoFakeSession) Login(context.Context) error { return nil }
 func (s *gs110emxSysinfoFakeSession) GetPage(_ context.Context, path string) (string, error) {
 	if path != s.path {
 		return "", fmt.Errorf("gs110emxSysinfoFakeSession: no page registered for %q", path)
+	}
+	if len(s.posts) > 0 && s.afterErr != nil {
+		return "", s.afterErr
+	}
+	if len(s.posts) > 0 && s.afterPage != "" {
+		return s.afterPage, nil
 	}
 	return s.render(), nil
 }
@@ -1176,6 +1190,18 @@ func (s *gs110emxSysinfoFakeSession) PostForm(_ context.Context, path string, da
 		if s.mutateAddressOnWrite {
 			s.ip = "10.9.9.9"
 		}
+	}
+	if s.after != nil {
+		s.after(s)
+	}
+	if s.postErr != nil {
+		return "", s.postErr
+	}
+	if s.reply != "" {
+		return s.reply, nil
+	}
+	if s.errMsg != "" {
+		return s.render() + `<input type="hidden" name="errMsg" id="errMsg" value="` + s.errMsg + `">`, nil
 	}
 	return s.render(), nil
 }

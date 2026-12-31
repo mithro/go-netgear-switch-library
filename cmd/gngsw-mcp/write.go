@@ -765,7 +765,8 @@ func registerSetMgmtIP(s *mcp.Server, env EnvFunc) {
 	addTool(s, &mcp.Tool{
 		Name: "set_mgmt_ip",
 		Description: "Set the switch's static management IP, netmask and gateway. HIGHLY disruptive -- changing " +
-			"this can make the switch unreachable at its current address. Needs force=true.",
+			"this can make the switch unreachable at its current address. Over HTTP the same request also turns DHCP off; " +
+			"NSDP leaves DHCP as it is; what a switch does with DHCP over the command line or SNMP is not known. Needs force=true.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in setMgmtIPIn) (*mcp.CallToolResult, any, error) {
 		return runWrite(ctx, env, in.selectorFields, in.Backend, "set_mgmt_ip", func(ctx context.Context, sw *netgearswitch.Switch, backend *model.Backend) error {
 			return sw.SetMgmtIP(ctx, in.Address, in.Netmask, in.Gateway, netgearswitch.Write{Force: in.Force, Backend: backend})

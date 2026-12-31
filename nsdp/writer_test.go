@@ -791,14 +791,13 @@ func TestWriter_SetVlanMembershipRejectsOutOfRangeVlan(t *testing.T) {
 	}
 }
 
-// TestWriter_SetMgmtIPRejectsInvalidAddress covers IPv4TLV's
-// error-propagation branch.
+// Nothing is even read for an address that cannot be one.
 func TestWriter_SetMgmtIPRejectsInvalidAddress(t *testing.T) {
 	client := newFakeNsdpWriteClient(true)
 	w := newTestWriter(t, client)
 	err := w.SetMgmtIP(context.Background(), "not-an-ip", "255.255.255.0", "10.9.9.1", true)
-	if !errors.Is(err, model.ErrNSDP) {
-		t.Fatalf("SetMgmtIP error = %v, want to wrap model.ErrNSDP", err)
+	if !errors.Is(err, model.ErrConfig) || len(client.writes) != 0 {
+		t.Fatalf("SetMgmtIP error = %v after %v, want to wrap model.ErrConfig", err, client.writes)
 	}
 }
 

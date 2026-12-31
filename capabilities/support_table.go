@@ -103,7 +103,7 @@
 //	set_vlan_membership          NH         NH*        S*         S*         SH         NH
 //	create_vlan                  N?         NH*        S*         S*         -H         NH
 //	delete_vlan                  N?         NH*        S*         S*         SH         NH
-//	set_mgmt_ip                  N-         N-         ?          ?          --         N-
+//	set_mgmt_ip                  NH*        N-         ?          ?          --         N-
 //	set_hostname                 NH         N-         S*         S*         SH         N-
 //	save_config                  --         --         -          -          --         --
 //	set_service                  --         --         -          -          --         --
@@ -139,6 +139,7 @@
 //   - set_flow_control over http:
 //     gs105pe, gs110emx, gs305ep, gsm7228ps, m4300-16x, m4300-24x
 //   - set_flow_control over snmp: gsm7228ps, gsm7252ps, m4300-16x, m4300-24x
+//   - set_mgmt_ip over http: gs110emx
 //   - set_port_description over http: gs110emx, gs305ep, gsm7228ps
 //   - set_port_speed over http:
 //     gs105pe, gs110emx, gs305ep, gsm7228ps, gsm7252ps, m4300-16x, m4300-24x
