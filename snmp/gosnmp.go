@@ -277,6 +277,57 @@ func (c *GoSNMPClient) WalkBulk(ctx context.Context, baseOID string, maxRepetiti
 	return rows, nil
 }
 
+// WalkNext calls each for every row below baseOID, in order, with a GETNEXT for each row.
+// It is slow and asks little of the agent. If each returns an error, the walk ends with
+// it. The other errors are those of [GoSNMPClient.Walk], but rows may have come before one.
+func (c *GoSNMPClient) WalkNext(ctx context.Context, baseOID string, each func(Row) error) error {
+	if c.hostErr != nil {
+		return c.hostErr
+	}
+	position, ok := walkOIDInts(baseOID)
+	if !ok {
+		return errOID(baseOID, "malformed base OID for WALK")
+	}
+	g := c.session(ctx)
+	if err := g.Connect(); err != nil {
+		return fmt.Errorf("connect to %s for WALK %s: %w: %w", c.target(), baseOID, err, model.ErrSNMP)
+	}
+	defer func() { _ = g.Close() }()
+	prefix := strings.TrimLeft(baseOID, ".") + "."
+	for oid := baseOID; ; {
+		pkt, err := g.GetNext([]string{oid})
+		if err != nil {
+			return fmt.Errorf("WALK %s on %s: %w: %w", baseOID, c.target(), err, model.ErrSNMP)
+		}
+		if pkt.Error == gosnmp.NoSuchName {
+			return nil // the end, as SNMP v1 says it
+		}
+		if pkt.Error != gosnmp.NoError || len(pkt.Variables) != 1 {
+			return errSNMP("WALK %s on %s: agent answered with error-status %s and %d values", baseOID, c.target(), pkt.Error, len(pkt.Variables))
+		}
+		pdu := pkt.Variables[0]
+		name := strings.TrimLeft(pdu.Name, ".")
+		if pdu.Type == gosnmp.EndOfMibView || pdu.Type == gosnmp.NoSuchObject || pdu.Type == gosnmp.NoSuchInstance || !strings.HasPrefix(name, prefix) {
+			return nil
+		}
+		next, ok := walkOIDInts(name)
+		if !ok {
+			return errOID(name, "malformed OID in WALK response")
+		}
+		if slices.Compare(next, position) <= 0 {
+			return errOID(name, "OID not increasing")
+		}
+		row, err := normalizeVarbind(pdu)
+		if err != nil {
+			return err
+		}
+		if err := each(row); err != nil {
+			return err
+		}
+		oid, position = name, next
+	}
+}
+
 // walkOIDInts parses a dotted-decimal OID string (with or without a
 // leading dot) into its component ints, for Walk's numeric
 // OID-monotonicity comparison (slices.Compare requires a same-shaped

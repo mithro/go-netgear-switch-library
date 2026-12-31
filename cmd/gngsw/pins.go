@@ -29,6 +29,9 @@ var operations = map[string]string{
 // what a pin does not protect in it, and which of the pins given as flags it does not
 // check. Pins from the inventory are for all commands, so the last is not said of them.
 func (cc *cmdContext) remarkOnLogin(sw *netgearswitch.Switch) {
+	if cc.command == "gngsw record" {
+		return // it uses several backends, checks every pin, and says all this in its plan
+	}
 	backend := cc.uses
 	if backend == "" {
 		var err error
