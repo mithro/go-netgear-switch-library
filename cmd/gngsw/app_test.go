@@ -62,6 +62,21 @@ func TestVerboseFlag_PrintsExtraDiagnostic(t *testing.T) {
 	}
 }
 
+// model.ArgumentError adds a kind and no words, which made --verbose repeat the line.
+func TestVerbosePrintsNoLineTwice(t *testing.T) {
+	vsw := startVirtualSwitch(t, "gsm7252ps")
+	_, _, errOut := runCLI([]string{"-v", "port", "999", "up", "-y"}, "", snmpSwitchFactory(snmpSwitch(t, vsw, "gsm7252ps")))
+	lines := strings.Split(strings.TrimSpace(errOut), "\n")
+	for i, line := range lines {
+		if i > 0 && line == lines[i-1] {
+			t.Errorf("a line is there twice:\n%s", errOut)
+		}
+	}
+	if len(lines) < 2 || !strings.Contains(errOut, "999") {
+		t.Errorf("stderr = %q", errOut)
+	}
+}
+
 // An error can quote a switch or a neighbour of it.
 func TestErrorsAreSafeToPrint(t *testing.T) {
 	broken := func(resolve.Params) (*netgearswitch.Switch, error) {
