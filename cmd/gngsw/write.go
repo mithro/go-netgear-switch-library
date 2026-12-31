@@ -155,7 +155,7 @@ func interruptibleRisk(stderr io.Writer, risk string, write func(context.Context
 			// In "gngsw ... 2>&1 | tee log", Ctrl-C ends tee as well. The
 			// message below must not then kill this process.
 			signal.Ignore(syscall.SIGPIPE)
-			_, _ = fmt.Fprintln(stderr, "interrupted: finishing safely, which may take a minute, or some minutes for a certificate; interrupt again to stop at once"+risk)
+			_, _ = fmt.Fprintln(stderr, "interrupted: finishing safely, which may take a minute, or some minutes for a copy over SCP; interrupt again to stop at once"+risk)
 			cancel()
 		case <-ctx.Done():
 		}
@@ -593,7 +593,8 @@ outcome is then not known, which is an error (exit code 1); read it back with
 "services" over another backend.
 
 Turning a service on creates no certificate or host keys (for those, see
-generate-ssh-host-key, generate-https-certificate and upload-certificate-scp) and
+generate-ssh-host-key, upload-ssh-host-key-scp, generate-https-certificate and
+upload-certificate-scp) and
 changes no user.
 Nothing is saved, so a restart of the switch brings the old state back, unless
 save-config is used.
@@ -935,23 +936,27 @@ at the answer, or save with "write memory" on the switch's own command line.`,
 		}
 		defer cc.closeSwitch(sw)
 		var scpPassword, certPEM string
-		upload := func(ctx context.Context, sw *netgearswitch.Switch) error {
+		uploadWith := func(ctx context.Context, sw *netgearswitch.Switch, force bool) error {
 			return sw.UploadCertificateSCP(ctx, netgearswitch.SCPCertificate{
 				Source: scpSource, Password: scpPassword, RemoteDir: remoteDir, Chain: chain, CertPEM: certPEM,
-			}, wf.force)
+			}, force)
 		}
+		upload := func(ctx context.Context, sw *netgearswitch.Switch) error { return uploadWith(ctx, sw, wf.force) }
 		if err := cc.refusedUnread(sw, upload); err != nil {
-			return cc.libraryError(err)
-		}
-
-		scpPassword, err = cc.readSecret("--scp-password-file", scpPasswordFile)
-		if err != nil {
 			return cc.libraryError(err)
 		}
 		if certPath != "" {
 			if certPEM, err = readTextFile(certPath); err != nil {
 				return cc.fail(safety.ExitError, "%s", err)
 			}
+		}
+		// Nobody is asked for the password of an upload that is refused anyway. That --force
+		// is missing is said after the file is read, as in Python.
+		if err := refused(sw, func(ctx context.Context, sw *netgearswitch.Switch) error { return uploadWith(ctx, sw, true) }); err != nil {
+			return cc.libraryError(err)
+		}
+		if scpPassword, err = cc.readSecret("--scp-password-file", scpPasswordFile); err != nil {
+			return cc.libraryError(err)
 		}
 		if err := cc.warnAboutCertificate(sw.CheckSCPCertificate(netgearswitch.SCPCertificate{CertPEM: certPEM})); err != nil {
 			return cc.libraryError(err)

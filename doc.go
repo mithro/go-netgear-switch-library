@@ -180,6 +180,8 @@
 //   - [Switch.GenerateSSHHostKey] if the switch does not say whether it has a key, or if it
 //     is a stack of several switches. If that cannot be read it needs Force too, but the
 //     error wraps [ErrNothingChanged] alone.
+//   - [Switch.UploadSSHHostKeySCP] if the switch has an RSA key or does not say, if SSH is on,
+//     if host keys are pinned and the new one is not among them, and on a stack.
 //   - [Switch.GenerateHTTPSCertificate] if there is a certificate or that is not known, if
 //     HTTPS is on, if one is pinned, and on a stack, as for the host key.
 //   - [Switch.DeleteHTTPSCertificate] always, since the certificate cannot be brought back.

@@ -178,6 +178,11 @@
 //	                                      /var/lib/switchcert/staging),
 //	                                      --chain, --cert FILE to compare with;
 //	                                      always needs --force
+//	upload-ssh-host-key-scp               SSH host key of your own over SCP;
+//	                                      --scp-source USER@HOST,
+//	                                      --scp-password-file FILE,
+//	                                      --remote-file PATH, --key FILE, a
+//	                                      copy to check
 //	vlan create VLAN NAME                 create a VLAN
 //	vlan delete VLAN                      delete a VLAN
 //	vlan set VLAN PORT MODE               untagged, tagged or excluded
@@ -192,8 +197,9 @@
 //	--force     allow a write that disturbs a protected port, "pvid" and
 //	            "vlan set" on a trunk port, "set-service" and
 //	            "snmp-community" where they could lock you out (see
-//	            below), "generate-ssh-host-key" on a stack, and the few
-//	            that always need it, such as "ip set"
+//	            below), "generate-ssh-host-key" on a stack,
+//	            "upload-ssh-host-key-scp" over a key that is there or with
+//	            SSH on, and the few that always need it, such as "ip set"
 //	-y, --yes   do not ask; warnings are printed all the same, but for that of
 //	            save-config, which is always true
 //
@@ -209,6 +215,11 @@
 // HTTPS is off, as the manuals want it: turn HTTPS on and run https-certificate. If
 // upload-certificate-scp copied the certificate and only the save is open, the error says
 // so, and whether the new one is in use: do not upload it again.
+//
+// upload-ssh-host-key-scp works over telnet and console only. It checks the key given with
+// --key, which is not sent, and prints its fingerprint. If SSH is on, it turns it off for the
+// copy and on again, and compares the key that the switch presents, unless it does not know
+// where SSH is; then it says so before it asks. That SSH is off is never saved.
 //
 // Protected ports come from the inventory, so with --host there are none.
 //
@@ -254,7 +265,7 @@
 // The first Ctrl-C or SIGTERM ends a write as soon as it is safe, which can take a
 // minute: over SNMP, and over the web UI of the GS728TPP, cycling PoE or clearing
 // a PoE fault first puts PoE back as it was, and upload-certificate-scp turns
-// HTTPS back on if it was on. For that it waits up to 2 minutes for the end of a copy
+// HTTPS back on if it was on, as upload-ssh-host-key-scp does with SSH. For that it waits up to 2 minutes for the end of a copy
 // that the switch has begun, so it can take 4 minutes. The snmp-community commands
 // finish what they began, and stopping them at once can leave the community out of
 // service. The error says what is known about the change; read the setting back. The

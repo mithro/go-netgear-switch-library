@@ -15,11 +15,11 @@ func TestOperationTableShape(t *testing.T) {
 	if len(ReadOperations) != 19 {
 		t.Errorf("len(ReadOperations) = %d, want 19", len(ReadOperations))
 	}
-	if len(WriteOperations) != 28 {
-		t.Errorf("len(WriteOperations) = %d, want 28", len(WriteOperations))
+	if len(WriteOperations) != 29 {
+		t.Errorf("len(WriteOperations) = %d, want 29", len(WriteOperations))
 	}
-	if len(Operations) != 47 {
-		t.Errorf("len(Operations) = %d, want 47", len(Operations))
+	if len(Operations) != 48 {
+		t.Errorf("len(Operations) = %d, want 48", len(Operations))
 	}
 	for _, op := range ReadOperations {
 		if op.Kind != OperationKindRead {
@@ -45,7 +45,7 @@ func TestOperationNamesExactAndOrdered(t *testing.T) {
 		"set_pvid", "set_vlan_membership", "create_vlan", "delete_vlan",
 		"set_mgmt_ip", "set_hostname", "save_config", "set_service",
 		"add_snmp_community", "change_snmp_community", "remove_snmp_community",
-		"generate_ssh_host_key", "delete_ssh_host_key", "generate_https_certificate", "delete_https_certificate", "set_syslog_enabled",
+		"generate_ssh_host_key", "delete_ssh_host_key", "upload_ssh_host_key_scp", "generate_https_certificate", "delete_https_certificate", "set_syslog_enabled",
 		"add_syslog_collector", "remove_syslog_collector",
 		"upload_certificate", "upload_certificate_scp",
 	}
@@ -126,6 +126,7 @@ func TestBackendRestrictedOperations(t *testing.T) {
 		"generate_https_certificate":   {model.BackendSSH: true, model.BackendTelnet: true, model.BackendConsole: true},
 		"delete_https_certificate":     {model.BackendSSH: true, model.BackendTelnet: true, model.BackendConsole: true},
 		"generate_ssh_host_key":        {model.BackendTelnet: true, model.BackendConsole: true},
+		"upload_ssh_host_key_scp":      {model.BackendTelnet: true, model.BackendConsole: true},
 		"delete_ssh_host_key":          {model.BackendTelnet: true, model.BackendConsole: true},
 		"set_syslog_enabled":           {model.BackendSNMP: true, model.BackendSSH: true, model.BackendTelnet: true, model.BackendConsole: true},
 		"add_syslog_collector":         {model.BackendSSH: true, model.BackendTelnet: true, model.BackendConsole: true},

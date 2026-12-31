@@ -29,8 +29,9 @@ var pendingWrites = map[string]string{
 	"change_snmp_community": snmpAccess,
 	"remove_snmp_community": snmpAccess,
 
-	"generate_ssh_host_key": "none: Python does nothing with host keys",
-	"delete_ssh_host_key":   "none: Python does nothing with host keys",
+	"generate_ssh_host_key":   "none: Python does nothing with host keys",
+	"upload_ssh_host_key_scp": "none: Python does nothing with host keys",
+	"delete_ssh_host_key":     "none: Python does nothing with host keys",
 
 	"generate_https_certificate": "none: Python only uploads certificates",
 	"delete_https_certificate":   "none: Python only uploads certificates",

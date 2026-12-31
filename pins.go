@@ -3,6 +3,7 @@ package netgearswitch
 import (
 	"crypto/x509"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/mithro/go-netgear-switch-library/internal/pin"
@@ -70,6 +71,16 @@ func (s *Switch) certificatePinned() string {
 		return ""
 	}
 	return "an HTTPS certificate is pinned, by WithHTTPSCertificate, --https-certificate-sha256 or the inventory's https.certificate_sha256"
+}
+
+// hostKeyNotPinned says that this Switch would not accept the SSH host key with that
+// fingerprint, or is "".
+func (s *Switch) hostKeyNotPinned(sha256 string) string {
+	if s.sshHostKeyList == nil || slices.Contains(s.sshHostKeyList.Fingerprints(), sha256) {
+		return ""
+	}
+	return "an SSH host key is pinned, by WithSSHHostKey, --ssh-host-key-sha256 or the inventory's ssh.host_key_sha256, and the new one, " +
+		sha256 + ", is not among the pinned ones, so SSH would be refused afterwards; add it first"
 }
 
 // PinnedIdentities returns the fingerprints that this Switch accepts over backend: of the

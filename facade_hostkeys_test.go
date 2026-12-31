@@ -72,6 +72,10 @@ func TestHostKeysUnsupported(t *testing.T) {
 			return err
 		},
 	}
+	calls["upload"] = func(ctx context.Context, sw *netgearswitch.Switch, b *model.Backend) error {
+		_, err := sw.UploadSSHHostKeySCP(ctx, netgearswitch.SCPHostKey{Source: "a@192.0.2.5", File: "/k", PublicKey: publicKey()}, netgearswitch.Write{Force: true, Backend: b})
+		return err
+	}
 	for _, m := range model.Models() {
 		vsw := startVirtualSwitch(t, m.Key)
 		sw, err := netgearswitch.New(m, vsw.Host, netgearswitch.WithHTTPPassword("password"), netgearswitch.WithHTTPSPort(vsw.HTTPSPort),

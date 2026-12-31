@@ -37,8 +37,9 @@ func TestDryRunOfWhatIsRefused(t *testing.T) {
 		"syslog set": "on", "syslog add": "192.0.2.3", "syslog remove": "192.0.2.3",
 		"generate-ssh-host-key": "rsa", "delete-ssh-host-key": "rsa", "generate-https-certificate": "", "delete-https-certificate": "",
 		"snmp-community add": "--name-file " + password + " --access read-only --allow-from any", "snmp-community change": "1 --access read-only", "snmp-community remove": "1",
-		"upload-certificate":     "--force --cert " + cert + " --key " + key,
-		"upload-certificate-scp": "--force --scp-source a@b --scp-password-file " + password,
+		"upload-certificate":      "--force --cert " + cert + " --key " + key,
+		"upload-certificate-scp":  "--force --scp-source a@b --scp-password-file " + password,
+		"upload-ssh-host-key-scp": "--scp-source a@b --remote-file /k --key " + key + " --scp-password-file " + password,
 	}
 	for path, name := range operations {
 		if op, err := capabilities.OperationByName(name); err != nil || op.Kind != capabilities.OperationKindWrite {
@@ -160,8 +161,12 @@ func TestDryRunRefusesWrongArguments(t *testing.T) {
 		"save_config":                nil, // it has none
 		"generate_https_certificate": nil,
 		"delete_https_certificate":   nil,
-		"generate_ssh_host_key":      {{"generate-ssh-host-key", "x"}},
-		"delete_ssh_host_key":        {{"delete-ssh-host-key", "x"}},
+		"upload_ssh_host_key_scp": {
+			{"upload-ssh-host-key-scp", "--force", "--scp-source", "a@b", "--remote-file", "/k", "--key", password, "--scp-password-file", password},
+			{"upload-ssh-host-key-scp", "--force", "--scp-source", "a@b", "--remote-file", "/k", "--key", filepath.Join(dir, "none"), "--scp-password-file", password},
+		},
+		"generate_ssh_host_key": {{"generate-ssh-host-key", "x"}},
+		"delete_ssh_host_key":   {{"delete-ssh-host-key", "x"}},
 		"add_snmp_community": {
 			{"snmp-community", "add", "--name-file", bad, "--access", "read-only", "--allow-from", "any"},
 			{"snmp-community", "add", "--name-file", empty, "--access", "read-only", "--allow-from", "any"},
@@ -270,6 +275,7 @@ func TestRefusedBeforeAFileIsRead(t *testing.T) {
 				{"remove_snmp_community", backend, "snmp-community remove --name-file " + none},
 				{"upload_certificate", model.BackendHTTP, "upload-certificate --force --cert " + none + " --key " + none},
 				{"upload_certificate_scp", model.BackendSSH, "upload-certificate-scp --force --scp-source a@b --scp-password-file " + none},
+				{"upload_ssh_host_key_scp", backend, "upload-ssh-host-key-scp --scp-source a@b --remote-file /k --key " + none + " --scp-password-file " + none},
 			} {
 				can, err := capabilities.ForKey(m.Key, c.over, c.op)
 				if err != nil {

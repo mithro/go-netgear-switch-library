@@ -293,6 +293,7 @@ func TestTimeLeftForAWrite(t *testing.T) {
 		{"cycle_poe", true, long, short, long, true, 2 * long},
 		{"clear_poe_fault", true, long, short, long, true, 0},
 		{"upload_certificate_scp", true, long, short, long, true, 0},
+		{"upload_ssh_host_key_scp", true, long, short, long, true, 0},
 		{"create_vlan", true, long, short, long, false, 2 * long},
 		{"create_vlan", true, long, 0, short, true, 0},
 		{"cycle_poe", false, long, short, short, false, 0},

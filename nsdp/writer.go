@@ -591,6 +591,11 @@ func (w *Writer) DeleteSSHHostKey(_ context.Context, _ model.SSHKeyType, _ bool)
 	return model.SSHHostKeyResult{}, unsupportedWrite(fmt.Sprintf("model %q: %s", w.model.Key, NoSSHMsg))
 }
 
+// UploadSSHHostKeySCP always returns an error wrapping [model.ErrUnsupportedCapability].
+func (w *Writer) UploadSSHHostKeySCP(_ context.Context, _ model.SCPHostKey, _ bool) (model.SSHHostKeyResult, error) {
+	return model.SSHHostKeyResult{}, unsupportedWrite(fmt.Sprintf("model %q: %s", w.model.Key, NoSSHMsg))
+}
+
 // GenerateHTTPSCertificate always returns an error wrapping [model.ErrUnsupportedCapability].
 func (w *Writer) GenerateHTTPSCertificate(_ context.Context, _ bool) (model.HTTPSCertificateResult, error) {
 	return model.HTTPSCertificateResult{}, unsupportedWrite(fmt.Sprintf("model %q: %s", w.model.Key, NoCertificateMsg))

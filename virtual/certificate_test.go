@@ -64,9 +64,6 @@ func TestCertificateCommands(t *testing.T) {
 	}
 }
 
-// A certificate is a file of its own: a restart neither brings back a deleted one nor takes
-// away a new one, and what the command line says fits what the server presents. One that is
-// being made is not made, nor is a host key, also if the configuration was saved meanwhile.
 // Deleting also ends the making of one, and an uploaded one stays until the new one is made,
 // though "show ip http" had no word for it.
 func TestTheCertificateShownIsTheOnePresented(t *testing.T) {
@@ -101,6 +98,9 @@ func TestTheCertificateShownIsTheOnePresented(t *testing.T) {
 	}
 }
 
+// A certificate is a file of its own: a restart neither brings back a deleted one nor takes
+// away a new one, and what the command line says fits what the server presents. One that is
+// being made is not made, nor is a host key, also if the configuration was saved meanwhile.
 func TestARestartAndTheCertificate(t *testing.T) {
 	for name, tc := range map[string]struct {
 		commands []string

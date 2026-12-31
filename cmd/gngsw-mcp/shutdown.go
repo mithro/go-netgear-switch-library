@@ -47,7 +47,7 @@ type toldCancel struct {
 const consoleRead = "a read over a console"
 
 // putsBack are the writes that undo their first half if they are cancelled.
-var putsBack = map[string]bool{"cycle_poe": true, "clear_poe_fault": true, "upload_certificate_scp": true}
+var putsBack = map[string]bool{"cycle_poe": true, "clear_poe_fault": true, "upload_certificate_scp": true, "upload_ssh_host_key_scp": true}
 
 // newWriteTracker returns the limits in use.
 //
@@ -57,7 +57,9 @@ var putsBack = map[string]bool{"cycle_poe": true, "clear_poe_fault": true, "uplo
 // under way may have to end first. So a PoE cycle gets only 10 s, and is then cut
 // short with the power back on. A certificate copy may go on for 2 minutes when its client
 // cancels it, but once cancel is closed for 20 s only (see [cli.WithHurry]): turning
-// HTTPS on over a new connection takes up to 50 s. Any other write has
+// HTTPS on over a new connection takes up to 50 s. After a host key's copy, SSH has to be
+// on 50 s after cancel is closed, plus 20 s for a command under way, and the new key is
+// then not compared. Any other write has
 // nothing to put back, so cancelling it early gains nothing, and it gets nearly all
 // of the time: a VLAN on the GSM7252PS's web page took up to 18 s.
 //

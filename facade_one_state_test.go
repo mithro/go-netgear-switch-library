@@ -724,6 +724,18 @@ var oneStateChanges = map[string]osChange{
 		direct: []func(*virtual.State){osHostKeys("DSA")},
 		fields: []osField{osHostKeyTypes},
 	},
+	"upload_ssh_host_key_scp": {
+		prepare: func(st *virtual.State) {
+			osHostKeys("DSA")(st)
+			st.ScpFiles = map[string]string{"scp://a@192.0.2.5/k": osHostKey()}
+		},
+		steps: []osWrite{func(ctx context.Context, sw *netgearswitch.Switch, w netgearswitch.Write) error {
+			_, err := sw.UploadSSHHostKeySCP(ctx, netgearswitch.SCPHostKey{Source: "a@192.0.2.5", Password: "x", File: "/k", KeyPEM: osHostKey()}, w)
+			return err
+		}},
+		direct: []func(*virtual.State){osHostKeys("Both")},
+		fields: []osField{osHostKeyTypes},
+	},
 	"generate_https_certificate": {
 		prepare: osCertificate("No"),
 		steps: []osWrite{func(ctx context.Context, sw *netgearswitch.Switch, w netgearswitch.Write) error {
@@ -823,6 +835,11 @@ var osHostKeyTypes = osField{name: "SSH on or off, and its host keys",
 		s, err := sw.GetSSHHostKeyStatus(ctx)
 		return model.Ptr(fmt.Sprint(s.SSHEnabled, s.Present)), err
 	}}}
+
+var osHostKey = sync.OnceValue(func() string {
+	text, _ := makeHostKey(2048)
+	return text
+})
 
 // osCertificate has all services on, with or without an HTTPS certificate.
 func osCertificate(present string) func(*virtual.State) {

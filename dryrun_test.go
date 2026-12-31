@@ -20,7 +20,7 @@ import (
 
 // goodArguments has every write once with arguments that a switch may take. Port 1 is
 // protected in the tests.
-func goodArguments(certPEM, keyPEM string) []wrongArgument {
+func goodArguments(certPEM, keyPEM, hostKeyPEM string) []wrongArgument {
 	type (
 		C = context.Context
 		S = netgearswitch.Switch
@@ -77,6 +77,9 @@ func goodArguments(certPEM, keyPEM string) []wrongArgument {
 	add("upload_certificate_scp", "good", func(c C, s *S, w W) error {
 		return s.UploadCertificateSCP(c, netgearswitch.SCPCertificate{Source: "user@host", Password: "x", RemoteDir: "/x"}, w.Force)
 	})
+	add("upload_ssh_host_key_scp", "good", func(c C, s *S, w W) error {
+		return second(s.UploadSSHHostKeySCP(c, netgearswitch.SCPHostKey{Source: "user@host", Password: "x", File: "/k", KeyPEM: hostKeyPEM}, w))
+	})
 	return out
 }
 
@@ -85,7 +88,8 @@ func goodArguments(certPEM, keyPEM string) []wrongArgument {
 // request, and else none. It sends nothing and asks for no secret.
 func TestDryRunAgreesWithTheChange(t *testing.T) {
 	certPEM, keyPEM := newKeyPair(t)
-	good := goodArguments(certPEM, keyPEM)
+	hostKeyPEM, _ := makeHostKey(2048) // in another form than keyPEM
+	good := goodArguments(certPEM, keyPEM, hostKeyPEM)
 	for _, op := range capabilities.WriteOperations {
 		if !slices.ContainsFunc(good, func(a wrongArgument) bool { return a.op == op.Name }) {
 			t.Errorf("%s: add it to goodArguments", op.Name)
@@ -243,6 +247,7 @@ func ExampleSwitch_DryRun() {
 // to come to the point where it needs the switch, on some model, or the test shows nothing.
 func TestNoMethodConnectsInADryRun(t *testing.T) {
 	certPEM, keyPEM := newKeyPair(t)
+	hostKeyPEM, _ := makeHostKey(2048)
 	position, directory := 1, filepath.Join(t.TempDir(), "recording")
 	// Arguments by type, and for a method whose words have to mean something by name.
 	byType := map[reflect.Type]any{}
@@ -250,7 +255,8 @@ func TestNoMethodConnectsInADryRun(t *testing.T) {
 		2, true, "x", netgearswitch.Write{Force: true}, netgearswitch.AutoPortSpeed(), netgearswitch.VlanTagged, netgearswitch.Service("ssh"), netgearswitch.SSHKeyType("rsa"),
 		netgearswitch.PoEConfig{Priority: model.Ptr(netgearswitch.PoEPriorityHigh)}, netgearswitch.NewSNMPCommunityName("example"), netgearswitch.SNMPCommunityRef{Position: &position},
 		netgearswitch.SNMPCommunitySettings{Access: netgearswitch.SNMPReadOnly, AllowFrom: "192.0.2.7"},
-		netgearswitch.SCPCertificate{Source: "user@host", Password: "x", RemoteDir: "/x"}, netgearswitch.RecordOptions{}, model.BackendSNMP,
+		netgearswitch.SCPCertificate{Source: "user@host", Password: "x", RemoteDir: "/x"},
+		netgearswitch.SCPHostKey{Source: "user@host", Password: "x", File: "/k", KeyPEM: hostKeyPEM}, netgearswitch.RecordOptions{}, model.BackendSNMP,
 	} {
 		byType[reflect.TypeOf(v)] = v
 	}

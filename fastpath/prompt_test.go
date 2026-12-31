@@ -3,8 +3,10 @@ package fastpath
 import (
 	"context"
 	"errors"
+	"io"
 	"net"
 	"os"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -120,6 +122,23 @@ func TestDialoguesOutOfStep(t *testing.T) {
 		d, _ = readyDriver(t, bytewise, left+"reload\r\nrefused\r\n(SW) #")
 		if err := d.RunReload(ctx, "reload"); !errors.Is(err, ErrCliWrongAnswer) || !strings.Contains(err.Error(), "not rebooted") {
 			t.Errorf("reload, refused: %v", err)
+		}
+	}
+	// "Host key" in the report of a success is no question about the SCP server's key.
+	for _, bytewise := range []bool{false, true} {
+		d, transport := readyDriver(t, bytewise,
+			"copy scp://u@h/f nvram:sshkey-rsa2\r\nThe authenticity of host can't be established.\r\nContinue connecting (yes/no)? ",
+			"yes\r\nRemote Password:", "\r\nData Type... SSH RSA2 key\r\nAre you sure you want to start? (y/n) ",
+			"y\r\nHost key file transfer operation completed successfully.\r\n\r\n(SW) #")
+		if out, err := d.RunSCPCopy(ctx, "copy scp://u@h/f nvram:sshkey-rsa2", "p"); err != nil || !strings.Contains(out, "completed successfully") {
+			t.Errorf("host key: %q, %v", out, err)
+		}
+		if writes := transport.writesSnapshot(); !slices.Equal(writes[len(writes)-4:], []string{"copy scp://u@h/f nvram:sshkey-rsa2\r\n", "yes\r\n", "p\r\n", "y"}) {
+			t.Errorf("host key: typed %q", writes)
+		}
+		d, _ = readyDriver(t, bytewise, "copy scp://u@h/f nvram:sshkey-rsa2\r\nKey file not valid!\r\n\r\n(SW) #")
+		if _, err := d.RunSCPCopy(ctx, "copy scp://u@h/f nvram:sshkey-rsa2", "p"); !refused(err) || !strings.Contains(err.Error(), "Key file not valid!") {
+			t.Errorf("bad host key: %v", err)
 		}
 	}
 	// In step, they work with an echo.
@@ -537,4 +556,200 @@ func TestUnknownPromptNamesTheInterface(t *testing.T) {
 			t.Errorf("%s: %v", command, err)
 		}
 	}
+}
+
+// The question about the SCP server's key gets one "yes", wherever the switch's output is
+// split, and other words about a host key get none.
+func TestSCPServerKeyIsAcceptedOnce(t *testing.T) {
+	const intro = "\r\nThe authenticity of host 'h' can't be established.\r\nRSA host key fingerprint is ab:cd.\r\n"
+	for _, dest := range []string{scpServerDest, scpHostKeyDest} {
+		command := "copy scp://u@h/f " + dest
+		typed := []string{command + "\r\n", "yes\r\n", "p\r\n", "y"}
+		for _, question := range []string{
+			"Are you sure you want to continue connecting (yes/no)? ",
+			"Are you sure you want to continue connecting (yes/no/[fingerprint])? ",
+			"Continue connecting? (yes/no) ",
+			"Continue connecting [yes/no]: ",
+			"Continue connecting? ",
+		} {
+			says := []string{ // after each of typed
+				command + intro + question,
+				"yes\r\nWarning: host key of h added.\r\nRemote Password:",
+				"\r\nOverwrite? (y/n) ",
+				"y\r\nHost key file transfer operation completed successfully.\r\n\r\n(SW) #",
+			}
+			for i, text := range says {
+				for at := range text {
+					transport := &splitTransport{says: says, split: i, at: at}
+					_, err := NewShellDriver(transport, ShellDriverConfig{}).RunSCPCopy(context.Background(), command, "p")
+					if err != nil || !slices.Equal(transport.typed, typed) {
+						t.Errorf("%s, split before %q: typed %q, %v", dest, text[at:], transport.typed, err)
+					}
+				}
+			}
+		}
+		// OpenSSH's words for a changed key ask nothing.
+		d, transport := readyDriver(t, false, command+"\r\nRSA host key for h has changed.\r\nHost key verification failed.\r\n\r\n(SW) #")
+		if _, err := d.RunSCPCopy(context.Background(), command, "p"); !refused(err) || !strings.Contains(err.Error(), "Host key verification failed.") {
+			t.Errorf("%s, changed key: %v", dest, err)
+		}
+		if writes := transport.writesSnapshot(); writes[len(writes)-1] != command+"\r\n" {
+			t.Errorf("%s, changed key: typed %q", dest, writes)
+		}
+		// These words without a question mark or colon ask nothing.
+		plain := &splitTransport{says: []string{command + "\r\nYou can continue connecting\r\n"}}
+		if _, err := NewShellDriver(plain, ShellDriverConfig{}).RunSCPCopy(context.Background(), command, "p"); err == nil || !slices.Equal(plain.typed, typed[:1]) {
+			t.Errorf("%s, no question: typed %q, %v", dest, plain.typed, err)
+		}
+		// Nothing is answered after a failure.
+		for _, question := range []string{"Continue connecting (yes/no)? ", "Remote Password:", "Try again? (y/n) "} {
+			fails := &splitTransport{says: []string{command + "\r\nTransfer failed\r\n" + question}}
+			if _, err := NewShellDriver(fails, ShellDriverConfig{}).RunSCPCopy(context.Background(), command, "p"); err == nil || !slices.Equal(fails.typed, typed[:1]) {
+				t.Errorf("%s, %q after a failure: typed %q, %v", dest, question, fails.typed, err)
+			}
+		}
+		// A second question is not answered, and the session takes no more commands.
+		again := &splitTransport{says: []string{command + "\r\nContinue connecting (yes/no)? ", "yes\r\nReally (yes/no)? "}}
+		d = NewShellDriver(again, ShellDriverConfig{})
+		if _, err := d.RunSCPCopy(context.Background(), command, "p"); !errors.Is(err, ErrCliTransport) {
+			t.Errorf("%s, asked twice: %v", dest, err)
+		}
+		if _, err := d.Run(context.Background(), "show version"); !errors.Is(err, ErrNotSent) || !slices.Equal(again.typed, typed[:2]) {
+			t.Errorf("%s, asked twice: typed %q, %v", dest, again.typed, err)
+		}
+	}
+}
+
+// splitTransport answers the nth write with says[n]. Each answer is one read, but
+// says[split] is two, the second from the byte at.
+type splitTransport struct {
+	says      []string
+	split, at int
+	typed     []string
+	reads     []string
+}
+
+func (s *splitTransport) Write(p []byte) (int, error) {
+	if n := len(s.typed); n < len(s.says) {
+		text := s.says[n]
+		if n == s.split && s.at > 0 {
+			s.reads = append(s.reads, text[:s.at])
+			text = text[s.at:]
+		}
+		s.reads = append(s.reads, text)
+	}
+	s.typed = append(s.typed, string(p))
+	return len(p), nil
+}
+
+func (s *splitTransport) Read(p []byte) (int, error) {
+	if len(s.reads) == 0 {
+		return 0, io.EOF
+	}
+	n := copy(p, s.reads[0])
+	s.reads = s.reads[1:]
+	return n, nil
+}
+
+func (s *splitTransport) Close() error { return nil }
+
+// "Host key" in a line that ends as a question without "(yes/no" counts once nothing
+// follows, and never in a line that has ended, nor after the password.
+func TestSCPServerKeyInOtherWords(t *testing.T) {
+	for _, dest := range []string{scpServerDest, scpHostKeyDest} {
+		for line, asks := range map[string]bool{
+			"Host key not found. Accept it? ": true, "Unknown host key, accept:": true,
+			"Host key not found?\r\n": false, "Host key found": false, "Remote Password:": false,
+		} {
+			t.Run(dest+" "+line, func(t *testing.T) {
+				t.Parallel()
+				command := "copy scp://u@h/f " + dest
+				l := newLogging(func(typed string) string {
+					switch typed {
+					case command:
+						return command + "\r\n" + line
+					case "p":
+						return "\r\nHost key file:"
+					}
+					return ""
+				})
+				l.every = 0
+				d := logIn(l)
+				ctx, cancel := context.WithTimeout(t.Context(), 3*unclearTime/2)
+				defer cancel()
+				_, err := d.RunSCPCopy(ctx, command, "p")
+				if got := strings.HasSuffix(l.sent(), "|yes"); err == nil || got != asks {
+					t.Errorf("typed %q, %v", l.sent(), err)
+				}
+				_ = d.Close()
+			})
+		}
+	}
+}
+
+// A question that is left open is in the error of a real timeout, without the password.
+func TestSCPQuestionLeftOpen(t *testing.T) {
+	for name, tc := range map[string]struct {
+		after       string // the password
+		says, never string
+	}{
+		"other words": {"geheim2\r\nTrust geheim2 at this server? ", `Trust *** at this server?"`, "said nothing"},
+		"a second":    {"\r\nContinue connecting (yes/no)? ", `Continue connecting (yes/no)?"`, "said nothing"},
+		"nothing":     {"", "after this library's last answer the switch said nothing", "serial console"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			const command = "copy scp://u@h/f nvram:sshkey-rsa2"
+			cfg, _ := telnetServer(t, func(conn net.Conn) {
+				for _, text := range []string{"User:", "Password:", command + "\r\nContinue connecting (yes/no)? ", "yes\r\nRemote Password:", tc.after} {
+					_, _ = conn.Write([]byte(text))
+					time.Sleep(200 * time.Millisecond) // each comes after what is typed for the one before
+				}
+			})
+			cfg.Timeout = time.Second
+			transport, err := NewTelnetTransport(cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = transport.Close() }()
+			_, err = NewShellDriver(transport, ShellDriverConfig{}).RunSCPCopy(t.Context(), command, "geheim2")
+			if !errors.Is(err, os.ErrDeadlineExceeded) || !errors.Is(err, ErrCliTransport) || !strings.Contains(err.Error(), tc.says) ||
+				strings.Contains(err.Error(), tc.never) || strings.Contains(err.Error(), "geheim2") || strings.Contains(err.Error(), "serial console") == (name == "nothing") {
+				t.Errorf("%v", err)
+			}
+		})
+	}
+}
+
+// Only known words mean that nothing was copied.
+func TestSCPKnownRefusals(t *testing.T) {
+	const command = "copy scp://u@h/f nvram:sshkey-rsa2"
+	for said, known := range map[string]bool{
+		"Key file not valid!": true, "% Invalid input detected at '^' marker.": true, "Transfer failed": true,
+		"SSH key file received and stored.": false, "": false,
+	} {
+		d, _ := readyDriver(t, false, command+"\r\n"+said+"\r\n\r\n(SW) #")
+		_, err := d.RunSCPCopy(context.Background(), command, "p")
+		var refusal copyRefusedError
+		if !refused(err) || errors.As(err, &refusal) != known {
+			t.Errorf("%q: %v", said, err)
+		}
+	}
+}
+
+// A line about a "host key" that goes on within the second was no question.
+func TestSCPHostKeyLineThatGoesOn(t *testing.T) {
+	t.Parallel()
+	const command = "copy scp://u@h/f nvram:sshkey-rsa2"
+	l := newLogging(func(string) string { return "" })
+	l.every = 0
+	d := logIn(l)
+	l.text <- command + "\r\nRSA host key fingerprint is ab:"
+	time.AfterFunc(unclearTime/4, func() { l.text <- "cd\r\n" })
+	ctx, cancel := context.WithTimeout(t.Context(), 2*unclearTime)
+	defer cancel()
+	if _, err := d.RunSCPCopy(ctx, command, "p"); err == nil || l.sent() != command {
+		t.Errorf("typed %q, %v", l.sent(), err)
+	}
+	_ = d.Close()
 }

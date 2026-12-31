@@ -71,7 +71,7 @@
 // empty result:
 //
 //   - every model: GetUsers, GetServices, GetSSHHostKeyStatus, SetService,
-//     GenerateSSHHostKey, DeleteSSHHostKey, AddSyslogCollector,
+//     GenerateSSHHostKey, DeleteSSHHostKey, UploadSSHHostKeySCP, AddSyslogCollector,
 //     GetHTTPSCertificateStatus, GenerateHTTPSCertificate, DeleteHTTPSCertificate
 //   - models without PoE ports: GetPoE, GetPoEBudget and the PoE writes
 //   - gs728tpp: the vendor operations listed above, and CreateVlan, because its

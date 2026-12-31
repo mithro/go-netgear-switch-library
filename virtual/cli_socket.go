@@ -298,7 +298,7 @@ func (in *cliInput) line() (string, error) {
 }
 
 // cliDialogue reports whether command asks questions before it does anything: a save, and
-// a certificate copy on the models that take one. That gsm7228ps has "write memory" is
+// an SCP copy on the models that take one. That gsm7228ps has "write memory" is
 // ASSUMED: no manual describes its command line.
 func cliDialogue(face *CliFace, command string) bool {
 	if face.Mode() != "exec" {
@@ -340,7 +340,11 @@ func cliConverse(ctx context.Context, write func(string) bool, in *cliInput, fac
 		}
 		return "\n" + said, err
 	}
-	if face.httpsOn() {
+	hostKey := strings.HasSuffix(command, " "+hostKeyDest)
+	switch {
+	case hostKey && face.sshOn():
+		return cliSSHMustBeOff, nil
+	case !hostKey && face.httpsOn():
 		return cliHTTPSMustBeOff, nil
 	}
 	yes, err := ask("The authenticity of host can't be established.\r\nAre you sure you want to continue connecting (yes/no)? ", in.line)
@@ -351,11 +355,19 @@ func cliConverse(ctx context.Context, write func(string) bool, in *cliInput, fac
 	if err != nil {
 		return "", err
 	}
-	if yes, err = ask("\r\nThe file exists. Overwrite it? (y/n) ", key); err != nil || yes != "y" {
+	question := "\r\nThe file exists. Overwrite it? (y/n) "
+	if hostKey { // as a user reported it of a copy over TFTP on an M4100
+		question = "\r\nData Type...................................... SSH RSA2 key\r\n\r\n" +
+			"Management access will be blocked for the duration of the transfer\r\nAre you sure you want to start? (y/n) "
+	}
+	if yes, err = ask(question, key); err != nil || yes != "y" {
 		return "", err
 	}
 	out, err := face.RunSCPCopy(ctx, command, password)
 	if errors.Is(err, fastpath.ErrCliCommandRejected) {
+		if hostKey {
+			return "\n" + strings.TrimPrefix(err.Error(), fastpath.ErrCliCommandRejected.Error()+": "), nil
+		}
 		return "\n% Invalid input", nil
 	}
 	return "\n" + out, err

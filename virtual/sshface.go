@@ -62,6 +62,7 @@ type SSHFace struct {
 	username string
 	password string
 	hostKey  crypto.Signer // from WithSSHHostKey, or nil
+	ownKey   gossh.Signer  // what Start made of that; guarded by mu
 
 	mu       sync.Mutex // guards srv/listener/conns (Start/Stop lifecycle only)
 	srv      *gliderssh.Server
@@ -134,6 +135,7 @@ func (f *SSHFace) Start() (port int, err error) {
 		ConnCallback: f.trackConn,
 	}
 	srv.AddHostKey(signer)
+	f.ownKey = signer
 
 	ln, err := net.Listen("tcp", net.JoinHostPort(f.host, "0"))
 	if err != nil {
@@ -211,20 +213,39 @@ func (f *SSHFace) Stop() error {
 // gliderlabs' own stack closes it -- without that, f.conns would grow by
 // one entry for every connection ever accepted over this SSHFace's whole
 // lifetime, never shrinking until Stop.
+//
+// It is also where the server takes up a host key that was copied to the switch.
 func (f *SSHFace) trackConn(ctx gliderssh.Context, conn net.Conn) net.Conn {
 	ctx.SetValue(bootKey{}, bootOf(conn))
 	ctx.SetValue(connKey{}, conn)
+	signer := f.presentedKey()
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.conns == nil {
 		return nil
 	}
 	f.conns[conn] = struct{}{}
+	f.srv.AddHostKey(signer) // in place of the one before, as it has the same type
 	return &sshUntrackOnClose{Conn: conn, face: f}
 }
 
 // connKey is the context key of the connection that a session came over.
 type connKey struct{}
+
+// presentedKey is the host key that was copied to the switch, or that of Start.
+func (f *SSHFace) presentedKey() gossh.Signer {
+	f.state.LockState()
+	copied := f.state.sshHostKey
+	f.state.UnlockState()
+	if copied != nil {
+		if signer, err := gossh.NewSignerFromSigner(copied); err == nil {
+			return signer
+		}
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.ownKey
+}
 
 // untrackConn removes conn from f.conns (a no-op if Stop already cleared it
 // to nil, or if conn was never tracked -- e.g. Stop's own force-close loop

@@ -22,7 +22,8 @@ import (
 // and ends every session and connection. What the switch sees of its neighbours, such as
 // links, addresses and sensors, stays, except that a port which the restart turns on
 // again also has its link again. Certificates stay too, also one that was deleted stays
-// deleted, and so does the status of the last save. SSH host keys go back with the services.
+// deleted, and so does the status of the last save. SSH host keys go back with the services,
+// also one that was copied to the switch.
 // A key or certificate that is being made is not made.
 type RestartSim struct {
 	// Restarts makes a reboot restart the fake.
@@ -169,7 +170,7 @@ func (s *State) copyConfig(from *State) {
 		}
 		services[name] = service
 	}
-	s.Users, s.Services = cloneUsersSlice(from.Users), services
+	s.Users, s.Services, s.sshHostKey = cloneUsersSlice(from.Users), services, from.sshHostKey
 	s.SNMPCommunities, s.SNMPv3Users = slices.Clone(from.SNMPCommunities), slices.Clone(from.SNMPv3Users)
 }
 

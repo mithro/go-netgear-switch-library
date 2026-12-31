@@ -219,6 +219,10 @@ func (f *fakeWriter) SetService(context.Context, model.Service, bool, bool) (mod
 	return model.SetServiceResult{}, f.err
 }
 
+func (f *fakeWriter) UploadSSHHostKeySCP(context.Context, model.SCPHostKey, bool) (model.SSHHostKeyResult, error) {
+	return model.SSHHostKeyResult{}, nil
+}
+
 func (f *fakeWriter) GenerateSSHHostKey(context.Context, model.SSHKeyType, bool) (model.SSHHostKeyResult, error) {
 	return model.SSHHostKeyResult{}, f.err
 }

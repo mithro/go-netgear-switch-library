@@ -214,12 +214,16 @@ func (s *State) runningConfig() string {
 		}
 		services[name] = service
 	}
+	var hostKey any
+	if s.sshHostKey != nil {
+		hostKey = s.sshHostKey.Public()
+	}
 	syslog := s.Syslog
 	syslog.Collectors = append([]SyslogCollectorSim{}, syslog.Collectors...) // nil and empty are the same
 	text, err := json.Marshal([]any{
 		ports, poe, poeConfig, vlans, s.Pvids, s.Hostname, s.Mgmt, syslog, s.Users, services,
 		s.SwitchportAccessVlan, s.SwitchportNativeVlan, allowed,
-		generalLists(s.SwitchportGeneralUntagged), generalLists(s.SwitchportGeneralTagged), s.accessConfig(), s.Dot1qVLANsOff,
+		generalLists(s.SwitchportGeneralUntagged), generalLists(s.SwitchportGeneralTagged), s.accessConfig(), s.Dot1qVLANsOff, hostKey,
 	})
 	if err != nil {
 		panic(fmt.Errorf("virtual: the configuration does not encode: %w", err)) // only a bug can do this

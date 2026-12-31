@@ -72,6 +72,11 @@
 // those of the model as far as known; see WithTLSVersions. SSL 3, which gsm7252ps also
 // has, is missing.
 //
+// # SSH host key
+//
+// Each start makes a new key, unless WithSSHHostKey gave one. A key that "copy scp://...
+// nvram:sshkey-rsa2" fetched from State.ScpFiles takes its place, once SSH is on again.
+//
 // # Credentials
 //
 //   - SNMP: v2c with community "public" for reads and writes; WithCommunity
@@ -136,7 +141,8 @@
 //   - Assumed: that a save still in process is lost; that the counters, the uptime and the
 //     event log start at 0; that every session and the lock after wrong NSDP passwords end;
 //     that certificates stay, whether saved or not; that SSH host keys which were not saved
-//     are gone; that one of either that was being made is not made (deleting the certificate
+//     are gone, also one that was copied to the switch, although its command names
+//     "nvram:", and the one before is back; that one of either that was being made is not made (deleting the certificate
 //     ends the making of one too); that the status of the
 //     last save over SNMP stays; and what the console shows.
 //   - Assumed too, and to be changed with SaveConfigSim.SavesAtOnce: that a gs105pe,
@@ -228,8 +234,8 @@
 // rejected. A reboot asked for over NSDP does nothing. No switch's words for a reboot
 // were captured: see ReloadSim, which can also make the fake refuse, ask something else,
 // stay up or answer slowly. ConsoleFace is
-// the command line on a serial console. An SCP copy command is refused while HTTPS is on;
-// otherwise it is recorded in State.ScpCertDeploy and nothing is fetched. A
+// the command line on a serial console. An SCP copy command for a certificate is refused
+// while HTTPS is on, and otherwise recorded in State.ScpCertDeploy. Nothing is fetched. A
 // configuration save over SNMP takes about as long as on the real switch. The idle timeout
 // of web sessions is not modelled.
 //

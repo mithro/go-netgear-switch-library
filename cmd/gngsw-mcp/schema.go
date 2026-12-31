@@ -45,8 +45,8 @@ var webLoginNote = func() string {
 }()
 
 // secretArguments are the arguments of any tool whose value must not be repeated. The
-// file for cert_pem can hold the key too, and scp_source a password, "user:password@host".
-var secretArguments = []string{"cert_pem", "community", "http_password", "key_pem", "scp_password", "scp_source"}
+// file for cert_pem can hold the key too, public_key be the private one by mistake, and scp_source a password, "user:password@host".
+var secretArguments = []string{"cert_pem", "community", "http_password", "key_pem", "public_key", "scp_password", "scp_source"}
 
 // hideSecrets answers a call that has something other than text in a secret argument.
 // The SDK would refuse it as well, but with the whole value in its message, and that ends

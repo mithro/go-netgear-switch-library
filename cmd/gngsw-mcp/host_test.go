@@ -74,8 +74,9 @@ func TestAPortInTheHostIsNotForSSH(t *testing.T) {
 	const host = "192.0.2.1:2222"
 	for tool, more := range map[string]map[string]any{
 		"get_ports": {"backend": "ssh"}, "get_hostname": {"backend": "telnet"},
-		"set_hostname":           {"backend": "ssh", "name": "x"},
-		"upload_certificate_scp": {"scp_source": "a@192.0.2.9", "scp_password": "p", "remote_dir": "/x", "force": true},
+		"set_hostname":            {"backend": "ssh", "name": "x"},
+		"upload_certificate_scp":  {"scp_source": "a@192.0.2.9", "scp_password": "p", "remote_dir": "/x", "force": true},
+		"upload_ssh_host_key_scp": {"backend": "telnet", "scp_source": "a@192.0.2.9", "scp_password": "p", "remote_file": "/x", "public_key": "x", "force": true},
 	} {
 		args := map[string]any{"host": host, "model": "gsm7252ps", "http_password": "p"}
 		maps.Copy(args, more)

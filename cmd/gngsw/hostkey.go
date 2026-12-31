@@ -104,6 +104,13 @@ func changeOnSwitch[R any](cc *cmdContext, wf *writeFlags, description, warning 
 		return cc.libraryError(err)
 	}
 	defer cc.closeSwitch(sw)
+	return changeOn(cc, sw, wf, description, warning, change, text, interruptedAfter)
+}
+
+// changeOn is changeOnSwitch for a switch that the caller already has, and closes.
+func changeOn[R any](cc *cmdContext, sw *netgearswitch.Switch, wf *writeFlags, description, warning string,
+	change func(context.Context, *netgearswitch.Switch, netgearswitch.Write) (R, error), text func(R) string, interruptedAfter func(R) error,
+) error {
 	var result R
 	write := func(ctx context.Context, sw *netgearswitch.Switch) (err error) {
 		result, err = change(ctx, sw, netgearswitch.Write{Force: wf.force})
@@ -127,7 +134,11 @@ func changeOnSwitch[R any](cc *cmdContext, wf *writeFlags, description, warning 
 		cc.code = code
 		return nil
 	}
-	interrupted, err := interruptible(cc.app.Stderr, func(ctx context.Context) error { return write(ctx, sw) })
+	risk := ""
+	if operations[cc.command] == "upload_ssh_host_key_scp" {
+		risk = ", which can leave SSH off"
+	}
+	interrupted, err := interruptibleRisk(cc.app.Stderr, risk, func(ctx context.Context) error { return write(ctx, sw) })
 	if err != nil {
 		if interrupted {
 			err = safety.CancelledWrite(err)
@@ -144,10 +155,14 @@ func changeOnSwitch[R any](cc *cmdContext, wf *writeFlags, description, warning 
 }
 
 // warnOfTelnet says that telnet does not encrypt the password, unless the warning about
-// pins has just said it.
+// pins has just said it. No other warning speaks of the SCP password.
 func (cc *cmdContext) warnOfTelnet(sw *netgearswitch.Switch) {
 	backend, err := sw.ResolveBackend()
-	if err == nil && backend == model.BackendTelnet && sw.PinWarning(backend) == "" {
+	switch {
+	case err != nil || backend != model.BackendTelnet:
+	case operations[cc.command] == "upload_ssh_host_key_scp":
+		say(cc.app.Stderr, "warning: ", "telnet sends the switch's password and the SCP password unencrypted")
+	case sw.PinWarning(backend) == "":
 		say(cc.app.Stderr, "warning: ", "telnet sends the password unencrypted")
 	}
 }

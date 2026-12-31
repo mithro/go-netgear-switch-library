@@ -44,7 +44,7 @@ func cliWritesSupported(m *model.SwitchModel) bool {
 
 var certificateOps = map[string]bool{"get_https_certificate_status": true, "generate_https_certificate": true, "delete_https_certificate": true}
 
-var hostKeyOps = map[string]bool{"get_ssh_host_key_status": true, "generate_ssh_host_key": true, "delete_ssh_host_key": true}
+var hostKeyOps = map[string]bool{"get_ssh_host_key_status": true, "generate_ssh_host_key": true, "delete_ssh_host_key": true, "upload_ssh_host_key_scp": true}
 
 // cliSupport derives the CLI-backend verdict for (m, op).
 func cliSupport(m *model.SwitchModel, op Operation) (Support, string) {

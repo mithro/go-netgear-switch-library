@@ -59,7 +59,7 @@ Not compared:
 - Python's asynchronous API: the tests drive the synchronous one;
 - `save_config`, `set_poe_config` and the writes of SNMP communities, until Python has
   them (its #35 has the first over SNMP only, not over the command line), `set_service`, which Python leaves out on purpose, and `generate_ssh_host_key`,
-  `delete_ssh_host_key`, `generate_https_certificate` and `delete_https_certificate` (all in `pendingWrites`), and the serial console, see "Reboots
+  `delete_ssh_host_key`, `upload_ssh_host_key_scp`, `generate_https_certificate` and `delete_https_certificate` (all in `pendingWrites`), and the serial console, see "Reboots
   and the serial console";
 - `get_snmp_access`, until Python has it, and `get_ssh_host_key_status` and
   `get_https_certificate_status`, which only Go has
@@ -759,7 +759,9 @@ Each is a bug Python main (`23af0e1`) still has.
 5. **Text that could carry a second command is refused** (`fastpath/input.go`):
    control characters, `?`, anything outside printable ASCII, text that looks
    like a prompt, quotes, and spaces where one word is expected. Passwords may
-   not contain a control character. Python formats the text straight into the
+   not contain a control character. The directory of an SCP copy has to begin with "/":
+   without it `scp://user@hostdir/…` names another host, which would get the password. For the same reason its source has no "/"
+   before the "@", as in `scp://user@host` or `DOMAIN/user@host`. Python formats the text straight into the
    command (`cli_write.py`), so a
    line break in a VLAN name runs whatever follows it.
 6. **A refused read is an error** (`fastpath/reader.go` show): Python parses
@@ -1104,6 +1106,27 @@ library has run them on a switch. To have the same, Python would need:
 - to refuse to turn SSH on while a key is being generated;
 - to send the command once, wait with a limit, and then say that the outcome is not known;
 - to say after each command that SSH is off, which keys were last read, and what to do.
+
+Go also has `upload_ssh_host_key_scp` (`Switch.UploadSSHHostKeySCP`, `gngsw
+upload-ssh-host-key-scp`), which has the switch fetch a host key of one's own from an SCP
+server. To have the same, Python would need:
+
+- to check a local copy of the key first: RSA, 2048 to 4096 bits, PEM of the kind PKCS#1, no
+  passphrase; and to show its fingerprint, never the key. The MCP tool takes the public key only;
+- to refuse it over SSH, and without force if there is an RSA key or that is not known, if SSH
+  is on, if host keys are pinned without the new one, and on a stack;
+- to turn SSH off for the copy and on again, also after a refusal or Ctrl-C, but to leave it off if
+  the outcome of the copy is not known;
+- a copy dialogue that does not take "Host key file transfer operation completed
+  successfully" for the question about the SCP server's key. Python answers "yes" to every
+  "host key", in the copy of a certificate too, and twice if "continue connecting" and
+  "(yes/no" come in separate reads. Go answers once, and "host key" counts only in a line
+  that ends in "?" or ":", without a line break, after which nothing comes for a second;
+- to say "not copied" only after known words of failure, to quote a question that it left open,
+  with the SCP password hidden, and to say "nothing was changed" only if SSH was seen to be on again;
+- to compare the key that the switch then presents, or, if the host has a port and that of SSH
+  is not given, or only a console is given, to warn that whether the switch uses it is not
+  known, and to say so before asking the user.
 
 Neither library can log in with a key or store a user's key on a switch. No supported
 switch is known to accept one.

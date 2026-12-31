@@ -175,7 +175,7 @@ func (e *OnlySaveFailedError) Unwrap() error { return e.Err }
 
 // ErrNothingChanged is wrapped by the error of [DeployCertificateSCP],
 // [Writer.SetService], [Writer.SetPoEConfig], [Writer.GenerateSSHHostKey],
-// [Writer.DeleteSSHHostKey] or an operation on an SNMP community if it stopped before it sent the switch anything that changes
+// [Writer.DeleteSSHHostKey], [Writer.UploadSSHHostKeySCP] or an operation on an SNMP community if it stopped before it sent the switch anything that changes
 // it. It is [model.ErrNothingChanged].
 var ErrNothingChanged = model.ErrNothingChanged
 
@@ -208,18 +208,26 @@ func copiedFiles(copied []string) string {
 	return strings.Join(copied, " and ") + " was copied, so the switch may now use it for HTTPS"
 }
 
-// checkSCPSource checks the user@host part of the copy command.
+// checkSCPSource checks the user@host part of the copy command. A "/" ends the host of a URL,
+// so with one before the "@" what comes before it would be the host, and get the password.
 func checkSCPSource(source string) error {
+	if at := strings.LastIndex(source, "@"); strings.Contains(source, "://") || at >= 0 && strings.Contains(source[:at], "/") {
+		return errCliArgument(`the SCP source must be user@host, without scp:// and with no "/" before the "@"; nothing was sent`)
+	}
 	if source != "" {
 		source = "scp://" + source // so that a password in it is not shown
 	}
 	return checkWord("SCP source", source)
 }
 
-// checkSCPDirectory checks the directory part, which may be empty.
+// checkSCPDirectory checks the directory part, which may be empty. One without the "/" would
+// end the name of the host, and that host would get the password.
 func checkSCPDirectory(dir string) error {
 	if dir == "" {
 		return nil
+	}
+	if dir[0] != '/' {
+		return errCliArgument("the SCP directory %q must be an absolute path; nothing was sent", dir)
 	}
 	return checkWord("SCP directory", dir)
 }

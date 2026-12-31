@@ -14,6 +14,7 @@
 package virtual
 
 import (
+	"crypto"
 	"crypto/tls"
 	"encoding/binary"
 	"errors"
@@ -680,10 +681,13 @@ type State struct {
 	// ScpFiles are the files on the SCP servers, by the URL in the copy command, such
 	// as "scp://user@host/dir/name-server.pem". The HTTPS server presents a copied
 	// one. If it is not here, the fake makes up a new certificate, since the copy
-	// succeeds all the same.
+	// succeeds all the same. An SSH host key that is not here cannot be copied.
 	ScpFiles map[string]string
 	// webCertificate is what the HTTPS server presents after an upload, or nil.
 	webCertificate *tls.Certificate
+
+	// sshHostKey is what the SSH server presents after a key was copied to the switch, or nil.
+	sshHostKey crypto.Signer
 
 	// VlanMembershipPage is the layout of the FASTPATH VLAN membership page.
 	// nil on a model without that page.
@@ -934,6 +938,7 @@ func (s *State) Snapshot() *State {
 		ScpCertDeploy:             cloneScpCertDeploy(s.ScpCertDeploy),
 		ScpFiles:                  maps.Clone(s.ScpFiles),
 		webCertificate:            s.webCertificate,
+		sshHostKey:                s.sshHostKey,
 		VlanMembershipPage:        cloneVlanMembershipPage(s.VlanMembershipPage),
 		SwitchportMode:            cloneIntIntMap(s.SwitchportMode),
 		SwitchportAccessVlan:      cloneIntIntMap(s.SwitchportAccessVlan),
@@ -1007,6 +1012,7 @@ func (s *State) Restore(snap *State) {
 	s.ScpCertDeploy = snap.ScpCertDeploy
 	s.ScpFiles = snap.ScpFiles
 	s.webCertificate = snap.webCertificate
+	s.sshHostKey = snap.sshHostKey
 	s.VlanMembershipPage = snap.VlanMembershipPage
 	s.SwitchportMode = snap.SwitchportMode
 	s.SwitchportAccessVlan = snap.SwitchportAccessVlan
