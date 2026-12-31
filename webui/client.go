@@ -571,7 +571,7 @@ func (c *HTTPClient) loginLocked(ctx context.Context) error {
 	}
 	if err := login(ctx); err != nil {
 		if c.spec.HTTPSOnRequest && !errors.Is(err, model.ErrIdentityMismatch) {
-			err = fmt.Errorf("%w (%s)", err, untriedHTTPS)
+			err = fmt.Errorf("%w (%s)", err, c.spec.untriedHTTPS())
 		}
 		return &loginError{err}
 	}

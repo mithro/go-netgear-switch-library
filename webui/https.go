@@ -48,5 +48,11 @@ func (s *HTTPModelSpec) asksForHTTPS() bool {
 }
 
 // untriedHTTPS is what an error of a login over HTTPS adds.
-const untriedHTTPS = "HTTPS was asked for, so plain HTTP is not tried. Nobody has tried this model's web UI over HTTPS. " +
-	"What the switch offers there is shown by GetHTTPSCertificate, or \"gngsw https-certificate\", which accepts older versions and ciphers than this login"
+func (s *HTTPModelSpec) untriedHTTPS() string {
+	limits := "accepts older versions and ciphers than this login"
+	if s.OldTLS {
+		limits = "accepts RC4 too, which this login does not. A switch that has nothing newer than SSL 3 cannot be reached by either"
+	}
+	return "HTTPS was asked for, so plain HTTP is not tried. Nobody has tried this model's web UI over HTTPS. " +
+		"What the switch offers there is shown by GetHTTPSCertificate, or \"gngsw https-certificate\", which " + limits
+}
