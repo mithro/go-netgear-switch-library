@@ -135,9 +135,10 @@ func readEntries(service model.Service, text string) []entry {
 type serviceStates struct {
 	list    []model.ServiceStatus
 	entries map[model.Service][]entry
-	// generating is the type of the SSH host key that is being made, in the switch's
-	// word, or "" if there is none or the switch does not say.
-	generating string
+	// generating is the type of the SSH host key that is being made, or "" if there is none
+	// or the switch does not say. oddGenerating is what it says if that is another word,
+	// such as "No": no switch's word for it was recorded.
+	generating, oddGenerating string
 }
 
 // letIn notes that this session goes over service. Over SSH that shows that the switch
@@ -423,6 +424,10 @@ func (w *Writer) serviceWarnings(service model.Service, on bool, before, after s
 			out = append(out, after.needs(service, "a certificate", certificateLabel))
 		case model.ServiceSSH:
 			out = append(out, after.needs(service, "host keys", hostKeysLabel))
+			if before.oddGenerating != "" {
+				out = append(out, fmt.Sprintf("the switch said %q for %q, which this library does not know; if it was generating a key, SSH should have stayed off until that was done",
+					before.oddGenerating, generatingLabel))
+			}
 		default:
 			out = append(out, serviceTitle(service)+" sends passwords unencrypted")
 		}

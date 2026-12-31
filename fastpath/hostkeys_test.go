@@ -18,14 +18,15 @@ const rsaMade, rsaGone = "crypto key generate rsa", "no crypto key generate rsa"
 // "show ip ssh". The last one stays.
 type keySwitch struct {
 	scriptedSession
-	carrier model.Backend
-	pages   []string
-	ports   string
-	said    string               // the answer to the command that generates or deletes
-	failed  error                // and its error
-	broken  error                // what the reads after it give
-	then    func(command string) // called after each command
-	reads   int
+	carrier     model.Backend
+	pages       []string
+	ports       string
+	said        string               // the answer to the command that generates or deletes
+	failed      error                // and its error
+	broken      error                // what the reads after it give
+	brokenAfter int                  // how many reads after it work first
+	then        func(command string) // called after each command
+	reads       int
 }
 
 func (s *keySwitch) CarriedBy() model.Backend { return s.carrier }
@@ -42,7 +43,9 @@ func (s *keySwitch) Run(ctx context.Context, command string) (string, error) {
 	switch {
 	case command == "show ip ssh":
 		if changed && s.broken != nil {
-			return "", s.broken
+			if s.brokenAfter--; s.brokenAfter < 0 {
+				return "", s.broken
+			}
 		}
 		s.reads++
 		page := s.pages[0]
@@ -155,6 +158,14 @@ func TestGenerateHostKeyWaitsForIt(t *testing.T) {
 			t.Errorf("%s: warnings %q", name, got.Warnings)
 		}
 	}
+	s := &keySwitch{pages: []string{off, busy, busy, done}, said: "% Generating 1024 bit RSA keys"}
+	if got, err := keyWriter(t, s, "m4300-24x").GenerateSSHHostKey(t.Context(), model.SSHKeyRSA, true); err != nil || !strings.Contains(strings.Join(got.Warnings, "\n"), s.said) {
+		t.Errorf("an answer that looks like a refusal: %+v, %v", got, err)
+	}
+	s = &keySwitch{pages: []string{off, off, busy, done}, said: "% Generating 1024 bit RSA keys"}
+	if _, err := keyWriter(t, s, "m4300-24x").GenerateSSHHostKey(t.Context(), model.SSHKeyRSA, true); err != nil {
+		t.Errorf("the same, and the work starts late: %v", err)
+	}
 }
 
 func TestWarningsAfterGeneratingAHostKey(t *testing.T) {
@@ -262,6 +273,7 @@ func TestDeleteHostKey(t *testing.T) {
 		{[]string{sshPage("Disabled", "RSA", "None"), none}, "", "has no RSA key (it has: none); make one with \"--backend telnet generate"},
 		{[]string{both, both, sshPage("Disabled", "", "None"), dsa}, "", "keep telnet on"},
 		{[]string{both, dsa}, "RSA key deleted.", "RSA key deleted."},
+		{[]string{both, both, dsa}, "% Deleting.", "% Deleting."},
 	} {
 		s := &keySwitch{carrier: model.BackendTelnet, pages: tc.pages, said: tc.said}
 		got, err := keyWriter(t, s, "m4300-16x").DeleteSSHHostKey(t.Context(), model.SSHKeyRSA, true)
@@ -294,6 +306,9 @@ func TestHostKeyFailuresAfterTheCommand(t *testing.T) {
 		{"no line about the work", true, keySwitch{pages: []string{"Administrative Mode: ... Disabled\nKeys Present: ... None"}}, "names no host key of that type", true},
 		{"no word for the keys", true, keySwitch{pages: []string{none, blank}}, "names no host key of that type", true},
 		{"refused", true, keySwitch{pages: []string{none}, said: "% No."}, `% No.; SSH is off`, false},
+		{"looks like a refusal while it works", true, keySwitch{pages: []string{none, busy}, said: "% Generating 1024 bit RSA keys"}, "still generating a key after 2m0s", true},
+		{"the state changes before a read fails", true, keySwitch{pages: []string{none, busy}, brokenAfter: 1, broken: gone}, "it was generating: rsa", true},
+		{"SSH turns on", true, keySwitch{pages: []string{none, sshPage("Enabled", "None", "RSA")}}, "SSH reads as on; ", true},
 		{"answers and never works", true, keySwitch{pages: []string{none}, said: "Started."}, `answered with "Started."`, true},
 		{"answers and dies", true, keySwitch{pages: []string{none}, said: "Sure?", broken: gone}, `answered with "Sure?"`, true},
 		{"delete: session dies", false, keySwitch{pages: []string{rsa}, failed: gone}, "gone", true},
@@ -301,7 +316,7 @@ func TestHostKeyFailuresAfterTheCommand(t *testing.T) {
 		{"delete: refused", false, keySwitch{pages: []string{rsa}, said: "% No."}, "% No.; SSH is off", false},
 		{"delete: answers without effect", false, keySwitch{pages: []string{rsa}, said: "No."}, "still names a host key", true},
 		{"delete: no effect", false, keySwitch{pages: []string{rsa}}, "still names a host key", false},
-		{"delete: no word after it", false, keySwitch{pages: []string{rsa, blank}}, "may mean that it has no key now", true},
+		{"delete: no word after it", false, keySwitch{pages: []string{rsa, blank}}, "make one with " + makeRSAKey + ", which needs --force", true},
 	} {
 		s := &tc.s
 		w := keyWriter(t, s, "m4300-24x")
@@ -320,7 +335,11 @@ func TestHostKeyFailuresAfterTheCommand(t *testing.T) {
 		if noEffect := strings.Contains(tc.says, "names") && !tc.unknown; errors.As(err, &verification) != noEffect {
 			t.Errorf("%s: %T", tc.name, err)
 		}
-		for _, next := range []string{"SSH is off, so keep telnet on", "the host keys last read: ", lookAtKeys, turnSSHOn} {
+		off := "SSH is off, so keep telnet on"
+		if tc.name == "SSH turns on" {
+			off = "SSH reads as on"
+		}
+		for _, next := range []string{off, "the host keys last read: ", lookAtKeys, turnSSHOn} {
 			if !strings.Contains(err.Error(), next) {
 				t.Errorf("%s: %v, want %s", tc.name, err, next)
 			}
@@ -394,11 +413,15 @@ func TestSSHWithoutAUsableKeyIsNoWayIn(t *testing.T) {
 }
 
 func TestSSHStaysOffWhileAKeyIsGenerated(t *testing.T) {
-	for word, refused := range map[string]bool{"None": false, "": false, "RSA": true, "Yes": true} {
+	for word, refused := range map[string]bool{"None": false, "": false, "RSA": true, "both": true, "Yes": false, "No": false, "-": false, "0": false} {
 		s := &serviceSwitch{carrier: model.BackendTelnet, on: servicesOn("telnet"), lines: map[string]string{"show ip ssh": "\nKeys Present: ...... None\nKey Generation in Progress: ..... " + word}}
-		_, err := mustNewWriter(t, s, mustGetModel(t, "m4300-24x")).SetService(t.Context(), model.ServiceSSH, true, true)
-		if errors.Is(err, ErrNothingChanged) != refused {
+		got, err := mustNewWriter(t, s, mustGetModel(t, "m4300-24x")).SetService(t.Context(), model.ServiceSSH, true, true)
+		if errors.Is(err, ErrNothingChanged) != refused || !refused && err != nil {
 			t.Errorf("Key Generation In Progress %q: %v, refused should be %t", word, err, refused)
+		}
+		odd := !refused && word != "" && word != "None"
+		if warned := strings.Contains(strings.Join(got.Warnings, "\n"), fmt.Sprintf("said %q for", word)); warned != odd {
+			t.Errorf("Key Generation In Progress %q: %q, warned should be %t", word, got.Warnings, odd)
 		}
 	}
 }

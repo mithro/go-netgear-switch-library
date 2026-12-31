@@ -290,11 +290,17 @@ func (w *Writer) GenerateSSHHostKey(ctx context.Context, t model.SSHKeyType, for
 	}, nil
 }
 
+// refusalLooks is how often to look at the state before an answer that looks like a refusal
+// is taken for one: other switches also begin lines about progress with "%".
+const refusalLooks = 2
+
 // awaitHostKey reads the state until a key of type t is there and none is being made. Only
-// a known refusal ends the wait at once: any other answer may say that the work began.
+// what looks like a refusal ends the wait early, if the state agrees: any other answer may
+// say that the work began.
 func (w *Writer) awaitHostKey(ctx context.Context, t model.SSHKeyType, said string, before hostKeyPage) (hostKeyPage, error) {
 	command, last := hostKeyCmd(t, true), before
-	for deadline := w.clock().Add(hostKeyWait); ; {
+	deadline := w.clock().Add(hostKeyWait)
+	for look := 1; ; look++ {
 		page, err := w.reader.hostKeys(ctx)
 		if err != nil {
 			return page, unknownHostKey(command, said, last, err)
@@ -303,10 +309,10 @@ func (w *Writer) awaitHostKey(ctx context.Context, t model.SSHKeyType, said stri
 		busy, there := len(page.Generating) > 0, slices.Contains(page.Present, t)
 		late := !w.clock().Before(deadline)
 		switch {
-		case rejectionRE.MatchString(said):
-			return page, refusedHostKey(command, said, page)
 		case there && !busy:
 			return page, nil
+		case !busy && look >= refusalLooks && rejectionRE.MatchString(said):
+			return page, refusedHostKey(command, said, page)
 		case late && busy:
 			return page, unknownHostKey(command, said, page, fmt.Errorf("the switch was still generating a key after %s", hostKeyWait))
 		case late && (said != "" || page.Generating == nil || page.Present == nil):
@@ -379,13 +385,14 @@ func (w *Writer) awaitDeletion(ctx context.Context, t model.SSHKeyType, said str
 		}
 		last = page
 		switch {
-		case rejectionRE.MatchString(said):
-			return page, refusedHostKey(command, said, page)
 		case page.Present != nil && !slices.Contains(page.Present, t):
 			return page, nil
+		case page.Present != nil && look >= refusalLooks && rejectionRE.MatchString(said):
+			return page, refusedHostKey(command, said, page)
 		case look < deletedKeyLooks:
 		case page.Present == nil:
-			return page, unknownHostKey(command, said, page, fmt.Errorf("the switch shows %q without a word, which may mean that it has no key now", hostKeysLabel))
+			return page, unknownHostKey(command, said, page, fmt.Errorf("the switch shows %q without a word, which may mean that it has no key now; "+
+				"if that stays so, make one with %s, which needs --force then", hostKeysLabel, makeRSAKey))
 		case said != "":
 			return page, unknownHostKey(command, said, page, errors.New("the switch still names a host key of that type"))
 		default:
@@ -421,7 +428,11 @@ func whatNow(last hostKeyPage) string {
 	if last.SSHEnabled {
 		ssh = "SSH reads as on"
 	}
-	return fmt.Sprintf("%s; the host keys last read: %s. Look with %s; once there is an RSA key, turn SSH on with %s", ssh, keyNames(last.Present), lookAtKeys, turnSSHOn)
+	work := ""
+	if len(last.Generating) > 0 {
+		work = ", and it was generating: " + keyNames(last.Generating)
+	}
+	return fmt.Sprintf("%s; the host keys last read: %s%s. Look with %s; once there is an RSA key, turn SSH on with %s", ssh, keyNames(last.Present), work, lookAtKeys, turnSSHOn)
 }
 
 // changedWarnings are those of both changes: how SSH is now, and what the switch did not
