@@ -571,7 +571,8 @@ Python main (`23af0e1`) still behaves the other way in each of these.
 1. **If a switch accepted a change and only reading it back fails,** the error of every
    backend says so and wraps `ErrNotReadBack`. Python raises the bare error of the read over
    SNMP, NSDP and the command line. The class of the error is the same, so gngsw ends with 1 in both.
-   For the web pages see point 5 of the next section.
+   Go only says that the change was sent if the command line gave the answer to another command
+   meanwhile. For the web pages see point 5 of the next section.
 2. **After a lost answer to creating or deleting a VLAN over SNMP** the VLANs are read once. If
    the change is there it is no error, else the error says what was read. Python raises the
    error of the request.

@@ -214,7 +214,11 @@ func errAnswer(text, format string, a ...any) error {
 // errNotReadBack is the error of a write that was sent, when reading the setting
 // back failed with err. Without it an [ErrCliCommandRejected] from that read would
 // look like a write that was refused, and an [ErrNotSent] like one that was not made.
+// After an [ErrCliWrongAnswer] the silence that the change got may not have been its answer.
 func errNotReadBack(what string, err error) error {
+	if errors.Is(err, ErrCliWrongAnswer) {
+		return cli.Without(fmt.Errorf("%s: the change was sent, but it could not be read back. The session may be one answer behind, so it is not known whether the switch accepted the change: %w", what, err), ErrNotSent)
+	}
 	return cli.Without(model.NotReadBack(what, err), ErrNotSent)
 }
 

@@ -738,7 +738,7 @@ func TestVLANReadBackOfAnotherVLANIsNotTrusted(t *testing.T) {
 			t.Fatal(err)
 		}
 		err = write(w)
-		if !wrote || !errors.Is(err, ErrCliCommandRejected) || !strings.Contains(err.Error(), model.ErrNotReadBack.Error()) ||
+		if !wrote || !errors.Is(err, ErrCliCommandRejected) || !strings.Contains(err.Error(), "the change was sent, but it could not be read back") ||
 			!strings.Contains(err.Error(), "but the switch showed VLAN 1") {
 			t.Errorf("%s: %v (sent: %v), want an error about VLAN 1", name, err, wrote)
 		}

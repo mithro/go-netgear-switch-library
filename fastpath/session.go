@@ -137,7 +137,7 @@ var ErrNotSent = fmt.Errorf("%w: command not sent", ErrCliTransport)
 // speed that cannot be forced.
 //
 // If it comes from reading a setting back, the error wraps
-// [model.ErrNotReadBack] too, and the change was made as far as is known.
+// [model.ErrNotReadBack] too, or with [ErrCliWrongAnswer] says that the change was sent.
 var ErrCliCommandRejected = errors.New("fastpath: cli command rejected")
 
 // ErrCliWrongAnswer is wrapped, beside [ErrCliCommandRejected], when a command got

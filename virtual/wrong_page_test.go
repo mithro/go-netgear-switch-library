@@ -172,7 +172,7 @@ func TestAWrongPageAfterAWriteSaysThatItWasSent(t *testing.T) {
 				t.Fatal(err)
 			}
 			err = tt.write(w)
-			if want := tt.what + ": " + model.ErrNotReadBack.Error() + ": "; !errors.Is(err, fastpath.ErrCliWrongAnswer) || !strings.HasPrefix(err.Error(), want) {
+			if want := tt.what + ": the change was sent, but it could not be read back. "; !errors.Is(err, fastpath.ErrCliWrongAnswer) || !strings.HasPrefix(err.Error(), want) {
 				t.Errorf("%s: %s = %v, want %q", key, name, err, want)
 			}
 			if !slices.Contains(s.sent, after) {
