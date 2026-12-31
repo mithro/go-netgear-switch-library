@@ -26,9 +26,9 @@ const snmpAccessOnlySNMP = "who may use SNMP is read and changed over SNMP only.
 // GetSNMPAccess lists who may use SNMP: the communities, with their access, the
 // addresses that may use them and whether they are active, and the SNMPv3 users.
 //
-// The name of a community is its password. The result has it in
-// [SNMPCommunity.Name], which prints as "(hidden)" and which JSON leaves out; only its
-// Reveal method gives it away. Read the Warnings too.
+// The name of a community is its password. The result has it in the Name of each
+// [SNMPCommunity], which prints as "(hidden)" and which JSON leaves out; only its Reveal
+// method gives it away. Read the Warnings too.
 //
 // Only SNMP serves it, on the GSM7252PS, S3300, M4300-24X and M4300-16X. The list of
 // communities follows the text of NETGEAR's MIB, and nobody has read it on a real

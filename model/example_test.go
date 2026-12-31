@@ -117,7 +117,7 @@ func ExampleParseSNMPAllowFrom() {
 
 // A write that was sent but does not read back. Before and After are for a person.
 func ExampleWriteVerificationError() {
-	var err error = fmt.Errorf("port 3: %w", &model.WriteVerificationError{Msg: "PoE is still on", Before: "on", After: "on"})
+	err := fmt.Errorf("port 3: %w", &model.WriteVerificationError{Msg: "PoE is still on", Before: "on", After: "on"})
 	var failed *model.WriteVerificationError
 	if errors.As(err, &failed) {
 		fmt.Println(failed.Msg, "- now:", failed.After)
