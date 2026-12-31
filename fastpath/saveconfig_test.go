@@ -217,6 +217,7 @@ func TestLongAnswersShowWhatCounted(t *testing.T) {
 	for answer, want := range map[string][]string{
 		long + "Configuration Saved!":                              {"line of text", "Configuration Saved!"},
 		long + "Error: no space\n" + long + "Configuration Saved!": {"Error: no space", "Configuration Saved!"},
+		"Configuration Saved!\n" + long + "Error: no space":        {"Configuration Saved!", "Error: no space"},
 		"Configuration Saved!\n" + long:                            {"Configuration Saved! line of text"},
 		long:                                                       {"line of text"},
 	} {
