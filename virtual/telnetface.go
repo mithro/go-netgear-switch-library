@@ -337,8 +337,7 @@ func (f *TelnetFace) serveConn(conn net.Conn) {
 		return
 	}
 	face := NewCliFace(f.state, f.spec)
-	restarted := f.state.restartedSince()
-	face.hungUp = func() bool { return restarted() || f.state.hangsUp("telnet") }
+	face.boot, face.service = bootOf(conn), "telnet"
 	// CliFace.Close is a documented no-op (cliface.go); nothing to report.
 	defer func() { _ = face.Close() }()
 	// ModelKey is set once at construction and never changed afterward in

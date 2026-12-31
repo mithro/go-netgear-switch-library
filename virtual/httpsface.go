@@ -96,8 +96,8 @@ func (f *HTTPSFace) Start() (int, error) {
 	}
 	f.silent = &silentConns{}
 	f.srv = &http.Server{
-		ConnState: f.silent.watch,
-		Handler:   http.HandlerFunc(f.pages.serveHTTP),
+		ConnState: f.silent.watch, ConnContext: withBoot,
+		Handler: http.HandlerFunc(f.pages.serveHTTP),
 		TLSConfig: &tls.Config{
 			GetCertificate: f.certificate,
 			MinVersion:     f.versions.oldest, //nolint:gosec // as old as the switch

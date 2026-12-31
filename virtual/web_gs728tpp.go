@@ -279,7 +279,7 @@ func RenderGS728TPPDeviceInfoAndSensors(state *State) string {
 		fmt.Fprintf(&diag, "<%s>%s</%s>", s.Instance, s.Raw, s.Instance)
 	}
 	upTime := "1366421600"
-	if state.boot.number > 0 {
+	if state.currentBoot().number > 0 {
 		upTime = "0"
 	}
 	dev := "<DeviceBasicInfo type=\"section\">" +

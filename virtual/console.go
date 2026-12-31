@@ -62,17 +62,25 @@ func NewConsoleFace(state *State, spec *fastpath.CliModelSpec, username, passwor
 // ended the session of a switch that does not restart (see RestartSim). After a restart
 // Enter shows the login again. Its error is that of a login or of Before.
 func (f *ConsoleFace) Serve(ctx context.Context, line io.ReadWriter) error {
-	in := &cliInput{r: bufio.NewReader(whileUp{line, f.state}), lfIsEnter: f.LFIsEnter, keepsCtrlU: f.KeepsCtrlU, typed: f.HalfTyped}
-	write := func(text string) bool {
-		_, err := io.WriteString(line, text)
-		return err == nil
+	serial := &bootLine{Reader: line, state: f.state, boot: f.state.bootNow()}
+	in := &cliInput{r: bufio.NewReader(serial), lfIsEnter: f.LFIsEnter, keepsCtrlU: f.KeepsCtrlU, typed: f.HalfTyped, serial: serial}
+	err := f.serveAsLeft(ctx, line, in)
+	for errors.Is(err, errRestarted) || errors.Is(err, errSessionEnded) {
+		serial.next()
+		in.skipLF = false
+		if _, err = in.line(); err == nil {
+			err = f.serveLogins(ctx, line, in, nil, false, "")
+		}
 	}
-	write(f.Prints)
-	f.state.LockState()
-	modelKey := f.state.ModelKey
-	f.state.UnlockState()
+	return err
+}
 
-	face := NewCliFace(f.state, f.spec)
+// serveAsLeft serves a console on which somebody may have left something. Its error is
+// errRestarted or errSessionEnded if the switch restarts.
+func (f *ConsoleFace) serveAsLeft(ctx context.Context, line io.ReadWriter, in *cliInput) error {
+	write := func(text string) { _, _ = io.WriteString(line, text) }
+	write(f.Prints)
+	face := f.session(in)
 	for _, command := range f.Before {
 		if _, err := face.Run(ctx, command); err != nil {
 			return err
@@ -84,17 +92,35 @@ func (f *ConsoleFace) Serve(ctx context.Context, line io.ReadWriter) error {
 			return err
 		}
 		if f.LoggedIn && command != "" { // the end of what somebody typed
-			write("\r\n" + face.answer(command))
+			answer, err := face.answer(command)
+			if err != nil {
+				return err
+			}
+			write("\r\n" + answer)
 		}
 	}
 	if f.Screen != "" {
 		write(f.Screen)
-		_, _ = io.Copy(io.Discard, in.r)
+		_, err := io.Copy(io.Discard, in.r)
+		if errors.Is(err, errRestarted) {
+			return err
+		}
 		return nil
 	}
-	logLine := f.LogAfterLogin
-	for loggedIn, named := f.LoggedIn, f.NamedAlready; ; loggedIn = false {
-		for !loggedIn {
+	if !f.LoggedIn {
+		face = nil
+	}
+	return f.serveLogins(ctx, line, in, face, f.NamedAlready, f.LogAfterLogin)
+}
+
+// serveLogins serves one session after another, the first in face if that is not nil.
+func (f *ConsoleFace) serveLogins(ctx context.Context, line io.ReadWriter, in *cliInput, face *CliFace, named bool, logLine string) error {
+	write := func(text string) { _, _ = io.WriteString(line, text) }
+	f.state.LockState()
+	modelKey := f.state.ModelKey
+	f.state.UnlockState()
+	for ; ; face = nil {
+		for face == nil {
 			user := ""
 			if !named {
 				write("\r\nUser:" + logLine)
@@ -116,22 +142,26 @@ func (f *ConsoleFace) Serve(ctx context.Context, line io.ReadWriter) error {
 			}
 			f.state.received.passwords.Add(1)
 			write(strings.Repeat("*", len(password)) + "\r\n")
-			loggedIn = user == f.username && password == f.password
+			if user == f.username && password == f.password {
+				face = f.session(in)
+			}
 		}
 		write("\r\n")
-		restarted := f.state.restartedSince()
-		face.hungUp = restarted
-		if !cliServe(ctx, line, in, face, modelKey) {
-			if !restarted() {
-				return nil
-			}
-			_, _ = in.r.Discard(in.r.Buffered()) // typed before it went down
-			if _, err := in.line(); err != nil {
-				return err
-			}
+		loggedOut := cliServe(ctx, line, in, face, modelKey)
+		if in.serial.restarted() {
+			return errRestarted
 		}
-		face = NewCliFace(f.state, f.spec)
+		if !loggedOut {
+			return nil
+		}
 	}
+}
+
+// session is a new one of the boot that in belongs to.
+func (f *ConsoleFace) session(in *cliInput) *CliFace {
+	face := NewCliFace(f.state, f.spec)
+	face.boot = in.serial.boot
+	return face
 }
 
 // consoleServer is a console on a pseudo-terminal, where there are any, and another one

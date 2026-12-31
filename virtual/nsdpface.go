@@ -225,6 +225,7 @@ func (f *NsdpFace) serve(conn *net.UDPConn, stopped <-chan struct{}) {
 			continue // malformed request datagram: ignore, as hardware does
 		}
 
+		boot := f.state.bootNow()
 		resp, err := f.handle(req)
 		if err != nil {
 			continue // e.g. a non-ASCII NsdpPassword: drop, don't ever crash the loop
@@ -250,7 +251,9 @@ func (f *NsdpFace) serve(conn *net.UDPConn, stopped <-chan struct{}) {
 				defer f.wg.Done()
 				select {
 				case <-time.After(r.After):
-					sendNSDP(conn, raddr, r.Packet)
+					if f.state.bootNow() == boot { // a restart loses it
+						sendNSDP(conn, raddr, r.Packet)
+					}
 				case <-stopped:
 				}
 			}()
@@ -283,7 +286,7 @@ func (f *NsdpFace) handle(req nsdp.Packet) (*nsdp.Packet, error) {
 	if f.state.down() {
 		return nil, nil
 	}
-	if number := f.state.boot.number; number != f.boot {
+	if number := f.state.currentBoot().number; number != f.boot {
 		f.boot, f.authFailures = number, 0
 		f.saltMu.Lock()
 		f.saltCounter = 0 // the one it gave out before is no longer good

@@ -53,7 +53,9 @@ type ReloadSim struct {
 
 // cliReload answers "reload". down is true if the session ends with it.
 func cliReload(ctx context.Context, write func(string) bool, in *cliInput, face *CliFace) (down bool, err error) {
-	face.state.LockState()
+	if err := face.lock(); err != nil {
+		return false, err
+	}
 	sim, unsaved := face.state.Reload, face.state.Unsaved()
 	face.state.UnlockState()
 
@@ -105,7 +107,9 @@ func cliReload(ctx context.Context, write func(string) bool, in *cliInput, face 
 		return false, err
 	}
 	if sim.AfterYes != ReloadPrompts { // before the notice, which ends the client's wait
-		face.state.LockState()
+		if err := face.lock(); err != nil {
+			return false, err
+		}
 		hangUp, back := face.state.reboot(), face.state.Restart.Down
 		face.state.UnlockState()
 		if sim.AfterYes == ReloadSilent {
@@ -122,7 +126,7 @@ func cliReload(ctx context.Context, write func(string) bool, in *cliInput, face 
 		return false, nil
 	}
 	if sim.AfterYes == ReloadSilent {
-		_, _ = io.Copy(io.Discard, in.r) // until the client leaves
+		_, _ = io.Copy(io.Discard, in.r) // until the client leaves, or uses a console after a restart
 	}
 	return true, nil
 }

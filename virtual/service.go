@@ -2,13 +2,12 @@ package virtual
 
 import "net"
 
-// hangsUp reports whether service is off in Services and new clients of it are turned
-// away. A service that is not in there counts as on, since the model shows nothing of it.
-func (s *State) hangsUp(service string) bool {
-	s.LockState()
-	defer s.UnlockState()
+// turnedOff reports whether service is off in Services and its clients are turned away. A
+// service that is not in there counts as on, since the model shows nothing of it. Hold the
+// lock.
+func (s *State) turnedOff(service string) bool {
 	sim, known := s.Services[service]
-	return s.down() || known && !sim.Enabled && !s.servedOff[service]
+	return known && !sim.Enabled && !s.servedOff[service]
 }
 
 // serveUntilOn makes service answer although it is off, until it has been turned on. The
@@ -43,9 +42,19 @@ func (l *serviceListener) Accept() (net.Conn, error) {
 		if err != nil {
 			return nil, err
 		}
-		if !l.state.hangsUp(l.service) {
-			return l.state.untilRestart(conn), nil
+		if served := l.serve(conn); served != nil {
+			return served, nil
 		}
 		_ = conn.Close()
 	}
+}
+
+// serve returns conn as one of this boot, or nil if the service turns it away.
+func (l *serviceListener) serve(conn net.Conn) net.Conn {
+	l.state.LockState()
+	defer l.state.UnlockState()
+	if l.state.down() || l.state.turnedOff(l.service) {
+		return nil
+	}
+	return l.state.untilRestart(conn)
 }

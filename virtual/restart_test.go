@@ -252,6 +252,24 @@ func isTimeout(err error) bool {
 	return errors.As(err, &timeout) && timeout.Timeout()
 }
 
+// typeInto types into a command line and returns what it prints, which ends with until.
+func typeInto(t *testing.T, keys net.Conn, lines *bufio.Reader, typed, until string) string {
+	t.Helper()
+	_ = keys.SetDeadline(time.Now().Add(30 * time.Second))
+	if _, err := io.WriteString(keys, typed); err != nil {
+		t.Fatal(err)
+	}
+	var got strings.Builder
+	for !strings.HasSuffix(got.String(), until) {
+		b, err := lines.ReadByte()
+		if err != nil {
+			t.Fatalf("%q, then %v", got.String(), err)
+		}
+		got.WriteByte(b)
+	}
+	return got.String()
+}
+
 // The console is silent while the switch is down, forgets what is typed then, and asks for
 // the login afterwards. Another way of rebooting ends its session too.
 func TestTheConsoleAcrossARestart(t *testing.T) {
@@ -270,22 +288,7 @@ func TestTheConsoleAcrossARestart(t *testing.T) {
 			t.Fatal(err)
 		}
 		lines := bufio.NewReader(keys)
-		say := func(keysTyped, until string) string {
-			t.Helper()
-			_ = keys.SetDeadline(time.Now().Add(30 * time.Second))
-			if _, err := io.WriteString(keys, keysTyped); err != nil {
-				t.Fatal(err)
-			}
-			var got strings.Builder
-			for !strings.HasSuffix(got.String(), until) {
-				b, err := lines.ReadByte()
-				if err != nil {
-					t.Fatalf("%q, then %v", got.String(), err)
-				}
-				got.WriteByte(b)
-			}
-			return got.String()
-		}
+		say := func(typed, until string) string { t.Helper(); return typeInto(t, keys, lines, typed, until) }
 		say("\r", "User:")
 		say("admin\r", "Password:")
 		say("password\r", ">")
@@ -409,5 +412,406 @@ func TestARestartEndsTheLockoutOverNSDP(t *testing.T) {
 	sw.State.reboot()()
 	if reply, err := face.handle(read); err != nil || reply == nil || face.authFailures != 0 || face.saltIssued() {
 		t.Errorf("after: %v, %v, %d failures", reply, err, face.authFailures)
+	}
+}
+
+// rebootBy reboots st as somebody else does, and leaves the closing of connections for later.
+func rebootBy(st *State) (hangUp func()) {
+	st.LockState()
+	defer st.UnlockState()
+	return st.reboot()
+}
+
+// A question that is open when somebody else reboots the switch is gone: the key that
+// would have answered it does nothing, and Enter shows the login.
+func TestAQuestionDoesNotSurviveARestart(t *testing.T) {
+	for name, tc := range map[string]struct{ command, question, answer string }{
+		"save before a reload": {"reload", "save them now? (y/n) ", "y\r"},
+		"reload":               {"reload", "reload the stack? (y/n) ", "y\r"},
+		"write memory":         {"write memory", "to save? (y/n) ", "y\r"},
+		"logout":               {"logout", "save them now? (y/n) ", "y\r"},
+		"half a command":       {"", "", "ad\r"},
+		"password":             {"", "Password:", "password\r"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			sw, err := NewVirtualSwitch("m4300-24x", WithRestart(0), WithConsole())
+			if err != nil {
+				t.Fatal(err)
+			}
+			st := sw.State
+			st.Shell.LogoutAsks, st.Reload.AfterYes = true, ReloadSilent
+			if name != "reload" {
+				st.Hostname = "unsaved"
+			}
+			if err := sw.Start(); err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = sw.Stop() }()
+			keys, err := net.Dial("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(sw.ConsolePort)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = keys.Close() }()
+			lines := bufio.NewReader(keys)
+			say := func(typed, until string) string { t.Helper(); return typeInto(t, keys, lines, typed, until) }
+			say("\r", "User:")
+			say("admin\r", "Password:")
+			if name != "password" {
+				say("password\r", ">")
+				if name == "half a command" {
+					if _, err := io.WriteString(keys, "relo"); err != nil {
+						t.Fatal(err)
+					}
+				} else {
+					say(tc.command+"\r", tc.question)
+				}
+			}
+			rebootBy(st)()
+			if got := say(tc.answer, ":"); !strings.HasSuffix(got, "\r\nUser:") || strings.Contains(got, ">") {
+				t.Errorf("the console shows %q", got)
+			}
+			st.LockState()
+			defer st.UnlockState()
+			if st.Reboots != 1 || st.Unsaved() || st.ScpCertDeploy != nil {
+				t.Errorf("%d reboots, unsaved %v, saved over the command line %v; want 1 and nothing else", st.Reboots, st.Unsaved(), st.ScpCertDeploy != nil)
+			}
+		})
+	}
+}
+
+// ReloadSilent on the console, which has no connection to close: Enter shows the login once
+// the switch is back.
+func TestASilentReloadOnTheConsole(t *testing.T) {
+	const down = 500 * time.Millisecond
+	sw, err := NewVirtualSwitch("m4300-24x", WithRestart(down), WithConsole())
+	if err != nil {
+		t.Fatal(err)
+	}
+	sw.State.Reload.AfterYes = ReloadSilent
+	if err := sw.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = sw.Stop() }()
+	keys, err := net.Dial("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(sw.ConsolePort)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = keys.Close() }()
+	lines := bufio.NewReader(keys)
+	typeInto(t, keys, lines, "\r", "User:")
+	typeInto(t, keys, lines, "admin\r", "Password:")
+	typeInto(t, keys, lines, "password\r", ">")
+	typeInto(t, keys, lines, "reload\r", "(y/n) ")
+	typeInto(t, keys, lines, "y", "y\r\n")
+	time.Sleep(3 * down)
+	if got := typeInto(t, keys, lines, "\r", ":"); got != "\r\nUser:" {
+		t.Errorf("the console shows %q", got)
+	}
+}
+
+// A command that was on its way when somebody else rebooted the switch does nothing, also
+// before the connection closes.
+func TestACommandFromBeforeARestartDoesNothing(t *testing.T) {
+	for kind, open := range socketShells {
+		t.Run(kind, func(t *testing.T) {
+			t.Parallel()
+			sw, err := NewVirtualSwitch("m4300-24x", WithRestart(0))
+			if err != nil {
+				t.Fatal(err)
+			}
+			shell := open(t, sw.State, sw.modelInfo, 10*time.Second)
+			if _, err := shell.Run(t.Context(), "show version"); err != nil {
+				t.Fatal(err)
+			}
+			hangUp := rebootBy(sw.State)
+			defer hangUp()
+			if out, err := shell.Run(t.Context(), "configure terminal"); err == nil {
+				t.Errorf("the switch answered %q", out)
+			}
+		})
+	}
+	// The check and the change are one step: nothing can come between them.
+	st := SeedM4300_24X()
+	st.Restart.Restarts = true
+	st.saveNow()
+	face := NewCliFace(st, fastpath.CLISpecs["m4300-24x"])
+	face.boot = st.bootNow()
+	st.reboot()()
+	st.Hostname = "changed since"
+	_, ran := face.Run(t.Context(), "configure terminal")
+	_, saved := face.RunWriteMemory(t.Context(), "write memory", false)
+	_, copied := face.RunSCPCopy(t.Context(), "copy scp://u@h/a.pem nvram:sslpem-server", "")
+	for what, err := range map[string]error{"a command": ran, "write memory": saved, "a copy": copied} {
+		if !errors.Is(err, errSessionEnded) {
+			t.Errorf("%s: %v", what, err)
+		}
+	}
+	in := func(keys string) *cliInput { return &cliInput{r: bufio.NewReader(strings.NewReader(keys))} }
+	write := func(string) bool { return true }
+	if _, err := cliReload(t.Context(), write, in("yy"), face); !errors.Is(err, errSessionEnded) {
+		t.Errorf("reload: %v", err)
+	}
+	if err := cliLogout(t.Context(), write, in("y"), face); !errors.Is(err, errSessionEnded) {
+		t.Errorf("logout: %v", err)
+	}
+	if face.Mode() != "exec" || !st.Unsaved() || st.Reboots != 1 || st.ScpCertDeploy != nil {
+		t.Errorf("mode %s, unsaved %v, %d reboots, %+v", face.Mode(), st.Unsaved(), st.Reboots, st.ScpCertDeploy)
+	}
+	// Somebody reboots between the question and the "y", or before a logout takes effect.
+	for name, act := range map[string]func(*CliFace, func(string) bool) error{
+		"reload": func(f *CliFace, write func(string) bool) error {
+			_, err := cliReload(t.Context(), write, in("yy"), f)
+			return err
+		},
+		"logout": func(f *CliFace, write func(string) bool) error { return cliLogout(t.Context(), write, in("n"), f) },
+	} {
+		st.Hostname, st.Shell = "unsaved", ShellSim{LogoutAsks: true, LogoutLosesUnsaved: true}
+		face.boot = st.bootNow()
+		reboots := st.Reboots
+		err := act(face, func(text string) bool {
+			if strings.Contains(text, "(y/n)") && st.Reboots == reboots {
+				st.reboot()()
+				st.Hostname = "changed since"
+			}
+			return true
+		})
+		if !errors.Is(err, errSessionEnded) || st.Reboots != reboots+1 || st.Hostname != "changed since" || !st.Unsaved() {
+			t.Errorf("%s: %v, %d reboots, host name %q, unsaved %v", name, err, st.Reboots-reboots, st.Hostname, st.Unsaved())
+		}
+	}
+}
+
+// A client that connects while the switch goes down is turned away or belongs to the boot
+// that ends, so that its connection closes.
+func TestAcceptingDuringARestart(t *testing.T) {
+	for range 3000 {
+		st := NewState("gsm7252ps")
+		st.Restart = RestartSim{Restarts: true, Down: time.Hour}
+		first := st.bootNow()
+		listener := &serviceListener{state: st, service: "ssh"}
+		client, server := net.Pipe()
+		accepted := make(chan net.Conn)
+		go func() { accepted <- listener.serve(server) }()
+		rebootBy(st)()
+		if conn := <-accepted; conn != nil && bootOf(conn) != first {
+			t.Fatal("a client was accepted while the switch was down")
+		}
+		_, _ = client.Close(), server.Close()
+	}
+}
+
+// A reboot that says nothing more still ends the session, once the switch is back.
+func TestASilentReloadHangsUpInTheEnd(t *testing.T) {
+	for kind, open := range socketShells {
+		t.Run(kind, func(t *testing.T) {
+			t.Parallel()
+			sw, err := NewVirtualSwitch("m4300-24x", WithRestart(500*time.Millisecond))
+			if err != nil {
+				t.Fatal(err)
+			}
+			sw.State.Reload.AfterYes = ReloadSilent
+			w, err := fastpath.NewWriter(open(t, sw.State, sw.modelInfo, 20*time.Second), sw.modelInfo)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := w.Reboot(t.Context(), true); err != nil {
+				t.Errorf("the session did not end: %v", err)
+			}
+		})
+	}
+}
+
+// What was asked for before a restart and is not done yet is never done.
+func TestDelayedWorkIsLostInARestart(t *testing.T) {
+	const delay = 100 * time.Millisecond
+	sw, err := NewVirtualSwitch("gsm7252ps", WithRestart(0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := sw.State
+	oid := colKey(st.portTableOids().PortFlowControl, 1)
+	for _, restarts := range []bool{false, true} {
+		st.LockState()
+		st.PortTableDelay = delay
+		st.Ports[1].FlowControl = false
+		st.saveNow()
+		if !st.applyPortTableWrite(oid, 1) {
+			t.Fatal("no such port")
+		}
+		if restarts {
+			st.reboot()()
+		}
+		st.UnlockState()
+		time.Sleep(5 * delay)
+		st.LockState()
+		if done := st.Ports[1].FlowControl; done == restarts {
+			t.Errorf("restarted %v: the change was made: %v", restarts, done)
+		}
+		st.UnlockState()
+	}
+
+	nsdpState := SeedGS105PE()
+	nsdpState.Restart.Restarts = true
+	port, face := startNsdpFace(t, nsdpState)
+	asked := make(chan bool, 1)
+	face.SetReplies(func(_, reply nsdp.Packet) []NsdpReply {
+		asked <- true
+		return []NsdpReply{{Packet: reply, After: delay}}
+	})
+	conn, err := net.DialUDP("udp4", nil, &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: port})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conn.Close() }()
+	wire, err := nsdp.BuildReadRequest([]byte{2, 0, 0, 0, 0, 1}, nil, 1, []nsdp.Tag{nsdp.TagHostname}).Encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, restarts := range []bool{false, true} {
+		if _, err := conn.Write(wire); err != nil {
+			t.Fatal(err)
+		}
+		<-asked
+		if restarts {
+			rebootBy(nsdpState)()
+		}
+		_ = conn.SetReadDeadline(time.Now().Add(5 * delay))
+		if _, err := conn.Read(make([]byte, 65535)); isTimeout(err) != restarts {
+			t.Errorf("restarted %v: reading the late reply: %v", restarts, err)
+		}
+	}
+}
+
+// A save that was in process never ends, not even at a later restart, and the lines about
+// earlier saves are gone from the log.
+func TestARestartEndsASaveForGood(t *testing.T) {
+	sw, err := NewVirtualSwitch("gsm7228ps", WithRestart(0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := sw.State
+	now, before := time.Now(), st.Hostname
+	st.SaveConfig.Clock = func() time.Time { return now }
+	st.saveAndLog()
+	if !strings.Contains(st.renderLogBuffer(), "propagation successful") {
+		t.Error("the save is not in the log")
+	}
+	st.Hostname = "in process"
+	st.applySaveRequest(1)
+	st.reboot()()
+	if strings.Contains(st.renderLogBuffer(), "propagation successful") {
+		t.Error("the save is still in the log")
+	}
+	now = now.Add(time.Hour)
+	st.reboot()()
+	if st.Hostname != before {
+		t.Errorf("host name %q after a second restart, want %q", st.Hostname, before)
+	}
+}
+
+// A counter that the switch does not have does not appear.
+func TestARestartMakesNoCounters(t *testing.T) {
+	st := SeedGSM7252PS()
+	st.Restart.Restarts = true
+	st.Ports[1].RxJabbers = nil
+	st.reboot()()
+	if got := st.Ports[1].RxJabbers; got != nil {
+		t.Errorf("RxJabbers is %d", *got)
+	}
+}
+
+// flushed records whether the answer was sent before the connections were closed.
+type flushed struct {
+	*httptest.ResponseRecorder
+	ended context.Context //nolint:containedctx // the boot's, to look at
+	first bool
+}
+
+func (f *flushed) Flush() { f.first = f.ended.Err() == nil }
+
+// The answer to a reboot on a web page is sent first. A request on a connection from before
+// a restart is not answered, although the switch is up again.
+func TestAWebRebootAnswersBeforeItHangsUp(t *testing.T) {
+	sw, err := NewVirtualSwitch("gs105pe", WithRestart(0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec := webui.HTTPSpecs["gs105pe"]
+	face := NewHTTPFace(sw.State, spec, "password", "127.0.0.1")
+	first := sw.State.bootNow()
+	answer := &flushed{httptest.NewRecorder(), first.ended, false}
+	request := func() *http.Request {
+		r := httptest.NewRequest(http.MethodPost, spec.RebootPath, strings.NewReader("hash="+gs105peVirtualCSRFHash))
+		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		r.AddCookie(&http.Cookie{Name: spec.CookieName, Value: face.newCookie()})
+		return r.WithContext(context.WithValue(r.Context(), bootKey{}, first))
+	}
+	face.serveHTTP(answer, request())
+	if !answer.first || first.ended.Err() == nil || !strings.Contains(answer.Body.String(), "made up") {
+		t.Errorf("sent first: %v, connections closed: %v, answer %q", answer.first, first.ended.Err() != nil, answer.Body)
+	}
+	defer func() {
+		if got := recover(); got != http.ErrAbortHandler { //nolint:errorlint // what net/http looks for
+			t.Errorf("the handler ended with %v", got)
+		}
+	}()
+	face.serveHTTP(httptest.NewRecorder(), request())
+}
+
+// A State that was not made by NewState has no boot yet.
+func TestAStateWithoutABoot(t *testing.T) {
+	st := &State{ModelKey: "gs728tpp"}
+	if page := RenderGS728TPPDeviceInfoAndSensors(st); !strings.Contains(page, "<systemUpTime>1366421600<") {
+		t.Errorf("%s", page)
+	}
+	if st = (&State{ModelKey: "gs728tpp", Restart: RestartSim{Restarts: true}}); st.down() {
+		t.Error("it is down")
+	}
+	st.reboot()()
+	if st.currentBoot().number != 1 {
+		t.Error("it did not restart")
+	}
+}
+
+// The library says NOT KNOWN if the switch restarts while it generates a host key. The key
+// is gone then in this fake, which is one of the two things that could be true.
+func TestARestartDuringTheGenerationOfAHostKey(t *testing.T) {
+	sw, err := NewVirtualSwitch("m4300-24x", WithRestart(0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := sw.State
+	ssh := st.Services["ssh"]
+	ssh.Enabled, ssh.Present, ssh.GeneratingShows = false, "None", 1000
+	st.Services["ssh"] = ssh
+	st.saveNow()
+	w, err := fastpath.NewWriter(socketShells["telnet"](t, st, sw.modelInfo, 10*time.Second), sw.modelInfo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	restarted := make(chan bool)
+	go func() {
+		defer close(restarted)
+		for range 2000 {
+			st.LockState()
+			if st.Services["ssh"].Generating != "" {
+				st.reboot()()
+				st.UnlockState()
+				return
+			}
+			st.UnlockState()
+			time.Sleep(5 * time.Millisecond)
+		}
+	}()
+	_, err = w.GenerateSSHHostKey(t.Context(), model.SSHKeyRSA, true)
+	<-restarted
+	if err == nil || !strings.Contains(err.Error(), "NOT KNOWN") {
+		t.Errorf("GenerateSSHHostKey = %v, want NOT KNOWN", err)
+	}
+	st.LockState()
+	defer st.UnlockState()
+	if got := st.Services["ssh"]; st.Reboots != 1 || got.Present != "None" || got.Generating != "" {
+		t.Errorf("%d reboots, %+v", st.Reboots, got)
 	}
 }

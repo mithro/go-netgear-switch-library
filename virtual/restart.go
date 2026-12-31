@@ -5,6 +5,7 @@ package virtual
 
 import (
 	"context"
+	"errors"
 	"io"
 	"maps"
 	"net"
@@ -20,7 +21,8 @@ import (
 // State.Unsaved compares. It sets the counters, the uptime and the event log to nothing,
 // and ends every session and connection. What the switch sees of its neighbours, such as
 // links, addresses and sensors, stays, except that a port which the restart turns on
-// again also has its link again. Certificates stay too.
+// again also has its link again. Certificates stay too, and so does the status of the last
+// save. SSH host keys go back with the services.
 type RestartSim struct {
 	// Restarts makes a reboot restart the fake.
 	Restarts bool
@@ -44,6 +46,21 @@ type boot struct {
 	// ended is cancelled when the switch restarts, to close the connections of this boot.
 	ended context.Context //nolint:containedctx // it is this boot's lifetime, not a call's
 	end   context.CancelFunc
+}
+
+// currentBoot is s.boot, also on a State that was not made by NewState. Hold the lock.
+func (s *State) currentBoot() *boot {
+	if s.boot == nil {
+		s.boot = newBoot(0, time.Time{})
+	}
+	return s.boot
+}
+
+// bootNow is currentBoot for a caller without the lock.
+func (s *State) bootNow() *boot {
+	s.lockForSNMPRead()
+	defer s.UnlockState()
+	return s.currentBoot()
 }
 
 func newBoot(number int, upAt time.Time) *boot {
@@ -79,27 +96,15 @@ func (s *State) reboot() (hangUp func()) {
 	if s.EventLog != nil {
 		s.EventLog = &EventLogSim{}
 	}
-	s.PDUEgressWrites = map[int]bool{}
 
-	hangUp = s.boot.end
-	s.boot = newBoot(s.boot.number+1, time.Now().Add(s.Restart.Down))
+	ended := s.currentBoot()
+	hangUp = ended.end
+	s.boot = newBoot(ended.number+1, time.Now().Add(s.Restart.Down))
 	return hangUp
 }
 
 // down reports whether the switch is still restarting. Hold the lock.
-func (s *State) down() bool { return time.Now().Before(s.boot.upAt) }
-
-// restartedSince returns a function that reports whether the fake has restarted since
-// this call.
-func (s *State) restartedSince() func() bool {
-	number := func() int {
-		s.lockForSNMPRead()
-		defer s.UnlockState()
-		return s.boot.number
-	}
-	before := number()
-	return func() bool { return number() != before }
-}
+func (s *State) down() bool { return time.Now().Before(s.currentBoot().upAt) }
 
 // loadSaved makes the configuration that was last saved the running one. A State that has
 // never saved keeps what it has. Hold the lock.
@@ -161,13 +166,14 @@ func (s *State) copyConfig(from *State) {
 // bootConn is a connection that ends when the switch restarts.
 type bootConn struct {
 	net.Conn
+	boot   *boot // that accepted it
 	forget func() bool
 }
 
+// untilRestart makes conn a connection of this boot. Hold the lock.
 func (s *State) untilRestart(conn net.Conn) net.Conn {
-	s.lockForSNMPRead()
-	defer s.UnlockState()
-	return &bootConn{conn, context.AfterFunc(s.boot.ended, func() { _ = conn.Close() })}
+	now := s.currentBoot()
+	return &bootConn{conn, now, context.AfterFunc(now.ended, func() { _ = conn.Close() })}
 }
 
 func (c *bootConn) Close() error {
@@ -175,20 +181,55 @@ func (c *bootConn) Close() error {
 	return c.Conn.Close()
 }
 
-// whileUp is a serial line whose switch does not notice what is typed while it is down.
-type whileUp struct {
-	io.Reader
-	state *State
+// bootOf is the boot that accepted conn, or nil if no fake with a [State] did.
+func bootOf(conn net.Conn) *boot {
+	if over, ok := conn.(interface{ NetConn() net.Conn }); ok { // TLS
+		conn = over.NetConn()
+	}
+	if c, ok := conn.(*bootConn); ok {
+		return c.boot
+	}
+	return nil
 }
 
-func (r whileUp) Read(p []byte) (int, error) {
+// bootKey is the context key of the boot that accepted a connection.
+type bootKey struct{}
+
+// errRestarted ends what was going on on a serial console when the switch restarted.
+var errRestarted = errors.New("virtual: the switch has restarted")
+
+// bootLine is a serial line, which stays when the switch restarts. The switch does not
+// notice what is typed while it is down. The first key after a restart is not read but
+// gives errRestarted, until next is called.
+type bootLine struct {
+	io.Reader
+	state *State
+	boot  *boot
+	kept  []byte // typed since the restart
+}
+
+func (l *bootLine) restarted() bool { return l.state.bootNow() != l.boot }
+
+func (l *bootLine) next() { l.boot = l.state.bootNow() }
+
+func (l *bootLine) Read(p []byte) (int, error) {
+	if len(l.kept) > 0 && !l.restarted() {
+		n := copy(p, l.kept)
+		l.kept = l.kept[n:]
+		return n, nil
+	}
+	l.kept = nil
 	for {
-		n, err := r.Reader.Read(p)
-		r.state.lockForSNMPRead()
-		down := r.state.down()
-		r.state.UnlockState()
-		if err != nil || !down {
+		n, err := l.Reader.Read(p)
+		l.state.lockForSNMPRead()
+		down, same := l.state.down(), l.state.currentBoot() == l.boot
+		l.state.UnlockState()
+		switch {
+		case err != nil || !down && same:
 			return n, err
+		case !down:
+			l.kept = slices.Clone(p[:n])
+			return 0, errRestarted
 		}
 	}
 }

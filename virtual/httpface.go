@@ -53,6 +53,7 @@ package virtual
 
 import (
 	"bytes"
+	"context"
 	"crypto/rand"
 	"encoding/xml"
 	"fmt"
@@ -187,7 +188,7 @@ func (f *HTTPFace) Start() (port int, err error) {
 		return 0, fmt.Errorf("virtual: HTTPFace.Start: listen tcp on %s: %w", f.host, err)
 	}
 	f.silent = &silentConns{}
-	srv := &http.Server{Handler: http.HandlerFunc(f.serveHTTP), ConnState: f.silent.watch}
+	srv := &http.Server{Handler: http.HandlerFunc(f.serveHTTP), ConnState: f.silent.watch, ConnContext: withBoot}
 	f.listener = ln
 	f.srv = srv
 
@@ -320,7 +321,8 @@ func (f *HTTPFace) serveHTTP(w http.ResponseWriter, r *http.Request) {
 	f.state.received.webRequests.Add(1)
 	f.state.LockState()
 	defer f.state.UnlockState()
-	if f.state.down() {
+	accepted, _ := r.Context().Value(bootKey{}).(*boot)
+	if f.state.down() || accepted != nil && accepted != f.state.currentBoot() {
 		panic(http.ErrAbortHandler) // which closes the connection
 	}
 	f.endOldSessions()
@@ -345,9 +347,14 @@ func (f *HTTPFace) serveHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// withBoot lets serveHTTP know when conn was accepted.
+func withBoot(ctx context.Context, conn net.Conn) context.Context {
+	return context.WithValue(ctx, bootKey{}, bootOf(conn))
+}
+
 // endOldSessions forgets the logins from before a restart. Hold the State lock.
 func (f *HTTPFace) endOldSessions() {
-	if number := f.state.boot.number; number != f.boot {
+	if number := f.state.currentBoot().number; number != f.boot {
 		f.boot, f.cookies, f.sessions = number, nil, nil
 	}
 }
