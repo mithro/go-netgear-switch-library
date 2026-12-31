@@ -81,6 +81,7 @@ func TestHideInMessage(t *testing.T) {
 		"tacacs-server host 192.0.2.7 timeout 5 key {Zzqx}",
 
 		"copy scp://bob:{Zzqx}@192.0.2.7/a/b nvram:script",
+		"copy scp://bob:{Zz@qx}@192.0.2.7/a/k.key nvram:sshkey-rsa2",
 		"copy nvram:script sftp://bob:{Zz@q/x}@[2001:db8::7]/x noverify",
 		"copy ftp://bob:{Zzqx@192.0.2.7/x ftp://bob:Zzqx}@192.0.2.8/x",
 
@@ -264,6 +265,7 @@ func TestOrdinaryMessagesStay(t *testing.T) {
 		"sntp server 192.0.2.7",
 		"exception dump ftp-server 192.0.2.7",
 		"copy scp://bob@192.0.2.7/x nvram:script",
+		"copy scp://bob@192.0.2.7/a/k.key nvram:sshkey-rsa2",
 		"copy tftp://192.0.2.7/x nvram:script",
 		"http://192.0.2.7:8080/x",
 	} {

@@ -26,6 +26,8 @@ func TestWarningsAreThereOnceWithAndWithoutAQuestion(t *testing.T) {
 		{"--backend telnet set-service ssh off", "this can cut off access to the switch"},
 		{"--backend telnet delete-ssh-host-key rsa", "without any key nobody can log in over SSH"},
 		{"--backend telnet generate-ssh-host-key rsa", "this can make the switch unreachable"},
+		{"--backend telnet upload-ssh-host-key-scp --scp-source a@b --remote-file /k --scp-password-file " + secret + " --key " + key, "nobody gets in over SSH"},
+		{"--backend telnet upload-ssh-host-key-scp --scp-source a@b --remote-file /k --scp-password-file " + secret + " --key " + key, "the SCP password unencrypted"},
 		{"--backend snmp snmp-community add --access rw --allow-from any --name-file " + secret, "it will be read-write and open to every address"},
 		{"--backend snmp snmp-community change 1 --access rw", "it will be read-write"},
 		{"--backend snmp snmp-community remove 1", "loses access to the switch over SNMP"},

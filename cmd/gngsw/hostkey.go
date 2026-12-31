@@ -104,6 +104,13 @@ func changeOnSwitch[R any](cc *cmdContext, wf *writeFlags, description, warning 
 		return cc.libraryError(err)
 	}
 	defer cc.closeSwitch(sw)
+	return changeOn(cc, sw, wf, description, warning, change, text, interruptedAfter)
+}
+
+// changeOn is changeOnSwitch for a switch from getSwitchToWrite, which the caller closes.
+func changeOn[R any](cc *cmdContext, sw *netgearswitch.Switch, wf *writeFlags, description, warning string,
+	change func(context.Context, *netgearswitch.Switch, netgearswitch.Write) (R, error), text func(R) string, interruptedAfter func(R) error,
+) error {
 	cc.warnOfTelnet(sw)
 	approved, code, err := safety.Approve(cc.streams(), safety.WriteRequest{
 		DryRun:      wf.dryRun,

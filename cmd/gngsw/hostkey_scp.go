@@ -27,7 +27,8 @@ It needs --backend telnet or console, and works on the GSM7252PS, M4300-24X and 
 NETGEAR's user manual for the M4300 says that SSH must be off for this, without open
 sessions. If SSH is on, it is turned off for the copy and on again afterwards, and then the
 key that the switch presents is compared, for up to 15 s. If SSH is off, it stays off: turn it on
-with "set-service ssh on" and compare what "ssh-host-key" shows.
+with "set-service ssh on" and compare what "ssh-host-key" shows. Do the same if --host has a port
+and there is no --ssh-port: where SSH is, is then not known, and nothing is compared.
 
 The key itself goes over SCP, which is encrypted. But telnet shows the switch's password
 AND the SCP password to anybody on the way: use an SCP user that can do nothing else, or a
@@ -64,6 +65,12 @@ func newUploadHostKeyCmd(cc *cmdContext) *cobra.Command {
 	}
 	wf := addWriteFlags(cmd)
 	cmd.RunE = func(*cobra.Command, []string) error {
+		// First, so that nobody is asked for the SCP password if this is refused anyway.
+		sw, err := cc.getSwitchToWrite(wf)
+		if err != nil {
+			return cc.libraryError(err)
+		}
+		defer cc.closeSwitch(sw)
 		pem, err := os.ReadFile(keyPath)
 		if err != nil {
 			return cc.fail(safety.ExitError, "%s", err)
@@ -79,7 +86,7 @@ func newUploadHostKeyCmd(cc *cmdContext) *cobra.Command {
 		description := fmt.Sprintf("copy the SSH host key %s to it from scp://%s%s", fingerprint, source, remoteFile)
 		warning := "WARNING: this replaces the switch's RSA host key, which cannot be brought back. Every known_hosts file and pin with it stops fitting. " +
 			"SSH is off during the copy, and if the switch cannot use the new key, nobody gets in over SSH: keep telnet on."
-		return changeOnSwitch(cc, wf, description, warning,
+		return changeOn(cc, sw, wf, description, warning,
 			func(ctx context.Context, sw *netgearswitch.Switch, w netgearswitch.Write) (netgearswitch.SSHHostKeyResult, error) {
 				return sw.UploadSSHHostKeySCP(ctx, key, w)
 			}, fmtx.HostKeyResultText, interruptedHostKey)

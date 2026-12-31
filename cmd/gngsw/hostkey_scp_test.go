@@ -36,9 +36,13 @@ func TestUploadHostKeyCommand(t *testing.T) {
 		return code, out, errOut
 	}
 	const telnet = "warning: telnet sends the switch's password and the SCP password unencrypted\n"
+	warned := func(errOut string) bool { // both, once
+		rest, ok := strings.CutPrefix(errOut, telnet+"WARNING: this replaces the switch's RSA host key")
+		return ok && strings.HasSuffix(rest, "keep telnet on.\n") && strings.Count(rest, "\n") == 1
+	}
 
 	code, out, errOut := run("", keyPEM, "--dry-run")
-	if code != 0 || out != "DRY-RUN: would copy the SSH host key "+fingerprint+" to it from scp://keys@192.0.2.5/k.key on "+vsw.Host+" (nothing sent)\n" || errOut != telnet {
+	if code != 0 || out != "DRY-RUN: would copy the SSH host key "+fingerprint+" to it from scp://keys@192.0.2.5/k.key on "+vsw.Host+" (nothing sent)\n" || !warned(errOut) {
 		t.Errorf("dry run: exit %d, %q, %q", code, out, errOut)
 	}
 	if code, _, errOut := run("", strings.ReplaceAll(keyPEM, "RSA PRIVATE", "PRIVATE"), "--dry-run"); code != 1 || !strings.Contains(errOut, "PKCS#8") {
@@ -52,7 +56,7 @@ func TestUploadHostKeyCommand(t *testing.T) {
 	}
 	code, out, errOut = run("", keyPEM, "--force", "--yes", "--json")
 	var got netgearswitch.SSHHostKeyResult
-	if err := json.Unmarshal([]byte(out), &got); err != nil || code != 0 || got.SHA256 != fingerprint || !got.After.SSHEnabled || errOut != telnet {
+	if err := json.Unmarshal([]byte(out), &got); err != nil || code != 0 || got.SHA256 != fingerprint || !got.After.SSHEnabled || !warned(errOut) {
 		t.Errorf("exit %d, %v, %q, %q", code, err, out, errOut)
 	}
 	if code, out, _ := run("", keyPEM, "--force", "--yes"); code != 0 || !strings.Contains(out, "\nthe RSA key that was copied: "+fingerprint+"\nwarning: ") {

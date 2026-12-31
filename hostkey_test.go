@@ -140,6 +140,25 @@ func TestUploadSSHHostKeySCPAndPins(t *testing.T) {
 	}
 }
 
+// Telnet and the console work with a host that has a port. Whether SSH is there to compare
+// the key is another question, and without its port nothing is dialled for it.
+func TestUploadSSHHostKeySCPToAHostWithAPort(t *testing.T) {
+	keyPEM, fingerprint := newHostKey(t)
+	key := netgearswitch.SCPHostKey{Source: "keys@192.0.2.5", File: "/staging/switch.key", KeyPEM: keyPEM}
+	for _, known := range []bool{true, false} {
+		vsw := keyedSwitch(t, "m4300-24x", virtual.ServiceSim{Enabled: true, Present: "RSA"}, keyPEM)
+		options := []netgearswitch.SwitchOption{netgearswitch.WithHTTPPassword("password"), netgearswitch.WithTelnetPort(vsw.TelnetPort), netgearswitch.WithBackend(model.BackendTelnet)}
+		if known {
+			options = append(options, netgearswitch.WithSSHPort(vsw.SSHPort))
+		}
+		got, err := newSwitchAt(t, "m4300-24x", "127.0.0.1:"+unusedPort, options...).UploadSSHHostKeySCP(t.Context(), key, netgearswitch.Write{Force: true})
+		warned := strings.Contains(strings.Join(got.Warnings, "\n"), "whether the switch uses the new key is NOT KNOWN")
+		if err != nil || got.SHA256 != fingerprint || !got.After.SSHEnabled || warned == known {
+			t.Errorf("port of SSH known %v: %+v, %v", known, got, err)
+		}
+	}
+}
+
 // What goes wrong is said, SSH is on again, and no secret is in the error.
 func TestUploadSSHHostKeySCPFails(t *testing.T) {
 	keyPEM, _ := newHostKey(t)

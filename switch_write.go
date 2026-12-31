@@ -549,7 +549,9 @@ func (s *Switch) DeleteSSHHostKey(ctx context.Context, t SSHKeyType, o Write) (S
 // If SSH is on again, it then looks for up to 15 s at the host key that the switch presents. A
 // [*WriteVerificationError] means that this is another one, and an error wrapping
 // [ErrCouldNotRead] that nothing more is known; in both the key was copied. An error that
-// says NOT KNOWN means that it may have been. Do not send it again then: look with
+// says NOT KNOWN means that it may have been. If the host has a port and [WithSSHPort] gives
+// none for SSH, it does not look, and a warning in the result says so. After NOT KNOWN do
+// not send the key again: look with
 // [Switch.GetSSHHostKeyStatus] and [Switch.GetSSHHostKey]. The result has the new
 // fingerprint, for [WithSSHHostKey]. See [fastpath.Writer.UploadSSHHostKeySCP].
 func (s *Switch) UploadSSHHostKeySCP(ctx context.Context, key SCPHostKey, o Write) (SSHHostKeyResult, error) {
@@ -558,6 +560,11 @@ func (s *Switch) UploadSSHHostKeySCP(ctx context.Context, key SCPHostKey, o Writ
 	})
 	if err != nil || !result.After.SSHEnabled {
 		return result, err
+	}
+	if _, err := s.cliPort(BackendSSH); err != nil { // telnet or the console did the work
+		result.Warnings = append(result.Warnings, "SSH is on again, but whether the switch uses the new key is NOT KNOWN: the host has a port, and that of SSH was not given. "+
+			"Keep telnet on, and look with \"ssh-host-key\" and --ssh-port for "+result.SHA256)
+		return result, nil
 	}
 	if err := s.confirmHostKey(ctx, result.SHA256); err != nil {
 		return SSHHostKeyResult{}, err
