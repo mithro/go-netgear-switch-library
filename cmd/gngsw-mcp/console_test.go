@@ -28,7 +28,7 @@ func TestConsoleOfTheInventoryOnly(t *testing.T) {
 	t.Setenv("PASSWORD", "password")
 	session := newTestSession(t, BuildServer(mapEnv(map[string]string{inventoryEnvVar: inventory, "NGSW_CONSOLE": device, "PASSWORD": "password"})))
 	for range 2 { // the second only if the first logged out
-		if res := callTool(t, session, "get_vlans", map[string]any{"switch": "with", "backend": "console"}); res.IsError {
+		if res := callTool(t, session, "get_vlans", map[string]any{"switch": "with", "backend": "console"}); res.IsError || strings.Contains(textOf(t, res), `"error"`) {
 			t.Errorf("get_vlans: %s", textOf(t, res))
 		}
 	}
@@ -72,7 +72,7 @@ func TestStoppingServerLogsOutOfTheConsole(t *testing.T) {
 	complete := make(chan bool, 1)
 	go func() {
 		res, err := session.CallTool(t.Context(), &mcp.CallToolParams{Name: "get_ports", Arguments: args})
-		complete <- err == nil && !res.IsError
+		complete <- err == nil && !strings.Contains(textOf(t, res), "context canceled")
 	}()
 	for deadline := time.Now().Add(30 * time.Second); vsw.Received().Passwords == 0; time.Sleep(5 * time.Millisecond) {
 		if time.Now().After(deadline) {
@@ -89,7 +89,7 @@ func TestStoppingServerLogsOutOfTheConsole(t *testing.T) {
 	if <-complete {
 		t.Error("the server waited for the whole read")
 	}
-	if res := callTool(t, newTestSession(t, BuildServer(env)), "get_vlans", args); res.IsError {
+	if res := callTool(t, newTestSession(t, BuildServer(env)), "get_vlans", args); res.IsError || strings.Contains(textOf(t, res), `"error"`) {
 		t.Errorf("the console was left so: %s", textOf(t, res))
 	}
 }
