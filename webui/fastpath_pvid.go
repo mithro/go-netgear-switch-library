@@ -197,6 +197,11 @@ func (w *Writer) xuiPvidPage(ctx context.Context, path string, layout xuiPvidLay
 	if nav := slices.Sorted(maps.Keys(page.Nav)); !slices.Equal(nav, xuiPvidNav) {
 		return page, nil, errUnexpectedPage("page %q shows the page-level fields %v, not %v; refusing to use it", path, nav, xuiPvidNav)
 	}
+	// The unit of a stack and the kind of ports, and the name of the page.
+	if unit, kind, class := page.Nav["v_1_1_1"], page.Nav["v_1_1_2"], page.Hidden["clazz_information"]; unit == "" || kind != "^Physical$" || class != target {
+		return page, nil, errUnexpectedPage("page %q shows the unit %q, the ports %q and the class %q, not a unit, %q and %q as captured; refusing to use it",
+			path, unit, kind, class, "^Physical$", target)
+	}
 	if label := page.Buttons[xuiPvidApply]; label != layout.apply {
 		return page, nil, errUnexpectedPage("page %q labels its button %s %q, not %q; refusing to use it", path, xuiPvidApply, label, layout.apply)
 	}

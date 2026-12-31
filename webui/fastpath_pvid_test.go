@@ -164,6 +164,11 @@ func TestSetPVIDRefusals(t *testing.T) {
 		"a list that is too long": {key: "gsm7228ps", force: true, change: edits(`v_1_2_41 VALUE="1,5,21"`, `v_1_2_41 VALUE="Exceeded data limit to display"`), want: model.ErrHTTPUnexpectedPage, text: "Exceeded"},
 		"no port type":            {key: "gsm7252ps", change: portsPage(`v_1_2_4 `, `v_1_2_44 `), want: model.ErrHTTPUnexpectedPage, text: "no Port Type"},
 		"page for another":        {key: "gsm7252ps", change: edits(`VALUE="portPvidConfiguration.html"`, `VALUE="vlanConfiguration.html"`), want: model.ErrHTTPUnexpectedPage, text: "not for itself"},
+		"form for another page":   {key: "gsm7252ps", change: edits(`/portPvidConfiguration.html/a1`, `/vlanConfiguration.html/a1`), want: model.ErrHTTPUnexpectedPage, text: "not for itself"},
+		"no unit":                 {key: "gsm7252ps", change: edits(`NAME=v_1_1_1 VALUE="1"`, `NAME=v_1_1_1 VALUE=""`), want: model.ErrHTTPUnexpectedPage, text: `the unit ""`},
+		"LAGs, not ports":         {key: "gsm7252ps", change: edits(`^Physical$`, `^LAG$`), want: model.ErrHTTPUnexpectedPage, text: "^LAG$"},
+		"another class":           {key: "gsm7252ps", change: edits(`NAME="clazz_information" XC=hidden VALUE="portPvidConfiguration.html"`, `NAME="clazz_information" XC=hidden VALUE="x.html"`), want: model.ErrHTTPUnexpectedPage, text: `the class "x.html"`},
+		"unknown port type":       {key: "gsm7252ps", change: portsPage(`VALUE="Normal"`, `VALUE="Mirrored"`), want: model.ErrUnsupportedCapability, text: `the type "Mirrored"`},
 		"other button":            {key: "gsm7252ps", change: edits(`VALUE="APPLY"`, `VALUE="RESET"`), want: model.ErrHTTPUnexpectedPage, text: "RESET"},
 		"no page field":           {key: "gsm7252ps", change: edits(`NAME=v_1_3_1 `, `NAME=v_1_3_9 `), want: model.ErrHTTPUnexpectedPage, text: "page-level fields"},
 		"another column":          {key: "gsm7252ps", change: edits(`v_1_2_8 `, `v_1_2_7 `), want: model.ErrHTTPUnexpectedPage, text: "columns that were captured"},
@@ -241,6 +246,9 @@ func TestSetPVIDChecksTheWholePage(t *testing.T) {
 		return func(_ *virtual.State, wire *xeVlanWire) {
 			written := false
 			wire.edit = func(method, html string) string {
+				if written && !strings.Contains(html, old) {
+					return "not on the page: " + old
+				}
 				if written {
 					html = strings.Replace(html, old, replacement, 1)
 				}
@@ -262,6 +270,8 @@ func TestSetPVIDChecksTheWholePage(t *testing.T) {
 		"a row went":            {"gsm7252ps", afterwards(`VALUE="1/0/52"`, `VALUE="1/0/53"`), errVerify, []string{"port 1/0/52"}},
 		"its VLANs":             {"gsm7228ps", afterwards(`1.4.52.v_1_2_41 VALUE="1,5,21"`, `1.4.52.v_1_2_41 VALUE="21"`), errVerify, []string{"something else changed too", "port 1/g5 VLAN Member"}},
 		"another's current one": {"gsm7252ps", afterwards(`1.43.52.v_1_2_9 VALUE="90"`, `1.43.52.v_1_2_9 VALUE="0"`), nil, nil},
+		"filtering in effect":   {"gsm7252ps", afterwards(`1.43.52.v_1_2_10 VALUE="Disable"`, `1.43.52.v_1_2_10 VALUE="Enable"`), nil, nil},
+		"the member tag":        {"gsm7228ps", afterwards(`1.4.52.v_1_2_40 VALUE="0"`, `1.4.52.v_1_2_40 VALUE="1"`), nil, nil},
 		"dynamic VLANs":         {"gsm7228ps", afterwards(`1.4.52.v_1_2_14 VALUE="None"`, `1.4.52.v_1_2_14 VALUE="7"`), nil, nil},
 		"another page":          {"gsm7252ps", afterwards(`NAME=v_1_1_2 `, `NAME=v_1_1_3 `), model.ErrHTTPUnexpectedPage, []string{"the switch accepted the change"}},
 		"refused":               {"gsm7252ps", afterReply(`NAME="err_flag" XC=hidden VALUE="0"`, `NAME="err_flag" XC=hidden VALUE="1"`), model.ErrHTTP, []string{"switch refused PVID for port 45 -> 99"}},
