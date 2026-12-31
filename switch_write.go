@@ -155,7 +155,8 @@ func (s *Switch) SetPortDescription(ctx context.Context, port int, description s
 // lets it negotiate with [AutoPortSpeed]. Other values of speed are not valid.
 // The link drops for a moment. A protected port needs Force. The command
 // line and the web UIs serve it; name the backend, since neither is the default.
-// Which speeds can be fixed depends on the model and the backend: see
+// Which speeds can be fixed depends on the model and the backend, and another one is
+// refused before anything is sent, or by the switch: see
 // fastpath.Writer.SetPortSpeed and webui.Writer.SetPortSpeed.
 //
 // A fixed speed that the port has already is not sent again. AutoPortSpeed is always
@@ -475,8 +476,10 @@ func (s *Switch) GenerateSSHHostKey(ctx context.Context, t SSHKeyType, o Write) 
 }
 
 // DeleteSSHHostKey deletes the switch's SSH host key of type t. If there is none, nothing
-// is sent, nor if the switch does not say whether there is one. It always needs Force: the key cannot be brought back, and without any key
-// nobody can log in over SSH. The rest of what [Switch.GenerateSSHHostKey] says about
+// is sent. If the switch does not say whether there is one, nothing is sent either, and
+// the error wraps [fastpath.ErrNothingChanged]. It always needs Force, and otherwise the
+// error wraps [ErrLockOut]: the key cannot be brought back, and without any key nobody
+// can log in over SSH. The rest of what [Switch.GenerateSSHHostKey] says about
 // backends, SSH and the source of the command holds here too.
 func (s *Switch) DeleteSSHHostKey(ctx context.Context, t SSHKeyType, o Write) (SSHHostKeyResult, error) {
 	return s.changeHostKey(ctx, t, o, BackendWriter.DeleteSSHHostKey)
@@ -562,7 +565,8 @@ func (s *Switch) SetSyslogEnabled(ctx context.Context, enabled bool, o Write) er
 // [model.DefaultSyslogSeverity]. It never needs Force.
 //
 // It refuses, without changing anything, if host is already configured, since
-// the switch would then send every message twice. Only the command line serves
+// the switch would then send every message twice; the error then wraps
+// [fastpath.ErrCliCommandRejected]. Only the command line serves
 // it, so name [BackendSSH] or [BackendTelnet].
 func (s *Switch) AddSyslogCollector(ctx context.Context, host string, port, severity int, o Write) error {
 	return s.writeVia(ctx, o.Backend, func(w BackendWriter) error {
@@ -580,7 +584,8 @@ func (s *Switch) RemoveSyslogCollector(ctx context.Context, host string, o Write
 }
 
 // SetMgmtIP sets the switch's own address, netmask and gateway, each in dotted
-// form. It always needs Force, since a mistake can put the switch out of reach.
+// form. It always needs Force, since a mistake can put the switch out of reach;
+// otherwise the error wraps [ErrProtectedPort].
 // It then reads the address back over the same connection, so a successful move
 // to another address can also end in an error.
 //

@@ -220,6 +220,19 @@
 // every write is confirmed by a read. NewReader and NewWriter do not check them.
 // Both are true for all four models today.
 //
+// # Errors
+//
+//   - [ErrCliTransport]: the connection, the login or the session failed. A command that
+//     was sent may have been carried out, unless the error also wraps [ErrNotSent].
+//   - [ErrCliCommandRejected]: the switch refused a command, or this package did before
+//     sending it. With [ErrCliWrongAnswer] the answer was not a known one.
+//   - [ErrNothingChanged]: an operation on a certificate, host key or service stopped
+//     before it sent anything that changes the switch.
+//   - [model.WriteVerificationError], by [errors.As]: the change does not read back.
+//   - [model.ErrProtectedPort], [model.ErrLockOut]: refused without force.
+//   - [model.ErrUnsupportedCapability]: this model or command line does not have it.
+//   - [model.ErrIdentityMismatch]: not the pinned host key.
+//
 // # Not supported
 //
 //   - The switch's own event log: [Reader.GetEventLog] always returns an error.
