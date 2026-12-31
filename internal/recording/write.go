@@ -3,6 +3,7 @@ package recording
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -267,6 +268,10 @@ type webLine struct {
 	Headers []string `json:"headers,omitempty"`
 	File    string   `json:"file,omitempty"`
 	Failed  string   `json:"failed,omitempty"`
+	// Bytes and SHA256 are those of a script as the switch sent it. What looks like a
+	// secret is replaced in the file, also where it is only code.
+	Bytes  int    `json:"original_bytes,omitempty"`
+	SHA256 string `json:"original_sha256,omitempty"`
 }
 
 var notInFileRE = regexp.MustCompile(`[^A-Za-z0-9._]+`)
@@ -308,6 +313,10 @@ func webFiles(exchanges []Exchange, secrets *Secrets) ([]file, error) {
 		if parts[2] != "" {
 			line.Headers = strings.Split(parts[2], "\n")
 		}
+		if exchange.isScript() {
+			sum := sha256.Sum256(exchange.Body)
+			line.Bytes, line.SHA256 = len(exchange.Body), hex.EncodeToString(sum[:])
+		}
 		if len(body[0]) > 0 {
 			line.File = pageFile(i+1, parts[0])
 			files = append(files, file{line.File, body[0]})
@@ -319,6 +328,12 @@ func webFiles(exchanges []Exchange, secrets *Secrets) ([]file, error) {
 		return nil, err
 	}
 	return append([]file{{"web.jsonl", index}}, files...), nil
+}
+
+// isScript reports whether the switch answered with one of its scripts.
+func (e Exchange) isScript() bool {
+	path, _, _ := strings.Cut(e.Path, "?")
+	return strings.HasSuffix(path, ".js") && e.Status == http.StatusOK && len(e.Body) > 0
 }
 
 func headerText(header http.Header) string {
@@ -354,6 +369,9 @@ func (r *Recording) summary(files []file, replaced, listed []string, hidden bool
 	}
 	list(fmt.Sprintf("Names that people or neighbours chose, %d found. Others may be there too:", len(listed)), "none", listed)
 	line("\nStill there on purpose: MAC and IP addresses, serial numbers, firmware versions.")
+	if slices.ContainsFunc(r.Web, Exchange.isScript) {
+		line("\nThe files whose names end in .js.txt are NETGEAR's scripts: do not publish them.")
+	}
 	names := make([]string, len(files))
 	for i, f := range files {
 		names[i] = fmt.Sprintf("%s, %d bytes", f.name, len(f.data))

@@ -126,6 +126,11 @@ usual spelling, and so is what looks like a password, community, private key or 
 one of the known ones were still there, nothing would be written. MAC and IP addresses and
 serial numbers stay.
 
+Scripts of the web UI are searched like pages, and there most of what is found is plain code, such
+as `var passwordField = "pwd"`. `SUMMARY.txt` counts it as "value in a script". So a script in the
+recording can differ from the switch's; `web.jsonl` has the size and SHA-256 of what the switch
+sent.
+
 A weak password makes a recording hard to use: if it is `admin`, for example, every "admin"
 in it is replaced, the user name too.
 
