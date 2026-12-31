@@ -170,7 +170,8 @@
 // same error, for the community that the Switch reads with and for the last read-write
 // one. Over SNMP, the community that it writes with can only be removed, and if it is not
 // known which one that is, as on a switch that hides the names, every change is refused. On the
-// command line it needs Force like the others.
+// command line it needs Force like the others. Positions in the list can move, so
+// [SNMPCommunityRef] can also say what the community must be.
 //
 // Writes change the running configuration. On a FASTPATH switch an unsaved change
 // is lost when the switch restarts. On the S3300 that holds only until the next login to

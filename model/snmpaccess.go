@@ -80,6 +80,9 @@ type SNMPAccessMode string
 const (
 	SNMPReadOnly  SNMPAccessMode = "read-only"
 	SNMPReadWrite SNMPAccessMode = "read-write"
+	// SNMPAccessNotKnown is for a word on the command line that this library does not know.
+	// It cannot be set.
+	SNMPAccessNotKnown SNMPAccessMode = "not known"
 )
 
 // Check returns an error wrapping [ErrConfig] unless m is one of the two modes. The
@@ -101,6 +104,9 @@ const (
 	SNMPCommunityActive       SNMPCommunityState = "active"
 	SNMPCommunityNotInService SNMPCommunityState = "not in service"
 	SNMPCommunityConfiguring  SNMPCommunityState = "being configured"
+	// SNMPCommunityNotKnown is for a word on the command line that this library does not
+	// know. The community may be in use.
+	SNMPCommunityNotKnown SNMPCommunityState = "not known"
 )
 
 // SNMPCommunity is one entry of the switch's list of communities.
@@ -109,7 +115,7 @@ type SNMPCommunity struct {
 	// which shows no numbers, its place in the list, from 1. So it can differ between SNMP
 	// and the command line, and it can belong to another community later.
 	Position int `json:"position"`
-	// Access is read-only or read-write.
+	// Access is read-only or read-write, or [SNMPAccessNotKnown].
 	Access SNMPAccessMode `json:"access"`
 	// AllowFrom says who may use it: [AnySNMPAddress], an address, a network such as
 	// "192.0.2.0/24", [NoSNMPAddress], or "ADDRESS mask MASK" for a mask with gaps and
@@ -135,15 +141,27 @@ type SNMPCommunity struct {
 
 // String describes the community without its name.
 func (c SNMPCommunity) String() string {
+	access, state := string(c.Access), string(c.State)
+	if c.Access == SNMPAccessNotKnown {
+		access = "access not known"
+	}
+	if c.State == SNMPCommunityNotKnown {
+		state = "state not known"
+	}
 	return fmt.Sprintf("the community at position %d (%s, from %s, %s, name of %d characters)",
-		c.Position, c.Access, c.AllowFrom, c.State, c.NameLength)
+		c.Position, access, c.AllowFrom, state, c.NameLength)
 }
 
 // GoString returns the same as String.
 func (c SNMPCommunity) GoString() string { return c.String() }
 
-// Active reports whether the community can be used now.
+// Active reports whether the community can be used now, as far as is known.
 func (c SNMPCommunity) Active() bool { return c.State == SNMPCommunityActive }
+
+// Known reports whether both its access and its state are known.
+func (c SNMPCommunity) Known() bool {
+	return c.Access != SNMPAccessNotKnown && c.State != SNMPCommunityNotKnown
+}
 
 // Open reports whether anybody who knows or guesses the name can change the switch.
 func (c SNMPCommunity) Open() bool {
@@ -211,8 +229,41 @@ type SNMPCommunityRef struct {
 	Name SNMPCommunityName
 	// Inactive must be set if the community is not active, such as one that a failed
 	// change left behind. Without it, that is an error, as it can mean that the position
-	// belongs to another community now.
+	// belongs to another community now. It is no error if the state is not known.
 	Inactive bool
+	// Expect is what the community must be, or nothing is sent. Positions can move: on the
+	// command line, removing a community moves those after it up by one.
+	Expect SNMPCommunityExpectation
+	// Listed is the list from which the community was chosen, if a person took time for
+	// that. If the switch has another list now, nothing is sent. nil means no check.
+	Listed []SNMPCommunity
+}
+
+// SNMPCommunityExpectation is what somebody believes about a community. What is empty or
+// nil is not checked.
+type SNMPCommunityExpectation struct {
+	// Access is its access.
+	Access SNMPAccessMode
+	// AllowFrom is as in [SNMPCommunity.AllowFrom].
+	AllowFrom string
+	// NameLength is the length of its name.
+	NameLength *int
+}
+
+// Empty reports whether e expects nothing.
+func (e SNMPCommunityExpectation) Empty() bool {
+	return e.Access == "" && e.AllowFrom == "" && e.NameLength == nil
+}
+
+// Fits reports whether c is as expected.
+func (e SNMPCommunityExpectation) Fits(c SNMPCommunity) bool {
+	if e.AllowFrom != "" && e.AllowFrom != c.AllowFrom {
+		address, mask, err := ParseSNMPAllowFrom(e.AllowFrom)
+		if err != nil || address != c.Address || mask != c.Mask {
+			return false
+		}
+	}
+	return (e.Access == "" || e.Access == c.Access) && (e.NameLength == nil || *e.NameLength == c.NameLength)
 }
 
 // SNMPCommunityResult is what adding, changing or removing a community did.

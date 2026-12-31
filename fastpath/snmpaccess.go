@@ -91,66 +91,81 @@ func errHiddenAnswer(answer, format string, a ...any) error {
 //	public              0.0.0.0           0.0.0.0           Read Only   Enable
 //	private             0.0.0.0           0.0.0.0           Read/Write Enable
 //
-// ASSUMED: that a community that is off reads "Disable".
+// ASSUMED: that a community that is off reads "Disable". If another word is there, or in
+// place of "Read Only" or "Read/Write", the row counts, and the word is not known.
 const communityHead = "SNMP Community Name Client IP Address Client IP Mask Access Mode Status"
 
 var (
 	communityRulerRE = regexp.MustCompile(`^-+ +(-+) +-+ +-+ +-+$`)
 	communityRowRE   = regexp.MustCompile(`^(\S.*?) +(\d+\.\d+\.\d+\.\d+) +(\d+\.\d+\.\d+\.\d+) +(\S.*)$`)
-	communityModeRE  = regexp.MustCompile(`^(Read Only|Read/Write) +(Enable|Disable)$`)
+	communityModeRE  = regexp.MustCompile(`^(Read Only|Read/Write)(?: +(\S+))?$`)
 )
+
+// unknownWords are what the table has for the access and status, by position, where that is
+// not known.
+type unknownWords map[int]string
+
+// errUnknownList is wrapped by the errors of parseSNMPCommunities.
+var errUnknownList = errors.New("the list of SNMP communities is not understood")
+
+type unknownListError struct{ error }
+
+func (e unknownListError) Unwrap() error        { return e.error }
+func (e unknownListError) Is(target error) bool { return target == errUnknownList }
 
 // parseSNMPCommunities reads that table and nothing else: any other text is an error,
 // and never a list without communities.
-func parseSNMPCommunities(text string) ([]model.SNMPCommunity, error) {
+func parseSNMPCommunities(text string) ([]model.SNMPCommunity, unknownWords, error) {
 	lines := splitLines(strings.Trim(strings.ReplaceAll(text, "\r", ""), "\n"))
 	for i := range lines {
 		lines[i] = strings.TrimRight(lines[i], " ")
 	}
 	misfit := func(format string, a ...any) error {
-		return errHiddenAnswer(text, "the list of SNMP communities: %s", fmt.Sprintf(format, a...))
+		return unknownListError{errHiddenAnswer(text, "the list of SNMP communities: %s", fmt.Sprintf(format, a...))}
 	}
 	if len(lines) < 2 || strings.Join(strings.Fields(lines[0]), " ") != communityHead {
-		return nil, misfit("it does not start with the columns that are known")
+		return nil, nil, misfit("it does not start with the columns that are known")
 	}
 	ruler := communityRulerRE.FindStringSubmatchIndex(lines[1])
 	if ruler == nil {
-		return nil, misfit("there are not five columns under its head")
+		return nil, nil, misfit("there are not five columns under its head")
 	}
-	out := []model.SNMPCommunity{}
+	out, unknown := []model.SNMPCommunity{}, unknownWords{}
 	for i, line := range lines[2:] {
-		c := model.SNMPCommunity{Position: i + 1, State: model.SNMPCommunityNotInService, Access: model.SNMPReadOnly, ThisConnection: model.Ptr(false)}
+		c := model.SNMPCommunity{Position: i + 1, State: model.SNMPCommunityNotKnown, Access: model.SNMPAccessNotKnown, ThisConnection: model.Ptr(false)}
 		m := communityRowRE.FindStringSubmatchIndex(line)
 		if m == nil {
-			return nil, misfit("line %d is no name with an address and a mask", c.Position)
+			return nil, nil, misfit("line %d is no name with an address and a mask", c.Position)
 		}
 		name := line[m[2]:m[3]]
 		if strings.Contains(name, " ") && m[4] != ruler[2] {
-			return nil, misfit("where the name in line %d ends is not clear", c.Position)
+			return nil, nil, misfit("where the name in line %d ends is not clear", c.Position)
 		}
 		if len(name) > model.MaxSNMPCommunityName {
-			return nil, misfit("the name in line %d has %d characters, and %d are the most", c.Position, len(name), model.MaxSNMPCommunityName)
+			return nil, nil, misfit("the name in line %d has %d characters, and %d are the most", c.Position, len(name), model.MaxSNMPCommunityName)
 		}
 		c.Name, c.NameLength = model.NewSNMPCommunityName(name), len(name)
 		c.Address, c.Mask = line[m[4]:m[5]], line[m[6]:m[7]]
 		var err error
 		if c.AllowFrom, err = model.SNMPAllowFrom(c.Address, c.Mask); err != nil {
-			return nil, misfit("the address or the mask in line %d is none", c.Position)
+			return nil, nil, misfit("the address or the mask in line %d is none", c.Position)
 		}
 		words := communityModeRE.FindStringSubmatch(line[m[8]:])
-		if words == nil {
-			return nil, misfit("line %d has %q for the access and the status, and only \"Read Only\" or \"Read/Write\" with \"Enable\" or \"Disable\" are known",
-				c.Position, truncateWords(line[m[8]:], 60))
+		if words != nil {
+			c.Access = map[string]model.SNMPAccessMode{"Read Only": model.SNMPReadOnly, "Read/Write": model.SNMPReadWrite}[words[1]]
+			switch words[2] {
+			case "Enable":
+				c.State = model.SNMPCommunityActive
+			case "Disable":
+				c.State = model.SNMPCommunityNotInService
+			}
 		}
-		if words[1] == "Read/Write" {
-			c.Access = model.SNMPReadWrite
-		}
-		if words[2] == "Enable" {
-			c.State = model.SNMPCommunityActive
+		if !c.Known() {
+			unknown[c.Position] = truncateWords(line[m[8]:], 60)
 		}
 		out = append(out, c)
 	}
-	return out, nil
+	return out, unknown, nil
 }
 
 // notQuoted takes the place of text of the switch in which a community may stand: a later
@@ -170,22 +185,22 @@ func maskedName(c model.SNMPCommunity) bool { return strings.Trim(c.Name.Reveal(
 const maskedNames = "the list has names of stars only, so the switch seems to hide them"
 
 // snmpCommunities reads the list. It may be empty.
-func (r *Reader) snmpCommunities(ctx context.Context) ([]model.SNMPCommunity, error) {
+func (r *Reader) snmpCommunities(ctx context.Context) ([]model.SNMPCommunity, unknownWords, error) {
 	if reason, _ := SNMPAccessRefusal(r.model); reason != "" {
-		return nil, fmt.Errorf("%s: %w", reason, model.ErrUnsupportedCapability)
+		return nil, nil, fmt.Errorf("%s: %w", reason, model.ErrUnsupportedCapability)
 	}
 	// A command without secrets goes first, so that the error of a login that fails, for
 	// instance, can be shown.
 	if _, err := r.session.Run(ctx, r.spec.HostsCmd); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	return r.listCommunities(ctx)
 }
 
-func (r *Reader) listCommunities(ctx context.Context) ([]model.SNMPCommunity, error) {
+func (r *Reader) listCommunities(ctx context.Context) ([]model.SNMPCommunity, unknownWords, error) {
 	text, err := r.session.Run(ctx, r.spec.SNMPCommunityCmd)
 	if err != nil {
-		return nil, hideNames(fmt.Sprintf("%q", r.spec.SNMPCommunityCmd), err)
+		return nil, nil, hideNames(fmt.Sprintf("%q", r.spec.SNMPCommunityCmd), err)
 	}
 	return parseSNMPCommunities(text)
 }
@@ -197,13 +212,14 @@ func (r *Reader) listCommunities(ctx context.Context) ([]model.SNMPCommunity, er
 // Never recorded on a switch: what "show snmpcommunity" prints. The columns are from
 // NETGEAR's manuals, and their layout and the words "Read Only", "Read/Write" and "Enable"
 // from a sample in the manual of IBM's CN1610, whose command line is related. "Disable"
-// is ASSUMED. Anything else is an error wrapping [ErrCliCommandRejected], which does not
-// quote the switch where a name could be in it.
+// is ASSUMED. For another word the access or the state is "not known", with a warning; such a
+// community can be removed but not changed. Any other text is an error wrapping
+// [ErrCliCommandRejected], which does not quote the switch where a name could be in it.
 //
 // The table has no numbers, so a Position is the place in the list, from 1. Over SNMP the
 // same community can have another one.
 func (r *Reader) GetSNMPAccess(ctx context.Context) (model.SNMPAccess, error) {
-	list, err := r.snmpCommunities(ctx)
+	list, unknown, err := r.snmpCommunities(ctx)
 	if err != nil {
 		return model.SNMPAccess{}, err
 	}
@@ -217,6 +233,10 @@ func (r *Reader) GetSNMPAccess(ctx context.Context) (model.SNMPAccess, error) {
 		out.Warnings = append(out.Warnings, maskedNames+", and such a community cannot be changed on the command line")
 	}
 	for _, c := range list {
+		if words, ok := unknown[c.Position]; ok {
+			out.Warnings = append(out.Warnings, fmt.Sprintf("the switch shows %q for the access and status of the community at position %d. This program does not "+
+				"know that, so the community may be in use, and it can be removed but not changed", words, c.Position))
+		}
 		out.Warnings = append(out.Warnings, access.OpenWarnings(c)...)
 	}
 	return out, nil
@@ -233,9 +253,10 @@ func WithSNMPCommunityUse(uses func(name model.SNMPCommunityName) *bool) WriterO
 // other three are ordinary in words of this command line, such as host names.
 var typedNameRE = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
 
-// communityWords can stand where the name does in "snmp-server community NAME". The switch
-// also takes the start of a word for the word.
-var communityWords = []string{"ipaddr", "ipmask", "mode", "ro", "rw"}
+// communityWords can stand where the name does in "snmp-server community NAME", in the
+// manuals or in the other syntax that NETGEAR and related switches have. The switch also
+// takes the start of a word for the word.
+var communityWords = []string{"ipaddress", "ipmask", "mode", "no", "ro", "rw", "su", "view"}
 
 // checkTypedName refuses a name that the command line could take for something else.
 func checkTypedName(name model.SNMPCommunityName) error {
@@ -266,7 +287,16 @@ type communityChange struct {
 	list     []model.SNMPCommunity
 	settings model.SNMPCommunitySettings
 	backend  model.Backend
-	sent     bool // whether a command that changes something went out
+	last     string // the last command that went out and changes something, with NAME for the name
+}
+
+func (c *communityChange) sent() bool { return c.last != "" }
+
+// byHand is what is left if this program does not understand the list any more.
+func (c *communityChange) byHand() string {
+	return fmt.Sprintf("This program cannot repair that. The last command that went out was %q. By hand, on the switch's own command line and with the name of the community "+
+		"for NAME, \"show snmpcommunity\" shows the communities; after \"configure\", \"snmp-server community mode NAME\" turns it on, and "+
+		"\"no snmp-server community NAME\" removes it. Do not save the configuration before that", c.last)
 }
 
 func (c *communityChange) tool(op string, position int, inactive bool, s model.SNMPCommunitySettings) string {
@@ -296,8 +326,8 @@ func (c *communityChange) left(now *model.SNMPCommunity, list []model.SNMPCommun
 }
 
 // configure sends commands in configuration mode until one fails. Each stands beside its
-// text without the name. sent is false if no command went out that changes something.
-func (w *Writer) configure(ctx context.Context, commands [][2]string) (sent bool, err error) {
+// text without the name. last is the last that went out, without the name, or "".
+func (w *Writer) configure(ctx context.Context, commands [][2]string) (last string, err error) {
 	send := func(command, shown string) error {
 		out, err := w.session.Run(ctx, command)
 		if err != nil {
@@ -309,19 +339,19 @@ func (w *Writer) configure(ctx context.Context, commands [][2]string) (sent bool
 		return nil
 	}
 	if err := send(w.spec.ConfigureCmd, w.spec.ConfigureCmd); err != nil {
-		return false, err
+		return "", err
 	}
 	defer func() { _ = leaveMode(ctx, w.session, w.spec.ExitCmd, 1) }() // see readBack
 	for _, c := range commands {
 		err := send(c[0], c[1])
 		if err != nil && notSent(err) {
-			return sent, err
+			return last, err
 		}
-		if sent = true; err != nil {
-			return sent, err
+		if last = c[1]; err != nil {
+			return last, err
 		}
 	}
-	return sent, nil
+	return last, nil
 }
 
 // communityCmd returns "snmp-server community WORDS NAME", and the same without the name.
@@ -341,7 +371,7 @@ func communityCmd(name model.SNMPCommunityName, no bool, words string) [2]string
 //
 // cause is what stopped the change, or nil. After one, or if the session was lost on the
 // way out of configuration mode, a new session may serve: what follows only reads.
-func (w *Writer) readBack(ctx context.Context, c *communityChange, cause error) ([]model.SNMPCommunity, error) {
+func (w *Writer) readBack(ctx context.Context, c *communityChange, cause error) ([]model.SNMPCommunity, unknownWords, error) {
 	if cause != nil {
 		renewSession(w.session, cause)
 	}
@@ -355,7 +385,7 @@ func (w *Writer) readBack(ctx context.Context, c *communityChange, cause error) 
 			slices.ContainsFunc(c.list, func(o model.SNMPCommunity) bool { return strings.Contains(text, o.Name.Reveal()) }) {
 			err = hideNames(fmt.Sprintf("%q", w.spec.HostsCmd), err)
 		}
-		return nil, err
+		return nil, nil, err
 	}
 	return w.reader.listCommunities(ctx)
 }
@@ -365,22 +395,34 @@ func (w *Writer) readBack(ctx context.Context, c *communityChange, cause error) 
 // the list. If not, the error says how the switch is now, or that this is NOT KNOWN.
 func (w *Writer) communityStep(ctx context.Context, what string, c *communityChange, commands [][2]string,
 	done func(now *model.SNMPCommunity) bool) (now *model.SNMPCommunity, list []model.SNMPCommunity, err error) {
-	sent, cause := w.configure(ctx, commands)
-	c.sent = c.sent || sent
-	if cause != nil && !c.sent {
+	last, cause := w.configure(ctx, commands)
+	if last != "" {
+		c.last = last
+	}
+	if cause != nil && !c.sent() {
 		return nil, nil, fmt.Errorf("%w: %s: %w", ErrNothingChanged, what, cause)
 	}
-	list, err = w.readBack(ctx, c, cause)
+	list, unknown, err := w.readBack(ctx, c, cause)
 	if err != nil {
-		text := fmt.Sprintf("%s: the list of communities cannot be read back, so what the switch has now is NOT KNOWN. It may have the community unfinished, open to "+
-			"every address, or out of service. Look with get_snmp_access, and do not repeat the change before that (%s)", what, err.Error())
-		if cause == nil {
-			cause = err
+		next := "Look with get_snmp_access, and do not repeat the change before that"
+		if errors.Is(err, errUnknownList) {
+			next = c.byHand()
 		}
-		return nil, nil, fmt.Errorf("%s: %w", text, cause)
+		text := fmt.Sprintf("%s: the list of communities cannot be read back, so what the switch has now is NOT KNOWN. It may have the community unfinished, open to "+
+			"every address, or out of service. %s", what, next)
+		if cause == nil {
+			return nil, nil, fmt.Errorf("%s: %w", text, err)
+		}
+		return nil, nil, fmt.Errorf("%s (%s): %w", text, err.Error(), cause)
 	}
 	now = access.Find(list, c.name)
 	switch {
+	case now != nil && !now.Known():
+		if cause == nil {
+			cause = ErrCliCommandRejected
+		}
+		return nil, nil, &StoppedPartWayError{fmt.Errorf("%s: whether the switch did it, and whether the community can be used, is NOT KNOWN: the list has %q for its access "+
+			"and status, which this program does not know. The switch now has %s. %s: %w", what, unknown[now.Position], now, c.byHand(), cause)}
 	case cause != nil && done(now):
 		return nil, nil, &StoppedPartWayError{fmt.Errorf("%s: this step is done, but the change stopped there because of an answer that was not expected. %s: %w",
 			what, c.left(now, list), cause)}
@@ -399,12 +441,17 @@ func (w *Writer) communityStep(ctx context.Context, what string, c *communityCha
 	return now, list, nil
 }
 
+// offCmd takes a community out of service.
+func offCmd(name model.SNMPCommunityName) [2]string { return communityCmd(name, true, "mode") }
+
+// isOff is what the list must say after that.
+func isOff(c *model.SNMPCommunity) bool { return c != nil && c.Known() && !c.Active() }
+
 // settleCommunity gives the community its settings while it is out of service, reads them
 // back, and only then turns it on.
 func (w *Writer) settleCommunity(ctx context.Context, c *communityChange, now, want model.SNMPCommunity) (*model.SNMPCommunity, []model.SNMPCommunity, error) {
 	if now.Active() {
-		if _, _, err := w.communityStep(ctx, "taking the community out of service", c, [][2]string{communityCmd(c.name, true, "mode")},
-			func(c *model.SNMPCommunity) bool { return c != nil && !c.Active() }); err != nil {
+		if _, _, err := w.communityStep(ctx, "taking the community out of service", c, [][2]string{offCmd(c.name)}, isOff); err != nil {
 			return nil, nil, err
 		}
 	}
@@ -424,7 +471,7 @@ func (w *Writer) settleCommunity(ctx context.Context, c *communityChange, now, w
 	}
 	if len(commands) > 0 {
 		if _, _, err := w.communityStep(ctx, "setting the access and address", c, commands,
-			func(c *model.SNMPCommunity) bool { return c != nil && !c.Active() && access.SameSettings(*c, want) }); err != nil {
+			func(c *model.SNMPCommunity) bool { return isOff(c) && access.SameSettings(*c, want) }); err != nil {
 			return nil, nil, err
 		}
 	}
@@ -444,10 +491,10 @@ func finishSNMPAccess(ctx context.Context) (context.Context, context.CancelFunc)
 // The commands are from NETGEAR's manuals and were never tried on a switch: "snmp-server
 // community NAME" and the same with "ipaddr ADDRESS", "ipmask MASK", "ro", "rw" or "mode"
 // before the name. For the M4300, an article of NETGEAR has another form, with everything on one
-// line, which is not used. The community is created, taken out of service if
-// the switch made it active, given its settings, and turned on only when they were read back.
-// UNTIL IT IS OUT OF SERVICE everybody may be able to use it, probably for reading only: the
-// manuals do not say what a new one has.
+// line, which is not used. The community is created and taken out of service at once, in one
+// visit to configuration mode, then given its settings, and turned on only when they were read
+// back. BETWEEN THE FIRST TWO COMMANDS everybody may be able to use it, probably for reading
+// only: the manuals do not say what a new one has. If the connection fails there, that lasts.
 //
 // Each command is sent once. Any answer to it stops the change. The error then says what
 // the switch has now, or that this is NOT KNOWN, and never contains the name. An error
@@ -471,7 +518,7 @@ func (w *Writer) AddSNMPCommunity(ctx context.Context, name model.SNMPCommunityN
 	if err := access.Apply(&want, settings); err != nil {
 		return none, err
 	}
-	list, err := w.reader.snmpCommunities(ctx)
+	list, _, err := w.reader.snmpCommunities(ctx)
 	if err != nil {
 		return none, fmt.Errorf("%w: %w", ErrNothingChanged, err)
 	}
@@ -490,15 +537,13 @@ func (w *Writer) AddSNMPCommunity(ctx context.Context, name model.SNMPCommunityN
 	ctx, cancel := finishSNMPAccess(ctx)
 	defer cancel()
 	change := &communityChange{name: name, list: list, settings: settings, backend: CarriedBy(w.session)}
-	now, after, err := w.communityStep(ctx, "creating the community", change, [][2]string{communityCmd(name, false, "")},
-		func(c *model.SNMPCommunity) bool { return c != nil })
+	now, _, err := w.communityStep(ctx, "creating the community, out of service", change, [][2]string{communityCmd(name, false, ""), offCmd(name)}, isOff)
 	if err != nil {
 		return none, err
 	}
-	if !now.Active() || !access.SameSettings(*now, want) {
-		if now, after, err = w.settleCommunity(ctx, change, *now, want); err != nil {
-			return none, err
-		}
+	now, after, err := w.settleCommunity(ctx, change, *now, want)
+	if err != nil {
+		return none, err
 	}
 	return w.communityResult(change, now, after), nil
 }
@@ -528,9 +573,13 @@ func (w *Writer) ChangeSNMPCommunity(ctx context.Context, ref model.SNMPCommunit
 	if err := access.Apply(&model.SNMPCommunity{}, settings); err != nil {
 		return none, err
 	}
-	list, before, err := w.chooseCommunity(ctx, ref)
+	list, unknown, before, err := w.chooseCommunity(ctx, ref)
 	if err != nil {
 		return none, err
+	}
+	if !before.Known() {
+		return none, fmt.Errorf("%w: %w", ErrNothingChanged, errCliCommand("the list has %q for the access and status of the community at position %d, which this program does "+
+			"not know, so it could not see what a change does. It can remove the community", unknown[before.Position], before.Position))
 	}
 	want := before
 	if err := access.Apply(&want, settings); err != nil {
@@ -557,10 +606,11 @@ func (w *Writer) ChangeSNMPCommunity(ctx context.Context, ref model.SNMPCommunit
 }
 
 // RemoveSNMPCommunity removes a community and reads the list back. It needs force for the
-// same ones as [Writer.ChangeSNMPCommunity], which also says what else to know.
+// same ones as [Writer.ChangeSNMPCommunity], which also says what else to know. The
+// communities after it move up by one, so a Position from before is another one then.
 func (w *Writer) RemoveSNMPCommunity(ctx context.Context, ref model.SNMPCommunityRef, force bool) (model.SNMPCommunityResult, error) {
 	var none model.SNMPCommunityResult
-	list, before, err := w.chooseCommunity(ctx, ref)
+	list, _, before, err := w.chooseCommunity(ctx, ref)
 	if err != nil {
 		return none, err
 	}
@@ -583,26 +633,26 @@ func (w *Writer) RemoveSNMPCommunity(ctx context.Context, ref model.SNMPCommunit
 
 // chooseCommunity reads the list and finds the community that ref names, if its name can be
 // typed.
-func (w *Writer) chooseCommunity(ctx context.Context, ref model.SNMPCommunityRef) (list []model.SNMPCommunity, c model.SNMPCommunity, err error) {
+func (w *Writer) chooseCommunity(ctx context.Context, ref model.SNMPCommunityRef) (list []model.SNMPCommunity, unknown unknownWords, c model.SNMPCommunity, err error) {
 	if err := access.CheckRef(ref); err != nil {
-		return nil, c, err
+		return nil, nil, c, err
 	}
-	if list, err = w.reader.snmpCommunities(ctx); err != nil {
-		return nil, c, fmt.Errorf("%w: %w", ErrNothingChanged, err)
+	if list, unknown, err = w.reader.snmpCommunities(ctx); err != nil {
+		return nil, nil, c, fmt.Errorf("%w: %w", ErrNothingChanged, err)
 	}
 	if c, err = access.Choose(list, ref, "The SNMP backend is another way"); err != nil {
-		return nil, c, err
+		return nil, nil, c, err
 	}
 	if maskedName(c) {
-		return nil, c, errMasked(fmt.Sprintf("the command needs the one of position %d", c.Position))
+		return nil, nil, c, errMasked(fmt.Sprintf("the command needs the one of position %d", c.Position))
 	}
-	return list, c, checkTypedName(c.Name)
+	return list, unknown, c, checkTypedName(c.Name)
 }
 
 // couldLockOut says why a change can take the access over SNMP from somebody. after is nil
 // for a removal.
 func (w *Writer) couldLockOut(list []model.SNMPCommunity, c model.SNMPCommunity, after *model.SNMPCommunity) []string {
-	if !c.Active() {
+	if !access.MayBeUsed(c) {
 		return nil
 	}
 	var why []string
@@ -614,7 +664,11 @@ func (w *Writer) couldLockOut(list []model.SNMPCommunity, c model.SNMPCommunity,
 		}
 	}
 	if access.LastWriter(list, c, after) {
-		why = append(why, "it is the last one with write access")
+		is := "is"
+		if !c.Known() {
+			is = "may be"
+		}
+		why = append(why, "it "+is+" the last one with write access")
 	}
 	return why
 }
@@ -637,6 +691,9 @@ func (w *Writer) communityResult(c *communityChange, now *model.SNMPCommunity, l
 			}
 		}
 		return out
+	}
+	if now == nil && c.before.Position <= len(list) {
+		r.Warnings = append(r.Warnings, "the communities after it have moved up by one position. Look with get_snmp_access before you change or remove another one")
 	}
 	if !slices.EqualFunc(others(c.list), others(list), access.Same) {
 		r.Warnings = append(r.Warnings, "the rest of the list changed too, by this or by somebody else, so look at it with get_snmp_access")

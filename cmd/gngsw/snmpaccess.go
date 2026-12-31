@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -10,6 +11,7 @@ import (
 	netgearswitch "github.com/mithro/go-netgear-switch-library"
 	"github.com/mithro/go-netgear-switch-library/cmd/internal/fmtx"
 	"github.com/mithro/go-netgear-switch-library/cmd/internal/safety"
+	"github.com/mithro/go-netgear-switch-library/internal/access"
 	"github.com/mithro/go-netgear-switch-library/model"
 	"github.com/spf13/cobra"
 )
@@ -28,14 +30,27 @@ this; every login there saves the configuration.
 
 const cliNamesHelp = `
 With --backend ssh, telnet or console the name can have only letters, digits, ".", "-"
-and "_", and not be the start of "ipaddr", "ipmask", "mode", "ro" or "rw". A new
-community can be open to everybody until its settings are made. By its manual the
-switch logs every command by default, so the name can get into its log and to its
+and "_", and not be the start of "ipaddress", "ipmask", "mode", "no", "ro", "rw", "su"
+or "view". A new community can be open to everybody for a moment, until the second
+command takes it out of service. By its manual the switch logs every command by default, so the name can get into its log and to its
 syslog servers.
 `
 
 // cliNamesWarning comes before the question, for a change on the switch's command line.
 const cliNamesWarning = "WARNING: the switch may log the command, with the name of the community, and send it to its syslog servers."
+
+const ownCommunityHelp = `
+With --backend ssh, telnet or console this program knows only the communities that it was
+given by a flag, a file or the environment. It does not ask for one there, so the one
+that you type at its prompt for SNMP is not guarded.
+`
+
+const positionHelp = `
+Before the question the list is read, and the question shows what is at the position. If
+the list changed until the answer, nothing is sent. Positions move: on the command line,
+removing a community moves those after it up by one, and over SNMP the numbers can be
+others. With --yes nothing is shown first, so run snmp-access just before.
+`
 
 const telnetNamesWarning = "WARNING: telnet sends the names of all communities without encryption."
 
@@ -120,7 +135,7 @@ func newSNMPCommunityAddCmd(cc *cmdContext) *cobra.Command {
 from a file or standard input. It crosses the network without encryption, except
 over SSH.
 
-The switch makes a new community read-only, for every address and out of
+Over SNMP the switch makes a new community read-only, for every address and out of
 service, as its MIB says. It is turned on only when its settings were read back.
 If that fails, the error says what is left behind and how to finish or remove it.
 ` + cliNamesHelp + savingHelp + accessHelp,
@@ -143,9 +158,9 @@ If that fails, the error says what is left behind and how to finish or remove it
 			return cc.usageError("--access and --allow-from must not be empty")
 		}
 		description := fmt.Sprintf("add an SNMP community (%s)", settingsText(settings))
-		return cc.runCommunityWrite(wf, nameFile, description, openSettingsWarning(settings, false),
-			func(ctx context.Context, sw *netgearswitch.Switch, name model.SNMPCommunityName) (model.SNMPCommunityResult, error) {
-				return sw.AddSNMPCommunity(ctx, name, settings, netgearswitch.Write{Force: wf.force})
+		return cc.runCommunityWrite(wf, nameFile, nil, func(string) string { return description }, openSettingsWarning(settings, false),
+			func(ctx context.Context, sw *netgearswitch.Switch, ref model.SNMPCommunityRef) (model.SNMPCommunityResult, error) {
+				return sw.AddSNMPCommunity(ctx, ref.Name, settings, netgearswitch.Write{Force: wf.force})
 			})
 	}
 	return cmd
@@ -167,7 +182,7 @@ telnet or console, where it needs --force. So is every change over SNMP if it is
 known which one that is, as on a switch that hides the names. The read community that
 it uses, and taking write access or addresses away from the last read-write one, need
 --force (exit code 4 without it).
-` + cliNamesHelp + hiddenNamesHelp + savingHelp + accessHelp,
+` + ownCommunityHelp + positionHelp + cliNamesHelp + hiddenNamesHelp + savingHelp + accessHelp,
 		Args: noName(changePositionText, 1),
 	}
 	var nameFile, access, allowFrom string
@@ -189,10 +204,12 @@ it uses, and taking write access or addresses away from the last read-write one,
 		if err != nil {
 			return cc.usageError("%s", err)
 		}
-		return cc.runCommunityWrite(wf, nameFile, fmt.Sprintf("change %s (%s)", which, settingsText(settings)),
+		return cc.runCommunityWrite(wf, nameFile, &model.SNMPCommunityRef{Position: position, Inactive: inactive},
+			func(shown string) string {
+				return fmt.Sprintf("change %s (%s)", cmp.Or(shown, which), settingsText(settings))
+			},
 			strings.TrimSpace("WARNING: nobody can use the community for a moment.\n"+openSettingsWarning(settings, true)),
-			func(ctx context.Context, sw *netgearswitch.Switch, name model.SNMPCommunityName) (model.SNMPCommunityResult, error) {
-				ref := model.SNMPCommunityRef{Position: position, Name: name, Inactive: inactive}
+			func(ctx context.Context, sw *netgearswitch.Switch, ref model.SNMPCommunityRef) (model.SNMPCommunityResult, error) {
 				return sw.ChangeSNMPCommunity(ctx, ref, settings, netgearswitch.Write{Force: wf.force})
 			})
 	}
@@ -209,7 +226,7 @@ func newSNMPCommunityRemoveCmd(cc *cmdContext) *cobra.Command {
 The communities that this program itself uses, and the last read-write one, need
 --force (exit code 4 without it). Over SNMP, after the write community that it uses,
 the list cannot be read back, so the outcome is not known, which is an error.
-` + cliNamesHelp + hiddenNamesHelp + savingHelp + accessHelp,
+` + ownCommunityHelp + positionHelp + cliNamesHelp + hiddenNamesHelp + savingHelp + accessHelp,
 		Args: noName(changePositionText, 1),
 	}
 	var nameFile string
@@ -222,9 +239,9 @@ the list cannot be read back, so the outcome is not known, which is an error.
 		if err != nil {
 			return cc.usageError("%s", err)
 		}
-		return cc.runCommunityWrite(wf, nameFile, "remove "+which, "WARNING: who uses it loses access to the switch over SNMP.",
-			func(ctx context.Context, sw *netgearswitch.Switch, name model.SNMPCommunityName) (model.SNMPCommunityResult, error) {
-				ref := model.SNMPCommunityRef{Position: position, Name: name, Inactive: inactive}
+		return cc.runCommunityWrite(wf, nameFile, &model.SNMPCommunityRef{Position: position, Inactive: inactive},
+			func(shown string) string { return "remove " + cmp.Or(shown, which) }, "WARNING: who uses it loses access to the switch over SNMP.",
+			func(ctx context.Context, sw *netgearswitch.Switch, ref model.SNMPCommunityRef) (model.SNMPCommunityResult, error) {
 				return sw.RemoveSNMPCommunity(ctx, ref, netgearswitch.Write{Force: wf.force})
 			})
 	}
@@ -340,9 +357,11 @@ func communityWords(text string) string {
 		"force=true", "--force", "say so with inactive", "say so with --inactive").Replace(text)
 }
 
-// runCommunityWrite asks, makes the change and prints its result.
-func (cc *cmdContext) runCommunityWrite(wf *writeFlags, nameFile, description, warning string,
-	change func(context.Context, *netgearswitch.Switch, model.SNMPCommunityName) (model.SNMPCommunityResult, error)) error {
+// runCommunityWrite asks, makes the change and prints its result. chosen is nil for a new
+// community. Otherwise the list is read before the question, and describe gets what it has
+// for the chosen one, or "" if nobody is asked.
+func (cc *cmdContext) runCommunityWrite(wf *writeFlags, nameFile string, chosen *model.SNMPCommunityRef, describe func(shown string) string, warning string,
+	change func(context.Context, *netgearswitch.Switch, model.SNMPCommunityRef) (model.SNMPCommunityResult, error)) error {
 	sw, err := cc.getSwitchToWrite(wf)
 	if err != nil {
 		return cc.libraryError(err)
@@ -360,6 +379,24 @@ func (cc *cmdContext) runCommunityWrite(wf *writeFlags, nameFile, description, w
 			return cc.libraryError(err)
 		}
 	}
+	ref, shown := model.SNMPCommunityRef{}, ""
+	if chosen != nil {
+		ref = *chosen
+	}
+	ref.Name = name
+	if chosen != nil && !wf.dryRun && !wf.yes {
+		if err := cc.reading(func(ctx context.Context) error {
+			list, err := sw.GetSNMPAccess(ctx)
+			if err != nil {
+				return err
+			}
+			c, err := access.Choose(list.Communities, ref, "Another backend may be another way")
+			ref.Listed, shown = list.Communities, c.String()
+			return err
+		}); err != nil {
+			return cc.libraryError(err)
+		}
+	}
 	switch backend, _ := sw.ResolveBackend(); backend { // the change itself reports an error
 	case netgearswitch.BackendTelnet:
 		warning = strings.TrimSpace(warning + "\n" + telnetNamesWarning + "\n" + cliNamesWarning)
@@ -367,7 +404,7 @@ func (cc *cmdContext) runCommunityWrite(wf *writeFlags, nameFile, description, w
 		warning = strings.TrimSpace(warning + "\n" + cliNamesWarning)
 	}
 	approved, code, err := safety.Approve(cc.streams(), safety.WriteRequest{
-		DryRun: wf.dryRun, AssumeYes: wf.yes, Host: sw.Host(), Description: description, Warning: warning,
+		DryRun: wf.dryRun, AssumeYes: wf.yes, Host: sw.Host(), Description: describe(shown), Warning: warning,
 	})
 	if err != nil {
 		return cc.libraryError(err)
@@ -379,7 +416,7 @@ func (cc *cmdContext) runCommunityWrite(wf *writeFlags, nameFile, description, w
 	var result model.SNMPCommunityResult
 	const risk = ", which can leave the community out of service or unfinished"
 	interrupted, err := interruptibleRisk(cc.app.Stderr, risk, func(ctx context.Context) (err error) {
-		result, err = change(ctx, sw, name)
+		result, err = change(ctx, sw, ref)
 		return err
 	})
 	if err != nil {

@@ -1259,6 +1259,7 @@ the same, Python would need:
 
 - names of communities that show nowhere unless asked for: not in tables, JSON, MCP
   answers, `repr`, errors or logs;
+- a check that the community at a position is still the expected one, since positions move;
 - a name for a write from a file or standard input only, and no MCP tool that adds a
   community or shows a name;
 - the order out of service, settings, read back, on, and an error that says what is left

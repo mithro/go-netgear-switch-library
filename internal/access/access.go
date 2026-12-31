@@ -170,11 +170,18 @@ func Choose(list []model.SNMPCommunity, ref model.SNMPCommunityRef, otherWay str
 		return c, fmt.Errorf("the switch has no SNMP community at position %d; nothing was sent: %w", *ref.Position, model.ErrConfig)
 	}
 	c = list[i]
+	const again = "Positions can move, so look again with get_snmp_access. Nothing was sent"
+	if ref.Listed != nil && !slices.EqualFunc(ref.Listed, list, Same) {
+		return c, fmt.Errorf("the list of SNMP communities is not the one from which this community was chosen. %s: %w", again, model.ErrConfig)
+	}
+	if !ref.Expect.Fits(c) {
+		return c, fmt.Errorf("the switch now has %s, which is not what was expected. %s: %w", c, again, model.ErrConfig)
+	}
 	if slices.ContainsFunc(list, func(other model.SNMPCommunity) bool { return other.Position != c.Position && other.Name.Is(c.Name) }) {
 		return c, fmt.Errorf("the name of position %d is in the list twice, so the switch does not seem to show the names as they are, "+
 			"and it is not known which community is which. Force does not help. %s. Nothing was sent: %w", c.Position, otherWay, model.ErrSNMP)
 	}
-	if !c.Active() && !ref.Inactive {
+	if !c.Active() && c.State != model.SNMPCommunityNotKnown && !ref.Inactive {
 		return c, fmt.Errorf("%s is not active, so it may not be the one that is meant; if it is, say so with inactive. Nothing was sent: %w", c, model.ErrConfig)
 	}
 	return c, nil
@@ -188,13 +195,19 @@ func CheckRef(ref model.SNMPCommunityRef) error {
 	return nil
 }
 
+// MayBeUsed reports whether c is active, or its state is not known.
+func MayBeUsed(c model.SNMPCommunity) bool {
+	return c.Active() || c.State == model.SNMPCommunityNotKnown
+}
+
 // LastWriter reports whether c is the last community in list that can change the switch,
-// and after takes some of that away. after is nil if c is removed.
+// and after takes some of that away. after is nil if c is removed. What is not known of c
+// counts as if it could, and of the others as if they could not.
 func LastWriter(list []model.SNMPCommunity, c model.SNMPCommunity, after *model.SNMPCommunity) bool {
 	may := func(c model.SNMPCommunity) bool {
-		return c.Active() && c.Access == model.SNMPReadWrite && c.AllowFrom != model.NoSNMPAddress
+		return MayBeUsed(c) && c.Access != model.SNMPReadOnly && c.AllowFrom != model.NoSNMPAddress
 	}
-	writes := func(c model.SNMPCommunity) bool { return may(c) && !c.EmptyMask() } // for sure
+	writes := func(c model.SNMPCommunity) bool { return may(c) && c.Known() && !c.EmptyMask() } // for sure
 	weaker := after == nil || !writes(*after) || after.AllowFrom != c.AllowFrom && after.AllowFrom != model.AnySNMPAddress
 	return may(c) && weaker && !slices.ContainsFunc(list, func(other model.SNMPCommunity) bool { return other.Position != c.Position && writes(other) })
 }

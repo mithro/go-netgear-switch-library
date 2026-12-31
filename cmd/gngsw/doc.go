@@ -210,7 +210,9 @@
 // takes the write community that it uses itself, nor any other if the switch hides the
 // names, so that it is not known which one that is. On the command line the switch may
 // log the name of the community, and telnet sends it without encryption. If a step fails,
-// the error says what is or may be left behind and how to finish or remove it.
+// the error says what is or may be left behind and how to finish or remove it. The question
+// of change and remove shows what is at the position, and nothing is sent if the list
+// changed until the answer. On the command line a removal moves the later ones up by one.
 //
 // Changes are lost when the switch restarts unless they are saved. On the S3300 the next
 // login to the web UI saves them, whoever logs in; that of the command that made a change

@@ -1,6 +1,7 @@
 package fastpath
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -27,6 +28,8 @@ type brokenSwitch struct {
 	counting bool
 	rest     string // what did not get through
 	line     string
+	wrap     string // sent in the echo where a line of 80 columns is full
+	host     string // in the prompt, or "" for SW
 	asks     string // "user", "password" or "" for a command; a console keeps it
 }
 
@@ -104,18 +107,21 @@ func (s *brokenSwitch) prompt() string {
 	case s.asks == "password":
 		return "\r\nPassword:"
 	case s.commands.config:
-		return "\r\n(SW) (Config)#"
+		return "\r\n(" + cmp.Or(s.host, "SW") + ") (Config)#"
 	}
-	return "\r\n(SW) #"
+	return "\r\n(" + cmp.Or(s.host, "SW") + ") #"
 }
 
 func (s *brokenSwitch) answer(line string) string {
-	out := ""
+	out, echo := "", line
+	if at := 80 - len(strings.TrimPrefix(s.prompt(), "\r\n")); s.wrap != "" && len(line) > at {
+		echo = line[:at] + s.wrap + line[at:]
+	}
 	switch {
 	case s.asks == "user" && line != "":
 		s.asks = "password"
 	case s.asks == "password":
-		s.asks, line = "", ""
+		s.asks, echo = "", ""
 	case line == "logout":
 		s.asks = "user"
 	case line == "" || line == "enable" || line == "terminal length 0":
@@ -124,7 +130,7 @@ func (s *brokenSwitch) answer(line string) string {
 		s.commands.calls = append(s.commands.calls, line)
 		out = "\r\n" + strings.ReplaceAll(s.commands.do(line), "\n", "\r\n")
 	}
-	return line + out + s.prompt()
+	return echo + out + s.prompt()
 }
 
 func (l *brokenLine) send(text string) {
@@ -327,6 +333,45 @@ func breakAt(t *testing.T, m *model.SwitchModel, device string, console bool, fa
 		t.Errorf("byte %d: a command was sent twice: %q", after, sent)
 	}
 	return true
+}
+
+// The longest commands do not fit in 80 columns with the prompt. The echo is still found if
+// the switch breaks the line, in any of these ways. If it draws the line again in part, the
+// change stops, and what the switch has is read.
+func TestLongCommunityCommandsOnANarrowConsole(t *testing.T) {
+	m, err := model.GetModel("m4300-24x")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const name = "Zzqx-16-letters_"
+	for wrap, works := range map[string]bool{"\r\n": true, "\n": true, "\r": true, " \r": true, " \b": true, "\x1b[K\r\n": true, "\r(M4300-24X) $": false} {
+		synctest.Test(t, func(t *testing.T) {
+			commands := &communitySwitch{fresh: community("", model.SNMPReadOnly, "0.0.0.0", "0.0.0.0")}
+			sw := &brokenSwitch{commands: commands, after: 1 << 30, asks: "user", wrap: wrap, host: "M4300-24X"}
+			serial := newSerialTransport(sw.open(true), SerialConfig{Device: "/dev/" + t.Name(), Password: "s3cret"})
+			if err := serial.login(t.Context(), "admin", "s3cret", false); err != nil {
+				t.Fatal(err)
+			}
+			d := NewShellDriver(serial, ShellDriverConfig{})
+			if err := d.Setup(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			w, err := NewWriter(d, m)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = w.AddSNMPCommunity(t.Context(), model.NewSNMPCommunityName(name), model.SNMPCommunitySettings{Access: model.SNMPReadWrite, AllowFrom: "192.100.200.128/25"}, false)
+			long := slices.ContainsFunc(commands.changes(), func(c string) bool { return len("(M4300-24X) (Config)#"+c) > 80 })
+			if !long || (err == nil) != works || works && !commands.list[0].Active() || !works && commands.list[0].Active() {
+				t.Errorf("%q: %v, a long command %v, and the switch has %v", wrap, err, long, commands.list)
+			}
+			for _, text := range append(everyText(err), everyText(d.Close())...) {
+				if strings.Contains(text, "Zz") {
+					t.Errorf("%q: a name is in %s", wrap, text)
+				}
+			}
+		})
+	}
 }
 
 // everyText is what err and all that it wraps say.

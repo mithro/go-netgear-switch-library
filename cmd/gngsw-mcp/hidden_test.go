@@ -28,7 +28,7 @@ func TestNoCommunityIsShownWhenTheConsoleBreaks(t *testing.T) {
 		args map[string]any
 	}{
 		"show snmpcommunity":       {"get_snmp_access", map[string]any{}},
-		"no snmp-server community": {"remove_snmp_community", map[string]any{"position": 2, "force": true}},
+		"no snmp-server community": {"remove_snmp_community", map[string]any{"position": 2, "expect_access": "read-only", "force": true}},
 	} {
 		var breaks atomic.Int32
 		var mu sync.Mutex

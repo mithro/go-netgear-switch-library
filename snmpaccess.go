@@ -93,7 +93,7 @@ func (s *Switch) GetSNMPAccess(ctx context.Context, opts ...ReadOption) (SNMPAcc
 // It is served where [Switch.GetSNMPAccess] is, and nobody has tried it on a real
 // switch. See [snmp.Writer.AddSNMPCommunity] and [fastpath.Writer.AddSNMPCommunity] for the
 // steps and what a failed one leaves behind. On the command line fewer characters can be in a
-// name, a new community may be open to everybody for a moment, and by the manuals the switch
+// name, a new community may be open to everybody between the first two commands, and by the manuals the switch
 // logs the command with the name. The change is not saved: [Switch.SaveConfig] does that, on the M4300s over
 // the command line, and until then a restart should undo it. On the S3300 the next login to the web
 // UI, by anybody, saves it too, and whether an SNMP write does is not known.
@@ -113,6 +113,8 @@ func (s *Switch) AddSNMPCommunity(ctx context.Context, name SNMPCommunityName, s
 // wrapping [ErrLockOut] refuses the community that this Switch reads with, and taking
 // write access or addresses away from the last read-write one.
 //
+// Positions can move, so say in ref what the community must be, with Expect or Listed.
+//
 // Two programs that change the list at the same time can lock each other out: the
 // switch has no lock for it.
 //
@@ -125,7 +127,9 @@ func (s *Switch) ChangeSNMPCommunity(ctx context.Context, ref SNMPCommunityRef, 
 	})
 }
 
-// RemoveSNMPCommunity removes a community and reads the list back.
+// RemoveSNMPCommunity removes a community and reads the list back. On the command line
+// those after it move up by one position then, so say in ref what the community must be,
+// with Expect or Listed.
 //
 // Without Force, an error wrapping [ErrLockOut] refuses a community that this Switch
 // reads or writes with, and the last read-write one. Over SNMP, after the one it writes

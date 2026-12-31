@@ -195,9 +195,15 @@
 // [Reader.GetSNMPAccess] lists the communities, and AddSNMPCommunity, ChangeSNMPCommunity and
 // RemoveSNMPCommunity of [Writer] change them, on gsm7252ps, m4300-24x and m4300-16x. The
 // names are secrets. No error of these four contains one, and they say when they leave out an
-// answer for that. But the names cross the network, unencrypted over telnet, and by the
+// answer for that. From a command with names until its prompt was seen, no error quotes the
+// switch at all, nor does that of Close or of the next login on the same line in this program.
+// But the names cross the network, unencrypted over telnet, and by the
 // manuals the switch logs every command by default. The commands and the table are from
 // manuals, and nobody has tried them on a switch.
+//
+// A word of the table that is not known makes the access or the state of a community "not
+// known". It can then be removed but not changed. If that happens during a change, the error
+// has the commands to repair it by hand.
 //
 // # Rebooting
 //

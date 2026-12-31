@@ -1,10 +1,12 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -15,6 +17,7 @@ import (
 
 	netgearswitch "github.com/mithro/go-netgear-switch-library"
 	"github.com/mithro/go-netgear-switch-library/cmd/internal/resolve"
+	"github.com/mithro/go-netgear-switch-library/model"
 	"github.com/mithro/go-netgear-switch-library/snmp"
 	"github.com/mithro/go-netgear-switch-library/virtual"
 )
@@ -362,5 +365,91 @@ func TestSNMPAccessOverTheCommandLine(t *testing.T) {
 	const next = `use change_snmp_community with position 3, inactive, access "read-only", backend "telnet"`
 	if got, want := communityWords(next), `use "gngsw --backend telnet snmp-community change 3 --inactive --access read-only"`; got != want {
 		t.Errorf("%s, want %s", got, want)
+	}
+}
+
+// answerLater is standard input whose answer comes after something else happened.
+type answerLater struct {
+	first  func()
+	answer io.Reader
+}
+
+func (a *answerLater) Read(p []byte) (int, error) {
+	if a.first != nil {
+		a.first()
+		a.first = nil
+	}
+	return a.answer.Read(p)
+}
+
+// The question shows what is at the position. If the list is another one by the time of the
+// answer, nothing is sent, over SNMP and on the command line.
+func TestSNMPCommunityQuestionShowsTheRow(t *testing.T) {
+	const key = "gsm7252ps"
+	m, err := netgearswitch.GetModel(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, backend := range []netgearswitch.Backend{netgearswitch.BackendSSH, netgearswitch.BackendSNMP} {
+		for name, tc := range map[string]struct {
+			args    []string
+			changes bool
+			code    int
+			says    []string
+		}{
+			"remove":                 {[]string{"remove", "2"}, false, 0, []string{"remove the community at position 2 (read-only, from 192.0.2.0/24, active, name of 7 characters) on "}},
+			"change":                 {[]string{"change", "2", "--allow-from", "192.0.2.7"}, false, 0, []string{"change the community at position 2 (read-only, from 192.0.2.0/24, active, name of 7 characters) (from 192.0.2.7) on "}},
+			"remove another by then": {[]string{"remove", "2"}, true, 1, []string{"remove the community at position 2 (read-only", "is not the one from which this community was chosen", `look again with "gngsw snmp-access"`}},
+			"change another by then": {[]string{"change", "2", "--allow-from", "192.0.2.7"}, true, 1, []string{"is not the one from which this community was chosen"}},
+			"nothing there":          {[]string{"remove", "7"}, false, 1, []string{"no SNMP community at position 7"}},
+		} {
+			t.Run(string(backend)+"/"+name, func(t *testing.T) {
+				vsw := startVirtualSwitch(t, key)
+				vsw.State.LockState()
+				for i, access := range []int{1, 1} {
+					vsw.State.SNMPCommunities = append(vsw.State.SNMPCommunities,
+						virtual.SNMPCommunitySim{Index: i + 2, Name: fmt.Sprintf("test-r%d", i), Address: "192.0.2.0", Mask: "255.255.255.0", Access: access, Status: 1})
+				}
+				vsw.State.UnlockState()
+				sw, err := netgearswitch.New(m, fmt.Sprintf("%s:%d", vsw.Host, vsw.SnmpPort), netgearswitch.WithCLIPassword("password"), netgearswitch.WithSNMPCommunity("public"),
+					netgearswitch.WithSNMPWriteCommunityResolver(func() (*string, error) { return model.Ptr("public"), nil }), netgearswitch.WithSSHPort(vsw.SSHPort), netgearswitch.WithBackend(backend))
+				if backend == netgearswitch.BackendSSH {
+					sw, err = netgearswitch.New(m, vsw.Host, netgearswitch.WithCLIPassword("password"), netgearswitch.WithSNMPCommunity("public"),
+						netgearswitch.WithSSHPort(vsw.SSHPort), netgearswitch.WithBackend(backend))
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+				// Somebody else removes the community, and on the command line the next one of the
+				// same access and address moves up to its place.
+				input := &answerLater{answer: strings.NewReader("y\n"), first: func() {
+					if tc.changes {
+						vsw.State.LockState()
+						defer vsw.State.UnlockState()
+						vsw.State.SNMPCommunities = slices.Delete(vsw.State.SNMPCommunities, 1, 2)
+						vsw.State.SNMPCommunities[1].Index = 2
+					}
+				}}
+				var stdout, stderr bytes.Buffer
+				code := Run(append([]string{"snmp-community"}, tc.args...), &App{Stdout: &stdout, Stderr: &stderr, Stdin: input, SwitchFactory: snmpSwitchFactory(sw)})
+				all := stdout.String() + stderr.String()
+				if code != tc.code || strings.Contains(all, "test-r") {
+					t.Errorf("exit %d: %s", code, all)
+				}
+				for _, says := range tc.says {
+					if !strings.Contains(all, says) {
+						t.Errorf("no %q in %s", says, all)
+					}
+				}
+				if moved := strings.Contains(all, "have moved up by one"); moved != (name == "remove" && backend == netgearswitch.BackendSSH) {
+					t.Errorf("moved up: %v, %s", moved, all)
+				}
+				vsw.State.LockState()
+				defer vsw.State.UnlockState()
+				if n := len(vsw.State.SNMPCommunities); n != 3 && name != "remove" && !tc.changes || tc.changes && n != 2 {
+					t.Errorf("%d communities", n)
+				}
+			})
+		}
 	}
 }

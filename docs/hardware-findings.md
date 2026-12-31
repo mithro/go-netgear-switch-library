@@ -1520,8 +1520,14 @@ The Plus switches have no list of neighbours.
     would take the first, so that the community exists, perhaps for everybody, and the error says so.
   - **Assumed:** the word `Disable`; that a new community is read-only (the manuals give only its
     address and mask, and say of the switch's own six that all but public and private are off), so
-    it may be usable by everybody until the second command; that an accepted command prints
-    nothing; that `.`, `-` and `_` can be typed in a name.
+    it may be usable by everybody between the first two commands, which go out one after the other; that an accepted command prints
+    nothing; that `.`, `-` and `_` can be typed in a name. With another word than `Enable` or
+    `Disable`, the state is "not known": a change stops there, with the community off, and
+    the error has the commands to repair it by hand.
+  - **Not known:** what a serial console does with a command that does not fit in 80 columns with the
+    prompt. The longest here has 61 characters, so that is so on an M4300. The echo is found if
+    the switch only breaks the line, which the tests do in six ways. If it draws part of
+    the line again, the change stops and the list is read.
 - **Assumed:**
   - that these firmwares have the table, and show it to every community;
   - that nobody can use a community in the status config, which the text says only of
@@ -1552,5 +1558,6 @@ The Plus switches have no list of neighbours.
   5. On a spare GSM7252PS and M4300, with the serial console at hand, on the command line: what each
      of the commands above prints, `show snmpcommunity` after each, the answers to a name
      that is there already, to a seventh one and to a name that is not there, the lines of `show running-config`
-     about SNMP, and what `show logging buffered` has of all this.
+     about SNMP, and what `show logging buffered` has of all this. On the serial console also the echo of a
+     command that is longer than the line.
   6. The web pages below System > SNMP, opened but not submitted.
