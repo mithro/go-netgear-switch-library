@@ -161,7 +161,8 @@ func TestMCPTools(t *testing.T) {
 				mcpToolDifferences.check(t, name, compareTools(t, tool, pyTools[name]), nil)
 			}
 			for _, op := range capabilities.WriteOperations {
-				if writes && goTools[op.Name] == nil {
+				// There is none that adds a community: the model would see its name.
+				if writes && goTools[op.Name] == nil && op.Name != "add_snmp_community" {
 					t.Errorf("no tool for %s", op.Name)
 				}
 			}

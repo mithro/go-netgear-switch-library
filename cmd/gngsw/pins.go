@@ -23,6 +23,8 @@ var operations = map[string]string{
 	"gngsw pvid": "set_pvid", "gngsw vlan set": "set_vlan_membership", "gngsw vlan create": "create_vlan",
 	"gngsw vlan delete": "delete_vlan", "gngsw ip set": "set_mgmt_ip", "gngsw hostname set": "set_hostname",
 	"gngsw syslog set": "set_syslog_enabled", "gngsw syslog add": "add_syslog_collector", "gngsw syslog remove": "remove_syslog_collector",
+	"gngsw snmp-access": "get_snmp_access", "gngsw snmp-community add": "add_snmp_community",
+	"gngsw snmp-community change": "change_snmp_community", "gngsw snmp-community remove": "remove_snmp_community",
 }
 
 // remarkOnLogin says on standard error what the login of this command does to the switch,

@@ -57,10 +57,12 @@ Not compared:
 - Go's descriptions of single MCP arguments, which Python's server does not have,
   and the `structuredContent` that Python's SDK sends beside the text;
 - Python's asynchronous API: the tests drive the synchronous one;
-- `save_config` and `set_poe_config`, until Python has them, `set_service`, which
-  Python leaves out on purpose, and `generate_ssh_host_key` and `delete_ssh_host_key`
-  (all in `pendingWrites`), and the serial console, see "Reboots and the serial console";
-- `get_ssh_host_key_status`, which only Go has (`goOnlyReads`);
+- `save_config`, `set_poe_config` and the writes of SNMP communities, until Python has
+  them, `set_service`, which Python leaves out on purpose, and `generate_ssh_host_key`
+  and `delete_ssh_host_key` (all in `pendingWrites`), and the serial console, see "Reboots
+  and the serial console";
+- `get_snmp_access`, until Python has it, and `get_ssh_host_key_status`, which only Go has
+  (`goOnlyReads`);
 - `gngsw support` and the tool `get_support`, which show the capability table with its
   reasons and caveats. Only Go has them (`goOnlyReads`);
 - the words of the reasons in the capability table. Python's send the user of a GS110EMX
@@ -1037,15 +1039,15 @@ To have the same, Python would need to leave out the check if `os.name` is "nt".
 `gngsw capture` leaves values that can hold secrets out of its walk and notes how many
 that were. By published copies of NETGEAR's MIBs these are, below the vendor's base,
 `.1.2.6` (SNMP communities and trap receivers), `.1.2.9.1` and `.1.2.9.2` (file
-transfers), `.1.2.1.7` (IAS users), `.1.2.28` (RADIUS dynamic authorization) and
-`.14.1.6.9` (mail servers), and in the standard MIBs the trap communities of RMON. Below
-the vendor's base only the groups 1, 14, 15 and 43 are kept, and the others are named in a
-note: those of RADIUS (8) and TACACS (18) hold keys, and not all of them were read. Its
-file is readable by its owner alone, also one that was there before, and it warns that
-there may be other secrets in it. `ngsw capture` does none of this. Go also runs
-`snmpbulkwalk` with `-On`, so its OIDs are always numbers; a walk without numbers counts
-as failed. The JSON has the same shape. Whether a switch answers for the values left out
-was not looked at.
+transfers), `.1.2.1.3` and `.1.2.1.7` (login accounts, IAS users), `.1.2.28` (RADIUS
+dynamic authorization) and `.14.1.6.9` (mail servers), and in the standard MIBs the trap
+communities of RMON. Below the vendor's base only the groups 1, 14, 15 and 43 are kept,
+and the others are named in a note: those of RADIUS (8) and TACACS (18) hold keys, and not
+all of them were read. Its file is readable by its owner alone, also one that was there
+before, and it warns that there may be other secrets in it. `ngsw capture` does none of
+this. Go also runs `snmpbulkwalk` with `-On`, so its OIDs are always numbers; a walk
+without numbers counts as failed. The JSON has the same shape. Whether a switch answers
+for the values left out was not looked at.
 
 Go shows what is typed when it asks for the read community; Python does not.
 
@@ -1164,3 +1166,27 @@ web page, and the CLI's PoE status, which lags behind by one read.
 
 Two faults that the test found were in both libraries. Go has fixed them, see "Port
 status".
+
+## SNMP access (December 2026)
+
+Go has `get_snmp_access`, `add_snmp_community`, `change_snmp_community` and
+`remove_snmp_community` over SNMP, for the GSM7252PS, S3300 and both M4300s. Python has
+nothing for it. They follow the text of NETGEAR's MIB, and neither library has used the
+table on a switch, see SNMP-1 in [hardware-findings.md](hardware-findings.md). To have
+the same, Python would need:
+
+- names of communities that show nowhere unless asked for: not in tables, JSON, MCP
+  answers, `repr`, errors or logs;
+- a name for a write from a file or standard input only, and no MCP tool that adds a
+  community or shows a name;
+- the order out of service, settings, read back, on, and an error that says what is left
+  behind if a step fails;
+- to read the list back again when an answer is lost, and then an error that says what may
+  be out of service, how to finish the change, and not to save before that;
+- to refuse, without force, what could end the access over SNMP, and with force too a
+  change of the community that the write itself uses, or any change if it is not known
+  which one that is;
+- over MCP, to ask for force before a community becomes read-write or open to every
+  address, or more addresses can use a read-write one;
+- `ngsw capture` to leave out the communities and passwords, as described above for
+  `gngsw capture`.

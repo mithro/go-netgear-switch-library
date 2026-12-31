@@ -119,6 +119,12 @@ func callOver(sw *netgearswitch.Switch, b model.Backend, method string) error {
 			arg = model.VlanTagged
 		case netgearswitch.Service:
 			arg = netgearswitch.ServiceHTTP
+		case netgearswitch.SNMPCommunityName:
+			arg = model.NewSNMPCommunityName("test-new")
+		case netgearswitch.SNMPCommunitySettings:
+			arg = netgearswitch.SNMPCommunitySettings{Access: model.SNMPReadOnly, AllowFrom: "192.0.2.7"}
+		case netgearswitch.SNMPCommunityRef:
+			arg = netgearswitch.SNMPCommunityRef{Position: model.Ptr(2)}
 		case netgearswitch.SSHKeyType:
 			arg = netgearswitch.SSHKeyRSA
 		case int:

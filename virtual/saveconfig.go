@@ -172,7 +172,7 @@ func (s *State) runningConfig() string {
 	text, err := json.Marshal([]any{
 		ports, poe, vlans, s.Pvids, s.Hostname, s.Mgmt, syslog, s.Users, s.Services,
 		s.SwitchportAccessVlan, s.SwitchportNativeVlan, allowed,
-		generalLists(s.SwitchportGeneralUntagged), generalLists(s.SwitchportGeneralTagged),
+		generalLists(s.SwitchportGeneralUntagged), generalLists(s.SwitchportGeneralTagged), s.accessConfig(),
 	})
 	if err != nil {
 		panic(fmt.Errorf("virtual: the configuration does not encode: %w", err)) // only a bug can do this

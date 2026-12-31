@@ -27,6 +27,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/netip"
 	"strconv"
 	"strings"
 	"sync"
@@ -35,7 +36,9 @@ import (
 )
 
 // SnmpFace is a UDP SNMP v2c agent serving a MibView. A packet with another
-// version or community, or that cannot be decoded, gets no answer.
+// version, that cannot be decoded, or whose community State.SNMPCommunities does not
+// allow for the client's address, gets no answer. A SET with a read-only community
+// gets noAccess, which is assumed.
 //
 // GET and its variants answer every variable, with noSuchObject, noSuchInstance
 // or endOfMibView for one that is absent. A SET applies all its variables or
@@ -43,7 +46,7 @@ import (
 // made before the request, over any protocol.
 type SnmpFace struct {
 	view      *MibView
-	community string
+	community string // for a State without a list of communities
 	host      string
 	port      int // 0 (the default) asks the OS for an ephemeral port; see SetPort.
 
@@ -53,10 +56,23 @@ type SnmpFace struct {
 }
 
 // NewSnmpFace returns an SnmpFace serving view on host, normally "127.0.0.1".
-// community is required for reads and writes alike. Nothing listens until
-// Start.
+// If the State has no list of communities (nil), it gets community, for reads and
+// writes. Nothing listens until Start.
 func NewSnmpFace(view *MibView, community, host string) *SnmpFace {
-	return &SnmpFace{view: view, community: community, host: host}
+	f := &SnmpFace{view: view, community: community, host: host}
+	view.LockState()
+	defer view.UnlockState()
+	f.ensureCommunities()
+	return f
+}
+
+// ensureCommunities gives a State without a list of communities the one of the face. A
+// test can put such a State in place while the switch runs. Hold the lock.
+func (f *SnmpFace) ensureCommunities() {
+	if st := f.view.state; st.SNMPCommunities == nil {
+		st.SNMPCommunities = openCommunity(f.community)
+		st.generation++
+	}
 }
 
 // SetPort sets the UDP port the next Start listens on. The default, 0, lets the
@@ -142,13 +158,9 @@ func (f *SnmpFace) serve(conn *net.UDPConn) {
 		if reqPkt.Version != gosnmp.Version2c {
 			continue // v1/v3: drop (this mock is v2c-only)
 		}
-		if reqPkt.Community != f.community {
-			continue // wrong community: silently drop, matching VACM reject
-		}
-
-		resp := f.handle(reqPkt)
+		resp := f.handle(reqPkt, raddr.AddrPort().Addr())
 		if resp == nil {
-			continue // unsupported PDU type: drop
+			continue // wrong community or unsupported PDU type: drop
 		}
 		out, err := resp.MarshalMsg()
 		if err != nil {
@@ -175,7 +187,7 @@ func (f *SnmpFace) serve(conn *net.UDPConn) {
 // behave the same way. handleGet/handleGetNext/handleGetBulk/handleSet
 // themselves must NEVER lock again (this mutex is not reentrant); this is
 // their one and only caller.
-func (f *SnmpFace) handle(req *gosnmp.SnmpPacket) *gosnmp.SnmpPacket {
+func (f *SnmpFace) handle(req *gosnmp.SnmpPacket, from netip.Addr) *gosnmp.SnmpPacket {
 	if req.PDUType == gosnmp.SetRequest {
 		f.view.LockState()
 	} else {
@@ -183,6 +195,11 @@ func (f *SnmpFace) handle(req *gosnmp.SnmpPacket) *gosnmp.SnmpPacket {
 	}
 	defer f.view.UnlockState()
 
+	f.ensureCommunities()
+	read, write := f.view.state.communityAllows(req.Community, from)
+	if !read {
+		return nil
+	}
 	resp := &gosnmp.SnmpPacket{
 		Version:   gosnmp.Version2c,
 		Community: req.Community,
@@ -201,6 +218,10 @@ func (f *SnmpFace) handle(req *gosnmp.SnmpPacket) *gosnmp.SnmpPacket {
 	case gosnmp.GetBulkRequest:
 		resp.Variables = f.handleGetBulk(req)
 	case gosnmp.SetRequest:
+		if !write {
+			resp.Variables, resp.Error, resp.ErrorIndex = echoRequest(req.Variables), gosnmp.NoAccess, 1
+			break
+		}
 		vars, errStatus, errIdx := f.handleSet(req.Variables)
 		resp.Variables = vars
 		resp.Error = errStatus

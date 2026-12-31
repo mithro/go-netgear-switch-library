@@ -370,6 +370,8 @@ func (s *State) OIDMap() map[string]OIDEntry {
 		}
 	}
 
+	s.addAccessOIDs(out)
+
 	if save := s.saveOids(); save != nil {
 		out[save.Save] = entry("INTEGER", strconv.Itoa(s.SaveConfig.SaveValue))
 		// The value now. MibView reads this one again at each request.

@@ -307,7 +307,7 @@ func TestOperationOfEveryCommand(t *testing.T) {
 				t.Errorf("%s: %v", path, err)
 			}
 		}
-		if cmd.Runnable() && ok == slices.Contains(none, path) && path != "gngsw vlan" {
+		if cmd.Runnable() && ok == slices.Contains(none, path) && path != "gngsw vlan" && path != "gngsw snmp-community" {
 			t.Errorf("%s: operation %q", path, op)
 		}
 		for _, sub := range cmd.Commands() {
@@ -332,6 +332,7 @@ func TestNoPinWarningIfTheBackendRefuses(t *testing.T) {
 				"port": "2 up", "describe": "2 x", "speed": "2 auto", "flow-control": "2 on", "set-service": "ssh on", "save-config": "",
 				"cycle-poe": "2", "clear-poe-fault": "2", "pvid": "2 1", "vlan set": "1 2 tagged", "vlan create": "77 x", "vlan delete": "77",
 				"ip set": "192.0.2.9 255.255.255.0 192.0.2.1", "hostname set": "x", "syslog set": "on", "syslog add": "192.0.2.3", "syslog remove": "192.0.2.3",
+				"snmp-access": "", "snmp-community change": "1 --access read-only", "snmp-community remove": "1",
 			} {
 				can, err := capabilities.ForKey(model, netgearswitch.Backend(backend), operations["gngsw "+command])
 				if err != nil {

@@ -100,6 +100,10 @@ var ReadOperations = []Operation{
 	// refuse by name; that is a missing implementation, not a device limit.
 	{Name: "get_event_log", Kind: OperationKindRead, Summary: "The switch's own event log (link up/down, PoE, spanning tree)",
 		Backends: []model.Backend{model.BackendSNMP}},
+	// get_snmp_access and the three writes: SNMP only. The table is from NETGEAR's MIB
+	// and was never read on a switch, which the caveat says.
+	{Name: "get_snmp_access", Kind: OperationKindRead, Summary: "Which SNMP communities, without their names, and SNMPv3 users there are",
+		Backends: []model.Backend{model.BackendSNMP}},
 	{Name: "nsdp_device", Kind: OperationKindRead, Summary: "Full NSDP device record", Backends: []model.Backend{model.BackendNSDP}},
 }
 
@@ -147,6 +151,12 @@ var WriteOperations = []Operation{
 	// operation.
 	{Name: "set_service", Kind: OperationKindWrite, Summary: "Turn HTTP, HTTPS, SSH or telnet access on or off",
 		Backends: cliBackends},
+	{Name: "add_snmp_community", Kind: OperationKindWrite, Summary: "Add an SNMP community",
+		Backends: []model.Backend{model.BackendSNMP}},
+	{Name: "change_snmp_community", Kind: OperationKindWrite, Summary: "Change what an SNMP community may do, or from where",
+		Backends: []model.Backend{model.BackendSNMP}},
+	{Name: "remove_snmp_community", Kind: OperationKindWrite, Summary: "Remove an SNMP community",
+		Backends: []model.Backend{model.BackendSNMP}},
 	// generate_ssh_host_key, delete_ssh_host_key: from NETGEAR's manuals, like
 	// set_service. Not over SSH, because it must be off. Python has neither.
 	{Name: "generate_ssh_host_key", Kind: OperationKindWrite, Summary: "Generate an SSH host key",
