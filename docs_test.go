@@ -25,7 +25,7 @@ func TestLinksBetweenPages(t *testing.T) {
 		return string(page)
 	}
 	links := 0
-	for _, page := range []string{"README.md", "docs/models.md", "docs/development.md"} {
+	for _, page := range []string{"README.md", "docs/models.md", "docs/development.md", "docs/recording.md"} {
 		for _, link := range pageLink.FindAllStringSubmatch(read(page), -1) {
 			if strings.Contains(link[1], "://") {
 				continue

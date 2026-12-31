@@ -46,7 +46,8 @@ These parts are generated, and a test fails if they are out of date:
 | `go generate ./virtual` | `virtual/answers.go`, the table of what each new simulated switch answers |
 
 A test also fails if an exported name or a package has no comment, or if a link in the
-README, in [models.md](models.md) or on this page leads nowhere.
+README, in [models.md](models.md), in [recording.md](recording.md) or on this page leads
+nowhere.
 
 ## The simulated switch
 
@@ -62,6 +63,11 @@ Package `virtual` is only of use if it behaves like the real one.
 - Where nobody knows what the switch does, the fake says so in a comment.
 
 ## Recording a switch
+
+`gngsw record DIRECTORY` does it by reading only, and [recording.md](recording.md) says how,
+what each model needs, and what is not taken out by itself. Each section of
+[models.md](models.md) says what is still missing. What `gngsw record` does not ask for has to
+be saved by hand.
 
 Only with the owner's yes, and only commands and requests that read. **A login to the web UI
 can save the configuration,** which it does on the S3300, see
