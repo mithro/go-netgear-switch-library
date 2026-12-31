@@ -893,6 +893,33 @@ func TestGetPageRedirectToLoginIsAuthError(t *testing.T) {
 	}
 }
 
+// A script may contain what marks a login page. A login page in place of a script is one.
+func TestScriptIsNotTakenForTheLoginPage(t *testing.T) {
+	const password, rand, field = "secret", "abc", `<input type="password" name="password" id="rand">`
+	for body, isScript := range map[string]bool{
+		"// code\nvar form = '" + field + "';":            true,
+		"\r\n/* on error redirect to login */ var a = 1;": true,
+		"<html><body>" + field + "</body></html>":         false,
+		"\n<!DOCTYPE html>" + field:                       false,
+		"<html>Please Redirect To Login page</html>":      false,
+	} {
+		mux := http.NewServeMux()
+		mux.HandleFunc("/login.cgi", gs305epLoginHandler(password, rand, "SID", "sesh"))
+		answer := func(w http.ResponseWriter, _ *http.Request) { _, _ = fmt.Fprint(w, body) }
+		mux.HandleFunc("/a.js", answer)
+		mux.HandleFunc("/a.cgi", answer)
+		server := httptest.NewServer(mux)
+		client := webui.NewHTTPClient(trimScheme(server.URL), password, webui.HTTPSpecs["gs305ep"])
+		if text, err := client.GetPage(context.Background(), "/a.js?v=1"); isScript && (err != nil || text != body) || !isScript && !errors.Is(err, model.ErrHTTPAuth) {
+			t.Errorf("%q as a script: %q, %v", body, text, err)
+		}
+		if _, err := client.GetPage(context.Background(), "/a.cgi"); !errors.Is(err, model.ErrHTTPAuth) {
+			t.Errorf("%q as a page: %v", body, err)
+		}
+		server.Close()
+	}
+}
+
 func TestPostFormHTTPErrorOnStatus(t *testing.T) {
 	const password, rand = "secret", "abc"
 	mux := http.NewServeMux()

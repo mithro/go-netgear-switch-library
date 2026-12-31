@@ -965,11 +965,14 @@ func (c *HTTPClient) getPageOnce(ctx context.Context, path string) (string, erro
 		_ = c.requestDone(ctx, generation, sessionUnknown)
 		return "", err
 	}
-	lost := isLoginPage(c.spec, text)
-	if err := c.requestDone(ctx, generation, endOf(lost || redirectsToLogin(text) || xmlAPISessionLost(c.spec, text), status)); err != nil {
+	lost, checked := isLoginPage(c.spec, text), path
+	if isScript(path, text) {
+		lost, checked = false, "" // it may well contain the HTML of a password field
+	}
+	if err := c.requestDone(ctx, generation, endOf(lost || checked != "" && redirectsToLogin(text) || xmlAPISessionLost(c.spec, text), status)); err != nil {
 		return "", fmt.Errorf("GET %s: %w", path, err)
 	}
-	if err := validateResponse(status, text, fmt.Sprintf("GET %s", path), path); err != nil {
+	if err := validateResponse(status, text, fmt.Sprintf("GET %s", path), checked); err != nil {
 		return "", err
 	}
 	if lost {
@@ -1542,6 +1545,12 @@ func errPostLoginPage(path string, stopped error) error {
 		err = fmt.Errorf("%w; %w", err, stopped)
 	}
 	return &unknownOutcomeError{err}
+}
+
+// isScript reports whether text is the script at path, and not a page sent in its place.
+func isScript(path, text string) bool {
+	path, _, _ = strings.Cut(path, "?")
+	return strings.HasSuffix(path, ".js") && !strings.HasPrefix(strings.TrimLeft(text, "\ufeff \t\r\n"), "<")
 }
 
 // redirectsToLogin reports whether a page that was read says that it leads to the
