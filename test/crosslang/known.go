@@ -252,8 +252,13 @@ var writeDifferences = known(
 	// Python raises something that is not a NetgearSwitchError, or, for text, a
 	// plain ValueError. docs/cross-language-divergences.md, slice 05.
 	difference{"*/nsdp/set_hostname/not-ascii", byLibrary(nsdpError, "UnicodeEncodeError"), notALibraryError},
-	difference{"*/nsdp/set_mgmt_ip/bad-address", byLibrary(nsdpError, "OSError"), notALibraryError},
-	difference{"*/nsdp/set_mgmt_ip/no-gateway", byLibrary(nsdpError, "OSError"), notALibraryError},
+	difference{"*/nsdp/set_mgmt_ip/bad-address", byLibrary(config, "OSError"), checkedAddress},
+	difference{"*/nsdp/set_mgmt_ip/no-gateway", byLibrary(config, "OSError"), checkedAddress},
+	difference{"m4300-24x/snmp/set_mgmt_ip/bad-address", byLibrary(config, snmpError), checkedAddress},
+	difference{"m4300-24x/snmp/set_mgmt_ip/no-gateway", byLibrary(config, snmpError), checkedAddress},
+	difference{"*/http/set_mgmt_ip/bad-address", byLibrary(config, "HttpError"), checkedAddress},
+	difference{"*/http/set_mgmt_ip/no-gateway", byLibrary(config, "HttpError"), checkedAddress},
+	difference{"*/*[ht]/set_mgmt_ip/bad-address", byLibrary(config, cliRejected), checkedAddress},
 	difference{"*/nsdp/set_pvid/no-such-port", byLibrary(nsdpError, "ValueError"), notALibraryError},
 	difference{"*/nsdp/set_port_description/no-such-port", byLibrary(nsdpError, "ValueError"), notALibraryError},
 
@@ -280,10 +285,10 @@ var writeDifferences = known(
 	difference{"*/telnet/create_vlan/name-with-space", parts{}.onlyPython(), halfWritten},
 	difference{"*/ssh/create_vlan/no-name", parts{}.onlyPython(), halfWritten},
 	difference{"*/telnet/create_vlan/no-name", parts{}.onlyPython(), halfWritten},
-	difference{"m4300*/ssh/set_mgmt_ip/no-gateway", parts{}.onlyPython(), halfWritten},
-	difference{"m4300*/telnet/set_mgmt_ip/no-gateway", parts{}.onlyPython(), halfWritten},
-	difference{"gsm72*/ssh/set_mgmt_ip/no-gateway", byLibrary(cliRejected, unverified).onlyPython(), halfWritten},
-	difference{"gsm72*/telnet/set_mgmt_ip/no-gateway", byLibrary(cliRejected, unverified).onlyPython(), halfWritten},
+	difference{"m4300*/ssh/set_mgmt_ip/no-gateway", byLibrary(config, cliRejected).onlyPython(), halfWritten},
+	difference{"m4300*/telnet/set_mgmt_ip/no-gateway", byLibrary(config, cliRejected).onlyPython(), halfWritten},
+	difference{"gsm72*/ssh/set_mgmt_ip/no-gateway", byLibrary(config, unverified).onlyPython(), halfWritten},
+	difference{"gsm72*/telnet/set_mgmt_ip/no-gateway", byLibrary(config, unverified).onlyPython(), halfWritten},
 
 	difference{"gsm7252ps/snmp/*_poe*/[^np]*", parts{"get_poe": "abababab"}, otherFault},
 	difference{"gsm7252ps/snmp/*_poe*/protected-forced", parts{"get_poe": "abababab"}, otherFault},
@@ -387,8 +392,10 @@ const (
 	trunkNeedsForce    = "Go refuses a trunk port without force, because it would leave trunk mode; Python's fake shows ingress filtering off on every port, so Go does not see a trunk there"
 	checkedFirst       = "Go refuses the number before it sends anything"
 	checkedText        = "Go refuses the text before it sends anything"
+	checkedAddress     = "Go refuses on every backend, before it sends anything, what can never be a switch's address, netmask or gateway"
 	halfWritten        = "Go refuses the text before it sends anything; Python fails after it changed the switch"
 	dhcpStays          = "Go's seed has DHCP, as recorded, and Python's has a static address. On both fakes a write over SNMP leaves that as it is; what a switch does is not known"
+	webTurnsDHCPOff    = "only Go says that the web page's request turns DHCP off too"
 	mgmtIPUnverifiable = "Go refuses what the switch's agent would not report back; Python writes, then may fail to verify"
 
 	notOnThisBackend = "deliberate, see docs/cross-language-divergences.md: the backend cannot do it on this model, and only Go says so in a dry run"
@@ -470,6 +477,7 @@ var mcpToolDifferences = known(
 	difference{"get_stats", parts{"description": "f50d1ec9"},
 		"Go says which counter to watch on which model; see the counters in docs/cross-language-divergences.md"},
 	difference{"delete_vlan", parts{"description": "2d1294be"}, forceWhen},
+	difference{"set_mgmt_ip", parts{"description": "fdab81af"}, webTurnsDHCPOff},
 	difference{"set_poe", parts{"description": "d51fa338"}, forceWhen},
 	difference{"set_port_enabled", parts{"description": "2ba18417"}, forceWhen},
 	difference{"set_flow_control", parts{"description": "ee89b272"}, linkDrops},
@@ -506,6 +514,7 @@ var mcpArgumentDifferences = known(
 // operation fails. Where the libraries differ in a write, by writeDifferences,
 // so must these, and need no entry.
 var cliDifferences = known(
+	difference{"*/http/set_mgmt_ip/forced", parts{"stdout": "text | text"}, webTurnsDHCPOff},
 	difference{"m7300/snmp/sensors*", parts{success: noVendorWalk}, noSensors},
 	difference{"xs748t/snmp/sensors*", parts{success: noVendorWalk}, noSensors},
 	difference{"m4300-24x/http/set_vlan_membership/tagged", parts{success: "switch refused VLAN 4 port 7"}, accessRefusedOnWeb},

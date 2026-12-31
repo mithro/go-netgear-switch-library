@@ -138,6 +138,11 @@ func TestNamesWithQuotes(t *testing.T) {
 			t.Errorf("GS105PE %s: %q, %v", shown, info.SwitchName, err)
 		}
 	}
+	sess := newGS110EMXSysinfoFakeSession()
+	page := strings.Replace(sess.render(), `value="sw-netgear-gs110emx1"`, `value='a"b'`, 1)
+	if info, err := webui.ParseSysInfo(page); err != nil || info.SwitchName != `a"b` {
+		t.Errorf("in single quotes: %q, %v", info.SwitchName, err)
+	}
 	for _, quoted := range []string{"tim's switch", `tim"s`} { // the fake shows it as it is
 		err := mustNewWriter(t, newGS110EMXSysinfoFakeSession(), "gs110emx").SetHostname(ctx, quoted, false)
 		if strings.Contains(quoted, `"`) != (err != nil) || err != nil && !strings.Contains(err.Error(), "not known whether it was applied") {
