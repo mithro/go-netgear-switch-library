@@ -5,9 +5,8 @@ package netgearswitch_test
 
 import (
 	"context"
-	"crypto/ecdsa"
-	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/rsa"
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/pem"
@@ -15,7 +14,6 @@ import (
 	"fmt"
 	"log"
 	"math/big"
-	"slices"
 	"strings"
 	"time"
 
@@ -43,9 +41,9 @@ func newCLISwitch(vsw *virtual.VirtualSwitch, m *netgearswitch.SwitchModel, over
 // Which services are on.
 func ExampleSwitch_GetServices() {
 	vsw, m := startVirtual("m4300-24x")
-	defer vsw.Stop() //nolint:errcheck // nothing to do about it
-	sw := newCLISwitch(vsw, m, netgearswitch.BackendSSH)
-	defer sw.Close() //nolint:errcheck // nothing was changed
+	defer vsw.Stop()                                     //nolint:errcheck // nothing to do about it
+	sw := newCLISwitch(vsw, m, netgearswitch.BackendSSH) // New with WithCLIPassword and WithBackend
+	defer sw.Close()                                     //nolint:errcheck // nothing was changed
 	ctx, cancel := context.WithTimeout(context.Background(), exampleTimeout)
 	defer cancel()
 
@@ -66,8 +64,8 @@ func ExampleSwitch_GetServices() {
 // Turning telnet off. The service that carries the change is only turned off with Force.
 func ExampleSwitch_SetService() {
 	vsw, m := startVirtual("m4300-24x")
-	defer vsw.Stop() //nolint:errcheck // nothing to do about it
-	sw := newCLISwitch(vsw, m, netgearswitch.BackendSSH)
+	defer vsw.Stop()                                     //nolint:errcheck // nothing to do about it
+	sw := newCLISwitch(vsw, m, netgearswitch.BackendSSH) // New with WithCLIPassword and WithBackend
 	defer func() {
 		if err := sw.Close(); err != nil { // the switch may still count the login
 			log.Print(err)
@@ -96,9 +94,9 @@ func ExampleSwitch_SetService() {
 // Who may use SNMP. The names of the communities are passwords and stay hidden.
 func ExampleSwitch_GetSNMPAccess() {
 	vsw, m := startVirtual("gsm7252ps")
-	defer vsw.Stop() //nolint:errcheck // nothing to do about it
-	sw := newSNMPSwitch(vsw, m)
-	defer sw.Close() //nolint:errcheck // SNMP has nothing to close
+	defer vsw.Stop()            //nolint:errcheck // nothing to do about it
+	sw := newSNMPSwitch(vsw, m) // New with the communities
+	defer sw.Close()            //nolint:errcheck // SNMP has nothing to close
 	ctx, cancel := context.WithTimeout(context.Background(), exampleTimeout)
 	defer cancel()
 
@@ -121,9 +119,9 @@ func ExampleSwitch_GetSNMPAccess() {
 // limited to one address, and then removed.
 func ExampleSwitch_AddSNMPCommunity() {
 	vsw, m := startVirtual("gsm7252ps")
-	defer vsw.Stop() //nolint:errcheck // nothing to do about it
-	sw := newSNMPSwitch(vsw, m)
-	defer sw.Close() //nolint:errcheck // SNMP has nothing to close
+	defer vsw.Stop()            //nolint:errcheck // nothing to do about it
+	sw := newSNMPSwitch(vsw, m) // New with the communities
+	defer sw.Close()            //nolint:errcheck // SNMP has nothing to close
 	ctx, cancel := context.WithTimeout(context.Background(), exampleTimeout)
 	defer cancel()
 
@@ -134,6 +132,9 @@ func ExampleSwitch_AddSNMPCommunity() {
 	}, netgearswitch.Write{})
 	if err != nil {
 		log.Fatal(err)
+	}
+	for _, w := range added.Warnings {
+		log.Print(w) // such as that it is not saved
 	}
 	fmt.Println(added.After.Name, added.After.Access, "from", added.After.AllowFrom)
 
@@ -155,12 +156,13 @@ func ExampleSwitch_AddSNMPCommunity() {
 	// removed: true
 }
 
-// The community that this program itself uses is only removed with Force.
+// The community that this program itself uses is only removed with Force. The list cannot
+// be read back after that, so the error then says that the outcome is NOT KNOWN.
 func ExampleSwitch_RemoveSNMPCommunity() {
 	vsw, m := startVirtual("m4300-24x")
-	defer vsw.Stop() //nolint:errcheck // nothing to do about it
-	sw := newSNMPSwitch(vsw, m)
-	defer sw.Close() //nolint:errcheck // SNMP has nothing to close
+	defer vsw.Stop()            //nolint:errcheck // nothing to do about it
+	sw := newSNMPSwitch(vsw, m) // New with the communities
+	defer sw.Close()            //nolint:errcheck // SNMP has nothing to close
 	ctx, cancel := context.WithTimeout(context.Background(), exampleTimeout)
 	defer cancel()
 
@@ -168,55 +170,95 @@ func ExampleSwitch_RemoveSNMPCommunity() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	first := netgearswitch.SNMPCommunityRef{Position: &access.Communities[0].Position}
-	_, err = sw.RemoveSNMPCommunity(ctx, first, netgearswitch.Write{})
-	fmt.Println("refused:", errors.Is(err, netgearswitch.ErrLockOut))
+	for _, c := range access.Communities {
+		if c.ThisConnection != nil && *c.ThisConnection { // nil means that it is not known
+			_, err := sw.RemoveSNMPCommunity(ctx, netgearswitch.SNMPCommunityRef{Position: &c.Position}, netgearswitch.Write{})
+			fmt.Println("refused:", errors.Is(err, netgearswitch.ErrLockOut))
+		}
+	}
 	// Output:
 	// refused: true
 }
 
 // Replacing the SSH host key, over telnet because SSH must be off meanwhile. Telnet sends
 // the password in clear text, so do this on a network that you trust.
+//
+// If a step fails, SSH stays off and the switch may have no key. Telnet is still on: look
+// with GetSSHHostKeyStatus, generate the key if there is none, and turn SSH on. Do not save
+// the configuration before that.
 func ExampleSwitch_GenerateSSHHostKey() {
 	vsw, m := startVirtual("m4300-24x")
 	defer vsw.Stop() //nolint:errcheck // nothing to do about it
-	sw := newCLISwitch(vsw, m, netgearswitch.BackendTelnet)
-	defer sw.Close() //nolint:errcheck // nothing to do about it
-	ctx, cancel := context.WithTimeout(context.Background(), exampleTimeout)
-	defer cancel()
 
-	if _, err := sw.SetService(ctx, netgearswitch.ServiceSSH, false, netgearswitch.Write{}); err != nil {
-		log.Fatal(err)
+	replace := func(ctx context.Context) (err error) {
+		sw := newCLISwitch(vsw, m, netgearswitch.BackendTelnet) // New with WithCLIPassword and WithBackend
+		defer func() { err = errors.Join(err, sw.Close()) }()
+		warn := func(warnings []string) {
+			for _, w := range warnings {
+				log.Print(w)
+			}
+		}
+
+		off, err := sw.SetService(ctx, netgearswitch.ServiceSSH, false, netgearswitch.Write{})
+		if err != nil {
+			return err
+		}
+		warn(off.Warnings)
+		// Force is always needed, since the old key cannot be brought back. Here it is to
+		// go, and telnet does not need it.
+		deleted, err := sw.DeleteSSHHostKey(ctx, netgearswitch.SSHKeyRSA, netgearswitch.Write{Force: true})
+		if err != nil {
+			return fmt.Errorf("SSH is off: %w", err)
+		}
+		warn(deleted.Warnings)
+		made, err := sw.GenerateSSHHostKey(ctx, netgearswitch.SSHKeyRSA, netgearswitch.Write{}) // up to 2 minutes
+		if err != nil {
+			return fmt.Errorf("SSH is off, and the old key is gone: %w", err)
+		}
+		warn(made.Warnings)
+		on, err := sw.SetService(ctx, netgearswitch.ServiceSSH, true, netgearswitch.Write{})
+		if err != nil {
+			return fmt.Errorf("SSH may still be off: %w", err)
+		}
+		warn(on.Warnings)
+		return nil
 	}
-	_, err := sw.DeleteSSHHostKey(ctx, netgearswitch.SSHKeyRSA, netgearswitch.Write{})
-	fmt.Println("deleting needs Force:", errors.Is(err, netgearswitch.ErrLockOut))
-	deleted, err := sw.DeleteSSHHostKey(ctx, netgearswitch.SSHKeyRSA, netgearswitch.Write{Force: true})
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+	defer cancel()
+	if err := replace(ctx); err != nil {
+		log.Print(err)
+		return
+	}
+
+	// Log in over SSH, and only then save.
+	sw := newCLISwitch(vsw, m, netgearswitch.BackendSSH) // New with WithCLIPassword and WithBackend
+	defer func() {
+		if err := sw.Close(); err != nil {
+			log.Print(err)
+		}
+	}()
+	if _, err := sw.GetHostname(ctx); err != nil {
+		log.Print(err)
+		return
+	}
+	saved, err := sw.SaveConfig(ctx, netgearswitch.Write{})
 	if err != nil {
-		log.Fatal(err)
+		log.Print(err)
+		return
 	}
-	fmt.Println("RSA key left:", slices.Contains(deleted.After.Present, netgearswitch.SSHKeyRSA))
-	made, err := sw.GenerateSSHHostKey(ctx, netgearswitch.SSHKeyRSA, netgearswitch.Write{})
-	if err != nil {
-		log.Fatal(err)
-	}
-	fmt.Println("RSA key made:", slices.Contains(made.After.Present, netgearswitch.SSHKeyRSA))
-	if _, err := sw.SetService(ctx, netgearswitch.ServiceSSH, true, netgearswitch.Write{}); err != nil {
-		log.Fatal(err)
-	}
-	// Read the new fingerprint with GetSSHHostKey now, for WithSSHHostKey.
+	fmt.Println("SSH works with the new key; the switch says:", saved.Said)
+	// Read its fingerprint with GetSSHHostKey now, for WithSSHHostKey.
 
 	// Output:
-	// deleting needs Force: true
-	// RSA key left: false
-	// RSA key made: true
+	// SSH works with the new key; the switch says: Configuration Saved!
 }
 
 // Which types of host key the switch has. GetSSHHostKey gives the fingerprint.
 func ExampleSwitch_GetSSHHostKeyStatus() {
 	vsw, m := startVirtual("gsm7252ps")
-	defer vsw.Stop() //nolint:errcheck // nothing to do about it
-	sw := newCLISwitch(vsw, m, netgearswitch.BackendSSH)
-	defer sw.Close() //nolint:errcheck // nothing was changed
+	defer vsw.Stop()                                     //nolint:errcheck // nothing to do about it
+	sw := newCLISwitch(vsw, m, netgearswitch.BackendSSH) // New with WithCLIPassword and WithBackend
+	defer sw.Close()                                     //nolint:errcheck // nothing was changed
 	ctx, cancel := context.WithTimeout(context.Background(), exampleTimeout)
 	defer cancel()
 
@@ -300,7 +342,7 @@ func ExampleWithHTTPS() {
 
 // serverPEM makes a certificate for host with its key. Yours comes from your own CA.
 func serverPEM(host string) (certPEM, keyPEM string) {
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -333,9 +375,14 @@ func ExampleSwitch_UploadCertificateSCP() {
 	vsw.State.ScpFiles = map[string]string{"scp://deploy@192.0.2.5/staging/127-0-0-1-server.pem": certPEM + keyPEM}
 	vsw.State.UnlockState()
 
-	sw := newCLISwitch(vsw, m, netgearswitch.BackendSSH)
-	defer sw.Close() //nolint:errcheck // nothing to do about it
-	ctx, cancel := context.WithTimeout(context.Background(), exampleTimeout)
+	sw := newCLISwitch(vsw, m, netgearswitch.BackendSSH) // New with WithCLIPassword and WithBackend
+	defer func() {
+		if err := sw.Close(); err != nil { // the switch may still count the login
+			log.Print(err)
+		}
+	}()
+	// The copy, and turning HTTPS off and on again, can take minutes.
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
 
 	password := "example" // the SCP server's; get it with ResolveSecret
@@ -388,11 +435,12 @@ func ExampleWithConsole() {
 	}
 	fmt.Println(len(ports), "ports")
 
-	// Close logs out. If that fails, whoever plugs in next is logged in.
+	// Ask before Close, which logs out: that may lose changes that are not saved.
+	fmt.Println("unsaved changes at risk:", sw.LogoutWarning() != "")
+	// An error here means that the console may still be logged in, for whoever is next.
 	fmt.Println("closed:", sw.Close())
-	fmt.Printf("still logged in: %q\n", sw.LogoutWarning())
 	// Output:
 	// 52 ports
+	// unsaved changes at risk: false
 	// closed: <nil>
-	// still logged in: ""
 }

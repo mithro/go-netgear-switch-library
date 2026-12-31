@@ -14,15 +14,17 @@ var (
 	// backend may still support it.
 	ErrUnsupportedCapability = errors.New("unsupported capability")
 	// ErrProtectedPort means a write was refused because it affects a port
-	// configured as protected, would take a trunk port out of trunk mode, could cut the
-	// power of a device, or is one of the operations that always needs force. Nothing was
-	// written.
+	// configured as protected or a member of a link aggregation group (LAG), would take a
+	// trunk port out of trunk mode, could cut the power of a device, or is one of the
+	// operations that always needs force. Nothing was written.
 	ErrProtectedPort = errors.New("protected port")
 	// ErrLockOut means a write was refused because it could cut off access to the switch,
 	// and needs force: it turns off the service it uses itself, or the last one that is
 	// on, takes away an SNMP community that this library uses or the last read-write one,
 	// deletes an SSH host key, or generates one on a stack. Nothing was written. It also
-	// matches [ErrProtectedPort].
+	// matches [ErrProtectedPort]. Force does not always help: a change of the SNMP
+	// community that the connection itself uses is refused all the same, and so is any
+	// change if that one is not known. The text says so.
 	ErrLockOut error = lockOutError{}
 	// ErrMoreAccess means a write was refused because it would give more access with an
 	// SNMP community than before, and the caller asked for that to need force, see

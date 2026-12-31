@@ -33,14 +33,17 @@ import (
 // Write holds the options of one write. The zero value respects protected ports
 // and uses the default backend.
 type Write struct {
-	// Force allows a write that would otherwise be refused with
-	// [ErrProtectedPort]: one that disturbs a protected port, one that takes a
-	// trunk port out of trunk mode (see [Switch.SetVlanMembership]), one that could
-	// cut off access to the switch (see [Switch.SetService] and
-	// [Switch.RemoveSNMPCommunity]), or one of the few that always need it:
-	// [Switch.SetMgmtIP], [Switch.UploadCertificate], [Switch.DeleteSSHHostKey] and,
-	// over NSDP, [Switch.DeleteVlan]. [Switch.UploadCertificateSCP] needs it too, and has
-	// an argument for it.
+	// Force allows a write that would otherwise be refused with [ErrProtectedPort]: one
+	// that disturbs a protected port, one that takes a trunk port out of trunk mode (see
+	// [Switch.SetVlanMembership]), one that changes the speed or flow control of a member
+	// of a LAG (see [Switch.SetPortSpeed]), one that could cut the power of a device (see
+	// [Switch.SetPoEConfig]), one that could cut off access to the switch (see
+	// [Switch.SetService] and [Switch.RemoveSNMPCommunity]) or replace its host key (see
+	// [Switch.GenerateSSHHostKey]), or one of the few that always need it:
+	// [Switch.SetMgmtIP], [Switch.UploadCertificate], [Switch.DeleteSSHHostKey] and, over
+	// NSDP, [Switch.DeleteVlan]. [Switch.UploadCertificateSCP] needs it too, and has an
+	// argument for it. A change of the SNMP community that the Switch writes with is
+	// refused with Force too.
 	Force bool
 	// Backend names the backend for this write; nil means the default. If it
 	// cannot serve the write, the error wraps [ErrUnsupportedCapability]; no
@@ -162,15 +165,18 @@ func (s *Switch) SetPortDescription(ctx context.Context, port int, description s
 	})
 }
 
-// SetPortSpeed fixes the speed and duplex of a port with [ForcedPortSpeed], or
-// lets it negotiate with [AutoPortSpeed]. Other values of speed are not valid.
-// The link drops for a moment. A protected port needs Force. The command
-// line and the web UIs serve it, and SNMP on the GSM7252PS, S3300 and M4300. On these
-// models name the backend, in o or with [WithBackend]: SNMP is their default, but a change
-// over it was never tried on a real switch, so without a name it is refused.
-// Which speeds can be fixed depends on the model and the backend, and another one is
-// refused before anything is sent, or by the switch: see
-// fastpath.Writer.SetPortSpeed, webui.Writer.SetPortSpeed and snmp.Writer.SetPortSpeed.
+// SetPortSpeed fixes the speed and duplex of a port with [ForcedPortSpeed], or lets it
+// negotiate with [AutoPortSpeed]. Other values of speed are not valid. The link drops for
+// a moment. A protected port needs Force, and so does a member of a link aggregation
+// group (LAG), over SNMP, the command line and the web UI of the managed models. Over
+// SNMP every port does if the switch does not show the members of its LAGs, which is so
+// too if no LAG has one. The command line and the web UIs serve it, and SNMP on the
+// GSM7252PS, S3300 and M4300. On these models name the backend, in o or with
+// [WithBackend]: SNMP is their default, but a change over it was never tried on a real
+// switch, so without a name it is refused. Which speeds can be fixed depends on the model
+// and the backend, and another one is refused before anything is sent, or by the switch:
+// see fastpath.Writer.SetPortSpeed, webui.Writer.SetPortSpeed and
+// snmp.Writer.SetPortSpeed.
 //
 // A fixed speed that the port has already is not sent again. AutoPortSpeed is always
 // sent, since a port limited to some speeds looks the same.
@@ -180,10 +186,10 @@ func (s *Switch) SetPortSpeed(ctx context.Context, port int, speed PortSpeed, o 
 	})
 }
 
-// SetFlowControl turns IEEE 802.3x flow control on a port on or off. A
-// protected port needs Force. The command line serves it, the web UI of most models, and
-// SNMP on the GSM7252PS, S3300 and M4300. On these models name the backend, as for
-// [Switch.SetPortSpeed].
+// SetFlowControl turns IEEE 802.3x flow control on a port on or off. A protected port
+// needs Force, and so does a member of a LAG, as for [Switch.SetPortSpeed]. The command
+// line serves it, the web UI of most models, and SNMP on the GSM7252PS, S3300 and M4300.
+// On these models name the backend, as for [Switch.SetPortSpeed].
 func (s *Switch) SetFlowControl(ctx context.Context, port int, enabled bool, o Write) error {
 	return s.writeNamedVia(ctx, "set_flow_control", o.Backend, func(w BackendWriter) error {
 		return w.SetFlowControl(ctx, port, enabled, o.Force)
@@ -556,11 +562,12 @@ func WithSaveConfigTimeouts(t SaveConfigTimeouts) SaveConfigOption {
 // made by others, so call it once your own changes have read back as you want
 // them. It never needs Force.
 //
-// SNMP serves it on the GSM7252PS and S3300, where it is the default. SSH and telnet
-// serve it on these, the M4300-24X and the M4300-16X; the S3300 has no SSH here. On the
-// M4300s o.Backend or [WithBackend] has to name one of the two, and the error without it
-// says so. Everything else returns an error wrapping [ErrUnsupportedCapability]. That is
-// as far as this library goes, not a limit of the switches.
+// SNMP serves it on the GSM7252PS and S3300, where it is the default. SSH, telnet and the
+// console serve it on these, the M4300-24X and the M4300-16X; the S3300 has no SSH here.
+// On the M4300s o.Backend or [WithBackend] has to name one of the three, and the error
+// without it says so. Everything else returns an error wrapping
+// [ErrUnsupportedCapability]. That is as far as this library goes, not a limit of the
+// switches.
 //
 // Check Confirmed in the result. If it is false the save may have run, but nothing showed
 // it. Over SNMP an idle switch also reports that saving is complete. Over the command

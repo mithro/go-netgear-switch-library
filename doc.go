@@ -32,6 +32,10 @@
 //		fmt.Println(p.Port, p.LinkUp)
 //	}
 //
+// log.Fatal and os.Exit skip deferred calls. A program that ends that way leaves its SSH,
+// telnet or web session open on the switch, which allows only a few, or the serial
+// console logged in. The examples use log.Fatal to stay short.
+//
 // [New] does no network I/O, so a wrong address or community shows up on the
 // first read. If you do not know the model, [DetectModel] asks a switch that
 // has SNMP. The examples below run against a simulated switch.
@@ -157,24 +161,38 @@
 //     or PoE configuration, or cycling its PoE, is refused.
 //   - Deleting a VLAN is refused if one of its members is protected.
 //
-// Without protected ports, those writes go ahead without Force, with one exception: over
-// the command line of the M4300s and S3300, changing the PVID or VLAN membership of a
-// trunk port is refused, since it takes the port out of trunk mode and can take it out of
-// its other VLANs. [Switch.SetVlanMembership] says which trunks are recognised. These
-// always need it: [Switch.SetMgmtIP], [Switch.UploadCertificate],
-// [Switch.UploadCertificateSCP], [Switch.DeleteSSHHostKey], and [Switch.DeleteVlan] over
-// NSDP. [Switch.GenerateSSHHostKey] needs it on a stack of several switches. The
-// remaining writes never do.
+// These need Force also without protected ports. The error wraps [ErrProtectedPort]:
+//
+//   - Always: [Switch.SetMgmtIP], [Switch.UploadCertificate],
+//     [Switch.UploadCertificateSCP], [Switch.DeleteSSHHostKey], and [Switch.DeleteVlan]
+//     over NSDP.
+//   - [Switch.SetPVID] and [Switch.SetVlanMembership] of a trunk port over the command
+//     line of the M4300s and S3300, since that takes the port out of trunk mode and can take
+//     it out of its other VLANs. [Switch.SetVlanMembership] says which trunks are
+//     recognised.
+//   - [Switch.SetPVID] of a port with tagged VLANs over the web UI of the GSM7252PS.
+//   - [Switch.SetPortSpeed] and [Switch.SetFlowControl] of a member of a link aggregation
+//     group (LAG), over SNMP, the command line and the web UI of the managed models. Over
+//     SNMP they need it for any port if the switch does not show the members of its LAGs,
+//     which is so too if no LAG has one.
+//   - [Switch.SetPoEConfig] for a new limit below what the port delivers now, and for the
+//     mode 802.3af if it delivers more than 15.4 W, where the switch shows the power.
+//   - [Switch.GenerateSSHHostKey] if the switch does not say whether it has a key, or if it
+//     is a stack of several switches. If that cannot be read it needs Force too, but the
+//     error wraps [ErrNothingChanged] alone.
+//   - The three calls below, if they could end the access to the switch.
 //
 // [Switch.SetService] needs Force to turn off the service it uses itself, or the last one
 // that lets anybody in, as far as the switch says. With [WithHTTPS] it also does to turn
 // off what that chose, HTTP or HTTPS. The error wraps [ErrLockOut], which also matches
 // [ErrProtectedPort].
 //
-// [Switch.ChangeSNMPCommunity] and [Switch.RemoveSNMPCommunity] need Force, with the
-// same error, for the community that the Switch reads with and for the last read-write
-// one. The community that it writes with can only be removed. If it is not known which one
-// that is, as on a switch that hides the names, every change is refused.
+// [Switch.ChangeSNMPCommunity] and [Switch.RemoveSNMPCommunity] need Force, with the same
+// error, for the community that the Switch reads with and for the last read-write one.
+// The community that it writes with can only be removed: a change of it is refused with
+// Force too. If it is not known which one that is, as on a switch that hides the names,
+// so is every change. If [SNMPCommunitySettings].RefuseMore is set, a change that gives
+// more access needs Force too, and the error wraps [ErrMoreAccess].
 //
 // Writes change the running configuration. On a FASTPATH switch an unsaved change is lost
 // when the switch restarts. On the S3300 that holds only until the next login to its web
@@ -253,7 +271,8 @@
 //	case errors.Is(err, netgearswitch.ErrUnsupportedCapability):
 //		// this backend cannot do it; the message says why
 //	case errors.Is(err, netgearswitch.ErrLockOut):
-//		// refused, since it could cut off access to the switch; it matches the next too
+//		// refused, since it could cut off access to the switch; the text says whether
+//		// Force helps. It matches the next too
 //	case errors.Is(err, netgearswitch.ErrProtectedPort):
 //		// refused; set Write.Force to do it anyway
 //	case errors.Is(err, netgearswitch.ErrCredential):
