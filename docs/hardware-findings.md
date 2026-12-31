@@ -432,7 +432,9 @@ the GSM7252PS, S3300 and M4300-24X. No login over it was ever made on a real one
   TLS 1.
 - **ASSUMED:** pages, forms and login are those of plain HTTP; the cookie is SID or SIDSSL (both are
   accepted); a login to the S3300 saves the configuration here too; the M4300-24X has a
-  cipher that Go offers by default, so not only RSA key exchange.
+  cipher that Go offers by default, so not only RSA key exchange; a form to it needs an `Origin`
+  header, as on the M4300-16X, so it is sent; the GSM7252PS and S3300 need neither that nor a
+  `Referer`, as over HTTP, so none is sent there. If a login gets 403, look at this first.
 - A switch with only SSL 3 cannot be reached. No logout is known, as over HTTP.
 
 To record from each model, with HTTPS on: `gngsw https-certificate`, which shows the version of
