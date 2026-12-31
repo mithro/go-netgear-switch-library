@@ -91,6 +91,7 @@ type clientConfig struct {
 	verifyTLS bool
 	pinned    *[]string
 	transport http.RoundTripper
+	around    func(http.RoundTripper) http.RoundTripper
 	now       func() time.Time
 }
 
@@ -121,6 +122,13 @@ func WithCertificateSHA256(fingerprints ...string) ClientOption {
 // applied to it.
 func WithTransport(rt http.RoundTripper) ClientOption {
 	return func(c *clientConfig) { c.transport = rt }
+}
+
+// WithTransportAround puts a transport of the caller's around the one that the client
+// uses, for example to watch or refuse requests. Unlike [WithTransport] it leaves the
+// client's own settings and [WithCertificateSHA256] in force.
+func WithTransportAround(around func(http.RoundTripper) http.RoundTripper) ClientOption {
+	return func(c *clientConfig) { c.around = around }
 }
 
 // WithLoginClock replaces the clock that times the pause after useless logins,
@@ -232,6 +240,10 @@ func NewHTTPClient(host, password string, spec *HTTPModelSpec, opts ...ClientOpt
 	transport := cfg.transport
 	if transport == nil {
 		transport = &http.Transport{DisableKeepAlives: true, TLSClientConfig: tlsConfig}
+	}
+
+	if cfg.around != nil {
+		transport = cfg.around(transport)
 	}
 
 	// nil PublicSuffixList: this jar is scoped to exactly one host for

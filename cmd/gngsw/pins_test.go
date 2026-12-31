@@ -294,7 +294,7 @@ func TestUploadCertificateSCPDryRunChecksThePin(t *testing.T) {
 // Each command must be here, or the warning below may be wrong about it.
 func TestOperationOfEveryCommand(t *testing.T) {
 	none := []string{ // they use no backend, or several operations, or always the same backend
-		"gngsw", "gngsw models", "gngsw support", "gngsw identify", "gngsw show", "gngsw capture", "gngsw https-certificate", "gngsw ssh-host-key",
+		"gngsw", "gngsw models", "gngsw support", "gngsw identify", "gngsw show", "gngsw capture", "gngsw record", "gngsw https-certificate", "gngsw ssh-host-key",
 	}
 	left := len(operations)
 	var walk func(*cobra.Command)

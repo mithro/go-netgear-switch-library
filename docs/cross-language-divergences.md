@@ -699,6 +699,10 @@ Each is a bug Python main (`23af0e1`) still has.
     `cmd/gngsw-mcp/doc.go`. Python
     installs no handler for either command, so a signal can leave a PoE port off.
 
+10. **`gngsw record`** (`record.go`, `internal/recording`) is in Go only: it records what
+    nobody has seen of a switch, by reading only, see `recording.md`, also for what a web login may do. `capture` is as in
+    Python, with a snapshot and an SNMP walk.
+
 ## Speed and flow control of a port (December 2026)
 
 What each rests on is in PORT-2 in `hardware-findings.md`.
