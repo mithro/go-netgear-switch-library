@@ -167,11 +167,22 @@ func TestHostKeyThatChangesOnARunningConnection(t *testing.T) {
 	}
 }
 
+// The connection knows at once why it was lost, x/crypto/ssh a little later.
+func TestReadReportsALostConnectionAtOnce(t *testing.T) {
+	reset := errors.New("connection reset by peer")
+	transport := &sshTransport{stdout: strings.NewReader(""), hostKey: &hostKeyCheck{}, conn: &watchedConn{cause: reset}, output: make(chan []byte)}
+	go transport.pump()
+	if n, err := transport.Read(make([]byte, 1)); n != 0 || err != reset { //nolint:errorlint // exactly this one
+		t.Errorf("%d, %v, want 0, %v", n, err, reset)
+	}
+}
+
 // Read must not depend on how soon the connection says why it ended: on a busy computer
 // that can take longer than Read waits. The connection here never does.
 func TestReadReportsAChangedHostKeyAtOnce(t *testing.T) {
 	changed := errors.New("another key")
-	transport := &sshTransport{stdout: strings.NewReader(""), hostKey: &hostKeyCheck{failed: changed}}
+	transport := &sshTransport{stdout: strings.NewReader(""), hostKey: &hostKeyCheck{failed: changed}, output: make(chan []byte)}
+	go transport.pump()
 	if n, err := transport.Read(make([]byte, 1)); n != 0 || err != changed { //nolint:errorlint // exactly this one
 		t.Errorf("%d, %v, want 0, %v", n, err, changed)
 	}
