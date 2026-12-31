@@ -12,7 +12,7 @@ saved. Saving keeps everything that is in the running configuration, also what o
 |---|---|
 | GSM7252PS, S3300 | `save_config`, over SNMP. Both accepted this request from another program, but nobody has checked with a restart, or run this library's own on a real one. Over the command line too, as on the M4300s |
 | S3300 | besides, every login to its web UI saves, see [WEB-2](hardware-findings.md#web-2-2026-12-30-a-login-to-the-s3300s-web-ui-saves-the-configuration) |
-| M4300-24X, M4300-16X | `save_config` over SSH or telnet, which has to be named: `--backend ssh`. Nobody has recorded what a switch answers, so it is reported as not confirmed, see [SAVE-2](hardware-findings.md#save-2-open-saving-the-configuration-with-write-memory) |
+| M4300-24X, M4300-16X | `save_config` over SSH, telnet or the console, which has to be named: `--backend ssh`. Nobody has recorded what a switch answers, so it is reported as not confirmed, see [SAVE-2](hardware-findings.md#save-2-open-saving-the-configuration-with-write-memory) |
 | GS728TPP | not with this library. Whether a change needs saving is not known |
 | GS110EMX, GS305EP, GS105PE | no way to save is known here, nor whether a change needs it |
 | M7300, XS748T | not with this library. Nothing is known |
@@ -25,7 +25,7 @@ as part of its work.
 
 - What would disturb a protected port. **None is protected until you name it,** so name your
   uplink: `WithProtectedPorts`, or `protected_ports` in the inventory.
-- Over SSH and telnet on the M4300s and S3300, the PVID or VLAN membership of a trunk, because
+- Over SSH, telnet and the console on the M4300s and S3300, the PVID or VLAN membership of a trunk, because
   it can take the port out of its other VLANs. Not every trunk is recognised. SNMP, the default,
   leaves the port's other tagged VLANs alone, so a trunk needs no `Force` there.
 - Always: the management address, uploading a certificate, deleting an SSH host key, and
@@ -42,6 +42,45 @@ console at hand.
 
 **Nothing listed here restarts the switch.** Only `Writer.Reboot` in the packages `fastpath` and
 `webui` does.
+
+## The serial console
+
+On the GSM7252PS, both M4300s and the S3300, whatever works over SSH or telnet also works over
+the serial console. The tables below leave it out, since it is never chosen by itself:
+
+    gngsw --model m4300-16x --backend console --console /dev/ttyUSB0 ports
+
+`NGSW_CONSOLE`, or `console.device` in the inventory, can name it too; in Go it is `WithConsole`.
+The MCP server uses only the inventory's.
+
+**No console of a real switch was ever recorded or tried.** All of this is assumed from telnet
+and from NETGEAR's manuals. [CONSOLE-1](hardware-findings.md#console-1-open-the-serial-console)
+says which parts, and what to record.
+
+- **Nothing checks which switch it is.** A cable in the wrong port is another switch.
+- **Speed:** 115200 baud, 8N1, without flow control. NETGEAR says that some older switches have
+  9600 and that it is printed next to the port. The GSM7252PS may be one: then use
+  `--console-baud 9600`.
+- **The S3300's port** is for NETGEAR's own support, and needs a special adapter.
+- **One user at a time.** The port is locked while it is used, and one that another program has
+  locked is refused. If somebody is logged in, that is an error, unless you give
+  `--console-use-open-session`. In a configuration mode it always is.
+- **Before the login** the program listens, and types nothing while something is printed. It
+  deletes a line that somebody left half typed. The password goes only to the password prompt.
+- **At the end it logs out,** answers "no" if the switch asks whether to save, and warns if the
+  logout did not work. If the program is killed, the console stays logged in, for 5 minutes by
+  the manual's default.
+
+A console on another machine:
+
+| Way | Works |
+|---|---|
+| ser2net with the accepter `tcp`: `--console tcp://HOST:PORT` | yes. The password goes over the network unencrypted, and anybody who reaches that port can use the console |
+| the same through SSH: `ssh -L 2001:localhost:2001 HOST`, then `--console tcp://localhost:2001` | yes, encrypted |
+| ser2net with `telnet`, also with RFC 2217 | no. This is noticed and refused: use another port with `tcp` |
+| only SSH to that machine, without ser2net | run `gngsw` there; or `socat` makes a local terminal of it: `socat pty,raw,echo=0,link=$HOME/console exec:"ssh HOST socat - /dev/ttyUSB0,raw,echo=0,b115200"`. This was not tried. The lock is then on the local one only |
+
+The speed of a console server's port is set there, and `--console-baud` is refused.
 
 ## How to read this page
 

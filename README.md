@@ -83,6 +83,11 @@ a restart no longer undoes them. SNMP, the default there, does not do that when 
 nor does a telnet login. `gngsw` warns before such a login. Other models have not been
 checked; see WEB-2 in [docs/hardware-findings.md](docs/hardware-findings.md).
 
+**The serial console** of the M4300s, GSM7252PS and S3300 has the same commands as SSH and
+telnet, with `--backend console --console /dev/ttyUSB0`, or `tcp://HOST:PORT` for a console
+server. No real console was ever tried: see
+[docs/models.md](docs/models.md#the-serial-console).
+
 The M4300-24X is registered with 28 ports, but the real switch reports 24, and
 that is how many a read returns.
 

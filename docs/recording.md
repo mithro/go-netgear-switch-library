@@ -37,7 +37,13 @@ switch save its configuration, and most of these send the password **unencrypted
 | GS110EMX, GS305EP, GS105PE | `--backend http record DIR` | a hash of it, from which a weak one can be guessed |
 | GSM7252PS, M4300-24X, M4300-16X, S3300 | `--backend telnet record DIR` | the password; only the S3300 needs this, the others have SSH |
 
+| the same four | `--backend console --console DEVICE record DIR` | nothing on a cable; the password with `tcp://HOST:PORT` |
+
 SNMP v2c always sends the community unencrypted.
+
+**The serial console** was never recorded, so such a run is worth much. It gives the login,
+the prompts and the logout besides the usual commands. Make sure first that nobody needs the
+console, and look at [models.md](models.md#the-serial-console) for one on another machine.
 
 **A web login on the S3300 saves the running configuration.** This was measured on an
 S3300-52X with firmware 6.6.4.26 on 2026-12-30, for the Python library: every web login did
@@ -64,6 +70,7 @@ The names are the sections of [hardware-findings.md](hardware-findings.md).
   what `exit` does. No raw session was ever recorded, and the library's reading of
   answers rests on assumptions about all of these. The library says that its terminal is
   500 columns wide. If a long command is drawn again all the same, the switch ignores that.
+- **CONSOLE-1:** the login and logout on the serial console, only if that is recorded.
 - **SERVICES-1, PRESENTED-1, CERT-1:** the state of HTTP, HTTPS, SSH and telnet, the
   web pages about them, the certificate and the SSH host key.
 - **PORT-1, PORT-2, STATS-1:** port state, speed, duplex and counters over each interface.
@@ -83,6 +90,8 @@ value, or whether a saved configuration survives a restart.
   the pager, and commands that begin with `show`. Never a `?`.
   If the switch asks about unsaved changes at `exit`, the program hangs up without an
   answer.
+- Over a serial console the same, and before that Ctrl-U, Enter, the user name and the
+  password. At the end `logout`, and `n` if the switch asks whether to save.
 - Over HTTP: one login, one GET for each page in the list, and the logout where one is
   known.
 - Over SNMP: GET and GETNEXT. A request that gets no answer is sent once more; that is
