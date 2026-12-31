@@ -37,7 +37,11 @@ func (f *fakeReader) GetMgmtIP(context.Context) (model.MgmtIPConfig, error) {
 }
 func (f *fakeReader) GetUsers(context.Context) ([]model.SwitchUser, error)       { return nil, nil }
 func (f *fakeReader) GetServices(context.Context) ([]model.ServiceStatus, error) { return nil, nil }
-func (f *fakeReader) GetHostname(context.Context) (string, error)                { return "", nil }
+
+func (*fakeReader) GetSSHHostKeyStatus(context.Context) (model.SSHHostKeyStatus, error) {
+	return model.SSHHostKeyStatus{}, nil
+}
+func (f *fakeReader) GetHostname(context.Context) (string, error) { return "", nil }
 func (f *fakeReader) GetSyslog(context.Context) (model.SyslogConfig, error) {
 	return model.SyslogConfig{}, nil
 }

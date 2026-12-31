@@ -336,6 +336,94 @@ speak TLS 1.0 or only SSL 3, which this library does not have. Known so far:
   whether the M4300-16X makes a new certificate each time HTTPS is turned on. To record:
   both outputs before and after each.
 
+## KEYS-1 (open): SSH host keys, and logging in with a key
+
+Nothing here was run against a switch. "Excerpt" is what a web search showed of a post on
+community.netgear.com, which does not let programs read its pages.
+
+### Which host keys a switch has
+
+| What | Evidence |
+|---|---|
+| Web page: "Keys Present", field `1_7_1` | captured on a GSM7252PS and an M4300-24X, both "Both" |
+| its words DSA, RSA, Both, None | in the script of the M4300's page |
+| `show ip ssh`: "Keys Present", "Key Generation In Progress", "SSH Sessions Currently Active" | both manuals; the kept lines of our captures do not have them |
+| "Keys Present" is empty if there is none | excerpt, an M4100. So the library takes an empty line for "not known", and only the word None for none |
+| Size and fingerprint | on no page or command that was found; only by connecting, see PRESENTED-1 |
+| Over SNMP | not on any switch that was looked at. NETGEAR's MIB has objects below `1.3.6.1.4.1.4526.10.11.2` (6 keys present, 7 being generated, 8 and 9 generate or delete) |
+
+ASSUMED: the M4300-16X has the same page as the M4300-24X. For the S3300 no SSH server is
+known, so it is refused.
+
+### Generating and deleting one
+
+- **Commands**, in configuration mode: `crypto key generate rsa`, `crypto key generate
+  dsa`, and `no` before either deletes the key. FROM THE MANUALS that SERVICES-1 lists:
+  the one for the GSM7252PS names that model on its title page. Both say that generating
+  overwrites a key that is there.
+- **SSH must be off, without open sessions:** only the web user manual of the M4300 says
+  so, and only of generating and downloading keys. The library asks for it on all three
+  models, and for deleting too. So it works over telnet or a console only.
+- **On the web:** that manual has a page "Host Keys Management" with None, Generate and
+  Delete for each type. It was never captured. The captured SSH pages show the keys and
+  have no control for them, so this is known and not implemented.
+- **Stacks:** NETGEAR's notes for the M4300 firmware 12.0.19.24
+  (<https://kb.netgear.com/000070974>, CE-7606) say that generating HTTPS certificates or
+  SSH host keys on a stack could make it unstable, up to a traffic storm that made the
+  switch unreachable. Which versions have the fault is not said; ours have 12.0.13.8 and
+  12.0.19.15. With more than one unit in `show port all` the library wants force.
+- **Questions:** Dell's switches with related firmware ask whether to overwrite a key.
+  NETGEAR's manuals show no question. The library answers none and sends nothing more on
+  that session. But it ends each line with CR LF, and a switch that takes the LF for
+  another Enter could take it for an answer. On a serial console the question stays open,
+  and the next Enter could answer it.
+- **Answers:** text that is no known refusal does not end the wait for the key, since it
+  may only say that the work began. It is passed on as a warning. Text that looks like a
+  refusal ends the wait at the second look, and only if no key was being made and the keys
+  are as before: "%" may also begin a line about progress.
+- **NOT KNOWN:** whether a new key has to be saved with the configuration (the manuals
+  speak of key files, and do not say), how long it takes, and whether the switch asks
+  anything.
+- **1024 bits:** excerpts say that an M4300 makes RSA keys of that size and has no command
+  for longer ones. This library accepts them, which a test shows. OpenSSH does so by
+  default, but since 8.8 it refuses the SHA-1 signature `ssh-rsa`: if the switch has no
+  other, it needs `-o HostKeyAlgorithms=+ssh-rsa`. DSA has been off in OpenSSH since 7.0
+  and is gone from 10.0, and this library does not log in with it either.
+- **A key made elsewhere:** the manuals have `copy <url> nvram:sshkey-rsa2` and the like,
+  which excerpts name as the way to 2048 bits. Not implemented.
+
+### Logging in with a key
+
+No supported switch is known to accept one, so the library has neither a login with a key
+nor an operation for the keys of users.
+
+- Neither manual has a command or page for a user's public key. The methods of `aaa
+  authentication login` are enable, line, local, none, radius and tacacs.
+- Excerpts: NETGEAR's support says that the M5300 cannot do it, a thread of 2024 says the
+  same of the M4100, and a feature request of August 2024 asks for it on the M4300.
+- The M4350, which is not supported here, has `crypto key pubkey-chain ssh user-key`.
+- **What would show the contrary** is the list of methods that an SSH server sends when it
+  refuses one. `ssh -v` prints it at every login as "Authentications that can continue:".
+  If it has "publickey", the switch may accept a key. Go's SSH client does not show the
+  list, but it asks for a key only if "publickey" is in it, so a callback without keys
+  would tell. That is not built.
+
+### To record
+
+With commands that only show something, on each model:
+1. all of `show ip ssh`;
+2. the "Authentications that can continue:" lines of `ssh -v`;
+3. `gngsw ssh-host-key`, for the type and size of the key;
+4. an SNMP walk of `1.3.6.1.4.1.4526.10.11.2`.
+
+On a spare switch with a serial console, never on a stack:
+1. SSH off, delete the RSA key, show, generate it, and show every second until it is
+   there: messages, questions, delay, and the words for no key.
+2. Restart without saving, and see whether the key is still the new one.
+3. The same commands with SSH on.
+4. SSH on without any key.
+5. The page "Host Keys Management", and what it sends for Generate and Delete.
+
 ## CERT-1 (open): uploading certificates
 
 No upload was recorded in full on any model. To record on a spare switch, with a made-up

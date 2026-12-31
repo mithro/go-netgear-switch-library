@@ -674,6 +674,24 @@ var oneStateChanges = map[string]osChange{
 		}},
 		fields: []osField{osServiceField("http")},
 	},
+	"generate_ssh_host_key": {
+		prepare: osHostKeys("DSA"),
+		steps: []osWrite{func(ctx context.Context, sw *netgearswitch.Switch, w netgearswitch.Write) error {
+			_, err := sw.GenerateSSHHostKey(ctx, netgearswitch.SSHKeyRSA, w)
+			return err
+		}},
+		direct: []func(*virtual.State){osHostKeys("Both")},
+		fields: []osField{osHostKeyTypes},
+	},
+	"delete_ssh_host_key": {
+		prepare: osHostKeys("Both"),
+		steps: []osWrite{func(ctx context.Context, sw *netgearswitch.Switch, w netgearswitch.Write) error {
+			_, err := sw.DeleteSSHHostKey(ctx, netgearswitch.SSHKeyRSA, w)
+			return err
+		}},
+		direct: []func(*virtual.State){osHostKeys("DSA")},
+		fields: []osField{osHostKeyTypes},
+	},
 	"set_syslog_enabled": {
 		prepare: func(st *virtual.State) { st.Syslog.AdminMode = 2 },
 		steps: []osWrite{func(ctx context.Context, sw *netgearswitch.Switch, w netgearswitch.Write) error {
@@ -714,6 +732,24 @@ func osServicesOn(st *virtual.State) {
 		st.Services[name] = virtual.ServiceSim{Enabled: true}
 	}
 }
+
+// osHostKeys has all services on but SSH, whose host keys are present.
+func osHostKeys(present string) func(*virtual.State) {
+	return func(st *virtual.State) {
+		osServicesOn(st)
+		st.Services["ssh"] = virtual.ServiceSim{Present: present}
+	}
+}
+
+var osHostKeyTypes = osField{name: "SSH on or off, and its host keys",
+	state: func(st *virtual.State) string {
+		types, _ := model.ParseSSHKeyTypes(st.Services["ssh"].Present)
+		return fmt.Sprint(st.Services["ssh"].Enabled, types)
+	},
+	reads: map[string]osRead{"get_ssh_host_key_status": func(ctx context.Context, sw *netgearswitch.Switch) (*string, error) {
+		s, err := sw.GetSSHHostKeyStatus(ctx)
+		return model.Ptr(fmt.Sprint(s.SSHEnabled, s.Present)), err
+	}}}
 
 func osServiceField(name string) osField {
 	return osField{name: name + " on or off",
