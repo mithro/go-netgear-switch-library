@@ -403,8 +403,9 @@ type PortStats struct {
 	// is not known. They are part of RxErrors where the switch has that. It is the only
 	// error counter of the Plus switches. Over SNMP it is nil if the switch does not have
 	// the table (EtherLike-MIB); that it counts the same as the command line there is
-	// assumed, since the definitions agree. It is nil on the web pages of the managed
-	// switches.
+	// assumed, since the definitions agree. There it has only 32 bits, as
+	// RxAlignmentErrors and the parts of Collisions, and starts again at 0 after
+	// 4294967295. It is nil on the web pages of the managed switches.
 	RxFCSErrors *uint64 `json:"rx_fcs_errors"`
 	// RxAlignmentErrors counts packets received with a broken last byte. It is a part of
 	// RxErrors that the command line and, as RxFCSErrors, SNMP show. By the standard (RFC
