@@ -17,6 +17,7 @@ import (
 
 	netgearswitch "github.com/mithro/go-netgear-switch-library"
 	"github.com/mithro/go-netgear-switch-library/capabilities"
+	"github.com/mithro/go-netgear-switch-library/internal/startfake"
 	"github.com/mithro/go-netgear-switch-library/model"
 	"github.com/mithro/go-netgear-switch-library/nsdp"
 	"github.com/mithro/go-netgear-switch-library/snmp"
@@ -1343,12 +1344,13 @@ func (r *osRunner) read(ctx context.Context, t *testing.T, writer, when string, 
 	return out
 }
 
-// turnedOff reports whether the change turned off the service that b needs.
+// turnedOff reports whether the change, or the preparation for one of the SSH host keys,
+// turned off the service that b needs.
 func (r *osRunner) turnedOff(b model.Backend) bool {
 	r.vsw.State.LockState()
 	defer r.vsw.State.UnlockState()
 	service, known := r.vsw.State.Services[string(b)]
-	return known && !service.Enabled && strings.Contains(r.op, "_service")
+	return known && !service.Enabled && (strings.Contains(r.op, "_service") || strings.Contains(r.op, "_ssh_host_key"))
 }
 
 // compare compares the readings with the state.
@@ -1470,6 +1472,7 @@ func newOSRunner(t *testing.T, m *model.SwitchModel, op string, found *osFinding
 	}
 	maps.DeleteFunc(vsw.State.Vlans, func(vid int, _ *virtual.VlanSim) bool { return !used[vid] })
 	seed := vsw.State.Snapshot()
+	startfake.CheckLogins(t, vsw.State)
 	if err := vsw.Start(); err != nil {
 		t.Fatal(err)
 	}

@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mithro/go-netgear-switch-library/internal/startfake"
 	"github.com/mithro/go-netgear-switch-library/model"
 	"github.com/mithro/go-netgear-switch-library/virtual"
 	"github.com/mithro/go-netgear-switch-library/webui"
@@ -84,6 +85,7 @@ func startFace(t *testing.T, modelKey string, st *virtual.State) (*virtual.HTTPF
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = face.Stop() })
+	startfake.CheckLogins(t, st)
 	return face, net.JoinHostPort("127.0.0.1", strconv.Itoa(port))
 }
 

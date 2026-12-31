@@ -16,6 +16,7 @@ import (
 	"time"
 
 	netgearswitch "github.com/mithro/go-netgear-switch-library"
+	"github.com/mithro/go-netgear-switch-library/internal/startfake"
 	"github.com/mithro/go-netgear-switch-library/virtual"
 )
 
@@ -40,15 +41,7 @@ func newSwitchAt(t *testing.T, modelKey, host string, opts ...netgearswitch.Swit
 
 func startWith(t *testing.T, modelKey string, opts ...virtual.Option) *virtual.VirtualSwitch {
 	t.Helper()
-	vsw, err := virtual.NewVirtualSwitch(modelKey, opts...)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := vsw.Start(); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = vsw.Stop() })
-	return vsw
+	return startfake.Start(t, modelKey, opts...)
 }
 
 // Every registered model either shows what it presents or says why not.

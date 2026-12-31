@@ -21,6 +21,7 @@ import (
 	"time"
 
 	netgearswitch "github.com/mithro/go-netgear-switch-library"
+	"github.com/mithro/go-netgear-switch-library/internal/startfake"
 	"github.com/mithro/go-netgear-switch-library/virtual"
 )
 
@@ -35,22 +36,7 @@ const facadeTestTimeout = 10 * time.Second
 // across packages, since Go test helpers aren't exported).
 func startVirtualSwitch(t *testing.T, modelKey string) *virtual.VirtualSwitch {
 	t.Helper()
-	sw, err := virtual.NewVirtualSwitch(modelKey)
-	if err != nil {
-		t.Fatalf("virtual.NewVirtualSwitch(%q) error = %v", modelKey, err)
-	}
-	if err := sw.Start(); err != nil {
-		t.Fatalf("VirtualSwitch.Start() error = %v", err)
-	}
-	t.Cleanup(func() {
-		if err := sw.Stop(); err != nil {
-			t.Errorf("VirtualSwitch.Stop() error = %v", err)
-		}
-		if n := sw.Received().WithoutLogin; n != 0 {
-			t.Errorf("%d web requests without a login, which a real switch would refuse", n)
-		}
-	})
-	return sw
+	return startfake.Start(t, modelKey)
 }
 
 // facadeFor constructs a *netgearswitch.Switch bound to modelKey, talking to

@@ -143,9 +143,10 @@ func (f *SSHFace) Start() (port int, err error) {
 	f.conns = map[net.Conn]struct{}{}
 
 	f.wg.Add(1)
+	served := untilTurnedOff(ln, f.state, "ssh")
 	go func() {
 		defer f.wg.Done()
-		_ = srv.Serve(untilTurnedOff(ln, f.state, "ssh")) // returns ssh.ErrServerClosed on a clean Close
+		_ = srv.Serve(served) // returns ssh.ErrServerClosed on a clean Close
 	}()
 
 	tcpAddr, ok := ln.Addr().(*net.TCPAddr)

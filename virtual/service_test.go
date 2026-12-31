@@ -3,8 +3,6 @@ package virtual
 import (
 	"net"
 	"net/http"
-	"net/http/cookiejar"
-	"net/url"
 	"strconv"
 	"testing"
 	"time"
@@ -69,47 +67,86 @@ func TestAServiceThatIsTurnedOffStopsAnswering(t *testing.T) {
 	}
 }
 
+// Turned on and off again with no client in between, it is off like any other.
+func TestAServiceThatWasOffAtTheStartIsOffAfterItWasOn(t *testing.T) {
+	sw := startVirtualSwitch(t, "gsm7252ps")
+	turn := func(on bool) {
+		sw.State.LockState()
+		defer sw.State.UnlockState()
+		telnet := sw.State.Services["telnet"]
+		telnet.Enabled = on
+		sw.State.Services["telnet"] = telnet
+	}
+	turn(false)
+	if !answers(t, sw, sw.TelnetPort) {
+		t.Error("telnet, off since the start, does not answer")
+	}
+	turn(true)
+	turn(false)
+	if answers(t, sw, sw.TelnetPort) {
+		t.Error("telnet was turned off and answers")
+	}
+}
+
 // The models whose fake refuses pages without a login are not counted.
 func TestWebRequestsWithoutALoginAreCounted(t *testing.T) {
-	for _, key := range []string{"gsm7252ps", "gsm7228ps", "m4300-24x", "gs305ep", "gs105pe", "gs110emx"} {
-		sw, err := NewVirtualSwitch(key)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := sw.Start(); err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { _ = sw.Stop() })
-		base := "http://" + net.JoinHostPort(sw.Host, strconv.Itoa(sw.HTTPPort))
-		jar, _ := cookiejar.New(nil)
-		client := &http.Client{Jar: jar}
-		get := func(path string) {
-			req, _ := http.NewRequest(http.MethodGet, base+path, http.NoBody)
-			req.Header.Set("Referer", base+"/")
-			resp, err := client.Do(req)
+	for _, key := range []string{"gsm7252ps", "gsm7228ps", "m4300-24x", "m4300-16x", "gs305ep", "gs105pe", "gs110emx"} {
+		sw := startVirtualSwitch(t, key)
+		spec := *webui.HTTPSpecs[key]
+		spec.Secure = false // HTTPPort is plain HTTP
+		address := net.JoinHostPort(sw.Host, strconv.Itoa(sw.HTTPPort))
+		send := func(method, path, contentType, cookie string) {
+			t.Helper()
+			req, _ := http.NewRequest(method, "http://"+address+path, http.NoBody)
+			req.Header.Set("Referer", "http://"+address+"/")
+			req.Header.Set("Origin", "http://"+address)
+			req.Header.Set("Content-Type", contentType)
+			if cookie != "" {
+				req.AddCookie(&http.Cookie{Name: spec.CookieName, Value: cookie})
+			}
+			resp, err := http.DefaultClient.Do(req)
 			if err != nil {
-				t.Fatal(err)
+				t.Fatalf("%s: %v", key, err)
 			}
 			_ = resp.Body.Close()
 		}
-		get(sw.httpFace.spec.LoginPath)
-		if n := sw.Received().WithoutLogin; n != 0 {
-			t.Errorf("%s: the login page counted as %d", key, n)
-		}
 		want := 0
-		if cookie := sw.httpFace.spec.CookieName; cookie != "" {
-			want = 1
+		counted := func(what string, n int) {
+			t.Helper()
+			if spec.CookieName != "" {
+				want += n
+			}
+			if got := sw.Received().WithoutLogin; got != want {
+				t.Errorf("%s: %d counted after %s, want %d", key, got, what, want)
+			}
 		}
-		get(sw.httpFace.spec.DashboardPath)
-		if n := sw.Received().WithoutLogin; n != want {
-			t.Errorf("%s: %d counted without a login, want %d", key, n, want)
+		const form = "application/x-www-form-urlencoded"
+		send(http.MethodGet, spec.LoginPath, "", "")
+		counted("the login page", 0)
+		send(http.MethodGet, spec.DashboardPath, "", "")
+		counted("a page", 1)
+		send(http.MethodPost, spec.DashboardPath, form, "")
+		counted("a form", 1)
+		if spec.CertUploadPath != "" {
+			send(http.MethodPost, spec.CertUploadPath, "multipart/form-data; boundary=x", "")
+			counted("a certificate", 1)
 		}
-		u, _ := url.Parse(base)
-		jar.SetCookies(u, []*http.Cookie{{Name: sw.httpFace.spec.CookieName, Value: "virtualsid"}})
-		get(sw.httpFace.spec.DashboardPath)
-		if n := sw.Received().WithoutLogin; n != want {
-			t.Errorf("%s: %d counted after a login, want still %d", key, n, want)
+		if spec.CookieName != "" {
+			send(http.MethodGet, spec.DashboardPath, "", "of-another-session")
+			counted("a page with a dead session", 1)
 		}
+		client := webui.NewHTTPClient(address, "password", &spec)
+		if _, err := client.GetPage(t.Context(), spec.DashboardPath); err != nil {
+			t.Fatalf("%s: %v", key, err)
+		}
+		counted("a page after a login", 0)
+	}
+}
+
+func TestEachWebLoginGetsItsOwnCookie(t *testing.T) {
+	face := NewHTTPFace(SeedGSM7252PS(), webui.HTTPSpecs["gsm7252ps"], "password", "127.0.0.1")
+	if a, b := face.newCookie(), face.newCookie(); a == b {
+		t.Errorf("both are %q", a)
 	}
 }
 
@@ -124,7 +161,7 @@ func TestAModelThatNobodyRecordedRefusesToAnswer(t *testing.T) {
 			t.Errorf("%s refuses although a test filled it", key)
 		}
 	}
-	if BuildState("gs728tpp").serviceOff("https") {
+	if BuildState("gs728tpp").hangsUp("https") {
 		t.Error("a service of which the model shows nothing counts as off")
 	}
 	if NewState("gsm7252ps").nothingKnown() {

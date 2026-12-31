@@ -14,6 +14,7 @@ import (
 	netgearswitch "github.com/mithro/go-netgear-switch-library"
 	"github.com/mithro/go-netgear-switch-library/capabilities"
 	"github.com/mithro/go-netgear-switch-library/fastpath"
+	"github.com/mithro/go-netgear-switch-library/internal/startfake"
 	"github.com/mithro/go-netgear-switch-library/model"
 	"github.com/mithro/go-netgear-switch-library/snmp"
 	"github.com/mithro/go-netgear-switch-library/virtual"
@@ -130,6 +131,7 @@ func TestFacadeGetPoEBudget(t *testing.T) {
 		if vsw.State.PoeBudget != nil { // values that no seed has
 			*vsw.State.PoeBudget = virtual.PoeBudgetSim{NominalMw: 720000, ConsumedMw: 51000, OperStatus: 3, ThresholdPercent: 80}
 		}
+		startfake.CheckLogins(t, vsw.State)
 		if err := vsw.Start(); err != nil {
 			t.Fatal(err)
 		}
@@ -481,6 +483,7 @@ func TestAFakePortWithPoEOffReportsNoPower(t *testing.T) {
 			t.Fatal(err)
 		}
 		*vsw.State.Poe[1] = virtual.PoeSim{Admin: false, Detect: 1, PowerMw: 5000}
+		startfake.CheckLogins(t, vsw.State)
 		if err := vsw.Start(); err != nil {
 			t.Fatal(err)
 		}

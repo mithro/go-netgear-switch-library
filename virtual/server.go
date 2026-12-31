@@ -164,8 +164,8 @@ func WithSSHHostKey(key crypto.Signer) Option {
 	return func(v *VirtualSwitch) { v.sshHostKey = key }
 }
 
-// Received counts what clients have sent to the SSH, telnet and web servers of a
-// VirtualSwitch, right or wrong. A test can show with it that a client which does not
+// Received counts what clients have sent to the SSH, telnet and web servers of one
+// State, right or wrong. A test can show with it that a client which does not
 // trust the switch sends it nothing.
 type Received struct {
 	// UserNames counts user names over SSH and telnet. SSH sends it with every attempt.
@@ -174,15 +174,18 @@ type Received struct {
 	Passwords int
 	// WebRequests counts requests to the web UI, over HTTP or HTTPS.
 	WebRequests int
-	// WithoutLogin counts requests for pages behind the login from clients that had not
-	// logged in, on the models whose fake answers them all the same: gsm7252ps,
+	// WithoutLogin counts requests for pages behind the login without the cookie of a
+	// login, on the models whose fake answers them all the same: gsm7252ps,
 	// gsm7228ps, m4300-24x, m4300-16x, gs305ep and gs105pe.
 	WithoutLogin int
 }
 
 // Received returns the counts since NewVirtualSwitch.
-func (v *VirtualSwitch) Received() Received {
-	r := &v.State.received
+func (v *VirtualSwitch) Received() Received { return v.State.Received() }
+
+// Received returns the counts since s was made. It needs no lock.
+func (s *State) Received() Received {
+	r := &s.received
 	return Received{int(r.userNames.Load()), int(r.passwords.Load()), int(r.webRequests.Load()), int(r.withoutLogin.Load())}
 }
 

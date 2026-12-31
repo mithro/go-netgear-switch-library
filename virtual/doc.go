@@ -64,8 +64,9 @@
 // also one copied over SCP, see State.ScpFiles. One that does not fit its key is
 // accepted and then not used. Both are assumed. NETGEAR's manuals say that the
 // gsm7228ps and gs728tpp take a certificate only while HTTPS is off; the fakes take
-// it always, as a real gsm7228ps did with HTTPS on. The versions of TLS are those of the model as far as known; see
-// WithTLSVersions. SSL 3, which gsm7252ps also has, is missing.
+// it always, as a real gsm7228ps said that it had with HTTPS on. The versions of TLS are
+// those of the model as far as known; see WithTLSVersions. SSL 3, which gsm7252ps also
+// has, is missing.
 //
 // # Credentials
 //
@@ -82,8 +83,9 @@
 // Only gs110emx and gs728tpp check on later requests that the client has logged
 // in. The other models check the password at login but serve pages, and accept
 // forms, without one, because nobody has recorded what the switch answers then.
-// [Received] counts such requests, so that a test can show that a client makes none. The
-// fake is not a security boundary; keep it on the loopback address.
+// [Received] counts such requests, so that a test can show that a client makes none. Each
+// login gets a cookie of its own, and one from another fake counts as none. The fake
+// is not a security boundary; keep it on the loopback address.
 //
 // # Turning services off
 //
@@ -113,7 +115,8 @@
 // is a data race, and SNMP may not show it.
 //
 // [State.Unsaved] says whether the configuration has changed, over any
-// protocol, since it was last saved.
+// protocol, since it was last saved. Each login to the web UI of a gsm7228ps saves it, as
+// on the real switch.
 //
 // # Provoking refusals and failures
 //
@@ -175,11 +178,11 @@
 // gs305ep or gs105pe, only adds to State.Reboots, and "reload" ends the session.
 // No switch's words for either were captured: see ReloadSim, which can also make
 // the fake refuse, ask something else, stay up or answer slowly. ConsoleFace is
-// the command line on a serial console. An SCP copy command is refused while HTTPS is on; otherwise it is recorded in
-// State.ScpCertDeploy and nothing is fetched. A configuration save over SNMP
-// takes about as long as on the real switch. It matters only to State.Unsaved:
-// nothing brings the saved configuration back. The idle timeout of web sessions
-// is not modelled.
+// the command line on a serial console. An SCP copy command is refused while HTTPS is on;
+// otherwise it is recorded in State.ScpCertDeploy and nothing is fetched. A
+// configuration save over SNMP takes about as long as on the real switch. It matters
+// only to State.Unsaved: nothing brings the saved configuration back. The idle timeout
+// of web sessions is not modelled.
 //
 // # Concurrency
 //

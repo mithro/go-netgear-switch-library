@@ -1617,8 +1617,8 @@ func (s *State) nothingKnown() bool {
 
 // BuildState returns the seed for modelKey, or NewState(modelKey) when there is
 // none, as for m7300 and xs748t: no recording of either is known, so their fakes
-// answer every SNMP request with genErr until State.Ports is filled. It does not check that the key is registered;
-// NewVirtualSwitch does. Every call returns a new State.
+// answer every SNMP request with genErr until State.Ports is filled. It does not check
+// that the key is registered; NewVirtualSwitch does. Every call returns a new State.
 func BuildState(modelKey string) *State {
 	switch modelKey {
 	case "gsm7252ps":
