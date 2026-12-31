@@ -151,11 +151,11 @@ func cliServe(ctx context.Context, w io.Writer, in *cliInput, face *CliFace, mod
 			return false
 		}
 		command, err := in.line()
-		if command == "" && err != nil || errors.Is(err, errRestarted) {
+		if command == "" && err != nil {
 			return false // clean close or read error -- nothing more to serve
 		}
 		if face.ended() {
-			return true // since the last command
+			return true // since the last command, or while this one was typed
 		}
 		// Echo the command line back first -- a real terminal echoes typed
 		// input, and ShellDriver begins an answer there.

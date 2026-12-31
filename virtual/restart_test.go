@@ -2,6 +2,7 @@ package virtual
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"errors"
 	"io"
@@ -10,6 +11,7 @@ import (
 	"net/http/httptest"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -549,7 +551,8 @@ func TestACommandFromBeforeARestartDoesNothing(t *testing.T) {
 	}
 	in := func(keys string) *cliInput { return &cliInput{r: bufio.NewReader(strings.NewReader(keys))} }
 	write := func(string) bool { return true }
-	if _, err := cliReload(t.Context(), write, in("yy"), face); !errors.Is(err, errSessionEnded) {
+	silent := func(text string) bool { t.Errorf("reload printed %q", text); return true }
+	if _, err := cliReload(t.Context(), silent, in("yy"), face); !errors.Is(err, errSessionEnded) {
 		t.Errorf("reload: %v", err)
 	}
 	if err := cliLogout(t.Context(), write, in("y"), face); !errors.Is(err, errSessionEnded) {
@@ -558,46 +561,122 @@ func TestACommandFromBeforeARestartDoesNothing(t *testing.T) {
 	if face.Mode() != "exec" || !st.Unsaved() || st.Reboots != 1 || st.ScpCertDeploy != nil {
 		t.Errorf("mode %s, unsaved %v, %d reboots, %+v", face.Mode(), st.Unsaved(), st.Reboots, st.ScpCertDeploy)
 	}
-	// Somebody reboots between the question and the "y", or before a logout takes effect.
-	for name, act := range map[string]func(*CliFace, func(string) bool) error{
-		"reload": func(f *CliFace, write func(string) bool) error {
-			_, err := cliReload(t.Context(), write, in("yy"), f)
-			return err
-		},
-		"logout": func(f *CliFace, write func(string) bool) error { return cliLogout(t.Context(), write, in("n"), f) },
+	// Somebody reboots between a question and the "y", or before a logout takes effect.
+	reload := func(f *CliFace, write func(string) bool) error {
+		_, err := cliReload(t.Context(), write, in("yy"), f)
+		return err
+	}
+	for _, tc := range []struct {
+		name, question string
+		act            func(*CliFace, func(string) bool) error
+	}{
+		{"the first question of reload", cliSaveQuestion, reload},
+		{"the last question of reload", cliReloadQuestion, reload},
+		{"logout", cliSaveQuestion, func(f *CliFace, write func(string) bool) error { return cliLogout(t.Context(), write, in("n"), f) }},
 	} {
-		st.Hostname, st.Shell = "unsaved", ShellSim{LogoutAsks: true, LogoutLosesUnsaved: true}
+		st.Hostname, st.Shell = "unsaved before "+tc.name, ShellSim{LogoutAsks: true, LogoutLosesUnsaved: true}
 		face.boot = st.bootNow()
 		reboots := st.Reboots
-		err := act(face, func(text string) bool {
-			if strings.Contains(text, "(y/n)") && st.Reboots == reboots {
+		err := tc.act(face, func(text string) bool {
+			if strings.Contains(text, tc.question) {
 				st.reboot()()
 				st.Hostname = "changed since"
 			}
 			return true
 		})
 		if !errors.Is(err, errSessionEnded) || st.Reboots != reboots+1 || st.Hostname != "changed since" || !st.Unsaved() {
-			t.Errorf("%s: %v, %d reboots, host name %q, unsaved %v", name, err, st.Reboots-reboots, st.Hostname, st.Unsaved())
+			t.Errorf("%s: %v, %d reboots, host name %q, unsaved %v", tc.name, err, st.Reboots-reboots, st.Hostname, st.Unsaved())
 		}
 	}
 }
 
+// rebootsAt is a serial line on which somebody else reboots the switch once it has shown at.
+type rebootsAt struct {
+	io.Reader
+	shown bytes.Buffer
+	at    string
+	state *State
+}
+
+func (l *rebootsAt) Write(p []byte) (int, error) {
+	n, err := l.shown.Write(p)
+	if bytes.HasSuffix(l.shown.Bytes(), []byte(l.at)) {
+		rebootBy(l.state)()
+	}
+	return n, err
+}
+
+// A command that was typed in full before the restart does nothing on the console either.
+func TestAConsoleCommandFromBeforeARestartDoesNothing(t *testing.T) {
+	st := SeedM4300_24X()
+	st.Restart.Restarts = true
+	face := NewConsoleFace(st, fastpath.CLISpecs["m4300-24x"], "admin", "x")
+	face.LoggedIn = true
+	line := &rebootsAt{Reader: strings.NewReader("\rconfigure terminal\r"), at: "configure terminal\r\n", state: st}
+	if err := face.Serve(t.Context(), line); !errors.Is(err, io.EOF) {
+		t.Error(err)
+	}
+	if shown := line.shown.String(); st.Reboots != 1 || !strings.HasSuffix(shown, line.at) {
+		t.Errorf("%d reboots, and the console showed %q", st.Reboots, shown)
+	}
+}
+
+// readFunc is a function as a Reader.
+type readFunc func([]byte) (int, error)
+
+func (f readFunc) Read(p []byte) (int, error) { return f(p) }
+
+// The first half of a command, typed before the restart, is not even echoed after it.
+func TestHalfAConsoleCommandFromBeforeARestartIsLost(t *testing.T) {
+	st := SeedM4300_24X()
+	st.Restart.Restarts = true
+	face := NewConsoleFace(st, fastpath.CLISpecs["m4300-24x"], "admin", "x")
+	face.LoggedIn = true
+	restart := readFunc(func([]byte) (int, error) { rebootBy(st)(); return 0, io.EOF })
+	var shown bytes.Buffer
+	line := struct {
+		io.Reader
+		io.Writer
+	}{io.MultiReader(strings.NewReader("\rconfig"), restart, strings.NewReader("ure\r")), &shown}
+	if err := face.Serve(t.Context(), line); !errors.Is(err, io.EOF) {
+		t.Error(err)
+	}
+	if text := shown.String(); st.Reboots != 1 || strings.Contains(text, "config") || !strings.HasSuffix(text, "\r\nUser:") {
+		t.Errorf("%d reboots, and the console showed %q", st.Reboots, text)
+	}
+}
+
 // A client that connects while the switch goes down is turned away or belongs to the boot
-// that ends, so that its connection closes.
+// that ends, so that its connection closes. It never belongs to a boot that is still down.
 func TestAcceptingDuringARestart(t *testing.T) {
-	for range 3000 {
-		st := NewState("gsm7252ps")
-		st.Restart = RestartSim{Restarts: true, Down: time.Hour}
-		first := st.bootNow()
-		listener := &serviceListener{state: st, service: "ssh"}
-		client, server := net.Pipe()
-		accepted := make(chan net.Conn)
-		go func() { accepted <- listener.serve(server) }()
-		rebootBy(st)()
-		if conn := <-accepted; conn != nil && bootOf(conn) != first {
-			t.Fatal("a client was accepted while the switch was down")
+	st := NewState("gsm7252ps")
+	var clients sync.WaitGroup
+	for range 4 {
+		clients.Go(func() {
+			listener := &serviceListener{state: st, service: "ssh"}
+			for range 20000 {
+				client, server := net.Pipe()
+				conn := listener.serve(server)
+				if conn != nil && time.Until(bootOf(conn).upAt) > 0 {
+					t.Error("a client was accepted while the switch was down")
+				}
+				_, _ = client.Close(), server.Close()
+			}
+		})
+	}
+	done := make(chan struct{})
+	go func() { clients.Wait(); close(done) }()
+	for down := time.Hour; ; down = time.Hour - down { // down, up, down, ...
+		select {
+		case <-done:
+			return
+		default:
 		}
-		_, _ = client.Close(), server.Close()
+		st.LockState()
+		st.Restart = RestartSim{Restarts: true, Down: down}
+		hangUp := st.reboot()
+		st.UnlockState()
+		hangUp()
 	}
 }
 
