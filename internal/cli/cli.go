@@ -11,7 +11,13 @@ import (
 // itself, because of a limit or because the context had ended.
 var ErrCutOff = errors.New("stopped waiting for the switch")
 
-// Dial is fastpath.NewSSHTransport or fastpath.NewTelnetTransport, by the type of config,
+// Newline ends a line sent over transport, a fastpath.Transport. On a serial console it is
+// a CR alone: a switch that took the LF for a second Enter would give two prompts for each
+// command, and the second would pass for the answer to the next one. Package fastpath sets
+// it.
+var Newline func(transport any) string
+
+// Dial is NewSSHTransport, NewTelnetTransport or NewSerialTransport of fastpath, by the type of config,
 // which ends with ctx: the connection is closed then, and no password sent any more. The
 // transport is a fastpath.Transport. Package fastpath sets it.
 var Dial func(ctx context.Context, config any) (transport any, err error)

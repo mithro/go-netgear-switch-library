@@ -66,10 +66,9 @@ const (
 	BackendSSH Backend = "ssh"
 	// BackendTelnet is the FASTPATH command line over telnet.
 	BackendTelnet Backend = "telnet"
-	// BackendConsole names the FASTPATH command line over a serial port. No
-	// registered model lists it, so asking a Switch for it returns
-	// [ErrUnsupportedCapability]. To use a serial port, inject a serial session
-	// as the command-line client of an SSH or telnet backend.
+	// BackendConsole is the FASTPATH command line on the switch's serial port. No
+	// registered model lists it, since it needs a device that only the user knows. Every
+	// model with a command line takes it, see [SwitchModel.HasCommandLine].
 	BackendConsole Backend = "console"
 )
 
@@ -199,6 +198,12 @@ type SwitchModel struct {
 	// membership ends up untagged. The GSM7252PS applies one combined request
 	// correctly.
 	SnmpVlanSplitMembershipWrites bool
+}
+
+// HasCommandLine reports whether m has a command line, over SSH or telnet. Then it has the
+// same one on its serial console, see [BackendConsole].
+func (m *SwitchModel) HasCommandLine() bool {
+	return m.HasBackend(BackendSSH) || m.HasBackend(BackendTelnet) || m.HasBackend(BackendConsole)
 }
 
 // HasBackend reports whether the model speaks b.

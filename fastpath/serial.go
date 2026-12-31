@@ -1,81 +1,55 @@
-// serial.go ports src/netgear_switch/transport/cli/console.py (103 lines)
-// at pin b26eb1f -- the serial/console byte transport for FASTPATH's CLI
-// over a physical RS-232 line, built on
-// go.bug.st/serial (spec line 236). Scope mirrors ssh.go/telnet.go: this
-// file only produces the byte-level Transport (io.ReadWriteCloser) Task 5's
-// ShellDriver/NewShellDriver consumes.
+// serial.go is the serial console: a local port, or a raw TCP port of a console server.
+// It started as a port of src/netgear_switch/transport/cli/console.py. What it adds to
+// Python's: it takes the port for itself, listens before it types, refuses a session that
+// is already open, sees a refused password, and logs out at the end.
 //
-// Fidelity notes (Python -> Go):
+// No login on a switch's console was ever captured by either project. The line speed is
+// NETGEAR's (see SerialConfig.Baud); "logout", "exit" and Ctrl-U are from the M4300's CLI
+// manual, 202-11585; all the rest is ASSUMED to be as over telnet.
 //
-//   - Framing/baud (console.py:21-23,63-65): "NETGEAR console ports default
-//     to 115200 8N1." pyserial's `serial.Serial(device, baudrate=...,
-//     timeout=...)` passes ONLY baudrate/timeout explicitly, so 8 data
-//     bits / no parity / 1 stop bit / no flow control come from pyserial's
-//     OWN library defaults, not an explicit choice in the pin. This file
-//     sets them explicitly on go.bug.st/serial's Mode (which has no
-//     implicit-default equivalent -- its zero value already happens to be
-//     8N1 via Go's zero-value DataBits==0 being invalid, so BOTH
-//     DataBits=8 and Parity/StopBits are set explicitly here) to match the
-//     RESULT of pyserial's defaults byte-for-byte, documented as an
-//     explicit choice rather than left to chance.
-//   - Login (Python d4e885d's `_login` and `_wait_for`): one Enter, since a
-//     console shows nothing until a key is pressed, and then each credential
-//     only at the prompt that asks for it. See serialLogin.
-//   - Per-read timeout (console.py:63-65's `timeout=self._timeout`,
-//     default 20s per `_DEFAULT_TIMEOUT = 20.0`, console.py:22): unlike
-//     ssh.go/telnet.go (which re-arm a net.Conn deadline before every
-//     single Read), go.bug.st/serial's SetReadTimeout is STICKY -- set once
-//     after Open, it applies to every subsequent Port.Read call
-//     automatically, exactly matching pyserial's `timeout=` constructor
-//     argument (also a persistent per-read bound, not re-armed per call).
-//     On timeout with no bytes received, go.bug.st/serial's Read returns
-//     (0, nil), which would read as the end of the stream. A serial line has
-//     none, so serialTransport.Read makes it an os.ErrDeadlineExceeded, as
-//     Python's _recv raises TimeoutError.
-//   - Bare io.EOF on OUR OWN Close (the one case session.go's Transport
-//     contract cares about, mirroring ssh.go/telnet.go): go.bug.st/serial's
-//     Read on an already-closed port returns *serial.PortError{code:
-//     PortClosed}, NOT io.EOF (unlike net.Conn). serialTransport tracks its
-//     own closed flag and translates any post-Close Read error to bare
-//     io.EOF (see serialTransport.Read) rather than pattern-matching on the
-//     library's specific error type, which keeps the translation
-//     unit-testable against a fake port (serial_test.go) without a real or
-//     PTY-backed serial.Port. A spontaneous mid-session disconnect NOT
-//     caused by our own Close() is passed through unmodified -- exercising
-//     that path needs real (or PTY) hardware, a documented gap for Task
-//     14/slice 11 (see this file's package doc note and the task report).
+// A console differs from SSH and telnet in two ways that shape this file. It has no
+// connection: silence is no end, and a session outlives the program. And it is shared: what
+// is on the line may be somebody else's.
 
 package fastpath
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"regexp"
 	"slices"
 	"strings"
-	"sync/atomic"
+	"sync"
 	"time"
 
 	"github.com/mithro/go-netgear-switch-library/internal/hidden"
+	"github.com/mithro/go-netgear-switch-library/model"
 	"go.bug.st/serial"
 )
 
-// defaultSerialBaud/defaultSerialTimeout mirror console.py:21-22's
-// `_DEFAULT_BAUD = 115200` and `_DEFAULT_TIMEOUT = 20.0`.
+// The first two are Python's.
 const (
 	defaultSerialBaud    = 115200
 	defaultSerialTimeout = 20 * time.Second
+
+	tcpScheme = "tcp://"
 )
 
 // SerialConfig holds the parameters of [NewSerialTransport].
 type SerialConfig struct {
-	// Device is the path of the serial port, such as "/dev/ttyUSB0". There is
-	// no default.
+	// Device is the path of the serial port, such as "/dev/ttyUSB0", or
+	// "tcp://HOST:PORT" for a TCP port of a console server that passes on every byte
+	// as it is, as ser2net does with "tcp" as the accepter, not "telnet". Nothing is
+	// encrypted on the way to that one. There is no default.
 	Device string
-	// Baud is the line speed. Zero means 115200. The line is always 8 data
-	// bits, no parity, 1 stop bit.
+	// Baud is the line speed. Zero means 115200, which NETGEAR gives for its managed
+	// switches; it says that some older ones have 9600, and that it is printed next to
+	// the port. The line is always 8 data bits, no parity, 1 stop bit. It must be zero for
+	// a console server, which sets the speed itself.
 	Baud int
 	// Username is the login name. There is no default.
 	Username string
@@ -84,14 +58,42 @@ type SerialConfig struct {
 	// Timeout limits each read, and ten times as long limits the login. Zero or
 	// negative means 20 seconds.
 	Timeout time.Duration
+	// UseOpenSession allows the use of a session that is already logged in. Whoever
+	// left it is logged out at the end. One in a configuration mode is refused all the
+	// same.
+	UseOpenSession bool
+	// Trace, if not nil, is called with everything that is sent and received, the
+	// password included. The data is only valid during the call.
+	Trace func(sent bool, data []byte)
 }
 
-// serialMode mirrors console.py:63-65's `serial.Serial(device,
-// baudrate=self._baudrate, timeout=self._timeout)`: pyserial's own library
-// defaults for the fields it doesn't pass explicitly are 8 data bits, no
-// parity, 1 stop bit, no flow control ("NETGEAR console ports default to
-// 115200 8N1", console.py:21) -- set explicitly here since
-// go.bug.st/serial's Mode has no such implicit-default behavior of its own.
+// CheckConsole returns an error wrapping [model.ErrConfig] if device and baud cannot be
+// those of a [SerialConfig]. It opens nothing.
+func CheckConsole(device string, baud int) error {
+	wrong := func(format string, args ...any) error {
+		return fmt.Errorf("console %q: %s: %w", device, fmt.Sprintf(format, args...), model.ErrConfig)
+	}
+	address, remote := strings.CutPrefix(device, tcpScheme)
+	switch {
+	case device == "":
+		return fmt.Errorf("no console is given: %w", model.ErrConfig)
+	case baud < 0:
+		return wrong("the speed cannot be %d", baud)
+	case !remote && strings.Contains(device, "://"):
+		return wrong("only %sHOST:PORT is known, or the path of a serial port", tcpScheme)
+	case !remote:
+		return nil
+	case baud != 0:
+		return wrong("the console server sets the speed, so none can be given")
+	}
+	host, port, err := net.SplitHostPort(address)
+	if err != nil || host == "" || port == "" {
+		return wrong("it must be %sHOST:PORT", tcpScheme)
+	}
+	return model.CheckHost(host)
+}
+
+// serialMode is 8N1, which pyserial has as its default.
 func serialMode(cfg SerialConfig) *serial.Mode {
 	baud := cfg.Baud
 	if baud == 0 {
@@ -105,9 +107,6 @@ func serialMode(cfg SerialConfig) *serial.Mode {
 	}
 }
 
-// serialTimeout applies SerialConfig.Timeout's zero/negative -> default
-// fallback (console.py:22's `_DEFAULT_TIMEOUT = 20.0`), factored out as a
-// pure function so it is unit-testable without opening a real port.
 func serialTimeout(cfg SerialConfig) time.Duration {
 	if cfg.Timeout <= 0 {
 		return defaultSerialTimeout
@@ -123,187 +122,533 @@ var consoleUserRE = regexp.MustCompile(`(?i)^(?:user(?:\s*name)?|login)\s*:$`)
 // no other one: "Enter new password:" wants something else typed.
 var consolePasswordRE = regexp.MustCompile(`(?i)^(?:enter )?password\s*:$`)
 
+// modePromptRE matches a prompt with a mode, such as "(GSM7252PS) (Config)#".
+var modePromptRE = regexp.MustCompile(`^[*!]? ?\(.+?\) ?\([^()]*\) ?#$`)
+
+// All of these are chosen, not measured.
 const (
 	// serialSettle is how long the console must be quiet before the line it shows
 	// is taken for a prompt: a read may return half of a longer line.
 	serialSettle = 300 * time.Millisecond
+	// serialListen is how long to listen before anything is typed, and serialBusy how
+	// long it must then be quiet if something came: it may be the text of a boot, which
+	// a key can stop.
+	serialListen = time.Second
+	serialBusy   = 5 * time.Second
+	// serialEmpty is how long the cursor may stand on an empty line, as it does after a
+	// log line, before Enter is pressed again.
+	serialEmpty = 2 * time.Second
+	// serialEnters is how often that is done.
+	serialEnters = 3
 	// serialLoginTimeouts is how many times the read timeout the login may take,
 	// however often the console prints something.
 	serialLoginTimeouts = 10
+	// serialLogout limits the logout at the end.
+	serialLogout = 10 * time.Second
+	// maxSerialUnread is how much is kept for a caller that does not read.
+	maxSerialUnread = 1 << 20
+	maxSerialTail   = 4096 // no prompt or question is longer
+
+	// clearLine deletes what is typed already ("Ctrl-U, X: Delete to beginning of
+	// line"), so that Enter does not run what somebody left there. That it works on other
+	// models than the M4300, and at the login, is ASSUMED. Where it does not, it makes the
+	// rest of that line an unknown command.
+	clearLine = "\x15"
 )
 
-// serialLogin logs in, typing each credential only where it is asked for.
-//
-// The line may be in any state, a (y/n) question included, and a user name or
-// password typed into that would answer it. Enter alone makes the switch show
-// where it is, and a silent line shows nothing without it. So that one Enter
-// cannot be avoided: it runs a command somebody left half typed, and accepts the
-// default of a question that has one.
-//
-// Each line ends with a CR alone. A console that took the LF of a CR LF for a
-// second Enter would answer "Password:" with nothing and ask for the user again,
-// perhaps just as the password is typed.
-func serialLogin(port serialPort, username, password string, timeout time.Duration) error {
-	deadline := time.Now().Add(serialLoginTimeouts * timeout)
-	send := func(text string) error { _, err := port.Write([]byte(text)); return err }
+// ErrConsoleInUse is wrapped by the error of [NewSerialTransport] if another program has
+// the port, or somebody is logged in on the console.
+var ErrConsoleInUse = errors.New("the console is in use")
 
-	if err := send("\r"); err != nil {
-		return err
-	}
-	found, err := serialWaitFor(port, password, timeout, deadline, promptRE, consoleUserRE)
-	if err != nil {
-		return err
-	}
-	if found == promptRE {
-		return send("\r") // logged in already: a prompt for Setup to read
-	}
-	if err := send(username + "\r"); err != nil {
-		return err
-	}
-	if _, err := serialWaitFor(port, password, timeout, deadline, consolePasswordRE); err != nil {
-		return err
-	}
-	return send(password + "\r")
+// serialTransport is a [Transport] over a serial line. One goroutine reads the port all
+// the time, so that Close can take over the line from a Read that is under way.
+type serialTransport struct {
+	port    io.ReadWriteCloser
+	release func() // gives up the lock on the port
+	timeout time.Duration
+	trace   func(sent bool, data []byte)
+	secret  string // not to be shown
+
+	mu      sync.Mutex
+	changed chan struct{} // closed and replaced whenever something below changes
+	unread  []byte
+	tail    string // what came since something was last typed
+	err     error  // of the port, which gives no more
+	closing bool
+	// loggedIn is true from typing the password, until the switch is seen to ask for a user
+	// again: it logs out by itself after a while without a key.
+	loggedIn bool
+	// rebooting is true once a reboot was confirmed. Nothing is typed into a boot.
+	rebooting bool
 }
 
-// serialWaitFor reads until the console waits on a line that one of wanted
-// matches, and returns that one. The error quotes the screen, without password.
-func serialWaitFor(port serialPort, password string, timeout time.Duration, deadline time.Time, wanted ...*regexp.Regexp) (*regexp.Regexp, error) {
-	quote := func(text string) string {
-		if password != "" { // as the screen would show it
-			text = strings.ReplaceAll(text, decodeLatin1([]byte(password)), "***")
-		}
-		return quoteEnd(text)
+func newSerialTransport(port io.ReadWriteCloser, cfg SerialConfig) *serialTransport {
+	t := &serialTransport{
+		port: port, release: func() {}, timeout: serialTimeout(cfg), trace: cfg.Trace,
+		secret: decodeLatin1([]byte(cfg.Password)), changed: make(chan struct{}),
 	}
-	screen := ""
+	go t.pump()
+	return t
+}
+
+// announce tells those that wait that something changed. Call it with t.mu held.
+func (t *serialTransport) announce() {
+	close(t.changed)
+	t.changed = make(chan struct{})
+}
+
+func (t *serialTransport) pump() {
 	chunk := make([]byte, recvChunkSize)
 	for {
-		line := pendingLine(screen)
-		wait := timeout
-		at := slices.IndexFunc(wanted, func(re *regexp.Regexp) bool { return re.MatchString(line) })
-		if at >= 0 {
-			wait = min(wait, serialSettle)
+		n, err := t.port.Read(chunk)
+		if n > 0 && t.trace != nil {
+			t.trace(false, chunk[:n])
 		}
-		left := time.Until(deadline)
-		if left <= 0 {
-			return nil, fmt.Errorf("not logged in within %s; the console shows %s", serialLoginTimeouts*timeout, quote(screen))
+		t.mu.Lock()
+		t.unread = append(t.unread, chunk[:n]...)
+		t.tail += decodeLatin1(chunk[:n])
+		t.tail = t.tail[max(0, len(t.tail)-maxSerialTail):]
+		if err != nil {
+			// Only a switch can hang up, and it cannot do that here.
+			if errors.Is(err, io.EOF) {
+				err = errors.New("the console server closed the connection")
+			}
+			t.err = err
 		}
-		if err := port.SetReadTimeout(min(wait, left)); err != nil {
-			return nil, err
+		t.announce()
+		for len(t.unread) > maxSerialUnread && !t.closing {
+			changed := t.changed
+			t.mu.Unlock()
+			<-changed
+			t.mu.Lock()
 		}
-		n, err := port.Read(chunk)
+		t.mu.Unlock()
+		if err != nil {
+			return
+		}
+	}
+}
+
+// take returns up to most bytes of what came and was not read yet. It waits for them
+// until ctx ends or for as long as wait.
+func (t *serialTransport) take(ctx context.Context, most int, wait time.Duration, closing bool) ([]byte, error) {
+	timer := time.NewTimer(wait)
+	defer timer.Stop()
+	for {
+		t.mu.Lock()
+		changed := t.changed
+		var data []byte
+		var err error
 		switch {
-		case n > 0:
-			screen += decodeLatin1(chunk[:n])
-		case err != nil:
-			return nil, err
-		case at >= 0:
-			return wanted[at], nil
-		case isQuestion(line):
-			return nil, fmt.Errorf("the console is waiting for an answer to %s; no user name or password was typed into it. Answer it at the console first", quote(line))
+		case t.closing && !closing:
+			err = io.EOF
+		case len(t.unread) > 0:
+			n := min(most, len(t.unread))
+			data = slices.Clone(t.unread[:n])
+			t.unread = t.unread[n:]
+			t.announce()
 		default:
-			return nil, fmt.Errorf("no login or command prompt on the console; it shows %s", quote(screen))
+			err = t.err
+		}
+		t.mu.Unlock()
+		if data != nil || err != nil {
+			return data, err
+		}
+		select {
+		case <-changed:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-timer.C:
+			return nil, os.ErrDeadlineExceeded
 		}
 	}
 }
 
-// serialPort is the minimal subset of go.bug.st/serial's Port interface
-// serialTransport needs -- narrowed from the library's full Port interface
-// (which also has SetMode/Drain/ResetInputBuffer/ResetOutputBuffer/SetDTR/
-// SetRTS/GetModemStatusBits/Break) so tests can substitute a fake
-// implementing just this subset, without a real or PTY-backed serial
-// device.
-type serialPort interface {
-	io.ReadWriteCloser
-	SetReadTimeout(t time.Duration) error
-}
-
-// serialTransport adapts a serialPort to the Transport interface
-// (io.ReadWriteCloser), mirroring console.py:71-77's `send=ser.write,
-// recv=ser.read` wiring (pyserial's `.read(n)` blocks up to `timeout`
-// seconds returning fewer bytes or none, matching the Callable[[int],
-// bytes] recv contract directly -- unlike telnet's lambda wrapper, no
-// framing translation is needed here).
-type serialTransport struct {
-	port   serialPort
-	closed atomic.Bool
-}
-
-func newSerialTransport(port serialPort) *serialTransport {
-	return &serialTransport{port: port}
-}
-
-// Read implements Transport. go.bug.st/serial's read timeout is set once, in
-// NewSerialTransport, and bounds every call. A read that ran out of time is an
-// error, because a serial line has no end of stream. If this transport's own
-// Close has already run, whatever error the port now reports becomes bare
-// io.EOF, see the file-level doc comment.
+// Read implements Transport. Silence is an error, because a serial line has no end of
+// stream. After Close it returns io.EOF.
 func (t *serialTransport) Read(p []byte) (int, error) {
-	n, err := t.port.Read(p)
-	switch {
-	case err != nil && t.closed.Load():
-		return n, io.EOF
-	case err == nil && n == 0 && len(p) > 0:
-		return 0, fmt.Errorf("nothing received on the serial line: %w", os.ErrDeadlineExceeded)
+	if len(p) == 0 {
+		return 0, nil
 	}
-	return n, err
+	data, err := t.take(context.Background(), len(p), t.timeout, false)
+	if errors.Is(err, os.ErrDeadlineExceeded) {
+		err = fmt.Errorf("nothing received on the serial line: %w", err)
+	}
+	return copy(p, data), err
 }
 
 // Write implements Transport.
 func (t *serialTransport) Write(p []byte) (int, error) {
+	t.mu.Lock()
+	closing, tail := t.closing, t.tail
+	loggedOut := t.loggedIn && consoleUserRE.MatchString(pendingLine(tail))
+	if loggedOut {
+		t.loggedIn = false
+	}
+	t.mu.Unlock()
+	switch {
+	case closing:
+		return 0, os.ErrClosed
+	case loggedOut: // a command would be taken for a user name
+		return 0, errors.New("the switch has ended the session on the console, which asks for a login")
+	}
+	return t.send(p)
+}
+
+func (t *serialTransport) send(p []byte) (int, error) {
+	t.mu.Lock()
+	t.tail = ""
+	t.mu.Unlock()
+	if t.trace != nil {
+		t.trace(true, p)
+	}
 	return t.port.Write(p)
 }
 
-// Close implements Transport, mirroring console.py:98-103's close() (a
-// single ser.close() call) -- like ssh.go/telnet.go, NOT suppressing the
-// error (see ssh.go's file-level doc comment for why).
+func (t *serialTransport) typeKeys(keys string) error {
+	_, err := t.send([]byte(keys))
+	return err
+}
+
+// quote quotes the screen without the password.
+func (t *serialTransport) quote(screen string) string {
+	if t.secret != "" {
+		screen = strings.ReplaceAll(screen, t.secret, "***")
+	}
+	return quoteEnd(screen)
+}
+
+var (
+	telnetRE  = regexp.MustCompile("\u00ff[\u00fa-\u00fe]")
+	garbageRE = regexp.MustCompile("[^\\t\\r\\n\\x00\\x07\\x08\\x0f\\x1b -~]")
+)
+
+// hint says what may be wrong if the screen cannot be read.
+func hint(screen string) string {
+	switch {
+	case telnetRE.MatchString(screen):
+		return "; this looks like the telnet protocol, but a console server must pass on every byte as it is"
+	case garbageRE.MatchString(screen):
+		return "; if that cannot be read, the speed is another, perhaps 9600"
+	case screen == "":
+		return "; is the cable at the right switch, is the switch on, and is the speed right?"
+	}
+	return ""
+}
+
+// login logs in. It types each credential only where it is asked for, and leaves the
+// command prompt for the caller to read.
+func (t *serialTransport) login(ctx context.Context, username, password string, useOpen bool) error {
+	ctx, cancel := context.WithTimeoutCause(ctx, serialLoginTimeouts*t.timeout, fmt.Errorf("not logged in within %s", serialLoginTimeouts*t.timeout))
+	defer cancel()
+
+	screen, err := t.listen(ctx)
+	if err != nil {
+		return err
+	}
+	start := []*regexp.Regexp{promptRE, consoleUserRE, consolePasswordRE}
+	found := matching(pendingLine(screen), start)
+	if found == nil {
+		if line := pendingLine(screen); line != "" {
+			return fmt.Errorf("the console shows %s, which is no prompt that is known, so nothing was typed%s", t.quote(line), hint(screen))
+		}
+		// A console shows nothing until a key is pressed.
+		if screen, found, err = t.press(ctx, clearLine+"\r", start...); err != nil {
+			return err
+		}
+	}
+	if found == consolePasswordRE {
+		// Somebody typed a name there and left. Only an empty password gets out of that.
+		if screen, found, err = t.press(ctx, "\r", promptRE, consoleUserRE); err != nil {
+			return err
+		}
+		if found == promptRE {
+			t.setLoggedIn(true)
+			return fmt.Errorf("the console asked for the password of a name that somebody else had typed, and an empty one was right; that session is not used, and logged out")
+		}
+	}
+	if found == promptRE {
+		line := pendingLine(screen)
+		if modePromptRE.MatchString(line) {
+			return fmt.Errorf("%w: somebody is logged in, in a configuration mode, at %s. No command was sent. Leave that mode and log out there first", ErrConsoleInUse, t.quote(line))
+		}
+		if !useOpen {
+			return fmt.Errorf("%w: somebody is logged in, at %s. No command was sent. Log out there first, or allow the use of that session, which logs it out at the end", ErrConsoleInUse, t.quote(line))
+		}
+		t.setLoggedIn(true)
+		t.unreadAgain(screen)
+		return nil
+	}
+	if _, _, err := t.press(ctx, username+"\r", consolePasswordRE); err != nil {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	t.setLoggedIn(true) // or not, but Close has to look
+	if screen, found, err = t.press(ctx, password+"\r", promptRE, consoleUserRE, consolePasswordRE); err != nil {
+		return err
+	}
+	if found != promptRE {
+		t.setLoggedIn(false)
+		return errors.New("the switch refused the user name or the password: it asks for the login again")
+	}
+	t.unreadAgain(screen)
+	return nil
+}
+
+func (t *serialTransport) setLoggedIn(yes bool) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.loggedIn = yes
+}
+
+func (t *serialTransport) unreadAgain(screen string) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	back := make([]byte, 0, len(screen))
+	for _, c := range screen {
+		back = append(back, byte(c)) // decodeLatin1 made it
+	}
+	t.unread = append(back, t.unread...)
+	t.announce()
+}
+
+func matching(line string, wanted []*regexp.Regexp) *regexp.Regexp {
+	for _, re := range wanted {
+		if re.MatchString(line) {
+			return re
+		}
+	}
+	return nil
+}
+
+// listen returns what the console shows by itself. Text that keeps coming may be a boot.
+func (t *serialTransport) listen(ctx context.Context) (screen string, err error) {
+	wait := serialListen
+	for {
+		data, err := t.take(ctx, recvChunkSize, wait, false)
+		switch {
+		case len(data) > 0:
+			screen = lastPart(screen + decodeLatin1(data))
+			wait = serialBusy
+		case ctx.Err() != nil:
+			return "", fmt.Errorf("%w; the console never was quiet, so nothing was typed. Perhaps the switch is starting. It shows %s%s", context.Cause(ctx), t.quote(screen), hint(screen))
+		case errors.Is(err, os.ErrDeadlineExceeded):
+			return screen, nil
+		default:
+			return "", fmt.Errorf("%w; the console shows %s", err, t.quote(screen))
+		}
+	}
+}
+
+func lastPart(screen string) string { return screen[max(0, len(screen)-maxSerialUnread):] }
+
+// press types keys and reads until the console waits on a line that one of wanted
+// matches. It returns that one, and what came. It presses Enter again if a log line has
+// moved the cursor to an empty line, but not while a password is being asked for, where
+// Enter would answer.
+func (t *serialTransport) press(ctx context.Context, keys string, wanted ...*regexp.Regexp) (screen string, found *regexp.Regexp, err error) {
+	if err := t.typeKeys(keys); err != nil {
+		return "", nil, err
+	}
+	enters := 0
+	if slices.Contains(wanted, promptRE) {
+		enters = serialEnters
+	}
+	for {
+		line := pendingLine(screen)
+		wait := t.timeout
+		again := line == "" && screen != "" && enters > 0
+		found = matching(line, wanted)
+		switch {
+		case found != nil:
+			wait = min(wait, serialSettle)
+		case again:
+			wait = min(wait, serialEmpty)
+		}
+		data, err := t.take(ctx, recvChunkSize, wait, false)
+		switch {
+		case len(data) > 0:
+			screen = lastPart(screen + decodeLatin1(data))
+		case ctx.Err() != nil:
+			return "", nil, fmt.Errorf("%w; the console shows %s%s", context.Cause(ctx), t.quote(screen), hint(screen))
+		case !errors.Is(err, os.ErrDeadlineExceeded):
+			return "", nil, fmt.Errorf("%w; the console shows %s", err, t.quote(screen))
+		case found != nil:
+			return screen, found, nil
+		case again:
+			enters--
+			if err := t.typeKeys("\r"); err != nil {
+				return "", nil, err
+			}
+		case isQuestion(line):
+			return "", nil, fmt.Errorf("the console is waiting for an answer to %s; no user name or password was typed into it. Answer it at the console first", t.quote(line))
+		default:
+			return "", nil, fmt.Errorf("no login or command prompt on the console; it shows %s%s", t.quote(screen), hint(screen))
+		}
+	}
+}
+
+// willReboot is called just before the reboot of the switch is confirmed.
+func (t *serialTransport) willReboot() {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.rebooting = true
+}
+
+// Close logs out and gives up the port. The error says that somebody may still be logged
+// in there.
 func (t *serialTransport) Close() error {
-	t.closed.Store(true)
-	return t.port.Close()
+	t.mu.Lock()
+	if t.closing {
+		t.mu.Unlock()
+		return nil
+	}
+	t.closing = true
+	t.announce()
+	loggedIn := t.loggedIn && !t.rebooting
+	t.mu.Unlock()
+
+	var err error
+	if loggedIn {
+		err = t.logout()
+	}
+	err = errors.Join(err, t.port.Close())
+	t.release()
+	return err
+}
+
+// logout ends the session from any prompt. It types nothing anywhere else, except "n" at
+// the question whether to save.
+func (t *serialTransport) logout() error {
+	ctx, cancel := context.WithTimeout(context.Background(), serialLogout)
+	defer cancel()
+	left := map[string]int{"exit\r": 5, "logout\r": 1, "n": 1, "\r": 2}
+	sent := false
+	for {
+		t.mu.Lock()
+		tail, changed, err := t.tail, t.changed, t.err
+		t.mu.Unlock()
+
+		line := pendingLine(tail)
+		keys, wait := "", serialSettle
+		switch {
+		case consoleUserRE.MatchString(line):
+			return nil
+		case modePromptRE.MatchString(line): // from an operation that was cut short
+			keys = "exit\r"
+		case promptRE.MatchString(line):
+			keys = "logout\r"
+		case saveQuestionRE.MatchString(line): // ASSUMED, as for "reload"
+			keys = "n"
+		case consolePasswordRE.MatchString(line): // of "enable", cut short
+			keys = "\r"
+		case line == "" && (sent || tail != ""): // after a log line
+			keys, wait = "\r", serialEmpty
+		case isQuestion(line):
+			wait = serialEmpty
+		default:
+			wait = serialLogout
+		}
+		if err != nil {
+			return fmt.Errorf("%w: the console may still be logged in: %w", ErrCliTransport, err)
+		}
+		timer := time.NewTimer(wait)
+		select {
+		case <-changed:
+			timer.Stop()
+			continue
+		case <-ctx.Done():
+			timer.Stop()
+			return fmt.Errorf("%w: the console may still be logged in; log out there by hand. It shows %s", ErrCliTransport, t.quote(tail))
+		case <-timer.C:
+		}
+		if left[keys]--; left[keys] < 0 { // "" has none
+			return fmt.Errorf("%w: the console may still be logged in, since logging out did not work; log out there by hand. It shows %s", ErrCliTransport, t.quote(tail))
+		}
+		if err := t.typeKeys(keys); err != nil {
+			return fmt.Errorf("%w: the console may still be logged in: %w", ErrCliTransport, err)
+		}
+		sent = sent || keys == "logout\r"
+	}
 }
 
 // NewSerialTransport opens a switch's serial console and logs in. Pass the
-// result to [NewShellDriver].
+// result to [NewShellDriver], and close that at the end: this logs out.
 //
-// A console may be in any state. The call presses Enter once and looks at the
-// line the switch then waits on. At "User:" it types the user name, and only at
-// the "Password:" that follows the password. At a command prompt, whatever its
-// mode, it types neither. At anything else, a (y/n) question for instance, it
-// types nothing and returns an error that quotes the screen. That Enter cannot be
-// avoided: it runs a command that somebody left half typed, and accepts the
-// default answer of a question that has one. While the switch boots it can stop
-// the automatic boot or choose from a boot menu, so do not call this then. Leave a
-// console at an EXEC prompt or logged out: in a configuration mode the switch
-// refuses some commands.
+// The port is taken for this program alone. If another one has it, or somebody is logged
+// in, the error wraps [ErrConsoleInUse]. A program that takes no lock is not noticed.
 //
-// The call cannot tell whether the password was right; if not, [ShellDriver.Setup]
-// fails. A user name or password containing a control character gives an error
-// wrapping [model.ErrCredential]; other errors wrap [ErrCliTransport].
+// A console may be in any state, so the call first listens for a second. While
+// the console prints something it types nothing: the switch may be starting. Then it
+// presses Ctrl-U, which deletes a line that somebody left half typed, and Enter, and looks
+// at the line the switch then waits on. At "User:" it types the user name, and only at the
+// "Password:" that follows the password. At anything else, a (y/n) question for instance,
+// it types nothing and returns an error that quotes the screen. That Enter cannot be
+// avoided, and accepts the default answer of a question that has one.
 //
-// Closing the transport ends nothing at the switch: it stays logged in, and an
-// answer that is still on its way reaches whoever opens the line next. No switch's
-// console was captured. That it asks for the login as telnet does is assumed, and
-// the tests use a simulated switch on a pseudo-terminal.
+// It never tries a login twice. A user name or password containing a control character
+// gives an error wrapping [model.ErrCredential], a Device or Baud that cannot be one
+// wrapping [model.ErrConfig]; other errors wrap [ErrCliTransport].
+//
+// Closing the transport leaves a configuration mode, sends "logout" and waits up to
+// 10 seconds for the login prompt. It answers "n" if the switch asks to save. If that fails
+// the error says that the console may still be logged in. After a confirmed reboot nothing
+// is sent. A program that is killed leaves the console logged in; the M4300 ends that
+// after 5 minutes unless set otherwise, by its manual.
+//
+// No switch's console was captured. That it asks for the login as telnet does is assumed,
+// and so is that "logout" keeps unsaved changes: they are part of the running
+// configuration, but the M4300's help says of it "Any unsaved changes are lost". The tests
+// use a simulated switch on a pseudo-terminal.
 func NewSerialTransport(cfg SerialConfig) (Transport, error) {
+	return dialSerial(context.Background(), cfg)
+}
+
+// dialSerial is NewSerialTransport, but gives up when ctx ends.
+func dialSerial(ctx context.Context, cfg SerialConfig) (Transport, error) {
 	if err := errors.Join(checkLogin("user name", cfg.Username), checkLogin("password", cfg.Password)); err != nil {
 		return nil, err
 	}
-	mode := serialMode(cfg)
-	timeout := serialTimeout(cfg)
+	if err := CheckConsole(cfg.Device, cfg.Baud); err != nil {
+		return nil, err
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	port, release, err := openConsole(ctx, cfg)
+	if err != nil {
+		return nil, fmt.Errorf("%w: console %q: %w", ErrCliTransport, cfg.Device, err)
+	}
+	t := newSerialTransport(port, cfg)
+	t.release = release
+	if err := t.login(ctx, cfg.Username, cfg.Password, cfg.UseOpenSession); err != nil {
+		return nil, fmt.Errorf("%w: console %q: %w", ErrCliTransport, cfg.Device, errors.Join(err, t.Close()))
+	}
+	return t, nil
+}
 
-	port, err := serial.Open(cfg.Device, mode)
+// openConsole opens the port or connects to the console server.
+func openConsole(ctx context.Context, cfg SerialConfig) (port io.ReadWriteCloser, release func(), err error) {
+	if address, remote := strings.CutPrefix(cfg.Device, tcpScheme); remote {
+		conn, err := (&net.Dialer{Timeout: serialTimeout(cfg)}).DialContext(ctx, "tcp", address)
+		return conn, func() {}, err // the server lets one client in at a time, or should
+	}
+	release, err = lockPort(cfg.Device)
 	if err != nil {
-		return nil, fmt.Errorf("%w: console open/login failed: %w", ErrCliTransport, err)
+		return nil, nil, err
 	}
-	err = serialLogin(port, cfg.Username, cfg.Password, timeout)
-	if err == nil {
-		err = port.SetReadTimeout(timeout)
-	}
+	opened, err := serial.Open(cfg.Device, serialMode(cfg))
 	if err != nil {
-		_ = port.Close()
-		return nil, fmt.Errorf("%w: console open/login failed: %w", ErrCliTransport, err)
+		release()
+		var portErr *serial.PortError
+		if errors.As(err, &portErr) && portErr.Code() == serial.PortBusy {
+			err = fmt.Errorf("%w: another program has the port: %w", ErrConsoleInUse, err)
+		}
+		return nil, nil, err
 	}
-	return newSerialTransport(port), nil
+	return opened, release, nil
 }
 
 // String hides the password from fmt, which does not call it for a value in an

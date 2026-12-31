@@ -185,6 +185,9 @@ func (d *ShellDriver) RunReload(ctx context.Context, command string) error {
 		}
 		switch {
 		case isReloadQuestion(line) && !confirmed:
+			if t, ok := d.transport.(*serialTransport); ok && ctx.Err() == nil {
+				t.willReboot()
+			}
 			if err := answer(line, "y"); err != nil {
 				return err
 			}

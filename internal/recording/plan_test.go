@@ -76,7 +76,11 @@ func TestPlansOnlyRead(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := For(m, model.BackendConsole, nil); err == nil {
-		t.Error("the console has a plan")
+	console, err := For(m, model.BackendConsole, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ssh, err := For(m, model.BackendSSH, nil); err != nil || !slices.Equal(console.Commands, ssh.Commands) {
+		t.Errorf("the console records %q, %v", console.Commands, err)
 	}
 }

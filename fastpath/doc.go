@@ -60,12 +60,12 @@
 // [CliModelSpec.TelnetPort] as its Port; the zero value means 23.
 //
 // [NewSerialTransport] offers the same command line over a serial line, by
-// default at 115200 baud, 8N1. It needs a device path instead of a host, so it
-// is never chosen automatically and no model lists [model.BackendConsole]. Pass
-// a console session to a Switch with netgearswitch.WithCLIClient. It types the
-// user name and password only where the console asks for them, and gives up if the
-// line is waiting for something else. The tests use a pseudo-terminal, never a
-// real serial device.
+// default at 115200 baud, 8N1, or over a raw TCP port of a console server. It needs a
+// device instead of a host, so it is never chosen automatically and no model lists
+// [model.BackendConsole]; a Switch uses it with netgearswitch.WithConsole. It takes the
+// port for itself, types the user name and password only where the console asks for them,
+// gives up if the line is waiting for something else, and logs out at the end. The tests
+// use a pseudo-terminal, never a real serial device.
 //
 // For any other model [CLISpec], [NewReader] and [NewWriter] return an error
 // wrapping [model.ErrUnsupportedCapability].

@@ -1,13 +1,16 @@
 package fastpath
 
 import (
+	"context"
 	"errors"
 	"io"
 	"os"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	"github.com/mithro/go-netgear-switch-library/model"
 	"go.bug.st/serial"
 )
 
@@ -67,200 +70,418 @@ func TestSerialTimeoutDefault(t *testing.T) {
 	}
 }
 
-// fakeConsole is a serial line whose other end answers each line typed with the
-// entry in answers, or with nothing. It hands out one byte at a time, and a read
-// with nothing to read has timed out.
-type fakeConsole struct {
-	answers map[string][]string
-	typed   string
-	line    string
-	pending string
-	writeAt int // the write that fails, from 1
-	writes  int
+// fakeLine is a serial line whose other end is a test.
+type fakeLine struct {
+	mu       sync.Mutex
+	answer   func(line string) string // to what came before an Enter
+	typed    string
+	line     string
+	pending  chan string
+	closed   chan struct{}
+	writes   int
+	writeAt  int // the write that fails, from 1
+	closeErr error
+	readErr  error // instead of anything to read
 }
 
-func (c *fakeConsole) Read(p []byte) (int, error) {
-	if c.pending == "" {
-		return 0, nil
+func newFakeLine(answer func(string) string) *fakeLine {
+	return &fakeLine{answer: answer, pending: make(chan string, 1000), closed: make(chan struct{})}
+}
+
+// Read hands out one byte at a time.
+func (c *fakeLine) Read(p []byte) (int, error) {
+	if c.readErr != nil {
+		return 0, c.readErr
 	}
-	n := copy(p[:1], c.pending)
-	c.pending = c.pending[n:]
-	return n, nil
+	select {
+	case text := <-c.pending:
+		return copy(p, text), nil
+	case <-c.closed:
+		return 0, errors.New("the port's own error for a closed port")
+	}
 }
 
-func (c *fakeConsole) Write(data []byte) (int, error) {
+func (c *fakeLine) print(text string) {
+	for _, b := range []byte(text) {
+		c.pending <- string([]byte{b})
+	}
+}
+
+func (c *fakeLine) Write(data []byte) (int, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	if c.writes++; c.writes == c.writeAt {
 		return 0, errors.New("boom")
 	}
 	c.typed += string(data)
 	for _, b := range string(data) {
-		switch b {
-		case '\r':
-			if a := c.answers[c.line]; len(a) > 0 {
-				c.pending += a[0]
-				c.answers[c.line] = a[1:]
-			}
+		c.line += string(b)
+		if b == '\r' || b == 'n' && c.line == "n" {
+			c.print(c.answer(c.line))
 			c.line = ""
-		case '\n':
-		default:
-			c.line += string(b)
 		}
 	}
 	return len(data), nil
 }
 
-func (c *fakeConsole) Close() error                       { return nil }
-func (c *fakeConsole) SetReadTimeout(time.Duration) error { return nil }
+func (c *fakeLine) Close() error {
+	select {
+	case <-c.closed:
+	default:
+		close(c.closed)
+	}
+	return c.closeErr
+}
+
+func (c *fakeLine) keys() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.typed
+}
+
+// inTurn answers each line with the next of its entries, and then with nothing.
+func inTurn(answers map[string][]string) func(string) string {
+	return func(line string) string {
+		a := answers[line]
+		if len(a) == 0 {
+			return ""
+		}
+		answers[line] = a[1:]
+		return a[0]
+	}
+}
+
+const firstKeys = "\x15\r"
+
+func loginOn(t *testing.T, c *fakeLine, useOpen bool) (*serialTransport, error) {
+	t.Helper()
+	tr := newSerialTransport(c, SerialConfig{Password: "s3cret", Timeout: 3 * time.Second})
+	err := tr.login(t.Context(), "admin", "s3cret", useOpen)
+	return tr, err
+}
 
 func TestSerialLoginTypesOnlyWhatIsAskedFor(t *testing.T) {
-	const stack = "Are you sure you want to reload the stack? (y/n) "
+	const (
+		stack = "Are you sure you want to reload the stack? (y/n) "
+		full  = firstKeys + "admin\rs3cret\r"
+	)
 	for name, tt := range map[string]struct {
+		before   string // printed before anything is typed
 		screen   string // after the first Enter
+		enter    string // after the second one
 		username string // after the user name
+		password string // after the password
+		useOpen  bool
 		typed    string
 		says     string // in the error, or "" for none
 	}{
-		"login":                {"\r\n\r\nUser:", "admin\r\nPassword:", "\radmin\rs3cret\r", ""},
-		"another wording":      {"\r\nUser Name : ", "admin\r\npassword: ", "\radmin\rs3cret\r", ""},
-		"logged in":            {"\r\n(SW) #", "", "\r\r", ""},
-		"logged in, no enable": {"\r\n(SW) >", "", "\r\r", ""},
-		"configuration mode":   {"\r\n(SW) (Config)#", "", "\r\r", ""},
-		"question":             {"\r\nReset all settings? (y/n) ", "", "\r", `waiting for an answer to "Reset all settings? (y/n)"`},
-		"open question":        {"\r\nReset all settings?", "", "\r", "Reset all settings"},
-		"known question":       {"\r\n" + stack, "", "\r", "reload the stack"},
-		"like a prompt":        {"\r\n<189> neighbour x) #", "", "\r", "neighbour x"},
-		"boot":                 {"\r\nPress a key to stop the boot", "", "\r", "Press a key"},
-		"silence":              {"", "", "\r", `shows ""`},
-		"mail":                 {"\r\nUser: root logged in", "", "\r", "root logged in"},
-		"no password asked":    {"\r\nUser:", "admin\r\n(SW) >", "\radmin\r", "no login or command prompt"},
-		"new password":         {"\r\nUser:", "admin\r\nEnter new password:", "\radmin\r", "Enter new password:"},
-		"password prompt":      {"\r\nPassword:", "", "\r", "Password:"},
-		"password on screen":   {"\r\ns3cret\r\nlogin failed", "", "\r", "***"},
+		"login":                {"", "\r\n\r\nUser:", "", "admin\r\nPassword:", "******\r\n(SW) >", false, full, ""},
+		"another wording":      {"", "\r\nUser Name : ", "", "admin\r\npassword: ", "\r\n(SW) >", false, full, ""},
+		"prompt shown already": {"\r\nUser:", "", "", "admin\r\nPassword:", "\r\n(SW) >", false, "admin\rs3cret\r", ""},
+		"log line after it":    {"", "\r\nUser:<189> link up\r\n", "\r\nUser:", "admin\r\nPassword:", "\r\n(SW) >", false, firstKeys + "\radmin\rs3cret\r", ""},
+		"log after the login":  {"", "\r\nUser:", "\r\n(SW) >", "admin\r\nPassword:", "\r\n(SW) ><189> admin in\r\n", false, full + "\r", ""},
+		"log at the password":  {"", "\r\nUser:", "", "admin\r\nPassword:<189> link up\r\n", "", false, firstKeys + "admin\r", "link up"},
+		"refused":              {"", "\r\nUser:", "", "admin\r\nPassword:", "******\r\nUser:", false, full, "refused the user name or the password"},
+		"password again":       {"", "\r\nUser:", "", "admin\r\nPassword:", "******\r\nPassword:", false, full, "refused the user name or the password"},
+		"logged in":            {"", "\r\n(SW) #", "", "", "", false, firstKeys, "somebody is logged in"},
+		"logged in, allowed":   {"", "\r\n(SW) #", "", "", "", true, firstKeys, ""},
+		"no enable, allowed":   {"", "\r\n(SW) >", "", "", "", true, firstKeys, ""},
+		"configuration mode":   {"", "\r\n(SW) (Config)#", "", "", "", true, firstKeys, "in a configuration mode"},
+		"question":             {"", "\r\nReset all settings? (y/n) ", "", "", "", true, firstKeys, `waiting for an answer to "Reset all settings? (y/n)"`},
+		"question before":      {"\r\nReset all settings? (y/n) ", "", "", "", "", true, "", "nothing was typed"},
+		"open question":        {"", "\r\nReset all settings?", "", "", "", false, firstKeys, "Reset all settings"},
+		"known question":       {"", "\r\n" + stack, "", "", "", false, firstKeys, "reload the stack"},
+		"like a prompt":        {"", "\r\n<189> neighbour x) #", "", "", "", false, firstKeys, "neighbour x"},
+		"boot":                 {"\r\nPress a key to stop the boot", "", "", "", "", false, "", "nothing was typed"},
+		"silence":              {"", "", "", "", "", false, firstKeys, "is the cable at the right switch"},
+		"another speed":        {"", "\xf8\x80x\xfe", "", "", "", false, firstKeys, "the speed is another"},
+		"telnet protocol":      {"\xff\xfb\x01\xff\xfb\x03", "", "", "", "", false, "", "looks like the telnet protocol"},
+		"mail":                 {"", "\r\nUser: root logged in", "", "", "", false, firstKeys, "root logged in"},
+		"no password asked":    {"", "\r\nUser:", "", "admin\r\n(SW) >", "", false, firstKeys + "admin\r", "no login or command prompt"},
+		"new password":         {"", "\r\nUser:", "", "admin\r\nEnter new password:", "", false, firstKeys + "admin\r", "Enter new password:"},
+		"named already":        {"", "\r\nPassword:", "\r\nUser:", "admin\r\nPassword:", "\r\n(SW) >", false, firstKeys + "\radmin\rs3cret\r", ""},
+		"empty password right": {"", "\r\nPassword:", "\r\n(SW) >", "", "", true, firstKeys + "\r", "an empty one was right"},
+		"password on screen":   {"", "\r\ns3cret\r\nlogin failed", "", "", "", false, firstKeys, "***"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			c := &fakeConsole{answers: map[string][]string{"": {tt.screen}, "admin": {tt.username}}}
-			err := serialLogin(c, "admin", "s3cret", time.Second)
+			t.Parallel()
+			c := newFakeLine(inTurn(map[string][]string{firstKeys: {tt.screen}, "\r": {tt.enter}, "admin\r": {tt.username}, "s3cret\r": {tt.password}}))
+			c.print(tt.before)
+			tr, err := loginOn(t, c, tt.useOpen)
 			if (err == nil) != (tt.says == "") || err != nil && !strings.Contains(err.Error(), tt.says) {
-				t.Errorf("serialLogin = %v, want an error with %q", err, tt.says)
+				t.Errorf("login = %v, want an error with %q", err, tt.says)
 			}
 			if err != nil && strings.Contains(err.Error(), "s3cret") {
 				t.Errorf("the error shows the password: %v", err)
 			}
-			if c.typed != tt.typed {
-				t.Errorf("typed %q, want %q", c.typed, tt.typed)
+			if c.keys() != tt.typed {
+				t.Errorf("typed %q, want %q", c.keys(), tt.typed)
+			}
+			if err != nil {
+				return
+			}
+			all := ""
+			for buf := make([]byte, 100); !promptRE.MatchString(pendingLine(all)); {
+				n, err := tr.Read(buf)
+				if err != nil {
+					t.Fatalf("no prompt is left to read: %q, %v", all, err)
+				}
+				all += string(buf[:n])
 			}
 		})
 	}
 }
 
-// chattyConsole never stops printing.
-type chattyConsole struct{ fakeConsole }
-
-func (c *chattyConsole) Read(p []byte) (int, error) {
-	time.Sleep(time.Millisecond)
-	return copy(p, "<189> trapmgr: link up\r\n"), nil
-}
-
-func TestSerialLoginGivesUpOnAConsoleThatKeepsPrinting(t *testing.T) {
-	c := &chattyConsole{}
-	if err := serialLogin(c, "admin", "s3cret", 5*time.Millisecond); err == nil || !strings.Contains(err.Error(), "not logged in within 50ms") {
-		t.Errorf("serialLogin = %v, want it to give up", err)
+// While a switch starts, a key can stop it.
+func TestSerialLoginTypesNothingWhileTheConsolePrints(t *testing.T) {
+	c := newFakeLine(inTurn(map[string][]string{firstKeys: {"User:"}, "admin\r": {"Password:"}, "s3cret\r": {"\r\n(SW) >"}}))
+	go func() {
+		for range 4 {
+			c.print("loading\r\n")
+			time.Sleep(serialListen * 3 / 2)
+			if c.keys() != "" {
+				t.Errorf("typed %q", c.keys())
+			}
+		}
+	}()
+	tr := newSerialTransport(c, SerialConfig{Timeout: 3 * time.Second})
+	if err := tr.login(t.Context(), "admin", "s3cret", false); err != nil {
+		t.Error(err)
 	}
-	if c.typed != "\r" {
-		t.Errorf("typed %q, want only Enter", c.typed)
+
+	c = newFakeLine(inTurn(nil))
+	done := make(chan struct{})
+	defer close(done)
+	go func() {
+		for {
+			select {
+			case <-done:
+				return
+			case c.pending <- "<189> trapmgr: link up\r\n":
+				time.Sleep(time.Millisecond)
+			}
+		}
+	}()
+	tr = newSerialTransport(c, SerialConfig{Timeout: 50 * time.Millisecond})
+	if err := tr.login(t.Context(), "admin", "s3cret", false); err == nil || !strings.Contains(err.Error(), "not logged in within 500ms") || c.keys() != "" {
+		t.Errorf("login = %v after %q, want it to give up", err, c.keys())
 	}
 }
 
 func TestSerialLoginStopsAtAFailedWrite(t *testing.T) {
+	t.Parallel()
 	for n := 1; n <= 3; n++ {
-		c := &fakeConsole{answers: map[string][]string{"": {"User:"}, "admin": {"Password:"}}, writeAt: n}
-		if err := serialLogin(c, "admin", "s3cret", time.Second); err == nil || err.Error() != "boom" || c.writes != n {
-			t.Errorf("write %d fails: serialLogin = %v after %d writes", n, err, c.writes)
+		c := newFakeLine(inTurn(map[string][]string{firstKeys: {"User:"}, "admin\r": {"Password:"}}))
+		c.writeAt = n
+		if _, err := loginOn(t, c, false); err == nil || err.Error() != "boom" || c.writes != n {
+			t.Errorf("write %d fails: login = %v after %d writes", n, err, c.writes)
 		}
 	}
 }
 
-// A serial line has no end, so silence is not one.
-func TestSerialSilenceIsATimeout(t *testing.T) {
-	n, err := newSerialTransport(&fakeSerialPort{}).Read(make([]byte, 4))
-	if n != 0 || !errors.Is(err, os.ErrDeadlineExceeded) {
+func TestSerialLoginEndsWithItsContext(t *testing.T) {
+	for name, screen := range map[string]string{"at the user": "User:", "at the password": "Password:"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			ctx, cancel := context.WithCancel(t.Context())
+			c := newFakeLine(func(line string) string {
+				if line == firstKeys && screen != "User:" {
+					return "User:"
+				}
+				cancel()
+				return screen
+			})
+			tr := newSerialTransport(c, SerialConfig{Timeout: 3 * time.Second})
+			if err := tr.login(ctx, "admin", "s3cret", false); !errors.Is(err, context.Canceled) || strings.Contains(c.keys(), "s3cret") {
+				t.Errorf("login = %v after %q", err, c.keys())
+			}
+		})
+	}
+}
+
+func TestSerialClose(t *testing.T) {
+	const prompt, config, user = "\r\n(SW) #", "\r\n(SW) (Interface 1/0/1)#", "\r\nUser:"
+	for name, tt := range map[string]struct {
+		shows   string
+		answers map[string][]string
+		prepare func(*serialTransport)
+		typed   string
+		says    string
+	}{
+		"at a prompt":          {prompt, map[string][]string{"logout\r": {user}}, nil, "logout\r", ""},
+		"in a mode":            {config, map[string][]string{"exit\r": {"\r\n(SW) (Config)#", prompt}, "logout\r": {user}}, nil, "exit\rexit\rlogout\r", ""},
+		"in a mode for ever":   {config, map[string][]string{"exit\r": {config, config, config, config, config, config}}, nil, "exit\rexit\rexit\rexit\rexit\r", "may still be logged in"},
+		"asks to save":         {prompt, map[string][]string{"logout\r": {"\r\nWould you like to save them now? (y/n) "}, "n": {user}}, nil, "logout\rn", ""},
+		"asks something else":  {prompt, map[string][]string{"logout\r": {"\r\nErase everything? (y/n) "}}, nil, "logout\r", "Erase everything"},
+		"at a question":        {"\r\nErase everything? (y/n) ", nil, nil, "", "Erase everything"},
+		"shows nothing after":  {prompt, map[string][]string{"\r": {user}}, nil, "logout\r\r", ""},
+		"stays":                {prompt, map[string][]string{"logout\r": {prompt}}, nil, "logout\r", "may still be logged in"},
+		"after a log line":     {prompt + "<189> link up\r\n", map[string][]string{"\r": {prompt}, "logout\r": {user}}, nil, "\rlogout\r", ""},
+		"asked by enable":      {"\r\nPassword:", map[string][]string{"\r": {prompt}, "logout\r": {user}}, nil, "\rlogout\r", ""},
+		"logged out by others": {prompt + "logout" + user, nil, nil, "", ""},
+		"never logged in":      {prompt, nil, func(t *serialTransport) { t.setLoggedIn(false) }, "", ""},
+		"told to reboot":       {prompt, nil, (*serialTransport).willReboot, "", ""},
+		"the line fails":       {prompt, nil, func(t *serialTransport) { _ = t.port.Close() }, "", "may still be logged in"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			c := newFakeLine(inTurn(tt.answers))
+			c.print(tt.shows)
+			tr := newSerialTransport(c, SerialConfig{})
+			tr.setLoggedIn(true)
+			time.Sleep(50 * time.Millisecond) // for the text to arrive
+			if tt.prepare != nil {
+				tt.prepare(tr)
+			}
+			err := tr.Close()
+			if (err == nil) != (tt.says == "") || err != nil && !strings.Contains(err.Error(), tt.says) {
+				t.Errorf("Close = %v, want an error with %q", err, tt.says)
+			}
+			if c.keys() != tt.typed {
+				t.Errorf("typed %q, want %q", c.keys(), tt.typed)
+			}
+			if _, err := tr.Write([]byte("x")); err == nil || c.keys() != tt.typed {
+				t.Error("it can still be written to")
+			}
+			if _, err := tr.Read(make([]byte, 1)); err != io.EOF { //nolint:errorlint // the contract is a bare io.EOF
+				t.Errorf("Read = %v, want io.EOF", err)
+			}
+			if err := tr.Close(); err != nil {
+				t.Errorf("the second Close = %v", err)
+			}
+		})
+	}
+}
+
+// ShellDriver has a Read under way nearly always.
+func TestSerialCloseEndsARead(t *testing.T) {
+	c := newFakeLine(inTurn(map[string][]string{"logout\r": {"\r\nUser:"}}))
+	tr := newSerialTransport(c, SerialConfig{})
+	tr.unreadAgain("(SW) #")
+	tr.tail = "(SW) #"
+	tr.setLoggedIn(true)
+	if _, err := tr.Read(make([]byte, 100)); err != nil {
+		t.Fatal(err)
+	}
+	ended := make(chan error, 1)
+	go func() { _, err := tr.Read(make([]byte, 100)); ended <- err }()
+	time.Sleep(20 * time.Millisecond)
+	if err := tr.Close(); err != nil {
+		t.Error(err)
+	}
+	if err := <-ended; !errors.Is(err, io.EOF) {
+		t.Errorf("Read = %v, want io.EOF and none of the text of the logout", err)
+	}
+}
+
+// A serial line has no end, so silence is not one, and neither is a lost connection.
+func TestSerialReadErrors(t *testing.T) {
+	c := newFakeLine(nil)
+	if n, err := newSerialTransport(c, SerialConfig{Timeout: time.Millisecond}).Read(make([]byte, 4)); n != 0 || !errors.Is(err, os.ErrDeadlineExceeded) {
 		t.Errorf("Read = %d, %v, want os.ErrDeadlineExceeded", n, err)
 	}
-}
-
-// fakeSerialPort is a minimal in-memory serialPort fake for testing
-// serialTransport's Read/Write/Close plumbing (in particular the post-Close
-// io.EOF translation) without a real or PTY-backed serial device.
-type fakeSerialPort struct {
-	writes      []string
-	readErr     error
-	readTimeout time.Duration
-	closeErr    error
-	closed      bool
-}
-
-func (p *fakeSerialPort) Read(_ []byte) (int, error) {
-	if p.readErr != nil {
-		return 0, p.readErr
+	boom := errors.New("unplugged")
+	for failed, says := range map[error]string{io.EOF: "the console server closed the connection", boom: "unplugged"} {
+		c := newFakeLine(nil)
+		c.readErr = failed
+		if _, err := newSerialTransport(c, SerialConfig{}).Read(make([]byte, 4)); err == nil || errors.Is(err, io.EOF) || !strings.Contains(err.Error(), says) {
+			t.Errorf("Read = %v, want %q and not io.EOF", err, says)
+		}
 	}
-	return 0, nil // mirrors a timed-out serial read: (0, nil), no data.
+	c = newFakeLine(nil)
+	c.closeErr = boom
+	if err := newSerialTransport(c, SerialConfig{}).Close(); !errors.Is(err, boom) {
+		t.Errorf("Close = %v", err)
+	}
 }
 
-func (p *fakeSerialPort) Write(buf []byte) (int, error) {
-	p.writes = append(p.writes, string(buf))
-	return len(buf), nil
-}
-
-func (p *fakeSerialPort) Close() error {
-	p.closed = true
-	return p.closeErr
-}
-
-func (p *fakeSerialPort) SetReadTimeout(t time.Duration) error {
-	p.readTimeout = t
-	return nil
-}
-
-// TestSerialTransportReadAfterCloseIsBareIOEOF is the serial analogue of
-// ssh_test.go/telnet_test.go's post-Close bare-io.EOF assertion
-// (session.go's Transport contract, session.go:242/362/416's `err !=
-// io.EOF` comparisons): go.bug.st/serial's real Read on an already-closed
-// port returns *serial.PortError{code: PortClosed}, not io.EOF, so
-// serialTransport must translate. Modeled here with a fake port whose Read
-// returns an arbitrary non-nil error post-close (the exact library error
-// type can only be produced by a real/PTY-backed port, a documented gap --
-// see serial.go's file-level doc comment) to prove the translation itself,
-// independent of the specific error go.bug.st/serial happens to return.
-func TestSerialTransportReadAfterCloseIsBareIOEOF(t *testing.T) {
-	fp := &fakeSerialPort{readErr: errors.New("port closed (library-specific error)")}
-	tr := newSerialTransport(fp)
-
+// A console that prints while nobody reads must not fill the memory.
+func TestSerialKeepsOnlySoMuch(t *testing.T) {
+	c := newFakeLine(nil)
+	tr := newSerialTransport(c, SerialConfig{})
+	tr.mu.Lock()
+	tr.unread = make([]byte, maxSerialUnread)
+	tr.mu.Unlock()
+	c.print("abc")
+	time.Sleep(20 * time.Millisecond)
+	if left := len(c.pending); left != 2 {
+		t.Errorf("%d bytes are left on the line, want 2", left)
+	}
 	if err := tr.Close(); err != nil {
-		t.Fatalf("Close() error = %v", err)
-	}
-	if !fp.closed {
-		t.Fatal("Close() did not close the underlying port")
-	}
-
-	buf := make([]byte, 16)
-	n, err := tr.Read(buf)
-	if !errors.Is(err, io.EOF) {
-		t.Errorf("Read() after Close() = (%d, %v), want (_, io.EOF) [bare, via == not just errors.Is]", n, err)
+		t.Error(err)
 	}
 }
 
-// TestSerialTransportReadBeforeCloseDoesNotTranslate asserts the io.EOF
-// translation only applies AFTER this transport's own Close has run -- an
-// error surfacing on a still-open port (e.g. a genuine unplug) is passed
-// through unmodified, not silently turned into a clean-close signal.
-func TestSerialTransportReadBeforeCloseDoesNotTranslate(t *testing.T) {
-	wantErr := errors.New("read failed, port still open")
-	fp := &fakeSerialPort{readErr: wantErr}
-	tr := newSerialTransport(fp)
+func TestSerialTrace(t *testing.T) {
+	var mu sync.Mutex
+	var sent, came string
+	c := newFakeLine(inTurn(map[string][]string{"x\r": {"yz"}}))
+	tr := newSerialTransport(c, SerialConfig{Trace: func(out bool, data []byte) {
+		mu.Lock()
+		defer mu.Unlock()
+		if out {
+			sent += string(data)
+		} else {
+			came += string(data)
+		}
+	}})
+	if _, err := tr.Write([]byte("x\r")); err != nil {
+		t.Fatal(err)
+	}
+	for got := ""; got != "yz"; {
+		buf := make([]byte, 9)
+		n, err := tr.Read(buf)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got += string(buf[:n])
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if sent != "x\r" || came != "yz" {
+		t.Errorf("sent %q, came %q", sent, came)
+	}
+}
 
-	buf := make([]byte, 16)
-	_, err := tr.Read(buf)
-	if !errors.Is(err, wantErr) {
-		t.Errorf("Read() before Close() = %v, want it to pass through %v unmodified", err, wantErr)
+func TestCheckConsole(t *testing.T) {
+	for _, tt := range []struct {
+		device string
+		baud   int
+		says   string
+	}{
+		{"/dev/ttyUSB0", 0, ""}, {"/dev/ttyUSB0", 9600, ""}, {"COM3", 0, ""}, {"tcp://192.0.2.1:2001", 0, ""}, {"tcp://[2001:db8::1]:2001", 0, ""},
+		{"", 0, "no console"}, {"/dev/ttyUSB0", -1, "cannot be -1"}, {"telnet://192.0.2.1:2001", 0, "only tcp://"},
+		{"tcp://192.0.2.1:2001", 9600, "sets the speed"}, {"tcp://192.0.2.1", 0, "HOST:PORT"}, {"tcp://:2001", 0, "HOST:PORT"}, {"tcp://h:", 0, "HOST:PORT"},
+		{"tcp://admin@h:1", 0, "@"},
+	} {
+		err := CheckConsole(tt.device, tt.baud)
+		if (err == nil) != (tt.says == "") || err != nil && (!errors.Is(err, model.ErrConfig) || !strings.Contains(err.Error(), tt.says)) {
+			t.Errorf("CheckConsole(%q, %d) = %v, want %q", tt.device, tt.baud, err, tt.says)
+		}
+		if err != nil {
+			if _, err := NewSerialTransport(SerialConfig{Device: tt.device, Baud: tt.baud}); !errors.Is(err, model.ErrConfig) {
+				t.Errorf("NewSerialTransport(%q, %d) = %v", tt.device, tt.baud, err)
+			}
+		}
+	}
+}
+
+// A console that logged itself out would take a command for a user name.
+func TestSerialWritesNothingAtALoginPrompt(t *testing.T) {
+	c := newFakeLine(inTurn(map[string][]string{firstKeys: {"\r\nUser:"}, "admin\r": {"\r\nPassword:"}, "s3cret\r": {"\r\n(SW) >"}}))
+	tr, err := loginOn(t, c, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	typed := c.keys()
+	c.print("\r\nSession timed out\r\n\r\nUser:")
+	if _, err := tr.Read(make([]byte, 100)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tr.Write([]byte("show vlan\r")); err == nil || !strings.Contains(err.Error(), "ended the session") || c.keys() != typed {
+		t.Errorf("Write = %v, typed %q", err, strings.TrimPrefix(c.keys(), typed))
+	}
+	if err := tr.Close(); err != nil || c.keys() != typed { // nothing to log out of
+		t.Errorf("Close = %v, typed %q", err, strings.TrimPrefix(c.keys(), typed))
 	}
 }
