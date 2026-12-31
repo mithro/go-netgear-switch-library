@@ -148,8 +148,6 @@ func goError(err error) outcome {
 		class = "ProtectedPortError"
 	case errors.Is(err, model.ErrCredential):
 		class = "CredentialError"
-	case errors.Is(err, model.ErrConfig):
-		class = "ConfigError"
 	case errors.Is(err, model.ErrCouldNotRead):
 		class = notRead
 	case errors.Is(err, model.ErrHTTPAuth):
@@ -168,6 +166,10 @@ func goError(err error) outcome {
 		class = "CliTransportError"
 	case slices.ContainsFunc(plainErrors, func(text string) bool { return strings.Contains(err.Error(), text) }):
 		class = "ValueError"
+	// Last: a refused argument is an ErrConfig as well as the protocol's kind, which is
+	// the one that Python raises.
+	case errors.Is(err, model.ErrConfig):
+		class = "ConfigError"
 	}
 	return outcome{class: class, text: err.Error()}
 }

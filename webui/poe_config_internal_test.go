@@ -5,6 +5,8 @@ import (
 	"regexp"
 	"slices"
 	"testing"
+
+	"github.com/mithro/go-netgear-switch-library/internal/poe"
 )
 
 // The choices are those of the script that belongs to the captured page, or on the
@@ -39,6 +41,40 @@ func TestXEPoEOffersAreTheListsOfThePage(t *testing.T) {
 			if slices.Sort(want); !slices.Equal(got, want) {
 				t.Errorf("%s, column %s: offers %q, the page %q", key, column, got, want)
 			}
+		}
+	}
+}
+
+// What a page offers is no unknown word, so a value that was read can be written back.
+func TestPagesOfferKnownPoEWords(t *testing.T) {
+	check := func(key string, words ...interface{ Check() error }) {
+		for _, word := range words {
+			if err := word.Check(); err != nil {
+				t.Errorf("%s: %v", key, err)
+			}
+		}
+	}
+	for key, file := range map[string]string{
+		"gsm7252ps": "gsm7252ps_poeInterfaceConfiguration.html", "gsm7228ps": "gsm7228ps_poeInterfaceConfiguration.html",
+		"m4300-16x": "m4300_16x_poeInterfaceConfiguration.html",
+	} {
+		page := xePoEPages[key]
+		html, err := os.ReadFile("testdata/http/" + file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		labels := page.allLabels(string(html))
+		for _, word := range offered(page, xePoePriority, labels, poe.Priority) {
+			check(key, word)
+		}
+		for _, word := range offered(page, xePoeMode, labels, poe.PowerMode) {
+			check(key, word)
+		}
+		for _, word := range offered(page, xePoeLimitType, labels, poe.LimitType) {
+			check(key, word)
+		}
+		for _, word := range offered(page, xePoeDetection, nil, poe.DetectionType) {
+			check(key, word)
 		}
 	}
 }

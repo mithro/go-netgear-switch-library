@@ -192,9 +192,8 @@ func TestWriterSetPortSpeedFullSequenceAuto(t *testing.T) {
 }
 
 // TestWriterSetPortSpeedRefusesForced1000 proves the forced-1000 refusal
-// fires BEFORE any command is sent, wrapping ErrCliCommandRejected (mirroring
-// Python's CliCommandError) rather than model.ErrUnsupportedCapability -- the
-// OP is supported, this one rate simply is not.
+// fires BEFORE any command is sent. It wraps ErrUnsupportedCapability, as over SNMP and
+// on the web pages, and ErrCliCommandRejected, as Python's CliCommandError.
 func TestWriterSetPortSpeedRefusesForced1000(t *testing.T) {
 	m := mustGetModel(t, "gsm7252ps")
 	sess := newQueuedSession()
@@ -204,8 +203,8 @@ func TestWriterSetPortSpeedRefusesForced1000(t *testing.T) {
 	if !errors.Is(err, ErrCliCommandRejected) {
 		t.Fatalf("SetPortSpeed(1000) error = %v, want ErrCliCommandRejected", err)
 	}
-	if errors.Is(err, model.ErrUnsupportedCapability) {
-		t.Errorf("SetPortSpeed(1000) error also wraps ErrUnsupportedCapability, want ONLY ErrCliCommandRejected -- the op is supported, this rate is refused")
+	if !errors.Is(err, model.ErrUnsupportedCapability) || errors.Is(err, model.ErrConfig) {
+		t.Errorf("SetPortSpeed(1000) error = %v, want ErrUnsupportedCapability and not ErrConfig", err)
 	}
 	if len(sess.calls) != 0 {
 		t.Fatalf("commands = %v, want none: the forced-1000 refusal must never touch the session", sess.calls)

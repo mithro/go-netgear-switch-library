@@ -29,6 +29,8 @@ package nsdp
 import (
 	"encoding/binary"
 	"net"
+
+	"github.com/mithro/go-netgear-switch-library/model"
 )
 
 // BuildReadRequest returns a packet asking for the given tags. [UDPClient.Read]
@@ -84,14 +86,14 @@ func BuildWriteRequestV2(clientMAC, serverMAC []byte, sequence uint32, authToken
 }
 
 // PvidTLV returns the entry that sets a port's PVID. A port above 255, a VLAN
-// above 65535 or a negative number gives an error wrapping [model.ErrNSDP];
+// above 65535 or a negative number gives an error wrapping [model.ErrNSDP] and [model.ErrConfig];
 // whether they exist is not checked.
 func PvidTLV(port, vlan int) (TLVEntry, error) {
 	if port < 0 || port > 0xFF {
-		return TLVEntry{}, errNSDP("NSDP PORT_PVID port must fit a byte (0-255), got %d", port)
+		return TLVEntry{}, model.ArgumentError(errNSDP("NSDP PORT_PVID port must fit a byte (0-255), got %d", port))
 	}
 	if vlan < 0 || vlan > 0xFFFF {
-		return TLVEntry{}, errNSDP("NSDP PORT_PVID vlan must fit a uint16 (0-65535), got %d", vlan)
+		return TLVEntry{}, model.ArgumentError(errNSDP("NSDP PORT_PVID vlan must fit a uint16 (0-65535), got %d", vlan))
 	}
 	value := make([]byte, 3)
 	value[0] = byte(port)
@@ -106,10 +108,10 @@ func PvidTLV(port, vlan int) (TLVEntry, error) {
 // makes its bitmap too long.
 //
 // A VLAN that is negative or above 65535 gives an error wrapping
-// [model.ErrNSDP].
+// [model.ErrNSDP] and [model.ErrConfig].
 func VlanMembersTLV(vlan int, members, tagged []int, portCount int) (TLVEntry, error) {
 	if vlan < 0 || vlan > 0xFFFF {
-		return TLVEntry{}, errNSDP("NSDP VLAN_MEMBERS vlan must fit a uint16 (0-65535), got %d", vlan)
+		return TLVEntry{}, model.ArgumentError(errNSDP("NSDP VLAN_MEMBERS vlan must fit a uint16 (0-65535), got %d", vlan))
 	}
 	width := (portCount + 7) / 8
 	value := make([]byte, 2, 2+2*width)
@@ -121,15 +123,15 @@ func VlanMembersTLV(vlan int, members, tagged []int, portCount int) (TLVEntry, e
 
 // IPv4TLV returns an entry holding an address, for [TagIPAddress], [TagNetmask]
 // or [TagGateway]. If dotted is not a full IPv4 address the error wraps
-// [model.ErrNSDP].
+// [model.ErrNSDP] and [model.ErrConfig].
 func IPv4TLV(tag Tag, dotted string) (TLVEntry, error) {
 	ip := net.ParseIP(dotted)
 	if ip == nil {
-		return TLVEntry{}, errNSDP("NSDP IPv4 TLV: invalid dotted-quad address %q", dotted)
+		return TLVEntry{}, model.ArgumentError(errNSDP("NSDP IPv4 TLV: invalid dotted-quad address %q", dotted))
 	}
 	ip4 := ip.To4()
 	if ip4 == nil {
-		return TLVEntry{}, errNSDP("NSDP IPv4 TLV: %q is not an IPv4 address", dotted)
+		return TLVEntry{}, model.ArgumentError(errNSDP("NSDP IPv4 TLV: %q is not an IPv4 address", dotted))
 	}
 	return TLVEntry{Tag: tag, Value: ip4}, nil
 }
