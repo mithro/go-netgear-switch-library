@@ -78,9 +78,13 @@ func TestUploadCertificateSaysWhoGetsTheKey(t *testing.T) {
 		{[]string{"--https", "--https-certificate-sha256", someCertificate}, "restarts its web server.", "gets the private key"},
 	} {
 		argv := append([]string{"--host", "192.0.2.1", "--model", "gsm7228ps"}, tt.flags...)
-		code, out, errOut := runCLI(append(argv, "upload-certificate", "--cert", cert, "--key", key, "--force"), "n\n", nil)
-		if said := out + errOut; code == 0 || !strings.Contains(said, tt.want) || strings.Contains(said, tt.not) {
-			t.Errorf("%v: exit %d, %q", tt.flags, code, said)
+		argv = append(argv, "upload-certificate", "--cert", cert, "--key", key, "--force")
+		code, out, errOut := runCLI(argv, "n\n", nil)
+		_, _, dry := runCLI(append(argv, "--dry-run"), "", nil)
+		for _, said := range []string{out + errOut, dry} {
+			if code == 0 || !strings.Contains(said, tt.want) || strings.Contains(said, tt.not) {
+				t.Errorf("%v: exit %d, %q", tt.flags, code, said)
+			}
 		}
 	}
 }
