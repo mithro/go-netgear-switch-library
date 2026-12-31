@@ -2,15 +2,14 @@ package snmp
 
 import (
 	"context"
-	"encoding/binary"
 	"errors"
 	"fmt"
-	"net/netip"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/mithro/go-netgear-switch-library/internal/access"
 	"github.com/mithro/go-netgear-switch-library/model"
 )
 
@@ -301,7 +300,7 @@ func (r *Reader) GetSNMPAccess(ctx context.Context) (model.SNMPAccess, error) {
 		out.Warnings = append(out.Warnings, hiddenNames+". "+otherWay(r.model))
 	}
 	for _, c := range list {
-		out.Warnings = append(out.Warnings, openWarnings(c)...)
+		out.Warnings = append(out.Warnings, access.OpenWarnings(c)...)
 	}
 	return out, nil
 }
@@ -311,31 +310,25 @@ const hiddenNames = "the list does not have the community that this connection i
 
 // otherWay says how to change the communities of model m if this library must refuse.
 func otherWay(m *model.SwitchModel) string {
-	text := "The switch's web UI and its own command line are other ways to change its communities; nobody has recorded either for this"
+	if hasCLIAccess(m) {
+		return "The backend ssh, telnet or console may be another way"
+	}
+	text := "The switch's web UI is another way to change its communities; nobody has recorded it for this"
 	if webLoginSaves(m) {
 		text += ", and on this model every login to the web UI saves the configuration, with all unsaved changes"
 	}
 	return text
 }
 
-// openWarnings returns what a person should know about who can change the switch.
-func openWarnings(c model.SNMPCommunity) []string {
-	switch {
-	case c.Open():
-		return []string{fmt.Sprintf("the community at position %d is read-write and open to every address: "+
-			"anybody who can reach the switch and knows or guesses its name can change the switch", c.Position)}
-	case c.Active() && c.Access == model.SNMPReadWrite && c.EmptyMask():
-		return []string{fmt.Sprintf("the community at position %d is read-write and has an address with the mask 0.0.0.0. "+
-			"By NETGEAR's MIB nobody can use it, but the switch may take that for every address", c.Position)}
-	}
-	return nil
-}
+// hasCLIAccess reports whether package fastpath can change the communities of m. That is
+// where the manuals have the commands, which are the models with SSH.
+func hasCLIAccess(m *model.SwitchModel) bool { return m.HasBackend(model.BackendSSH) }
 
 // unsavedWarning says how to save on model m. Over SNMP only two of them can.
 func unsavedWarning(m *model.SwitchModel) string {
 	how := "save_config saves it"
 	if _, err := GetSaveConfigOids(m); err != nil {
-		how = "save_config saves it, with the backend ssh or telnet"
+		how = "save_config saves it, with the backend ssh, telnet or console"
 	}
 	text := "the change is not saved. " + how + ". Until it is saved, a restart of the switch should undo it, which nobody has tried"
 	if webLoginSaves(m) {
@@ -368,23 +361,6 @@ func WithReadCommunity(uses func(name model.SNMPCommunityName) *bool) WriterOpti
 	return func(w *Writer) { w.readsWith = uses }
 }
 
-func findCommunity(list []model.SNMPCommunity, name model.SNMPCommunityName) *model.SNMPCommunity {
-	for i := range list {
-		if list[i].Name.Is(name) {
-			return &list[i]
-		}
-	}
-	return nil
-}
-
-func sameCommunity(a, b model.SNMPCommunity) bool {
-	return a.Position == b.Position && a.Name.Is(b.Name) && sameSettings(a, b) && a.State == b.State
-}
-
-func sameSettings(a, b model.SNMPCommunity) bool {
-	return a.Access == b.Access && a.Address == b.Address && a.Mask == b.Mask
-}
-
 // communityChange is one write to the list, for its steps and their errors.
 type communityChange struct {
 	name     model.SNMPCommunityName
@@ -396,27 +372,6 @@ type communityChange struct {
 	webSaves bool // a login to the web UI saves the configuration
 }
 
-// communityTool names the operation that a person can use next, in the words of the MCP
-// server. Other programs can turn them into their own, so keep this form.
-func communityTool(op string, position int, inactive bool, s model.SNMPCommunitySettings) string {
-	text := op + " with position "
-	if position < 0 {
-		text += "POSITION"
-	} else {
-		text += strconv.Itoa(position)
-	}
-	if inactive {
-		text += ", inactive"
-	}
-	if s.Access != "" {
-		text += fmt.Sprintf(", access %q", string(s.Access))
-	}
-	if s.AllowFrom != "" {
-		text += fmt.Sprintf(", allow_from %q", s.AllowFrom)
-	}
-	return text
-}
-
 func (c communityChange) saveLater() string {
 	if c.webSaves {
 		return "Do not save the configuration before that, and do not log in to the web UI, which saves it"
@@ -426,8 +381,8 @@ func (c communityChange) saveLater() string {
 
 func (c communityChange) finishOrRemove(position int) string {
 	return fmt.Sprintf("to finish it, use %s; to remove it, use %s. %s",
-		communityTool("change_snmp_community", position, true, c.settings),
-		communityTool("remove_snmp_community", position, true, model.SNMPCommunitySettings{}), c.saveLater())
+		access.Tool("change_snmp_community", position, true, c.settings, ""),
+		access.Tool("remove_snmp_community", position, true, model.SNMPCommunitySettings{}, ""), c.saveLater())
 }
 
 // maybeLeft says what a write can have left behind if nothing is known, and what to do.
@@ -451,13 +406,13 @@ func (c communityChange) left(now *model.SNMPCommunity, listed int) string {
 	case c.before == nil && now == nil && listed > c.listed:
 		return "The switch has one community more than before, but none with this name, so it may show another name for it. " +
 			"Look with get_snmp_access; " + c.finishOrRemove(-1)
-	case c.before == nil && now == nil, c.before != nil && now != nil && sameCommunity(*c.before, *now):
+	case c.before == nil && now == nil, c.before != nil && now != nil && access.Same(*c.before, *now):
 		return "Nothing was changed"
 	case now == nil:
 		return "The community is not in the list any more"
 	case now.Active():
 		return fmt.Sprintf("The switch now has %s, which can be used. To remove it, use %s", now,
-			communityTool("remove_snmp_community", now.Position, false, model.SNMPCommunitySettings{}))
+			access.Tool("remove_snmp_community", now.Position, false, model.SNMPCommunitySettings{}, ""))
 	}
 	return fmt.Sprintf("The switch now has %s, which cannot be used; %s", now, c.finishOrRemove(now.Position))
 }
@@ -477,7 +432,7 @@ func (w *Writer) communityStep(ctx context.Context, what string, c communityChan
 		}
 		return nil, fmt.Errorf("%s: the list of communities cannot be read back, so the outcome is NOT KNOWN. %s: %w", what, c.maybeLeft(), err)
 	}
-	now := findCommunity(list, c.name)
+	now := access.Find(list, c.name)
 	if done(now) {
 		return now, nil
 	}
@@ -519,45 +474,25 @@ func (w *Writer) communityStatus(position, status int) []SetVarbind {
 // settleCommunity gives the community that is being configured its settings, reads them back,
 // and only then turns it on.
 func (w *Writer) settleCommunity(ctx context.Context, change communityChange, now, want model.SNMPCommunity) (*model.SNMPCommunity, error) {
-	if !sameSettings(now, want) {
-		access := 1
+	if !access.SameSettings(now, want) {
+		mode := 1
 		if want.Access == model.SNMPReadWrite {
-			access = 2
+			mode = 2
 		}
 		if _, err := w.communityStep(ctx, "setting the access and address", change, []SetVarbind{
 			w.communityCell(communityColumnAddress, now.Position, want.Address, "a"),
 			w.communityCell(communityColumnMask, now.Position, want.Mask, "a"),
-			w.communityCell(communityColumnAccess, now.Position, access, "i"),
+			w.communityCell(communityColumnAccess, now.Position, mode, "i"),
 		}, func(c *model.SNMPCommunity) bool {
-			return c != nil && c.Position == now.Position && c.State == model.SNMPCommunityConfiguring && sameSettings(*c, want)
+			return c != nil && c.Position == now.Position && c.State == model.SNMPCommunityConfiguring && access.SameSettings(*c, want)
 		}); err != nil {
 			return nil, err
 		}
 	}
 	return w.communityStep(ctx, "turning the community on", change, w.communityStatus(now.Position, communityStatusActive),
 		func(c *model.SNMPCommunity) bool {
-			return c != nil && c.Position == now.Position && c.Active() && sameSettings(*c, want)
+			return c != nil && c.Position == now.Position && c.Active() && access.SameSettings(*c, want)
 		})
-}
-
-// applySettings gives c the settings that are not empty.
-func applySettings(c *model.SNMPCommunity, s model.SNMPCommunitySettings) error {
-	if s.Access != "" {
-		if err := s.Access.Check(); err != nil {
-			return err
-		}
-		c.Access = s.Access
-	}
-	if s.AllowFrom != "" {
-		address, mask, err := model.ParseSNMPAllowFrom(s.AllowFrom)
-		if err != nil {
-			return err
-		}
-		c.Address, c.Mask = address, mask
-		c.AllowFrom, err = model.SNMPAllowFrom(address, mask)
-		return err
-	}
-	return nil
 }
 
 // maxCommunities is what the M4300's manual gives. No manual of the others was found.
@@ -591,14 +526,14 @@ func (w *Writer) AddSNMPCommunity(ctx context.Context, name model.SNMPCommunityN
 		return none, fmt.Errorf("a new SNMP community needs its access and who may use it, which is %q for no restriction: %w", model.AnySNMPAddress, model.ErrConfig)
 	}
 	want := model.SNMPCommunity{Name: name}
-	if err := applySettings(&want, settings); err != nil {
+	if err := access.Apply(&want, settings); err != nil {
 		return none, err
 	}
 	list, err := w.reader.communities(ctx)
 	if err != nil {
 		return none, err
 	}
-	if c := findCommunity(list, name); c != nil {
+	if c := access.Find(list, name); c != nil {
 		return none, fmt.Errorf("a community with this name is there already, at position %d; nothing was sent: %w", c.Position, model.ErrConfig)
 	}
 	if most := maxCommunities[w.model.Key]; most > 0 && len(list) >= most {
@@ -631,20 +566,11 @@ func (w *Writer) AddSNMPCommunity(ctx context.Context, name model.SNMPCommunityN
 	return w.accessResult(nil, after, unencryptedNameWarning), nil
 }
 
-// writesForMore reports whether after lets some addresses change the switch that could not
-// with before, which is nil for a new community. openWarnings speaks of every address.
-func writesForMore(before *model.SNMPCommunity, after model.SNMPCommunity) bool {
-	if !after.Active() || after.Access != model.SNMPReadWrite || after.AllowFrom == model.NoSNMPAddress || len(openWarnings(after)) > 0 {
-		return false
-	}
-	return before == nil || !before.Active() || before.Access != model.SNMPReadWrite || allowsMore(*before, after)
-}
-
 func (w *Writer) accessResult(before, after *model.SNMPCommunity, more ...string) model.SNMPCommunityResult {
 	r := model.SNMPCommunityResult{Before: before, After: after, Changed: true}
 	if after != nil {
-		r.Warnings = openWarnings(*after)
-		if writesForMore(before, *after) {
+		r.Warnings = access.OpenWarnings(*after)
+		if access.WritesForMore(before, *after) {
 			r.Warnings = append(r.Warnings, fmt.Sprintf("the community at position %d is read-write, and addresses can now change the switch with it that could not before", after.Position))
 		}
 	}
@@ -676,7 +602,7 @@ func (w *Writer) ChangeSNMPCommunity(ctx context.Context, ref model.SNMPCommunit
 	if settings.Empty() && !ref.Inactive {
 		return none, fmt.Errorf("there is nothing to change: give the access, who may use the community, or both: %w", model.ErrConfig)
 	}
-	if err := applySettings(&model.SNMPCommunity{}, settings); err != nil {
+	if err := access.Apply(&model.SNMPCommunity{}, settings); err != nil {
 		return none, err
 	}
 	list, before, err := w.chooseCommunity(ctx, ref)
@@ -684,11 +610,11 @@ func (w *Writer) ChangeSNMPCommunity(ctx context.Context, ref model.SNMPCommunit
 		return none, err
 	}
 	want := before
-	if err := applySettings(&want, settings); err != nil {
+	if err := access.Apply(&want, settings); err != nil {
 		return none, err
 	}
 	want.State = model.SNMPCommunityActive
-	if sameCommunity(before, want) {
+	if access.Same(before, want) {
 		return model.SNMPCommunityResult{Before: &before, After: &before, Warnings: []string{}}, nil
 	}
 	const outage = "A change takes the community out of service for a moment, and then nothing could turn it on again"
@@ -700,13 +626,13 @@ func (w *Writer) ChangeSNMPCommunity(ctx context.Context, ref model.SNMPCommunit
 	}
 	switch {
 	case ownCommunity(before):
-		return none, fmt.Errorf("this connection itself uses %s. %s. Use another read-write community for the change; force does not help. Nothing was sent: %w",
-			before, outage, model.ErrLockOut)
+		return none, fmt.Errorf("this connection itself uses %s. %s. Use another read-write community for the change; force does not help. %s. Nothing was sent: %w",
+			before, outage, otherWay(w.model), model.ErrLockOut)
 	case own != 1:
 		return none, fmt.Errorf("it is not known which community this connection itself uses, so it may be %s. %s. The client does not tell, "+
 			"or the switch does not show the names as they are; force does not help. %s. Nothing was sent: %w", before, outage, otherWay(w.model), model.ErrLockOut)
 	}
-	if err := refuseWithoutForce(before, givesMore(before, want, settings), w.couldLockOut(list, before, &want)); err != nil && !force {
+	if err := access.RefuseWithoutForce(before, access.GivesMore(before, want, settings), w.couldLockOut(list, before, &want)); err != nil && !force {
 		return none, err
 	}
 	if err := w.checkStillThere(ctx, before); err != nil {
@@ -731,62 +657,6 @@ func (w *Writer) ChangeSNMPCommunity(ctx context.Context, ref model.SNMPCommunit
 	return w.accessResult(&before, after), nil
 }
 
-// allowsMore reports whether an address can use b that cannot use a.
-func allowsMore(a, b model.SNMPCommunity) bool {
-	addressA, maskA := ipv4Bits(a.Address), ipv4Bits(a.Mask)
-	addressB, maskB := ipv4Bits(b.Address), ipv4Bits(b.Mask)
-	return maskB&maskA != maskA || addressB&maskA != addressA
-}
-
-// ipv4Bits returns the bits of an address that was checked before.
-func ipv4Bits(address string) uint32 {
-	a, err := netip.ParseAddr(address)
-	if err != nil || !a.Is4() {
-		return 0
-	}
-	b := a.As4()
-	return binary.BigEndian.Uint32(b[:])
-}
-
-// givesMore says how a change gives access away, if the settings ask for that. A community
-// that is not active gives none, so turning it on counts.
-func givesMore(before, want model.SNMPCommunity, s model.SNMPCommunitySettings) []string {
-	if !s.RefuseMore {
-		return nil
-	}
-	var how []string
-	switch {
-	case want.Access != model.SNMPReadWrite:
-	case !before.Active() && before.Access == model.SNMPReadWrite:
-		how = append(how, "would turn it on as read-write")
-	case before.Access != model.SNMPReadWrite:
-		how = append(how, "would make it read-write")
-	case want.AllowFrom != model.AnySNMPAddress && allowsMore(before, want):
-		how = append(how, "would let addresses change the switch that could not before")
-	}
-	if want.AllowFrom == model.AnySNMPAddress && (!before.Active() || before.AllowFrom != model.AnySNMPAddress) {
-		how = append(how, "would open it to every address")
-	}
-	return how
-}
-
-// refuseWithoutForce gives every reason in one error, since force lifts them all: more
-// is from givesMore, lockOut from couldLockOut.
-func refuseWithoutForce(c model.SNMPCommunity, more, lockOut []string) error {
-	const force = "Nothing was sent; pass force=true to do it all the same"
-	ends := "this could end the access to the switch over SNMP: "
-	switch {
-	case len(more) == 0 && len(lockOut) == 0:
-		return nil
-	case len(more) == 0:
-		return fmt.Errorf("%s%s: %s. %s: %w", ends, c, strings.Join(lockOut, ", and "), force, model.ErrLockOut)
-	case len(lockOut) == 0:
-		return fmt.Errorf("a change of %s %s. %s: %w", c, strings.Join(more, " and "), force, model.ErrMoreAccess)
-	}
-	return fmt.Errorf("a change of %s %s. Also, %s%s. %s, which lifts all of these: %w, and %w", c, strings.Join(more, " and "),
-		ends, strings.Join(lockOut, ", and "), force, model.ErrMoreAccess, model.ErrLockOut)
-}
-
 // RemoveSNMPCommunity removes a community and reads the list back.
 //
 // Without force it refuses, with an error wrapping [model.ErrLockOut], to remove the
@@ -801,7 +671,7 @@ func (w *Writer) RemoveSNMPCommunity(ctx context.Context, ref model.SNMPCommunit
 	if err != nil {
 		return none, err
 	}
-	if err := refuseWithoutForce(before, nil, w.couldLockOut(list, before, nil)); err != nil && !force {
+	if err := access.RefuseWithoutForce(before, nil, w.couldLockOut(list, before, nil)); err != nil && !force {
 		return none, err
 	}
 	if err := w.checkStillThere(ctx, before); err != nil {
@@ -824,31 +694,14 @@ func (w *Writer) finishAccess(ctx context.Context) (context.Context, context.Can
 
 // chooseCommunity reads the list and finds the community that ref names.
 func (w *Writer) chooseCommunity(ctx context.Context, ref model.SNMPCommunityRef) (list []model.SNMPCommunity, c model.SNMPCommunity, err error) {
-	byName := ref.Name.Len() > 0
-	if byName == (ref.Position != nil) {
-		return nil, c, fmt.Errorf("name the SNMP community by its position or by its name, and not by both: %w", model.ErrConfig)
+	if err := access.CheckRef(ref); err != nil {
+		return nil, c, err
 	}
 	if list, err = w.reader.communities(ctx); err != nil {
 		return nil, c, fmt.Errorf("nothing was sent: %w", err)
 	}
-	i := slices.IndexFunc(list, func(c model.SNMPCommunity) bool {
-		return byName && c.Name.Is(ref.Name) || !byName && c.Position == *ref.Position
-	})
-	switch {
-	case i < 0 && byName:
-		return nil, c, fmt.Errorf("the switch has no SNMP community with this name; nothing was sent: %w", model.ErrConfig)
-	case i < 0:
-		return nil, c, fmt.Errorf("the switch has no SNMP community at position %d; nothing was sent: %w", *ref.Position, model.ErrConfig)
-	}
-	c = list[i]
-	if slices.ContainsFunc(list, func(other model.SNMPCommunity) bool { return other.Position != c.Position && other.Name.Is(c.Name) }) {
-		return nil, c, fmt.Errorf("the name of position %d is in the list twice, so the switch does not seem to show the names as they are, "+
-			"and it is not known which community is which. Force does not help. %s. Nothing was sent: %w", c.Position, otherWay(w.model), model.ErrSNMP)
-	}
-	if !c.Active() && !ref.Inactive {
-		return nil, c, fmt.Errorf("%s is not active, so it may not be the one that is meant; if it is, say so with inactive. Nothing was sent: %w", c, model.ErrConfig)
-	}
-	return list, c, nil
+	c, err = access.Choose(list, ref, otherWay(w.model))
+	return list, c, err
 }
 
 // checkStillThere reads the community once more, just before the write.
@@ -866,7 +719,7 @@ func (w *Writer) checkStillThere(ctx context.Context, c model.SNMPCommunity) err
 	if err != nil {
 		return fmt.Errorf("nothing was sent: %w", err)
 	}
-	if len(now) != 1 || !sameCommunity(now[0], c) {
+	if len(now) != 1 || !access.Same(now[0], c) {
 		return fmt.Errorf("position %d changed while this ran, so it may be another community now; nothing was sent: %w", c.Position, model.ErrSNMP)
 	}
 	return nil
@@ -893,12 +746,7 @@ func (w *Writer) couldLockOut(list []model.SNMPCommunity, c model.SNMPCommunity,
 			why = append(why, "it is not known whether this program reads with it")
 		}
 	}
-	may := func(c model.SNMPCommunity) bool {
-		return c.Active() && c.Access == model.SNMPReadWrite && c.AllowFrom != model.NoSNMPAddress
-	}
-	writes := func(c model.SNMPCommunity) bool { return may(c) && !c.EmptyMask() } // for sure
-	weaker := after == nil || !writes(*after) || after.AllowFrom != c.AllowFrom && after.AllowFrom != model.AnySNMPAddress
-	if may(c) && weaker && !slices.ContainsFunc(list, func(other model.SNMPCommunity) bool { return other.Position != c.Position && writes(other) }) {
+	if access.LastWriter(list, c, after) {
 		why = append(why, "it is the last one with write access")
 	}
 	return why

@@ -22,7 +22,7 @@ var (
 	// and needs force: it turns off the service it uses itself, or the last one that is
 	// on, takes away an SNMP community that this library uses or the last read-write one,
 	// deletes an SSH host key, or generates one on a stack. Nothing was written. It also
-	// matches [ErrProtectedPort]. Force does not always help: a change of the SNMP
+	// matches [ErrProtectedPort]. Force does not always help: over SNMP, a change of the
 	// community that the connection itself uses is refused all the same, and so is any
 	// change if that one is not known. The text says so.
 	ErrLockOut error = lockOutError{}

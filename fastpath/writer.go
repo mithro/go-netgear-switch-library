@@ -64,6 +64,8 @@ type Writer struct {
 	// a poll.
 	clock func() time.Time
 	sleep func(ctx context.Context, d time.Duration) error
+
+	usesCommunity func(name model.SNMPCommunityName) *bool // see WithSNMPCommunityUse
 }
 
 // PoeCycleTimeouts holds the deadlines of the PoE operations. It is the same
@@ -1309,7 +1311,8 @@ func (w *Writer) SetMgmtIP(ctx context.Context, address, netmask, gateway string
 		return err
 	}
 	if len(configCmds) > 0 {
-		if err := inMode(ctx, w.session, []string{w.spec.ConfigureCmd}, configCmds, w.spec.ExitCmd); err != nil {
+		// Not inMode: a new session could reach another device at the old address.
+		if _, err := inModeOnce(ctx, w.session, []string{w.spec.ConfigureCmd}, configCmds, w.spec.ExitCmd); err != nil {
 			return err
 		}
 	}

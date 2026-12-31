@@ -146,7 +146,8 @@
 //	                                      the ssh, telnet or console
 //	                                      backend
 //	snmp-community add                    add an SNMP community; --name-file FILE,
-//	                                      --access read-only|read-write,
+//	                                      --access read-only|read-write (default
+//	                                      read-only),
 //	                                      --allow-from any|ADDRESS|NETWORK
 //	snmp-community change POSITION        change it; --access, --allow-from,
 //	                                      --inactive, --name-file FILE
@@ -214,17 +215,21 @@
 // The name of an SNMP community is its password. snmp-access shows only its length,
 // and the snmp-community commands take a name from a file or standard input, or the
 // position that snmp-access shows. These four work over SNMP on the GSM7252PS, S3300
-// and M4300s, and follow the text of NETGEAR's MIB; nobody has tried them on a real
+// and M4300s, as the text of NETGEAR's MIB says, and with --backend ssh, telnet or console on the
+// GSM7252PS and M4300s, as its manuals say. Nobody has tried them on a real
 // switch. Without --force, change and remove refuse what could end the access over
-// SNMP: a community that gngsw itself uses, and the last read-write one. change never
+// SNMP: a community that gngsw itself uses, and the last read-write one. Over SNMP, change never
 // takes the write community that it uses itself, nor any other if the switch hides the
-// names, so that it is not known which one that is. If a step fails, the error says what
-// is or may be left behind and how to finish or remove it.
+// names, so that it is not known which one that is. On the command line the switch may
+// log the name of the community, and telnet sends it without encryption. If a step fails,
+// the error says what is or may be left behind and how to finish or remove it. The question
+// of change and remove shows what is at the position, and nothing is sent if the list
+// changed until the answer. On the command line a removal moves the later ones up by one.
 //
 // Changes are lost when the switch restarts unless they are saved. On the S3300 the next
 // login to the web UI saves them, whoever logs in; that of the command that made a change
 // comes before it, so it should not (inferred, not measured). save-config
-// saves them, on the M4300s only with --backend ssh or telnet, and upload-certificate-scp as
+// saves them, on the M4300s only with --backend ssh, telnet or console, and upload-certificate-scp as
 // part of its work. Both save everything that is running, including unsaved changes made
 // by others.
 // save-config prints whether the switch was seen to save. Nobody has yet restarted

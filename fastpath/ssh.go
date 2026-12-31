@@ -117,6 +117,7 @@ type SSHConfig struct {
 // channel.recv/channel.sendall), and Close tears down the channel then the
 // client connection (ssh.py:138-147's close() order).
 type sshTransport struct {
+	screen
 	conn        *watchedConn
 	client      *ssh.Client
 	session     *ssh.Session
@@ -229,6 +230,7 @@ func dialSSH(ctx context.Context, cfg SSHConfig) (Transport, error) {
 	}
 	_ = conn.SetDeadline(time.Time{})
 	t.hostKey = pinned
+	t.of("ssh " + addr)
 	return t, nil
 }
 

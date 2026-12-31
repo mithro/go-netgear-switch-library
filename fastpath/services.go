@@ -5,6 +5,7 @@ package fastpath
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strconv"
@@ -382,6 +383,10 @@ func (w *Writer) SetService(ctx context.Context, service model.Service, on bool,
 	}
 	said = strings.TrimSpace(said)
 	after, err := w.reader.services(ctx)
+	// If the connection failed only then, another one can tell, unless this turned it off.
+	if errors.Is(err, ErrCliTransport) && (on || CarriedBy(w.session) != model.Backend(service)) && renewSession(w.session, err) {
+		after, err = w.reader.services(ctx)
+	}
 	if err != nil {
 		return none, unknownService(service, on, said, err)
 	}

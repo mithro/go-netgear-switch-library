@@ -87,6 +87,11 @@ func TestPatterns(t *testing.T) {
 		"hash $1$abcd$efgh.ijk end":                   "$1$abcd$efgh.ijk",
 		"key 00112233445566778899aabbccddeeff end":    "00112233445566778899aabbccddeeff",
 		"-----BEGIN RSA PRIVATE KEY-----\nAAAA\nBBBB": "BBBB",
+
+		// A switch can have the commands of AddSNMPCommunity in its log.
+		"no snmp-server community mode s3kr1t":               "s3kr1t",
+		"snmp-server community ipaddr 192.0.2.0 s3kr1t":      "s3kr1t",
+		"snmp-server community ipmask 255.255.255.0 s3kr1t.": "s3kr1t",
 	} {
 		if got := cleanText(t, s, text, terminalText); strings.Contains(got, secret) || !strings.Contains(got, "[REMOVED]") {
 			t.Errorf("%q: %q", text, got)

@@ -189,10 +189,12 @@
 //
 // [Switch.ChangeSNMPCommunity] and [Switch.RemoveSNMPCommunity] need Force, with the same
 // error, for the community that the Switch reads with and for the last read-write one.
-// The community that it writes with can only be removed: a change of it is refused with
-// Force too. If it is not known which one that is, as on a switch that hides the names,
-// so is every change. If [SNMPCommunitySettings].RefuseMore is set, a change that gives
-// more access needs Force too, and the error wraps [ErrMoreAccess].
+// Over SNMP, the community that it writes with can only be removed: a change of it is
+// refused with Force too. If it is not known which one that is, as on a switch that hides
+// the names, so is every change. On the command line it needs Force like the others. If
+// [SNMPCommunitySettings].RefuseMore is set, a change that gives more access needs Force
+// too, and the error wraps [ErrMoreAccess]. Positions in the list can move, so
+// [SNMPCommunityRef] can also say what the community must be.
 //
 // Writes change the running configuration. On a FASTPATH switch an unsaved change is lost
 // when the switch restarts. On the S3300 that holds only until the next login to its web

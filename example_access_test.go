@@ -138,7 +138,7 @@ func ExampleSwitch_AddSNMPCommunity() {
 	}
 	fmt.Println(added.After.Name, added.After.Access, "from", added.After.AllowFrom)
 
-	community := netgearswitch.SNMPCommunityRef{Name: name}
+	community := netgearswitch.SNMPCommunityRef{Name: name} // its position could change
 	changed, err := sw.ChangeSNMPCommunity(ctx, community, netgearswitch.SNMPCommunitySettings{AllowFrom: "192.0.2.7"}, netgearswitch.Write{})
 	if err != nil {
 		log.Fatal(err)
@@ -157,7 +157,8 @@ func ExampleSwitch_AddSNMPCommunity() {
 }
 
 // The community that this program itself uses is only removed with Force. The list cannot
-// be read back after that, so the error then says that the outcome is NOT KNOWN.
+// be read back after that, so the error then says that the outcome is NOT KNOWN. This is
+// over SNMP: on the command line ThisConnection is always false.
 func ExampleSwitch_RemoveSNMPCommunity() {
 	vsw, m := startVirtual("m4300-24x")
 	defer vsw.Stop()            //nolint:errcheck // nothing to do about it
@@ -172,7 +173,10 @@ func ExampleSwitch_RemoveSNMPCommunity() {
 	}
 	for _, c := range access.Communities {
 		if c.ThisConnection != nil && *c.ThisConnection { // nil means that it is not known
-			_, err := sw.RemoveSNMPCommunity(ctx, netgearswitch.SNMPCommunityRef{Position: &c.Position}, netgearswitch.Write{})
+			_, err := sw.RemoveSNMPCommunity(ctx, netgearswitch.SNMPCommunityRef{
+				Position: &c.Position,
+				Listed:   access.Communities, // positions can move: refused if the list has changed
+			}, netgearswitch.Write{})
 			fmt.Println("refused:", errors.Is(err, netgearswitch.ErrLockOut))
 		}
 	}

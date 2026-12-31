@@ -714,7 +714,7 @@ func registerSaveConfig(s *mcp.Server, env EnvFunc) {
 			"status 3, 2, 3); with backend ssh, telnet or console on these and the M4300s, which NEED the backend named " +
 			"(S3300: no ssh, and that it knows the command, write memory, is assumed). No one restarted a switch to see the saved configuration (write_verified stays " +
 			"false). Returns what was observed: 'confirmed' (and 'ok') is true only when the SNMP status " +
-			"changed around the request and ended complete, or, over ssh or telnet, when the switch said that it saved " +
+			"changed around the request and ended complete, or, over ssh, telnet or the console, when the switch said that it saved " +
 			"and nothing that puts it in doubt, or said nothing at all, AND its log has a new line about it. " +
 			"'outcome' is 'confirmed' or 'not_confirmed'; a failure has 'error' and no 'outcome'. 'not_confirmed' is NOT a " +
 			"failure: the save may have run, and nothing showed that it did; 'unconfirmed' says why. Over ssh, telnet or the console it is the normal end on " +

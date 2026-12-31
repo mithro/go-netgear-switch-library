@@ -42,8 +42,8 @@ type Write struct {
 	// [Switch.GenerateSSHHostKey]), or one of the few that always need it:
 	// [Switch.SetMgmtIP], [Switch.UploadCertificate], [Switch.DeleteSSHHostKey] and, over
 	// NSDP, [Switch.DeleteVlan]. [Switch.UploadCertificateSCP] needs it too, and has an
-	// argument for it. A change of the SNMP community that the Switch writes with is
-	// refused with Force too.
+	// argument for it. Over SNMP, a change of the community that the Switch writes with
+	// is refused with Force too.
 	Force bool
 	// Backend names the backend for this write; nil means the default. If it
 	// cannot serve the write, the error wraps [ErrUnsupportedCapability]; no

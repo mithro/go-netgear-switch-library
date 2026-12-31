@@ -163,6 +163,7 @@ var ErrConsoleInUse = errors.New("the console is in use")
 // serialTransport is a [Transport] over a serial line. One goroutine reads the port all
 // the time, so that Close can take over the line from a Read that is under way.
 type serialTransport struct {
+	screen
 	port    io.ReadWriteCloser
 	release func() // gives up the lock on the port
 	timeout time.Duration
@@ -187,6 +188,7 @@ func newSerialTransport(port io.ReadWriteCloser, cfg SerialConfig) *serialTransp
 		port: port, release: func() {}, timeout: serialTimeout(cfg), trace: cfg.Trace,
 		secret: decodeLatin1([]byte(cfg.Password)), changed: make(chan struct{}),
 	}
+	t.of("console " + cfg.Device)
 	go t.pump()
 	return t
 }
@@ -310,12 +312,15 @@ func (t *serialTransport) typeKeys(keys string) error {
 	return err
 }
 
-// quote quotes the screen without the password.
-func (t *serialTransport) quote(screen string) string {
-	if t.secret != "" {
-		screen = strings.ReplaceAll(screen, t.secret, "***")
+// quote quotes the screen without the password, unless it can have other secrets.
+func (t *serialTransport) quote(text string) string {
+	if t.hidden() {
+		return notQuoted
 	}
-	return quoteEnd(screen)
+	if t.secret != "" {
+		text = strings.ReplaceAll(text, t.secret, "***")
+	}
+	return quoteEnd(text)
 }
 
 var (

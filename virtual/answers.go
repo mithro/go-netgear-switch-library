@@ -37,7 +37,7 @@
 //	get_ssh_host_key_status  -HCT       -HCT       -HCT       ---
 //	get_syslog               SHCT       SHCT       SHCT       SHT
 //	get_event_log            ----       ----       S---       S--
-//	get_snmp_access          S---       S---       S---       S--
+//	get_snmp_access          S-CT       S-CT       S-CT       S--
 //	nsdp_device              ----       ----       ----       ---
 //
 // Other models:

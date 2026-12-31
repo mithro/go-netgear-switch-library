@@ -70,6 +70,9 @@ func isHangUp(err error) bool {
 
 // quoteStart quotes the first line with text.
 func quoteStart(text string) string {
+	if mayNameCommunity(text) {
+		return notQuoted
+	}
 	for line := range strings.Lines(text) {
 		if line = plainLine(line); line != "" {
 			return fmt.Sprintf("%.100q", line)
@@ -80,6 +83,9 @@ func quoteStart(text string) string {
 
 // quoteEnd quotes the end of what a switch said.
 func quoteEnd(text string) string {
+	if mayNameCommunity(text) {
+		return notQuoted
+	}
 	const most = 300
 	if r := []rune(text); len(r) > most {
 		return fmt.Sprintf("(shortened) %q", string(r[len(r)-most:]))

@@ -1611,8 +1611,9 @@ The Plus switches have no list of neighbours.
 ## SNMP-1 (open): SNMP communities and SNMPv3 users
 
 - **State:** `GetSNMPAccess`, `AddSNMPCommunity`, `ChangeSNMPCommunity` and
-  `RemoveSNMPCommunity` were written from NETGEAR's MIB. Nobody has read or changed the
-  table on a switch, so the fake follows the same text.
+  `RemoveSNMPCommunity` were written from NETGEAR's MIB, and for the command line from
+  manuals. Nobody has read or changed the
+  table on a switch either way, so the fake follows the same texts.
 - **Measured:** an S3300 answers the standard tables of SNMPv3 users and groups, with
   one user. Its table of login accounts has the columns that the MIB gives. `show users`
   of a GSM7252PS and an M4300-24X has columns for SNMPv3 access, authentication and
@@ -1639,7 +1640,43 @@ The Plus switches have no list of neighbours.
   one line. The GS728TPP manual has a web page, System > SNMP > SNMP V1/V2, with at most
   five entries
   (<https://www.downloads.netgear.com/files/GDC/GS728TP/GS752TP_GS728TP_GS728TPP_SWA_07Feb2013.pdf>).
-  So neither the command line nor the web pages are used until recorded.
+  The web pages are not used until recorded.
+- **The command line** (GSM7252PS and M4300s) is used as the manuals say, with every answer that is not
+  known an error:
+  - **From the manuals** of both (202-11054-02 page 684 to 692, 202-11997-09 page 129 to 140): the
+    commands `[no] snmp-server community NAME`, `snmp-server community ipaddr ADDRESS NAME`,
+    `ipmask MASK NAME`, `ro NAME`, `rw NAME` and `[no] ... mode NAME`; six communities; a name of up to 16
+    characters, "alphanumeric"; the names of the five columns of `show snmpcommunity`; that
+    "the first entry is kept" if a name is added twice; and that `logging cli-command`, which
+    logs every command, is **on by default**, so the name of a community can get into
+    the switch's log and to its syslog servers.
+  - **From another maker's manual:** how the table looks, and the words `Read Only`, `Read/Write` and
+    `Enable`. IBM's CN1610 has a related command line, and its manual, SC27-6292-00, page 75
+    (<https://www.ibm.com/docs/en/nseries/com.ibm.nseries.hardware.doc/cmsi/sc27629200.pdf>),
+    the same five column names and this sample:
+
+    ```
+    SNMP Community Name Client IP Address Client IP Mask    Access Mode Status
+    ------------------- ----------------- ----------------- ----------- -------
+    public              0.0.0.0           0.0.0.0           Read Only   Enable
+    private             0.0.0.0           0.0.0.0           Read/Write Enable
+    netapp              0.0.0.0           0.0.0.0           Read Only   Enable
+    ```
+
+  - **Contradiction:** the article 21913 writes `snmp-server community NAME rw ipaddress ADDRESS
+    ipmask MASK`, also for the M4300 and M5300. The manuals' form is used. A switch that
+    knows only the other one would refuse the first command of a change. Of an addition it
+    would take the first, so that the community exists, perhaps for everybody, and the error says so.
+  - **Assumed:** the word `Disable`; that a new community is read-only (the manuals give only its
+    address and mask, and say of the switch's own six that all but public and private are off), so
+    it may be usable by everybody between the first two commands, which go out one after the other; that an accepted command prints
+    nothing; that `.`, `-` and `_` can be typed in a name. With another word than `Enable` or
+    `Disable`, the state is "not known": a change stops there, with the community off, and
+    the error has the commands to repair it by hand.
+  - **Not known:** what a serial console does with a command that does not fit in 80 columns with the
+    prompt. The longest here has 61 characters, so that is so on an M4300. The echo is found if
+    the switch only breaks the line, which the tests do in six ways. If it draws part of
+    the line again, the change stops and the list is read.
 - **Assumed:**
   - that these firmwares have the table, and show it to every community;
   - that nobody can use a community in the status config, which the text says only of
@@ -1665,5 +1702,11 @@ The Plus switches have no list of neighbours.
      `usmUserTable` and `vacmSecurityToGroupTable`. Do the names show as they are, and
      does an entry have position 0?
   4. `show` commands only, on each model with a command line: `show snmpcommunity`,
-     `show snmp-server`, `show snmptrap`, `show trapflags`, `show users`.
-  5. The web pages below System > SNMP, opened but not submitted.
+     `show snmp-server`, `show snmptrap`, `show trapflags`, `show users`. For the first, also
+     with a community that is off, one that is read-write, and one of 16 characters.
+  5. On a spare GSM7252PS and M4300, with the serial console at hand, on the command line: what each
+     of the commands above prints, `show snmpcommunity` after each, the answers to a name
+     that is there already, to a seventh one and to a name that is not there, the lines of `show running-config`
+     about SNMP, and what `show logging buffered` has of all this. On the serial console also the echo of a
+     command that is longer than the line.
+  6. The web pages below System > SNMP, opened but not submitted.
