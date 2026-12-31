@@ -571,6 +571,9 @@ func TestUploadCertificateSCPLooksWhenOnlyTheSaveIsOpen(t *testing.T) {
 					t.Errorf("%s, %s: %v lacks %q", key, tt.name, err, want)
 				}
 			}
+			if strings.Contains(err.Error(), "only the save is open") == (tt.look == notUsed) {
+				t.Errorf("%s, %s: %v, but only the save is open unless the certificate is not used", key, tt.name, err)
+			}
 			if errors.Is(err, ErrCertificateNotInUse) {
 				t.Errorf("%s, %s: wraps ErrCertificateNotInUse, which means that all else worked", key, tt.name)
 			}
