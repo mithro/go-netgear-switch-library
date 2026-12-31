@@ -61,7 +61,8 @@ says which parts, and what to record.
 - **Speed:** 115200 baud, 8N1, without flow control. NETGEAR says that some older switches have
   9600 and that it is printed next to the port. The GSM7252PS may be one: then use
   `--console-baud 9600`.
-- **The S3300's port** is for NETGEAR's own support, and needs a special adapter.
+- **The S3300's port** is for NETGEAR's own support and needs a special adapter, going by an
+  excerpt of its hardware guide.
 - **One user at a time.** The port is locked while it is used, and one that another program has
   locked is refused. If somebody is logged in, that is an error, unless you give
   `--console-use-open-session`. In a configuration mode it always is.

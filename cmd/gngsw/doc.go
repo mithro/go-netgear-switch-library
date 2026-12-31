@@ -259,9 +259,9 @@
 // # The serial console
 //
 // --backend console uses the command line on the switch's serial port, for every command
-// that works over SSH or telnet on the GSM7252PS, the M4300s and the S3300, whose port
-// NETGEAR says is for its support only and needs a special adapter. It has to be asked
-// for, and needs no --host:
+// that works over SSH or telnet on the GSM7252PS, the M4300s and the S3300. The S3300's
+// port seems to be for NETGEAR's support only and to need a special adapter. The console
+// has to be asked for, and needs no --host:
 //
 //	gngsw --model m4300-24x --backend console --console /dev/ttyUSB0 --http-password-file pw.txt ports
 //
