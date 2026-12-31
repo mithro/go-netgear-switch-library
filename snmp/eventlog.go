@@ -207,8 +207,15 @@ type EventLogRows struct {
 // "(hidden)" stands for it and for what follows in the line. In a URL, only the password is
 // replaced. The switch's own log, and the syslog servers that it sends to, still have it.
 //
-// The commands known are those of NETGEAR's manuals and a few of other switches. "Password
-// changed" and the like can lose their last word, since it could be a password.
+// The commands known are those of NETGEAR's manuals and a few of other switches. How a switch
+// writes them into its log was never seen, so it is rather too much that is hidden than too
+// little: "Error: password expired" loses its last word. Still shown are
+//   - a password or key alone, without the rest of its command, that is neither at the start of
+//     the message or a line nor after punctuation, as in "entered password X";
+//   - a password in plain words, such as "the password of bob is X";
+//   - one that is itself a word of such messages, as in "enable password changed", or begins
+//     like one, as in "password changed by X";
+//   - commands with words shortened further than expected, and those not known here.
 func ParseEventLog(in EventLogRows, timeBase, messageBase string) (model.EventLog, error) {
 	t0, ok0 := firstInt(in.Total)
 	t1, ok1 := firstInt(in.TotalAfter)
@@ -285,7 +292,7 @@ func ParseEventLog(in EventLogRows, timeBase, messageBase string) (model.EventLo
 
 	events := make([]model.Event, len(rows))
 	for i, row := range rows {
-		events[i] = model.Event{Message: cmdsecret.Hide(messageText[row]), TimeText: timeText[row]}
+		events[i] = model.Event{Message: cmdsecret.HideInMessage(messageText[row]), TimeText: timeText[row]}
 		if stamps[i] >= 0 {
 			events[i].AgeSeconds = model.Ptr(max(0, upTicks-stamps[i]) / 100)
 		}

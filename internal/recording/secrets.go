@@ -176,11 +176,10 @@ func patternSpans(text string, patterns []pattern) []span {
 	return spans
 }
 
-// commandSpans finds the secrets in commands, which a log can have too.
-func commandSpans(text string) []span {
-	var spans []span
-	for _, found := range cmdsecret.Find(text) {
-		spans = append(spans, span{start: found.Start, end: found.End, label: "secret in a command"})
+func commandSpans(secrets []cmdsecret.Span) []span {
+	spans := make([]span, len(secrets))
+	for i, found := range secrets {
+		spans[i] = span{start: found.Start, end: found.End, label: "secret in a command"}
 	}
 	return spans
 }
@@ -229,15 +228,10 @@ func (s *Secrets) clean(chunks [][]byte, what kind) ([][]byte, error) {
 	switch what {
 	case knownOnly:
 	case terminalText:
-		spans = append(append(spans, patternSpans(whole, textPatterns)...), commandSpans(whole)...)
+		spans = append(append(spans, patternSpans(whole, textPatterns)...), commandSpans(cmdsecret.InSession(whole))...)
 	case webText:
 		spans = append(append(spans, patternSpans(whole, webPatterns)...), inputSpans(whole)...)
-		for _, found := range commandSpans(whole) {
-			if tag := strings.IndexByte(whole[found.start:found.end], '<'); tag > 0 {
-				found.end = found.start + tag
-			}
-			spans = append(spans, found)
-		}
+		spans = append(spans, commandSpans(cmdsecret.InPage(whole))...)
 	}
 	spans = merge(append(spans, s.nameSpans(whole)...))
 

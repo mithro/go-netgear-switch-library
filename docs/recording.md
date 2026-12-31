@@ -124,7 +124,9 @@ guessed. The login before them is another matter, see above.
 
 The passwords, communities and web sessions that the program knows are replaced in every
 usual spelling, and so is what looks like a password, community, private key or hash. In a
-command that has one, such as `username` or `snmptrap`, the rest of the line goes too. If
+command that has one, such as `username` or `snmptrap`, the rest of the line goes too, in a
+page up to the next tag or the end of the string. A page that shows `password X`, `key X` or
+`enable password X` keeps it, since a label can look the same. If
 one of the known ones were still there, nothing would be written. MAC and IP addresses and
 serial numbers stay.
 
