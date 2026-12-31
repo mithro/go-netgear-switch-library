@@ -293,6 +293,9 @@ func TestCLI(t *testing.T) {
 			})
 		}
 		for _, op := range sharedReads() {
+			if onlyGoHas(m, b, op.Name) {
+				continue
+			}
 			command, ok := cliReads[op.Name]
 			if !ok {
 				t.Errorf("cliReads has no command for %s", op.Name)
@@ -307,7 +310,7 @@ func TestCLI(t *testing.T) {
 		compare("show", true, nil, "show")
 		compare("show --json", true, nil, "show", "--json")
 		for _, op := range sharedWrites() {
-			if noBackendArgument[op.Name] && pythonDialsSSH(m, b) || onlyGoWrites(m, b, op.Name) {
+			if noBackendArgument[op.Name] && pythonDialsSSH(m, b) || onlyGoHas(m, b, op.Name) {
 				continue
 			}
 			usual := writeOps[op.Name].usual(factsFor(m)).name

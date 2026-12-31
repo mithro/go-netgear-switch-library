@@ -132,6 +132,10 @@ func TestAWrongPageAfterAWriteSaysThatItWasSent(t *testing.T) {
 				}},
 			"SetPoE": {spec.PoeCmd, spec.PortStatusCmd, "PoE of port 2",
 				func(w *fastpath.Writer) error { return w.SetPoE(ctx, 2, false, true) }},
+			"SetPoEConfig": {spec.PoeConfigCmd, spec.PoeCmd, "the PoE configuration of port 2",
+				func(w *fastpath.Writer) error {
+					return w.SetPoEConfig(ctx, 2, model.PoEConfig{Priority: model.Ptr(model.PoEPriorityHigh)}, true)
+				}},
 			"CyclePoE": {spec.PoeCmd, spec.PortStatusCmd, "PoE of port 2",
 				func(w *fastpath.Writer) error { return w.CyclePoE(ctx, 2, fastpath.DefaultPoeCycleTimeouts(), true) }},
 			"ClearPoEFault": {spec.PoeCmd, spec.PortStatusCmd, "PoE of port 2",
@@ -145,7 +149,7 @@ func TestAWrongPageAfterAWriteSaysThatItWasSent(t *testing.T) {
 			"DeleteVLAN": {spec.VlanBriefCmd, spec.PvidCmd, "VLAN 77",
 				func(w *fastpath.Writer) error { return w.DeleteVLAN(ctx, 77, true) }},
 		} {
-			if strings.Contains(name, "PoE") && m.PoEPortCount == 0 {
+			if strings.Contains(name, "PoE") && m.PoEPortCount == 0 || name == "SetPoEConfig" && spec.PoeConfigCmd == "" {
 				continue
 			}
 			sw, err := NewVirtualSwitch(key)

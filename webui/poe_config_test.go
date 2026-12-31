@@ -259,6 +259,37 @@ func TestSetPoEConfigRefusesBeforeItSends(t *testing.T) {
 		if !errors.Is(err, tc.kind) || !strings.Contains(err.Error(), tc.want) || len(sess.forms)+len(sess.bodies) != 0 {
 			t.Errorf("%s: %v after %d requests, want %q and none", what, err, len(sess.forms)+len(sess.bodies), tc.want)
 		}
+		if strings.Contains(tc.want, "outside 3000") && !errors.Is(err, model.ErrNothingChanged) {
+			t.Errorf("%s: %v does not say that nothing was changed", what, err)
+		}
+	}
+	// A device that draws more than the port would still allow could lose its power. The
+	// first port of the page delivers 3500 mW.
+	drawing := strings.Replace(readFixture(t, pages["gsm7252ps"]), `NAME=1.0.48.v_1_2_15 VALUE="3500"`, `NAME=1.0.48.v_1_2_15 VALUE="15500"`, 1)
+	highPower := strings.Replace(drawing, `NAME=1.0.48.v_1_2_6 VALUE="Disable"`, `NAME=1.0.48.v_1_2_6 VALUE="802.3at"`, 1)
+	// The mode and the limit that it has already take nothing away.
+	for _, same := range []model.PoEConfig{poeConfigOf("high", "Disable", "", 0, ""), poeConfigOf("high", "", "", 15400, "")} {
+		sess := &changeSession{page: drawing}
+		if err := mustNewWriter(t, sess, "gsm7252ps").SetPoEConfig(context.Background(), 1, same, false); errors.Is(err, model.ErrProtectedPort) || len(sess.forms) != 1 {
+			t.Errorf("%s, as it is: %v after %d requests, want 1", poeConfigWords(same), err, len(sess.forms))
+		}
+	}
+	for want, tc := range map[string]struct {
+		page   string
+		config model.PoEConfig
+	}{
+		"delivers 3500 mW now, and the limit would be 3000 mW":                      {readFixture(t, pages["gsm7252ps"]), poeConfigOf("", "", "", 3000, "")},
+		"delivers 15500 mW now, and the power mode Disable allows at most 15400 mW": {highPower, poeConfigOf("", "Disable", "", 0, "")},
+	} {
+		sess := &changeSession{page: tc.page}
+		err := mustNewWriter(t, sess, "gsm7252ps").SetPoEConfig(context.Background(), 1, tc.config, false)
+		if !errors.Is(err, model.ErrProtectedPort) || !strings.Contains(err.Error(), want) || len(sess.forms) != 0 {
+			t.Errorf("%v after %d requests, want %q and none", err, len(sess.forms), want)
+		}
+		_ = mustNewWriter(t, sess, "gsm7252ps").SetPoEConfig(context.Background(), 1, tc.config, true)
+		if len(sess.forms) != 1 {
+			t.Errorf("%s, with force: %d requests, want 1", want, len(sess.forms))
+		}
 	}
 	// A setting that cannot be read cannot be sent back or compared.
 	unreadable := &changeSession{page: strings.Replace(readFixture(t, pages["gsm7228ps"]), `NAME=1.0.48.v_1_2_8 VALUE="30000"`, `NAME=1.0.48.v_1_2_8 VALUE="lots"`, 1)}

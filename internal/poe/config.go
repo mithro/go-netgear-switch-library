@@ -13,14 +13,11 @@ import (
 // Unlike the other errors of this package, those about a change wrap the error of
 // package model that says what is wrong with it: they do not depend on a backend.
 
-// minLimitMw is the lowest power limit that the web pages and the manuals allow.
-const minLimitMw = 3000
+// MinLimitMw is the lowest power limit that the web pages and the manuals allow.
+const MinLimitMw = 3000
 
-// NoConfigByCLI is why the command line cannot change the PoE configuration of m.
-func NoConfigByCLI(m *model.SwitchModel) string {
-	return fmt.Sprintf("model %q: the manual has commands for the PoE configuration, but no capture shows what "+
-		"\"show poe port configuration all\" answers, so a change could not be checked; use the HTTP backend", m.Key)
-}
+// dot3AFMw is the most that a port delivers under IEEE 802.3af, at its own end of the cable.
+const dot3AFMw = 15400
 
 // CheckChange returns an error if c changes nothing.
 func CheckChange(c model.PoEConfig) error {
@@ -46,8 +43,16 @@ func Code[K cmp.Ordered, T ~string](setting string, want T, codes map[K]T) (K, e
 }
 
 // CheckLimit returns an error unless the limit that c gives to a port, which is now
-// as in before, can take effect. stepMw is the smallest step the switch stores.
+// as in before, can take effect. stepMw is the smallest step the switch stores. It is
+// for before the change, so the error also wraps [model.ErrNothingChanged].
 func CheckLimit(c model.PoEConfig, before model.PoEStatus, stepMw int) error {
+	if err := checkNewLimit(c, before, stepMw); err != nil {
+		return fmt.Errorf("%w: %w", model.ErrNothingChanged, err)
+	}
+	return nil
+}
+
+func checkNewLimit(c model.PoEConfig, before model.PoEStatus, stepMw int) error {
 	limitType := wantedLimitType(c, before)
 	switch {
 	case c.PowerLimitMw != nil && !isUser(limitType):
@@ -67,14 +72,41 @@ func CheckLimit(c model.PoEConfig, before model.PoEStatus, stepMw int) error {
 	return nil
 }
 
+// CheckDraw returns an error if c allows a port less power than it delivers now, which
+// before must say, since that could cut off the device. It needs force, so the error wraps
+// [model.ErrProtectedPort]. A value that the port has already takes nothing away. A device
+// can draw more later, and then nothing warns.
+func CheckDraw(c model.PoEConfig, before model.PoEStatus) error {
+	if before.PowerMw == nil {
+		return nil // PoE is off
+	}
+	refuse := func(most int, what string) error {
+		return fmt.Errorf("PoE port %d delivers %d mW now, and %s %d mW, so its device could lose its power. "+
+			"Nothing was changed; pass force=true to do it anyway: %w", before.Port, *before.PowerMw, what, most, model.ErrProtectedPort)
+	}
+	if c.PowerLimitMw != nil || c.LimitType != nil {
+		limit := cmp.Or(c.PowerLimitMw, before.PowerLimitMw)
+		same := isUser(before.LimitType) && limit != nil && before.PowerLimitMw != nil && *limit == *before.PowerLimitMw
+		if isUser(wantedLimitType(c, before)) && limit != nil && *limit < *before.PowerMw && !same {
+			return refuse(*limit, "the limit would be")
+		}
+	}
+	// The GSM7252PS calls 802.3af "Disable": no high power.
+	if c.PowerMode != nil && *before.PowerMw > dot3AFMw && !strings.EqualFold(text(c.PowerMode), text(before.PowerMode)) &&
+		(strings.EqualFold(string(*c.PowerMode), string(model.PoEPowerModeDot3AF)) || strings.EqualFold(string(*c.PowerMode), "Disable")) {
+		return refuse(dot3AFMw, fmt.Sprintf("the power mode %s allows at most", *c.PowerMode))
+	}
+	return nil
+}
+
 func checkLimit(limit int, before model.PoEStatus, stepMw int) error {
 	switch {
 	case before.MaxPowerMw == nil:
 		return fmt.Errorf("PoE port %d: the switch does not say how much power the port can deliver, so the limit cannot be checked: %w",
 			before.Port, model.ErrConfig)
-	case limit < minLimitMw || limit > *before.MaxPowerMw:
+	case limit < MinLimitMw || limit > *before.MaxPowerMw:
 		return fmt.Errorf("PoE port %d: a power limit of %d mW is outside %d-%d mW: %w",
-			before.Port, limit, minLimitMw, *before.MaxPowerMw, model.ErrConfig)
+			before.Port, limit, MinLimitMw, *before.MaxPowerMw, model.ErrConfig)
 	case limit%stepMw != 0:
 		return fmt.Errorf("PoE port %d: this switch stores power limits in steps of %d mW, so not %d mW: %w",
 			before.Port, stepMw, limit, model.ErrConfig)
@@ -111,12 +143,12 @@ func Verify(c model.PoEConfig, before, after model.PoEStatus) error {
 	}
 	return &model.WriteVerificationError{
 		Msg:    fmt.Sprintf("the PoE configuration of port %d did not read back as requested: %s", before.Port, strings.Join(wrong, "; ")),
-		Before: configText(before), After: configText(after),
+		Before: ConfigText(before), After: ConfigText(after),
 	}
 }
 
-// configText is the configuration as text, since %v prints addresses for it.
-func configText(s model.PoEStatus) string {
+// ConfigText is the configuration of a port as text, since %v prints addresses for it.
+func ConfigText(s model.PoEStatus) string {
 	return fmt.Sprintf("on: %t, priority: %s, mode: %s, limit type: %s, limit in mW: %s, detection: %s", s.AdminEnabled,
 		text(s.Priority), text(s.PowerMode), text(s.LimitType), text(s.PowerLimitMw), text(s.DetectionType))
 }

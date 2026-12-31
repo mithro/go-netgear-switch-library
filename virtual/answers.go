@@ -28,7 +28,7 @@
 //	get_lldp                 SHCT       SHCT       SHCT       SHT
 //	get_macs                 SHCT       SHCT       SHCT       SHT
 //	get_poe                  ----       SHCT       SHCT       SHT
-//	get_poe_budget           ----       S---       SHCT       SHT
+//	get_poe_budget           ----       S-CT       SHCT       SHT
 //	get_sensors              SHCT       SHCT       SHCT       S-T
 //	get_mgmt_ip              SHCT       SHCT       SHCT       SHT
 //	get_hostname             SHCT       S-CT       SHCT       SHT

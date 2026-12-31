@@ -520,7 +520,7 @@ var oneStateChanges = map[string]osChange{
 		fields: slices.Concat([]osField{osPoE, osLink, osPoEPower}, osPoEConfig, osPoEBudget),
 	},
 	// The priority, which every backend that has this operation can change. The
-	// other settings are in TestSetPoEConfigOverTheWeb.
+	// other settings are in TestFacadeSetPoEConfigAlikeOverTheWebAndTheCommandLine.
 	"set_poe_config": {
 		prepare: osPoweringPoE,
 		steps: []osWrite{func(ctx context.Context, sw *netgearswitch.Switch, w netgearswitch.Write) error {
@@ -1062,8 +1062,12 @@ var osNoPoEValue = map[string]struct {
 	"gs728tpp snmp":  {[]string{"power", "mode", "limit type", "limit", "maximum power", "detection type"}, "no known column has it, and there is no vendor table with the power"},
 	"ssh":            {[]string{"priority", "mode", "limit type", "limit", "detection type"}, "show poe port info all has no such column"},
 	"telnet":         {[]string{"priority", "mode", "limit type", "limit", "detection type"}, "show poe port info all has no such column"},
-	"gs728tpp http":  {[]string{"mode", "limit type", "maximum power", "detection type"}, "the page's data does not have it"},
-	"gs305ep http":   {[]string{"maximum power"}, "the captured pages do not have it"},
+	"m4300-16x ssh": {[]string{"priority", "mode", "limit type", "limit", "detection type", "power available", "power in use"},
+		"show poe port info all has no such column, and the budget's powers have no unit"},
+	"m4300-16x telnet": {[]string{"priority", "mode", "limit type", "limit", "detection type", "power available", "power in use"},
+		"show poe port info all has no such column, and the budget's powers have no unit"},
+	"gs728tpp http": {[]string{"mode", "limit type", "maximum power", "detection type"}, "the page's data does not have it"},
+	"gs305ep http":  {[]string{"maximum power"}, "the captured pages do not have it"},
 }
 
 // osPoEMissing returns why the answer of a backend has no such PoE value, or "".

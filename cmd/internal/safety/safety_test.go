@@ -442,6 +442,9 @@ func TestCancelledWrite(t *testing.T) {
 		t.Errorf("the advice is given twice: %v", again)
 	}
 	unchanged := fmt.Errorf("%w: %w", fastpath.ErrNothingChanged, context.Canceled)
+	if stopped := (&fastpath.StoppedPartWayError{Err: context.Canceled}); CancelledWrite(stopped).Error() != stopped.Error() {
+		t.Errorf("CancelledWrite of an error that says what is set = %v", CancelledWrite(stopped))
+	}
 	if got := CancelledWrite(unchanged); got.Error() != unchanged.Error() {
 		t.Errorf("CancelledWrite of a write that changed nothing = %v", got)
 	}

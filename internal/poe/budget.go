@@ -15,6 +15,9 @@ type BudgetLabels struct {
 	Status    string // of the power supply
 	Consumed  string // the power in use
 	Threshold string // the usage threshold
+	// BareNumbers lets the powers come without a unit. What they mean is then not
+	// known, so both are nil and PowerUnitConfirmed is false. Elsewhere that is an error.
+	BareNumbers bool
 }
 
 // Budget makes the budget of one group from the labels and values the switch
@@ -38,11 +41,18 @@ func Budget(group string, fields map[string]string, labels BudgetLabels) (model.
 	if b.Group, err = strconv.Atoi(group); err != nil {
 		return b, fmt.Errorf("the unit %q is not a number", group)
 	}
-	if b.NominalMw, err = power(fields[nominal]); err != nil {
-		return b, fmt.Errorf("%q: %w", nominal, err)
+	for _, p := range []struct {
+		label string
+		mw    **int
+	}{{nominal, &b.NominalMw}, {labels.Consumed, &b.ConsumedMw}} {
+		if labels.BareNumbers && numberRE.MatchString(fields[p.label]) {
+			b.PowerUnitConfirmed = false
+		} else if *p.mw, err = power(fields[p.label]); err != nil {
+			return b, fmt.Errorf("%q: %w", p.label, err)
+		}
 	}
-	if b.ConsumedMw, err = power(fields[labels.Consumed]); err != nil {
-		return b, fmt.Errorf("%q: %w", labels.Consumed, err)
+	if !b.PowerUnitConfirmed {
+		b.NominalMw, b.ConsumedMw = nil, nil
 	}
 	status := model.PoESupplyStatus(strings.ToLower(fields[labels.Status]))
 	if !slices.Contains([]model.PoESupplyStatus{model.PoESupplyOn, model.PoESupplyOff, model.PoESupplyFaulty}, status) {

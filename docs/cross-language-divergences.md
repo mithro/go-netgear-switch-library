@@ -1164,12 +1164,19 @@ compare both reads through the libraries, the CLIs and the MCP servers.
    Python gives the numbers. Neither names 1 or 2 on the GS728TPP.
 5. **`set_poe_config` is only in Go** (`docs/hardware-findings.md`, POE-2). For the
    same function Python needs: `set_poe_config(port, *, priority, power_mode,
-   limit_type, power_limit_mw, detection_type, force, backend)`, a CLI command
+   limit_type, power_limit_mw, detection_type, force, backend)` over SNMP, the web UI and
+   the command line, a CLI command
    `set-poe-config` with `--priority`, `--power-mode`, `--limit-type`, `--limit-mw`
    and `--detection`, an MCP tool with the library's argument names, and the operation
    in its capability table with the same refusals and caveats. Its fake must keep the
    columns that a row of the PoE page carries, which it now ignores, and the priority
    column over SNMP. Its GS305EP page is invented and has to be replaced first.
+
+6. **`get_poe_budget` over the command line of the M4300-16X is only in Go**, from the
+   manual's sample. Python refuses it, since no output was saved. The sample's powers have
+   no unit, so Go gives None for both and `power_unit_confirmed` false; a Python version
+   should too. Meanwhile `onlyGoHas` in `test/crosslang/known.go` leaves it out of the
+   comparisons, and `TestWrites` checks that Python still refuses.
 
 ## One state behind every protocol of the fake (December 2026)
 
