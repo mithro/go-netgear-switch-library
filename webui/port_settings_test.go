@@ -66,6 +66,7 @@ func TestManagedPortSettingRequests(t *testing.T) {
 		{"gsm7252ps", "gsm7252ps_portsConfiguration.html", "1.48.52.", 49, "auto", map[string]string{"v_1_2_8": "Auto"}},
 	} {
 		t.Run(tc.key+" "+tc.change, func(t *testing.T) {
+			t.Parallel()
 			html := readFixture(t, tc.page)
 			s := &changeSession{page: html, after: html, reply: html}
 			err := setPort(portSettingsWriter(t, tc.key, s), tc.port, tc.change)
@@ -250,6 +251,7 @@ func TestPortSettingsOnTheFakes(t *testing.T) {
 		"gsm7252ps": {"10000 full", "auto"}, "gs110emx": {"flow off", "flow on"}, "gs305ep": plus, "gs105pe": plus,
 	} {
 		t.Run(key, func(t *testing.T) {
+			t.Parallel()
 			st := virtual.BuildState(key)
 			const port = 2
 			st.Ports[port].Description = model.Ptr("keep")
@@ -452,6 +454,7 @@ func TestPortSettingsCompareTheWholeRow(t *testing.T) {
 		{"egress limit", "gs305ep", limited, limitedOn("5", "1"), "egress rate limit changed too"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			s, port := &changeSession{page: tc.page, after: tc.after, reply: tc.page}, 1
 			if tc.key == "gs305ep" {
 				s, port = gs305epSession(t, tc.page, tc.after), 2
@@ -472,6 +475,7 @@ func TestPortSettingsCompareTheWholeRow(t *testing.T) {
 
 // On the captured pages, the members of a LAG.
 func TestPortSettingsOfLAGMembers(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		key, page, change string
 		members, not      []int

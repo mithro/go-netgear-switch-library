@@ -183,6 +183,7 @@ var (
 // Each change sends the one request that py-netgear-plus sends, with everything
 // that is not to change as the page had it.
 func TestGS305EPVLANWrites(t *testing.T) {
+	t.Parallel()
 	before := changedVLANPage(t)
 	row := row100.FindString(before)
 	excluded8 := changedVLANPage(t, change{`'31222222'`, `'31222223'`}, change{`<span>2 3 4 5 6 7 8 <i`, `<span>2 3 4 5 6 7 <i`})

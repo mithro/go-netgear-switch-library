@@ -1537,10 +1537,7 @@ func (r *osRunner) run(ctx context.Context, t *testing.T, writer string, change 
 
 func newOSRunner(t *testing.T, m *model.SwitchModel, op string, found *osFindings) *osRunner {
 	t.Helper()
-	vsw, err := virtual.NewVirtualSwitch(m.Key)
-	if err != nil {
-		t.Fatal(err)
-	}
+	vsw := startfake.New(t, m.Key)
 	// Reading a VLAN over HTTP is slow, and the seeds have many that no port
 	// uses as its PVID.
 	used := map[int]bool{1: true}
@@ -1558,8 +1555,7 @@ func newOSRunner(t *testing.T, m *model.SwitchModel, op string, found *osFinding
 }
 
 // reset puts the switch back to its seed, so that the next run does not depend
-// on the one before, and prepares it. Starting another switch would be slower:
-// each makes an SSH host key.
+// on the one before, and prepares it. Starting another switch would be slower.
 func (r *osRunner) reset(prepare ...func(*virtual.State)) {
 	st := r.vsw.State
 	st.LockState()
@@ -1613,10 +1609,7 @@ func TestOneStateBehindAllProtocols(t *testing.T) {
 }
 
 func osTestModel(t *testing.T, m *model.SwitchModel) {
-	probe, err := virtual.NewVirtualSwitch(m.Key)
-	if err != nil {
-		t.Fatal(err)
-	}
+	probe := startfake.New(t, m.Key)
 	if len(probe.State.Ports) == 0 {
 		t.Skipf("not checked: the fake has no ports, VLANs or other settings for this model")
 	}

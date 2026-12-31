@@ -16,6 +16,7 @@ import (
 	"testing"
 
 	netgearswitch "github.com/mithro/go-netgear-switch-library"
+	"github.com/mithro/go-netgear-switch-library/internal/startfake"
 	"github.com/mithro/go-netgear-switch-library/model"
 	"github.com/mithro/go-netgear-switch-library/virtual"
 )
@@ -34,10 +35,7 @@ const (
 
 func startCLICapstoneVSW(t *testing.T, modelKey string) *virtual.VirtualSwitch {
 	t.Helper()
-	vsw, err := virtual.NewVirtualSwitch(modelKey)
-	if err != nil {
-		t.Fatalf("NewVirtualSwitch(%q): %v", modelKey, err)
-	}
+	vsw := startfake.New(t, modelKey)
 	if err := vsw.Start(); err != nil {
 		t.Fatalf("VirtualSwitch.Start(%q): %v", modelKey, err)
 	}

@@ -124,10 +124,7 @@ func TestFacadeGetPoEBudget(t *testing.T) {
 		if m.PoEPortCount == 0 {
 			continue
 		}
-		vsw, err := virtual.NewVirtualSwitch(m.Key)
-		if err != nil {
-			t.Fatal(err)
-		}
+		vsw := startfake.New(t, m.Key)
 		if vsw.State.PoeBudget != nil { // values that no seed has
 			*vsw.State.PoeBudget = virtual.PoeBudgetSim{NominalMw: 720000, ConsumedMw: 51000, OperStatus: 3, ThresholdPercent: 80}
 		}
@@ -336,39 +333,42 @@ func TestPoEWebWritesDoNotNeedTheConfiguration(t *testing.T) {
 		"m4300-16x": {`VALUE="30.00"`, `VALUE="max"`},
 	} {
 		for from := 1; from <= 6; from++ {
-			vsw := startVirtualSwitch(t, key)
-			m, err := netgearswitch.GetModel(key)
-			if err != nil {
-				t.Fatal(err)
-			}
-			spec, err := webui.HTTPSpec(m)
-			if err != nil {
-				t.Fatal(err)
-			}
-			plain := *spec
-			plain.Secure = false
-			pages := &changedPages{from: from, change: change,
-				Session: webui.NewHTTPClient(fmt.Sprintf("%s:%d", vsw.Host, vsw.HTTPPort), "password", &plain)}
-			w, err := webui.NewWriter(pages, m)
-			if err != nil {
-				t.Fatal(err)
-			}
-			ctx := context.Background()
-			if err := w.CyclePoE(ctx, 1, false); err != nil {
-				t.Errorf("%s from read %d: CyclePoE: %v", key, from, err)
-			}
-			for _, on := range []bool{false, true} {
-				if err := w.SetPoE(ctx, 1, on, false); err != nil {
-					t.Errorf("%s from read %d: SetPoE(%t): %v", key, from, on, err)
+			t.Run(fmt.Sprintf("%s from read %d", key, from), func(t *testing.T) {
+				t.Parallel()
+				vsw := startVirtualSwitch(t, key)
+				m, err := netgearswitch.GetModel(key)
+				if err != nil {
+					t.Fatal(err)
 				}
-			}
-			r, err := webui.NewReader(pages, m)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if _, err := r.GetPoE(ctx); pages.reads >= from && !errors.Is(err, netgearswitch.ErrHTTPUnexpectedPage) {
-				t.Errorf("%s: GetPoE: %v, want ErrHTTPUnexpectedPage", key, err)
-			}
+				spec, err := webui.HTTPSpec(m)
+				if err != nil {
+					t.Fatal(err)
+				}
+				plain := *spec
+				plain.Secure = false
+				pages := &changedPages{from: from, change: change,
+					Session: webui.NewHTTPClient(fmt.Sprintf("%s:%d", vsw.Host, vsw.HTTPPort), "password", &plain)}
+				w, err := webui.NewWriter(pages, m)
+				if err != nil {
+					t.Fatal(err)
+				}
+				ctx := context.Background()
+				if err := w.CyclePoE(ctx, 1, false); err != nil {
+					t.Errorf("CyclePoE: %v", err)
+				}
+				for _, on := range []bool{false, true} {
+					if err := w.SetPoE(ctx, 1, on, false); err != nil {
+						t.Errorf("SetPoE(%t): %v", on, err)
+					}
+				}
+				r, err := webui.NewReader(pages, m)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err := r.GetPoE(ctx); pages.reads >= from && !errors.Is(err, netgearswitch.ErrHTTPUnexpectedPage) {
+					t.Errorf("GetPoE: %v, want ErrHTTPUnexpectedPage", err)
+				}
+			})
 		}
 	}
 }
@@ -541,10 +541,7 @@ func TestAFakePortWithPoEOffReportsNoPower(t *testing.T) {
 		if m.PoEPortCount == 0 {
 			continue
 		}
-		vsw, err := virtual.NewVirtualSwitch(m.Key)
-		if err != nil {
-			t.Fatal(err)
-		}
+		vsw := startfake.New(t, m.Key)
 		*vsw.State.Poe[1] = virtual.PoeSim{Admin: false, Detect: 1, PowerMw: 5000}
 		startfake.CheckLogins(t, vsw.State)
 		if err := vsw.Start(); err != nil {

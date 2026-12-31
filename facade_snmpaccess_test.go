@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	netgearswitch "github.com/mithro/go-netgear-switch-library"
+	"github.com/mithro/go-netgear-switch-library/internal/startfake"
 	"github.com/mithro/go-netgear-switch-library/model"
 	"github.com/mithro/go-netgear-switch-library/snmp"
 	"github.com/mithro/go-netgear-switch-library/virtual"
@@ -15,10 +16,7 @@ import (
 
 func accessSwitch(t *testing.T, key string, opts ...netgearswitch.SwitchOption) (*virtual.VirtualSwitch, *netgearswitch.Switch) {
 	t.Helper()
-	vsw, err := virtual.NewVirtualSwitch(key, virtual.WithCommunity("test-rw"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	vsw := startfake.New(t, key, virtual.WithCommunity("test-rw"))
 	vsw.State.SNMPCommunities = append(vsw.State.SNMPCommunities,
 		virtual.SNMPCommunitySim{Index: 2, Name: "test-ro", Address: "0.0.0.0", Mask: "0.0.0.0", Access: 1, Status: 1})
 	if err := vsw.Start(); err != nil {
