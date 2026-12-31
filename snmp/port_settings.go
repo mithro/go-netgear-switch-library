@@ -410,9 +410,6 @@ func (w *Writer) SetPortSpeed(ctx context.Context, port int, speed model.PortSpe
 			return fmt.Errorf("model %q: over SNMP a speed is fixed only on a port that the switch describes as a copper one, and port %d has %s. "+
 				"Nothing was sent; the command line or the web UI may do it: %w", w.model.Key, port, before.describe(w.model), model.ErrUnsupportedCapability)
 		}
-		if before.autoNeg == autoNegOff && before.fixedType == fixedType {
-			return nil
-		}
 	}
 	if err := ctx.Err(); err != nil {
 		return fmt.Errorf("nothing was sent: %w", err)
@@ -423,6 +420,7 @@ func (w *Writer) SetPortSpeed(ctx context.Context, port int, speed model.PortSpe
 	vendor, _ := GetVendorOids(w.model)
 	what := fmt.Sprintf("port %d speed -> %s", port, speed)
 	now := before
+	// Neither step is made if the port plainly has the fixed speed.
 	if fixedType != "" && now.fixedType != fixedType {
 		now, err = w.portStep(ctx, port, what, before, portCell(vendor.PortDefaultType, port, fixedType, "o"),
 			func(p portSettings) bool { return p.fixedType == fixedType })
