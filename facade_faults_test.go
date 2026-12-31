@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"math"
 	"net"
 	"net/http"
 	"regexp"
@@ -75,14 +76,14 @@ var flModes = []flMode{{"dropped", virtual.DropAfter, false}, {"lost", virtual.L
 // flResult is what came of one write with one fault.
 type flResult struct {
 	err           error
-	fault         string // the request it happened to, or "" if there were not so many
-	repeats       int    // how often that request came again
-	changes       int    // how many requests for a change there were
+	fault         string   // the request it happened to, or "" if there were not so many
+	sent          []string // the requests for a change
 	before, after map[string]string
 }
 
-// flRun makes the change on a new fake, whose nth request for a change goes wrong.
-func flRun(t *testing.T, m *model.SwitchModel, b model.Backend, change osChange, nth int, mode flMode) flResult {
+// flRun makes the change on a new fake, whose nth request for a change goes wrong. The
+// client waits so long for an answer.
+func flRun(t *testing.T, m *model.SwitchModel, b model.Backend, change osChange, nth int, mode flMode, wait time.Duration) flResult {
 	t.Helper()
 	vsw := startfake.New(t, m.Key, virtual.WithConsole())
 	st := vsw.State
@@ -98,17 +99,14 @@ func flRun(t *testing.T, m *model.SwitchModel, b model.Backend, change osChange,
 			return virtual.Fault{}
 		}
 		if r.Write {
-			out.changes++
+			out.sent = append(out.sent, r.Text)
 		}
 		switch {
 		case out.fault != "":
-			if r.Text == out.fault {
-				out.repeats++
-			}
 			if mode.forGood {
 				return virtual.Fault{Kind: virtual.DropBefore}
 			}
-		case r.Write && out.changes == nth:
+		case r.Write && len(out.sent) == nth:
 			out.fault = r.Text
 			return virtual.Fault{Kind: mode.kind}
 		}
@@ -118,13 +116,9 @@ func flRun(t *testing.T, m *model.SwitchModel, b model.Backend, change osChange,
 		t.Fatal(err)
 	}
 	defer func() { _ = vsw.Stop() }()
-	// A machine that is slower than this makes a run stop early, which is a lost answer too.
-	wait, limit := 300*time.Millisecond, 15*time.Second
+	limit := 50 * wait
 	if mode.forGood {
-		limit = 3 * time.Second
-	}
-	if nth == 0 { // nothing is lost
-		wait, limit = 20*time.Second, time.Minute
+		limit = 10 * wait
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), limit)
 	defer cancel()
@@ -162,23 +156,30 @@ func flChange(op, certPEM, keyPEM string) osChange {
 	return change
 }
 
-// flModels are the models whose writes are tried. The web pages differ most between them.
+// flModels are the models whose writes are tried, together every write that a backend has.
+// The web pages differ most between them.
 var flModels = map[model.Backend][]string{
-	model.BackendSNMP:    {"gsm7252ps", "gs728tpp"},
+	model.BackendSNMP:    {"gsm7252ps", "gs728tpp", "m4300-24x"},
 	model.BackendNSDP:    {"gs105pe", "gs110emx"},
-	model.BackendHTTP:    {"gsm7252ps", "gs728tpp", "gs110emx", "gs305ep", "gs105pe"},
-	model.BackendSSH:     {"m4300-24x"},
-	model.BackendTelnet:  {"m4300-24x"},
+	model.BackendHTTP:    {"gsm7252ps", "gs728tpp", "gs110emx", "gs305ep", "gs105pe", "m4300-16x"},
+	model.BackendSSH:     {"m4300-24x", "m4300-16x"},
+	model.BackendTelnet:  {"m4300-16x"},
 	model.BackendConsole: {"gsm7252ps"},
 }
 
 // Every write was tried once in every mode on every model and backend, on 2027-01-01
 // (upload_ssh_host_key_scp later that day). That takes too long for each run of the tests.
 //
-// flOnConsole are the writes that each run tries there. The console differs from telnet only
-// in how it is reached. flReadForAMinute are those that over SNMP look for a minute for what
-// the switch has now, whatever ctx says.
-var flOnConsole = []string{"set_port_enabled", "set_poe_config", "add_snmp_community", "generate_ssh_host_key", "save_config", "upload_certificate_scp", "upload_ssh_host_key_scp"}
+// flOnly are the writes that each run tries there: on the console, which differs from telnet
+// only in how it is reached, and on a model that is there for what the others lack.
+// flReadForAMinute are those that over SNMP look for a minute for what the switch has now,
+// whatever ctx says.
+var flOnly = map[string][]string{
+	"console/gsm7252ps": {"set_port_enabled", "set_poe_config", "generate_ssh_host_key", "save_config", "upload_ssh_host_key_scp"},
+	"snmp/m4300-24x":    {"set_mgmt_ip", "set_vlan_membership"},
+	"http/m4300-16x":    {"set_syslog_enabled", "add_syslog_collector", "remove_syslog_collector"},
+	"ssh/m4300-16x":     {"set_poe", "set_poe_config", "cycle_poe", "clear_poe_fault"},
+}
 var flReadForAMinute = []string{"add_snmp_community", "change_snmp_community", "remove_snmp_community", "set_port_speed", "set_flow_control", "set_poe_config"}
 
 // flHonest matches what the errors of the library say when a change may have been made, or
@@ -195,10 +196,19 @@ var flOff = map[string]*regexp.Regexp{
 	"https": regexp.MustCompile(`HTTPS service (is on is UNKNOWN|was left OFF)`),
 }
 
-// flAgain are the changes that may come twice: SNMP requests, since each sets a value that
-// does not depend on the one before, and turning on again what was turned off for the change: PoE on the GS728TPP's page, or HTTPS.
-func flAgain(b model.Backend, op string) bool {
-	return b == model.BackendSNMP || b == model.BackendHTTP && (op == "cycle_poe" || op == "clear_poe_fault") || op == "upload_certificate_scp"
+// flAgain is how often a request may come again. An SNMP client repeats one by itself once,
+// and each sets a value that does not depend on the one before. PoE, over SNMP and on the
+// GS728TPP's page, and HTTPS are turned on again if they were turned off for the change, and
+// PoE again and again if the switch is silent.
+func flAgain(b model.Backend, op string, mode flMode) int {
+	poe := op == "cycle_poe" || op == "clear_poe_fault"
+	switch {
+	case mode.forGood && poe && (b == model.BackendSNMP || b == model.BackendHTTP):
+		return math.MaxInt
+	case b == model.BackendSNMP, b == model.BackendHTTP && poe, op == "upload_certificate_scp":
+		return 1
+	}
+	return 0
 }
 
 // The switch carries out a request, and its answer is lost: every write over every backend
@@ -206,6 +216,27 @@ func flAgain(b model.Backend, op string) bool {
 // not say that nothing was changed, and does not make the change twice.
 func TestWritesWhoseAnswerIsLost(t *testing.T) {
 	certPEM, keyPEM := newKeyPair(t)
+	tried := func(b model.Backend, key, op string) bool {
+		only := flOnly[string(b)+"/"+key]
+		return slices.Contains(flModels[b], key) && (only == nil || slices.Contains(only, op)) &&
+			(b != model.BackendTelnet || op != "upload_certificate_scp") // it goes over SSH then too
+	}
+	for _, m := range model.Models() {
+		if len(startfake.New(t, m.Key).State.Ports) == 0 {
+			continue
+		}
+		for _, b := range capabilities.BackendsFor(m) {
+			for _, op := range capabilities.WriteOperations {
+				if capabilities.For(m, b, op).Supported() && (b != model.BackendTelnet || op.Name != "upload_certificate_scp") &&
+					!slices.ContainsFunc(flModels[b], func(key string) bool {
+						other, err := model.GetModel(key)
+						return err == nil && tried(b, key, op.Name) && capabilities.For(other, b, op).Supported()
+					}) {
+					t.Errorf("%s over %s, which %s has, is not tried", op.Name, b, m.Key)
+				}
+			}
+		}
+	}
 	for b, keys := range flModels {
 		for _, key := range keys {
 			m, err := model.GetModel(key)
@@ -213,8 +244,7 @@ func TestWritesWhoseAnswerIsLost(t *testing.T) {
 				t.Fatal(err)
 			}
 			for _, op := range capabilities.WriteOperations {
-				if !capabilities.For(m, b, op).Supported() || b == model.BackendConsole && !slices.Contains(flOnConsole, op.Name) ||
-					b == model.BackendTelnet && op.Name == "upload_certificate_scp" { // it goes over SSH then too
+				if !capabilities.For(m, b, op).Supported() || !tried(b, key, op.Name) {
 					continue
 				}
 				change := flChange(op.Name, certPEM, keyPEM)
@@ -224,18 +254,21 @@ func TestWritesWhoseAnswerIsLost(t *testing.T) {
 				}
 				t.Run(fmt.Sprintf("%s/%s/%s", b, key, op.Name), func(t *testing.T) {
 					t.Parallel()
-					good := flRun(t, m, b, change, 0, flMode{})
-					if good.err != nil || good.changes == 0 {
-						t.Fatalf("without a fault: %d changes, %v", good.changes, good.err)
+					good := flRun(t, m, b, change, 0, flMode{}, 20*time.Second)
+					if good.err != nil || len(good.sent) == 0 {
+						t.Fatalf("without a fault: sent %q, %v", good.sent, good.err)
 					}
 					for _, mode := range flModes {
 						if b == model.BackendConsole && mode.name != "lost" || // each login takes 3 seconds
-							mode.forGood && slices.Contains(flReadForAMinute, op.Name) && b == model.BackendSNMP && key == "gsm7252ps" {
+							mode.forGood && slices.Contains(flReadForAMinute, op.Name) && b == model.BackendSNMP {
 							continue
 						}
-						for nth := 1; nth <= good.changes; nth++ {
-							r := flRun(t, m, b, change, nth, mode)
-							flCheck(t, fmt.Sprintf("%s, change %d, %.80q", mode.name, nth, r.fault), r, good, flAgain(b, op.Name))
+						for nth := 1; nth <= len(good.sent); nth++ {
+							r := flRun(t, m, b, change, nth, mode, 300*time.Millisecond)
+							if r.fault == "" { // the machine may be slow
+								r = flRun(t, m, b, change, nth, mode, 5*time.Second)
+							}
+							flCheck(t, fmt.Sprintf("%s, change %d, %.80q", mode.name, nth, r.fault), r, good, flAgain(b, op.Name, mode))
 						}
 					}
 				})
@@ -244,14 +277,18 @@ func TestWritesWhoseAnswerIsLost(t *testing.T) {
 	}
 }
 
-func flCheck(t *testing.T, what string, r, good flResult, again bool) {
+func flCheck(t *testing.T, what string, r, good flResult, again int) {
 	t.Helper()
 	if r.fault == "" {
-		t.Logf("%s: this change was not reached: %v", what, r.err)
+		t.Errorf("%s: this change was not reached: %v", what, r.err)
 		return
 	}
-	if r.repeats > 0 && !again {
-		t.Errorf("%s: it was sent %d times more", what, r.repeats)
+	// Some changes have the same request twice, as Text has no values of SNMP.
+	times := func(of flResult) int {
+		return len(slices.DeleteFunc(slices.Clone(of.sent), func(text string) bool { return text != r.fault }))
+	}
+	if more := times(r) - max(times(good), 1); more > again {
+		t.Errorf("%s: it was sent %d times more, want %d at most", what, more, again)
 	}
 	if r.err == nil {
 		if !maps.Equal(r.after, good.after) {
