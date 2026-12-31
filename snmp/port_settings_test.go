@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -173,5 +174,19 @@ func TestSetOnceIsNotSentAgain(t *testing.T) {
 		if got != want {
 			t.Errorf("%d requests, want %d", got, want)
 		}
+	}
+}
+
+// A speed is only fixed on a twisted-pair port, so no other type may count as one.
+func TestCopperTypes(t *testing.T) {
+	var got []int
+	for number, kind := range mauTypeOf {
+		if kind.copper {
+			got = append(got, number)
+		}
+	}
+	slices.Sort(got)
+	if want := []int{10, 11, 15, 16, 29, 30, 54, 103, 104}; !slices.Equal(got, want) {
+		t.Errorf("copper types %v, want %v", got, want)
 	}
 }
