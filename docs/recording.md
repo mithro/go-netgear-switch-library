@@ -79,8 +79,11 @@ value, or whether a saved configuration survives a restart.
 - Over SNMP: GET and GETNEXT. A request that gets no answer is sent once more; that is
   the only thing repeated. Over NSDP: one read.
 - Before all that: a connection for the HTTPS certificate and one for the SSH host key,
-  without a login. If one is pinned and another comes, or none, the run ends there, before
-  any password or community is sent.
+  without a login. If one is pinned and another comes, the run ends there, before any
+  password or community is sent. So it does if none comes, unless `--backend` names an
+  interface that does not depend on it.
+- A redirect after the login is recorded but not followed. How a real switch answers a web
+  login was never seen.
 
 A guard at each connection checks this again and refuses anything else, whatever the list
 says. There is one connection at a time, one second between two requests, and at most one
