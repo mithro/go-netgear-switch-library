@@ -32,9 +32,10 @@ as part of its work.
   deleting a VLAN over NSDP. Each can cut you off, or cannot be undone.
 - Turning off the service that the call itself uses, or the last one that lets anybody in, and
   generating a host key on a stack.
-- An SNMP community that this program uses, and the last one that can write. The one that the
-  change itself goes out with is refused with `Force` too. So is every change if the switch
-  hides the names. Over MCP, giving more access with a community needs `force` as well.
+- An SNMP community that this program uses, and the last one that can write. Over SNMP, the one that
+  the change itself goes out with is refused with `Force` too, and so is every change if the switch
+  hides the names; the command line can change the first. Over MCP, giving more access with a
+  community needs `force` as well.
 
 **`set_service`, `generate_ssh_host_key`, `delete_ssh_host_key` and the operations on SNMP
 access were never tried on a real switch.** They follow NETGEAR's manuals and MIB. Have a serial
@@ -184,7 +185,7 @@ the MCP tools.
 | SNMP, web UI, SSH, telnet | `get_ports`, `get_stats`, `get_vlans`, `get_pvids`, `get_lldp`, `get_macs`, `get_sensors`, `get_mgmt_ip`, `get_hostname`, `get_syslog`, `set_port_enabled`, `set_vlan_membership`, `set_mgmt_ip`, `remove_syslog_collector` |
 | web UI, SSH, telnet | `get_users`, `get_services` |
 | web UI, SSH\*, telnet\* | `get_ssh_host_key_status` |
-| SNMP\* | `get_snmp_access`, `add_snmp_community`, `change_snmp_community`, `remove_snmp_community` |
+| SNMP\*, SSH\*, telnet\* | `get_snmp_access`, `add_snmp_community`, `change_snmp_community`, `remove_snmp_community` |
 | SNMP, SSH, telnet | `set_port_description`, `set_pvid`, `create_vlan`, `delete_vlan`, `set_hostname`, `set_syslog_enabled` |
 | SNMP\*, web UI\*, SSH, telnet | `set_port_speed`, `set_flow_control` |
 | SSH\*, telnet\* | `save_config`, `set_service` |
@@ -242,7 +243,7 @@ the MCP tools.
 | SNMP, SSH, telnet | `get_hostname`, `set_port_description`, `set_pvid`, `create_vlan`, `delete_vlan`, `set_hostname`, `set_syslog_enabled` |
 | web UI, SSH, telnet | `get_users`, `get_services`, `set_mgmt_ip` |
 | web UI, SSH\*, telnet\* | `get_ssh_host_key_status` |
-| SNMP\* | `get_snmp_access`, `add_snmp_community`, `change_snmp_community`, `remove_snmp_community` |
+| SNMP\*, SSH\*, telnet\* | `get_snmp_access`, `add_snmp_community`, `change_snmp_community`, `remove_snmp_community` |
 | SNMP\*, web UI\*, SSH\*, telnet\* | `set_poe_config` |
 | SNMP\*, web UI\*, SSH, telnet | `set_port_speed`, `set_flow_control` |
 | SSH\*, telnet\* | `save_config`, `set_service` |
@@ -299,12 +300,11 @@ the MCP tools.
 | web UI, SSH, telnet | `get_users`, `get_services`, `set_mgmt_ip` |
 | web UI, SSH\*, telnet\* | `get_ssh_host_key_status` |
 | SNMP | `get_event_log` |
-| SNMP\* | `get_snmp_access`, `add_snmp_community`, `change_snmp_community`, `remove_snmp_community` |
+| SNMP\*, SSH\*, telnet\* | `get_snmp_access`, `save_config`, `add_snmp_community`, `change_snmp_community`, `remove_snmp_community` |
 | SNMP\*, web UI\*, SSH\*, telnet\* | `set_poe_config` |
 | SNMP, SSH, telnet | `set_port_description`, `set_hostname`, `set_syslog_enabled`, `remove_syslog_collector` |
 | SNMP\*, web UI\*, SSH, telnet | `set_port_speed` |
 | SNMP\*, SSH, telnet | `set_flow_control` |
-| SNMP\*, SSH\*, telnet\* | `save_config` |
 | SSH\*, telnet\* | `set_service` |
 | telnet\* | `generate_ssh_host_key`, `delete_ssh_host_key` |
 | SSH, telnet | `add_syslog_collector`, `upload_certificate_scp` |
@@ -387,7 +387,7 @@ This is the S3300-52X-PoE+. `s3300` is another name for the key.
 | web UI, telnet | `set_mgmt_ip` |
 | SNMP\*, telnet\* | `save_config` |
 | web UI | `upload_certificate` |
-| refused, not checked: telnet | `set_poe_config` |
+| refused, not checked: telnet | `get_snmp_access`, `set_poe_config`, `add_snmp_community`, `change_snmp_community`, `remove_snmp_community` |
 | refused, not checked: web UI | `set_pvid`, `create_vlan`, `delete_vlan` |
 | not available | `get_ssh_host_key_status`, `nsdp_device`, `set_service`, `generate_ssh_host_key`, `delete_ssh_host_key`, `upload_certificate_scp` |
 

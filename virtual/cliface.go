@@ -772,6 +772,9 @@ func (f *CliFace) run(command string) string {
 	if out, handled := f.hostKeyCommand(c); handled {
 		return out
 	}
+	if out, handled := f.communityCommand(c); handled {
+		return out
+	}
 	// Configuration commands (and mode changes) first: a config command is
 	// never also a "show" command, and a mis-moded one must be REJECTED
 	// rather than silently applied -- that is what proves the writer
@@ -804,6 +807,8 @@ func (f *CliFace) run(command string) string {
 		return f.renderPoEBudget()
 	case f.spec.PoeConfigCmd:
 		return f.renderPoEConfig()
+	case f.spec.SNMPCommunityCmd:
+		return f.renderCommunities()
 	case f.spec.EnvironmentCmd:
 		return f.renderEnvironment()
 	case f.spec.NetworkCmd:

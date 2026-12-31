@@ -81,6 +81,19 @@ func hostKeyCaveat(m *model.SwitchModel, op Operation) string {
 	return "the command comes from a manual and was never recorded on a switch: " + spec.ServiceWriteSource + sshOff
 }
 
+// accessCaveat is what the operations on SNMP communities rest on: SNMP-1 in
+// docs/hardware-findings.md.
+func accessCaveat(m *model.SwitchModel, backend model.Backend) string {
+	if backend == model.BackendSNMP {
+		return snmp.AccessCaveat
+	}
+	spec, err := fastpath.CLISpec(m)
+	if err != nil {
+		return ""
+	}
+	return fastpath.SNMPAccessCaveat + ": " + spec.ServiceWriteSource
+}
+
 // portSettingCaveats are what a change of a port's speed or flow control over the web
 // rests on, by model. None was ever tried on a real switch.
 var portSettingCaveats = map[string]string{

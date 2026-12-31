@@ -353,6 +353,7 @@ func (c *tracedConn) Write(p []byte) (int, error) {
 // file-level doc comment and ssh.go's sshTransport.Read for the rationale
 // (a wedged switch must not hang ShellDriver's readOn loop forever).
 type telnetTransport struct {
+	screen
 	tc          *telnetConn
 	conn        net.Conn
 	readTimeout time.Duration
@@ -488,6 +489,7 @@ func dialTelnet(ctx context.Context, cfg TelnetConfig) (Transport, error) {
 		conn = &tracedConn{Conn: conn, trace: cfg.Trace}
 	}
 	t := &telnetTransport{tc: newTelnetConn(conn), conn: conn, readTimeout: timeout}
+	t.of("telnet " + addr)
 	login, cancel := context.WithTimeoutCause(ctx, chosenLimits.login, fmt.Errorf("it had not finished after %s", chosenLimits.login))
 	defer cancel()
 	finished := closeAtEnd(login, conn)

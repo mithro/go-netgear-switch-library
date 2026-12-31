@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/netip"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -13,8 +14,9 @@ import (
 )
 
 // How the fake keeps and changes its SNMP communities follows the text of NETGEAR's
-// MIB (agentSnmpCommunityConfigTable). No switch was ever seen doing it, so everything
-// here is assumed.
+// MIB (agentSnmpCommunityConfigTable), and on the command line its manuals (202-11054-02
+// for the GSM7252PS, 202-11997-09 for the M4300s). No switch was ever seen doing it, so
+// everything here is assumed.
 
 // The numbers of the access and status columns.
 const (
@@ -223,4 +225,84 @@ func (s *State) accessConfig() json.RawMessage {
 		panic(err) // only a bug can do this
 	}
 	return text
+}
+
+// cliCommunityRE matches the commands of the manuals that change a community.
+//
+// ASSUMED: that an accepted one prints nothing, that they fail outside configuration mode
+// and for a community that is not there, and that a new community is on, read-only and for
+// every address. The manuals give only the address and mask of a new one.
+var cliCommunityRE = regexp.MustCompile(`^(no )?snmp-server community (?:(ipaddr|ipmask) (\S+) |(mode|ro|rw) )?(\S+)$`)
+
+func (f *CliFace) communityCommand(c string) (string, bool) {
+	m := cliCommunityRE.FindStringSubmatch(c)
+	if m == nil || f.spec.SNMPCommunityCmd == "" {
+		return "", false
+	}
+	no, field, value, name := m[1] != "", m[2]+m[4], m[3], m[5]
+	if f.mode() != cliModeConfig || no && field != "" && field != "mode" || len(name) > 16 ||
+		slices.Contains([]string{"ipaddr", "ipmask", "mode", "ro", "rw"}, name) {
+		return cliInvalid, true
+	}
+	at := slices.IndexFunc(f.state.SNMPCommunities, func(c SNMPCommunitySim) bool { return c.Name == name })
+	if field == "" && !no {
+		if at < 0 && len(f.state.SNMPCommunities) >= maxCommunities {
+			return cliInvalid, true
+		}
+		if at < 0 {
+			f.state.createCommunity(name)
+			f.state.SNMPCommunities[len(f.state.SNMPCommunities)-1].Status = communityActive
+		}
+		return cliAccepted, true
+	}
+	if at < 0 {
+		return cliInvalid, true
+	}
+	community := &f.state.SNMPCommunities[at]
+	if value != "" {
+		if a, err := netip.ParseAddr(value); err != nil || !a.Is4() {
+			return cliInvalid, true
+		}
+	}
+	switch field {
+	case "":
+		f.state.SNMPCommunities = slices.Delete(f.state.SNMPCommunities, at, at+1)
+	case "ipaddr":
+		community.Address = value
+	case "ipmask":
+		community.Mask = value
+	case "ro":
+		community.Access = communityReadOnly
+	case "rw":
+		community.Access = communityReadWrite
+	case "mode":
+		if community.Status = communityActive; no {
+			community.Status = communityNotInService
+		}
+	}
+	return cliAccepted, true
+}
+
+// renderCommunities is "show snmpcommunity", laid out as in the sample of the CN1610's
+// manual (IBM SC27-6292-00), with the same lack of a space before "Enable" in a read-write
+// row. NETGEAR's manuals have the five columns but no sample. ASSUMED: "Disable" for every
+// community that is not active.
+func (f *CliFace) renderCommunities() string {
+	out := []string{
+		"SNMP Community Name Client IP Address Client IP Mask    Access Mode Status",
+		"------------------- ----------------- ----------------- ----------- -------",
+	}
+	list := slices.Clone(f.state.SNMPCommunities)
+	slices.SortFunc(list, func(a, b SNMPCommunitySim) int { return a.Index - b.Index })
+	for _, c := range list {
+		if f.state.HideCommunityNames && !slices.Contains(f.state.ShownCommunities, c.Index) {
+			c.Name = "********"
+		}
+		access := "Read Only   "
+		if c.Access == communityReadWrite {
+			access = "Read/Write "
+		}
+		out = append(out, fmt.Sprintf("%-19s %-17s %-17s %s%s", c.Name, c.Address, c.Mask, access, enableDisable(c.Status == communityActive)))
+	}
+	return strings.Join(out, "\n")
 }

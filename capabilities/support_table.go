@@ -37,7 +37,7 @@
 //	get_ssh_host_key_status -HC*T*     -HC*T*     -HC*T*     ---
 //	get_syslog              SHCT       SHCT       SHCT       SHT
 //	get_event_log           ?---       ?---       S---       S--
-//	get_snmp_access         S*---      S*---      S*---      S*--
+//	get_snmp_access         S*-C*T*    S*-C*T*    S*-C*T*    S*-?
 //	nsdp_device             ----       ----       ----       ---
 //	set_port_enabled        SHCT       SHCT       SHCT       SHT
 //	set_poe                 ----       SHCT       SHCT       SHT
@@ -55,9 +55,9 @@
 //	set_hostname            S-CT       S-CT       S-CT       S-T
 //	save_config             --C*T*     --C*T*     S*-C*T*    S*-T*
 //	set_service             --C*T*     --C*T*     --C*T*     ---
-//	add_snmp_community      S*---      S*---      S*---      S*--
-//	change_snmp_community   S*---      S*---      S*---      S*--
-//	remove_snmp_community   S*---      S*---      S*---      S*--
+//	add_snmp_community      S*-C*T*    S*-C*T*    S*-C*T*    S*-?
+//	change_snmp_community   S*-C*T*    S*-C*T*    S*-C*T*    S*-?
+//	remove_snmp_community   S*-C*T*    S*-C*T*    S*-C*T*    S*-?
 //	generate_ssh_host_key   ---T*      ---T*      ---T*      ---
 //	delete_ssh_host_key     ---T*      ---T*      ---T*      ---
 //	set_syslog_enabled      S-CT       S-CT       S-CT       S-T

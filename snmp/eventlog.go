@@ -45,6 +45,17 @@ const (
 
 var eventTimeRE = regexp.MustCompile(`^([A-Za-z]{3})\s+(\d{1,2})\s+(\d{2}):(\d{2}):(\d{2})\s+(\d{4})$`)
 
+// communityInEventRE matches a command about an SNMP community, whose name is a secret, up
+// to the name. The words before it are optional, and the switch takes the start of a word
+// for the word.
+var communityInEventRE = regexp.MustCompile(`(?i)(\bsnmp-s[a-z]*\s+com[a-z]*\s+(?:(?:ipaddr(?:ess)?|ipmask)\s+[0-9.]+\s+|(?:mode|ro|rw)\s+)*)\S.*`)
+
+// hideCommunity takes the name out of a message. What follows the name goes too, since a
+// name in quotes can have spaces.
+func hideCommunity(message string) string {
+	return communityInEventRE.ReplaceAllString(message, "${1}(hidden)")
+}
+
 var eventMonths = map[string]time.Month{
 	"jan": time.January, "feb": time.February, "mar": time.March,
 	"apr": time.April, "may": time.May, "jun": time.June,
@@ -201,6 +212,10 @@ type EventLogRows struct {
 // allowing 60 s of disagreement. If nothing was logged since the last wrap,
 // every age is too small by a multiple of about 497 days, and this cannot be
 // detected.
+//
+// If a message has a command "snmp-server community", "(hidden)" stands for the name in
+// it and what follows. The switch's own log, and the syslog servers that it sends to, still
+// have the name.
 func ParseEventLog(in EventLogRows, timeBase, messageBase string) (model.EventLog, error) {
 	t0, ok0 := firstInt(in.Total)
 	t1, ok1 := firstInt(in.TotalAfter)
@@ -277,7 +292,7 @@ func ParseEventLog(in EventLogRows, timeBase, messageBase string) (model.EventLo
 
 	events := make([]model.Event, len(rows))
 	for i, row := range rows {
-		events[i] = model.Event{Message: messageText[row], TimeText: timeText[row]}
+		events[i] = model.Event{Message: hideCommunity(messageText[row]), TimeText: timeText[row]}
 		if stamps[i] >= 0 {
 			events[i].AgeSeconds = model.Ptr(max(0, upTicks-stamps[i]) / 100)
 		}
