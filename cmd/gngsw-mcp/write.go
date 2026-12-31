@@ -502,7 +502,9 @@ func registerSetPoEConfig(s *mcp.Server, env EnvFunc) {
 		Description: "Change a port's PoE priority, power mode, limit type, power limit or detection type; the settings that " +
 			"are not named stay. The words are those of get_poe. Over snmp, the default of the managed models, the " +
 			"priority can be changed, but not on the GS728TPP. The limit type, power limit and detection type go over snmp only with " +
-			"backend=snmp, since nobody has seen these columns on a switch; get_poe over snmp does not show them, so read them with get_poe and backend http. The power mode does not go over snmp. Use backend http for the rest. The GSM7252PS and M4300-16X take " +
+			"backend=snmp, since nobody has seen these columns on a switch; get_poe over snmp does not show them, " +
+			"so read them with get_poe and backend http. The power mode does not go over snmp. Use backend http " +
+			"for the rest. The GSM7252PS and M4300-16X take " +
 			"them over ssh, telnet and the console too, one command per setting: if it stops half way, the error says how the port is now, " +
 			"so read that before calling again. Never tried on a real switch. " +
 			"Can be disruptive: a device on the port can lose its power, so read get_poe afterwards. A new limit below what the port " +
@@ -789,7 +791,9 @@ func registerUploadCertificate(s *mcp.Server, env EnvFunc) {
 		Description: "Upload an HTTPS SSL server certificate + private key (both PEM text) to the switch. " +
 			"Implemented for gsm7228ps/S3300 and gs728tpp (RSA keys only); a model whose mechanism is known but not " +
 			"yet implemented reports that honestly. HIGHLY disruptive -- replaces the running certificate, and the " +
-			"private key crosses the network unencrypted, unless the server is set to use the web UI of an S3300 over HTTPS; even then whatever answers at the address gets the key, unless the inventory pins the certificate. Needs force=true. The files are checked first, and " +
+			"private key crosses the network unencrypted, unless the server is set to use the web UI of an S3300 " +
+			"over HTTPS; even then whatever answers at the address gets the key, unless the inventory pins the " +
+			"certificate. Needs force=true. The files are checked first, and " +
 			"afterwards the certificate that the switch presents: 'error' also when it presents another one or " +
 			"could not be asked. According to the manuals these switches take a certificate only while HTTPS is off, but " +
 			"an S3300 with HTTPS on said that it had taken one; this does not check it. If the switch refuses, HTTPS has " +

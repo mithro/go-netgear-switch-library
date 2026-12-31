@@ -24,10 +24,14 @@
 //     management services, remote logging, and the switch's own log
 //   - [NsdpDevice]: everything a Plus-class switch reports over NSDP
 //   - [SwitchData]: one of each common read, as returned by Switch.Snapshot
+//   - [SNMPAccess]: who may use SNMP
+//   - [SSHHostKeyStatus]: which SSH host keys the switch says it has
+//   - [HTTPSCertificateStatus]: whether the switch says it has an HTTPS certificate
+//   - [PresentedCertificate] and [PresentedHostKey]: what its servers present
 //
-// Switch.GetSSHHostKeyStatus and Switch.GetHTTPSCertificateStatus return a
-// [SSHHostKeyStatus] and an [HTTPSCertificateStatus]. Switch.SaveConfig returns a
-// [SaveConfigResult].
+// Some changes say what they did: [SetServiceResult], [SNMPCommunityResult],
+// [SSHHostKeyResult], [HTTPSCertificateResult] and [SaveConfigResult]. [PoEConfig] and
+// [SNMPCommunitySettings] are what to set.
 //
 // # Nil means unknown
 //
@@ -38,10 +42,10 @@
 //
 // # JSON
 //
-// Every type has snake_case JSON tags, which are the output format of the gngsw
-// and gngsw-mcp commands. A [Pvid] encodes as a two-element array [port, vlan].
-// Call Canonical on a [SwitchData] or [NsdpDevice] before encoding it to get []
-// in place of null for collections.
+// What reads and changes return has snake_case JSON tags, which are the output format of
+// the gngsw and gngsw-mcp commands. A [Pvid] encodes as a two-element array [port, vlan].
+// Call Canonical on a [SwitchData] or [NsdpDevice] before encoding it to get [] in place
+// of null for collections.
 //
 // # Registry
 //

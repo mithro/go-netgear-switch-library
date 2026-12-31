@@ -2,6 +2,7 @@ package snmp_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -90,4 +91,37 @@ func ExampleReader_GetEventLog() {
 func ExampleDecodePortBitmap() {
 	fmt.Println(snmp.DecodePortBitmap([]byte{0xC0, 0x01}))
 	// Output: [1 2 16]
+}
+
+// Name a port. The client's community must be one that may write. A Writer reads every
+// change back.
+func ExampleWriter_SetPortDescription() {
+	vsw, err := virtual.NewVirtualSwitch("gsm7252ps")
+	if err != nil {
+		panic(err)
+	}
+	if err := vsw.Start(); err != nil {
+		panic(err)
+	}
+	defer func() { _ = vsw.Stop() }()
+
+	m, err := model.GetModel("gsm7252ps")
+	if err != nil {
+		panic(err)
+	}
+	client := snmp.NewGoSNMPClient(fmt.Sprintf("%s:%d", vsw.Host, vsw.SnmpPort), "public")
+	writer, err := snmp.NewWriter(client, m, snmp.WithProtectedPorts(49, 50))
+	if err != nil {
+		panic(err)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	fmt.Println("port 7:", writer.SetPortDescription(ctx, 7, "printer", false))
+
+	err = writer.SetPortEnabled(ctx, 49, false, false)
+	fmt.Println("port 49 off, refused:", errors.Is(err, model.ErrProtectedPort))
+	// Output:
+	// port 7: <nil>
+	// port 49 off, refused: true
 }
