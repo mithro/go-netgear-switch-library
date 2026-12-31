@@ -219,6 +219,14 @@ func (f *fakeWriter) SetService(context.Context, model.Service, bool, bool) (mod
 	return model.SetServiceResult{}, f.err
 }
 
+func (f *fakeWriter) GenerateSSHHostKey(context.Context, model.SSHKeyType, bool) (model.SSHHostKeyResult, error) {
+	return model.SSHHostKeyResult{}, f.err
+}
+
+func (f *fakeWriter) DeleteSSHHostKey(context.Context, model.SSHKeyType, bool) (model.SSHHostKeyResult, error) {
+	return model.SSHHostKeyResult{}, f.err
+}
+
 func (f *fakeWriter) SetSyslogEnabled(_ context.Context, enabled bool, force bool) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -841,6 +849,10 @@ func (f *fakeVLANReader) GetMgmtIP(context.Context) (model.MgmtIPConfig, error) 
 func (f *fakeVLANReader) GetUsers(context.Context) ([]model.SwitchUser, error) { panic("not used") }
 func (f *fakeVLANReader) GetServices(context.Context) ([]model.ServiceStatus, error) {
 	panic("not used")
+}
+
+func (*fakeVLANReader) GetSSHHostKeyStatus(context.Context) (model.SSHHostKeyStatus, error) {
+	return model.SSHHostKeyStatus{}, nil
 }
 func (f *fakeVLANReader) GetHostname(context.Context) (string, error) { panic("not used") }
 func (f *fakeVLANReader) GetSyslog(context.Context) (model.SyslogConfig, error) {

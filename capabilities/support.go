@@ -165,6 +165,9 @@ func For(m *model.SwitchModel, backend model.Backend, op Operation) Capability {
 			out.Caveat = "the commands come from a manual and were never recorded on a switch: " + spec.ServiceWriteSource
 		}
 	}
+	if out.Supported() && hostKeyOps[op.Name] && backend != model.BackendHTTP {
+		out.Caveat = hostKeyCaveat(m, op)
+	}
 	if out.Supported() && op.Name == "save_config" {
 		out.Caveat = saveConfigCaveat
 	}

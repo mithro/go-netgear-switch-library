@@ -144,8 +144,9 @@
 // VLAN membership of a trunk port is refused, since it takes the port out of trunk
 // mode and can take it out of its other VLANs. [Switch.SetVlanMembership] says
 // which trunks are recognised. These always need it: [Switch.SetMgmtIP],
-// [Switch.UploadCertificate], [Switch.UploadCertificateSCP], and [Switch.DeleteVlan]
-// over NSDP. The remaining writes never do.
+// [Switch.UploadCertificate], [Switch.UploadCertificateSCP], [Switch.DeleteSSHHostKey],
+// and [Switch.DeleteVlan] over NSDP. [Switch.GenerateSSHHostKey] needs it on a stack of
+// several switches. The remaining writes never do.
 //
 // [Switch.SetService] needs Force to turn off the service it uses itself, or the
 // last one that lets anybody in, as far as the switch says. The error wraps
@@ -262,10 +263,10 @@
 // is tested against the Python library's at commit
 // 23af0e1119b277defd88f52578aaeba4429299f1. It differs in nine verdicts, where
 // this library refuses a write that cannot work or cannot be checked. This library
-// also has save_config, set_poe_config, set_service and the four
-// operations on SNMP access. In CI each library also runs
-// against the other's simulated switches. The known differences are listed in
-// docs/cross-language-divergences.md and in the tests.
+// also has save_config, set_poe_config, set_service, the four operations on SNMP
+// access, get_ssh_host_key_status, generate_ssh_host_key and delete_ssh_host_key. In CI
+// each library also runs against the other's simulated switches. The known differences are
+// listed in docs/cross-language-divergences.md and in the tests.
 //
 // On real switches, this library's reads were run on 20 August 2026 over SNMP
 // and NSDP, on an M4300-24X, a GSM7252PS and a GS110EMX. On 31 July 2026 it

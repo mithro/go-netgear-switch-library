@@ -3,7 +3,7 @@
 package crosslang
 
 // opmap.go: the central op-name -> facade-method map runReadSuite (suite.go)
-// drives, one entry per capabilities.ReadOperations name, each pairing the
+// drives, one entry per sharedReads name, each pairing the
 // facade call with THIS suite's own non-degenerate assertion for that op's
 // result -- centralized here, keyed by capabilities.Operation.Name (the
 // SAME stable string key the capabilities package itself uses), so a later
@@ -49,7 +49,7 @@ import (
 // common denominator.
 type readCheck func(ctx context.Context, t *testing.T, sw *netgearswitch.Switch, backend model.Backend, m *model.SwitchModel)
 
-// readOps maps every one of capabilities.ReadOperations' Name values to
+// readOps maps every one of sharedReads' Name values to
 // its readCheck.
 var readOps = map[string]readCheck{
 	"get_ports":      checkGetPorts,

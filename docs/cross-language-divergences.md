@@ -46,10 +46,12 @@ Not compared:
 - Go's descriptions of single MCP arguments, which Python's server does not have,
   and the `structuredContent` that Python's SDK sends beside the text;
 - Python's asynchronous API: the tests drive the synchronous one;
-- `save_config`, `set_poe_config`, `get_snmp_access` and the writes of SNMP
-  communities, until Python has them, and `set_service`, which Python leaves out on
-  purpose (all in `pendingWrites` or `goOnlyReads`), and the serial console,
-  see "Reboots and the serial console";
+- `save_config`, `set_poe_config` and the writes of SNMP communities, until Python has
+  them, `set_service`, which Python leaves out on purpose, and `generate_ssh_host_key`
+  and `delete_ssh_host_key` (all in `pendingWrites`), and the serial console, see "Reboots
+  and the serial console";
+- `get_snmp_access`, until Python has it, and `get_ssh_host_key_status`, which only Go has
+  (`goOnlyReads`);
 - `gngsw support` and the tool `get_support`, which show the capability table with its
   reasons and caveats. Only Go has them (`goOnlyReads`);
 - the words of the reasons in the capability table. Python's send the user of a GS110EMX
@@ -874,6 +876,27 @@ connections by default; see the next section. To have the same, Python would nee
 That the GSM7252PS speaks TLS 1.0 at most, and the M4300-24X only 1.2, is from their web
 pages; for the S3300, M4300-16X and GS728TPP the versions are assumed. Neither new
 function was run against a switch.
+
+## SSH host keys and login keys (December 2026)
+
+Go has `get_ssh_host_key_status`, `generate_ssh_host_key` and `delete_ssh_host_key`
+(`Switch.GetSSHHostKeyStatus` and so on, `gngsw ssh-host-key-status`) for the GSM7252PS and
+both M4300s. Python has none of them. The evidence is KEYS-1 in
+[hardware-findings.md](hardware-findings.md): the commands are from manuals, and neither
+library has run them on a switch. To have the same, Python would need:
+
+- "Keys Present" from the SSH page and from `show ip ssh`, where "None" means no key, an
+  empty value that it is not known, and a missing line or another word is an error;
+- to refuse both changes while SSH is on, and so over SSH;
+- to refuse to replace a key, since the switch shows nothing that could prove it: delete
+  first, which always needs force, then generate;
+- to refuse to generate one without force on a stack, or if the keys are not known;
+- to refuse to turn SSH on while a key is being generated;
+- to send the command once, wait with a limit, and then say that the outcome is not known;
+- to say after each command that SSH is off, which keys were last read, and what to do.
+
+Neither library can log in with a key or store a user's key on a switch. No supported
+switch is known to accept one.
 
 ## Pinning the SSH host key and the HTTPS certificate (December 2026)
 

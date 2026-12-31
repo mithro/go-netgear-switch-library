@@ -34,6 +34,7 @@
 //	get_hostname            S-CT       S-CT       S-CT       S-T
 //	get_users               -HCT       -HCT       -HCT       --T
 //	get_services            -HCT       -HCT       -HCT       --T
+//	get_ssh_host_key_status -HC*T*     -HC*T*     -HC*T*     ---
 //	get_syslog              SHCT       SHCT       SHCT       SHT
 //	get_event_log           ?---       ?---       S---       S--
 //	get_snmp_access         S*---      S*---      S*---      S*--
@@ -57,6 +58,8 @@
 //	add_snmp_community      S*---      S*---      S*---      S*--
 //	change_snmp_community   S*---      S*---      S*---      S*--
 //	remove_snmp_community   S*---      S*---      S*---      S*--
+//	generate_ssh_host_key   ---T*      ---T*      ---T*      ---
+//	delete_ssh_host_key     ---T*      ---T*      ---T*      ---
 //	set_syslog_enabled      S-CT       S-CT       S-CT       S-T
 //	add_syslog_collector    --CT       --CT       --CT       --T
 //	remove_syslog_collector SHCT       SHCT       S-CT       S-T
@@ -79,6 +82,7 @@
 //	get_hostname            NH         N-         S*         S*         SH         NH
 //	get_users               --         --         -          -          --         --
 //	get_services            --         --         -          -          --         --
+//	get_ssh_host_key_status --         --         -          -          --         --
 //	get_syslog              --         --         S*         S*         --         --
 //	get_event_log           --         --         ?          ?          --         --
 //	get_snmp_access         --         --         ?          ?          --         --
@@ -102,6 +106,8 @@
 //	add_snmp_community      --         --         ?          ?          --         --
 //	change_snmp_community   --         --         ?          ?          --         --
 //	remove_snmp_community   --         --         ?          ?          --         --
+//	generate_ssh_host_key   --         --         -          -          --         --
+//	delete_ssh_host_key     --         --         -          -          --         --
 //	set_syslog_enabled      --         --         S*         S*         --         --
 //	add_syslog_collector    --         --         -          -          --         --
 //	remove_syslog_collector --         --         S*         S*         --         --

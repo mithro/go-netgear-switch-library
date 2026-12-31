@@ -10,23 +10,24 @@ import (
 	"github.com/mithro/go-netgear-switch-library/model"
 )
 
-// The read tool names, in server.py's own registration order. It has no
-// get_snmp_access.
+// The read tools with a backend, in server.py's own registration order. The host keys and
+// get_snmp_access are Go's own.
 var readToolNames = []string{
 	"get_ports", "get_stats", "get_vlans", "get_pvids", "get_macs", "get_lldp",
 	"get_sensors", "get_poe", "get_poe_budget", "get_mgmt_ip", "get_hostname", "get_users",
-	"get_services", "get_syslog", "snapshot", "get_event_log", "get_snmp_access", "get_device",
+	"get_ssh_host_key_status", "get_services", "get_syslog", "snapshot", "get_event_log", "get_snmp_access", "get_device",
 }
 
 // Go's own read tools.
 var presentedToolNames = []string{"get_https_certificate", "get_ssh_host_key"}
 
-// The 23 write tool names, in server.py's own registration order.
+// The write tools, in server.py's own registration order.
 var writeToolNames = []string{
 	"set_pvid", "set_port_description", "set_port_speed", "add_syslog_collector",
 	"remove_syslog_collector", "set_flow_control", "set_hostname", "set_syslog_enabled",
 	"set_port_enabled", "set_poe", "set_poe_config", "set_vlan_membership", "create_vlan", "delete_vlan",
-	"cycle_poe", "clear_poe_fault", "set_service", "change_snmp_community", "remove_snmp_community", "save_config", "set_mgmt_ip", "upload_certificate", "upload_certificate_scp",
+	"cycle_poe", "clear_poe_fault", "set_service", "change_snmp_community", "remove_snmp_community",
+	"generate_ssh_host_key", "delete_ssh_host_key", "save_config", "set_mgmt_ip", "upload_certificate", "upload_certificate_scp",
 }
 
 func sortedCopy(s []string) []string {

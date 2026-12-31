@@ -885,6 +885,27 @@ func (s *Switch) GetServices(ctx context.Context, opts ...ReadOption) ([]model.S
 	return out, err
 }
 
+// GetSSHHostKeyStatus says which types of SSH host key the switch has, whether SSH is on,
+// and, over the command line, whether a key is being generated. The web UI and the command
+// line of the GSM7252PS, M4300-24X and M4300-16X serve it. "Keys Present" was captured in
+// the web UI of the first two; on the command line it is from NETGEAR's manuals.
+//
+// No switch is known to show the size or fingerprint of its keys. [Switch.GetSSHHostKey]
+// reads those of one key by connecting to the SSH server, which must be on.
+func (s *Switch) GetSSHHostKeyStatus(ctx context.Context, opts ...ReadOption) (SSHHostKeyStatus, error) {
+	o := resolveReadOptions(opts)
+	var out SSHHostKeyStatus
+	err := s.readVia(ctx, o.backend, func(r BackendReader) error {
+		v, err := r.GetSSHHostKeyStatus(ctx)
+		if err != nil {
+			return err
+		}
+		out = v
+		return nil
+	})
+	return out, err
+}
+
 // GetHostname returns the switch's host name. SNMP, NSDP and the command line
 // serve it, and so does the web UI of the GS110EMX, GS105PE and GS728TPP.
 func (s *Switch) GetHostname(ctx context.Context, opts ...ReadOption) (string, error) {

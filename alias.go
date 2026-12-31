@@ -119,6 +119,14 @@ type (
 	// PresentedHostKey is what [Switch.GetSSHHostKey] saw. See
 	// [model.PresentedHostKey].
 	PresentedHostKey = model.PresentedHostKey
+	// SSHKeyType names a type of SSH host key. See [model.SSHKeyType].
+	SSHKeyType = model.SSHKeyType
+	// SSHHostKeyStatus is what [Switch.GetSSHHostKeyStatus] returns. See
+	// [model.SSHHostKeyStatus].
+	SSHHostKeyStatus = model.SSHHostKeyStatus
+	// SSHHostKeyResult is what [Switch.GenerateSSHHostKey] or
+	// [Switch.DeleteSSHHostKey] did. See [model.SSHHostKeyResult].
+	SSHHostKeyResult = model.SSHHostKeyResult
 	// Service names a management service, for [Switch.SetService]. See
 	// [model.Service].
 	Service = model.Service
@@ -391,6 +399,12 @@ const (
 	SNMPReadOnly   = model.SNMPReadOnly
 	SNMPReadWrite  = model.SNMPReadWrite
 	AnySNMPAddress = model.AnySNMPAddress
+)
+
+// The types of SSH host key; see [model.SSHKeyRSA] and the constant beside it.
+const (
+	SSHKeyRSA = model.SSHKeyRSA
+	SSHKeyDSA = model.SSHKeyDSA
 )
 
 // The management services, for [Switch.SetService]; see [model.ServiceSNMP] and the

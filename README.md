@@ -92,8 +92,8 @@ Early development. What has been checked:
   [`23af0e1`](https://github.com/mithro/python-netgear-switch-library/commit/23af0e1119b277defd88f52578aaeba4429299f1).
   They differ on purpose in nine places, where this library refuses a write that
   cannot work or cannot be checked. This library also has `save_config`,
-  `set_poe_config`, `set_service` and the operations on SNMP access, which that
-  version of the Python library does not.
+  `set_poe_config`, `set_service`, the operations on SNMP access and three operations for
+  the switch's SSH host keys, which that version of the Python library does not.
 - **Each library against the other's simulated switches.** This runs in CI, over
   the protocols the simulations share. The known differences are listed in
   [docs/cross-language-divergences.md](docs/cross-language-divergences.md) and in

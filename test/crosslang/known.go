@@ -28,6 +28,9 @@ var pendingWrites = map[string]string{
 	"add_snmp_community":    snmpAccess,
 	"change_snmp_community": snmpAccess,
 	"remove_snmp_community": snmpAccess,
+
+	"generate_ssh_host_key": "none: Python does nothing with host keys",
+	"delete_ssh_host_key":   "none: Python does nothing with host keys",
 }
 
 const snmpAccess = "none yet: Python has nothing for SNMP access"
@@ -39,14 +42,15 @@ func onlyGoWrites(m *model.SwitchModel, b model.Backend, op string) bool {
 		(op == "set_port_speed" || op == "set_flow_control")
 }
 
-// goOnlyReads are the read tools that only Go has. The capability table has only
-// get_snmp_access of them, since the others use no backend; see sharedReads. Once
-// Python has one, TestMCPTools fails until the entry is removed.
+// goOnlyReads are the read tools that only Go has. Those that use a backend are in the
+// capability table too, and sharedReads leaves them out. Once Python has one,
+// TestMCPTools fails until the entry is removed.
 var goOnlyReads = map[string]string{
-	"get_https_certificate": "none: Python does not look at certificates",
-	"get_ssh_host_key":      "none: Python does not show host keys",
-	"get_snmp_access":       snmpAccess,
-	"get_support":           "none: Python keeps the reasons in its library",
+	"get_https_certificate":   "none: Python does not look at certificates",
+	"get_ssh_host_key":        "none: Python does not show host keys",
+	"get_ssh_host_key_status": "none: Python does nothing with host keys",
+	"get_snmp_access":         snmpAccess,
+	"get_support":             "none: Python keeps the reasons in its library",
 }
 
 // sharedReads are the read operations that both libraries have.

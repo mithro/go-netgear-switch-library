@@ -2042,6 +2042,16 @@ func (w *Writer) SetService(_ context.Context, _ model.Service, _ bool, _ bool) 
 	return model.SetServiceResult{}, fmt.Errorf("model %q: turning services on and off is not implemented over the web UI, only over the command line: %w", w.model.Key, model.ErrUnsupportedCapability)
 }
 
+// GenerateSSHHostKey always returns an error wrapping [model.ErrUnsupportedCapability].
+func (w *Writer) GenerateSSHHostKey(_ context.Context, _ model.SSHKeyType, _ bool) (model.SSHHostKeyResult, error) {
+	return model.SSHHostKeyResult{}, fmt.Errorf("model %q: host keys are generated and deleted over telnet only; the page for it in the manual was never captured: %w", w.model.Key, model.ErrUnsupportedCapability)
+}
+
+// DeleteSSHHostKey always returns an error wrapping [model.ErrUnsupportedCapability].
+func (w *Writer) DeleteSSHHostKey(_ context.Context, _ model.SSHKeyType, _ bool) (model.SSHHostKeyResult, error) {
+	return model.SSHHostKeyResult{}, fmt.Errorf("model %q: host keys are generated and deleted over telnet only; the page for it in the manual was never captured: %w", w.model.Key, model.ErrUnsupportedCapability)
+}
+
 // SetSyslogEnabled always returns an error wrapping
 // [model.ErrUnsupportedCapability]. It is not implemented for the web
 // interface.

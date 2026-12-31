@@ -315,6 +315,15 @@ func (r *Reader) GetServices(_ context.Context) ([]model.ServiceStatus, error) {
 		r.model.Key, model.ErrUnsupportedCapability)
 }
 
+// GetSSHHostKeyStatus always returns an error wrapping
+// [model.ErrUnsupportedCapability]. NETGEAR's MIB for the M4300 has objects for it, but no
+// capture shows a switch with them. Read it over HTTP or the CLI.
+func (r *Reader) GetSSHHostKeyStatus(_ context.Context) (model.SSHHostKeyStatus, error) {
+	return model.SSHHostKeyStatus{}, fmt.Errorf(
+		"model %q: no SNMP object for the SSH host keys has been seen on a switch; read them over HTTP or the command line: %w",
+		r.model.Key, model.ErrUnsupportedCapability)
+}
+
 // GetSystemInfo asks the switch which model it is, as [ReadSystemInfo] does.
 // The answer does not depend on the model this Reader was made for, so it can
 // be used to check that model.
