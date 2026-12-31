@@ -850,9 +850,9 @@ func TestWritesRefuseAPortTheSwitchLacks(t *testing.T) {
 		return w.SetPortSpeed(ctx, p, model.AutoPortSpeed(), false)
 	}}
 	for key, writes := range map[string][]write{
-		"gs305ep":   {poeOff, cycle, clearFault, pvid, exclude},
+		"gs305ep":   {poeOff, cycle, clearFault, pvid, exclude, describe},
 		"gs105pe":   {pvid, exclude},
-		"gs110emx":  {pvid, exclude, disable},
+		"gs110emx":  {pvid, exclude, disable, describe},
 		"gsm7252ps": {poeOff, cycle, clearFault, exclude, disable},
 		"m4300-24x": {exclude, disable},
 		"gs728tpp":  {poeOff, cycle, clearFault, pvid, exclude, disable, describe, speed},

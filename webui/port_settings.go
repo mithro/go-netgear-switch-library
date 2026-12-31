@@ -15,9 +15,10 @@ import (
 	"github.com/mithro/go-netgear-switch-library/model"
 )
 
-// Setting the speed and the flow control of a port, but for the gs728tpp, whose
-// requests are in goahead_write.go. None of this was tried on a real switch. What
-// each request rests on is in PORT-2 in docs/hardware-findings.md.
+// Setting the speed, the flow control and the description of a port, but for the
+// gs728tpp, whose requests are in goahead_write.go. None of this was tried on a real
+// switch. What each request rests on is in PORT-2 and PORT-3 in
+// docs/hardware-findings.md.
 
 // forcedSpeed is a fixed speed and duplex.
 type forcedSpeed struct {
@@ -104,15 +105,98 @@ func webSpeedRefusal(spec *HTTPModelSpec, speed model.PortSpeed) string {
 	return fmt.Sprintf("model %q: over the web UI this library can set %s, not %s", spec.ModelKey, strings.Join(words, ", "), speed)
 }
 
-// portChange is one change of a port. One of its fields is nil.
+// webDescription is what the port page of a model takes as a port's description.
+type webDescription struct {
+	longest int
+	column  string // on a managed switch
+}
+
+var webDescriptions = map[HTMLDialect]webDescription{
+	// The page's own script, which checks the text, was not captured. The length is
+	// from the manual.
+	HTMLDialectS3300: {longest: 64, column: "v_1_2_2"},
+	// The lengths are the maxlength of the field, for the gs305ep on the page of a
+	// gs308ep.
+	HTMLDialectGS110EMX: {longest: 20},
+	HTMLDialectStandard: {longest: 16},
+}
+
+// PortDescriptionRefusal says why a port's description cannot be set over the web UI of
+// spec, or returns "" if it can. Package capabilities reports the same text.
+func PortDescriptionRefusal(spec *HTTPModelSpec) string {
+	if _, ok := webDescriptions[spec.HTMLDialect]; ok || isGoAheadDialect(spec) {
+		return ""
+	}
+	if spec.HTMLDialect == HTMLDialectGS105PE {
+		return fmt.Sprintf("model %q: setting a description over the web UI is not implemented. Its ports page has none with firmware V1.6.0.4, "+
+			"and with V1.6.0.17 no request that changes one is known. Use NSDP", spec.ModelKey)
+	}
+	return fmt.Sprintf("model %q: this web UI's ports page has no description. Use SNMP or the CLI", spec.ModelKey)
+}
+
+// CheckPortDescription returns the error that [Writer.SetPortDescription] would give for
+// text without asking the switch, or nil.
+func CheckPortDescription(spec *HTTPModelSpec, text string) error {
+	if reason := PortDescriptionRefusal(spec); reason != "" {
+		return fmt.Errorf("%s: %w", reason, model.ErrUnsupportedCapability)
+	}
+	if isGoAheadDialect(spec) {
+		return nil
+	}
+	return checkWebDescription(spec, text)
+}
+
+// CheckPortSpeed returns the error that [Writer.SetPortSpeed] would give for speed without
+// asking the switch, or nil.
+func CheckPortSpeed(spec *HTTPModelSpec, speed model.PortSpeed) error {
+	if !isGoAheadDialect(spec) {
+		if reason := webSpeedRefusal(spec, speed); reason != "" {
+			return fmt.Errorf("%s: %w", reason, model.ErrUnsupportedCapability)
+		}
+		return nil
+	}
+	if speed.Autonegotiate || speed.SpeedMbps != nil && speed.FullDuplex != nil && isGoAheadForcedSpeed(*speed.SpeedMbps, *speed.FullDuplex) {
+		return nil
+	}
+	return fmt.Errorf("model %q: this web UI offers no %s choice (its Speed control lists 10/100 half or full, 1000 full, and Auto): %w", spec.ModelKey, speed, model.ErrUnsupportedCapability)
+}
+
+// checkWebDescription refuses a text that could come out as another. How the pages write
+// the characters that mean something in HTML or in a form was never captured.
+func checkWebDescription(spec *HTTPModelSpec, text string) error {
+	refuse := func(format string, args ...any) error {
+		return fmt.Errorf("model %q: the description %q %s; nothing was sent: %w", spec.ModelKey, text, fmt.Sprintf(format, args...), model.ErrConfig)
+	}
+	for _, r := range text {
+		switch {
+		case r < ' ' || r > '~':
+			return refuse("has the character %q, and over the web UI only printable ASCII can be set", r)
+		case strings.ContainsRune("&<>\"'\\%", r):
+			return refuse("has the character %q, and no captured page shows what this web UI makes of it", r)
+		}
+	}
+	if longest := webDescriptions[spec.HTMLDialect].longest; len(text) > longest {
+		return refuse("has %d characters, and this web UI takes %d", len(text), longest)
+	}
+	if strings.TrimSpace(text) != text || strings.Contains(text, "  ") {
+		return refuse("has a space at an end, or two together, which a web page does not show")
+	}
+	return nil
+}
+
+// portChange is one change of a port. All of its fields but one are nil.
 type portChange struct {
-	speed *model.PortSpeed
-	flow  *bool
+	speed       *model.PortSpeed
+	flow        *bool
+	description *string // "" for none
 }
 
 func (c portChange) String() string {
-	if c.speed != nil {
+	switch {
+	case c.speed != nil:
 		return "speed -> " + c.speed.String()
+	case c.description != nil:
+		return fmt.Sprintf("description -> %q", *c.description)
 	}
 	return fmt.Sprintf("flow control -> %v", *c.flow)
 }
@@ -121,6 +205,9 @@ func (c portChange) String() string {
 func (c portChange) isIn(p model.PortStatus) bool {
 	if c.speed != nil {
 		return p.SpeedConfig != nil && p.SpeedConfig.Equal(*c.speed)
+	}
+	if c.description != nil {
+		return textOf(p.Description) == *c.description
 	}
 	return p.FlowControl != nil && *p.FlowControl == *c.flow
 }
@@ -138,6 +225,9 @@ func (c portChange) check(beforePage, afterPage portPage) error {
 	before, after := beforePage.port, afterPage.port
 	what := fmt.Sprintf("port %d %s", before.Port, c)
 	if !c.isIn(after) {
+		if c.description != nil {
+			return &model.WriteVerificationError{Msg: what + " did not read back", Before: before.Description, After: after.Description}
+		}
 		if c.speed != nil {
 			return &model.WriteVerificationError{Msg: what + " did not read back", Before: before.SpeedConfig, After: after.SpeedConfig}
 		}
@@ -151,7 +241,7 @@ func (c portChange) check(beforePage, afterPage portPage) error {
 		return other("flow control", before.FlowControl, after.FlowControl)
 	case c.speed == nil && !speedEqual(before.SpeedConfig, after.SpeedConfig):
 		return other("speed setting", before.SpeedConfig, after.SpeedConfig)
-	case !ptrEqual(before.Description, after.Description):
+	case c.description == nil && !ptrEqual(before.Description, after.Description):
 		return other("description", before.Description, after.Description)
 	case before.AdminEnabled != after.AdminEnabled || before.AdminUnknown != after.AdminUnknown:
 		return other("admin mode", adminmode.Seen(&before), adminmode.Seen(&after))
@@ -185,13 +275,14 @@ type portPage struct {
 }
 
 // changePort makes one change of a port. It sends nothing if that is needless. The
-// ports of a LAG must be alike, so one that is not can drop out of it.
+// ports of a LAG must be alike in all but the description, so one that is not can drop
+// out of it.
 func (w *Writer) changePort(ctx context.Context, port int, change portChange, force bool) error {
 	before, err := w.readPortPage(ctx, port, change)
 	if err != nil {
 		return err
 	}
-	if before.inLAG && !force {
+	if before.inLAG && !force && change.description == nil {
 		return fmt.Errorf("port %d is a member of a LAG, and the change may take it out of it. "+
 			"Nothing was changed; pass force=true to do it anyway: %w", port, model.ErrProtectedPort)
 	}
@@ -315,6 +406,12 @@ func (w *Writer) addManagedRow(page *portPage, html string, change portChange) e
 	kind, _ := row.Field(managedPortType)
 	page.inLAG = strings.EqualFold(strings.TrimSpace(kind), "Trunk Member") // as captured
 	page.others = map[string]string{}
+	if change.description != nil {
+		column := webDescriptions[w.spec.HTMLDialect].column
+		if title := columnHead(html, column); title != "Description" {
+			return errUnexpectedPage("%s: column %s is called %q, not Description, so the description cannot be set there; nothing was changed", w.spec.DashboardPath, column, title)
+		}
+	}
 	changes := w.managedChanges(change)
 	for name, value := range row.Fields {
 		column := strings.TrimPrefix(name, row.Prefix)
@@ -333,15 +430,27 @@ func (w *Writer) addManagedRow(page *portPage, html string, change portChange) e
 // GSM7252PS makes the head in a script, so there it is the column alone.
 func columnTitle(html, column string) string {
 	id := strings.TrimPrefix(column, "v_")
-	head := regexp.MustCompile(`\bid=` + regexp.QuoteMeta(id) + `>\s*([^<]*[^<\s])`).FindStringSubmatch(html)
-	if head == nil {
+	head := columnHead(html, column)
+	if head == "" {
 		return "column " + id
 	}
-	return fmt.Sprintf("%s (column %s)", head[1], id)
+	return fmt.Sprintf("%s (column %s)", head, id)
+}
+
+// columnHead is what the head of the table calls a column, or "".
+func columnHead(html, column string) string {
+	head := regexp.MustCompile(`\bid=` + regexp.QuoteMeta(strings.TrimPrefix(column, "v_")) + `>\s*([^<]*[^<\s])`).FindStringSubmatch(html)
+	if head == nil {
+		return ""
+	}
+	return head[1]
 }
 
 // managedChanges are the columns that a change sets, with their values.
 func (w *Writer) managedChanges(change portChange) map[string]string {
+	if change.description != nil {
+		return map[string]string{webDescriptions[w.spec.HTMLDialect].column: *change.description}
+	}
 	columns := portColumnsOf[w.spec.HTMLDialect]
 	if change.flow != nil {
 		if *change.flow {
@@ -380,12 +489,14 @@ func gs110emxPortRequest(html string, port model.PortStatus, change portChange) 
 		return nil, errUnexpectedPage("port_settings.html: port %d has the flow control code %q, want %s or %s", port.Port, flow, emxFlowOff, emxFlowOn)
 	}
 	off := adminmode.Confirms(&port, false)
-	if change.flow != nil {
+	if change.speed == nil {
 		auto := port.SpeedConfig != nil && port.SpeedConfig.Autonegotiate
 		if !off && !auto {
-			return nil, fmt.Errorf("the gs110emx takes the speed with the flow control, and the code that keeps port %d as it is, %s, is not known; set the port to auto first: %w",
+			return nil, fmt.Errorf("the gs110emx takes the speed with every change of a port, and the code that keeps port %d as it is, %s, is not known; set the port to auto first: %w",
 				port.Port, speedText(port.SpeedConfig), model.ErrUnsupportedCapability)
 		}
+	}
+	if change.flow != nil {
 		flow = emxFlowOff
 		if *change.flow {
 			flow = emxFlowOn
@@ -393,8 +504,16 @@ func gs110emxPortRequest(html string, port model.PortStatus, change portChange) 
 	}
 	form := GS110EMXPortAdminForm(port.Port, !off, flow)
 	// The py-netgear-plus project sends it, and says that the page's script does.
-	form["PORT_DESCRIPTION"] = textOf(port.Description)
+	form["PORT_DESCRIPTION"] = change.text(port)
 	return form, nil
+}
+
+// text is the description that the port has after the change.
+func (c portChange) text(port model.PortStatus) string {
+	if c.description != nil {
+		return *c.description
+	}
+	return textOf(port.Description)
 }
 
 func speedText(speed *model.PortSpeed) string {
@@ -567,7 +686,7 @@ func gs305epPortRequest(html, hash string, page portPage, change portChange) (ma
 		fmt.Sprintf("port%d", port.Port): "checked",
 		"SPEED":                          speed,
 		"FLOW_CONTROL":                   flow,
-		"DESCRIPTION":                    textOf(port.Description),
+		"DESCRIPTION":                    change.text(port),
 		"IngressRate":                    item.values["ingressRate"],
 		"EgressRate":                     item.values["egressRate"],
 		"priority":                       gs305epPriorityLow,

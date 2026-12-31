@@ -108,13 +108,14 @@ func TestUntriedModelsAndSaveHaveACaveat(t *testing.T) {
 	}
 }
 
-// No change of a port's speed or flow control over the web was tried on a real switch.
+// No change of a port's speed, flow control or description over the web was tried on a
+// real switch, but for Python's of the GS728TPP's description.
 func TestPortSettingsOverTheWebAreUntried(t *testing.T) {
 	seen := 0
 	for _, m := range model.Models() {
-		for _, name := range []string{"set_port_speed", "set_flow_control"} {
+		for _, name := range []string{"set_port_speed", "set_flow_control", "set_port_description"} {
 			c := For(m, model.BackendHTTP, byName[name])
-			if !c.Supported() {
+			if !c.Supported() || m.Key == "gs728tpp" && name == "set_port_description" {
 				continue
 			}
 			seen++
@@ -126,7 +127,7 @@ func TestPortSettingsOverTheWebAreUntried(t *testing.T) {
 			}
 		}
 	}
-	if seen < 12 {
+	if seen < 15 {
 		t.Errorf("only %d found", seen)
 	}
 }

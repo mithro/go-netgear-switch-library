@@ -41,6 +41,8 @@ func onlyGoHas(m *model.SwitchModel, b model.Backend, op string) bool {
 	switch op {
 	case "set_port_speed", "set_flow_control":
 		return (b == model.BackendHTTP || b == model.BackendSNMP) && m.Key != "gs728tpp" && supports(m, b, op)
+	case "set_port_description":
+		return b == model.BackendHTTP && m.Key != "gs728tpp" && supports(m, b, op)
 	case "get_poe_budget":
 		return m.Key == "m4300-16x" && (b == model.BackendSSH || b == model.BackendTelnet)
 	}
@@ -470,6 +472,8 @@ var mcpToolDifferences = known(
 	difference{"set_port_enabled", parts{"description": "2ba18417"}, forceWhen},
 	difference{"set_flow_control", parts{"description": "ee89b272"}, linkDrops},
 	difference{"set_port_speed", parts{"description": "481ecbf6"}, linkDrops},
+	difference{"set_port_description", parts{"description": "c511b0ba"},
+		"Go sets it over more web UIs, and says what their request carries; see \"Speed, flow control and description of a port\" in docs/cross-language-divergences.md"},
 	difference{"set_pvid", parts{"description": "b4856127"}, forceWhen},
 	difference{"set_vlan_membership", parts{"description": "385ee567"}, forceWhen},
 	difference{"remove_syslog_collector", parts{"description": "68cf3feb"}, moreBackends},

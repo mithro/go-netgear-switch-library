@@ -82,7 +82,7 @@ func RenderS3300Ports(state *State, errMsg string) string {
 // message, or "" if it was applied.
 func ApplyS3300Ports(state *State, form map[string]string) string {
 	return applyFastpathPorts(state, form, s3300PortsCheckbox, xePhysicalPorts(state),
-		fastpathPortColumns{autoneg: "1_2_7", speed: "1_2_17", duplex: "1_2_18", flow: "1_2_20", flowOn: "Enable"})
+		fastpathPortColumns{autoneg: "1_2_7", speed: "1_2_17", duplex: "1_2_18", flow: "1_2_20", flowOn: "Enable", description: "1_2_2"})
 }
 
 // ApplyS3300PoE applies a form of the PoE page and returns the refusal message,

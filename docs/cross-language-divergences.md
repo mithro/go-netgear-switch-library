@@ -764,7 +764,7 @@ Each is a bug Python main (`23af0e1`) still has.
     1 (`refusedDryRun` in `cmd/gngsw/write.go`): the support tables say so without asking the
     switch. Python prints that it would do it.
 
-## Speed and flow control of a port (December 2026)
+## Speed, flow control and description of a port (December 2026)
 
 What each rests on is in PORT-2 in `hardware-findings.md`.
 
@@ -793,6 +793,14 @@ What each rests on is in PORT-2 in `hardware-findings.md`.
    if SNMP is named, although it is the default backend. Without a name Go refuses, as Python
    does, and lists the backends that can be named. Go refuses a dry run too. Python refuses
    both over SNMP in any case, and gives null.
+9. **The description over the web** can be set on the S3300, GS110EMX and GS305EP too
+   (`SetPortDescription` in `webui/writer.go`). Python has it on the GS728TPP only. Go
+   refuses a text that is too long for the page or has a character that no capture shows. See
+   PORT-3 in `hardware-findings.md`.
+10. **A space in any form for the GS110EMX** is sent as `%20`, in a description and in the
+    switch's name (`set_hostname`) alike. Python sends `+` in the name. That the script of
+    the port page sends `%20` is inferred from Python's note that it URL-encodes the text, and
+    neither was tried on a real switch.
 
 ## Pages that show another item (December 2026)
 

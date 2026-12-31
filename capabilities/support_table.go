@@ -44,7 +44,7 @@
 //	set_poe_config          ----       S*H*C*T*   S*H*C*T*   S*H*?
 //	cycle_poe               ----       SHCT       SHCT       SHT
 //	clear_poe_fault         ----       SHCT       SHCT       SHT
-//	set_port_description    S-CT       S-CT       S-CT       S-T
+//	set_port_description    S-CT       S-CT       S-CT       SH*T
 //	set_port_speed          S*H*CT     S*H*CT     S*H*CT     S*H*T
 //	set_flow_control        S*H*CT     S*H*CT     S*-CT      S*H*T
 //	set_pvid                S?CT       S-CT       SHCT       S?T
@@ -92,7 +92,7 @@
 //	set_poe_config          --         -H*        -          -          -H*        --
 //	cycle_poe               --         -H*        -          -          SH         --
 //	clear_poe_fault         --         -H*        -          -          SH         --
-//	set_port_description    N-         N-         S*         S*         SH         N-
+//	set_port_description    NH*        NH*        S*         S*         SH         N-
 //	set_port_speed          -H*        -H*        ?          ?          -H*        -H*
 //	set_flow_control        -H*        -H*        ?          ?          --         -H*
 //	set_pvid                NH         NH*        S*         S*         SH         NH
@@ -133,6 +133,7 @@
 //   - set_flow_control over http:
 //     gs105pe, gs110emx, gs305ep, gsm7228ps, m4300-16x, m4300-24x
 //   - set_flow_control over snmp: gsm7228ps, gsm7252ps, m4300-16x, m4300-24x
+//   - set_port_description over http: gs110emx, gs305ep, gsm7228ps
 //   - set_port_speed over http:
 //     gs105pe, gs110emx, gs305ep, gsm7228ps, gsm7252ps, m4300-16x, m4300-24x
 //   - set_port_speed over snmp: gsm7228ps, gsm7252ps, m4300-16x, m4300-24x

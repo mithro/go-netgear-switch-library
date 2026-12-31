@@ -1869,14 +1869,28 @@ func (w *Writer) goaheadPortRow(ctx context.Context, path string, port int) (*mo
 	return nil, errNoPort("the ports page", port, ports)
 }
 
-// SetPortDescription sets the description of port. An empty string removes it.
-// Supported by the gs728tpp only.
+// SetPortDescription sets the description of port. An empty string removes it. If the
+// port has it already, nothing is sent but on the gs728tpp.
+//
+// The m4300-16x, m4300-24x, gsm7252ps and gs105pe cannot; the error wraps
+// [model.ErrUnsupportedCapability]. The others but the gs728tpp take up to 64 (gsm7228ps),
+// 20 (gs110emx) or 16 (gs305ep) characters of printable ASCII, without
+// & < > " ' \ % and without spaces that a web page would not show. Any other text returns
+// an error wrapping [model.ErrConfig] before the login.
+//
+// Their request carries the port's other settings too, as the page shows them, and all are
+// compared afterwards. On the gs110emx it has no known code for a fixed speed, so a port
+// that has one is refused with an error wrapping [model.ErrUnsupportedCapability]. A
+// gs305ep port whose PoE priority is not low is refused as by [Writer.SetPortSpeed].
 func (w *Writer) SetPortDescription(ctx context.Context, port int, description string, force bool) error {
+	if err := CheckPortDescription(w.spec, description); err != nil {
+		return err
+	}
 	if err := w.guard(port, force); err != nil {
 		return err
 	}
 	if !isGoAheadDialect(w.spec) {
-		return fmt.Errorf("model %q: no HTTP port-description write is built for this web UI dialect: %w", w.model.Key, model.ErrUnsupportedCapability)
+		return w.changePort(ctx, port, portChange{description: &description}, force)
 	}
 	path, err := requirePath(w.model.Key, w.spec.DashboardPath, "the ports page")
 	if err != nil {
@@ -1962,21 +1976,11 @@ func (w *Writer) SetPortSpeed(ctx context.Context, port int, speed model.PortSpe
 	if err := w.guard(port, force); err != nil {
 		return err
 	}
-	if !isGoAheadDialect(w.spec) {
-		if reason := webSpeedRefusal(w.spec, speed); reason != "" {
-			return fmt.Errorf("%s: %w", reason, model.ErrUnsupportedCapability)
-		}
-		return w.changePort(ctx, port, portChange{speed: &speed}, force)
+	if err := CheckPortSpeed(w.spec, speed); err != nil {
+		return err
 	}
-	if !speed.Autonegotiate {
-		mbps := 0
-		if speed.SpeedMbps != nil {
-			mbps = *speed.SpeedMbps
-		}
-		full := speed.FullDuplex != nil && *speed.FullDuplex
-		if !isGoAheadForcedSpeed(mbps, full) {
-			return fmt.Errorf("model %q: this web UI offers no %s choice (its Speed control lists 10/100 half or full, 1000 full, and Auto): %w", w.model.Key, speed, model.ErrUnsupportedCapability)
-		}
+	if !isGoAheadDialect(w.spec) {
+		return w.changePort(ctx, port, portChange{speed: &speed}, force)
 	}
 	path, err := requirePath(w.model.Key, w.spec.DashboardPath, "the ports page")
 	if err != nil {

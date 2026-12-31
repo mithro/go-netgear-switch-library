@@ -1214,7 +1214,7 @@ the Python project has a row of it.** Column 2 is read-only, the others are read
    of the port page into the request. The codes for Auto and Disable were taken from it
    on 2026-07-31, but not those for the fixed speeds, and the file was not kept; of a
    later fetch there is only the checksum. Also the port page with a description that has
-   a space, `&` or `%`, to see how it is written there.
+   `&` or `%`, to see how it is written there; for a space see PORT-3.
 3. SNMP walks for the set speed and flow control: `1.3.6.1.4.1.4526.10.1.2.13` on the
    GSM7252PS and an M4300, `1.3.6.1.4.1.4526.11.1.2.13` on the S3300, the LAGs in
    `.1.2.2.2` and `.1.2.2.3` under the same roots, and `1.3.6.1.2.1.26` (MAU) on every
@@ -1225,6 +1225,59 @@ the Python project has a row of it.** Column 2 is read-only, the others are read
 5. GS305EP: `dashboard.cgi`, and the script with `submitPortEdit()`, which says where the
    priority comes from. Then, on a port whose PoE priority is high, whether the request
    changes it.
+
+## PORT-3 (open): setting a port's description over the web
+
+| Model | Web page | Longest | |
+|---|---|---|---|
+| S3300 | `portsConfiguration.html`, column Description `1_2_2` | 64, from the manual | set, clear |
+| GS110EMX | `port_settings.html`, `PORT_DESCRIPTION` | 20, `maxlength` of the page's field | set, clear, if the port is set to auto or turned off |
+| GS305EP | `port_status.cgi`, `DESCRIPTION` | 16, `maxlength` on the page of a GS308EP | set, clear, if the PoE priority is low |
+| GS728TPP | its XML pages, `interfaceDescription` | not known | set, clear; the Python project ran it |
+| GS105PE | `status.cgi` | 16 | refused: V1.6.0.4 has no description, and with V1.6.0.17 no request that changes one is known |
+| GSM7252PS, M4300 | `portsConfiguration.html` | | refused: the captured pages have no such column |
+
+**On the first three this was not tried on a real switch.** SNMP and NSDP, the defaults, do
+the same with a request that has nothing but the description.
+
+- **The request carries the port's other settings on all three**, as the page has them. On
+  the S3300 it is the row with the admin mode, speed, flow control and frame size, on the
+  GS110EMX speed and flow control, on the GS305EP those and the rate limits and `priority=0`
+  (see PORT-2). They are sent as they were read, and compared afterwards. Between
+  the reading and the request, somebody else's change to the same port would be undone.
+- **What was run,** by the Python project, to turn a port off and on: on an S3300 the same
+  request (10.1.5.11 port 12, 2026-07-30), with an empty description in it, and on a
+  GS110EMX one **without** `PORT_DESCRIPTION` (10.1.5.26 port 7, 2026-07-31). So on the
+  GS110EMX the field itself is new. The page's form has it, Python's note on the page's script
+  names it, and py-netgear-plus sends it. ntgrrc sends the GS305EP's request to give a port its name.
+- **What that does not show:** both ports had no link and no description. So it says nothing
+  of what the request does to a link, or whether a description is stored or kept.
+- **Why it is not held back** all the same, as creating a VLAN on these pages is (VLAN-2,
+  VLAN-3): the request names one port, the pages have nothing that erases more, and the web
+  UI has to be named, since it is no model's default here.
+- **Whether the link drops** for a moment, because the speed is in the request too, is not
+  known. After the change, reads that get no connection are tried again for up to about 50 s.
+- **S3300:** the login before the change saves what was there before it, see WEB-2.
+  Whether the change itself is saved then is not known. The page's own script, which checks
+  the text, was never captured. The description column has names with `.`, `-` and `?`.
+- **A space on the GS110EMX:** two pages of a real one in py-netgear-plus
+  (`pages/GS110EMX/0` and `1`) have descriptions with spaces, "Ceiling Projector" and
+  "S. SHOP Uplink", with plain spaces in the HTML. A script turns them into `&nbsp;` in the
+  browser only. So a read shows the space, and a `+` in one would be a `+`. What the page's script
+  sends is noted in Python as URL-encoded, from which `%20` is inferred; the script was not
+  kept. The library sends `%20`, and `%2B` for a plus, in every form for this model: also
+  when it turns a described port on or off or changes its flow control, and for a space in
+  the switch's name (`set_hostname`). It sent `+` for a space until now. Whether the switch
+  takes that for a space is not known, nor was `%20` tried. py-netgear-plus gives its form
+  to an HTTP library as plain fields, which normally makes a space a `+`. It sends a
+  description only to keep the one that the port has.
+- **Characters:** printable ASCII without `& < > " ' \` and `%`. How the pages show those
+  was never captured, and a page that writes them plainly would break. Spaces at an end, or two
+  together, are refused too. The library refuses all this, and a longer text, before the login.
+- **To close it,** on a port that nothing uses: note all its settings over SNMP or NSDP, set
+  `a b` over the web, compare all of them and those of the other ports, watch whether the
+  link drops, and clear it. On the S3300 first do steps 1 to 5 of VLAN-3, since
+  the login saves.
 
 ## PROMPT-1 (open): the prompt and the echo of a command
 

@@ -326,6 +326,7 @@ type fastpathPortColumns struct {
 	autoneg, speed, duplex string
 	flow, flowOn           string
 	physicalMode           string // the GSM7252PS has the speed and the duplex in one
+	description            string
 }
 
 // apply sets the speed and flow control of a port as in the row prefix of form, and
@@ -367,6 +368,9 @@ func (c fastpathPortColumns) apply(sim *PortSim, prefix string, form map[string]
 	}
 	sim.setPhysicalMode(mode)
 	sim.FlowControl = flow
+	if text, sent := form[prefix+"v_"+c.description]; sent && c.description != "" {
+		setPlusDescription(sim, text)
+	}
 	return ""
 }
 

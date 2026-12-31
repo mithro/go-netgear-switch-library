@@ -153,6 +153,9 @@ func For(m *model.SwitchModel, backend model.Backend, op Operation) Capability {
 		if portSettingOps[op.Name] {
 			out.Caveat = portSettingCaveat(m)
 		}
+		if op.Name == "set_port_description" && portDescriptionCaveats[m.Key] != "" {
+			out.Caveat = portDescriptionCaveats[m.Key] + "; never tried on a real switch"
+		}
 	}
 	if out.Supported() && op.Name == "set_poe_config" {
 		out.Caveat = poeConfigCaveat(m, backend)

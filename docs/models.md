@@ -297,11 +297,12 @@ This is the S3300-52X-PoE+. `s3300` is another name for the key.
 | Works over | Operations |
 |---|---|
 | SNMP, web UI, telnet | `get_ports`, `get_stats`, `get_vlans`, `get_pvids`, `get_lldp`, `get_macs`, `get_poe`, `get_poe_budget`, `get_mgmt_ip`, `get_hostname`, `get_syslog`, `set_port_enabled`, `set_poe`, `cycle_poe`, `clear_poe_fault`, `set_vlan_membership` |
-| SNMP, telnet | `get_sensors`, `set_port_description`, `set_pvid`, `create_vlan`, `delete_vlan`, `set_hostname`, `set_syslog_enabled`, `remove_syslog_collector` |
+| SNMP, telnet | `get_sensors`, `set_pvid`, `create_vlan`, `delete_vlan`, `set_hostname`, `set_syslog_enabled`, `remove_syslog_collector` |
 | telnet | `get_users`, `get_services`, `add_syslog_collector` |
 | SNMP | `get_event_log` |
 | SNMP\* | `get_snmp_access`, `add_snmp_community`, `change_snmp_community`, `remove_snmp_community` |
 | SNMP\*, web UI\* | `set_poe_config` |
+| SNMP, web UI\*, telnet | `set_port_description` |
 | SNMP\*, web UI\*, telnet | `set_port_speed`, `set_flow_control` |
 | web UI, telnet | `set_mgmt_ip` |
 | SNMP\*, telnet\* | `save_config` |
@@ -360,8 +361,9 @@ This is the S3300-52X-PoE+. `s3300` is another name for the key.
 | Works over | Operations |
 |---|---|
 | NSDP, web UI | `get_ports`, `get_stats`, `get_vlans`, `get_pvids`, `get_mgmt_ip`, `get_hostname`, `set_pvid`, `set_vlan_membership`, `set_hostname` |
-| NSDP | `nsdp_device`, `set_port_description`, `create_vlan`, `delete_vlan`, `set_mgmt_ip` |
+| NSDP | `nsdp_device`, `create_vlan`, `delete_vlan`, `set_mgmt_ip` |
 | web UI | `set_port_enabled` |
+| NSDP, web UI\* | `set_port_description` |
 | web UI\* | `set_port_speed`, `set_flow_control` |
 | refused, not checked: web UI | `create_vlan`, `delete_vlan` |
 | not available | `get_lldp`, `get_macs`, `get_poe`, `get_poe_budget`, `get_sensors`, `get_users`, `get_services`, `get_ssh_host_key_status`, `get_syslog`, `get_event_log`, `get_snmp_access`, `set_poe`, `set_poe_config`, `cycle_poe`, `clear_poe_fault`, `save_config`, `set_service`, `add_snmp_community`, `change_snmp_community`, `remove_snmp_community`, `generate_ssh_host_key`, `delete_ssh_host_key`, `set_syslog_enabled`, `add_syslog_collector`, `remove_syslog_collector`, `upload_certificate`, `upload_certificate_scp` |
@@ -411,9 +413,9 @@ other projects.
 
 | Works over | Operations |
 |---|---|
-| NSDP, web UI\* | `get_ports`, `get_stats`, `get_vlans`, `get_pvids`, `set_pvid`, `set_vlan_membership`, `create_vlan`, `delete_vlan` |
+| NSDP, web UI\* | `get_ports`, `get_stats`, `get_vlans`, `get_pvids`, `set_port_description`, `set_pvid`, `set_vlan_membership`, `create_vlan`, `delete_vlan` |
 | web UI\* | `get_poe`, `set_poe`, `set_poe_config`, `cycle_poe`, `clear_poe_fault`, `set_port_speed`, `set_flow_control` |
-| NSDP | `get_mgmt_ip`, `get_hostname`, `nsdp_device`, `set_port_description`, `set_mgmt_ip`, `set_hostname` |
+| NSDP | `get_mgmt_ip`, `get_hostname`, `nsdp_device`, `set_mgmt_ip`, `set_hostname` |
 | refused, not checked: NSDP, web UI | `get_poe_budget` |
 | not available | `get_lldp`, `get_macs`, `get_sensors`, `get_users`, `get_services`, `get_ssh_host_key_status`, `get_syslog`, `get_event_log`, `get_snmp_access`, `set_port_enabled`, `save_config`, `set_service`, `add_snmp_community`, `change_snmp_community`, `remove_snmp_community`, `generate_ssh_host_key`, `delete_ssh_host_key`, `set_syslog_enabled`, `add_syslog_collector`, `remove_syslog_collector`, `upload_certificate`, `upload_certificate_scp` |
 
