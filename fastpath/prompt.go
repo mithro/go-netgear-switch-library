@@ -25,6 +25,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/mithro/go-netgear-switch-library/model"
 )
 
 // promptRE matches a line that is a prompt, by its look: "(name) #", "(name) >",
@@ -182,10 +184,10 @@ func (s *shell) isUnclear(text, command string) bool {
 // judge decides about an answer that isUnclear when nothing more came. That of a "show"
 // command is taken, unless there is another prompt in it, or the echo of an earlier
 // command. The rest of the line in which the command was typed is its echo.
-func (s *shell) judge(text, command string, earlier []string) (string, error) {
+func (s *shell) judge(text, command string, earlier []string, over model.Backend) (string, error) {
 	came := "in place of the command the switch repeated " + quoteStart(text)
 	if !strings.HasPrefix(command, "show ") {
-		return "", fmt.Errorf("%w: %q was sent, but %s, so whether it was carried out is not known; %s", ErrCliTransport, HideSCPPassword(command), came, howToReport)
+		return "", fmt.Errorf("%w: %q was sent, but %s, so whether it was carried out is not known; %s", ErrCliTransport, HideSCPPassword(command), came, howToReport(over))
 	}
 	first, rest, _ := strings.Cut(text, "\n")
 	body := rest[:strings.LastIndexByte(rest, '\n')+1]
@@ -194,7 +196,7 @@ func (s *shell) judge(text, command string, earlier []string) (string, error) {
 	}
 	old := func(command string) bool { _, _, found := typed(text, command); return found }
 	if s.hasPrompt(body) || slices.ContainsFunc(earlier, old) {
-		return "", errOutOfStep(command, came+"; if that is only another form of the command, "+howToReport)
+		return "", errOutOfStep(command, came+"; if that is only another form of the command, "+howToReport(over))
 	}
 	body = strings.ReplaceAll(strings.ReplaceAll(body, "\r\n", "\n"), "\r", "\n")
 	return strings.Trim(body, "\n"), nil
@@ -219,7 +221,17 @@ const (
 )
 
 // howToReport ends the errors about a prompt or echo that this package does not know.
-const howToReport = "please report this to github.com/mithro/go-netgear-switch-library with a copy of a session typed by hand, for example from the program \"script\": the login, enable, terminal length 0 and one show command, without the passwords"
+// "gngsw record" makes the recording over SSH and telnet, but not over a serial console.
+func howToReport(over model.Backend) string {
+	const where = "please report this to github.com/mithro/go-netgear-switch-library with "
+	switch over {
+	case model.BackendSSH:
+		return where + `what "gngsw --backend ssh record DIRECTORY" writes, once you have read it for secrets (docs/recording.md)`
+	case model.BackendTelnet:
+		return where + `what "gngsw --backend telnet record DIRECTORY" writes, once you have read it for secrets (docs/recording.md); telnet sends the password unencrypted`
+	}
+	return where + `a copy of a session typed by hand, for example from the program "script": the login, enable, terminal length 0 and one show command, without the passwords`
+}
 
 // received is what one read of the transport gave.
 type received struct {

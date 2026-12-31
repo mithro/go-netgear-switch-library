@@ -972,7 +972,8 @@ func (s *Switch) GetEventLog(ctx context.Context, opts ...ReadOption) (model.Eve
 
 // EventLogPortName returns the name that event-log messages use for a port,
 // such as "1/0/12", to pass to EventLog.ForPort. It is supported where
-// [Switch.GetEventLog] is, and is much faster than [Switch.GetPorts].
+// [Switch.GetEventLog] is, and is much faster than [Switch.GetPorts]. A port that
+// the switch does not have gives an error wrapping [ErrConfig].
 func (s *Switch) EventLogPortName(ctx context.Context, port int, opts ...ReadOption) (string, error) {
 	o := resolveReadOptions(opts)
 	if err := s.requireEventLogBackend(o.backend); err != nil {
@@ -1032,7 +1033,8 @@ func (s *Switch) GetMgmtIP(ctx context.Context, opts ...ReadOption) (model.MgmtI
 // Identify asks the switch over SNMP what model it is. It ignores the model
 // this Switch was created with, so it works even when that is wrong. It needs a
 // read community or [WithSNMPClient]. See [DetectModel] for use before there is
-// a Switch.
+// a Switch. That the switch is none of the registered models is not an error: the Key
+// of the result is nil then.
 func (s *Switch) Identify(ctx context.Context) (model.DetectedModel, error) {
 	if err := ctx.Err(); err != nil {
 		return model.DetectedModel{}, err

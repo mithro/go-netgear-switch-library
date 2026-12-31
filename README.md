@@ -74,6 +74,9 @@ and in another terminal:
 
 <!-- end models -->
 
+[docs/models.md](docs/models.md) has a section for each: what works over which protocol, what
+was measured, and what to look out for.
+
 **On the S3300, even a read over the web UI saves the configuration.** Every login to
 its web UI makes the switch save what is running, so unsaved changes become permanent and
 a restart no longer undoes them. SNMP, the default there, does not do that when reading,
@@ -93,13 +96,8 @@ no write is known to have been by this library: see [Status](#status).
 Early development. What has been checked:
 
 - **Nearly the same support table as Python.** For every model, backend and
-  operation, a test compares this library's answer with the Python library's at
-  commit
-  [`23af0e1`](https://github.com/mithro/python-netgear-switch-library/commit/23af0e1119b277defd88f52578aaeba4429299f1).
-  They differ on purpose in nine places, where this library refuses a write that
-  cannot work or cannot be checked. This library also has `save_config`,
-  `set_poe_config`, `set_service` and three operations for the switch's SSH host
-  keys, which that version of the Python library does not.
+  operation, a test compares this library's answer with the Python library's.
+  `go doc ./capabilities` lists the differences below its tables.
 - **Each library against the other's simulated switches.** This runs in CI, over
   the protocols the simulations share. The known differences are listed in
   [docs/cross-language-divergences.md](docs/cross-language-divergences.md) and in
@@ -114,7 +112,8 @@ What has not:
 - This repository has no record of SSH, telnet, any write, or the web UI of any
   other model being used by this library on a real switch.
 - Saving the configuration was tried on a GSM7252PS and an S3300 with another
-  program, which they accepted. This library's own save has not been run on a
+  program, which they accepted. This library's own save, over SNMP or the command
+  line, has not been run on a
   real switch, and nobody has restarted one to check the result.
 - The PoE configuration and power budget are read as saved pages, command output
   and SNMP walks show them. These reads have not been run on a real switch.
@@ -134,9 +133,8 @@ that you own, by reading only, and what a web login may do all the same.
 
 ## Development
 
-`make fmt-check vet lint test` runs the checks, and `make crosslang` the tests
-against the Python library, after `make python-reference`. Run
-`go generate ./capabilities` after changing what a model supports.
+[docs/development.md](docs/development.md) has the rules, the checks, how to record a switch
+and how to add a model.
 
 ## License
 

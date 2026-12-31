@@ -11,12 +11,8 @@
 //	fmt.Println(c.Support, c.Reason)
 //
 // The answers are worked out from the same model, page and command tables that
-// the backends use. A test compares every verdict with the Python library's at a
-// fixed commit. They differ on purpose in nine: "set_pvid" over the web UI of the
-// M4300s, GSM7252PS and S3300, and "set_mgmt_ip" over SNMP on every model that
-// has a vendor MIB except the M4300-24X. Python calls these supported, but the
-// write cannot work, or cannot be checked. "save_config" and "get_poe_budget" are
-// not in that Python version.
+// the backends use. A test compares every verdict with the Python library's; how
+// they differ is listed below the support tables.
 //
 // # Operations
 //
@@ -34,7 +30,7 @@
 // not always what the switch could do: "save_config" over HTTP, for example, is not
 // implemented, although NETGEAR's manual for the M4300 has a web page for it.
 //
-// The tables at the end of this documentation show every verdict.
+// The tables below show every verdict.
 package capabilities
 
 //go:generate go test -run ^TestSupportTablesAreCurrent$ -update .

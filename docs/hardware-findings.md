@@ -725,9 +725,11 @@ has not sent them to a real switch.
 - **Not measured:** how the switch refuses, a blank name, deleting a VLAN that has
   ports, deleting VLAN 1, and which VLAN goes if the table changes between the read
   and the delete (the request names both the row and the number).
-- **Other models.** The gsm7228ps and both M4300s have such a page too, but it was
-  never saved, so the library refuses. It would take the HTML of the page while
-  logged in, and from the M4300-16X two scripts.
+- **Other models.** The gsm7228ps and both M4300s have such a page too, and the library
+  refuses it there. The Python project captured that of the gsm7228ps, with its forms, on
+  2026-12-30 (branch `s3300-http-vlan`, commit 0222c93, not in its main branch); nothing was
+  created with it. That of the M4300s was never saved. It would take the HTML of the page
+  while logged in, and from the M4300-16X two scripts.
 
 ## VLAN-2 (open): creating and deleting VLANs on the GS110EMX's web page
 

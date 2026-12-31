@@ -3,11 +3,14 @@ package fastpath
 import (
 	"context"
 	"errors"
+	"net"
 	"os"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/mithro/go-netgear-switch-library/model"
 )
 
 // readyDriver is a driver after Setup on a switch that echoes, whose next answers are
@@ -158,7 +161,7 @@ func TestUnknownEchoIsShown(t *testing.T) {
 			_, err = d.RunWriteMemory(context.Background(), command, true)
 		}
 		if !errors.Is(err, ErrCliTransport) || errors.Is(err, ErrNotSent) || !strings.Contains(err.Error(), "not known") ||
-			!strings.Contains(err.Error(), `"conf (expanded)"`) || !strings.Contains(err.Error(), howToReport) {
+			!strings.Contains(err.Error(), `"conf (expanded)"`) || !strings.Contains(err.Error(), "by hand") {
 			t.Errorf("another echo of %s: %v", command, err)
 		}
 	}
@@ -483,5 +486,55 @@ func TestDeadSwitchAfterTheCheck(t *testing.T) {
 	start := time.Now()
 	if _, err := d.Run(context.Background(), "show x"); !errors.Is(err, os.ErrDeadlineExceeded) || time.Since(start) > slow.limit*3/2 {
 		t.Errorf("after %s: %v", time.Since(start), err)
+	}
+}
+
+// "gngsw record" has no serial console, and must be told which of the others to use.
+func TestHowToReportNamesTheInterface(t *testing.T) {
+	const byHand = "typed by hand"
+	for over, want := range map[model.Backend]string{
+		model.BackendSSH: `"gngsw --backend ssh record DIRECTORY"`, model.BackendTelnet: `"gngsw --backend telnet record DIRECTORY"`,
+		model.BackendConsole: byHand, "": byHand,
+	} {
+		if got := howToReport(over); !strings.Contains(got, want) || strings.Contains(got, "unencrypted") != (over == model.BackendTelnet) {
+			t.Errorf("over %q: %s", over, got)
+		}
+	}
+}
+
+// telnetTo makes a connection for a telnetTransport of a fakeTransport.
+type telnetTo struct {
+	net.Conn
+	t *fakeTransport
+}
+
+func (c telnetTo) Read(p []byte) (int, error)      { return c.t.Read(p) }
+func (c telnetTo) Write(p []byte) (int, error)     { return c.t.Write(p) }
+func (c telnetTo) SetReadDeadline(time.Time) error { return nil }
+
+// Each error about an unknown prompt or echo names the interface in use.
+func TestUnknownPromptNamesTheInterface(t *testing.T) {
+	const want = "gngsw --backend telnet record"
+	overTelnet := func(answers ...string) *ShellDriver {
+		queue := &responseQueue{responses: answers}
+		conn := telnetTo{t: &fakeTransport{pending: []byte("\r\n(SW) >"), responder: queue.respond}}
+		return NewShellDriver(&telnetTransport{tc: newTelnetConn(conn), conn: conn}, ShellDriverConfig{})
+	}
+	if err := overTelnet("\r\nswitch#", "\r\nswitch#").Setup(context.Background()); err == nil || !strings.Contains(err.Error(), want) {
+		t.Errorf("Setup: %v", err)
+	}
+	for command, run := range map[string]func(*ShellDriver, string) (string, error){
+		"configure": func(d *ShellDriver, command string) (string, error) { return d.Run(context.Background(), command) },
+		"write memory": func(d *ShellDriver, command string) (string, error) {
+			return d.RunWriteMemory(context.Background(), command, true)
+		},
+	} {
+		d := overTelnet("enable\r\n(SW) #", "terminal length 0\r\n(SW) #", "another echo\r\none\r\n(SW) #")
+		if err := d.Setup(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := run(d, command); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: %v", command, err)
+		}
 	}
 }

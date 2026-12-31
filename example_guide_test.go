@@ -288,6 +288,68 @@ func ExampleSwitch_NSDPDevice() {
 	// GS110EMX with 10 ports
 }
 
+// What is plugged in where, from the announcements of the neighbours.
+func ExampleSwitch_GetLLDP() {
+	vsw, m := startVirtual("gsm7252ps")
+	defer vsw.Stop() //nolint:errcheck // nothing to do about it
+	sw := newSNMPSwitch(vsw, m)
+	defer sw.Close() //nolint:errcheck // SNMP has nothing to close
+
+	ctx, cancel := context.WithTimeout(context.Background(), exampleTimeout)
+	defer cancel()
+	neighbours, err := sw.GetLLDP(ctx)
+	if err != nil {
+		log.Fatal(err)
+	}
+	for _, n := range neighbours {
+		if n.RemoteSysName != nil && n.RemotePortID != nil { // nil is not announced, or not reported
+			fmt.Println("port", n.LocalPort, "goes to", *n.RemoteSysName, "port", *n.RemotePortID)
+		}
+	}
+	// Output:
+	// port 49 goes to sw-cisco-shed port 1/xg51
+}
+
+// Reading the switch's host key once, over a network that you trust, and accepting no
+// other from then on. In an inventory file it is ssh.host_key_sha256.
+func ExampleWithSSHHostKey() {
+	vsw, m := startVirtual("gsm7252ps")
+	defer vsw.Stop() //nolint:errcheck // nothing to do about it
+	ctx, cancel := context.WithTimeout(context.Background(), exampleTimeout)
+	defer cancel()
+
+	// connect returns a Switch that uses SSH.
+	connect := func(opts ...netgearswitch.SwitchOption) *netgearswitch.Switch {
+		opts = append(opts, netgearswitch.WithSSHPort(vsw.SSHPort), netgearswitch.WithCLIPassword("password"),
+			netgearswitch.WithBackend(netgearswitch.BackendSSH))
+		sw, err := netgearswitch.New(m, vsw.Host, opts...)
+		if err != nil {
+			log.Fatal(err)
+		}
+		return sw
+	}
+
+	first := connect()
+	defer first.Close()                  //nolint:errcheck // it has not logged in
+	key, err := first.GetSSHHostKey(ctx) // without logging in
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	pinned := connect(netgearswitch.WithSSHHostKey(key.SHA256))
+	defer pinned.Close() //nolint:errcheck // nothing to do about it
+	_, err = pinned.GetHostname(ctx)
+	fmt.Println("the pinned key:", err)
+
+	other := connect(netgearswitch.WithSSHHostKey("SHA256:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU"))
+	defer other.Close() //nolint:errcheck // it has not logged in
+	_, err = other.GetHostname(ctx)
+	fmt.Println("another key, no password sent:", errors.Is(err, netgearswitch.ErrIdentityMismatch))
+	// Output:
+	// the pinned key: <nil>
+	// another key, no password sent: true
+}
+
 // Moving a port to a new VLAN: create the VLAN, make the port an untagged member,
 // set the port's default VLAN, and take the port out of its other VLANs.
 func ExampleSwitch_SetVlanMembership() {
@@ -458,8 +520,8 @@ func ExampleSwitch_SetHostname() {
 	// rack1
 }
 
-// Save the configuration, so that it survives a restart. Only the GSM7252PS and
-// S3300 support this.
+// Save the configuration, so that it survives a restart. The GSM7252PS and
+// S3300 do this over SNMP; for an M4300 name BackendSSH or BackendTelnet in Write.
 func ExampleSwitch_SaveConfig() {
 	m, err := netgearswitch.GetModel("gsm7228ps")
 	if err != nil {
