@@ -46,6 +46,9 @@ func startVirtualSwitch(t *testing.T, modelKey string) *virtual.VirtualSwitch {
 		if err := sw.Stop(); err != nil {
 			t.Errorf("VirtualSwitch.Stop() error = %v", err)
 		}
+		if n := sw.Received().WithoutLogin; n != 0 {
+			t.Errorf("%d web requests without a login, which a real switch would refuse", n)
+		}
 	})
 	return sw
 }

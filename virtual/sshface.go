@@ -145,7 +145,7 @@ func (f *SSHFace) Start() (port int, err error) {
 	f.wg.Add(1)
 	go func() {
 		defer f.wg.Done()
-		_ = srv.Serve(ln) // returns ssh.ErrServerClosed on a clean Close
+		_ = srv.Serve(untilTurnedOff(ln, f.state, "ssh")) // returns ssh.ErrServerClosed on a clean Close
 	}()
 
 	tcpAddr, ok := ln.Addr().(*net.TCPAddr)

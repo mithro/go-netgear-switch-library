@@ -1290,6 +1290,12 @@ func (r *osRunner) read(ctx context.Context, t *testing.T, writer, when string, 
 					continue
 				}
 				got, err := f.reads[opName](ctx, r.clients[b])
+				if r.turnedOff(b) {
+					if err == nil {
+						t.Errorf("%s, written over %s: %s answered over %s, which is off", when, writer, opName, b)
+					}
+					continue
+				}
 				if err != nil {
 					t.Errorf("%s, written over %s: %s of %s over %s: %v", when, writer, opName, f.name, b, err)
 					continue
@@ -1299,6 +1305,14 @@ func (r *osRunner) read(ctx context.Context, t *testing.T, writer, when string, 
 		}
 	}
 	return out
+}
+
+// turnedOff reports whether the change turned off the service that b needs.
+func (r *osRunner) turnedOff(b model.Backend) bool {
+	r.vsw.State.LockState()
+	defer r.vsw.State.UnlockState()
+	service, known := r.vsw.State.Services[string(b)]
+	return known && !service.Enabled && strings.Contains(r.op, "_service")
 }
 
 // compare compares the readings with the state.

@@ -174,16 +174,20 @@ type Received struct {
 	Passwords int
 	// WebRequests counts requests to the web UI, over HTTP or HTTPS.
 	WebRequests int
+	// WithoutLogin counts requests for pages behind the login from clients that had not
+	// logged in, on the models whose fake answers them all the same: gsm7252ps,
+	// gsm7228ps, m4300-24x, m4300-16x, gs305ep and gs105pe.
+	WithoutLogin int
 }
 
 // Received returns the counts since NewVirtualSwitch.
 func (v *VirtualSwitch) Received() Received {
 	r := &v.State.received
-	return Received{int(r.userNames.Load()), int(r.passwords.Load()), int(r.webRequests.Load())}
+	return Received{int(r.userNames.Load()), int(r.passwords.Load()), int(r.webRequests.Load()), int(r.withoutLogin.Load())}
 }
 
 // received is Received while it is being counted.
-type received struct{ userNames, passwords, webRequests atomic.Int64 }
+type received struct{ userNames, passwords, webRequests, withoutLogin atomic.Int64 }
 
 // NewVirtualSwitch returns a switch of the given model with its seed data from
 // BuildState. It opens no sockets; call Start for that. The error wraps

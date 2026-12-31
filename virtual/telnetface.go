@@ -251,7 +251,7 @@ func (f *TelnetFace) Start() (port int, err error) {
 	f.conns = map[net.Conn]struct{}{}
 
 	f.wg.Add(1)
-	go f.acceptLoop(ln)
+	go f.acceptLoop(untilTurnedOff(ln, f.state, "telnet"))
 
 	tcpAddr, ok := ln.Addr().(*net.TCPAddr)
 	if !ok {
@@ -337,9 +337,9 @@ func (f *TelnetFace) serveConn(conn net.Conn) {
 		return
 	}
 	face := NewCliFace(f.state, f.spec)
-	wasOn := f.telnetOn() // a seed can have it off, and the fake serves it anyway
+	wasOn := !f.state.serviceOff("telnet")
 	face.hungUp = func() bool {
-		on := f.telnetOn()
+		on := !f.state.serviceOff("telnet")
 		ended := wasOn && !on
 		wasOn = wasOn || on
 		return ended
@@ -359,12 +359,6 @@ func (f *TelnetFace) serveConn(conn net.Conn) {
 	modelKey := f.state.ModelKey
 	f.state.UnlockState()
 	cliListenerLoop(context.Background(), tc, r, face, modelKey)
-}
-
-func (f *TelnetFace) telnetOn() bool {
-	f.state.LockState()
-	defer f.state.UnlockState()
-	return f.state.Services["telnet"].Enabled
 }
 
 // login mirrors fastpath.telnetLogin's WIRE SHAPE from the other end: send

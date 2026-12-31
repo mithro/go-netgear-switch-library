@@ -102,7 +102,8 @@ const (
 //
 // Paths the model's spec does not name answer 404. Models whose spec sets
 // NeedsReferer answer 403 to a request without a matching Referer header. Only
-// gs110emx and gs728tpp require a login before serving pages.
+// gs110emx and gs728tpp require a login before serving pages; see
+// [Received].WithoutLogin for the others.
 type HTTPFace struct {
 	state    *State
 	spec     *webui.HTTPModelSpec
@@ -185,7 +186,7 @@ func (f *HTTPFace) Start() (port int, err error) {
 	f.wg.Add(1)
 	go func() {
 		defer f.wg.Done()
-		_ = srv.Serve(ln) // returns http.ErrServerClosed on a clean Shutdown
+		_ = srv.Serve(untilTurnedOff(ln, f.state, "http")) // returns http.ErrServerClosed on a clean Shutdown
 	}()
 
 	tcpAddr, ok := ln.Addr().(*net.TCPAddr)
@@ -322,6 +323,14 @@ func (f *HTTPFace) serveHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// countWithoutLogin counts r if its model has a login cookie and r is without it. It is
+// answered even so: no recording shows what such a switch answers then.
+func (f *HTTPFace) countWithoutLogin(r *http.Request) {
+	if f.spec.CookieName != "" && !strings.Contains(r.Header.Get("Cookie"), f.cookie) {
+		f.state.received.withoutLogin.Add(1)
+	}
+}
+
 // refererOK mirrors Python Handler._referer_ok (dossier §3.4): checked at
 // the very top of BOTH GET and POST, before EVERYTHING else (dialect
 // dispatch, login-path handling, known-paths gating).
@@ -369,6 +378,7 @@ func (f *HTTPFace) handleGet(w http.ResponseWriter, r *http.Request) {
 		f.send(w, notFoundBody, http.StatusNotFound, false)
 		return
 	}
+	f.countWithoutLogin(r)
 	if field := f.spec.SessionTokenField; field != "" {
 		token := r.URL.Query().Get(field)
 		if path == f.spec.LogoutPath {
@@ -416,6 +426,7 @@ func (f *HTTPFace) handlePost(w http.ResponseWriter, r *http.Request) {
 	// routing precedence note: the CODE, not the dossier prose summary, is
 	// authoritative for this ordering).
 	if path == f.spec.CertUploadPath && strings.HasPrefix(contentType, "multipart/form-data") {
+		f.countWithoutLogin(r)
 		status, page := f.handleCertUpload(contentType, raw)
 		f.send(w, page, status, false)
 		return
@@ -428,6 +439,11 @@ func (f *HTTPFace) handlePost(w http.ResponseWriter, r *http.Request) {
 	}
 	if path == loginPostPath {
 		ok := f.loginResponse(form) == "OK"
+		if ok && f.state.ModelKey == "gsm7228ps" {
+			// Each web login to an S3300-52X was followed by a save in its log
+			// (firmware 6.6.4.26, December 2026). Not seen on the other models.
+			f.state.saveNow()
+		}
 		if f.spec.SessionTokenField != "" {
 			f.send(w, f.tokenLogin(ok), http.StatusOK, false)
 			return
@@ -444,6 +460,7 @@ func (f *HTTPFace) handlePost(w http.ResponseWriter, r *http.Request) {
 		f.send(w, notFoundBody, http.StatusNotFound, false)
 		return
 	}
+	f.countWithoutLogin(r)
 	if field := f.spec.SessionTokenField; field != "" && !f.tokenLive(form[field]) {
 		f.send(w, RenderGS110EMXSessionLost(), http.StatusOK, false)
 		return
