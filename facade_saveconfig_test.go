@@ -161,7 +161,7 @@ func TestFacadeSaveConfigWithMoreAfterSaved(t *testing.T) {
 			c.Answer, c.Logs = "Configuration Saved!\n\nFlash write failed on unit 2", true
 		})
 		got, err := sw.SaveConfig(t.Context(), netgearswitch.Write{Backend: &telnet})
-		if err != nil || got.Confirmed || !strings.Contains(got.Unconfirmed, "Flash write failed on unit 2") {
+		if err != nil || got.Confirmed || !strings.Contains(got.Unconfirmed, "Flash write failed on unit 2") || got.AlsoSaid != "Flash write failed on unit 2" {
 			t.Errorf("%s: %+v, %v", key, got, err)
 		}
 	}

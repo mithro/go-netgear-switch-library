@@ -19,6 +19,8 @@ type SaveConfigReport struct {
 	StatusesAfter []string `json:"statuses_after,omitempty"`
 	// Said is what the switch answered over the command line, which has no status.
 	Said string `json:"said,omitempty"`
+	// AlsoSaid is the part of it that puts the save in doubt.
+	AlsoSaid string `json:"also_said,omitempty"`
 	// InProcessSeen reports whether the switch was seen saving.
 	InProcessSeen bool `json:"in_process_seen"`
 	// Confirmed reports whether the status showed that this save ran.
@@ -44,6 +46,7 @@ func NewSaveConfigReport(r model.SaveConfigResult) SaveConfigReport {
 		StatusBefore:  before,
 		StatusesAfter: after,
 		Said:          r.Said,
+		AlsoSaid:      r.AlsoSaid,
 		InProcessSeen: r.InProcessSeen(),
 		Confirmed:     r.Confirmed,
 		Unconfirmed:   r.Unconfirmed,
@@ -79,9 +82,12 @@ func SaveConfigText(r SaveConfigReport) string {
 // saveByCLIText is SaveConfigText for a save over the command line.
 func saveByCLIText(r SaveConfigReport) string {
 	lines := []string{"model " + r.Model, fmt.Sprintf("the switch answered: %q", r.Said)}
-	if r.Confirmed {
+	switch {
+	case r.Confirmed:
 		lines = append(lines, "CONFIRMED: the switch's log has a new line that says that it stored a configuration")
-	} else {
+	case r.AlsoSaid != "":
+		lines = append(lines, "NOT CONFIRMED: "+r.Unconfirmed, "Read what the switch said: the save may have FAILED")
+	default:
 		lines = append(lines, "NOT CONFIRMED: apart from that answer nothing shows the save: "+r.Unconfirmed)
 		if r.Model != "gsm7228ps" {
 			lines = append(lines, "This is the normal end on this model, and not a failure: only an S3300 is known to log a save. Saving again shows nothing more")

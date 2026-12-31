@@ -247,8 +247,9 @@ manufactures fields no reader consumes.
   'startup-config' created successfully", then "Configuration Not Saved!", and the
   changes were gone after a restart. So the first line alone shows nothing.
 - **ASSUMED:** "Configuration Saved!" after a save that worked. Only a line with that and
-  nothing else counts, but dots may come before it. If the switch says more afterwards, the
-  save is not confirmed, and the certificate deployment says NOT KNOWN. Any other answer gives an error that says NOT KNOWN, whatever the log says;
+  nothing else counts, but dots may come before it. If the switch says more afterwards, or
+  something before it that sounds like a failure, the save is not confirmed, and the
+  certificate deployment says NOT KNOWN. Any other answer gives an error that says NOT KNOWN, whatever the log says;
   so does the certificate deployment.
 - **ASSUMED:** the words of the question. The library answers "y" once, and only if the
   question is whether to save, such as "Are you sure you want to save? (y/n)", which the fake

@@ -30,7 +30,7 @@ var (
 
 	// troubleRE matches a line before "saved" that sounds like a failure. The words are
 	// ASSUMED. Other lines there, such as the one about the file, are expected.
-	troubleRE = regexp.MustCompile(`(?im)^.*\b(?:fail|error|unable|cannot|could not)[a-z]*\b.*$`)
+	troubleRE = regexp.MustCompile(`(?im)^.*\b(?:fail|error|unable|cannot|can't|could not|couldn't|not enough|insufficient|invalid|denied|timed out)[a-z]*\b.*$`)
 	// dotsRE matches a line of dots only, which shows progress.
 	dotsRE = regexp.MustCompile(`(?m)^[. ]+$`)
 )
@@ -192,7 +192,7 @@ const (
 // model's answer was recorded, so that is not taken for a proof: Confirmed is true only if
 // the switch's own log, read before and after, also has a new line that says that a
 // configuration was stored, and the switch said nothing else after "saved", and nothing
-// that sounds like a failure before it. Unconfirmed
+// that sounds like a failure before it; AlsoSaid has such text. Unconfirmed
 // says why not. Such a line was seen on an S3300 only, and there for the saves of a web
 // login. So on the other models a save that is not confirmed is the normal end, and saving
 // again shows nothing more; on an S3300 it may well show nothing more either. If the switch
@@ -241,7 +241,7 @@ func (w *Writer) SaveConfig(ctx context.Context, _ bool) (model.SaveConfigResult
 		return none, unknown(err)
 	}
 
-	result := model.SaveConfigResult{ModelKey: w.model.Key, Said: answer.shown(), Unconfirmed: cmp.Or(answer.more(), unusable)}
+	result := model.SaveConfigResult{ModelKey: w.model.Key, Said: answer.shown(), AlsoSaid: cut(answer.other, 300), Unconfirmed: cmp.Or(answer.more(), unusable)}
 	if result.Unconfirmed == "" {
 		result.Unconfirmed = w.newSavedLine(ctx, before)
 	}

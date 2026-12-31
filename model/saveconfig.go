@@ -56,16 +56,21 @@ type SaveConfigResult struct {
 	// Said is what the switch answered over the command line, such as
 	// "Configuration Saved!". Over SNMP it is empty.
 	Said string `json:"said,omitempty"`
+	// AlsoSaid is the part of Said that puts the save in doubt: text after "saved", or a
+	// line before it that sounds like a failure, such as "Flash write failed on unit 2".
+	// Show it to whoever asked for the save, since it may have failed. If it is not empty,
+	// Confirmed is false.
+	AlsoSaid string `json:"also_said,omitempty"`
 	// Confirmed is true only if something shows that this save ran. Over SNMP the
 	// final status is then SaveComplete and the status reacted to the request: it was
 	// not SaveComplete before, or it was seen to leave SaveComplete after. Over the
 	// command line the switch's log has a new line about a stored configuration; its
-	// answer alone does not count, and if it says more after "saved", nothing does. If false, the save may have run, but nothing
-	// observed shows it.
+	// answer alone does not count, and with AlsoSaid nothing does. If false, the save may
+	// have run, but nothing observed shows it.
 	Confirmed bool `json:"confirmed"`
 	// Unconfirmed says why not, if Confirmed is false. Over SNMP the status read complete
-	// all along. Over the command line the log has no such line or could not be read, or the
-	// switch said something else after "saved".
+	// all along. Over the command line the log has no such line or could not be read, or it
+	// quotes AlsoSaid.
 	Unconfirmed string `json:"unconfirmed,omitempty"`
 	// WriteVerified is false until this library's own save has been run on this
 	// model's hardware and the saved configuration compared. That is not the

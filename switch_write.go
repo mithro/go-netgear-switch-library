@@ -538,8 +538,9 @@ func WithSaveConfigTimeouts(t SaveConfigTimeouts) SaveConfigOption {
 // the switch has said that the configuration was saved, see Said. That does not count,
 // since nobody has recorded a real switch's answer, and the words looked for are assumed.
 // Only a new line in the switch's log counts, which was seen on an S3300 alone; Unconfirmed
-// says what is missing. If the switch said something else after "saved", the log does not
-// count either. So on the M4300s, and on the GSM7252PS over the command line, false
+// says what is missing. If the switch said something else after "saved", or something
+// before it that sounds like a failure, that is in AlsoSaid: read it, since the save may
+// have failed, and the log does not count either. Otherwise on the M4300s, and on the GSM7252PS over the command line, false
 // is the normal end, and saving again shows nothing more. On the S3300 the line was seen for
 // web logins only, so there too saving again may show nothing more. A refused request, a failed save,
 // an unknown answer and a timeout are errors; see [snmp.Writer.SaveConfig] and
