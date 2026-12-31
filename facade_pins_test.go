@@ -245,7 +245,8 @@ func (r *relay) counted() int {
 // Something else answers once the session is lost: it gets nothing on the reconnect.
 func TestPinsAreCheckedOnReconnect(t *testing.T) {
 	const key = "m4300-16x"
-	genuine, impostor := startVirtualSwitch(t, key), startVirtualSwitch(t, key)
+	otherKey := newTLSPair(t, 2048).PrivateKey.(crypto.Signer)
+	genuine, impostor := startVirtualSwitch(t, key), startWith(t, key, virtual.WithSSHHostKey(otherKey))
 	at := func(vsw *virtual.VirtualSwitch, port int) string { return fmt.Sprintf("%s:%d", vsw.Host, port) }
 	for _, tt := range []struct {
 		name        string

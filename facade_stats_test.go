@@ -44,10 +44,7 @@ const (
 func TestCountersOfEveryBackend(t *testing.T) {
 	for _, m := range model.Models() {
 		t.Run(m.Key, func(t *testing.T) {
-			vsw, err := virtual.NewVirtualSwitch(m.Key)
-			if err != nil {
-				t.Fatal(err)
-			}
+			vsw := startfake.New(t, m.Key)
 			if len(vsw.State.Ports) == 0 { // the M7300 and the XS748T were never captured
 				vsw.State.Ports = map[int]*virtual.PortSim{osPort: {Name: "1/0/1", IfType: 6}}
 			}

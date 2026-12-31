@@ -2,18 +2,37 @@
 package startfake
 
 import (
+	"crypto/rand"
+	"crypto/rsa"
+	"sync"
 	"testing"
 
 	"github.com/mithro/go-netgear-switch-library/virtual"
 )
 
-// Start returns a running fake, which stops at the end of t.
-func Start(t testing.TB, modelKey string, opts ...virtual.Option) *virtual.VirtualSwitch {
+// hostKey is the SSH host key of all fakes in one run of a package's tests, since making
+// one takes up to a second under the race detector.
+var hostKey = sync.OnceValues(func() (*rsa.PrivateKey, error) { return rsa.GenerateKey(rand.Reader, 2048) })
+
+// New returns a fake that is not running. All of them have the same SSH host key, unless
+// opts has another.
+func New(t testing.TB, modelKey string, opts ...virtual.Option) *virtual.VirtualSwitch {
 	t.Helper()
-	vsw, err := virtual.NewVirtualSwitch(modelKey, opts...)
+	key, err := hostKey()
 	if err != nil {
 		t.Fatal(err)
 	}
+	vsw, err := virtual.NewVirtualSwitch(modelKey, append([]virtual.Option{virtual.WithSSHHostKey(key)}, opts...)...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return vsw
+}
+
+// Start returns a running fake, which stops at the end of t. See [New] for its host key.
+func Start(t testing.TB, modelKey string, opts ...virtual.Option) *virtual.VirtualSwitch {
+	t.Helper()
+	vsw := New(t, modelKey, opts...)
 	if err := vsw.Start(); err != nil {
 		t.Fatal(err)
 	}
