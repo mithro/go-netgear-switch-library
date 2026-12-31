@@ -72,11 +72,11 @@
 //
 // The backend "console" is the serial port of the switch. It works only for a switch
 // whose entry in NGSW_INVENTORY has console.device. No tool argument names a port, nor an
-// inventory with one, so that a model cannot type into any device or address. The console is
-// never a default, takes some seconds, and is refused while somebody is logged in there. After
-// a change its result has "warnings": the console was logged out, which by NETGEAR's help
-// loses unsaved changes, and nobody has tried what that means. They also say if it may still be
-// logged in; after a read only the server's log does.
+// inventory with one, so that a model cannot type into any device or address. The console
+// is never a default, takes some seconds, and is refused while somebody is logged in
+// there. After a change its result has "warnings": the console was logged out, which by
+// NETGEAR's help loses unsaved changes, and nobody has tried what that means. They also
+// say if it may still be logged in; after a read only the server's log does.
 //
 // Prefer the inventory: what a tool gets as an argument, such as community,
 // http_password, scp_password or key_pem, has been seen by the model that wrote the
@@ -101,12 +101,11 @@
 //	set_port_speed, set_pvid, set_service, set_syslog_enabled, set_vlan_membership,
 //	upload_certificate, upload_certificate_scp
 //
-// Writes follow the protected-port rules of the netgearswitch package; the
-// force argument overrides them. set_pvid and set_vlan_membership also need it for
-// a trunk port over ssh, telnet and the console on the M4300s and S3300, since they can take the
-// port out of its other VLANs there; their descriptions say which trunks are
-// recognised. The server does not ask for confirmation. That
-// is up to the client.
+// Writes follow the protected-port rules of the netgearswitch package; the force argument
+// overrides them. set_pvid and set_vlan_membership also need it for a trunk port over
+// ssh, telnet and the console on the M4300s and S3300, since they can take the port out
+// of its other VLANs there; their descriptions say which trunks are recognised. The
+// server does not ask for confirmation. That is up to the client.
 //
 // An SSH host key or HTTPS certificate that the inventory pins is checked before the
 // password is sent. No argument sets or skips that. A client that gives host, model and
@@ -127,11 +126,12 @@
 // "detail" in place of the data; one this library does not implement has
 // "not_implemented", and any other failure "error".
 //
-// set_service needs force to turn off the service it goes over itself, or the last
-// one that lets anybody in, as far as the switch says. The check and the command are
-// two steps, so two calls at once that turn off each other's service can lock
-// everybody out. Its commands come from NETGEAR's manuals and nobody has recorded
-// them on a switch.
+// set_service needs force to turn off the service it goes over itself, or the last one
+// that lets anybody in, as far as the switch says. With NGSW_HTTPS, or https.use in the
+// inventory, that also goes for what these chose, HTTP or HTTPS. The check and the
+// command are two steps, so two calls at once that turn off each other's service can lock
+// everybody out. Its commands come from NETGEAR's manuals and nobody has recorded them on
+// a switch.
 //
 // get_snmp_access gives the length of a community's name but never the name, which is a
 // secret, and no tool adds a community, since the name would be in the call. Use
@@ -141,20 +141,20 @@
 // remove, this server cannot put back. The three work over SNMP, and with "backend" ssh,
 // telnet or console on the GSM7252PS and M4300s. Nobody has tried them on a real switch.
 //
-// generate_ssh_host_key and delete_ssh_host_key work over telnet and with SSH off. No
-// tool takes a private key: loading one into the switch, and logging in with one, are
-// not supported.
+// generate_ssh_host_key and delete_ssh_host_key work over telnet or the console, with SSH
+// off. No tool takes a private key: loading one into the switch, and logging in with one,
+// are not supported.
 //
-// save_config saves everything that is running, also changes made by others. It works over
-// SNMP on the GSM7252PS and S3300, and with "backend" ssh, telnet or console on these and
-// the M4300s (S3300: no ssh). Its "ok" is true only if the
-// switch was seen to save, which over the command line only its log shows, and only on an
-// S3300 as far as is known; "said" has its answer. So on the others "outcome" is
-// normally "not_confirmed", which is no failure (that has "error"), and saving again shows
-// nothing more. On an S3300 it may show nothing more either, since only the saves of web
-// logins were seen in its log. "unconfirmed" says why. With "also_said" the switch said something
-// that puts the save in doubt, so it may have failed. That the S3300 has the command is assumed. Nobody has yet restarted a switch to
-// check the saved configuration.
+// save_config saves everything that is running, also changes made by others. It works
+// over SNMP on the GSM7252PS and S3300, and with "backend" ssh, telnet or console on
+// these and the M4300s (S3300: no ssh). Its "ok" is true only if the switch was seen to
+// save, which over the command line only its log shows, and only on an S3300 as far as is
+// known; "said" has its answer. So on the others "outcome" is normally "not_confirmed",
+// which is no failure (that has "error"), and saving again shows nothing more. On an
+// S3300 it may show nothing more either, since only the saves of web logins were seen in
+// its log. "unconfirmed" says why. With "also_said" the switch said something that puts
+// the save in doubt, so it may have failed. That the S3300 has the command is assumed.
+// Nobody has yet restarted a switch to check the saved configuration.
 //
 // # Stopping
 //

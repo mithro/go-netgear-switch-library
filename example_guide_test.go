@@ -147,9 +147,9 @@ func ExampleDetectModel() {
 
 func ExampleSwitch_GetStats() {
 	vsw, m := startVirtual("gsm7252ps")
-	defer vsw.Stop() //nolint:errcheck // nothing to do about it
-	sw := newSNMPSwitch(vsw, m)
-	defer sw.Close() //nolint:errcheck // SNMP has nothing to close
+	defer vsw.Stop()            //nolint:errcheck // nothing to do about it
+	sw := newSNMPSwitch(vsw, m) // New with the communities
+	defer sw.Close()            //nolint:errcheck // SNMP has nothing to close
 
 	ctx, cancel := context.WithTimeout(context.Background(), exampleTimeout)
 	defer cancel()
@@ -167,9 +167,9 @@ func ExampleSwitch_GetStats() {
 
 func ExampleSwitch_GetSensors() {
 	vsw, m := startVirtual("gsm7252ps")
-	defer vsw.Stop() //nolint:errcheck // nothing to do about it
-	sw := newSNMPSwitch(vsw, m)
-	defer sw.Close() //nolint:errcheck // SNMP has nothing to close
+	defer vsw.Stop()            //nolint:errcheck // nothing to do about it
+	sw := newSNMPSwitch(vsw, m) // New with the communities
+	defer sw.Close()            //nolint:errcheck // SNMP has nothing to close
 
 	ctx, cancel := context.WithTimeout(context.Background(), exampleTimeout)
 	defer cancel()
@@ -193,8 +193,8 @@ func ExampleSwitch_GetEventLog() {
 	if err := vsw.LogEvent("Dec 30 12:00:00 2026", "Link Up: 1/0/7"); err != nil {
 		log.Fatal(err)
 	}
-	sw := newSNMPSwitch(vsw, m)
-	defer sw.Close() //nolint:errcheck // SNMP has nothing to close
+	sw := newSNMPSwitch(vsw, m) // New with the communities
+	defer sw.Close()            //nolint:errcheck // SNMP has nothing to close
 
 	ctx, cancel := context.WithTimeout(context.Background(), exampleTimeout)
 	defer cancel()
@@ -218,9 +218,9 @@ func ExampleSwitch_GetEventLog() {
 // The PoE power of the whole switch. A value the switch does not report is nil.
 func ExampleSwitch_GetPoEBudget() {
 	vsw, m := startVirtual("gsm7252ps")
-	defer vsw.Stop() //nolint:errcheck // nothing to do about it
-	sw := newSNMPSwitch(vsw, m)
-	defer sw.Close() //nolint:errcheck // SNMP has nothing to close
+	defer vsw.Stop()            //nolint:errcheck // nothing to do about it
+	sw := newSNMPSwitch(vsw, m) // New with the communities
+	defer sw.Close()            //nolint:errcheck // SNMP has nothing to close
 
 	ctx, cancel := context.WithTimeout(context.Background(), exampleTimeout)
 	defer cancel()
@@ -241,9 +241,9 @@ func ExampleSwitch_GetPoEBudget() {
 // read is left empty.
 func ExampleSwitch_Snapshot() {
 	vsw, m := startVirtual("m4300-24x")
-	defer vsw.Stop() //nolint:errcheck // nothing to do about it
-	sw := newSNMPSwitch(vsw, m)
-	defer sw.Close() //nolint:errcheck // SNMP has nothing to close
+	defer vsw.Stop()            //nolint:errcheck // nothing to do about it
+	sw := newSNMPSwitch(vsw, m) // New with the communities
+	defer sw.Close()            //nolint:errcheck // SNMP has nothing to close
 
 	ctx, cancel := context.WithTimeout(context.Background(), exampleTimeout)
 	defer cancel()
@@ -291,9 +291,9 @@ func ExampleSwitch_NSDPDevice() {
 // What is plugged in where, from the announcements of the neighbours.
 func ExampleSwitch_GetLLDP() {
 	vsw, m := startVirtual("gsm7252ps")
-	defer vsw.Stop() //nolint:errcheck // nothing to do about it
-	sw := newSNMPSwitch(vsw, m)
-	defer sw.Close() //nolint:errcheck // SNMP has nothing to close
+	defer vsw.Stop()            //nolint:errcheck // nothing to do about it
+	sw := newSNMPSwitch(vsw, m) // New with the communities
+	defer sw.Close()            //nolint:errcheck // SNMP has nothing to close
 
 	ctx, cancel := context.WithTimeout(context.Background(), exampleTimeout)
 	defer cancel()
@@ -354,9 +354,9 @@ func ExampleWithSSHHostKey() {
 // set the port's default VLAN, and take the port out of its other VLANs.
 func ExampleSwitch_SetVlanMembership() {
 	vsw, m := startVirtual("gsm7252ps")
-	defer vsw.Stop() //nolint:errcheck // nothing to do about it
-	sw := newSNMPSwitch(vsw, m, netgearswitch.WithProtectedPorts(49, 50))
-	defer sw.Close() //nolint:errcheck // SNMP has nothing to close
+	defer vsw.Stop()                                                      //nolint:errcheck // nothing to do about it
+	sw := newSNMPSwitch(vsw, m, netgearswitch.WithProtectedPorts(49, 50)) // New with the communities
+	defer sw.Close()                                                      //nolint:errcheck // SNMP has nothing to close
 
 	ctx, cancel := context.WithTimeout(context.Background(), exampleTimeout)
 	defer cancel()
@@ -399,9 +399,9 @@ func ExampleSwitch_SetVlanMembership() {
 // Turning a protected port off is refused unless Force is set.
 func ExampleSwitch_SetPortEnabled() {
 	vsw, m := startVirtual("gsm7252ps")
-	defer vsw.Stop() //nolint:errcheck // nothing to do about it
-	sw := newSNMPSwitch(vsw, m, netgearswitch.WithProtectedPorts(49))
-	defer sw.Close() //nolint:errcheck // SNMP has nothing to close
+	defer vsw.Stop()                                                  //nolint:errcheck // nothing to do about it
+	sw := newSNMPSwitch(vsw, m, netgearswitch.WithProtectedPorts(49)) // New with the communities
+	defer sw.Close()                                                  //nolint:errcheck // SNMP has nothing to close
 
 	ctx, cancel := context.WithTimeout(context.Background(), exampleTimeout)
 	defer cancel()
@@ -441,7 +441,8 @@ func ExampleSwitch_SetPoE() {
 	// port 1 enabled: false
 }
 
-// Only the web UI can change the power limit. The settings that are not named stay.
+// Limiting the power of a port, over the web UI, which reads the limit back too. The
+// settings that are not named stay.
 func ExampleSwitch_SetPoEConfig() {
 	vsw, m := startVirtual("gsm7252ps")
 	defer vsw.Stop() //nolint:errcheck // nothing to do about it
@@ -502,9 +503,9 @@ func ExampleSwitch_SetPortSpeed() {
 
 func ExampleSwitch_SetHostname() {
 	vsw, m := startVirtual("gsm7252ps")
-	defer vsw.Stop() //nolint:errcheck // nothing to do about it
-	sw := newSNMPSwitch(vsw, m)
-	defer sw.Close() //nolint:errcheck // SNMP has nothing to close
+	defer vsw.Stop()            //nolint:errcheck // nothing to do about it
+	sw := newSNMPSwitch(vsw, m) // New with the communities
+	defer sw.Close()            //nolint:errcheck // SNMP has nothing to close
 
 	ctx, cancel := context.WithTimeout(context.Background(), exampleTimeout)
 	defer cancel()
@@ -521,7 +522,7 @@ func ExampleSwitch_SetHostname() {
 }
 
 // Save the configuration, so that it survives a restart. The GSM7252PS and
-// S3300 do this over SNMP; for an M4300 name BackendSSH or BackendTelnet in Write.
+// S3300 do this over SNMP; for an M4300 name BackendSSH, BackendTelnet or BackendConsole.
 func ExampleSwitch_SaveConfig() {
 	m, err := netgearswitch.GetModel("gsm7228ps")
 	if err != nil {
@@ -535,9 +536,9 @@ func ExampleSwitch_SaveConfig() {
 	if err := vsw.Start(); err != nil {
 		log.Fatal(err)
 	}
-	defer vsw.Stop() //nolint:errcheck // nothing to do about it
-	sw := newSNMPSwitch(vsw, m)
-	defer sw.Close() //nolint:errcheck // SNMP has nothing to close
+	defer vsw.Stop()            //nolint:errcheck // nothing to do about it
+	sw := newSNMPSwitch(vsw, m) // New with the communities
+	defer sw.Close()            //nolint:errcheck // SNMP has nothing to close
 
 	ctx, cancel := context.WithTimeout(context.Background(), exampleTimeout)
 	defer cancel()
@@ -598,4 +599,176 @@ func ExampleForKey() {
 	// Output:
 	// snmp unsupported
 	// ssh supported
+}
+
+// Turning a port's power off and on again, to restart the device on it. A real device
+// takes a while, so the defaults wait up to 90 seconds.
+func ExampleSwitch_CyclePoE() {
+	vsw, m := startVirtual("gsm7252ps")
+	defer vsw.Stop()                                                      //nolint:errcheck // nothing to do about it
+	sw := newSNMPSwitch(vsw, m, netgearswitch.WithProtectedPorts(49, 50)) // New with the communities
+	defer sw.Close()                                                      //nolint:errcheck // SNMP has nothing to close
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	defer cancel()
+
+	err := sw.CyclePoE(ctx, 3, netgearswitch.Write{}, netgearswitch.WithCycleTimeouts(netgearswitch.PoeCycleTimeouts{
+		// Shorter here, for the simulated switch. Leave this option out for a real one.
+		Off:  2 * time.Second,
+		On:   5 * time.Second,
+		Poll: 100 * time.Millisecond,
+	}))
+	fmt.Println("the port has power again:", err == nil)
+	// Output:
+	// the port has power again: true
+}
+
+// The VLAN of the frames that come in to a port without a tag. It must exist.
+func ExampleSwitch_SetPVID() {
+	vsw, m := startVirtual("gsm7252ps")
+	defer vsw.Stop()            //nolint:errcheck // nothing to do about it
+	sw := newSNMPSwitch(vsw, m) // New with the communities
+	defer sw.Close()            //nolint:errcheck // SNMP has nothing to close
+	ctx, cancel := context.WithTimeout(context.Background(), exampleTimeout)
+	defer cancel()
+
+	if err := sw.SetPVID(ctx, 12, 90, netgearswitch.Write{}); err != nil {
+		log.Fatal(err)
+	}
+	pvids, err := sw.GetPVIDs(ctx)
+	if err != nil {
+		log.Fatal(err)
+	}
+	for _, p := range pvids {
+		if p.Port == 12 {
+			fmt.Println("port 12 is in VLAN", p.Vlan)
+		}
+	}
+	// Output:
+	// port 12 is in VLAN 90
+}
+
+// Creating a VLAN and adding an access port and a trunk port. SetVlanMembership has an
+// example that moves a port from one VLAN to another.
+//
+// On an M4300 over SNMP a port has one untagged VLAN, so port 15 also leaves the one it was
+// in. On other models it stays in that too, and what comes in without a tag still goes
+// there until SetPVID changes it.
+func ExampleSwitch_CreateVlan() {
+	vsw, m := startVirtual("m4300-24x")
+	defer vsw.Stop()            //nolint:errcheck // nothing to do about it
+	sw := newSNMPSwitch(vsw, m) // New with the communities
+	defer sw.Close()            //nolint:errcheck // SNMP has nothing to close
+	ctx, cancel := context.WithTimeout(context.Background(), exampleTimeout)
+	defer cancel()
+
+	const vlan = 300
+	if err := sw.CreateVlan(ctx, vlan, "printers", netgearswitch.Write{}); err != nil {
+		log.Fatal(err)
+	}
+	if err := sw.SetVlanMembership(ctx, vlan, 15, netgearswitch.VlanUntagged, netgearswitch.Write{}); err != nil {
+		log.Fatal(err)
+	}
+	if err := sw.SetVlanMembership(ctx, vlan, 24, netgearswitch.VlanTagged, netgearswitch.Write{}); err != nil {
+		log.Fatal(err)
+	}
+	vlans, err := sw.GetVLANs(ctx)
+	if err != nil {
+		log.Fatal(err)
+	}
+	for _, v := range vlans {
+		if v.VlanID == vlan {
+			// On this simulated switch, ports 1 and 2 are trunks that carry every VLAN.
+			fmt.Println(*v.Name, "untagged:", v.UntaggedPorts, "tagged:", v.TaggedPorts)
+		}
+	}
+	// Output:
+	// printers untagged: [15] tagged: [1 2 24]
+}
+
+// The management address can only be changed with Force, as a wrong one takes the switch
+// off the network. This shows the refusal only. With Force the address is read back over the
+// old one, so on a real switch a change that worked can end in an error too: look for the
+// switch at the new address. Over SNMP nobody has tried it on a switch.
+func ExampleSwitch_SetMgmtIP() {
+	vsw, m := startVirtual("m4300-24x")
+	defer vsw.Stop()            //nolint:errcheck // nothing to do about it
+	sw := newSNMPSwitch(vsw, m) // New with the communities
+	defer sw.Close()            //nolint:errcheck // SNMP has nothing to close
+	ctx, cancel := context.WithTimeout(context.Background(), exampleTimeout)
+	defer cancel()
+
+	err := sw.SetMgmtIP(ctx, "192.0.2.10", "255.255.255.0", "192.0.2.1", netgearswitch.Write{})
+	fmt.Println("refused without Force:", errors.Is(err, netgearswitch.ErrProtectedPort))
+	// Output:
+	// refused without Force: true
+}
+
+// Over the command line, "Configuration Saved!" does not prove that the save ran.
+// Confirmed is true only if the switch's log shows it, and what an M4300 logs is not known.
+func ExampleSwitch_SaveConfig_notConfirmed() {
+	vsw, m := startVirtual("m4300-24x")
+	defer vsw.Stop()                                     //nolint:errcheck // nothing to do about it
+	sw := newCLISwitch(vsw, m, netgearswitch.BackendSSH) // New with WithCLIPassword and WithBackend
+	defer sw.Close()                                     //nolint:errcheck // nothing to do about it
+	ctx, cancel := context.WithTimeout(context.Background(), exampleTimeout)
+	defer cancel()
+
+	saved, err := sw.SaveConfig(ctx, netgearswitch.Write{})
+	if err != nil {
+		log.Fatal(err) // it failed, or the outcome is not known
+	}
+	fmt.Println("the switch said:", saved.Said)
+	if !saved.Confirmed {
+		fmt.Println("not confirmed:", saved.Unconfirmed)
+	}
+	// Output:
+	// the switch said: Configuration Saved!
+	// not confirmed: the switch's log has no new line about a stored configuration
+}
+
+// What to do after an error depends on its kind.
+func Example_errors() {
+	vsw, m := startVirtual("gsm7252ps")
+	defer vsw.Stop()                                                  //nolint:errcheck // nothing to do about it
+	sw := newSNMPSwitch(vsw, m, netgearswitch.WithProtectedPorts(49)) // New with the communities
+	defer sw.Close()                                                  //nolint:errcheck // SNMP has nothing to close
+	ctx, cancel := context.WithTimeout(context.Background(), exampleTimeout)
+	defer cancel()
+
+	explain := func(err error) string {
+		var notApplied *netgearswitch.WriteVerificationError
+		switch {
+		case err == nil:
+			return "done, and read back"
+		case errors.Is(err, netgearswitch.ErrLockOut): // first, as it matches ErrProtectedPort too
+			return "refused, nothing sent; it could lock you out, and the text says whether Force helps"
+		case errors.Is(err, netgearswitch.ErrProtectedPort):
+			return "refused, nothing sent; Force allows it"
+		case errors.Is(err, netgearswitch.ErrUnsupportedCapability):
+			return "not possible on this model over this backend"
+		case errors.Is(err, netgearswitch.ErrConfig):
+			return "wrong argument or setting, nothing sent"
+		case errors.As(err, &notApplied):
+			return "sent, but the switch reads back something else"
+		default:
+			// The change may have been made, as when a connection breaks off. Where that
+			// is all there is to say, the text has NOT KNOWN in it.
+			return "look at the switch before you try again: " + err.Error()
+		}
+	}
+	fmt.Println(explain(sw.SetPortEnabled(ctx, 12, false, netgearswitch.Write{})))
+	fmt.Println(explain(sw.SetPortEnabled(ctx, 49, false, netgearswitch.Write{})))
+	own := netgearswitch.SNMPCommunityRef{Name: netgearswitch.NewSNMPCommunityName("public")}
+	_, err := sw.ChangeSNMPCommunity(ctx, own, netgearswitch.SNMPCommunitySettings{AllowFrom: "192.0.2.0/24"}, netgearswitch.Write{Force: true})
+	fmt.Println(explain(err))
+	_, err = sw.SetService(ctx, "ftp", true, netgearswitch.Write{})
+	fmt.Println(explain(err))
+	_, err = sw.NSDPDevice(ctx)
+	fmt.Println(explain(err))
+	// Output:
+	// done, and read back
+	// refused, nothing sent; Force allows it
+	// refused, nothing sent; it could lock you out, and the text says whether Force helps
+	// wrong argument or setting, nothing sent
+	// not possible on this model over this backend
 }

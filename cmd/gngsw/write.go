@@ -25,6 +25,7 @@ import (
 	"github.com/mithro/go-netgear-switch-library/cmd/internal/fmtx"
 	"github.com/mithro/go-netgear-switch-library/cmd/internal/safety"
 	"github.com/mithro/go-netgear-switch-library/fastpath"
+	"github.com/mithro/go-netgear-switch-library/internal/mgmtip"
 	"github.com/mithro/go-netgear-switch-library/model"
 	"github.com/mithro/go-netgear-switch-library/webui"
 	"github.com/spf13/cobra"
@@ -328,22 +329,24 @@ change. The words are those that "gngsw poe" shows; which of them a switch takes
 depends on the model, and an error lists them.
 
 Over SNMP, the default backend of the managed models, the priority can be changed, but
-not on the GS728TPP. The limit type, power limit and detection type can be too, one after
-the other, but only with --backend snmp: that follows the text of NETGEAR's MIB, and
-nobody has seen these columns on a switch. If the switch does not show them, nothing is
-sent. "gngsw poe" shows these three only with --backend http. The power mode cannot be changed over SNMP. Add --backend http for it, and for the
-GS728TPP and GS305EP. On the GS728TPP only the priority can be changed.
+not on the GS728TPP. The limit type, power limit and detection type can be too, one
+after the other, but only with --backend snmp: that follows the text of NETGEAR's MIB,
+and nobody has seen these columns on a switch. If the switch does not show them, nothing
+is sent. "gngsw poe" shows these three only with --backend http. The power mode cannot
+be changed over SNMP. Add --backend http for it, and for the GS728TPP and GS305EP. On
+the GS728TPP only the priority can be changed.
 
-The GSM7252PS and M4300-16X also take all but the priority medium with --backend ssh or
-telnet. There each setting is a command of its own. If one fails, the rest are not sent,
-nothing is sent again, and the error says how the port is now.
+The GSM7252PS and M4300-16X also take all but the priority medium with --backend ssh,
+telnet or console. There each setting is a command of its own. If one fails, the rest
+are not sent, nothing is sent again, and the error says how the port is now.
 
 --limit-mw needs the limit type user, which the port must have or be given. With
 --limit-type user alone the limit counts that the switch has stored.
 
 A new limit below what the port delivers now, or a change to the mode 802.3af on a port
-that delivers more than 15.4 W ("Disable" on the GSM7252PS), is refused without --force. This is not
-checked on the GS305EP, whose page with the settings does not show the power.
+that delivers more than 15.4 W ("Disable" on the GSM7252PS), is refused without --force.
+This is not checked on the GS305EP, whose page with the settings does not show the
+power.
 
 None of this was ever tried on a real switch. A device on the port can lose its
 power, for example if the limit is too low. Whether a switch interrupts the power
@@ -1232,7 +1235,26 @@ func newIPSetCmd(cc *cmdContext) *cobra.Command {
 		address, netmask, gateway := args[0], args[1], args[2]
 		description := fmt.Sprintf("set mgmt IP %s netmask %s gw %s", address, netmask, gateway)
 		warning := "WARNING: a wrong management-IP change can strand the switch."
-		return cc.runWrite(wf, description, warning, func(ctx context.Context, sw *netgearswitch.Switch) error {
+		wf.refuses = func(_ *netgearswitch.Switch, backend model.Backend) error {
+			switch backend {
+			case model.BackendHTTP:
+				description += " and turn DHCP off"
+				warning += " Over the web UI it also turns DHCP off."
+			case model.BackendNSDP: // leaves DHCP as it is
+			default:
+				warning += " What the switch does with DHCP then is not known."
+			}
+			if !wf.force && !wf.dryRun {
+				return nil // the library asks for force first
+			}
+			return mgmtip.Check(address, netmask, gateway)
+		}
+		sw, err := cc.getSwitchToWrite(wf)
+		if err != nil {
+			return cc.libraryError(err)
+		}
+		defer cc.closeSwitch(sw)
+		return cc.runWriteWithSwitch(sw, wf, description, warning, func(ctx context.Context, sw *netgearswitch.Switch) error {
 			return sw.SetMgmtIP(ctx, address, netmask, gateway, netgearswitch.Write{Force: wf.force})
 		})
 	}

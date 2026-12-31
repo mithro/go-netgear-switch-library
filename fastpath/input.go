@@ -11,7 +11,6 @@ package fastpath
 
 import (
 	"fmt"
-	"net/netip"
 	"regexp"
 	"strings"
 
@@ -60,14 +59,6 @@ func checkWord(what, text string) error {
 		return errCliCommand("%s %q must not contain a space or a quote; nothing was sent", what, HideSCPPassword(text))
 	}
 	return checkText(what, text)
-}
-
-// checkIPv4 refuses anything but an address such as 192.0.2.1.
-func checkIPv4(what, text string) error {
-	if addr, err := netip.ParseAddr(text); err != nil || !addr.Is4() {
-		return errCliCommand("%s %q is not an IPv4 address; nothing was sent", what, text)
-	}
-	return nil
 }
 
 // checkLogin refuses a user name or password with a control character: what

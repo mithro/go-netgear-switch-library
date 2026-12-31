@@ -174,6 +174,10 @@ func httpPathFor(spec *webui.HTTPModelSpec, op Operation) string {
 		if spec.MgmtIPFields != nil {
 			return spec.MgmtIPPath
 		}
+		// The GS110EMX has the address in the form of its host name.
+		if spec.HTMLDialect == webui.HTMLDialectGS110EMX {
+			return spec.SysinfoPath
+		}
 		return ""
 	case "set_hostname":
 		// The GS110EMX sysInfo form carries switch_name, so that dialect has
