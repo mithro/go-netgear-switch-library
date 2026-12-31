@@ -224,8 +224,9 @@ func (s *Switch) SetVlanMembership(ctx context.Context, vlanID, port int, mode V
 // GS728TPP, GS305EP, GS105PE and GSM7252PS. On the GS728TPP the default backend, SNMP,
 // cannot create a VLAN; use [BackendHTTP].
 //
-// The web UI of the GS110EMX is refused before anything is sent: the library can
-// write its page, but that was never tried on a real switch. Use NSDP, the default.
+// The web UI of the GS110EMX and S3300 is refused before anything is sent: the library
+// can write their page, but that was never tried on a real switch. Use the default, NSDP
+// on the GS110EMX and SNMP on the S3300.
 func (s *Switch) CreateVlan(ctx context.Context, vlanID int, name string, o Write) error {
 	if err := s.refuseUnverifiedVLANWrite("create_vlan", o.Backend); err != nil {
 		return err

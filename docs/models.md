@@ -284,6 +284,7 @@ This is the S3300-52X-PoE+. `s3300` is another name for the key.
 | web UI, telnet | `set_mgmt_ip` |
 | web UI | `upload_certificate` |
 | refused, not checked: telnet | `set_poe_config` |
+| refused, not checked: web UI | `create_vlan`, `delete_vlan` |
 | not available | `get_ssh_host_key_status`, `nsdp_device`, `set_service`, `generate_ssh_host_key`, `delete_ssh_host_key`, `upload_certificate_scp` |
 
 <!-- end gsm7228ps -->
@@ -305,9 +306,10 @@ This is the S3300-52X-PoE+. `s3300` is another name for the key.
 - **Recording still missing:** a command line session with `show poe port configuration all`
   (`gngsw --backend telnet record DIR`; the password goes unencrypted); with `--backend http`,
   the pages for the services, whose addresses are guesses. That one saves the configuration.
-- **Recorded, but not used here yet:** the page that creates VLANs, `/vlanConfiguration.html`,
-  with the forms that it sends. The Python project captured it on 2026-12-30: branch
-  `s3300-http-vlan`, commit 0222c93, not in its main branch.
+- **VLANs over the web UI** can be read and changed, but not created or deleted. The page for it
+  was captured and the library can write it, but nobody has tried that on a real switch, and
+  a mistake on it could erase all VLANs. Use SNMP or telnet, see
+  [VLAN-3](hardware-findings.md#vlan-3-open-creating-and-deleting-vlans-on-the-s3300s-web-page).
 
 ## gs110emx
 

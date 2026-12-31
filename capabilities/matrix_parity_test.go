@@ -62,13 +62,19 @@ var deliberateDifferences = map[matrixKey]Support{
 	{"m4300-24x", "http", "set_pvid"}: SupportUnsupported,
 }
 
-// refusedByBoth are the writes that Python says no backend of its kind serves, where Go
-// says that a recording is missing.
-var refusedByBoth = map[matrixKey]bool{
-	{"m7300", "snmp", "set_port_speed"}:    true,
-	{"m7300", "snmp", "set_flow_control"}:  true,
-	{"xs748t", "snmp", "set_port_speed"}:   true,
-	{"xs748t", "snmp", "set_flow_control"}: true,
+// pendingVerdicts are the operations that Python's table has as unsupported, until a
+// branch of it is merged or for good, with Go's value.
+var pendingVerdicts = map[matrixKey]Support{
+	// Python's branch s3300-http-vlan (0222c93), not in its main branch, has the page
+	// and says "unverified" too.
+	{"gsm7228ps", "http", "create_vlan"}: SupportUnverified,
+	{"gsm7228ps", "http", "delete_vlan"}: SupportUnverified,
+
+	// Python sets neither over SNMP on any model.
+	{"m7300", "snmp", "set_port_speed"}:    SupportUnverified,
+	{"m7300", "snmp", "set_flow_control"}:  SupportUnverified,
+	{"xs748t", "snmp", "set_port_speed"}:   SupportUnverified,
+	{"xs748t", "snmp", "set_flow_control"}: SupportUnverified,
 }
 
 // onlyInGo are the writes that Go has and Python does not: "Speed and flow control of
@@ -171,11 +177,11 @@ func TestGoMatrixMatchesPinnedPythonMatrix(t *testing.T) {
 			}
 			want.Support, want.ReasonNonEmpty = string(goSupport), true
 		}
-		if refusedByBoth[k] {
+		if goSupport, ok := pendingVerdicts[k]; ok {
 			if want.Support != string(SupportUnsupported) {
-				t.Errorf("%v: Python no longer says unsupported, so remove it from refusedByBoth", k)
+				t.Errorf("%v: Python no longer says unsupported, so remove it from pendingVerdicts", k)
 			}
-			want.Support = string(SupportUnverified)
+			want.Support = string(goSupport)
 		}
 		if onlyInGo[k] {
 			if want.Support == string(SupportSupported) {
@@ -205,6 +211,11 @@ func TestGoMatrixMatchesPinnedPythonMatrix(t *testing.T) {
 	for k := range deliberateDifferences {
 		if !seen[k] {
 			t.Errorf("deliberateDifferences has %v, which matches no row", k)
+		}
+	}
+	for k := range pendingVerdicts {
+		if !seen[k] {
+			t.Errorf("pendingVerdicts has %v, which matches no row", k)
 		}
 	}
 	for k := range onlyInGo {
