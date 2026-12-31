@@ -185,14 +185,19 @@ func TestAnswersToWriteMemory(t *testing.T) {
 	}
 }
 
-// An error before the question counts too.
+// An error before the question, which got its "y", leaves open what happened.
 func TestErrorBeforeTheQuestion(t *testing.T) {
 	const asked = "% Flash is nearly full\r\nAre you sure you want to save? (y/n) y\r\n"
 	if a := judgeSave(asked + "Configuration Saved!"); a.problem() == nil || a.refusal() != nil {
 		t.Errorf("then saved: %v, want that nobody knows", a.problem())
 	}
-	if a := judgeSave(asked); !refused(a.problem()) {
-		t.Errorf("then nothing: %v, want a refusal", a.problem())
+	s := &saver{answer: "write memory\r\n" + asked + "(SW) #"}
+	s.runFn = logs("", fmt.Sprintf(savedLine, 1))
+	if got, err := save(t, "m4300-24x", s); err == nil || !strings.Contains(err.Error(), "NOT KNOWN") {
+		t.Errorf("then nothing, but a line in the log: %+v, %v", got, err)
+	}
+	if a := judgeSave(asked); a.problem() == nil || a.refusal() != nil {
+		t.Errorf("then nothing: %v, want that nobody knows", a.problem())
 	}
 }
 

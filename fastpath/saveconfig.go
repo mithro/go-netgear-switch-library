@@ -53,6 +53,7 @@ type saveAnswer struct {
 	said   string // in lines, without the question; empty if it said nothing
 	failed string // the line that says that it was refused or not saved, or empty
 	saved  bool   // a line says that it was saved
+	doubt  bool   // an error came before the question, which was answered all the same
 }
 
 // judgeSave reads an answer without the echo and the prompt.
@@ -77,7 +78,8 @@ func judgeSave(text string) saveAnswer {
 	}
 	a := saveAnswer{said: lines(text)}
 	a.saved = savedRE.MatchString(a.said)
-	a.failed = strings.TrimSpace(cmp.Or(notSavedRE.FindString(a.said), rejectionRE.FindString(a.said), rejectionRE.FindString(before)))
+	a.failed = strings.TrimSpace(cmp.Or(notSavedRE.FindString(a.said), rejectionRE.FindString(a.said)))
+	a.doubt = rejectionRE.MatchString(before)
 	return a
 }
 
@@ -100,7 +102,7 @@ func withNotSaved(refusal error) error {
 
 // problem is nil only if the switch said that it saved, and nothing against that.
 func (a saveAnswer) problem() error {
-	if a.saved && a.failed == "" {
+	if a.saved && a.failed == "" && !a.doubt {
 		return nil
 	}
 	if err := a.refusal(); err != nil {
@@ -175,7 +177,7 @@ func (w *Writer) SaveConfig(ctx context.Context, _ bool) (model.SaveConfigResult
 	var answer saveAnswer
 	if err == nil {
 		answer = judgeSave(cleanOutput(transcript, scpWriteMemoryCmd))
-		if answer.said != "" { // else the log may know
+		if answer.said != "" || answer.doubt { // else the log may know
 			err = answer.problem()
 		}
 	}
