@@ -46,20 +46,28 @@ var facadeChoosesTransport = map[string]bool{"upload_certificate_scp": true}
 func TestWrites(t *testing.T) {
 	eachModelBackend(t, func(t *testing.T, m *model.SwitchModel, b model.Backend) {
 		f := factsFor(m)
+		onlyGo := func(op string, args arguments) {
+			t.Run(op+"/only-go", func(t *testing.T) {
+				t.Parallel()
+				w := workers.borrow(t)
+				if got := runPython(t, w, w.useFake(t, "Go", m, b), op, args, nil); got.class != unsupported {
+					t.Errorf("Python says %s, not that it has none; if it has this now, change onlyGoHas", got)
+				}
+			})
+		}
+		for _, op := range sharedReads() {
+			if onlyGoHas(m, b, op.Name) {
+				onlyGo(op.Name, nil)
+			}
+		}
 		for _, op := range sharedWrites() {
 			spec, ok := writeOps[op.Name]
 			if !ok {
 				t.Errorf("writeOps has no cases for %s", op.Name)
 				continue
 			}
-			if onlyGoWrites(m, b, op.Name) {
-				t.Run(op.Name+"/only-go", func(t *testing.T) {
-					t.Parallel()
-					w := workers.borrow(t)
-					if got := runPython(t, w, w.useFake(t, "Go", m, b), op.Name, spec.usual(f).args, nil); got.class != unsupported {
-						t.Errorf("Python says %s, not that it has none; if it has this now, change onlyGoWrites", got)
-					}
-				})
+			if onlyGoHas(m, b, op.Name) {
+				onlyGo(op.Name, spec.usual(f).args)
 				continue
 			}
 			support := capabilities.For(m, b, op).Support
@@ -136,7 +144,7 @@ func compareWrite(t *testing.T, w *worker, m *model.SwitchModel, b model.Backend
 				continue
 			}
 			for _, read := range spec.observe {
-				if !supports(m, b, read) {
+				if !supports(m, b, read) || onlyGoHas(m, b, read) {
 					continue
 				}
 				if readings[read] == nil {

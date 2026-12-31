@@ -16,12 +16,6 @@ import (
 // minLimitMw is the lowest power limit that the web pages and the manuals allow.
 const minLimitMw = 3000
 
-// NoConfigByCLI is why the command line cannot change the PoE configuration of m.
-func NoConfigByCLI(m *model.SwitchModel) string {
-	return fmt.Sprintf("model %q: the manual has commands for the PoE configuration, but no capture shows what "+
-		"\"show poe port configuration all\" answers, so a change could not be checked; use the HTTP backend", m.Key)
-}
-
 // CheckChange returns an error if c changes nothing.
 func CheckChange(c model.PoEConfig) error {
 	if c == (model.PoEConfig{}) {
@@ -111,12 +105,12 @@ func Verify(c model.PoEConfig, before, after model.PoEStatus) error {
 	}
 	return &model.WriteVerificationError{
 		Msg:    fmt.Sprintf("the PoE configuration of port %d did not read back as requested: %s", before.Port, strings.Join(wrong, "; ")),
-		Before: configText(before), After: configText(after),
+		Before: ConfigText(before), After: ConfigText(after),
 	}
 }
 
-// configText is the configuration as text, since %v prints addresses for it.
-func configText(s model.PoEStatus) string {
+// ConfigText is the configuration of a port as text, since %v prints addresses for it.
+func ConfigText(s model.PoEStatus) string {
 	return fmt.Sprintf("on: %t, priority: %s, mode: %s, limit type: %s, limit in mW: %s, detection: %s", s.AdminEnabled,
 		text(s.Priority), text(s.PowerMode), text(s.LimitType), text(s.PowerLimitMw), text(s.DetectionType))
 }

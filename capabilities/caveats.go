@@ -90,6 +90,13 @@ func portSettingCaveat(m *model.SwitchModel) string {
 func poeConfigCaveat(m *model.SwitchModel, backend model.Backend) string {
 	const untried = "; never tried on a real switch, and whether the port loses power for a moment is not known"
 	switch {
+	case backend == model.BackendSSH || backend == model.BackendTelnet:
+		source := ""
+		if spec, err := fastpath.CLISpec(m); err == nil {
+			source = spec.ServiceWriteSource
+		}
+		return "the commands, and the table that shows whether they worked, come from a manual and were never recorded on a switch: " +
+			source + "; its sample of the table has only some of the words, and any other than those of the commands is an error" + untried
 	case backend == model.BackendSNMP:
 		return "changes the priority alone; its codes are from Netgear's MIB, and only the one for low was seen on a switch" + untried
 	case m.Key == "gs728tpp":

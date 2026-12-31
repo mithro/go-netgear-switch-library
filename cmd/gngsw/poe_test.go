@@ -84,4 +84,18 @@ func TestSetPoEConfigCommand(t *testing.T) {
 	if code != 0 || config(3) != want {
 		t.Errorf("two over HTTP: exit %d, %q, %+v, want %+v", code, errOut, config(3), want)
 	}
+	ssh, err := netgearswitch.New(m, vsw.Host, netgearswitch.WithSSHPort(vsw.SSHPort), netgearswitch.WithBackend(netgearswitch.BackendSSH),
+		netgearswitch.WithCLIUsername("admin"), netgearswitch.WithCLIPassword("password"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	code, _, errOut = runCLI([]string{"set-poe-config", "3", "-y", "--priority", "medium"}, "", snmpSwitchFactory(ssh))
+	if code != safety.ExitError || config(3) != want || !strings.Contains(errOut, `only "low", "high", "critical"`) {
+		t.Errorf("medium over SSH: exit %d, %q", code, errOut)
+	}
+	code, _, errOut = runCLI([]string{"set-poe-config", "3", "-y", "--priority", "high", "--limit-mw", "8000"}, "", snmpSwitchFactory(ssh))
+	want.Priority, want.LimitMw = "High", 8000
+	if code != 0 || config(3) != want {
+		t.Errorf("over SSH: exit %d, %q, %+v, want %+v", code, errOut, config(3), want)
+	}
 }

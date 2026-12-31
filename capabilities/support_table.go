@@ -28,7 +28,7 @@
 //	get_lldp                SHCT       SHCT       SHCT       SHT
 //	get_macs                SHCT       SHCT       SHCT       SHT
 //	get_poe                 ----       SHCT       SHCT       SHT
-//	get_poe_budget          ----       S???       SHCT       SHT
+//	get_poe_budget          ----       S?C*T*     SHCT       SHT
 //	get_sensors             SHCT       SHCT       SHCT       S-T
 //	get_mgmt_ip             SHCT       SHCT       SHCT       SHT
 //	get_hostname            S-CT       S-CT       S-CT       S-T
@@ -41,7 +41,7 @@
 //	nsdp_device             ----       ----       ----       ---
 //	set_port_enabled        SHCT       SHCT       SHCT       SHT
 //	set_poe                 ----       SHCT       SHCT       SHT
-//	set_poe_config          ----       S*H*??     S*H*??     S*H*?
+//	set_poe_config          ----       S*H*C*T*   S*H*C*T*   S*H*?
 //	cycle_poe               ----       SHCT       SHCT       SHT
 //	clear_poe_fault         ----       SHCT       SHCT       SHT
 //	set_port_description    S-CT       S-CT       S-CT       S-T
@@ -128,6 +128,8 @@
 //
 // It does not have these:
 //
+//   - get_poe_budget over ssh: m4300-16x
+//   - get_poe_budget over telnet: m4300-16x
 //   - set_flow_control over http:
 //     gs105pe, gs110emx, gs305ep, gsm7228ps, m4300-16x, m4300-24x
 //   - set_port_speed over http:

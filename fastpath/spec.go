@@ -106,9 +106,14 @@ type CliModelSpec struct {
 	// PoeCmd shows the PoE state of all ports. It is set even on m4300-24x,
 	// which has no PoE.
 	PoeCmd string
-	// PoeBudgetCmd shows the PoE power available and in use. It is empty where
-	// its output was never captured, which is on the M4300s.
+	// PoeBudgetCmd shows the PoE power available and in use. It is empty on
+	// m4300-24x, which has no PoE. For m4300-16x its output is known only from the
+	// manual, whose sample gives no unit.
 	PoeBudgetCmd string
+	// PoeConfigCmd shows how the PoE ports are configured, for [Writer.SetPoEConfig].
+	// Its output is known only from the manuals. It is empty on gsm7228ps, for which
+	// none was found, and on m4300-24x, which has no PoE. Python has no such field.
+	PoeConfigCmd string
 	// EnvironmentCmd shows temperatures, fans and power supplies.
 	EnvironmentCmd string
 	// NetworkCmd shows the management address: "show ip management" on the
@@ -235,10 +240,10 @@ type CliModelSpec struct {
 	// mode. It is nil on gsm7252ps and gsm7228ps.
 	MgmtIPConfigCmds []string
 	// ServiceWriteSource is the NETGEAR manual that has the commands of
-	// [Writer.SetService], with the firmware it is for and that of the switch whose
-	// output was captured. None of these commands was recorded on a switch. It is
-	// empty where no manual was found, which is on gsm7228ps. Python has no such
-	// field.
+	// [Writer.SetService] and [Writer.SetPoEConfig], with the firmware it is for and
+	// that of the switch whose output was captured. None of these commands was
+	// recorded on a switch. It is empty where no manual was found, which is on
+	// gsm7228ps. Python has no such field.
 	ServiceWriteSource string
 	// ReloadCmd reboots the switch, after one or two questions; see
 	// [Session].RunReload.
@@ -626,6 +631,7 @@ var gsm7252psSpec = func() CliModelSpec {
 	s.SwitchportGeneralCmd = ""
 	s.ServiceWriteSource = "NETGEAR 202-11054-02 (November 2012) for version 10.0; the switch we know has 10.0.0.53"
 	s.PoeBudgetCmd = "show poe"
+	s.PoeConfigCmd = "show poe port configuration all"
 	return s
 }()
 
@@ -648,6 +654,8 @@ var m430024xSpec = func() CliModelSpec {
 var m430016xSpec = func() CliModelSpec {
 	s := newCliModelSpec("m4300-16x", true, true)
 	s.ServiceWriteSource = m4300ServiceSource + "the switch we know has 12.0.19.15, which is NEWER than the manual"
+	s.PoeBudgetCmd = "show poe"
+	s.PoeConfigCmd = "show poe port configuration all"
 	applyM4300Overrides(&s)
 	s.FilteringShowsTrunk = true
 	return s

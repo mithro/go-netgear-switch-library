@@ -13,7 +13,8 @@ import (
 // PoeConfigSim is the configuration of one PoE port, in the words that the web
 // page of the switch carries. An empty text is a value the switch does not
 // report. The web pages change all but the class and what the port can deliver, on
-// the gs728tpp only the priority, and SNMP the priority.
+// the gs728tpp only the priority, and SNMP the priority. The command line of the
+// gsm7252ps and m4300-16x changes the same as their web pages.
 type PoeConfigSim struct {
 	// HighPower says whether the port supports high power.
 	HighPower bool
@@ -240,12 +241,16 @@ func (b *PoeBudgetSim) statusText() string {
 }
 
 // renderPoEBudget is "show poe". The GSM7252PS mixes watts and milliwatts, and
-// the S3300 has watts with one decimal.
+// the S3300 has watts with one decimal. The M4300-16X was never captured: its
+// powers have no unit, as in its manual, and that they are watts is ASSUMED.
 func (f *CliFace) renderPoEBudget() string {
 	b := f.state.PoeBudget
 	nominal, threshold, consumed := fmt.Sprintf("%d W", b.NominalMw/1000), fmt.Sprintf("%d mW", b.thresholdMw()), fmt.Sprintf("%d mW", b.ConsumedMw)
 	if f.state.ModelKey == "gsm7228ps" {
 		nominal, threshold, consumed = decimalWatts(b.NominalMw, 1)+" Watts", decimalWatts(b.thresholdMw(), 1)+" Watts", decimalWatts(b.ConsumedMw, 1)+" Watts"
+	}
+	if f.isM4300() {
+		nominal, threshold, consumed = decimalWatts(b.NominalMw, 0), decimalWatts(b.thresholdMw(), 0), decimalWatts(b.ConsumedMw, 0)
 	}
 	return cliDotted("Unit", "1") + "\n\n" + strings.Join([]string{
 		cliDotted("Firmware Version", poeFirmware[f.state.ModelKey].version),
@@ -258,6 +263,86 @@ func (f *CliFace) renderPoEBudget() string {
 		cliDotted("Power Management Mode", "Dynamic"),
 		cliDotted("Traps", "Enable"),
 	}, "\n")
+}
+
+// cliPoEWords are the words of the command line for those of the web page, by column of
+// "show poe port configuration all". The commands take them with "-" for a space.
+//
+// FROM THE MANUALS: the commands. ASSUMED: that the table shows the same words. The
+// manuals' samples have only Low, User Defined, Disable and Auto. No command for Medium
+// is known, which the web page of the M4300-16X can set.
+var cliPoEWords = []struct {
+	command string
+	words   map[string]string // by the word of the web page
+	field   func(*PoeConfigSim) *string
+}{
+	{"poe priority ", map[string]string{"Low": "Low", "High": "High", "Critical": "Crit"}, func(c *PoeConfigSim) *string { return &c.Priority }},
+	{"poe power limit ", map[string]string{"User": "User Defined", "Dot3AF": "Class Based", "None": "None"}, func(c *PoeConfigSim) *string { return &c.LimitType }},
+	{"poe high-power ", map[string]string{"Disable": "Disable", "Legacy": "Legacy", "Pre-802.3at": "Pre-dot3at", "802.3at": "Dot3at"}, func(c *PoeConfigSim) *string { return &c.PowerMode }},
+	{"poe detection ", map[string]string{"Legacy Only": "Pre-ieee", "802.3af 4point Only": "IEEE", "802.3af 4point and Legacy": "Auto"}, func(c *PoeConfigSim) *string { return &c.DetectionType }},
+}
+
+// poeConfigCommand is a command in the configuration of a port that changes its PoE
+// configuration. It returns what the switch prints: nothing if it took the command.
+func (f *CliFace) poeConfigCommand(command string, port int) string {
+	config, ok := f.state.PoeConfig[port]
+	if !ok || f.spec.PoeConfigCmd == "" {
+		return cliInvalid
+	}
+	if command == "no poe high-power" {
+		config.PowerMode = "Disable"
+		f.state.PoeConfig[port] = config
+		return cliAccepted
+	}
+	for _, setting := range cliPoEWords {
+		value, found := strings.CutPrefix(command, setting.command)
+		if !found {
+			continue
+		}
+		if setting.command == "poe power limit " {
+			var limit string
+			if value, limit, _ = strings.Cut(value, " "); limit != "" || value == "user-defined" && f.isM4300() {
+				mw, err := strconv.Atoi(limit)
+				if err != nil || value != "user-defined" || mw < 3000 || mw > config.MaxPowerMw { // ASSUMED: that the port's own maximum counts
+					return cliInvalid
+				}
+				config.LimitMw = mw
+			}
+		}
+		for word, shown := range setting.words {
+			// "poe high-power disable" is no command: it is "no poe high-power".
+			if strings.EqualFold(strings.ReplaceAll(shown, " ", "-"), value) && shown != "Disable" {
+				*setting.field(&config) = word
+				f.state.PoeConfig[port] = config
+				return cliAccepted
+			}
+		}
+	}
+	return cliInvalid
+}
+
+// renderPoEConfig is "show poe port configuration all", laid out as in the manuals'
+// sample. No capture has it.
+func (f *CliFace) renderPoEConfig() string {
+	out := []string{
+		"         Admin           Power    Power Limit    High Power         Detection",
+		"Intf     Mode  Priority Limit     Type           Mode               Type",
+		"                             (W)",
+		"------ ------- -------- ------ -------------- ------------- ---------------------",
+	}
+	for _, port := range sortedIntKeys(f.state.Poe) {
+		c := f.state.PoeConfig[port]
+		cells := make([]string, len(cliPoEWords))
+		for i, setting := range cliPoEWords {
+			cells[i] = *setting.field(&c)
+			if word, ok := setting.words[cells[i]]; ok {
+				cells[i] = word
+			}
+		}
+		out = append(out, fmt.Sprintf("%-5s %-11s %-6s %-6s %-16s %-16s %s", f.iface(port), enableDisable(f.state.Poe[port].Admin),
+			cells[0], decimalWatts(c.LimitMw, 3), cells[1], cells[2], cells[3]))
+	}
+	return strings.Join(out, "\n")
 }
 
 // unitListScript is the list of units that both budget pages offer.

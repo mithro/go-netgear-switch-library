@@ -226,8 +226,8 @@
 //     was sent may have been carried out, unless the error also wraps [ErrNotSent].
 //   - [ErrCliCommandRejected]: the switch refused a command, or this package did before
 //     sending it. With [ErrCliWrongAnswer] the answer was not a known one.
-//   - [ErrNothingChanged]: an operation on a certificate, host key or service stopped
-//     before it sent anything that changes the switch.
+//   - [ErrNothingChanged]: an operation on a certificate, host key, service or PoE
+//     configuration stopped before it sent anything that changes the switch.
 //   - [model.WriteVerificationError], by [errors.As]: the change does not read back.
 //   - [model.ErrProtectedPort], [model.ErrLockOut]: refused without force.
 //   - [model.ErrUnsupportedCapability]: this model or command line does not have it.
@@ -236,7 +236,7 @@
 // # Not supported
 //
 //   - The switch's own event log: [Reader.GetEventLog] always returns an error.
-//   - PoE operations on m4300-24x, which has no PoE ports, and GetPoEBudget on
-//     m4300-16x, whose output was never captured.
+//   - PoE operations on m4300-24x, which has no PoE ports, and SetPoEConfig on
+//     gsm7228ps, for which no manual was found.
 //   - Clearing the host name ("no hostname").
 package fastpath

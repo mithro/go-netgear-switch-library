@@ -135,19 +135,21 @@ type PoEBudget struct {
 	// Group is the number of the group, or of the unit in a stack.
 	Group int `json:"group"`
 	// NominalMw is the most the group can supply, in milliwatts. It is nil when
-	// the switch does not say, as the S3300 over SNMP.
+	// the switch does not say, as the S3300 over SNMP, or gives a number whose unit is
+	// not known; then PowerUnitConfirmed is false.
 	NominalMw *int `json:"nominal_mw"`
 	// ConsumedMw is what the switch says it is supplying now, in milliwatts. The
 	// M4300-16X and GS728TPP count it in whole watts, the others in steps of
-	// 100 mW.
+	// 100 mW. It is nil together with NominalMw if the unit is not known.
 	ConsumedMw *int `json:"consumed_mw"`
 	// OperStatus is the state of the power supply.
 	OperStatus *PoESupplyStatus `json:"oper_status"`
 	// ThresholdPercent is the share of the budget, 1 to 99, above which the
 	// switch raises an alarm.
 	ThresholdPercent *int `json:"threshold_percent"`
-	// PowerUnitConfirmed is false when the switch gives bare numbers and their
-	// unit is inferred, not measured, so that both powers could be wrong by a
-	// factor. It is false only for the GS728TPP.
+	// PowerUnitConfirmed is false when the switch gives bare numbers. If the powers
+	// are there, their unit is inferred, not measured, so both could be wrong by a
+	// factor: the GS728TPP. If they are nil, nothing says what the unit is: the
+	// M4300-16X over the command line, if it prints them as its manual does.
 	PowerUnitConfirmed bool `json:"power_unit_confirmed"`
 }

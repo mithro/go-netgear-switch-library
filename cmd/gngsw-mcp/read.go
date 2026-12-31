@@ -92,7 +92,8 @@ func registerReadTools(s *mcp.Server, env EnvFunc) {
 		"How much PoE power the switch can supply (nominal_mw) and is supplying (consumed_mw), its power supply "+
 			"status and its alarm threshold in percent, per PSE group. Where a backend cannot read it yet, the answer "+
 			"says what is missing. nominal_mw is null where the switch does not say. When power_unit_confirmed is "+
-			"false (the GS728TPP), the unit of both powers is inferred, not measured: say so when you report them.",
+			"false, the unit of both powers is inferred, not measured (the GS728TPP): say so when you report them. "+
+			"If they are null then, the switch gave numbers without a unit (the M4300-16X over ssh or telnet); use snmp there.",
 		func(ctx context.Context, sw *netgearswitch.Switch, opts ...netgearswitch.ReadOption) ([]netgearswitch.PoEBudget, error) {
 			return sw.GetPoEBudget(ctx, opts...)
 		})

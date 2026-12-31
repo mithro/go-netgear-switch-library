@@ -168,6 +168,11 @@ func PoEBudgetRefusal(m *model.SwitchModel) (reason string, unverified bool) {
 //
 // No stack has been read, and "show poe" might print only one of its units. So a
 // unit that has ports in the PoE port table and no budget is an error.
+//
+// For the M4300-16X only the sample in its manual is known. That has powers without a
+// unit, while the other models print W, mW or Watts. So a power without one is not
+// guessed: both powers are nil then, and PowerUnitConfirmed is false. With a unit they
+// are read as on the others.
 func (r *Reader) GetPoEBudget(ctx context.Context) ([]model.PoEBudget, error) {
 	if reason, _ := PoEBudgetRefusal(r.model); reason != "" {
 		return nil, fmt.Errorf("%s: %w", reason, model.ErrUnsupportedCapability)
@@ -176,7 +181,7 @@ func (r *Reader) GetPoEBudget(ctx context.Context) ([]model.PoEBudget, error) {
 	if err != nil {
 		return nil, err
 	}
-	budgets, err := parsePoEBudget(text)
+	budgets, err := parsePoEBudget(text, r.model.Key == "m4300-16x")
 	if err != nil {
 		return nil, err
 	}
@@ -213,8 +218,9 @@ func poePortUnits(text string) []string {
 }
 
 // parsePoEBudget parses "show poe". Both captures are of a single switch, with
-// one unit. That a stack prints a block for each unit is an assumption.
-func parsePoEBudget(text string) ([]model.PoEBudget, error) {
+// one unit. That a stack prints a block for each unit is an assumption. bareNumbers
+// says that a power without a unit is not an error, see [poe.BudgetLabels].
+func parsePoEBudget(text string, bareNumbers bool) ([]model.PoEBudget, error) {
 	var out []model.PoEBudget
 	var unit string
 	var fields map[string]string
@@ -223,7 +229,8 @@ func parsePoEBudget(text string) ([]model.PoEBudget, error) {
 			return nil
 		}
 		b, err := poe.Budget(unit, fields, poe.BudgetLabels{
-			Status: "PSE Main Operational Status", Consumed: "Total Power Consumed", Threshold: "Usage Threshold",
+			BareNumbers: bareNumbers,
+			Status:      "PSE Main Operational Status", Consumed: "Total Power Consumed", Threshold: "Usage Threshold",
 		})
 		if err != nil {
 			return errCliCommand("show poe: %v", err)

@@ -462,8 +462,16 @@ run against a real switch. Still open:
   row for every port that is on, so there a missing row is an error. A write reads
   no power at all.
 - **Stacks, and a power supply that is off or faulty:** never captured.
-- **Budget pages:** none saved from the M4300-16X (nor its `show poe`) or the
-  GS728TPP. The GS305EP's two PoE pages, below, have no budget.
+- **Budget pages:** none saved from the M4300-16X or the GS728TPP. The GS305EP's two
+  PoE pages, below, have no budget.
+- **`show poe` of the M4300-16X:** never saved. NETGEAR's manual (202-11997-09, `show
+  poe`) has a sample from another switch (its host is XCM8948), with the labels of the
+  GSM7252PS and the powers as bare numbers: 380 available, 342 threshold, 7 consumed. The manuals
+  are no guide to units: for `show poe port info all` they say W where every switch we
+  saved says mW, and our `show poe` captures print W, mW and Watts where the sample has
+  nothing. So the library reports a power without a unit as not known, and
+  `power_unit_confirmed` as false. A power with a unit is read. SNMP has both powers,
+  measured. That the fake prints watts is ASSUMED. To settle: save `show poe`.
 
 ### The GS305EP's PoE pages
 We have never saved a page of a GS305EP. Until December 2026 this library read an
@@ -511,13 +519,12 @@ watts too.
 | GSM7252PS, S3300 and M4300-16X, web | all five | the request that switches PoE on and off, which the Python project measured, with other values in it. The values are the lists of our saved pages and scripts |
 | GS728TPP, web | priority | the page's own list of codes. That a request may leave out the other settings is assumed; the measured one that switches PoE does |
 | GS305EP, web | all five | ntgrrc's requests. 0 (low), 3 (802.3at), 2 (user) and 2 (IEEE 802) are on its saved page beside their words, the other codes only in ntgrrc |
+| GSM7252PS and M4300-16X, command line | all five, but no medium | NETGEAR's manuals alone, see below |
 | GSM7252PS, S3300 and M4300-16X, SNMP | priority | `pethPsePortPowerPriority`, read-write in Netgear's MIB, whose codes are above |
 
 Refused, with the reason in the capability table:
 
-- **The command line.** Netgear's manual has `poe priority`, `poe high-power`, `poe
-  power limit` and `poe detection`, and `show poe port configuration all` to read them
-  back. No answer of the last was ever saved, so a change could not be checked.
+- **The command line of the S3300.** No manual describes its commands.
 - **SNMP on the GS728TPP.** Its code 2 may be medium or high.
 - **Mode, limit and detection over SNMP.** Netgear's MIB has columns for them in its
   own subtree (group 15), which nobody has read.
@@ -525,13 +532,45 @@ Refused, with the reason in the capability table:
   manual says up to 15.4 W.
 - **NSDP** has no PoE at all.
 
-Not known, on any model:
+### The command line
+One command for each setting, in the configuration of the port, and `show poe port
+configuration all` before and after. The manuals are 202-11054-02 for version 10.0
+(GSM7252PS) and 202-11997-09 for 12.0.15 and earlier (M4300); our switches have 10.0.0.53
+and 12.0.19.15.
+
+| Setting | Command | Library's word |
+|---|---|---|
+| priority | `poe priority Low`, `High`, `Crit` | low, high, critical |
+| mode | `no poe high-power` | Disable on the GSM7252PS, 802.3af on the M4300-16X, as over the web |
+| mode | `poe high-power legacy`, `pre-dot3at`, `dot3at` | legacy, pre-802.3at, 802.3at |
+| limit | `poe power limit none`, `class-based`, `user-defined MILLIWATTS` | none, class, user |
+| detection | `poe detection pre-ieee`, `ieee`, `auto` | legacy only, 802.3af 4point only, 802.3af 4point and legacy |
+
+- **From the manuals:** the commands; that `no poe high-power` leaves only 802.3af; 3000 mW
+  as the lowest limit; the table's columns, watts as the unit of its limits, and four of
+  its words: Low, User Defined, Disable and Auto.
+- **Measured:** which detection each word means. The script of the GSM7252PS's own web page
+  ties `ieee`, `auto` and `pre-ieee` to the words on the page.
+- **ASSUMED:** that the table shows the other values with the words of the commands, such as
+  `Crit` or `Class Based`; the format of `poe priority` on the M4300, whose manual has only
+  `no poe priority`; that a port takes no limit above what `show poe port info all` calls
+  its maximum.
+- **What happens if the table has another word, column or unit:** an error that quotes it.
+  If it is in the port's row before the change, nothing is changed. If only the new value
+  has such a word, the change was sent, and the error says that it could not be read back.
+- **If a command fails,** the rest are not sent, and none is sent again. What was set stays.
+  The library reads the port once more and says how it is, or that this is not known.
+- **To settle:** `show poe port configuration all` after each value of each setting, on both
+  models, noting the firmware.
+
+### Not known, on any model
 
 - **Whether a change interrupts the power of the port.** The library neither waits
   for that nor looks: read `get_poe` some seconds later.
 - **What "Disable" means as the GSM7252PS's power mode.** The pages of the other two
-  show 802.3af for it. The library reads and writes the word as it is, and refuses
-  802.3af there.
+  show 802.3af for it, and the manual says that a port with `no poe high-power` is
+  802.3af only. No switch was tried. The library reads and writes the word as it is, and
+  refuses 802.3af there.
 - **Whether a switch changes something besides**, such as the limit when the mode
   changes. The library compares all that the page shows and reports it as an error.
 - **Whether the switch answers a value out of range** with an error or changes it

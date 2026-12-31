@@ -117,8 +117,8 @@ What has not:
 - The PoE configuration and power budget are read as saved pages, command output
   and SNMP walks show them. These reads have not been run on a real switch.
 - Changing the PoE configuration (`set_poe_config`) was never tried on a real switch
-  by anyone we know of. Its requests follow saved pages, Netgear's MIB and another
-  project's code.
+  by anyone we know of. Its requests follow saved pages, Netgear's MIB and manuals, and
+  another project's code.
 - The SNMP communities are read and changed as NETGEAR's MIB says. Nobody has done either
   on a real switch.
 - The M7300-24XF and the XS748T are registered from data sheets.

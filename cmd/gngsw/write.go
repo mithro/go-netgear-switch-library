@@ -312,6 +312,10 @@ Over SNMP, the default backend of the managed models, only the priority can be
 changed, and not on the GS728TPP. Add --backend http for the others, and for the
 GS728TPP and GS305EP. On the GS728TPP only the priority can be changed.
 
+The GSM7252PS and M4300-16X also take all but the priority medium with --backend ssh or
+telnet. There each setting is a command of its own. If one fails, the rest are not sent,
+nothing is sent again, and the error says how the port is now.
+
 --limit-mw needs the limit type user, which the port must have or be given. With
 --limit-type user alone the limit counts that the switch has stored.
 

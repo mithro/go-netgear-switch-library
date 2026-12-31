@@ -37,7 +37,7 @@ func (t Triple) String() string {
 // future provider with no CLI listener -- never gets asked to run a triple
 // it cannot reach). ops is normally capabilities.ReadOperations or
 // capabilities.WriteOperations (never capabilities.Operations wholesale --
-// callers pick the kind they want up front).
+// callers pick the kind they want up front). What only Go has is left out: onlyGoHas.
 func triples(modelKey string, ops []capabilities.Operation, served map[model.Backend]int) ([]Triple, error) {
 	caps, err := capabilities.Matrix([]string{modelKey}, ops)
 	if err != nil {
@@ -49,6 +49,11 @@ func triples(modelKey string, ops []capabilities.Operation, served map[model.Bac
 			continue
 		}
 		if _, ok := served[c.Backend]; !ok {
+			continue
+		}
+		if m, err := model.GetModel(modelKey); err != nil {
+			return nil, err
+		} else if onlyGoHas(m, c.Backend, c.Operation.Name) {
 			continue
 		}
 		out = append(out, Triple{ModelKey: modelKey, Backend: c.Backend, Op: c.Operation})

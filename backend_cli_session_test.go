@@ -11,6 +11,7 @@ import (
 	"io"
 	"net"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -1206,5 +1207,52 @@ func TestLoginEndsWithTheContext(t *testing.T) {
 			t.Errorf("%s: %v after %s", kind, err, took)
 		}
 		cancel()
+	}
+}
+
+// A change of the PoE configuration takes several commands. If the session is lost or out
+// of step half way, a new one reads what is set now, and changes nothing.
+func TestSetPoEConfig_ReadsInANewSessionWhatIsSet(t *testing.T) {
+	ctx := context.Background()
+	change := PoEConfig{PowerMode: model.Ptr(PoEPowerModeDot3AT), Priority: model.Ptr(PoEPriorityHigh)}
+	const mode, priority = "poe high-power dot3at", "poe priority High"
+	onlyShows := func(sent []string) bool {
+		return len(sent) > 0 && !slices.ContainsFunc(sent, func(c string) bool { return !strings.HasPrefix(c, "show ") })
+	}
+
+	sw, opened := switchWithMortalSessions(t)
+	if _, err := sw.GetPorts(ctx); err != nil {
+		t.Fatal(err)
+	}
+	(*opened)[0].dieOn = priority
+	err := sw.SetPoEConfig(ctx, 3, change, Write{})
+	if !errors.Is(err, fastpath.ErrCliTransport) || errors.Is(err, fastpath.ErrNotSent) ||
+		!strings.Contains(err.Error(), "after 2 of 2 commands") || !strings.Contains(err.Error(), "now has: on: true, priority: low, mode: 802.3at") {
+		t.Errorf("session lost: %v", err)
+	}
+	if len(*opened) != 2 || !onlyShows((*opened)[1].sent) {
+		t.Errorf("session lost: %d sessions", len(*opened))
+	}
+
+	// No second session: nothing is known.
+	sw, opened = switchWithMortalSessions(t)
+	open := sw.openCLISession
+	sw.openCLISession = func(ctx context.Context, sw *Switch, kind cliTransportKind) (fastpath.Session, error) {
+		s, err := open(ctx, sw, kind)
+		s.(*mortalSession).dieOn, s.(*mortalSession).dead = mode, len(*opened) > 1
+		return s, err
+	}
+	err = sw.SetPoEConfig(ctx, 3, change, Write{})
+	if !errors.Is(err, fastpath.ErrCliTransport) || !strings.Contains(err.Error(), "NOT KNOWN") || !strings.Contains(err.Error(), "read the setting back") {
+		t.Errorf("no session: %v", err)
+	}
+
+	lagging, both := switchWithLaggingSession(t, "interface")
+	err = lagging.SetPoEConfig(ctx, 3, change, Write{})
+	if !errors.Is(err, ErrCliWrongAnswer) || !strings.Contains(err.Error(), "now has: ") {
+		t.Errorf("out of step: %v", err)
+	}
+	if len(*both) != 2 || !(*both)[0].closed || !onlyShows((*both)[1].sent) {
+		t.Errorf("out of step: %d sessions", len(*both))
 	}
 }

@@ -41,7 +41,6 @@ import (
 
 	"github.com/mithro/go-netgear-switch-library/fastpath"
 	"github.com/mithro/go-netgear-switch-library/internal/cli"
-	"github.com/mithro/go-netgear-switch-library/internal/poe"
 	"github.com/mithro/go-netgear-switch-library/model"
 )
 
@@ -177,7 +176,7 @@ func buildCLIWriter(sw *Switch, kind cliTransportKind) (BackendWriter, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &cliWriterAdapter{Writer: writer, noSaveConfig: noSaveConfig{sw.model.Key}, noPoEConfig: noPoEConfig{poe.NoConfigByCLI(sw.model)}}, nil
+	return &cliWriterAdapter{Writer: writer, noSaveConfig: noSaveConfig{sw.model.Key}}, nil
 }
 
 // requireCLIPassword rejects a nil (unresolved/unconfigured) CLI login
@@ -424,7 +423,6 @@ func dialTransport(ctx context.Context, config any) (fastpath.Transport, error) 
 type cliWriterAdapter struct {
 	*fastpath.Writer
 	noSaveConfig
-	noPoEConfig
 }
 
 var _ BackendWriter = (*cliWriterAdapter)(nil)
@@ -487,6 +485,15 @@ func (l *lazyCLISession) renew() {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.lost = nil
+}
+
+// Renew is renew for package fastpath, after cause cut a change short: what follows only
+// reads what is set. After a wrong answer the session may be out of step, so it is closed.
+func (l *lazyCLISession) Renew(cause error) {
+	if errors.Is(cause, fastpath.ErrCliWrongAnswer) {
+		_ = l.Close()
+	}
+	l.renew()
 }
 
 // outcome reports whether the current operation used the session, whether a new
