@@ -37,20 +37,20 @@
 // Other models:
 //
 //	                  gs110emx   gs305ep    m7300      xs748t     gs728tpp   gs105pe
-//	get_ports         NH         NH         S0         S0         SH         NH
-//	get_stats         NH         NH         S0         S0         S-         NH
-//	get_vlans         NH         NH         S0         S0         SH         NH
-//	get_pvids         NH         NH         S0         S0         SH         NH
-//	get_lldp          --         --         S0         S0         SH         --
-//	get_macs          --         --         S0         S0         SH         --
+//	get_ports         NH         NH         S!         S!         SH         NH
+//	get_stats         NH         NH         S!         S!         S-         NH
+//	get_vlans         NH         NH         S!         S!         SH         NH
+//	get_pvids         NH         NH         S!         S!         SH         NH
+//	get_lldp          --         --         S!         S!         SH         --
+//	get_macs          --         --         S!         S!         SH         --
 //	get_poe           --         -H         -          -          SH         --
 //	get_poe_budget    --         --         -          -          S-         --
 //	get_sensors       --         --         S!         S!         SH         --
-//	get_mgmt_ip       NH         N0-        S0         S0         SH         NH
-//	get_hostname      NH         N0-        S0         S0         SH         NH
+//	get_mgmt_ip       NH         N0-        S!         S!         SH         NH
+//	get_hostname      NH         N0-        S!         S!         SH         NH
 //	get_users         --         --         -          -          --         --
 //	get_services      --         --         -          -          --         --
-//	get_syslog        --         --         S          S          --         --
+//	get_syslog        --         --         S!         S!         --         --
 //	get_event_log     --         --         -          -          --         --
 //	nsdp_device       N-         N-         -          -          --         N-
 //
@@ -58,6 +58,6 @@
 //
 //   - gs305ep: all of its seed is invented, and has no address (get_mgmt_ip)
 //   - gs305ep: all of its seed is invented, and has no name (get_hostname)
-//   - m7300: there is no seed, since no recording of this switch is known (get_hostname, get_lldp, get_macs, get_mgmt_ip, get_ports, get_pvids, get_sensors, get_stats, get_vlans)
-//   - xs748t: there is no seed, since no recording of this switch is known (get_hostname, get_lldp, get_macs, get_mgmt_ip, get_ports, get_pvids, get_sensors, get_stats, get_vlans)
+//   - m7300: no recording of this switch is known, so its fake refuses to answer (get_hostname, get_lldp, get_macs, get_mgmt_ip, get_ports, get_pvids, get_sensors, get_stats, get_syslog, get_vlans)
+//   - xs748t: no recording of this switch is known, so its fake refuses to answer (get_hostname, get_lldp, get_macs, get_mgmt_ip, get_ports, get_pvids, get_sensors, get_stats, get_syslog, get_vlans)
 package virtual

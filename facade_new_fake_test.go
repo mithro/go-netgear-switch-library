@@ -28,8 +28,8 @@ var noSeedYet = func() map[string]string {
 		"gs305ep get_mgmt_ip":  "all of its seed is invented, and has no address",
 	}
 	for _, key := range []string{"m7300", "xs748t"} {
-		for _, op := range strings.Fields("get_ports get_stats get_vlans get_pvids get_lldp get_macs get_sensors get_mgmt_ip get_hostname") {
-			out[key+" "+op] = "there is no seed, since no recording of this switch is known"
+		for _, op := range strings.Fields("get_ports get_stats get_vlans get_pvids get_lldp get_macs get_sensors get_mgmt_ip get_hostname get_syslog") {
+			out[key+" "+op] = "no recording of this switch is known, so its fake refuses to answer"
 		}
 	}
 	return out
