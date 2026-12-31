@@ -40,7 +40,7 @@ func TestReplaceTheCertificateOnTheSwitch(t *testing.T) {
 			if _, err := sw.GenerateHTTPSCertificate(ctx, netgearswitch.Write{}); !errors.Is(err, netgearswitch.ErrLockOut) || !strings.Contains(err.Error(), "REPLACED") {
 				t.Errorf("%s with a certificate: %v", key, err)
 			}
-			if got, err := sw.DeleteHTTPSCertificate(ctx, netgearswitch.Write{}); err != nil || !got.Changed || *got.After.Present {
+			if got, err := sw.DeleteHTTPSCertificate(ctx, netgearswitch.Write{Force: true}); err != nil || !got.Changed || *got.After.Present {
 				t.Errorf("%s delete: %+v, %v", key, got, err)
 			}
 			if got, err := sw.GenerateHTTPSCertificate(ctx, netgearswitch.Write{}); err != nil || !got.Changed || !*got.After.Present {
@@ -71,7 +71,7 @@ func TestGenerateWithAPinnedCertificate(t *testing.T) {
 	if got, err := sw.GenerateHTTPSCertificate(t.Context(), netgearswitch.Write{Force: true}); err != nil || !got.Changed {
 		t.Errorf("with force: %+v, %v", got, err)
 	}
-	got, err := sw.DeleteHTTPSCertificate(t.Context(), netgearswitch.Write{})
+	got, err := sw.DeleteHTTPSCertificate(t.Context(), netgearswitch.Write{Force: true})
 	if err != nil || !strings.Contains(strings.Join(got.Warnings, "\n"), "is pinned") {
 		t.Errorf("delete: %+v, %v", got, err)
 	}
@@ -99,14 +99,15 @@ func TestCertificateOnTheSwitchUnsupported(t *testing.T) {
 			},
 			"status": func(b *model.Backend) error {
 				if b == nil {
-					b = model.Ptr(m.Backends[0])
+					_, err := sw.GetHTTPSCertificateStatus(t.Context())
+					return err
 				}
 				_, err := sw.GetHTTPSCertificateStatus(t.Context(), netgearswitch.WithReadBackend(*b))
 				return err
 			},
 		} {
 			err := call(nil)
-			if !errors.Is(err, netgearswitch.ErrUnsupportedCapability) || name != "status" && strings.Contains(err.Error(), "request backend ssh or telnet") != works {
+			if !errors.Is(err, netgearswitch.ErrUnsupportedCapability) || strings.Contains(err.Error(), "request backend ssh") != works {
 				t.Errorf("%s %s: %v", m.Key, name, err)
 			}
 			for _, b := range m.Backends {

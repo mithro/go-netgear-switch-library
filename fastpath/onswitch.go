@@ -38,6 +38,9 @@ type onSwitch[P any] struct {
 	// replaces is set if the thing was there before it is made. Then only having seen the
 	// switch at work shows that it is a new one.
 	replaces bool
+	// maybeReplaces is set also if it is not known whether the thing was there. Then after
+	// an answer that looks like a refusal, what is there may be the old one.
+	maybeReplaces bool
 	// name is the state in an error, and whatNow that and what to do next.
 	name, whatNow func(P) string
 
@@ -84,7 +87,8 @@ func isFalse(b *bool) bool { return b != nil && !*b }
 func (o onSwitch[P]) awaitMade(ctx context.Context, said string, before P) (P, error) {
 	last := before
 	deadline := o.w.clock().Add(makingWait)
-	worked := false // whether one was being made at any look: then nothing was refused
+	worked := false // whether one was being made at any look: then nothing was refused at first
+	doubtful := o.maybeReplaces && rejectionRE.MatchString(said)
 	for look := 1; ; look++ {
 		page, err := o.read(ctx)
 		if err != nil {
@@ -94,8 +98,11 @@ func (o onSwitch[P]) awaitMade(ctx context.Context, said string, before P) (P, e
 		there, making := o.there(page), o.making(page)
 		worked = worked || isTrue(making)
 		late := !o.w.clock().Before(deadline)
+		done := isTrue(there) && !isTrue(making)
 		switch {
-		case isTrue(there) && !isTrue(making) && (worked || !o.replaces):
+		case done && worked && doubtful:
+			return page, o.unknown(said, page, fmt.Errorf("the switch was seen making one, but that answer looks like a refusal, so %s that is there now may be the old one", o.it))
+		case done && !doubtful && (worked || !o.replaces):
 			return page, nil
 		case !worked && look >= refusalLooks && rejectionRE.MatchString(said):
 			return page, o.refused(said, page)

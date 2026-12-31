@@ -1,12 +1,17 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
+	"os"
+	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	netgearswitch "github.com/mithro/go-netgear-switch-library"
 	"github.com/mithro/go-netgear-switch-library/cmd/internal/fmtx"
+	"github.com/mithro/go-netgear-switch-library/fastpath"
 	"github.com/mithro/go-netgear-switch-library/virtual"
 )
 
@@ -44,7 +49,10 @@ func TestCertificateCommands(t *testing.T) {
 	if code, _, errOut := run("", "generate-https-certificate", "--yes"); code != 4 || !strings.Contains(errOut, "REPLACED") {
 		t.Errorf("one is there: exit %d, %q", code, errOut)
 	}
-	if code, out, _ := run("", "delete-https-certificate", "--yes"); code != 0 || !strings.HasPrefix(out, "ok: the switch now has a certificate: no\nwarning: HTTPS is off, and") || present() != "No" {
+	if code, _, errOut := run("", "delete-https-certificate", "--yes"); code != 4 || !strings.Contains(errOut, "cannot be brought back") || present() != "Yes" {
+		t.Errorf("without --force: exit %d, %q", code, errOut)
+	}
+	if code, out, _ := run("", "delete-https-certificate", "--yes", "--force"); code != 0 || !strings.HasPrefix(out, "ok: the switch now has a certificate: no\nwarning: HTTPS is off, and") || present() != "No" {
 		t.Errorf("delete: exit %d, %q", code, out)
 	}
 	if code, out, _ := run("", "delete-https-certificate", "--yes"); code != 0 || out != "ok: the switch has no certificate; nothing was sent\n" {
@@ -72,5 +80,63 @@ func TestInterruptedCertificateCommandSaysWhetherAnythingWasSent(t *testing.T) {
 		if got := interruptedCertificate(netgearswitch.HTTPSCertificateResult{Changed: changed}).Error(); !strings.Contains(got, want) {
 			t.Errorf("changed %v: %q", changed, got)
 		}
+	}
+}
+
+// interruptedDeletion is a switch whose certificate can be deleted. It sends this process an
+// interrupt when the state is read back.
+type interruptedDeletion struct {
+	fastpath.Session // nil, for the methods that are not called
+	t                *testing.T
+	deleted          bool
+}
+
+func (s *interruptedDeletion) Run(_ context.Context, command string) (string, error) {
+	switch command {
+	case "no crypto certificate generate":
+		s.deleted = true
+	case "show ip http":
+		present := "Yes"
+		if s.deleted {
+			present = "No"
+			self, err := os.FindProcess(os.Getpid())
+			if err == nil {
+				err = self.Signal(os.Interrupt)
+			}
+			if err != nil {
+				s.t.Error(err)
+			}
+			time.Sleep(200 * time.Millisecond) // for the message
+		}
+		return "HTTP Mode (Secure)... Disabled\nCertificate Present... " + present + "\nCertificate Generation in Progress... No", nil
+	}
+	return "", nil
+}
+
+func (s *interruptedDeletion) Close() error { return nil }
+
+func TestInterruptedAfterTheDeletion(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("a process cannot interrupt itself there")
+	}
+	m, err := netgearswitch.GetModel("m4300-24x")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sw, err := netgearswitch.New(m, "192.0.2.1", netgearswitch.WithCLIClient(&interruptedDeletion{t: t}), netgearswitch.WithBackend(netgearswitch.BackendSSH))
+	if err != nil {
+		t.Fatal(err)
+	}
+	code, out, errOut := runCLI([]string{"delete-https-certificate", "--yes", "--force"}, "", snmpSwitchFactory(sw))
+	if code != 1 || !strings.HasPrefix(out, "ok: the switch now has a certificate: no") || !strings.Contains(errOut, "interrupted, but the change had been made and read back already") {
+		t.Errorf("exit %d, %q, %q", code, out, errOut)
+	}
+}
+
+func TestCertificateStatusNamesTheBackends(t *testing.T) {
+	vsw := startVirtualSwitch(t, "m4300-24x")
+	code, _, errOut := runCLI([]string{"--host", vsw.Host, "--model", "m4300-24x", "https-certificate-status"}, "", atSwitch(vsw))
+	if code == 0 || !strings.Contains(errOut, "ssh, telnet or console") {
+		t.Errorf("exit %d, %q", code, errOut)
 	}
 }

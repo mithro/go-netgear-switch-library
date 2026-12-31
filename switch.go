@@ -991,6 +991,15 @@ func (s *Switch) GetHTTPSCertificateStatus(ctx context.Context, opts ...ReadOpti
 		out = v
 		return nil
 	})
+	if errors.Is(err, ErrUnsupportedCapability) || errors.Is(err, ErrCredential) { // as in SetService
+		if why := fastpath.CheckCertificateWrites(s.model); why != nil {
+			return out, why
+		}
+		if o.backend == nil && s.backend == nil {
+			return out, fmt.Errorf("model %q: only the command line says whether there is a certificate; request backend ssh, telnet or console: %w",
+				s.model.Key, ErrUnsupportedCapability)
+		}
+	}
 	return out, err
 }
 

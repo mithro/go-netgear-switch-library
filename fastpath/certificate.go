@@ -87,12 +87,9 @@ func (r *Reader) GetHTTPSCertificateStatus(ctx context.Context) (model.HTTPSCert
 		{makingCertificateLabel, "it is generating one", &status.Generating},
 	} {
 		value, there := serviceField(text, line.label)
-		word := strings.ToLower(value)
+		*line.into = certificateWord(value)
 		switch {
-		case slices.Contains(certificateYes, word):
-			*line.into = model.Ptr(true)
-		case slices.Contains(certificateNo, word):
-			*line.into = model.Ptr(false)
+		case *line.into != nil:
 		case !there:
 			status.Warnings = append(status.Warnings, fmt.Sprintf("whether %s is not known: there is no %q in what %q shows", line.what, line.label, r.spec.HTTPServiceCmd))
 		default:
@@ -100,6 +97,18 @@ func (r *Reader) GetHTTPSCertificateStatus(ctx context.Context) (model.HTTPSCert
 		}
 	}
 	return status, nil
+}
+
+// certificateWord reads what the switch says after certificateLabel or makingCertificateLabel,
+// in any case. It returns nil for a word that is not known.
+func certificateWord(said string) *bool {
+	switch word := strings.ToLower(strings.TrimSpace(said)); {
+	case slices.Contains(certificateYes, word):
+		return model.Ptr(true)
+	case slices.Contains(certificateNo, word):
+		return model.Ptr(false)
+	}
+	return nil
 }
 
 // next is what a person types next, over the backend that this session uses. SNMP is the
@@ -113,9 +122,10 @@ func (w *Writer) next(command string) string {
 }
 
 // certificateChange is the command that generates, or deletes, the certificate.
-func (w *Writer) certificateChange(generate, replaces bool) onSwitch[model.HTTPSCertificateStatus] {
+func (w *Writer) certificateChange(generate bool, before model.HTTPSCertificateStatus) onSwitch[model.HTTPSCertificateStatus] {
 	return onSwitch[model.HTTPSCertificateStatus]{
-		w: w, command: certificateCmd(generate), read: w.reader.GetHTTPSCertificateStatus, replaces: replaces,
+		w: w, command: certificateCmd(generate), read: w.reader.GetHTTPSCertificateStatus,
+		replaces: isTrue(before.Present), maybeReplaces: !isFalse(before.Present),
 		there:  func(s model.HTTPSCertificateStatus) *bool { return s.Present },
 		making: func(s model.HTTPSCertificateStatus) *bool { return s.Generating },
 		name:   certificateState, whatNow: w.certificateNow,
@@ -170,8 +180,10 @@ func (w *Writer) readyForCertificate(ctx context.Context) (model.HTTPSCertificat
 // Without force there is an error wrapping [model.ErrLockOut] in these cases:
 //
 //   - There is a certificate, or the switch does not say whether there is. It would be
-//     replaced, which is ASSUMED: the manuals do not say. With one there before, only having
-//     seen the switch at work shows that the new one came, so delete the old one first.
+//     replaced, which is ASSUMED: the manuals do not say. With one there before, the result
+//     is an error saying that the outcome is NOT KNOWN unless the switch was seen at work,
+//     and also then if its answer looks like a refusal. Even without an error only another
+//     fingerprint, seen over HTTPS, proves that the new one came. So delete the old one first.
 //   - HTTPS is on. NETGEAR's user manual for the M4300 wants it off for uploading a
 //     certificate and says nothing about generating one.
 //   - The caller accepts only certain certificates, see [WithPinnedCertificate].
@@ -202,7 +214,7 @@ func (w *Writer) GenerateHTTPSCertificate(ctx context.Context, force bool) (mode
 		return none, fmt.Errorf("generating a certificate was refused: %s. Nothing was changed; pass force=true to do it anyway: %w", strings.Join(risks, "; "), model.ErrLockOut)
 	}
 
-	change := w.certificateChange(true, isTrue(before.Present))
+	change := w.certificateChange(true, before)
 	said, err := change.send(ctx, before)
 	if err != nil {
 		return none, err
@@ -222,10 +234,10 @@ func (w *Writer) certificateRisks(before model.HTTPSCertificateStatus, units int
 		risks = append(risks, "the switch does not say whether it has a certificate, and one that it has would be REPLACED ("+strings.Join(before.Warnings, "; ")+")")
 	case *before.Present:
 		risks = append(risks, "the switch has a certificate, which would be REPLACED and cannot be brought back; delete it first instead ("+
-			w.next("delete-https-certificate")+", with HTTPS off), as only then can it be seen that a new one came")
+			w.next("delete-https-certificate --force")+", with HTTPS off), as only then can it be seen that a new one came")
 	}
 	if before.HTTPSEnabled {
-		risks = append(risks, "HTTPS is on, and the manuals do not say what then becomes of the web server; turn it off first ("+w.next("set-service https off")+")")
+		risks = append(risks, "HTTPS is on, and the manuals do not say what then becomes of the web server; turn it off first ("+w.turnHTTPSOff()+")")
 	}
 	if use := w.inUse(model.ServiceHTTPS); use != "" && len(risks) > 0 { // else there is nothing to lose
 		risks = append(risks, use)
@@ -239,15 +251,23 @@ func (w *Writer) certificateRisks(before model.HTTPSCertificateStatus, units int
 	return risks
 }
 
+// turnHTTPSOff is the command for that. It needs --force itself if the caller uses HTTPS.
+func (w *Writer) turnHTTPSOff() string {
+	if w.inUse(model.ServiceHTTPS) != "" {
+		return w.next("set-service https off --force") + ", which needs --force as the web UI is used over HTTPS here"
+	}
+	return w.next("set-service https off")
+}
+
 // DeleteHTTPSCertificate deletes the certificate of the web server, whether the switch made
 // it or somebody uploaded it. If there is none, it sends nothing; if the switch does not
 // say whether there is one, the error wraps [ErrNothingChanged]. The models are those of
 // [Writer.GenerateHTTPSCertificate], and the command too is FROM THE MANUAL and was never
 // recorded.
 //
-// If HTTPS is on it needs force, and otherwise gives an error wrapping [model.ErrLockOut]:
-// no manual says what the web server does without its certificate. The certificate cannot
-// be brought back, and without one HTTPS cannot be turned on.
+// It always needs force, and otherwise gives an error wrapping [model.ErrLockOut]: the
+// certificate cannot be brought back, and by NETGEAR's user manual for the M4300 HTTPS can be
+// turned on only with one. What the web server does if HTTPS is on then, no manual says.
 func (w *Writer) DeleteHTTPSCertificate(ctx context.Context, force bool) (model.HTTPSCertificateResult, error) {
 	var none model.HTTPSCertificateResult
 	if err := CheckCertificateWrites(w.model); err != nil {
@@ -263,14 +283,17 @@ func (w *Writer) DeleteHTTPSCertificate(ctx context.Context, force bool) (model.
 	if !*before.Present {
 		return model.HTTPSCertificateResult{Before: before, After: before, Warnings: []string{}}, nil
 	}
-	if before.HTTPSEnabled && !force {
-		why := "HTTPS is on, and the web server would lose its certificate, which cannot be brought back; turn HTTPS off first (" + w.next("set-service https off") + ")"
+	if !force {
+		why := "it cannot be brought back, and " + needsCertificate
+		if before.HTTPSEnabled {
+			why += "; HTTPS is on, and the manuals do not say what the web server does without its certificate; turn it off first (" + w.turnHTTPSOff() + ")"
+		}
 		if use := w.inUse(model.ServiceHTTPS); use != "" {
 			why += "; " + use
 		}
 		return none, fmt.Errorf("deleting the certificate was refused: %s. Nothing was changed; pass force=true to do it anyway: %w", why, model.ErrLockOut)
 	}
-	change := w.certificateChange(false, false)
+	change := w.certificateChange(false, before)
 	said, err := change.send(ctx, before)
 	if err != nil {
 		return none, err
@@ -291,6 +314,9 @@ func (w *Writer) generatedCertificateWarnings(said string, before, after model.H
 	if before.Present == nil {
 		out = append(out, "the switch did not say before whether it had a certificate, so this may have REPLACED one")
 	}
+	if !isFalse(before.Present) {
+		out = append(out, "that this is a new certificate is NOT PROVEN: the switch does not say so, and only another fingerprint than before, which \"https-certificate\" shows with HTTPS on, does")
+	}
 	return append(out,
 		"by NETGEAR's manuals the certificate has only 1024 bits, ends after 365 days and names the lowest IP address of the switch, and nothing trusts it by itself; "+
 			"one of your own is better, see \"upload-certificate-scp\"",
@@ -300,8 +326,11 @@ func (w *Writer) generatedCertificateWarnings(said string, before, after model.H
 		saveWarning)
 }
 
+// needsCertificate is FROM THE MANUAL, the user manual of the M4300 alone.
+const needsCertificate = "by NETGEAR's user manual for the M4300, HTTPS can be turned on only with a certificate"
+
 func (w *Writer) deletedCertificateWarnings(said string, before, after model.HTTPSCertificateStatus) []string {
-	https := "HTTPS is off, and by NETGEAR's user manual for the M4300 it can be turned on only with a certificate"
+	https := "HTTPS is off, and " + needsCertificate
 	if after.HTTPSEnabled {
 		https = "HTTPS is on without a certificate, and the manuals do not say what the web server does then"
 	}

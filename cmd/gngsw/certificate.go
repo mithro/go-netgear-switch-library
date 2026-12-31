@@ -35,7 +35,8 @@ fingerprint into the inventory.
 It refuses without --force (exit code 4)
   - if the switch has a certificate or does not say, since that would be replaced. Delete
     it first instead. With --force it often cannot be seen whether the new one came, which
-    is an error saying that the outcome is not known;
+    is an error saying that the outcome is not known. Without that error too, only another
+    fingerprint than before in "https-certificate" proves it, so look at that before;
   - if HTTPS is on, as the manuals do not say what then becomes of the web server;
   - if a certificate is pinned, as the new one will not fit the pin;
   - on a stack of several switches: NETGEAR says that before the M4300 firmware 12.0.19.24
@@ -46,8 +47,8 @@ const deleteCertificateHelp = `Delete the certificate of the switch's web server
 uploaded it. It cannot be brought back, and by NETGEAR's user manual for the M4300 HTTPS
 can be turned on only with a certificate.
 
-It refuses without --force (exit code 4) while HTTPS is on. If the switch does not say
-whether it has a certificate, nothing is sent.`
+So it always needs --force, and refuses without it (exit code 4). If the switch does not
+say whether it has a certificate, nothing is sent.`
 
 func newCertificateStatusCmd(cc *cmdContext) *cobra.Command {
 	return &cobra.Command{
@@ -68,10 +69,10 @@ func newCertificateStatusCmd(cc *cmdContext) *cobra.Command {
 // newCertificateCmd returns generate-https-certificate or delete-https-certificate.
 func newCertificateCmd(cc *cmdContext, generate bool) *cobra.Command {
 	verb, help, change := "delete", deleteCertificateHelp, (*netgearswitch.Switch).DeleteHTTPSCertificate
-	warning := "WARNING: a deleted certificate cannot be brought back, and HTTPS cannot be turned on without one."
+	warning := "WARNING: a deleted certificate cannot be brought back, and by NETGEAR's manual for the M4300 HTTPS cannot be turned on without one."
 	if generate {
 		verb, help, change = "generate", generateCertificateHelp, (*netgearswitch.Switch).GenerateHTTPSCertificate
-		warning = "WARNING: a certificate of your own is better (upload-certificate-scp): the switch's has 1024 bits and ends after 365 days. " +
+		warning = "WARNING: a certificate of your own is better (upload-certificate-scp): by NETGEAR's manuals the switch's has 1024 bits and ends after 365 days. " +
 			"On a stack of several M4300 with firmware before 12.0.19.24 this can make the switch unreachable."
 	}
 	cmd := &cobra.Command{

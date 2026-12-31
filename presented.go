@@ -31,7 +31,8 @@ const defaultHTTPSPort = 443
 //
 // An error wrapping [ErrCouldNotRead] means that nothing is known: the port did not
 // answer, the time ran out, or the switch offers only SSL 3, for example. It does
-// not mean that HTTPS is off or that there is no certificate. Up to TLS 1.2 that is
+// not mean that HTTPS is off or that there is no certificate:
+// [Switch.GetHTTPSCertificateStatus] can tell on some models. Up to TLS 1.2 that is
 // also the error if the switch stops directly after it sent the certificate. The
 // error wraps [ErrUnsupportedCapability] for the Plus models, whose manuals mention
 // no HTTPS, and [ErrKnownUnimplemented] for the M7300 and XS748T, which nobody has

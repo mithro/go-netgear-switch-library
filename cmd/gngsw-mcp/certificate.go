@@ -44,10 +44,10 @@ func registerCertificateTools(s *mcp.Server, env EnvFunc) {
 	register("generate_https_certificate", "Make the switch generate a certificate for its web server, and wait up to 2 minutes until it says that it has one. "+
 		"Uploading one of the user's own is better (upload_certificate_scp): by the manuals the switch's has only 1024 bits and ends after 365 days. "+
 		"HTTPS is not turned on; set_service does that, and get_https_certificate then shows the new fingerprint. Refused without force=true if the switch "+
-		"has a certificate or does not say, since that would be replaced (delete it first instead); if HTTPS is on; if the inventory pins a certificate, as "+
+		"has a certificate or does not say, since that would be replaced (delete it first instead; after a replacement only another fingerprint than before proves the new one); if HTTPS is on; if the inventory pins a certificate, as "+
 		"the new one will not fit; and on a stack of several switches: NETGEAR says that before the M4300 firmware 12.0.19.24 this could make the switch unreachable. ",
 		(*netgearswitch.Switch).GenerateHTTPSCertificate)
-	register("delete_https_certificate", "Delete the certificate of the switch's web server, also one that was uploaded. It cannot be brought back, and without "+
-		"one HTTPS cannot be turned on. Refused without force=true while HTTPS is on. ",
+	register("delete_https_certificate", "Delete the certificate of the switch's web server, also one that was uploaded. It cannot be brought back, and by "+
+		"NETGEAR's manual for the M4300 HTTPS cannot be turned on without one. So it is always refused without force=true. ",
 		(*netgearswitch.Switch).DeleteHTTPSCertificate)
 }

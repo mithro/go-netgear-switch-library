@@ -395,6 +395,13 @@ func (r *Reader) services(ctx context.Context) (serviceStates, error) {
 			states.generating = keyNames(types)
 		}
 	}
+	if word, _ := serviceField(httpText, makingCertificateLabel); word != "" {
+		if making := certificateWord(word); making == nil {
+			states.oddCertificate = truncateWords(word, 200)
+		} else {
+			states.makingCertificate = *making
+		}
+	}
 	states.letIn(model.Service(CarriedBy(r.session)))
 	return states, nil
 }

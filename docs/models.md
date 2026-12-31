@@ -28,12 +28,12 @@ as part of its work.
 - Over SSH, telnet and the console on the M4300s and S3300, the PVID or VLAN membership of a trunk, because
   it can take the port out of its other VLANs. Not every trunk is recognised. SNMP, the default,
   leaves the port's other tagged VLANs alone, so a trunk needs no `Force` there.
-- Always: the management address, uploading a certificate, deleting an SSH host key, and
-  deleting a VLAN over NSDP. Each can cut you off, or cannot be undone.
+- Always: the management address, uploading a certificate, deleting an SSH host key or the
+  HTTPS certificate, and deleting a VLAN over NSDP. Each can cut you off, or cannot be undone.
 - Turning off the service that the call itself uses, or the last one that lets anybody in, and
   generating a host key or certificate on a stack.
 - Generating an HTTPS certificate on the switch while it has one, while HTTPS is on, or if one is
-  pinned; and deleting it while HTTPS is on.
+  pinned.
 - An SNMP community that this program uses, and the last one that can write. Over SNMP, the one that
   the change itself goes out with is refused with `Force` too, and so is every change if the switch
   hides the names; the command line can change the first. Over MCP, giving more access with a

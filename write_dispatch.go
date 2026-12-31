@@ -69,7 +69,7 @@ type BackendWriter interface {
 	// GenerateHTTPSCertificate serves [Switch.GenerateHTTPSCertificate].
 	GenerateHTTPSCertificate(ctx context.Context, force bool) (model.HTTPSCertificateResult, error)
 	// DeleteHTTPSCertificate serves [Switch.DeleteHTTPSCertificate]. It must refuse without
-	// force if HTTPS is on.
+	// force.
 	DeleteHTTPSCertificate(ctx context.Context, force bool) (model.HTTPSCertificateResult, error)
 	// SetSyslogEnabled serves [Switch.SetSyslogEnabled]. The built-in backends
 	// ignore force.

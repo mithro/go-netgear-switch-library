@@ -1088,11 +1088,12 @@ same, Python would need:
   a warning, and never "no";
 - to refuse to generate one without force if there is one or that is not known, if HTTPS is
   on, if a certificate is pinned, and on a stack;
-- to refuse to delete it without force while HTTPS is on, and always if it is not known
-  whether there is one;
+- to refuse to delete it without force, and with force too if it is not known whether there
+  is one;
 - to send the command once, wait with a limit, and then say that the outcome is not known;
   also if one was there before and the switch was not seen at work, since then nothing shows
-  that the certificate is a new one;
+  that the certificate is a new one, and likewise if its answer looks like a refusal;
+- to refuse to turn HTTPS on while the switch generates a certificate;
 - to say that a certificate of one's own is better.
 
 ## The web UI over HTTPS on request (December 2026)

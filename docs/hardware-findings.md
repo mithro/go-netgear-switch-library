@@ -507,10 +507,14 @@ SERVICES-1 cites; whether the newer one says the same was not looked at.
   not present and none, all ASSUMED. Any other word, and a missing line, is "not known".
 - **HTTPS on or off:** the user manual of the M4300 wants it off for downloading a
   certificate to the switch, and says that it can be turned on only if there is one. Of
-  generating and deleting it says nothing. So with HTTPS on the library wants force.
+  generating and deleting it says nothing. So with HTTPS on the library wants force to
+  generate one. To delete one always needs it, since it cannot be brought back.
 - **A certificate that is there:** that it is replaced is ASSUMED. For the host keys the
   manuals say so, for this they do not. The library wants force, and calls the new one done
-  only if the switch was seen at work. A switch that is quicker than the first look
+  only if the switch was seen at work and did not answer with what looks like a refusal,
+  such as "% Generation failed". Even then a warning says that only another fingerprint
+  proves it. The library does not compare them itself: whether a running web server takes the
+  new certificate at once is not known, so the same fingerprint would show nothing. A switch that is quicker than the first look
   gives "NOT KNOWN", so deleting first is what it advises.
 - **Stacks:** NETGEAR's notes for the M4300 firmware 12.0.19.24 name certificates as well, see
   KEYS-1.

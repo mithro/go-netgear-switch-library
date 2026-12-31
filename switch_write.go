@@ -41,8 +41,8 @@ type Write struct {
 	// [Switch.SetService] and [Switch.RemoveSNMPCommunity]) or replace its host key or
 	// certificate (see [Switch.GenerateSSHHostKey] and [Switch.GenerateHTTPSCertificate]),
 	// or one of the few that always need it: [Switch.SetMgmtIP],
-	// [Switch.UploadCertificate], [Switch.DeleteSSHHostKey] and, over NSDP,
-	// [Switch.DeleteVlan]. [Switch.UploadCertificateSCP] needs it too, and has an argument
+	// [Switch.UploadCertificate], [Switch.DeleteSSHHostKey], [Switch.DeleteHTTPSCertificate]
+	// and, over NSDP, [Switch.DeleteVlan]. [Switch.UploadCertificateSCP] needs it too, and has an argument
 	// for it. Over SNMP, a change of the community that the Switch writes with is refused
 	// with Force too.
 	Force bool
@@ -565,18 +565,21 @@ func (s *Switch) changeHostKey(ctx context.Context, t SSHKeyType, o Write,
 // not say, as it would be replaced; if HTTPS is on; if [WithHTTPSCertificate] pins a
 // certificate, as the new one will be another; and on a stack of several units. With Force
 // a certificate that is there is replaced, but often nothing shows whether the new one
-// came, and then the error says that the outcome is NOT KNOWN. So call
+// came, and then the error says that the outcome is NOT KNOWN. Without an error too, only
+// another fingerprint than before proves it, see [Switch.GetHTTPSCertificate]. So call
 // [Switch.DeleteHTTPSCertificate] first. See [fastpath.Writer.GenerateHTTPSCertificate].
 func (s *Switch) GenerateHTTPSCertificate(ctx context.Context, o Write) (HTTPSCertificateResult, error) {
 	return s.changeCertificate(ctx, o, BackendWriter.GenerateHTTPSCertificate)
 }
 
 // DeleteHTTPSCertificate deletes the certificate of the switch's web server, also one that
-// was uploaded. It cannot be brought back, and without one HTTPS cannot be turned on. If
-// there is none, nothing is sent. If the switch does not say whether there is one, nothing
-// is sent either, and the error wraps [fastpath.ErrNothingChanged]. While HTTPS is on it
-// needs Force, and the error without it wraps [ErrLockOut]. The backends, models and source
-// are those of [Switch.GenerateHTTPSCertificate].
+// was uploaded. If there is none, nothing is sent. If the switch does not say whether there
+// is one, nothing is sent either, and the error wraps [fastpath.ErrNothingChanged].
+//
+// To delete one always needs Force, and the error without it wraps [ErrLockOut]: it cannot
+// be brought back, and by NETGEAR's user manual for the M4300 HTTPS can be turned on only
+// with a certificate. The backends, models and source are those of
+// [Switch.GenerateHTTPSCertificate].
 func (s *Switch) DeleteHTTPSCertificate(ctx context.Context, o Write) (HTTPSCertificateResult, error) {
 	return s.changeCertificate(ctx, o, BackendWriter.DeleteHTTPSCertificate)
 }

@@ -79,7 +79,7 @@ func TestGenerateCertificate(t *testing.T) {
 		"named while at work":     {[]string{off, again, done}, false, "", "clock"},
 		"an answer":               {[]string{off, off, done}, false, "Working.", `answered with "Working."`},
 		"like a refusal":          {[]string{off, busy, busy, done}, false, "% Generating", `answered with "% Generating"`},
-		"replaced, seen":          {[]string{old, old, old, again, done}, true, "", "fingerprint"},
+		"replaced, seen":          {[]string{old, old, old, again, done}, true, "", "NOT PROVEN"},
 		"unknown before":          {[]string{httpPage("Disabled", "?", "No"), done}, true, "", "may have REPLACED one"},
 		"no line about the work":  {[]string{bare + "No", bare + "Yes"}, false, "", "whether it is generating one is not known"},
 		"HTTPS on":                {[]string{httpPage("Enabled", "No", "No"), httpPage("Enabled", "Yes", "No")}, true, "", "presents the new certificate at once is not known"},
@@ -130,6 +130,8 @@ func TestCertificateWritesThatAreRefused(t *testing.T) {
 		{"units unknown", generate, none, portsOf("lag 1"), false, nil, ErrNothingChanged, []string{"pass force=true"}},
 		{"at work", generate, httpPage("Disabled", "No", "Yes"), one, true, nil, ErrNothingChanged, []string{"already generating"}},
 		{"unreadable", generate, "nonsense", one, true, nil, ErrNothingChanged, []string{"could not be read"}},
+		{"replacing, HTTPS in use", generate, httpPage("Enabled", "Yes", "No"), one, false, inUse, model.ErrLockOut, []string{"delete-https-certificate --force\"", "set-service https off --force\", which needs --force"}},
+		{"delete", remove, has, one, false, nil, model.ErrLockOut, []string{"cannot be brought back", "user manual for the M4300"}},
 		{"delete, HTTPS on", remove, httpPage("Enabled", "Yes", "No"), one, false, inUse, model.ErrLockOut, []string{"HTTPS is on", "cannot be brought back", "the web UI is used"}},
 		{"delete, not known", remove, httpPage("Disabled", "?", "No"), one, true, nil, ErrNothingChanged, []string{"NOT KNOWN", `"?"`}},
 		{"delete, at work", remove, httpPage("Disabled", "Yes", "Yes"), one, true, nil, ErrNothingChanged, []string{"already generating"}},
@@ -179,16 +181,17 @@ func TestDeleteCertificate(t *testing.T) {
 	none, has := httpPage("Disabled", "No", "No"), httpPage("Disabled", "Yes", "No")
 	for _, tc := range []struct {
 		pages []string
-		force bool
 		says  string
 	}{
-		{[]string{has, none}, false, "HTTPS is off, and by NETGEAR's user manual"},
-		{[]string{has, has, httpPage("Disabled", "?", "No"), none}, false, "generate-https-certificate"},
-		{[]string{httpPage("Enabled", "Yes", "No"), httpPage("Enabled", "No", "No")}, true, "HTTPS is on without a certificate"},
+		{[]string{has, none}, "HTTPS is off, and by NETGEAR's user manual"},
+		{[]string{has, has, httpPage("Disabled", "?", "No"), none}, "generate-https-certificate"},
+		{[]string{httpPage("Enabled", "Yes", "No"), httpPage("Enabled", "No", "No")}, "HTTPS is on without a certificate"},
 	} {
 		s := &keySwitch{pages: tc.pages}
-		got, err := keyWriter(t, s, "m4300-16x").DeleteHTTPSCertificate(t.Context(), tc.force)
-		if err != nil || !got.Changed || !isFalse(got.After.Present) || !slices.Equal(s.changes(), []string{certGone}) || !strings.Contains(got.Warnings[0], tc.says) || got.Warnings[len(got.Warnings)-1] != saveWarning {
+		w := keyWriter(t, s, "m4300-16x")
+		WithServiceUse(func(model.Service) string { return "the web UI is used" })(w)
+		got, err := w.DeleteHTTPSCertificate(t.Context(), true)
+		if err != nil || !got.Changed || !isFalse(got.After.Present) || !slices.Equal(s.changes(), []string{certGone}) || !strings.Contains(got.Warnings[0], tc.says) || !slices.Contains(got.Warnings, "the web UI is used") || got.Warnings[len(got.Warnings)-1] != saveWarning {
 			t.Errorf("%+v, %v, sent %q", got, err, s.calls)
 		}
 	}
@@ -218,6 +221,8 @@ func TestCertificateFailuresAfterTheCommand(t *testing.T) {
 		{"refused", true, keySwitch{pages: []string{none}, said: "% No."}, "% No.; that looks like a refusal", false},
 		{"replaced, not seen", true, keySwitch{pages: []string{has}}, "whether this is a new one cannot be told", true},
 		{"replacing never ends", true, keySwitch{pages: []string{has, httpPage("Disabled", "Yes", "Yes")}}, "still generating a certificate after", true},
+		{"replacing, seen, then fails", true, keySwitch{pages: []string{has, httpPage("Disabled", "Yes", "Yes"), has}, said: "% Generation failed"}, "may be the old one", true},
+		{"perhaps replacing, then fails", true, keySwitch{pages: []string{blank, busy, has}, said: "% Generation failed"}, "may be the old one", true},
 		{"replacing refused", true, keySwitch{pages: []string{has}, said: "% No."}, "looks like a refusal", false},
 		{"delete: session dies", false, keySwitch{pages: []string{has}, failed: gone}, "gone", true},
 		{"delete: read fails", false, keySwitch{pages: []string{has}, broken: gone}, "gone", true},
@@ -267,6 +272,22 @@ func TestCertificateFailuresAfterTheCommand(t *testing.T) {
 			t.Errorf("over %q: %v", carrier, err)
 		}
 	}
+	// It looks every 2 seconds, for 2 minutes at most, or 5 times for a deletion.
+	for _, tc := range []struct {
+		generate bool
+		pages    []string
+		reads    int
+	}{{true, []string{none, busy}, 1 + 61}, {true, []string{has}, 1 + 5}, {false, []string{has}, 1 + 5}} {
+		s := &keySwitch{pages: tc.pages}
+		w := keyWriter(t, s, "m4300-24x")
+		change := w.DeleteHTTPSCertificate
+		if tc.generate {
+			change = w.GenerateHTTPSCertificate
+		}
+		if _, err := change(t.Context(), true); err == nil || s.reads != tc.reads {
+			t.Errorf("generate %v: %v, read %d times, want %d", tc.generate, err, s.reads, tc.reads)
+		}
+	}
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	s := &keySwitch{pages: []string{none}, then: func(command string) {
@@ -287,4 +308,67 @@ func TestHTTPSOnWithoutACertificateSaysHowToGetOne(t *testing.T) {
 			t.Errorf("Certificate Present %q: %q, %v", word, got.Warnings, err)
 		}
 	}
+}
+
+// If HTTPS does not come on, the same is said.
+func TestHTTPSThatStaysOffSaysThatACertificateIsMissing(t *testing.T) {
+	for _, answer := range []string{"", "% No certificate."} {
+		for word, want := range map[string]bool{"NO": true, "Yes": false, "Perhaps": false, "DSA": false} {
+			s := &serviceSwitch{carrier: model.BackendSSH, on: servicesOn("ssh"), inert: true, lines: map[string]string{"show ip http": "\nCertificate present...... " + word}}
+			if answer != "" {
+				s.after = func(*serviceSwitch) (string, error) { return answer, nil }
+			}
+			_, err := mustNewWriter(t, s, mustGetModel(t, "m4300-24x")).SetService(t.Context(), model.ServiceHTTPS, true, false)
+			if err == nil || strings.Contains(err.Error(), "generate-https-certificate") != want || !strings.Contains(err.Error(), answer) {
+				t.Errorf("Certificate Present %q, answer %q: %v", word, answer, err)
+			}
+		}
+	}
+}
+
+func TestHTTPSStaysOffWhileACertificateIsGenerated(t *testing.T) {
+	for word, says := range map[string]string{"Yes": "generating an HTTPS certificate", "Perhaps": `"Perhaps" for "Certificate Generation in Progress"`, "No": ""} {
+		s := &serviceSwitch{carrier: model.BackendSSH, on: servicesOn("ssh"), lines: map[string]string{"show ip http": "\nCertificate Generation in Progress...... " + word}}
+		got, err := mustNewWriter(t, s, mustGetModel(t, "m4300-24x")).SetService(t.Context(), model.ServiceHTTPS, true, true)
+		if refused := word == "Yes"; errors.Is(err, ErrNothingChanged) != refused || slices.Contains(s.calls, "ip http secure-server") == refused || refused && !strings.Contains(err.Error(), says) {
+			t.Errorf("%s: %v, sent %q", word, err, s.calls)
+		} else if warned := strings.Contains(strings.Join(got.Warnings, "\n"), "Certificate Generation in Progress"); warned != (word == "Perhaps") {
+			t.Errorf("%s: %q", word, got.Warnings)
+		}
+	}
+}
+
+// Configuration mode comes first. If the switch does not enter it, nothing was changed.
+func TestNothingIsGeneratedOutsideConfigurationMode(t *testing.T) {
+	for name, tc := range map[string]struct {
+		page   string
+		change func(*Writer) error
+	}{
+		"certificate": {httpPage("Disabled", "No", "No"), func(w *Writer) error {
+			_, err := w.GenerateHTTPSCertificate(t.Context(), true)
+			return err
+		}},
+		"delete certificate": {httpPage("Disabled", "Yes", "No"), func(w *Writer) error {
+			_, err := w.DeleteHTTPSCertificate(t.Context(), true)
+			return err
+		}},
+		"host key": {sshPage("Disabled", "None", "None"), func(w *Writer) error {
+			_, err := w.GenerateSSHHostKey(t.Context(), model.SSHKeyRSA, true)
+			return err
+		}},
+	} {
+		s := &refusesConfigure{keySwitch{carrier: model.BackendTelnet, pages: []string{tc.page}}}
+		if err := tc.change(keyWriter(t, s, "m4300-24x")); !errors.Is(err, ErrNothingChanged) || !strings.Contains(err.Error(), "nothing was copied or changed") || len(s.changes()) != 0 {
+			t.Errorf("%s: %v, sent %q", name, err, s.calls)
+		}
+	}
+}
+
+type refusesConfigure struct{ keySwitch }
+
+func (s *refusesConfigure) Run(ctx context.Context, command string) (string, error) {
+	if command == "configure" {
+		return "% Not now.", nil
+	}
+	return s.keySwitch.Run(ctx, command)
 }
