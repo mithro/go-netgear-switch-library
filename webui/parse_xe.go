@@ -1833,8 +1833,8 @@ var serviceFieldsTable = map[string]serviceFields{
 
 // ParseServicePage parses the page of one management service of a gsm7252ps or
 // M4300. service is one of [ServiceNames]. Port is nil if the page shows none.
-// A page without the on/off setting is an error; it is not reported as a
-// disabled service.
+// A page without the on/off setting, or with another word there, is an error; it is
+// not reported as a disabled service.
 func ParseServicePage(htmlStr, service string) (model.ServiceStatus, error) {
 	fields := serviceFieldsTable[service]
 	scalars := parseXEScalars(htmlStr)
@@ -1865,9 +1865,13 @@ func ParseServicePage(htmlStr, service string) (model.ServiceStatus, error) {
 			}
 		}
 	}
+	enabled := strings.EqualFold(strings.TrimSpace(admin), xuiEnableValue)
+	if !enabled && !strings.EqualFold(strings.TrimSpace(admin), xuiDisableValue) {
+		return model.ServiceStatus{}, errUnexpectedPage("%s configuration page: the service is %q, neither %s nor %s", service, admin, xuiEnableValue, xuiDisableValue)
+	}
 	return model.ServiceStatus{
 		Name:    service,
-		Enabled: strings.EqualFold(strings.TrimSpace(admin), "enable"),
+		Enabled: enabled,
 		Port:    intCellPtr(portText),
 	}, nil
 }
