@@ -64,18 +64,17 @@ func TestWriteTool_AppliesAndRoundTrips(t *testing.T) {
 	}
 }
 
-// TestWriteTool_UnsupportedOpReportsHonestly proves set_flow_control (FASTPATH
-// CLI only) run over gsm7228ps's default SNMP backend reports the
+// TestWriteTool_UnsupportedOpReportsHonestly proves that set_flow_control run over gs728tpp's default SNMP backend reports the
 // structured {"unsupported": true, ...} shape rather than silently
 // succeeding or crashing.
 func TestWriteTool_UnsupportedOpReportsHonestly(t *testing.T) {
-	vsw := startVirtualSwitch(t, "gsm7228ps")
+	vsw := startVirtualSwitch(t, "gs728tpp")
 	srv := BuildServer(writeEnabledEnv(nil))
 	session := newTestSession(t, srv)
 
 	host := fmt.Sprintf("%s:%d", vsw.Host, vsw.SnmpPort)
 	res := callTool(t, session, "set_flow_control", map[string]any{
-		"host": host, "model": "gsm7228ps", "community": "public",
+		"host": host, "model": "gs728tpp", "community": "public",
 		"port": 1, "enabled": true, "force": true,
 	})
 	if res.IsError {

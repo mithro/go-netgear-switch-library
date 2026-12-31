@@ -589,7 +589,7 @@ func ExampleSwitch_AddSyslogCollector() {
 // contacted.
 func ExampleForKey() {
 	for _, backend := range []netgearswitch.Backend{netgearswitch.BackendSNMP, netgearswitch.BackendSSH} {
-		c, err := netgearswitch.ForKey("m4300-16x", backend, "set_port_speed")
+		c, err := netgearswitch.ForKey("m4300-16x", backend, "get_users")
 		if err != nil {
 			log.Fatal(err)
 		}

@@ -352,7 +352,7 @@ func TestSNMPPortTableRefusesValues(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		return f.client.GoSNMPClient.Set(t.Context(), vb)
+		return f.client.Set(t.Context(), vb)
 	}
 	before3, before21 := f.port(3), f.port(21)
 	for name, err := range map[string]error{
