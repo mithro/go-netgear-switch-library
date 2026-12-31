@@ -366,7 +366,7 @@ func (c *GoSNMPClient) Set(ctx context.Context, vb SetVarbind) error {
 //
 // A request without an answer is sent again, by default once, if ctx leaves time for
 // it; see [WithRetries]. So the switch may get it more than once. If no answer comes,
-// or a request sent again is refused, it is not known whether the values were set.
+// or one is refused after it was sent again, it is not known whether the values were set.
 func (c *GoSNMPClient) SetMany(ctx context.Context, vbs []SetVarbind) error {
 	return c.setMany(ctx, vbs, c.retries)
 }
@@ -415,8 +415,10 @@ func (c *GoSNMPClient) setMany(ctx context.Context, vbs []SetVarbind, retries in
 		}
 		refused := errSNMP("SET %v on %s: agent rejected %s with error-status %s",
 			oidsOf(vbs), c.target(), failingOID, pkt.Error)
-		if again { // the first may be why: a row that it removed cannot be removed again
-			return fmt.Errorf("%w; that was the request sent again, since the first got no answer, so it is not known whether the switch applied the first", refused)
+		// This may be the answer to either: a late one to the first, or one to the second that
+		// the first is the reason for, as a row that it removed cannot be removed again.
+		if again {
+			return fmt.Errorf("%w; the request was sent more than once, since no answer came in time; one was refused, and it is not known whether the switch applied another", refused)
 		}
 		return refusedError{refused}
 	}

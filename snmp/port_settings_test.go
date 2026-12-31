@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gosnmp/gosnmp"
+
 	"github.com/mithro/go-netgear-switch-library/model"
 )
 
@@ -271,5 +273,39 @@ func TestPortSettingsOfAnotherInterface(t *testing.T) {
 		} else if !errors.Is(err, model.ErrSNMP) || !strings.Contains(err.Error(), fmt.Sprintf("the interface %d for it", ifIndex)) || len(client.sets) != 0 {
 			t.Errorf("interface %d: %v, sent %v", ifIndex, err, client.sets)
 		}
+	}
+}
+
+// A late refusal of the first request can come while the client waits for the answer to the
+// second, which the switch may accept.
+func TestLateRefusalOfASet(t *testing.T) {
+	conn, err := net.ListenPacket("udp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conn.Close() }()
+	go func() {
+		buf := make([]byte, 1500)
+		n, _, err := conn.ReadFrom(buf)
+		if err != nil {
+			return
+		}
+		first, err := (&gosnmp.GoSNMP{}).SnmpDecodePacket(slices.Clone(buf[:n]))
+		if err != nil {
+			return
+		}
+		_, from, err := conn.ReadFrom(buf) // the second
+		if err != nil {
+			return
+		}
+		first.PDUType, first.Error, first.ErrorIndex = gosnmp.GetResponse, gosnmp.InconsistentValue, 1
+		if out, err := first.MarshalMsg(); err == nil {
+			_, _ = conn.WriteTo(out, from)
+		}
+	}()
+	c := NewGoSNMPClient(conn.LocalAddr().String(), "public", WithTimeout(300*time.Millisecond))
+	err = c.Set(t.Context(), SetVarbind{OID: "1.3.6.1.4.1.99999.1.0", Value: 1, TypeLetter: "i"})
+	if !errors.Is(err, model.ErrSNMP) || errors.Is(err, errRefused) || !strings.Contains(fmt.Sprint(err), "sent more than once") || !strings.Contains(err.Error(), "not known whether the switch applied another") {
+		t.Errorf("Set = %v", err)
 	}
 }
