@@ -43,7 +43,9 @@ both libraries. The support table is the list of what is missing.
       or command output
 - [ ] Management interfaces: turn HTTP, HTTPS, SSH, telnet and SNMP on and off.
       Today they can only be read, and SNMP is not listed
-- [ ] SSH host keys and login keys; SNMP communities and users
+- [x] SNMP communities: list, add, change and remove over SNMP, and list SNMPv3 users.
+      From the MIB only, see SNMP-1 in `docs/hardware-findings.md`
+- [ ] SSH host keys and login keys; changing SNMPv3 users
 - [ ] HTTPS certificates on the models that lack upload
 
 ## 3. Keep the libraries equal

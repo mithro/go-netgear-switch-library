@@ -126,6 +126,8 @@ type cmdContext struct {
 	command      string        // as in "gngsw vlan set"
 	afterSecrets []afterSecret // words that no error may show
 
+	words func(string) string // set by a command that has its own words for those of the library
+
 	uses      netgearswitch.Backend // set by a command that uses one whatever --backend says
 	stdin     *bufio.Reader         // app.Stdin, which must not be buffered twice
 	stdinFlag string                // the flag whose secret was read from stdin, if any
@@ -208,12 +210,19 @@ func (cc *cmdContext) libraryError(err error) error {
 	if cc.flags.verbose {
 		cc.printVerboseChain(err)
 	}
-	say(cc.app.Stderr, "error: ", cc.errorText(err.Error()))
+	say(cc.app.Stderr, "error: ", cc.errorText(cc.ownWords(err.Error())))
 	cc.code = safety.ExitCodeFor(err)
 	if errors.Is(err, errStdinTwice) {
 		cc.code = safety.ExitUsage
 	}
 	return nil
+}
+
+func (cc *cmdContext) ownWords(text string) string {
+	if cc.words == nil {
+		return text
+	}
+	return cc.words(text)
 }
 
 // printVerboseChain is gngsw's best-effort analogue of Python -v/--verbose's
@@ -227,7 +236,7 @@ func (cc *cmdContext) libraryError(err error) error {
 // literal port -- there is no Go stdlib feature to port faithfully here.
 func (cc *cmdContext) printVerboseChain(err error) {
 	for e := err; e != nil; e = errors.Unwrap(e) {
-		say(cc.app.Stderr, "  ", cc.errorText(e.Error()))
+		say(cc.app.Stderr, "  ", cc.errorText(cc.ownWords(e.Error())))
 	}
 }
 

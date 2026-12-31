@@ -152,6 +152,7 @@ var vendorGroups = []string{".1.", ".14.", ".15.", ".43."}
 // secretOIDs are parts of these groups that hold secrets, by published copies of
 // NETGEAR's MIBs, below the vendor's base.
 var secretOIDs = []string{
+	".1.2.1.3.",  // login accounts; the passwords should read as empty
 	".1.2.1.7.",  // IAS users, with their passwords
 	".1.2.6.",    // SNMP: communities and trap receivers
 	".1.2.9.1.",  // uploads, with user and password

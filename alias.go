@@ -91,6 +91,28 @@ type (
 	// SetServiceResult is what [Switch.SetService] did. See
 	// [model.SetServiceResult].
 	SetServiceResult = model.SetServiceResult
+	// SNMPAccess says who may use SNMP, from [Switch.GetSNMPAccess]. See
+	// [model.SNMPAccess].
+	SNMPAccess = model.SNMPAccess
+	// SNMPCommunity is one SNMP community, without its name. See
+	// [model.SNMPCommunity].
+	SNMPCommunity = model.SNMPCommunity
+	// SNMPCommunityName is the hidden name of a community. See
+	// [model.SNMPCommunityName].
+	SNMPCommunityName = model.SNMPCommunityName
+	// SNMPAccessMode is what a community may do. See [model.SNMPAccessMode].
+	SNMPAccessMode = model.SNMPAccessMode
+	// SNMPCommunitySettings is what a new or changed community gets. See
+	// [model.SNMPCommunitySettings].
+	SNMPCommunitySettings = model.SNMPCommunitySettings
+	// SNMPCommunityRef names the community to change or remove. See
+	// [model.SNMPCommunityRef].
+	SNMPCommunityRef = model.SNMPCommunityRef
+	// SNMPCommunityResult is what a change of a community did. See
+	// [model.SNMPCommunityResult].
+	SNMPCommunityResult = model.SNMPCommunityResult
+	// SNMPv3User is one SNMPv3 user. See [model.SNMPv3User].
+	SNMPv3User = model.SNMPv3User
 	// PresentedCertificate is what [Switch.GetHTTPSCertificate] saw. See
 	// [model.PresentedCertificate].
 	PresentedCertificate = model.PresentedCertificate
@@ -367,6 +389,18 @@ func SyslogSeverityLabel(level int) (string, error) {
 	return model.SyslogSeverityLabel(level)
 }
 
+// NewSNMPCommunityName hides the name of an SNMP community, for
+// [Switch.AddSNMPCommunity] and [SNMPCommunityRef].
+func NewSNMPCommunityName(name string) SNMPCommunityName { return model.NewSNMPCommunityName(name) }
+
+// What an SNMP community may do, and how [SNMPCommunitySettings] says that every
+// address may use it.
+const (
+	SNMPReadOnly   = model.SNMPReadOnly
+	SNMPReadWrite  = model.SNMPReadWrite
+	AnySNMPAddress = model.AnySNMPAddress
+)
+
 // The types of SSH host key; see [model.SSHKeyRSA] and the constant beside it.
 const (
 	SSHKeyRSA = model.SSHKeyRSA
@@ -400,6 +434,7 @@ var (
 	ErrUnsupportedCapability = model.ErrUnsupportedCapability
 	ErrProtectedPort         = model.ErrProtectedPort
 	ErrLockOut               = model.ErrLockOut
+	ErrMoreAccess            = model.ErrMoreAccess
 	ErrKnownUnimplemented    = model.ErrKnownUnimplemented
 	ErrCredential            = model.ErrCredential
 	ErrConfig                = model.ErrConfig

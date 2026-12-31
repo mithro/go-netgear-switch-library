@@ -37,6 +37,7 @@
 //	get_ssh_host_key_status  -HCT       -HCT       -HCT       ---
 //	get_syslog               SHCT       SHCT       SHCT       SHT
 //	get_event_log            ----       ----       S---       S--
+//	get_snmp_access          S---       S---       S---       S--
 //	nsdp_device              ----       ----       ----       ---
 //
 // Other models:
@@ -58,6 +59,7 @@
 //	get_ssh_host_key_status  --         --         -          -          --         --
 //	get_syslog               --         --         S!         S!         --         --
 //	get_event_log            --         --         -          -          --         --
+//	get_snmp_access          --         --         -          -          --         --
 //	nsdp_device              N-         N-         -          -          --         N-
 //
 // Why there are gaps:

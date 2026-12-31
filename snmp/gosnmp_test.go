@@ -948,6 +948,11 @@ func TestGetLLDPWithoutAddressTable(t *testing.T) {
 			t.Fatal(err)
 		}
 		got, err := r.GetLLDP(t.Context())
+		if _, walkErr := r.client.Walk(t.Context(), LldpRemManAddrTable); errors.Is(walkErr, errRefused) != (refused && walkErr != nil) {
+			t.Errorf("%s: %v, want a refusal: %v", status, walkErr, refused)
+		} else if refusal, ok := walkErr.(refusedError); ok && errors.Unwrap(walkErr) != refusal.error { //nolint:errorlint // the error itself is meant
+			t.Errorf("%s: --verbose, which follows one error at a time, stops at the refusal", status)
+		}
 		switch {
 		case !refused:
 			if !errors.Is(err, model.ErrSNMP) || !strings.Contains(err.Error(), "lldpRemManAddrTable") {

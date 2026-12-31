@@ -74,6 +74,8 @@
 //	sensors            temperature, fans and power supplies
 //	services           whether HTTP, HTTPS, SSH and telnet are on
 //	show               ports, VLANs, PoE and more in one snapshot
+//	snmp-access        who may use SNMP: communities, without their names, and
+//	                   SNMPv3 users; --show-names prints the names
 //	ssh-host-key       the host key the switch presents over SSH
 //	ssh-host-key-status  which types of SSH host key the switch has
 //	stats              port counters
@@ -125,6 +127,12 @@
 //	set-service SERVICE on|off            http, https, ssh or telnet access;
 //	                                      GSM7252PS and M4300 only, over
 //	                                      the ssh or telnet backend
+//	snmp-community add                    add an SNMP community; --name-file FILE,
+//	                                      --access read-only|read-write,
+//	                                      --allow-from any|ADDRESS|NETWORK
+//	snmp-community change POSITION        change it; --access, --allow-from,
+//	                                      --inactive, --name-file FILE
+//	snmp-community remove POSITION        remove it; --inactive, --name-file FILE
 //	speed PORT RATE                       fix the speed in Mbit/s, or auto;
 //	                                      --duplex (default full)
 //	syslog add ADDRESS                    add a collector; --port (default 514),
@@ -149,10 +157,10 @@
 //
 //	--dry-run   print what would be done and send nothing
 //	--force     allow a write that disturbs a protected port, "pvid" and
-//	            "vlan set" on a trunk port and "set-service" where it
-//	            could lock you out (see below), "generate-ssh-host-key"
-//	            on a stack, and the few that always
-//	            need it, such as "ip set"
+//	            "vlan set" on a trunk port, "set-service" and
+//	            "snmp-community" where they could lock you out (see
+//	            below), "generate-ssh-host-key" on a stack, and the few
+//	            that always need it, such as "ip set"
 //	-y, --yes   do not ask
 //
 // For upload-certificate-scp, put BASE-server.pem in the remote directory first,
@@ -182,10 +190,20 @@
 // has recorded them on a switch. It prints what else the service needs and what is
 // not known.
 //
+// The name of an SNMP community is its password. snmp-access shows only its length,
+// and the snmp-community commands take a name from a file or standard input, or the
+// position that snmp-access shows. These four work over SNMP on the GSM7252PS, S3300
+// and M4300s, and follow the text of NETGEAR's MIB; nobody has tried them on a real
+// switch. Without --force, change and remove refuse what could end the access over
+// SNMP: a community that gngsw itself uses, and the last read-write one. change never
+// takes the write community that it uses itself, nor any other if the switch hides the
+// names, so that it is not known which one that is. If a step fails, the error says what
+// is or may be left behind and how to finish or remove it.
+//
 // Changes are lost when the switch restarts unless they are saved. On the S3300 the next
 // login to the web UI saves them, whoever logs in; that of the command that made a change
 // comes before it, so it should not (inferred, not measured). save-config
-// does that on two models, and upload-certificate-scp as part of its work. Both
+// saves them on two models, and upload-certificate-scp as part of its work. Both
 // save everything that is running, including unsaved changes made by others.
 // save-config prints whether the switch was seen to save. Nobody has yet restarted
 // a switch to check the saved configuration.
@@ -196,9 +214,10 @@
 // minute: over SNMP, and over the web UI of the GS728TPP, cycling PoE or clearing
 // a PoE fault first puts PoE back as it was, and upload-certificate-scp turns
 // HTTPS back on if it was on. For that it waits up to 2 minutes for the end of a copy
-// that the switch has begun, so it can take 4 minutes. The error says what is known
-// about the change; read
-// the setting back. The second signal stops the command at once.
+// that the switch has begun, so it can take 4 minutes. The snmp-community commands
+// finish what they began, and stopping them at once can leave the community out of
+// service. The error says what is known about the change; read the setting back. The
+// second signal stops the command at once.
 //
 // # Credentials
 //

@@ -10,6 +10,11 @@ var pendingInPython = map[string]string{
 	"set_poe_config": "no pull request yet",
 	"set_service":    "none: Python deliberately has no service writes",
 
+	"get_snmp_access":       "none yet: Python has nothing for SNMP access",
+	"add_snmp_community":    "none yet: Python has nothing for SNMP access",
+	"change_snmp_community": "none yet: Python has nothing for SNMP access",
+	"remove_snmp_community": "none yet: Python has nothing for SNMP access",
+
 	"generate_ssh_host_key":   "none: Python does nothing with host keys",
 	"delete_ssh_host_key":     "none: Python does nothing with host keys",
 	"get_ssh_host_key_status": "none: Python does nothing with host keys",

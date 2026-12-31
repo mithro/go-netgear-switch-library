@@ -146,6 +146,8 @@ func TestGetVendorOidsGSM7252PS(t *testing.T) {
 		EventLogTotal:              "1.3.6.1.4.1.4526.10.1.1.2.1.0",
 		EventLogTime:               "1.3.6.1.4.1.4526.10.1.1.2.4.1.2",
 		EventLogMessage:            "1.3.6.1.4.1.4526.10.1.1.2.4.1.3",
+		CommunityCreate:            "1.3.6.1.4.1.4526.10.1.2.6.1.0",
+		CommunityTable:             "1.3.6.1.4.1.4526.10.1.2.6.2",
 		MgmtWriteAddrUnverified:    "1.3.6.1.4.1.4526.10.98.1",
 		MgmtWriteNetmaskUnverified: "1.3.6.1.4.1.4526.10.98.2",
 		MgmtWriteGatewayUnverified: "1.3.6.1.4.1.4526.10.98.3",
