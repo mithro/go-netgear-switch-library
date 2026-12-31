@@ -15,6 +15,7 @@ import (
 
 	"github.com/mithro/go-netgear-switch-library/internal/startfake"
 	"github.com/mithro/go-netgear-switch-library/virtual"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 // The console breaks in the table of communities or in a change. No name, and no part of
@@ -34,7 +35,7 @@ func TestNoCommunityIsShownWhenTheConsoleBreaks(t *testing.T) {
 		var mu sync.Mutex
 		var results strings.Builder
 		logged.Reset()
-		place := func(t *testing.T, after int) {
+		place := func(t *testing.T, after int, silent bool) {
 			t.Parallel()
 			vsw := startfake.New(t, "gsm7252ps", virtual.WithConsole())
 			vsw.State.SNMPCommunities = append(vsw.State.SNMPCommunities,
@@ -42,7 +43,7 @@ func TestNoCommunityIsShownWhenTheConsoleBreaks(t *testing.T) {
 			if err := vsw.Start(); err != nil {
 				t.Fatal(err)
 			}
-			addr, cut := startfake.HangUp(t, fmt.Sprintf("127.0.0.1:%d", vsw.ConsolePort), word, after)
+			addr, cut := startfake.HangUp(t, fmt.Sprintf("127.0.0.1:%d", vsw.ConsolePort), word, after, silent)
 			inventory := filepath.Join(t.TempDir(), "switches.toml")
 			const entry = "[switches.a]\nmodel = \"gsm7252ps\"\nhost = \"192.0.2.1\"\nhttp.password = \"${PASSWORD}\"\nconsole.device = \"tcp://%s\"\n"
 			if err := os.WriteFile(inventory, fmt.Appendf(nil, entry, addr), 0o600); err != nil {
@@ -51,7 +52,11 @@ func TestNoCommunityIsShownWhenTheConsoleBreaks(t *testing.T) {
 			session := newTestSession(t, BuildServer(mapEnv(map[string]string{inventoryEnvVar: inventory, "PASSWORD": "password", writeEnvVar: "1"})))
 			args := map[string]any{"switch": "a", "backend": "console"}
 			maps.Copy(args, call.args)
-			first := textOf(t, callTool(t, session, call.tool, args))
+			result, err := session.CallTool(t.Context(), &mcp.CallToolParams{Name: call.tool, Arguments: args}) // callTool ends it too early
+			if err != nil {
+				t.Fatal(err)
+			}
+			first := textOf(t, result)
 			next := textOf(t, callTool(t, session, "get_ports", map[string]any{"switch": "a", "backend": "console"}))
 			mu.Lock()
 			results.WriteString(first + next)
@@ -63,7 +68,11 @@ func TestNoCommunityIsShownWhenTheConsoleBreaks(t *testing.T) {
 		}
 		t.Run(call.tool, func(t *testing.T) {
 			for after := 0; after < 600; after += 23 {
-				t.Run(strconv.Itoa(after), func(t *testing.T) { place(t, after) })
+				t.Run(strconv.Itoa(after), func(t *testing.T) { place(t, after, false) })
+			}
+			// Only silence makes the logout quote the screen. It takes 30 seconds.
+			for after := 200; after < 320 && call.tool == "get_snmp_access"; after += 17 {
+				t.Run("silent/"+strconv.Itoa(after), func(t *testing.T) { place(t, after, true) })
 			}
 		})
 		all := results.String() + logged.String()

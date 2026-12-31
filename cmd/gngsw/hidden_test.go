@@ -29,7 +29,7 @@ func TestNoCommunityIsPrintedWhenTheLineBreaks(t *testing.T) {
 		} {
 			t.Run(fmt.Sprintf("%s/%s", backend, args[0]), func(t *testing.T) {
 				var breaks, loggedIn atomic.Int32
-				place := func(t *testing.T, after int) {
+				place := func(t *testing.T, after int, silent bool) {
 					t.Parallel()
 					vsw := startfake.New(t, key, virtual.WithConsole())
 					vsw.State.SNMPCommunities = append(vsw.State.SNMPCommunities,
@@ -38,9 +38,9 @@ func TestNoCommunityIsPrintedWhenTheLineBreaks(t *testing.T) {
 						t.Fatal(err)
 					}
 					port := map[netgearswitch.Backend]int{netgearswitch.BackendConsole: vsw.ConsolePort, netgearswitch.BackendTelnet: vsw.TelnetPort, netgearswitch.BackendSSH: vsw.SSHPort}[backend]
-					addr, cut := startfake.HangUp(t, fmt.Sprintf("127.0.0.1:%d", port), word, after)
+					addr, cut := startfake.HangUp(t, fmt.Sprintf("127.0.0.1:%d", port), word, after, silent)
 					if backend == netgearswitch.BackendSSH { // its bytes are encrypted, so count from the login
-						addr, cut = startfake.HangUp(t, fmt.Sprintf("127.0.0.1:%d", port), "SSH-2.0", 6*after)
+						addr, cut = startfake.HangUp(t, fmt.Sprintf("127.0.0.1:%d", port), "SSH-2.0", 6*after, false)
 					}
 					var ownPort int
 					if _, err := fmt.Sscanf(addr, "127.0.0.1:%d", &ownPort); err != nil {
@@ -63,7 +63,11 @@ func TestNoCommunityIsPrintedWhenTheLineBreaks(t *testing.T) {
 				}
 				t.Run("places", func(t *testing.T) {
 					for after := 0; after < 600; after += 23 {
-						t.Run(strconv.Itoa(after), func(t *testing.T) { place(t, after) })
+						t.Run(strconv.Itoa(after), func(t *testing.T) { place(t, after, false) })
+					}
+					// Only silence makes the logout quote the screen. It takes 30 seconds.
+					for after := 200; after < 320 && backend == netgearswitch.BackendConsole && args[0] == "snmp-access"; after += 17 {
+						t.Run("silent/"+strconv.Itoa(after), func(t *testing.T) { place(t, after, true) })
 					}
 				})
 				if breaks.Load() < 5 || backend == netgearswitch.BackendConsole && loggedIn.Load() == 0 {
