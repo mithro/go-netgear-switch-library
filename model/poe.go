@@ -1,5 +1,11 @@
 package model
 
+import (
+	"fmt"
+	"strconv"
+	"strings"
+)
+
 // PoEPowerMode is the configured power-up mode of a PoE port.
 //
 // The constants are the list on the web page of an M4300-16X (firmware
@@ -75,6 +81,44 @@ const (
 	// PoEDetectionTypeDot3AF2PointLegacy means 2-point detection, then legacy.
 	PoEDetectionTypeDot3AF2PointLegacy PoEDetectionType = "802.3af 2point and legacy"
 )
+
+// Check returns an error wrapping [ErrConfig] unless p is one of the constants, in any case,
+// or "Disable", as the GSM7252PS calls 802.3af. No switch has all of them.
+func (p PoEPowerMode) Check() error {
+	return checkWord("PoE power mode", p, PoEPowerModeDot3AF, PoEPowerModeLegacy, PoEPowerModePreDot3AT, PoEPowerModeDot3AT, PoEPowerModeUPoE, "Disable")
+}
+
+// Check returns an error wrapping [ErrConfig] unless p is one of the constants, in any case,
+// or a number, which is a priority without a known name. No switch has all of them.
+func (p PoEPriority) Check() error {
+	if _, err := strconv.ParseUint(string(p), 10, 31); err == nil {
+		return nil
+	}
+	return checkWord("PoE priority", p, PoEPriorityLow, PoEPriorityMedium, PoEPriorityHigh, PoEPriorityCritical)
+}
+
+// Check returns an error wrapping [ErrConfig] unless t is one of the constants, in any case.
+func (t PoELimitType) Check() error {
+	return checkWord("PoE limit type", t, PoELimitTypeNone, PoELimitTypeClass, PoELimitTypeUser)
+}
+
+// Check returns an error wrapping [ErrConfig] unless t is one of the constants, in any case.
+// No switch has all of them.
+func (t PoEDetectionType) Check() error {
+	return checkWord("PoE detection type", t, PoEDetectionTypeNone, PoEDetectionTypeLegacyOnly, PoEDetectionTypeDot3AF4Point,
+		PoEDetectionTypeDot3AF4PointLegacy, PoEDetectionTypeDot3AF2Point, PoEDetectionTypeDot3AF2PointLegacy)
+}
+
+func checkWord[T ~string](what string, word T, known ...T) error {
+	quoted := make([]string, 0, len(known))
+	for _, k := range known {
+		if strings.EqualFold(string(k), string(word)) {
+			return nil
+		}
+		quoted = append(quoted, fmt.Sprintf("%q", string(k)))
+	}
+	return fmt.Errorf("unknown %s %q: the known ones are %s; nothing was sent: %w", what, string(word), strings.Join(quoted, ", "), ErrConfig)
+}
 
 // PoEConfig is a change to the PoE configuration of a port. A nil field stays as
 // it is. The words are those of [PoEStatus], in any case; which of them a switch
