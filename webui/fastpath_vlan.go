@@ -377,10 +377,10 @@ func (w *Writer) xuiVlanPage(ctx context.Context, layout xuiVlanLayout) (XuiList
 // Static and without ports.
 func (w *Writer) xuiCreateVlan(ctx context.Context, vlan int, name string) error {
 	if vlan > xuiVlanMax {
-		return errHTTP("VLAN %d is out of range: this web UI takes 1 to %d", vlan, xuiVlanMax)
+		return model.ArgumentError(errHTTP("VLAN %d is out of range: this web UI takes 1 to %d", vlan, xuiVlanMax))
 	}
 	if !xuiVlanNameRE.MatchString(name) {
-		return errHTTP("VLAN name %q: this web UI takes up to 32 letters, digits, dashes, spaces and underscores", name)
+		return model.ArgumentError(errHTTP("VLAN name %q: this web UI takes up to 32 letters, digits, dashes, spaces and underscores", name))
 	}
 	layout, err := w.xuiVlanLayout()
 	if err != nil {

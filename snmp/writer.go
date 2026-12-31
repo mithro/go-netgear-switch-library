@@ -119,7 +119,7 @@ func (w *Writer) guard(port int, force bool) error {
 // so a write to one could not be verified.
 func (w *Writer) checkPort(port int) error {
 	if port < 1 || port > w.model.PortCount {
-		return errSNMP("port %d is outside 1-%d, the port range of model %q", port, w.model.PortCount, w.model.Key)
+		return model.ArgumentError(errSNMP("port %d is outside 1-%d, the port range of model %q", port, w.model.PortCount, w.model.Key))
 	}
 	return nil
 }

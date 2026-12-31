@@ -147,7 +147,7 @@ func (w *Writer) guard(port int, force bool) error {
 // sent.
 func (w *Writer) checkPort(port int) error {
 	if port < 1 || port > w.model.PortCount {
-		return errNSDP("port %d is outside 1-%d, the port range of model %q", port, w.model.PortCount, w.model.Key)
+		return model.ArgumentError(errNSDP("port %d is outside 1-%d, the port range of model %q", port, w.model.PortCount, w.model.Key))
 	}
 	return nil
 }
@@ -251,7 +251,7 @@ func (w *Writer) SetPVID(ctx context.Context, port, vlan int, force bool) error 
 // The Python project confirmed this write on a GS110EMX (firmware 1.0.2.8).
 func (w *Writer) SetHostname(ctx context.Context, name string, _ bool) error {
 	if strings.TrimSpace(name) == "" {
-		return errors.New("hostname must not be empty")
+		return model.ArgumentError(errors.New("hostname must not be empty"))
 	}
 	before, err := w.reader.GetHostname(ctx)
 	if err != nil {
@@ -346,6 +346,9 @@ func membershipOK(after *model.VLANInfo, port int, mode model.VlanMode) bool {
 // The Python project confirmed this write on a GS110EMX (firmware 1.0.2.8), for a
 // port changed between tagged and excluded in an existing VLAN.
 func (w *Writer) SetVlanMembership(ctx context.Context, vlanID, port int, mode model.VlanMode, force bool) error {
+	if err := mode.Check(); err != nil {
+		return err
+	}
 	if err := model.CheckVLANID(vlanID, model.ErrNSDP); err != nil {
 		return err
 	}

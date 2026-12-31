@@ -31,9 +31,18 @@ func HideSCPPassword(text string) string {
 	return scpPasswordInURLRE.ReplaceAllString(text, "${1}***@")
 }
 
-// checkText refuses text that would not reach the switch as plain characters
+// checkText refuses an argument that would not reach the switch as plain characters
 // of one command. what names it in the error.
 func checkText(what, text string) error {
+	if err := checkCommand(what, text); err != nil {
+		return model.ArgumentError(err)
+	}
+	return nil
+}
+
+// checkCommand is checkText for a whole command. Part of that can come from the switch, so
+// its error does not say that an argument was wrong.
+func checkCommand(what, text string) error {
 	shown := HideSCPPassword(text)
 	for _, c := range text {
 		switch {
@@ -53,10 +62,10 @@ func checkText(what, text string) error {
 // would start another argument, and a quote would open or close a string.
 func checkWord(what, text string) error {
 	if text == "" {
-		return errCliCommand("%s must not be empty; nothing was sent", what)
+		return errCliArgument("%s must not be empty; nothing was sent", what)
 	}
 	if strings.ContainsAny(text, " '\"") {
-		return errCliCommand("%s %q must not contain a space or a quote; nothing was sent", what, HideSCPPassword(text))
+		return errCliArgument("%s %q must not contain a space or a quote; nothing was sent", what, HideSCPPassword(text))
 	}
 	return checkText(what, text)
 }

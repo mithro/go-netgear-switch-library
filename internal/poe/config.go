@@ -23,11 +23,20 @@ const MostPortMw = 100_000
 // dot3AFMw is the most that a port delivers under IEEE 802.3af, at its own end of the cable.
 const dot3AFMw = 15400
 
-// CheckChange returns an error if c changes nothing, or names a power limit together with a
-// limit type with which it does not count.
+// CheckChange returns an error if c can work on no switch: it changes nothing, has a word
+// that none has or a power limit that no port can have, or names a power limit together
+// with a limit type with which it does not count.
 func CheckChange(c model.PoEConfig) error {
 	if c == (model.PoEConfig{}) {
 		return fmt.Errorf("the change of the PoE configuration names no setting: %w", model.ErrConfig)
+	}
+	for _, err := range []error{check(c.Priority), check(c.PowerMode), check(c.LimitType), check(c.DetectionType)} {
+		if err != nil {
+			return err
+		}
+	}
+	if limit := c.PowerLimitMw; limit != nil && (*limit < MinLimitMw || *limit > MostPortMw) {
+		return fmt.Errorf("%w: a power limit of %d mW is outside %d-%d mW, and a port can allow less: %w", model.ErrNothingChanged, *limit, MinLimitMw, MostPortMw, model.ErrConfig)
 	}
 	if c.PowerLimitMw != nil && c.LimitType != nil {
 		for _, other := range []model.PoELimitType{model.PoELimitTypeClass, model.PoELimitTypeNone} {
@@ -38,6 +47,13 @@ func CheckChange(c model.PoEConfig) error {
 		}
 	}
 	return nil
+}
+
+func check[T interface{ Check() error }](word *T) error {
+	if word == nil {
+		return nil
+	}
+	return (*word).Check()
 }
 
 // Code returns the code, or the page's own word, that means want. codes has all

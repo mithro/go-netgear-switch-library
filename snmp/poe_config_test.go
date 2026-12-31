@@ -282,7 +282,7 @@ func TestCheckPoEConfig(t *testing.T) {
 		{"m4300-16x", model.PoEConfig{DetectionType: model.Ptr(model.PoEDetectionTypeDot3AF4PointLegacy)}, nil, true},
 		{"m4300-16x", model.PoEConfig{DetectionType: model.Ptr(model.PoEDetectionTypeDot3AF2Point)}, model.ErrUnsupportedCapability, true},
 		{"m4300-16x", model.PoEConfig{DetectionType: model.Ptr(model.PoEDetectionTypeNone)}, model.ErrUnsupportedCapability, true},
-		{"m4300-16x", model.PoEConfig{LimitType: model.Ptr(model.PoELimitType("dot3af"))}, model.ErrUnsupportedCapability, true},
+		{"m4300-16x", model.PoEConfig{LimitType: model.Ptr(model.PoELimitType("dot3af"))}, model.ErrConfig, true},
 		{"m4300-16x", model.PoEConfig{PowerMode: model.Ptr(model.PoEPowerModeDot3AT)}, model.ErrUnsupportedCapability, true},
 	} {
 		m := mustModel(t, tc.key)
