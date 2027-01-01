@@ -149,6 +149,11 @@ func TestWriteVerificationErrorShowsPointers(t *testing.T) {
 		{model.Ptr(true), model.Ptr(false), "(before=true after=false)"},
 		{model.Ptr("a b"), none, `(before="a b" after=<nil>)`},
 		{model.Ptr(model.AutoPortSpeed()), nil, "(before=auto after=<nil>)"},
+		{struct{ A, B *int }{model.Ptr(3), nil}, struct{ A, B *int }{}, "(before={A:3 B:<nil>} after={<nil> <nil>})"},
+		{[]*string{model.Ptr("x"), nil}, map[int]*bool{10: model.Ptr(true), 9: none}, `(before=["x" <nil>] after=map[9:<nil> 10:true])`},
+		{model.IPv6Config{Enabled: model.Ptr(true), Addresses: []model.IPv6Address{{Address: "fe80::1", PrefixLen: 64}}}, struct{ X any }{model.Ptr(1)},
+			"(before={Enabled:true Interface:<nil> Addresses:[{Address:fe80::1 PrefixLen:64 Scope: Origin:<nil> OriginText:<nil>}] Gateways:[] DHCP:<nil> Autoconfig:<nil>} after={X:1})"},
+		{struct{ Name *model.SNMPCommunityName }{model.Ptr(model.NewSNMPCommunityName("made-up"))}, 1, "(before={(hidden)} after=1)"},
 	} {
 		err := &model.WriteVerificationError{Msg: "x", Before: tc.before, After: tc.after}
 		if got := err.Error(); got != "x "+tc.want {

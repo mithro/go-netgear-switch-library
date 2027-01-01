@@ -1,9 +1,13 @@
 package model
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
+	"reflect"
+	"slices"
 	"strconv"
+	"strings"
 )
 
 // Sentinel errors. Every failure this library classifies wraps one of these, so
@@ -112,22 +116,118 @@ type WriteVerificationError struct {
 
 // Error returns the message with the before and after states.
 func (e *WriteVerificationError) Error() string {
-	return fmt.Sprintf("%s (before=%v after=%v)", e.Msg, shown(e.Before), shown(e.After))
+	return fmt.Sprintf("%s (before=%s after=%s)", e.Msg, shown(e.Before), shown(e.After))
 }
 
-// shown is a state as text. A pointer without a String method would print as an address.
-func shown(state any) any {
-	switch v := state.(type) {
-	case *bool:
-		if v != nil {
-			return *v
+// shown is a state as text, as %v writes it, but with what pointers point to: %v would
+// write their addresses.
+func shown(state any) string {
+	v := reflect.ValueOf(state)
+	if !pointsSomewhere(v) {
+		return fmt.Sprint(state)
+	}
+	var b strings.Builder
+	show(&b, v)
+	return b.String()
+}
+
+// pointsSomewhere reports whether %v would write an address for v or something in it.
+func pointsSomewhere(v reflect.Value) bool {
+	if _, ok := hasText(v); ok {
+		return false
+	}
+	switch v.Kind() {
+	case reflect.Pointer:
+		return !v.IsNil()
+	case reflect.Interface:
+		return pointsSomewhere(v.Elem())
+	case reflect.Struct:
+		for i := range v.NumField() {
+			if pointsSomewhere(v.Field(i)) {
+				return true
+			}
 		}
-	case *string:
-		if v != nil {
-			return strconv.Quote(*v)
+	case reflect.Slice, reflect.Array:
+		for i := range v.Len() {
+			if pointsSomewhere(v.Index(i)) {
+				return true
+			}
+		}
+	case reflect.Map:
+		for it := v.MapRange(); it.Next(); {
+			if pointsSomewhere(it.Value()) {
+				return true
+			}
 		}
 	}
-	return state
+	return false
+}
+
+// hasText returns the text of a v that has one of its own. Some types hide a secret so.
+func hasText(v reflect.Value) (string, bool) {
+	if !v.IsValid() || !v.CanInterface() || v.Kind() == reflect.Pointer && v.IsNil() {
+		return "", false
+	}
+	switch x := v.Interface().(type) {
+	case error:
+		return x.Error(), true
+	case fmt.Stringer:
+		return x.String(), true
+	}
+	return "", false
+}
+
+func show(b *strings.Builder, v reflect.Value) {
+	if text, ok := hasText(v); ok {
+		b.WriteString(text)
+		return
+	}
+	list := func(open, end string, n int, item func(i int)) {
+		b.WriteString(open)
+		for i := range n {
+			if i > 0 {
+				b.WriteByte(' ')
+			}
+			item(i)
+		}
+		b.WriteString(end)
+	}
+	switch v.Kind() {
+	case reflect.Pointer, reflect.Interface:
+		switch e := v.Elem(); {
+		case v.IsNil():
+			b.WriteString("<nil>")
+		case e.Kind() == reflect.String:
+			if text, ok := hasText(e); ok {
+				b.WriteString(text)
+			} else {
+				b.WriteString(strconv.Quote(e.String()))
+			}
+		default:
+			show(b, e)
+		}
+	case reflect.Struct:
+		list("{", "}", v.NumField(), func(i int) {
+			b.WriteString(v.Type().Field(i).Name + ":")
+			show(b, v.Field(i))
+		})
+	case reflect.Slice, reflect.Array:
+		list("[", "]", v.Len(), func(i int) { show(b, v.Index(i)) })
+	case reflect.Map:
+		keys := v.MapKeys()
+		slices.SortFunc(keys, func(a, b reflect.Value) int {
+			if a.CanInt() {
+				return cmp.Compare(a.Int(), b.Int())
+			}
+			return cmp.Compare(fmt.Sprint(a), fmt.Sprint(b))
+		})
+		list("map[", "]", len(keys), func(i int) {
+			fmt.Fprint(b, keys[i], ":")
+			show(b, v.MapIndex(keys[i]))
+		})
+	default:
+		fmt.Fprint(b, v)
+	}
 }
 
 // notReadBackError is a change that was accepted, and the error err of reading it back.
