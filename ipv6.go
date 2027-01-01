@@ -67,11 +67,20 @@ func (s *Switch) GetIPv6Config(ctx context.Context, opts ...ReadOption) (IPv6Con
 // GSM7252PS the change is not saved, so a restart undoes it; [Switch.SaveConfig] saves it. The
 // GS728TPP seems to save it at once.
 //
-// Force is needed only to turn off, remove or replace what the call's own connection needs:
-// then the error without it wraps [ErrLockOut]. What counts is the address that the
+// An address or gateway that is there only because the switch learnt it cannot be configured
+// with this, not with Force either: nothing is sent, and a warning says that it can go.
+//
+// A new address is looked for during a few seconds, since a switch may first check whether
+// another device has it. A warning says so if the switch has not finished or has found one.
+//
+// Force is needed only to turn off, remove or replace what the call's own connection needs,
+// and to add an address whose prefix covers this computer while the connection comes over
+// a gateway: the switch would then look for it on its own network. The error without Force
+// wraps [ErrLockOut]. What counts is the address that the
 // connection goes to, not the host that this Switch was given. If that is not known,
-// as over a serial console, through a tunnel or with a client of your own, a warning says so
-// and Force is not asked for. Others who are connected to the switch are not seen.
+// as over a serial console, through a tunnel or with a client of your own, or if the switch does
+// not list it, a warning says so and Force is not asked for. A relay on another computer that
+// is reached over IPv4 is not noticed. Others who are connected to the switch are not seen.
 //
 // The change is sent once. An error that says NOT KNOWN, or wraps [ErrNotReadBack], came
 // after that: look with [Switch.GetIPv6Config] before trying again.
@@ -85,7 +94,7 @@ func (s *Switch) SetIPv6Address(ctx context.Context, address string, prefixLen i
 // management interface. One that the switch made itself, as its link-local address, is
 // refused; one that it got from a router or DHCPv6 stays, and the error is then
 // a [WriteVerificationError]. It needs Force if the call's own connection goes to
-// that address. See [Switch.SetIPv6Address] for the rest.
+// that address, or needs its prefix. See [Switch.SetIPv6Address] for the rest.
 func (s *Switch) DeleteIPv6Address(ctx context.Context, address string, prefixLen int, o Write) (IPv6ChangeResult, error) {
 	return s.changeIPv6(ctx, "delete_ipv6_address", o, func(w ipv6Writer) (IPv6ChangeResult, error) {
 		return w.DeleteIPv6Address(ctx, address, prefixLen, o.Force)
@@ -93,7 +102,9 @@ func (s *Switch) DeleteIPv6Address(ctx context.Context, address string, prefixLe
 }
 
 // SetIPv6Gateway sets the default router for IPv6, a global or link-local address, in place
-// of the one that was set. It needs Force if there is one and the call's own connection
+// of the one that was set. That the GSM7252PS replaces it is ASSUMED: if it lists others
+// too, a warning names them. The GS728TPP removes the old one first. If it then refuses the new
+// one, the error says what it lists. It needs Force if there is one and the call's own connection
 // comes from another network over IPv6. See [Switch.SetIPv6Address] for the rest.
 func (s *Switch) SetIPv6Gateway(ctx context.Context, gateway string, o Write) (IPv6ChangeResult, error) {
 	return s.changeIPv6(ctx, "set_ipv6_gateway", o, func(w ipv6Writer) (IPv6ChangeResult, error) {

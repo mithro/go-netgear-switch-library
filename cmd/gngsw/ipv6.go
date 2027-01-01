@@ -20,9 +20,14 @@ GS728TPP, except for "ip6 set", by the requests of its own page. Elsewhere it is
 and the error says what is missing.
 
 --force is needed (exit code 4 without it) only for what this program's own connection
-needs: the address that it goes to, the gateway if this computer is in another network, or
-IPv6 as a whole. If that is not known, as on a console or through a tunnel, only a warning
-says so, after the change. Others who are connected are not seen.
+needs: the address that it goes to and its prefix, the gateway if this computer is in
+another network, or IPv6 as a whole. It is also needed for a new address whose prefix
+covers this computer, if that comes over a gateway. If the connection is not known, as on
+a console or through a tunnel, only a warning says so, after the change. A relay on another
+computer that is reached over IPv4 is not noticed, nor are others who are connected.
+
+An address or gateway that the switch only learnt cannot be configured while it is there,
+not with --force either.
 
 On the GSM7252PS the change is not saved: a restart undoes it, unless "save-config" is
 used. The GS728TPP seems to save it at once. An error that says NOT KNOWN, or that the
@@ -101,7 +106,7 @@ const gatewayWarning = "WARNING: whoever reaches the switch over IPv6 from anoth
 
 func newIP6GatewayCmd(cc *cmdContext) *cobra.Command {
 	cmd := &cobra.Command{Use: "gateway ADDRESS", Short: "set the management interface's IPv6 gateway", Args: cobra.ExactArgs(1),
-		Long: "Set the default router for IPv6, in place of the one that was set, and read it back.\n" + ip6WriteHelp}
+		Long: "Set the default router for IPv6, in place of the one that was set, and read it\nback. That the GSM7252PS replaces it is assumed; a warning names any others.\n" + ip6WriteHelp}
 	wf := addWriteFlags(cmd)
 	cmd.RunE = func(_ *cobra.Command, args []string) error {
 		return cc.runIP6Write(wf, "set the IPv6 gateway "+args[0], gatewayWarning, func(ctx context.Context, sw *netgearswitch.Switch, w netgearswitch.Write) (netgearswitch.IPv6ChangeResult, error) {

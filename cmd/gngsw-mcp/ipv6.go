@@ -22,9 +22,9 @@ func registerGetIPv6Config(s *mcp.Server, env EnvFunc) {
 // ipv6WriteDoc ends the description of each tool that changes IPv6.
 const ipv6WriteDoc = " Needs backend \"ssh\", \"telnet\" or \"console\" on the GSM7252PS, by commands from NETGEAR's manual that nobody has recorded on a " +
 	"switch, or \"http\" on the GS728TPP, by the requests of its own page; the M4300s and S3300 are refused. Refused without force=true if this server's own connection " +
-	"needs what would be turned off, removed or replaced; do not use force=true unless the user has agreed to lose it. Others who are connected are not seen, so " +
+	"needs what would be turned off, removed or replaced, or comes over a gateway from a network that a new address would cover; do not use force=true unless the user has agreed to lose it. Others who are connected are not seen, so " +
 	"ask the user before anything that could cut them off. An error that says NOT KNOWN, or that the change could not be read back, came after it was sent: do not repeat the " +
-	"call, use get_ipv6_config, over another way if need be. 'changed' is false if nothing was sent, as the switch was as asked already. Pass the returned 'warnings' on to the user. " +
+	"call, use get_ipv6_config, over another way if need be. 'changed' is false if nothing was sent, as the switch was as asked already; an address or gateway that it only learnt cannot be configured while it is there, not with force=true either. Pass the returned 'warnings' on to the user. " +
 	"On the GSM7252PS a restart undoes the change unless save_config is used; the GS728TPP seems to save it at once."
 
 type ipv6ChangeOutcome struct {
@@ -96,7 +96,7 @@ func registerIPv6WriteTools(s *mcp.Server, env EnvFunc) {
 		})
 	})
 	addTool(s, &mcp.Tool{Name: "set_ipv6_gateway",
-		Description: "Set the management interface's default router for IPv6, in place of the one that was set, and read it back." + ipv6WriteDoc,
+		Description: "Set the management interface's default router for IPv6, in place of the one that was set, and read it back. That the GSM7252PS replaces it is assumed." + ipv6WriteDoc,
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in setIPv6GatewayIn) (*mcp.CallToolResult, any, error) {
 		return runIPv6Write(ctx, env, in.selectorFields, in.backendField, "set_ipv6_gateway", in.Force, func(ctx context.Context, sw *netgearswitch.Switch, w netgearswitch.Write) (model.IPv6ChangeResult, error) {
 			return sw.SetIPv6Gateway(ctx, in.Gateway, w)

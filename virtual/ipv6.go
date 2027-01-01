@@ -70,7 +70,7 @@ func (f *CliFace) networkIPv6(no bool, what, argument string) string {
 			return cliInvalid
 		}
 		m.Gateway = argument
-	case what == "address" && no && argument == "": // all of them
+	case what == "address" && no && argument == "": // ASSUMED: all of them
 		m.Addresses = slices.DeleteFunc(slices.Clone(m.Addresses), func(a IPv6AddressSim) bool { return a.Configured })
 	case what == "address":
 		parts := cliNetworkIPv6AddressRE.FindStringSubmatch(argument)

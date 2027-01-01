@@ -1890,14 +1890,19 @@ refuses the M4300s, where a guess could delete the interface that somebody uses,
 | S3300 | none | no manual describes its command line |
 | GS728TPP | the page's own script, and one change by the Python project | `IPv6AddressList` and `IPv6GatewayList`, with set and delete. It is saved at once, as far as the downloaded configuration shows |
 
-ASSUMED for the GSM7252PS: that it answers these commands with nothing, as other settings, and that
-it shows a new address or gateway at once. The manual asks for a global address, so the library
+ASSUMED for the GSM7252PS: that it answers these commands with nothing, as other settings, that
+it shows a new address or gateway within some seconds, and that `network ipv6 gateway` replaces the one
+that was set, though the manual speaks of "gateways"; a warning names what it lists beside the new one. The manual asks for a global address, so the library
 refuses to add or remove a link-local one. ASSUMED for the GS728TPP: that `type` 1 and `addrType` 3
 are link-local, as in its script, and that a gateway can be removed alone, by the first half of
 the request that replaces one. Whether it saves was seen once, in the startup configuration; nobody
 has restarted it afterwards. How it turns IPv6 on or off is not known. Both show no difference
 between an address that was configured and most that were learnt, so "it is there already" does
-not mean that it stays.
+not mean that it stays, and the library cannot make a learnt one permanent, not with `force` either.
+
+INFERRED: that the `status` of an address on the GS728TPP is that of RFC 4293, as its `origin` is: 1 was
+seen, 6 is tentative and 7 a duplicate. A new address with another status than 1, or with an unknown word in
+brackets on the command line, gives a warning. Turning IPv6 on is for the GS728TPP's own web UI.
 
 **Recordings needed,** by reading only. `gngsw record` makes the first three now:
 
