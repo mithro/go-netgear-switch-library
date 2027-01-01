@@ -119,43 +119,51 @@ func (e *WriteVerificationError) Error() string {
 	return fmt.Sprintf("%s (before=%s after=%s)", e.Msg, shown(e.Before), shown(e.After))
 }
 
+// deepest is how far shown follows a state, which may contain itself.
+const deepest = 16
+
 // shown is a state as text, as %v writes it, but with what pointers point to: %v would
 // write their addresses.
 func shown(state any) string {
 	v := reflect.ValueOf(state)
-	if !pointsSomewhere(v) {
+	if !needsShow(v, deepest) {
 		return fmt.Sprint(state)
 	}
 	var b strings.Builder
-	show(&b, v)
+	show(&b, v, deepest)
 	return b.String()
 }
 
-// pointsSomewhere reports whether %v would write an address for v or something in it.
-func pointsSomewhere(v reflect.Value) bool {
-	if _, ok := hasText(v); ok {
-		return false
+// needsShow reports whether %v would write an address for v or something in it, or leave
+// out the text that its type gives it.
+func needsShow(v reflect.Value, depth int) bool {
+	if depth == 0 {
+		return true
 	}
+	if _, ok := ownText(v); ok {
+		return !v.CanInterface() || !hasText(v.Type())
+	}
+	depth--
 	switch v.Kind() {
 	case reflect.Pointer:
 		return !v.IsNil()
 	case reflect.Interface:
-		return pointsSomewhere(v.Elem())
+		return needsShow(v.Elem(), depth)
 	case reflect.Struct:
 		for i := range v.NumField() {
-			if pointsSomewhere(v.Field(i)) {
+			if needsShow(v.Field(i), depth) {
 				return true
 			}
 		}
 	case reflect.Slice, reflect.Array:
 		for i := range v.Len() {
-			if pointsSomewhere(v.Index(i)) {
+			if needsShow(v.Index(i), depth) {
 				return true
 			}
 		}
 	case reflect.Map:
 		for it := v.MapRange(); it.Next(); {
-			if pointsSomewhere(it.Value()) {
+			if needsShow(it.Key(), depth) || needsShow(it.Value(), depth) {
 				return true
 			}
 		}
@@ -163,25 +171,43 @@ func pointsSomewhere(v reflect.Value) bool {
 	return false
 }
 
-// hasText returns the text of a v that has one of its own. Some types hide a secret so.
-func hasText(v reflect.Value) (string, bool) {
-	if !v.IsValid() || !v.CanInterface() || v.Kind() == reflect.Pointer && v.IsNil() {
-		return "", false
-	}
-	switch x := v.Interface().(type) {
-	case error:
-		return x.Error(), true
-	case fmt.Stringer:
-		return x.String(), true
-	}
-	return "", false
+// hasText reports whether fmt leaves the text of a t to its methods.
+func hasText(t reflect.Type) bool {
+	return t.Implements(reflect.TypeFor[fmt.Formatter]()) || t.Implements(reflect.TypeFor[error]()) || t.Implements(reflect.TypeFor[fmt.Stringer]())
 }
 
-func show(b *strings.Builder, v reflect.Value) {
-	if text, ok := hasText(v); ok {
+// ownText returns the text of a v whose type, or the type of a pointer to it, has one of
+// its own. Some types hide a secret so. In an unexported field that text cannot be asked
+// for, and a pointer there may be what hides a secret, so neither is shown.
+func ownText(v reflect.Value) (string, bool) {
+	if !v.IsValid() || v.Kind() == reflect.Interface || v.Kind() == reflect.Pointer && v.IsNil() {
+		return "", false
+	}
+	byValue := hasText(v.Type())
+	byPointer := !byValue && hasText(reflect.PointerTo(v.Type()))
+	switch {
+	case !v.CanInterface() && (byValue || byPointer || v.Kind() == reflect.Pointer):
+		return "<not shown>", true
+	case byPointer:
+		p := reflect.New(v.Type())
+		p.Elem().Set(v)
+		v = p
+	case !byValue:
+		return "", false
+	}
+	return fmt.Sprint(v.Interface()), true // which also catches a panic
+}
+
+func show(b *strings.Builder, v reflect.Value, depth int) {
+	if depth == 0 {
+		b.WriteString("<too deep>")
+		return
+	}
+	if text, ok := ownText(v); ok {
 		b.WriteString(text)
 		return
 	}
+	depth--
 	list := func(open, end string, n int, item func(i int)) {
 		b.WriteString(open)
 		for i := range n {
@@ -194,25 +220,23 @@ func show(b *strings.Builder, v reflect.Value) {
 	}
 	switch v.Kind() {
 	case reflect.Pointer, reflect.Interface:
-		switch e := v.Elem(); {
-		case v.IsNil():
-			b.WriteString("<nil>")
-		case e.Kind() == reflect.String:
-			if text, ok := hasText(e); ok {
-				b.WriteString(text)
-			} else {
-				b.WriteString(strconv.Quote(e.String()))
-			}
-		default:
-			show(b, e)
+		e := v.Elem()
+		if _, own := ownText(e); v.Kind() == reflect.Pointer && e.Kind() == reflect.String && !own {
+			b.WriteString(strconv.Quote(e.String()))
+			return
 		}
+		if v.IsNil() {
+			b.WriteString("<nil>")
+			return
+		}
+		show(b, e, depth)
 	case reflect.Struct:
 		list("{", "}", v.NumField(), func(i int) {
 			b.WriteString(v.Type().Field(i).Name + ":")
-			show(b, v.Field(i))
+			show(b, v.Field(i), depth)
 		})
 	case reflect.Slice, reflect.Array:
-		list("[", "]", v.Len(), func(i int) { show(b, v.Index(i)) })
+		list("[", "]", v.Len(), func(i int) { show(b, v.Index(i), depth) })
 	case reflect.Map:
 		keys := v.MapKeys()
 		slices.SortFunc(keys, func(a, b reflect.Value) int {
@@ -222,8 +246,9 @@ func show(b *strings.Builder, v reflect.Value) {
 			return cmp.Compare(fmt.Sprint(a), fmt.Sprint(b))
 		})
 		list("map[", "]", len(keys), func(i int) {
-			fmt.Fprint(b, keys[i], ":")
-			show(b, v.MapIndex(keys[i]))
+			show(b, keys[i], depth)
+			b.WriteByte(':')
+			show(b, v.MapIndex(keys[i]), depth)
 		})
 	default:
 		fmt.Fprint(b, v)
