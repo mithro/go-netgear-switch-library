@@ -115,12 +115,16 @@ func goaheadAdminCode(enabled bool) string {
 // action, children: Sequence[Node]), which accepts an arbitrary list of
 // children; every call site in this file has exactly one.
 func goaheadWriteBody(obj, action, entry string) string {
-	return "<?xml version='1.0' encoding='utf-8'?>" +
-		"<DeviceConfiguration>" +
-		fmt.Sprintf("<%s action=%q>", obj, action) +
-		entry +
-		fmt.Sprintf("</%s>", obj) +
-		"</DeviceConfiguration>"
+	return goaheadDocument(goaheadList(obj, action, entry))
+}
+
+// goaheadDocument is a body with several objects.
+func goaheadDocument(lists string) string {
+	return "<?xml version='1.0' encoding='utf-8'?><DeviceConfiguration>" + lists + "</DeviceConfiguration>"
+}
+
+func goaheadList(obj, action, entry string) string {
+	return fmt.Sprintf("<%s action=%q>%s</%s>", obj, action, entry, obj)
 }
 
 // portInterfaceName renders port the way this UI's wcd objects key on it

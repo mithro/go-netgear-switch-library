@@ -392,6 +392,13 @@ func (l *lazyHTTPSession) HideSecrets(text string, more ...string) string {
 	return text
 }
 
+// ConnectedTo is [webui.ConnectedTo] for the session, if there is one.
+func (l *lazyHTTPSession) ConnectedTo() (local, remote netip.Addr) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return webui.ConnectedTo(l.session)
+}
+
 // GetPage implements webui.Session by resolving then delegating.
 func (l *lazyHTTPSession) GetPage(ctx context.Context, path string) (string, error) {
 	s, err := l.resolve()

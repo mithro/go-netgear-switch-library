@@ -1842,7 +1842,9 @@ request of its own; neither was ever tried on a real switch.
 
 ## IPV6-1 (open): the IPv6 management address
 
-`get_ipv6_config` reads it. Nothing sets it yet.
+`get_ipv6_config` reads it. `set_ipv6_enabled`, `set_ipv6_address`, `delete_ipv6_address`,
+`set_ipv6_gateway` and `delete_ipv6_gateway` change it on the GSM7252PS (command line), and all
+but the first on the GS728TPP (web UI). This library never made such a change on a real switch.
 
 **What a switch showed:**
 
@@ -1877,7 +1879,9 @@ an unknown word in brackets or an unknown origin is shown as it is, since the ad
 - **GS110EMX, GS305EP, GS105PE:** no page and no NSDP tag for IPv6 is known.
 - **The service port** (`show serviceport`) and routing interfaces: not the management interface.
 
-**What setting would rest on.** Nobody has recorded any of these commands:
+**What the changes rest on.** Nobody has recorded any of these commands. The library sends those of
+the GSM7252PS, but for `eui64`, `autoconfig` and `dhcp`, and the requests of the GS728TPP. It
+refuses the M4300s, where a guess could delete the interface that somebody uses, and the S3300:
 
 | Model | Source | Commands |
 |---|---|---|
@@ -1885,6 +1889,20 @@ an unknown word in brackets or an unknown origin is shown as it is, since the ad
 | M4300 | FROM THE MANUAL, 202-11997-09, page 65 and 828 to 830 | global configuration: `ipv6 management {vlan N \| port U/S/P} {autoconfig \| dhcp \| PREFIX LENGTH}`, `no ipv6 management`. It **deletes the interface that was there**. More addresses: `[no] ipv6 address ADDRESS/LENGTH [eui64]`, `[no] ipv6 address autoconfig` and `dhcp` in the configuration of an interface (page 828 to 830). A gateway: `ipv6 route ::/0 ...` (page 830), with the interface if it is link-local. INFERRED: that these two work for the management interface |
 | S3300 | none | no manual describes its command line |
 | GS728TPP | the page's own script, and one change by the Python project | `IPv6AddressList` and `IPv6GatewayList`, with set and delete. It is saved at once, as far as the downloaded configuration shows |
+
+ASSUMED for the GSM7252PS: that it answers these commands with nothing, as other settings, that
+it shows a new address or gateway within some seconds, and that `network ipv6 gateway` replaces the one
+that was set, though the manual speaks of "gateways"; a warning names what it lists beside the new one. The manual asks for a global address, so the library
+refuses to add or remove a link-local one. ASSUMED for the GS728TPP: that `type` 1 and `addrType` 3
+are link-local, as in its script, and that a gateway can be removed alone, by the first half of
+the request that replaces one. Whether it saves was seen once, in the startup configuration; nobody
+has restarted it afterwards. How it turns IPv6 on or off is not known. Both show no difference
+between an address that was configured and most that were learnt, so "it is there already" does
+not mean that it stays, and the library cannot make a learnt one permanent, not with `force` either.
+
+INFERRED: that the `status` of an address on the GS728TPP is that of RFC 4293, as its `origin` is: 1 was
+seen, 6 is tentative and 7 a duplicate. A new address with another status than 1, or with an unknown word in
+brackets on the command line, gives a warning. Turning IPv6 on is for the GS728TPP's own web UI.
 
 **Recordings needed,** by reading only. `gngsw record` makes the first three now:
 
@@ -1895,6 +1913,16 @@ an unknown word in brackets or an unknown origin is shown as it is, since the ad
    for their `origin` and `type`.
 4. By hand, an M4300 with an address of its own and one from autoconfiguration: `show ip management`.
 5. By hand, a switch with IPv6 or DHCPv6 off: `show network` or `show ip management`.
+
+And by changes, each on a switch that can also be reached another way, over IPv4 or the console:
+
+1. The GSM7252PS: each command of the table with its answer, `show network` before and after, a
+   second time with an address that is there already, and `show running-config`.
+2. The GS728TPP: the answer to removing an address and a gateway, the page afterwards, the
+   request that turns IPv6 off and on, and a restart after a change.
+3. An M4300: `show ip management` and `show running-config` before and after `ipv6 management ...`,
+   `ipv6 address ...` and `ipv6 route ::/0 ...`.
+4. The S3300, over telnet: the help for `network ipv6 ?`, then as for the GSM7252PS.
 
 ## NSDP-1 (open): whether NSDP is on, and turning it on and off
 

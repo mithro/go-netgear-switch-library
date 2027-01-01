@@ -140,6 +140,66 @@ func TestWriteVerificationErrorWrapped(t *testing.T) {
 }
 
 // The states can be pointers, which must not print as addresses.
+type (
+	withFormat    struct{ Secret *string }
+	panics        struct{ P *int }
+	pointerString struct{ Secret string }
+	chain         struct{ Next *chain }
+)
+
+func (withFormat) Format(f fmt.State, _ rune) { fmt.Fprint(f, "formatted") } //nolint:errcheck // a test
+func (panics) String() string                 { panic("oh no") }
+func (*pointerString) String() string         { return "by pointer" }
+
+// The text of a state never has more than its types want to show, and always comes back.
+func TestWriteVerificationErrorHidesAndEnds(t *testing.T) {
+	name := model.NewSNMPCommunityName("made-up")
+	secret := "made-up"
+	type inner struct{ name model.SNMPCommunityName }
+	loop := &chain{}
+	loop.Next = loop
+	list := []any{1}
+	list[0] = list
+	self := map[string]any{}
+	self["self"] = self
+	for what, tc := range map[string]struct {
+		state any
+		want  string
+	}{
+		"unexported":              {struct{ name model.SNMPCommunityName }{name}, "{name:<not shown>}"},
+		"unexported pointer":      {struct{ name *model.SNMPCommunityName }{&name}, "{name:<not shown>}"},
+		"unexported nil":          {struct{ name *model.SNMPCommunityName }{}, "{<nil>}"},
+		"unexported, to a string": {struct{ s *string }{&secret}, "{s:<not shown>}"},
+		"nested, beside a pointer": {struct {
+			A  *int
+			In inner
+		}{model.Ptr(1), inner{name}}, "{A:1 In:{name:<not shown>}}"},
+		"nested in unexported":       {struct{ in []inner }{[]inner{{name}}}, "{in:[{name:<not shown>}]}"},
+		"in an unexported interface": {struct{ x any }{&secret}, "{x:<not shown>}"},
+		"a key":                      {map[inner]int{{name}: 1}, "map[{name:<not shown>}:1]"},
+		"Format":                     {struct{ F withFormat }{withFormat{&secret}}, "{formatted}"},
+		"Format beside a pointer": {struct {
+			A *int
+			F *withFormat
+		}{model.Ptr(1), &withFormat{&secret}}, "{A:1 F:formatted}"},
+		"String of the pointer":         {struct{ P pointerString }{pointerString{secret}}, "{P:by pointer}"},
+		"String of the pointer, hidden": {struct{ p pointerString }{pointerString{secret}}, "{p:<not shown>}"},
+		"a panic":                       {panics{model.Ptr(1)}, "PANIC=String method: oh no"},
+		"a panic beside a pointer": {struct {
+			A *int
+			P panics
+		}{model.Ptr(1), panics{}}, "PANIC=String method: oh no"},
+		"a pointer to itself": {loop, "{Next:{Next:"},
+		"a list in itself":    {list, "<too deep>"},
+		"a map in itself":     {self, "<too deep>"},
+	} {
+		got := (&model.WriteVerificationError{Msg: "x", Before: tc.state}).Error()
+		if !strings.Contains(got, tc.want) || strings.Contains(got, secret+" ") || strings.Contains(got, secret+"}") || strings.Contains(got, `"`+secret) || strings.Contains(got, "0x") {
+			t.Errorf("%s: %q, want %q", what, got, tc.want)
+		}
+	}
+}
+
 func TestWriteVerificationErrorShowsPointers(t *testing.T) {
 	var none *bool
 	for _, tc := range []struct {
@@ -149,6 +209,11 @@ func TestWriteVerificationErrorShowsPointers(t *testing.T) {
 		{model.Ptr(true), model.Ptr(false), "(before=true after=false)"},
 		{model.Ptr("a b"), none, `(before="a b" after=<nil>)`},
 		{model.Ptr(model.AutoPortSpeed()), nil, "(before=auto after=<nil>)"},
+		{struct{ A, B *int }{model.Ptr(3), nil}, struct{ A, B *int }{}, "(before={A:3 B:<nil>} after={<nil> <nil>})"},
+		{[]*string{model.Ptr("x"), nil}, map[int]*bool{10: model.Ptr(true), 9: none}, `(before=["x" <nil>] after=map[9:<nil> 10:true])`},
+		{model.IPv6Config{Enabled: model.Ptr(true), Addresses: []model.IPv6Address{{Address: "fe80::1", PrefixLen: 64}}}, struct{ X any }{model.Ptr(1)},
+			"(before={Enabled:true Interface:<nil> Addresses:[{Address:fe80::1 PrefixLen:64 Scope: Origin:<nil> OriginText:<nil>}] Gateways:[] DHCP:<nil> Autoconfig:<nil>} after={X:1})"},
+		{struct{ Name *model.SNMPCommunityName }{model.Ptr(model.NewSNMPCommunityName("made-up"))}, 1, "(before={(hidden)} after=1)"},
 	} {
 		err := &model.WriteVerificationError{Msg: "x", Before: tc.before, After: tc.after}
 		if got := err.Error(); got != "x "+tc.want {

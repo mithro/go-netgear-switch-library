@@ -55,6 +55,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/cookiejar"
+	"net/http/httptrace"
 	"net/netip"
 	"net/textproto"
 	"net/url"
@@ -63,8 +64,10 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
+	"github.com/mithro/go-netgear-switch-library/internal/ipv6"
 	"github.com/mithro/go-netgear-switch-library/internal/pin"
 	"github.com/mithro/go-netgear-switch-library/internal/presented"
 	"github.com/mithro/go-netgear-switch-library/model"
@@ -183,6 +186,10 @@ type HTTPClient struct {
 	originHeader  string
 
 	client *http.Client
+	// ends are the two ends of the last connection, see ConnectedTo.
+	ends atomic.Pointer[[2]netip.Addr]
+	// given is true for a transport from the caller. It can go over a proxy.
+	given bool
 
 	// loginGate serialises logging in and out, so that goroutines starting
 	// together share one of the switch's few sessions. It is a one-slot channel,
@@ -271,6 +278,7 @@ func NewHTTPClient(host, password string, spec *HTTPModelSpec, opts ...ClientOpt
 		loginGate:     make(chan struct{}, 1),
 		closeTimeout:  httpClientTimeout,
 		now:           cfg.now,
+		given:         cfg.transport != nil,
 		client: &http.Client{
 			Timeout:   httpClientTimeout,
 			Transport: transport,
@@ -1171,6 +1179,12 @@ func appendQueryParam(path, key, value string) string {
 // Python reference's transport) percent-encodes this automatically, which
 // is why the Python client never needed a workaround here.
 func (c *HTTPClient) newRequest(ctx context.Context, method, path string, body io.Reader, contentType string) (*http.Request, error) {
+	if !c.given {
+		ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{GotConn: func(info httptrace.GotConnInfo) {
+			local, remote := ipv6.Ends(info.Conn)
+			c.ends.Store(&[2]netip.Addr{local, remote})
+		}})
+	}
 	req, err := http.NewRequestWithContext(ctx, method, c.baseURL+strings.ReplaceAll(path, " ", "%20"), body)
 	if err != nil {
 		return nil, err

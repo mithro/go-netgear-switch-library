@@ -331,7 +331,7 @@ func (f *CliFace) renderPoEBudget() string {
 	if f.isM4300() {
 		nominal, threshold, consumed = decimalWatts(b.NominalMw, 0), decimalWatts(b.thresholdMw(), 0), decimalWatts(b.ConsumedMw, 0)
 	}
-	return cliDotted("Unit", "1") + "\n\n" + strings.Join([]string{
+	return cliDottedTo(45, "Unit", "1") + "\n\n" + strings.Join([]string{
 		cliDotted("Firmware Version", poeFirmware[f.state.ModelKey].version),
 		cliDotted("PSE Main Operational Status", strings.ToUpper(b.statusText())),
 		cliDotted("Total Power (Main AC)", nominal),

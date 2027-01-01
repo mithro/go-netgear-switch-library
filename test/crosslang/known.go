@@ -29,6 +29,12 @@ var pendingWrites = map[string]string{
 	"change_snmp_community": snmpAccess,
 	"remove_snmp_community": snmpAccess,
 
+	"set_ipv6_address":    "none yet: Python's issue #28 and its plan, #29",
+	"delete_ipv6_address": "none yet: Python's issue #28 and its plan, #29",
+	"set_ipv6_gateway":    "none yet: Python's issue #28 and its plan, #29",
+	"set_ipv6_enabled":    "none: not even in Python's plan, #29",
+	"delete_ipv6_gateway": "none: not even in Python's plan, #29",
+
 	"generate_ssh_host_key":   "none: Python does nothing with host keys",
 	"upload_ssh_host_key_scp": "none: Python does nothing with host keys",
 	"delete_ssh_host_key":     "none: Python does nothing with host keys",

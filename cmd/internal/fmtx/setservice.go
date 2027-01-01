@@ -25,3 +25,17 @@ func SetServiceText(r model.SetServiceResult) string {
 	}
 	return strings.Join(lines, "\n")
 }
+
+// IPv6ChangeText returns r, which came of the change with that description, as text for
+// people: what the switch has now, then the warnings.
+func IPv6ChangeText(description string, r model.IPv6ChangeResult) string {
+	first := "ok: " + description
+	if !r.Changed {
+		first += ": the switch was as asked already; nothing was sent"
+	}
+	lines := []string{first, IPv6Text(r.After)}
+	for _, w := range r.Warnings {
+		lines = append(lines, "warning: "+w)
+	}
+	return strings.Join(lines, "\n")
+}

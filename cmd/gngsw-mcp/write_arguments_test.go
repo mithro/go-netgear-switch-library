@@ -8,7 +8,9 @@ import (
 
 	netgearswitch "github.com/mithro/go-netgear-switch-library"
 	"github.com/mithro/go-netgear-switch-library/cmd/internal/resolve"
+	"github.com/mithro/go-netgear-switch-library/fastpath"
 	"github.com/mithro/go-netgear-switch-library/virtual"
+	"net/netip"
 )
 
 // useCommandLineOf makes every tool call reach vsw's command line, whatever
@@ -108,6 +110,23 @@ func TestWriteTools_ArgumentsReachTheSwitch(t *testing.T) {
 			{"set_mgmt_ip", map[string]any{
 				"address": "192.0.2.10", "netmask": "255.255.255.128", "gateway": "192.0.2.1", "force": true,
 			}, "192.0.2.10 255.255.255.128 192.0.2.1"},
+		}},
+		{"ipv6", func(st *virtual.State) string {
+			out := fmt.Sprintf("on %t gateway %q", st.MgmtIPv6.Enabled, st.MgmtIPv6.Gateway)
+			for _, a := range st.MgmtIPv6.Addresses {
+				if a.Configured {
+					out += fmt.Sprintf(" %s/%d", a.Address, a.PrefixLen)
+				}
+			}
+			return out
+		}, []step{
+			{"set_ipv6_enabled", map[string]any{"enabled": false, "backend": "ssh"}, `on false gateway ""`},
+			{"set_ipv6_enabled", map[string]any{"enabled": true, "backend": "ssh"}, `on true gateway ""`},
+			{"set_ipv6_address", map[string]any{"address": "2001:DB8::2", "prefix_len": 48, "backend": "ssh"}, `on true gateway "" 2001:db8::2/48`},
+			{"set_ipv6_address", map[string]any{"address": "2001:db8::3", "prefix_len": 64, "backend": "ssh"}, `on true gateway "" 2001:db8::2/48 2001:db8::3/64`},
+			{"delete_ipv6_address", map[string]any{"address": "2001:db8::2", "prefix_len": 48, "backend": "ssh"}, `on true gateway "" 2001:db8::3/64`},
+			{"set_ipv6_gateway", map[string]any{"gateway": "fe80::1", "backend": "ssh"}, `on true gateway "fe80::1" 2001:db8::3/64`},
+			{"delete_ipv6_gateway", map[string]any{"backend": "ssh"}, `on true gateway "" 2001:db8::3/64`},
 		}},
 		{"set_hostname", func(st *virtual.State) string { return st.Hostname }, []step{
 			{"set_hostname", map[string]any{"name": "rack-7"}, "rack-7"},
@@ -263,5 +282,48 @@ func TestPortSettingToolsSayWhatElseTheyDo(t *testing.T) {
 	}
 	if seen != 2 {
 		t.Errorf("%d tools found, want 2", seen)
+	}
+}
+
+// overIPv6 is a session that says it goes to 2001:db8::7 from another network.
+type overIPv6 struct{ fastpath.Session }
+
+func (overIPv6) ConnectedTo() (local, remote netip.Addr) {
+	return netip.MustParseAddr("2001:db8:5::1"), netip.MustParseAddr("2001:db8::7")
+}
+
+// force reaches the library, which asks for it if the server's own connection is at stake.
+func TestIPv6ToolsAskForForce(t *testing.T) {
+	for tool, args := range map[string]map[string]any{
+		"set_ipv6_enabled": {"enabled": false}, "delete_ipv6_address": {"address": "2001:db8::7", "prefix_len": 64},
+		"set_ipv6_gateway": {"gateway": "fe80::9"}, "delete_ipv6_gateway": {},
+	} {
+		vsw := startVirtualSwitch(t, "gsm7252ps")
+		vsw.State.LockState()
+		vsw.State.MgmtIPv6.Gateway = "fe80::1"
+		vsw.State.MgmtIPv6.Addresses = append(vsw.State.MgmtIPv6.Addresses, virtual.IPv6AddressSim{Address: "2001:db8::7", PrefixLen: 64, Configured: true})
+		vsw.State.UnlockState()
+		before := newSwitch
+		t.Cleanup(func() { newSwitch = before })
+		newSwitch = func(resolve.Params, ...resolve.Option) (*netgearswitch.Switch, error) {
+			m, err := netgearswitch.GetModel("gsm7252ps")
+			if err != nil {
+				return nil, err
+			}
+			session, err := vsw.CliSession()
+			if err != nil {
+				return nil, err
+			}
+			return netgearswitch.New(m, vsw.Host, netgearswitch.WithCLIClient(overIPv6{session}), netgearswitch.WithBackend(netgearswitch.BackendSSH))
+		}
+		session := newTestSession(t, BuildServer(writeEnabledEnv(nil)))
+		args["host"], args["model"] = vsw.Host, "gsm7252ps"
+		if got := textOf(t, callTool(t, session, tool, args)); !strings.Contains(got, `"error"`) || !strings.Contains(got, "force=true") {
+			t.Errorf("%s without force: %s", tool, got)
+		}
+		args["force"] = true
+		if got := textOf(t, callTool(t, session, tool, args)); !strings.Contains(got, `"changed"`) || strings.Contains(got, `"error"`) {
+			t.Errorf("%s with force: %s", tool, got)
+		}
 	}
 }

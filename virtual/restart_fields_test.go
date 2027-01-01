@@ -22,7 +22,7 @@ var fieldsAtARestart = map[reflect.Type]map[string][]string{
 	reflect.TypeFor[State](): {
 		saved: {"Pvids", "Hostname", "Dot1qVLANsOff", "SwitchportMode", "SwitchportAccessVlan", "SwitchportNativeVlan",
 			"SwitchportAllowedVlans", "SwitchportGeneralUntagged", "SwitchportGeneralTagged"},
-		parts: {"Ports", "Vlans", "Poe", "PoeConfig", "Mgmt", "Users", "Services", "Syslog", "SNMPCommunities", "SNMPv3Users", "SaveConfig", "Restart"},
+		parts: {"Ports", "Vlans", "Poe", "PoeConfig", "Mgmt", "MgmtIPv6", "Users", "Services", "Syslog", "SNMPCommunities", "SNMPv3Users", "SaveConfig", "Restart"},
 		reset: {"EventLog"},
 		kept: {
 			// Measured, or of the device itself.
@@ -30,7 +30,7 @@ var fieldsAtARestart = map[reflect.Type]map[string][]string{
 			"NsdpMac", "SysDescr", "SysObjectID", "UploadedCert", "ScpCertDeploy",
 			// Settings that nothing here writes.
 			"NsdpPassword", "NsdpQosEngine", "NsdpPortMirroringDest", "NsdpPortMirroringSources", "NsdpIgmpSnoopingEnabled",
-			"NsdpIgmpSnoopingVlan", "NsdpBroadcastFiltering", "NsdpLoopDetection", "MgmtIPv6",
+			"NsdpIgmpSnoopingVlan", "NsdpBroadcastFiltering", "NsdpLoopDetection",
 			// How the fake behaves.
 			"HideCommunityNames", "ShownCommunities", "HideLAGMembers", "PortTableDelay", "NoPortTable", "NoPoETable", "OldPoETable", "NsdpAuthV2",
 			"HTTPMaxSessions", "Dot1dBaseMacASCII", "VLANPortListWidth", "ScpFiles", "VlanMembershipPage", "Reload", "Shell",
@@ -44,11 +44,13 @@ var fieldsAtARestart = map[reflect.Type]map[string][]string{
 		reset: {"RxOctets", "TxOctets", "RxUcast", "TxUcast", "RxErrors", "TxErrors", "RxMcast", "RxBcast", "TxMcast", "TxBcast", "RxDiscards", "TxDiscards",
 			"RxFCSErrors", "RxAlignmentErrors", "RxTooShort", "RxFragments", "RxJabbers", "SingleCollisions", "MultipleCollisions", "LinkDownEvents"},
 	},
-	reflect.TypeFor[PoeSim]():       {saved: {"Admin"}, kept: {"Detect", "PowerMw"}, reset: {"CliStatusLagReads"}},
-	reflect.TypeFor[PoeConfigSim](): {saved: {"Priority", "PowerMode", "LimitType", "LimitMw", "DetectionType"}, kept: {"HighPower", "MaxPowerMw", "Class"}},
-	reflect.TypeFor[VlanSim]():      {saved: {"Name", "Member", "Untagged", "ConfiguredOnly"}, apart: {"NoStaticRow"}}, // nothing writes it
-	reflect.TypeFor[MgmtSim]():      {saved: {"Address", "Netmask", "Gateway", "Mode"}},
-	reflect.TypeFor[UserSim]():      {saved: {"Name", "HTTPAccessMode", "CLIAccessMode", "SNMPv3Access", "SNMPv3Auth", "SNMPv3Encryption"}},
+	reflect.TypeFor[PoeSim]():         {saved: {"Admin"}, kept: {"Detect", "PowerMw"}, reset: {"CliStatusLagReads"}},
+	reflect.TypeFor[PoeConfigSim]():   {saved: {"Priority", "PowerMode", "LimitType", "LimitMw", "DetectionType"}, kept: {"HighPower", "MaxPowerMw", "Class"}},
+	reflect.TypeFor[VlanSim]():        {saved: {"Name", "Member", "Untagged", "ConfiguredOnly"}, apart: {"NoStaticRow"}}, // nothing writes it
+	reflect.TypeFor[MgmtSim]():        {saved: {"Address", "Netmask", "Gateway", "Mode"}},
+	reflect.TypeFor[MgmtIPv6Sim]():    {saved: {"Enabled", "Interface", "Gateway", "Gateways", "DHCP", "Autoconfig"}, parts: {"Addresses"}},
+	reflect.TypeFor[IPv6AddressSim](): {saved: {"Address", "PrefixLen", "Origin", "Configured"}},
+	reflect.TypeFor[UserSim]():        {saved: {"Name", "HTTPAccessMode", "CLIAccessMode", "SNMPv3Access", "SNMPv3Auth", "SNMPv3Encryption"}},
 	reflect.TypeFor[ServiceSim](): {saved: {"Enabled", "Port", "CLIPort", "NewSessions", "MaxSessions", "Present"}, // the host keys too, but see TestARestartAndTheCertificate
 		reset: {"Generating"}, kept: {"GeneratingShows"}},
 	reflect.TypeFor[SyslogSim]():          {saved: {"AdminMode", "LocalPort"}, parts: {"Collectors"}},
@@ -71,6 +73,13 @@ func partOf(st *State, typ reflect.Type) (part any, store func()) {
 		return st, store
 	case reflect.TypeFor[MgmtSim]():
 		return &st.Mgmt, store
+	case reflect.TypeFor[MgmtIPv6Sim]():
+		return &st.MgmtIPv6, store
+	case reflect.TypeFor[IPv6AddressSim]():
+		if len(st.MgmtIPv6.Addresses) == 0 {
+			return nil, nil
+		}
+		return &st.MgmtIPv6.Addresses[0], store
 	case reflect.TypeFor[SyslogSim]():
 		return &st.Syslog, store
 	case reflect.TypeFor[RestartSim]():

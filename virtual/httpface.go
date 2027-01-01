@@ -1067,6 +1067,8 @@ type goaheadWriteXML struct {
 	VLANMembershipList  *goaheadVLANMembershipListXML  `xml:"VLANMembershipList"`
 	VLANInterfaceList   *goaheadVLANInterfaceListXML   `xml:"VLANInterfaceList"`
 	PoEPSEInterfaceList *goaheadPoEPSEInterfaceListXML `xml:"PoEPSEInterfaceList"`
+	IPv6AddressLists    []goaheadIPv6AddressListXML    `xml:"IPv6AddressList"`
+	IPv6GatewayLists    []goaheadIPv6GatewayListXML    `xml:"IPv6GatewayList"`
 	Other               []struct {
 		XMLName xml.Name
 	} `xml:",any"`
@@ -1260,6 +1262,12 @@ func applyGoAheadWrite(state *State, xmlBody string) string {
 	}
 	if doc.PoEPSEInterfaceList != nil {
 		if err := applyGoAheadPoE(state, doc.PoEPSEInterfaceList.Interfaces); err != nil {
+			return goaheadStatusResponse(2, err.Error())
+		}
+		handled = true
+	}
+	if doc.IPv6AddressLists != nil || doc.IPv6GatewayLists != nil {
+		if err := applyGoAheadIPv6(state, doc.IPv6AddressLists, doc.IPv6GatewayLists); err != nil {
 			return goaheadStatusResponse(2, err.Error())
 		}
 		handled = true

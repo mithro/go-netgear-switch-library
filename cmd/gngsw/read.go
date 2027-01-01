@@ -139,26 +139,6 @@ var readCommands = []func(cc *cmdContext) *cobra.Command{
 	newHTTPSCertificateCmd, newSSHHostKeyCmd, newHostKeyStatusCmd, newCertificateStatusCmd,
 }
 
-func newIP6Cmd(cc *cmdContext) *cobra.Command {
-	return &cobra.Command{
-		Use: "ip6", Short: "show the management interface's IPv6 addresses and gateways", Args: cobra.NoArgs,
-		Long: "Show the IPv6 side of the management interface: whether IPv6 is on, the addresses, the\ngateways, and whether DHCPv6 and autoconfiguration are on. \"-\" is what the switch does not\nshow. " +
-			"SNMP, the default, does not serve this: use --backend ssh or telnet on the GSM7252PS\nand M4300s, telnet on the S3300 and http on the GS728TPP. It only shows; \"gngsw ip\" has the\nIPv4 address.",
-		RunE: func(*cobra.Command, []string) error {
-			get := func(ctx context.Context, sw *netgearswitch.Switch) (netgearswitch.IPv6Config, error) {
-				return sw.GetIPv6Config(ctx)
-			}
-			if err := cc.refusedFirst(func(ctx context.Context, sw *netgearswitch.Switch) error {
-				_, err := get(ctx, sw)
-				return err
-			}); err != nil {
-				return cc.libraryError(err)
-			}
-			return runRead(cc, get, fmtx.IPv6Text)
-		},
-	}
-}
-
 func newPortsCmd(cc *cmdContext) *cobra.Command {
 	return &cobra.Command{
 		Use: "ports", Short: "show port status", Args: cobra.NoArgs,

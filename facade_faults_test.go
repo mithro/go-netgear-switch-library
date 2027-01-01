@@ -177,8 +177,8 @@ var flModels = map[model.Backend][]string{
 	model.BackendSNMP:    {"gsm7252ps", "gs728tpp", "m4300-24x"},
 	model.BackendNSDP:    {"gs105pe", "gs110emx"},
 	model.BackendHTTP:    {"gsm7252ps", "gs728tpp", "gs110emx", "gs305ep", "gs105pe", "m4300-16x"},
-	model.BackendSSH:     {"m4300-24x", "m4300-16x"},
-	model.BackendTelnet:  {"m4300-16x"},
+	model.BackendSSH:     {"m4300-24x", "m4300-16x", "gsm7252ps"},
+	model.BackendTelnet:  {"m4300-16x", "gsm7252ps"},
 	model.BackendConsole: {"gsm7252ps"},
 }
 
@@ -190,10 +190,13 @@ var flModels = map[model.Backend][]string{
 // flReadForAMinute are those that over SNMP look for a minute for what the switch has now,
 // whatever ctx says.
 var flOnly = map[string][]string{
-	"console/gsm7252ps": {"set_port_enabled", "set_poe_config", "generate_ssh_host_key", "save_config", "upload_ssh_host_key_scp"},
-	"snmp/m4300-24x":    {"set_mgmt_ip", "set_vlan_membership"},
-	"http/m4300-16x":    {"set_syslog_enabled", "add_syslog_collector", "remove_syslog_collector"},
-	"ssh/m4300-16x":     {"set_poe", "set_poe_config", "cycle_poe", "clear_poe_fault"},
+	"console/gsm7252ps": {"set_port_enabled", "set_poe_config", "generate_ssh_host_key", "save_config", "upload_ssh_host_key_scp",
+		"set_ipv6_enabled", "set_ipv6_address", "delete_ipv6_address", "set_ipv6_gateway", "delete_ipv6_gateway"},
+	"ssh/gsm7252ps":    {"set_ipv6_enabled", "set_ipv6_address", "delete_ipv6_address", "set_ipv6_gateway", "delete_ipv6_gateway"},
+	"telnet/gsm7252ps": {"set_ipv6_enabled", "set_ipv6_address", "delete_ipv6_address", "set_ipv6_gateway", "delete_ipv6_gateway"},
+	"snmp/m4300-24x":   {"set_mgmt_ip", "set_vlan_membership"},
+	"http/m4300-16x":   {"set_syslog_enabled", "add_syslog_collector", "remove_syslog_collector"},
+	"ssh/m4300-16x":    {"set_poe", "set_poe_config", "cycle_poe", "clear_poe_fault"},
 }
 var flReadForAMinute = []string{"add_snmp_community", "change_snmp_community", "remove_snmp_community", "set_port_speed", "set_flow_control", "set_poe_config"}
 

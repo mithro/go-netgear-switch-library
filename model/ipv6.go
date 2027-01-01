@@ -52,3 +52,16 @@ type IPv6Config struct {
 	// Autoconfig is whether it makes itself addresses from router advertisements.
 	Autoconfig *bool `json:"autoconfig"`
 }
+
+// IPv6ChangeResult is what a change of the IPv6 side of the management interface did.
+type IPv6ChangeResult struct {
+	// Before is what the switch showed just before.
+	Before IPv6Config `json:"before"`
+	// After is what was read back. If Changed is false it is Before.
+	After IPv6Config `json:"after"`
+	// Changed is false if the switch was as asked already, so that nothing was sent.
+	Changed bool `json:"changed"`
+	// Warnings are sentences for a person: what is not known, what could be cut off, and
+	// whether the change is saved.
+	Warnings []string `json:"warnings"`
+}

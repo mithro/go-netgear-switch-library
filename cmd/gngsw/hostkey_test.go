@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -11,7 +12,10 @@ import (
 	"github.com/mithro/go-netgear-switch-library/cmd/internal/fmtx"
 	"github.com/mithro/go-netgear-switch-library/cmd/internal/resolve"
 	"github.com/mithro/go-netgear-switch-library/cmd/internal/safety"
+	"github.com/mithro/go-netgear-switch-library/fastpath"
 	"github.com/mithro/go-netgear-switch-library/virtual"
+	"net/netip"
+
 	"path/filepath"
 )
 
@@ -129,9 +133,83 @@ func TestIP6(t *testing.T) {
 	}
 }
 
+func TestIP6Changes(t *testing.T) {
+	vsw := startVirtualSwitch(t, "gsm7252ps")
+	at := func(resolve.Params) (*netgearswitch.Switch, error) { return cliBackedSwitch(t, vsw, "gsm7252ps"), nil }
+	state := func() string {
+		vsw.State.LockState()
+		defer vsw.State.UnlockState()
+		out := fmt.Sprintf("%t %s", vsw.State.MgmtIPv6.Enabled, vsw.State.MgmtIPv6.Gateway)
+		for _, a := range vsw.State.MgmtIPv6.Addresses {
+			if a.Configured {
+				out += fmt.Sprintf(" %s/%d", a.Address, a.PrefixLen)
+			}
+		}
+		return out
+	}
+	for _, tc := range []struct{ line, want, says string }{
+		{"ip6 add 2001:DB8::2/64", "true  2001:db8::2/64", "address:    2001:db8::2/64"},
+		{"ip6 add 2001:db8::2/64", "true  2001:db8::2/64", "nothing was sent"},
+		{"ip6 gateway fe80::1", "true fe80::1 2001:db8::2/64", "not saved"},
+		{"ip6 del-gateway", "true  2001:db8::2/64", "warning: which address of the switch"},
+		{"ip6 del 2001:db8::2/64", "true ", "ok: remove the IPv6 address 2001:db8::2/64\n"},
+		{"ip6 set off", "false ", "ipv6:       off"},
+		{"ip6 set on", "true ", "ipv6:       on"},
+	} {
+		if code, out, errOut := runCLI(append(strings.Fields(tc.line), "-y"), "", at); code != 0 || !strings.Contains(out, tc.says) || state() != tc.want {
+			t.Errorf("%s: exit %d, %q, %q, the switch has %q", tc.line, code, out, errOut, state())
+		}
+	}
+	if code, out, _ := runCLI(strings.Fields("ip6 set off"), "n\n", at); code == 0 || state() != "true " {
+		t.Errorf("not agreed to: exit %d, %q, %q", code, out, state())
+	}
+	var got netgearswitch.IPv6ChangeResult
+	code, out, _ := runCLI(strings.Fields("ip6 add 2001:db8::3/64 -y --json"), "", at)
+	if err := json.Unmarshal([]byte(out), &got); err != nil || code != 0 || !got.Changed || len(got.Warnings) == 0 {
+		t.Errorf("--json: exit %d, %q, %v", code, out, err)
+	}
+	if code, _, errOut := runCLI(strings.Fields("--host 192.0.2.1 --model gs728tpp ip6 --community public"), "", nil); code == 0 || !strings.Contains(errOut, "(http)") {
+		t.Errorf("without --backend: exit %d, %q", code, errOut)
+	}
+}
+
+// overIPv6 is a session that says it goes to 2001:db8::7 from another network.
+type overIPv6 struct{ fastpath.Session }
+
+func (overIPv6) ConnectedTo() (local, remote netip.Addr) {
+	return netip.MustParseAddr("2001:db8:5::1"), netip.MustParseAddr("2001:db8::7")
+}
+
+func TestIP6AsksForForce(t *testing.T) {
+	vsw := startVirtualSwitch(t, "gsm7252ps")
+	vsw.State.LockState()
+	vsw.State.MgmtIPv6.Addresses = append(vsw.State.MgmtIPv6.Addresses, virtual.IPv6AddressSim{Address: "2001:db8::7", PrefixLen: 64, Configured: true})
+	vsw.State.UnlockState()
+	at := func(resolve.Params) (*netgearswitch.Switch, error) {
+		session, err := vsw.CliSession()
+		if err != nil {
+			t.Fatal(err)
+		}
+		m, err := netgearswitch.GetModel("gsm7252ps")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return netgearswitch.New(m, vsw.Host, netgearswitch.WithCLIClient(overIPv6{session}), netgearswitch.WithBackend(netgearswitch.BackendSSH))
+	}
+	for _, line := range []string{"ip6 set off -y", "ip6 set off -y --force"} {
+		want := safety.ExitProtected
+		if strings.HasSuffix(line, "force") {
+			want = safety.ExitOK
+		}
+		if code, out, errOut := runCLI(strings.Fields(line), "", at); code != want {
+			t.Errorf("%s: exit %d, %q, %q", line, code, out, errOut)
+		}
+	}
+}
+
 // SNMP never serves it, so nobody is asked for a community, and none is read, before that is said.
 func TestIP6RefusesBeforeItAsks(t *testing.T) {
-	for _, more := range [][]string{nil, {"--community-file", filepath.Join(t.TempDir(), "none")}} {
+	for _, more := range [][]string{nil, {"--community-file", filepath.Join(t.TempDir(), "none")}, {"add", "2001:db8::2/64"}, {"del-gateway"}} {
 		var out, errOut bytes.Buffer
 		code := Run(append([]string{"--host", "192.0.2.1", "--model", "gsm7252ps", "ip6"}, more...), &App{
 			Stdout: &out, Stderr: &errOut, Stdin: strings.NewReader(""), Env: func(string) (string, bool) { return "", false },

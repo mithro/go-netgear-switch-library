@@ -7,10 +7,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/netip"
 	"slices"
 	"strconv"
 	"strings"
 
+	"github.com/mithro/go-netgear-switch-library/internal/ipv6"
 	"github.com/mithro/go-netgear-switch-library/model"
 )
 
@@ -253,6 +255,31 @@ func (d *ShellDriver) CarriedBy() model.Backend {
 		return model.BackendConsole
 	}
 	return ""
+}
+
+// ConnectedTo returns the two ends of the network connection that session uses, its own
+// and the switch's, or addresses that are not valid if they are not known, as over a serial
+// console, and for a [Transport] or a Session of the caller's own. Such a Session can say
+// it with a method ConnectedTo() (local, remote netip.Addr).
+func ConnectedTo(session Session) (local, remote netip.Addr) {
+	if s, ok := session.(interface {
+		ConnectedTo() (local, remote netip.Addr)
+	}); ok {
+		return s.ConnectedTo()
+	}
+	return local, remote
+}
+
+// ConnectedTo returns the ends of the driver's connection, for SSH and telnet transports of
+// this package; see the function [ConnectedTo].
+func (d *ShellDriver) ConnectedTo() (local, remote netip.Addr) {
+	switch t := d.transport.(type) {
+	case *sshTransport:
+		return ipv6.Ends(t.conn)
+	case *telnetTransport:
+		return ipv6.Ends(t.conn)
+	}
+	return local, remote
 }
 
 // inUse says why turning service off may end the writer's own session, or returns "".

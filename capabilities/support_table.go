@@ -60,6 +60,11 @@
 //	add_snmp_community           S*-C*T*    S*-C*T*    S*-C*T*    S*-?
 //	change_snmp_community        S*-C*T*    S*-C*T*    S*-C*T*    S*-?
 //	remove_snmp_community        S*-C*T*    S*-C*T*    S*-C*T*    S*-?
+//	set_ipv6_enabled             ????       ????       ??C*T*     ???
+//	set_ipv6_address             ????       ????       ??C*T*     ???
+//	delete_ipv6_address          ????       ????       ??C*T*     ???
+//	set_ipv6_gateway             ????       ????       ??C*T*     ???
+//	delete_ipv6_gateway          ????       ????       ??C*T*     ???
 //	generate_ssh_host_key        ---T*      ---T*      ---T*      ---
 //	delete_ssh_host_key          ---T*      ---T*      ---T*      ---
 //	upload_ssh_host_key_scp      ---T*      ---T*      ---T*      ---
@@ -113,6 +118,11 @@
 //	add_snmp_community           --         --         ?          ?          --         --
 //	change_snmp_community        --         --         ?          ?          --         --
 //	remove_snmp_community        --         --         ?          ?          --         --
+//	set_ipv6_enabled             --         --         -          -          ??         --
+//	set_ipv6_address             --         --         -          -          ?H*        --
+//	delete_ipv6_address          --         --         -          -          ?H*        --
+//	set_ipv6_gateway             --         --         -          -          ?H*        --
+//	delete_ipv6_gateway          --         --         -          -          ?H*        --
 //	generate_ssh_host_key        --         --         -          -          --         --
 //	delete_ssh_host_key          --         --         -          -          --         --
 //	upload_ssh_host_key_scp      --         --         -          -          --         --
@@ -154,6 +164,8 @@
 //   - add_snmp_community
 //   - change_snmp_community
 //   - delete_https_certificate
+//   - delete_ipv6_address
+//   - delete_ipv6_gateway
 //   - delete_ssh_host_key
 //   - generate_https_certificate
 //   - generate_ssh_host_key
@@ -163,6 +175,9 @@
 //   - get_ssh_host_key_status
 //   - remove_snmp_community
 //   - save_config
+//   - set_ipv6_address
+//   - set_ipv6_enabled
+//   - set_ipv6_gateway
 //   - set_poe_config
 //   - set_service
 //   - upload_ssh_host_key_scp

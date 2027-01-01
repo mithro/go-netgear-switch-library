@@ -167,6 +167,24 @@ func osNSDPDevice(value func(netgearswitch.NsdpDevice) *string) osRead {
 }
 
 var (
+	osIPv6On = osIPv6Field("IPv6 on", func(m virtual.MgmtIPv6Sim) string { return fmt.Sprint(m.Enabled) },
+		func(c netgearswitch.IPv6Config) *string { return osText(c.Enabled) })
+	osIPv6Addresses = osIPv6Field("IPv6 addresses", func(m virtual.MgmtIPv6Sim) string {
+		var out []string
+		for _, a := range m.Addresses {
+			out = append(out, fmt.Sprintf("%s/%d", netip.MustParseAddr(a.Address), a.PrefixLen))
+		}
+		return fmt.Sprint(out)
+	}, func(c netgearswitch.IPv6Config) *string {
+		var out []string
+		for _, a := range c.Addresses {
+			out = append(out, fmt.Sprintf("%s/%d", a.Address, a.PrefixLen))
+		}
+		return model.Ptr(fmt.Sprint(out))
+	})
+	osIPv6Gateway = osIPv6Field("IPv6 gateway", func(m virtual.MgmtIPv6Sim) string { return m.Gateway },
+		func(c netgearswitch.IPv6Config) *string { return model.Ptr(strings.Join(c.Gateways, " ")) })
+
 	osAdmin = osPortField("on or off",
 		func(p *virtual.PortSim) string { return fmt.Sprint(p.Admin) },
 		func(p netgearswitch.PortStatus) *string { return osText(&p.AdminEnabled) })
@@ -716,6 +734,60 @@ var oneStateChanges = map[string]osChange{
 		direct: []func(*virtual.State){func(st *virtual.State) { st.SNMPCommunities = st.SNMPCommunities[:1] }},
 		fields: []osField{osCommunities},
 	},
+	"set_ipv6_enabled": {
+		prepare: osIPv6,
+		steps: []osWrite{func(ctx context.Context, sw *netgearswitch.Switch, w netgearswitch.Write) error {
+			_, err := sw.SetIPv6Enabled(ctx, false, w)
+			return err
+		}, func(ctx context.Context, sw *netgearswitch.Switch, w netgearswitch.Write) error {
+			_, err := sw.SetIPv6Enabled(ctx, true, w)
+			return err
+		}},
+		direct: []func(*virtual.State){func(st *virtual.State) { st.MgmtIPv6.Enabled = false }, func(st *virtual.State) { st.MgmtIPv6.Enabled = true }},
+		fields: []osField{osIPv6On},
+	},
+	"set_ipv6_address": {
+		prepare: osIPv6,
+		steps: []osWrite{func(ctx context.Context, sw *netgearswitch.Switch, w netgearswitch.Write) error {
+			_, err := sw.SetIPv6Address(ctx, "2001:DB8:0::7", 48, w)
+			return err
+		}},
+		direct: []func(*virtual.State){func(st *virtual.State) { st.MgmtIPv6.Addresses = append(st.MgmtIPv6.Addresses, osIPv6Address) }},
+		fields: []osField{osIPv6Addresses},
+	},
+	"delete_ipv6_address": {
+		prepare: func(st *virtual.State) {
+			osIPv6(st)
+			st.MgmtIPv6.Addresses = append(st.MgmtIPv6.Addresses, osIPv6Address, virtual.IPv6AddressSim{Address: "2001:db8::8", PrefixLen: 48, Configured: true})
+		},
+		steps: []osWrite{func(ctx context.Context, sw *netgearswitch.Switch, w netgearswitch.Write) error {
+			_, err := sw.DeleteIPv6Address(ctx, "2001:db8::7", 48, w)
+			return err
+		}},
+		direct: []func(*virtual.State){func(st *virtual.State) { st.MgmtIPv6.Addresses = slices.Delete(st.MgmtIPv6.Addresses, 1, 2) }},
+		fields: []osField{osIPv6Addresses},
+	},
+	"set_ipv6_gateway": {
+		prepare: osIPv6,
+		steps: []osWrite{func(ctx context.Context, sw *netgearswitch.Switch, w netgearswitch.Write) error {
+			_, err := sw.SetIPv6Gateway(ctx, "2001:DB8::1", w)
+			return err
+		}, func(ctx context.Context, sw *netgearswitch.Switch, w netgearswitch.Write) error {
+			_, err := sw.SetIPv6Gateway(ctx, "fe80::1", w)
+			return err
+		}},
+		direct: []func(*virtual.State){func(st *virtual.State) { st.MgmtIPv6.Gateway = "2001:db8::1" }, func(st *virtual.State) { st.MgmtIPv6.Gateway = "fe80::1" }},
+		fields: []osField{osIPv6Gateway},
+	},
+	"delete_ipv6_gateway": {
+		prepare: func(st *virtual.State) { osIPv6(st); st.MgmtIPv6.Gateway = "2001:db8::1" },
+		steps: []osWrite{func(ctx context.Context, sw *netgearswitch.Switch, w netgearswitch.Write) error {
+			_, err := sw.DeleteIPv6Gateway(ctx, w)
+			return err
+		}},
+		direct: []func(*virtual.State){func(st *virtual.State) { st.MgmtIPv6.Gateway = "" }},
+		fields: []osField{osIPv6Gateway},
+	},
 	"generate_ssh_host_key": {
 		prepare: osHostKeys("DSA"),
 		steps: []osWrite{func(ctx context.Context, sw *netgearswitch.Switch, w netgearswitch.Write) error {
@@ -869,6 +941,12 @@ var osHasCertificate = osField{name: "HTTPS certificate",
 		return model.Ptr(fmt.Sprint(*s.Present)), nil
 	}}}
 
+func osIPv6(st *virtual.State) {
+	st.MgmtIPv6 = virtual.MgmtIPv6Sim{Enabled: true, Interface: "VLAN5", Addresses: []virtual.IPv6AddressSim{{Address: "fe80::7", PrefixLen: 64}}}
+}
+
+var osIPv6Address = virtual.IPv6AddressSim{Address: "2001:db8::7", PrefixLen: 48, Configured: true}
+
 func osServiceField(name string) osField {
 	return osField{name: name + " on or off",
 		state: func(st *virtual.State) string { return fmt.Sprint(st.Services[name].Enabled) },
@@ -883,38 +961,16 @@ func osServiceField(name string) osField {
 // write operation changes: the change is made in State only.
 var oneStateReadOnly = map[string]osChange{
 	"get_ipv6_config": {
-		prepare: func(st *virtual.State) {
-			st.MgmtIPv6 = virtual.MgmtIPv6Sim{Enabled: true, Interface: "VLAN5", Addresses: []virtual.IPv6AddressSim{{Address: "FE80::7", PrefixLen: 64}}}
-		},
+		prepare: osIPv6,
 		direct: []func(*virtual.State){func(st *virtual.State) {
-			st.MgmtIPv6.Enabled = false
 			st.MgmtIPv6.DHCP = true
 			st.MgmtIPv6.Autoconfig = true
-			st.MgmtIPv6.Addresses = append(st.MgmtIPv6.Addresses, virtual.IPv6AddressSim{Address: "2001:DB8:0::7", PrefixLen: 48})
-			st.MgmtIPv6.Gateways = []string{"2001:DB8::1"}
 		}},
 		fields: []osField{
-			osIPv6Field("IPv6 on", func(m virtual.MgmtIPv6Sim) string { return fmt.Sprint(m.Enabled) },
-				func(c netgearswitch.IPv6Config) *string { return osText(c.Enabled) }),
 			osIPv6Field("DHCPv6", func(m virtual.MgmtIPv6Sim) string { return fmt.Sprint(m.DHCP) },
 				func(c netgearswitch.IPv6Config) *string { return osText(c.DHCP) }),
 			osIPv6Field("autoconfiguration", func(m virtual.MgmtIPv6Sim) string { return fmt.Sprint(m.Autoconfig) },
 				func(c netgearswitch.IPv6Config) *string { return osText(c.Autoconfig) }),
-			osIPv6Field("IPv6 addresses", func(m virtual.MgmtIPv6Sim) string {
-				var out []string
-				for _, a := range m.Addresses {
-					out = append(out, fmt.Sprintf("%s/%d", netip.MustParseAddr(a.Address), a.PrefixLen))
-				}
-				return fmt.Sprint(out)
-			}, func(c netgearswitch.IPv6Config) *string {
-				var out []string
-				for _, a := range c.Addresses {
-					out = append(out, fmt.Sprintf("%s/%d", a.Address, a.PrefixLen))
-				}
-				return model.Ptr(fmt.Sprint(out))
-			}),
-			osIPv6Field("IPv6 gateways", func(m virtual.MgmtIPv6Sim) string { return strings.ToLower(fmt.Sprint(m.Gateways)) },
-				func(c netgearswitch.IPv6Config) *string { return model.Ptr(fmt.Sprint(c.Gateways)) }),
 		},
 	},
 	"get_users": {

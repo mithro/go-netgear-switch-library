@@ -23,8 +23,10 @@ var operations = map[string]string{
 	"gngsw upload-certificate": "upload_certificate", "gngsw upload-certificate-scp": "upload_certificate_scp",
 	"gngsw upload-ssh-host-key-scp": "upload_ssh_host_key_scp",
 	"gngsw pvid":                    "set_pvid", "gngsw vlan set": "set_vlan_membership", "gngsw vlan create": "create_vlan",
-	"gngsw vlan delete": "delete_vlan", "gngsw ip set": "set_mgmt_ip", "gngsw hostname set": "set_hostname",
-	"gngsw syslog set": "set_syslog_enabled", "gngsw syslog add": "add_syslog_collector", "gngsw syslog remove": "remove_syslog_collector",
+	"gngsw vlan delete": "delete_vlan", "gngsw ip set": "set_mgmt_ip", "gngsw ip6 set": "set_ipv6_enabled", "gngsw ip6 add": "set_ipv6_address",
+	"gngsw ip6 del": "delete_ipv6_address", "gngsw ip6 gateway": "set_ipv6_gateway", "gngsw ip6 del-gateway": "delete_ipv6_gateway",
+	"gngsw hostname set": "set_hostname",
+	"gngsw syslog set":   "set_syslog_enabled", "gngsw syslog add": "add_syslog_collector", "gngsw syslog remove": "remove_syslog_collector",
 	"gngsw snmp-access": "get_snmp_access", "gngsw snmp-community add": "add_snmp_community",
 	"gngsw snmp-community change": "change_snmp_community", "gngsw snmp-community remove": "remove_snmp_community",
 }

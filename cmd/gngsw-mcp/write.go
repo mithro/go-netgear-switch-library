@@ -145,6 +145,7 @@ func registerWriteTools(s *mcp.Server, env EnvFunc) {
 	registerSetService(s, env)
 	registerChangeSNMPCommunity(s, env)
 	registerRemoveSNMPCommunity(s, env)
+	registerIPv6WriteTools(s, env)
 	registerHostKeyTools(s, env)
 	registerCertificateTools(s, env)
 	registerSaveConfig(s, env)

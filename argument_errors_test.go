@@ -141,6 +141,15 @@ func wrongArguments() []wrongArgument {
 		_, err := s.RemoveSNMPCommunity(c, netgearswitch.SNMPCommunityRef{}, w)
 		return err
 	})
+	for _, address := range []string{"", "192.0.2.9", "::ffff:192.0.2.9", "ff02::1", "::", "::1", "fe80::1%eth0", "2001:db8::7/64", "2001:db8::7 eui64"} {
+		add("set_ipv6_address", address, func(c C, s *S, w W) error { return second(s.SetIPv6Address(c, address, 64, w)) })
+		add("delete_ipv6_address", address, func(c C, s *S, w W) error { return second(s.DeleteIPv6Address(c, address, 64, w)) })
+		add("set_ipv6_gateway", address, func(c C, s *S, w W) error { return second(s.SetIPv6Gateway(c, address, w)) })
+	}
+	for _, length := range []int{-1, 0, 129} {
+		add("set_ipv6_address", fmt.Sprint(length), func(c C, s *S, w W) error { return second(s.SetIPv6Address(c, "2001:db8::7", length, w)) })
+		add("delete_ipv6_address", fmt.Sprint(length), func(c C, s *S, w W) error { return second(s.DeleteIPv6Address(c, "2001:db8::7", length, w)) })
+	}
 	add("upload_certificate", "text", func(c C, s *S, _ W) error { return s.UploadCertificate(c, "x", "x", true) })
 	add("upload_certificate_scp", "source", func(c C, s *S, _ W) error {
 		return s.UploadCertificateSCP(c, netgearswitch.SCPCertificate{Source: "user@two words", Password: "x", RemoteDir: "/x"}, true)
@@ -159,6 +168,8 @@ var noWrongArgument = map[string]string{
 	"generate_https_certificate": "has no argument",
 	"delete_https_certificate":   "has no argument",
 	"set_syslog_enabled":         "takes true or false",
+	"set_ipv6_enabled":           "takes true or false",
+	"delete_ipv6_gateway":        "has no argument",
 	"remove_syslog_collector":    "looks for the host in the switch's list",
 }
 

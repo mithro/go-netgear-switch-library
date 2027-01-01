@@ -96,6 +96,9 @@ type (
 	IPv6Config = model.IPv6Config
 	// IPv6Address is one address in an [IPv6Config]. See [model.IPv6Address].
 	IPv6Address = model.IPv6Address
+	// IPv6ChangeResult is what a change such as [Switch.SetIPv6Address] did. See
+	// [model.IPv6ChangeResult].
+	IPv6ChangeResult = model.IPv6ChangeResult
 	// SNMPAccess says who may use SNMP, from [Switch.GetSNMPAccess]. See
 	// [model.SNMPAccess].
 	SNMPAccess = model.SNMPAccess

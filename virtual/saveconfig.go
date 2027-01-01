@@ -66,9 +66,9 @@ type SaveConfigSim struct {
 	Clock func() time.Time
 
 	// SavesAtOnce keeps every change over a restart, as if each had been saved. ASSUMED
-	// for gs105pe, gs110emx and gs305ep, which have no known way to save. The gs728tpp
-	// has a startup configuration, so there a change is lost, which is ASSUMED too. The
-	// manual of the S3300 says that it saves changes by itself, which was never seen.
+	// for gs105pe, gs110emx and gs305ep, which have no known way to save. INFERRED for the
+	// gs728tpp: its page for IPv6 was seen to write the startup configuration at once, and
+	// its web UI has no way to save. The manual of the S3300 says that it saves changes by itself, which was never seen.
 	SavesAtOnce bool
 
 	// saved is the configuration that was last saved.
@@ -98,7 +98,7 @@ func newSaveConfigSim(modelKey string) SaveConfigSim {
 		InProcessDelay: 130 * time.Millisecond,
 		InProcess:      observedSaveTime[modelKey],
 		Logs:           modelKey == "gsm7228ps",
-		SavesAtOnce:    modelKey == "gs105pe" || modelKey == "gs110emx" || modelKey == "gs305ep",
+		SavesAtOnce:    modelKey == "gs105pe" || modelKey == "gs110emx" || modelKey == "gs305ep" || modelKey == "gs728tpp",
 	}
 }
 
@@ -220,8 +220,10 @@ func (s *State) runningConfig() string {
 	}
 	syslog := s.Syslog
 	syslog.Collectors = append([]SyslogCollectorSim{}, syslog.Collectors...) // nil and empty are the same
+	mgmtIPv6 := s.MgmtIPv6
+	mgmtIPv6.Addresses = append([]IPv6AddressSim{}, mgmtIPv6.Addresses...)
 	text, err := json.Marshal([]any{
-		ports, poe, poeConfig, vlans, s.Pvids, s.Hostname, s.Mgmt, syslog, s.Users, services,
+		ports, poe, poeConfig, vlans, s.Pvids, s.Hostname, s.Mgmt, mgmtIPv6, syslog, s.Users, services,
 		s.SwitchportAccessVlan, s.SwitchportNativeVlan, allowed,
 		generalLists(s.SwitchportGeneralUntagged), generalLists(s.SwitchportGeneralTagged), s.accessConfig(), s.Dot1qVLANsOff, hostKey,
 	})

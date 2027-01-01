@@ -38,7 +38,7 @@ type Write struct {
 	// [Switch.SetVlanMembership]), one that changes the speed or flow control of a member
 	// of a LAG (see [Switch.SetPortSpeed]), one that could cut the power of a device (see
 	// [Switch.SetPoEConfig]), one that could cut off access to the switch (see
-	// [Switch.SetService] and [Switch.RemoveSNMPCommunity]) or replace its host key or
+	// [Switch.SetService], [Switch.RemoveSNMPCommunity] and [Switch.SetIPv6Address]) or replace its host key or
 	// certificate (see [Switch.GenerateSSHHostKey], [Switch.UploadSSHHostKeySCP] and
 	// [Switch.GenerateHTTPSCertificate]),
 	// or one of the few that always need it: [Switch.SetMgmtIP],

@@ -63,16 +63,15 @@ func (f *CliFace) isM4300() bool {
 	return f.usesIPManagementDialect()
 }
 
-// cliDotted renders one "Label.......... value" dotted-leader line,
-// mirroring Python `_dotted` (cli_fastpath.py:69-71) EXACTLY: fill =
-// max(2, 46 - len(label)), and ALWAYS a single space before value (even
-// when value is "").
+// cliDotted renders one "Label........... value" line. In all captures in
+// fastpath/testdata/cli the label and its dots fill 47 columns, before a space and the
+// value, but for the first line of "show poe". (Python's fake fills 46.)
 func cliDotted(label, value string) string {
-	fill := 46 - len(label)
-	if fill < 2 {
-		fill = 2
-	}
-	return label + strings.Repeat(".", fill) + " " + value
+	return cliDottedTo(47, label, value)
+}
+
+func cliDottedTo(columns int, label, value string) string {
+	return label + strings.Repeat(".", max(2, columns-len(label))) + " " + value
 }
 
 // cliTable renders headers + a "----" ruler + rows as FASTPATH's

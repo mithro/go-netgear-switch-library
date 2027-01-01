@@ -113,6 +113,13 @@ func For(m *model.SwitchModel, backend model.Backend, op Operation) Capability {
 		return Capability{ModelKey: m.Key, Backend: backend, Operation: op, Support: SupportUnsupported, Reason: reason}
 	}
 
+	if ipv6Changes[op.Name] {
+		out := ipv6Change(m, backend, op)
+		if out.Supported() && onConsole {
+			out.Caveat = consoleCaveat + "; " + out.Caveat
+		}
+		return out
+	}
 	if op.Name == "get_poe_budget" {
 		out := poeBudget(m, backend, op)
 		if out.Supported() && onConsole {
