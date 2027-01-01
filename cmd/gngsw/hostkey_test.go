@@ -182,6 +182,9 @@ func (overIPv6) ConnectedTo() (local, remote netip.Addr) {
 
 func TestIP6AsksForForce(t *testing.T) {
 	vsw := startVirtualSwitch(t, "gsm7252ps")
+	vsw.State.LockState()
+	vsw.State.MgmtIPv6.Addresses = append(vsw.State.MgmtIPv6.Addresses, virtual.IPv6AddressSim{Address: "2001:db8::7", PrefixLen: 64, Configured: true})
+	vsw.State.UnlockState()
 	at := func(resolve.Params) (*netgearswitch.Switch, error) {
 		session, err := vsw.CliSession()
 		if err != nil {

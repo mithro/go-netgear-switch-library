@@ -1,11 +1,14 @@
 package ipv6
 
 import (
+	"context"
 	"errors"
+	"net"
 	"net/netip"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/mithro/go-netgear-switch-library/model"
 )
@@ -49,15 +52,15 @@ func TestPlanAsksForForce(t *testing.T) {
 		"console":            {Connection{Console: true}, nil},
 		"tunnel":             {from("127.0.0.1", "127.0.0.1"), nil},
 		"tunnel over IPv6":   {from("::1", "::1"), nil},
-		"address not listed": {from("2001:db8:9::1", "2001:db8:9::7"), []Change{off, set, unset}},
+		"address not listed": {from("2001:db8:9::1", "2001:db8:9::7"), nil},
 	} {
-		unknown := map[string]bool{"unknown": true, "console": true, "tunnel": true, "tunnel over IPv6": true}[name]
+		unknown := map[string]bool{"unknown": true, "console": true, "tunnel": true, "tunnel over IPv6": true, "address not listed": true}[name]
 		for _, c := range []Change{off, add, del, other, set, unset} {
 			p, err := c.Plan(here, tc.conn, false)
 			if want := slices.Contains(tc.cut, c); errors.Is(err, model.ErrLockOut) != want || (err != nil) != want {
 				t.Errorf("%s, %s: %v, want force %v", name, c, err, want)
 			}
-			if err == nil && (p.Cuts || p.Done || strings.Contains(strings.Join(p.Warnings, " "), "not known") != (unknown && c != add)) {
+			if err == nil && (p.Cuts || p.Done || strings.Contains(strings.Join(p.Warnings, " "), "not known") != unknown) {
 				t.Errorf("%s, %s: %+v", name, c, p)
 			}
 			p, err = c.Plan(here, tc.conn, true)
@@ -69,6 +72,124 @@ func TestPlanAsksForForce(t *testing.T) {
 	for _, conn := range []Connection{far, {}} { // the first gateway replaces nothing
 		if p, err := set.Plan(config(&on, "", "2001:db8::7/64"), conn, false); err != nil || len(p.Warnings) > 0 {
 			t.Errorf("the first gateway: %+v, %v", p, err)
+		}
+	}
+}
+
+// An address can cut a connection by what the switch then takes for its own network.
+func TestPlanAsksForForceForAPrefix(t *testing.T) {
+	on := true
+	here := config(&on, "fe80::1", "fe80::7/64", "2001:db8::7/128", "2001:db8:1::7/64", "2001:db8:1::8/128")
+	add := func(length int) Change {
+		return Change{Kind: AddAddress, Address: "2001:db8:2::7", PrefixLen: length}
+	}
+	del := Change{Kind: DeleteAddress, Address: "2001:db8:1::7", PrefixLen: 64}
+	far := from("2001:db8:5::99", "2001:db8::7")
+	for name, tc := range map[string]struct {
+		c    Change
+		conn Connection
+		cut  bool
+	}{
+		"a prefix too short":               {add(32), far, true},
+		"the right one":                    {add(64), far, false},
+		"our own address":                  {Change{Kind: AddAddress, Address: "2001:db8:5::99", PrefixLen: 128}, far, true},
+		"already in its network":           {add(32), from("2001:db8:1::99", "2001:db8::7"), false},
+		"the prefix of another address":    {del, from("2001:db8:1::99", "2001:db8::7"), true},
+		"the same, to a /128 in it":        {del, from("2001:db8:1::99", "2001:db8:1::8"), true},
+		"a prefix that is not in use":      {del, far, false},
+		"over IPv4":                        {add(32), from("192.0.2.9", "192.0.2.1"), false},
+		"link-local, which has its own":    {add(32), from("fe80::99", "fe80::7"), false},
+		"link-local, the prefix of others": {del, from("fe80::99", "fe80::7"), false},
+	} {
+		if _, err := tc.c.Plan(here, tc.conn, false); errors.Is(err, model.ErrLockOut) != tc.cut || (err != nil) != tc.cut {
+			t.Errorf("%s: %v, want force %v", name, err, tc.cut)
+		}
+		if p, err := tc.c.Plan(here, tc.conn, true); err != nil || p.Cuts != tc.cut {
+			t.Errorf("%s with force: %+v, %v", name, p, err)
+		}
+	}
+	here.Addresses = append(here.Addresses, config(&on, "", "2001:db8:1::6/48").Addresses...)
+	if p, err := del.Plan(here, from("2001:db8:1::99", "2001:db8::7"), false); err != nil || p.Cuts {
+		t.Errorf("another address has the network too: %+v, %v", p, err)
+	}
+}
+
+type tcpConn struct {
+	net.Conn
+	local, remote string
+}
+
+func (c tcpConn) LocalAddr() net.Addr {
+	return net.TCPAddrFromAddrPort(netip.MustParseAddrPort(c.local))
+}
+func (c tcpConn) RemoteAddr() net.Addr {
+	return net.TCPAddrFromAddrPort(netip.MustParseAddrPort(c.remote))
+}
+
+// The system writes an IPv4 address of a socket for both as an IPv6 one, and a link-local one with its zone.
+func TestEnds(t *testing.T) {
+	for _, tc := range [][4]string{
+		{"[fe80::99%eth0]:5000", "[fe80::7%eth0]:22", "fe80::99", "fe80::7"},
+		{"[::ffff:192.0.2.9]:5000", "[::ffff:192.0.2.1]:22", "192.0.2.9", "192.0.2.1"},
+		{"[2001:db8::9]:5000", "[2001:db8::7]:22", "2001:db8::9", "2001:db8::7"},
+	} {
+		if local, remote := Ends(tcpConn{local: tc[0], remote: tc[1]}); local.String() != tc[2] || remote.String() != tc[3] {
+			t.Errorf("%s: %s, %s", tc[1], local, remote)
+		}
+	}
+	if local, remote := Ends(nil); local.IsValid() || remote.IsValid() {
+		t.Errorf("no connection: %s, %s", local, remote)
+	}
+	client, server := net.Pipe()
+	defer client.Close() //nolint:errcheck // nothing to do about it
+	defer server.Close() //nolint:errcheck // nothing to do about it
+	if local, remote := Ends(client); local.IsValid() || remote.IsValid() {
+		t.Errorf("no TCP: %s, %s", local, remote)
+	}
+}
+
+func TestAwait(t *testing.T) {
+	on := true
+	before, there := config(&on, ""), config(&on, "", "2001:db8::7/64")
+	add := Change{Kind: AddAddress, Address: "2001:db8::7", PrefixLen: 64}
+	type look struct {
+		cfg   model.IPv6Config
+		doubt string
+		err   error
+	}
+	gone := errors.New("gone")
+	for name, tc := range map[string]struct {
+		looks []look // the last one stays
+		n     int
+		doubt string
+		err   error
+		stop  bool
+	}{
+		"at once":           {[]look{{there, "", nil}}, 1, "", nil, false},
+		"after two seconds": {[]look{{before, "", nil}, {before, "", nil}, {there, "", nil}}, 3, "", nil, false},
+		"tentative first":   {[]look{{there, "TENT", nil}, {there, "", nil}}, 2, "", nil, false},
+		"stays tentative":   {[]look{{there, "TENT", nil}}, looks, "TENT", nil, false},
+		"never":             {[]look{{before, "", nil}}, looks, "", nil, false},
+		"cannot be read":    {[]look{{before, "", nil}, {before, "", gone}}, 2, "", gone, false},
+		"cancelled":         {[]look{{before, "", nil}}, 1, "", nil, true},
+	} {
+		n := 0
+		sleep := func(_ context.Context, d time.Duration) error {
+			if d <= 0 {
+				t.Errorf("%s: no pause", name)
+			}
+			if tc.stop {
+				return context.Canceled
+			}
+			return nil
+		}
+		_, doubt, err := add.Await(t.Context(), before, sleep, func(context.Context) (model.IPv6Config, string, error) {
+			l := tc.looks[min(n, len(tc.looks)-1)]
+			n++
+			return l.cfg, l.doubt, l.err
+		})
+		if n != tc.n || doubt != tc.doubt || !errors.Is(err, tc.err) {
+			t.Errorf("%s: %d looks, %q, %v", name, n, doubt, err)
 		}
 	}
 }

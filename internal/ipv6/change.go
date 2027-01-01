@@ -1,8 +1,10 @@
 package ipv6
 
 import (
+	"context"
 	"fmt"
 	"slices"
+	"time"
 
 	"github.com/mithro/go-netgear-switch-library/model"
 )
@@ -112,7 +114,7 @@ func (c Change) Plan(before model.IPv6Config, conn Connection, force bool) (Plan
 		}
 	default:
 		if off {
-			return refuse("IPv6 is off, and nobody has recorded what the switch shows of its addresses and gateway then; turn it on first")
+			return refuse("IPv6 is off, and nobody has recorded what the switch shows of its addresses and gateway then; turn it on first, on the GS728TPP in its web UI")
 		}
 	}
 
@@ -133,8 +135,12 @@ func (c Change) Plan(before model.IPv6Config, conn Connection, force bool) (Plan
 			if has >= 0 {
 				p.Done = true
 				p.Warnings = append(p.Warnings, learnt("this address", before.Addresses[has].Origin))
+				return p, nil
 			}
-			return p, nil
+			if uses.gateway && conn.in(model.IPv6Address{Address: c.Address, PrefixLen: c.PrefixLen}) {
+				cuts = fmt.Sprintf("this connection comes from %s over a gateway, and with %s the switch would look for it on its own network", conn.Local, c.prefix())
+			}
+			break
 		}
 		if has < 0 {
 			p.Done = true
@@ -145,6 +151,8 @@ func (c Change) Plan(before model.IPv6Config, conn Connection, force bool) (Plan
 		}
 		if uses.address != nil && uses.address.Address == c.Address {
 			cuts = "this connection goes to that address"
+		} else if uses.link && !slices.ContainsFunc(slices.Delete(slices.Clone(before.Addresses), has, has+1), conn.in) {
+			cuts = fmt.Sprintf("this connection comes from %s, which the switch only reaches without a gateway by the prefix of that address", conn.Local)
 		}
 	case SetGateway:
 		if slices.Contains(before.Gateways, c.Address) {
@@ -164,7 +172,11 @@ func (c Change) Plan(before model.IPv6Config, conn Connection, force bool) (Plan
 			cuts = fmt.Sprintf("this connection goes to %s from another network, so its answers come over the gateway", conn.Remote)
 		}
 	}
-	if uses.unknown != "" && c.Kind != TurnOn && (c.Kind != SetGateway || len(before.Gateways) > 0) {
+	switch {
+	case uses.unknown == "" || c.Kind == TurnOn || c.Kind == SetGateway && len(before.Gateways) == 0:
+	case c.Kind == AddAddress:
+		p.Warnings = append(p.Warnings, fmt.Sprintf("%s; whoever came over a gateway from a network that %s covers is cut off", uses.unknown, c.prefix()))
+	default:
 		p.Warnings = append(p.Warnings, uses.unknown+"; whoever needed what was changed is cut off")
 	}
 	if cuts != "" {
@@ -179,9 +191,9 @@ func (c Change) Plan(before model.IPv6Config, conn Connection, force bool) (Plan
 
 func learnt(what string, origin *string) string {
 	if origin != nil {
-		return fmt.Sprintf("the switch has %s already (%s), so nothing was sent; it was not configured, and can go", what, *origin)
+		return fmt.Sprintf("the switch has %s already (%s), so nothing was sent; it was not configured, and can go. It cannot be configured while it is there", what, *origin)
 	}
-	return "the switch has " + what + " already, so nothing was sent; it does not show whether that was configured, or learnt and can go"
+	return "the switch has " + what + " already, so nothing was sent; it does not show whether that was configured, or learnt and can go. It cannot be configured while it is there"
 }
 
 // Verify returns what a person should know of after, which the switch showed after the
@@ -200,7 +212,7 @@ func (c Change) Verify(before, after model.IPv6Config) ([]string, error) {
 		}
 	case AddAddress:
 		if !listed {
-			return wrong("the switch does not list %s; look again later, since how long it needs to show an address was never measured", c.prefix())
+			return wrong("the switch does not list %s, which was looked for %d times, a second apart; how long it needs to show an address was never measured, so look again later", c.prefix(), looks)
 		}
 	case DeleteAddress:
 		if listed {
@@ -211,7 +223,7 @@ func (c Change) Verify(before, after model.IPv6Config) ([]string, error) {
 			return wrong("the switch does not list the IPv6 gateway %s", c.Address)
 		}
 		if len(after.Gateways) > 1 {
-			return []string{fmt.Sprintf("the switch lists several gateways: %v; the others may be learnt from routers", after.Gateways)}, nil
+			return []string{fmt.Sprintf("the switch lists several gateways: %v; the others may be learnt from routers, or still be configured", after.Gateways)}, nil
 		}
 	case DeleteGateway:
 		for _, g := range before.Gateways {
@@ -219,10 +231,43 @@ func (c Change) Verify(before, after model.IPv6Config) ([]string, error) {
 				if len(after.Gateways) == 0 {
 					return nil, nil
 				}
-				return []string{fmt.Sprintf("the switch still lists %v, which it may have learnt from routers", after.Gateways)}, nil
+				return []string{fmt.Sprintf("the switch still lists %v, which it may have learnt from routers, or which may still be configured", after.Gateways)}, nil
 			}
 		}
 		return wrong("the switch still lists the gateway %v, as it may if it learnt that from a router", after.Gateways)
 	}
 	return nil, nil
+}
+
+// looks is how often Await reads, with a second between two. A switch first checks whether
+// another device has a new address, usually for about a second (RFC 4862).
+const looks = 5
+
+// Await reads the configuration after c was made, until it shows what was asked, for a few
+// seconds. read also returns what the switch says against the address of c, or "". The
+// result is that of the last read.
+func (c Change) Await(ctx context.Context, before model.IPv6Config, sleep func(context.Context, time.Duration) error,
+	read func(context.Context) (model.IPv6Config, string, error)) (after model.IPv6Config, doubt string, err error) {
+	for look := 1; ; look++ {
+		after, doubt, err = read(ctx)
+		if err != nil || look == looks {
+			return after, doubt, err
+		}
+		if _, wrong := c.Verify(before, after); wrong == nil && (doubt == "" || c.Kind != AddAddress) {
+			return after, "", nil
+		}
+		if sleep(ctx, time.Second) != nil { // what was read is still true
+			return after, doubt, nil
+		}
+	}
+}
+
+// Find returns the address of c in cfg, or nil.
+func (c Change) Find(cfg model.IPv6Config) *model.IPv6Address {
+	for i, a := range cfg.Addresses {
+		if a.Address == c.Address {
+			return &cfg.Addresses[i]
+		}
+	}
+	return nil
 }

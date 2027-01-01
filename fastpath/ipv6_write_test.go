@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/mithro/go-netgear-switch-library/fastpath"
 	"github.com/mithro/go-netgear-switch-library/internal/startfake"
@@ -62,7 +63,7 @@ func newIPv6Session(t *testing.T) (*ipv6Session, *virtual.State, *fastpath.Write
 	st.MgmtIPv6.Addresses = []virtual.IPv6AddressSim{{Address: "fe80::7", PrefixLen: 64}, {Address: "2001:db8::7", PrefixLen: 64, Configured: true}, {Address: "2001:db8::9", PrefixLen: 64}}
 	st.MgmtIPv6.Gateways, st.MgmtIPv6.Gateway = nil, "fe80::1"
 	s := &ipv6Session{Session: virtual.NewCliFace(st, spec), local: "192.0.2.9", remote: "192.0.2.1", over: model.BackendSSH}
-	w, err := fastpath.NewWriter(s, m)
+	w, err := fastpath.NewWriter(s, m, fastpath.WithClock(nil, func(ctx context.Context, _ time.Duration) error { return ctx.Err() }))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -208,6 +209,8 @@ func TestIPv6ChangeThatCannotBeConfirmed(t *testing.T) {
 			[]error{model.ErrNotReadBack}, []error{fastpath.ErrNothingChanged}, "", 0},
 		"answered, look lost": {false, func() (string, error, bool) { return "Perhaps.", nil, true }, func(int) (string, error, bool) { return "", broken, true },
 			nil, []error{fastpath.ErrNothingChanged, model.ErrNotReadBack}, `"Perhaps."`, 1},
+		"answered, look never sent": {false, func() (string, error, bool) { return "Perhaps.", nil, true }, func(int) (string, error, bool) { return "", fastpath.ErrNotSent, true },
+			nil, []error{fastpath.ErrNothingChanged, fastpath.ErrNotSent}, "NOT KNOWN", 1},
 		"refused": {false, func() (string, error, bool) { return "% Invalid input detected at '^' marker.", nil, true }, nil,
 			[]error{fastpath.ErrCliCommandRejected}, []error{fastpath.ErrNothingChanged}, "still lists 2001:db8::7/64", 0},
 		"ignored": {false, func() (string, error, bool) { return "", nil, true }, nil, nil, []error{fastpath.ErrNothingChanged}, "still lists 2001:db8::7/64", 0},
@@ -216,8 +219,11 @@ func TestIPv6ChangeThatCannotBeConfirmed(t *testing.T) {
 		if tc.force {
 			s.local, s.remote = "2001:db8::5", "2001:db8::7"
 		}
-		looks := 0
+		looks, shows := 0, 0
 		s.answer = func(command string) (string, error, bool) {
+			if len(s.sent) > 0 && strings.HasPrefix(command, "show") {
+				shows++
+			}
 			switch {
 			case !strings.HasPrefix(command, "show"):
 				if tc.command != nil {
@@ -232,6 +238,9 @@ func TestIPv6ChangeThatCannotBeConfirmed(t *testing.T) {
 		r, err := delIPv6("2001:db8::7", 64)(w, t.Context(), tc.force)
 		if len(s.sent) != 1 || s.renewed != tc.renewed {
 			t.Errorf("%s: sent %q, renewed %d", name, s.sent, s.renewed)
+		}
+		if name == "refused" && shows != 1 {
+			t.Errorf("looked %d times after a refusal, which does not change", shows)
 		}
 		if name == "look lost once" {
 			if err != nil || !r.Changed {
@@ -259,5 +268,78 @@ func TestIPv6ChangeThatCannotBeConfirmed(t *testing.T) {
 	s.answer = func(string) (string, error, bool) { return "", broken, true }
 	if _, err := turnIPv6(false)(w, t.Context(), true); !errors.Is(err, fastpath.ErrNothingChanged) || len(s.sent) != 0 {
 		t.Errorf("not read before: %v, %q", err, s.sent)
+	}
+}
+
+// A switch first checks whether another device has the address.
+func TestIPv6AddressThatTakesTime(t *testing.T) {
+	for name, tc := range map[string]struct {
+		old, new string // in the answers
+		until    int    // the look that has the real one
+		want     string // in the warnings, or the error
+		good     bool
+	}{
+		"later":     {"IPv6 Prefix is ................................ 2001:DB8::8/64\n", "", 3, "", true},
+		"never":     {"IPv6 Prefix is ................................ 2001:DB8::8/64\n", "", 99, "does not list 2001:db8::8/64", false},
+		"tentative": {"2001:DB8::8/64", "2001:DB8::8/64 [TENT]", 3, "", true},
+		"stays":     {"2001:DB8::8/64", "2001:DB8::8/64 [TENT]", 99, "[TENT]", true},
+	} {
+		s, _, w := newIPv6Session(t)
+		looks := 0
+		s.answer = func(command string) (string, error, bool) {
+			if len(s.sent) == 0 || !strings.HasPrefix(command, "show") {
+				return "", nil, false
+			}
+			text, err := s.Session.Run(t.Context(), command)
+			if looks++; looks < tc.until {
+				if !strings.Contains(text, tc.old) {
+					t.Errorf("%s: no %q in %q", name, tc.old, text)
+				}
+				text = strings.Replace(text, tc.old, tc.new, 1)
+			}
+			return text, err, true
+		}
+		r, err := addIPv6("2001:db8::8", 64)(w, t.Context(), false)
+		text := strings.Join(r.Warnings, " ")
+		if err != nil {
+			text = err.Error()
+		}
+		if (err == nil) != tc.good || !strings.Contains(text, tc.want) || tc.want == "" && strings.Contains(text, "TENT") || len(s.sent) != 1 || strings.Contains(text, "0x") {
+			t.Errorf("%s: %+v, %v, sent %q", name, r, err, s.sent)
+		}
+	}
+}
+
+// The manual does not say that a second gateway replaces the first.
+func TestIPv6GatewayThatStays(t *testing.T) {
+	s, st, w := newIPv6Session(t)
+	s.answer = func(command string) (string, error, bool) {
+		if strings.HasPrefix(command, "network ipv6 gateway") {
+			st.LockState()
+			st.MgmtIPv6.Gateways = []string{"fe80::1"}
+			st.UnlockState()
+		}
+		return "", nil, false
+	}
+	if r, err := gatewayIPv6("fe80::2")(w, t.Context(), false); err != nil || !strings.Contains(strings.Join(r.Warnings, " "), "still be configured") {
+		t.Errorf("%+v, %v", r, err)
+	}
+}
+
+// One new login is enough after a change, however often it looks.
+func TestIPv6ChangeLogsInAgainOnce(t *testing.T) {
+	s, _, w := newIPv6Session(t)
+	looks := 0
+	s.answer = func(command string) (string, error, bool) {
+		if !strings.HasPrefix(command, "show") {
+			return "", nil, true // it is ignored, so the library looks again
+		}
+		if len(s.sent) > 0 {
+			looks++
+		}
+		return "", fastpath.ErrCliTransport, looks%2 == 1
+	}
+	if _, err := addIPv6("2001:db8::8", 64)(w, t.Context(), false); !errors.Is(err, model.ErrNotReadBack) || s.renewed != 1 || looks != 3 {
+		t.Errorf("%v, renewed %d times in %d looks", err, s.renewed, looks)
 	}
 }

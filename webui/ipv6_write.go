@@ -88,7 +88,8 @@ func (w *Writer) DeleteIPv6Address(ctx context.Context, address string, prefixLe
 }
 
 // SetIPv6Gateway sets the default router for IPv6. Like the page, it removes the one that was
-// there in the same request. If the switch lists several, nothing is sent and the error
+// there in the same request, and first: if the switch refuses only the new one, it has none, and the
+// error says what it lists then. If the switch lists several, nothing is sent and the error
 // wraps [model.ErrNothingChanged]. See [Writer.SetIPv6Address].
 func (w *Writer) SetIPv6Gateway(ctx context.Context, gateway string, force bool) (model.IPv6ChangeResult, error) {
 	return w.changeIPv6(ctx, "set_ipv6_gateway", ipv6.Change{Kind: ipv6.SetGateway, Address: gateway}, force)
@@ -133,9 +134,18 @@ func (w *Writer) changeIPv6(ctx context.Context, operation string, c ipv6.Change
 		if errors.As(err, &notSent) {
 			return none, fmt.Errorf("%w: %w", model.ErrNothingChanged, err)
 		}
+		if c.Kind == ipv6.SetGateway && len(before.Gateways) > 0 { // which goes first, in the same request
+			err = fmt.Errorf("%w; %s", err, w.gatewaysNow(ctx, before.Gateways[0], plan.Cuts))
+		}
 		return none, err
 	}
-	after, err := getIPv6Config(ctx, w.session, w.model, w.spec)
+	after, doubt, err := c.Await(ctx, before, w.sleep, func(ctx context.Context) (model.IPv6Config, string, error) {
+		now, states, err := getIPv6States(ctx, w.session, w.model, w.spec)
+		if state := states[c.Address]; state != "1" { // preferred
+			return now, state, err
+		}
+		return now, "", err
+	})
 	if err != nil {
 		return none, errUnverified(what, err)
 	}
@@ -143,8 +153,39 @@ func (w *Writer) changeIPv6(ctx context.Context, operation string, c ipv6.Change
 	if err != nil {
 		return none, err
 	}
+	if doubt != "" {
+		warnings = append(warnings, ipv6State(c.Address, doubt))
+	}
 	return model.IPv6ChangeResult{Before: before, After: after, Changed: true, Warnings: append(append(plan.Warnings, warnings...),
 		"the switch seems to save this at once, by one look at its startup configuration, so a restart would not undo it; that was not tried")}, nil
+}
+
+// gatewaysNow says what became of the gateway old after an error of the request that
+// removes it and sets another. If that could cut the connection, nothing is read.
+func (w *Writer) gatewaysNow(ctx context.Context, old string, cuts bool) string {
+	gone := fmt.Sprintf("the same request removes the old gateway %s first, so that may be gone", old)
+	if cuts {
+		return gone + "; look with get_ipv6_config"
+	}
+	now, err := getIPv6Config(ctx, w.session, w.model, w.spec)
+	switch {
+	case err != nil:
+		return fmt.Sprintf("%s, and the gateways could not be read: %v", gone, err)
+	case len(now.Gateways) == 0:
+		return fmt.Sprintf("the same request removes the old gateway %s first, and the switch now lists NO IPv6 gateway: set one again", old)
+	}
+	return fmt.Sprintf("the switch now lists the IPv6 gateway %s", strings.Join(now.Gateways, ", "))
+}
+
+// ipv6State is a warning about an address with the status state, by RFC 4293.
+func ipv6State(address, state string) string {
+	switch state {
+	case "6", "8":
+		return fmt.Sprintf("the switch lists %s as tentative (status %s): it is still checking whether another device has this address, so look again", address, state)
+	case "7":
+		return fmt.Sprintf("the switch lists %s as a duplicate (status 7): another device has this address, so the switch does not use it", address)
+	}
+	return fmt.Sprintf("the switch lists %s with the status %s and not 1, so it may not use it; look again", address, state)
 }
 
 // goaheadIPv6Body is the request for c, from the script of the page, as quoted in issue #28

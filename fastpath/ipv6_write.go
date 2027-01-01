@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/mithro/go-netgear-switch-library/internal/cli"
 	"github.com/mithro/go-netgear-switch-library/internal/ipv6"
@@ -52,8 +53,10 @@ func (w *Writer) SetIPv6Enabled(ctx context.Context, on, force bool) (model.IPv6
 // SetIPv6Address adds an IPv6 address to those of the management interface. The others
 // stay. The manual asks for a global address, so a link-local one gives an error
 // wrapping [model.ErrConfig]. "show network" does not tell a configured address from one that
-// the switch learnt, so for one that is there already nothing is sent, and a warning says
-// that. See [Writer.SetIPv6Enabled] for the rest.
+// the switch learnt, so for one that is there already nothing is sent, with force too, and a
+// warning says that: an address that is there only because it was learnt cannot be made to
+// stay. A new address is looked for during some seconds, since the switch may
+// first check whether another device has it. See [Writer.SetIPv6Enabled] for the rest.
 func (w *Writer) SetIPv6Address(ctx context.Context, address string, prefixLen int, force bool) (model.IPv6ChangeResult, error) {
 	return w.changeIPv6(ctx, ipv6.Change{Kind: ipv6.AddAddress, Address: address, PrefixLen: prefixLen}, force)
 }
@@ -66,8 +69,9 @@ func (w *Writer) DeleteIPv6Address(ctx context.Context, address string, prefixLe
 	return w.changeIPv6(ctx, ipv6.Change{Kind: ipv6.DeleteAddress, Address: address, PrefixLen: prefixLen}, force)
 }
 
-// SetIPv6Gateway sets the default router for IPv6, a global or link-local address. Gateways
-// that the switch learnt can stay beside it. See [Writer.SetIPv6Enabled] for the rest.
+// SetIPv6Gateway sets the default router for IPv6, a global or link-local address. ASSUMED:
+// that it replaces one that was set. The manual speaks of "gateways", so that one may stay, as
+// those do that the switch learnt; a warning names what is listed then. See [Writer.SetIPv6Enabled] for the rest.
 func (w *Writer) SetIPv6Gateway(ctx context.Context, gateway string, force bool) (model.IPv6ChangeResult, error) {
 	return w.changeIPv6(ctx, ipv6.Change{Kind: ipv6.SetGateway, Address: gateway}, force)
 }
@@ -79,8 +83,11 @@ func (w *Writer) DeleteIPv6Gateway(ctx context.Context, force bool) (model.IPv6C
 	return w.changeIPv6(ctx, ipv6.Change{Kind: ipv6.DeleteGateway}, force)
 }
 
-// ipv6Cmd is the command for c. "no network ipv6 address" without an address would remove
-// all of them.
+// errNoWait ends the looks at a change that the switch did not simply accept.
+var errNoWait = errors.New("no need to wait")
+
+// ipv6Cmd is the command for c. ASSUMED: that "no network ipv6 address" without an address
+// would remove all of them, so it is never sent.
 func ipv6Cmd(c ipv6.Change) string {
 	switch c.Kind {
 	case ipv6.TurnOn:
@@ -139,11 +146,23 @@ func (w *Writer) changeIPv6(ctx context.Context, c ipv6.Change, force bool) (mod
 		return none, unknown("", err)
 	}
 	said = strings.TrimSpace(said)
-	after, err := w.reader.GetIPv6Config(ctx)
-	// If the connection failed only then, another one can tell, unless the change cut it.
-	if errors.Is(err, ErrCliTransport) && !plan.Cuts && renewSession(w.session, err) {
-		after, err = w.reader.GetIPv6Config(ctx)
+	sleep := w.sleep
+	if said != "" { // then there is nothing to wait for
+		sleep = func(context.Context, time.Duration) error { return errNoWait }
 	}
+	renewed := false
+	after, doubt, err := c.Await(ctx, before, sleep, func(ctx context.Context) (model.IPv6Config, string, error) {
+		now, err := w.reader.GetIPv6Config(ctx)
+		// If the connection failed only then, another one can tell, unless the change cut it.
+		if errors.Is(err, ErrCliTransport) && !plan.Cuts && !renewed && renewSession(w.session, err) {
+			renewed = true
+			now, err = w.reader.GetIPv6Config(ctx)
+		}
+		if a := c.Find(now); a != nil && a.Origin == nil && a.OriginText != nil {
+			return now, *a.OriginText, err
+		}
+		return now, "", err
+	})
 	switch {
 	case err != nil && said == "":
 		return none, errNotReadBack(fmt.Sprintf("%q", command), err)
@@ -160,6 +179,10 @@ func (w *Writer) changeIPv6(ctx context.Context, c ipv6.Change, force bool) (mod
 	}
 	if err != nil {
 		return none, err
+	}
+	if doubt != "" {
+		warnings = append(warnings, fmt.Sprintf("the switch lists %s with the word [%s], which this library does not know: the switch may still be checking "+
+			"whether another device has this address, or have found one, and then does not use it; look again", c.Address, doubt))
 	}
 	return model.IPv6ChangeResult{Before: before, After: after, Changed: true, Warnings: append(append(plan.Warnings, warnings...),
 		"the change is not saved, so a restart of the switch brings the old state back; save_config saves all that is running")}, nil

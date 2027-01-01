@@ -16,15 +16,20 @@ func (r *Reader) GetIPv6Config(ctx context.Context) (model.IPv6Config, error) {
 }
 
 func getIPv6Config(ctx context.Context, session Session, m *model.SwitchModel, spec *HTTPModelSpec) (model.IPv6Config, error) {
+	out, _, err := getIPv6States(ctx, session, m, spec)
+	return out, err
+}
+
+func getIPv6States(ctx context.Context, session Session, m *model.SwitchModel, spec *HTTPModelSpec) (model.IPv6Config, map[string]string, error) {
 	path, err := requirePath(m.Key, spec.IPv6Path, "IPv6 configuration")
 	if err != nil {
-		return model.IPv6Config{}, err
+		return model.IPv6Config{}, nil, err
 	}
 	page, err := session.GetPage(ctx, path)
 	if err != nil {
-		return model.IPv6Config{}, err
+		return model.IPv6Config{}, nil, err
 	}
-	return ParseGoAheadIPv6(page)
+	return parseGoAheadIPv6(page)
 }
 
 // ParseGoAheadIPv6 parses the IPv6 settings of the gs728tpp. The page lists every
@@ -36,15 +41,22 @@ func getIPv6Config(ctx context.Context, session Session, m *model.SwitchModel, s
 // autoconfigured, as linklayer(5) of RFC 4293 is, and 2 is off, as for EUI64Enable in the page's script. Any other
 // state is an error that quotes it.
 func ParseGoAheadIPv6(body string) (model.IPv6Config, error) {
-	none := model.IPv6Config{}
+	out, _, err := parseGoAheadIPv6(body)
+	return out, err
+}
+
+// parseGoAheadIPv6 also returns the state of each address, by the address as in the result.
+// INFERRED: it is that of ipAddressStatus in RFC 4293, as the origin is ipAddressOrigin.
+func parseGoAheadIPv6(body string) (model.IPv6Config, map[string]string, error) {
+	none, states := model.IPv6Config{}, map[string]string{}
 	root, err := goaheadDataBlock(body)
 	if err != nil {
-		return none, err
+		return none, nil, err
 	}
 	sections := map[string]*xmlNode{}
 	for _, name := range []string{"IPv4InterfaceList", "IPv6InterfaceList", "IPv6AddressList", "IPv6GatewayList"} {
 		if sections[name] = root.find(name); sections[name] == nil {
-			return none, errUnexpectedPage("wcd response: no <%s> section (wrong page?)", name)
+			return none, nil, errUnexpectedPage("wcd response: no <%s> section (wrong page?)", name)
 		}
 	}
 	managed := ""
@@ -55,14 +67,14 @@ func ParseGoAheadIPv6(body string) (model.IPv6Config, error) {
 			case "":
 				managed = name
 			case name:
-				return none, errUnexpectedPage("IPConf: the management interface %s is listed twice", name)
+				return none, nil, errUnexpectedPage("IPConf: the management interface %s is listed twice", name)
 			default:
-				return none, errUnexpectedPage("IPConf: %q and %q both look like the management interface", managed, name)
+				return none, nil, errUnexpectedPage("IPConf: %q and %q both look like the management interface", managed, name)
 			}
 		}
 	}
 	if managed == "" {
-		return none, errUnexpectedPage("IPConf: no interface has the owner 2 or 5, so the management interface is not known")
+		return none, nil, errUnexpectedPage("IPConf: no interface has the owner 2 or 5, so the management interface is not known")
 	}
 	// is reports whether e is about the management interface.
 	is := func(e *xmlNode) (bool, error) {
@@ -81,27 +93,27 @@ func ParseGoAheadIPv6(body string) (model.IPv6Config, error) {
 	listed := false
 	for _, e := range sections["IPv6InterfaceList"].findAll("InterfaceEntry") {
 		if ok, err := is(e); err != nil {
-			return none, err
+			return none, nil, err
 		} else if !ok {
 			continue
 		}
 		if listed {
-			return none, errUnexpectedPage("IPConf: IPv6InterfaceList has the management interface %s twice", managed)
+			return none, nil, errUnexpectedPage("IPConf: IPv6InterfaceList has the management interface %s twice", managed)
 		}
 		listed = true
 		if out.Enabled, err = ipv6OnOff(e, "status"); err != nil {
-			return none, err
+			return none, nil, err
 		}
 		if out.Autoconfig, err = ipv6OnOff(e, "statelessAutoconfigEnable"); err != nil {
-			return none, err
+			return none, nil, err
 		}
 	}
 	if !listed {
-		return none, errUnexpectedPage("IPConf: IPv6InterfaceList lacks the management interface %s", managed)
+		return none, nil, errUnexpectedPage("IPConf: IPv6InterfaceList lacks the management interface %s", managed)
 	}
 	for _, e := range sections["IPv6AddressList"].findAll("IPv6addressEntry") {
 		if ok, err := is(e); err != nil {
-			return none, err
+			return none, nil, err
 		} else if !ok {
 			continue
 		}
@@ -111,7 +123,7 @@ func ParseGoAheadIPv6(body string) (model.IPv6Config, error) {
 		}
 		a, err := ipv6.Address(text, gtext(e, "prefixLength"))
 		if err != nil {
-			return none, errUnexpectedPage("IPConf: %s", err)
+			return none, nil, errUnexpectedPage("IPConf: %s", err)
 		}
 		if origin := gtext(e, "origin"); origin != "" {
 			a.OriginText = &origin
@@ -119,23 +131,24 @@ func ParseGoAheadIPv6(body string) (model.IPv6Config, error) {
 				a.Origin = model.Ptr(model.IPv6FromAutoconfigured)
 			}
 		}
+		states[a.Address] = gtext(e, "status")
 		out.Addresses = append(out.Addresses, a)
 	}
 	for _, e := range sections["IPv6GatewayList"].findAll("GatewayEntry") {
 		if ok, err := is(e); err != nil {
-			return none, err
+			return none, nil, err
 		} else if !ok {
 			continue
 		}
 		gateway, ok, err := ipv6.Gateway(gtext(e, "IPv6Address"))
 		if err != nil {
-			return none, errUnexpectedPage("IPConf: %s", err)
+			return none, nil, errUnexpectedPage("IPConf: %s", err)
 		}
 		if ok {
 			out.Gateways = append(out.Gateways, gateway)
 		}
 	}
-	return out, nil
+	return out, states, nil
 }
 
 // ipv6OnOff returns nil for a cell that is empty or missing.

@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/mithro/go-netgear-switch-library/model"
 	"github.com/mithro/go-netgear-switch-library/virtual"
@@ -20,7 +21,9 @@ type ipv6Session struct {
 	local, remote string
 	posted        []string
 	post          func() error // instead of the switch
-	gone          bool         // the pages cannot be read after the change
+	change        func(body string) string
+	page          func(page string) string // of those after the change
+	gone          bool                     // the pages cannot be read after the change
 }
 
 func (s *ipv6Session) ConnectedTo() (local, remote netip.Addr) {
@@ -34,13 +37,20 @@ func (s *ipv6Session) GetPage(ctx context.Context, path string) (string, error) 
 	if s.gone && len(s.posted) > 0 {
 		return "", errors.New("gone")
 	}
-	return s.Session.GetPage(ctx, path)
+	page, err := s.Session.GetPage(ctx, path)
+	if s.page != nil && len(s.posted) > 0 {
+		page = s.page(page)
+	}
+	return page, err
 }
 
 func (s *ipv6Session) PostXML(ctx context.Context, path, body string) (string, error) {
 	s.posted = append(s.posted, body)
 	if s.post != nil {
 		return "", s.post()
+	}
+	if s.change != nil {
+		body = s.change(body)
 	}
 	return s.Session.PostXML(ctx, path, body)
 }
@@ -55,7 +65,15 @@ func newIPv6Session(t *testing.T, gateways ...string) (*ipv6Session, *virtual.St
 	}
 	_, addr := startFace(t, "gs728tpp", st)
 	s := &ipv6Session{Session: webui.NewHTTPClient(addr, "password", webui.HTTPSpecs["gs728tpp"]), local: "192.0.2.9", remote: "192.0.2.1"}
-	return s, st, mustNewWriter(t, s, "gs728tpp")
+	m, err := model.GetModel("gs728tpp")
+	if err != nil {
+		t.Fatal(err)
+	}
+	w, err := webui.NewWriter(s, m, webui.WithClock(nil, func(ctx context.Context, _ time.Duration) error { return ctx.Err() }))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s, st, w
 }
 
 // The fields are those of the page's script, quoted in issue #28 of the Python library.
@@ -199,5 +217,61 @@ func TestConnectedTo(t *testing.T) {
 		if remote.IsValid() == given || local.IsValid() == given || !given && remote.String() != "127.0.0.1" {
 			t.Errorf("own transport %v: %s, %s", given, local, remote)
 		}
+	}
+}
+
+// The old gateway goes first, so if the switch refuses the rest, the error says what is left.
+func TestIPv6GatewayRefusedInPart(t *testing.T) {
+	for name, tc := range map[string]struct {
+		change func(string) string
+		gone   bool
+		force  bool
+		want   string
+	}{
+		"the new one": {func(body string) string {
+			return strings.Replace(body, "<addrType>3</addrType><IPv6Address>fe80::9", "<addrType>9</addrType><IPv6Address>fe80::9", 1)
+		}, false, false, "NO IPv6 gateway"},
+		"both":        {func(body string) string { return strings.Replace(body, "<addrType>3", "<addrType>9", 1) }, false, false, "now lists the IPv6 gateway fe80::1"},
+		"not read":    {func(body string) string { return strings.ReplaceAll(body, "<addrType>3", "<addrType>9") }, true, false, "fe80::1 first, so that may be gone, and the gateways could not be read"},
+		"own gateway": {func(body string) string { return strings.ReplaceAll(body, "<addrType>3", "<addrType>9") }, false, true, "may be gone; look"},
+	} {
+		s, _, w := newIPv6Session(t, "fe80::1")
+		s.change, s.gone = tc.change, tc.gone
+		if tc.force {
+			s.local, s.remote = "2001:db8:5::1", "2001:db8::7"
+		}
+		_, err := w.SetIPv6Gateway(t.Context(), "fe80::9", tc.force)
+		if err == nil || !strings.Contains(err.Error(), "statusCode=") || !strings.Contains(err.Error(), tc.want) || errors.Is(err, model.ErrNothingChanged) || len(s.posted) != 1 {
+			t.Errorf("%s: %v, sent %d", name, err, len(s.posted))
+		}
+	}
+}
+
+// An address that the switch does not use yet, or at all, is no plain success.
+func TestIPv6AddressThatIsNotUsed(t *testing.T) {
+	for state, want := range map[string]string{"1": "", "6": "tentative", "7": "duplicate", "4": "status 4"} {
+		s, _, w := newIPv6Session(t)
+		s.page = func(page string) string {
+			i := strings.Index(page, "<IPv6Address>2001:db8::8")
+			if i < 0 {
+				return page
+			}
+			return page[:i] + strings.Replace(page[i:], "<status>1</status>", "<status>"+state+"</status>", 1)
+		}
+		r, err := w.SetIPv6Address(t.Context(), "2001:db8::8", 64, false)
+		text := strings.Join(r.Warnings, " ")
+		if err != nil || !r.Changed || !strings.Contains(text, want) || strings.Contains(text, "the switch lists") != (want != "") {
+			t.Errorf("status %s: %q, %v", state, r.Warnings, err)
+		}
+	}
+}
+
+func TestIPv6ChangeNeedsAVLAN(t *testing.T) {
+	s, st, w := newIPv6Session(t)
+	st.LockState()
+	st.MgmtIPv6.Interface = "g1"
+	st.UnlockState()
+	if _, err := w.SetIPv6Address(t.Context(), "2001:db8::8", 64, true); !errors.Is(err, model.ErrNothingChanged) || !strings.Contains(err.Error(), `"g1"`) || len(s.posted) != 0 {
+		t.Errorf("%v, sent %q", err, s.posted)
 	}
 }

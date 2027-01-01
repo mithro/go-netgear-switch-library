@@ -40,6 +40,7 @@ type use struct {
 	address *model.IPv6Address // the one of the switch that it goes to
 	ipv6    bool               // it goes over IPv6
 	gateway bool               // the other end is in no network of the switch
+	link    bool               // the other end is in a network of the switch by an address with a prefix
 	unknown string             // why nothing is known, or ""
 }
 
@@ -62,9 +63,19 @@ func (c Connection) uses(cfg model.IPv6Config) use {
 			u.address = &a
 		}
 	}
-	u.gateway = !c.Remote.IsLinkLocalUnicast() && !slices.ContainsFunc(cfg.Addresses, func(a model.IPv6Address) bool {
-		own, err := netip.ParseAddr(a.Address)
-		return err == nil && c.Local.IsValid() && netip.PrefixFrom(own, a.PrefixLen).Contains(c.Local)
-	})
+	if u.address == nil {
+		return use{unknown: fmt.Sprintf("this connection goes to %s, which the switch does not list, so something may be in between, and how that reaches the switch is not known", c.Remote)}
+	}
+	if !c.Remote.IsLinkLocalUnicast() {
+		u.link = slices.ContainsFunc(cfg.Addresses, c.in)
+		u.gateway = !u.link
+	}
 	return u
+}
+
+// in reports whether the other end is in the network of a, so that the switch answers it
+// without a gateway.
+func (c Connection) in(a model.IPv6Address) bool {
+	own, err := netip.ParseAddr(a.Address)
+	return err == nil && c.Local.IsValid() && netip.PrefixFrom(own, a.PrefixLen).Contains(c.Local)
 }
