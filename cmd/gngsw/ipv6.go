@@ -22,9 +22,11 @@ and the error says what is missing.
 --force is needed (exit code 4 without it) only for what this program's own connection
 needs: the address that it goes to and its prefix, the gateway if this computer is in
 another network, or IPv6 as a whole. It is also needed for a new address whose prefix
-covers this computer, if that comes over a gateway. If the connection is not known, as on
-a console or through a tunnel, only a warning says so, after the change. A relay on another
-computer that is reached over IPv4 is not noticed, nor are others who are connected.
+covers this computer, if that probably comes over a gateway. If the connection is not
+known, as on a console or through a tunnel, or goes to an address that the switch does
+not list, only a warning says so, after the change; but turning IPv6 off over such an
+address needs --force. A relay on another computer that is reached over IPv4 is not
+noticed, nor are others who are connected.
 
 An address or gateway that the switch only learnt cannot be configured while it is there,
 not with --force either.

@@ -276,13 +276,15 @@ func TestIPv6AddressThatTakesTime(t *testing.T) {
 	for name, tc := range map[string]struct {
 		old, new string // in the answers
 		until    int    // the look that has the real one
+		looks    int
 		want     string // in the warnings, or the error
 		good     bool
 	}{
-		"later":     {"IPv6 Prefix is ................................ 2001:DB8::8/64\n", "", 3, "", true},
-		"never":     {"IPv6 Prefix is ................................ 2001:DB8::8/64\n", "", 99, "does not list 2001:db8::8/64", false},
-		"tentative": {"2001:DB8::8/64", "2001:DB8::8/64 [TENT]", 3, "", true},
-		"stays":     {"2001:DB8::8/64", "2001:DB8::8/64 [TENT]", 99, "[TENT]", true},
+		"later":     {"IPv6 Prefix is ................................ 2001:DB8::8/64\n", "", 3, 3, "", true},
+		"never":     {"IPv6 Prefix is ................................ 2001:DB8::8/64\n", "", 99, 5, "looked for 5 times", false},
+		"tentative": {"2001:DB8::8/64", "2001:DB8::8/64 [TENT]", 3, 3, "", true},
+		"stays":     {"2001:DB8::8/64", "2001:DB8::8/64 [TENT]", 99, 5, "[TENT]", true},
+		"known":     {"2001:DB8::8/64", "2001:DB8::8/64 [DHCP]", 99, 1, "", true},
 	} {
 		s, _, w := newIPv6Session(t)
 		looks := 0
@@ -304,9 +306,37 @@ func TestIPv6AddressThatTakesTime(t *testing.T) {
 		if err != nil {
 			text = err.Error()
 		}
-		if (err == nil) != tc.good || !strings.Contains(text, tc.want) || tc.want == "" && strings.Contains(text, "TENT") || len(s.sent) != 1 || strings.Contains(text, "0x") {
+		if (err == nil) != tc.good || !strings.Contains(text, tc.want) || tc.want == "" && strings.Contains(text, "[") || looks != tc.looks || len(s.sent) != 1 || strings.Contains(text, "0x") {
 			t.Errorf("%s: %+v, %v, sent %q", name, r, err, s.sent)
 		}
+	}
+}
+
+// What was read before the wait was cancelled is still true, and the error is both.
+func TestIPv6ChangeCancelledWhileWaiting(t *testing.T) {
+	for name, change := range map[string]ipv6Call{
+		"add": addIPv6("2001:db8::8", 64), "delete": delIPv6("2001:db8::7", 64),
+	} {
+		s, _, _ := newIPv6Session(t)
+		s.answer = func(command string) (string, error, bool) { return "", nil, !strings.HasPrefix(command, "show") }
+		ctx, cancel := context.WithCancel(t.Context())
+		m, err := model.GetModel("gsm7252ps")
+		if err != nil {
+			t.Fatal(err)
+		}
+		w, err := fastpath.NewWriter(s, m, fastpath.WithClock(nil, func(ctx context.Context, _ time.Duration) error {
+			cancel()
+			return ctx.Err()
+		}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = change(w, ctx, false)
+		if !errors.Is(err, context.Canceled) || !errors.As(err, new(*model.WriteVerificationError)) || errors.Is(err, fastpath.ErrNothingChanged) ||
+			strings.Contains(err.Error(), "times") || strings.Contains(err.Error(), "router") || len(s.sent) != 1 {
+			t.Errorf("%s: %v, sent %q", name, err, s.sent)
+		}
+		cancel()
 	}
 }
 

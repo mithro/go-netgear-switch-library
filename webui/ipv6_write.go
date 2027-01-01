@@ -139,7 +139,7 @@ func (w *Writer) changeIPv6(ctx context.Context, operation string, c ipv6.Change
 		}
 		return none, err
 	}
-	after, doubt, err := c.Await(ctx, before, w.sleep, func(ctx context.Context) (model.IPv6Config, string, error) {
+	seen, err := c.Await(ctx, before, ipv6.Looks, w.sleep, func(ctx context.Context) (model.IPv6Config, string, error) {
 		now, states, err := getIPv6States(ctx, w.session, w.model, w.spec)
 		if state := states[c.Address]; state != "1" { // preferred
 			return now, state, err
@@ -149,14 +149,14 @@ func (w *Writer) changeIPv6(ctx context.Context, operation string, c ipv6.Change
 	if err != nil {
 		return none, errUnverified(what, err)
 	}
-	warnings, err := c.Verify(before, after)
+	warnings, err := c.Verify(before, seen)
 	if err != nil {
 		return none, err
 	}
-	if doubt != "" {
-		warnings = append(warnings, ipv6State(c.Address, doubt))
+	if seen.Doubt != "" {
+		warnings = append(warnings, ipv6State(c.Address, seen.Doubt))
 	}
-	return model.IPv6ChangeResult{Before: before, After: after, Changed: true, Warnings: append(append(plan.Warnings, warnings...),
+	return model.IPv6ChangeResult{Before: before, After: seen.After, Changed: true, Warnings: append(append(plan.Warnings, warnings...),
 		"the switch seems to save this at once, by one look at its startup configuration, so a restart would not undo it; that was not tried")}, nil
 }
 

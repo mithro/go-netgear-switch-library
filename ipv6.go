@@ -73,14 +73,16 @@ func (s *Switch) GetIPv6Config(ctx context.Context, opts ...ReadOption) (IPv6Con
 // A new address is looked for during a few seconds, since a switch may first check whether
 // another device has it. A warning says so if the switch has not finished or has found one.
 //
-// Force is needed only to turn off, remove or replace what the call's own connection needs,
-// and to add an address whose prefix covers this computer while the connection comes over
-// a gateway: the switch would then look for it on its own network. The error without Force
-// wraps [ErrLockOut]. What counts is the address that the
-// connection goes to, not the host that this Switch was given. If that is not known,
-// as over a serial console, through a tunnel or with a client of your own, or if the switch does
-// not list it, a warning says so and Force is not asked for. A relay on another computer that
-// is reached over IPv4 is not noticed. Others who are connected to the switch are not seen.
+// Force is needed only to turn off, remove or replace what the call's own connection
+// needs, and to add an address whose prefix covers this computer while the connection
+// probably comes over a gateway, as no network that the switch lists has this computer:
+// the switch would then look for it on its own network. The error without Force wraps
+// [ErrLockOut]. What counts is the address that the connection goes to, not the host that
+// this Switch was given. If that is not known, as over a serial console, through a tunnel
+// or with a client of your own, or if the switch does not list it, a warning says so and
+// Force is not asked for, except to turn IPv6 off over such an address. A relay on another
+// computer that is reached over IPv4 is not noticed. Others who are connected to the
+// switch are not seen.
 //
 // The change is sent once. An error that says NOT KNOWN, or wraps [ErrNotReadBack], came
 // after that: look with [Switch.GetIPv6Config] before trying again.

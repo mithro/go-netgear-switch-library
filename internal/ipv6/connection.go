@@ -39,9 +39,9 @@ func end(a net.Addr) netip.Addr {
 type use struct {
 	address *model.IPv6Address // the one of the switch that it goes to
 	ipv6    bool               // it goes over IPv6
-	gateway bool               // the other end is in no network of the switch
+	gateway bool               // the other end is in no network that the switch lists, so it is probably behind a gateway
 	link    bool               // the other end is in a network of the switch by an address with a prefix
-	unknown string             // why nothing is known, or ""
+	unknown string             // why no more is known, or ""
 }
 
 // uses compares the address that the connection goes to, and not the name of the host,
@@ -64,7 +64,7 @@ func (c Connection) uses(cfg model.IPv6Config) use {
 		}
 	}
 	if u.address == nil {
-		return use{unknown: fmt.Sprintf("this connection goes to %s, which the switch does not list, so something may be in between, and how that reaches the switch is not known", c.Remote)}
+		return use{ipv6: true, unknown: fmt.Sprintf("this connection goes to %s, which the switch does not list, so something may be in between, and how that reaches the switch is not known", c.Remote)}
 	}
 	if !c.Remote.IsLinkLocalUnicast() {
 		u.link = slices.ContainsFunc(cfg.Addresses, c.in)

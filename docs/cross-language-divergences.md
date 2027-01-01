@@ -1414,7 +1414,8 @@ and `delete_ipv6_gateway`, which the plan does not have (all in `pendingWrites`)
 - multicast groups left out, which the plan lists;
 - no field in `snapshot`. The plan has one;
 - `force` only for what the call's own connection needs. The plan asks for it always. Where
-  the connection is not known, Go warns;
+  the connection is not known, Go warns, and to turn IPv6 off over an IPv6 address that the switch does
+  not list, it asks for `force`;
 - a change that is there already: Go sends nothing and says so;
 - no `eui64`, which the plan offers: the switch then makes an address that the library cannot
   compare with what was asked;

@@ -138,7 +138,7 @@ func (c Change) Plan(before model.IPv6Config, conn Connection, force bool) (Plan
 				return p, nil
 			}
 			if uses.gateway && conn.in(model.IPv6Address{Address: c.Address, PrefixLen: c.PrefixLen}) {
-				cuts = fmt.Sprintf("this connection comes from %s over a gateway, and with %s the switch would look for it on its own network", conn.Local, c.prefix())
+				cuts = fmt.Sprintf("this connection comes from %s, probably over a gateway, and with %s the switch would look for it on its own network", conn.Local, c.prefix())
 			}
 			break
 		}
@@ -161,7 +161,7 @@ func (c Change) Plan(before model.IPv6Config, conn Connection, force bool) (Plan
 			return p, nil
 		}
 		if uses.gateway && len(before.Gateways) > 0 {
-			cuts = fmt.Sprintf("this connection goes to %s from another network, so its answers come over the present gateway", conn.Remote)
+			cuts = fmt.Sprintf("this connection goes to %s, and its answers probably come over the present gateway", conn.Remote)
 		}
 	case DeleteGateway:
 		if len(before.Gateways) == 0 {
@@ -169,11 +169,11 @@ func (c Change) Plan(before model.IPv6Config, conn Connection, force bool) (Plan
 			return p, nil
 		}
 		if uses.gateway {
-			cuts = fmt.Sprintf("this connection goes to %s from another network, so its answers come over the gateway", conn.Remote)
+			cuts = fmt.Sprintf("this connection goes to %s, and its answers probably come over the gateway", conn.Remote)
 		}
 	}
 	switch {
-	case uses.unknown == "" || c.Kind == TurnOn || c.Kind == SetGateway && len(before.Gateways) == 0:
+	case uses.unknown == "" || cuts != "" || c.Kind == TurnOn || c.Kind == SetGateway && len(before.Gateways) == 0:
 	case c.Kind == AddAddress:
 		p.Warnings = append(p.Warnings, fmt.Sprintf("%s; whoever came over a gateway from a network that %s covers is cut off", uses.unknown, c.prefix()))
 	default:
@@ -196,11 +196,22 @@ func learnt(what string, origin *string) string {
 	return "the switch has " + what + " already, so nothing was sent; it does not show whether that was configured, or learnt and can go. It cannot be configured while it is there"
 }
 
-// Verify returns what a person should know of after, which the switch showed after the
-// change, or a [model.WriteVerificationError].
-func (c Change) Verify(before, after model.IPv6Config) ([]string, error) {
+// Verify returns what a person should know of what the switch showed after the change, or
+// an error that wraps a [model.WriteVerificationError], and seen.Stopped if there is one.
+func (c Change) Verify(before model.IPv6Config, seen Seen) ([]string, error) {
+	after := seen.After
 	wrong := func(format string, a ...any) ([]string, error) {
-		return nil, &model.WriteVerificationError{Msg: fmt.Sprintf(format, a...), Before: before, After: after}
+		err := &model.WriteVerificationError{Msg: fmt.Sprintf(format, a...), Before: before, After: after}
+		if seen.Stopped != nil {
+			return nil, fmt.Errorf("%w; the wait for the change to show was stopped: %w", err, seen.Stopped)
+		}
+		return nil, err
+	}
+	learnt := func(text string) string { // only likely if there was time for the change to show
+		if seen.Looks < Looks {
+			return ""
+		}
+		return text
 	}
 	listed := slices.ContainsFunc(after.Addresses, func(a model.IPv6Address) bool {
 		return a.Address == c.Address && a.PrefixLen == c.PrefixLen
@@ -212,11 +223,15 @@ func (c Change) Verify(before, after model.IPv6Config) ([]string, error) {
 		}
 	case AddAddress:
 		if !listed {
-			return wrong("the switch does not list %s, which was looked for %d times, a second apart; how long it needs to show an address was never measured, so look again later", c.prefix(), looks)
+			often := "once"
+			if seen.Looks > 1 {
+				often = fmt.Sprintf("%d times, a second apart", seen.Looks)
+			}
+			return wrong("the switch does not list %s, which was looked for %s; how long it needs to show an address was never measured, so look again later", c.prefix(), often)
 		}
 	case DeleteAddress:
 		if listed {
-			return wrong("the switch still lists %s, as it may if it got that address from a router or DHCPv6", c.prefix())
+			return wrong("the switch still lists %s%s", c.prefix(), learnt(", as it may if it got that address from a router or DHCPv6"))
 		}
 	case SetGateway:
 		if !slices.Contains(after.Gateways, c.Address) {
@@ -234,30 +249,46 @@ func (c Change) Verify(before, after model.IPv6Config) ([]string, error) {
 				return []string{fmt.Sprintf("the switch still lists %v, which it may have learnt from routers, or which may still be configured", after.Gateways)}, nil
 			}
 		}
-		return wrong("the switch still lists the gateway %v, as it may if it learnt that from a router", after.Gateways)
+		return wrong("the switch still lists the gateway %v%s", after.Gateways, learnt(", as it may if it learnt that from a router"))
 	}
 	return nil, nil
 }
 
-// looks is how often Await reads, with a second between two. A switch first checks whether
-// another device has a new address, usually for about a second (RFC 4862).
-const looks = 5
+// Looks is how often to read after a change that the switch accepted, with a second between
+// two. A switch first checks whether another device has a new address, usually for about a
+// second (RFC 4862).
+const Looks = 5
 
-// Await reads the configuration after c was made, until it shows what was asked, for a few
-// seconds. read also returns what the switch says against the address of c, or "". The
-// result is that of the last read.
-func (c Change) Await(ctx context.Context, before model.IPv6Config, sleep func(context.Context, time.Duration) error,
-	read func(context.Context) (model.IPv6Config, string, error)) (after model.IPv6Config, doubt string, err error) {
-	for look := 1; ; look++ {
-		after, doubt, err = read(ctx)
-		if err != nil || look == looks {
-			return after, doubt, err
+// Seen is what [Change.Await] saw.
+type Seen struct {
+	// After is the configuration at the last look.
+	After model.IPv6Config
+	// Doubt is what the switch then said against the address of the change, or "".
+	Doubt string
+	// Looks is how many there were.
+	Looks int
+	// Stopped is why there were no more before the change showed, or nil.
+	Stopped error
+}
+
+// Await reads the configuration after c was made, until it shows what was asked, at most
+// looks times. read also returns what the switch says against the address of c, or "".
+// If sleep fails, what was read is still true, and the error is in Stopped.
+func (c Change) Await(ctx context.Context, before model.IPv6Config, looks int, sleep func(context.Context, time.Duration) error,
+	read func(context.Context) (model.IPv6Config, string, error)) (Seen, error) {
+	for seen := (Seen{Looks: 1}); ; seen.Looks++ {
+		var err error
+		if seen.After, seen.Doubt, err = read(ctx); err != nil {
+			return seen, err
 		}
-		if _, wrong := c.Verify(before, after); wrong == nil && (doubt == "" || c.Kind != AddAddress) {
-			return after, "", nil
+		if c.Kind != AddAddress {
+			seen.Doubt = ""
 		}
-		if sleep(ctx, time.Second) != nil { // what was read is still true
-			return after, doubt, nil
+		if _, wrong := c.Verify(before, seen); wrong == nil && seen.Doubt == "" || seen.Looks == looks {
+			return seen, nil
+		}
+		if seen.Stopped = sleep(ctx, time.Second); seen.Stopped != nil {
+			return seen, nil
 		}
 	}
 }

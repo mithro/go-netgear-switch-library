@@ -52,7 +52,7 @@ func TestPlanAsksForForce(t *testing.T) {
 		"console":            {Connection{Console: true}, nil},
 		"tunnel":             {from("127.0.0.1", "127.0.0.1"), nil},
 		"tunnel over IPv6":   {from("::1", "::1"), nil},
-		"address not listed": {from("2001:db8:9::1", "2001:db8:9::7"), nil},
+		"address not listed": {from("2001:db8:9::1", "2001:db8:9::7"), []Change{off}},
 	} {
 		unknown := map[string]bool{"unknown": true, "console": true, "tunnel": true, "tunnel over IPv6": true, "address not listed": true}[name]
 		for _, c := range []Change{off, add, del, other, set, unset} {
@@ -64,7 +64,7 @@ func TestPlanAsksForForce(t *testing.T) {
 				t.Errorf("%s, %s: %+v", name, c, p)
 			}
 			p, err = c.Plan(here, tc.conn, true)
-			if err != nil || p.Cuts != slices.Contains(tc.cut, c) || p.Cuts && len(p.Warnings) == 0 {
+			if err != nil || p.Cuts != slices.Contains(tc.cut, c) || p.Cuts && len(p.Warnings) != 1 {
 				t.Errorf("%s, %s with force: %+v, %v", name, c, p, err)
 			}
 		}
@@ -163,33 +163,34 @@ func TestAwait(t *testing.T) {
 		n     int
 		doubt string
 		err   error
-		stop  bool
+		stop  int // the sleep that is cancelled
 	}{
-		"at once":           {[]look{{there, "", nil}}, 1, "", nil, false},
-		"after two seconds": {[]look{{before, "", nil}, {before, "", nil}, {there, "", nil}}, 3, "", nil, false},
-		"tentative first":   {[]look{{there, "TENT", nil}, {there, "", nil}}, 2, "", nil, false},
-		"stays tentative":   {[]look{{there, "TENT", nil}}, looks, "TENT", nil, false},
-		"never":             {[]look{{before, "", nil}}, looks, "", nil, false},
-		"cannot be read":    {[]look{{before, "", nil}, {before, "", gone}}, 2, "", gone, false},
-		"cancelled":         {[]look{{before, "", nil}}, 1, "", nil, true},
+		"at once":           {[]look{{there, "", nil}}, 1, "", nil, 0},
+		"after two seconds": {[]look{{before, "", nil}, {before, "", nil}, {there, "", nil}}, 3, "", nil, 0},
+		"tentative first":   {[]look{{there, "TENT", nil}, {there, "", nil}}, 2, "", nil, 0},
+		"stays tentative":   {[]look{{there, "TENT", nil}}, Looks, "TENT", nil, 0},
+		"never":             {[]look{{before, "", nil}}, Looks, "", nil, 0},
+		"cannot be read":    {[]look{{before, "", nil}, {before, "", gone}}, 2, "", gone, 0},
+		"cancelled":         {[]look{{before, "", nil}}, 1, "", nil, 1},
+		"cancelled later":   {[]look{{before, "", nil}}, 3, "", nil, 3},
 	} {
 		n := 0
 		sleep := func(_ context.Context, d time.Duration) error {
 			if d <= 0 {
 				t.Errorf("%s: no pause", name)
 			}
-			if tc.stop {
+			if n == tc.stop {
 				return context.Canceled
 			}
 			return nil
 		}
-		_, doubt, err := add.Await(t.Context(), before, sleep, func(context.Context) (model.IPv6Config, string, error) {
+		seen, err := add.Await(t.Context(), before, Looks, sleep, func(context.Context) (model.IPv6Config, string, error) {
 			l := tc.looks[min(n, len(tc.looks)-1)]
 			n++
 			return l.cfg, l.doubt, l.err
 		})
-		if n != tc.n || doubt != tc.doubt || !errors.Is(err, tc.err) {
-			t.Errorf("%s: %d looks, %q, %v", name, n, doubt, err)
+		if n != tc.n || seen.Looks != n || seen.Doubt != tc.doubt || !errors.Is(err, tc.err) || errors.Is(seen.Stopped, context.Canceled) != (tc.stop > 0) {
+			t.Errorf("%s: %d looks, %+v, %v", name, n, seen, err)
 		}
 	}
 }
@@ -260,10 +261,43 @@ func TestVerify(t *testing.T) {
 		"gateway still there":   {unset, before, false, ""},
 		"another came":          {unset, config(&on, "fe80::9"), true, "still lists"},
 	} {
-		warnings, err := tc.c.Verify(before, tc.after)
+		warnings, err := tc.c.Verify(before, Seen{After: tc.after, Looks: Looks})
 		var wrong *model.WriteVerificationError
 		if errors.As(err, &wrong) == tc.good || (err == nil) != tc.good || (len(warnings) > 0) != (tc.warning != "") || !strings.Contains(strings.Join(warnings, " "), tc.warning) {
 			t.Errorf("%s: %q, %v", name, warnings, err)
+		}
+	}
+}
+
+// The error says what was done, and blames a router only if the change had its time.
+func TestVerifySaysHowLongItLooked(t *testing.T) {
+	on := true
+	before := config(&on, "fe80::1", "2001:db8::7/64")
+	add := Change{Kind: AddAddress, Address: "2001:db8::8", PrefixLen: 64}
+	del, unset := Change{Kind: DeleteAddress, Address: "2001:db8::7", PrefixLen: 64}, Change{Kind: DeleteGateway}
+	for _, tc := range []struct {
+		c         Change
+		looks     int
+		stopped   error
+		want, not string
+	}{
+		{add, 1, nil, "looked for once;", "times"},
+		{add, 1, context.Canceled, "looked for once;", "times"},
+		{add, 3, context.DeadlineExceeded, "looked for 3 times, a second apart;", "once"},
+		{add, Looks, nil, "looked for 5 times, a second apart;", "once"},
+		{del, 1, nil, "still lists 2001:db8::7/64 (", "router"},
+		{del, 1, context.Canceled, "still lists 2001:db8::7/64 (", "router"},
+		{del, Looks, nil, "router or DHCPv6", "stopped"},
+		{unset, 2, context.Canceled, "still lists the gateway [fe80::1] (", "router"},
+		{unset, Looks, nil, "from a router", "stopped"},
+	} {
+		_, err := tc.c.Verify(before, Seen{After: before, Looks: tc.looks, Stopped: tc.stopped})
+		if !errors.As(err, new(*model.WriteVerificationError)) || tc.stopped != nil && !errors.Is(err, tc.stopped) {
+			t.Errorf("%s: %v", tc.c, err)
+			continue
+		}
+		if text := err.Error(); !strings.Contains(text, tc.want) || strings.Contains(text, tc.not) || strings.Contains(text, "stopped: ") != (tc.stopped != nil) {
+			t.Errorf("%s: %q, want %q and not %q", tc.c, text, tc.want, tc.not)
 		}
 	}
 }
